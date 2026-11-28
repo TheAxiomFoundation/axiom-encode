@@ -1,6 +1,8 @@
 # Proposal: approve a promoted RuleSpec PR after validation, not before
 
-Status: **proposal; maintainer acceptance pending.** Tracking issue: #2172.
+Status: **Max accepted the sign-first direction on 2026-11-15; open points
+remain** ([maintainer acceptance](#maintainer-acceptance-2026-11-15)). Tracking
+issue: #2172.
 This document changes no behavior, and the new order is not active.
 `docs/reviewed-pr-promotion.md` remains the description of the live lane.
 
@@ -55,7 +57,7 @@ no enforced control that needs a second account.
 
 <a name="option-a-chosen-sign-first-approve-the-green-candidate-pr"></a>
 
-## Option A (proposed): sign first, approve the green candidate PR
+## Option A (accepted direction): sign first, approve the green candidate PR
 
 | # | Step | Who | What a reviewer can see |
 |---|------|-----|-------------------------|
@@ -154,8 +156,9 @@ answers below describe one approach.
 ## Agent-proposed answers (2026-11-12)
 
 An agent posted [these answers](https://github.com/TheAxiomFoundation/axiom-encode/pull/2173#pullrequestreview-5877972088)
-under @MaxGhenis's account on #2173. Max has not ratified them. They propose
-Option A for promotions after the current canary.
+under @MaxGhenis's account on #2173. They propose Option A for promotions after
+the current canary. Max accepted that direction on 2026-11-15 and left the
+answers themselves open (next section).
 
 1. **Signature scope (question 1): yes.** The signing service may sign
    validated, unreviewed candidate bytes when a versioned signed manifest
@@ -178,14 +181,31 @@ Option A for promotions after the current canary.
    approval. Broader dispatch is revisited after the pilot, with explicit
    limits on compute and on approval load.
 
-These proposed constraints guide implementation; maintainer acceptance remains
-open. They do not authorize activation.
+These proposed constraints guide implementation. Beyond the direction in the
+next section, they await maintainer acceptance, and they do not authorize
+activation.
+
+<a name="maintainer-acceptance-2026-11-15"></a>
+
+## Maintainer acceptance (2026-11-15)
+
+On 2026-11-15 Max accepted the sign-first order: the signing service signs
+validated candidate bytes first, one independent, content-bound approval of the
+signed PR follows, and activation waits for the enforcing guard and key
+protections.
+
+His acceptance covers the direction. These points stay open:
+
+- question 3, who may dispatch a promotion;
+- the key mechanism and its complement;
+- the detailed guard constraints in proposed answer 2;
+- activation of any switch or key, and approval of any specific pull request.
 
 ## Sequence
 
 1. The first production canary (rulespec-us#2045) runs on the current order,
    so that the live lane is proven end to end before it changes.
 2. Build the merge gate of proposed answer 2 and pass its adversarial tests.
-3. Activate the new order only after maintainer acceptance and after the gate
-   enforces the conditions above. Until then every promotion uses the current
+3. Activate the new order only after the gate enforces the conditions above and
+   a maintainer approves activation. Until then every promotion uses the current
    order.

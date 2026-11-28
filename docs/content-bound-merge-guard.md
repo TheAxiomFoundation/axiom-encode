@@ -12,9 +12,11 @@ manifest. Every promotion still uses the order in
 
 The design follows the agent-proposed answers in
 `docs/reviewed-pr-promotion-order-proposal.md`. An agent posted those answers
-under @MaxGhenis's account; Max has not ratified them. D1, D2a-D2f, D3 and Seq.
-identify proposed constraints throughout this design and related source
-comments, not maintainer acceptance. Platform claims that were not confirmed
+under @MaxGhenis's account. On 2026-11-15 Max accepted their direction, the
+sign-first order, and left the answers themselves open (that document's
+"Maintainer acceptance" section). D1, D2a-D2f, D3 and Seq. identify proposed
+constraints throughout this design and related source comments, not maintainer
+acceptance. Platform claims that were not confirmed
 are marked **[check docs]**.
 
 ## 1. What exists today
