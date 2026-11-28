@@ -138,8 +138,10 @@ goes no further.
 
 ## Questions for a maintainer decision
 
-Maintainer acceptance remains open on all three questions. The agent-proposed
-answers below describe one approach.
+Max's acceptance of the sign-first direction on 2026-11-15 chooses Option A
+over Option B ([maintainer acceptance](#maintainer-acceptance-2026-11-15)).
+The points that section lists stay open. The agent-proposed answers below
+describe one approach.
 
 1. Is a signature over validated but unreviewed bytes acceptable when the
    manifest says so and the merge needs an owner approval? If no, Option B.
