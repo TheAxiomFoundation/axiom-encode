@@ -445,10 +445,11 @@ func isStdlibZipName(name string) bool {
 // LETTER LONG S for s, and U+212A KELVIN SIGN for k. U+017F is already lower
 // case, so lower-casing leaves it unchanged, while a lookup of
 // Modules/Setup.local there finds an entry spelled with U+017F for the final
-// s. The same lookup reads U+00DF and U+1E9E as ss and ligatures such as
-// U+FB06 as st; no name that path configuration opens holds those letter
-// pairs, and under -I the import system matches sitecustomize and
-// usercustomize against exact directory listings. Each rune folds to a
+// s. The same lookup reads U+00DF and U+1E9E as ss, and the ligatures
+// U+FB00-U+FB06 as ff, fi, fl, ffi, ffl and st; no name that path
+// configuration opens holds any of those letter sequences, and under -I the
+// import system matches sitecustomize and usercustomize against exact
+// directory listings. Each rune folds to a
 // single rune, so these helpers count runes, not bytes: U+017F takes two
 // bytes in UTF-8.
 func hasPrefixFold(name, prefix string) bool {
