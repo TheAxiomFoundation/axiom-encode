@@ -681,10 +681,13 @@ def reconstruct_postimage(
         companion = root / "patch.test.yaml"
         target.write_bytes(package.rules_bytes)
         companion.write_bytes(package.tests_bytes)
+        # Registered postimages hash the overlay's full safe_dump output, so
+        # reconstruction keeps writing exactly those bytes.
         _overlay_validation_retry_candidate(
             target,
             artifact_root=root,
             candidate=ValidationRetryCandidate(rulespec.decode(), tests.decode()),
+            keep_generated_text=False,
         )
         after_rules, after_tests = target.read_bytes(), companion.read_bytes()
     after_rule = strict_yaml(after_rules, tests=False)

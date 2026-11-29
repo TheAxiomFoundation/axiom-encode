@@ -1,0 +1,900 @@
+"""Write repair-overlay results while keeping the model's YAML text.
+
+The repair overlay parses the model's generated module and companion tests,
+merges named items from the preserved candidate, and writes the merged value
+back. ``safe_dump_yaml`` keeps no comments and writes multi-line strings as
+escaped one-line scalars, so every overlay used to erase the comments the model
+wrote. :func:`render_repair_overlay_yaml` writes the merged value instead by
+keeping the model's own text for every part the overlay left unchanged:
+
+- When the merged value equals what the model wrote, the model's bytes are
+  returned unchanged.
+- Otherwise block mappings are rebuilt key by key and block sequences item by
+  item. Unchanged entries keep their text, including the comment lines
+  directly above them; removed entries lose their text and those comments;
+  restored items reuse the preserved candidate's own text, re-indented; any
+  other new or changed part is serialized with a literal-block dumper.
+
+The result must load (``yaml.safe_load``) to a value strictly equal to the
+merged value, and must hold nothing a YAML 1.2 reader could read differently
+from PyYAML (see :func:`yaml12_text_reuse_issue`). Whenever either check fails,
+or the model's text itself holds such a construct, the function returns
+``safe_dump_yaml(value, sort_keys=False, allow_unicode=True)``: the overlay's
+previous output, byte for byte.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass
+from typing import Callable
+
+import yaml
+from yaml.constructor import SafeConstructor
+
+from axiom_encode.yaml_serialization import (
+    Yaml12SafeDumper,
+    is_yaml12_core_non_string,
+    represent_yaml12_string,
+    safe_dump_yaml,
+)
+
+_STR = "tag:yaml.org,2002:str"
+_NULL = "tag:yaml.org,2002:null"
+_BOOL = "tag:yaml.org,2002:bool"
+_INT = "tag:yaml.org,2002:int"
+_FLOAT = "tag:yaml.org,2002:float"
+_TIMESTAMP = "tag:yaml.org,2002:timestamp"
+_MERGE = "tag:yaml.org,2002:merge"
+
+# PyYAML (YAML 1.1) treats NEL, LS and PS as line breaks and YAML 1.2 does not;
+# CR changes PyYAML's line numbering; tabs and a byte order mark are read
+# differently by different readers. None of them appears in encoder output.
+_UNSAFE_CHARACTERS = (
+    ("\t", "tab"),
+    ("\r", "carriage return"),
+    ("\x85", "next-line (NEL)"),
+    (" ", "line separator"),
+    (" ", "paragraph separator"),
+    ("﻿", "byte order mark"),
+)
+# Plain spellings whose PyYAML type and value a YAML 1.2 core reader shares.
+_PLAIN_NULL = frozenset({"", "~", "null", "Null", "NULL"})
+_PLAIN_BOOL = frozenset({"true", "True", "TRUE", "false", "False", "FALSE"})
+_PLAIN_INT = re.compile(r"[-+]?(?:0|[1-9][0-9]*)")
+_PLAIN_FLOAT = re.compile(
+    r"[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?"
+    r"|[-+]?\.(?:inf|Inf|INF)"
+)
+# PyYAML reads this as a date and writes it back as the same plain text, so a
+# YAML 1.2 reader sees the same string in the old output and in reused text.
+_PLAIN_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def _plain_scalar_issue(node: yaml.ScalarNode) -> str | None:
+    """Why a plain scalar could read differently under YAML 1.2, or None."""
+
+    value, tag = node.value, node.tag
+    if tag == _STR:
+        safe = not is_yaml12_core_non_string(value)
+    elif tag == _NULL:
+        safe = value in _PLAIN_NULL
+    elif tag == _BOOL:
+        safe = value in _PLAIN_BOOL
+    elif tag == _INT:
+        safe = _PLAIN_INT.fullmatch(value) is not None
+    elif tag == _FLOAT:
+        safe = "_" not in value and _PLAIN_FLOAT.fullmatch(value) is not None
+    elif tag == _TIMESTAMP:
+        safe = _PLAIN_DATE.fullmatch(value) is not None
+    else:
+        safe = False
+    if safe:
+        return None
+    return (
+        f"plain scalar {value!r} reads as {tag.rsplit(':', 1)[-1]} under PyYAML "
+        "and may read differently under YAML 1.2"
+    )
+
+
+def _node_reuse_issue(root: yaml.Node) -> str | None:
+    constructor = SafeConstructor()
+    stack: list[yaml.Node] = [root]
+    seen: set[int] = set()
+    while stack:
+        node = stack.pop()
+        if id(node) in seen:
+            return "a node is reached twice (alias)"
+        seen.add(id(node))
+        if isinstance(node, yaml.ScalarNode):
+            if node.style is None:
+                issue = _plain_scalar_issue(node)
+                if issue is not None:
+                    return issue
+        elif isinstance(node, yaml.SequenceNode):
+            stack.extend(node.value)
+        elif isinstance(node, yaml.MappingNode):
+            keys: set[object] = set()
+            for key_node, value_node in node.value:
+                if not isinstance(key_node, yaml.ScalarNode):
+                    return "complex (non-scalar) mapping key"
+                if key_node.tag == _MERGE:
+                    return "merge key (<<)"
+                key = constructor.construct_object(key_node, deep=True)
+                try:
+                    duplicate = key in keys
+                except TypeError:
+                    return "unhashable mapping key"
+                if duplicate:
+                    return f"duplicate mapping key {key!r}"
+                keys.add(key)
+                stack.append(key_node)
+                stack.append(value_node)
+        else:
+            return f"unknown YAML node {type(node).__name__}"
+    return None
+
+
+def yaml12_text_reuse_issue(text: str) -> str | None:
+    """Return why reusing ``text`` verbatim is unsafe, or None when it is safe.
+
+    Text is safe to reuse when PyYAML (which the overlay uses to read it) and a
+    YAML 1.2 core reader such as the rules engine's would read the same value,
+    and when its structure maps onto lines without guessing. This refuses
+    anchors and aliases, explicit tags, merge keys, duplicate mapping keys at
+    any depth, complex (``?`` or non-scalar) keys, more than one document,
+    directives, an explicit document end, characters the two YAML versions
+    treat differently, and plain scalars whose type or value differs between
+    PyYAML and YAML 1.2 (for example ``1e5``, ``yes``, ``0o17`` or ``1_000``).
+    """
+
+    for character, label in _UNSAFE_CHARACTERS:
+        if character in text:
+            return f"text contains a {label} character"
+    try:
+        documents = 0
+        for event in yaml.parse(text, Loader=yaml.SafeLoader):
+            if isinstance(event, yaml.DocumentStartEvent):
+                documents += 1
+                if documents > 1:
+                    return "more than one YAML document"
+                if event.version is not None or event.tags:
+                    return "YAML directive"
+            elif isinstance(event, yaml.DocumentEndEvent):
+                if event.explicit:
+                    return "explicit document end marker"
+            elif isinstance(event, yaml.AliasEvent):
+                return "alias"
+            if isinstance(event, yaml.NodeEvent) and event.anchor is not None:
+                return "anchor"
+            if (
+                isinstance(event, (yaml.ScalarEvent, yaml.CollectionStartEvent))
+                and event.tag is not None
+            ):
+                return "explicit tag"
+        for token in yaml.scan(text, Loader=yaml.SafeLoader):
+            if isinstance(token, yaml.KeyToken):
+                index = token.start_mark.index
+                if text[index : index + 1] == "?" and text[index + 1 : index + 2] in {
+                    "",
+                    " ",
+                    "\n",
+                }:
+                    return "explicit (?) mapping key"
+        root = yaml.compose(text, Loader=yaml.SafeLoader)
+        if root is None:
+            return None
+        return _node_reuse_issue(root)
+    except (yaml.YAMLError, RecursionError, TypeError, ValueError) as exc:
+        return f"text cannot be read as one YAML document ({type(exc).__name__})"
+
+
+def _same_yaml_value(left: object, right: object) -> bool:
+    """Equality that also requires equal types (``1``, ``1.0`` and ``True`` differ)."""
+
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        assert isinstance(right, dict)
+        if len(left) != len(right):
+            return False
+        typed_right = {(type(key), key): value for key, value in right.items()}
+        if len(typed_right) != len(right):
+            return False
+        for key, value in left.items():
+            typed_key = (type(key), key)
+            if typed_key not in typed_right or not _same_yaml_value(
+                value, typed_right[typed_key]
+            ):
+                return False
+        return True
+    if isinstance(left, list):
+        assert isinstance(right, list)
+        return len(left) == len(right) and all(
+            _same_yaml_value(a, b) for a, b in zip(left, right)
+        )
+    if isinstance(left, float) and (math.isnan(left) or math.isnan(right)):
+        return False
+    return left == right
+
+
+def _typed_key(key: object) -> tuple[type, object]:
+    return (type(key), key)
+
+
+def _item_identity(item: object) -> tuple[str, str] | None:
+    """The key the overlay merges a list item by, or None."""
+
+    if isinstance(item, dict):
+        name = item.get("name")
+        if type(name) is str:
+            return ("name", name)
+        output = item.get("output")
+        if type(output) is str and "name" not in item:
+            return ("output", output)
+        return None
+    if type(item) is str:
+        return ("str", item)
+    return None
+
+
+class _OverlayTextDumper(Yaml12SafeDumper):
+    """Yaml12SafeDumper that writes multi-line strings as literal blocks.
+
+    PyYAML falls back to a quoted style whenever a literal block cannot carry
+    the string exactly (trailing spaces, special characters, flow context).
+    """
+
+
+def _represent_overlay_string(dumper: yaml.SafeDumper, value: str) -> yaml.Node:
+    if "\n" in value and not any(ch in value for ch in "\x85  "):
+        return dumper.represent_scalar(_STR, value, style="|")
+    return represent_yaml12_string(dumper, value)
+
+
+_OverlayTextDumper.add_representer(str, _represent_overlay_string)
+
+
+def _shift_lines(
+    lines: list[str],
+    delta: int,
+    *,
+    is_comment: Callable[[int], bool] = lambda index: False,
+) -> list[str] | None:
+    """Move every line ``delta`` columns, or None if content would be cut."""
+
+    if delta == 0:
+        return list(lines)
+    shifted: list[str] = []
+    for index, line in enumerate(lines):
+        if delta > 0:
+            shifted.append(" " * delta + line if line else line)
+            continue
+        prefix = " " * -delta
+        if line.startswith(prefix):
+            shifted.append(line[-delta:])
+        elif not line.strip():
+            # Blank lines carry no indentation a YAML reader uses here.
+            shifted.append("")
+        elif is_comment(index):
+            shifted.append(line.lstrip())
+        else:
+            return None
+    return shifted
+
+
+def _dump_lines(value: object, column: int) -> list[str]:
+    text = yaml.dump(
+        value, Dumper=_OverlayTextDumper, sort_keys=False, allow_unicode=True
+    )
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    shifted = _shift_lines(lines, column)
+    assert shifted is not None  # A non-negative shift never cuts content.
+    return shifted
+
+
+class _Unmappable(Exception):
+    """The model's text cannot be mapped onto lines with confidence."""
+
+
+@dataclass
+class _Entry:
+    """One mapping key or sequence item and the lines it owns."""
+
+    lead: int  # first of the comment lines directly above ``start``
+    start: int  # the key's line, or the item's dash line
+    last: int  # last line holding the entry's content
+    end: int  # exclusive end of the entry's lines
+    column: int  # key column, or dash column
+    key: object
+    node: yaml.Node  # mapping value node, or the item node
+    value: object
+
+
+class _TextDocument:
+    """A YAML text with the line spans of its composed nodes."""
+
+    def __init__(self, text: str) -> None:
+        if any(character in text for character, _ in _UNSAFE_CHARACTERS):
+            raise _Unmappable("text contains characters that shift line numbers")
+        self.text = text
+        lines = text.split("\n")
+        if lines and lines[-1] == "":
+            lines.pop()
+        self.lines = lines
+        self.body_start = 0
+        for event in yaml.parse(text, Loader=yaml.SafeLoader):
+            if isinstance(event, yaml.DocumentStartEvent):
+                if event.explicit:
+                    mark = event.start_mark
+                    rest = (
+                        lines[mark.line][3:].strip() if mark.line < len(lines) else ""
+                    )
+                    if (
+                        mark.column != 0
+                        or not lines[mark.line].startswith("---")
+                        or (rest and not rest.startswith("#"))
+                    ):
+                        raise _Unmappable("content shares the document start line")
+                    self.body_start = mark.line + 1
+                break
+        self.root = yaml.compose(text, Loader=yaml.SafeLoader)
+        self._constructor = SafeConstructor()
+        self._scalar_lines: set[int] = set()
+        self._last_lines: dict[int, int] = {}
+        if self.root is not None:
+            self._index(self.root)
+
+    def value_of(self, node: yaml.Node) -> object:
+        return self._constructor.construct_object(node, deep=True)
+
+    def _inclusive_end(self, mark: yaml.Mark) -> int:
+        if mark.line >= len(self.lines):
+            return len(self.lines) - 1
+        if mark.column == 0 or not self.lines[mark.line][: mark.column].strip():
+            return mark.line - 1
+        return mark.line
+
+    def _index(self, root: yaml.Node) -> None:
+        """Record scalar-covered lines and each node's last content line."""
+
+        order: list[yaml.Node] = []
+        stack = [root]
+        seen: set[int] = set()
+        while stack:
+            node = stack.pop()
+            if id(node) in seen:
+                continue
+            seen.add(id(node))
+            order.append(node)
+            if isinstance(node, yaml.SequenceNode):
+                stack.extend(node.value)
+            elif isinstance(node, yaml.MappingNode):
+                for key_node, value_node in node.value:
+                    stack.append(key_node)
+                    stack.append(value_node)
+        for node in reversed(order):
+            last = -1
+            if isinstance(node, yaml.ScalarNode):
+                if node.start_mark.index != node.end_mark.index:
+                    last = self._inclusive_end(node.end_mark)
+                    self._scalar_lines.update(range(node.start_mark.line, last + 1))
+            else:
+                children = (
+                    node.value
+                    if isinstance(node, yaml.SequenceNode)
+                    else [child for pair in node.value for child in pair]
+                )
+                for child in children:
+                    last = max(last, self._last_lines.get(id(child), -1))
+                if node.flow_style:
+                    last = max(last, self._inclusive_end(node.end_mark))
+            self._last_lines[id(node)] = last
+
+    def last_line(self, node: yaml.Node) -> int:
+        return self._last_lines[id(node)]
+
+    def is_comment(self, index: int) -> bool:
+        return (
+            self.lines[index].lstrip().startswith("#")
+            and index not in self._scalar_lines
+        )
+
+    def is_trivia(self, index: int) -> bool:
+        return not self.lines[index].strip() or self.is_comment(index)
+
+    def _entries(
+        self, starts: list[tuple[int, int, object, yaml.Node]], region: tuple[int, int]
+    ) -> list[_Entry]:
+        lower, upper = region
+        entries: list[_Entry] = []
+        previous_last = lower - 1
+        for start, column, key, node in starts:
+            last = max(start, self.last_line(node))
+            if start <= previous_last or last >= upper:
+                raise _Unmappable("entry lines overlap")
+            if not all(
+                self.is_trivia(index) for index in range(previous_last + 1, start)
+            ):
+                raise _Unmappable("unexpected content between entries")
+            lead = start
+            while lead - 1 > previous_last and self.is_comment(lead - 1):
+                lead -= 1
+            entries.append(_Entry(lead, start, last, last + 1, column, key, node, None))
+            previous_last = last
+        if not all(self.is_trivia(index) for index in range(previous_last + 1, upper)):
+            raise _Unmappable("unexpected content after the last entry")
+        for entry, following in zip(entries, entries[1:]):
+            entry.end = following.lead
+        return entries
+
+    def mapping_entries(
+        self, node: yaml.Node, region: tuple[int, int]
+    ) -> list[_Entry] | None:
+        """Entries of a block mapping whose keys each begin their own line."""
+
+        if not isinstance(node, yaml.MappingNode) or node.flow_style or not node.value:
+            return None
+        column = node.value[0][0].start_mark.column
+        starts: list[tuple[int, int, object, yaml.Node]] = []
+        for key_node, value_node in node.value:
+            mark = key_node.start_mark
+            if mark.column != column or self.lines[mark.line][:column].strip():
+                return None
+            last_key_line = self.last_line(key_node)
+            if last_key_line != mark.line:
+                return None
+            starts.append((mark.line, column, self.value_of(key_node), value_node))
+        try:
+            entries = self._entries(starts, region)
+        except _Unmappable:
+            return None
+        for entry in entries:
+            entry.value = self.value_of(entry.node)
+        return entries
+
+    def sequence_entries(
+        self, node: yaml.Node, region: tuple[int, int]
+    ) -> list[_Entry] | None:
+        """Entries of a block sequence whose items each begin on a dash line."""
+
+        if not isinstance(node, yaml.SequenceNode) or node.flow_style or not node.value:
+            return None
+        column = node.start_mark.column
+        starts: list[tuple[int, int, object, yaml.Node]] = []
+        for item in node.value:
+            mark = item.start_mark
+            if mark.index == item.end_mark.index:
+                return None
+            line = self.lines[mark.line]
+            if (
+                len(line) <= column
+                or line[column] != "-"
+                or line[:column].strip()
+                or mark.column <= column + 1
+                or line[column + 1 : mark.column].strip()
+            ):
+                return None
+            starts.append((mark.line, column, None, item))
+        try:
+            entries = self._entries(starts, region)
+        except _Unmappable:
+            return None
+        for entry in entries:
+            entry.value = self.value_of(entry.node)
+        return entries
+
+
+def _is_empty_flow_sequence_on(doc: _TextDocument, node: yaml.Node, line: int) -> bool:
+    return (
+        isinstance(node, yaml.SequenceNode)
+        and bool(node.flow_style)
+        and not node.value
+        and node.start_mark.line == line
+        and node.end_mark.line == line
+    )
+
+
+class _Renderer:
+    """Builds the merged text from the model's and the preserved texts."""
+
+    def __init__(
+        self, model: _TextDocument | None, preserved: _TextDocument | None
+    ) -> None:
+        self.model = model
+        self.preserved = preserved
+
+    # Preserved text -------------------------------------------------------
+
+    def _preserved_mapping(
+        self, located: tuple[yaml.Node, tuple[int, int]] | None
+    ) -> dict[tuple[type, object], _Entry]:
+        if self.preserved is None or located is None:
+            return {}
+        entries = self.preserved.mapping_entries(*located)
+        if entries is None:
+            return {}
+        by_key: dict[tuple[type, object], _Entry] = {}
+        for entry in entries:
+            by_key.setdefault(_typed_key(entry.key), entry)
+        return by_key
+
+    def _preserved_items(
+        self, located: tuple[yaml.Node, tuple[int, int]] | None
+    ) -> dict[tuple[str, str], _Entry]:
+        if self.preserved is None or located is None:
+            return {}
+        entries = self.preserved.sequence_entries(*located)
+        if entries is None:
+            return {}
+        by_identity: dict[tuple[str, str], _Entry] = {}
+        for entry in entries:
+            identity = _item_identity(entry.value)
+            if identity is not None:
+                by_identity.setdefault(identity, entry)
+        return by_identity
+
+    def _preserved_child(
+        self, entry: _Entry | None
+    ) -> tuple[yaml.Node, tuple[int, int]] | None:
+        if entry is None or entry.node.start_mark.line <= entry.start:
+            return None
+        return (entry.node, (entry.start + 1, entry.last + 1))
+
+    def _preserved_slice(self, entry: _Entry, column: int) -> list[str] | None:
+        """The preserved entry's own lines moved to ``column``, or None."""
+
+        assert self.preserved is not None
+        preserved = self.preserved
+        lines = preserved.lines[entry.lead : entry.last + 1]
+        standalone = _shift_lines(
+            lines,
+            -entry.column,
+            is_comment=lambda index: preserved.is_comment(entry.lead + index),
+        )
+        if standalone is None:
+            return None
+        if yaml12_text_reuse_issue("\n".join(standalone) + "\n") is not None:
+            return None
+        return _shift_lines(standalone, column)
+
+    # Model text -----------------------------------------------------------
+
+    def container(
+        self,
+        node: yaml.Node,
+        region: tuple[int, int],
+        target: object,
+        value: object,
+        preserved: tuple[yaml.Node, tuple[int, int]] | None,
+    ) -> list[str] | None:
+        assert self.model is not None
+        if _same_yaml_value(target, value):
+            return self.model.lines[region[0] : region[1]]
+        if isinstance(target, dict) and isinstance(value, dict):
+            return self.mapping(node, region, target, preserved)
+        if isinstance(target, list) and isinstance(value, list):
+            return self.sequence(node, region, target, preserved)
+        return None
+
+    def mapping(
+        self,
+        node: yaml.Node,
+        region: tuple[int, int],
+        target: dict,
+        preserved: tuple[yaml.Node, tuple[int, int]] | None,
+    ) -> list[str] | None:
+        assert self.model is not None
+        lines = self.model.lines
+        entries = self.model.mapping_entries(node, region)
+        if entries is None:
+            return None
+        by_key: dict[tuple[type, object], _Entry] = {}
+        for entry in entries:
+            if _typed_key(entry.key) in by_key:
+                return None
+            by_key[_typed_key(entry.key)] = entry
+        preserved_entries = self._preserved_mapping(preserved)
+        targets = {_typed_key(key): (key, value) for key, value in target.items()}
+        column = entries[0].column
+        out = lines[region[0] : entries[0].lead]
+        # Keys keep the model's order (the overlay only reassigns, pops or
+        # appends keys); keys the overlay added follow the model's last key.
+        for entry in entries:
+            if _typed_key(entry.key) not in targets:
+                # The overlay dropped this key (an emptied list). Its lines
+                # go; the comment and blank lines around them stay.
+                out.extend(lines[entry.lead : entry.start])
+                out.extend(lines[entry.last + 1 : entry.end])
+                continue
+            key, target_value = targets[_typed_key(entry.key)]
+            if _same_yaml_value(target_value, entry.value):
+                out.extend(lines[entry.lead : entry.end])
+            else:
+                out.extend(
+                    self.changed_entry(
+                        entry,
+                        key,
+                        target_value,
+                        preserved_entries.get(_typed_key(key)),
+                    )
+                )
+        for typed_key, (key, target_value) in targets.items():
+            if typed_key not in by_key:
+                out.extend(
+                    self.new_entry(
+                        key,
+                        target_value,
+                        column,
+                        preserved_entries.get(typed_key),
+                    )
+                )
+        out.extend(lines[entries[-1].last + 1 : region[1]])
+        return out
+
+    def changed_entry(
+        self,
+        entry: _Entry,
+        key: object,
+        target_value: object,
+        preserved_entry: _Entry | None,
+    ) -> list[str]:
+        assert self.model is not None
+        lines = self.model.lines
+        tail = lines[entry.last + 1 : entry.end]
+        preserved_child = self._preserved_child(preserved_entry)
+        if entry.node.start_mark.line > entry.start:
+            # The value begins below its key, so the key line holds only the
+            # key and perhaps a comment; keep that line and rebuild the value.
+            rendered = self.container(
+                entry.node,
+                (entry.start + 1, entry.last + 1),
+                target_value,
+                entry.value,
+                preserved_child,
+            )
+            if rendered is not None:
+                return lines[entry.lead : entry.start + 1] + rendered + tail
+        elif (
+            isinstance(target_value, list)
+            and target_value
+            and _is_empty_flow_sequence_on(self.model, entry.node, entry.start)
+        ):
+            key_line = lines[entry.start]
+            head = key_line[: entry.node.start_mark.column].rstrip()
+            rest = key_line[entry.node.end_mark.column :]
+            if not rest.strip() or rest.lstrip().startswith("#"):
+                items = self.items(
+                    None,
+                    target_value,
+                    entry.column + self._preserved_offset(preserved_entry),
+                    preserved_child,
+                )
+                if items is not None:
+                    return (
+                        lines[entry.lead : entry.start] + [head + rest] + items + tail
+                    )
+        return (
+            lines[entry.lead : entry.start]
+            + _dump_lines({key: target_value}, entry.column)
+            + tail
+        )
+
+    def new_entry(
+        self,
+        key: object,
+        target_value: object,
+        column: int,
+        preserved_entry: _Entry | None,
+    ) -> list[str]:
+        if preserved_entry is not None and _same_yaml_value(
+            target_value, preserved_entry.value
+        ):
+            moved = self._preserved_slice(preserved_entry, column)
+            if moved is not None:
+                return moved
+        if isinstance(target_value, list) and target_value:
+            key_lines = _dump_lines({key: 0}, column)
+            if len(key_lines) == 1 and key_lines[0].endswith(": 0"):
+                items = self.items(
+                    None,
+                    target_value,
+                    column + self._preserved_offset(preserved_entry),
+                    self._preserved_child(preserved_entry),
+                )
+                if items is not None:
+                    return [key_lines[0][: -len(" 0")]] + items
+        return _dump_lines({key: target_value}, column)
+
+    def _preserved_offset(self, preserved_entry: _Entry | None) -> int:
+        """Dash indentation under a key: the preserved text's, else two."""
+
+        if (
+            preserved_entry is not None
+            and isinstance(preserved_entry.node, yaml.SequenceNode)
+            and not preserved_entry.node.flow_style
+        ):
+            offset = preserved_entry.node.start_mark.column - preserved_entry.column
+            if offset >= 0:
+                return offset
+        return 2
+
+    def sequence(
+        self,
+        node: yaml.Node,
+        region: tuple[int, int],
+        target: list,
+        preserved: tuple[yaml.Node, tuple[int, int]] | None,
+    ) -> list[str] | None:
+        assert self.model is not None
+        entries = self.model.sequence_entries(node, region)
+        if entries is None:
+            return None
+        model_items: dict[tuple[str, str], _Entry] = {}
+        for entry in entries:
+            identity = _item_identity(entry.value)
+            if identity is None or identity in model_items:
+                return None
+            model_items[identity] = entry
+        items = self.items(model_items, target, entries[0].column, preserved)
+        if items is None:
+            return None
+        lines = self.model.lines
+        return (
+            lines[region[0] : entries[0].lead]
+            + items
+            + lines[entries[-1].last + 1 : region[1]]
+        )
+
+    def items(
+        self,
+        model_items: dict[tuple[str, str], _Entry] | None,
+        target: list,
+        column: int,
+        preserved: tuple[yaml.Node, tuple[int, int]] | None,
+    ) -> list[str] | None:
+        preserved_items = self._preserved_items(preserved)
+        out: list[str] = []
+        seen: set[tuple[str, str]] = set()
+        for item in target:
+            identity = _item_identity(item)
+            if identity is None or identity in seen:
+                return None
+            seen.add(identity)
+            entry = (model_items or {}).get(identity)
+            if entry is not None and _same_yaml_value(item, entry.value):
+                assert self.model is not None
+                out.extend(self.model.lines[entry.lead : entry.end])
+                continue
+            kept = preserved_items.get(identity)
+            if kept is not None and _same_yaml_value(item, kept.value):
+                moved = self._preserved_slice(kept, column)
+                if moved is not None:
+                    out.extend(moved)
+                    continue
+            out.extend(_dump_lines([item], column))
+        return out
+
+    # Documents ------------------------------------------------------------
+
+    def document(self, target: object) -> list[str] | None:
+        preserved_root = None
+        if self.preserved is not None and self.preserved.root is not None:
+            preserved_root = (
+                self.preserved.root,
+                (self.preserved.body_start, len(self.preserved.lines)),
+            )
+        model = self.model
+        if model is None or model.root is None:
+            # Nothing of the model's to keep but comment lines, if any.
+            head = model.lines if model is not None else []
+            if isinstance(target, list) and target:
+                items = self.items(None, target, 0, preserved_root)
+                return None if items is None else head + items
+            if isinstance(target, dict) and target:
+                preserved_entries = self._preserved_mapping(preserved_root)
+                out = list(head)
+                for key, target_value in target.items():
+                    out.extend(
+                        self.new_entry(
+                            key,
+                            target_value,
+                            0,
+                            preserved_entries.get(_typed_key(key)),
+                        )
+                    )
+                return out
+            return None
+        root = model.root
+        start = model.body_start
+        region = (start, len(model.lines))
+        if (
+            isinstance(target, list)
+            and target
+            and isinstance(root, yaml.SequenceNode)
+            and _is_empty_flow_sequence_on(model, root, root.start_mark.line)
+        ):
+            line = root.start_mark.line
+            if model.lines[line].strip() != "[]":
+                return None
+            items = self.items(None, target, 0, preserved_root)
+            if items is None:
+                return None
+            return model.lines[:line] + items + model.lines[line + 1 :]
+        rendered = self.container(
+            root, region, target, model.value_of(root), preserved_root
+        )
+        if rendered is None:
+            return None
+        return model.lines[:start] + rendered
+
+
+def render_repair_overlay_yaml_with_reason(
+    value: object,
+    *,
+    generated_text: str | None,
+    preserved_text: str | None,
+) -> tuple[str, str | None]:
+    """Return the overlay's text for ``value`` and why it fell back, if it did.
+
+    ``generated_text`` is what the model wrote for this file (None when it
+    wrote no file); ``preserved_text`` is the preserved candidate's text for
+    the same file, used only for the text of restored items.
+    """
+
+    fallback = safe_dump_yaml(value, sort_keys=False, allow_unicode=True)
+    try:
+        model: _TextDocument | None = None
+        if generated_text is not None:
+            issue = yaml12_text_reuse_issue(generated_text)
+            if issue is not None:
+                return fallback, f"generated text: {issue}"
+            model = _TextDocument(generated_text)
+            if model.root is not None and _same_yaml_value(
+                model.value_of(model.root), value
+            ):
+                text = generated_text
+            else:
+                text = None
+        else:
+            text = None
+        if text is None:
+            preserved: _TextDocument | None = None
+            if (
+                preserved_text is not None
+                and yaml12_text_reuse_issue(preserved_text) is None
+            ):
+                try:
+                    preserved = _TextDocument(preserved_text)
+                except (_Unmappable, yaml.YAMLError):
+                    preserved = None
+            lines = _Renderer(model, preserved).document(value)
+            if lines is None:
+                return fallback, "generated text does not map onto lines"
+            text = "\n".join(lines) + "\n"
+        loaded = yaml.safe_load(text)
+    except Exception as exc:
+        # Fail closed: any failure here keeps the overlay's previous output.
+        return fallback, f"text overlay failed ({type(exc).__name__})"
+    if not _same_yaml_value(loaded, value):
+        return fallback, "overlay text does not load to the merged value"
+    issue = yaml12_text_reuse_issue(text)
+    if issue is not None:
+        return fallback, f"overlay text: {issue}"
+    return text, None
+
+
+def render_repair_overlay_yaml(
+    value: object,
+    *,
+    generated_text: str | None,
+    preserved_text: str | None,
+) -> str:
+    """Return text that loads to ``value`` and keeps the model's YAML text."""
+
+    return render_repair_overlay_yaml_with_reason(
+        value, generated_text=generated_text, preserved_text=preserved_text
+    )[0]
