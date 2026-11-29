@@ -199,6 +199,7 @@ from .policyengine_runtime import (
 )
 from .pricing import estimate_anthropic_refusal_cost_usd, estimate_usage_cost_usd
 from .proof_validator import find_interpretation_yaml_issues
+from .repair_overlay_text import render_repair_overlay_yaml
 from .source_completeness import (
     _deferral_anchor_bases,
     _rulespec_target_base,
@@ -20784,8 +20785,15 @@ def _overlay_validation_retry_candidate(
     artifact_root: Path,
     candidate: ValidationRetryCandidate,
     target_ref_prefix: str | None = None,
+    keep_generated_text: bool = True,
 ) -> tuple[str, ...]:
-    """Overlay partial repair output onto its integrity-bound prior candidate."""
+    """Overlay partial repair output onto its integrity-bound prior candidate.
+
+    The merged files keep the model's YAML text where the overlay changed
+    nothing (see ``repair_overlay_text``). ``keep_generated_text=False`` writes
+    the full ``safe_dump_yaml`` dump instead, the bytes that registered
+    reviewed repair patches were reviewed against.
+    """
 
     try:
         preserved_interpretation_issues = find_interpretation_yaml_issues(
@@ -21015,11 +21023,15 @@ def _overlay_validation_retry_candidate(
 
     test_file = _rulespec_test_path(rulespec_file)
     merged_test_payload: object | None = None
+    generated_tests_text: str | None = None
     if candidate.tests is not None:
         try:
+            generated_tests_text = (
+                test_file.read_text(encoding="utf-8") if test_file.exists() else None
+            )
             generated_tests = (
-                yaml.safe_load(test_file.read_text(encoding="utf-8"))
-                if test_file.exists()
+                yaml.safe_load(generated_tests_text)
+                if generated_tests_text is not None
                 else []
             )
             preserved_tests = yaml.safe_load(candidate.tests)
@@ -21085,16 +21097,37 @@ def _overlay_validation_retry_candidate(
                 + ", ".join(f"`{name}`" for name in referenced_removed_inputs)
             )
 
+    # Keep the model's text (comments, block scalars) for every part the
+    # overlay left unchanged; the renderer falls back to the full dump below
+    # whenever text reuse is not provably equivalent for PyYAML and YAML 1.2.
     if merged_test_payload is not None:
         _write_eval_artifact_text(
             test_file,
-            safe_dump_yaml(merged_test_payload, sort_keys=False, allow_unicode=True),
+            (
+                render_repair_overlay_yaml(
+                    merged_test_payload,
+                    generated_text=generated_tests_text,
+                    preserved_text=candidate.tests,
+                )
+                if keep_generated_text
+                else safe_dump_yaml(
+                    merged_test_payload, sort_keys=False, allow_unicode=True
+                )
+            ),
             artifact_root,
         )
 
     _write_eval_artifact_text(
         rulespec_file,
-        safe_dump_yaml(generated, sort_keys=False, allow_unicode=True),
+        (
+            render_repair_overlay_yaml(
+                generated,
+                generated_text=generated_content,
+                preserved_text=candidate.rulespec,
+            )
+            if keep_generated_text
+            else safe_dump_yaml(generated, sort_keys=False, allow_unicode=True)
+        ),
         artifact_root,
     )
     return tuple(repairs)
