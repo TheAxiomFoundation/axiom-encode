@@ -89,24 +89,36 @@ ligature spelling of either name, and CPython never imports it.
   check. A symlink by either name above the root must resolve.
 - The interpreter must sit directly in the runtime's `bin/`, and every entry
   in `bin/` must be a regular file. On Linux and on some macOS builds, such as
-  CPython 3.13.9 and 3.14.0, path configuration searches for the standard
-  library from the interpreter's directory upward, so a `bin/lib/python3.X`
-  tree moves `sys.prefix`. With the interpreter in `bin/`, no directory sits
-  between it and the runtime root where such a tree could hide.
+  the uv / python-build-standalone macOS builds of CPython 3.13.9 and 3.14.0,
+  path configuration searches for the standard library from the interpreter's
+  directory upward, so a `bin/lib/python3.X` tree moves `sys.prefix`. With the
+  interpreter in `bin/`, no directory sits between it and the runtime root
+  where such a tree could hide.
 - No entry named `Modules`, in any case, file or directory, may sit directly
   in the runtime root, `bin/`, `lib/`, or `lib64/`. Path configuration takes
   `Modules/Setup.local` as the mark of a build tree in the directory it treats
-  as the interpreter's. On Linux and on the macOS 3.13.9 and 3.14.0 builds,
-  it uses `bin/`. macOS builds that derive the directory from libpython's
-  location, such as 3.13.13 and 3.14.4, use the runtime root. The marker
-  moves `sys.prefix` to the build's configured prefix and puts that prefix's
-  `lib/python3XY.zip` first on `sys.path`. CPython 3.14.7 no longer reads it.
+  as the interpreter's. On Linux and on the uv / python-build-standalone
+  macOS builds of 3.13.9 and 3.14.0, it uses `bin/`. macOS builds that derive
+  the directory from libpython's location, such as the uv /
+  python-build-standalone macOS builds of 3.13.13 and 3.14.4, use the runtime
+  root. The marker moves `sys.prefix` to the build's configured prefix and
+  puts that prefix's `lib/python3XY.zip` first on `sys.path`. CPython 3.14.7
+  no longer reads it (gh-151544).
 - No entry named `lib` or `lib64`, in any case, may sit directly in the
-  runtime's `lib/` or `lib64/`. CPython 3.14.0 starts its prefix search in
-  libpython's own directory, `lib/`, so `lib/lib/python314.zip` or
-  `lib/lib/python3.14/os.py` moves `sys.prefix` to `lib/`. The 3.13.9
-  getpath code holds the same branch, but on the 3.13.9 macOS build a
-  `lib/lib` plant leaves `sys.prefix` alone.
+  runtime's `lib/` or `lib64/`. The uv / python-build-standalone macOS build
+  of CPython 3.14.0 starts its prefix search in libpython's own directory,
+  `lib/`, so `lib/lib/python314.zip` or `lib/lib/python3.14/os.py` moves
+  `sys.prefix` to `lib/`. The 3.13.9 getpath code holds the same branch, but
+  on the uv / python-build-standalone 3.13.9 macOS build a `lib/lib` plant
+  leaves `sys.prefix` alone.
+
+Where a build reads these markers follows from how the build was made, not
+from its CPython version. CPython's `Modules/getpath.py` and
+`Modules/getpath.c` are the same in 3.13.9 and 3.13.13, and the same in 3.14.0
+and 3.14.4, yet those builds read the markers in different directories, so
+moving to a later patch release does not by itself remove a form. No check
+has yet isolated the build setting that decides it. The 3.14.7 change is the
+one in CPython itself: its getpath no longer reads `Modules/Setup.local`.
 
 `scripts/provision_verification_supervisor.py` purges these forms, in any
 case, from the runtime it builds, and refuses an interpreter that sits at the
@@ -135,7 +147,8 @@ when the bootstrap imports the module. Planting one needs write access to the
 root-owned runtime or to the source prefix the provisioner copied it from,
 which already allows any other change. A pinned digest of the whole runtime
 tree, names and bytes, checked before exec would close all five; the
-supervisor does not check one yet.
+supervisor does not check one yet
+([#2378](https://github.com/TheAxiomFoundation/axiom-encode/issues/2378)).
 
 ## Protected trust roots
 

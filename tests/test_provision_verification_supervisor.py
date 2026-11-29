@@ -425,10 +425,11 @@ def test_stage_runtime_tree_purges_stdlib_zip_slot_in_any_form(
 def test_stage_runtime_tree_purges_path_configuration_markers(
     tmp_path: Path, root_marker: str, library_marker: str
 ) -> None:
-    """macOS builds such as CPython 3.13.13 take the prefix root as the
-    interpreter's directory and read Modules/Setup.local there as a build
-    tree; 3.14.0 starts its prefix search in lib/, where lib/lib moves
-    sys.prefix. The real Setup.local under config-*/ stays."""
+    """macOS builds such as the uv / python-build-standalone 3.13.13 build
+    take the prefix root as the interpreter's directory and read
+    Modules/Setup.local there as a build tree; that project's 3.14.0 build
+    starts its prefix search in lib/, where lib/lib moves sys.prefix. The
+    real Setup.local under config-*/ stays."""
     version = f"python{sys.version_info.major}.{sys.version_info.minor}"
     source = _fake_source_prefix(tmp_path)
     for relative in (
