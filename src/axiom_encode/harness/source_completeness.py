@@ -69,6 +69,7 @@ from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
 from axiom_encode.harness.manual_locator_metadata import (
     MANUAL_CONTENTS_HEADINGS,
     MANUAL_SECTION_CAPTIONS,
+    MANUAL_SECTION_TITLES,
     MISSOURI_FOOD_STAMP_BLOCK_SECTIONS,
     OREGON_OPEN_REVISION_CAPTIONS,
     REVIEWED_MANUAL_COMPOSITIONS,
@@ -18535,6 +18536,110 @@ def _us_manual_page_role_spans(
     )
 
 
+# ---------------------------------------------------------------------------
+# US manuals with a recorded section list: a number that cites a sibling
+# section, and the label of a chart of a section.
+#
+# Georgia's SNAP manual cites a sibling section by its number and title
+# (`Refer to 3110 Expedited Application Processing .`, `( 3325 Enumeration )`)
+# and numbers each chart by its section (`Chart 3405.1`). The numeric gates
+# read one unit and its citation path, not the corpus, so the sections of the
+# manual come from `MANUAL_SECTION_TITLES`. Both rules are positive shapes,
+# apply only to a unit of a recorded manual and blank only the number or the
+# label. A manual, a number or a title that is not recorded keeps its demand.
+#
+# A section reference is a recorded section number that is directly followed,
+# on its line, by the recorded title of that same section, word for word and
+# with the same capitals. A title of one word must also be closed by `.`, `,`,
+# `;`, `)` or the end of the line. The number touches no word, number, decimal
+# point, comma, slash, `#`, `%`, dash or currency or arithmetic sign; across
+# spaces no number and no such sign stands before it; it is not the right
+# operand of a multiplication (`3 x 3110 ...`); and its line is not a row of a
+# quantity table. A number without its title (`income below 3110`,
+# `3110 or less`), with the title of another section, or with a longer or
+# differently spelled title keeps its demand.
+_US_MANUAL_SECTION_NUMBER = re.compile(
+    rf"{_US_MANUAL_LABEL_START}(?P<number>\d{{3,5}}){_US_MANUAL_LABEL_END}"
+)
+_US_MANUAL_SECTION_NUMBER_BOUND_BEFORE = re.compile(
+    r"(?:[\w$¢£¥€₹₩.,/+=×÷*#%\u2010-\u2015\u2212-]"
+    r"|[0-9$¢£¥€₹₩+=×÷*/\u2010-\u2015\u2212-][ \t\u00a0]+"
+    r"|[0-9][ \t\u00a0]*[xX][ \t\u00a0]+)\Z"
+)
+_US_MANUAL_ONE_WORD_TITLE_CLOSE = re.compile(r"[ \t\u00a0]*(?:[.,;)](?!\d)|\r?\n|\Z)")
+# A chart label is `Chart` or `CHART`, the number of a recorded section of the
+# same manual (the unit's own or a sibling), a decimal point and a chart
+# number from 1 to 99 without a leading zero. A label before a quantity word
+# (`Chart 3405.1 percent`) keeps its demand, and so does the same number
+# without the word `Chart`.
+_US_MANUAL_CHART_LABEL = re.compile(
+    r"(?<![A-Za-z0-9])(?:Chart|CHART)[ \t\u00a0]+"
+    r"(?P<label>(?P<section>\d{3,5})\.[1-9]\d?)"
+    rf"{_US_MANUAL_LABEL_END}(?![ \t\u00a0]+{_US_MANUAL_QUANTITY_WORD})"
+)
+
+
+def _us_manual_recorded_sections(corpus_citation_path: str) -> Mapping[str, str]:
+    """The recorded `number: title` sections of the unit's manual, else none."""
+
+    if not _is_us_manual_citation_path(corpus_citation_path):
+        return {}
+    for namespace, sections in MANUAL_SECTION_TITLES.items():
+        if corpus_citation_path.startswith(namespace + "/"):
+            return sections
+    return {}
+
+
+@functools.lru_cache(maxsize=512)
+def _us_manual_section_title_follows(title: str) -> re.Pattern[str]:
+    """The title after its number: the same words, on one line."""
+
+    return re.compile(
+        r"[ \t\u00a0]+"
+        + r"[ \t\u00a0]+".join(re.escape(word) for word in title.split())
+        + r"(?![\w/&'’-])"
+    )
+
+
+def _us_manual_section_reference_spans(
+    text: str, *, corpus_citation_path: str
+) -> tuple[tuple[int, int], ...]:
+    """Sibling-section numbers before their title, and section chart labels."""
+
+    sections = _us_manual_recorded_sections(corpus_citation_path)
+    if not sections:
+        return ()
+    spans = [
+        chart.span("label")
+        for chart in _US_MANUAL_CHART_LABEL.finditer(text)
+        if chart["section"] in sections
+    ]
+    quantity_lines: frozenset[int] | None = None
+    for candidate in _US_MANUAL_SECTION_NUMBER.finditer(text):
+        title = sections.get(candidate["number"])
+        if title is None:
+            continue
+        start, end = candidate.span("number")
+        followed = _us_manual_section_title_follows(title).match(text, end)
+        if (
+            followed is None
+            or _US_MANUAL_SECTION_NUMBER_BOUND_BEFORE.search(
+                text, max(0, start - 64), start
+            )
+            or (
+                len(title.split()) == 1
+                and not _US_MANUAL_ONE_WORD_TITLE_CLOSE.match(text, followed.end())
+            )
+        ):
+            continue
+        if quantity_lines is None:
+            quantity_lines = _manual_quantity_line_starts(text)
+        if text.rfind("\n", 0, start) + 1 in quantity_lines:
+            continue
+        spans.append((start, end))
+    return tuple(spans)
+
+
 def _corroborated_form_output_label_spans(
     source_text: str,
 ) -> tuple[tuple[int, int], ...]:
@@ -19086,6 +19191,12 @@ def authoritative_numeric_recall_text(
     source_text = mask(
         source_text,
         _us_manual_page_role_spans(
+            source_text, corpus_citation_path=corpus_citation_path
+        ),
+    )
+    source_text = mask(
+        source_text,
+        _us_manual_section_reference_spans(
             source_text, corpus_citation_path=corpus_citation_path
         ),
     )
