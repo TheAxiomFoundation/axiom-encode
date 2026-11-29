@@ -14,11 +14,15 @@ keeping the model's own text for every part the overlay left unchanged:
   directly above them; removed entries lose their text and those comments;
   restored items reuse the preserved candidate's own text, re-indented; any
   other new or changed part is serialized with a literal-block dumper.
-- A restored list item brings the preserved comment lines directly above it.
-  A restored mapping key (such as a whole ``inputs:`` the model left out)
-  brings them only when the model's text holds no comment of its own: lines
-  above a top-level key often hold notes about the whole module, and a model
-  that writes comments has chosen which of those notes to keep.
+- A restored list item brings the preserved comment lines directly above it,
+  unless the model's text (or an item restored earlier) already holds that
+  block. Lines above the first preserved item, and above a restored mapping
+  key (such as a whole ``inputs:`` the model left out), often head the whole
+  list or module (a file header, a note on every input), so they come only
+  when the model's text holds no comment of its own: a model that writes
+  comments has chosen which of those notes to keep. A restored first item's
+  lines go back at the top of the list, not above the item, which the overlay
+  appends at the end.
 
 The result must load (``yaml.safe_load``) to a value strictly equal to the
 merged value, and must hold nothing a YAML 1.2 reader could read differently
@@ -630,6 +634,41 @@ class _Renderer:
         # keep, and a restored mapping key does not bring back the preserved
         # comment lines above it.
         self.model_has_comment = model is not None and _text_has_comment(model.text)
+        self._model_lines = (
+            [line.strip() for line in model.lines] if model is not None else []
+        )
+        # Comment blocks this render has already written above restored items.
+        self._emitted_leads: list[list[str]] = []
+
+    # Restored comment blocks ----------------------------------------------
+
+    def _lead_block(self, entry: _Entry) -> list[str]:
+        """The comment lines directly above a preserved entry, stripped."""
+
+        assert self.preserved is not None
+        return [line.strip() for line in self.preserved.lines[entry.lead : entry.start]]
+
+    def _holds_block(self, block: list[str]) -> bool:
+        """Whether the model's text or this render already holds ``block``."""
+
+        if block in self._emitted_leads:
+            return True
+        size = len(block)
+        return any(
+            self._model_lines[index : index + size] == block
+            for index in range(len(self._model_lines) - size + 1)
+        )
+
+    def _preserved_lead(self, entry: _Entry, column: int) -> list[str] | None:
+        """The comment lines above a preserved entry, moved to ``column``."""
+
+        assert self.preserved is not None
+        standalone = _shift_lines(
+            self.preserved.lines[entry.lead : entry.start],
+            -entry.column,
+            is_comment=lambda index: True,
+        )
+        return None if standalone is None else _shift_lines(standalone, column)
 
     # Preserved text -------------------------------------------------------
 
@@ -648,18 +687,20 @@ class _Renderer:
 
     def _preserved_items(
         self, located: tuple[yaml.Node, tuple[int, int]] | None
-    ) -> dict[tuple[str, str], _Entry]:
+    ) -> tuple[dict[tuple[str, str], _Entry], _Entry | None]:
+        """The preserved list's items by identity, and its first item."""
+
         if self.preserved is None or located is None:
-            return {}
+            return {}, None
         entries = self.preserved.sequence_entries(*located)
         if entries is None:
-            return {}
+            return {}, None
         by_identity: dict[tuple[str, str], _Entry] = {}
         for entry in entries:
             identity = _item_identity(entry.value)
             if identity is not None:
                 by_identity.setdefault(identity, entry)
-        return by_identity
+        return by_identity, entries[0]
 
     def _preserved_child(
         self, entry: _Entry | None
@@ -888,7 +929,8 @@ class _Renderer:
         column: int,
         preserved: tuple[yaml.Node, tuple[int, int]] | None,
     ) -> list[str] | None:
-        preserved_items = self._preserved_items(preserved)
+        preserved_items, head = self._preserved_items(preserved)
+        header: list[str] = []
         out: list[str] = []
         seen: set[tuple[str, str]] = set()
         for item in target:
@@ -903,12 +945,46 @@ class _Renderer:
                 continue
             kept = preserved_items.get(identity)
             if kept is not None and _same_yaml_value(item, kept.value):
-                moved = self._preserved_slice(kept, column)
+                moved = self._restored_item(kept, column, heads_list=kept is head)
                 if moved is not None:
-                    out.extend(moved)
+                    lead, lines = moved
+                    header.extend(lead)
+                    out.extend(lines)
                     continue
             out.extend(_dump_lines([item], column))
-        return out
+        return header + out
+
+    def _restored_item(
+        self, kept: _Entry, column: int, *, heads_list: bool
+    ) -> tuple[list[str], list[str]] | None:
+        """A restored item's text and the lines it puts at the list's top.
+
+        The comment lines directly above a preserved item come with it unless
+        the model's text or this render already holds that block. Above the
+        first preserved item they often head the whole list (a file header,
+        or a note on every item), so they come only to a model that wrote no
+        comment, and go back at the top of the list rather than above the
+        restored item, which the overlay appends at the end.
+        """
+
+        block = self._lead_block(kept)
+        keep_lead = bool(block) and not self._holds_block(block)
+        if heads_list and self.model_has_comment:
+            keep_lead = False
+        lines = self._preserved_slice(
+            kept, column, with_lead=keep_lead and not heads_list
+        )
+        if lines is None:
+            return None
+        lead: list[str] = []
+        if keep_lead and heads_list:
+            moved_lead = self._preserved_lead(kept, column)
+            if moved_lead is None:
+                return None
+            lead = moved_lead
+        if keep_lead:
+            self._emitted_leads.append(block)
+        return lead, lines
 
     # Documents ------------------------------------------------------------
 
