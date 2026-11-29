@@ -55,9 +55,9 @@ _UNSAFE_CHARACTERS = (
     ("\t", "tab"),
     ("\r", "carriage return"),
     ("\x85", "next-line (NEL)"),
-    (" ", "line separator"),
-    (" ", "paragraph separator"),
-    ("﻿", "byte order mark"),
+    ("\u2028", "line separator"),
+    ("\u2029", "paragraph separator"),
+    ("\ufeff", "byte order mark"),
 )
 # Plain spellings whose PyYAML type and value a YAML 1.2 core reader shares.
 _PLAIN_NULL = frozenset({"", "~", "null", "Null", "NULL"})
@@ -248,7 +248,7 @@ class _OverlayTextDumper(Yaml12SafeDumper):
 
 
 def _represent_overlay_string(dumper: yaml.SafeDumper, value: str) -> yaml.Node:
-    if "\n" in value and not any(ch in value for ch in "\x85  "):
+    if "\n" in value and not any(ch in value for ch in "\x85\u2028\u2029"):
         return dumper.represent_scalar(_STR, value, style="|")
     return represent_yaml12_string(dumper, value)
 
