@@ -39,8 +39,10 @@ Verified against `main` at `eb98f8d7` (after #2194).
   `cmd_promote_reviewed_candidate` (`revalidate_admission` before validation and
   before signing), and in `scripts/prepare_reviewed_pr_promotion.py
   verify-publication` before publication. Under the owner-dispatch basis now in
-  force, each recheck compares the dispatching owner, the PR base and `main`,
-  and reads the `CHANGES_REQUESTED` veto live; it has no approval to compare.
+  force, each recheck verifies the protected run, the enrolled dispatcher, and
+  the candidate PR and its exact head. It compares the PR base with the
+  provisioned base and live `main` and rechecks the live `CHANGES_REQUESTED`
+  veto. The admission has no approving review to compare.
 - **The preflight runs inside the gated job**: `prepare_reviewed_pr_promotion.py
   prepare` is a step of job `encode` in `targeted-signed-reencode.yml`, which
   holds `environment: production-signing`.
@@ -258,8 +260,9 @@ reads. The manifest still omits the signing attempt.
 
 ### Known limits
 
-- A v5-lane PR is `not_applicable` on the strength of CI and scope. Neither
-  this guard nor, since #2301, admission checks an approving review of it
+- A v5-lane PR is `not_applicable` on the strength of CI and scope. The guard
+  checks no approving review for this lane. Since #2301 admission requires
+  none, and an outstanding `CHANGES_REQUESTED` review still refuses admission
   (section 10, question 12).
 - An infrastructure, ledger, ProgramSpec or tooling PR has no lane and gets
   `fail`. Once the check is required, every such PR is blocked until a lane
@@ -858,7 +861,7 @@ signed approval (option c in §3) or a separate approver account.
 | 9 | A fork PR, a stale PR and a PR with more than 256 changed manifests get `fail`, not `not_applicable`. Is that acceptable for a required check? | Yes for forks and stale heads (`strict` already requires an up-to-date head). Decide the bound before a bulk manifest migration |
 | 10 | Should a `CHANGES_REQUESTED` from an outside account block? | No (step 7); it differs from today's admission rule |
 | 11 | `candidate.head_sha` is bound to the PR's commits, so a rebase needs a new signing run. Acceptable? | Yes: the binding is worth more than rebase support |
-| 12 | The v5 lane is `not_applicable` on scope plus this PR's green CI, with no approving-review check. Enough? | Open. Since #2301 admission checks no approving review before signing (step 3) |
+| 12 | The v5 lane is `not_applicable` on scope plus this PR's green CI, with no approving-review check. Enough? | Open. Since #2301 admission requires no approving review before signing (step 3) |
 | 13 | A signed v5 PR that also changes a receipt, pin, ledger or test (rulespec-us#1470) has no lane. Widen the v5 lane, or split such PRs? | Split, or give the extra files the lane of question 0 |
 | 14 | Add `run_attempt` to `attestation_scope`? | Yes, in the change that defines the v6 writer |
 | 15 | The approver may not be the author or committer of any commit, so the approver cannot click "Update branch". Acceptable? | Yes for the pilot |

@@ -10,9 +10,9 @@ activation condition.
 Nobody may store the guard App key or set `MERGE_GUARD_RUNNER_ENABLED`, shadow
 mode included, until Max chooses a mechanism and complement, maintainers
 implement them, a fresh independent review verifies the whole key-exposure set
-(§6), and each of those two steps has its own authorization (the guard
-design's activation checklist). Checklist step 1 of the guard design on `main`
-now carries this precondition.
+(§6), and each of those two steps has its own authorization. The guard
+design's activation checklist states these preconditions in its opening and
+in steps 1 and 2.
 
 **Present exposure, independent of the guard (R3):** two keys stored today
 have the selection gap this document describes. §5 "Now" lists mitigations
