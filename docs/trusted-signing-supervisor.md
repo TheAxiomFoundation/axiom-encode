@@ -54,7 +54,11 @@ with it and no others: its other case, U+017F LATIN SMALL LETTER LONG S for
 spelled `MODULES`, or one spelled with U+017F for the final `s`, and the
 supervisor refuses both. The same file system reads U+00DF and U+1E9E as
 `ss` and ligatures such as U+FB06 as `st`; no name that path configuration
-opens contains those letter pairs.
+opens contains those letter pairs. `sitecustomize` and `usercustomize`
+contain `st`, but the import system finds them by matching its listing of the
+directory, exactly, or after `str.lower` when `PYTHONCASEOK` is set and `-I`
+is not. Neither match turns a ligature into `st`, so the supervisor admits a
+ligature spelling of either name, and CPython never imports it.
 
 - Anywhere in the runtime, package, or import trees, as a file or a directory:
   `pyvenv.cfg`, `pybuilddir.txt`, any name ending in `.pth`, `._pth`, or
