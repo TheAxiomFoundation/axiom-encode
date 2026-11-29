@@ -3293,25 +3293,32 @@ _US_MANUAL_CROSS_REFERENCE_NUMERIC_RECALL_CITATION = re.compile(
 )
 # `7 CFR § 273.12(d)` cites title 7 of the Code of Federal Regulations. The
 # numeric tokenizer reads a CFR citation whole, with or without the section
-# sign, so the unmasked source never yields the title number. The section-sign
-# mask (`_GERMAN_LEGAL_CITATION`) then deletes `§ 273.12` and leaves `7 CFR
-# (d)`, which is no longer a citation, and recall demanded the title as a
-# value. The title is masked in place before that deletion, so both spellings
-# read alike. Every part is required on one line: a title from 1 to 50 (the
-# Code has 50 titles), the marker `CFR` or `C.F.R.`, one or two section signs
-# and a dotted `part.section` number. The title must not touch a word, a
-# number, a decimal point or a currency or arithmetic sign, and no number,
-# currency sign or operator may stand one space before it (`$ 7 CFR § ...`,
-# `3 x 7 CFR § ...`, `273.2 7 CFR § ...`, `30 - 7 CFR § ...`). Anything else
-# keeps main's reading: `75 CFR § 273.9`, `7 CFR § 273`, a title and marker
-# on separate lines, and every citation without a section sign.
+# sign, so the unmasked source does not yield the title number. The
+# section-sign mask (`_GERMAN_LEGAL_CITATION`) then deletes `§ 273.12` and
+# leaves `7 CFR (d)`, which is no longer a citation, and recall demanded the
+# title as a value. Only the title is masked, in place and before that
+# deletion, and a dash sentinel takes its first position. A blank alone would
+# let a value at the end of the line before join the marker (`12\n  CFR \n24
+# months` reads as a citation of title 12 and takes both numbers).
+# Every part is required on one line: a title from 1 to 50 (the Code has 50
+# titles), the marker `CFR` or `C.F.R.`, one or two section signs and a dotted
+# `part.section` number. The title must not touch a word, a number, a decimal
+# point, a comma, a slash, `#`, `%`, a dash or a currency or arithmetic sign.
+# One space before it, no number, currency sign or operator may stand (`$ 7
+# CFR § ...`, `273.2 7 CFR § ...`), nor a multiplication or subtraction whose
+# left operand is a number (`3 x 7 CFR § ...`, `30 - 7 CFR § ...`). Anything
+# else keeps main's reading: `75 CFR § 273.9`, `7 CFR § 273`, a title and
+# marker on separate lines, and every citation without a section sign. A
+# number after a section without a paragraph suffix (`7 CFR § 273.10\n24
+# months`), which the leftover `7 CFR` absorbed as a citation, is demanded.
 _US_CFR_SECTION_SIGN_TITLE_NUMERIC_RECALL = re.compile(
     r"(?<![\w$¢£¥€₹₩.,/+=×÷*#%\u2010-\u2015\u2212-])"
-    r"(?<![0-9$¢£¥€₹₩+=×÷*/xX][ \t])"
-    r"(?<![0-9][ \t][\u2010-\u2015\u2212-][ \t])"
+    r"(?<![0-9$¢£¥€₹₩+=×÷*/][ \t\u00a0])"
+    r"(?<![0-9][xX][ \t\u00a0])"
+    r"(?<![0-9][ \t\u00a0][xX\u2010-\u2015\u2212-][ \t\u00a0])"
     r"(?P<title>[1-9]|[1-4][0-9]|50)"
-    r"[ \t]+(?:CFR|C\.F\.R\.?)[ \t]*§{1,2}[ \t]*"
-    r"(?=[1-9][0-9]{0,3}\.[0-9])"
+    r"(?=[ \t\u00a0]+(?:CFR|C\.F\.R\.?)[ \t\u00a0]*§{1,2}[ \t\u00a0]*"
+    r"[1-9][0-9]{0,3}\.[0-9])"
 )
 # These are heading *candidates*. Capitalization alone cannot distinguish a
 # section number from an amount/rate/range at the start of a table row.
@@ -19287,15 +19294,15 @@ def authoritative_numeric_recall_text(
                 flags=re.IGNORECASE,
             )
         cleaned = sub(_BRACKETED_USC_ET_SEQ_CITATION_LIST, "", cleaned)
-        cleaned = mask(
-            cleaned,
-            (
-                citation.span("title")
-                for citation in _US_CFR_SECTION_SIGN_TITLE_NUMERIC_RECALL.finditer(
-                    cleaned
-                )
-            ),
+        cfr_titles = tuple(
+            citation.span("title")
+            for citation in _US_CFR_SECTION_SIGN_TITLE_NUMERIC_RECALL.finditer(cleaned)
         )
+        cleaned = mask(cleaned, cfr_titles)
+        for start, _end in cfr_titles:
+            # Keep a sentinel, as the manual page-number mask does: a number
+            # before the blank could otherwise join the marker as its title.
+            cleaned = cleaned[:start] + "—" + cleaned[start + 1 :]
         cleaned = sub(_US_FORM_AND_CONTACT_IDENTIFIER_NUMERIC_RECALL, "", cleaned)
         cleaned = sub(_US_MANUAL_CROSS_REFERENCE_NUMERIC_RECALL_CITATION, "", cleaned)
         cleaned = sub(
