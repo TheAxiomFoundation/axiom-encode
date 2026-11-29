@@ -224,13 +224,46 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
     (
         "Refuse an encoder head that no version bump covers",
         "The encoder head is not covered by a version bump",
-        "Every encoder change on the dispatched head is at or before the "
-        "latest automatic version bump.",
-        "The encoder version is assigned after merge. A head with changes "
-        "that no bump covers would be refused inside the protected job, "
-        "after the signing approval.",
+        "The dispatched head has every encoder change at or before the latest "
+        "automatic version bump, or the newest versioned main commit is at "
+        "most 5 merges and 4 hours behind it, every commit between is a merge, "
+        "and only versioned source outside the signing lane, tests, docs and "
+        "changelog files differ. "
+        "`AXIOM_SIGNING_HEAD_ONLY` set to anything but `false` needs the head "
+        "itself.",
+        "The encoder version is assigned after merge. A run signs from the "
+        "newest versioned main commit; without one it would be refused inside "
+        "the protected job, after the signing approval.",
         "Wait for the automatic encoder version bump to merge, then dispatch "
         "again from the new main head.",
+    ),
+    (
+        "Select the versioned encoder commit",
+        "No versioned encoder commit can sign this run",
+        "The attempt-budget job's commit is one of the 6 newest first-parent "
+        "commits of the head, and that commit's own selector selects it. A "
+        "queue run, a re-run, or `AXIOM_SIGNING_HEAD_ONLY` set to anything "
+        "but `false`, needs the dispatched head itself.",
+        "The encoder version is assigned after merge. The run executes the "
+        "newest versioned main commit, so every signed manifest names one "
+        "versioned encoder state.",
+        "Wait for the automatic encoder version bump to merge, then dispatch "
+        "again from the new main head.",
+    ),
+    (
+        "Refuse a reviewed candidate without a source pin",
+        "The reviewed candidate has no source pin",
+        "For a reviewed-candidate promotion, the candidate primary at the "
+        "exact `rulespec_ref` names the promotion citation in "
+        "`module.source_verification.corpus_citation_path` and carries a "
+        "64-character `source_sha256`, in the plain block form.",
+        "A promotion signs the candidate bytes as they are. A primary "
+        "without the pin would be refused by the protected binding check, "
+        "after the signing approval.",
+        "Run `axiom-encode bind-source-verification` on the candidate "
+        "branch, push the one-line change and dispatch the new head. If the "
+        "candidate could not be read, check `rulespec_ref` and "
+        "`replace_rulespec_path` and dispatch again.",
     ),
     (
         "Enforce failed-attempt budget",
@@ -277,6 +310,35 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "state), and dispatch again.",
     ),
     (
+        "Decide the review record switch",
+        "The review record switch of the dispatch could not be decided",
+        "The locked preflight runtime starts and the dispatch inputs are one "
+        "JSON object. The step then writes `Review record required: yes|no` "
+        "to the run summary; it reads no pull request and refuses no "
+        "request by itself.",
+        _REQUEST_WHY,
+        "Read the step's message. A failure here is a runtime or input "
+        "transport fault, not a refused review record: check that the "
+        "preflight runtime installed, and dispatch again.",
+    ),
+    (
+        "Read candidate review records",
+        "A unit of the promotion has no passed review record for its exact bytes",
+        'The dispatch asked for review records (`"require_review_record": '
+        "true`). The candidate pull request can be read at the dispatched "
+        "`rulespec_ref`, and its body holds, for every unit, exactly one "
+        "review record block in the rendered form whose status is `passed` "
+        "and whose citation, module path and SHA-256 of the module and of "
+        "the companion equal the committed files.",
+        _REQUEST_WHY,
+        "Read the step's message; it names the unit and the reason. Create "
+        "the record on the candidate head with `axiom-encode review-record "
+        "create`, put the output of `review-record render` in the pull "
+        "request body, check it with `review-record verify`, and dispatch "
+        "again. If the read itself failed, wait for the anonymous GitHub API "
+        "limit (60 requests an hour for one address) and dispatch again.",
+    ),
+    (
         "Parse RuleSpec-pinned axiom-compose reference",
         "The RuleSpec workflow toolchain pin cannot be read",
         "`.axiom/workflow-toolchain.toml` exists at `rulespec_ref`, and its "
@@ -319,7 +381,8 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
     (
         "Install locked preflight runtime",
         "The locked preflight runtime installation failed",
-        "The encoder checkout matches `GITHUB_SHA`, and its Python 3.13 "
+        "The encoder checkout matches the selected versioned encoder commit, "
+        "and its Python 3.13 "
         "preflight environment installs from `uv.lock` with the API extra.",
         _SETUP_WHY,
         "Read the step's log. Correct a checkout or lock mismatch in "

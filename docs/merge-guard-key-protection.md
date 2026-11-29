@@ -74,6 +74,9 @@ mode included, until Max chooses a mechanism and any complement, maintainers
 implement them, and a fresh independent review verifies the whole
 key-exposure set (§6). Under (g') no key is ever created, so this hold is
 kept by never creating one. Under either fallback the hold applies in full.
+Under either fallback, storing the key and setting
+`MERGE_GUARD_RUNNER_ENABLED` each need their own authorization, as the
+opening and step 1 of the guard design's activation checklist state.
 
 **Present exposure, independent of the guard (REPO-3):** two keys stored today
 have the selection gap this document describes. §5 "Now" lists mitigations
@@ -1344,7 +1347,8 @@ someone revokes it (P11).**
 
 **Before step 1:** Max has chosen this; item 3 of §4.2 and step D have
 landed; the independent review (§6) found no open finding. Run each
-verification and keep its output for the review record.
+verification and keep its output for the review record. Storing the key needs its own
+authorization.
 
 1. Confirm the landing protection.
    `gh api repos/TheAxiomFoundation/axiom-encode/branches/main/protection --jq '{owners: .required_pull_request_reviews.require_code_owner_reviews, stale: .required_pull_request_reviews.dismiss_stale_reviews, last_push: .required_pull_request_reviews.require_last_push_approval, admins: .enforce_admins.enabled, bypass: .required_pull_request_reviews.bypass_pull_request_allowances}'`
@@ -1386,7 +1390,7 @@ verification and keep its output for the review record.
    must list only `MERGE_GUARD_APP_KEY`. Before you delete the local file,
    compute its SHA-256 fingerprint (P11) and confirm that the App's settings
    page shows exactly one key with that fingerprint.
-7. Only now set the switch:
+7. Only now, and with its own authorization, set the switch:
    `gh variable set MERGE_GUARD_RUNNER_ENABLED --repo TheAxiomFoundation/axiom-encode --body true`.
    `gh variable get MERGE_GUARD_RUNNER_ENABLED --repo TheAxiomFoundation/axiom-encode`
    must print `true`. An organisation variable with the same name must not
@@ -1479,11 +1483,12 @@ The review reads the merged code and the live settings, not this document.
    from memory); the token action revokes the token at job end.
 6. **Re-runs.** `git log -S merge-guard-key --oneline origin/main -- .github/workflows`
    lists only reviewed revisions that implement the mechanism.
-7. **App and environment.** Installation scope and permissions, one
-   private key with the recorded fingerprint, branch policy and
-   administrator bypass, `merge-guard` absent or empty, no same-name
-   organisation secret or variable. For (b)+(d): the cloud condition names
-   numeric ids, and only the guard job has `id-token: write`.
+7. **App and environment.** Installation scope and permissions, branch
+   policy and administrator bypass, `merge-guard` absent or empty, no
+   same-name organisation secret or variable. After the key is stored, the
+   maintainer confirms one private key with the recorded fingerprint. For
+   (b)+(d): the cloud condition names numeric ids, and only the guard job
+   has `id-token: write`.
 8. **Runner.** GitHub-hosted, not single-CPU, not self-hosted.
 9. **Present exposure.** The "Now" steps A-E are done, with their output.
 10. **Residuals.** Record the code-owner-credential, administrator and
