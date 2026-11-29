@@ -9,9 +9,10 @@ activation condition.
 
 Nobody may store the guard App key or set `MERGE_GUARD_RUNNER_ENABLED`, shadow
 mode included, until Max chooses a mechanism and complement, maintainers
-implement them, and a fresh independent review verifies the whole
-key-exposure set (§6). Checklist step 1 of the guard design on `main` now
-carries this precondition.
+implement them, a fresh independent review verifies the whole key-exposure set
+(§6), and each of those two steps has its own authorization (the guard
+design's activation checklist). Checklist step 1 of the guard design on `main`
+now carries this precondition.
 
 **Present exposure, independent of the guard (R3):** two keys stored today
 have the selection gap this document describes. §5 "Now" lists mitigations
@@ -331,7 +332,7 @@ D. Turn on "Require approval of the most recent reviewable push" for `main`.
 items 1-5) and the `CODEOWNERS` line have merged. Steps 1-5 prepare what the
 independent review (section 6) reads. Run each verification and keep its
 output for the review record. Start step 6 only after the review finds no open
-finding.
+finding and storing the key has its own authorization.
 
 1. Confirm the landing protection.
    `gh api repos/TheAxiomFoundation/axiom-encode/branches/main/protection --jq '{owners: .required_pull_request_reviews.require_code_owner_reviews, stale: .required_pull_request_reviews.dismiss_stale_reviews, last_push: .required_pull_request_reviews.require_last_push_approval, admins: .enforce_admins.enabled, bypass: .required_pull_request_reviews.bypass_pull_request_allowances}'`
@@ -373,7 +374,7 @@ finding.
    must list only `MERGE_GUARD_APP_KEY`. Before you delete the local file,
    compute its SHA-256 fingerprint (P11) and confirm that the App's settings
    page shows exactly one key with that fingerprint.
-7. Only now set the switch:
+7. Only now, and with its own authorization, set the switch:
    `gh variable set MERGE_GUARD_RUNNER_ENABLED --repo TheAxiomFoundation/axiom-encode --body true`.
    `gh variable get MERGE_GUARD_RUNNER_ENABLED --repo TheAxiomFoundation/axiom-encode`
    must print `true`. An organisation variable with the same name must not

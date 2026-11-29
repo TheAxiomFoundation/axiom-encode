@@ -97,9 +97,9 @@ What changes:
 4. **A new merge gate** in the RuleSpec repository: a manifest with
    `review: none` lands only with an approval from an enrolled signing owner
    who is neither the candidate author nor the authenticated dispatcher. This
-   gate does not exist today. Proposed answer 2 suggests a form that
-   maintainers have not settled: a trusted content-bound guard that branch
-   protection requires. It binds to the
+   gate does not exist today. Proposed answer 2 suggests details that
+   maintainers have not settled: a trusted guard that branch protection
+   requires. It binds to the
    approved content hashes over the complete final PR delta (primary,
    companion, manifest and any permitted reverse index), not to the head
    SHA, because "update branch" under strict protection creates a new
@@ -118,8 +118,8 @@ reviewed, and the single enforced human review of the content happens at the
 merge gate of change 4. Option A must not ship without that gate, and
 maintainers activate the sign-first order only once the gate enforces the rule
 they settle for change 4.
-Proposed answer 2 has branch protection require the gate, a detail
-maintainers have not settled. In return, the approving owner sees validation
+Proposed answer 2 has branch protection require the gate; maintainers have
+not settled that mechanism. In return, the approving owner sees validation
 and CI results. Under proposed answer 2, a base-only update does not void the
 approval while the approved content and the permitted scope stay unchanged.
 
@@ -224,7 +224,8 @@ His acceptance covers the direction. These points stay open:
    and enforce it before activation.
 3. Activate the sign-first order only when all three of these hold:
    - maintainers have made the merge gate's check required on RuleSpec main,
-     and the gate enforces the conditions above;
+     and the gate enforces the independent, content-bound approval requirement
+     and the guard details that maintainers agree on;
    - Max has chosen the key mechanism and its complement, maintainers have
      implemented them, and a fresh independent review has verified the whole
      key-exposure set (`docs/merge-guard-key-protection.md`);

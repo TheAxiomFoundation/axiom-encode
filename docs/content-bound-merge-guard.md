@@ -14,9 +14,9 @@ The design follows the agent-proposed answers in
 `docs/reviewed-pr-promotion-order-proposal.md`. An agent posted those answers
 under @MaxGhenis's account. On 2026-11-15 Max accepted their direction, the
 sign-first order, and left the answers themselves open (that document's
-"Maintainer acceptance" section). D1, D2a-D2f, D3 and Seq. identify proposed
-constraints throughout this design and related source comments, not maintainer
-acceptance. Platform claims that were not confirmed
+"Maintainer acceptance" section). Beyond that direction, D1, D2a-D2f, D3 and
+Seq. identify proposed constraints throughout this design and related source
+comments, not maintainer acceptance. Platform claims that were not confirmed
 are marked **[check docs]**.
 
 ## 1. What exists today
@@ -35,10 +35,12 @@ Verified against `main` at `eb98f8d7` (after #2194).
     admission rests on an enrolled owner's dispatch, and only the
     `CHANGES_REQUESTED` refusal still applies
     (`docs/reviewed-pr-promotion.md`, "Admission basis").
-- **Approvals are checked at three points**: twice in
+- **Admission is rechecked at three points**: twice in
   `cmd_promote_reviewed_candidate` (`revalidate_admission` before validation and
   before signing), and in `scripts/prepare_reviewed_pr_promotion.py
-  verify-publication` before publication.
+  verify-publication` before publication. Under the owner-dispatch basis now in
+  force, each recheck compares the dispatching owner, the PR base and `main`,
+  and reads the `CHANGES_REQUESTED` veto live; it has no approval to compare.
 - **The preflight runs inside the gated job**: `prepare_reviewed_pr_promotion.py
   prepare` is a step of job `encode` in `targeted-signed-reencode.yml`, which
   holds `environment: production-signing`.
@@ -152,12 +154,12 @@ reason code and evidence.
      run, which verifies the signature, and on the lane's scope, which proves
      that the PR changed neither the workflow files nor the toolchain pin that
      the run executes. Since #2301 the promotion lane admits a v5 candidate
-     on an enrolled owner's dispatch, with no approval
+     on an enrolled owner's dispatch, with no approving review of the candidate
      (`OWNER_APPROVAL_REQUIRED` is `False` in `reviewed_pr_admission.py`).
      Branch protection on `rulespec-us` then requires green
      `validate / validate` on the signed head (section 1). The guard checks no
-     approval for a v5 lane, and maintainers have yet to decide whether that
-     suffices alongside the v6 lane (section 10, question 12).
+     approving review for a v5 lane, and maintainers have yet to decide
+     whether that suffices alongside the v6 lane (section 10, question 12).
    - **v6 lane.** v6 together with v5: `fail`. Two or more v6 manifests:
      `fail`. Exactly one changed manifest and it is v6: continue. A repository
      that is not `rulespec-<country>`: `fail`. A draft PR: `fail`.
@@ -256,8 +258,9 @@ reads. The manifest still omits the signing attempt.
 
 ### Known limits
 
-- A v5-lane PR is `not_applicable` on the strength of CI and scope; its
-  approval is not checked by this guard.
+- A v5-lane PR is `not_applicable` on the strength of CI and scope. Neither
+  this guard nor, since #2301, admission checks an approving review of it
+  (section 10, question 12).
 - An infrastructure, ledger, ProgramSpec or tooling PR has no lane and gets
   `fail`. Once the check is required, every such PR is blocked until a lane
   for it is decided (§10, question 1).
@@ -626,7 +629,7 @@ exact signed v6 manifest like a reviewed v5 one: it proves validation and
 nothing about review. `owner_review_state` (`none` for v6, `not-recorded`
 for the earlier lane) exists for callers to tell the two apart (D1), and it
 has no production caller yet. Since #2301 the earlier lane admits on an
-enrolled owner's dispatch with no approval
+enrolled owner's dispatch with no approving review of the candidate
 (`docs/reviewed-pr-promotion.md`, "Admission basis"), so a v5 promotion
 manifest no longer implies a review before signing. This was chosen over wiring a refusal into
 `validate` now: activation would have to remove it again, and the guard, not
@@ -645,7 +648,8 @@ pin. That is a built-in ordering gate.
 ### Encoder (behind a switch that the activation change flips)
 
 - Admission keeps every scope check of `verify_reviewed_pr`. Since #2301 it
-  already requires no approval (`OWNER_APPROVAL_REQUIRED` is `False`).
+  already requires no approving review of the candidate
+  (`OWNER_APPROVAL_REQUIRED` is `False`).
 - `triggering_actor.id` must be enrolled (D3), and the numeric id is recorded.
   Since #2301 admission already binds the numeric ids of `actor` and
   `triggering_actor` to one enrolled owner (`_enrolled_dispatcher`).
@@ -761,19 +765,24 @@ Implementation comes strictly before activation.
 Steps marked **M** need repository or organisation settings. Only a maintainer
 can do them. Max accepted the sign-first order on 2026-11-15
 (`docs/reviewed-pr-promotion-order-proposal.md`, "Maintainer acceptance").
-Activation still needs a maintainer's separate authorization (step 7).
+That acceptance authorizes none of these steps. Storing the App key and
+enabling the v6 reader or the shadow runner each need their own authorization,
+and step 7 needs a maintainer's separate authorization of activation.
 
 1. **M** After Max chooses the key mechanism and its complement, merge the
    runner (change 3) and implement the chosen protections, including the key
-   environment, with the runner disabled. Create the guard App and install it
-   on `rulespec-us`, so that a fresh independent review can check its
-   installation and the environment. Wait for that review to verify the whole
-   key-exposure set (`docs/merge-guard-key-protection.md`), then store the
-   App's key in the key environment. Verify the stored key and the
-   environment settings before step 2 enables the runner.
-2. **M** Merge change 2b if it did not ride with change 3, then change 4;
-   changes 1 and 2 have already merged. Enable the runner in shadow mode:
-   the check is visible, not required.
+   environment, with the runner disabled. Change 2b rides with change 3 only
+   once enabling the v6 reader has its own authorization. Create the guard App
+   and install it on `rulespec-us`, so that a fresh independent review can
+   check its installation and the environment. Wait for that review to verify
+   the whole key-exposure set (`docs/merge-guard-key-protection.md`), then,
+   with its own authorization, store the App's key in the key environment.
+   Verify the stored key and the environment settings before step 2 enables
+   the runner.
+2. **M** Once enabling the v6 reader is authorized, merge change 2b if it did
+   not ride with change 3, then change 4; changes 1 and 2 have already merged.
+   Once the shadow runner is authorized, enable it in shadow mode: the check
+   is visible, not required.
    Switch rule: The reader may be switched on while no v6 writer exists: nothing new can land. The v6 writer and the admission without approval must stay off until the guard check is required. With the reader on, the writer on and the guard check not required, an enrolled dispatcher lands their own unreviewed candidate with no approval, and any account with write access re-lands signed v6 bytes from a closed pull request.
 3. Run cases 15-18 live on a throwaway PR and confirm every verdict.
 4. **M** Add the guard's check with the guard App's `app_id` to the required
@@ -794,11 +803,12 @@ preserves proposed constraint D2d.
 What fixes the order. D2d ("deployed and enforced before the pre-sign approval
 is removed") forces the guard App and the runner (step 1), the v6 reader pin
 (step 2) and the required check (step 4) before activation (step 7). Since
-#2301 the live lane admits on an enrolled owner's dispatch and needs no
-pre-sign approval (`src/axiom_encode/reviewed_pr_admission.py` sets
-`OWNER_APPROVAL_REQUIRED` to `False`), so D2d governs activation of the v6
-lane (change 6). The switch rule of row 2b and step 2 keeps the v6
-admission path of change 5 off, not the live v5 lane. The
+#2301 the live lane admits on an enrolled owner's dispatch with no approving
+review of the candidate before signing
+(`src/axiom_encode/reviewed_pr_admission.py` sets `OWNER_APPROVAL_REQUIRED` to
+`False`; the `production-signing` environment approval remains), so D2d
+governs activation of the v6 lane (change 6). The switch rule of row 2b and
+step 2 keeps the v6 admission path of change 5 off, not the live v5 lane. The
 canary (step 5) followed the proposed sequence. The shadow period and
 the live cases (steps 2 and 3) are this document's own choice, not a
 requirement of D2d.
@@ -848,7 +858,7 @@ signed approval (option c in §3) or a separate approver account.
 | 9 | A fork PR, a stale PR and a PR with more than 256 changed manifests get `fail`, not `not_applicable`. Is that acceptable for a required check? | Yes for forks and stale heads (`strict` already requires an up-to-date head). Decide the bound before a bulk manifest migration |
 | 10 | Should a `CHANGES_REQUESTED` from an outside account block? | No (step 7); it differs from today's admission rule |
 | 11 | `candidate.head_sha` is bound to the PR's commits, so a rebase needs a new signing run. Acceptable? | Yes: the binding is worth more than rebase support |
-| 12 | The v5 lane is `not_applicable` on scope plus this PR's green CI, with no approval check. Enough? | Open. Since #2301 admission checks no approval before signing (step 3) |
+| 12 | The v5 lane is `not_applicable` on scope plus this PR's green CI, with no approving-review check. Enough? | Open. Since #2301 admission checks no approving review before signing (step 3) |
 | 13 | A signed v5 PR that also changes a receipt, pin, ledger or test (rulespec-us#1470) has no lane. Widen the v5 lane, or split such PRs? | Split, or give the extra files the lane of question 0 |
 | 14 | Add `run_attempt` to `attestation_scope`? | Yes, in the change that defines the v6 writer |
 | 15 | The approver may not be the author or committer of any commit, so the approver cannot click "Update branch". Acceptable? | Yes for the pilot |
