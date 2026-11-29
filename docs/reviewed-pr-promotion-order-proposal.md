@@ -49,10 +49,9 @@ no enforced control that needs a second account.
 - Step 2 also rested on the least evidence.
 - Admission bound the approval to the candidate head and to the head of
   RuleSpec main, and `revalidate_admission` rechecked both before validation,
-  before signing and before publication. Each merge to main, and each push to
-  the candidate, voided the approval. PRs landed on RuleSpec main one at a
-  time (strict protection, CI of about 3 to 5 hours), so another merge to main
-  voided most approvals before their promotion finished.
+  before signing and before publication. Each push to the candidate voided
+  the approval. A merge to RuleSpec main invalidated an admission bound to the
+  previous base, so a pending promotion could require a fresh approval.
 - Admission ran inside the job that held the `production-signing`
   environment. A dispatch with no valid approval consumed a signing-gate
   approval first and failed after.
@@ -98,8 +97,9 @@ What changes:
 4. **A new merge gate** in the RuleSpec repository: a manifest with
    `review: none` lands only with an approval from an enrolled signing owner
    who is neither the candidate author nor the authenticated dispatcher. This
-   gate does not exist today. Proposed answer 2 sets its form: a trusted
-   content-bound guard that branch protection requires. It binds to the
+   gate does not exist today. Proposed answer 2 suggests a form that
+   maintainers have not settled: a trusted content-bound guard that branch
+   protection requires. It binds to the
    approved content hashes over the complete final PR delta (primary,
    companion, manifest and any permitted reverse index), not to the head
    SHA, because "update branch" under strict protection creates a new
@@ -115,11 +115,13 @@ CI on the candidate PR, no automatic merge.
 
 Risk that this option accepts: the signing key signs bytes that no owner
 reviewed, and the single enforced human review of the content happens at the
-merge gate of change 4. Option A must not ship without that gate: branch
-protection must require the gate before a maintainer activates the sign-first
-order. In return, the approving owner sees validation and CI results, and a
-base-only update does not void the approval while the approved content and
-the permitted scope stay unchanged.
+merge gate of change 4. Option A must not ship without that gate, and
+maintainers activate the sign-first order only once the gate enforces the rule
+they settle for change 4.
+Proposed answer 2 has branch protection require the gate, a detail
+maintainers have not settled. In return, the approving owner sees validation
+and CI results. Under proposed answer 2, a base-only update does not void the
+approval while the approved content and the permitted scope stay unchanged.
 
 ## Option B (fallback): keep the order, make validation visible
 
@@ -149,8 +151,10 @@ proposed policy, implementation and rollout details open, including the points
 that section lists. The agent-proposed answers below describe one approach.
 
 1. Is a signature over validated but unreviewed bytes acceptable when the
-   manifest says so and the merge needs an owner approval? On 2026-11-15 Max
-   answered yes for the order and left open what the manifest records.
+   manifest says so? Max accepted signing validated bytes before an
+   independent, content-bound approval of the signed PR. Maintainers have yet
+   to settle what the manifest records and which reviewer qualifications the
+   guard enforces.
 2. Where does the merge gate live: branch protection on RuleSpec main
    (required code-owner review; today `required_approving_review_count` is 0),
    or a guard step that reads the reviews the way admission does today? Only
@@ -216,10 +220,11 @@ His acceptance covers the direction. These points stay open:
 
 1. The first production canary (rulespec-us#2045) ran to completion on the
    order before #2301; it merged on 2026-11-13.
-2. Build the merge gate of proposed answer 2 and pass its adversarial tests.
+2. Build the merge gate that maintainers agree on, pass its adversarial tests,
+   and enforce it before activation.
 3. Activate the sign-first order only when all three of these hold:
-   - branch protection requires the merge gate, and the gate enforces the
-     conditions above;
+   - maintainers have made the merge gate's check required on RuleSpec main,
+     and the gate enforces the conditions above;
    - Max has chosen the key mechanism and its complement, maintainers have
      implemented them, and a fresh independent review has verified the whole
      key-exposure set (`docs/merge-guard-key-protection.md`);

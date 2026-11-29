@@ -10,9 +10,8 @@ activation condition.
 Nobody may store the guard App key or set `MERGE_GUARD_RUNNER_ENABLED`, shadow
 mode included, until Max chooses a mechanism and complement, maintainers
 implement them, and a fresh independent review verifies the whole
-key-exposure set (§6). Checklist step 1 on `main` still reads "Create the guard
-App ... and store its key"; it predates this precondition, and #2237 replaces
-it. Until then, follow #2257, not step 1 on `main`.
+key-exposure set (§6). Checklist step 1 of the guard design on `main` now
+carries this precondition.
 
 **Present exposure, independent of the guard (R3):** two keys stored today
 have the selection gap this document describes. §5 "Now" lists mitigations
@@ -328,9 +327,11 @@ D. Turn on "Require approval of the most recent reviewable push" for `main`.
 
 ### For the guard key
 
-**Before step 1:** Max has chosen; the implementing change (§4, items 1-5)
-and the `CODEOWNERS` line have merged; the independent review (§6) found no
-open finding. Run each verification and keep its output for the review record.
+**Before step 1:** Max has chosen, and the implementing change (section 4,
+items 1-5) and the `CODEOWNERS` line have merged. Steps 1-5 prepare what the
+independent review (section 6) reads. Run each verification and keep its
+output for the review record. Start step 6 only after the review finds no open
+finding.
 
 1. Confirm the landing protection.
    `gh api repos/TheAxiomFoundation/axiom-encode/branches/main/protection --jq '{owners: .required_pull_request_reviews.require_code_owner_reviews, stale: .required_pull_request_reviews.dismiss_stale_reviews, last_push: .required_pull_request_reviews.require_last_push_approval, admins: .enforce_admins.enabled, bypass: .required_pull_request_reviews.bypass_pull_request_allowances}'`
@@ -415,10 +416,11 @@ The review reads the merged code and the live settings, not this document.
    from memory); the token action revokes the token at job end.
 6. **Re-runs.** `git log -S merge-guard-key --oneline origin/main -- .github/workflows`
    lists only reviewed revisions that implement the mechanism.
-7. **App and environment.** Installation scope and permissions (step 5), one
-   private key with the recorded fingerprint (step 6), branch policy and
-   administrator bypass (step 4), `merge-guard` absent or empty, no same-name
-   organisation secret or variable.
+7. **App and environment.** Installation scope and permissions (step 5),
+   branch policy and administrator bypass (step 4), `merge-guard` absent or
+   empty, no same-name organisation secret or variable. After step 6 stores
+   the key, the maintainer confirms one private key with the recorded
+   fingerprint.
 8. **Runner.** GitHub-hosted, not single-CPU, not self-hosted.
 9. **Present exposure.** The "Now" steps A-D are done, with their output.
 10. **Residuals.** Record the code-owner-credential, administrator and
