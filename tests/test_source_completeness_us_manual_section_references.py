@@ -257,6 +257,15 @@ KEPT = (
     ("Pay $\u2009 2110 Rapid Claim Handling .", []),
     ("Rows 12\u2009 2110 Rapid Claim Handling .", []),
     ("Income < 2110 Rapid Claim Handling .", [2110.0]),
+    ("Subtract 5000 \u22122110 Rapid Claim Handling .", [5000.0]),
+    ("Take 5000 \u20132110 Rapid Claim Handling .", [5000.0]),
+    ("Income \u22642110 Rapid Claim Handling is exempt.", []),
+    ("Income <2110 Rapid Claim Handling is exempt.", []),
+    ("Income >2110 Rapid Claim Handling is exempt.", []),
+    ("Pay \u20b92110 Rapid Claim Handling .", []),
+    ("About ~2110 Rapid Claim Handling .", []),
+    ("About \u00b12110 Rapid Claim Handling .", []),
+    ("A ratio of 1:2110 Rapid Claim Handling .", []),
     ("Income > 2110 Rapid Claim Handling .", [2110.0]),
     ("Income \u2264 2110 Rapid Claim Handling .", [2110.0]),
     ("Income \u2265 2110 Rapid Claim Handling .", [2110.0]),
@@ -280,6 +289,8 @@ KEPT = (
     ("Refer to Chart 2405.0 .", [2405.0]),
     ("Refer to Chart 2405.125 .", []),
     ("Refer to Chart 2405.1% .", []),
+    ("Refer to Chart 2405.1 % .", []),
+    ("Refer to Chart 2405.1/2 .", []),
     ("Refer to Chart 2405.1 percent .", []),
     ("Refer to Chart 2405.1 Dollars .", [2405.1]),
     ("Refer to Chart $2405.1 .", [2405.1]),
@@ -310,6 +321,43 @@ def test_similar_shape_keeps_its_demand(monkeypatch, source, demanded, profile):
     assert views == _without_rule(monkeypatch, source, UNIT, profile)
     assert set(demanded) <= set(views[0])
     assert set(demanded) <= set(views[1])
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        "Subtract 5000 \u22122110 Rapid Claim Handling .",
+        "Income \u22642110 Rapid Claim Handling is exempt.",
+        "Income <2110 Rapid Claim Handling is exempt.",
+        "A ratio of 1:2110 Rapid Claim Handling .",
+        "Chart 2405.1 18 months of benefits.",
+        "Refer to Chart 2405.1 % .",
+    ),
+)
+def test_bound_number_is_not_a_reference_span(source):
+    """The rule itself takes nothing, whatever the tokenizer then reads."""
+
+    assert (
+        sc._us_manual_section_reference_spans(source, corpus_citation_path=UNIT) == ()
+    )
+
+
+def test_colon_before_a_space_opens_a_reference():
+    source = "Allow 7 days. Refer to: 2110 Rapid Claim Handling ."
+    for profile in PROFILES:
+        assert _both(source, UNIT, profile) == ([7.0], [7.0])
+
+
+def test_reference_after_dropped_scaffolding_restores_the_neighbour():
+    """Known limit, pinned: the en-US tokenizer drops `18 (2) 2405` whole.
+
+    With the reference blank it reads 18 alone, so 18 gains a demand. The
+    new reading is the correct one.
+    """
+
+    source = "Multiply by 18 (2) 2405 Assets ."
+    assert _both(source, UNIT, "en-US") == ([18.0], [18.0])
+    assert _both(source, UNIT, "legacy") == ([18.0], [18.0])
 
 
 @pytest.mark.parametrize("profile", PROFILES)

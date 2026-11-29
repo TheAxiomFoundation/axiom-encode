@@ -18557,18 +18557,28 @@ def _us_manual_page_role_spans(
 # sign stands before it, and it is not the right operand of a multiplication
 # (`3 x 3110 ...`). Its line is not a row of a quantity table. A number
 # without its title (`income below 3110`, `3110 or less`), with the title of
-# another section, or with a longer or differently spelled title keeps its
-# demand.
+# another section, or with a differently spelled title or last word keeps its
+# demand. Words after the complete title do not matter (`3205 Assistance
+# Units for policy ...`).
+#
+# Known limits. A count or amount without a sign that equals a section number
+# and stands before that section's exact title reads as a reference. Where
+# the en-US tokenizer drops two numbers that only white space separates
+# (after it blanks `(2)` or `Step 2` between them), a blank reference or
+# label lets it read the other number alone, and that number gains a demand.
 _US_MANUAL_SECTION_NUMBER = re.compile(
     rf"{_US_MANUAL_LABEL_START}(?P<number>\d{{3,5}}){_US_MANUAL_LABEL_END}"
 )
-_US_MANUAL_SIGN_BEFORE = "$¢£¥€₹₩+=×÷*/<>≤≥\u2010\u2011\u2012\u2013\u2014\u2015\u2212-"
+_US_MANUAL_SIGN_BEFORE = (
+    "$¢£¥€₹₩+=×÷*/<>≤≥±~≈\u2010\u2011\u2012\u2013\u2014\u2015\u2212-"
+)
 _US_MANUAL_ONE_WORD_TITLE_CLOSE = re.compile(r"[ \t\u00a0]*(?:[.,;)](?!\d)|\r?\n|\Z)")
 # A chart label is the word `Chart`, the number of a recorded section of the
 # same manual (the unit's own or a sibling), a decimal point and a chart
 # number from 1 to 99 without a leading zero. The label keeps its demand
-# before a quantity word (`Chart 3405.1 percent`), before a dash and a digit
-# (`Chart 3405.1-2`) and before a number or an amount across white space
+# before a quantity word or a percent sign (`Chart 3405.1 percent`), before a
+# dash or slash and a digit (`Chart 3405.1-2`) and before a number or an
+# amount across white space
 # (`Chart 3405.1 18 months`): with the label blank, the tokenizer could read
 # that number with the word `Chart`. The same number without the word keeps
 # its demand. `CHART 3405.1` is not read here: the tokenizer reads an
@@ -18576,7 +18586,7 @@ _US_MANUAL_ONE_WORD_TITLE_CLOSE = re.compile(r"[ \t\u00a0]*(?:[.,;)](?!\d)|\r?\n
 _US_MANUAL_CHART_LABEL = re.compile(
     r"(?<![A-Za-z0-9])Chart[ \t\u00a0]+"
     r"(?P<label>(?P<section>\d{3,5})\.[1-9]\d?)"
-    rf"{_US_MANUAL_LABEL_END}(?![\u2010-\u2015\u2212-]\d)"
+    rf"{_US_MANUAL_LABEL_END}(?![\u2010-\u2015\u2212/-]\d)(?!\s*%)"
     rf"(?!\s+{_US_MANUAL_QUANTITY_WORD})"
     r"(?!\s*[$¢£¥€₹₩(+\u2010-\u2015\u2212-]?\s*\.?\d)"
 )
@@ -18608,16 +18618,19 @@ def _us_manual_section_title_follows(title: str) -> re.Pattern[str]:
 def _us_manual_number_is_bound_before(text: str, start: int) -> bool:
     """Whether a number, a sign or a multiplication stands before `start`.
 
-    The text directly before is checked by the caller's pattern. This reads
-    across any white space: no window and no line limit.
+    The sign may touch the number or stand across any white space: no
+    window and no line limit.
     """
 
     before = text[:start].rstrip()
-    if len(before) == start or not before:
+    if not before:
         return False
     last = before[-1]
     if last.isdigit() or last in _US_MANUAL_SIGN_BEFORE:
         return True
+    if last == ":":
+        # A ratio (`1:3110`) binds; a colon before a space opens a reference.
+        return len(before) == start
     return last in "xX" and before[:-1].rstrip()[-1:].isdigit()
 
 
