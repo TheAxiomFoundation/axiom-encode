@@ -127,6 +127,30 @@ func reportAdmitted(t *testing.T, rule string, admitted []string, total int) {
 	}
 }
 
+// TestSimpleFoldOrbitsOfASCIILetters pins the orbit table the tests above
+// plant from. The provisioner's Python tests hold the same table and check it
+// against str.casefold, so both sides plant the same spellings.
+func TestSimpleFoldOrbitsOfASCIILetters(t *testing.T) {
+	for letter := 'a'; letter <= 'z'; letter++ {
+		want := []rune{letter, unicode.ToUpper(letter)}
+		switch letter {
+		case 'k':
+			want = append(want, '\u212a')
+		case 's':
+			want = append(want, '\u017f')
+		}
+		got := []rune{letter}
+		for member := unicode.SimpleFold(letter); member != letter; member = unicode.SimpleFold(member) {
+			got = append(got, member)
+		}
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("unicode.SimpleFold orbit of %q is %+q, want %+q", letter, got, want)
+		}
+	}
+}
+
 func TestStartupNameRulesMatchEverySimpleFoldSpelling(t *testing.T) {
 	for name, want := range map[string]int{"modules": 192, "lib": 8, "lib64": 8} {
 		if got := len(simpleFoldSpellings(name)); got != want {

@@ -491,7 +491,9 @@ def _simple_fold_spellings(name: str) -> list[str]:
 
 def test_simple_fold_orbits_hold_every_character_that_folds_to_a_letter() -> None:
     """str.casefold() maps the characters in each orbit, and no others, to its
-    letter, so the table and the provisioner's casefold() comparisons agree."""
+    letter, so the table and the provisioner's casefold() comparisons agree.
+    The supervisor's Go test TestSimpleFoldOrbitsOfASCIILetters checks the
+    same table against unicode.SimpleFold."""
     folded: dict[str, set[str]] = {}
     for code_point in range(sys.maxunicode + 1):
         character = chr(code_point)
