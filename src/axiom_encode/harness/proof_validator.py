@@ -3043,7 +3043,7 @@ def _source_flattened_roman_coordinate_occurrences(
             roman_sequence_established = True
         record_offset += len(record) + len(PROOF_EVIDENCE_SEGMENT_SEPARATOR)
     occurrences.extend(
-        _source_flattened_alpha_numeric_roman_coordinate_occurrences(source_text)
+        _source_flattened_roman_occurrences_with_direct_lists(source_text)
     )
     return list(dict.fromkeys(occurrences))
 
@@ -3068,9 +3068,6 @@ def _source_flattened_alpha_numeric_roman_coordinate_occurrences(
     coordinate_pattern = re.compile(rf"\((?P<value>{flat_coordinate_token})\)")
     occurrences: list[tuple[tuple[str, ...], str, int]] = []
     record_offset = 0
-    # A str subclass can override split, so its records and offsets need not
-    # be the text the patterns read. Only an exact str can open a direct list.
-    direct_list_source = type(source_text) is str
     for record in source_text.split(PROOF_EVIDENCE_SEGMENT_SEPARATOR):
         headers = list(header_pattern.finditer(record))
         baseline_indent = min(
@@ -3083,47 +3080,14 @@ def _source_flattened_alpha_numeric_roman_coordinate_occurrences(
             if baseline_indent is not None
             and len(header.group("indent").expandtabs(2)) == baseline_indent
         ]
-        # The direct Roman list runs only on a listed record. Every other
-        # record leaves direct_list_record False, so the pass below assigns
-        # the same owners as it does without the direct list.
-        header_position: dict[int, int] = {}
-        alpha_prefix_length = 0
-        direct_list_record = False
-        if direct_list_source and _flat_direct_roman_list_record_is_listed(record):
-            header_position = {
-                header.start(): index for index, header in enumerate(headers)
-            }
-            # Only the bare, sequential alpha headers at the start of a
-            # record can introduce a direct Roman list.
-            for header in headers:
-                if (
-                    alpha_prefix_length >= 26
-                    or header.group("bundle").strip()
-                    != f"({chr(ord('a') + alpha_prefix_length)})"
-                    or len(header.group("indent").expandtabs(2)) != baseline_indent
-                    or not _flat_header_starts_sentence(record, header.start("bundle"))
-                ):
-                    break
-                alpha_prefix_length += 1
-            direct_list_record = (
-                alpha_prefix_length > 0
-                and _flat_direct_list_allows_record_prefix(record[: headers[0].start()])
-                and all(
-                    _flat_header_has_sentence_text(record, header)
-                    for header in baseline_headers
-                )
-            )
         alpha_parent: str | None = None
-        alpha_header: re.Match[str] | None = None
         next_alpha = "a"
-        current_chain: tuple[str, ...] | None = None
-        direct_list_start: int | None = None
-        direct_list_opened = False
+        current_chain: tuple[str, str] | None = None
         next_roman_value = 1
         roman_sequence_established = False
         alpha_sequence_started = False
         leading_numeric_owner_seen = False
-        suspended_chain: tuple[str, ...] | None = None
+        suspended_chain: tuple[str, str] | None = None
         suspended_next_roman_value = 1
         suspended_chain_tainted = False
         for header_index, header in enumerate(baseline_headers):
@@ -3131,55 +3095,28 @@ def _source_flattened_alpha_numeric_roman_coordinate_occurrences(
                 match.group("value")
                 for match in coordinate_pattern.finditer(header.group("bundle"))
             ]
-            token = tokens[0] if len(tokens) == 1 else ""
-            roman_value = (
-                _canonical_roman_value(token)
-                if re.fullmatch(r"[ivxlcdmIVXLCDM]+", token) is not None
-                else None
-            )
-            if direct_list_start is not None and (
-                header_position[header.start()]
-                != header_position[baseline_headers[header_index - 1].start()] + 1
-                or _FLAT_POSSIBLE_OUTLINE_HEADER.search(
-                    record,
-                    baseline_headers[header_index - 1].end("bundle"),
-                    header.start(),
-                )
-                is not None
-                or not _flat_direct_list_accepts_header(
-                    record, header, token, roman_value, next_alpha, next_roman_value
-                )
-            ):
-                # Discard tentative owners and prevent later alpha transitions.
-                # An unexpected header can mean the entire list was embedded.
-                del occurrences[direct_list_start:]
-                direct_list_start = None
-                alpha_parent = None
-                next_alpha = ""
-                current_chain = None
-                suspended_chain = None
-                suspended_chain_tainted = False
-                roman_sequence_established = False
-                continue
-            if not token:
+            if len(tokens) != 1:
                 if suspended_chain is not None:
                     suspended_chain_tainted = True
                 alpha_parent = None
                 current_chain = None
                 roman_sequence_established = False
                 continue
-            successor = (
-                baseline_headers[header_index + 1]
-                if header_index + 1 < len(baseline_headers)
-                else None
-            )
+            token = tokens[0]
             successor_tokens = (
                 [
                     match.group("value")
-                    for match in coordinate_pattern.finditer(successor.group("bundle"))
+                    for match in coordinate_pattern.finditer(
+                        baseline_headers[header_index + 1].group("bundle")
+                    )
                 ]
-                if successor is not None
+                if header_index + 1 < len(baseline_headers)
                 else []
+            )
+            roman_value = (
+                _canonical_roman_value(token)
+                if re.fullmatch(r"[ivxlcdmIVXLCDM]+", token) is not None
+                else None
             )
             successor_roman_value = (
                 _canonical_roman_value(successor_tokens[0])
@@ -3275,19 +3212,10 @@ def _source_flattened_alpha_numeric_roman_coordinate_occurrences(
             )
             if alpha_transition:
                 alpha_parent = token
-                alpha_header = header
-                next_alpha = chr(ord(token) + 1)
-                if direct_list_opened and not _flat_direct_list_header_starts_sentence(
-                    record, header
-                ):
-                    # A wrapped reference can begin with uppercase text. A
-                    # direct list must not make it reachable as an alpha owner.
-                    alpha_parent = None
-                    next_alpha = ""
-                direct_list_start = None
                 suspended_chain = None
                 suspended_chain_tainted = False
                 alpha_sequence_started = True
+                next_alpha = chr(ord(token) + 1)
                 current_chain = None
                 next_roman_value = 1
                 roman_sequence_established = False
@@ -3312,43 +3240,6 @@ def _source_flattened_alpha_numeric_roman_coordinate_occurrences(
                 next_roman_value = roman_value + 1
                 roman_sequence_established = True
                 continue
-            if (
-                direct_list_record
-                and alpha_parent is not None
-                and alpha_header is not None
-                and current_chain is None
-                and suspended_chain is None
-                and token == "i"
-                and successor is not None
-                and successor_tokens == ["ii"]
-                and header_position[successor.start()]
-                == header_position[header.start()] + 1
-                and _flat_direct_list_header_starts_sentence(record, successor)
-                and header_position[alpha_header.start()] < alpha_prefix_length
-                and header_position[header.start()]
-                == header_position[alpha_header.start()] + 1
-                and _flat_direct_list_has_introducer(
-                    record, headers[0], alpha_header, header
-                )
-                and not _flat_text_has_marker_outside_alpha_prefix(
-                    record, headers, header_position[header.start()]
-                )
-            ):
-                # 42 CFR 435.554(a) lists Roman items directly under (a).
-                # Keep their owners tentative until the list ends cleanly.
-                current_chain = (alpha_parent,)
-                direct_list_start = len(occurrences)
-                direct_list_opened = True
-                occurrences.append(
-                    (
-                        current_chain,
-                        _canonical_roman_marker(roman_value),
-                        record_offset + header.start("bundle"),
-                    )
-                )
-                next_roman_value = roman_value + 1
-                roman_sequence_established = True
-                continue
             alpha_parent = None
             current_chain = None
             suspended_chain = None
@@ -3356,11 +3247,349 @@ def _source_flattened_alpha_numeric_roman_coordinate_occurrences(
             roman_sequence_established = False
             if ambiguous_single_letter:
                 next_alpha = ""
-        if direct_list_start is not None and _FLAT_POSSIBLE_OUTLINE_HEADER.search(
-            record, baseline_headers[-1].end("bundle")
-        ):
-            del occurrences[direct_list_start:]
         record_offset += len(record) + len(PROOF_EVIDENCE_SEGMENT_SEPARATOR)
+    return occurrences
+
+
+def _source_flattened_roman_occurrences_with_direct_lists(
+    source_text: str,
+) -> list[tuple[tuple[str, ...], str, int]]:
+    """The flat federal pass, with a direct Roman list on listed records only.
+
+    Every source runs
+    :func:`_source_flattened_alpha_numeric_roman_coordinate_occurrences`,
+    unchanged, except the records listed in ``_FLAT_DIRECT_ROMAN_LIST_RECORDS``
+    inside an exact ``str``. A ``str`` subclass can override ``split`` and its
+    records' methods, so it goes to that function untouched, which calls the
+    same methods in the same order as it does without the list. An exact
+    ``str`` with no listed record goes there whole. One with a listed record
+    is split here: each listed record runs
+    :func:`_flat_direct_roman_list_record_occurrences` and every other record
+    runs the unchanged pass on its own. That pass resets its state at every
+    record, so each record's owners are the ones it gets in the whole source.
+    """
+    if type(source_text) is not str:
+        return _source_flattened_alpha_numeric_roman_coordinate_occurrences(source_text)
+    records = str.split(source_text, PROOF_EVIDENCE_SEGMENT_SEPARATOR)
+    listed = [_flat_direct_roman_list_record_is_listed(record) for record in records]
+    if not any(listed):
+        return _source_flattened_alpha_numeric_roman_coordinate_occurrences(source_text)
+    occurrences: list[tuple[tuple[str, ...], str, int]] = []
+    record_offset = 0
+    for record, record_is_listed in zip(records, listed, strict=True):
+        record_occurrences = (
+            _flat_direct_roman_list_record_occurrences(record)
+            if record_is_listed
+            else _source_flattened_alpha_numeric_roman_coordinate_occurrences(record)
+        )
+        occurrences.extend(
+            (chain, marker, record_offset + start)
+            for chain, marker, start in record_occurrences
+        )
+        record_offset += len(record) + len(PROOF_EVIDENCE_SEGMENT_SEPARATOR)
+    return occurrences
+
+
+def _flat_direct_roman_list_record_occurrences(
+    record: str,
+) -> list[tuple[tuple[str, ...], str, int]]:
+    """Run the flat pass on one listed record, with its direct Roman list.
+
+    This is the pass in
+    :func:`_source_flattened_alpha_numeric_roman_coordinate_occurrences` for a
+    single record, plus a direct Roman list: Roman items printed directly
+    under an alpha paragraph, as 42 CFR 435.554(a) prints (i)-(iv) under (a).
+    Offsets are relative to the record. It runs only on a record listed in
+    ``_FLAT_DIRECT_ROMAN_LIST_RECORDS``.
+    """
+    if not _flat_direct_roman_list_record_is_listed(record):
+        raise ValueError("only a listed record can open a direct Roman list")
+    flat_coordinate_token = rf"(?:{_STRUCTURAL_COORDINATE_TOKEN}|[A-Z])"
+    header_pattern = re.compile(
+        r"(?m)^(?P<indent>[ \t]*)(?P<bundle>"
+        rf"(?:\({flat_coordinate_token}\)[ \t]*)+"
+        r")"
+    )
+    coordinate_pattern = re.compile(rf"\((?P<value>{flat_coordinate_token})\)")
+    occurrences: list[tuple[tuple[str, ...], str, int]] = []
+    headers = list(header_pattern.finditer(record))
+    baseline_indent = min(
+        (len(header.group("indent").expandtabs(2)) for header in headers),
+        default=None,
+    )
+    baseline_headers = [
+        header
+        for header in headers
+        if baseline_indent is not None
+        and len(header.group("indent").expandtabs(2)) == baseline_indent
+    ]
+    header_position = {header.start(): index for index, header in enumerate(headers)}
+    alpha_prefix_length = 0
+    # Only the bare, sequential alpha headers at the start of a
+    # record can introduce a direct Roman list.
+    for header in headers:
+        if (
+            alpha_prefix_length >= 26
+            or header.group("bundle").strip()
+            != f"({chr(ord('a') + alpha_prefix_length)})"
+            or len(header.group("indent").expandtabs(2)) != baseline_indent
+            or not _flat_header_starts_sentence(record, header.start("bundle"))
+        ):
+            break
+        alpha_prefix_length += 1
+    direct_list_record = (
+        alpha_prefix_length > 0
+        and _flat_direct_list_allows_record_prefix(record[: headers[0].start()])
+        and all(
+            _flat_header_has_sentence_text(record, header)
+            for header in baseline_headers
+        )
+    )
+    alpha_parent: str | None = None
+    alpha_header: re.Match[str] | None = None
+    next_alpha = "a"
+    current_chain: tuple[str, ...] | None = None
+    direct_list_start: int | None = None
+    direct_list_opened = False
+    next_roman_value = 1
+    roman_sequence_established = False
+    alpha_sequence_started = False
+    leading_numeric_owner_seen = False
+    suspended_chain: tuple[str, ...] | None = None
+    suspended_next_roman_value = 1
+    suspended_chain_tainted = False
+    for header_index, header in enumerate(baseline_headers):
+        tokens = [
+            match.group("value")
+            for match in coordinate_pattern.finditer(header.group("bundle"))
+        ]
+        token = tokens[0] if len(tokens) == 1 else ""
+        roman_value = (
+            _canonical_roman_value(token)
+            if re.fullmatch(r"[ivxlcdmIVXLCDM]+", token) is not None
+            else None
+        )
+        if direct_list_start is not None and (
+            header_position[header.start()]
+            != header_position[baseline_headers[header_index - 1].start()] + 1
+            or _FLAT_POSSIBLE_OUTLINE_HEADER.search(
+                record,
+                baseline_headers[header_index - 1].end("bundle"),
+                header.start(),
+            )
+            is not None
+            or not _flat_direct_list_accepts_header(
+                record, header, token, roman_value, next_alpha, next_roman_value
+            )
+        ):
+            # Discard tentative owners and prevent later alpha transitions.
+            # An unexpected header can mean the entire list was embedded.
+            del occurrences[direct_list_start:]
+            direct_list_start = None
+            alpha_parent = None
+            next_alpha = ""
+            current_chain = None
+            suspended_chain = None
+            suspended_chain_tainted = False
+            roman_sequence_established = False
+            continue
+        if not token:
+            if suspended_chain is not None:
+                suspended_chain_tainted = True
+            alpha_parent = None
+            current_chain = None
+            roman_sequence_established = False
+            continue
+        successor = (
+            baseline_headers[header_index + 1]
+            if header_index + 1 < len(baseline_headers)
+            else None
+        )
+        successor_tokens = (
+            [
+                match.group("value")
+                for match in coordinate_pattern.finditer(successor.group("bundle"))
+            ]
+            if successor is not None
+            else []
+        )
+        successor_roman_value = (
+            _canonical_roman_value(successor_tokens[0])
+            if len(successor_tokens) == 1
+            and re.fullmatch(r"[ivxlcdmIVXLCDM]+", successor_tokens[0]) is not None
+            else None
+        )
+        successor_is_numeric = (
+            len(successor_tokens) == 1 and successor_tokens[0].isdigit()
+        )
+        successor_is_expected_alpha = (
+            len(successor_tokens) == 1
+            and len(successor_tokens[0]) == 1
+            and successor_tokens[0] == next_alpha
+        )
+        ambiguous_single_letter = len(token) == 1 and token.islower()
+        successor_is_next_alpha_after_token = (
+            len(successor_tokens) == 1
+            and len(successor_tokens[0]) == 1
+            and ambiguous_single_letter
+            and successor_tokens[0] == chr(ord(token) + 1)
+        )
+        successor_is_upper_alpha = (
+            len(successor_tokens) == 1
+            and len(successor_tokens[0]) == 1
+            and successor_tokens[0].isupper()
+        )
+        uppercase_roman_transition = (
+            token.isupper()
+            and current_chain is not None
+            and roman_value == next_roman_value
+            and (
+                len(token) > 1
+                or successor_roman_value == roman_value + 1
+                or successor_is_numeric
+                or successor_is_expected_alpha
+                or successor_is_upper_alpha
+                or not successor_tokens
+            )
+        )
+        if token.isupper() and not uppercase_roman_transition:
+            if current_chain is not None and suspended_chain is None:
+                suspended_chain = current_chain
+                suspended_next_roman_value = next_roman_value
+                suspended_chain_tainted = False
+            current_chain = None
+            roman_sequence_established = False
+            continue
+        if suspended_chain is not None and token.isdigit():
+            suspended_chain_tainted = True
+            current_chain = None
+            roman_sequence_established = False
+            continue
+        if suspended_chain is not None and roman_value is not None:
+            if (
+                not suspended_chain_tainted
+                and roman_value == suspended_next_roman_value
+            ):
+                current_chain = suspended_chain
+                next_roman_value = suspended_next_roman_value
+            suspended_chain = None
+            suspended_chain_tainted = False
+        alpha_transition = (
+            ambiguous_single_letter
+            and token == next_alpha
+            and not (leading_numeric_owner_seen and not alpha_sequence_started)
+            and (
+                successor_is_numeric
+                or current_chain is None
+                or roman_value != next_roman_value
+                or successor_is_next_alpha_after_token
+            )
+        )
+        roman_transition = (
+            current_chain is not None
+            and roman_value == next_roman_value
+            and not alpha_transition
+            and (
+                token != next_alpha
+                or successor_roman_value == roman_value + 1
+                or successor_is_numeric
+                or successor_is_upper_alpha
+            )
+            and (
+                not ambiguous_single_letter
+                or roman_sequence_established
+                or successor_roman_value == roman_value + 1
+                or successor_is_numeric
+                or successor_is_expected_alpha
+                or successor_is_upper_alpha
+                or not successor_tokens
+            )
+        )
+        if alpha_transition:
+            alpha_parent = token
+            alpha_header = header
+            next_alpha = chr(ord(token) + 1)
+            if direct_list_opened and not _flat_direct_list_header_starts_sentence(
+                record, header
+            ):
+                # A wrapped reference can begin with uppercase text. A
+                # direct list must not make it reachable as an alpha owner.
+                alpha_parent = None
+                next_alpha = ""
+            direct_list_start = None
+            suspended_chain = None
+            suspended_chain_tainted = False
+            alpha_sequence_started = True
+            current_chain = None
+            next_roman_value = 1
+            roman_sequence_established = False
+            continue
+        if token.isdigit():
+            if alpha_parent is None and not alpha_sequence_started:
+                leading_numeric_owner_seen = True
+            current_chain = (alpha_parent, token) if alpha_parent is not None else None
+            next_roman_value = 1
+            roman_sequence_established = False
+            continue
+        if roman_transition:
+            occurrences.append(
+                (
+                    current_chain,
+                    _canonical_roman_marker(roman_value),
+                    header.start("bundle"),
+                )
+            )
+            next_roman_value = roman_value + 1
+            roman_sequence_established = True
+            continue
+        if (
+            direct_list_record
+            and alpha_parent is not None
+            and alpha_header is not None
+            and current_chain is None
+            and suspended_chain is None
+            and token == "i"
+            and successor is not None
+            and successor_tokens == ["ii"]
+            and header_position[successor.start()]
+            == header_position[header.start()] + 1
+            and _flat_direct_list_header_starts_sentence(record, successor)
+            and header_position[alpha_header.start()] < alpha_prefix_length
+            and header_position[header.start()]
+            == header_position[alpha_header.start()] + 1
+            and _flat_direct_list_has_introducer(
+                record, headers[0], alpha_header, header
+            )
+            and not _flat_text_has_marker_outside_alpha_prefix(
+                record, headers, header_position[header.start()]
+            )
+        ):
+            # 42 CFR 435.554(a) lists Roman items directly under (a).
+            # Keep their owners tentative until the list ends cleanly.
+            current_chain = (alpha_parent,)
+            direct_list_start = len(occurrences)
+            direct_list_opened = True
+            occurrences.append(
+                (
+                    current_chain,
+                    _canonical_roman_marker(roman_value),
+                    header.start("bundle"),
+                )
+            )
+            next_roman_value = roman_value + 1
+            roman_sequence_established = True
+            continue
+        alpha_parent = None
+        current_chain = None
+        suspended_chain = None
+        suspended_chain_tainted = False
+        roman_sequence_established = False
+        if ambiguous_single_letter:
+            next_alpha = ""
+    if direct_list_start is not None and _FLAT_POSSIBLE_OUTLINE_HEADER.search(
+        record, baseline_headers[-1].end("bundle")
+    ):
+        del occurrences[direct_list_start:]
     return occurrences
 
 

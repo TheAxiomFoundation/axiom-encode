@@ -14,6 +14,7 @@ from __future__ import annotations
 import gc
 import hashlib
 import json
+import weakref
 from pathlib import Path
 
 import pytest
@@ -28,7 +29,9 @@ CITATION = "us/regulation/42/435/554"
 LISTED_SHA256 = "1edf90a97135cdf21fb051c3cf55fbebff88b892480e70e0e601243e658e5751"
 OUT_OF_SCOPE = "outside the rule's declared subsection scope"
 
-_occurrences = (
+_occurrences = proof_validator._source_flattened_roman_occurrences_with_direct_lists
+# Main's flat pass, unchanged: every source except a listed record runs it.
+_mains_pass = (
     proof_validator._source_flattened_alpha_numeric_roman_coordinate_occurrences
 )
 _is_listed = proof_validator._flat_direct_roman_list_record_is_listed
@@ -342,6 +345,117 @@ _ROUND_3_WRONG_OWNERS = [
         id="numeric-successor-promotion",
     ),
 ]
+
+
+SEPARATOR = proof_validator.PROOF_EVIDENCE_SEGMENT_SEPARATOR
+
+
+@pytest.fixture
+def direct_list_pass_raises(monkeypatch):
+    """Make the direct-list pass raise, so any call to it fails the test."""
+
+    def refuse(record):
+        raise AssertionError("the direct-list pass ran")
+
+    monkeypatch.setattr(
+        proof_validator, "_flat_direct_roman_list_record_occurrences", refuse
+    )
+
+
+class _GeneratorSplit(str):
+    """A source whose split yields records lazily, as round 7 tried."""
+
+    def split(self, sep=None, maxsplit=-1):
+        yield from str.split(self, sep, maxsplit)
+
+
+def _unlisted_sources():
+    source = _source()
+    yield "round-4-text", _ROUND_4_TEXT
+    yield "encodes-as-listed", _EncodesAsListed(_ROUND_4_TEXT)
+    yield "subclass-holding-listed-body", _PlainStrSubclass(source)
+    yield "split-returns-listed-body", _SplitsToListed("(a) Other text.")
+    yield "generator-split", _GeneratorSplit(source + SEPARATOR + source)
+    for index in (0, 10, 433, 3631, 8000, len(source) - 1):
+        yield f"changed-at-{index}", source[:index] + "\x00" + source[index + 1 :]
+    for case in _ROUND_3_WRONG_OWNERS:
+        yield f"round-3-{case.id}", case.values[0]
+
+
+@pytest.mark.parametrize(
+    "source_text",
+    [pytest.param(text, id=label) for label, text in _unlisted_sources()],
+)
+def test_an_unlisted_source_runs_only_mains_pass(source_text, direct_list_pass_raises):
+    assert _occurrences(source_text) == _mains_pass(source_text)
+
+
+def test_the_listed_body_reaches_the_direct_list_pass(direct_list_pass_raises):
+    with pytest.raises(AssertionError, match="the direct-list pass ran"):
+        _occurrences(_source())
+
+
+def test_the_direct_list_pass_refuses_an_unlisted_record():
+    with pytest.raises(ValueError, match="only a listed record"):
+        proof_validator._flat_direct_roman_list_record_occurrences(_ROUND_4_TEXT)
+
+
+@pytest.mark.parametrize(
+    "neighbours",
+    [
+        ("(a) Scope:\n(i) One.\n(ii) Two.", "(b) Next:\n(1) Num.\n(i) One."),
+        ("", "(a) Scope:\n(1) x\n(i) y\n(ii) z"),
+        ("(c)(1) x\n(2) y\n(i) z", ""),
+    ],
+)
+def test_records_beside_the_listed_body_keep_mains_owners(neighbours):
+    before, after = neighbours
+    listed = _source()
+    source_text = SEPARATOR.join([before, listed, after])
+    start = len(before) + len(SEPARATOR)
+    end = start + len(listed)
+
+    def outside(occurrences):
+        return [entry for entry in occurrences if not start <= entry[2] < end]
+
+    def inside(occurrences):
+        return [
+            (chain, marker, offset - start)
+            for chain, marker, offset in occurrences
+            if start <= offset < end
+        ]
+
+    owners = _occurrences(source_text)
+    assert outside(owners) == outside(_mains_pass(source_text))
+    assert inside(owners) == _occurrences(listed)
+
+
+def test_a_subclass_source_makes_mains_calls_in_mains_order():
+    # Round 7 looked at a caller-supplied split and how long records live.
+    # A subclass goes to main's pass untouched, so the caller sees the same
+    # sequence of yields and record finalizers as main gives it.
+    def run(pass_function):
+        events: list[tuple[str, int]] = []
+
+        class Record(str):
+            pass
+
+        class Source(str):
+            def split(self, sep=None, maxsplit=-1):
+                for index, part in enumerate(str.split(self, sep, maxsplit)):
+                    record = Record(part)
+                    weakref.finalize(record, events.append, ("finalized", index))
+                    events.append(("yielded", index))
+                    yield record
+
+        # Before this change, the pass gave this source a different finalizer
+        # order (round 7).
+        source = Source(SEPARATOR.join([_source(), "(x) no", ""]))
+        owners = pass_function(source)
+        gc.collect()
+        return owners, events
+
+    assert run(_occurrences) == run(_mains_pass)
 
 
 @pytest.mark.parametrize(
