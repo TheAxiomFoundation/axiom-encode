@@ -3069,6 +3069,9 @@ def _source_flattened_alpha_numeric_roman_coordinate_occurrences(
     coordinate_pattern = re.compile(rf"\((?P<value>{flat_coordinate_token})\)")
     occurrences: list[tuple[tuple[str, ...], str, int]] = []
     record_offset = 0
+    # A str subclass can override split, so its records and offsets need not
+    # be the text the patterns read. Only an exact str can open a direct list.
+    direct_list_source = type(source_text) is str
     for record in source_text.split(PROOF_EVIDENCE_SEGMENT_SEPARATOR):
         headers = list(header_pattern.finditer(record))
         baseline_indent = min(
@@ -3087,7 +3090,7 @@ def _source_flattened_alpha_numeric_roman_coordinate_occurrences(
         header_position: dict[int, int] = {}
         alpha_prefix_length = 0
         direct_list_record = False
-        if _flat_direct_roman_list_record_is_listed(record):
+        if direct_list_source and _flat_direct_roman_list_record_is_listed(record):
             header_position = {
                 header.start(): index for index, header in enumerate(headers)
             }
@@ -3386,12 +3389,19 @@ _FLAT_DIRECT_ROMAN_LIST_RECORD_LENGTHS = frozenset(
 
 
 def _flat_direct_roman_list_record_is_listed(record: str) -> bool:
-    """Whether ``record`` is exactly one of the listed records."""
-    if len(record) not in _FLAT_DIRECT_ROMAN_LIST_RECORD_LENGTHS:
+    """Whether ``record`` is exactly one of the listed records.
+
+    Only an exact ``str`` qualifies. A subclass can override ``encode`` or
+    ``__len__``, so its hash need not cover the text the patterns read.
+    """
+    if type(record) is not str:
+        return False
+    length = str.__len__(record)
+    if length not in _FLAT_DIRECT_ROMAN_LIST_RECORD_LENGTHS:
         return False
     # surrogatepass keeps the hash from raising on text main accepts.
-    digest = hashlib.sha256(record.encode("utf-8", "surrogatepass")).hexdigest()
-    return _FLAT_DIRECT_ROMAN_LIST_RECORDS.get(digest) == len(record)
+    digest = hashlib.sha256(str.encode(record, "utf-8", "surrogatepass")).hexdigest()
+    return _FLAT_DIRECT_ROMAN_LIST_RECORDS.get(digest) == length
 
 
 # Any short parenthesized token: a structural marker or a citation to one.

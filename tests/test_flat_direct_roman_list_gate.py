@@ -152,6 +152,80 @@ def test_every_one_character_change_unlists_the_record():
     assert not _is_listed(source[:-1] + "\ud800")
 
 
+def _unlisted_occurrences(source_text, monkeypatch):
+    """The owners the flat pass assigns with the list emptied."""
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            proof_validator, "_FLAT_DIRECT_ROMAN_LIST_RECORDS", MappingProxyType({})
+        )
+        patch.setattr(
+            proof_validator, "_FLAT_DIRECT_ROMAN_LIST_RECORD_LENGTHS", frozenset()
+        )
+        return _occurrences(source_text)
+
+
+class _EncodesAsListed(str):
+    """Round 4's input: a record whose own encode returns the listed bytes."""
+
+    def split(self, sep=None, maxsplit=-1):
+        return [type(self)(part) for part in str.split(self, sep, maxsplit)]
+
+    def encode(self, encoding="utf-8", errors="strict"):
+        if (encoding, errors) == ("utf-8", "surrogatepass"):
+            return (INPUTS / "source.txt").read_bytes()
+        return str.encode(self, encoding, errors)
+
+
+class _PlainStrSubclass(str):
+    pass
+
+
+class _SplitsToListed(str):
+    """A source whose own split returns the listed body as a plain str."""
+
+    def split(self, sep=None, maxsplit=-1):
+        return [_source()]
+
+
+_ROUND_4_TEXT = "(a) Scope:\n(i) One.\n(ii) Two.".ljust(8649)
+
+
+def test_a_record_that_encodes_as_the_listed_body_is_unlisted(monkeypatch):
+    source_text = _EncodesAsListed(_ROUND_4_TEXT)
+    assert str.__len__(source_text) == len(_source())
+
+    assert not _is_listed(source_text)
+    assert _occurrences(source_text) == _unlisted_occurrences(source_text, monkeypatch)
+    assert _occurrences(source_text) == []
+
+    result = _validate(
+        source_text,
+        "(i) One.",
+        "42 CFR 1.1(a)(i)",
+        citation_path="us/regulation/42/1/1",
+    )
+    assert result.passed is False
+    assert any(OUT_OF_SCOPE in issue for issue in result.issues)
+
+
+@pytest.mark.parametrize(
+    "source_text",
+    [
+        pytest.param(_PlainStrSubclass(_source()), id="subclass-holding-listed-body"),
+        pytest.param(
+            _SplitsToListed("(a) Other text."), id="split-returns-listed-body"
+        ),
+    ],
+)
+def test_only_an_exact_str_source_opens_the_direct_list(source_text, monkeypatch):
+    assert _occurrences(source_text) == _unlisted_occurrences(source_text, monkeypatch)
+    assert all(len(chain) != 1 for chain, _marker, _offset in _occurrences(source_text))
+    assert not _is_listed(_PlainStrSubclass(_source()))
+    # The same body as an exact str is listed and gets its eight owners.
+    assert _is_listed(str(_source()))
+    assert len(_occurrences(_source())) == 8
+
+
 @pytest.mark.parametrize("index", [0, 10, 430, 433, 3631, 5446, 8000, -1])
 def test_one_character_change_gets_the_unlisted_owners(index, monkeypatch):
     source = _source()
