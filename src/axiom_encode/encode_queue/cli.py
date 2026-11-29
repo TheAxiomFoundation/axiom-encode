@@ -232,11 +232,13 @@ def _rulespec_commit(checkout: Path, label: str | None) -> str:
         )
     # The build reads the files of the working tree, so they must be the
     # files of the commit it records.
-    changed = _git(checkout, "status", "--porcelain", "--untracked-files=no")
+    # An untracked file counts: a module that is not on main would hide a unit.
+    changed = _git(checkout, "status", "--porcelain")
     if changed is None or changed.returncode != 0 or changed.stdout.strip():
         raise QueueError(
-            "--rulespec has changed files that are not committed; the build "
-            "reads the working tree and records the commit, so they must agree"
+            "--rulespec has changed files or untracked files that are not "
+            "committed; the build reads the working tree and records the "
+            "commit, so they must agree"
         )
     if label:
         if label.startswith("-"):
@@ -466,7 +468,7 @@ def _run(args: argparse.Namespace) -> Any:
                 lease_seconds=args.lease_seconds,
                 request_id=request_id,
             )
-        except (GitHubApiError, GitHubUnknownResult) as error:
+        except GitHubUnknownResult as error:
             if args.request_id:
                 raise
             # The claim may have been written. The caller needs the id.

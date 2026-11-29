@@ -1314,7 +1314,7 @@ def test_build_never_removes_a_unit_under_a_live_lease(store, clock):
         (B, True),
     ]
 
-    # The owner learns it at the next heartbeat; the lease still extends.
+    # The owner learns it at the next heartbeat; the lease is not extended.
     clock.advance(1000)
     beat = queue.heartbeat({A: lease_a}, **ME)[A]
     assert beat["ok"] is True and beat["superseded"] is True
@@ -1896,6 +1896,14 @@ def test_cli_build_refuses_a_checkout_with_changed_files(tmp_path, capsys):
     (rulespec / model.target_path(landed)).unlink()
     assert run_queue(["--store-dir", str(store_dir), *build]) == 1
     assert "has changed files" in capsys.readouterr().err
+    # An untracked module would hide a unit that did not land.
+    git(rulespec, "checkout", "-q", "--", ".")
+    write_module(rulespec, model.target_path(f"{DOC}/block-1"), f"{DOC}/block-1")
+    assert run_queue(["--store-dir", str(store_dir), *build]) == 1
+    assert "untracked files" in capsys.readouterr().err
+    (rulespec / model.target_path(f"{DOC}/block-1")).unlink()
+    assert run_queue(["--store-dir", str(store_dir), *build]) == 0
+    capsys.readouterr()
     # A directory inside another checkout is not the checkout.
     inner = rulespec / "us-az"
     argv = ("build", "--corpus", str(corpus), "--rulespec", str(inner), *who)

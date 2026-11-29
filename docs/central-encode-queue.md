@@ -55,8 +55,11 @@ Rules:
 - **A unit has at most one live lease in the whole queue.** A live lease in
   the ledger of any package (also a paused one) blocks the claim of that unit
   in every package. See "Membership is derived" for a unit that moves to
-  another package. For this, a claim and a report by a person read the
-  ledger of every package; one damaged ledger refuses them all.
+  another package. For this, a claim, a report by a person, and a
+  heartbeat, report or release on an expired lease read the ledger of every
+  package; one damaged ledger refuses them all. An answer that names a
+  damaged document is not a lost lease: the worker keeps its work and sends
+  again after the repair.
 - `heartbeat` answers per lease. A lost lease does not stop the extension of
   the valid ones.
 - A unit is never ready for an encoder version that it was refused under.
@@ -244,7 +247,10 @@ Units are ranked: money or percent amounts first, then computation parts
 - A superseded lease is never extended by `heartbeat`. It ends at the time
   it has, also when its owner does not stop. After it expired and the unit
   was claimed in another package, the old owner's `heartbeat` and `report`
-  are refused with "Stop this unit".
+  are refused with "Stop this unit". The worker must treat that answer as
+  final and discard the unit. The queue does not delete the old entry at
+  that moment; if a later build moves the unit back and the other lease
+  ends, the old lease id would be accepted again.
 - **A build never goes back in RuleSpec history.** `--rulespec` must be a git
   checkout. The build records its commit (`inputs.rulespec_ref`);
   `--rulespec-ref`, if given, must name that same commit. When the previous
@@ -253,8 +259,9 @@ Units are ranked: money or percent amounts first, then computation parts
   that cannot be compared (a shallow clone, a commit that is not in the
   checkout) is refused, because a stale checkout would put landed units back
   as `ready`. There is no override. The checkout must be the root of the
-  repository with no changed tracked file, because the build reads the
-  working tree. A sparse checkout is not detected: do not use one.
+  repository with no changed and no untracked file, because the build reads
+  the working tree. A sparse checkout, and a file marked skip-worktree or
+  assume-unchanged, is not detected: do not use them.
 - **Build only from RuleSpec main.** A build from a commit that never reaches
   main (a local or unmerged commit) is accepted when it descends from the
   previous commit, and every later build from main is then refused. The only
