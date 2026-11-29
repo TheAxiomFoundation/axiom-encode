@@ -475,7 +475,8 @@ func hasSuffixFold(name, suffix string) bool {
 // derive the directory from libpython's location instead and take the
 // runtime root. Builds that locate libpython also start their prefix search
 // beside it: 3.14.0 starts in lib/ itself, 3.13.13 and 3.14.4 in the runtime
-// root. So:
+// root. The 3.13.9 getpath code holds the lib/ branch too, but on the
+// 3.13.9 macOS build a lib/lib plant leaves sys.prefix alone. So:
 //   - The interpreter's own directory, which validateTrustedExecutionChain
 //     requires to be <runtime>/bin, holds only regular files, which keeps a
 //     bin/lib/python3.X tree from moving sys.prefix to bin/.

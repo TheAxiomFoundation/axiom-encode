@@ -45,8 +45,16 @@ Only then does it authenticate and attach the anonymous broker socket.
 
 The supervisor also refuses the names and positions below, which CPython
 acts on before the bootstrap runs or in a site-enabled start of the same
-interpreter. Names match in any case, because the default macOS file system
-ignores case and CPython's path configuration opens these paths through it.
+interpreter. Names match in any case, under Unicode simple case folding.
+CPython's path configuration opens these names through the file system, and
+a lookup on the case-insensitive default macOS file system takes, as one
+character in place of an ASCII letter, the characters simple folding groups
+with it and no others: its other case, U+017F LATIN SMALL LETTER LONG S for
+`s`, and U+212A KELVIN SIGN for `k`. A lookup of `Modules` there finds an entry
+spelled `MODULES`, or one spelled with U+017F for the final `s`, and the
+supervisor refuses both. The same file system reads U+00DF and U+1E9E as
+`ss` and ligatures such as U+FB06 as `st`; no name that path configuration
+opens contains those letter pairs.
 
 - Anywhere in the runtime, package, or import trees, as a file or a directory:
   `pyvenv.cfg`, `pybuilddir.txt`, any name ending in `.pth`, `._pth`, or
@@ -91,13 +99,15 @@ ignores case and CPython's path configuration opens these paths through it.
 - No entry named `lib` or `lib64`, in any case, may sit directly in the
   runtime's `lib/` or `lib64/`. CPython 3.14.0 starts its prefix search in
   libpython's own directory, `lib/`, so `lib/lib/python314.zip` or
-  `lib/lib/python3.14/os.py` moves `sys.prefix` to `lib/`.
+  `lib/lib/python3.14/os.py` moves `sys.prefix` to `lib/`. The 3.13.9
+  getpath code holds the same branch, but on the 3.13.9 macOS build a
+  `lib/lib` plant leaves `sys.prefix` alone.
 
 `scripts/provision_verification_supervisor.py` purges these forms, in any
 case, from the runtime it builds, and refuses an interpreter that sits at the
 prefix root.
 
-Rules on names and positions cannot see four forms that change what the
+Rules on names and positions cannot see five forms that change what the
 interpreter runs:
 
 - a changed byte in a standard-library module, such as
@@ -110,13 +120,16 @@ interpreter runs:
   no source check;
 - a new module in an earlier `sys.path` entry that shadows one in a later
   entry, such as `lib/python3.13/_dbm.py` ahead of
-  `lib/python3.13/lib-dynload/_dbm.cpython-313-darwin.so`.
+  `lib/python3.13/lib-dynload/_dbm.cpython-313-darwin.so`;
+- a package directory beside a standard-library module of the same name, in
+  the same directory, such as `encodings/utf_8/__init__.py` beside
+  `encodings/utf_8.py`, which the import system tries before the module.
 
 Each of these can run before the broker attaches, at interpreter start or
 when the bootstrap imports the module. Planting one needs write access to the
 root-owned runtime or to the source prefix the provisioner copied it from,
 which already allows any other change. A pinned digest of the whole runtime
-tree, names and bytes, checked before exec would close all four; the
+tree, names and bytes, checked before exec would close all five; the
 supervisor does not check one yet.
 
 ## Protected trust roots
