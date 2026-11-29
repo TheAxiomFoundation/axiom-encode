@@ -255,11 +255,12 @@ separately:
 | `local-schedule-n-20261113` | 236,974 | 262,144 |
 | `local-date-silent-merge-41088317595` | 61,524 | 65,536 |
 | `local-date-proof-alias-41648809989` | 38,278 | 65,536 |
+| `local-435-554-flat-roman-20261127` | 161,766 | 196,608 |
 
 The Schedule N allowance rounds its unchanged diagnostic up to four 64 KiB
 blocks. All other fixture directories total 5,209,785 bytes under their
-unchanged 5 MiB cap of 5,242,880 bytes. The full set occupies 6,308,685 bytes
-under 6,422,528. The test checks each named fixture and the shared subtotal;
+unchanged 5 MiB cap of 5,242,880 bytes. The full set occupies 6,470,451 bytes
+under 6,619,136. The test checks each named fixture and the shared subtotal;
 other fixtures cannot consume a named allowance. It counts files inside
 fixture directories and excludes the root snapshot.
 

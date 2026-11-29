@@ -2,9 +2,9 @@
  "schema": "axiom-encode/us-replay-snapshot/v2",
  "context": "workspace",
  "totals": {
-  "cases": 65,
+  "cases": 66,
   "clean": 19,
-  "issues": 2608,
+  "issues": 2610,
   "rules": {
    "complete-source-unit:declaration-collision": 2,
    "complete-source-unit:deferral": 177,
@@ -13,9 +13,9 @@
    "complete-source-unit:schedule-n-evidence": 19,
    "complete-source-unit:structure": 1089,
    "complete-source-unit:t1170-evidence": 28,
-   "complete-source-unit:tests": 117
+   "complete-source-unit:tests": 119
   },
-  "advisory": 13
+  "advisory": 14
  },
  "allowed_regressions": {},
  "cases": {
@@ -2996,6 +2996,22 @@
     "[complete-source-unit:tests] A source-stated nearest rounding rule at provision (8)(A) of us/statute/26/219/g is absent from the principal formula.",
     "[complete-source-unit:tests] Companion tests do not exercise every source-stated boundary input; missing: (B)=200. Boundary details: (B)=200 at provision (2)(i)(B) of us/statute/26/219/g; source `(B) No reduction below $200 until complete phase-out No dollar limitation...`; no principal derived output cites this source branch, so no case can witness it yet. For each listed boundary, first establish from the source which input represents its quantity; the formula-derived hints do not prove that identity. Write a case at exactly the listed source value and assert the covering principal output with the value the source requires at that boundary (whether the source includes or excludes the value itself). When no principal output covers the branch, first encode the source comparison in a principal derived rule whose `versions[N].formula` proof excerpt quotes that branch, with the threshold as a source-bound parameter or formula constant.",
     "[complete-source-unit:tests] Source-stated exceptions or applicability conditions require paired positive/blocking cases that assert the affected principal output and toggle its controlling formula selector. Each listed condition needs its own same-period case pair differing in exactly that one input; missing: provision (1) of us/statute/26/219/g [change]: `(1) In general If (for any part of any plan year ending with or within a taxable year) an individual or the individual’s spouse is an active pa ... duced (but not below zero) by the amount determined under paragraph (2).`; provision (2)(i)(B) of us/statute/26/219/g [zero]: `(B) No reduction below $200 until complete phase-out No dollar limitation shall be reduced below $200 under paragraph (1) unless (without regard to this subparagraph) such limitation is reduced to zero.`; provision (6)(A) of us/statute/26/219/g [exclude]: `(A) Members of reserve components Participation in a plan described in subparagraph (A)(iii) of paragraph (5) by reason of service as a member ... ys on active duty (other than active duty for training) during the year.`; provision (6)(B)(i) of us/statute/26/219/g [change]: `(i) who is a participant in a plan described in subparagraph (A)(iii) of paragraph (5) based on his activity as a volunteer firefighter, and (i ... f $1,800 (when expressed as a single life annuity commencing at age 65).`; provision (7) of us/statute/26/219/g [change]: `(7) Special rule for spouses who are not active participants If this subsection applies to an individual for any taxable year solely because th ... n, in applying this subsection to the individual (but not their spouse)—`."
+   ]
+  },
+  "local-435-554-flat-roman-20261127": {
+   "citation": "us/regulation/42/435/554",
+   "control": false,
+   "issues": 2,
+   "rules": {
+    "complete-source-unit:tests": 2
+   },
+   "error": null,
+   "findings": [
+    "[complete-source-unit:tests] Companion tests do not exercise every source-stated boundary input; missing: (ii)=1. Boundary details: (ii)=1 at paragraph (c)(3)(ii) of us/regulation/42/435/554; source `(ii) In residences with more than one parent, guardian, caretaker relative, or family...`; covering principal output(s) `multiple_caregivers_in_same_residence`; formula-derived candidate input(s) compared directly with 1 `residence_caregiver_count`. For each listed boundary, first establish from the source which input represents its quantity; the formula-derived hints do not prove that identity. Write a case at exactly the listed source value and assert the covering principal output with the value the source requires at that boundary (whether the source includes or excludes the value itself). When no principal output covers the branch, first encode the source comparison in a principal derived rule whose `versions[N].formula` proof excerpt quotes that branch, with the threshold as a source-bound parameter or formula constant.",
+    "[complete-source-unit:tests] Source-stated exceptions or applicability conditions require paired positive/blocking cases that assert the affected principal output and toggle its controlling formula selector. Each listed condition needs its own same-period case pair differing in exactly that one input; missing: paragraph (c) of us/regulation/42/435/554 [exclude]: `(c) An individual is a specified excluded individual if he or she meets one of the following:`; paragraph (c)(3)(i) of us/regulation/42/435/554 [exclude]: `(i) An individual who is a family caregiver as defined in this section is a specified excluded individual if he or she meets one of the following criteria:`. The evaluator recognized 106 directional formula-toggle witnesses from 43 distinct case pairs, but these do not cover every listed source condition. Check affected rule/path, source-selector relevance, active orientation, required effect, and distinct-condition witness allocation before adding cases. Recognized test pairs alone do not establish source coverage."
+   ],
+   "advisory_findings": [
+    "[complete-source-unit:source-explicit-conditions] Derived formula version(s) delegate multiple conjunctive factual gates stated in their exact authoritative source clause to too few terminal local inputs or canonical imports: `state_unlisted_condition_request_requirement_met` versions[0] (`individual_has_condition_absent_from_state_list` for 2 source gates) [source clause \"(C) If an individual does not have a disease, diagnosis, disorder, or health condition on this list, the State must have reasonabl ... who are medically frail or otherwise have special medical needs.\" states 2 facts by their source words: fact 1 (condition, diagnosi, disease, disorder, does, health, list, must); fact 2 (consideration, criteria, exclusion, frail, medical, medically, need, place). The least-supported formula path gives 1 of 2 facts its own input; no input name matches the source words of fact 2]. Encode the source-stated facts as distinct local inputs or canonical imports, declare every local fact in the RuleSpec document-root `inputs` list (a sibling of `module` and `rules`, never nested under `module`), combine them in a source-proved derived Judgment, and test each gate. For each fact that a bracket names without an input, declare one input or canonical import whose name uses that fact's source words, and use it on every formula path that the quoted clause governs. Reserve aggregate boundary statuses for source-atomic or externally determined conditions."
    ]
   },
   "local-az-utility-block-14-66be7798": {
