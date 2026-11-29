@@ -720,6 +720,151 @@ def test_rulespec_us_2669_block_6_replacement_keeps_its_comments(tmp_path):
     assert _comments(results["old"][1]) == []
 
 
+BLOCK_11 = FIXTURES / "az-faa5-utility-block-11"
+
+
+def _block_11_parts() -> tuple[str, str, str, str]:
+    """The block-11 baseline as head, notes, ``inputs:`` key and ``rules:`` key."""
+
+    baseline = (BLOCK_11 / "baseline.yaml").read_text(encoding="utf-8")
+    first_note = "# Coverage inventory: no numbered structural markers.\n"
+    for marker in (first_note, "\ninputs:\n", "\nrules:\n"):
+        assert baseline.count(marker) == 1, marker
+    head, rest = baseline.split(first_note)
+    notes, rest = rest.split("inputs:\n")
+    inputs, rules = rest.split("rules:\n")
+    parts = (head, first_note + notes, "inputs:\n" + inputs, "rules:\n" + rules)
+    assert "".join(parts) == baseline
+    # The nine notes sit directly above `inputs:`.
+    assert len(_comments(parts[1])) == 9 == len(parts[1].splitlines())
+    return parts
+
+
+def _edit_once(text: str, old: str, new: str) -> str:
+    assert text.count(old) == 1, old
+    return text.replace(old, new)
+
+
+# The notes the rulespec-us#2668 finding asked the module to carry: it keeps
+# the coverage-floor reading (reworded), the one-expense note and the two
+# SUA-scope notes, and adds a note on the evaluated expense. It drops the
+# coverage inventory and "Earlier coverage is unproven."
+BLOCK_11_MODEL_NOTES = """\
+# 2026-08-01 is the first full Month evidence coverage floor after the
+# authenticated snapshot, not a legal commencement date.
+# Each UtilityExpenseComponent represents one expense; its category and
+# billing treatment must describe that same expense.
+# The heating output identifies this source's SUA condition only.
+# not_holds does not deny SUA through another utility source.
+# The two fuel-use inputs describe one evaluated gas or propane expense.
+"""
+BLOCK_11_SUA_RULE = "  - name: gas_or_propane_heating_sua_condition\n"
+BLOCK_11_SUA_FORMULA = (
+    "        formula: |-\n          budgetary_unit_uses_gas_as_fuel_to_produce_heat\n"
+)
+
+
+def _block_11_model(variant: str) -> str:
+    """The model's block-11 replacement: module and rules, no ``inputs:``."""
+
+    head, _, _, rules = _block_11_parts()
+    if variant == "finding notes":
+        rules = _edit_once(
+            rules,
+            BLOCK_11_SUA_RULE,
+            "  # Paragraph two: the SUA condition for heating fuel.\n"
+            + BLOCK_11_SUA_RULE,
+        )
+        return head + BLOCK_11_MODEL_NOTES + rules
+    if variant == "inline comment only":
+        rules = _edit_once(
+            rules,
+            BLOCK_11_SUA_RULE,
+            BLOCK_11_SUA_RULE.rstrip("\n") + "  # paragraph two\n",
+        )
+    elif variant == "block scalar header comment only":
+        rules = _edit_once(
+            rules,
+            BLOCK_11_SUA_FORMULA,
+            BLOCK_11_SUA_FORMULA.replace("|-\n", "|-  # paragraph two\n", 1),
+        )
+    else:
+        assert variant == "no comment"
+    return head + rules
+
+
+@pytest.mark.parametrize(
+    "variant",
+    [
+        "finding notes",
+        "inline comment only",
+        "block scalar header comment only",
+        "no comment",
+    ],
+)
+def test_restored_inputs_key_brings_baseline_notes_only_to_a_model_without_comments(
+    tmp_path, variant
+):
+    baseline = (BLOCK_11 / "baseline.yaml").read_text(encoding="utf-8")
+    _, notes, inputs, _ = _block_11_parts()
+    generated = _block_11_model(variant)
+    new, old = _overlay_both(tmp_path, generated, None, _baseline(baseline, None))
+    repairs, module, _ = new
+
+    assert repairs == old[0]
+    assert repairs == (
+        "input:component_utility_category",
+        "input:component_billing_treatment",
+        "input:budgetary_unit_uses_gas_as_fuel_to_produce_heat",
+        "input:budgetary_unit_uses_propane_as_fuel_to_produce_heat",
+    )
+    model_wrote_comments = variant != "no comment"
+    # The restored `inputs:` key follows the model's last key with its own
+    # baseline lines. The notes above it in the baseline come along only when
+    # the model wrote no comment of its own.
+    assert module == generated + ("" if model_wrote_comments else notes) + inputs
+    comment_lines = [
+        line for line in module.splitlines() if line.lstrip().startswith("#")
+    ]
+    assert len(comment_lines) == len(set(comment_lines))
+    if model_wrote_comments:
+        assert _comments(module) == _comments(generated)
+        assert "Coverage inventory" not in module
+        assert "is unproven." not in module
+    else:
+        assert _comments(module) == _comments(notes)
+    assert module.count("        formula: |-") == 2
+    assert (
+        "          budgetary_unit_uses_gas_as_fuel_to_produce_heat\n"
+        "          or budgetary_unit_uses_propane_as_fuel_to_produce_heat\n"
+    ) in module
+    assert _comments(old[1]) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "has_comment"),
+    [
+        ("a: b\n", False),
+        ("# note\na: b\n", True),
+        ("a: b  # note\n", True),
+        ("a:  # note\n  b: c\n", True),
+        ("- a  # note\n", True),
+        ("a: [b, c]  # note\n", True),
+        ("a:\n  - b\n\n  # trailing note\n", True),
+        ("a: |-  # header note\n  text\n", True),
+        ("a: >-  # header note\n  text\n", True),
+        ("a: |-\n  # block text, not a comment\n  x\n", False),
+        ("a: '# quoted, not a comment'\n", False),
+        ('a: "x # y"\n', False),
+        ("a: b#c\n", False),
+        ("a: b\n  c\n", False),
+        ("", False),
+    ],
+)
+def test_comment_detection_reads_comments_and_not_scalar_text(text, has_comment):
+    assert overlay_text._text_has_comment(text) is has_comment
+
+
 # --- Differential check over the existing overlay tests ---------------------
 
 _HARVESTED_MODULES = (
@@ -891,6 +1036,7 @@ def test_existing_overlay_tests_load_the_same_as_the_full_dump(
 # --- Property: random named lists keep their items' comments ---------------
 
 _NAMES = [f"fact_{index}" for index in range(7)]
+KEY_NOTE = "# preserved note above the inputs key"
 
 
 @st.composite
@@ -926,14 +1072,24 @@ def _overlay_documents(draw):
             lines.append("")
         return lines
 
-    generated_lines = ["format: rulespec/v1", "# generated module comment", "inputs:"]
-    for name in order:
-        generated_lines += item_lines(name, 2, "generated", marker=name in removed)
-    if not order:
-        generated_lines[-1] = "inputs: []"
+    # A model that keeps no input may leave out the whole `inputs:` key.
+    omit_inputs = not order and draw(st.booleans())
+    module_comment = draw(st.booleans())
+    generated_lines = ["format: rulespec/v1"]
+    if module_comment:
+        generated_lines.append("# generated module comment")
+    if not omit_inputs:
+        generated_lines.append("inputs:")
+        for name in order:
+            generated_lines += item_lines(name, 2, "generated", marker=name in removed)
+        if not order:
+            generated_lines[-1] = "inputs: []"
     generated_lines += ["rules: []"]
     preserved_column = draw(st.sampled_from([0, 2, 4]))
-    preserved_lines = ["format: rulespec/v1", "inputs:"]
+    preserved_lines = ["format: rulespec/v1"]
+    if draw(st.booleans()):
+        preserved_lines.append(KEY_NOTE)
+    preserved_lines.append("inputs:")
     for name in preserved_names:
         preserved_lines += item_lines(name, preserved_column, "preserved")
     if not preserved_names:
@@ -945,6 +1101,7 @@ def _overlay_documents(draw):
         set(kept),
         set(removed),
         set(preserved_names) - set(kept) - set(removed),
+        omit_inputs,
     )
 
 
@@ -955,7 +1112,7 @@ def _overlay_documents(draw):
 )
 @given(documents=_overlay_documents())
 def test_random_named_lists_keep_every_kept_and_restored_comment(tmp_path, documents):
-    generated, preserved, kept, removed, restored = documents
+    generated, preserved, kept, removed, restored, omit_inputs = documents
     root = Path(tempfile.mkdtemp(dir=tmp_path, prefix="example-"))
     new, _ = _overlay_both(root, generated, None, _baseline(preserved, None))
     module = new[1]
@@ -968,5 +1125,19 @@ def test_random_named_lists_keep_every_kept_and_restored_comment(tmp_path, docum
         note = f"# preserved note on {name}"
         assert (note in preserved) == (note in module)
     assert "repair_remove" not in module
+    # A restored `inputs:` key brings the note above it only to a model that
+    # wrote no comment; the description text is block content, not a comment.
+    model_wrote_comments = (
+        "# generated module comment" in generated or "# generated note on" in generated
+    )
+    assert (KEY_NOTE in module) == (
+        KEY_NOTE in preserved
+        and omit_inputs
+        and bool(restored)
+        and not model_wrote_comments
+    )
+    assert len([line for line in module.splitlines() if line == KEY_NOTE]) <= 1
     # No fallback: the full dump would have dropped this comment.
-    assert "# generated module comment" in module
+    assert ("# generated module comment" in generated) == (
+        "# generated module comment" in module
+    )
