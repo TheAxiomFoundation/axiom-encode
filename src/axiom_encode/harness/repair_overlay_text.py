@@ -72,6 +72,7 @@ _PLAIN_FLOAT = re.compile(
     r"[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?"
     r"|[-+]?\.(?:inf|Inf|INF)"
 )
+_PLAIN_INF = re.compile(r"[-+]?\.(?:inf|Inf|INF)")
 # PyYAML reads this as a date and writes it back as the same plain text, so a
 # YAML 1.2 reader sees the same string in the old output and in reused text.
 _PLAIN_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
@@ -90,7 +91,13 @@ def _plain_scalar_issue(node: yaml.ScalarNode) -> str | None:
     elif tag == _INT:
         safe = _PLAIN_INT.fullmatch(value) is not None
     elif tag == _FLOAT:
-        safe = "_" not in value and _PLAIN_FLOAT.fullmatch(value) is not None
+        # A finite spelling that overflows (``1.0e+400``) loads as infinity in
+        # PyYAML; other readers may refuse it, so only ``.inf`` spells one.
+        safe = (
+            "_" not in value
+            and _PLAIN_FLOAT.fullmatch(value) is not None
+            and (_PLAIN_INF.fullmatch(value) is not None or math.isfinite(float(value)))
+        )
     elif tag == _TIMESTAMP:
         safe = _PLAIN_DATE.fullmatch(value) is not None
     else:
@@ -112,6 +119,14 @@ def _node_reuse_issue(root: yaml.Node) -> str | None:
         if id(node) in seen:
             return "a node is reached twice (alias)"
         seen.add(id(node))
+        if (
+            isinstance(node, (yaml.SequenceNode, yaml.MappingNode))
+            and node.flow_style
+            and node.value
+        ):
+            # libyaml and YAML 1.2 readers split flow text such as `{a:}` or
+            # `{b:{c}}` differently from PyYAML; only `[]` and `{}` are kept.
+            return "non-empty flow collection"
         if isinstance(node, yaml.ScalarNode):
             if node.style is None:
                 issue = _plain_scalar_issue(node)
@@ -141,6 +156,29 @@ def _node_reuse_issue(root: yaml.Node) -> str | None:
     return None
 
 
+def _is_simple_explicit_key(tokens: list[yaml.Token], position: int) -> bool:
+    """Whether the ``?`` key at ``tokens[position]`` is a one-line scalar
+    followed by ``:`` and a scalar value.
+
+    PyYAML writes long keys this way (``? key`` then ``: false``), and every
+    YAML reader reads that form as the plain mapping entry. Any other explicit
+    key (empty, multi-line, a block scalar, a collection, or one without a
+    value) stays refused.
+    """
+
+    following = tokens[position + 1 : position + 4]
+    if len(following) < 3:
+        return False
+    key, indicator, value = following
+    return (
+        isinstance(key, yaml.ScalarToken)
+        and key.style in (None, "'", '"')
+        and key.start_mark.line == key.end_mark.line
+        and isinstance(indicator, yaml.ValueToken)
+        and isinstance(value, yaml.ScalarToken)
+    )
+
+
 def yaml12_text_reuse_issue(text: str) -> str | None:
     """Return why reusing ``text`` verbatim is unsafe, or None when it is safe.
 
@@ -148,10 +186,12 @@ def yaml12_text_reuse_issue(text: str) -> str | None:
     YAML 1.2 core reader such as the rules engine's would read the same value,
     and when its structure maps onto lines without guessing. This refuses
     anchors and aliases, explicit tags, merge keys, duplicate mapping keys at
-    any depth, complex (``?`` or non-scalar) keys, more than one document,
-    directives, an explicit document end, characters the two YAML versions
-    treat differently, and plain scalars whose type or value differs between
-    PyYAML and YAML 1.2 (for example ``1e5``, ``yes``, ``0o17`` or ``1_000``).
+    any depth, non-scalar keys, explicit (``?``) keys other than a one-line
+    scalar key with a scalar value, non-empty flow collections, more than one
+    document, directives, an explicit document end, characters the two YAML
+    versions treat differently, and plain scalars whose type or value differs
+    between PyYAML and YAML 1.2 (for example ``1e5``, ``yes``, ``0o17``,
+    ``1_000`` or an overflowing ``1.0e+400``).
     """
 
     for character, label in _UNSAFE_CHARACTERS:
@@ -178,7 +218,8 @@ def yaml12_text_reuse_issue(text: str) -> str | None:
                 and event.tag is not None
             ):
                 return "explicit tag"
-        for token in yaml.scan(text, Loader=yaml.SafeLoader):
+        tokens = list(yaml.scan(text, Loader=yaml.SafeLoader))
+        for position, token in enumerate(tokens):
             if isinstance(token, yaml.KeyToken):
                 index = token.start_mark.index
                 if text[index : index + 1] == "?" and text[index + 1 : index + 2] in {
@@ -186,7 +227,8 @@ def yaml12_text_reuse_issue(text: str) -> str | None:
                     " ",
                     "\n",
                 }:
-                    return "explicit (?) mapping key"
+                    if not _is_simple_explicit_key(tokens, position):
+                        return "explicit (?) mapping key"
         root = yaml.compose(text, Loader=yaml.SafeLoader)
         if root is None:
             return None
@@ -276,12 +318,47 @@ def _item_identity(item: object) -> tuple[str, str] | None:
     return None
 
 
+# Keys up to this many UTF-8 bytes are written as plain or single-quoted
+# one-line keys. Single quoting at most doubles the text, which stays under
+# the 1024-character limit PyYAML and libyaml set on such keys.
+_SIMPLE_KEY_LIMIT = 256
+
+
 class _OverlayTextDumper(Yaml12SafeDumper):
     """Yaml12SafeDumper that writes multi-line strings as literal blocks.
 
     PyYAML falls back to a quoted style whenever a literal block cannot carry
     the string exactly (trailing spaces, special characters, flow context).
+    Long keys, which PyYAML writes as explicit ``? key`` entries (it counts a
+    string key's implicit ``!!str`` tag toward a 128-character limit, so from
+    123 characters), stay on one ``key: value`` line up to
+    :data:`_SIMPLE_KEY_LIMIT` bytes, as RuleSpec test inputs write their long
+    qualified names.
     """
+
+    def check_simple_key(self) -> bool:
+        if super().check_simple_key():
+            return True
+        event, analysis = self.event, self.analysis
+        if (
+            not isinstance(event, yaml.ScalarEvent)
+            or event.anchor is not None
+            or analysis is None
+            or analysis.empty
+            or analysis.multiline
+            or len(analysis.scalar.encode("utf-8")) > _SIMPLE_KEY_LIMIT
+        ):
+            return False
+        # The key must come out plain or single-quoted (see PyYAML's
+        # choose_scalar_style), never double-quoted with escapes.
+        plain = (
+            not event.style
+            and event.implicit[0]
+            and not self.flow_level
+            and analysis.allow_block_plain
+        )
+        single = event.style in (None, "", "'") and analysis.allow_single_quoted
+        return bool(plain or single)
 
 
 def _represent_overlay_string(dumper: yaml.SafeDumper, value: str) -> yaml.Node:
@@ -327,6 +404,12 @@ def _dump_lines(value: object, column: int) -> list[str]:
     )
     lines = text.split("\n")
     if lines and lines[-1] == "":
+        lines.pop()
+    # PyYAML ends a document whose last string keeps its trailing line breaks
+    # (`|+`) with `...`. The part is spliced into a longer text, where that
+    # marker would end the document early. Every dumped part is a mapping or
+    # sequence, so its content is indented and a bare `...` is the marker.
+    if lines and lines[-1] == "...":
         lines.pop()
     shifted = _shift_lines(lines, column)
     assert shifted is not None  # A non-negative shift never cuts content.
