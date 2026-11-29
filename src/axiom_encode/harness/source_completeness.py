@@ -701,6 +701,32 @@ _MANUAL_WORD_SLASH = re.compile(r"(?<=[A-Za-z])[ \t]*/[ \t]*(?=[A-Za-z])")
 # standard - family member income) ÷ 3` stays a computation.
 _MANUAL_FORMULA_SIGNAL = re.compile(r"[\w)][ \t]*=[ \t]*[\w($]|÷")
 _MANUAL_SPACED_WORD_DASH = re.compile(r"(?<=[A-Za-z])[ \t]+[-–][ \t]+(?=[A-Za-z])")
+# A chart, section or form reference, then a spaced dash and its title ("Chart
+# B2 – Adjusting Benefits", "Section 3715 – Interim Changes", "Form 9 - Request
+# for Issuance"). These three labels name a part of a document, which holds no
+# amount, unlike a line, column, box or schedule. The identifier is one token
+# with a digit and no comma or currency sign; the title starts with a
+# capitalized word and is not itself a word with a number or an identifier.
+# `Line 5 - Deductions`, `Column B2 - Column A` and `Form 9 - 2` stay
+# subtraction.
+_REFERENCE_IDENTIFIER = r"(?=[A-Za-z0-9.]*\d)[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*"
+_MANUAL_REFERENCE_TITLE_DASH = re.compile(
+    r"(?<![\w$.,/-])(?:Chart|CHART|Section|SECTION|Form|FORM)[ \t]+"
+    rf"{_REFERENCE_IDENTIFIER}"
+    r"(?P<dash>[ \t]+[-–][ \t]+)"
+    r"(?=[A-Z][A-Za-z]+(?![\w$]))"
+    r"(?![A-Za-z]+[ \t]+(?:[$A-Za-z]?\d|[A-Za-z]\b))"
+)
+# An ordinal range ("the 10th - 14th of each month") names a span of days or
+# positions. Both sides carry an ordinal suffix; `10 - 14` and `10th - 4` stay
+# subtraction.
+_ORDINAL_RANGE_DASH = re.compile(
+    r"(?<![\w.,])\d+(?:st|nd|rd|th)(?P<dash>[ \t]+[-–][ \t]+)"
+    r"(?=\d+(?:st|nd|rd|th)\b)"
+)
+# The article that opens a list item ("• A disaster or casualty loss"): the
+# capital letter A, then a word in lower case.
+_LIST_ITEM_ARTICLE = re.compile(r"[ \t]*A[ \t]+[a-z]{2,}\b")
 _ARITHMETIC_EXPRESSION = re.compile(
     r"(?:\d+(?:[.,]\d+)?|[A-Za-zÄÖÜäöüß][A-Za-zÄÖÜäöüß]*)"
     r"[ \t]*(?:[+*/=×·•∗∙]|(?<!\w)[−–-](?!\w))[ \t]*"
@@ -6577,6 +6603,30 @@ def _is_list_bullet(source_text: str, start: int, end: int) -> bool:
     return previous_token in {":", ";", ",", "."}
 
 
+def _is_list_item_article_bullet(source_text: str, start: int, end: int) -> bool:
+    """Return whether a ``•`` opens a list item that starts with the article A.
+
+    `_is_list_bullet` reads a one-letter token after the bullet as a variable.
+    "• A disaster" is a list item when the same word or punctuation precedes
+    the bullet as for any list bullet and a lower-case word follows the "A".
+    The caller applies this only when the same text has another list bullet,
+    so `rate • A + 5` and a lone `rate • A percent` stay multiplication.
+    """
+
+    if _LIST_ITEM_ARTICLE.match(source_text, end, end + 64) is None:
+        return False
+    previous = re.search(
+        r"(?:[A-Za-zÄÖÜäöüß]+|\S)\Z",
+        source_text[max(0, start - 64) : start].rstrip(" \t"),
+    )
+    if previous is None:
+        return True
+    previous_token = previous.group(0)
+    if previous_token.isalpha():
+        return len(previous_token) >= 2
+    return previous_token in {":", ";", ",", "."}
+
+
 def _worksheet_referral_typography_spans(
     source_text: str,
 ) -> tuple[tuple[int, int], ...]:
@@ -6629,17 +6679,35 @@ def _without_manual_typography_operators(source_text: str) -> str:
             )
     for start, end in _worksheet_referral_typography_spans(source_text):
         masked[start:end] = _TYPOGRAPHY_MASK * (end - start)
+    other_bullets: list[tuple[int, int]] = []
+    has_list_bullet = False
     for match in re.finditer(_LIST_BULLET, source_text):
         if _is_list_bullet(source_text, match.start(), match.end()):
             masked[match.start()] = _TYPOGRAPHY_MASK
-    if _US_MANUAL_PROSE_SCOPE.get() and not _MANUAL_FORMULA_SIGNAL.search(
-        "".join(masked)
-    ):
+            has_list_bullet = True
+        else:
+            other_bullets.append(match.span())
+    if has_list_bullet:
+        # In a text with a list item, a bullet before the article "A" is one too.
+        for start, end in other_bullets:
+            if _is_list_item_article_bullet(source_text, start, end):
+                masked[start] = _TYPOGRAPHY_MASK
+    states_formula = bool(_MANUAL_FORMULA_SIGNAL.search("".join(masked)))
+    if not states_formula:
+        for match in _ORDINAL_RANGE_DASH.finditer(source_text):
+            masked[match.start("dash") : match.end("dash")] = _TYPOGRAPHY_MASK * (
+                match.end("dash") - match.start("dash")
+            )
+    if _US_MANUAL_PROSE_SCOPE.get() and not states_formula:
         for pattern in (_MANUAL_WORD_SLASH, _MANUAL_SPACED_WORD_DASH):
             for match in pattern.finditer(source_text):
                 masked[match.start() : match.end()] = _TYPOGRAPHY_MASK * (
                     match.end() - match.start()
                 )
+        for match in _MANUAL_REFERENCE_TITLE_DASH.finditer(source_text):
+            masked[match.start("dash") : match.end("dash")] = _TYPOGRAPHY_MASK * (
+                match.end("dash") - match.start("dash")
+            )
     return "".join(masked)
 
 
