@@ -384,6 +384,20 @@ add a workflow input that defaults to `false`, and append `--require-review`,
 and `--run-attempt "$GITHUB_RUN_ATTEMPT"` to `promotion_args` when that input
 is `true`.
 
+The hosted workflow has a second, separate switch that runs no reviewer:
+`promote-reviewed-candidate --require-review-record <file>`. A promotion
+dispatch whose wrapper carries `"require_review_record": true` is signed only
+when the body of the candidate pull request holds, for every unit, one review
+record (`axiom-encode/candidate-review-record/v1`) with the status `passed`
+whose citation, module path and SHA-256 of the module and of the companion
+equal the bytes that the command signs. The workflow reads the body once, in a
+step without a token, and gives the supervised command the document it wrote.
+The record comes from `axiom-encode review-record create` on the machine that
+encoded the candidate. It is not signed: the gate proves that a hash-bound
+review record was published for exactly the signed bytes, not that a model
+produced it. `docs/reviewed-pr-promotion.md`, "Review record", has the
+record, the commands, every refusal and the limits.
+
 The Python environment is constructed from empty. It contains fixed locale,
 bytecode/isolation controls, a fixed path containing only the validated runtime
 tool directory, and the anonymous
@@ -989,3 +1003,23 @@ The active public root is published as the `AXIOM_ENCODE_APPLY_SIGNING_PUBLIC_KE
 Actions variable, which the workflows provision into the supervisors' root-owned
 trust file. The active private seed is the `production-signing` environment's
 signing secret.
+
+### Signing while a version bump is pending
+
+A signed re-encode dispatched at a `main` head that waits for its version bump
+executes the newest versioned commit of main's first-parent history
+(`version_provenance.signing_commit`), not the head. A pending change to the
+workflow, `scripts/`, the Go sources, `data/`, or a signing-lane module
+(`SIGNING_LANE_FILES`, `SIGNING_LANE_PREFIXES`) closes signing until the bump.
+A pending change to other encoder source does not: the older, versioned code
+keeps signing for at most 5 merges and 4 hours.
+
+Rule for a validator fix or a security fix outside the lane list (for example
+in `cli.py` or `harness/validator_pipeline.py`):
+
+1. Before the merge, set the repository variable `AXIOM_SIGNING_HEAD_ONLY` to
+   `true`. Every run then signs only from a versioned head; re-runs included.
+2. Merge the fix and wait for its version bump to land.
+3. Set the variable to `false` or delete it.
+
+The same variable is the rollback for this behavior.
