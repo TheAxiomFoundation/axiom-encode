@@ -241,16 +241,16 @@ def _purge_stdlib_zip_slots(runtime: Path) -> None:
     zipimport (a zip file) and the path finder (a plain directory of that
     name) import from it. The name varies with the free-threaded ABI (``t``)
     and the directory with PLATLIBDIR (lib vs lib64), so remove every
-    ``python3*.zip`` entry, file or directory, in any case, directly in each
-    candidate library directory. The full lib/ tree we copied makes a stdlib
-    zip redundant; the same name elsewhere is a plain data file.
+    ``python3*.zip`` entry, file or directory, in any case (``str.casefold``),
+    directly in each candidate library directory. The full lib/ tree we copied
+    makes a stdlib zip redundant; the same name elsewhere is a plain data file.
     """
     for library_name in sorted({"lib", "lib64", sys.platlibdir}):
         library = runtime / library_name
         if library.is_symlink() or not library.is_dir():
             continue
         for entry in sorted(library.iterdir()):
-            name = entry.name.lower()
+            name = entry.name.casefold()
             if name.startswith("python3") and name.endswith(".zip"):
                 _remove_entry(entry)
 
@@ -268,10 +268,13 @@ def _purge_path_configuration_markers(runtime: Path) -> None:
     sys.prefix to ``lib/``. Remove every ``Modules`` entry, in any case, from
     the prefix root and from each library directory, and every ``lib`` or
     ``lib64`` entry from each library directory. The real ``Setup.local``
-    under ``lib/python3.X/config-*/`` stays.
+    under ``lib/python3.X/config-*/`` stays. Names compare with
+    ``str.casefold``, which maps U+017F LATIN SMALL LETTER LONG S to ``s``:
+    the default macOS file system resolves ``Modules`` to a name spelled with
+    it, and ``str.lower`` leaves it unchanged.
     """
     library_names = sorted({"lib", "lib64", sys.platlibdir})
-    nested_names = {"modules", *(name.lower() for name in library_names)}
+    nested_names = {"modules", *(name.casefold() for name in library_names)}
     for directory, forbidden in [
         (runtime, {"modules"}),
         *((runtime / name, nested_names) for name in library_names),
@@ -279,7 +282,7 @@ def _purge_path_configuration_markers(runtime: Path) -> None:
         if directory.is_symlink() or not directory.is_dir():
             continue
         for entry in sorted(directory.iterdir()):
-            if entry.name.lower() in forbidden:
+            if entry.name.casefold() in forbidden:
                 _remove_entry(entry)
 
 
@@ -289,7 +292,9 @@ def _purge_startup_carriers(root: Path) -> None:
     Patterns match in any case: a wildcard glob is case-sensitive by default
     on POSIX, so ``EVIL.PTH`` and ``PYTHON3.13._PTH`` would survive it, and path
     configuration's open of ``bin/python3.13._pth`` finds the latter on the
-    default macOS file system, which ignores case.
+    default macOS file system, which ignores case. The case-insensitive match
+    (``re.IGNORECASE``) also takes U+017F LATIN SMALL LETTER LONG S for ``s``
+    and U+212A KELVIN SIGN for ``k``, as that file system does.
     """
     # Materialize every match BEFORE deleting: rglob is a lazy walker, and
     # rmtree-ing a directory it has yielded but not yet descended into would
@@ -321,6 +326,7 @@ def _purge_interpreter_directory(runtime: Path, interpreter: Path) -> None:
     executables and scripts in bin/, and the supervisor refuses any other
     entry there. An interpreter at the prefix root has lib/ beside it, so
     refuse that layout rather than purge the runtime's own directories.
+    ``Modules`` matches in any case, under ``str.casefold``.
     """
     interpreter_directory = interpreter.parent
     if interpreter_directory == runtime:
@@ -329,7 +335,11 @@ def _purge_interpreter_directory(runtime: Path, interpreter: Path) -> None:
             "prefix root; it must sit in a directory of its own, such as bin/"
         )
     for entry in sorted(interpreter_directory.iterdir()):
-        if entry.is_symlink() or not entry.is_file() or entry.name.lower() == "modules":
+        if (
+            entry.is_symlink()
+            or not entry.is_file()
+            or entry.name.casefold() == "modules"
+        ):
             _remove_entry(entry)
 
 

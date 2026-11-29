@@ -1,7 +1,10 @@
+import itertools
 import json
+import math
 import os
 import shutil
 import stat
+import string
 import subprocess
 import sys
 from pathlib import Path
@@ -409,8 +412,18 @@ def test_stage_runtime_tree_purges_stdlib_zip_slot_in_any_form(
     assert (site / "pkg" / "python313.zip").is_file()
 
 
+@pytest.mark.parametrize(
+    ("root_marker", "library_marker"),
+    [
+        ("MODULES/SETUP.LOCAL", "lib/Modules/Setup.local"),
+        # U+017F LATIN SMALL LETTER LONG S folds with s; the default macOS
+        # file system resolves Modules/Setup.local to this entry.
+        ("Module\u017f/Setup.local", "lib/Module\u017f/Setup.local"),
+    ],
+    ids=["upper-case", "long-s"],
+)
 def test_stage_runtime_tree_purges_path_configuration_markers(
-    tmp_path: Path,
+    tmp_path: Path, root_marker: str, library_marker: str
 ) -> None:
     """macOS builds such as CPython 3.13.13 take the prefix root as the
     interpreter's directory and read Modules/Setup.local there as a build
@@ -419,8 +432,8 @@ def test_stage_runtime_tree_purges_path_configuration_markers(
     version = f"python{sys.version_info.major}.{sys.version_info.minor}"
     source = _fake_source_prefix(tmp_path)
     for relative in (
-        "MODULES/SETUP.LOCAL",
-        "lib/Modules/Setup.local",
+        root_marker,
+        library_marker,
         "lib/LIB/python313.zip",
         f"lib64/lib/{version}/os.py",
         f"lib/{version}/config-{version[6:]}-darwin/Setup.local",
@@ -436,8 +449,8 @@ def test_stage_runtime_tree_purges_path_configuration_markers(
     survivors = [
         str(path.relative_to(runtime))
         for path in (
-            runtime / "MODULES",
-            runtime / "lib" / "Modules",
+            runtime / Path(root_marker).parts[0],
+            runtime / "lib" / Path(library_marker).parts[1],
             runtime / "lib" / "LIB",
             runtime / "lib64" / "lib",
         )
@@ -448,6 +461,149 @@ def test_stage_runtime_tree_purges_path_configuration_markers(
         runtime / "lib" / version / f"config-{version[6:]}-darwin" / "Setup.local"
     ).is_file()
     assert (runtime / "lib" / version / "os.py").is_file()
+
+
+# Each ASCII letter's orbit under Unicode simple case folding, as Go's
+# unicode.SimpleFold gives it to the supervisor: both cases, plus U+017F LATIN
+# SMALL LETTER LONG S for s and U+212A KELVIN SIGN for k.
+_SIMPLE_FOLD_ORBITS = {
+    letter: letter + letter.upper() for letter in string.ascii_lowercase
+}
+_SIMPLE_FOLD_ORBITS["k"] += "\u212a"
+_SIMPLE_FOLD_ORBITS["s"] += "\u017f"
+
+
+def _simple_fold_spellings(name: str) -> list[str]:
+    """Spellings of ``name`` whose letters take any member of their orbit.
+
+    The whole product when that holds at most 5000 spellings, otherwise every
+    spelling that changes one letter, as in the supervisor's Go test.
+    """
+    orbits = [_SIMPLE_FOLD_ORBITS.get(char, char) for char in name]
+    if math.prod(len(orbit) for orbit in orbits) > 5000:
+        return [
+            name[:index] + member + name[index + 1 :]
+            for index, orbit in enumerate(orbits)
+            for member in orbit
+        ]
+    return ["".join(chars) for chars in itertools.product(*orbits)]
+
+
+def test_simple_fold_orbits_hold_every_character_that_folds_to_a_letter() -> None:
+    """str.casefold() maps the characters in each orbit, and no others, to its
+    letter, so the table and the provisioner's casefold() comparisons agree."""
+    folded: dict[str, set[str]] = {}
+    for code_point in range(sys.maxunicode + 1):
+        character = chr(code_point)
+        letter = character.casefold()
+        if letter in _SIMPLE_FOLD_ORBITS:
+            folded.setdefault(letter, set()).add(character)
+    assert folded == {
+        letter: set(orbit) for letter, orbit in _SIMPLE_FOLD_ORBITS.items()
+    }
+    assert len(_simple_fold_spellings("modules")) == 192
+
+
+def _purge_each_spelling(
+    parent: Path, names: list[str], purge, *, as_file: bool
+) -> tuple[list[str], int]:
+    """Plant each simple-fold spelling of ``names`` alone in ``parent``, run
+    ``purge``, and return the spellings it left and the number tried.
+
+    A case-insensitive file system keeps one spelling per directory, so each
+    goes in alone, and the check reads the listing for new entries, since a
+    lookup there succeeds for any spelling.
+    """
+    parent.mkdir(parents=True, exist_ok=True)
+    baseline = set(os.listdir(parent))
+    survivors: list[str] = []
+    total = 0
+    for name in names:
+        for spelling in _simple_fold_spellings(name):
+            planted = parent / spelling
+            if as_file:
+                planted.write_text("\n")
+            else:
+                planted.mkdir()
+            total += 1
+            purge()
+            for left in sorted(set(os.listdir(parent)) - baseline):
+                survivors.append(ascii(f"{parent.name}/{left}"))
+                _remove_entry_for_test(parent / left)
+    return survivors, total
+
+
+def _remove_entry_for_test(path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink()
+
+
+def test_purges_cover_every_simple_fold_spelling(tmp_path: Path) -> None:
+    """The supervisor refuses these names in every spelling that simple
+    folding groups with them, and the default macOS file system resolves
+    such a spelling when path configuration opens the name. Each purge
+    removes every such spelling: Modules in the prefix root, a library
+    directory or beside the interpreter; lib and lib64 inside a library
+    directory; the stdlib zip slot; and every startup carrier."""
+    runtime = tmp_path / "runtime"
+    _plant(runtime, "bin/python3")
+    interpreter = runtime / "bin" / "python3"
+    library_names = ["modules", "lib", "lib64"]
+
+    def markers() -> None:
+        provisioner._purge_path_configuration_markers(runtime)
+
+    results = [
+        _purge_each_spelling(runtime, ["modules"], markers, as_file=False),
+        _purge_each_spelling(runtime / "lib", library_names, markers, as_file=False),
+        _purge_each_spelling(runtime / "lib64", library_names, markers, as_file=False),
+        _purge_each_spelling(
+            runtime / "bin",
+            ["modules"],
+            lambda: provisioner._purge_interpreter_directory(runtime, interpreter),
+            as_file=True,
+        ),
+    ]
+    for library in ("lib", "lib64"):
+        results.append(
+            _purge_each_spelling(
+                runtime / library,
+                ["python313.zip"],
+                lambda: provisioner._purge_stdlib_zip_slots(runtime),
+                as_file=True,
+            )
+        )
+    carriers = tmp_path / "carriers" / "site-packages"
+    for stem, literal, tail in (
+        ("", "pyvenv.cfg", ""),
+        ("", "pybuilddir.txt", ""),
+        ("", "sitecustomize", ""),
+        ("", "usercustomize", ""),
+        ("x", ".pth", ""),
+        ("x", "._pth", ""),
+        ("x", ".egg-link", ""),
+        ("", "__editable__", "x"),
+        ("", "sitecustomize.", "py"),
+        ("", "usercustomize.", "so"),
+    ):
+        names = [stem + spelling + tail for spelling in _simple_fold_spellings(literal)]
+        survivors, total = [], 0
+        carriers.mkdir(parents=True, exist_ok=True)
+        for name in names:
+            (carriers / name).write_text("\n")
+            total += 1
+            provisioner._purge_startup_carriers(carriers.parent)
+            for left in sorted(os.listdir(carriers)):
+                survivors.append(ascii(left))
+                (carriers / left).unlink()
+        results.append((survivors, total))
+
+    survivors = [left for found, _ in results for left in found]
+    total = sum(count for _, count in results)
+    assert survivors == [], f"{len(survivors)} of {total} spellings survived"
+    assert sorted(os.listdir(runtime / "bin")) == ["python3"]
 
 
 def _provision_from_fake_source(
