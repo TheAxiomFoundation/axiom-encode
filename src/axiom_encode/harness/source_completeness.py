@@ -2958,11 +2958,36 @@ def _us_locator_filtered_inventory(
     *,
     corpus_citation_path: str,
     extract_numeric_occurrences: NumericOccurrenceExtractor,
+    cfr_title_spans: Iterable[tuple[int, int]] = (),
 ) -> _UsLocatorFilteredInventory:
     occurrences = tuple(extract_numeric_occurrences(text))
     spans = us_bibliographic_locator_spans(
         text, corpus_citation_path=corpus_citation_path
     )
+    cfr_title_spans = tuple(cfr_title_spans)
+    if cfr_title_spans:
+        # The titles join the bibliographic locators only when the joint
+        # re-read is consistent; otherwise the text keeps the decision it has
+        # without them.
+        joint = _us_locator_spans_filtered_inventory(
+            text,
+            occurrences,
+            tuple(sorted({*spans, *cfr_title_spans})),
+            extract_numeric_occurrences,
+        )
+        if joint.consistent:
+            return joint
+    return _us_locator_spans_filtered_inventory(
+        text, occurrences, spans, extract_numeric_occurrences
+    )
+
+
+def _us_locator_spans_filtered_inventory(
+    text: str,
+    occurrences: tuple[NumericOccurrenceLike, ...],
+    spans: tuple[tuple[int, int], ...],
+    extract_numeric_occurrences: NumericOccurrenceExtractor,
+) -> _UsLocatorFilteredInventory:
     if not spans:
         return _UsLocatorFilteredInventory(occurrences, occurrences, False)
     starts = [start for start, _end in spans]
@@ -3066,6 +3091,9 @@ def complete_source_numeric_recall_occurrences(
             recall_text,
             corpus_citation_path=corpus_citation_path,
             extract_numeric_occurrences=extract_numeric_occurrences,
+            cfr_title_spans=_us_cfr_title_recall_spans(
+                source_text, recall_text, corpus_citation_path=corpus_citation_path
+            ),
         )
         candidates = inventory.kept if inventory.consistent else inventory.occurrences
         demanded = tuple(
@@ -3296,51 +3324,132 @@ _US_MANUAL_CROSS_REFERENCE_NUMERIC_RECALL_CITATION = re.compile(
 # sign, so the unmasked source does not yield the title number. The
 # section-sign mask (`_GERMAN_LEGAL_CITATION`) then deletes `§ 273.12` and
 # leaves `7 CFR (d)`, which is no longer a citation, and recall demanded the
-# title as a value. Only the title is masked, in place and before that
-# deletion, and a dash sentinel takes its first position. A blank alone would
-# let a value at the end of the line before join the marker (`12\n  CFR \n24
-# months` reads as a citation of title 12 and takes both numbers).
+# title as a value.
+#
+# The recall text is not changed. The title is dropped from the numeric
+# inventory by the US locator filter (`_us_locator_filtered_inventory`), which
+# drops an occurrence only when it lies wholly inside a locator's digits and a
+# re-read of the recall text with those digits blanked yields every other
+# occurrence unchanged, with the same value, position and context. A blanked
+# title can change the reading of a neighbour (a value before it can join the
+# leftover marker, an unmasked `7 U.S.C.` after it can take the next number as
+# its section): then the re-read differs and the text keeps main's inventory.
+# So the result is main's inventory, or main's inventory without titles.
 #
 # A candidate is a number, the marker `CFR` or `C.F.R.`, one or two section
 # signs and a dotted `part.section` number, all on one line. It is a title
 # when the number is from 1 to 50 (the Code has 50 titles) and nothing binds
-# it: it does not touch a word, a number, a decimal point, a comma, a slash,
-# `#`, `%`, a dash or a currency or arithmetic sign; across spaces on its own
-# line no number, currency sign or operator stands before it (`$ 7 CFR § ...`,
-# `130  7 CFR § ...`, `273.2 7 CFR § ...`); and it is not the right operand of
-# a multiplication or subtraction of a number (`3 x 7 CFR § ...`, `30 - 7 CFR
-# § ...`). The rule is all or nothing for a text: when any candidate is not a
-# title, no title is masked and the text keeps main's reading. An unmasked `7
-# CFR` next to a masked one would take the next number as its section. Other
-# shapes are not candidates and keep main's reading too: `7 CFR § 273`, a
-# title and marker on separate lines, and every citation without a section
-# sign. A number on the line after a section without a paragraph suffix (`7
-# CFR § 273.10\n24 months`), which the leftover `7 CFR` absorbed as a
-# citation, is demanded.
+# it: it does not touch a letter, a digit, a mark, a currency sign or any
+# punctuation except an opening bracket or quotation mark, and, across
+# horizontal space on its line, no digit, currency sign or mathematical sign
+# stands before it (`$ 7 CFR § ...`, `130  7 CFR § ...`), nor an `x` or a dash
+# whose left neighbour is a digit (`3 x 7 CFR § ...`, `30 - 7 CFR § ...`). A
+# number bound only by a word is a title (`The limit is 24 CFR § 273.10(f)
+# months` reads as title 24): no word list decides. Not candidates: `7 CFR §
+# 273`, a title and marker on separate lines, `7 cfr §`, `7 U.S.C. §` and
+# every citation without a section sign.
 _US_CFR_SECTION_SIGN_CITATION_CANDIDATE = re.compile(
     r"(?P<title>[0-9]+)"
-    r"(?=[ \t\u00a0]+(?:CFR|C\.F\.R\.?)[ \t\u00a0]*§{1,2}[ \t\u00a0]*"
+    r"(?=[^\S\r\n]+(?:CFR|C\.F\.R\.?)[^\S\r\n]*§{1,2}[^\S\r\n]*"
     r"[1-9][0-9]{0,3}\.[0-9])"
 )
 _US_CFR_TITLE = re.compile(r"[1-9]|[1-4][0-9]|50")
-_US_CFR_TITLE_BOUND_BEFORE = re.compile(
-    r"(?:[\w$¢£¥€₹₩.,/+=×÷*#%\u2010-\u2015\u2212-]"
-    r"|[0-9$¢£¥€₹₩+=×÷*/][ \t\u00a0]+"
-    r"|[0-9][ \t\u00a0]*[xX\u2010-\u2015\u2212-][ \t\u00a0]+)\Z"
-)
+_US_CFR_TITLE_OPENERS = "([{\"'“‘"
+_US_CFR_TITLE_OPERAND_MARKS = "xX" + _US_LOCATOR_DASHES
+
+
+def _us_cfr_horizontal_space_start(text: str, end: int) -> int:
+    """Start of the run of horizontal space that ends at `end`."""
+
+    while end > 0 and text[end - 1].isspace() and text[end - 1] not in "\r\n":
+        end -= 1
+    return end
+
+
+def _us_cfr_title_is_bound(text: str, start: int) -> bool:
+    """Whether what stands before a candidate title makes it a quantity."""
+
+    if start == 0:
+        return False
+    previous = text[start - 1]
+    if not previous.isspace():
+        return previous not in _US_CFR_TITLE_OPENERS
+    before = _us_cfr_horizontal_space_start(text, start)
+    if before == 0 or text[before - 1] in "\r\n":
+        return False
+    previous = text[before - 1]
+    if previous in _US_CFR_TITLE_OPERAND_MARKS:
+        operand = _us_cfr_horizontal_space_start(text, before - 1)
+        return operand > 0 and (
+            text[operand - 1].isdigit()
+            or previous not in "xX"
+            and operand == before - 1
+        )
+    return (
+        previous.isdigit()
+        or previous in "*/%#"
+        or unicodedata.category(previous) in {"Sc", "Sm", "Cf"}
+    )
 
 
 def _us_cfr_section_sign_title_spans(text: str) -> tuple[tuple[int, int], ...]:
-    """Title spans of `7 CFR § 273.9` citations, or none if any is bound."""
+    """Spans of the unbound title numbers of `7 CFR § 273.9` citations."""
 
-    spans = []
-    for candidate in _US_CFR_SECTION_SIGN_CITATION_CANDIDATE.finditer(text):
-        start, end = candidate.span("title")
-        if not _US_CFR_TITLE.fullmatch(
-            candidate.group("title")
-        ) or _US_CFR_TITLE_BOUND_BEFORE.search(text, max(0, start - 64), start):
+    return tuple(
+        candidate.span("title")
+        for candidate in _US_CFR_SECTION_SIGN_CITATION_CANDIDATE.finditer(text)
+        if _US_CFR_TITLE.fullmatch(candidate.group("title"))
+        and not _us_cfr_title_is_bound(text, candidate.start("title"))
+    )
+
+
+def _us_cfr_title_recall_spans(
+    source_text: str, recall_text: str, *, corpus_citation_path: str
+) -> tuple[tuple[int, int], ...]:
+    """Title digits of CFR section-sign citations, located in `recall_text`.
+
+    `recall_text` is the numeric-recall reading of `source_text`. The titles
+    are found before the section-sign deletion, so the recall text is built a
+    second time with their digits blanked. The two texts must have the same
+    length and differ only where a digit became a space. Each blanked number
+    must also be an unbound title in the source text itself, directly before
+    the same marker: an earlier deletion can put a value next to a marker
+    (`50 Page 1 CFR § 273.2` without `Page 1`). Any other case yields no span.
+    """
+
+    if not _US_CORPUS_CITATION_PATH.match(corpus_citation_path):
+        return ()
+    source_titles = set(_us_cfr_section_sign_title_spans(source_text))
+    if not source_titles:
+        return ()
+    source_map = _NumericRecallSourceMap(list(range(len(source_text))))
+    blanked = authoritative_numeric_recall_text(
+        source_text,
+        corpus_citation_path=corpus_citation_path,
+        _source_map=source_map,
+        _blank_us_cfr_titles=True,
+    )
+    if len(blanked) != len(recall_text) or len(source_map.offsets) != len(blanked):
+        return ()
+    spans: list[tuple[int, int]] = []
+    for index, (original, replaced) in enumerate(zip(recall_text, blanked)):
+        if original == replaced:
+            continue
+        if replaced != " " or original not in "0123456789":
             return ()
-        spans.append((start, end))
+        if spans and spans[-1][1] == index:
+            spans[-1] = (spans[-1][0], index + 1)
+        else:
+            spans.append((index, index + 1))
+    for start, end in spans:
+        # The character after the title is the marker's own leading space.
+        marker = source_map.offsets[end] if end < len(blanked) else None
+        if (
+            marker is None
+            or (marker - (end - start), marker) not in source_titles
+            or source_text[marker - (end - start) : marker] != recall_text[start:end]
+        ):
+            return ()
     return tuple(spans)
 
 
@@ -7919,47 +8028,62 @@ def _analyze_rulespec_payload(
     numeric_recall_text = authoritative_numeric_recall_text(
         source_text, corpus_citation_path=corpus_citation_path, _source_map=recall_map
     )
-    source_inventory = _us_locator_filtered_inventory(
-        numeric_recall_text,
-        corpus_citation_path=corpus_citation_path,
-        extract_numeric_occurrences=extract_numeric_occurrences,
-    )
+    unrepresented_source_text = source_text
     unrepresented_recall_text = numeric_recall_text
-    unrepresented_inventory = source_inventory
     if (
         represented_annual_spans
         or represented_measurement_spans
         or represented_form_spans
     ):
         recall_map = _NumericRecallSourceMap(list(range(len(source_text))))
-
+        unrepresented_source_text = _mask_numeric_spans(
+            source_text,
+            represented_annual_spans
+            | represented_measurement_spans
+            | represented_form_spans
+            # Establish full-source locators before masking their layout.
+            | set(form_numeric_locator_spans(source_text)),
+        )
         unrepresented_recall_text = authoritative_numeric_recall_text(
-            _mask_numeric_spans(
-                source_text,
-                represented_annual_spans
-                | represented_measurement_spans
-                | represented_form_spans
-                # Establish full-source locators before masking their layout.
-                | set(form_numeric_locator_spans(source_text)),
-            ),
+            unrepresented_source_text,
             corpus_citation_path=corpus_citation_path,
             _source_map=recall_map,
         )
-        unrepresented_inventory = _us_locator_filtered_inventory(
-            unrepresented_recall_text,
-            corpus_citation_path=corpus_citation_path,
-            extract_numeric_occurrences=extract_numeric_occurrences,
+
+    recall_views = [(source_text, numeric_recall_text)]
+    if unrepresented_recall_text is not numeric_recall_text:
+        recall_views.append((unrepresented_source_text, unrepresented_recall_text))
+    cfr_title_spans = [
+        _us_cfr_title_recall_spans(
+            text, recall, corpus_citation_path=corpus_citation_path
         )
+        for text, recall in recall_views
+    ]
     # One decision for both counts: locator numbers are dropped only when both
     # views are consistent and agree on exactly which occurrences they drop.
     # The two views then lose the same occurrences, so the covered count never
     # exceeds the source count. It can be lower than main's when main counted
-    # a dropped locator number as grounded by an equal named scalar.
-    drop_us_locators = (
-        source_inventory.consistent
-        and unrepresented_inventory.consistent
-        and source_inventory.dropped == unrepresented_inventory.dropped
-    )
+    # a dropped locator number as grounded by an equal named scalar. CFR
+    # titles take part only when the decision holds with them; otherwise the
+    # decision is made without them.
+    for with_cfr_titles in (True, False) if any(cfr_title_spans) else (False,):
+        inventories = [
+            _us_locator_filtered_inventory(
+                recall,
+                corpus_citation_path=corpus_citation_path,
+                extract_numeric_occurrences=extract_numeric_occurrences,
+                cfr_title_spans=spans if with_cfr_titles else (),
+            )
+            for (_text, recall), spans in zip(recall_views, cfr_title_spans)
+        ]
+        source_inventory, unrepresented_inventory = inventories[0], inventories[-1]
+        drop_us_locators = (
+            source_inventory.consistent
+            and unrepresented_inventory.consistent
+            and source_inventory.dropped == unrepresented_inventory.dropped
+        )
+        if drop_us_locators:
+            break
     source_occurrences = tuple(
         occurrence
         for occurrence in (
@@ -19124,11 +19248,14 @@ def authoritative_numeric_recall_text(
     *,
     corpus_citation_path: str = "",
     _source_map: _NumericRecallSourceMap | None = None,
+    _blank_us_cfr_titles: bool = False,
 ) -> str:
     """Remove structural/citation ordinals, never substantive source values.
 
     An optional map, initialized to the input character positions, follows
-    deletions without changing the returned recall text.
+    deletions without changing the returned recall text. `_blank_us_cfr_titles`
+    serves `_us_cfr_title_recall_spans` only: it locates the titles of CFR
+    section-sign citations and never produces a text that is tokenized.
     """
 
     sub = re.sub if _source_map is None else _source_map.sub
@@ -19318,12 +19445,8 @@ def authoritative_numeric_recall_text(
                 flags=re.IGNORECASE,
             )
         cleaned = sub(_BRACKETED_USC_ET_SEQ_CITATION_LIST, "", cleaned)
-        cfr_titles = _us_cfr_section_sign_title_spans(cleaned)
-        cleaned = mask(cleaned, cfr_titles)
-        for start, _end in cfr_titles:
-            # Keep a sentinel, as the manual page-number mask does: a number
-            # before the blank could otherwise join the marker as its title.
-            cleaned = cleaned[:start] + "—" + cleaned[start + 1 :]
+        if _blank_us_cfr_titles:
+            cleaned = mask(cleaned, _us_cfr_section_sign_title_spans(cleaned))
         cleaned = sub(_US_FORM_AND_CONTACT_IDENTIFIER_NUMERIC_RECALL, "", cleaned)
         cleaned = sub(_US_MANUAL_CROSS_REFERENCE_NUMERIC_RECALL_CITATION, "", cleaned)
         cleaned = sub(

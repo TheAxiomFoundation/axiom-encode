@@ -6,12 +6,15 @@ left `7 CFR`, which is no longer a citation, so both numeric gates demanded a
 named scalar for the title: typed numeric recall and the positional
 occurrence view.
 
-The rule is one positive shape on one line: a title from 1 to 50, the marker
+The recall text is not changed. The US locator filter drops the title from
+the numeric inventory, and only when a re-read of the recall text with the
+title digits blanked yields every other occurrence unchanged. So each gate
+reads the inventory it has without the rule, or that inventory without
+titles: no other value is lost, changed or added.
+
+A title is one positive shape on one line: a number from 1 to 50, the marker
 `CFR` or `C.F.R.`, one or two section signs and a dotted `part.section`
-number. Only the title is masked, and a dash sentinel takes its place. No
-other value loses its demand. A number in a similar but incomplete shape is
-not taken, and one bound number before the marker switches the rule off for
-the whole text.
+number, with nothing before the number that binds it.
 
 All source text here is synthetic.
 """
@@ -26,6 +29,7 @@ import yaml
 
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness.validator_pipeline import (
+    _numeric_profile_for_citation_path,
     extract_named_scalar_occurrences,
     extract_typed_numeric_inventory_occurrences_from_text,
     extract_typed_numeric_occurrences_from_text,
@@ -89,16 +93,16 @@ def _assert_both_gates(source: str, citation: str, profile: str, demanded) -> No
     assert _typed_recall(source, citation, profile) == sorted(set(demanded))
 
 
-def _views(source: str, profile: str) -> tuple[Counter, Counter]:
+def _views(source: str, profile: str, path: str = MANUAL) -> tuple[Counter, Counter]:
     return (
-        Counter(_occurrence_view(source, MANUAL, profile)),
-        Counter(_typed_recall(source, MANUAL, profile)),
+        Counter(_occurrence_view(source, path, profile)),
+        Counter(_typed_recall(source, path, profile)),
     )
 
 
 RULE = "Report a change within 10 days if income exceeds $500."
 
-# Citation shapes whose title is masked. Each is placed after `RULE`, whose
+# Citation shapes whose title is dropped. Each is placed after `RULE`, whose
 # 10 and 500 must stay demanded.
 MASKED_CITATIONS = (
     "7 CFR § 273.12(d)",
@@ -120,61 +124,87 @@ MASKED_CITATIONS = (
 )
 
 
+def _switch_rule_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sc, "_us_cfr_section_sign_title_spans", lambda text: ())
+
+
+def _titles(source: str) -> Counter:
+    return Counter(
+        float(source[start:end])
+        for start, end in sc._us_cfr_section_sign_title_spans(source)
+    )
+
+
+def _assert_only_titles_dropped(
+    source: str, profile: str, monkeypatch: pytest.MonkeyPatch, path: str = MANUAL
+) -> tuple[Counter, Counter]:
+    """Each gate reads what it reads without the rule, minus titles only.
+
+    Returns the values the rule dropped from the occurrence view and from
+    typed recall.
+    """
+
+    titles = _titles(source)
+    occurrence, typed = _views(source, profile, path)
+    with monkeypatch.context() as patch:
+        _switch_rule_off(patch)
+        occurrence_off, typed_off = _views(source, profile, path)
+
+    assert not occurrence - occurrence_off
+    assert not typed - typed_off
+    assert occurrence_off - occurrence <= titles
+    assert set(typed_off - typed) <= set(titles)
+    # A title that typed recall drops is dropped at every occurrence.
+    assert all(occurrence[value] == 0 for value in typed_off - typed)
+    return occurrence_off - occurrence, typed_off - typed
+
+
 @pytest.mark.parametrize("profile", PROFILES)
 @pytest.mark.parametrize("citation_text", MASKED_CITATIONS)
 @pytest.mark.parametrize("path", (MANUAL, REGULATION, STATUTE))
 def test_title_of_a_complete_cfr_section_sign_citation_is_not_demanded(
-    citation_text: str, path: str, profile: str
+    citation_text: str, path: str, profile: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source = f"{RULE}\n\n{citation_text}\n\nReissued March 1, 2012"
 
     _assert_both_gates(source, path, profile, [10, 500])
+    dropped, _typed = _assert_only_titles_dropped(source, profile, monkeypatch, path)
+    assert dropped == _titles(source)
 
 
 @pytest.mark.parametrize("profile", PROFILES)
-@pytest.mark.parametrize(
-    "template",
-    (
-        "{rule}\n\n7 CFR {sign}273.12(d)",
-        "The period may not exceed 12\n7 CFR {sign}273.10(f)\n24 months applies.",
-        "ages 6 to 17 CFR {sign}273.7(b)",
-    ),
-)
-def test_section_sign_and_plain_spellings_read_alike(
-    template: str, profile: str
-) -> None:
-    with_sign = template.format(rule=RULE, sign="§ ")
-    without_sign = template.format(rule=RULE, sign="")
+def test_section_sign_and_plain_spellings_read_alike(profile: str) -> None:
+    with_sign = f"{RULE}\n\n7 CFR § 273.12(d)"
+    without_sign = f"{RULE}\n\n7 CFR 273.12(d)"
 
-    assert _occurrence_view(with_sign, MANUAL, profile) == _occurrence_view(
-        without_sign, MANUAL, profile
-    )
-    assert _typed_recall(with_sign, MANUAL, profile) == _typed_recall(
-        without_sign, MANUAL, profile
-    )
+    assert _views(with_sign, profile) == _views(without_sign, profile)
 
 
 @pytest.mark.parametrize("profile", PROFILES)
-def test_only_the_title_is_masked(profile: str) -> None:
+def test_recall_text_is_not_changed(profile: str) -> None:
     source = "Allow 20 days for the report. 7 CFR § 273.9(b)(1) Deduct $177."
     with sc._us_manual_prose_scope(MANUAL):
         recall = sc.authoritative_numeric_recall_text(
             source, corpus_citation_path=MANUAL
         )
 
-    assert "20 days" in recall
-    assert "$177" in recall
-    assert "7 CFR" not in recall
-    assert "— CFR" in recall
+    assert "7 CFR (b)(1)" in recall
+    assert sc._us_cfr_title_recall_spans(
+        source, recall, corpus_citation_path=MANUAL
+    ) == ((30, 31),)
     _assert_both_gates(source, MANUAL, profile, [20, 177])
 
 
-# A number before `CFR §` that the rule must not take: the shape is
-# incomplete, or a sign or number binds the title.
-KEPT_SHAPES = (
-    # A currency sign makes the number an amount.
+# A number before `CFR §` that is not a title: the shape is incomplete, or a
+# sign or number binds it. The gates read these as without the rule.
+NOT_TITLES = (
+    # A currency sign makes the number an amount, across any horizontal space.
     "The fee is $7 CFR § 273.12(d).",
     "The fee is $ 7 CFR § 273.12(d).",
+    "The fee is $  7 CFR § 273.10(f).",
+    "The fee is $\u2009 7 CFR § 273.12(d).",
+    "The fee is $\u202f7 CFR § 273.12(d).",
+    "The fee is $" + " " * 72 + "7 CFR § 273.9.",
     # A number above 50 is not a title of the Code.
     "A household of 75 CFR § 273.1(a) members.",
     "Pay 51 CFR § 273.9(a) dollars.",
@@ -188,27 +218,32 @@ KEPT_SHAPES = (
     "Multiply by 1.7 CFR § 273.9(a) for the result.",
     "A total of 1,7 CFR § 273.9(a) for the result.",
     "Sections 273.2-7 CFR § 273.9(a) apply.",
-    # An operator or a number one space before binds the number.
+    # An operator or a number before it binds the number.
     "Multiply 3 x 7 CFR § 273.9(a) for the result.",
+    "Multiply 3 x\u20097 CFR § 273.9(a) for the result.",
+    "Multiply 3 x  7 CFR § 273.10(f) for the result.",
     "Multiply 3 × 7 CFR § 273.9(a) for the result.",
     "Multiply 3x 7 CFR § 273.9(a) for the result.",
+    "Multiply 3 * 7 CFR § 273.9(a) for the result.",
+    "Divide 1 / 7 CFR § 273.9(a) for the result.",
     "Subtract 30 - 7 CFR § 273.9(a) for the result.",
+    "Subtract 30 -  7 CFR § 273.10(f) for the result.",
     "Add 30 + 7 CFR § 273.9(a) for the result.",
+    "Add 30 +  7 CFR § 273.10(f) for the result.",
     "The rows are 12 7 CFR § 273.9(a) in the table.",
-    # No section sign, or another marker: the earlier masks decide.
+    "Gross income limit  130    7 CFR § 273.9    100 net",
+    "Gross income limit\t130\t\t7 CFR § 273.9\t\t100",
+    # No section sign, or another marker.
     "At least 7 CFRs § 273.9(a) apply.",
     "At least 7 CFR Part 273 applies.",
     "At least 7 FR § 273.9(a) applies.",
     "At least 7 cfr § 273.9(a) applies.",
+    "At least 7 U.S.C. § 2014(e) applies.",
 )
 
 
-def _switch_rule_off(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sc, "_us_cfr_section_sign_title_spans", lambda text: ())
-
-
 @pytest.mark.parametrize("profile", PROFILES)
-@pytest.mark.parametrize("source", KEPT_SHAPES)
+@pytest.mark.parametrize("source", NOT_TITLES)
 def test_similar_shape_keeps_the_reading_without_the_rule(
     source: str, profile: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -224,6 +259,7 @@ def test_similar_shape_keeps_the_reading_without_the_rule(
 DEMANDED_VALUES = (
     ("The fee is $7 CFR § 273.12(d).", 7),
     ("The fee is $ 7 CFR § 273.12(d).", 7),
+    ("The fee is $\u2009 7 CFR § 273.12(d).", 7),
     ("A household of 75 CFR § 273.1(a) members.", 75),
     ("Subtract 30 - 7 CFR § 273.9(a) for the result.", 7),
 )
@@ -238,7 +274,7 @@ def test_bound_number_before_the_marker_stays_demanded(
     assert value in _typed_recall(source, MANUAL, profile)
 
 
-# Rule values next to a masked title keep their demand.
+# Rule values next to a dropped title keep their demand.
 NEIGHBORS = (
     ("Certify for 12 months. 7 CFR § 273.10(f)", [12]),
     ("7 CFR § 273.10(f) Certify for 12 months.", [12]),
@@ -258,19 +294,44 @@ def test_values_next_to_the_citation_stay_demanded(
     _assert_both_gates(source, MANUAL, profile, demanded)
 
 
-# A value at the end of the line before the citation, and a number after a
-# section without a paragraph suffix. The blank left by the title must not let
-# the value before it join the marker (`12\n  CFR \n24` reads as a citation
-# of title 12): the sentinel keeps them apart. Each entry names the value
-# before the citation.
-GAPS = (
+# Texts in which a blanked title changes the reading of a neighbour: a value
+# before it joins the leftover marker, or another citation leftover after it
+# (`7 U.S.C.`, `7 cfr`, `7 CFR` of a part, a bound `7 CFR`) takes the next
+# number as its section. The re-read differs, so no title is dropped and no
+# other value changes. Each entry names a real value that both gates demand
+# without the rule (legacy profile).
+REREAD_DIFFERS = (
+    ("7 CFR § 273.10\n7 U.S.C. § 2014\n24 months", 24),
+    (
+        "Authority:\n7 CFR § 273.9\n7 U.S.C. § 2014\n\n"
+        "130 percent of the poverty level applies.",
+        1.3,
+    ),
+    ("Legal basis: 7 CFR § 273.8 7 U.S.C. § 2014\n60 years or older", 60),
+    ("7 CFR § 273.2\n7 CFR § 273\n10 days", 10),
+    ("7 CFR § 273.10\n7 cfr § 273.2\n24 months", 24),
+    ("7 CFR § 273.9 7 CFR § 273.10\n10 days", 10),
+    ("Legal basis: 7 CFR § 273.2 45 CFR § 400.2\n30 days to process", 30),
+    ("7 CFR §§ 273.9, 273.10 7 CFR § 273.12\n10 days", 10),
     ("The period may not exceed 12\n7 CFR § 273.10\n24 months applies.", 12),
     ("Limited to 3\n7 CFR § 273.24\n36 month period", 3),
     ("Household size 8\n7 CFR § 273.10\n1,751 dollars per month", 8),
-    ("Minimum benefit 23\n\n7 CFR § 273.10\n\n1 and 2 person households", 23),
     ("Resource limit $2,000\n7 CFR § 273.8\n60 years or older: $3,000", 2000),
 )
+# Texts of the same kinds without a named value: no demand may appear,
+# disappear or change, in either profile.
 OTHER_TEXTS = (
+    "Authority: 7 CFR § 273.9\n7 U.S.C. § 2014\n\n$2,000 is the limit.",
+    "7 U.S.C. § 2014\n7 CFR § 273.9\n\n$2,000 is the limit.",
+    "7 CFR § 273.10\n42 U.S.C. § 1382\n$2,000 for an individual",
+    "7 CFR § 273.9\n1 291\n2 535",
+    "7 CFR § 273.10\n30 100",
+    "7 CFR § 273.9 7 CFR § 273.10\n(1) 20 percent",
+    "Authority\t7 CFR § 273.9\t7 CFR § 273.10\n130\t100",
+    "Standard deduction: $198 7 CFR § 273.9\n7 CFR § 273.10(f)",
+    "Deduct $20 7 CFR § 273.9\n7 CFR § 273.2",
+    "26 CFR § 1.32-2\t7 CFR § 273.10\t30  30% of net income",
+    "7 CFR § 273.9 7 CFR § 273.10 30 30% of net income",
     "7 CFR § 273.10\n24 months applies.",
     "Standard deduction $20\n7 CFR § 273.9\n6 or more members",
     "See: Chapter 535.3 . 7 CFR §273.24(c)(5) 04 Yes N/A Pregnant",
@@ -280,82 +341,72 @@ OTHER_TEXTS = (
     "100\n7 CFR § 273.9\n130\n7 CFR § 273.9\n165\n7 CFR § 273.9\n200",
     "7 CFR § 273.24\n(a) 80 hours\n(b) 3 months",
     "7 CFR § 273.9(a); 7 CFR § 273.10(c)\n10 days",
+    "Minimum benefit 23\n\n7 CFR § 273.10\n\n1 and 2 person households",
+    "Household size 8  7 C.F.R. § 273.1 30 days",
+    "Age 60  7 CFR § 271.2  $3,000",
+    "The limit is 24 CFR § 273.10(f) months.",
 )
+# An earlier deletion of the recall view (`Page 1`, `Attachment 2`) puts a
+# value next to a marker. The value is not a title in the source text itself,
+# so it stays demanded.
+VALUE_JOINED_BY_A_DELETION = (
+    ("The limit is 50 Page 1 CFR § 273.2(a).", 50),
+    ("0 U.S.C. § 2014(a)(1)\t50\tPage\t1 CFR § 273.2", 50),
+    ("A household of 8 Page 2 CFR § 200.1 applies", 8),
+)
+
+
+@pytest.mark.parametrize("profile", PROFILES)
+@pytest.mark.parametrize(("source", "value"), VALUE_JOINED_BY_A_DELETION)
+def test_value_joined_to_a_marker_by_a_deletion_stays_demanded(
+    source: str, value: float, profile: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with_rule = _views(source, profile)
+    assert value in with_rule[0]
+    assert value in with_rule[1]
+    _switch_rule_off(monkeypatch)
+
+    assert with_rule == _views(source, profile)
 
 
 @pytest.mark.parametrize("profile", PROFILES)
 @pytest.mark.parametrize(
-    "source", [*(text for text, _value in GAPS), *OTHER_TEXTS, *MASKED_CITATIONS]
+    "source",
+    [
+        *(text for text, _value in VALUE_JOINED_BY_A_DELETION),
+        *(text for text, _value in REREAD_DIFFERS),
+        *OTHER_TEXTS,
+        *NOT_TITLES,
+        *(text for text, _demanded in NEIGHBORS),
+        *MASKED_CITATIONS,
+    ],
 )
-def test_rule_removes_title_demands_and_no_other_value(
+def test_rule_drops_titles_and_changes_no_other_demand(
     source: str, profile: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    titles = Counter(
-        float(source[start:end])
-        for start, end in sc._us_cfr_section_sign_title_spans(source)
-    )
-    assert titles
-    with_rule = _views(source, profile)
-    _switch_rule_off(monkeypatch)
-    occurrence, typed = _views(source, profile)
-
-    # Each view loses the title demands and no other value. A view may gain a
-    # number after a section without a paragraph suffix, which the leftover
-    # `7 CFR` used to absorb as a citation (`7 CFR \n24 months`).
-    assert occurrence - titles <= with_rule[0]
-    assert not any(with_rule[0][title] > occurrence[title] for title in titles)
-    assert set(typed) & set(with_rule[0]) <= set(with_rule[1])
-    assert set(with_rule[1]) <= set(with_rule[0])
+    _assert_only_titles_dropped(source, profile, monkeypatch)
 
 
-@pytest.mark.parametrize("profile", PROFILES)
-@pytest.mark.parametrize(("source", "value"), GAPS)
-def test_value_before_the_citation_stays_demanded(
-    source: str, value: float, profile: str
+@pytest.mark.parametrize(("source", "value"), REREAD_DIFFERS)
+def test_text_keeps_its_reading_when_the_reread_differs(
+    source: str, value: float, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert value in _occurrence_view(source, MANUAL, profile)
-    assert value in _typed_recall(source, MANUAL, profile)
-
-
-# One bound candidate switches the rule off for the whole text. An unmasked `7
-# CFR` next to a masked one would take the next number as its section and
-# drop a real value (`7 CFR § 273.9 7 CFR § 273.10\n10 days`).
-ALL_OR_NOTHING = (
-    "7 CFR § 273.9 7 CFR § 273.10\n10 days",
-    "Legal basis: 7 CFR § 273.2 45 CFR § 400.2\n30 days to process",
-    "Authority: 7 CFR § 273.9 7 CFR § 273.10\n\n24 months is the maximum.",
-    "7 CFR §§ 273.9, 273.10 7 CFR § 273.12\n10 days",
-    "7 CFR § 273.9 7 CFR § 273.10\n(1) 20 percent",
-    "Authority\t7 CFR § 273.9\t7 CFR § 273.10\n130\t100",
-    "Standard deduction: $198 7 CFR § 273.9\n7 CFR § 273.10(f)",
-    "Deduct $20 7 CFR § 273.9\n7 CFR § 273.2",
-    "26 CFR § 1.32-2\t7 CFR § 273.10\t30  30% of net income",
-    "7 CFR § 273.9 7 CFR § 273.10 30 30% of net income",
-    "7 CFR § 273.9(a)\n\nA household of 75 CFR § 273.1(a) members.",
-    # A number, a currency sign or an operator across several spaces or tabs.
-    "Gross income limit  130    7 CFR § 273.9    100 net",
-    "Gross income limit\t130\t\t7 CFR § 273.9\t\t100",
-    "Household size 8  7 C.F.R. § 273.1 30 days",
-    "The resource limit is $2,000  7 CFR § 273.8(b)",
-    "Age 60  7 CFR § 271.2  $3,000",
-    "Multiply 3 x  7 CFR § 273.10(f) for the result.",
-    "Subtract 30 -  7 CFR § 273.10(f) for the result.",
-    "Add 30 +  7 CFR § 273.10(f) for the result.",
-    "The fee is $  7 CFR § 273.10(f).",
-)
-
-
-@pytest.mark.parametrize("profile", PROFILES)
-@pytest.mark.parametrize("source", ALL_OR_NOTHING)
-def test_one_bound_candidate_switches_the_rule_off_for_the_text(
-    source: str, profile: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    assert sc._US_CFR_SECTION_SIGN_CITATION_CANDIDATE.search(source)
-    assert sc._us_cfr_section_sign_title_spans(source) == ()
-    with_rule = _views(source, profile)
+    assert sc._us_cfr_section_sign_title_spans(source)
+    with_rule = _views(source, "legacy")
     _switch_rule_off(monkeypatch)
 
-    assert with_rule == _views(source, profile)
+    assert with_rule == _views(source, "legacy")
+    assert value in with_rule[0]
+    assert value in with_rule[1]
+
+
+def test_title_bound_only_by_a_word_is_a_title() -> None:
+    """The residual reading: no word list decides whether a number is a title."""
+
+    source = "The limit is 24 CFR § 273.10(f) months."
+
+    assert _titles(source) == Counter({24.0: 1})
+    assert _views(source, "legacy") == (Counter(), Counter())
 
 
 @pytest.mark.parametrize("profile", PROFILES)
@@ -363,13 +414,17 @@ def test_non_us_paths_keep_their_reading(
     profile: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source = f"{RULE}\n\n7 CFR § 273.12(d)"
-    with_rule = (
-        _occurrence_view(source, NON_US, profile),
-        _typed_recall(source, NON_US, profile),
-    )
+    with_rule = _views(source, profile, NON_US)
     _switch_rule_off(monkeypatch)
 
-    assert with_rule == (
-        _occurrence_view(source, NON_US, profile),
-        _typed_recall(source, NON_US, profile),
-    )
+    assert with_rule == _views(source, profile, NON_US)
+
+
+@pytest.mark.parametrize(
+    "path",
+    (MANUAL, REGULATION, STATUTE, "us/regulation/7/273/9", "us/statute/7/2014"),
+)
+def test_us_paths_use_the_legacy_numeric_profile(path: str) -> None:
+    """The en-US cases above are a second reading, not the one US paths use."""
+
+    assert _numeric_profile_for_citation_path(path) == "legacy"
