@@ -668,21 +668,33 @@ The signing run validates the candidate head: the tree of the base plus the
 units. With the base at the head of `main`, that tree is `main` plus the
 units at the time of the signature.
 
-RuleSpec CI, as `rulespec-us` runs it today: `repository-checks.yml` runs on
-`pull_request`, on `push` to `main`, daily, and on dispatch. It has no
-`merge_group` trigger. It calls the shared `validate-rulespec.yml` at the pin
-`882c5f1`. In that workflow a pull request validates its **changed files
-only** (`mode="changed"`); a push, a scheduled run and every other event
-validate all modules.
+RuleSpec CI, as `rulespec-us` runs it (read from the live repository on
+2026-11-29): `repository-checks.yml` runs on `pull_request`, on `merge_group`,
+on `push` to `main`, daily, and on dispatch. It calls the shared
+`validate-rulespec.yml` at the pin `cf84de1`. In that workflow a pull request
+validates its **changed files only** (`mode="changed"`); a merge group, a
+push, a scheduled run and every other event validate all modules.
 
-| Property | Before landing (pull request run) | Only after landing (push or daily run) |
-|---|---|---|
-| The unit compiles, its imports resolve and its companion tests pass in the merged tree | Yes: the unit's files are changed files, and `main` requires an up-to-date branch | |
-| A check of the unit that reads other modules (an upstream duplicate, a sibling rule name, a child fragment, a shadowed import) | Yes, for the unit, in the merged tree | |
-| The same checks of a module that is **already on `main`**, against the new unit | No: that module is not a changed file | Yes |
-| No module on `main` changed under the unit | By the unit's own validation only; nothing compares hashes | |
-| The unit's paths are new on `main` | Git refuses an add/add conflict; only the admission names the rule | |
-| The candidate changes nothing but its units | Admission only, from the complete tree delta base to head | |
+How a pull request reaches `main`: the ruleset `main-merge-queue` is active on
+`main` and has no bypass actor. It builds one entry at a time on the head of
+`main`, and it merges that entry only when the required check
+`validate / validate` is green for the merge group. The branch protection of
+`main` requires the same check for the pull request, with `strict` false: the
+branch of a pull request need **not** be up to date with `main`.
+
+| Property | Pull request run | Merge group run (before landing) | Only after landing (push or daily run) |
+|---|---|---|---|
+| The unit compiles, its imports resolve and its companion tests pass | Yes, in the merge of the branch with `main` as it was when the run started; `main` may move after it | Yes, in the tree that lands | |
+| A check of the unit that reads other modules (an upstream duplicate, a sibling rule name, a child fragment, a shadowed import) | Yes, for the unit, in the same older merge | Yes, in the tree that lands | |
+| The same checks of a module that is **already on `main`**, against the new unit | No: that module is not a changed file | Yes: all modules are validated | |
+| No module on `main` changed under the unit | By the unit's own validation only; nothing compares hashes | By the validation of all modules; nothing compares hashes | |
+| The unit's paths are new on `main` | Git refuses an add/add conflict; only the admission names the rule | The same | |
+| The candidate changes nothing but its units | Admission only, from the complete tree delta base to head | Admission only | |
+
+The merge group run is a check of RuleSpec CI. It runs after the signature,
+on the lane pull request, and it depends on two settings of the RuleSpec
+repository (the ruleset and the `merge_group` trigger) that this lane does
+not read. It is not part of what the signature states.
 
 The signed manifest binds the unit's bytes (`applied_files`), the citation and
 source attestation, the encoder and engine identities, and
@@ -696,9 +708,13 @@ and a move of the verifier pin.
 
 So what the exact-head rule gives is this: **when the signature is made, the
 unit has been validated beside every module that is on `main` at that
-time.** After the signature `main` may move, and then only the pull request
-run stands between a unit and `main`. The relaxation below keeps the
-statement true for every module that a check of the unit can read.
+time.** After the signature `main` may move. The pull request run of the lane
+does not follow that move (no up-to-date rule); the merge group run does, and
+it validates all modules in the tree that lands. So a unit that fails beside
+a later module is stopped before `main` while the queue is on, but it is
+stopped after it was signed. The relaxation below keeps the statement about
+the signature true for every module that a check of the unit can read; it
+does not lean on the queue.
 
 ### The rule with the switch on
 
@@ -717,9 +733,12 @@ further move:
    head of `main` (path, type, mode and object ID). This needs no list of
    what a validation reads: imports, proof targets, programs, the toolchain
    and corpus pin, waivers and ledgers are all files of the base. Plumbing is
-   the list of the publication rule (#1892): `.claude/`, `.github/`, `bulk/`,
-   `tests/`, `tools/`, `CLAUDE.md`, `LICENSE`, `LICENSE-CODE`, `NOTICE`,
-   `README.md`.
+   the path list of the publication rule (#1892): `.claude/`, `.github/`,
+   `bulk/`, `tests/`, `tools/`, `CLAUDE.md`, `LICENSE`, `LICENSE-CODE`,
+   `NOTICE`, `README.md`. On such a path a regular or executable file may be
+   added, changed or deleted. A symbolic link or a submodule at the head of
+   `main` is refused on every path, plumbing included (the publication rule
+   compares paths only and does not make this check).
 3. **A new file is a landing in an unrelated jurisdiction.** It must be at
    the canonical path of a module or companion
    (`<jurisdiction>/<legislation|policies|regulations|statutes>/.../name.yaml`,
@@ -778,7 +797,11 @@ batch must be on the head of `main`, as today.
   (`Proven main head: ...`), also when `main` is at the base and also when
   the admission recorded nothing. So the last proven head is readable in the
   RuleSpec repository. While the switch is off nothing is written and the
-  body is unchanged.
+  body is unchanged. The line is made in the step that prepares the lane
+  branch, which holds no token: it refuses a proof whose commits are not 40
+  hex characters, whose digest is not 64, or whose counts are not whole
+  numbers. The step with the repository token reads the finished line as
+  data, as it reads the review record text.
 - The signed manifest does not hold it (its field set is closed, above).
 
 ### Why the signing run does not validate the merged tree
@@ -823,19 +846,23 @@ Every item is a condition, not a note.
       a unit reads a module outside the unit's own root and the roots above
       it. The table above lists the checks found in review; it is not that
       audit.
-- [ ] RuleSpec `main` still requires an up-to-date branch and the
-      `validate / validate` check, **or** its merge queue runs
-      `repository-checks.yml` on `merge_group` with a shared-workflow pin
-      that validates all modules for that event. The pin `882c5f1` does so
-      in its target selection; `rulespec-us` does not trigger on
-      `merge_group` today.
+- [ ] On the day of the switch, read again from the live repository: the
+      merge queue ruleset is active on RuleSpec `main` with no bypass actor,
+      `validate / validate` is a required check, `repository-checks.yml`
+      runs on `merge_group`, and the shared-workflow pin validates all
+      modules for that event. All four held on 2026-11-29 (pin `cf84de1`).
+      `main` does not require an up-to-date branch (`strict` is false), so
+      the queue is the only check of the landed tree before `main`: if the
+      queue is off or can be bypassed, the switch stays off.
 - [ ] One hosted run shows the `Proven main head` line in the lane pull
-      request and in the run summary.
+      request and in the run summary. The `--main-proof` write and the two
+      workflow fragments are tested locally only; they have not run on a
+      hosted runner.
 - [ ] Dry run, no signing: the rule is evaluated for each open candidate
       against the last 20 moves of `main` and agrees with a hand
       classification.
 - [ ] One single-unit candidate one plumbing commit behind `main` is signed,
-      and its lane pull request is green after a merge of `main`.
+      its lane pull request is green, and its merge group run is green.
 - [ ] One candidate behind a landing in its own jurisdiction is refused with
       the paths named, and nothing is signed.
 - [ ] Stop rule agreed: if a candidate that must be refused is signed, or a

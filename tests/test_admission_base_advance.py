@@ -13,17 +13,25 @@
 Review round 1 (#2360): a new module in a jurisdiction that a unit reads is
 refused, the bound in time is gone, and the last proven head of ``main`` is
 written for the lane pull request.
+
+Review round 2 (#2360): a symbolic link or a submodule is refused on a
+plumbing path too, and the line for the lane pull request is made, with a
+check of every field, in a step that holds no token.
 """
 
 import copy
 import hashlib
 import importlib.util
 import json
+import os
+import shutil
+import subprocess
 import sys
 import urllib.error
 from pathlib import Path
 
 import pytest
+import yaml
 
 from axiom_encode import constants, prepare_signed_backfill
 from axiom_encode import reviewed_pr_admission as admission
@@ -496,6 +504,36 @@ def test_an_advance_through_plumbing_is_admitted_and_recorded(on):
     assert reads.paths.count(ROOT + f"/git/trees/{TIP}?recursive=1") == 1
 
 
+PLUMBING_FILE_MOVES = {
+    "added": [("tools/new.py", {})],
+    "executable-added": [("tools/run.sh", {"mode": "100755"})],
+    "made-executable": [("LICENSE", {"sha": "1" * 40, "mode": "100755"})],
+    "changed": [(".github/workflows/repository-checks.yml", {})],
+    "deleted": [("LICENSE", None)],
+    "deleted-under-a-prefix": [(".github/workflows/repository-checks.yml", None)],
+}
+
+
+@pytest.mark.parametrize("name", sorted(PLUMBING_FILE_MOVES))
+def test_a_plumbing_path_may_be_a_regular_or_executable_file_or_be_deleted(on, name):
+    """The modes that the plumbing class admits; a link or submodule is not one."""
+    changes = PLUMBING_FILE_MOVES[name]
+    result = admit(move_main(candidate(), changes))
+    assert result["base_advance"]["plumbing_paths"] == len(changes)
+    assert result["base_advance"]["added_paths"] == 0
+
+
+def test_a_link_at_the_base_may_leave_a_plumbing_path_but_not_stay_changed(on):
+    """The head of main decides: no link or submodule there after the move."""
+    api = candidate()
+    for tree in (BASE_TREE, HEAD_TREE):
+        api[tree]["tree"].append(leaf("tools/link", mode="120000"))
+    assert admit(move_main(copy.deepcopy(api), [("tools/link", None)]))
+    assert admit(move_main(copy.deepcopy(api), [("tools/link", {})]))
+    with pytest.raises(AdmissionError, match="validation may read: tools/link"):
+        admit(move_main(copy.deepcopy(api), [("tools/link", {"mode": "120000"})]))
+
+
 def test_the_record_differs_from_an_admission_at_the_head_only_by_the_advance(on):
     at_head = admit(candidate())
     advanced = admit(move_main(candidate(), PLUMBING))
@@ -597,6 +635,25 @@ BINDING = {
     "manifest-in-a-legacy-place": [
         ("us-co/.axiom/encoding-manifests/policies/x/y.json", {})
     ],
+    # Review round 2: a symbolic link or a submodule is refused on a plumbing
+    # path too, new or in the place of a file of the base.
+    **{
+        f"plumbing-{kind}-{path}": [(path, fields)]
+        for path in (
+            ".claude/x",
+            ".github/workflows/x.yml",
+            "bulk/x",
+            "tests/x",
+            "tools/x",
+            "README.md",
+            "LICENSE",
+            ".github/workflows/repository-checks.yml",
+        )
+        for kind, fields in (
+            ("symlink", {"mode": "120000"}),
+            ("submodule", {"mode": "160000", "kind": "commit"}),
+        )
+    },
 }
 
 
@@ -1107,24 +1164,191 @@ def test_the_publication_check_refuses_and_writes_nothing(on, publication, tmp_p
     assert not (tmp_path / "main-proof.json").exists()
 
 
+WORKFLOW = Path(__file__).resolve().parents[1] / (
+    ".github/workflows/targeted-signed-reencode.yml"
+)
+PREPARE_STEP = "Prepare reviewed lane pull request branch"
+TOKEN_STEP = "Push lane branch and open draft pull request"
+needs_shell = pytest.mark.skipif(
+    shutil.which("jq") is None or shutil.which("bash") is None,
+    reason="jq and bash are required to execute the workflow fragments",
+)
+
+
+def _step(name):
+    steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["encode"]["steps"]
+    return next(item for item in steps if item.get("name") == name)
+
+
+def _fragment(run, start, end):
+    lines = run.splitlines()
+    first = next(index for index, line in enumerate(lines) if start in line)
+    last = next(
+        index for index, line in enumerate(lines) if index > first and end == line
+    )
+    return "\n".join(lines[first : last + 1])
+
+
+def _prepare_fragment():
+    return _fragment(
+        _step(PREPARE_STEP)["run"],
+        'lane_main_proof="$RUNNER_TEMP/lane-main-proof.md"',
+        "fi",
+    )
+
+
+def _token_fragment():
+    return _fragment(
+        _step(TOKEN_STEP)["run"], 'test -f "$RUNNER_TEMP/lane-main-proof.md"', "fi"
+    )
+
+
+def _bash(script, tmp_path):
+    return subprocess.run(
+        ["bash", "-c", "set -euo pipefail\n" + script],
+        capture_output=True,
+        text=True,
+        env={
+            **os.environ,
+            "RUNNER_TEMP": str(tmp_path),
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
+        },
+    )
+
+
+GOOD_PROOF = {
+    "schema": admission.BASE_ADVANCE_SCHEMA,
+    "base_sha": BASE,
+    "main_sha": TIP2,
+    "first_parent_commits": 2,
+    "plumbing_paths": 2,
+    "added_paths": 1,
+    "delta_sha256": "a" * 64,
+}
+PROOF_LINE = (
+    f"Proven main head: `{TIP2}` (candidate base `{BASE}`, 2 first-parent "
+    f"commits, 2 plumbing paths, 1 added paths, delta SHA-256 `{'a' * 64}`)"
+)
+
+
 def test_the_workflow_puts_the_proven_main_on_the_lane_pull_request():
-    workflow = (
-        Path(__file__).resolve().parents[1]
-        / ".github/workflows/targeted-signed-reencode.yml"
-    ).read_text()
-    recheck = workflow.split(
-        "- name: Recheck live reviewed PR authorization before publication"
-    )[1].split("\n      - name: ")[0]
-    assert '--main-proof "$main_proof"' in recheck
-    assert 'rm -f "$main_proof"' in recheck and "GITHUB_STEP_SUMMARY" in recheck
-    # The body gains the line only when the proof file exists (switch on).
-    publish = workflow.split('gh api --method POST "repos/${repo}/pulls"')[0]
-    block = publish.rsplit('main_proof="$RUNNER_TEMP/reviewed-pr-main-proof.json"', 1)[
-        1
-    ]
-    assert block.lstrip().startswith('if test -s "$main_proof"; then')
-    assert "Proven main head: `" in block and ".main_sha" in block
+    workflow = WORKFLOW.read_text()
+    recheck = _step("Recheck live reviewed PR authorization before publication")
+    assert '--main-proof "$main_proof"' in recheck["run"]
+    assert 'rm -f "$main_proof"' in recheck["run"]
+    # The proof file is read in two steps only, and neither holds a token:
+    # the step that writes it and the step that prepares the lane branch.
     assert workflow.count("reviewed-pr-main-proof.json") == 2
+    prepare = _step(PREPARE_STEP)
+    for free in (recheck, prepare):
+        assert "reviewed-pr-main-proof.json" in free["run"]
+        assert "secrets." not in json.dumps(free.get("env", {}))
+        assert "TOKEN" not in json.dumps(free.get("env", {}))
+    # Text is made from the proof in the prepare step only, after the check.
+    assert "GITHUB_STEP_SUMMARY" not in recheck["run"] and "jq" not in recheck["run"]
+    assert "Proven main head: `" in _prepare_fragment()
+    # The step with the repository token reads the prepared line as data.
+    token = _step(TOKEN_STEP)
+    assert "secrets.AXIOM_REPO_TOKEN" in json.dumps(token["env"])
+    assert "reviewed-pr-main-proof" not in token["run"]
+    assert "main_sha" not in token["run"] and "Proven main head" not in token["run"]
+    assert token["run"].count("lane-main-proof.md") == 2
+    publish = token["run"].split('gh api --method POST "repos/${repo}/pulls"')[0]
+    assert _token_fragment() in publish
+    assert _token_fragment().splitlines()[1].strip() == (
+        'main_proof_line="$(jq -rRs \'.\' "$RUNNER_TEMP/lane-main-proof.md")"'
+    )
+
+
+@needs_shell
+def test_the_lane_body_is_unchanged_without_a_proof_and_gains_one_line_with_it(
+    tmp_path,
+):
+    """Prepare, then publish, as the workflow does."""
+    script = 'body="existing body"\n' + _token_fragment() + '\nprintf "%s" "$body"\n'
+    # Switch off: no proof file, an empty lane file, the same body, no summary.
+    assert _bash(_prepare_fragment(), tmp_path).returncode == 0
+    assert (tmp_path / "lane-main-proof.md").read_text() == ""
+    assert _bash(script, tmp_path).stdout == "existing body"
+    assert not (tmp_path / "summary.md").exists()
+    # Switch on: the checked line, in the body and in the run summary.
+    (tmp_path / "reviewed-pr-main-proof.json").write_text(json.dumps(GOOD_PROOF))
+    assert _bash(_prepare_fragment(), tmp_path).returncode == 0
+    assert (tmp_path / "lane-main-proof.md").read_text() == PROOF_LINE + "\n"
+    assert (tmp_path / "summary.md").read_text() == PROOF_LINE + "\n"
+    assert _bash(script, tmp_path).stdout == "existing body\n\n" + PROOF_LINE
+
+
+def test_the_proof_of_the_module_has_the_form_the_workflow_checks(on, tmp_path):
+    """The real record passes the check of the prepare step."""
+    for api in (move_main(candidate(), PLUMBING + LANDING), candidate()):
+        _admitted, proof = revalidate_admission_with_main(
+            admit(candidate()), fetch=Reads(api)
+        )
+        assert set(proof) == set(GOOD_PROOF)
+        if shutil.which("jq") and shutil.which("bash"):
+            (tmp_path / "reviewed-pr-main-proof.json").write_text(json.dumps(proof))
+            assert _bash(_prepare_fragment(), tmp_path).returncode == 0
+            assert (
+                f"Proven main head: `{proof['main_sha']}` (candidate base"
+                in (tmp_path / "lane-main-proof.md").read_text()
+            )
+
+
+BAD_PROOFS = {
+    "not-an-object": [GOOD_PROOF],
+    "short-main": {**GOOD_PROOF, "main_sha": TIP2[:39]},
+    "upper-case-main": {**GOOD_PROOF, "main_sha": "A" * 40},
+    "main-with-a-command": {**GOOD_PROOF, "main_sha": "$(id)" + TIP2[5:]},
+    "main-with-a-line-break": {**GOOD_PROOF, "main_sha": TIP2 + "\n" + TIP2},
+    "main-with-markdown": {**GOOD_PROOF, "main_sha": TIP2 + "` [x](http://x)"},
+    "main-not-a-string": {**GOOD_PROOF, "main_sha": 9},
+    "short-base": {**GOOD_PROOF, "base_sha": BASE[:7]},
+    "base-missing": {k: v for k, v in GOOD_PROOF.items() if k != "base_sha"},
+    "digest-of-a-commit-length": {**GOOD_PROOF, "delta_sha256": "a" * 40},
+    "digest-with-text": {**GOOD_PROOF, "delta_sha256": "a" * 64 + " @everyone"},
+    "count-a-string": {**GOOD_PROOF, "plumbing_paths": "2 `x`"},
+    "count-negative": {**GOOD_PROOF, "first_parent_commits": -1},
+    "count-a-fraction": {**GOOD_PROOF, "added_paths": 1.5},
+    "count-a-boolean": {**GOOD_PROOF, "added_paths": True},
+    "another-schema": {**GOOD_PROOF, "schema": "x"},
+    "one-more-field": {**GOOD_PROOF, "note": "text"},
+}
+
+
+@needs_shell
+@pytest.mark.parametrize("name", sorted(BAD_PROOFS))
+def test_a_proof_field_of_the_wrong_form_stops_the_prepare_step(tmp_path, name):
+    (tmp_path / "reviewed-pr-main-proof.json").write_text(json.dumps(BAD_PROOFS[name]))
+    completed = _bash(_prepare_fragment() + "\necho done\n", tmp_path)
+    assert completed.returncode != 0 and "done" not in completed.stdout
+    assert not (tmp_path / "summary.md").exists()
+    assert "Proven" not in (tmp_path / "lane-main-proof.md").read_text()
+
+
+@needs_shell
+def test_a_proof_file_that_is_not_json_stops_the_prepare_step(tmp_path):
+    (tmp_path / "reviewed-pr-main-proof.json").write_text("Proven main head: x\n")
+    completed = _bash(_prepare_fragment() + "\necho done\n", tmp_path)
+    assert completed.returncode != 0 and "done" not in completed.stdout
+
+
+@needs_shell
+def test_the_token_step_stops_when_the_prepared_proof_line_is_missing(tmp_path):
+    script = 'body="x"\n' + _token_fragment() + "\necho done\n"
+    completed = _bash(script, tmp_path)
+    assert completed.returncode != 0 and "done" not in completed.stdout
+
+
+@needs_shell
+def test_the_token_step_runs_no_command_from_the_prepared_line(tmp_path):
+    """The line is data: a command in it is text of the body, never run."""
+    marker = tmp_path / "ran"
+    (tmp_path / "lane-main-proof.md").write_text(f"$(touch {marker}) `touch {marker}`")
+    script = 'body="x"\n' + _token_fragment() + '\nprintf "%s" "$body"\n'
+    completed = _bash(script, tmp_path)
+    assert completed.returncode == 0 and not marker.exists()
+    assert completed.stdout == f"x\n\n$(touch {marker}) `touch {marker}`"
 
 
 # --- The request budget --------------------------------------------------------
