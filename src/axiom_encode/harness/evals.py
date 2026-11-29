@@ -199,7 +199,10 @@ from .policyengine_runtime import (
 )
 from .pricing import estimate_anthropic_refusal_cost_usd, estimate_usage_cost_usd
 from .proof_validator import find_interpretation_yaml_issues
-from .repair_overlay_text import render_repair_overlay_yaml
+from .repair_overlay_text import (
+    render_repair_overlay_yaml,
+    render_repair_overlay_yaml_with_reason,
+)
 from .source_completeness import (
     _deferral_anchor_bases,
     _rulespec_target_base,
@@ -20090,13 +20093,17 @@ def _normalize_test_periods_to_effective_dates(
             ):
                 continue
             filtered_cases.append(case)
-        return (
-            safe_dump_yaml(
-                [normalize_case(case) for case in filtered_cases],
-                sort_keys=False,
-            ).strip()
-            + "\n"
+        normalized_cases = [normalize_case(case) for case in filtered_cases]
+        # Keep the model's text (comments, block scalars) for every case the
+        # normalization leaves unchanged, so the repair overlay and apply
+        # receive what the model wrote; text unchanged in value comes back as
+        # written. Text the overlay's checks refuse gets the full dump.
+        kept, fallback_reason = render_repair_overlay_yaml_with_reason(
+            normalized_cases, generated_text=content, preserved_text=None
         )
+        if fallback_reason is None:
+            return kept
+        return safe_dump_yaml(normalized_cases, sort_keys=False).strip() + "\n"
 
     return normalized
 
