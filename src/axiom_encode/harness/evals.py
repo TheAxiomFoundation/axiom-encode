@@ -19785,6 +19785,11 @@ def _normalize_nonannual_test_period_value(
             return period
         if re.fullmatch(r"\d{4}-\d{2}", period):
             if period == effective_date.strftime("%Y-%m"):
+                if granularity is None and effective_date.day == 1:
+                    # No rule declares a period, and the month starts on the
+                    # effective date, so it resolves the same version as the
+                    # day. A bare ISO day is a form the validator refuses.
+                    return period
                 return effective_date.isoformat()
             return period
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", period):
