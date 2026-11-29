@@ -675,6 +675,12 @@ on `push` to `main`, daily, and on dispatch. It calls the shared
 validates its **changed files only** (`mode="changed"`); a merge group, a
 push, a scheduled run and every other event validate all modules.
 
+The lane pull request of a signing run gets no RuleSpec CI run: its base is
+the candidate branch, and `repository-checks.yml` runs for pull requests into
+`main` only. "Pull request" below is the pull request that enters `main`: the
+candidate pull request, or a train pull request that holds several signed
+candidates.
+
 How a pull request reaches `main`: the ruleset `main-merge-queue` is active on
 `main` and has no bypass actor. It builds one entry at a time on the head of
 `main`, and it merges that entry only when the required check
@@ -692,7 +698,7 @@ branch of a pull request need **not** be up to date with `main`.
 | The candidate changes nothing but its units | Admission only, from the complete tree delta base to head | Admission only | |
 
 The merge group run is a check of RuleSpec CI. It runs after the signature,
-on the lane pull request, and it depends on two settings of the RuleSpec
+for the pull request that enters `main`, and it depends on two settings of the RuleSpec
 repository (the ruleset and the `merge_group` trigger) that this lane does
 not read. It is not part of what the signature states.
 
@@ -708,8 +714,9 @@ and a move of the verifier pin.
 
 So what the exact-head rule gives is this: **when the signature is made, the
 unit has been validated beside every module that is on `main` at that
-time.** After the signature `main` may move. The pull request run of the lane
-does not follow that move (no up-to-date rule); the merge group run does, and
+time.** After the signature `main` may move. The run of the pull request into
+`main` does not follow that move (no up-to-date rule); the merge group run
+does, and
 it validates all modules in the tree that lands. So a unit that fails beside
 a later module is stopped before `main` while the queue is on, but it is
 stopped after it was signed. The relaxation below keeps the statement about
@@ -736,9 +743,11 @@ further move:
    the path list of the publication rule (#1892): `.claude/`, `.github/`,
    `bulk/`, `tests/`, `tools/`, `CLAUDE.md`, `LICENSE`, `LICENSE-CODE`,
    `NOTICE`, `README.md`. On such a path a regular or executable file may be
-   added, changed or deleted. A symbolic link or a submodule at the head of
-   `main` is refused on every path, plumbing included (the publication rule
-   compares paths only and does not make this check).
+   added, changed or deleted. A symbolic link or a submodule anywhere in
+   the tree of the head of `main` refuses, plumbing included and also when
+   it did not change: an unchanged link can point at a plumbing file that
+   did. (The publication rule compares paths only and does not make this
+   check. RuleSpec `main` held no link and no submodule on 2026-11-29.)
 3. **A new file is a landing in an unrelated jurisdiction.** It must be at
    the canonical path of a module or companion
    (`<jurisdiction>/<legislation|policies|regulations|statutes>/.../name.yaml`,
@@ -800,7 +809,8 @@ batch must be on the head of `main`, as today.
   body is unchanged. The line is made in the step that prepares the lane
   branch, which holds no token: it refuses a proof whose commits are not 40
   hex characters, whose digest is not 64, or whose counts are not whole
-  numbers. The step with the repository token reads the finished line as
+  numbers, and it reads the proof only when the publication recheck step
+  succeeded in this run. The step with the repository token reads the finished line as
   data, as it reads the review record text.
 - The signed manifest does not hold it (its field set is closed, above).
 
@@ -862,7 +872,9 @@ Every item is a condition, not a note.
       against the last 20 moves of `main` and agrees with a hand
       classification.
 - [ ] One single-unit candidate one plumbing commit behind `main` is signed,
-      its lane pull request is green, and its merge group run is green.
+      and the pull request that takes it into `main` (the candidate or a
+      train) is green in its own run and in its merge group run. The lane
+      pull request itself gets no RuleSpec CI run.
 - [ ] One candidate behind a landing in its own jurisdiction is refused with
       the paths named, and nothing is signed.
 - [ ] Stop rule agreed: if a candidate that must be refused is signed, or a

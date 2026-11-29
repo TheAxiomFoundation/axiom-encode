@@ -534,6 +534,24 @@ def test_a_link_at_the_base_may_leave_a_plumbing_path_but_not_stay_changed(on):
         admit(move_main(copy.deepcopy(api), [("tools/link", {"mode": "120000"})]))
 
 
+@pytest.mark.parametrize(
+    "path", ["tools/link", "us-co/policies/x/link.yaml", "link", ".axiom/link"]
+)
+@pytest.mark.parametrize(
+    "fields", [{"mode": "120000"}, {"mode": "160000", "kind": "commit"}]
+)
+def test_an_unchanged_link_or_submodule_on_main_refuses_every_advance(on, path, fields):
+    """It can point at a plumbing file that changed; no content is read."""
+    api = candidate()
+    for tree in (BASE_TREE, HEAD_TREE):
+        api[tree]["tree"].append(leaf(path, **fields))
+    # Main at the base: no proof is made, the candidate is admitted as before.
+    assert "base_advance" not in admit(copy.deepcopy(api))
+    for changes in (PLUMBING, LANDING, []):
+        with pytest.raises(AdmissionError, match="validation may read: .*" + path):
+            admit(move_main(copy.deepcopy(api), changes))
+
+
 def test_the_record_differs_from_an_admission_at_the_head_only_by_the_advance(on):
     at_head = admit(candidate())
     advanced = admit(move_main(candidate(), PLUMBING))
@@ -1190,11 +1208,12 @@ def _fragment(run, start, end):
 
 
 def _prepare_fragment():
-    return _fragment(
-        _step(PREPARE_STEP)["run"],
-        'lane_main_proof="$RUNNER_TEMP/lane-main-proof.md"',
-        "fi",
-    )
+    """From the lane file name to the ``fi`` that closes the proof block."""
+    lines = _step(PREPARE_STEP)["run"].splitlines()
+    first = lines.index('lane_main_proof="$RUNNER_TEMP/lane-main-proof.md"')
+    last = lines.index('  cat "$lane_main_proof" >> "$GITHUB_STEP_SUMMARY"') + 1
+    assert lines[last] == "fi"
+    return "\n".join(lines[first : last + 1])
 
 
 def _token_fragment():
@@ -1203,7 +1222,7 @@ def _token_fragment():
     )
 
 
-def _bash(script, tmp_path):
+def _bash(script, tmp_path, recheck="success"):
     return subprocess.run(
         ["bash", "-c", "set -euo pipefail\n" + script],
         capture_output=True,
@@ -1212,6 +1231,7 @@ def _bash(script, tmp_path):
             **os.environ,
             "RUNNER_TEMP": str(tmp_path),
             "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
+            "MAIN_PROOF_RECHECK": recheck,
         },
     )
 
@@ -1311,6 +1331,7 @@ BAD_PROOFS = {
     "count-negative": {**GOOD_PROOF, "first_parent_commits": -1},
     "count-a-fraction": {**GOOD_PROOF, "added_paths": 1.5},
     "count-a-boolean": {**GOOD_PROOF, "added_paths": True},
+    "count-of-seven-digits": {**GOOD_PROOF, "added_paths": 10**6},
     "another-schema": {**GOOD_PROOF, "schema": "x"},
     "one-more-field": {**GOOD_PROOF, "note": "text"},
 }
@@ -1324,6 +1345,36 @@ def test_a_proof_field_of_the_wrong_form_stops_the_prepare_step(tmp_path, name):
     assert completed.returncode != 0 and "done" not in completed.stdout
     assert not (tmp_path / "summary.md").exists()
     assert "Proven" not in (tmp_path / "lane-main-proof.md").read_text()
+
+
+@needs_shell
+@pytest.mark.parametrize("outcome", ["skipped", "failure", "cancelled", ""])
+def test_a_proof_file_is_read_only_after_the_recheck_step_succeeded(tmp_path, outcome):
+    """A run that is not a promotion skips the recheck; a file is then no proof."""
+    proof = tmp_path / "reviewed-pr-main-proof.json"
+    proof.write_text(json.dumps(GOOD_PROOF))
+    assert _bash(_prepare_fragment(), tmp_path, recheck=outcome).returncode == 0
+    assert not proof.exists()
+    assert (tmp_path / "lane-main-proof.md").read_text() == ""
+    assert not (tmp_path / "summary.md").exists()
+
+
+def test_the_prepare_step_takes_the_outcome_of_the_recheck_step():
+    assert _step(PREPARE_STEP)["env"]["MAIN_PROOF_RECHECK"] == (
+        "${{ steps.recheck_live_reviewed_pr_authorization.outcome }}"
+    )
+    recheck = _step("Recheck live reviewed PR authorization before publication")
+    assert recheck["id"] == "recheck_live_reviewed_pr_authorization"
+
+
+@needs_shell
+def test_two_documents_in_the_proof_file_leave_no_line(tmp_path):
+    text = json.dumps(GOOD_PROOF)
+    (tmp_path / "reviewed-pr-main-proof.json").write_text(text + "\n" + text + "\n")
+    completed = _bash(_prepare_fragment() + "\necho done\n", tmp_path)
+    assert completed.returncode != 0 and "done" not in completed.stdout
+    assert (tmp_path / "lane-main-proof.md").read_text() == ""
+    assert not (tmp_path / "summary.md").exists()
 
 
 @needs_shell

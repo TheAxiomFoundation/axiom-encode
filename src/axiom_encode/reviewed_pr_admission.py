@@ -146,10 +146,11 @@ BASE_ADVANCE_PLUMBING_PREFIXES: Final = (
 BASE_ADVANCE_PLUMBING_FILES: Final = frozenset(
     {"CLAUDE.md", "LICENSE", "LICENSE-CODE", "NOTICE", "README.md"}
 )
-# What a plumbing path may be at the head of ``main``. The path list above is
-# the list of #1892; this module also refuses a symbolic link (120000) and a
-# submodule (160000) there, which the publication rule does not inspect.
-_PLUMBING_FILE_MODES: Final = frozenset({("blob", "100644"), ("blob", "100755")})
+# What a leaf of the head of ``main`` may be during a base-advance proof. The
+# path list above is the list of #1892; this module also refuses a symbolic
+# link (120000) and a submodule (160000) anywhere in that tree, changed or
+# not, which the publication rule does not inspect.
+_REGULAR_FILE_MODES: Final = frozenset({("blob", "100644"), ("blob", "100755")})
 MANIFEST_ROOT: Final = ".axiom/encoding-manifests/"
 # ``constants.RULESPEC_ATOMIC_MODULE_ROOTS``, repeated for the same reason.
 BASE_ADVANCE_MODULE_ROOTS: Final = frozenset(
@@ -995,9 +996,9 @@ def base_advance_issue(
     or ``None``, and every differing path with its class: ``plumbing`` or
     ``added``.
 
-    A path that differs must be repository plumbing (a regular or executable
-    file there, or its deletion; never a symbolic link or a submodule), or a
-    new regular file
+    No leaf of the head of ``main`` may be a symbolic link or a submodule,
+    changed or not. A path that differs must be repository plumbing (a
+    regular or executable file there, or its deletion), or a new regular file
     that is a RuleSpec module or companion of the units' country or a signed
     manifest of one. So every other file of the base is the same object at
     the head of ``main``. No path of the head of ``main`` may be, or collide
@@ -1052,14 +1053,15 @@ def base_advance_issue(
     binding = []
     for path in sorted(base_entries.keys() | tip_entries.keys()):
         old, new = base_entries.get(path), tip_entries.get(path)
-        if identity(old) == identity(new):
+        if new is not None and (new["type"], new["mode"]) not in _REGULAR_FILE_MODES:
+            # A symbolic link or a submodule at the head of main refuses on
+            # every path, also when it is the same object as at the base: an
+            # unchanged link can point at a plumbing file that changed.
+            binding.append(path)
+        elif identity(old) == identity(new):
             continue
-        if _is_base_advance_plumbing(path) and (
-            new is None or (new["type"], new["mode"]) in _PLUMBING_FILE_MODES
-        ):
-            # A regular or executable file, new, changed or deleted. A
-            # symbolic link or a submodule at the head of main is refused on
-            # every path, plumbing included: it can point outside plumbing.
+        elif _is_base_advance_plumbing(path):
+            # A regular or executable file, new, changed or deleted.
             classes[path] = "plumbing"
         elif (
             old is None

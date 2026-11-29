@@ -5661,6 +5661,7 @@ jobs:
           RULESPEC_CHECKOUT: rulespec-${{ inputs.country }}
           ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
           REVIEW_RECORD_REQUIRED: ${{ steps.review_record_switch.outputs.required }}
+          MAIN_PROOF_RECHECK: ${{ steps.recheck_live_reviewed_pr_authorization.outcome }}
         run: |
           set -euo pipefail
           # The review record text of the lane pull request body, written
@@ -5685,11 +5686,17 @@ jobs:
           lane_main_proof="$RUNNER_TEMP/lane-main-proof.md"
           main_proof="$RUNNER_TEMP/reviewed-pr-main-proof.json"
           : > "$lane_main_proof"
+          # Only the recheck step of this run writes the proof. When that
+          # step did not succeed (it is skipped for a run that is not a
+          # promotion), a file at that place is not a proof and is removed.
+          if [ "${MAIN_PROOF_RECHECK:-}" != "success" ]; then
+            rm -f "$main_proof"
+          fi
           if test -s "$main_proof"; then
             jq -er '
               def commit: type == "string" and test("\\A[0-9a-f]{40}\\z");
               def digest: type == "string" and test("\\A[0-9a-f]{64}\\z");
-              def count: type == "number" and . >= 0 and . == floor;
+              def count: type == "number" and (tostring | test("\\A[0-9]{1,6}\\z"));
               if type == "object"
                 and (keys == ["added_paths", "base_sha", "delta_sha256",
                   "first_parent_commits", "main_sha", "plumbing_paths", "schema"])
@@ -5704,8 +5711,9 @@ jobs:
                 + " plumbing paths, " + (.added_paths | tostring)
                 + " added paths, delta SHA-256 `" + .delta_sha256 + "`)"
               else error("the main proof has a field of the wrong form")
-              end' "$main_proof" > "$lane_main_proof"
-            test "$(wc -l < "$lane_main_proof")" -eq 1
+              end' "$main_proof" > "$lane_main_proof.checking"
+            test "$(wc -l < "$lane_main_proof.checking")" -eq 1
+            mv "$lane_main_proof.checking" "$lane_main_proof"
             cat "$lane_main_proof" >> "$GITHUB_STEP_SUMMARY"
           fi
           workflow_python=(/opt/axiom-verification/python/bin/python -I)
