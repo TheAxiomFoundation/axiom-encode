@@ -3177,8 +3177,10 @@ def test_dumped_digest_is_none_when_apply_would_not_rewrite():
 
 STAMP_SHA = "5" * 64
 # Fixed input text and the exact bytes the apply stamp writes for it. The
-# expected bytes are literal (taken from unchanged `main`), so a change to the
-# dump call fails here whatever the binding code does.
+# expected bytes are literal, so a change to the stamp's writer fails here
+# whatever the binding code does. Text the repair overlay's checks accept keeps
+# its comments, indentation and key order, and only the two stamped scalars
+# change (#2376); other text gets the full dump that `main` wrote before.
 STAMP_CASES = {
     "non-canonical-number": (
         b"format: rulespec/v1\nrules:\n  - name: rate\n    value: 0.10\n"
@@ -3191,7 +3193,8 @@ STAMP_CASES = {
     "comment-and-key-order": (
         b"# a comment\nrules:\n  - name: b\n    kind: derived\n  - name: a\n"
         b"format: rulespec/v1\nmodule:\n  summary: 'Caf\xc3\xa9: yes'\n",
-        b"rules:\n- name: b\n  kind: derived\n- name: a\nformat: rulespec/v1\n"
+        b"# a comment\nrules:\n  - name: b\n    kind: derived\n  - name: a\n"
+        b"format: rulespec/v1\n"
         b"module:\n  summary: 'Caf\xc3\xa9: yes'\n  source_verification:\n"
         b"    corpus_citation_path: us/statute/26/24\n"
         b'    source_sha256: "' + STAMP_SHA.encode() + b'"\n',

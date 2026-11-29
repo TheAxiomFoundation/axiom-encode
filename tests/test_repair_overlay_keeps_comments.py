@@ -6,18 +6,27 @@ the replacement baseline. The overlay used to write both files back with
 multi-line formulas into escaped one-line strings.
 """
 
+import hashlib
 import importlib
 import inspect
 import itertools
+import json
 import shutil
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 import yaml
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+from axiom_encode import cli
+from axiom_encode.generalist_review_record import (
+    applied_pair,
+    review_evidence_digests,
+)
 from axiom_encode.harness import evals
 from axiom_encode.harness import repair_overlay_text as overlay_text
 from axiom_encode.yaml_serialization import safe_dump_yaml
@@ -426,7 +435,10 @@ FAIL_CLOSED_FEATURES = {
     "explicit-tag": {"extra": "\n    label: !!str coal"},
     "merge-key": {"extra": "\n    <<: {label: coal}"},
     "duplicate-key": {"extra": "\n    period: Year"},
-    "complex-key": {"extra": "\n    ? label\n    : coal"},
+    "complex-key": {"extra": "\n    ? label\n    :\n      note: coal"},
+    "flow-sequence": {"extra": "\n    labels: [coal, gas]"},
+    "flow-plain-colon": {"extra": "\n    labels: {coal:}"},
+    "overflow-float": {"extra": "\n    label: 1.0e+400"},
     "directive": {"prefix": "%YAML 1.1\n---\n"},
     "document-end": {"suffix": "...\n"},
     "yaml12-float-string": {"extra": "\n    label: 1e5"},
@@ -467,8 +479,13 @@ def test_unsafe_generated_text_falls_back_to_the_full_dump(
     assert overlay_text.yaml12_text_reuse_issue(generated) is not None
 
 
-def test_unmappable_layout_falls_back_only_when_the_overlay_changes_it(tmp_path):
-    """A flow-style root cannot be rebuilt line by line; unchanged, it is kept."""
+def test_flow_style_text_is_never_reused(tmp_path):
+    """Non-empty flow collections fall back to the full dump, changed or not.
+
+    libyaml (the rules engine's parser) and YAML 1.2 readers read some flow
+    text differently from PyYAML (``{a:}``, ``{b:{c}}``), so no flow collection
+    with content is reused.
+    """
 
     baseline = FAIL_CLOSED_MODULE.format(extra="").replace(
         "rules:\n", FAIL_CLOSED_RESTORED_INPUT + "rules:\n"
@@ -482,7 +499,8 @@ def test_unmappable_layout_falls_back_only_when_the_overlay_changes_it(tmp_path)
         new, old = _overlay_both(
             tmp_path / label, generated, None, _baseline(baseline, None)
         )
-        assert new[1] == (old[1] if label == "restores" else generated)
+        assert new[1] == old[1]
+        assert overlay_text.yaml12_text_reuse_issue(generated) is not None
 
 
 REUSE_ISSUE_TEXTS = {
@@ -494,7 +512,12 @@ REUSE_ISSUE_TEXTS = {
     "duplicate-top-level-key": "a: 1\na: 2\n",
     "duplicate-nested-key": "a:\n  - b: 1\n    b: 2\n",
     "duplicate-key-bool-int": "a:\n  1: x\n  true: y\n",
-    "complex-key": "? a\n: 1\n",
+    "complex-key": "? a\n:\n  b: 1\n",
+    "explicit-key-sequence-value": "? a\n: - 1\n",
+    "explicit-key-multiline": "? a\n  b\n: 1\n",
+    "explicit-key-empty": "?\n: 1\n",
+    "explicit-key-no-value": "? a\nb: 1\n",
+    "explicit-key-block-scalar": "? |\n  a\n: 1\n",
     "flow-mapping-key": "{a: 1}: 2\n",
     "two-documents": "a: 1\n---\nb: 2\n",
     "directive": "%YAML 1.1\n---\na: 1\n",
@@ -509,6 +532,14 @@ REUSE_ISSUE_TEXTS = {
     "sexagesimal-int": "a: 1:20\n",
     "underscore-float": "a: 1_0.5\n",
     "nan": "a: .nan\n",
+    "overflow-float": "a: 1.0e+400\n",
+    "overflow-negative-float": "a: -1.8e+308\n",
+    "flow-sequence": "a: [b, c]\n",
+    "flow-mapping": "a: {b: 1}\n",
+    "flow-plain-key-colon": "k: {a:}\n",
+    "flow-plain-key-colon-collection": "k: {b:{c}}\n",
+    "flow-sequence-pair": "k: [a:[b]]\n",
+    "flow-root": "{a: 1}\n",
     "datetime": "a: 2026-08-01 10:00:00\n",
     "plain-key-float-string": "1e5: a\n",
     "tab": 'a: "x\ty"\n',
@@ -538,6 +569,11 @@ def test_reuse_check_refuses_each_reader_disagreement(text):
         "---\na: 1\n",
         "a: 2026-08-01\nb: -3\nc: 1.5\nd: .inf\ne: null\nf: ~\ng:\nh: true\n",
         "a: '1e5'\nb: \"yes\"\nc: |\n  # content, not a comment\n",
+        "a: 1.0e+300\nb: -.Inf\nc: 1.0e-400\nd: 1.7976931348623157e+308\n",
+        "a: []\nb: {}\n",
+        "? a\n: 1\n",
+        "? 'a b'\n: |-\n  x\n  y\n",
+        "- name: x\n  input:\n    ? " + "k" * 200 + "\n    : false\n",
     ],
 )
 def test_reuse_check_accepts_text_both_readers_agree_on(text):
@@ -1102,6 +1138,7 @@ def _overlay_documents(draw):
         set(removed),
         set(preserved_names) - set(kept) - set(removed),
         omit_inputs,
+        preserved_names[0] if preserved_names else None,
     )
 
 
@@ -1112,7 +1149,7 @@ def _overlay_documents(draw):
 )
 @given(documents=_overlay_documents())
 def test_random_named_lists_keep_every_kept_and_restored_comment(tmp_path, documents):
-    generated, preserved, kept, removed, restored, omit_inputs = documents
+    generated, preserved, kept, removed, restored, omit_inputs, first = documents
     root = Path(tempfile.mkdtemp(dir=tmp_path, prefix="example-"))
     new, _ = _overlay_both(root, generated, None, _baseline(preserved, None))
     module = new[1]
@@ -1121,15 +1158,21 @@ def test_random_named_lists_keep_every_kept_and_restored_comment(tmp_path, docum
         assert (note in generated) == (note in module)
     for name in removed:
         assert f"# generated note on {name}" not in module
-    for name in restored:
-        note = f"# preserved note on {name}"
-        assert (note in preserved) == (note in module)
     assert "repair_remove" not in module
     # A restored `inputs:` key brings the note above it only to a model that
     # wrote no comment; the description text is block content, not a comment.
     model_wrote_comments = (
         "# generated module comment" in generated or "# generated note on" in generated
     )
+    for name in restored:
+        note = f"# preserved note on {name}"
+        # The note above the first preserved item heads the list: it returns
+        # (at the top of the list) only to a model that wrote no comment,
+        # unless the whole `inputs:` key comes back from the preserved text.
+        heads_the_list = name == first and not omit_inputs
+        assert (note in module) == (
+            note in preserved and not (heads_the_list and model_wrote_comments)
+        )
     assert (KEY_NOTE in module) == (
         KEY_NOTE in preserved
         and omit_inputs
@@ -1141,3 +1184,382 @@ def test_random_named_lists_keep_every_kept_and_restored_comment(tmp_path, docum
     assert ("# generated module comment" in generated) == (
         "# generated module comment" in module
     )
+
+
+# --- A restored first item does not bring its list's header ----------------
+
+CA_321 = FIXTURES / "ca-mpp-63-410-321"
+CA_321_MODULE = "format: rulespec/v1\nrules: []\n"
+
+
+def _ca_321_parts() -> tuple[str, str, str, str]:
+    """The CA 63-410.321 tests as baseline, header, first case and the rest."""
+
+    baseline = (CA_321 / "baseline.test.yaml").read_text(encoding="utf-8")
+    first_start = "- name: person_under_18\n"
+    second_start = "- name: person_50_or_over\n"
+    header, rest = baseline.split(first_start)
+    first_body, others = rest.split(second_start)
+    first_case, others = first_start + first_body, second_start + others
+    assert header + first_case + others == baseline
+    # The 11 header lines sit directly above the first case: its lead.
+    assert len(_comments(header)) == 11 == len(header.splitlines())
+    return baseline, header, first_case, others
+
+
+CA_321_REWRITTEN_HEADER = (
+    "# MPP 63-410.321 is superseded from September 2023; these cases run in\n"
+    "# May 2023, before the FRA's enactment.\n"
+)
+
+
+@pytest.mark.parametrize("header_variant", ["kept", "rewritten", "absent"])
+def test_restored_first_case_does_not_bring_the_file_header(tmp_path, header_variant):
+    baseline, header, first_case, others = _ca_321_parts()
+    model_header = {
+        "kept": header,
+        "rewritten": CA_321_REWRITTEN_HEADER,
+        "absent": "",
+    }[header_variant]
+    generated = model_header + others
+    new, old = _overlay_both(
+        tmp_path, CA_321_MODULE, generated, _baseline(CA_321_MODULE, baseline)
+    )
+    repairs, _, tests = new
+
+    assert repairs == old[0] == ("test:person_under_18",)
+    if header_variant == "absent":
+        # A model that wrote no comment gets the header back where it was: at
+        # the top of the list, not above the restored case at its end.
+        assert tests == header + others + first_case
+    else:
+        # The model chose its header; the old one is not appended again.
+        assert tests == generated + first_case
+    for line in header.splitlines():
+        assert tests.count(line + "\n") == (
+            1 if header_variant in ("kept", "absent") else 0
+        ), line
+    assert _comments(old[2]) == []
+
+
+SECTION_NOTE = "  # Each input describes the same coal of the budgetary unit.\n"
+
+
+def test_restored_first_input_does_not_duplicate_a_section_note(tmp_path):
+    # Block 6's layout with a note directly under `inputs:`: the model keeps
+    # the note and leaves out the first input, which the overlay restores.
+    baseline = (BLOCK_6 / "baseline.yaml").read_text(encoding="utf-8")
+    first_input = (
+        "  - name: coal_used_as_utility\n"
+        "    entity: Household\n"
+        "    dtype: Boolean\n"
+        "    period: Month\n"
+    )
+    noted = _edit_once(baseline, "inputs:\n" + first_input, "inputs:\n" + SECTION_NOTE + first_input)
+    generated = _edit_once(noted, first_input, "")
+    new, old = _overlay_both(tmp_path, generated, None, _baseline(noted, None))
+    repairs, module, _ = new
+
+    assert repairs == old[0] == ("input:coal_used_as_utility",)
+    assert module.count(SECTION_NOTE) == 1
+    assert module == _edit_once(generated, "rules:\n", first_input + "rules:\n")
+
+
+def test_restored_item_does_not_repeat_a_comment_block_the_model_holds(tmp_path):
+    note = "# The coal is not used for heat.\n"
+    generated = GENERATED_TESTS.replace(
+        "- name: coal_produces_heat\n", note + "- name: coal_produces_heat\n"
+    )
+    new, old = _overlay_both(
+        tmp_path, GENERATED_MODULE, generated, _baseline(GENERATED_MODULE, BASELINE_TESTS)
+    )
+    repairs, _, tests = new
+
+    assert repairs == old[0] == ("test:coal_not_used_for_heat",)
+    assert tests.count(note) == 1
+    assert tests.startswith(generated)
+
+
+# --- Long keys, explicit keys and keep-chomped strings ---------------------
+
+
+def test_dumped_parts_keep_long_keys_on_one_line():
+    key = "us-az:policies/des/faa5/na-utility-expenses-and-allowances/block-11#input." + (
+        "budgetary_unit_uses_propane_as_fuel_to_produce_heat"
+    )
+    assert len(key) > 128
+    lines = overlay_text._dump_lines([{"name": "case", "input": {key: False}}], 0)
+
+    assert lines == ["- name: case", "  input:", f"    {key}: false"]
+    # The plain dumper writes the same key as an explicit `?` key.
+    assert "? " + key in safe_dump_yaml({key: False})
+
+
+def test_keep_chomped_string_does_not_end_the_document():
+    lines = overlay_text._dump_lines([{"name": "b_in", "description": "first line\n\n"}], 2)
+
+    assert "..." not in [line.strip() for line in lines]
+    assert lines == ["  - name: b_in", "    description: |+", "      first line", ""]
+
+
+def test_restored_keep_chomped_input_keeps_the_model_comments(tmp_path):
+    # The preserved text holds a plain `1e5`, so the restored input is dumped;
+    # its last string ends in a blank line, which PyYAML closes with `...`.
+    generated = FAIL_CLOSED_MODULE.format(extra="")
+    baseline = FAIL_CLOSED_MODULE.format(extra="").replace(
+        "rules:\n",
+        "  - name: restored_fact\n"
+        "    entity: Household\n"
+        "    label: 1e5\n"
+        '    description: "first line\\n\\n"\n'
+        "rules:\n",
+    )
+    new, old = _overlay_both(tmp_path, generated, None, _baseline(baseline, None))
+    repairs, module, _ = new
+
+    assert repairs == old[0] == ("input:restored_fact",)
+    assert _comments(module) == _comments(generated)
+    assert "description: |+\n" in module
+    assert yaml.safe_load(module)["inputs"][1]["description"] == "first line\n\n"
+
+
+BLOCK_11_REF = "us-az:policies/des/faa5/na-utility-expenses-and-allowances/block-11"
+
+
+def _block_11_tests(layout: str) -> str:
+    """Block 11's tests with a header comment, in the baseline's layout or not."""
+
+    tests = (BLOCK_11 / "baseline.test.yaml").read_text(encoding="utf-8")
+    assert tests.count("? ") == 3
+    if layout == "plain keys":
+        tests = tests.replace("    ? ", "    ").replace("\n    : ", ": ")
+        assert "? " not in tests
+    return "# Cases for block 11: each one evaluates a single expense.\n" + tests
+
+
+@pytest.mark.parametrize("layout", ["explicit keys", "plain keys"])
+def test_block_11_tests_with_long_keys_keep_their_comments(tmp_path, layout):
+    module = (BLOCK_11 / "baseline.yaml").read_text(encoding="utf-8")
+    baseline_tests = (BLOCK_11 / "baseline.test.yaml").read_text(encoding="utf-8")
+    full = _block_11_tests(layout)
+    omitted = (
+        "- name: propane_used_to_produce_heat\n"
+        "  period: 2026-08\n"
+        "  input:\n"
+    )
+    start = full.index(omitted)
+    end = full.index("- name: ", start + 1)
+    generated = full[:start] + full[end:]
+    new, old = _overlay_both(tmp_path, module, generated, _baseline(module, baseline_tests))
+    repairs, _, tests = new
+
+    assert repairs == old[0] == ("test:propane_used_to_produce_heat",)
+    assert tests.startswith(generated)
+    assert _comments(tests) == _comments(generated)
+    assert _comments(old[2]) == []
+
+
+# --- Test materialization keeps the model's text ----------------------------
+
+
+def test_test_period_normalizer_returns_unchanged_text_as_written():
+    assert evals._normalize_test_periods_to_effective_dates(GENERATED_TESTS) == (
+        GENERATED_TESTS
+    )
+
+
+def test_test_period_normalizer_changes_only_the_values_it_normalizes():
+    generated = GENERATED_TESTS.replace(
+        "  output:\n", "  output:\n" f"    {REF}#coal_cost: 1,234  # thousands\n"
+    )
+    old = (
+        safe_dump_yaml(
+            yaml.safe_load(generated.replace("1,234", "1234")), sort_keys=False
+        ).strip()
+        + "\n"
+    )
+
+    normalized = evals._normalize_test_periods_to_effective_dates(generated)
+
+    assert normalized == generated.replace("1,234  # thousands", "1234")
+    assert overlay_text._same_yaml_value(yaml.safe_load(normalized), yaml.safe_load(old))
+    assert _comments(normalized) == _comments(GENERATED_TESTS)
+
+
+@pytest.mark.parametrize(
+    "generated",
+    [
+        "tests:\n" + "".join("  " + line + "\n" for line in GENERATED_TESTS.splitlines()),
+        GENERATED_TESTS.replace("period: 2026-08", "period: 2026-08\n  label: 1e5"),
+    ],
+    ids=["tests-wrapper", "yaml12-float-string"],
+)
+def test_test_period_normalizer_writes_the_old_dump_when_text_cannot_be_kept(
+    generated,
+):
+    cases = evals._coerce_test_payload_to_case_list(yaml.safe_load(generated))
+    old = safe_dump_yaml(cases, sort_keys=False).strip() + "\n"
+
+    assert evals._normalize_test_periods_to_effective_dates(generated) == old
+
+
+# --- End to end: what encode --apply writes keeps the model's text ----------
+
+AZ_FAA5 = "us-az/policies/des/faa5/na-utility-expenses-and-allowances"
+
+
+def _e2e_block_6() -> tuple[str, str, str, str]:
+    module, tests = _block_6_generated()
+    tests = "# Cases for block 6: each case is one budgetary unit's coal.\n" + _edit_once(
+        tests,
+        f"    {BLOCK_6_REF}#input.coal_use_is_for_producing_heat: false\n",
+        f"    {BLOCK_6_REF}#input.coal_use_is_for_producing_heat: false  # not for heat\n",
+    )
+    return "block-6", module, tests, BLOCK_6
+
+
+def _e2e_block_11(layout: str) -> tuple[str, str, str, str]:
+    tests = _block_11_tests(layout)
+    if layout == "plain keys":
+        # The model leaves out an unchanged case; the overlay restores it.
+        start = tests.index("- name: gas_itemized_with_rent_or_mortgage\n")
+        end = tests.index("- name: ", start + 1)
+        tests = tests[:start] + tests[end:]
+    return "block-11", _block_11_model("finding notes"), tests, BLOCK_11
+
+
+def _encode_apply_writes(root: Path, block: str, module: str, tests: str, fixtures: Path, *, keep: bool):
+    """Model workspace files through materialization, overlay and both stamps.
+
+    The steps ``encode --apply`` takes: the eval materializes the model's
+    workspace files (normalizing the companion test periods), overlays them on
+    the replacement baseline and reviews the result; overlay validation stamps
+    the module and undoes non-ASCII escapes, recording the bytes; apply
+    stamps again and refuses unless the bytes are unchanged.
+    """
+
+    baseline = (fixtures / "baseline.yaml").read_text(encoding="utf-8")
+    baseline_tests = (fixtures / "baseline.test.yaml").read_text(encoding="utf-8")
+    attestation = json.loads((fixtures / "source_attestation.json").read_text())
+    workspace = root / "workspace"
+    workspace.mkdir(parents=True)
+    (workspace / f"{block}.yaml").write_text(module, encoding="utf-8")
+    (workspace / f"{block}.test.yaml").write_text(tests, encoding="utf-8")
+    artifact_root = root / "artifacts"
+    output = artifact_root / AZ_FAA5 / f"{block}.yaml"
+    output.parent.mkdir(parents=True)
+    companion = output.with_suffix(".test.yaml")
+    source_text = yaml.safe_load(baseline)["module"]["summary"] + "\n"
+    assert evals._materialize_eval_artifact(
+        "",
+        output,
+        source_text=source_text,
+        workspace_root=workspace,
+        artifact_root=artifact_root,
+        materialized_paths=set(),
+    )
+    materialized = (output.read_bytes(), companion.read_bytes())
+    repairs = evals._overlay_validation_retry_candidate(
+        output,
+        artifact_root=artifact_root,
+        candidate=evals.ValidationRetryCandidate(
+            baseline, baseline_tests, context_role="replacement_baseline"
+        ),
+        keep_generated_text=keep,
+    )
+    reviewed = (output.read_bytes(), companion.read_bytes())
+    result = SimpleNamespace(backend="codex")
+    with patch.object(
+        cli, "_generated_result_source_attestation", return_value=attestation
+    ):
+        cli._stamp_generated_source_attestation_for_apply(result, output)
+        for path in (output, companion):
+            cli._rewrite_generated_yaml_without_non_ascii_escapes(
+                path, contained_in=artifact_root
+            )
+        validated = (output.read_bytes(), companion.read_bytes())
+        cli._stamp_generated_source_attestation_for_apply(result, output)
+        applied = (output.read_bytes(), companion.read_bytes())
+        # A tests-only repair later holds the applied module to its digest and
+        # stamps it again.
+        setattr(
+            result,
+            cli._IMMUTABLE_RULESPEC_SHA256_ATTR,
+            hashlib.sha256(applied[0]).hexdigest(),
+        )
+        cli._stamp_generated_source_attestation_for_apply(result, output)
+        immutable_issue = cli._immutable_rulespec_digest_issue(result, output)
+    return {
+        "attestation": attestation,
+        "materialized": materialized,
+        "repairs": repairs,
+        "reviewed": reviewed,
+        "validated": validated,
+        "applied": applied,
+        "immutable_issue": immutable_issue,
+    }
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["block-6", "block-11 explicit keys", "block-11 plain keys"],
+)
+def test_encode_apply_keeps_the_model_comments_and_block_formulas(tmp_path, case):
+    if case == "block-6":
+        block, module, tests, fixtures = _e2e_block_6()
+    else:
+        block, module, tests, fixtures = _e2e_block_11(case.split(" ", 1)[1])
+    new = _encode_apply_writes(tmp_path / "new", block, module, tests, fixtures, keep=True)
+    old = _encode_apply_writes(tmp_path / "old", block, module, tests, fixtures, keep=False)
+    applied_module, applied_tests = (raw.decode() for raw in new["applied"])
+
+    # The applied files keep the model's comments and block-scalar formulas.
+    marker_comments = []
+    assert _comments(applied_module) == [
+        comment for comment in _comments(module) if comment not in marker_comments
+    ]
+    assert len(_comments(applied_module)) >= 5
+    assert applied_module.count("        formula: |-\n") == 2
+    assert _comments(applied_tests) == _comments(tests)
+    assert "repair_remove" not in applied_module + applied_tests
+
+    # The same repairs and values as the full-dump route.
+    assert new["repairs"] == old["repairs"]
+    for index in (0, 1):
+        assert overlay_text._same_yaml_value(
+            yaml.safe_load(new["applied"][index]), yaml.safe_load(old["applied"][index])
+        )
+        text = new["applied"][index].decode()
+        assert overlay_text.yaml12_text_reuse_issue(text) is None
+        if getattr(yaml, "CSafeLoader", None) is not None:
+            assert overlay_text._same_yaml_value(
+                yaml.load(text, Loader=yaml.CSafeLoader), yaml.safe_load(text)
+            )
+    verification = yaml.safe_load(applied_module)["module"]["source_verification"]
+    assert verification == {
+        "corpus_citation_path": new["attestation"]["requested_corpus_citation_path"],
+        "source_sha256": new["attestation"]["source_sha256"],
+    }
+
+    # Apply snapshot: the apply-time stamp leaves the validated bytes alone,
+    # and so does a later tests-only repair's stamp.
+    assert new["applied"] == new["validated"]
+    assert new["immutable_issue"] is None
+    # The stamp writes only the module; the tests keep the overlay's bytes.
+    assert new["applied"][1] == new["reviewed"][1]
+
+    # Review binding: the content the reviewer read is the content applied,
+    # so the verdict binds to the applied pair at its path.
+    evidence = review_evidence_digests(*new["reviewed"])
+    pair = applied_pair(*new["applied"], rulespec_path=f"{AZ_FAA5}/{block}.yaml")
+    assert pair.rulespec_content_sha256 == evidence["reviewed_rulespec_content_sha256"]
+    assert pair.test_content_sha256 == evidence["reviewed_test_content_sha256"]
+    assert evidence["reviewed_rulespec_dumped_content_sha256"] in (
+        None,
+        evidence["reviewed_rulespec_content_sha256"],
+    )
+    assert pair.rulespec_sha256 == hashlib.sha256(new["applied"][0]).hexdigest()
+
+    # The full-dump route lost every comment, as in rulespec-us#2668/#2669.
+    assert _comments(old["applied"][0].decode()) == []
+    assert "formula: |-" not in old["applied"][0].decode()

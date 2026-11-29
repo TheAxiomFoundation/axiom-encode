@@ -118,7 +118,14 @@ def test_only_exact_internal_true_selects_refresh_preservation(tmp_path, flag):
     result, target, raw = candidate(tmp_path)
     setattr(result, cli._MANIFEST_ONLY_REFRESH_ATTR, flag)
     cli._stamp_generated_source_attestation_for_apply(result, target)
-    assert target.read_bytes() != raw  # Ordinary stamping still serializes.
+    # Ordinary stamping keeps text that already holds the stamp (#2376) ...
+    assert target.read_bytes() == raw
+    # ... and, unlike a refresh, it rewrites a stale stamp instead of refusing.
+    stale = raw.replace(result.source_attestation["source_sha256"].encode(), b"f" * 64)
+    assert stale != raw
+    target.write_bytes(stale)
+    cli._stamp_generated_source_attestation_for_apply(result, target)
+    assert target.read_bytes() == raw
     assert yaml.safe_load(target.read_bytes()) == yaml.safe_load(raw)
 
 
