@@ -101,12 +101,17 @@ PRINTED_TABLE_FIXTURE_ALLOWANCE = 12 * 64 * 1024
 # main adds its public fixtures; the remaining fixtures keep the 5 MiB cap.
 SCHEDULE_N_FIXTURE = "local-schedule-n-20261113"
 SCHEDULE_N_FIXTURE_ALLOWANCE = 4 * 64 * 1024
+# The signed 42 CFR 435.554 diagnostic for the flat direct Roman list gate
+# measures 161,766 bytes and has its own three-block allowance.
+FLAT_ROMAN_FIXTURE = "local-435-554-flat-roman-20261127"
+FLAT_ROMAN_FIXTURE_ALLOWANCE = 3 * 64 * 1024
 MAX_FIXTURE_BYTES = (
     BASE_MAX_FIXTURE_BYTES
     + RAW_MERGE_FIXTURE_ALLOWANCE
     + PROOF_ALIAS_FIXTURE_ALLOWANCE
     + PRINTED_TABLE_FIXTURE_ALLOWANCE
     + SCHEDULE_N_FIXTURE_ALLOWANCE
+    + FLAT_ROMAN_FIXTURE_ALLOWANCE
 )
 LABEL_KEYS = ("expected_class", "expected_subclass", "class_evidence", "class_source")
 # Private corpus: never committed (see docs/us-replay-benchmark.md).
@@ -311,12 +316,22 @@ def test_fixtures_carry_provenance_and_stay_small():
     assert SCHEDULE_N_FIXTURE_ALLOWANCE == (
         (schedule_n_bytes + 64 * 1024 - 1) // (64 * 1024)
     ) * (64 * 1024)
+    flat_roman_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / FLAT_ROMAN_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < flat_roman_bytes <= FLAT_ROMAN_FIXTURE_ALLOWANCE
+    assert FLAT_ROMAN_FIXTURE_ALLOWANCE == (
+        (flat_roman_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
     assert (
         total
         - raw_merge_bytes
         - proof_alias_bytes
         - printed_table_bytes
         - schedule_n_bytes
+        - flat_roman_bytes
         <= BASE_MAX_FIXTURE_BYTES
     )
 
