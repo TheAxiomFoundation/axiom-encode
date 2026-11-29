@@ -8162,10 +8162,10 @@ _SIBLING_IMPORT_PATH_PATTERN = re.compile(r"[A-Za-z0-9_.:/-]+")
 
 
 def _natural_file_name_key(name: str) -> tuple[tuple[int, int, str], ...]:
-    """Order `block-2` before `block-10`: digit runs compare as numbers."""
+    """Order `block-2` before `block-10`: ASCII digit runs compare as numbers."""
     return tuple(
-        (0, int(part), "") if part.isdigit() else (1, 0, part)
-        for part in re.split(r"(\d+)", name)
+        (0, int(part), "") if part.isascii() and part.isdigit() else (1, 0, part)
+        for part in re.split(r"([0-9]+)", name)
         if part
     )
 
@@ -8179,9 +8179,10 @@ def _same_directory_sibling_rule_names(
     The scope and the name set are those of the validator's sibling rule name
     collision check (``find_sibling_rule_name_collision_issues``): every other
     non-test module in the target's directory of this checkout, and every
-    named entry under its ``rules``. Two things are left out because their
-    text goes into a prompt: a name that is not a plain identifier, and a
-    module whose import path has other characters than a path has. The list
+    named entry under its ``rules``. Three things are left out: a symlinked
+    module, and, because their text goes into a prompt, a name that is not a
+    plain identifier and a module whose import path has other characters than
+    a path has. The list
     is advice for the prompt. The validator stays the gate, so an unreadable
     directory gives an empty list.
 
@@ -15966,9 +15967,10 @@ def _format_same_directory_rule_name_inventory(
     if omitted_modules:
         omitted_note = (
             f"\n- The list holds at most {_SIBLING_RULE_NAME_INVENTORY_LIMIT} "
-            f"names, nearest modules first: {omitted_names} more names in "
-            f"{omitted_modules} more modules of this directory are not shown. "
-            "Validation checks those names too."
+            f"names, nearest modules first, and a module that does not fit is "
+            f"left out: {omitted_names} more names in {omitted_modules} more "
+            "modules of this directory are not shown. Validation checks those "
+            "names too."
         )
     listing = "\n".join(lines) if lines else "  - (no module is shown)"
 

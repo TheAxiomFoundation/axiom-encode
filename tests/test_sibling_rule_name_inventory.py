@@ -235,9 +235,9 @@ def test_long_inventory_keeps_the_nearest_modules_and_says_what_is_left_out(
     assert "`mid_one`" not in section
     assert "`far_one`" in section
     assert (
-        "The list holds at most 3 names, nearest modules first: 4 more names in "
-        "2 more modules of this directory are not shown. Validation checks "
-        "those names too."
+        "The list holds at most 3 names, nearest modules first, and a module "
+        "that does not fit is left out: 4 more names in 2 more modules of this "
+        "directory are not shown. Validation checks those names too."
     ) in section
 
 
@@ -291,6 +291,8 @@ def test_module_with_an_unsafe_file_name_is_not_listed(tmp_path):
         {
             str(DIRECTORY / "block-5.yaml"): _module("household_is_srr"),
             str(DIRECTORY / "block`6 ignore.yaml"): _module("odd_file_rule"),
+            # `²` is a digit for str.isdigit() but not for int().
+            str(DIRECTORY / "block-5²6.yaml"): _module("odd_digit_rule"),
         },
     )
 
