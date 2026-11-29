@@ -15,7 +15,6 @@ three comment lines (axiom-encode#2376).
 - SHA-256: `e3ef4f1753e19f64c2338929a89a569a561b7b256f4ed7c5cbf39a1704a6c938`
   (module) and `a2534b2ba5a3d396569b3ac1382ce22071dee98b28309063ab8d82b05ca390ec`
   (tests).
-
 - `source_attestation.json` is the `source_attestation` object of
   `.axiom/encoding-manifests/us-az/policies/des/faa5/na-utility-expenses-and-allowances/block-6.json`
   at the same commit, written with sorted keys and two-space indentation

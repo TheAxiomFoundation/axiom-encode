@@ -1255,7 +1255,9 @@ def test_restored_first_input_does_not_duplicate_a_section_note(tmp_path):
         "    dtype: Boolean\n"
         "    period: Month\n"
     )
-    noted = _edit_once(baseline, "inputs:\n" + first_input, "inputs:\n" + SECTION_NOTE + first_input)
+    noted = _edit_once(
+        baseline, "inputs:\n" + first_input, "inputs:\n" + SECTION_NOTE + first_input
+    )
     generated = _edit_once(noted, first_input, "")
     new, old = _overlay_both(tmp_path, generated, None, _baseline(noted, None))
     repairs, module, _ = new
@@ -1271,7 +1273,10 @@ def test_restored_item_does_not_repeat_a_comment_block_the_model_holds(tmp_path)
         "- name: coal_produces_heat\n", note + "- name: coal_produces_heat\n"
     )
     new, old = _overlay_both(
-        tmp_path, GENERATED_MODULE, generated, _baseline(GENERATED_MODULE, BASELINE_TESTS)
+        tmp_path,
+        GENERATED_MODULE,
+        generated,
+        _baseline(GENERATED_MODULE, BASELINE_TESTS),
     )
     repairs, _, tests = new
 
@@ -1284,10 +1289,12 @@ def test_restored_item_does_not_repeat_a_comment_block_the_model_holds(tmp_path)
 
 
 def test_dumped_parts_keep_long_keys_on_one_line():
-    key = "us-az:policies/des/faa5/na-utility-expenses-and-allowances/block-11#input." + (
-        "budgetary_unit_uses_propane_as_fuel_to_produce_heat"
+    key = (
+        "us-az:policies/des/faa5/na-utility-expenses-and-allowances/block-11#input."
+        + ("budgetary_unit_uses_propane_as_fuel_to_produce_heat")
     )
-    assert len(key) > 128
+    # PyYAML counts the key's implicit `!!str` tag toward its 128 limit.
+    assert len(key) + len("!!str") >= 128
     lines = overlay_text._dump_lines([{"name": "case", "input": {key: False}}], 0)
 
     assert lines == ["- name: case", "  input:", f"    {key}: false"]
@@ -1296,7 +1303,9 @@ def test_dumped_parts_keep_long_keys_on_one_line():
 
 
 def test_keep_chomped_string_does_not_end_the_document():
-    lines = overlay_text._dump_lines([{"name": "b_in", "description": "first line\n\n"}], 2)
+    lines = overlay_text._dump_lines(
+        [{"name": "b_in", "description": "first line\n\n"}], 2
+    )
 
     assert "..." not in [line.strip() for line in lines]
     assert lines == ["  - name: b_in", "    description: |+", "      first line", ""]
@@ -1342,15 +1351,13 @@ def test_block_11_tests_with_long_keys_keep_their_comments(tmp_path, layout):
     module = (BLOCK_11 / "baseline.yaml").read_text(encoding="utf-8")
     baseline_tests = (BLOCK_11 / "baseline.test.yaml").read_text(encoding="utf-8")
     full = _block_11_tests(layout)
-    omitted = (
-        "- name: propane_used_to_produce_heat\n"
-        "  period: 2026-08\n"
-        "  input:\n"
-    )
+    omitted = "- name: propane_used_to_produce_heat\n  period: 2026-08\n  input:\n"
     start = full.index(omitted)
     end = full.index("- name: ", start + 1)
     generated = full[:start] + full[end:]
-    new, old = _overlay_both(tmp_path, module, generated, _baseline(module, baseline_tests))
+    new, old = _overlay_both(
+        tmp_path, module, generated, _baseline(module, baseline_tests)
+    )
     repairs, _, tests = new
 
     assert repairs == old[0] == ("test:propane_used_to_produce_heat",)
@@ -1370,7 +1377,7 @@ def test_test_period_normalizer_returns_unchanged_text_as_written():
 
 def test_test_period_normalizer_changes_only_the_values_it_normalizes():
     generated = GENERATED_TESTS.replace(
-        "  output:\n", "  output:\n" f"    {REF}#coal_cost: 1,234  # thousands\n"
+        "  output:\n", f"  output:\n    {REF}#coal_cost: 1,234  # thousands\n"
     )
     old = (
         safe_dump_yaml(
@@ -1382,14 +1389,17 @@ def test_test_period_normalizer_changes_only_the_values_it_normalizes():
     normalized = evals._normalize_test_periods_to_effective_dates(generated)
 
     assert normalized == generated.replace("1,234  # thousands", "1234")
-    assert overlay_text._same_yaml_value(yaml.safe_load(normalized), yaml.safe_load(old))
+    assert overlay_text._same_yaml_value(
+        yaml.safe_load(normalized), yaml.safe_load(old)
+    )
     assert _comments(normalized) == _comments(GENERATED_TESTS)
 
 
 @pytest.mark.parametrize(
     "generated",
     [
-        "tests:\n" + "".join("  " + line + "\n" for line in GENERATED_TESTS.splitlines()),
+        "tests:\n"
+        + "".join("  " + line + "\n" for line in GENERATED_TESTS.splitlines()),
         GENERATED_TESTS.replace("period: 2026-08", "period: 2026-08\n  label: 1e5"),
     ],
     ids=["tests-wrapper", "yaml12-float-string"],
@@ -1410,10 +1420,13 @@ AZ_FAA5 = "us-az/policies/des/faa5/na-utility-expenses-and-allowances"
 
 def _e2e_block_6() -> tuple[str, str, str, str]:
     module, tests = _block_6_generated()
-    tests = "# Cases for block 6: each case is one budgetary unit's coal.\n" + _edit_once(
-        tests,
-        f"    {BLOCK_6_REF}#input.coal_use_is_for_producing_heat: false\n",
-        f"    {BLOCK_6_REF}#input.coal_use_is_for_producing_heat: false  # not for heat\n",
+    tests = (
+        "# Cases for block 6: each case is one budgetary unit's coal.\n"
+        + _edit_once(
+            tests,
+            f"    {BLOCK_6_REF}#input.coal_use_is_for_producing_heat: false\n",
+            f"    {BLOCK_6_REF}#input.coal_use_is_for_producing_heat: false  # not for heat\n",
+        )
     )
     return "block-6", module, tests, BLOCK_6
 
@@ -1428,7 +1441,9 @@ def _e2e_block_11(layout: str) -> tuple[str, str, str, str]:
     return "block-11", _block_11_model("finding notes"), tests, BLOCK_11
 
 
-def _encode_apply_writes(root: Path, block: str, module: str, tests: str, fixtures: Path, *, keep: bool):
+def _encode_apply_writes(
+    root: Path, block: str, module: str, tests: str, fixtures: Path, *, keep: bool
+):
     """Model workspace files through materialization, overlay and both stamps.
 
     The steps ``encode --apply`` takes: the eval materializes the model's
@@ -1509,18 +1524,22 @@ def test_encode_apply_keeps_the_model_comments_and_block_formulas(tmp_path, case
         block, module, tests, fixtures = _e2e_block_6()
     else:
         block, module, tests, fixtures = _e2e_block_11(case.split(" ", 1)[1])
-    new = _encode_apply_writes(tmp_path / "new", block, module, tests, fixtures, keep=True)
-    old = _encode_apply_writes(tmp_path / "old", block, module, tests, fixtures, keep=False)
+    new = _encode_apply_writes(
+        tmp_path / "new", block, module, tests, fixtures, keep=True
+    )
+    old = _encode_apply_writes(
+        tmp_path / "old", block, module, tests, fixtures, keep=False
+    )
     applied_module, applied_tests = (raw.decode() for raw in new["applied"])
 
     # The applied files keep the model's comments and block-scalar formulas.
-    marker_comments = []
-    assert _comments(applied_module) == [
-        comment for comment in _comments(module) if comment not in marker_comments
-    ]
+    assert _comments(applied_module) == _comments(module)
     assert len(_comments(applied_module)) >= 5
     assert applied_module.count("        formula: |-\n") == 2
     assert _comments(applied_tests) == _comments(tests)
+    if block == "block-6":
+        # A comment after a value survives the test materialization too.
+        assert ": false  # not for heat\n" in applied_tests
     assert "repair_remove" not in applied_module + applied_tests
 
     # The same repairs and values as the full-dump route.

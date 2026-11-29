@@ -169,10 +169,17 @@ def test_stamping_is_idempotent_across_the_validation_rewrite(tmp_path, text):
 
 
 UNSAFE_TEXTS = {
-    "nonspecific tag": MODULE.replace("period: Month\nrules:", 'period: ! "10"\nrules:'),
+    "nonspecific tag": MODULE.replace(
+        "period: Month\nrules:", 'period: ! "10"\nrules:'
+    ),
     "YAML 1.2 float": MODULE.replace("dtype: Judgment", "dtype: 1e5"),
-    "anchor": MODULE.replace("entity: Household\n    dtype: Boolean", "entity: &e Household\n    dtype: Boolean"),
-    "duplicate key": MODULE.replace("format: rulespec/v1\n", "format: rulespec/v1\nformat: rulespec/v1\n"),
+    "anchor": MODULE.replace(
+        "entity: Household\n    dtype: Boolean",
+        "entity: &e Household\n    dtype: Boolean",
+    ),
+    "duplicate key": MODULE.replace(
+        "format: rulespec/v1\n", "format: rulespec/v1\nformat: rulespec/v1\n"
+    ),
     "carriage return": MODULE.replace("\n", "\r\n"),
     "explicit tag": MODULE.replace("kind: derived", "kind: !!str derived"),
 }
@@ -191,7 +198,9 @@ def test_text_the_overlay_checks_refuse_gets_the_old_dump(tmp_path, text):
 def test_kept_text_binds_the_review_where_the_dump_would_not(tmp_path):
     # The review record binds the applied file's content digest (which leaves
     # out the two stamped keys) to the digest of the bytes the reviewer read.
-    reviewed = MODULE.replace("period: Month\nrules:", "period: Month\n    rank: +1\nrules:")
+    reviewed = MODULE.replace(
+        "period: Month\nrules:", "period: Month\n    rank: +1\nrules:"
+    )
     module = tmp_path / "block-1.yaml"
     module.write_text(reviewed, encoding="utf-8")
 
