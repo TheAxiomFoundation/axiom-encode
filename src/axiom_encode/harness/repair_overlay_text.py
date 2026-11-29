@@ -14,6 +14,11 @@ keeping the model's own text for every part the overlay left unchanged:
   directly above them; removed entries lose their text and those comments;
   restored items reuse the preserved candidate's own text, re-indented; any
   other new or changed part is serialized with a literal-block dumper.
+- A restored list item brings the preserved comment lines directly above it.
+  A restored mapping key (such as a whole ``inputs:`` the model left out)
+  brings them only when the model's text holds no comment of its own: lines
+  above a top-level key often hold notes about the whole module, and a model
+  that writes comments has chosen which of those notes to keep.
 
 The result must load (``yaml.safe_load``) to a value strictly equal to the
 merged value, and must hold nothing a YAML 1.2 reader could read differently
@@ -188,6 +193,38 @@ def yaml12_text_reuse_issue(text: str) -> str | None:
         return _node_reuse_issue(root)
     except (yaml.YAMLError, RecursionError, TypeError, ValueError) as exc:
         return f"text cannot be read as one YAML document ({type(exc).__name__})"
+
+
+_BLOCK_SCALAR_HEADER_COMMENT = re.compile(r"[|>][-+0-9]*[ ]+#")
+
+
+def _text_has_comment(text: str) -> bool:
+    """Whether ``text`` holds a YAML comment, on its own line or after content.
+
+    In a text :func:`yaml12_text_reuse_issue` accepts, everything outside the
+    scanner's tokens is whitespace or a comment. A block scalar's token also
+    covers a comment after its ``|`` or ``>`` header, so that is read from the
+    header line. Text the scanner cannot read counts as holding a comment.
+    """
+
+    spans: list[tuple[int, int]] = []
+    try:
+        for token in yaml.scan(text, Loader=yaml.SafeLoader):
+            start, end = token.start_mark.index, token.end_mark.index
+            if isinstance(token, yaml.ScalarToken) and token.style in ("|", ">"):
+                header_end = text.find("\n", start)
+                header = text[start : len(text) if header_end < 0 else header_end]
+                if _BLOCK_SCALAR_HEADER_COMMENT.match(header):
+                    return True
+            spans.append((start, end))
+    except yaml.YAMLError:
+        return True
+    position = 0
+    for start, end in sorted(spans):
+        if start > position and text[position:start].strip():
+            return True
+        position = max(position, end)
+    return bool(text[position:].strip())
 
 
 def _same_yaml_value(left: object, right: object) -> bool:
@@ -506,6 +543,10 @@ class _Renderer:
     ) -> None:
         self.model = model
         self.preserved = preserved
+        # Whether the model wrote any comment: then it chose which notes to
+        # keep, and a restored mapping key does not bring back the preserved
+        # comment lines above it.
+        self.model_has_comment = model is not None and _text_has_comment(model.text)
 
     # Preserved text -------------------------------------------------------
 
@@ -544,16 +585,22 @@ class _Renderer:
             return None
         return (entry.node, (entry.start + 1, entry.last + 1))
 
-    def _preserved_slice(self, entry: _Entry, column: int) -> list[str] | None:
-        """The preserved entry's own lines moved to ``column``, or None."""
+    def _preserved_slice(
+        self, entry: _Entry, column: int, *, with_lead: bool = True
+    ) -> list[str] | None:
+        """The preserved entry's own lines moved to ``column``, or None.
+
+        ``with_lead`` includes the comment lines directly above the entry.
+        """
 
         assert self.preserved is not None
         preserved = self.preserved
-        lines = preserved.lines[entry.lead : entry.last + 1]
+        first = entry.lead if with_lead else entry.start
+        lines = preserved.lines[first : entry.last + 1]
         standalone = _shift_lines(
             lines,
             -entry.column,
-            is_comment=lambda index: preserved.is_comment(entry.lead + index),
+            is_comment=lambda index: preserved.is_comment(first + index),
         )
         if standalone is None:
             return None
@@ -693,7 +740,9 @@ class _Renderer:
         if preserved_entry is not None and _same_yaml_value(
             target_value, preserved_entry.value
         ):
-            moved = self._preserved_slice(preserved_entry, column)
+            moved = self._preserved_slice(
+                preserved_entry, column, with_lead=not self.model_has_comment
+            )
             if moved is not None:
                 return moved
         if isinstance(target_value, list) and target_value:
