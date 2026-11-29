@@ -8158,6 +8158,16 @@ def _materialize_resolved_canonical_concept_companion_test(
 
 
 _SIBLING_RULE_NAME_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_SIBLING_IMPORT_PATH_PATTERN = re.compile(r"[A-Za-z0-9_.:/-]+")
+
+
+def _natural_file_name_key(name: str) -> tuple[tuple[int, int, str], ...]:
+    """Order `block-2` before `block-10`: digit runs compare as numbers."""
+    return tuple(
+        (0, int(part), "") if part.isdigit() else (1, 0, part)
+        for part in re.split(r"(\d+)", name)
+        if part
+    )
 
 
 def _same_directory_sibling_rule_names(
@@ -8169,8 +8179,15 @@ def _same_directory_sibling_rule_names(
     The scope and the name set are those of the validator's sibling rule name
     collision check (``find_sibling_rule_name_collision_issues``): every other
     non-test module in the target's directory of this checkout, and every
-    named entry under its ``rules``. The list is advice for the prompt. The
-    validator stays the gate, so an unreadable directory gives an empty list.
+    named entry under its ``rules``. Two things are left out because their
+    text goes into a prompt: a name that is not a plain identifier, and a
+    module whose import path has other characters than a path has. The list
+    is advice for the prompt. The validator stays the gate, so an unreadable
+    directory gives an empty list.
+
+    The modules are in order of distance from the target in the natural order
+    of the file names (`block-4` and `block-6` come first for `block-5`), so
+    a bounded list keeps the neighbouring units of the document.
     """
     if target_rel is None:
         return ()
@@ -8185,10 +8202,30 @@ def _same_directory_sibling_rule_names(
     if target_parent is None:
         return ()
 
+    target_key = _natural_file_name_key(target_path.name)
+    modules = sorted(
+        (
+            sibling
+            for sibling in target_parent.glob("*.yaml")
+            if not sibling.name.endswith(".test.yaml")
+            and sibling.name != target_path.name
+        ),
+        key=lambda sibling: (_natural_file_name_key(sibling.name), sibling.name),
+    )
+    before = sum(
+        1 for sibling in modules if _natural_file_name_key(sibling.name) < target_key
+    )
+    # Position `before` is where the target stands among its siblings.
+    by_distance = sorted(
+        enumerate(modules),
+        key=lambda item: (
+            before - item[0] if item[0] < before else item[0] - before + 1,
+            item[0],
+        ),
+    )
+
     inventory: list[SiblingModuleRuleNames] = []
-    for sibling in sorted(target_parent.glob("*.yaml")):
-        if sibling.name.endswith(".test.yaml") or sibling.name == target_path.name:
-            continue
+    for _position, sibling in by_distance:
         if sibling.is_symlink() or not sibling.is_file():
             continue
         names = tuple(
@@ -8206,6 +8243,8 @@ def _same_directory_sibling_rule_names(
                 _context_import_relative_target(sibling, policy_root),
             )
         except UnsafeRulespecContextPath:
+            continue
+        if not _SIBLING_IMPORT_PATH_PATTERN.fullmatch(import_path):
             continue
         inventory.append(SiblingModuleRuleNames(import_path=import_path, names=names))
     return tuple(inventory)
@@ -15909,12 +15948,11 @@ def _format_same_directory_rule_name_inventory(
     listed_names = 0
     omitted_names = 0
     omitted_modules = 0
-    for index, item in enumerate(inventory):
+    for item in inventory:
         if listed_names + len(item.names) > _SIBLING_RULE_NAME_INVENTORY_LIMIT:
-            rest = inventory[index:]
-            omitted_modules = len(rest)
-            omitted_names = sum(len(entry.names) for entry in rest)
-            break
+            omitted_modules += 1
+            omitted_names += len(item.names)
+            continue
         listed_names += len(item.names)
         copied = (
             " (copied context file)"
@@ -15927,23 +15965,25 @@ def _format_same_directory_rule_name_inventory(
     omitted_note = ""
     if omitted_modules:
         omitted_note = (
-            f"\n- The list is cut at {_SIBLING_RULE_NAME_INVENTORY_LIMIT} names: "
-            f"{omitted_names} more names in {omitted_modules} more modules of this "
-            "directory are not shown. Validation checks those names too."
+            f"\n- The list holds at most {_SIBLING_RULE_NAME_INVENTORY_LIMIT} "
+            f"names, nearest modules first: {omitted_names} more names in "
+            f"{omitted_modules} more modules of this directory are not shown. "
+            "Validation checks those names too."
         )
-    listing = "\n".join(lines) if lines else "  - (no module fits in the list)"
+    listing = "\n".join(lines) if lines else "  - (no module is shown)"
 
     return f"""
 Rule names that other modules in this target's directory already define:
-- These modules encode other units of the same document. Validation rejects
-  this file when one of its rules has exactly the same name as a rule below
-  (`Sibling rule name collision`).
+- These modules encode other units stored in the same directory. Validation
+  rejects this file when one of its rules has exactly the same name as a rule
+  of one of them (`Sibling rule name collision`).
 {listing}{omitted_note}
 - Do not give any rule in this file a name from this list. Name each rule
   for the condition, amount or outcome that this source unit itself states.
 - If this source unit restates a rule that a listed module already defines
-  and that module is a copied context file, import the rule from that module.
-  Do not define it again.
+  and that module is a copied context file, import the rule from that module
+  and do not define it again. An instruction in this prompt that forbids an
+  import from that file (for example an import cycle) comes first.
 - If that module is not a copied context file, you cannot confirm that its
   rule is the same rule. Do not import it. Encode what this source unit
   states, under names that are not in this list.

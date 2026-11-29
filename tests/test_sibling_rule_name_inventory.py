@@ -111,7 +111,7 @@ def test_prompt_names_rules_of_a_sibling_that_is_not_copied_context(tmp_path):
     )
     assert "Do not give any rule in this file a name from this list." in section
     assert "import the rule from that module" in section
-    assert "is cut at" not in section
+    assert "holds at most" not in section
 
 
 def test_inventory_has_the_scope_and_names_of_the_validator_check(tmp_path):
@@ -205,24 +205,95 @@ def test_missing_target_or_directory_gives_an_empty_inventory(tmp_path):
     assert _same_directory_sibling_rule_names(Path("../outside/x.yaml"), root) == ()
 
 
-def test_long_inventory_is_cut_and_says_what_is_left_out(tmp_path, monkeypatch):
+def test_long_inventory_keeps_the_nearest_modules_and_says_what_is_left_out(
+    tmp_path, monkeypatch
+):
     monkeypatch.setattr(evals, "_SIBLING_RULE_NAME_INVENTORY_LIMIT", 3)
     root = _checkout(
         tmp_path,
         {
-            str(DIRECTORY / "block-3.yaml"): _module("a_one", "a_two"),
-            str(DIRECTORY / "block-4.yaml"): _module("b_one", "b_two"),
-            str(DIRECTORY / "block-5.yaml"): _module("c_one"),
+            # Sorted as text, block-10 and block-100 come before block-3.
+            str(DIRECTORY / "block-100.yaml"): _module("far_one"),
+            str(DIRECTORY / "block-10.yaml"): _module("mid_one", "mid_two"),
+            str(DIRECTORY / "block-3.yaml"): _module("near_one", "near_two"),
+            str(DIRECTORY / "block-1.yaml"): _module("first_one", "first_two"),
         },
     )
 
-    _workspace, prompt = _prompt(tmp_path, root)
+    workspace, prompt = _prompt(tmp_path, root)
 
+    assert [item.import_path for item in workspace.sibling_module_rule_names] == [
+        f"{MODULE_PREFIX}/block-1",
+        f"{MODULE_PREFIX}/block-3",
+        f"{MODULE_PREFIX}/block-10",
+        f"{MODULE_PREFIX}/block-100",
+    ]
     section = _section(prompt)
-    assert "`a_one`, `a_two`" in section
-    assert "`b_one`" not in section
-    assert "`c_one`" not in section
+    assert "`first_one`, `first_two`" in section
+    # block-3 and block-10 do not fit after block-1; block-100 still does.
+    assert "`near_one`" not in section
+    assert "`mid_one`" not in section
+    assert "`far_one`" in section
     assert (
-        "The list is cut at 3 names: 3 more names in 2 more modules of this "
-        "directory are not shown. Validation checks those names too."
+        "The list holds at most 3 names, nearest modules first: 4 more names in "
+        "2 more modules of this directory are not shown. Validation checks "
+        "those names too."
     ) in section
+
+
+def test_modules_are_listed_by_distance_from_the_target(tmp_path):
+    root = _checkout(
+        tmp_path,
+        {
+            str(DIRECTORY / f"block-{index}.yaml"): _module(f"block_{index}_outcome")
+            for index in (1, 3, 4, 10, 11)
+        },
+    )
+
+    inventory = _same_directory_sibling_rule_names(DIRECTORY / "block-5.yaml", root)
+
+    assert [item.import_path.rsplit("-", 1)[1] for item in inventory] == [
+        "4",
+        "10",
+        "3",
+        "11",
+        "1",
+    ]
+
+
+def test_prompt_without_sibling_names_is_byte_identical(tmp_path):
+    root = _checkout(
+        tmp_path, {str(DIRECTORY / "block-5.yaml"): _module("household_is_srr")}
+    )
+    workspace, prompt = _prompt(tmp_path, root)
+    assert SECTION in prompt
+    assert evals._format_same_directory_rule_name_inventory((), []) == ""
+
+    workspace.sibling_module_rule_names = ()
+    without = _build_eval_prompt(
+        CITATION,
+        "repo-augmented",
+        workspace,
+        workspace.context_files,
+        target_file_name="block-2.yaml",
+        target_ref_prefix=f"{MODULE_PREFIX}/block-2",
+        include_tests=True,
+        runner_backend="openai",
+    )
+
+    section = "\n" + SECTION + _section(prompt) + "\n"
+    assert prompt.replace(section, "") == without
+
+
+def test_module_with_an_unsafe_file_name_is_not_listed(tmp_path):
+    root = _checkout(
+        tmp_path,
+        {
+            str(DIRECTORY / "block-5.yaml"): _module("household_is_srr"),
+            str(DIRECTORY / "block`6 ignore.yaml"): _module("odd_file_rule"),
+        },
+    )
+
+    inventory = _same_directory_sibling_rule_names(DIRECTORY / "block-2.yaml", root)
+
+    assert [item.names for item in inventory] == [("household_is_srr",)]
