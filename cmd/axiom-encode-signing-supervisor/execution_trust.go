@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"unicode/utf8"
 )
 
 const (
@@ -408,22 +409,21 @@ func validateTrustedTree(root string) (string, error) {
 //     also refuses *.egg-link and other __editable__* names as guards.
 //
 // The stdlib zip, the build-tree marker and the interpreter directory are
-// positional rules; see validateTrustedRuntimeLayout. Matching ignores case
-// because the default macOS file system does, and getpath opens these paths
-// through it.
+// positional rules; see validateTrustedRuntimeLayout. Names match under
+// Unicode simple case folding; see hasPrefixFold.
 func isPythonStartupCarrierName(name string) bool {
-	name = strings.ToLower(name)
-	switch name {
-	case "pyvenv.cfg", "pybuilddir.txt", "sitecustomize", "usercustomize":
-		return true
+	for _, carrier := range []string{"pyvenv.cfg", "pybuilddir.txt", "sitecustomize", "usercustomize"} {
+		if strings.EqualFold(name, carrier) {
+			return true
+		}
 	}
 	for _, suffix := range []string{".pth", "._pth", ".egg-link"} {
-		if strings.HasSuffix(name, suffix) {
+		if hasSuffixFold(name, suffix) {
 			return true
 		}
 	}
 	for _, prefix := range []string{"__editable__", "sitecustomize.", "usercustomize."} {
-		if strings.HasPrefix(name, prefix) {
+		if hasPrefixFold(name, prefix) {
 			return true
 		}
 	}
@@ -431,10 +431,36 @@ func isPythonStartupCarrierName(name string) bool {
 }
 
 // isStdlibZipName reports whether a name fills CPython's stdlib zip slot,
-// python3XY[t].zip, in any case.
+// python3XY[t].zip, under Unicode simple case folding.
 func isStdlibZipName(name string) bool {
-	name = strings.ToLower(name)
-	return strings.HasPrefix(name, "python3") && strings.HasSuffix(name, ".zip")
+	return hasPrefixFold(name, "python3") && hasSuffixFold(name, ".zip")
+}
+
+// hasPrefixFold and hasSuffixFold compare under Unicode simple case folding,
+// the relation strings.EqualFold tests, as every name rule in this file
+// does. CPython's path configuration opens its fixed names through the file
+// system. A lookup on the case-insensitive default macOS file system takes,
+// as one character in place of an ASCII letter, the characters simple
+// folding groups with it and no others: its other case, U+017F LATIN SMALL
+// LETTER LONG S for s, and U+212A KELVIN SIGN for k. U+017F is already lower
+// case, so lower-casing leaves it unchanged, while a lookup of
+// Modules/Setup.local there finds an entry spelled with U+017F for the final
+// s. The same lookup reads U+00DF and U+1E9E as ss and ligatures such as
+// U+FB06 as st; no name that path configuration opens holds those letter
+// pairs, and under -I the import system matches sitecustomize and
+// usercustomize against exact directory listings. Each rune folds to a
+// single rune, so these helpers count runes, not bytes: U+017F takes two
+// bytes in UTF-8.
+func hasPrefixFold(name, prefix string) bool {
+	runes := []rune(name)
+	count := utf8.RuneCountInString(prefix)
+	return len(runes) >= count && strings.EqualFold(string(runes[:count]), prefix)
+}
+
+func hasSuffixFold(name, suffix string) bool {
+	runes := []rune(name)
+	count := utf8.RuneCountInString(suffix)
+	return len(runes) >= count && strings.EqualFold(string(runes[len(runes)-count:]), suffix)
 }
 
 // validateTrustedRuntimeLayout applies the trusted-runtime rules that depend
@@ -476,8 +502,9 @@ func isStdlibZipName(name string) bool {
 //     that meets the trusted-tree rules, under trusted ancestors, so the
 //     caller cannot add a stdlib zip to it after validation.
 //
-// os.ReadDir reads each directory under the file system's own case rule,
-// which is the rule getpath meets; entry names then match in any case.
+// Entry names match the forbidden names under Unicode simple case folding,
+// which covers what the case-insensitive default macOS file system resolves
+// to them, Modules spelled with U+017F for its final s among them.
 func validateTrustedRuntimeLayout(runtimeRoot, interpreter string) error {
 	interpreterDirectory := filepath.Dir(interpreter)
 	entries, err := os.ReadDir(interpreterDirectory)
@@ -518,7 +545,9 @@ func validateTrustedRuntimeLayout(runtimeRoot, interpreter string) error {
 			)
 		}
 		for _, entry := range entries {
-			if slices.Contains(position.names, strings.ToLower(entry.Name())) {
+			if slices.ContainsFunc(position.names, func(name string) bool {
+				return strings.EqualFold(entry.Name(), name)
+			}) {
 				return fmt.Errorf(
 					"trusted Python tree contains forbidden startup or editable injection: %s",
 					filepath.Join(position.directory, entry.Name()),

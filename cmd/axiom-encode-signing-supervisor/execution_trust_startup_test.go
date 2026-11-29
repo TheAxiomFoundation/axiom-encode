@@ -3,10 +3,13 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 func TestPythonStartupCarrierNames(t *testing.T) {
@@ -74,6 +77,145 @@ func TestStdlibZipNames(t *testing.T) {
 			t.Errorf("isStdlibZipName(%q) = %t, want %t", name, got, want)
 		}
 	}
+}
+
+// simpleFoldSpellings lists spellings of name in which each letter takes any
+// member of its orbit under unicode.SimpleFold: both cases, plus U+017F for s
+// and U+212A KELVIN SIGN for k. It returns the whole product when that holds
+// at most 5000 spellings, and otherwise every spelling that changes one
+// letter.
+func simpleFoldSpellings(name string) []string {
+	letters := []rune(name)
+	orbits := make([][]rune, len(letters))
+	product := 1
+	for index, letter := range letters {
+		orbits[index] = []rune{letter}
+		for folded := unicode.SimpleFold(letter); folded != letter; folded = unicode.SimpleFold(folded) {
+			orbits[index] = append(orbits[index], folded)
+		}
+		product *= len(orbits[index])
+	}
+	if product > 5000 {
+		var spellings []string
+		for index, orbit := range orbits {
+			for _, member := range orbit {
+				changed := slices.Clone(letters)
+				changed[index] = member
+				spellings = append(spellings, string(changed))
+			}
+		}
+		return spellings
+	}
+	spellings := []string{""}
+	for _, orbit := range orbits {
+		next := make([]string, 0, len(spellings)*len(orbit))
+		for _, spelling := range spellings {
+			for _, member := range orbit {
+				next = append(next, spelling+string(member))
+			}
+		}
+		spellings = next
+	}
+	return spellings
+}
+
+func reportAdmitted(t *testing.T, rule string, admitted []string, total int) {
+	t.Helper()
+	if len(admitted) > 0 {
+		t.Errorf("%s admitted %d of %d simple-fold spellings, first %v",
+			rule, len(admitted), total, admitted[:min(5, len(admitted))])
+	}
+}
+
+func TestStartupNameRulesMatchEverySimpleFoldSpelling(t *testing.T) {
+	for name, want := range map[string]int{"modules": 192, "lib": 8, "lib64": 8} {
+		if got := len(simpleFoldSpellings(name)); got != want {
+			t.Fatalf("%s has %d simple-fold spellings, want %d", name, got, want)
+		}
+	}
+	var admitted []string
+	total := 0
+	for _, carrier := range []struct{ stem, literal, tail string }{
+		{"", "pyvenv.cfg", ""},
+		{"", "pybuilddir.txt", ""},
+		{"", "sitecustomize", ""},
+		{"", "usercustomize", ""},
+		{"x", ".pth", ""},
+		{"x", "._pth", ""},
+		{"x", ".egg-link", ""},
+		{"", "__editable__", "x"},
+		{"", "sitecustomize.", "py"},
+		{"", "usercustomize.", "so"},
+	} {
+		for _, spelling := range simpleFoldSpellings(carrier.literal) {
+			name := carrier.stem + spelling + carrier.tail
+			total++
+			if !isPythonStartupCarrierName(name) {
+				admitted = append(admitted, fmt.Sprintf("%+q", name))
+			}
+		}
+	}
+	reportAdmitted(t, "isPythonStartupCarrierName", admitted, total)
+	admitted, total = nil, 0
+	for _, spelling := range simpleFoldSpellings("python313.zip") {
+		total++
+		if !isStdlibZipName(spelling) {
+			admitted = append(admitted, fmt.Sprintf("%+q", spelling))
+		}
+	}
+	reportAdmitted(t, "isStdlibZipName", admitted, total)
+}
+
+// getpath opens Modules/Setup.local and the nested lib directories through
+// the file system, and the default macOS file system resolves a name from
+// every spelling simple folding groups with it. The layout rule refuses each
+// spelling in each position it checks, one plant at a time, since such a
+// file system keeps one of them per directory.
+func TestTrustedRuntimeLayoutRefusesEverySimpleFoldSpelling(t *testing.T) {
+	var admitted []string
+	total := 0
+	for _, position := range []struct {
+		directory string
+		names     []string
+		file      bool
+	}{
+		{".", []string{"modules"}, false},
+		{"bin", []string{"modules"}, true},
+		{"lib", []string{"modules", "lib", "lib64"}, false},
+		{"lib64", []string{"modules", "lib", "lib64"}, false},
+	} {
+		root, interpreter := newLayoutRuntime(t, "bin/python3.13")
+		directory := filepath.Join(root, position.directory)
+		if err := os.MkdirAll(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range position.names {
+			for _, spelling := range simpleFoldSpellings(name) {
+				planted := filepath.Join(directory, spelling)
+				var err error
+				if position.file {
+					err = os.WriteFile(planted, []byte("\n"), 0o600)
+				} else {
+					err = os.Mkdir(planted, 0o700)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				total++
+				err = validateTrustedRuntimeLayout(root, interpreter)
+				if err == nil || !strings.Contains(err.Error(), "forbidden startup") {
+					admitted = append(admitted, fmt.Sprintf("%+q", filepath.Join(position.directory, spelling)))
+				}
+				if err := os.Remove(planted); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if err := validateTrustedRuntimeLayout(root, interpreter); err != nil {
+			t.Fatalf("layout must pass once every plant is gone: %v", err)
+		}
+	}
+	reportAdmitted(t, "validateTrustedRuntimeLayout", admitted, total)
 }
 
 // newLayoutRuntime builds <temp>/runtime with the interpreter at the given
@@ -193,6 +335,11 @@ func TestTrustedRuntimeLayoutRefusesBuildTreeAndNestedLibraryMarkers(t *testing.
 	}{
 		{"Modules/Setup.local", false},
 		{"MODULES/SETUP.LOCAL", false},
+		// U+017F LATIN SMALL LETTER LONG S folds with s; the default macOS
+		// file system resolves Modules/Setup.local to this entry.
+		{"Module\u017f/Setup.local", false},
+		{"MODULE\u017f/SETUP.LOCAL", false},
+		{"lib/Module\u017f/Setup.local", false},
 		{"modules", false},
 		{"Modules", true},
 		{"bin/Modules", false},

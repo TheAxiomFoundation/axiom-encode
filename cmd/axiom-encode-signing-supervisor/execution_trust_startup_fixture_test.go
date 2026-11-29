@@ -249,7 +249,11 @@ func TestFixtureTrustedChainRefusesBuildTreeMarkerInRuntimeRoot(t *testing.T) {
 	for _, planted := range []string{
 		"Modules/Setup.local",
 		"MODULES/SETUP.LOCAL",
+		// U+017F LATIN SMALL LETTER LONG S folds with s; the default macOS
+		// file system resolves Modules/Setup.local to this entry.
+		"Module\u017f/Setup.local",
 		"lib/Modules/Setup.local",
+		"lib/Module\u017f/Setup.local",
 		"lib/lib/python313.zip",
 		"lib/LIB/python3.13/os.py",
 	} {
