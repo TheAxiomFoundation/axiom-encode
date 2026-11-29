@@ -3300,26 +3300,50 @@ _US_MANUAL_CROSS_REFERENCE_NUMERIC_RECALL_CITATION = re.compile(
 # deletion, and a dash sentinel takes its first position. A blank alone would
 # let a value at the end of the line before join the marker (`12\n  CFR \n24
 # months` reads as a citation of title 12 and takes both numbers).
-# Every part is required on one line: a title from 1 to 50 (the Code has 50
-# titles), the marker `CFR` or `C.F.R.`, one or two section signs and a dotted
-# `part.section` number. The title must not touch a word, a number, a decimal
-# point, a comma, a slash, `#`, `%`, a dash or a currency or arithmetic sign.
-# One space before it, no number, currency sign or operator may stand (`$ 7
-# CFR § ...`, `273.2 7 CFR § ...`), nor a multiplication or subtraction whose
-# left operand is a number (`3 x 7 CFR § ...`, `30 - 7 CFR § ...`). Anything
-# else keeps main's reading: `75 CFR § 273.9`, `7 CFR § 273`, a title and
-# marker on separate lines, and every citation without a section sign. A
-# number after a section without a paragraph suffix (`7 CFR § 273.10\n24
-# months`), which the leftover `7 CFR` absorbed as a citation, is demanded.
-_US_CFR_SECTION_SIGN_TITLE_NUMERIC_RECALL = re.compile(
-    r"(?<![\w$¢£¥€₹₩.,/+=×÷*#%\u2010-\u2015\u2212-])"
-    r"(?<![0-9$¢£¥€₹₩+=×÷*/][ \t\u00a0])"
-    r"(?<![0-9][xX][ \t\u00a0])"
-    r"(?<![0-9][ \t\u00a0][xX\u2010-\u2015\u2212-][ \t\u00a0])"
-    r"(?P<title>[1-9]|[1-4][0-9]|50)"
+#
+# A candidate is a number, the marker `CFR` or `C.F.R.`, one or two section
+# signs and a dotted `part.section` number, all on one line. It is a title
+# when the number is from 1 to 50 (the Code has 50 titles) and nothing binds
+# it: it does not touch a word, a number, a decimal point, a comma, a slash,
+# `#`, `%`, a dash or a currency or arithmetic sign; across spaces on its own
+# line no number, currency sign or operator stands before it (`$ 7 CFR § ...`,
+# `130  7 CFR § ...`, `273.2 7 CFR § ...`); and it is not the right operand of
+# a multiplication or subtraction of a number (`3 x 7 CFR § ...`, `30 - 7 CFR
+# § ...`). The rule is all or nothing for a text: when any candidate is not a
+# title, no title is masked and the text keeps main's reading. An unmasked `7
+# CFR` next to a masked one would take the next number as its section. Other
+# shapes are not candidates and keep main's reading too: `7 CFR § 273`, a
+# title and marker on separate lines, and every citation without a section
+# sign. A number on the line after a section without a paragraph suffix (`7
+# CFR § 273.10\n24 months`), which the leftover `7 CFR` absorbed as a
+# citation, is demanded.
+_US_CFR_SECTION_SIGN_CITATION_CANDIDATE = re.compile(
+    r"(?P<title>[0-9]+)"
     r"(?=[ \t\u00a0]+(?:CFR|C\.F\.R\.?)[ \t\u00a0]*§{1,2}[ \t\u00a0]*"
     r"[1-9][0-9]{0,3}\.[0-9])"
 )
+_US_CFR_TITLE = re.compile(r"[1-9]|[1-4][0-9]|50")
+_US_CFR_TITLE_BOUND_BEFORE = re.compile(
+    r"(?:[\w$¢£¥€₹₩.,/+=×÷*#%\u2010-\u2015\u2212-]"
+    r"|[0-9$¢£¥€₹₩+=×÷*/][ \t\u00a0]+"
+    r"|[0-9][ \t\u00a0]*[xX\u2010-\u2015\u2212-][ \t\u00a0]+)\Z"
+)
+
+
+def _us_cfr_section_sign_title_spans(text: str) -> tuple[tuple[int, int], ...]:
+    """Title spans of `7 CFR § 273.9` citations, or none if any is bound."""
+
+    spans = []
+    for candidate in _US_CFR_SECTION_SIGN_CITATION_CANDIDATE.finditer(text):
+        start, end = candidate.span("title")
+        if not _US_CFR_TITLE.fullmatch(
+            candidate.group("title")
+        ) or _US_CFR_TITLE_BOUND_BEFORE.search(text, max(0, start - 64), start):
+            return ()
+        spans.append((start, end))
+    return tuple(spans)
+
+
 # These are heading *candidates*. Capitalization alone cannot distinguish a
 # section number from an amount/rate/range at the start of a table row.
 # _without_us_manual_locators requires independent numbering evidence and
@@ -19294,10 +19318,7 @@ def authoritative_numeric_recall_text(
                 flags=re.IGNORECASE,
             )
         cleaned = sub(_BRACKETED_USC_ET_SEQ_CITATION_LIST, "", cleaned)
-        cfr_titles = tuple(
-            citation.span("title")
-            for citation in _US_CFR_SECTION_SIGN_TITLE_NUMERIC_RECALL.finditer(cleaned)
-        )
+        cfr_titles = _us_cfr_section_sign_title_spans(cleaned)
         cleaned = mask(cleaned, cfr_titles)
         for start, _end in cfr_titles:
             # Keep a sentinel, as the manual page-number mask does: a number

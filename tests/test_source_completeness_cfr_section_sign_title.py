@@ -8,9 +8,10 @@ occurrence view.
 
 The rule is one positive shape on one line: a title from 1 to 50, the marker
 `CFR` or `C.F.R.`, one or two section signs and a dotted `part.section`
-number. Only the title is masked, and a dash sentinel takes its place. Every
-other number keeps the reading it has without the rule, and a number in a
-similar but incomplete shape is not taken by the rule.
+number. Only the title is masked, and a dash sentinel takes its place. No
+other value loses its demand. A number in a similar but incomplete shape is
+not taken, and one bound number before the marker switches the rule off for
+the whole text.
 
 All source text here is synthetic.
 """
@@ -18,7 +19,6 @@ All source text here is synthetic.
 from __future__ import annotations
 
 import functools
-import re
 from collections import Counter
 
 import pytest
@@ -87,6 +87,13 @@ def _typed_recall(source: str, citation: str, profile: str) -> list[float]:
 def _assert_both_gates(source: str, citation: str, profile: str, demanded) -> None:
     assert _occurrence_view(source, citation, profile) == sorted(demanded)
     assert _typed_recall(source, citation, profile) == sorted(set(demanded))
+
+
+def _views(source: str, profile: str) -> tuple[Counter, Counter]:
+    return (
+        Counter(_occurrence_view(source, MANUAL, profile)),
+        Counter(_typed_recall(source, MANUAL, profile)),
+    )
 
 
 RULE = "Report a change within 10 days if income exceeds $500."
@@ -196,13 +203,20 @@ KEPT_SHAPES = (
 )
 
 
+def _switch_rule_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sc, "_us_cfr_section_sign_title_spans", lambda text: ())
+
+
+@pytest.mark.parametrize("profile", PROFILES)
 @pytest.mark.parametrize("source", KEPT_SHAPES)
-def test_rule_does_not_match_a_similar_shape(source: str) -> None:
-    assert sc._US_CFR_SECTION_SIGN_TITLE_NUMERIC_RECALL.search(source) is None
+def test_similar_shape_keeps_the_reading_without_the_rule(
+    source: str, profile: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert sc._us_cfr_section_sign_title_spans(source) == ()
+    with_rule = _views(source, profile)
+    _switch_rule_off(monkeypatch)
 
-
-def _never_matches() -> re.Pattern[str]:
-    return re.compile(r"(?!)(?P<title>x)")
+    assert with_rule == _views(source, profile)
 
 
 # Sources where the number before `CFR §` is a rule value: it must be
@@ -244,23 +258,17 @@ def test_values_next_to_the_citation_stay_demanded(
     _assert_both_gates(source, MANUAL, profile, demanded)
 
 
-# A value at the end of a line or cell before the citation, and a number after
-# a section without a paragraph suffix. The blank left by the title must not
-# let the value before it join the marker (`12\n  CFR \n24` reads as a
-# citation of title 12): the sentinel keeps them apart. Each entry names the
-# value before the citation.
+# A value at the end of the line before the citation, and a number after a
+# section without a paragraph suffix. The blank left by the title must not let
+# the value before it join the marker (`12\n  CFR \n24` reads as a citation
+# of title 12): the sentinel keeps them apart. Each entry names the value
+# before the citation.
 GAPS = (
     ("The period may not exceed 12\n7 CFR § 273.10\n24 months applies.", 12),
     ("Limited to 3\n7 CFR § 273.24\n36 month period", 3),
     ("Household size 8\n7 CFR § 273.10\n1,751 dollars per month", 8),
     ("Minimum benefit 23\n\n7 CFR § 273.10\n\n1 and 2 person households", 23),
     ("Resource limit $2,000\n7 CFR § 273.8\n60 years or older: $3,000", 2000),
-    ("Gross income limit  130    7 CFR § 273.9    100 net", 130),
-    ("Gross income limit\t130\t\t7 CFR § 273.9\t\t100", 130),
-    ("Household size 8  7 C.F.R. § 273.1 30 days", 8),
-    ("Household size 8  7 CFR §§ 273.1, 273.2 30 days", 8),
-    ("The resource limit is $2,000  7 CFR § 273.8(b)", 2000),
-    ("Age 60  7 CFR § 271.2  $3,000", 60),
 )
 OTHER_TEXTS = (
     "7 CFR § 273.10\n24 months applies.",
@@ -269,14 +277,10 @@ OTHER_TEXTS = (
     "7 USC § 2014(e), 7 CFR § 273.10(d) 13.5 Calculation of Net Income",
     "Authority 7 C.F.R. § 272.12-.14; 7 C.F.R. § 273.2; Code §§ 4-5-202",
     "Regulations 7 CFR § 273.9; Code Ann. §§ 4-5-202, 71-1-105",
+    "100\n7 CFR § 273.9\n130\n7 CFR § 273.9\n165\n7 CFR § 273.9\n200",
+    "7 CFR § 273.24\n(a) 80 hours\n(b) 3 months",
+    "7 CFR § 273.9(a); 7 CFR § 273.10(c)\n10 days",
 )
-
-
-def _views(source: str, profile: str) -> tuple[Counter, Counter]:
-    return (
-        Counter(_occurrence_view(source, MANUAL, profile)),
-        Counter(_typed_recall(source, MANUAL, profile)),
-    )
 
 
 @pytest.mark.parametrize("profile", PROFILES)
@@ -287,14 +291,12 @@ def test_rule_removes_title_demands_and_no_other_value(
     source: str, profile: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     titles = Counter(
-        float(citation.group("title"))
-        for citation in sc._US_CFR_SECTION_SIGN_TITLE_NUMERIC_RECALL.finditer(source)
+        float(source[start:end])
+        for start, end in sc._us_cfr_section_sign_title_spans(source)
     )
     assert titles
     with_rule = _views(source, profile)
-    monkeypatch.setattr(
-        sc, "_US_CFR_SECTION_SIGN_TITLE_NUMERIC_RECALL", _never_matches()
-    )
+    _switch_rule_off(monkeypatch)
     occurrence, typed = _views(source, profile)
 
     # Each view loses the title demands and no other value. A view may gain a
@@ -315,6 +317,47 @@ def test_value_before_the_citation_stays_demanded(
     assert value in _typed_recall(source, MANUAL, profile)
 
 
+# One bound candidate switches the rule off for the whole text. An unmasked `7
+# CFR` next to a masked one would take the next number as its section and
+# drop a real value (`7 CFR § 273.9 7 CFR § 273.10\n10 days`).
+ALL_OR_NOTHING = (
+    "7 CFR § 273.9 7 CFR § 273.10\n10 days",
+    "Legal basis: 7 CFR § 273.2 45 CFR § 400.2\n30 days to process",
+    "Authority: 7 CFR § 273.9 7 CFR § 273.10\n\n24 months is the maximum.",
+    "7 CFR §§ 273.9, 273.10 7 CFR § 273.12\n10 days",
+    "7 CFR § 273.9 7 CFR § 273.10\n(1) 20 percent",
+    "Authority\t7 CFR § 273.9\t7 CFR § 273.10\n130\t100",
+    "Standard deduction: $198 7 CFR § 273.9\n7 CFR § 273.10(f)",
+    "Deduct $20 7 CFR § 273.9\n7 CFR § 273.2",
+    "26 CFR § 1.32-2\t7 CFR § 273.10\t30  30% of net income",
+    "7 CFR § 273.9 7 CFR § 273.10 30 30% of net income",
+    "7 CFR § 273.9(a)\n\nA household of 75 CFR § 273.1(a) members.",
+    # A number, a currency sign or an operator across several spaces or tabs.
+    "Gross income limit  130    7 CFR § 273.9    100 net",
+    "Gross income limit\t130\t\t7 CFR § 273.9\t\t100",
+    "Household size 8  7 C.F.R. § 273.1 30 days",
+    "The resource limit is $2,000  7 CFR § 273.8(b)",
+    "Age 60  7 CFR § 271.2  $3,000",
+    "Multiply 3 x  7 CFR § 273.10(f) for the result.",
+    "Subtract 30 -  7 CFR § 273.10(f) for the result.",
+    "Add 30 +  7 CFR § 273.10(f) for the result.",
+    "The fee is $  7 CFR § 273.10(f).",
+)
+
+
+@pytest.mark.parametrize("profile", PROFILES)
+@pytest.mark.parametrize("source", ALL_OR_NOTHING)
+def test_one_bound_candidate_switches_the_rule_off_for_the_text(
+    source: str, profile: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert sc._US_CFR_SECTION_SIGN_CITATION_CANDIDATE.search(source)
+    assert sc._us_cfr_section_sign_title_spans(source) == ()
+    with_rule = _views(source, profile)
+    _switch_rule_off(monkeypatch)
+
+    assert with_rule == _views(source, profile)
+
+
 @pytest.mark.parametrize("profile", PROFILES)
 def test_non_us_paths_keep_their_reading(
     profile: str, monkeypatch: pytest.MonkeyPatch
@@ -324,9 +367,7 @@ def test_non_us_paths_keep_their_reading(
         _occurrence_view(source, NON_US, profile),
         _typed_recall(source, NON_US, profile),
     )
-    monkeypatch.setattr(
-        sc, "_US_CFR_SECTION_SIGN_TITLE_NUMERIC_RECALL", _never_matches()
-    )
+    _switch_rule_off(monkeypatch)
 
     assert with_rule == (
         _occurrence_view(source, NON_US, profile),
