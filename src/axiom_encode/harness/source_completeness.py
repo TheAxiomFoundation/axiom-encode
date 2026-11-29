@@ -18552,31 +18552,35 @@ def _us_manual_page_role_spans(
 # on its line, by the recorded title of that same section, word for word and
 # with the same capitals. A title of one word must also be closed by `.`, `,`,
 # `;`, `)` or the end of the line. The number touches no word, number, decimal
-# point, comma, slash, `#`, `%`, dash or currency or arithmetic sign; across
-# spaces no number and no such sign stands before it; it is not the right
-# operand of a multiplication (`3 x 3110 ...`); and its line is not a row of a
-# quantity table. A number without its title (`income below 3110`,
-# `3110 or less`), with the title of another section, or with a longer or
-# differently spelled title keeps its demand.
+# point, comma, slash, `#`, `%`, dash or currency, comparison or arithmetic
+# sign. Across any white space, line breaks included, no number and no such
+# sign stands before it, and it is not the right operand of a multiplication
+# (`3 x 3110 ...`). Its line is not a row of a quantity table. A number
+# without its title (`income below 3110`, `3110 or less`), with the title of
+# another section, or with a longer or differently spelled title keeps its
+# demand.
 _US_MANUAL_SECTION_NUMBER = re.compile(
     rf"{_US_MANUAL_LABEL_START}(?P<number>\d{{3,5}}){_US_MANUAL_LABEL_END}"
 )
-_US_MANUAL_SECTION_NUMBER_BOUND_BEFORE = re.compile(
-    r"(?:[\w$¢£¥€₹₩.,/+=×÷*#%\u2010-\u2015\u2212-]"
-    r"|[0-9$¢£¥€₹₩+=×÷*/\u2010-\u2015\u2212-][ \t\u00a0]+"
-    r"|[0-9][ \t\u00a0]*[xX][ \t\u00a0]+)\Z"
-)
+_US_MANUAL_SIGN_BEFORE = "$¢£¥€₹₩+=×÷*/<>≤≥\u2010\u2011\u2012\u2013\u2014\u2015\u2212-"
 _US_MANUAL_ONE_WORD_TITLE_CLOSE = re.compile(r"[ \t\u00a0]*(?:[.,;)](?!\d)|\r?\n|\Z)")
-# A chart label is `Chart` or `CHART`, the number of a recorded section of the
+# A chart label is the word `Chart`, the number of a recorded section of the
 # same manual (the unit's own or a sibling), a decimal point and a chart
-# number from 1 to 99 without a leading zero. A label before a quantity word
-# (`Chart 3405.1 percent`) keeps its demand, and so does the same number
-# without the word `Chart`.
+# number from 1 to 99 without a leading zero. The label keeps its demand
+# before a quantity word (`Chart 3405.1 percent`), before a dash and a digit
+# (`Chart 3405.1-2`) and before a number or an amount across white space
+# (`Chart 3405.1 18 months`): with the label blank, the tokenizer could read
+# that number with the word `Chart`. The same number without the word keeps
+# its demand. `CHART 3405.1` is not read here: the tokenizer reads an
+# all-capital word and its number as a label on every path.
 _US_MANUAL_CHART_LABEL = re.compile(
-    r"(?<![A-Za-z0-9])(?:Chart|CHART)[ \t\u00a0]+"
+    r"(?<![A-Za-z0-9])Chart[ \t\u00a0]+"
     r"(?P<label>(?P<section>\d{3,5})\.[1-9]\d?)"
-    rf"{_US_MANUAL_LABEL_END}(?![ \t\u00a0]+{_US_MANUAL_QUANTITY_WORD})"
+    rf"{_US_MANUAL_LABEL_END}(?![\u2010-\u2015\u2212-]\d)"
+    rf"(?!\s+{_US_MANUAL_QUANTITY_WORD})"
+    r"(?!\s*[$¢£¥€₹₩(+\u2010-\u2015\u2212-]?\s*\.?\d)"
 )
+_US_MANUAL_LINE_BOUNDARIES = "\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"
 
 
 def _us_manual_recorded_sections(corpus_citation_path: str) -> Mapping[str, str]:
@@ -18601,6 +18605,22 @@ def _us_manual_section_title_follows(title: str) -> re.Pattern[str]:
     )
 
 
+def _us_manual_number_is_bound_before(text: str, start: int) -> bool:
+    """Whether a number, a sign or a multiplication stands before `start`.
+
+    The text directly before is checked by the caller's pattern. This reads
+    across any white space: no window and no line limit.
+    """
+
+    before = text[:start].rstrip()
+    if len(before) == start or not before:
+        return False
+    last = before[-1]
+    if last.isdigit() or last in _US_MANUAL_SIGN_BEFORE:
+        return True
+    return last in "xX" and before[:-1].rstrip()[-1:].isdigit()
+
+
 def _us_manual_section_reference_spans(
     text: str, *, corpus_citation_path: str
 ) -> tuple[tuple[int, int], ...]:
@@ -18623,9 +18643,7 @@ def _us_manual_section_reference_spans(
         followed = _us_manual_section_title_follows(title).match(text, end)
         if (
             followed is None
-            or _US_MANUAL_SECTION_NUMBER_BOUND_BEFORE.search(
-                text, max(0, start - 64), start
-            )
+            or _us_manual_number_is_bound_before(text, start)
             or (
                 len(title.split()) == 1
                 and not _US_MANUAL_ONE_WORD_TITLE_CLOSE.match(text, followed.end())
@@ -18634,7 +18652,12 @@ def _us_manual_section_reference_spans(
             continue
         if quantity_lines is None:
             quantity_lines = _manual_quantity_line_starts(text)
-        if text.rfind("\n", 0, start) + 1 in quantity_lines:
+        # The line start as `str.splitlines` finds it, which the quantity
+        # table reader uses.
+        line_start = 1 + max(
+            text.rfind(boundary, 0, start) for boundary in _US_MANUAL_LINE_BOUNDARIES
+        )
+        if line_start in quantity_lines:
             continue
         spans.append((start, end))
     return tuple(spans)

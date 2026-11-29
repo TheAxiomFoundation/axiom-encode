@@ -17,6 +17,7 @@ recorded Georgia list build their text from the list itself.
 from __future__ import annotations
 
 import functools
+from collections import Counter
 
 import pytest
 import yaml
@@ -46,6 +47,12 @@ SECTIONS = {
     "2620": "Budget for a Group with Sponsored Members",
 }
 GEORGIA = "us-ga/manual/dfcs/snap"
+REFERENCE_VALUES = {float(number) for number in SECTIONS} | {
+    2110.1,
+    2405.1,
+    2405.12,
+    2420.2,
+}
 PROFILES = ("legacy", "en-US")
 PREFIX = "[complete-source-unit:numeric-recall] Authoritative corpus numeric value "
 
@@ -170,7 +177,7 @@ RELEASED = (
     ),
     (
         "Use Chart 2405.1 below for a claim of 125 dollars.\n\n"
-        "CHART 2405.1 - ASSET TYPES",
+        "Chart 2405.1 - Asset Types",
         [125.0],
     ),
     (
@@ -200,9 +207,11 @@ def test_rule_removes_only_reference_demands(monkeypatch, source, demanded, prof
 
     occurrences, typed = _both(source, UNIT, profile)
     before_occurrences, before_typed = _without_rule(monkeypatch, source, UNIT, profile)
-    assert set(occurrences) < set(before_occurrences)
-    assert set(typed) < set(before_typed)
-    assert set(demanded) <= set(before_occurrences)
+    removed = Counter(before_occurrences) - Counter(occurrences)
+    assert removed and set(removed) <= REFERENCE_VALUES
+    assert not Counter(occurrences) - Counter(before_occurrences)
+    assert set(before_typed) - set(typed) == set(removed)
+    assert set(typed) <= set(before_typed)
     assert set(typed) <= set(occurrences)
 
 
@@ -245,6 +254,18 @@ KEPT = (
     ("Rows 12 2110 Rapid Claim Handling .", []),
     ("Rows 12  2110 Rapid Claim Handling .", []),
     ("Item #2110 Rapid Claim Handling .", []),
+    ("Pay $\u2009 2110 Rapid Claim Handling .", []),
+    ("Rows 12\u2009 2110 Rapid Claim Handling .", []),
+    ("Income < 2110 Rapid Claim Handling .", [2110.0]),
+    ("Income > 2110 Rapid Claim Handling .", [2110.0]),
+    ("Income \u2264 2110 Rapid Claim Handling .", [2110.0]),
+    ("Income \u2265 2110 Rapid Claim Handling .", [2110.0]),
+    ("The limit is 5000 -\n2110 Rapid Claim Handling .", [5000.0]),
+    ("Multiply 3 x\n2110 Rapid Claim Handling .", [3.0]),
+    ("Take 5000 -" + " " * 70 + "2110 Rapid Claim Handling .", [5000.0]),
+    ("The limit is 25\n2110 Rapid Claim Handling .", [25.0]),
+    ("month-7 -\n2110 Rapid Claim Handling .", []),
+    ("Maximum Amounts\f2420 Earnings .\n2405 Assets .", []),
     # A one-word title needs a closing mark or the end of the line.
     ("A group with 2420 Earnings is over the limit of 2000 .", [2000.0, 2420.0]),
     ("A group holds 2405 Assets and 2 vehicles.", [2.0, 2405.0]),
@@ -262,6 +283,22 @@ KEPT = (
     ("Refer to Chart 2405.1 percent .", []),
     ("Refer to Chart 2405.1 Dollars .", [2405.1]),
     ("Refer to Chart $2405.1 .", [2405.1]),
+    # A number after the label could join the word `Chart` once the label
+    # is blank, so the label keeps its demand.
+    ("Chart 2405.1 18 months of benefits.", []),
+    ("Use Chart 2405.1  0.5 of the amount.", []),
+    ("Chart 2405.1 $50 is disregarded.", [50.0]),
+    ("Chart 2405.1 (3) members.", []),
+    ("Chart 2405.1\n18 months of benefits.", [18.0]),
+    ("Chart 2405.1 - 18 months.", [18.0]),
+    ("Chart 2405.1-2 lists 5 items.", [5.0]),
+    ("Chart 2405.1\u20132 lists 5 items.", [5.0]),
+    ("Chart 2405.1\nPercent of income.", []),
+    ("Chart 2405.1 2110 Rapid Claim Handling .", []),
+    # All-capital spelling: the tokenizer's own reading, unchanged.
+    ("CHART 2405.1 18-49 YEAR OLD ADULTS", []),
+    ("USE CHART 2405.1 18 MONTHS", []),
+    ("CHART 2405.1 - ASSET TYPES for 3 members", []),
     ("Refer to Flowchart 2405.1 .", [2405.1]),
 )
 
@@ -331,7 +368,10 @@ def test_each_recorded_georgia_section(profile):
             occurrence.value for occurrence in _extractor(profile)(f"{title} .")
         ]
         reference = f"Allow 77 days. Refer to {number} {title} ."
-        assert _occurrence_view(reference, unit, profile) == sorted([77.0, *in_title])
+        assert _both(reference, unit, profile) == (
+            sorted([77.0, *in_title]),
+            sorted({77.0, *in_title}),
+        )
         bare = f"Allow 77 days when income is below {number} ."
         assert _occurrence_view(bare, unit, profile) == [77.0, float(number)]
         other = sections[numbers[(index + 1) % len(numbers)]]
