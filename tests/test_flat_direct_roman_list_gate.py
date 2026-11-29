@@ -11,10 +11,10 @@ one character changed, gets the owners the flat pass assigns without the list.
 
 from __future__ import annotations
 
+import gc
 import hashlib
 import json
 from pathlib import Path
-from types import MappingProxyType
 
 import pytest
 
@@ -72,12 +72,7 @@ rules:
 @pytest.fixture
 def nothing_listed(monkeypatch):
     """Empty the list, so the flat pass runs as it does without the direct list."""
-    monkeypatch.setattr(
-        proof_validator, "_FLAT_DIRECT_ROMAN_LIST_RECORDS", MappingProxyType({})
-    )
-    monkeypatch.setattr(
-        proof_validator, "_FLAT_DIRECT_ROMAN_LIST_RECORD_LENGTHS", frozenset()
-    )
+    monkeypatch.setattr(proof_validator, "_FLAT_DIRECT_ROMAN_LIST_RECORDS", ())
 
 
 def test_listed_record_is_the_signed_public_435_554_body():
@@ -105,9 +100,9 @@ def test_listed_record_is_the_signed_public_435_554_body():
     assert source["body_utf8_sha256"] == LISTED_SHA256
 
     # The list holds this body and nothing else.
-    assert dict(proof_validator._FLAT_DIRECT_ROMAN_LIST_RECORDS) == {
-        LISTED_SHA256: len(_source())
-    }
+    assert proof_validator._FLAT_DIRECT_ROMAN_LIST_RECORDS == (
+        (LISTED_SHA256, len(_source())),
+    )
     assert _is_listed(_source())
     for name in ["candidate.yaml", "candidate.test.yaml", "source.txt"]:
         assert (INPUTS / name).read_bytes() == (REPLAY / name).read_bytes()
@@ -127,6 +122,28 @@ def test_listed_record_owners_are_ecfrs_paragraph_hierarchy():
     ]
     assert len(expected) == 8
     assert _occurrences(source) == expected
+
+
+def test_the_list_has_no_mutable_part():
+    # Round 5 reached a mapping proxy's backing dict through gc.get_referents
+    # and added its own digest. The list is now a tuple of (str, int) pairs.
+    records = proof_validator._FLAT_DIRECT_ROMAN_LIST_RECORDS
+    assert type(records) is tuple
+    assert all(
+        type(entry) is tuple
+        and len(entry) == 2
+        and type(entry[0]) is str
+        and type(entry[1]) is int
+        for entry in records
+    )
+    source_text = "(a) Scope:\n(i) One.\n(ii) Two.".ljust(8649)
+    digest = hashlib.sha256(source_text.encode("utf-8")).hexdigest()
+    for referent in gc.get_referents(records):
+        assert type(referent) is tuple
+        with pytest.raises(TypeError):
+            referent[digest] = len(source_text)  # type: ignore[index]
+    assert not _is_listed(source_text)
+    assert _occurrences(source_text) == []
 
 
 def test_without_the_list_the_flat_pass_assigns_no_435_554_owner(nothing_listed):
@@ -155,12 +172,7 @@ def test_every_one_character_change_unlists_the_record():
 def _unlisted_occurrences(source_text, monkeypatch):
     """The owners the flat pass assigns with the list emptied."""
     with monkeypatch.context() as patch:
-        patch.setattr(
-            proof_validator, "_FLAT_DIRECT_ROMAN_LIST_RECORDS", MappingProxyType({})
-        )
-        patch.setattr(
-            proof_validator, "_FLAT_DIRECT_ROMAN_LIST_RECORD_LENGTHS", frozenset()
-        )
+        patch.setattr(proof_validator, "_FLAT_DIRECT_ROMAN_LIST_RECORDS", ())
         return _occurrences(source_text)
 
 
@@ -234,12 +246,7 @@ def test_one_character_change_gets_the_unlisted_owners(index, monkeypatch):
         source[:index] + ("x" if source[index] != "x" else "y") + source[index + 1 :]
     )
     owners = _occurrences(variant)
-    monkeypatch.setattr(
-        proof_validator, "_FLAT_DIRECT_ROMAN_LIST_RECORDS", MappingProxyType({})
-    )
-    monkeypatch.setattr(
-        proof_validator, "_FLAT_DIRECT_ROMAN_LIST_RECORD_LENGTHS", frozenset()
-    )
+    monkeypatch.setattr(proof_validator, "_FLAT_DIRECT_ROMAN_LIST_RECORDS", ())
     assert owners == _occurrences(variant)
     assert all(len(chain) != 1 for chain, _marker, _offset in owners)
 

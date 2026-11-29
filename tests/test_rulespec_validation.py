@@ -14,7 +14,7 @@ import time
 import tomllib
 from decimal import Decimal
 from pathlib import Path
-from types import MappingProxyType, ModuleType, SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -29345,21 +29345,15 @@ def _listed_flat_direct_roman_records(source_text: str):
     here exercises the list's own outline rules on it; unlisted, the same
     record gets the owners the flat pass assigns without the list.
     """
-    records = {
-        hashlib.sha256(record.encode("utf-8", "surrogatepass")).hexdigest(): len(record)
+    records = tuple(
+        (
+            hashlib.sha256(record.encode("utf-8", "surrogatepass")).hexdigest(),
+            len(record),
+        )
         for record in source_text.split(PROOF_EVIDENCE_SEGMENT_SEPARATOR)
-    }
+    )
     patcher = pytest.MonkeyPatch()
-    patcher.setattr(
-        proof_validator,
-        "_FLAT_DIRECT_ROMAN_LIST_RECORDS",
-        MappingProxyType(records),
-    )
-    patcher.setattr(
-        proof_validator,
-        "_FLAT_DIRECT_ROMAN_LIST_RECORD_LENGTHS",
-        frozenset(records.values()),
-    )
+    patcher.setattr(proof_validator, "_FLAT_DIRECT_ROMAN_LIST_RECORDS", records)
     return patcher
 
 

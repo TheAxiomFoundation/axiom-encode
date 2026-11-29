@@ -25,7 +25,6 @@ import unicodedata
 from array import array
 from dataclasses import dataclass, field
 from datetime import date
-from types import MappingProxyType
 from typing import Any, Mapping, Sequence
 from urllib.parse import urlsplit
 
@@ -3367,24 +3366,21 @@ def _source_flattened_alpha_numeric_roman_coordinate_occurrences(
 
 # Flat regulation records whose Roman items sit directly under an alpha
 # paragraph, as 42 CFR 435.554(a) lists (i)-(iv) under its "Caretaker
-# relative" definition. Each entry maps the SHA-256 of the exact UTF-8 record
-# the validator receives to its length in characters. Only these records can
+# relative" definition. Each entry pairs the SHA-256 of the exact UTF-8 record
+# the validator receives with its length in characters. Only these records can
 # open a direct Roman list; a record with any other bytes, including one
-# character changed, gets the owners the pass assigns without it.
-# tests/test_flat_direct_roman_list_gate.py pins the listed record's owners to
-# eCFR's paragraph hierarchy. If a second source needs this path, revisit the
-# design rather than lengthen this list (axiom-encode#2365).
-_FLAT_DIRECT_ROMAN_LIST_RECORDS: Mapping[str, int] = MappingProxyType(
-    {
-        # us/regulation/42/435/554 in axiom-corpus version
-        # 2026-06-29-cms-2454-ifc-42-cfr-435-community-engagement-corrected-
-        # r2026-07-24-self-contained-r2026-11-26-fr-page-markers, signed and
-        # locked in TheAxiomFoundation/axiom-corpus#1018.
-        "1edf90a97135cdf21fb051c3cf55fbebff88b892480e70e0e601243e658e5751": 8649,
-    }
-)
-_FLAT_DIRECT_ROMAN_LIST_RECORD_LENGTHS = frozenset(
-    _FLAT_DIRECT_ROMAN_LIST_RECORDS.values()
+# character changed, gets the owners the pass assigns without it. A tuple of
+# string and integer pairs has no mutable part to reach, through
+# gc.get_referents or otherwise. tests/test_flat_direct_roman_list_gate.py
+# pins the listed record's owners to eCFR's paragraph hierarchy. If a second
+# source needs this path, revisit the design rather than lengthen this list
+# (axiom-encode#2365).
+_FLAT_DIRECT_ROMAN_LIST_RECORDS: tuple[tuple[str, int], ...] = (
+    # us/regulation/42/435/554 in axiom-corpus version
+    # 2026-06-29-cms-2454-ifc-42-cfr-435-community-engagement-corrected-
+    # r2026-07-24-self-contained-r2026-11-26-fr-page-markers, signed and
+    # locked in TheAxiomFoundation/axiom-corpus#1018.
+    ("1edf90a97135cdf21fb051c3cf55fbebff88b892480e70e0e601243e658e5751", 8649),
 )
 
 
@@ -3397,11 +3393,11 @@ def _flat_direct_roman_list_record_is_listed(record: str) -> bool:
     if type(record) is not str:
         return False
     length = str.__len__(record)
-    if length not in _FLAT_DIRECT_ROMAN_LIST_RECORD_LENGTHS:
+    if all(length != listed for _digest, listed in _FLAT_DIRECT_ROMAN_LIST_RECORDS):
         return False
     # surrogatepass keeps the hash from raising on text main accepts.
     digest = hashlib.sha256(str.encode(record, "utf-8", "surrogatepass")).hexdigest()
-    return _FLAT_DIRECT_ROMAN_LIST_RECORDS.get(digest) == length
+    return (digest, length) in _FLAT_DIRECT_ROMAN_LIST_RECORDS
 
 
 # Any short parenthesized token: a structural marker or a citation to one.
