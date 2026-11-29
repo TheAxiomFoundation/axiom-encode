@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -93,11 +94,16 @@ def _parser() -> argparse.ArgumentParser:
     build.add_argument(
         "--open-prs",
         type=Path,
-        help="JSON from `gh pr list --state open --json number,files`.",
+        help="JSON from `gh pr list --state open --limit 1000 --json "
+        "number,files`. Without --limit, gh lists 30 pull requests.",
     )
     build.add_argument("--package", action="append", help="Default: all.")
     build.add_argument("--corpus-ref")
-    build.add_argument("--rulespec-ref")
+    build.add_argument(
+        "--rulespec-ref",
+        help="Must name the commit of the --rulespec checkout. The build "
+        "always records that commit.",
+    )
     person(build)
 
     status = commands.add_parser("status", help="Show the queue.")
@@ -118,7 +124,8 @@ def _parser() -> argparse.ArgumentParser:
     owner(claim)
     claim.add_argument(
         "--request-id",
-        help="Send the same id again after no answer: the same units come back.",
+        help="Send the same id again after no answer: the same units come "
+        "back. Default: a new id, printed as request_id in the answer.",
     )
     claim.add_argument("--count", type=int, default=1)
     claim.add_argument("--package")
@@ -193,6 +200,79 @@ def _git_head(checkout: Path) -> str:
     return result.stdout.strip() if result.returncode == 0 else "unknown"
 
 
+def _git(checkout: Path, *argv: str) -> subprocess.CompletedProcess[str] | None:
+    try:
+        return subprocess.run(  # noqa: S603 - fixed argv, no shell
+            ["git", "-C", str(checkout), *argv],  # noqa: S607
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def _rulespec_commit(checkout: Path, label: str | None) -> str:
+    """The commit of the RuleSpec checkout; the build order check needs it.
+
+    ``label`` (``--rulespec-ref``) cannot replace it: a wrong label would
+    defeat the check. It must name the same commit.
+    """
+
+    head = _git(checkout, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+    commit = head.stdout.strip() if head is not None and head.returncode == 0 else ""
+    if len(commit) < 40:
+        raise QueueError(
+            "--rulespec is not a git checkout with a commit; the build cannot "
+            "tell if it is behind the previous build"
+        )
+    if label:
+        if label.startswith("-"):
+            raise QueueError("--rulespec-ref is not a commit")
+        named = _git(
+            checkout, "rev-parse", "--verify", "--quiet", "--end-of-options",
+            f"{label}^{{commit}}",
+        )  # fmt: skip
+        if named is None or named.returncode != 0 or named.stdout.strip() != commit:
+            raise QueueError(
+                f"--rulespec-ref {label} is not the commit of the checkout ({commit})"
+            )
+    return commit
+
+
+def _ancestry(checkout: Path):
+    """``ancestry(previous, new)`` for :meth:`EncodeQueue.apply_build`."""
+
+    def decide(previous: str, new: str) -> bool | None:
+        if previous.startswith("-") or new.startswith("-"):
+            return None
+        for commit in (previous, new):
+            known = _git(
+                checkout, "cat-file", "-e", "--end-of-options", f"{commit}^{{commit}}"
+            )
+            if known is None or known.returncode != 0:
+                return None
+        result = _git(
+            checkout, "merge-base", "--is-ancestor", "--end-of-options", previous, new
+        )
+        if result is None or result.returncode not in (0, 1):
+            return None
+        shallow = _git(checkout, "rev-parse", "--is-shallow-repository")
+        if result.returncode == 1 and (
+            shallow is None or shallow.stdout.strip() != "false"
+        ):
+            return None  # a shallow clone cannot prove "not a descendant"
+        return result.returncode == 0
+
+    return decide
+
+
+# The default page size of `gh pr list`. A list of exactly this length was
+# very likely cut, and the build then misses open candidates.
+GH_PR_LIST_DEFAULT_LIMIT = 30
+
+
 def _encoder_version(explicit: str | None) -> str:
     if explicit:
         return explicit
@@ -214,9 +294,26 @@ def _build(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, Any]:
         raise QueueError(f"packages are not in the queue: {missing}")
     if not packages:
         raise QueueError("the queue has no package; add one first")
+    rulespec_commit = _rulespec_commit(args.rulespec, args.rulespec_ref)
     open_prs: dict[str, int] = {}
+    warnings: list[str] = []
     if args.open_prs:
-        open_prs = queue_build.open_pr_paths(_read_json(args.open_prs))
+        listed = _read_json(args.open_prs)
+        if not isinstance(listed, list):
+            raise QueueError("--open-prs is not a JSON list")
+        open_prs = queue_build.open_pr_paths(listed)
+        if len(listed) == GH_PR_LIST_DEFAULT_LIMIT:
+            warnings.append(
+                f"--open-prs lists exactly {GH_PR_LIST_DEFAULT_LIMIT} pull "
+                "requests, the default limit of `gh pr list`: the list may be "
+                "cut, and a unit with an open candidate then shows as ready. "
+                "List again with --limit 1000."
+            )
+    else:
+        warnings.append(
+            "built with no open pull request list (--open-prs): a unit with "
+            "an open candidate pull request shows as ready"
+        )
     bundles = {
         program: queue_build.load_bundle(args.corpus, program)
         for program in sorted({p["program"] for p in packages})
@@ -233,7 +330,7 @@ def _build(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, Any]:
     modules, cited = queue_build.scan_rulespec(args.rulespec)
     inputs = {
         "corpus_ref": args.corpus_ref or _git_head(args.corpus),
-        "rulespec_ref": args.rulespec_ref or _git_head(args.rulespec),
+        "rulespec_ref": rulespec_commit,
         "open_prs_listed": bool(args.open_prs),
     }
     now = datetime.fromisoformat(status["at"].replace("Z", "+00:00"))
@@ -254,7 +351,12 @@ def _build(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, Any]:
         )
         for entry in packages
     }
-    return queue.apply_build(built, person=args.person)
+    result = queue.apply_build(
+        built, person=args.person, ancestry=_ancestry(args.rulespec)
+    )
+    for warning in warnings:
+        print(f"queue: warning: {warning}", file=sys.stderr)
+    return {**result, "warnings": warnings}
 
 
 def _status_text(status: dict[str, Any]) -> str:
@@ -287,6 +389,11 @@ def _status_text(status: dict[str, Any]) -> str:
             lines.append("      not built yet: run `axiom-encode queue build`")
         elif package["unblock"]:
             lines.append(f"      blocked: {package['unblock']}")
+        if package["built"] and not (package["inputs"] or {}).get("open_prs_listed"):
+            lines.append(
+                "      built with no open pull request list: open candidates "
+                "show as ready"
+            )
     return "\n".join(lines)
 
 
@@ -335,6 +442,9 @@ def _run(args: argparse.Namespace) -> Any:
         status = queue.status(encoder_version=args.encoder_version)
         return status if args.json else _status_text(status)
     if command == "claim":
+        # One id for this claim, made before the first attempt and printed,
+        # so the caller can send the same claim again after no answer.
+        request_id = args.request_id or uuid.uuid4().hex
         return {
             "claimed": queue.claim(
                 machine=args.machine,
@@ -343,8 +453,9 @@ def _run(args: argparse.Namespace) -> Any:
                 count=args.count,
                 package=args.package,
                 lease_seconds=args.lease_seconds,
-                request_id=args.request_id,
-            )
+                request_id=request_id,
+            ),
+            "request_id": request_id,
         }
     if command == "heartbeat":
         return {

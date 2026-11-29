@@ -49,12 +49,21 @@ Rules:
 - After the lease expired and another worker claimed the unit, the first
   worker's `heartbeat` and `report` are refused with "Stop this unit". If
   nobody claimed the unit again, a late `report` is still accepted, so a slow
-  encode keeps its result.
+  encode keeps its result. A build in between does not change that: it keeps
+  the expired lease of a unit that is still a member. It removes the expired
+  lease of a unit that left the package; that late `report` is refused.
+- **A unit has at most one live lease in the whole queue.** A live lease in
+  the ledger of any package (also a paused one) blocks the claim of that unit
+  in every package. See "Membership is derived" for a unit that moves to
+  another package.
 - `heartbeat` answers per lease. A lost lease does not stop the extension of
   the valid ones.
 - A unit is never ready for an encoder version that it was refused under.
   The versions are remembered through later claims, releases and expiries.
   After 3 refusals the unit is `blocked` until a person sets it `ready`.
+- A refusal with no recorded encoder version holds for every version. That is
+  the case when a person refuses a candidate that the build derived from an
+  open pull request. The unit stays `refused` until a person sets it `ready`.
 - Units of a package that is `paused` or `blocked` are never claimed.
 - The states after the encode hold no lease. The landing tool reports them.
 
@@ -63,10 +72,16 @@ Rules:
 A worker that got no answer (a timeout) sends the same request again:
 
 - `claim --request-id ID`: the same id returns the same units while their
-  leases are held. It never reserves a second set.
+  leases are held. It never reserves a second set. The units are found in
+  every package, also when their package is paused by then.
+- A claim with no request id gets one that is made once, before the first
+  attempt, and is printed as `request_id` in the answer. The retries inside
+  one call use that one id, so a write that lands late is found. A caller
+  that can send a claim again (every runner) must pass its own id, or send
+  the printed one.
 - `report` and `release`: the same call after it was applied gets the same
   answer (`"repeated": true`). A different outcome for a closed lease is
-  refused.
+  refused. Only the owner of the closed lease gets that answer.
 
 ## Where the state lives
 
@@ -203,12 +218,34 @@ of the scheduled-build milestone.
    documents is counted once.
 4. A unit whose target file is in an open pull request keeps `open_pr` and
    shows as `candidate`. `prs.json` is the output of
-   `gh pr list --state open --json number,files` on the RuleSpec repository.
+   `gh pr list --state open --limit 1000 --json number,files` on the RuleSpec
+   repository. **Always pass `--limit`.** Without it `gh` lists 30 pull
+   requests, and a unit with an open candidate outside the list shows as
+   `ready`. The build cannot see that a list was cut. It prints a warning
+   (stderr, and `warnings` in the answer) when the list has exactly 30
+   entries and when there is no `--open-prs`; `status` shows a line for each
+   package that was built with no list. If the repository has more open pull
+   requests than the limit, raise the limit.
 
 Units are ranked: money or percent amounts first, then computation parts
 (income, deductions, benefit amount, assets), then 300 to 2500 characters.
 
 - A unit belongs to one package: the highest-ranked package that lists it.
+- **A unit that moves to a higher-ranked package keeps its one lease.** When
+  the unit is under a live lease, the lease stays in the ledger of the old
+  package, marked `superseded`. The unit is not claimable in the new package
+  until that lease is released, reported or expired. `status` shows the unit
+  in the new package with the state and the owner of the lease
+  (`lease_package` names the ledger), and once in `active`. The owner sees
+  `"superseded": true`, stops and releases; its result is not recorded.
+- **A build never goes back in RuleSpec history.** `--rulespec` must be a git
+  checkout. The build records its commit (`inputs.rulespec_ref`);
+  `--rulespec-ref`, if given, must name that same commit. When the previous
+  build of a package recorded a commit, the new commit must be the same or a
+  descendant. A checkout that is behind, on another line of history, or
+  that cannot be compared (a shallow clone, a commit that is not in the
+  checkout) is refused, because a stale checkout would put landed units back
+  as `ready`. There is no override.
 - A package with no in-scope document in the pinned corpus is blocked, and
   the build writes what unblocks it.
 - A unit that landed on main is not a member of the next build, and its
@@ -285,6 +322,17 @@ offset per machine) with `apply`:
 
 The landing tools then report `signing`, `in_train` and `landed`, and a
 scheduled `build` reconciles the queue with RuleSpec main.
+
+## Preconditions for wiring
+
+- The disabled workflow `.github/workflows/snap-dispatch-queue.yml` pushes to
+  the same branch `encoding-queue-state`; remove this second writer or move it
+  to another branch before the queue is wired, because each of its pushes
+  moves the branch head, and the branch head is the queue revision.
+- Every runner passes its own `request_id` with each claim and sends the same
+  id again after no answer.
+- The scheduled `build` uses a full (not shallow) RuleSpec checkout of main
+  and an open pull request list with an explicit `--limit`.
 
 ## Limits of this milestone
 

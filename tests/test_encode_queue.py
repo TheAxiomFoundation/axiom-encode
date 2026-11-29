@@ -1391,7 +1391,7 @@ def run(capsys, store_dir: Path, *argv: str) -> tuple[int, object]:
 def test_cli_runs_the_whole_cycle_on_a_local_store(tmp_path, capsys):
     corpus, rulespec, store_dir = (tmp_path / n for n in ("corpus", "rules", "q"))
     write_corpus(corpus, corpus_rows(), bundle_documents())
-    rulespec.mkdir()
+    git_commit(rulespec, "start")
     prs = tmp_path / "prs.json"
     prs.write_text("[]")
     who = ("--person", "alice")
@@ -1516,3 +1516,319 @@ def test_github_store_checks_its_arguments():
             GitHubBranchStore(repo)
     with pytest.raises(QueueError):
         GitHubBranchStore("a/b", branch="--force")
+
+
+# ------------------------------------------------- review round 2 (second review)
+
+SHARED = "us/regulation/42/435/1000"
+
+
+def two_packages_one_unit(queue: EncodeQueue) -> dict:
+    """m1 holds ``SHARED`` in chip-us; a build then lists it in medicaid-us too."""
+
+    for program in ("medicaid", "chip"):
+        queue.add_package(program, "us", person="alice")
+    queue.apply_build({"chip-us": units_document("chip-us", [SHARED])}, person="alice")
+    lease = claim(queue)[0]
+    assert lease["package"] == "chip-us"
+    result = queue.apply_build(
+        {
+            "medicaid-us": units_document("medicaid-us", [SHARED]),
+            "chip-us": units_document("chip-us", [SHARED]),
+        },
+        person="alice",
+    )
+    assert result["leases_superseded"] == [SHARED]
+    return lease
+
+
+def test_a_unit_with_a_live_lease_is_not_claimable_in_another_package(store):
+    """Finding 1: a unit that moves to a higher package keeps its one lease."""
+
+    queue = make_queue(store)
+    lease = two_packages_one_unit(queue)
+
+    assert claim(queue, "m2", count=5) == []
+    status = queue.status()
+    assert [(r["citation"], r["owner"]["machine"]) for r in status["active"]] == [
+        (SHARED, "m1")
+    ]
+    assert states(queue) == {SHARED: "reserved"}
+    row = status["packages"][0]["units"][0]
+    assert (row["owner"], row["lease_package"]) == (ME, "chip-us")
+    with pytest.raises(QueueError, match="live lease in package chip-us"):
+        queue.report(SHARED, "blocked", unblock="a reason", person="bob")
+
+    # The owner is told at its next heartbeat. After its release the unit is
+    # ready in the higher package.
+    assert queue.heartbeat({SHARED: lease["lease_id"]}, **ME)[SHARED]["superseded"]
+    queue.release(SHARED, lease["lease_id"], **ME)
+    assert [u["package"] for u in claim(queue, "m2")] == ["medicaid-us"]
+    assert [r["owner"]["machine"] for r in queue.status()["active"]] == ["m2"]
+
+
+def test_a_moved_unit_is_claimable_after_the_old_lease_expired(store, clock):
+    queue = make_queue(store)
+    two_packages_one_unit(queue)
+    clock.advance(model.DEFAULT_LEASE_SECONDS + model.LEASE_GRACE_SECONDS + 1)
+    assert [u["package"] for u in claim(queue, "m2")] == ["medicaid-us"]
+    assert [r["owner"]["machine"] for r in queue.status()["active"]] == ["m2"]
+
+
+class _WriteLandsLate:
+    """The write gets no answer and reaches the branch after the recovery read."""
+
+    def __init__(self, github: FakeGitHub) -> None:
+        self.github = github
+        self.pending = None
+        self.armed = True
+
+    def __call__(self, method, path, payload):
+        if path == "graphql" and self.armed:
+            self.armed = False
+            self.pending = (method, path, payload)
+            raise GitHubUnknownResult("gh api timed out")
+        answer = self.github(method, path, payload)
+        if self.pending and "git/ref/heads/" in path:
+            pending, self.pending = self.pending, None
+            self.github(*pending)
+        return answer
+
+
+def test_a_claim_with_no_request_id_is_one_claim_when_the_write_lands_late(github):
+    """Finding 2: one request id for all the attempts of one claim."""
+
+    seed(make_queue(github_store(github)), {"snap-us-az": [A, B]})
+    queue = make_queue(github_store(_WriteLandsLate(github)))
+
+    claimed = claim(queue)
+
+    entries = github.document("ledger/snap-us-az.json")["units"]
+    assert list(entries) == [A]
+    assert [u["citation"] for u in claimed] == [A]
+    assert claimed[0]["lease_id"] == entries[A]["lease_id"]
+
+
+def test_a_batch_claim_with_no_request_id_is_one_claim_too(github):
+    seed(make_queue(github_store(github)), {"snap-us-az": [A, B]})
+    queue = make_queue(github_store(_WriteLandsLate(github)))
+    result = queue.apply([{"op": "claim", "encoder_version": V1, **ME}])[0]
+    assert [u["citation"] for u in result["claimed"]] == [A]
+    assert list(github.document("ledger/snap-us-az.json")["units"]) == [A]
+    assert result["repeated"] is True
+    model.check_request_id(result["request_id"])
+
+
+def test_cli_claim_prints_the_request_id_it_made(tmp_path, capsys):
+    store_dir = tmp_path / "q"
+    seed(make_queue(LocalFileStore(store_dir)), {"snap-us-az": [A, B]})
+    me = ("--machine", "m1", "--person", "alice")
+    code, first = run(capsys, store_dir, "claim", *me)
+    assert code == 0 and [u["citation"] for u in first["claimed"]] == [A]
+    code, again = run(
+        capsys, store_dir, "claim", "--request-id", first["request_id"], *me
+    )
+    assert code == 0 and again == first
+
+
+def test_the_same_claim_request_after_a_package_pause_returns_the_same_units(store):
+    """Finding 5: the repeated request is found in every package."""
+
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [A], "snap-us-nc": [cite("x", "us-nc")]})
+    first = claim(queue, request_id="request-0005")
+    queue.set_package_status("snap-us-az", "paused", person="alice")
+    assert claim(queue, request_id="request-0005") == first
+    assert len(queue.status()["active"]) == 1
+    limited = claim(queue, request_id="request-0005", package="snap-us-nc")
+    assert limited == first
+
+
+def test_a_person_refusal_of_a_derived_candidate_is_remembered(store):
+    """Finding 6: no encoder version is known, so no version claims it."""
+
+    queue = make_queue(store)
+    queue.add_package("snap", "us-az", person="alice")
+    document = units_document("snap-us-az", [A])
+    document["units"][0]["open_pr"] = 77
+    queue.apply_build({"snap-us-az": document}, person="alice")
+    assert states(queue) == {A: "candidate"}
+    queue.report(A, "refused", category="review/wrong-scope", person="bob")
+
+    # The pull request is closed; the next build no longer lists it.
+    queue.apply_build({"snap-us-az": units_document("snap-us-az", [A])}, person="alice")
+    assert claim(queue) == []
+    assert claim(queue, encoder_version=V2) == []
+    assert states(queue, encoder_version=V1) == {A: "refused"}
+    # A person sets it ready: it starts again.
+    queue.report(A, "ready", person="bob")
+    assert [u["citation"] for u in claim(queue)] == [A]
+
+
+def test_a_build_keeps_an_expired_lease_so_a_slow_worker_keeps_its_result(store, clock):
+    """Finding 7: a build between the expiry and the report changes nothing."""
+
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [A, B]})
+    lease_a, lease_b = (u["lease_id"] for u in claim(queue, count=2))
+    clock.advance(model.DEFAULT_LEASE_SECONDS + model.LEASE_GRACE_SECONDS + 1)
+    result = queue.apply_build(
+        {"snap-us-az": units_document("snap-us-az", [A, B])}, person="alice"
+    )
+    assert result["ledger_entries_removed"] == []
+    assert states(queue) == {A: "ready", B: "ready"}
+
+    done = queue.report(A, "candidate", lease_id=lease_a, candidate_pr=9, **ME)
+    assert done["state"] == "candidate"
+    # Another owner claimed B since: the slow worker is told to stop.
+    assert [u["citation"] for u in claim(queue, "m2")] == [B]
+    with pytest.raises(QueueError, match="Stop this unit"):
+        queue.report(B, "candidate", lease_id=lease_b, **ME)
+
+
+def test_a_repeated_release_or_report_needs_the_owner(store):
+    """Finding 8: the lease id alone gets no answer on the repeated path."""
+
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [A, B]})
+    lease_a, lease_b = (u["lease_id"] for u in claim(queue, count=2))
+    other = {"machine": "m9", "person": "mallory"}
+    queue.release(A, lease_a, **ME)
+    queue.report(B, "candidate", lease_id=lease_b, candidate_pr=5, **ME)
+
+    with pytest.raises(QueueError, match="another owner"):
+        queue.release(A, lease_a, **other)
+    with pytest.raises(QueueError, match="another owner"):
+        queue.report(B, "candidate", lease_id=lease_b, **other)
+    with pytest.raises(QueueError, match="another owner"):
+        queue.report(B, "refused", lease_id=lease_b, category="x/y", **other)
+    assert queue.release(A, lease_a, **ME)["repeated"] is True
+    assert queue.report(B, "candidate", lease_id=lease_b, **ME)["repeated"] is True
+
+
+# -------------------------------------------------- stale build (finding 3)
+
+
+def with_ref(document: dict, ref: str | None) -> dict:
+    document["inputs"] = {} if ref is None else {"rulespec_ref": ref}
+    return document
+
+
+def test_a_build_from_an_older_rulespec_commit_is_refused(store):
+    queue = make_queue(store)
+    queue.add_package("snap", "us-az", person="alice")
+    order = ["r1", "r2", "r3"]
+    asked: list[tuple[str, str]] = []
+
+    def ancestry(previous: str, new: str) -> bool | None:
+        asked.append((previous, new))
+        if "side" in (previous, new):
+            return None
+        return order.index(previous) <= order.index(new)
+
+    def build(ref: str | None, units: list[str], **kwargs) -> dict:
+        document = with_ref(units_document("snap-us-az", units), ref)
+        return queue.apply_build({"snap-us-az": document}, person="alice", **kwargs)
+
+    build("r2", [B], ancestry=ancestry)  # A landed before r2
+    build("r2", [B], ancestry=ancestry)  # the same commit again
+    build("r3", [B], ancestry=ancestry)  # a descendant
+    assert asked == [("r2", "r3")]
+
+    # A stale checkout would put the landed unit A back as ready.
+    with pytest.raises(QueueError, match="older than or not a descendant of"):
+        build("r1", [A, B], ancestry=ancestry)
+    with pytest.raises(QueueError, match="cannot be compared"):
+        build("side", [A, B], ancestry=ancestry)
+    with pytest.raises(QueueError, match="cannot be compared"):
+        build("r1", [A, B])  # no way to decide: refused
+    with pytest.raises(QueueError, match="names no RuleSpec commit"):
+        build(None, [A, B], ancestry=ancestry)
+    assert states(queue) == {B: "ready"}
+
+
+def git(repo: Path, *argv: str) -> str:
+    import subprocess
+
+    result = subprocess.run(  # noqa: S603 - fixed argv in a test
+        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
+         "-c", "commit.gpgsign=false", *argv],  # noqa: S607
+        capture_output=True, text=True, check=True,
+    )  # fmt: skip
+    return result.stdout.strip()
+
+
+def git_commit(repo: Path, message: str) -> str:
+    if not (repo / ".git").exists():
+        repo.mkdir(parents=True, exist_ok=True)
+        git(repo, "init", "-q")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "--allow-empty", "-m", message)
+    return git(repo, "rev-parse", "HEAD")
+
+
+def test_cli_build_refuses_a_stale_rulespec_checkout(tmp_path, capsys):
+    corpus, rulespec, store_dir = (tmp_path / n for n in ("corpus", "rules", "q"))
+    write_corpus(corpus, corpus_rows(), bundle_documents())
+    old = git_commit(rulespec, "start")
+    who = ("--person", "alice")
+    build = ("build", "--corpus", str(corpus), "--rulespec", str(rulespec), *who)
+    run(capsys, store_dir, "add", "--program", "snap", "--jurisdiction", "us-az", *who)
+
+    code, built = run(capsys, store_dir, *build)
+    assert (code, built["units"]) == (0, {"snap-us-az": 4})
+    capsys.readouterr()
+    # A unit lands on main; the next build removes it.
+    landed = f"{DOC}/block-2"
+    write_module(rulespec, model.target_path(landed), landed)
+    new = git_commit(rulespec, "land block-2")
+    code, built = run(capsys, store_dir, *build, "--rulespec-ref", new)
+    assert (code, built["units"]) == (0, {"snap-us-az": 3})
+    code, status = run(capsys, store_dir, "status", "--json")
+    assert status["packages"][0]["inputs"]["rulespec_ref"] == new
+
+    # A checkout that is behind: refused, and the landed unit stays out.
+    git(rulespec, "checkout", "-q", old)
+    assert run_queue(["--store-dir", str(store_dir), *build]) == 1
+    assert "older than or not a descendant of" in capsys.readouterr().err
+    # A label that is not the commit of the checkout is refused too.
+    assert (
+        run_queue(["--store-dir", str(store_dir), *build, "--rulespec-ref", new]) == 1
+    )
+    assert "is not the commit of the checkout" in capsys.readouterr().err
+    code, status = run(capsys, store_dir, "status", "--json")
+    assert landed not in {u["citation"] for u in status["packages"][0]["units"]}
+    assert len(status["packages"][0]["units"]) == 3
+
+    # A directory that is no git checkout has no commit to compare.
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    argv = ("build", "--corpus", str(corpus), "--rulespec", str(plain), *who)
+    assert run_queue(["--store-dir", str(store_dir), *argv]) == 1
+    assert "is not a git checkout" in capsys.readouterr().err
+
+
+def test_cli_build_says_when_the_open_pr_list_is_missing_or_may_be_cut(
+    tmp_path, capsys
+):
+    corpus, rulespec, store_dir = (tmp_path / n for n in ("corpus", "rules", "q"))
+    write_corpus(corpus, corpus_rows(), bundle_documents())
+    git_commit(rulespec, "start")
+    who = ("--person", "alice")
+    build = ("build", "--corpus", str(corpus), "--rulespec", str(rulespec), *who)
+    run(capsys, store_dir, "add", "--program", "snap", "--jurisdiction", "us-az", *who)
+
+    code, built = run(capsys, store_dir, *build)
+    assert code == 0 and "no open pull request list" in built["warnings"][0]
+    code, text = run(capsys, store_dir, "status")
+    assert "built with no open pull request list" in text
+
+    prs = tmp_path / "prs.json"
+    prs.write_text(json.dumps([{"number": n, "files": []} for n in range(1, 31)]))
+    code, built = run(capsys, store_dir, *build, "--open-prs", str(prs))
+    assert code == 0 and "exactly 30" in built["warnings"][0]
+    prs.write_text(json.dumps([{"number": n, "files": []} for n in range(1, 30)]))
+    code, built = run(capsys, store_dir, *build, "--open-prs", str(prs))
+    assert code == 0 and built["warnings"] == []
+    code, text = run(capsys, store_dir, "status")
+    assert "open pull request list" not in text

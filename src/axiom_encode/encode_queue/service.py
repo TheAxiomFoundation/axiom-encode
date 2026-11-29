@@ -12,9 +12,13 @@ interval, so the number of writes depends on the number of machines, not on
 the number of workers or units.
 
 Worker operations are idempotent. A claim carries a request id: the same
-request id returns the same units. A report or a release that is sent again
-after it was applied gets the same answer. So a worker that got no answer
-repeats its request safely.
+request id returns the same units. A claim with no request id gets one that
+is made once, before the first attempt, and is in the answer. A report or a
+release that is sent again after it was applied gets the same answer. So a
+worker that got no answer repeats its request safely.
+
+A unit has at most one live lease in the whole queue. A lease in the ledger
+of any package blocks the claim of that unit in every package.
 """
 
 from __future__ import annotations
@@ -168,6 +172,24 @@ class EncodeQueue:
                     return package["id"], unit
         raise QueueError(f"{citation} is not a unit of the queue")
 
+    @staticmethod
+    def _live_leases(work: _Work) -> dict[str, tuple[str, dict[str, Any]]]:
+        """Citation -> (package, ledger entry) of every live lease.
+
+        All packages are read, also paused and blocked ones. A build can
+        move a unit to another package while its lease stays in the ledger
+        of the old one, so a lease counts wherever it is.
+        """
+
+        leases: dict[str, tuple[str, dict[str, Any]]] = {}
+        for package in work.ranked():
+            for citation, entry in work.ledger(package["id"])["units"].items():
+                if entry["state"] in model.ACTIVE_LEASE_STATES and (
+                    model.lease_is_live(entry, work.now)
+                ):
+                    leases.setdefault(citation, (package["id"], entry))
+        return leases
+
     # -------------------------------------------------------------- packages
 
     def add_package(
@@ -277,7 +299,11 @@ class EncodeQueue:
     # ----------------------------------------------------------------- build
 
     def apply_build(
-        self, built: dict[str, dict[str, Any]], *, person: str
+        self,
+        built: dict[str, dict[str, Any]],
+        *,
+        person: str,
+        ancestry: Callable[[str, str], bool | None] | None = None,
     ) -> dict[str, Any]:
         """Replace the derived membership with the result of a build.
 
@@ -294,6 +320,20 @@ class EncodeQueue:
           ``superseded``; the owner sees that in the answer to its next
           heartbeat or report and stops. The entry goes at release, at
           report, or at the first build after the lease expired.
+        - A unit that moved to a higher-ranked package while it is under a
+          live lease keeps that one lease, superseded, in the ledger of the
+          old package. Nobody claims the unit in the new package until the
+          lease is released, reported or expired (see ``_claim``).
+        - An expired lease on a unit that is still a member is kept, so the
+          late report of a slow worker is still accepted while nobody
+          claimed the unit again.
+        - A build never goes back in RuleSpec history. When the previous
+          build of a package recorded a RuleSpec commit
+          (``inputs.rulespec_ref``), the new build must name the same commit
+          or a descendant. ``ancestry(previous, new)`` answers ``True``
+          (same or descendant), ``False`` or ``None`` (cannot be decided).
+          Everything but ``True`` refuses the build: a stale checkout would
+          put landed units back as ready. There is no override.
         """
 
         model.check_person(person)
@@ -312,6 +352,9 @@ class EncodeQueue:
                 if package in built:
                     document = model.validate_units(
                         copy.deepcopy(built[package]), package
+                    )
+                    self._check_build_order(
+                        package, work.units(package), document, ancestry
                     )
                     work.docs[path] = document
                     work.touch(path)
@@ -337,13 +380,13 @@ class EncodeQueue:
                         if entry.pop("superseded", None):
                             work.touch(model.ledger_doc(package))
                         if (
-                            not live
-                            and entry["state"]
-                            in (model.READY, *model.ACTIVE_LEASE_STATES)
+                            entry["state"] == model.READY
                             and entry["attempts"] == 0
                             and not entry.get("refused_versions")
                         ):
-                            # Nothing to remember about this ready unit.
+                            # Nothing to remember about this ready unit. An
+                            # expired lease stays: its owner may still
+                            # report (see ``_held``).
                             del ledger["units"][citation]
                             work.touch(model.ledger_doc(package))
                         continue
@@ -365,6 +408,41 @@ class EncodeQueue:
             return f"queue: build {len(built)} packages ({person})", result
 
         return self._transact(decide)
+
+    @staticmethod
+    def _check_build_order(
+        package: str,
+        previous: dict[str, Any] | None,
+        document: dict[str, Any],
+        ancestry: Callable[[str, str], bool | None] | None,
+    ) -> None:
+        """Refuse a build from a RuleSpec commit behind the previous build."""
+
+        before = ((previous or {}).get("inputs") or {}).get("rulespec_ref") or ""
+        if not before:
+            return  # the first build, or no commit was recorded
+        new = document["inputs"].get("rulespec_ref") or ""
+        if not new:
+            raise QueueError(
+                f"build of {package} names no RuleSpec commit; the previous "
+                f"build was at {before}"
+            )
+        if new == before:
+            return
+        verdict = ancestry(before, new) if ancestry is not None else None
+        if verdict is True:
+            return
+        if verdict is False:
+            raise QueueError(
+                f"build of {package} is refused: RuleSpec commit {new} is older "
+                f"than or not a descendant of {before}, the commit of the "
+                "previous build. Update the RuleSpec checkout and build again."
+            )
+        raise QueueError(
+            f"build of {package} is refused: RuleSpec commit {new} cannot be "
+            f"compared with {before}, the commit of the previous build. Use a "
+            "full checkout that has both commits."
+        )
 
     # ------------------------------------------------------ worker operations
 
@@ -388,6 +466,18 @@ class EncodeQueue:
             "release": self._release,
             "report": self._report,
         }
+        # A claim with no request id gets one here, once. ``decide`` runs
+        # again after a write with no answer; with a new id per attempt it
+        # would not find the lease of a write that landed late, and the
+        # owner would hold two sets of units.
+        operations = [
+            {**op, "request_id": uuid.uuid4().hex}
+            if isinstance(op, dict)
+            and op.get("op") == "claim"
+            and op.get("request_id") is None
+            else op
+            for op in operations
+        ]
 
         def decide(work: _Work) -> _Decision:
             work.packages()  # a closed or damaged queue refuses the whole batch
@@ -442,8 +532,10 @@ class EncodeQueue:
 
         Order: package rank, then unit rank. Skipped: packages that are not
         active, units with a live lease, a candidate, an outcome, or a block.
-        The result can be shorter than ``count``, or empty. The same
-        ``request_id`` returns the same units while their leases are held.
+        Also skipped: a unit with a live lease in the ledger of another
+        package. The result can be shorter than ``count``, or empty. The
+        same ``request_id`` returns the same units while their leases are
+        held. A caller that can send the claim again passes its own id.
         """
 
         return self._one(
@@ -468,7 +560,8 @@ class EncodeQueue:
         lease_seconds = model.check_lease_seconds(
             _field(op, "lease_seconds", int, model.DEFAULT_LEASE_SECONDS)
         )
-        request_id = model.check_request_id(op.get("request_id") or uuid.uuid4().hex)
+        # ``apply`` gave every claim a request id before the first attempt.
+        request_id = model.check_request_id(op.get("request_id"))
         only = _field(op, "package", str)
         if only is not None:
             work.package(only)
@@ -478,6 +571,7 @@ class EncodeQueue:
             if (only is None or p["id"] == only) and p["status"] == model.PACKAGE_ACTIVE
         ]
         now = work.now
+        leases = self._live_leases(work)
 
         def answer(
             citation: str, package: str, entry: dict[str, Any]
@@ -490,19 +584,19 @@ class EncodeQueue:
                 "lease_expires_at": entry["lease_expires_at"],
             }
 
-        if op.get("request_id"):
-            # The same request again: the same units, nothing new.
-            held = [
-                answer(citation, package, entry)
-                for package in packages
-                for citation, entry in sorted(work.ledger(package)["units"].items())
-                if entry.get("request_id") == request_id
-                and entry.get("owner") == owner
-                and entry["state"] in model.ACTIVE_LEASE_STATES
-                and model.lease_is_live(entry, now)
-            ]
-            if held:
-                return {"claimed": held, "request_id": request_id, "repeated": True}
+        # The same request again: the same units, nothing new. Every package
+        # is read: the package of the first answer can be paused by now, or
+        # the unit can be in another package since a build.
+        rank = {p["id"]: p["rank"] for p in work.ranked()}
+        held = [
+            answer(citation, package, entry)
+            for citation, (package, entry) in sorted(
+                leases.items(), key=lambda item: (rank[item[1][0]], item[0])
+            )
+            if entry["request_id"] == request_id and entry["owner"] == owner
+        ]
+        if held:
+            return {"claimed": held, "request_id": request_id, "repeated": True}
         claimed: list[dict[str, Any]] = []
         for package in packages:
             if len(claimed) == count:
@@ -521,6 +615,8 @@ class EncodeQueue:
                 )
                 if state != model.READY:
                     continue
+                if citation in leases:
+                    continue  # a live lease in the ledger of another package
                 try:
                     model.target_path(citation)
                 except QueueError:
@@ -543,6 +639,7 @@ class EncodeQueue:
                 if (previous or {}).get("refused_versions"):
                     entry["refused_versions"] = previous["refused_versions"]
                 ledger["units"][citation] = entry
+                leases[citation] = (package, entry)
                 work.touch(model.ledger_doc(package))
                 claimed.append(answer(citation, package, entry))
         return {"claimed": claimed, "request_id": request_id, "repeated": False}
@@ -557,8 +654,11 @@ class EncodeQueue:
 
         The caller proves the lease with its id and its owner identity. An
         expired lease that nobody claimed again is still the caller's: a
-        slow encode keeps its result. After another claim the entry carries
-        another lease id.
+        slow encode keeps its result, also when a build ran in between.
+        After another claim the entry carries another lease id. The one
+        exception: a build removes the expired lease of a unit that left
+        the package (it landed on main, or it moved to another package);
+        that result has no place in the queue and the report is refused.
         """
 
         model.check_citation(citation)
@@ -649,11 +749,25 @@ class EncodeQueue:
             "state": model.READY,
             "attempts": entry["attempts"],
             "closed_lease_id": lease_id,
+            # The owner stays, so a repeated release is answered only to it.
+            "owner": entry["owner"],
             "updated_at": model.format_time(now),
         }
         if entry.get("refused_versions"):
             closed["refused_versions"] = entry["refused_versions"]
         return closed
+
+    @staticmethod
+    def _check_closed_owner(
+        entry: dict[str, Any], citation: str, lease_id: str, owner: dict[str, str]
+    ) -> None:
+        """A closed lease answers a repeated request of its owner only.
+
+        An entry with no recorded owner answers nobody.
+        """
+
+        if entry.get("owner") != owner:
+            raise QueueError(f"lease {lease_id} on {citation} has another owner")
 
     def release(
         self, citation: str, lease_id: str, *, machine: str, person: str
@@ -682,6 +796,7 @@ class EncodeQueue:
             and previous.get("closed_lease_id") == lease_id
             and previous["state"] == model.READY
         ):
+            self._check_closed_owner(previous, citation, lease_id, owner)
             return {**answer, "repeated": True}
         ledger, entry = self._held(work, citation, lease_id, owner)
         if entry.get("superseded"):
@@ -761,6 +876,7 @@ class EncodeQueue:
             ledger = work.ledger(package)
             previous = ledger["units"].get(citation)
             if previous is not None and previous.get("closed_lease_id") == lease_id:
+                self._check_closed_owner(previous, citation, lease_id, owner)
                 if previous["state"] == state:
                     # The same report again: the same answer, no write.
                     return {"citation": citation, **previous, "repeated": True}
@@ -791,6 +907,12 @@ class EncodeQueue:
                 raise QueueError(
                     f"{citation} is {current} under a live lease; "
                     "only the lease holder reports on it"
+                )
+            elsewhere = self._live_leases(work).get(citation)
+            if elsewhere is not None:
+                raise QueueError(
+                    f"{citation} is under a live lease in package "
+                    f"{elsewhere[0]}; only the lease holder reports on it"
                 )
             if entry is None:
                 entry = {"attempts": 0}
@@ -854,6 +976,7 @@ class EncodeQueue:
         now = work.now
         rows = []
         active = []
+        leases = self._live_leases(work)
         for package in work.ranked():
             units = work.units(package["id"])
             ledger = work.ledger(package["id"])["units"]
@@ -872,6 +995,30 @@ class EncodeQueue:
                     encoder_version=encoder_version,
                     open_pr=unit.get("open_pr"),
                 )
+                moved = leases.get(unit["citation"])
+                if (
+                    state == model.READY
+                    and moved is not None
+                    and moved[0] != package["id"]
+                ):
+                    # The unit moved here while its lease is live in the
+                    # ledger of another package. It is not ready: the row
+                    # shows the lease. ``active`` has it once, from the
+                    # ledger that holds it.
+                    lease = moved[1]
+                    counts[lease["state"]] += 1
+                    unit_rows.append(
+                        {
+                            "citation": unit["citation"],
+                            "state": lease["state"],
+                            "owner": lease["owner"],
+                            "claimed_at": lease["claimed_at"],
+                            "heartbeat_at": lease["heartbeat_at"],
+                            "lease_expires_at": lease["lease_expires_at"],
+                            "lease_package": moved[0],
+                        }
+                    )
+                    continue
                 if state == model.READY and not package_open:
                     state = model.BLOCKED
                     entry = None

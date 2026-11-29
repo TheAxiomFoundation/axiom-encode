@@ -552,7 +552,10 @@ def effective_state(
     candidate pull request that the last build found for the unit.
     ``encoder_version`` is the version of the worker that asks. A unit is
     never ready for a version that it was refused under, also after later
-    claims and releases by other versions.
+    claims and releases by other versions. A refusal with no recorded
+    version (a person refused a candidate that the build derived from an
+    open pull request) holds for every version, until a person sets the unit
+    ready.
     """
 
     if entry is None:
@@ -564,7 +567,7 @@ def effective_state(
         if entry["attempts"] >= MAX_ATTEMPTS:
             return BLOCKED
         refused_versions = entry.get("refused_versions", [])
-        if state == REFUSED and encoder_version is None:
+        if state == REFUSED and (encoder_version is None or not refused_versions):
             return REFUSED
         if encoder_version is not None and encoder_version in refused_versions:
             return REFUSED
