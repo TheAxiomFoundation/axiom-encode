@@ -1832,3 +1832,90 @@ def test_cli_build_says_when_the_open_pr_list_is_missing_or_may_be_cut(
     assert code == 0 and built["warnings"] == []
     code, text = run(capsys, store_dir, "status")
     assert "open pull request list" not in text
+
+
+# ------------------------------------- review round 2, reviewer's follow-up
+
+
+def test_a_late_heartbeat_does_not_revive_a_lease_on_a_moved_unit(store, clock):
+    """A superseded lease is never extended, so the unit keeps one lease."""
+
+    queue = make_queue(store)
+    lease = two_packages_one_unit(queue)
+    before = queue.heartbeat({SHARED: lease["lease_id"]}, **ME)[SHARED]
+    clock.advance(model.DEFAULT_LEASE_SECONDS - 60)
+    # Less than half the time is left; a normal lease would be extended.
+    beat = queue.heartbeat({SHARED: lease["lease_id"]}, **ME)[SHARED]
+    assert beat["superseded"] is True
+    assert beat["lease_expires_at"] == before["lease_expires_at"]
+
+    clock.advance(60 + model.LEASE_GRACE_SECONDS + 1)
+    assert [u["package"] for u in claim(queue, "m2")] == ["medicaid-us"]
+    late = queue.heartbeat({SHARED: lease["lease_id"]}, **ME)[SHARED]
+    assert late["ok"] is False and "Stop this unit" in late["error"]
+    with pytest.raises(QueueError, match="Stop this unit"):
+        queue.report(SHARED, "candidate", lease_id=lease["lease_id"], **ME)
+    assert [r["owner"]["machine"] for r in queue.status()["active"]] == ["m2"]
+
+
+def test_an_expired_lease_is_gone_when_another_package_holds_the_unit(store, clock):
+    """Also when a later build makes the old lease a member lease again."""
+
+    queue = make_queue(store)
+    lease = two_packages_one_unit(queue)
+    clock.advance(model.DEFAULT_LEASE_SECONDS + model.LEASE_GRACE_SECONDS + 1)
+    assert [u["package"] for u in claim(queue, "m2")] == ["medicaid-us"]
+    # The unit goes back to chip-us: m1's old entry is a member entry again.
+    queue.apply_build(
+        {
+            "medicaid-us": units_document("medicaid-us", []),
+            "chip-us": units_document("chip-us", [SHARED]),
+        },
+        person="alice",
+    )
+    late = queue.heartbeat({SHARED: lease["lease_id"]}, **ME)[SHARED]
+    assert late["ok"] is False and "Stop this unit" in late["error"]
+    assert [r["owner"]["machine"] for r in queue.status()["active"]] == ["m2"]
+    assert claim(queue, "m3", count=5) == []
+
+
+def test_cli_build_refuses_a_checkout_with_changed_files(tmp_path, capsys):
+    corpus, rulespec, store_dir = (tmp_path / n for n in ("corpus", "rules", "q"))
+    write_corpus(corpus, corpus_rows(), bundle_documents())
+    landed = f"{DOC}/block-2"
+    write_module(rulespec, model.target_path(landed), landed)
+    git_commit(rulespec, "start")
+    who = ("--person", "alice")
+    build = ("build", "--corpus", str(corpus), "--rulespec", str(rulespec), *who)
+    run(capsys, store_dir, "add", "--program", "snap", "--jurisdiction", "us-az", *who)
+    code, built = run(capsys, store_dir, *build)
+    assert (code, built["units"]) == (0, {"snap-us-az": 3})
+    capsys.readouterr()
+
+    # The landed file is missing in the working tree; HEAD did not move.
+    (rulespec / model.target_path(landed)).unlink()
+    assert run_queue(["--store-dir", str(store_dir), *build]) == 1
+    assert "has changed files" in capsys.readouterr().err
+    # A directory inside another checkout is not the checkout.
+    inner = rulespec / "us-az"
+    argv = ("build", "--corpus", str(corpus), "--rulespec", str(inner), *who)
+    assert run_queue(["--store-dir", str(store_dir), *argv]) == 1
+    assert "is not a git checkout" in capsys.readouterr().err
+
+
+def test_cli_claim_names_its_request_id_when_it_gets_no_answer(
+    tmp_path, capsys, monkeypatch
+):
+    def no_answer(self, **kwargs):
+        raise GitHubUnknownResult("gh api timed out")
+
+    monkeypatch.setattr(EncodeQueue, "claim", no_answer)
+    me = ("--machine", "m1", "--person", "alice")
+    assert run_queue(["--store-dir", str(tmp_path), "claim", *me]) == 1
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1 and "gh api timed out" in err
+    request_id = err.split("--request-id ")[1].split()[0]
+    model.check_request_id(request_id)
+    argv = ["--store-dir", str(tmp_path), "claim", "--request-id", "mine-0001", *me]
+    assert run_queue(argv) == 1
+    assert "--request-id" not in capsys.readouterr().err

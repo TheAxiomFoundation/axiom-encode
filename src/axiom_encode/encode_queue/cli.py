@@ -222,10 +222,21 @@ def _rulespec_commit(checkout: Path, label: str | None) -> str:
 
     head = _git(checkout, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
     commit = head.stdout.strip() if head is not None and head.returncode == 0 else ""
-    if len(commit) < 40:
+    top = _git(checkout, "rev-parse", "--show-toplevel")
+    root = top.stdout.strip() if top is not None and top.returncode == 0 else ""
+    if len(commit) < 40 or not root or Path(root).resolve() != checkout.resolve():
         raise QueueError(
-            "--rulespec is not a git checkout with a commit; the build cannot "
-            "tell if it is behind the previous build"
+            "--rulespec is not a git checkout with a commit (give the root of "
+            "the checkout); the build cannot tell if it is behind the previous "
+            "build"
+        )
+    # The build reads the files of the working tree, so they must be the
+    # files of the commit it records.
+    changed = _git(checkout, "status", "--porcelain", "--untracked-files=no")
+    if changed is None or changed.returncode != 0 or changed.stdout.strip():
+        raise QueueError(
+            "--rulespec has changed files that are not committed; the build "
+            "reads the working tree and records the commit, so they must agree"
         )
     if label:
         if label.startswith("-"):
@@ -445,8 +456,8 @@ def _run(args: argparse.Namespace) -> Any:
         # One id for this claim, made before the first attempt and printed,
         # so the caller can send the same claim again after no answer.
         request_id = args.request_id or uuid.uuid4().hex
-        return {
-            "claimed": queue.claim(
+        try:
+            claimed = queue.claim(
                 machine=args.machine,
                 person=args.person,
                 encoder_version=_encoder_version(args.encoder_version),
@@ -454,9 +465,16 @@ def _run(args: argparse.Namespace) -> Any:
                 package=args.package,
                 lease_seconds=args.lease_seconds,
                 request_id=request_id,
-            ),
-            "request_id": request_id,
-        }
+            )
+        except (GitHubApiError, GitHubUnknownResult) as error:
+            if args.request_id:
+                raise
+            # The claim may have been written. The caller needs the id.
+            raise QueueError(
+                f"{error}. The claim may be applied: send it again with "
+                f"--request-id {request_id}"
+            ) from None
+        return {"claimed": claimed, "request_id": request_id}
     if command == "heartbeat":
         return {
             "leases": queue.heartbeat(

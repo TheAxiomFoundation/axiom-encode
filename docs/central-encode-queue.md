@@ -55,7 +55,8 @@ Rules:
 - **A unit has at most one live lease in the whole queue.** A live lease in
   the ledger of any package (also a paused one) blocks the claim of that unit
   in every package. See "Membership is derived" for a unit that moves to
-  another package.
+  another package. For this, a claim and a report by a person read the
+  ledger of every package; one damaged ledger refuses them all.
 - `heartbeat` answers per lease. A lost lease does not stop the extension of
   the valid ones.
 - A unit is never ready for an encoder version that it was refused under.
@@ -75,8 +76,10 @@ A worker that got no answer (a timeout) sends the same request again:
   leases are held. It never reserves a second set. The units are found in
   every package, also when their package is paused by then.
 - A claim with no request id gets one that is made once, before the first
-  attempt, and is printed as `request_id` in the answer. The retries inside
-  one call use that one id, so a write that lands late is found. A caller
+  attempt, and is printed as `request_id` in the answer. When the claim
+  gets no answer from GitHub, the refusal on stderr names the id. The
+  retries inside one call use that one id, so a write that lands late is
+  found. A caller
   that can send a claim again (every runner) must pass its own id, or send
   the printed one.
 - `report` and `release`: the same call after it was applied gets the same
@@ -238,6 +241,10 @@ Units are ranked: money or percent amounts first, then computation parts
   in the new package with the state and the owner of the lease
   (`lease_package` names the ledger), and once in `active`. The owner sees
   `"superseded": true`, stops and releases; its result is not recorded.
+- A superseded lease is never extended by `heartbeat`. It ends at the time
+  it has, also when its owner does not stop. After it expired and the unit
+  was claimed in another package, the old owner's `heartbeat` and `report`
+  are refused with "Stop this unit".
 - **A build never goes back in RuleSpec history.** `--rulespec` must be a git
   checkout. The build records its commit (`inputs.rulespec_ref`);
   `--rulespec-ref`, if given, must name that same commit. When the previous
@@ -245,7 +252,15 @@ Units are ranked: money or percent amounts first, then computation parts
   descendant. A checkout that is behind, on another line of history, or
   that cannot be compared (a shallow clone, a commit that is not in the
   checkout) is refused, because a stale checkout would put landed units back
-  as `ready`. There is no override.
+  as `ready`. There is no override. The checkout must be the root of the
+  repository with no changed tracked file, because the build reads the
+  working tree. A sparse checkout is not detected: do not use one.
+- **Build only from RuleSpec main.** A build from a commit that never reaches
+  main (a local or unmerged commit) is accepted when it descends from the
+  previous commit, and every later build from main is then refused. The only
+  recovery is an edit by hand of `inputs.rulespec_ref` in
+  `units/<package>.json` on the queue branch, by a person who checked the
+  membership.
 - A package with no in-scope document in the pinned corpus is blocked, and
   the build writes what unblocks it.
 - A unit that landed on main is not a member of the next build, and its

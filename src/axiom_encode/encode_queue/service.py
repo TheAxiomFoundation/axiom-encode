@@ -659,6 +659,8 @@ class EncodeQueue:
         exception: a build removes the expired lease of a unit that left
         the package (it landed on main, or it moved to another package);
         that result has no place in the queue and the report is refused.
+        An expired lease is also gone when the unit has a live lease in the
+        ledger of another package.
         """
 
         model.check_citation(citation)
@@ -675,6 +677,14 @@ class EncodeQueue:
             )
         if entry["owner"] != owner:
             raise QueueError(f"lease {lease_id} on {citation} has another owner")
+        if not model.lease_is_live(entry, work.now) and (
+            citation in EncodeQueue._live_leases(work)
+        ):
+            # The unit moved to another package and was claimed there.
+            raise QueueError(
+                f"lease {lease_id} on {citation} is gone: the lease expired and "
+                "the unit was claimed again in another package. Stop this unit."
+            )
         return ledger, entry
 
     def heartbeat(
@@ -691,7 +701,9 @@ class EncodeQueue:
         when another lease of the call is lost:
         ``{"ok": true, "lease_expires_at": ..., "superseded": false}`` or
         ``{"ok": false, "error": ...}``. ``superseded`` means the unit left
-        the queue (for example it landed on main): stop it and release it.
+        the queue (for example it landed on main) or moved to another
+        package: stop it and release it. A superseded lease is never
+        extended; it runs to the end it has.
         With ``encoding`` the units move from reserved to encoding.
         """
 
@@ -724,8 +736,10 @@ class EncodeQueue:
                 model.parse_time(entry["lease_expires_at"]) - now
             ).total_seconds()
             flip = encoding and entry["state"] != model.ENCODING
+            # A superseded lease is never extended: its owner must stop, and
+            # a worker that does not stop cannot hold the unit for ever.
             # A lease with more than half its time left is not rewritten.
-            if flip or remaining < seconds / 2:
+            if not entry.get("superseded") and (flip or remaining < seconds / 2):
                 if flip:
                     entry["state"] = model.ENCODING
                 entry["heartbeat_at"] = model.format_time(now)
