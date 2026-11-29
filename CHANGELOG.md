@@ -1,3 +1,9 @@
+## 0.2.2405
+
+- Resolve flat Federal Register Roman proof ancestry (#2365)
+- Refuse Python startup carriers the signing supervisor missed (#2370)
+- Record Max's acceptance of the sign-first promotion order (#2373)
+
 ## 0.2.2404
 
 - Let a promotion dispatch require a published, hash-bound review record of every unit (switched off, #2319) (#2362)
