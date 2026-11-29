@@ -217,10 +217,13 @@ def overlay_fixture(tmp_path):
     target = tmp_path / "reference.yaml"
     target.write_bytes(rule_patch)
     target.with_suffix(".test.yaml").write_bytes(tests_patch)
+    # Reviewed postimages are the overlay's full-dump bytes, the same bytes
+    # reconstruct_postimage writes.
     _overlay_validation_retry_candidate(
         target,
         artifact_root=tmp_path,
         candidate=ValidationRetryCandidate(seed.decode(), tests.decode()),
+        keep_generated_text=False,
     )
     expected = (target.read_bytes(), target.with_suffix(".test.yaml").read_bytes())
     value = manifest()
@@ -967,6 +970,7 @@ def test_actual_signed_guard_verifies_reconstruction_and_rejects_signed_wrong_po
         output,
         artifact_root=work,
         candidate=ValidationRetryCandidate(seed.decode(), tests.decode()),
+        keep_generated_text=False,
     )
     post = output.read_bytes(), output.with_suffix(".test.yaml").read_bytes()
     value["changes"]["top_level"] = ["module"]
