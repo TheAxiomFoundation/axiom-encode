@@ -1322,7 +1322,7 @@ def test_design_names_the_enforcing_runner_as_its_own_change_before_step_4():
     assert "snapshot" in row  # the page-number sweep is fixed there
     flat = " ".join(doc.split())
     start = flat.index("4. **M** Add the guard's check")
-    step = flat[start : flat.index("5. Run the current-order canary")]
+    step = flat[start : flat.index("5. The canary on the order before #2301")]
     assert "change 3b" in step and "precondition" in step.lower()
     assert "WARNING" in step
     assert f"`{runner.SHADOW_CHECK_NAME}`" in step
@@ -1659,7 +1659,7 @@ def test_a_paged_check_listing_that_does_not_add_up_fails_closed(count, changes)
 # text with runs of white space collapsed. This pins the wording of the
 # precondition; it is not evidence that any mechanism closes the boundary.
 STEP_1_START = "1. **M** Hard precondition"
-STEP_1_END = "2. Merge changes 1-4"
+STEP_1_END = "2. **M** Once enabling the v6 reader is authorized"
 STEP_1_REQUIRED = {
     "hold: before the key is stored or the runner enabled, shadow included": [
         "before anyone stores the App key",

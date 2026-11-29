@@ -20,6 +20,124 @@ and immutable comparison files must agree exactly with that delta; truncated or
 contradictory evidence fails closed. Later live revalidation checks mutable
 authorization against the provisioned receipt, not repeated immutable queries.
 
+## Candidate requirements: the source pin
+
+A promotion signs the candidate bytes as they are; it does not stamp them. So
+the candidate primary must already be bound to its source:
+
+```yaml
+module:
+  source_verification:
+    corpus_citation_path: <the promotion citation>
+    source_sha256: <SHA-256 of the resolver's stored source body>
+```
+
+Signing run 45328443323 failed after its approval because the candidate had
+only `corpus_citation_path`. Three checks now refuse such a candidate. Only
+the first runs before the `production-signing` environment approval:
+
+1. **Before the environment approval**, in the unprotected `attempt_budget`
+   job: `scripts/check_candidate_source_pin.py` reads the candidate primary at
+   the exact `rulespec_ref` and refuses a promotion dispatch whose primary does
+   not name the citation and carry a 64-character lowercase hex
+   `source_sha256`. It fails closed, also when GitHub cannot be read; the
+   attempt budget treats the run as neutral. Other dispatches pass untouched.
+2. **At admission** (`verify_reviewed_pr`, under both admission bases): the
+   same read of the primary bytes that the admission binds. Admission runs in
+   the protected `encode` job, so after the environment approval; it is the
+   same check a second time, on the bytes the admission record names. The
+   refusal names the command below.
+3. **In the protected job**, unchanged: the module is parsed and the pin is
+   compared with the resolver's attestation for the pinned corpus. Only this
+   check proves that the pin is the right one for that corpus.
+
+Checks 1 and 2 are a strict line read without a YAML parser and without the
+corpus. The rule is positive: every top-level line is a plain `name:` key or
+a list item and `module:` occurs once; every key directly under `module` is a
+plain `name:` key and `source_verification:` occurs once; every entry of the
+block is one `name: value` line with a one-line plain or quoted value. Through
+the end of the `module` block the reader follows block scalars and quoted or
+plain scalars that continue over lines, so text inside them is not read as a
+key. It refuses every other shape: a quoted, tagged, anchored or complex key,
+a merge key, an alias, flow style on these mappings, tab indentation, a
+document marker (also a leading `---`), a comment on the `module:` or
+`source_verification:` line, an unquoted value that a YAML reader could take
+for a number. They cannot admit anything: a candidate that passes them still
+has to pass check 3.
+
+The binder and the command use the same reader as their last step. A module
+that carries the right values for a YAML parser but is not in the plain block
+form is refused as `not_plain_form`; it is never reported as bound. So "the
+command says bound" implies "admission reads the same pin".
+
+### Where the pin comes from
+
+- `encode` without `--apply` binds the candidate before deterministic
+  validation and before the reviewers, so the validated, reviewed and
+  promotable bytes are the same bytes. The binder inserts or replaces only the
+  two lines (it creates the block when the module has none) and keeps every
+  other byte; it never re-dumps the YAML. A candidate that cannot be bound is
+  not clean: the try fails with the `source-binding/unbound` issue, and the
+  outcome records `source_binding: unbound` (status `source_unbound`).
+- `encode --apply` keeps its own stamp, unchanged.
+- An existing candidate is bound with the command below.
+
+### Bind an existing candidate
+
+```bash
+uv run axiom-encode bind-source-verification \
+  --repo ../rulespec-us \
+  --citation us-az/manual/des/faa5/dependent-care-expense/block-5 \
+  --corpus-path ../axiom-corpus \
+  --expect-source-sha256 <source_sha256 of the encode run's source attestation>
+```
+
+Run it in a checkout of the candidate branch. It resolves the attestation with
+the resolver and the corpus pin of that checkout, as the promotion does, and
+edits only the module at the citation's canonical path. It prints the module
+path, the corpus release, the attested `source_sha256`, the SHA-256 of the
+file before and after, and the changed line (`diff=+    source_sha256: ...`).
+`--check` writes nothing and exits 1 when the module is not bound. The command
+calls no model, writes nothing to the network and signs nothing; commit and
+push the change yourself. Outside the protected runtime, pass the public trust
+roots as for a verification-only local encode (`--corpus-release-public-key`,
+`--apply-public-key`, `--eval-public-key`).
+
+**The pin attests the corpus the checkout pins now, not the corpus of the
+encode.** A candidate that was encoded at one corpus release, on a branch that
+later took a `main` with another release whose source body changed, would get
+the new body's digest and pass the protected check, although it was encoded
+from the old text. `--expect-source-sha256` closes this: give it the
+`source_sha256` that the encode run recorded (the `source_attestation` in the
+run's `source-metadata.json` or context manifest, or the value in the
+candidate PR). The command refuses with `status=refused:source_changed` unless
+the checkout's corpus still attests exactly that body. Use it for every repair
+of an existing candidate. Without it the command still works, and prints a
+`warning=` line that names the corpus release; compare the printed
+`attested_source_sha256` with the run record yourself before you push. If they
+differ, encode the candidate again; do not re-pin it.
+
+It refuses, and writes nothing, when:
+
+- the source changed since the encode (`status=refused:source_changed`);
+- the module names another source: a `corpus_citation_path` that the
+  attestation does not bind, or a `source_sha256` that differs from the
+  attested one (`status=refused:conflict`). A different pin is never
+  overwritten; decide first which source the candidate was encoded from;
+- the block is in a shape the minimal edit does not handle: flow style, an
+  anchor or alias, a merge key, a duplicate key, a multi-line value, a line
+  break other than LF or CRLF (`status=refused:unsupported_shape`; the message
+  names the shape);
+- the values are right but the file is not in the plain block form that the
+  promotion lane reads (`status=refused:not_plain_form`; the message names the
+  reason, for example a leading `---`). Rewrite the block by hand in the plain
+  block form.
+
+A wrong checkout, corpus path or citation ends with `status=error`, one
+`error=` line and exit status 2.
+
+A bound candidate has a new head, so its PR needs a new dispatch on that head.
+
 ## Admission basis
 
 `OWNER_APPROVAL_REQUIRED` in `src/axiom_encode/reviewed_pr_admission.py` decides
@@ -68,7 +186,9 @@ What this lane does not enforce, before or after the change: the model
 reviewer and the oracle comparison. Promotion validates with reviewers skipped
 and oracles off, and RuleSpec CI validates with `--skip-reviewers`. A reviewer
 verdict or an oracle result exists only if the local encode that produced the
-candidate ran them, and the lane does not check that it did.
+candidate ran them, and the lane does not check that it did. A dispatch can
+require a published, hash-bound review record for each unit; see "Review
+record" for that switch and its limits.
 
 ### What the remaining controls do not prove
 
@@ -174,13 +294,643 @@ so this adds no workflow-dispatch input beyond GitHub's current 25-input limit:
 }
 ```
 
-The number above is illustrative, not an admission. All remaining generation,
+The number above is illustrative, not an admission. The candidate primary must
+carry its source pin (see "Candidate requirements" above), or the dispatch is
+refused before the approval. All remaining generation,
 repair, import, legacy and queue inputs must be empty. Production-signing approval
 still applies. A moved candidate or main base requires a new dispatch on the new
 head; an API error requires investigating the API state, not disabling the checks.
 
 The signed RuleSpec PR still requires green exact-head CI before merge. This
 feature does not automatically merge it.
+
+## Several units in one candidate
+
+**Switched on for the hosted canary.** `MULTI_UNIT_PROMOTION_ENABLED` in
+`src/axiom_encode/reviewed_pr_admission.py` is `True`. While it is not exactly
+`True`, everything in this section is refused and every single-unit read,
+record and error is the same as before the switch existed. The switch is a
+constant on encoder main, read at call time. There is no environment variable,
+CLI flag, dispatch input or repository setting, and a change to it needs a
+code-owner review.
+
+The switch is on before the canary has run, because the canary cannot run in
+any other way (see "The hosted canary"). Until the canary has passed, the
+batch form is for the canary batches only. Nothing dispatches a batch by
+itself: a run is a batch only when an enrolled owner's dispatch names `units`.
+A dispatch without `units` is a single-unit promotion and reads, records and
+refuses exactly as before.
+
+Why: per-unit owner approval is gone (#2301). The limit that remains is
+RuleSpec CI: one head takes 3 to 4 hours, and each landing needs the newest
+`main`. With one unit per candidate, each unit pays for one CI run and one
+merge. With the switch on, one candidate pull request carries several new
+units, and they share one signing run, one CI run and one merge.
+
+### Rules
+
+With the switch on, a dispatch that names its units (below) admits a candidate
+whose change set is exactly `k` units, `1 <= k <= MAX_PROMOTION_UNITS`:
+
+- Each unit is a complete pair: its new primary and its new companion. A unit
+  without its companion, or a companion without its primary, is refused.
+- Every path is new on `main` and has status `added`.
+- No other file is changed, added, deleted or renamed. The one exception is the
+  derived reverse index (`.axiom/index/provisions_to_rules.json`), which is
+  permitted as for a single unit. It is one file for the repository, not one
+  per unit.
+- No primary and no citation is named twice, so no path belongs to two units.
+- Every unit is checked as the selector of a single-unit promotion is
+  (country, canonical path, primary YAML).
+- Every other rule of this lane is unchanged and is checked once for the
+  batch: exact head, base `main` at its current head, same repository, the
+  live central signing run, the admission basis (enrolled owner dispatch, or
+  owner approval), the veto, and the complete tree delta.
+
+A dispatch without a unit list is a single-unit promotion. It refuses a
+candidate that holds a second unit, with the error it gave before
+(`candidate PR changes files outside its new module scope`), with the switch
+on or off.
+
+### How the batch is named
+
+The `source_bundle_json` wrapper takes one more optional key, `units`: the
+citation of every unit of the candidate.
+
+```json
+{
+  "schema": "axiom-encode/reviewed-pr-promotion/v1",
+  "rulespec_pr": 2044,
+  "units": ["us/statute/7/2015/a", "us/statute/7/2015/b"],
+  "transaction": { "...": "as for a single unit" }
+}
+```
+
+- The `citation` and `replace_rulespec_path` inputs name one of the units. Any
+  one; they do not order or select anything. The commit message, the lane
+  pull request and the run's artifact name every unit.
+- The preflight maps each citation to its canonical path and writes a batch
+  selector with the units in path order.
+- The admission reads the live change set of the pull request at the exact
+  head and requires it to equal the named units. A list that names fewer units
+  than the candidate holds is refused (the other files belong to no named
+  unit). A list that names more is refused (a named unit is missing). So the
+  input cannot select a part of a candidate.
+- The list is needed because a citation cannot be computed back from a path.
+  The paths are never trusted from the input: they must equal the pull
+  request's own.
+- `units` with one citation is a batch of one. Its record and its manifest
+  equal those of a single-unit promotion of that unit.
+- While the switch is off the wrapper does not know the `units` key: it is
+  refused with the error an unknown key had before
+  (`reviewed PR promotion requires exactly transaction and rulespec_pr`).
+
+### One signing run
+
+`promote-reviewed-candidate` reads the units from the root-provisioned
+admission, not from its arguments, and processes them in path order:
+
+1. Every unit: binding, canonical path, no existing manifest, exact bytes at
+   `HEAD` against the admission record.
+2. No unit may import another unit of the same batch (below).
+3. Every unit: complete-source validation of its exact bytes, the same call as
+   for a single unit, twice: without the files of the other units, then with
+   every unit present (below).
+4. The admission is read live again, once.
+5. Every unit: the signature.
+6. One transaction installs every manifest, then verifies every installed
+   manifest.
+
+The result is one signed manifest per unit, at the unit's own canonical
+manifest path, in the form of a single-unit promotion: the same schema
+(`axiom-encode/applied-rulespec/v5`), tool, fields and signature form. With
+the clock held, each manifest is byte-identical to the manifest that a
+single-unit promotion of that unit writes on the same checkout. One recorded
+value describes the checkout and not the unit:
+`validation_execution.policy_pre_apply` (`pre_apply_content_sha256`,
+`pre_apply_file_count`) is the content of the candidate head, which holds
+every unit of the batch, although each unit is validated without the others
+(below). A verifier reads each manifest by itself and does not recompute that
+value, so it needs no change. The units of one batch share `run_id` and
+`reviewed_rulespec_ref`. The admission record in the runtime attestation is a
+separate form (`axiom-encode/live-reviewed-pr-batch-admission/v1`) with one
+record per unit; each record equals the record of a single-unit admission.
+
+### All or nothing
+
+- A unit that fails step 1, 2 or 3 stops the run before any signature is
+  requested, also for units that already passed.
+- A refused live admission (step 4) stops the run before any signature.
+- A failed signature (step 5) stops the run before any manifest is written.
+  Signatures of earlier units then exist only in the memory of the stopped
+  process.
+- A manifest that fails verification after the install (step 6) removes every
+  manifest of the transaction.
+- An error of one unit names it: `unit <citation> (<path>): <reason>`. This
+  holds for steps 1, 3 and 5 and for the verification of an installed
+  manifest. Three errors are for the whole batch and name no unit: the import
+  refusal (it names the two files), a refused live admission, and a failure of
+  the one install transaction itself (a write error, or a unit file that
+  changed after validation).
+
+A failed batch is repaired in the candidate (fix or remove the unit) and
+dispatched again on the new head. There is no partial result to keep.
+
+### Each unit is validated twice
+
+Validation of a unit runs in a temporary copy of the checkout (the apply
+overlay). A unit of a batch is validated in two passes, and both must pass.
+
+**Pass 1, isolated.** The primary and the companion of every other unit are
+removed from the copy before anything is validated, and so is a directory that
+held nothing else. The tree is the tree of a candidate that holds this unit
+alone. So nothing the unit needs can come from another, still unsigned, unit:
+an import, a companion input or output key, a proof import target, an absolute
+reference in a formula, a relation target, or any other route finds no file,
+and the unit is refused exactly as its single-unit promotion is refused. This
+holds by construction, not by a list of reference kinds.
+
+**Pass 2, batch.** The copy is the whole candidate head: the tree that exists
+after the batch lands. Some checks are stricter when a related module exists
+(a parent that opens an exception list must import an existing child
+exception; same-section term and subsection imports). A unit that is valid
+alone but is refused beside another unit of the batch stops the batch here.
+The error says `with the other units of the batch present`.
+
+The signed manifest records the isolated pass. The second pass is a check
+only.
+
+What the rule guarantees, exactly:
+
+- A batch is signed if and only if every unit passes alone (`main` plus the
+  unit) and every unit passes in the final tree (`main` plus all units).
+- For two units these four verdicts are the four turns of the two possible
+  single-unit landing orders. So a batch of two is signed exactly when the two
+  units could land one at a time in either order.
+- For more units the trees in between (`main` plus some of the units) are not
+  validated. If every check is of one of two kinds, "needs a module to exist"
+  or "is stricter when a module exists", a verdict that passes in the smallest
+  and in the largest tree passes in every tree in between, and the batch is
+  signed exactly when the units could land one at a time in every order. The
+  checks found in review are of these two kinds. This is not proven for every
+  check of the validator.
+- It is stricter than "some landing order exists". A unit that needs another
+  unit of the batch can land after it, one at a time; the batch is refused
+  (pass 1). Promote such units in separate candidates, in order.
+
+Other properties:
+
+- Only the temporary copy is changed. The checkout is never written by this
+  step; the final check that only the manifests changed still holds.
+- It fails closed: a file of another unit that is not a regular file of the
+  copy, or whose path leaves the copy through a link, stops the validation of
+  the unit before any file is removed.
+- A unit that an existing module depends on cannot be part of a batch. The
+  dependent comparison reads a baseline from the checkout, outside the
+  isolation, so such a unit is refused in a batch and must be promoted alone.
+  (A new module with a dependent on `main` is not expected: the dependent
+  would import a module that does not exist.)
+- The cost: a batch of `k` units runs `2k` validations (a batch of one runs
+  one).
+- The record: `metadata.json` of the run carries `promotion_validation`
+  (`axiom-encode/promotion-batch-validation/v1`): the planned passes, and for
+  each unit its `hidden_paths`. It is a plan computed from the unit citations
+  (citation, primary, companion, hidden paths, planned passes), not evidence
+  that the passes ran; the evidence is the run's success and the signed
+  manifests. With `rulespec_base` (the candidate head) the tree
+  of each isolated pass can be rebuilt. The signed manifests are unchanged.
+
+### Imports between units of one batch
+
+Refused early, with a clearer message than the isolation gives. A unit whose
+primary imports another unit of the same batch stops the run before
+validation, and the error names both files. Since each unit is validated
+alone, this check is no longer the only barrier; it tells the operator what to
+do. Promote the imported unit first, then the importer in a later candidate.
+
+The check uses the validator's own import resolver
+(`_resolve_rulespec_import_file_static`). It resolves every import of each
+primary and refuses when the resolved file is the primary or the companion of
+another unit of the batch. So the spelling does not matter: a different case
+of the prefix, an empty or unknown prefix, quotes and surrounding slashes are
+all followed to the file the validator would read. The import items are read
+twice: from the parsed YAML, and as the validator reads the `imports` block
+from the text. The check fails closed: a primary that is not a readable YAML
+mapping, an import item that is not a string (also a mapping-form item), and
+an import that the resolver refuses as unsafe each stop the batch.
+
+### Limits
+
+- `MAX_PROMOTION_UNITS` is 6. The bound is the anonymous GitHub API budget of
+  one signing run: 60 requests an hour for one address, and the signing
+  runtime holds no token. One admission of `k` units reads `11 + 2k` times; a
+  revalidation reads 4 times. One run admits twice (preflight and root
+  provisioner) and revalidates three times:
+  `2 x (11 + 2k) + 3 x 4 = 34 + 4k <= 60`, so `k <= 6` (58 reads). A
+  single-unit run costs 38. Ten units need 74 reads: that needs fewer or
+  authenticated reads first, in a reviewed change. A run that requires
+  review records ("Review record") reads once more: `35 + 4k`, 59 for 6
+  units.
+- The budget is per address and per hour. A second dispatch from the same
+  address in the same hour can exhaust it; the run then fails closed.
+- The selector file is at most 4096 bytes (the root provisioner's bound). A
+  batch whose selector is larger is refused.
+- Other bounds are far away: 100 changed files in one page of the pull request
+  (a batch of 6 has 12 or 13), 1,024 files in one install transaction.
+
+### What one batch costs
+
+| | One unit per candidate, `k` units | One batch of `k` units |
+|---|---|---|
+| Dispatches | `k` | 1 |
+| `production-signing` approvals | `k` | 1 |
+| Signing runs | `k` | 1 (validation time grows with `k`) |
+| RuleSpec CI runs on a signed head | `k` | 1 |
+| Merges, each on the newest `main` | `k` | 1 |
+
+### The hosted canary
+
+The switch went on with items 3 to 5 below open. This section is the state of
+this document's commit; the canary's result is added here when it has run.
+
+**Why the switch is on first.** A signing run can only be a run of `main`:
+
+- both jobs of `targeted-signed-reencode.yml` run only when `github.ref` is
+  `refs/heads/main`;
+- the `production-signing` environment has one deployment branch policy,
+  `main` (read from the environment's settings);
+- the admission refuses a run whose `head_branch` is not `main`;
+- the signer is started with this workflow at `refs/heads/main` as its only
+  allowed workflow ref.
+
+So a batch cannot be tried from another branch, and the switch has no other
+form than the constant on `main`. The canary is therefore run on `main` with
+the switch on. What limits the exposure in that window: a batch needs a
+dispatch by an enrolled owner that names `units`, the `production-signing`
+approval, and every check of this section; a signed batch is still only a
+pull request in the RuleSpec repository, which needs green CI on the signed
+head and a merge.
+
+**The three batches.** All units are encoder output, unedited.
+
+1. A batch of two or three units that must be **signed**: one run, one signed
+   manifest per unit, one lane pull request that names every unit, green
+   RuleSpec CI on the signed head.
+2. A batch that must be **refused because a unit names another unit** of the
+   batch. With an import, the refusal is the early one and names both files.
+   Nothing is signed.
+3. A batch that must be **refused in pass 2**: every unit is valid alone, and
+   one is refused beside another (for example two sibling modules that export
+   the same rule name, or a parent that opens an exception list beside its
+   child exception). The error says `with the other units of the batch
+   present`. Nothing is signed.
+
+**Pass.** Batch 1 is signed and its lane pull request is green; batches 2 and
+3 fail in the promotion step with the stated error, request no signature and
+open no pull request; and a single-unit promotion dispatched in the same
+window behaves as before.
+
+**Stop rule and rollback.** If a batch that must be refused is signed, or
+batch 1 is refused for a reason that is not in the candidate, or a manifest
+of a batch does not verify in RuleSpec CI: dispatch no further batch, close
+the lane pull request of that run without merging, and set
+`MULTI_UNIT_PROMOTION_ENABLED` back to `False` in a reviewed change (the
+constant, the first paragraph of this section, the one test that pins the
+shipped value). A run started while the switch was on can be re-run by the
+owner who dispatched it after the switch is off again (see "Known limit" under
+"Admission basis"); look at the recent runs of the workflow after a rollback.
+
+**State of the review's items.** Each item was named as necessary before the
+switch goes on; items 3 to 5 are open while the canary runs.
+
+1. **No unit passes because of another unit, and no unit is refused beside
+   another.** Done: each unit is validated twice ("Each unit is validated
+   twice"). The import refusal through the real resolver is the early
+   message. Proven on the staging code with the real overlay and a probe
+   validator; the engine itself was not run (items 3 and 4).
+2. **Workflow packaging.** Done in `targeted-signed-reencode.yml`. For a run
+   that names its units, the packaging step expects one changed manifest per
+   unit at the unit's canonical position and nothing else: a manifest of an
+   unnamed unit, a missing manifest, a deleted manifest, or a manifest whose
+   citation is not its unit's fails the run. Every unit gets the tool and
+   exact-ref check and the check that its manifest covers exactly its own
+   pair. `apply-manifests.json` lists every manifest in path order. The unit
+   of the `citation` input keeps `context-manifest.json`; each other unit
+   gets `promotion-unit-NN-context-manifest.json`. The one commit, the title
+   and body of the lane pull request and `metadata.json` (`promotion_units`)
+   name every unit. A run without a unit list packages as before; it still
+   ignores a manifest of another citation. Tested by running the workflow's
+   embedded code; not yet run on a hosted runner (item 3).
+3. **A hosted canary** on real candidates: the first run with the real
+   engine. **Open.** No hosted run of a batch has been made.
+4. **The engine reads only the overlay.** **Open.** Confirm with the real
+   engine that it reads no path outside the validation overlay and the
+   closure snapshot. The two passes control the tree that the engine is
+   given, not what the engine opens. Batch 2 shows this only if its unit
+   reaches the other unit by a route the early import refusal does not read
+   (a companion key, a proof import target, a formula reference, a relation
+   target); a batch refused by the early import message does not reach the
+   engine.
+5. **The derived index.** **Open.** Decide whether its content must reflect
+   exactly the `k` units. Today nothing in this lane checks the content of
+   the index, for a batch as for a single unit.
+
+### What is not built
+
+- Nothing dispatches a batch automatically, nothing merges it, and there is no
+  evidence gate for an oracle result in this lane. For the reviewer verdict a
+  dispatch can require a published record per unit ("Review record"); that is
+  a hash-bound record, not proof that a model reviewed.
+- A limit above 6 units (see "Limits").
+
+## Review record
+
+**Switched off unless a dispatch asks for it.** A promotion dispatch whose
+wrapper carries `"require_review_record": true` is signed only when the body of
+the candidate pull request holds, for every unit, one review record with the
+status `passed` that is bound to the exact bytes the run signs. Without the key
+no pull request body is read, the supervised command is the command it was,
+and the run artifact is unchanged. The switch is in the dispatch input. There is no
+repository variable, environment variable or setting for it.
+
+**Every run says which it was.** An auditor does not have to infer "not
+enforced" from a missing section:
+
+- the run summary has the line `Review record required: yes` or `Review
+  record required: no` (step `Decide the review record switch`, in every run);
+- the lane pull request body has the same line; with `yes` it is the first
+  line of the `Review record` section, which also gives each record's status,
+  the two file hashes and the SHA-256 of the body that was read;
+- the dispatch record (`dispatch-record.json`) has `review_record_required`:
+  `true`, `false`, or `null` when the source input cannot be read or the key
+  has another value than `true` (the run then refuses). The dispatch record
+  keeps `source_bundle_json` itself only as present or absent.
+
+The key is in the wrapper and not a workflow input because the workflow has 25
+dispatch inputs and GitHub refuses a 26th.
+
+```json
+{
+  "schema": "axiom-encode/reviewed-pr-promotion/v1",
+  "rulespec_pr": 2044,
+  "require_review_record": true,
+  "transaction": { "...": "as before" }
+}
+```
+
+The value must be exactly `true`. `false`, a string or a number is refused: a
+dispatch that names the key and means "off" is a mistake, not a default.
+
+### What is reviewed, and where
+
+The generalist reviewer runs on the machine that encoded the candidate, on the
+local subscription. The hosted signing runner has no reviewer CLI and holds no
+model credential; this does not change. `promote-reviewed-candidate
+--require-review` (which runs a reviewer inside the promotion) stays off in the
+hosted workflow.
+
+The encoder runs one model reviewer on a candidate: the generalist reviewer.
+The four named reviewers (RuleSpec, formula, parameter, integration) belong to
+`axiom-encode validate`, not to an encode, so a record lists one reviewer. The
+`reviewers` field is a list, so a record with more reviewers is a later schema
+version, not a different shape.
+
+### The record
+
+`axiom-encode/candidate-review-record/v1`, one per unit:
+
+| Field | Content |
+|---|---|
+| `citation`, `rulespec_path` | The unit |
+| `reviewed.rulespec_sha256`, `reviewed.companion_sha256` | SHA-256 of the module and of the companion as reviewed |
+| `reviewed.commit` | The candidate commit that was reviewed (information; the hashes bind) |
+| `encoder.version`, `encoder.commit` | The encoder that ran the review |
+| `status` | `passed`, `partial`, `failed`, `unavailable`, `skipped` (the status of the v2 record), or `error` |
+| `error` | Why an attempt gave no usable record; a text for the status `error`, else `null` |
+| `calls[]` | Every reviewer call that was made, in order: `index`, `total`, `status` (`passed`, `failed`, `error`), `score`, `prompt_sha256` (the digest of the exact prompt, so of everything that call was shown) |
+| `raw_output_sha256` | SHA-256 of the raw reviewer output, which `create` writes beside the record |
+| `reviewers[]` | `name`, `backend`, `model`, `prompt_sha256`, `status`, `score` |
+| `findings[]` | `reviewer`, `severity` (`blocking` or `non_blocking`), `text`, `truncated`, `review_call` (`index` and `total` of the call of a chunked review, else `null`) |
+| `findings_sha256` | SHA-256 of the canonical one-line JSON of `findings` |
+| `generalist_review` | The complete `axiom-encode/generalist-review/v2` record (#2229): verdict, digests, coverage of every reviewer call |
+| `run.id`, `run.attempt` | The local run, and which review of this unit this is |
+| `created_at` | UTC time of the review |
+
+The status, the reviewer, the prompt digest and the score are copies of the
+embedded v2 record, and a reader refuses a record in which they differ. The v2
+record already existed; it holds no reviewer prose by design, because it can
+enter a signed manifest. The findings text is new here. This record is never
+placed in a signed manifest.
+
+**Severity.** The reviewer returns blocking and non-blocking issues, and the
+pipeline hands them on as text only, with two marks that it writes in one
+place (`non_blocking_issue_text`, `review_call_issue_text` in
+`harness/validator_pipeline.py`): an optional `[review call N of M] ` of a
+chunked review, then an optional `[non-blocking] `. The record reads exactly
+that grammar. The call becomes `review_call` and is not part of the text.
+Every text without the exact non-blocking mark is `blocking`, also a text in
+an unknown form: nothing unknown becomes non-blocking.
+
+**Chunked reviews.** A candidate that does not fit one call (module over
+6,000, companion over 3,000 or source over 4,000 characters) is reviewed in
+several calls. `calls` lists each one. Whether the calls showed every byte is
+the statement of the embedded v2 record (`coverage`, `files[].complete`),
+which is reused, not repeated: a review that did not show every byte of both
+files and of the source is `partial` there and so here, never `passed`. A
+`passed` record must also list every planned call as made and passed, in
+order, with prompt digests that give the prompt digest of the review.
+
+**An attempt always leaves a record.** Once `create` has read the two files
+of the unit, it writes the record file whatever happens: `passed`; a review
+that did not pass; and `error`, with the reason, when the source could not be
+resolved, the reviewer crashed, or the result could not be recorded (for
+example a passed review with a finding outside the grammar, which stays
+blocking). It writes the raw reviewer output to `<record file>.raw.txt`. The
+exit status is 0 only for `passed`. A record that is not `passed` is
+evidence and can be rendered and published like any other; the signing run
+admits only `passed`.
+
+A finding text is cut at 1,000 characters (`--max-finding-chars`, at most
+4,000) and marked `truncated`. A review with more than 64 findings is refused,
+not shortened.
+
+### Commands
+
+```bash
+# 1. Review the committed candidate unit and write its record (one reviewer call).
+uv run axiom-encode review-record create \
+  --repo ../rulespec-us --citation <citation> --corpus-path ../axiom-corpus \
+  --out records/<unit>.json --run-id local:<encoding_runs id> --attempt 1 \
+  --corpus-release-public-key <key> --apply-public-key <key> --eval-public-key <key>
+
+# 2. Render the block for the candidate pull request body (repeat --record-file per unit).
+uv run axiom-encode review-record render --record-file records/<unit>.json
+
+# 3. Check a body or record files as the signing run does.
+uv run axiom-encode review-record verify \
+  --repo ../rulespec-us --citation <citation> --body-file body.md
+```
+
+`create` reviews the bytes committed at `HEAD` of the checkout and refuses a
+working file that differs from them. It gives the reviewer the source text
+that the promotion gives its reviewer (the body of the cited source unit),
+through the same reviewer code and prompt as `--require-review`. It writes the
+record also when the review does not pass or the attempt fails, and exits 1
+then. It signs nothing and changes no file of the checkout. The three public keys are those of a
+verification-only local encode; without them the reviewer gets the scrubbed
+environment of a protected run, which is not made for a subscription CLI.
+
+`render` writes one block per record. The block starts and ends with a marker
+line, holds a readable part (status, hashes, reviewer, every finding with its
+mark) and ends with one fenced `json` block that carries the record on one
+line.
+
+**The JSON is the record; the readable part must equal it.** A reader parses
+the JSON, renders it again, and refuses the body unless the block is exactly
+that rendering, character for character. So the text a person reads cannot
+say something else than the record a program checks. A finding is shown as
+one code span: GitHub makes no mention, link, issue reference, markup or HTML
+inside it. A backtick in the text is shown as `'` and an HTML comment opener
+is respelled in the readable part only; the JSON keeps the exact text. A run
+id may hold letters, digits, `.`, `_`, `:` and `-` only (at most 100).
+
+A block is accepted only at the top level of the body: the two marker lines
+exactly, with no other character on the line (also no leading space or
+no-break space), not inside a code fence, not inside a `<details>` element,
+not quoted. Anything else refuses the whole body.
+
+The record travels in the pull request **body**. A comment is not read: every
+GitHub account can comment on a public repository, and a second read costs
+anonymous API budget. A body holds 65,536 characters; `render` refuses above
+60,000 and names `--max-finding-chars`.
+
+### What the signing run does
+
+1. **Before the supervisor is provisioned** (step `Read candidate review
+   records`, in the protected `encode` job, so after the environment
+   approval): one anonymous read of the candidate pull request. The response
+   carries the head commit and the body together; the body is used only when
+   the head is the dispatched `rulespec_ref`. The body is read once. Its
+   SHA-256 goes into the run summary. The step refuses the run unless every
+   unit has an admitting record for the files committed at the checked-out
+   head.
+2. **In the supervised command** (`promote-reviewed-candidate
+   --require-review-record <file>`): the command reads the document that step
+   1 wrote, never GitHub. It recomputes the SHA-256 of the module and of the
+   companion from the bytes it read at the reviewed `HEAD`, which are the
+   bytes its manifest signs, and checks the records before validation and
+   again immediately before the first signature.
+3. **After signing**: the lane pull request body gets a `Review record`
+   section (candidate pull request, head, body SHA-256, signing run and
+   attempt, each record in full; status and hashes only when the records do
+   not fit). The text is written by the token-free step that prepares the
+   lane branch; the step that holds the repository token reads it as a file
+   and runs no command on it. The run artifact gets `candidate-review-records.json` (what was
+   read), `candidate-review-records.md` and `candidate-pull-request-body.md`.
+
+A unit is admitted when exactly one record names it and that record:
+
+- is well formed, with an embedded v2 record that is valid for the two files;
+- has the unit's citation and module path;
+- has the status `passed`;
+- has `reviewed.rulespec_sha256` and `reviewed.companion_sha256` equal to the
+  bytes to be signed;
+- has findings that equal `findings_sha256`;
+- names an encoder version that is not newer than the signing encoder.
+
+What is recorded and **not** checked, stated plainly:
+
+- `reviewed.commit`. It is not compared with the candidate head. A candidate
+  must sit on the newest `main`, so its head changes with every update of the
+  branch while the two files stay the same; a check of the commit would force
+  a new review for each update. The two file hashes bind the review.
+- The source digest. The embedded v2 record names the digest of the source
+  text that the reviewer was shown (`reviewed.source_sha256`). It is not
+  compared with the `source_sha256` pin of the module: the two are digests of
+  different forms of the text (the reviewer's excerpt, the resolver's stored
+  body). The promotion checks the pin against the corpus as before.
+- The prompt digest and the reviewer model. Recorded only; no list of allowed
+  prompts or models exists.
+- A lowest encoder version. This lane has no rule for the encoder version of
+  a candidate and the repository configures no floor, so none is applied to
+  the record. The one rule is "not newer than the signing encoder".
+
+Refused, each with its reason: no record, two records for one unit (also equal
+ones), a status that is not `passed`, a changed module, a changed companion,
+another citation, another path, JSON that cannot be read, a damaged or nested
+block, a marker of another version, a block that is not at the top level, a
+readable part that differs from the JSON, an edited finding, a body read at
+another head, a response that is not the pull request, a failed read. In a
+batch, one unit without an admitting record refuses every unit; nothing is
+signed.
+
+The switch is parsed once, by the step `Decide the review record switch`. The
+reader step runs when that value is `true`, and the step that builds the
+supervised command compares the value with its own parse of the wrapper. When
+they differ the step stops at that comparison, before any command is queued. So spacing or an escape in the key cannot turn the check
+on in one place and off in the other.
+
+The read costs one anonymous API request for the run, not one for each unit.
+With the key, a run of `k` units reads `35 + 4k` times: 39 for one unit, 59
+for six, against GitHub's limit of 60 an hour for one address. Seven units
+are refused by `MAX_PROMOTION_UNITS` before anything is read. A batch of six
+leaves one request: a second dispatch or a re-run from the same address in
+the same hour fails closed, and the refusal names the limit and the count of
+that run. Nothing is cached across runs.
+
+### What the gate guarantees, and what it does not
+
+It guarantees:
+
+1. No unit is signed by such a run without a published review record, bound
+   by hash to the exact module and companion that are signed.
+2. The findings of that record are public before and after the landing: in
+   the candidate pull request, in the lane pull request and in the run
+   artifact, and the readable text equals the record. They are the findings
+   that the record's author published. Whoever can edit the body can replace
+   the record, with its digest, by another well-formed one (see below).
+3. A file that changed after its review is refused.
+4. A second review is visible: the record carries its attempt number, and the
+   run records its own run attempt and the SHA-256 of the body it read.
+
+It does **not** guarantee:
+
+1. **That a model produced the record.** The record is not signed. The pull
+   request author and every account with write access can write or edit a
+   body, and an enrolled owner, who starts the signing run, can write a record
+   by hand. The same holds for an agent session that has an owner's token.
+2. **That the review is right.** A reviewer passes wrong rules and refuses
+   right ones. `passed` is one model's verdict on one reading.
+3. **That the first review passed.** A refused review can be run again until
+   one passes. The attempt number is written by the machine that reviews; it
+   makes an honest rerun visible and does not stop a dishonest one.
+4. **That later dispatches use the switch.** The key is per dispatch. A
+   dispatch without it signs as before.
+5. **Anything at landing.** The signed manifest does not carry the record.
+   RuleSpec CI does not check it.
+
+### Not built
+
+- **Phase 2, the record under the signature (#2319).** The promotion manifest
+  carries the embedded v2 record in the existing `generalist_review` field,
+  and a new `candidate_review_record_sha256` field that binds the published
+  findings, only for a target whose protected base sets `encoder_verifier =
+  "main"` with no hold: the rule that `encode --apply` uses today. The
+  manifest reader refuses a promotion manifest without a `passed` record
+  whose file digests equal `applied_files`, behind a `[workflow_toolchain]`
+  setting of the target. A pinned (older) verifier never sees the field,
+  because it is not written for a pinned target. The signature then states
+  that the signing run verified a passed review record for exactly these
+  bytes. It still does not state that a model produced the record.
+- **Phase 3, a record signed where the review ran.** The local trusted
+  supervisor signs the record with a key that the unprivileged user and the
+  encoder child cannot read, and the signing run verifies it against an
+  enrolled public key. That is evidence that a provisioned supervisor ran the
+  reviewer. A model credential in CI would give the same and was declined.
+- **The operations page.** `encodings.encoding_runs.outcome` (JSONB) is the
+  field for the record, under the key `candidate_review_record`; the page can
+  then show status, score and findings for each unit. Nothing writes it yet.
+- A counter of reviews per unit that the reviewing machine cannot reset.
 
 ## Rollout
 

@@ -160,7 +160,7 @@
     {
       "category": "complete-source-unit:structure",
       "cause": "encoder_output",
-      "fix": "Encode the branch in a rule that cites it (source path or proof excerpt from its own text), or add a precise `module.deferred_outputs` entry for that branch. Descendant citations do not cover a substantive parent chapeau.",
+      "fix": "Encode the branch in a rule that cites it (its rule-level `source:` locator or a proof excerpt from its own text; `corpus_citation_path` stays the unit path), or add a precise `module.deferred_outputs` entry for that branch. Descendant citations do not cover a substantive parent chapeau.",
       "gate": "ci",
       "id": "complete-source-unit:structure/branch-unencoded",
       "requires": "Every operative branch of the authoritative source unit is cited by a rule's `source:` or proof atom, or is listed in `module.deferred_outputs` with a reason that names the exact missing dependency.",
@@ -458,6 +458,18 @@
       "why": "The step publishes verified changes. The encode itself finished; a failure here means no pull request or no signed artifact for this run."
     },
     {
+      "category": "infra:decide-the-review-record-switch",
+      "cause": "infra",
+      "fix": "Read the step's message. A failure here is a runtime or input transport fault, not a refused review record: check that the preflight runtime installed, and dispatch again.",
+      "gate": "workflow",
+      "id": "infra:decide-the-review-record-switch",
+      "requires": "The locked preflight runtime starts and the dispatch inputs are one JSON object. The step then writes `Review record required: yes|no` to the run summary; it reads no pull request and refuses no request by itself.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Decide the review record switch",
+      "title": "The review record switch of the dispatch could not be decided",
+      "why": "The step reads the dispatch inputs before the model runs and refuses a request that it cannot bind to one exact transaction. Nothing was encoded, so the encoder output is not at fault."
+    },
+    {
       "category": "infra:download-authenticated-corpus-export-archive",
       "cause": "infra",
       "fix": "Retry; if the artifact expired, run the corpus export again and dispatch with the new run id.",
@@ -583,7 +595,7 @@
       "fix": "Read the step's log. Correct a checkout or lock mismatch in axiom-encode; retry a package-index or Python download outage. Keep the explicit locked virtualenv interpreter for preflight.",
       "gate": "workflow",
       "id": "infra:install-locked-preflight-runtime",
-      "requires": "The encoder checkout matches `GITHUB_SHA`, and its Python 3.13 preflight environment installs from `uv.lock` with the API extra.",
+      "requires": "The encoder checkout matches the selected versioned encoder commit, and its Python 3.13 preflight environment installs from `uv.lock` with the API extra.",
       "severity": "important",
       "site": ".github/workflows/targeted-signed-reencode.yml:Install locked preflight runtime",
       "title": "The locked preflight runtime installation failed",
@@ -746,6 +758,18 @@
       "why": "The step publishes verified changes. The encode itself finished; a failure here means no pull request or no signed artifact for this run."
     },
     {
+      "category": "infra:read-candidate-review-records",
+      "cause": "infra",
+      "fix": "Read the step's message; it names the unit and the reason. Create the record on the candidate head with `axiom-encode review-record create`, put the output of `review-record render` in the pull request body, check it with `review-record verify`, and dispatch again. If the read itself failed, wait for the anonymous GitHub API limit (60 requests an hour for one address) and dispatch again.",
+      "gate": "workflow",
+      "id": "infra:read-candidate-review-records",
+      "requires": "The dispatch asked for review records (`\"require_review_record\": true`). The candidate pull request can be read at the dispatched `rulespec_ref`, and its body holds, for every unit, exactly one review record block in the rendered form whose status is `passed` and whose citation, module path and SHA-256 of the module and of the companion equal the committed files.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Read candidate review records",
+      "title": "A unit of the promotion has no passed review record for its exact bytes",
+      "why": "The step reads the dispatch inputs before the model runs and refuses a request that it cannot bind to one exact transaction. Nothing was encoded, so the encoder output is not at fault."
+    },
+    {
       "category": "infra:recheck-live-reviewed-pr-authorization-before-publication",
       "cause": "infra",
       "fix": "Get the pull request reviewed again at its current head, then dispatch a new promotion.",
@@ -758,16 +782,28 @@
       "why": "The step publishes verified changes. The encode itself finished; a failure here means no pull request or no signed artifact for this run."
     },
     {
+      "category": "infra:refuse-a-reviewed-candidate-without-a-source-pin",
+      "cause": "infra",
+      "fix": "Run `axiom-encode bind-source-verification` on the candidate branch, push the one-line change and dispatch the new head. If the candidate could not be read, check `rulespec_ref` and `replace_rulespec_path` and dispatch again.",
+      "gate": "workflow",
+      "id": "infra:refuse-a-reviewed-candidate-without-a-source-pin",
+      "requires": "For a reviewed-candidate promotion, the candidate primary at the exact `rulespec_ref` names the promotion citation in `module.source_verification.corpus_citation_path` and carries a 64-character `source_sha256`, in the plain block form.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Refuse a reviewed candidate without a source pin",
+      "title": "The reviewed candidate has no source pin",
+      "why": "A promotion signs the candidate bytes as they are. A primary without the pin would be refused by the protected binding check, after the signing approval."
+    },
+    {
       "category": "infra:refuse-an-encoder-head-that-no-version-bump-covers",
       "cause": "infra",
       "fix": "Wait for the automatic encoder version bump to merge, then dispatch again from the new main head.",
       "gate": "workflow",
       "id": "infra:refuse-an-encoder-head-that-no-version-bump-covers",
-      "requires": "Every encoder change on the dispatched head is at or before the latest automatic version bump.",
+      "requires": "The dispatched head has every encoder change at or before the latest automatic version bump, or the newest versioned main commit is at most 5 merges and 4 hours behind it, every commit between is a merge, and only versioned source outside the signing lane, tests, docs and changelog files differ. `AXIOM_SIGNING_HEAD_ONLY` set to anything but `false` needs the head itself.",
       "severity": "important",
       "site": ".github/workflows/targeted-signed-reencode.yml:Refuse an encoder head that no version bump covers",
       "title": "The encoder head is not covered by a version bump",
-      "why": "The encoder version is assigned after merge. A head with changes that no bump covers would be refused inside the protected job, after the signing approval."
+      "why": "The encoder version is assigned after merge. A run signs from the newest versioned main commit; without one it would be refused inside the protected job, after the signing approval."
     },
     {
       "category": "infra:require-corpus-read-credentials",
@@ -828,6 +864,18 @@
       "site": ".github/workflows/targeted-signed-reencode.yml:Select authenticated signed provision export runs",
       "title": "The provision export runs cannot be selected",
       "why": "Encoding reads source text only from authenticated corpus exports. Nothing was encoded yet, so the encoder output is not at fault."
+    },
+    {
+      "category": "infra:select-the-versioned-encoder-commit",
+      "cause": "infra",
+      "fix": "Wait for the automatic encoder version bump to merge, then dispatch again from the new main head.",
+      "gate": "workflow",
+      "id": "infra:select-the-versioned-encoder-commit",
+      "requires": "The attempt-budget job's commit is one of the 6 newest first-parent commits of the head, and that commit's own selector selects it. A queue run, a re-run, or `AXIOM_SIGNING_HEAD_ONLY` set to anything but `false`, needs the dispatched head itself.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Select the versioned encoder commit",
+      "title": "No versioned encoder commit can sign this run",
+      "why": "The encoder version is assigned after merge. The run executes the newest versioned main commit, so every signed manifest names one versioned encoder state."
     },
     {
       "category": "infra:set-up-go-1-26-1",
@@ -1034,6 +1082,42 @@
       "why": "The step publishes verified changes. The encode itself finished; a failure here means no pull request or no signed artifact for this run."
     },
     {
+      "category": "manifest:generalist-review",
+      "cause": "encoder_output",
+      "fix": "Do not edit a signed manifest. Run encode --apply again so the encoder writes and signs the record itself.",
+      "gate": "manifest",
+      "id": "manifest:generalist-review/binding",
+      "requires": "The record lists exactly the files the manifest applies, each by path and digest; a passed record marks every one of them reviewed in full, with chunk ranges that cover each reviewed text exactly once; a scored record has equal reviewed and applied content digests and marks as reviewed only the reviewed module path and its companion test path.",
+      "severity": "important",
+      "site": "axiom_encode/generalist_review_record.py:generalist_review_record_issues",
+      "title": "Generalist review verdict is not bound to the applied files",
+      "why": "The record is the only statement in a signed manifest about whether a model reviewed the applied module; a wrong record reads as a review."
+    },
+    {
+      "category": "manifest:generalist-review",
+      "cause": "encoder_output",
+      "fix": "Do not edit a signed manifest. Run encode --apply again so the encoder writes and signs the record itself.",
+      "gate": "manifest",
+      "id": "manifest:generalist-review/shape",
+      "requires": "The record has the exact v2 fields, a supported status and reason, and well-formed reviewer, verdict, digest, coverage and file values.",
+      "severity": "important",
+      "site": "axiom_encode/generalist_review_record.py:generalist_review_record_issues",
+      "title": "Generalist review record is malformed",
+      "why": "The record is the only statement in a signed manifest about whether a model reviewed the applied module; a wrong record reads as a review."
+    },
+    {
+      "category": "manifest:generalist-review",
+      "cause": "encoder_output",
+      "fix": "Do not edit a signed manifest. Run encode --apply again so the encoder writes and signs the record itself.",
+      "gate": "manifest",
+      "id": "manifest:generalist-review/verdict",
+      "requires": "A passed, partial or failed status carries the matching verdict, a pass is at or above the threshold, an unscored status carries no verdict, and a required review is passed.",
+      "severity": "important",
+      "site": "axiom_encode/generalist_review_record.py:generalist_review_record_issues",
+      "title": "Generalist review status contradicts its verdict",
+      "why": "The record is the only statement in a signed manifest about whether a model reviewed the applied module; a wrong record reads as a review."
+    },
+    {
       "category": "manifest:reviewed-repair",
       "cause": "encoder_output",
       "fix": "Use the reviewed package registration and its exact binding; do not edit signed artifacts.",
@@ -1106,6 +1190,18 @@
       "why": "A proof atom ties a rule to the exact source words it implements. An excerpt that is not in the cited provision, or not in the rule's own subsection, proves nothing and can hide an invented value or condition."
     },
     {
+      "category": "proof:source-evidence",
+      "cause": "encoder_output",
+      "fix": "In the field that cites the child path (a proof atom's `source.corpus_citation_path` or an interpretation's `module.interpretations[].texts[].corpus_citation_path`), cite the unit's own corpus path instead, and copy a short contiguous verbatim excerpt from that provision. Keep the subsection in the rule's own `source` label.",
+      "gate": "ci",
+      "id": "proof:source-evidence/path-unsliceable",
+      "requires": "Each `corpus_citation_path` that the RuleSpec cites, other than the unit's own path, resolves to one provision in the bound corpus release, including a child path that the resolver slices from its parent provision.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:_citation_slice_failure_issues",
+      "title": "Cited corpus path cannot be sliced from its parent provision",
+      "why": "A proof excerpt or a numeric value can only be checked against text that the resolver can isolate. When it cannot isolate the cited child path, nothing proves the rule, so the candidate is refused; the unit itself still has its source text."
+    },
+    {
       "category": "repair:companion-preservation",
       "cause": "encoder_output",
       "fix": "Preserve every original companion case and assertion, then regenerate and verify the signed repair with its exact seed hashes.",
@@ -1116,6 +1212,18 @@
       "site": "axiom_encode/cli.py:cmd_guard_generated",
       "title": "The repair must retain the authenticated companion contract",
       "why": "A proof repair must not silently weaken the reviewed calculation coverage."
+    },
+    {
+      "category": "source-binding",
+      "cause": "encoder_output",
+      "fix": "Write `module.source_verification` as a plain block mapping with the one line `corpus_citation_path: <the requested citation path>`. Leave `source_sha256` out: the encoder writes it. Do not use flow style, anchors, tags, merge keys, quoted keys or a multi-line value there, and no `---` line. For an existing candidate run `axiom-encode bind-source-verification`.",
+      "gate": "ci",
+      "id": "source-binding/unbound",
+      "requires": "`module.source_verification` is a plain block mapping whose `corpus_citation_path` and `source_sha256` are the resolver's attested values, or a module the encoder can bind by inserting those two lines.",
+      "severity": "important",
+      "site": "axiom_encode/harness/evals.py:_bind_generated_source_verification",
+      "title": "Generated RuleSpec is not bound to its resolver-attested source",
+      "why": "A candidate is promoted and signed as the bytes it is. Without the attested source pin the protected binding check refuses it, after the signing approval, and a pin that names another source would bind the rule to text it was not encoded from."
     },
     {
       "category": "tests:scoped-execution",
@@ -1190,6 +1298,6 @@
       "why": "A verifier switch may restate observed failures, but it cannot grant new waiver authority or change the policy bytes covered by that authority."
     }
   ],
-  "registry_sha256": "38ab8170e8620b3b10892560880b507fc7fbf532adb4c8737603daf09ec2f7a0",
+  "registry_sha256": "eca8c128714ed3271f14e8f525603ec8edcef44a706f5a059265a7714c97ae1b",
   "schema": "axiom-encode/check-registry/v1"
 }
