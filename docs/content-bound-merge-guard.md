@@ -463,7 +463,7 @@ Alternatives considered:
 | (b) Stand aside for every infrastructure PR (the first version of this proposal), or for `tests/`, `tools/` and `bulk/` (the second) | No new review, or fewer, but the required check runs those files from the PR head. No guarantee |
 | (c) Exempt machine-made pin bumps by a named trusted automation identity from the approval | Recommended as a **follow-up** to cut the load (18 of 50 landings). It needs a trusted publisher for the bump and a rule for what a bump may contain; not in this change |
 | (d) Retire the v5 CI-trust lane before change 6, so every content landing needs a content-bound approval | Removes the premise the two-PR path attacks. Worth doing, but the control plane still decides what the required check runs |
-| Keep `fail` (today's classifier) | The check can never be required, so the pre-sign approval can never be removed (D2d) |
+| Keep `fail` (today's classifier) | The check can never be required, and D2d puts the required check before activation (change 6), so activation can never happen |
 | Decide by a label, a PR title or a file inside the PR | The PR controls all three (round 1, F1) |
 
 ### CLI
@@ -757,7 +757,10 @@ can do them. Maintainers must accept the proposed promotion order before
 activation.
 
 1. **M** Create the guard App, install it on `rulespec-us`, and store its key in
-   an axiom-encode environment restricted to branch `main`.
+   an axiom-encode environment restricted to branch `main`. Do none of this
+   until Max chooses the key mechanism and its complement, maintainers
+   implement them, and a fresh independent review verifies the whole
+   key-exposure set (`docs/merge-guard-key-protection.md`).
 2. Merge changes 1-4, including 2b. Publish the check in shadow mode: visible,
    not required.
    Switch rule: The reader may be switched on while no v6 writer exists: nothing new can land. The v6 writer and the admission without approval must stay off until the guard check is required. With the reader on, the writer on and the guard check not required, an enrolled dispatcher lands their own unreviewed candidate with no approval, and any account with write access re-lands signed v6 bytes from a closed pull request.
@@ -765,7 +768,8 @@ activation.
 4. **M** Add the guard's check with the guard App's `app_id` to the required
    checks on `rulespec-us` main, only after question 0 of §10 is decided: under
    the current classifier most maintenance PRs get `fail`.
-5. Run the current-order canary (rulespec-us#2045) to completion.
+5. The canary on the order before #2301 (rulespec-us#2045) ran to completion;
+   it merged on 2026-11-13.
 6. Merge change 5 with the switch off.
 7. Merge change 6. The first promotion in the new order is the pilot.
 8. **M**, optional hardening: enforce code-owner review for `/.github/` (§9).
@@ -777,8 +781,12 @@ preserves proposed constraint D2d.
 
 What fixes the order. D2d ("deployed and enforced before the pre-sign approval
 is removed") forces the guard App (step 1), the runner and the v6 reader pin
-(step 2) and the required check (step 4) before activation (step 7). The
-canary (step 5) follows the proposed sequence. The shadow period and
+(step 2) and the required check (step 4) before activation (step 7). Since
+#2301 the live lane admits on an enrolled owner's dispatch and needs no
+pre-sign approval (`src/axiom_encode/reviewed_pr_admission.py` sets
+`OWNER_APPROVAL_REQUIRED` to `False`), so D2d governs activation of the v6
+lane (change 6). The
+canary (step 5) followed the proposed sequence. The shadow period and
 the live cases (steps 2 and 3) are this document's own choice, not a
 requirement of D2d.
 
