@@ -16,6 +16,12 @@ three comment lines (axiom-encode#2376).
   (module) and `a2534b2ba5a3d396569b3ac1382ce22071dee98b28309063ab8d82b05ca390ec`
   (tests).
 
+- `source_attestation.json` is the `source_attestation` object of
+  `.axiom/encoding-manifests/us-az/policies/des/faa5/na-utility-expenses-and-allowances/block-6.json`
+  at the same commit, written with sorted keys and two-space indentation
+  (values unchanged). The end-to-end test stamps with it as `encode --apply`
+  does.
+
 `tests/test_repair_overlay_keeps_comments.py` derives the model's replacement
 from these bytes in the test itself, with the edits the run's findings asked
 for.

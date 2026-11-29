@@ -667,8 +667,9 @@ def review_content_sha256(raw: bytes | None, *, rulespec: bool) -> str | None:
 def apply_stamp_dump(payload: object) -> str:
     """Dump a RuleSpec document the way ``encode --apply`` rewrites it.
 
-    The apply stamp calls this, and the review binding calls it on the
-    reviewed bytes, so both use one dump.
+    The apply stamp keeps the module's text when it can and changes only the
+    two stamped scalars; it writes this dump when the text cannot be kept.
+    The review binding calls it on the reviewed bytes, so both use one dump.
     """
 
     return safe_dump_yaml(payload, sort_keys=False, allow_unicode=True)
@@ -677,8 +678,9 @@ def apply_stamp_dump(payload: object) -> str:
 def dumped_review_content_sha256(raw: bytes) -> str | None:
     """Digest the apply dump only when the reviewed digest stays equal.
 
-    Apply loads the candidate with ``yaml.safe_load`` and dumps it with
-    :func:`apply_stamp_dump`; it rewrites nothing that is not a mapping.
+    Apply loads the candidate with ``yaml.safe_load`` and, when it cannot keep
+    the candidate's text, dumps it with :func:`apply_stamp_dump`; it rewrites
+    nothing that is not a mapping.
     A changed scalar spelling or collapsed key cannot supply an alternate
     binding, even if a particular change might preserve a numeric value.
     """
