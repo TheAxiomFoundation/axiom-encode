@@ -119,7 +119,7 @@ jobs:
 
       - name: Build the bundle and check its digest
         env:
-          BUNDLE_SHA256: 94ff0a4055efab3970517d62b77b89909b75fd5cb9666462dda785d0edcdbc28
+          BUNDLE_SHA256: e6949909c74e537831036c4b910b724eb2a6a718a598a86d996d207be94d0ee6
         run: |
           set -euo pipefail
           source_root="$GITHUB_WORKSPACE/guard-source"
