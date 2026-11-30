@@ -1,3 +1,8 @@
+## 0.2.2406
+
+- Keep the title number of a CFR section-sign citation out of numeric recall (#2382)
+- Make AGENTS.md the one copy of the agent instructions (#2385)
+
 ## 0.2.2405
 
 - Resolve flat Federal Register Roman proof ancestry (#2365)
