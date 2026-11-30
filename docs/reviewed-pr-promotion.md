@@ -275,12 +275,46 @@ together with "rate limit" in the reason or body; 500/502/503/504. Every other
 bounds are 4 attempts and 300 seconds of waiting for one read, and 900 seconds
 of waiting for all reads of one process. The wait is `Retry-After`, else the
 distance from the answer's `Date` to `X-RateLimit-Reset` plus a 3-second
-margin, else a backoff; each wait has up to 1 second of jitter. This does not
-wait out the hourly anonymous limit: a reset beyond the bound fails at once.
+margin, else a backoff; each wait has up to 1 second of jitter. These bounds
+do not wait out the hourly anonymous limit.
 Each such answer, and every 403 that is raised at once, writes one stderr line
-with the status, the decision and the rate-limit headers. A revalidation whose
-reads waited more than 5 seconds in total is read once more from the start;
-when the second pass waited that long too, the revalidation is refused.
+with the status, the decision and the rate-limit headers. An admission or a
+revalidation whose reads waited more than 5 seconds in total is read once more
+from the start; when the later pass waited that long too, it is refused.
+
+The hourly anonymous limit (60 requests for one runner address, shared with
+every other user of that address) is waited for once. The rule holds only
+inside an admission, a revalidation and the one read of the review records;
+every other caller of the read fails at once, as before.
+
+- The answer must be the primary limit: 429, or a 403 with "rate limit" in the
+  reason or body, in both cases with `X-RateLimit-Remaining: 0`, a numeric
+  `X-RateLimit-Reset` and no `Retry-After` header.
+- The wait is the distance from the answer's `Date` to the reset, plus a
+  10-second margin and the jitter. A wait that fits the bounds of one read is
+  an ordinary retry. A longer wait starts only when it is at most 3900 seconds
+  (65 minutes); a reset further away fails at once, without a wait.
+- One process waits for the reset once. After that wait, every primary-limit
+  answer in the process fails at once. One process sleeps at most 80 minutes
+  (3900 + 900 seconds).
+- After the wait the read is not repeated in place. All reads of the admission
+  or revalidation are taken again from the first one, so no decision uses a
+  read from before the wait together with a read from after it. A change that
+  landed during the wait (a moved head or main, a closed pull request, a veto,
+  an ended run) is refused by the same rules as without a wait.
+- No credential is sent, before or after the wait.
+
+The job has a limit of 240 minutes and up to five processes read (preflight,
+review records, provisioning, promotion, publication recheck), each with its
+own single wait. The job limit is the outer bound: a run that waits more than
+about three times is cancelled by it. No signature is in progress during a
+wait. The wait in the promotion process happens while the apply signer of that
+step holds the signing key in memory, as it does for the whole step; the key
+is a repository secret with no expiry. No token with a lifetime is held across
+a wait: the anonymous reads use none, and the job token is valid for the job.
+A wait does not make the limit larger: when other users of the runner address
+use up the new budget first, the read after the wait is refused and the run
+fails, as before.
 The byte-bound immutable content is fully fetched at preflight/provisioning;
 later checks reread mutable head/base/reviews rather than downloading it again.
 

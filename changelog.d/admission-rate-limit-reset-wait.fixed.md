@@ -1,0 +1,1 @@
+Wait once for the stated reset of GitHub's hourly anonymous rate limit in a reviewed-PR admission, a revalidation and the review-record read, bounded at 65 minutes for one process, and then take all reads of the decision again from the first one. A second refusal after the wait, or a reset beyond the bound, still fails the run. No credential is added.

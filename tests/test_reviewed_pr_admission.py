@@ -1567,3 +1567,307 @@ def test_the_second_revalidation_decides_after_a_wait(api, monkeypatch):
     with pytest.raises(AdmissionError, match="protected run changed"):
         revalidate_admission(admission, fetch=changing)
     assert len(requested) == 5
+
+
+# --- a decision that waited for the rate-limit reset is read from the start ---
+
+VERIFY_READS = 13
+REVALIDATE_READS = 4
+MAIN_REF = ROOT + "/git/ref/heads/main"
+
+
+class _ResetOnce:
+    """The real ``github_json`` over the fixture, with a scripted clock.
+
+    The reads whose number is in ``limited`` answer with the primary rate
+    limit: 403, ``X-RateLimit-Remaining: 0`` and a reset ``reset_in`` seconds
+    away. ``during_wait`` runs inside the sleep: it is what happens on GitHub
+    while the run waits. Each answered read is kept with the number of waits
+    that came before it.
+    """
+
+    def __init__(
+        self, api, monkeypatch, limited, *, reset_in=59 * 60, during_wait=None
+    ):
+        self.api, self.limited, self.reset_in = api, set(limited), reset_in
+        self.during_wait = during_wait
+        self.requests, self.answered, self.sleeps = [], [], []
+        self.clock = 1_800_000_000.0
+        module = admission_module
+        monkeypatch.setattr(module.urllib.request, "build_opener", lambda *h: self)
+        monkeypatch.setattr(module.time, "sleep", self.sleep)
+        monkeypatch.setattr(module.time, "time", lambda: self.clock)
+        monkeypatch.setattr(module, "_jitter_seconds", lambda: 0.0)
+        monkeypatch.setattr(module, "_process_waited", 0.0)
+        monkeypatch.setattr(module, "_process_reset_waits", 0)
+        monkeypatch.setattr(module, "_process_reset_waited", 0.0)
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.clock += seconds
+        if self.during_wait is not None:
+            self.during_wait()
+
+    def open(self, request, timeout):
+        import email.message
+        import io
+        import json
+        import urllib.error
+
+        index = len(self.requests)
+        path = request.full_url.removeprefix("https://api.github.com")
+        self.requests.append(path)
+        if index in self.limited:
+            headers = email.message.Message()
+            headers["X-RateLimit-Limit"] = "60"
+            headers["X-RateLimit-Remaining"] = "0"
+            headers["X-RateLimit-Reset"] = str(int(self.clock) + self.reset_in)
+            raise urllib.error.HTTPError(
+                request.full_url,
+                403,
+                "rate limit exceeded",
+                headers,
+                io.BytesIO(b'{"message":"API rate limit exceeded"}'),
+            )
+        self.answered.append((len(self.sleeps), path))
+        raw = json.dumps(self.api[path]).encode()
+
+        class Answer(io.BytesIO):
+            status = 200
+
+        return Answer(raw)
+
+
+def _clean_reads(decide, api):
+    """The reads of one pass that never waits, in order."""
+    reads = []
+
+    def fetch(path):
+        reads.append(path)
+        return api[path]
+
+    return decide(fetch), reads
+
+
+def test_the_read_counts_of_the_two_decisions(api):
+    admission, reads = _clean_reads(
+        lambda f: verify_reviewed_pr(SELECTOR, fetch=f), api
+    )
+    assert len(reads) == VERIFY_READS
+    _, reads = _clean_reads(lambda f: revalidate_admission(admission, fetch=f), api)
+    assert len(reads) == REVALIDATE_READS
+
+
+@pytest.mark.parametrize("limited", range(VERIFY_READS))
+def test_an_admission_that_waited_for_the_reset_is_read_from_the_start(
+    api, monkeypatch, capsys, limited
+):
+    expected, clean = _clean_reads(lambda f: verify_reviewed_pr(SELECTOR, fetch=f), api)
+    world = _ResetOnce(api, monkeypatch, {limited})
+    assert verify_reviewed_pr(SELECTOR) == expected
+    assert world.sleeps == [59 * 60 + 10.0]
+    # Before the wait: the reads up to the refused one. After the wait: every
+    # read of the admission, from the first one. The refused read was not
+    # repeated in place.
+    assert world.requests == clean[: limited + 1] + clean
+    assert [path for waits, path in world.answered if waits == 1] == clean
+    assert [path for waits, path in world.answered if waits == 0] == clean[:limited]
+    err = capsys.readouterr().err.splitlines()
+    assert len(err) == 2 and "waiting 3550s for the stated reset" in err[0]
+    assert err[1] == (
+        "GitHub admission admission: a read waited for the rate-limit reset; "
+        "reading all of it again"
+    )
+
+
+@pytest.mark.parametrize("limited", range(VERIFY_READS))
+def test_a_main_that_moved_during_the_wait_refuses_the_admission(
+    api, monkeypatch, limited
+):
+    """No admission mixes reads from before and after the wait.
+
+    Main moves while the run waits. One pass reads the main ref once (its
+    third read), so a pass that kept that read and went on after a later
+    wait would admit on the old main. The pass is dropped instead.
+    """
+
+    def main_moves():
+        api[MAIN_REF] = {"object": {"sha": "9" * 40}}
+
+    world = _ResetOnce(api, monkeypatch, {limited}, during_wait=main_moves)
+    with pytest.raises(AdmissionError, match="PR base is not the current main head"):
+        verify_reviewed_pr(SELECTOR)
+    assert len(world.sleeps) == 1
+    # The refusal comes from the third read of the pass after the wait.
+    assert [path for waits, path in world.answered if waits == 1][-1] == MAIN_REF
+    assert len([1 for waits, _ in world.answered if waits == 1]) == 3
+
+
+def test_one_pass_alone_does_not_see_a_main_that_moves_after_its_read(api):
+    """The control of the test above: why the pass must not go on after a wait."""
+    reads = []
+
+    def fetch(path):
+        answer = api[path]
+        reads.append(path)
+        if len(reads) == 3:
+            assert path == MAIN_REF
+            api[MAIN_REF] = {"object": {"sha": "9" * 40}}
+        return answer
+
+    assert verify_reviewed_pr(SELECTOR, fetch=fetch)["record"]["base_sha"] == BASE
+    assert reads.count(MAIN_REF) == 1
+
+
+@pytest.mark.parametrize("limited", range(VERIFY_READS))
+def test_a_harmless_change_during_the_wait_is_decided_on_the_later_state_only(
+    api, monkeypatch, limited
+):
+    """A comment review lands during the wait. A pass that kept its earlier
+    review read would refuse ("reviews changed during admission"); the new
+    pass reads the later state only and admits it."""
+    expected = verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
+
+    def a_comment_lands():
+        api[REVIEWS] = api[REVIEWS] + [
+            {
+                "id": 99,
+                "state": "COMMENTED",
+                "commit_id": HEAD,
+                "user": {"id": 5, "login": "someone", "type": "User"},
+            }
+        ]
+
+    _ResetOnce(api, monkeypatch, {limited}, during_wait=a_comment_lands)
+    assert verify_reviewed_pr(SELECTOR) == expected
+
+
+@pytest.mark.parametrize("limited", range(VERIFY_READS))
+def test_a_veto_that_lands_during_the_wait_refuses_the_admission(
+    api, monkeypatch, limited
+):
+    def a_veto_lands():
+        api[REVIEWS] = api[REVIEWS] + [
+            {
+                "id": 99,
+                "state": "CHANGES_REQUESTED",
+                "commit_id": HEAD,
+                "user": {"id": 5, "login": "someone", "type": "User"},
+            }
+        ]
+
+    _ResetOnce(api, monkeypatch, {limited}, during_wait=a_veto_lands)
+    with pytest.raises(AdmissionError, match="unresolved changes requested"):
+        verify_reviewed_pr(SELECTOR)
+
+
+@pytest.mark.parametrize("limited", range(REVALIDATE_READS))
+def test_a_revalidation_that_waited_for_the_reset_is_read_from_the_start(
+    api, monkeypatch, limited
+):
+    admission = verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
+    _, clean = _clean_reads(lambda f: revalidate_admission(admission, fetch=f), api)
+    world = _ResetOnce(api, monkeypatch, {limited})
+    assert revalidate_admission(admission) == admission
+    assert world.sleeps == [3550.0]
+    assert world.requests == clean[: limited + 1] + clean
+    assert [path for waits, path in world.answered if waits == 1] == clean
+
+
+CHANGES_DURING_A_WAIT = {
+    "the run ended": (
+        lambda api: api.__setitem__(RUN, {**api[RUN], "status": "completed"}),
+        "protected run changed",
+    ),
+    "the head moved": (
+        lambda api: api.__setitem__(
+            PR, {**api[PR], "head": {**api[PR]["head"], "sha": "9" * 40}}
+        ),
+        "candidate PR identity, head, or main base differs",
+    ),
+    "the pull request closed": (
+        lambda api: api.__setitem__(PR, {**api[PR], "state": "closed"}),
+        "candidate PR identity, head, or main base differs",
+    ),
+    "main moved": (
+        lambda api: api.__setitem__(MAIN_REF, {"object": {"sha": "9" * 40}}),
+        "live approval or candidate differs",
+    ),
+    "a veto landed": (
+        lambda api: api.__setitem__(
+            REVIEWS,
+            api[REVIEWS]
+            + [
+                {
+                    "id": 99,
+                    "state": "CHANGES_REQUESTED",
+                    "commit_id": HEAD,
+                    "user": {"id": 5, "login": "someone", "type": "User"},
+                }
+            ],
+        ),
+        "unresolved changes requested",
+    ),
+}
+
+
+@pytest.mark.parametrize("limited", range(REVALIDATE_READS))
+@pytest.mark.parametrize(
+    "change", CHANGES_DURING_A_WAIT, ids=list(CHANGES_DURING_A_WAIT)
+)
+def test_a_change_during_the_wait_refuses_the_revalidation(
+    api, monkeypatch, change, limited
+):
+    """Whichever read waited, and also when the changed object was read
+    before the wait: the revalidation decides on the state after the wait."""
+    admission = verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
+    mutate, refusal = CHANGES_DURING_A_WAIT[change]
+    world = _ResetOnce(api, monkeypatch, {limited}, during_wait=lambda: mutate(api))
+    with pytest.raises(AdmissionError, match=refusal):
+        revalidate_admission(admission)
+    assert len(world.sleeps) == 1
+
+
+def test_a_second_refusal_after_the_wait_fails_the_admission(api, monkeypatch, capsys):
+    import urllib.error
+
+    # Read 5 waits for the reset; the first read after the wait is refused too.
+    world = _ResetOnce(api, monkeypatch, {5, 6})
+    with pytest.raises(urllib.error.HTTPError) as caught:
+        verify_reviewed_pr(SELECTOR)
+    assert caught.value.code == 403
+    assert world.sleeps == [3550.0] and len(world.requests) == 7
+    assert "already waited for once in this process" in capsys.readouterr().err
+    assert admission_module._reset_wait_allowed is False
+
+
+def test_a_reset_beyond_the_cap_fails_the_admission_without_a_wait(api, monkeypatch):
+    import urllib.error
+
+    world = _ResetOnce(api, monkeypatch, {4}, reset_in=2 * 3600)
+    with pytest.raises(urllib.error.HTTPError):
+        verify_reviewed_pr(SELECTOR)
+    assert world.sleeps == [] and len(world.requests) == 5
+
+
+def test_two_revalidations_of_one_process_wait_for_the_reset_once(api, monkeypatch):
+    """The promotion revalidates twice in one process: before the validation
+    and before the signature. Only one of them may wait for the reset."""
+    import urllib.error
+
+    admission = verify_reviewed_pr(SELECTOR, fetch=api.__getitem__)
+    # First revalidation: reads 0-1, read 2 waits, reads 3-6. Second: read 7
+    # is answered, read 8 is refused.
+    world = _ResetOnce(api, monkeypatch, {2, 8})
+    assert revalidate_admission(admission) == admission
+    with pytest.raises(urllib.error.HTTPError):
+        revalidate_admission(admission)
+    assert world.sleeps == [3550.0] and len(world.requests) == 9
+
+
+def test_a_fetch_of_the_caller_never_waits_for_the_reset(api, monkeypatch):
+    """Only ``github_json`` waits. A decision over another fetch is one pass."""
+    _ResetOnce(api, monkeypatch, set())
+    _, reads = _clean_reads(lambda f: verify_reviewed_pr(SELECTOR, fetch=f), api)
+    assert len(reads) == VERIFY_READS
+    assert admission_module._process_reset_waits == 0
