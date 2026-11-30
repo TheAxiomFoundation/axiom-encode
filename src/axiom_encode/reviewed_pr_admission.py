@@ -171,7 +171,8 @@ _process_waited = 0.0
 #   - the answer must be the PRIMARY limit: a rate-limit answer by the rule
 #     above, with no ``Retry-After`` header at all, with
 #     ``X-RateLimit-Remaining: 0`` and with a numeric ``X-RateLimit-Reset``,
-#     and without the words "secondary rate limit". The words "rate limit"
+#     and without the words "secondary rate limit" in the reason or in the
+#     body of a 403 (the body of a 429 is not read). The words "rate limit"
 #     are matched anywhere in a 403 body, as above;
 #   - an ordinary retry comes first: a wait (to the reset plus
 #     ``_RETRY_RESET_MARGIN_SECONDS``) that fits the bounds above, of one read
@@ -210,6 +211,9 @@ _reset_waits = sys.modules.setdefault(
 )
 _reset_waits.__dict__.setdefault("started", 0)
 _reset_waits.__dict__.setdefault("thread", None)
+# True only while a decision of THIS loaded copy is reading: only the copy
+# that will catch ``_ReadsRestart`` may wait and raise it.
+_decision_open = False
 
 
 _Decision = TypeVar("_Decision")
@@ -394,7 +398,12 @@ def github_json(path: str) -> object:
                 )
             elif attempt >= _RETRY_MAX_ATTEMPTS:
                 decision = "attempts used up, not retried"
-            elif primary and not fits and _reset_waits.thread == threading.get_ident():
+            elif (
+                primary
+                and not fits
+                and _decision_open
+                and _reset_waits.thread == threading.get_ident()
+            ):
                 reset_wait = _reset_wait_seconds(error)
                 if reset_wait > _RESET_WAIT_MAX_SECONDS:
                     decision = (
@@ -1115,12 +1124,14 @@ def _read_at_one_moment(
     bounded: one process waits for the reset once, so at most
     ``_ONE_MOMENT_MAX_PASSES`` run.
     """
+    global _decision_open
     if _reset_waits.thread is not None:
         raise AdmissionError(f"{label} reads are nested in another decision")
     rerun_used = False
     for _ in range(_ONE_MOMENT_MAX_PASSES):
         waited_before = _process_waited
         _reset_waits.thread = threading.get_ident()
+        _decision_open = True
         try:
             result = read_all()
         except _ReadsRestart:
@@ -1131,6 +1142,7 @@ def _read_at_one_moment(
             )
             continue
         finally:
+            _decision_open = False
             _reset_waits.thread = None
         waited = _process_waited - waited_before
         if not rerun_after_retries or waited <= _REVALIDATION_RESTART_WAIT_SECONDS:
@@ -1387,8 +1399,9 @@ def verify_reviewed_pr(
     all reads of the admission are then taken again from the first one
     (``_read_at_one_moment``). ``fetch`` must read GitHub on every call: a
     fetch that keeps answers would bring an old answer into the later pass.
-    A short retry of one read (at most 300 seconds) does not restart the
-    admission, as before; its last reads recheck the pull request and reviews.
+    A short retry (at most 300 seconds for one read, 900 for the process)
+    does not restart the admission, as before. Its last reads recheck the
+    pull request and the reviews, not the main ref.
 
     ``OWNER_APPROVAL_REQUIRED`` decides the basis: an enrolled owner's dispatch
     of the run (``False``) or an independent enrolled owner's approval of the

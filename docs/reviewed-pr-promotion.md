@@ -290,7 +290,8 @@ every other caller of the read does not wait for the reset.
 - The answer must be the primary limit: 429, or a 403 with "rate limit" in the
   reason or body, in both cases with `X-RateLimit-Remaining: 0`, a numeric
   `X-RateLimit-Reset`, no `Retry-After` header and without the words
-  "secondary rate limit".
+  "secondary rate limit" in the reason or in the body of a 403 (the body of
+  a 429 is not read).
 - An ordinary retry comes first: a wait to the reset (with the 3-second
   margin) that fits the bounds of one read and of the process is the retry of
   that read. A wait that does not fit them is the wait for the reset: the
@@ -315,15 +316,17 @@ own single wait. The job limit is the outer bound: a run that waits more than
 about three times is cancelled by it. No signature is in progress during a
 wait. The publication recheck waits after the signature and the local commit
 and before the push; a run that is cancelled there has pushed nothing.
-An ordinary retry of one read of an admission (at most 300 seconds) does not
-restart the admission, as before; only the wait for the reset does. The wait in the promotion process happens while the apply signer of that
+An ordinary retry in an admission (at most 300 seconds for one read, 900 for
+the process) does not restart the admission, as before; only the wait for the
+reset does. The main ref is then not read again by that admission. The wait in the promotion process happens while the apply signer of that
 step holds the signing key in memory, as it does for the whole step; the key
 is a repository secret with no expiry. No token with a lifetime is held across
 a wait: the anonymous reads use none, and the job token is valid for the job.
 A wait does not make the limit larger: when other users of the runner address
 use up the new budget first, the read after the wait is refused and the run
 fails, as before. Runs that wait for the same reset wake at the same time;
-when their reads together exceed the budget, one of them fails after its wait.
+when their reads together exceed the budget, at least one of them fails after
+its wait.
 The byte-bound immutable content is fully fetched at preflight/provisioning;
 later checks reread mutable head/base/reviews rather than downloading it again.
 

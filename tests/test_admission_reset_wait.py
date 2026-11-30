@@ -39,6 +39,7 @@ def world(monkeypatch):
     def build(answers, *, jitter=0.0):
         monkeypatch.setattr(admission._reset_waits, "started", 0)
         monkeypatch.setattr(admission._reset_waits, "thread", None)
+        monkeypatch.setattr(admission, "_decision_open", False)
         return World(monkeypatch, answers, jitter=jitter)
 
     return build
@@ -619,3 +620,19 @@ def test_a_decision_of_another_loaded_copy_is_nested_too(world, monkeypatch):
             lambda: copy.github_json_single_read(PATH), "test"
         )
     assert admission._reset_waits.thread is None
+
+
+def test_a_plain_read_of_another_copy_does_not_wait_inside_a_decision(
+    world, monkeypatch
+):
+    """Only the copy whose decision is open may wait: it catches the restart."""
+    api = world([primary_limit(reset_in=59 * 60), Response({"never": "read"})])
+    spec = importlib.util.spec_from_file_location("_plain_copy", admission.__file__)
+    copy = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, copy)
+    spec.loader.exec_module(copy)
+    with pytest.raises(urllib.error.HTTPError) as caught:
+        admission._read_at_one_moment(lambda: copy.github_json(PATH), "test")
+    assert caught.value.code == 403
+    assert api.sleeps == [] and admission._reset_waits.started == 0
+    assert admission._decision_open is False
