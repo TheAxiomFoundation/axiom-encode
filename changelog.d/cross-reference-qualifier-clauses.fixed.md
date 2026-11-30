@@ -1,0 +1,1 @@
+Ask for no paired cases where four clauses of 42 CFR 435.558 cite "Sec. 435.553 or, if applicable, Sec. 435.555". The words qualify a citation, and no output of 435.558 turns on them. Every other condition of the section keeps its demand.

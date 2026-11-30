@@ -37725,6 +37725,41 @@ def _source_is_agency_review_interrogative(text: str) -> bool:
     )
 
 
+# Clauses of 42 CFR 435.558 whose "if applicable" qualifies a citation of 42 CFR
+# 435.555 and states no condition of 435.558. The fourth clause also has the
+# exception cue: it names the exception of 435.553 that a showing of compliance
+# may rest on. Each clause is matched whole, so a condition added to it, or the
+# same words in another clause, keeps the paired-witness requirement.
+_CROSS_REFERENCE_QUALIFIER_CLAUSES = frozenset(
+    {
+        "Sec. 435.552 and 435.556, or is deemed compliant under Sec. 435.553 or, "
+        "if applicable, Sec. 435.555, as specified in paragraph (b) of this "
+        "section, the State must:",
+        "(i) Of compliance with such requirement (including, as applicable, by "
+        "showing that such individual demonstrated or should be deemed to have "
+        "demonstrated community engagement under Sec. 435.553 or, if applicable, "
+        "Sec. 435.555, for each month required under the State plan);",
+        "(C) How to show the individual should be deemed to have demonstrated "
+        "community engagement as specified at Sec. 435.553 or, if applicable, "
+        "Sec. 435.555;",
+        "(A) Make a satisfactory showing of compliance with the community "
+        "engagement requirement under Sec. 435.552, including by meeting the "
+        "criteria for an exception to be deemed as having demonstrated community "
+        "engagement under Sec. 435.553 or, if applicable, Sec. 435.555, for the "
+        "month(s) specified in accordance with Sec. 435.556(a);",
+    }
+)
+
+
+def _source_condition_only_qualifies_a_cross_reference(text: str) -> bool:
+    """A cue inside a citation is not a condition that companion cases toggle.
+
+    Match the complete observed clause, as the agency-review frame does. Source
+    extraction and proof coverage still retain the clause itself.
+    """
+    return _collapse_text(text) in _CROSS_REFERENCE_QUALIFIER_CLAUSES
+
+
 def _source_exception_requires_paired_witness(
     text: str,
     *,
@@ -37742,6 +37777,8 @@ def _source_exception_requires_paired_witness(
 
     collapsed = _collapse_text(text)
     if _source_is_agency_review_interrogative(collapsed):
+        return False
+    if _source_condition_only_qualifies_a_cross_reference(collapsed):
         return False
     if _source_is_nonoperative_guidance_instruction(collapsed):
         return False
