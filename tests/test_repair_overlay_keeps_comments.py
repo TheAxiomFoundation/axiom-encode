@@ -945,7 +945,8 @@ def _echo(dump: str) -> str:
 
     The comments sit above top-level entries, so all of them are kept, and
     they hold the text the readers look for: ``rules:``, ``imports:`` and its
-    items, ``effective_from:``, ``period:``, ``source_verification:``.
+    items, ``effective_from:``, ``period:``, ``source_verification:``. A
+    comment keeps no trailing space, as the comments added back keep none.
     """
 
     lines = dump.split("\n")[:-1]
@@ -957,7 +958,7 @@ def _echo(dump: str) -> str:
     ]
     above: dict[int, list[str]] = {index: [] for index in starts}
     for number, line in enumerate(lines):
-        above[starts[number % len(starts)]].append(f"# {line}")
+        above[starts[number % len(starts)]].append(f"# {line}".rstrip(" \t"))
     out = []
     for index, line in enumerate(lines):
         out.extend(above.get(index, ()))
@@ -1058,8 +1059,10 @@ def test_an_import_goes_above_the_notes_on_rules():
     added = cli._ensure_yaml_import_text(text, IMPORT_TARGET)
 
     assert f"- {IMPORT_TARGET}\n# rules: the allowance\nrules:\n" in added
-    assert validator_pipeline._extract_import_items_from_content(added)[-1] == (
-        IMPORT_TARGET
+    # Every other line is where main's splice puts it: above `rules:`, which
+    # here follows `inputs`, as on main.
+    assert added.replace("# rules: the allowance\n", "", 1) == dump.replace(
+        "rules:\n", f"- {IMPORT_TARGET}\nrules:\n", 1
     )
     # Without an imports block, the new block goes there too.
     bare = _above(
