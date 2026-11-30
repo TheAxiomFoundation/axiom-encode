@@ -1,11 +1,42 @@
 # Axiom Encode Agent Instructions
 
+AI-assisted encoding infrastructure for Axiom RuleSpec YAML.
+
+This file holds the repository's agent instructions for every tool. `CLAUDE.md` imports it, so add or change a rule here, never in `CLAUDE.md`.
+
+## Quick Start
+
+```bash
+uv run axiom-encode encode "26 USC 21"
+uv run axiom-encode validate path/to/rules.yaml
+uv run axiom-encode eval-suite benchmarks/us_snap_eligibility_refresh.yaml
+```
+
+## Active Surface
+
+- Package: `axiom-encode`
+- Python module: `axiom_encode`
+- CLI binary: `axiom-encode`
+- Rule runtime repo: `axiom-rules-engine`
+- Jurisdiction repos: canonical policy repositories such as `rulespec-us`, `rulespec-us-tn`, and `rulespec-us-nc`
+
+The encoder emits RuleSpec YAML artifacts. Source documents are expected to live outside Git, with jurisdiction repositories keeping source registries and manifests that point to durable storage.
+
+## Main Components
+
+- `src/axiom_encode/cli.py` - public command surface
+- `src/axiom_encode/harness/evals.py` - model eval, prompt, artifact, and benchmark-suite orchestration
+- `src/axiom_encode/harness/validator_pipeline.py` - RuleSpec compile, CI, review, and oracle validation
+- `src/axiom_encode/harness/backends.py` - Codex/OpenAI/Claude runner adapters
+- `src/axiom_encode/harness/encoding_db.py` - local run/session logging
+- `src/axiom_encode/supabase_sync.py` - telemetry sync
+
 ## Workflow Scope
 
 - Use this repository's docs, CLI commands, RuleSpec specs, oracle registry, eval suites, and validation pipeline as the operating procedure for Axiom work.
 - Name generated concepts per the applicable section of the naming contract, `axiom-rules-engine/docs/concept-naming.md` (executable rules, relations, tables/selectors, acronyms). Nothing in `encode --apply` updates the display acronym registries: when a change introduces a new acronym token, the PR author or reviewer flags it per the contract's Acronyms section and closes the flag by updating both registries or linking an owned follow-up.
 - Do not use PolicyEngine workflow skills or PolicyEngine implementation skills for Axiom encoding, RuleSpec, corpus, or oracle-parity tasks. PolicyEngine is an oracle/comparison dependency here, not the workflow owner.
-- If a reusable workflow is missing, add or propose an Axiom-specific Codex skill or project instruction instead of borrowing a PolicyEngine skill.
+- If a reusable workflow is missing, add or propose an Axiom-specific skill or project instruction instead of borrowing a PolicyEngine skill.
 
 ## PR Discipline
 
@@ -33,12 +64,15 @@ Fixes-Run: 42409703021
 ## Local Checks
 
 ```bash
+uv sync --locked --extra dev  # the locked set CI tests on; plain `uv sync` omits pytest and ruff
 uv run ruff check pyproject.toml src/axiom_encode scripts tests
 python -m compileall -q src/axiom_encode scripts
-uv run pytest
+uv run pytest -q tests/test_cli.py tests/test_rulespec_validation.py tests/test_evals.py -k "rulespec or EncoderPrompt"
 ```
 
 Use focused tests for small changes, then broaden checks when the change touches shared encoder behavior.
+
+Run the full test suite with `uv run pytest` before publishing broad migration changes.
 
 Tests that execute the real axiom-rules-engine take the `real_engine` fixture (`tests/real_engine.py`) and skip without an engine. CI's `real-engine` job builds the commit pinned in `.github/workflows/ci.yml` (`AXIOM_RULES_ENGINE_REF`) with `axiom-encode engine-bind`, which receipts the binary's bytes, and runs them with `AXIOM_REQUIRE_REAL_ENGINE=1`, which fails rather than skips them. To run them locally against that pin, from a checkout of it:
 
