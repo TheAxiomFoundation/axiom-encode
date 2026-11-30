@@ -1442,7 +1442,12 @@ def test_the_committed_snapshot_pins_advisory_findings_apart():
     for case_id, row in snapshot["cases"].items():
         assert not any(f.startswith(GATES_CATEGORY) for f in row["findings"]), case_id
         for finding in row.get("advisory_findings", []):
-            assert finding.startswith(GATES_CATEGORY), case_id
+            if finding.startswith("[complete-source-unit:worked-example]"):
+                # The advisory worked-example finding; the blocking one has
+                # another message and never sits in this list.
+                assert "is computed from stated numbers only" in finding, case_id
+            else:
+                assert finding.startswith(GATES_CATEGORY), case_id
     assert snapshot["cases"][ONLY_GATES_FIXTURE]["issues"] == 0
     assert snapshot["cases"][GATES_AND_MORE_FIXTURE]["issues"] > 0
 

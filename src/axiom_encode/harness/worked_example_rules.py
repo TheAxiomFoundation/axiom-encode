@@ -9,10 +9,10 @@ Two checks read the module alone (names and formula references; no source
 text), so the same module gives the same findings everywhere.
 
 ``complete-source-unit:worked-example/example-named-output`` (blocking)
-    A derived rule whose own name marks a worked example or a sample person, or
-    a rule whose formula reads a name that does. The name shape is exact, see
-    :func:`name_marks_worked_example`. A parameter with such a name that no
-    formula reads is not a finding: numeric recall asks for a named scalar for
+    A rule whose own name marks a worked example or a sample person, unless it
+    is a parameter that states one value, or a rule whose formula reads a name
+    that does. The name shape is exact, see :func:`name_marks_worked_example`.
+    A parameter with such a name that no formula reads is not a finding: numeric recall asks for a named scalar for
     every number of the source, also for the numbers of an example, and that
     parameter is how a module keeps such a number out of its rules.
 
@@ -22,6 +22,11 @@ text), so the same module gives the same findings everywhere.
     neutral names, and also the shape of a legitimate fixed standard (a
     threshold that the law states as half of another one). The structure cannot
     tell them apart, so the finding goes to the reviewer and does not refuse.
+
+Not seen by either check, by design: an example under neutral names that has
+one input, that renames one stated number (an alias), that is a Judgment, or
+that reads its numbers from a parameter table or an import. The reviewer
+instruction and the source text are the control for those.
 """
 
 from __future__ import annotations
@@ -38,8 +43,9 @@ CHECK_EXAMPLE_NAMED_OUTPUT = declare_check(
     "complete-source-unit:worked-example/example-named-output",
     title="Worked example or sample person encoded as a rule",
     requires=(
-        "No derived rule is named for a worked example or a sample person, "
-        "and no formula reads a rule or input that is."
+        "Only a parameter that states one value is named for a worked "
+        "example or a sample person, and no formula reads a rule or input "
+        "with such a name."
     ),
     why=(
         "A worked example applies a rule to one case. A derived output for "
@@ -48,13 +54,15 @@ CHECK_EXAMPLE_NAMED_OUTPUT = declare_check(
     ),
     fix=(
         "Remove the output that restates the example. If the source unit "
-        "states a general rule, encode that rule with document-root `inputs` "
-        "for the facts that the example fixes, under names that do not mark an "
-        "example. Keep a number that only the example states as a parameter "
-        "with an `example_` name that no formula reads. If the unit states no "
-        "general rule, derive nothing: keep only those parameters, or defer "
-        "the unit as illustrative (`module.status: deferred`, `rules: []`) "
-        "when it states no number."
+        "states a rule or a method of computation (also inside the example, "
+        "such as a bill divided by its interval), encode that as a general "
+        "rule: document-root `inputs` for the facts that the example fixes, "
+        "and names that do not mark an example. Keep a number that only the "
+        "example states as a parameter with an `example_` name that no "
+        "formula reads; do not move it to a parameter with another name. If "
+        "the unit states no rule and no computation, derive nothing: keep "
+        "only those parameters, or defer the unit as illustrative "
+        "(`module.status: deferred`, `rules: []`) when it states no number."
     ),
     cause="encoder_output",
     gate="ci",
@@ -93,8 +101,12 @@ _EXAMPLE_TOKEN = re.compile(r"example\d*")
 _HONORIFIC_TOKENS = frozenset({"mr", "mrs", "ms"})
 _IDENTIFIER = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\b")
 _QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
-_NUMBER_LITERAL = re.compile(r"[+-]?(?:\d[\d_,]*(?:\.\d+)?|\.\d+)")
+_NUMBER_LITERAL = re.compile(r"(?:\d[\d_,]*(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?")
 _BARE_REFERENCE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\[[^\[\]]*\])?")
+# A one-letter part after `ms`, `mr` or `mrs` is a form or entity letter, not
+# a person, before one of these parts or a number (`ms_s_corporation_...`,
+# `ms_w_2_...`, `ms_k_12_...`, `ms_e_and_t_...`).
+_LETTER_IS_NOT_A_PERSON_BEFORE = frozenset({"and", "corp", "corporation"})
 # Words of the formula language that name no rule and no input. A word that
 # is not listed is read as an input, so a missing entry can only silence the
 # advisory check; it cannot make a finding.
@@ -140,8 +152,10 @@ def name_marks_worked_example(name: str, dtype: str = "") -> bool:
     - its first part is ``example``, alone or with digits (``example_rent``,
       ``example2_rent``);
     - a part ``mr``, ``mrs`` or ``ms`` is followed by a part of exactly one
-      letter (``ms_j_...``, as in "Ms. J"; a jurisdiction prefix such as
-      ``ms_snap_...`` is not marked); or
+      letter (``ms_j_...``, as in "Ms. J"), unless a number or one of
+      ``and``, ``corp``, ``corporation`` follows the letter (``ms_w_2_...``,
+      ``ms_s_corporation_...``); a jurisdiction prefix such as
+      ``ms_snap_...`` is not marked; or
     - a later part is ``example`` (with or without digits) and ``dtype`` is an
       amount type (``stated_example_gross_income``, Money).
 
@@ -161,7 +175,9 @@ def name_marks_worked_example(name: str, dtype: str = "") -> bool:
             and len(parts[index + 1]) == 1
             and parts[index + 1].isalpha()
         ):
-            return True
+            after = parts[index + 2] if index + 2 < len(parts) else ""
+            if not (after.isdigit() or after in _LETTER_IS_NOT_A_PERSON_BEFORE):
+                return True
     return False
 
 
@@ -207,9 +223,20 @@ def _version_names(rule: Mapping[str, Any]) -> set[str]:
 
 
 def _is_computation(formula: str) -> bool:
-    """Return whether a formula does more than state or rename one value."""
+    """Return whether a formula does more than state or rename one value.
+
+    One number or one name is not a computation, also with a sign or inside
+    parentheses.
+    """
 
     text = formula.strip()
+    while True:
+        if text[:1] in {"+", "-"}:
+            text = text[1:].strip()
+        elif text.startswith("(") and text.endswith(")") and "(" not in text[1:]:
+            text = text[1:-1].strip()
+        else:
+            break
     return not (_NUMBER_LITERAL.fullmatch(text) or _BARE_REFERENCE.fullmatch(text))
 
 
@@ -257,39 +284,80 @@ def worked_example_issues(
 
     constant: dict[str, bool] = {}
 
-    def depends_on_no_input(name: str, open_names: frozenset[str]) -> bool:
+    reads_cache: dict[str, frozenset[str] | None] = {}
+
+    def reads_of(name: str) -> frozenset[str] | None:
+        """Names a local parameter or derived rule reads; None if not readable."""
+
+        if name not in reads_cache:
+            rule = by_name.get(name)
+            formulas = None
+            if (
+                rule is not None
+                and name not in duplicated
+                and _text(rule.get("kind")) in {"derived", "parameter"}
+            ):
+                formulas = _formulas(rule)
+            reads_cache[name] = (
+                None
+                if formulas is None
+                else frozenset(
+                    read for formula in formulas for read in _formula_names(formula)
+                )
+            )
+        return reads_cache[name]
+
+    def depends_on_no_input(root: str) -> bool:
         """Whether a local parameter or derived rule reads stated numbers only.
 
-        A rule that reads itself, directly or through other rules, is not
-        constant, so every result is final and can be kept.
+        The walk keeps its own stack, so a long chain of rules cannot exhaust
+        the interpreter stack. A rule that reads itself, directly or through
+        other rules, is not constant.
         """
 
-        if name in constant:
-            return constant[name]
-        rule = by_name.get(name)
-        formulas = None
-        if (
-            rule is not None
-            and name not in duplicated
-            and name not in open_names
-            and _text(rule.get("kind")) in {"derived", "parameter"}
-        ):
-            formulas = _formulas(rule)
-        constant[name] = formulas is not None and all(
-            depends_on_no_input(read, open_names | {name})
-            for formula in formulas
-            for read in _formula_names(formula)
-        )
-        return constant[name]
+        stack = [root]
+        open_names: set[str] = set()
+        while stack:
+            name = stack[-1]
+            if name in constant:
+                stack.pop()
+                continue
+            reads = reads_of(name)
+            if reads is None:
+                constant[name] = False
+                stack.pop()
+                continue
+            open_names.add(name)
+            pending = [read for read in reads if read not in constant]
+            if any(constant.get(read) is False for read in reads) or any(
+                read in open_names for read in pending
+            ):
+                constant[name] = False
+            elif pending:
+                stack.extend(sorted(pending))
+                continue
+            else:
+                constant[name] = True
+            open_names.discard(name)
+            stack.pop()
+        return constant[root]
 
     issues: list[ValidationIssue] = []
     for rule in rules:
         name = str(rule["name"]).strip()
-        derived = _text(rule.get("kind")) == "derived"
-        if derived and marked(name):
+        kind = _text(rule.get("kind"))
+        derived = kind == "derived"
+        formulas = _formulas(rule)
+        # A marked parameter that states one value is how a module keeps a
+        # number of an example out of its rules. Every other marked rule
+        # is an output for the example.
+        states_one_value = kind == "parameter" and not any(
+            _is_computation(formula) for formula in formulas or ()
+        )
+        if marked(name) and not states_one_value:
             issues.append(
                 ValidationIssue(
-                    "[complete-source-unit:worked-example] Derived rule "
+                    "[complete-source-unit:worked-example] Rule "
                     f"`{name}` is named for a worked example or a sample "
                     "person. An example applies a rule to one case; it is not "
                     "a rule of the source. Remove the output, or encode the "
@@ -297,7 +365,7 @@ def worked_example_issues(
                     "facts of the case.",
                     check=CHECK_EXAMPLE_NAMED_OUTPUT,
                     subject=IssueSubject(citation=corpus_citation_path, rule=name),
-                    expected="no derived rule named for an example",
+                    expected="no output named for an example",
                     found=name,
                 )
             )
@@ -322,11 +390,10 @@ def worked_example_issues(
             continue
         if not derived or _text(rule.get("dtype")) not in _AMOUNT_DTYPES:
             continue
-        formulas = _formulas(rule)
         if (
             formulas is not None
             and any(_is_computation(formula) for formula in formulas)
-            and depends_on_no_input(name, frozenset())
+            and depends_on_no_input(name)
         ):
             issues.append(
                 ValidationIssue(

@@ -501,7 +501,9 @@ pass, because they assert the same numbers. Two checks read the module alone
 `complete-source-unit:worked-example/example-named-output` is blocking. It
 refuses
 
-- a `kind: derived` rule whose name marks a worked example or a sample person;
+- a rule whose name marks a worked example or a sample person, unless the rule
+  is a `kind: parameter` that states one value (one number, one name, or a
+  `values` table);
 - a rule of any kind whose formula reads a rule or input with such a name.
 
 A name is split at underscores and compared without case. It is marked when
@@ -509,7 +511,9 @@ A name is split at underscores and compared without case. It is marked when
 - its first part is `example`, alone or with digits (`example_rent`,
   `example2_rent`);
 - a part `mr`, `mrs` or `ms` is followed by a part of exactly one letter
-  (`ms_j_countable_balance`, as in "Ms. J"; `ms_snap_limit` is not marked);
+  (`ms_j_countable_balance`, as in "Ms. J"), unless a number or one of `and`,
+  `corp`, `corporation` follows the letter (`ms_w_2_withholding`,
+  `ms_s_corporation_income`); `ms_snap_limit` is not marked;
 - a later part is `example` and the rule or declared input has an amount type
   (`Money`, `Rate`, `Count`, `Integer`, `Decimal`), as in
   `stated_example_gross_income`.
@@ -517,7 +521,9 @@ A name is split at underscores and compared without case. It is marked when
 The plural `examples` is never a mark, and a later `example` part does not mark
 a Judgment: landed modules use both for a list that the law itself gives as
 examples (`notice_gives_document_examples`,
-`listed_verification_example_present`).
+`listed_verification_example_present`). Other words for a sample case
+(`sample`, `scenario`, `case_1`, `household_a`, a surname) are not marks; they
+also name real law.
 
 A parameter with a marked name that no formula reads is not a finding. Numeric
 recall asks for a named scalar for every number of the source unit, also for
@@ -525,12 +531,18 @@ the numbers of an example, and a module with no rule cannot name one. Such a
 parameter is the only form that the validator accepts today for a number that
 belongs to an example. So the accepted outcomes are:
 
-- the unit states a general rule: that rule with inputs, and the numbers of the
-  example as unread `example_` parameters;
-- the unit is only an illustration and states numbers: those parameters and no
+- the unit states a rule or a method of computation, also inside the example
+  (`formula-output` asks for a derived output when the text states a
+  computation): the general rule with inputs under neutral names, and the
+  numbers of the example as unread `example_` parameters;
+- the unit states numbers and no rule or computation: those parameters and no
   derived rule;
-- the unit is only an illustration and states no number: `module.status:
-  deferred` with `rules: []`.
+- the unit states no number and no rule: `module.status: deferred` with
+  `rules: []`.
+
+A deferred module cannot answer numeric recall, so an illustration that states
+numbers cannot be deferred today. That is the open root cause; see the pull
+request that added these checks.
 
 `complete-source-unit:worked-example/computed-from-constants` is advisory. It
 reports a `kind: derived` rule of an amount type when at least one version
@@ -542,6 +554,11 @@ no second one. This is the shape of an example under neutral names
 a fixed standard (a threshold that the law states as half of another one), and
 on the landed modules it is mostly that. The module alone cannot tell them
 apart, so the reviewer, who has the source text, decides.
+
+Neither check sees an example under neutral names that has one input, that
+renames one stated number, that is a Judgment, or that reads its numbers from a
+parameter table or an import. The reviewer instruction ("Worked examples are
+not rules") is the control for those.
 
 ## Publish the registry
 

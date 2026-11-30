@@ -107,11 +107,17 @@ def test_a_later_example_part_marks_an_amount_only(name):
     [
         "countable_assets",
         "ms_snap_gross_income_limit",  # a jurisdiction prefix
+        "ms_s_corporation_income_tax",  # a form or entity letter, not a person
+        "ms_w_2_withholding",
+        "ms_k_12_tuition_credit",
+        "ms_k_1_distributive_share",
+        "ms_e_and_t_reimbursement",
+        "ms_s_corp_rate",
         "ms_pit_2026_rate",
         "mr_rate",
         "exemplary_damages_excluded",
         "counterexample_rate",
-        "sample_household_size",
+        "sample_household_size",  # not a mark: `sample` also names real law
         "examples_total",  # the plural names a list that the law gives
         "notice_gives_document_examples",
         "mrs",
@@ -228,6 +234,34 @@ def test_a_declared_amount_input_with_a_later_example_part_is_marked(inputs):
     assert _findings(rule, inputs=flag) == []
 
 
+@pytest.mark.parametrize("kind", ["derived_relation", "composition", "Derived", None])
+def test_a_marked_rule_of_another_kind_is_refused(kind):
+    rule = _rule("example_shelter_cost", "rent - payment")
+    rule["kind"] = kind
+    assert _findings(rule) == [(NAMED, "example_shelter_cost")]
+
+
+def test_a_marked_parameter_that_computes_is_refused():
+    assert _findings(_parameter("example_assets", "900 + 900 - 400")) == [
+        (NAMED, "example_assets")
+    ]
+
+
+@pytest.mark.parametrize("formula", ["550", 550, 0.00001, "-550", "(550)", "1,400"])
+def test_a_marked_parameter_that_states_one_value_passes(formula):
+    assert _findings(_parameter("example_rent", formula)) == []
+
+
+def test_a_marked_parameter_table_passes():
+    table = {
+        "name": "example_balances",
+        "kind": "parameter",
+        "dtype": "Money",
+        "versions": [{"effective_from": "2026-01-01", "values": {1: 900, 2: 900}}],
+    }
+    assert _findings(table) == []
+
+
 def test_the_finding_names_every_example_name_the_formula_reads():
     (issue,) = worked_example_issues(
         _payload(
@@ -323,6 +357,12 @@ def test_literal_arithmetic_with_no_name_is_a_finding():
         ),
         pytest.param((_rule("credit", "0"),), id="literal"),
         pytest.param((_rule("credit", 0),), id="yaml-number"),
+        pytest.param((_rule("rate", 0.00001, dtype="Rate"),), id="yaml-small-float"),
+        pytest.param((_rule("credit", "(100)"),), id="literal-in-parentheses"),
+        pytest.param(
+            (_parameter("limit", 2000), _rule("negative_limit", "-limit")),
+            id="signed-alias",
+        ),
         pytest.param(
             (
                 _parameter("standard", 931),
@@ -395,6 +435,43 @@ def test_shapes_with_no_advisory_finding(rules):
     assert _findings(*rules) == []
 
 
+def test_a_very_long_chain_is_walked_without_recursion():
+    rules = [_rule(f"r{index}", f"r{index + 1} + 1") for index in range(3000)]
+    rules.append(_parameter("r3000", 1))
+    assert _findings(*rules) == [(CONSTANTS, f"r{index}") for index in range(3000)]
+    rules[-1] = _parameter("r3000", "income")
+    assert _findings(*rules) == []
+
+
+def test_a_rule_that_reads_a_cycle_is_not_constant():
+    assert (
+        _findings(
+            _rule("a", "b + 1"),
+            _rule("b", "c + 1"),
+            _rule("c", "b + 1"),
+            _rule("d", "d + 1"),
+            _parameter("p", 1),
+            _rule("e", "p + a"),
+        )
+        == []
+    )
+
+
+def test_a_shared_constant_is_reported_for_each_reader():
+    assert _findings(
+        _parameter("p", 1),
+        _rule("shared", "p + 1"),
+        _rule("left", "shared + p"),
+        _rule("right", "shared * 2"),
+        _rule("top", "left + right"),
+    ) == [
+        (CONSTANTS, "shared"),
+        (CONSTANTS, "left"),
+        (CONSTANTS, "right"),
+        (CONSTANTS, "top"),
+    ]
+
+
 def test_every_version_must_be_free_of_inputs():
     rule = _rule("amount", "base * 2")
     rule["versions"].append({"effective_from": "2027-01-01", "formula": "income * 2"})
@@ -457,10 +534,10 @@ SOURCE = (
 )
 
 
-def _analyze(payload):
+def _analyze(payload, source=None):
     return analyze_complete_source_unit(
         yaml.safe_dump(payload, sort_keys=False),
-        SOURCE,
+        source or SOURCE,
         corpus_citation_path=CITATION,
         test_cases=[],
         extract_numeric_occurrences=functools.partial(
@@ -547,4 +624,63 @@ def test_the_generalist_reviewer_is_told_that_an_example_is_not_a_rule():
     ]
     assert line.startswith("13. **Worked examples are not rules**: ")
     assert "Fail the review when the file turns the numbers of one such case" in line
-    assert "`example_`-named parameters that no formula reads" in line
+    assert "(`example_...`, `ms_j_...`) that no formula reads" in line
+    assert "is not an example." in line
+
+
+# An example that states its arithmetic: `formula-output` asks for a derived
+# output, so parameters alone are refused, and the accepted outcome is the
+# general computation with inputs.
+COMPUTED_SOURCE = (
+    "Example: Mr. T receives a property tax bill of $600 every 6 months. "
+    "The monthly amount is the $600 bill divided by 6, which equals $100.\n"
+)
+COMPUTED_PARAMETERS = (
+    _parameter("example_bill", 600),
+    _parameter("example_interval_months", 6, dtype="Count"),
+    _parameter("example_monthly_amount", 100),
+)
+
+
+def _categories(payload):
+    result = _analyze(payload, COMPUTED_SOURCE)
+    return {
+        checks.issue_record(issue, gate="ci")["category"] for issue in result.issues
+    }
+
+
+def test_an_example_that_states_arithmetic_is_accepted_as_a_general_rule():
+    general = _rule("monthly_amount", "bill_amount / billing_interval_months")
+    general["metadata"] = {
+        "proof": {
+            "atoms": [
+                {
+                    "path": "versions[0].formula",
+                    "kind": "formula",
+                    "source": {
+                        "corpus_citation_path": CITATION,
+                        "excerpt": (
+                            "The monthly amount is the $600 bill divided by 6, "
+                            "which equals $100."
+                        ),
+                    },
+                }
+            ]
+        }
+    }
+    # The only finding left asks for companion tests; none are passed here.
+    assert _categories(_payload(*COMPUTED_PARAMETERS, general)) == {
+        "complete-source-unit:tests"
+    }
+
+
+def test_parameters_alone_do_not_answer_an_example_that_states_arithmetic():
+    assert "complete-source-unit:formula-output" in _categories(
+        _payload(*COMPUTED_PARAMETERS)
+    )
+    restated = _rule(
+        "example_monthly_average", "example_bill / example_interval_months"
+    )
+    assert "complete-source-unit:worked-example" in _categories(
+        _payload(*COMPUTED_PARAMETERS, restated)
+    )

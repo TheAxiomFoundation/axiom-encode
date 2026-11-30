@@ -26,6 +26,7 @@ COMPLETE_SOURCE_UNIT_CATEGORIES = (
     "source-explicit-conditions",
     "tests",
     "numeric-recall",
+    "worked-example",
 )
 # Infrastructure classes a caller may report for a generation that left no
 # artifact. The scorer never infers one: the harness passes it from evidence
