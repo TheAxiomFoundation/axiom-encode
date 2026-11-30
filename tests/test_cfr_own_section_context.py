@@ -85,6 +85,82 @@ class TestOwnSectionReferenceGrammar:
     def test_does_not_read_forms_outside_the_grammar(self, text):
         assert _paths(text) == []
 
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            (
+                "paragraphs (d)(4)(i) and (ii) of this section",
+                [("d", "4", "i"), ("d", "4", "ii")],
+            ),
+            ("paragraphs (a)(1) and (2) of this section", [("a", "1"), ("a", "2")]),
+            (
+                "paragraphs (c)(2)(i)(A) through (C) of this section",
+                [("c", "2", "i", "A"), ("c", "2", "i", "C")],
+            ),
+            (
+                "paragraphs (d)(4)(i), (5)(ii) and (iii) of this section",
+                [("d", "4", "i"), ("d", "5", "ii"), ("d", "5", "iii")],
+            ),
+            # A lower-case letter that is not a roman numeral is a new paragraph.
+            (
+                "paragraphs (d)(4)(i) and (f) of this section",
+                [("d", "4", "i"), ("f",)],
+            ),
+            # A roman-looking letter after a path with no roman marker is too.
+            ("paragraphs (a)(1) and (c) of this section", [("a", "1"), ("c",)]),
+            ("paragraphs (a) and (b)(1) of this section", [("a",), ("b", "1")]),
+        ],
+    )
+    def test_a_short_list_item_takes_its_leading_markers_from_the_item_before(
+        self, text, expected
+    ):
+        assert _paths(text, "us/regulation/7/273/10/z") == expected
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "paragraph (1) of this section",
+            "paragraph (A) of this section",
+            "paragraphs (1) and (2) of this section",
+        ],
+    )
+    def test_a_first_item_that_is_not_a_paragraph_letter_is_dropped(self, text):
+        assert _paths(text) == []
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "paragraph (a)(\u0130)(1) of this section",
+            "paragraph (\u0131) of this section",
+            "paragraph (\u212a) of this section",
+            "paragraph (\u0661) of this section",
+        ],
+    )
+    def test_a_marker_outside_ascii_makes_no_reference(self, text):
+        assert _paths(text) == []
+
+    def test_the_keyword_and_the_suffix_ignore_case_and_the_markers_do_not(self):
+        assert _paths("PARAGRAPH (e)(1) OF THIS SECTION") == [("e", "1")]
+        assert _paths("paragraphs (c)(2)(i)(A) and (c)(2)(i)(a) of this section") == [
+            ("c", "2", "i", "A"),
+            ("c", "2", "i", "a"),
+        ]
+
+    def test_reading_stops_at_the_path_bound(self, monkeypatch):
+        calls = []
+        real = evals._corpus_resolver.normalize_corpus_identifier
+
+        def counting(identifier):
+            calls.append(identifier)
+            return real(identifier)
+
+        monkeypatch.setattr(
+            evals._corpus_resolver, "normalize_corpus_identifier", counting
+        )
+        text = " ".join(f"paragraph (a)({n}) of this section" for n in range(5_000))
+        assert len(_paths(text)) == 16
+        assert len(calls) < 40
+
     def test_paragraph_references_come_before_section_sign_references(self):
         assert _paths("see § 273.10(d)(3) and paragraph (a) of this section") == [
             ("a",),
@@ -226,6 +302,66 @@ class TestOwnSectionModules:
         assert self._select(root, "paragraph (e)(1) of this section") == [files["10"]]
 
 
+class TestCitedSelectionIsUnchanged:
+    def test_own_section_context_does_not_change_the_cited_modules(
+        self, tree, tmp_path
+    ):
+        root, files = tree
+        part = root / "regulations" / "7-cfr" / "273"
+        pad = "# " + "x" * 20_000 + "\n"
+        files["10"].write_text(_live("net_monthly_income") + pad)
+        eleven = _write(
+            part / "11.yaml",
+            _live("rule_11", imports=("us:regulations/7-cfr/273/10",)) + pad,
+        )
+        twelve = _write(part / "12.yaml", _live("rule_12") + pad)
+        text = "paragraph (e)(1) of this section; § 273.11 and § 273.12"
+        # 273.11 with its import of 273.10 is over the cited bound; 273.12 fits.
+        assert evals._select_cited_cfr_section_context_files(
+            UNIT, text, root, base_selected=[], target_rel=TARGET
+        ) == [twelve]
+        workspace = evals.prepare_eval_workspace(
+            citation=UNIT,
+            runner=evals.parse_runner_spec("openai:gpt-5.5"),
+            output_root=tmp_path / "out",
+            source_text=text,
+            axiom_rules_path=root,
+            mode="repo-augmented",
+            source_metadata_payload={
+                "source_attestation": {"requested_corpus_citation_path": UNIT}
+            },
+            extra_context_paths=[],
+        )
+        copied = {
+            item["source_path"]
+            for item in json.loads(workspace.manifest_file.read_text())["context_files"]
+        }
+        assert str(twelve) in copied
+        assert str(files["10"]) in copied
+        assert str(eleven) not in copied
+
+    def test_a_companion_test_another_selector_brought_in_stays(self, tree, tmp_path):
+        root, files = tree
+        workspace = evals.prepare_eval_workspace(
+            citation=UNIT,
+            runner=evals.parse_runner_spec("openai:gpt-5.5"),
+            output_root=tmp_path / "out",
+            source_text="paragraph (e)(1) of this section",
+            axiom_rules_path=root,
+            mode="repo-augmented",
+            source_metadata_payload={
+                "source_attestation": {"requested_corpus_citation_path": UNIT}
+            },
+            extra_context_paths=[files["10"]],
+        )
+        copied = {
+            item["source_path"]
+            for item in json.loads(workspace.manifest_file.read_text())["context_files"]
+        }
+        assert str(files["10"]) in copied
+        assert str(files["10"].with_suffix(".test.yaml")) in copied
+
+
 class TestOwnSectionGuidance:
     def _items(self, root, *paths):
         items = []
@@ -253,6 +389,36 @@ class TestOwnSectionGuidance:
             "context `us:regulations/7-cfr/273/10` exports "
             "`us:regulations/7-cfr/273/10#net_monthly_income`."
         ) in guidance
+
+    def test_the_unit_module_is_not_listed(self, tree):
+        root, files = tree
+        own = _write(root / TARGET, _live("old_allotment"))
+        items = self._items(root, own, files["10"])
+        items[0].kind = "existing_target"
+        guidance = evals._format_cited_regulation_context_guidance(
+            UNIT, "paragraph (e)(1) of this section", items
+        )
+        assert "273/10/e/2/ii" not in guidance
+        assert "us:regulations/7-cfr/273/10#net_monthly_income" in guidance
+
+    def test_a_module_that_imports_the_unit_is_not_listed(self, tree):
+        root, files = tree
+        ancestor = _write(
+            root / "regulations/7-cfr/273/10/e.yaml",
+            _live("e_total", imports=("us:regulations/7-cfr/273/10/e/2/ii",)),
+        )
+        text = "paragraph (e) of this section"
+        items = self._items(root, ancestor, files["10"])
+        listed = evals._format_cited_regulation_context_guidance(UNIT, text, items)
+        assert "us:regulations/7-cfr/273/10/e#e_total" in listed
+        guarded = evals._format_cited_regulation_context_guidance(
+            UNIT,
+            text,
+            items,
+            target_ref_prefix="us:regulations/7-cfr/273/10/e/2/ii",
+        )
+        assert "273/10/e#e_total" not in guarded
+        assert "us:regulations/7-cfr/273/10#net_monthly_income" in guarded
 
     def test_no_guidance_without_a_paragraph_reference(self, tree):
         root, files = tree

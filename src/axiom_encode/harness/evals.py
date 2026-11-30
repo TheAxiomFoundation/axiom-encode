@@ -7404,7 +7404,9 @@ def prepare_eval_workspace(
                 _reject_composition_spec_eval_context(path)
                 selected.append(path)
                 explicit_context_paths.add(path)
-        own_section_modules = _select_own_cfr_section_context_files(
+        # The cited-section selection keeps its base, so a unit gets the same
+        # cited modules as before; the own-section modules come after it.
+        cited_cfr_modules = _select_cited_cfr_section_context_files(
             citation,
             source_text,
             context_corpus_root,
@@ -7412,23 +7414,23 @@ def prepare_eval_workspace(
             target_rel=target_rel,
             explicit_context_paths=explicit_context_paths,
         )
-        cited_cfr_modules = _select_cited_cfr_section_context_files(
+        own_section_modules = _select_own_cfr_section_context_files(
             citation,
             source_text,
             context_corpus_root,
-            base_selected=[*selected, *own_section_modules],
+            base_selected=[*selected, *cited_cfr_modules],
             target_rel=target_rel,
             explicit_context_paths=explicit_context_paths,
         )
         cited_cfr_tests = _cited_cfr_context_added_tests(
             context_corpus_root,
             base_selected=selected,
-            cited_modules=[*own_section_modules, *cited_cfr_modules],
+            cited_modules=[*cited_cfr_modules, *own_section_modules],
             target_rel=target_rel,
             explicit_context_paths=explicit_context_paths,
         )
-        selected.extend(own_section_modules)
         selected.extend(cited_cfr_modules)
+        selected.extend(own_section_modules)
 
         expanded_context = [
             (path, kind)
@@ -8860,31 +8862,84 @@ def _context_candidates_within_added_bound(
 # References from a CFR unit to other paragraphs of its own section. One
 # closed form: `paragraph(s) (x)(y)` or a list of such paths joined by `,`,
 # `and`, `or`, `through` or `to` (range endpoints only), followed by `of this
-# section`. A `§ P.S(x)` citation of the unit's own section with paragraph
-# fragments is read too (after the paragraph references). Not read: a paragraph reference without `of this
-# section`, `subparagraph`, `clause`, and a reference to a paragraph inside
-# the unit itself. Each path is re-parsed by the corpus resolver.
+# section`. Markers are ASCII letters and digits. A full path starts with a
+# lower-case paragraph letter. A later list item that is shorter than the path
+# before it and starts with a digit, an upper-case letter or a lower-case
+# roman numeral where the path before it has the same kind of marker takes
+# the missing leading markers from that path: `(d)(4)(i) and (ii)` reads
+# `(d)(4)(ii)`, `(a)(1) and (2)` reads `(a)(2)`. Any other item that does not
+# start with a lower-case letter is dropped. A `§ P.S(x)` citation of the
+# unit's own section with paragraph fragments is read too. Paragraph
+# references come first in source order, then the `§` citations. Not read: a
+# paragraph reference without `of this section`, `subparagraph`, `clause`,
+# and a reference to a paragraph inside the unit itself. Each path is
+# re-parsed by the corpus resolver.
 _OWN_SECTION_PARAGRAPH_PATH = r"(?:\([A-Za-z0-9]{1,8}\))+"
 _OWN_SECTION_PARAGRAPH_REFERENCE_RE = re.compile(
-    r"\bparagraphs?\s+"
+    r"\b(?i:paragraphs?)\s+"
     rf"(?P<items>{_OWN_SECTION_PARAGRAPH_PATH}"
     r"(?:\s*(?:,\s*(?:(?:and|or)\s+)?|\s(?:and|or|through|to)\s+)"
     rf"{_OWN_SECTION_PARAGRAPH_PATH})*)"
-    r"\s+of\s+this\s+section\b",
-    re.IGNORECASE,
+    r"\s+(?i:of\s+this\s+section)\b"
 )
 _OWN_SECTION_PARAGRAPH_PATH_RE = re.compile(_OWN_SECTION_PARAGRAPH_PATH)
+_OWN_SECTION_MARKER_RE = re.compile(r"\(([A-Za-z0-9]{1,8})\)")
+_OWN_SECTION_ROMAN_MARKER_RE = re.compile(r"[ivxlc]+")
 # Bounds for the own-section context. At most 16 referenced paragraph paths
-# (source order) and 4 modules: modules of referenced paragraphs first, then
-# the section file and its live subdirectory modules. After transitive
-# expansion (companion tests of added modules are not copied) the feature
-# adds at most 16 files and 96,000 characters. The character bound is larger
-# than the cited-section bound because a section file is the only module many
-# sections have: measured on rulespec-us main, 7 CFR 273.10 expands to 50,670
-# characters and 7 CFR 273.9 to 65,656.
+# (reading stops at the sixteenth) and 4 modules: modules of referenced
+# paragraphs first, then the section file and its live subdirectory modules.
+# After transitive expansion the feature adds at most 16 files and 96,000
+# characters. A companion test that only these modules bring in is not
+# copied; one that another selector already brought in stays. The character
+# bound is larger than the cited-section bound because a section file is the
+# only module many sections have: measured on rulespec-us main, 7 CFR 273.10
+# expands to 50,670 characters and 7 CFR 273.9 to 65,656.
 _MAX_OWN_SECTION_REFERENCE_PATHS = 16
 _MAX_OWN_SECTION_CONTEXT_ADDED_FILES = 16
 _MAX_OWN_SECTION_CONTEXT_ADDED_CHARS = 96_000
+
+
+def _paragraph_marker_kind(marker: str) -> str | None:
+    if marker.isascii() and marker.isdigit():
+        return "digit"
+    if marker.isascii() and marker.isalpha():
+        if marker.isupper():
+            return "upper"
+        if marker.islower():
+            return "lower"
+    return None
+
+
+def _own_section_reference_list_paths(
+    items: list[tuple[str, ...]],
+) -> Iterator[tuple[str, ...]]:
+    """Yield the full paragraph path of each item of one reference list."""
+    previous: tuple[str, ...] | None = None
+    for item in items:
+        kind = _paragraph_marker_kind(item[0])
+        offset = len(previous) - len(item) if previous is not None else 0
+        inherits = (
+            previous is not None
+            and offset > 0
+            and kind is not None
+            and _paragraph_marker_kind(previous[offset]) == kind
+            and (
+                kind != "lower"
+                or (
+                    _OWN_SECTION_ROMAN_MARKER_RE.fullmatch(item[0]) is not None
+                    and _OWN_SECTION_ROMAN_MARKER_RE.fullmatch(previous[offset])
+                    is not None
+                )
+            )
+        )
+        if inherits:
+            path = (*previous[:offset], *item)
+        elif kind == "lower":
+            path = item
+        else:
+            continue
+        previous = path
+        yield path
 
 
 def _own_cfr_section_reference_group(
@@ -8904,33 +8959,43 @@ def _own_cfr_section_reference_group(
     )
     paths: list[tuple[str, ...]] = []
 
-    def add(fragments: tuple[str, ...]) -> None:
-        if not fragments or fragments in paths:
-            return
-        if fragments[: len(unit_fragments)] == unit_fragments:
-            return
-        cited = _CitedCfrSection(*unit_key, fragments=fragments)
-        try:
-            resolver_path = _corpus_resolver.normalize_corpus_identifier(cited.label)
-        except (_corpus_resolver.CorpusResolutionError, ValueError):
-            return
-        if resolver_path == cited.corpus_citation_path(len(fragments)):
-            paths.append(fragments)
-
-    for reference in _OWN_SECTION_PARAGRAPH_REFERENCE_RE.finditer(source_text):
-        for item in _OWN_SECTION_PARAGRAPH_PATH_RE.finditer(
-            source_text, reference.start("items"), reference.end("items")
+    def add(fragments: tuple[str, ...]) -> bool:
+        """Record one path; return whether the path bound is reached."""
+        if (
+            fragments
+            and fragments not in paths
+            and fragments[: len(unit_fragments)] != unit_fragments
         ):
-            add(tuple(re.findall(r"\(([A-Za-z0-9]+)\)", item.group(0))))
-    for cited in _iter_cited_cfr_sections(source_text, unit_key[0]):
-        if cited.section_key == unit_key:
-            add(cited.fragments)
+            cited = _CitedCfrSection(*unit_key, fragments=fragments)
+            try:
+                resolver_path = _corpus_resolver.normalize_corpus_identifier(
+                    cited.label
+                )
+            except (_corpus_resolver.CorpusResolutionError, ValueError):
+                resolver_path = None
+            if resolver_path == cited.corpus_citation_path(len(fragments)):
+                paths.append(fragments)
+        return len(paths) >= _MAX_OWN_SECTION_REFERENCE_PATHS
+
+    def read() -> None:
+        for reference in _OWN_SECTION_PARAGRAPH_REFERENCE_RE.finditer(source_text):
+            items = [
+                tuple(_OWN_SECTION_MARKER_RE.findall(item.group(0)))
+                for item in _OWN_SECTION_PARAGRAPH_PATH_RE.finditer(
+                    source_text, reference.start("items"), reference.end("items")
+                )
+            ]
+            for path in _own_section_reference_list_paths(items):
+                if add(path):
+                    return
+        for cited in _iter_cited_cfr_sections(source_text, unit_key[0]):
+            if cited.section_key == unit_key and add(cited.fragments):
+                return
+
+    read()
     if not paths:
         return None
-    return _CitedCfrSectionGroup(
-        *unit_key,
-        fragment_paths=tuple(paths[:_MAX_OWN_SECTION_REFERENCE_PATHS]),
-    )
+    return _CitedCfrSectionGroup(*unit_key, fragment_paths=tuple(paths))
 
 
 def _select_own_cfr_section_context_files(
@@ -13218,6 +13283,7 @@ import or re-export that exact canonical concept instead of duplicating it local
             corpus_citation_path or citation,
             source_text,
             rulespec_context_files,
+            target_ref_prefix=target_ref_prefix,
         )
         excluded_child_context_section = _format_excluded_child_context_guidance(
             source_text,
@@ -16212,8 +16278,14 @@ def _format_cited_regulation_context_guidance(
     citation: str,
     source_text: str,
     context_files: list[EvalContextFile],
+    *,
+    target_ref_prefix: str | None = None,
 ) -> str:
-    """List exports and input slots of copied modules for cited CFR sections."""
+    """List exports and input slots of copied modules for cited CFR sections.
+
+    The unit's own module and a module that imports it are not listed: an
+    import of either from the unit is a self-import or a cycle.
+    """
     cited_labels = {
         group.section_key: group.label
         for group in _cited_cfr_sections_for_unit(citation, source_text)
@@ -16227,7 +16299,11 @@ def _format_cited_regulation_context_guidance(
         return ""
     lines: list[str] = []
     for item in context_files:
-        if item.kind.endswith("_test_context"):
+        if item.kind.endswith("_test_context") or item.kind == "existing_target":
+            continue
+        if target_ref_prefix and _context_file_imports_target(
+            item.source_path, target_ref_prefix
+        ):
             continue
         match = _CFR_CONTEXT_IMPORT_PATH_RE.match(item.import_path or "")
         if match is None:
