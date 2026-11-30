@@ -854,7 +854,7 @@ def test_us_locator_numbers_leave_the_view(window):
         ),
         (
             "us-nc/manual/dhhs/fns/fns-260-able-bodied-adults-without-dependents/page-7",
-            "Verify within 7 days as required by 7 C.F.R. § 273.24(k).",
+            "Verify within 7 days as required by 7 U.S.C. § 2015(o).",
             7.0,
         ),
         (
@@ -867,6 +867,25 @@ def test_us_locator_numbers_leave_the_view(window):
 )
 def test_a_same_value_elsewhere_does_not_cover_a_recall_demand(citation, window, value):
     assert _recall_values(window, citation).count(value) == 2
+
+
+def test_cfr_section_sign_title_is_not_a_recall_demand():
+    # Until #2382 this window was a case of the test above with a count of 2:
+    # the recall reading demanded the title number of `7 C.F.R. § 273.24(k)`.
+    # The title of a CFR citation written with a section sign is no longer a
+    # demand. The real value, `7 days`, stays demanded once.
+    citation = (
+        "us-nc/manual/dhhs/fns/fns-260-able-bodied-adults-without-dependents/page-7"
+    )
+    window = "Verify within 7 days as required by 7 C.F.R. § 273.24(k)."
+    view = sc.complete_source_numeric_recall_occurrences(
+        window, corpus_citation_path=citation, extract_numeric_occurrences=_legacy
+    )
+
+    assert [(occurrence.value, occurrence.start) for occurrence in view] == [
+        (7.0, window.index("7 days"))
+    ]
+    assert _recall_values("Verify as required by 7 C.F.R. § 273.24(k).", citation) == []
 
 
 def test_lost_positions_keep_source_and_recall_demands():
