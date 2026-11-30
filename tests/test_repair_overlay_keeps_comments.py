@@ -705,6 +705,173 @@ rules: []
     )
 
 
+def _render(value, generated, preserved=None):
+    text, reason = overlay_text.render_repair_overlay_yaml_with_reason(
+        value, generated_text=generated, preserved_text=preserved
+    )
+    assert reason is None, reason
+    assert overlay_text._same_yaml_value(yaml.safe_load(text), value)
+    assert overlay_text.yaml12_text_reuse_issue(text) is None
+    return text
+
+
+def test_changed_list_item_keeps_its_comments_and_unchanged_keys():
+    # Companion cases whose named household members change inside a case:
+    # every level is rebuilt key by key.
+    generated = f"""\
+# Cases for the SUA condition.
+-   name: coal_produces_heat   # the first case
+    period: 2026-08
+    members:
+      # The applicant.
+      - name: applicant  # head of household
+        # Both facts must hold.
+        note: |-
+          coal used
+          and heat
+      # A second member.
+      - name: spouse
+        age: 40
+    output:
+      {REF}#coal_heating_sua_condition: holds
+# Another case.
+- name: coal_not_used
+  period: 2026-08
+"""
+    value = yaml.safe_load(generated)
+    value[0]["members"][0]["note"] = "coal used\nor heat"
+    value[0]["members"][1]["age"] = 41
+
+    text = _render(value, generated)
+
+    # Only the two changed values are written anew; each keeps its comments.
+    assert text == generated.replace(
+        "          and heat\n", "          or heat\n"
+    ).replace("age: 40", "age: 41")
+
+
+def test_list_items_without_a_name_are_written_whole():
+    # Items with no name (rule versions) cannot be matched to the model's, so
+    # a changed list of them is dumped; the comments outside it stay.
+    generated = """\
+format: rulespec/v1
+rules:
+  # Paragraph two.
+  - name: coal_rule   # the rule
+    versions:
+      # The first version.
+      - effective_from: '2026-08-01'
+        formula: coal_used
+"""
+    value = yaml.safe_load(generated)
+    value["rules"][0]["versions"][0]["formula"] = "coal_heat"
+
+    text = _render(value, generated)
+
+    assert text == (
+        "format: rulespec/v1\n"
+        "rules:\n"
+        "  # Paragraph two.\n"
+        "  - name: coal_rule   # the rule\n"
+        "    versions:\n"
+        "    - effective_from: '2026-08-01'\n"
+        "      formula: coal_heat\n"
+    )
+
+
+def test_changed_list_item_takes_a_restored_key_from_the_preserved_item():
+    generated = """\
+format: rulespec/v1
+inputs:
+  # The billing fact.
+  - name: coal_billed   # billed
+    entity: Household
+rules: []
+"""
+    preserved = """\
+format: rulespec/v1
+inputs:
+- name: coal_billed
+  entity: Household
+  description: |-
+    First line.
+    Second line.
+rules: []
+"""
+    value = yaml.safe_load(preserved)
+
+    text = _render(value, generated, preserved)
+
+    assert text == generated.replace(
+        "    entity: Household\n",
+        "    entity: Household\n"
+        "    description: |-\n"
+        "      First line.\n"
+        "      Second line.\n",
+    )
+
+
+def test_changed_list_item_dumped_whole_keeps_the_comments_around_it():
+    # The dropped first key leaves a comment line where the dash would go, so
+    # the item is dumped whole; the header above it and the next case stay.
+    generated = """\
+# Header.
+- period: 2026
+  # note
+  output: x
+
+# Second.
+- name: second
+  output: y
+"""
+    value = [{"output": "x"}, {"name": "second", "output": "y"}]
+
+    text = _render(value, generated)
+
+    assert text == generated.replace(
+        "- period: 2026\n  # note\n  output: x\n", "- output: x\n"
+    )
+
+
+def test_emptied_mapping_or_list_is_written_in_flow_form():
+    # Dropping every key of a block mapping (or every item of a block list)
+    # would leave `key:` with no value, which reads as null.
+    generated = """\
+format: rulespec/v1
+# Module note.
+module:
+  # Summary note.
+  summary: x
+inputs:
+  # The only case input.
+  - name: coal_case
+    input:
+      # The fact.
+      coal_used: true
+    tags:
+      - coal
+rules: []
+"""
+    value = yaml.safe_load(generated)
+    value["module"] = {}
+    value["inputs"][0]["input"] = {}
+    value["inputs"][0]["tags"] = []
+
+    text = _render(value, generated)
+
+    assert text == (
+        "format: rulespec/v1\n"
+        "# Module note.\n"
+        "module: {}\n"
+        "inputs:\n"
+        "  # The only case input.\n"
+        "  - name: coal_case\n"
+        "    input: {}\n"
+        "    tags: []\n"
+        "rules: []\n"
+    )
+
+
 BLOCK_6 = FIXTURES / "az-faa5-utility-block-6"
 BLOCK_6_REF = "us-az:policies/des/faa5/na-utility-expenses-and-allowances/block-6"
 
@@ -1451,11 +1618,59 @@ def test_test_period_normalizer_changes_only_the_values_it_normalizes():
 
     normalized = evals._normalize_test_periods_to_effective_dates(generated)
 
-    assert normalized == generated.replace("1,234  # thousands", "1234")
+    # The changed case is the first: it keeps the file header above it and
+    # the comment after the value written anew.
+    assert normalized == generated.replace("1,234  # thousands", "1234  # thousands")
     assert overlay_text._same_yaml_value(
         yaml.safe_load(normalized), yaml.safe_load(old)
     )
     assert _comments(normalized) == _comments(GENERATED_TESTS)
+
+
+# A monthly module; its effective date turns an annual test period into the
+# effective month.
+MONTHLY_MODULE = GENERATED_MODULE
+ANNUAL_PERIOD_TESTS = f"""\
+# Cases for the SUA condition.
+# Written with an annual period; the module is monthly.
+-   name: coal_produces_heat   # first case
+    period: 2026  # annual
+    input:
+      # The coal is a utility and produces heat.
+      {REF}#input.coal_used_as_utility: true
+      {REF}#input.coal_use_is_for_producing_heat: true  # heat
+    output:
+      {REF}#coal_heating_sua_condition: holds
+
+# The coal is not used for heat.
+- name: coal_not_used_for_heat
+  period: 2026  # annual too
+  input:
+    {REF}#input.coal_used_as_utility: true
+    {REF}#input.coal_use_is_for_producing_heat: false
+  output:
+    {REF}#coal_heating_sua_condition: not_holds
+# A case already monthly.
+- name: coal_not_used
+  period: 2026-08
+  input:
+    {REF}#input.coal_used_as_utility: false
+  output:
+    {REF}#coal_heating_sua_condition: not_holds
+"""
+
+
+def test_test_period_normalizer_keeps_every_comment_of_a_changed_case():
+    normalized = evals._normalize_test_periods_to_effective_dates(
+        ANNUAL_PERIOD_TESTS, rulespec_content=MONTHLY_MODULE
+    )
+
+    # Only the two period values change; every comment stays where it was.
+    assert normalized == ANNUAL_PERIOD_TESTS.replace(
+        "period: 2026  #", "period: 2026-08  #"
+    )
+    assert [case["period"] for case in yaml.safe_load(normalized)] == ["2026-08"] * 3
+    assert overlay_text.yaml12_text_reuse_issue(normalized) is None
 
 
 @pytest.mark.parametrize(
@@ -1492,6 +1707,28 @@ def _e2e_block_6() -> tuple[str, str, str, str]:
         )
     )
     return "block-6", module, tests, BLOCK_6
+
+
+BLOCK_6_FIRST_CASE = "- name: separately_billed_coal_utility_cost\n  period: 2026-08\n"
+
+
+def _e2e_block_6_annual_period() -> tuple[str, str, str, str]:
+    """Block 6 with the first case written with an annual period.
+
+    Materialization turns ``2026`` into the module's effective month, so that
+    case changes; its comments, the file header above it and the rest stay.
+    """
+
+    block, module, tests, fixtures = _e2e_block_6()
+    tests = _edit_once(
+        tests,
+        BLOCK_6_FIRST_CASE + "  input:\n",
+        "- name: separately_billed_coal_utility_cost\n"
+        "  period: 2026  # annual\n"
+        "  input:\n"
+        "    # Coal is a utility billed apart from the housing payment.\n",
+    )
+    return block, module, tests, fixtures
 
 
 def _e2e_block_11(layout: str) -> tuple[str, str, str, str]:
@@ -1580,10 +1817,17 @@ def _encode_apply_writes(
 
 @pytest.mark.parametrize(
     "case",
-    ["block-6", "block-11 explicit keys", "block-11 plain keys"],
+    [
+        "block-6",
+        "block-6 annual period",
+        "block-11 explicit keys",
+        "block-11 plain keys",
+    ],
 )
 def test_encode_apply_keeps_the_model_comments_and_block_formulas(tmp_path, case):
-    if case == "block-6":
+    if case == "block-6 annual period":
+        block, module, tests, fixtures = _e2e_block_6_annual_period()
+    elif case == "block-6":
         block, module, tests, fixtures = _e2e_block_6()
     else:
         block, module, tests, fixtures = _e2e_block_11(case.split(" ", 1)[1])
@@ -1603,6 +1847,16 @@ def test_encode_apply_keeps_the_model_comments_and_block_formulas(tmp_path, case
     if block == "block-6":
         # A comment after a value survives the test materialization too.
         assert ": false  # not for heat\n" in applied_tests
+    if case == "block-6 annual period":
+        # Materialization wrote the first case's period anew and kept the
+        # rest of its text, the file header above it included.
+        assert applied_tests.startswith(
+            "# Cases for block 6: each case is one budgetary unit's coal.\n"
+            "- name: separately_billed_coal_utility_cost\n"
+            "  period: 2026-08  # annual\n"
+            "  input:\n"
+            "    # Coal is a utility billed apart from the housing payment.\n"
+        )
     assert "repair_remove" not in applied_module + applied_tests
 
     # The same repairs and values as the full-dump route.

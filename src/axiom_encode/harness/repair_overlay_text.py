@@ -14,6 +14,10 @@ keeping the model's own text for every part the overlay left unchanged:
   directly above them; removed entries lose their text and those comments;
   restored items reuse the preserved candidate's own text, re-indented; any
   other new or changed part is serialized with a literal-block dumper.
+- A named list item whose value changes keeps the comment lines around it and
+  is rebuilt key by key like any mapping, so only its changed values are
+  written anew. A changed value written on one line keeps the comment after
+  it, and a mapping or list emptied of every entry is written ``{}`` or ``[]``.
 - A restored list item brings the preserved comment lines directly above it,
   unless the model's text (or an item restored earlier) already holds that
   block. Lines above the first preserved item, and above a restored mapping
@@ -34,6 +38,7 @@ previous output, byte for byte.
 
 from __future__ import annotations
 
+import copy
 import math
 import re
 from dataclasses import dataclass
@@ -622,6 +627,22 @@ def _is_empty_flow_sequence_on(doc: _TextDocument, node: yaml.Node, line: int) -
     )
 
 
+def _without_dash(doc: _TextDocument, line: int, column: int) -> _TextDocument:
+    """``doc`` read with the list item dash at ``line``, ``column`` as a space.
+
+    Only that line's text changes, by one character in place, so every node
+    mark keeps its line and column.
+    """
+
+    text = doc.lines[line]
+    if text[column : column + 1] != "-":
+        raise _Unmappable("no list item dash where the item starts")
+    view = copy.copy(doc)
+    view.lines = list(doc.lines)
+    view.lines[line] = text[:column] + " " + text[column + 1 :]
+    return view
+
+
 class _Renderer:
     """Builds the merged text from the model's and the preserved texts."""
 
@@ -745,6 +766,10 @@ class _Renderer:
         assert self.model is not None
         if _same_yaml_value(target, value):
             return self.model.lines[region[0] : region[1]]
+        if not target:
+            # An empty mapping or list has no block form; the caller writes
+            # `key: {}` or `key: []` instead.
+            return None
         if isinstance(target, dict) and isinstance(value, dict):
             return self.mapping(node, region, target, preserved)
         if isinstance(target, list) and isinstance(value, list):
@@ -848,11 +873,27 @@ class _Renderer:
                     return (
                         lines[entry.lead : entry.start] + [head + rest] + items + tail
                     )
-        return (
-            lines[entry.lead : entry.start]
-            + _dump_lines({key: target_value}, entry.column)
-            + tail
-        )
+        dumped = _dump_lines({key: target_value}, entry.column)
+        comment = self._value_line_comment(entry)
+        if comment is not None and len(dumped) == 1:
+            # A one-line value written anew keeps the comment after it.
+            dumped = [dumped[0] + comment]
+        return lines[entry.lead : entry.start] + dumped + tail
+
+    def _value_line_comment(self, entry: _Entry) -> str | None:
+        """The comment after a value that sits wholly on its key's line.
+
+        Returned with the whitespace before it, or None when there is none.
+        """
+
+        assert self.model is not None
+        node = entry.node
+        if entry.last != entry.start or node.end_mark.line != entry.start:
+            return None
+        rest = self.model.lines[entry.start][node.end_mark.column :]
+        if rest[:1] == " " and rest.lstrip().startswith("#"):
+            return rest
+        return None
 
     def new_entry(
         self,
@@ -939,9 +980,16 @@ class _Renderer:
                 return None
             seen.add(identity)
             entry = (model_items or {}).get(identity)
-            if entry is not None and _same_yaml_value(item, entry.value):
+            if entry is not None:
                 assert self.model is not None
-                out.extend(self.model.lines[entry.lead : entry.end])
+                if _same_yaml_value(item, entry.value):
+                    out.extend(self.model.lines[entry.lead : entry.end])
+                else:
+                    out.extend(
+                        self._changed_item(
+                            entry, item, column, preserved_items.get(identity)
+                        )
+                    )
                 continue
             kept = preserved_items.get(identity)
             if kept is not None and _same_yaml_value(item, kept.value):
@@ -953,6 +1001,90 @@ class _Renderer:
                     continue
             out.extend(_dump_lines([item], column))
         return header + out
+
+    def _changed_item(
+        self, entry: _Entry, item: object, column: int, kept: _Entry | None
+    ) -> list[str]:
+        """A model list item the target changes, keeping what it can of its text.
+
+        The comment and blank lines around the item stay (above the first item
+        they are often the file's header). The item itself is rebuilt key by
+        key when it is a mapping, so only changed values are written anew;
+        otherwise it is dumped whole.
+        """
+
+        assert self.model is not None
+        lines = self.model.lines
+        rebuilt = self._rebuilt_item(entry, item, kept)
+        if rebuilt is None:
+            rebuilt = _dump_lines([item], column)
+        return (
+            lines[entry.lead : entry.start]
+            + rebuilt
+            + lines[entry.last + 1 : entry.end]
+        )
+
+    def _rebuilt_item(
+        self, entry: _Entry, item: object, kept: _Entry | None
+    ) -> list[str] | None:
+        """A mapping item rebuilt under its dash line as ``mapping`` rebuilds
+        any block mapping, or None when its text does not map onto lines.
+
+        The item's first key shares the dash line. Read with that dash as a
+        space, the item is an ordinary block mapping whose keys all begin
+        their own lines; the dash goes back on the first line afterwards. A
+        preserved item of the same identity, read the same way, supplies the
+        text of keys the target adds back.
+        """
+
+        assert self.model is not None
+        node = entry.node
+        if (
+            not isinstance(item, dict)
+            or not isinstance(node, yaml.MappingNode)
+            or node.flow_style
+            or not node.value
+            or node.start_mark.line != entry.start
+        ):
+            return None
+        key_column = node.start_mark.column
+        try:
+            model = _without_dash(self.model, entry.start, entry.column)
+        except _Unmappable:
+            return None
+        preserved = self.preserved
+        located: tuple[yaml.Node, tuple[int, int]] | None = None
+        if (
+            preserved is not None
+            and kept is not None
+            and isinstance(kept.node, yaml.MappingNode)
+            and not kept.node.flow_style
+            and kept.node.start_mark.line == kept.start
+        ):
+            try:
+                preserved = _without_dash(preserved, kept.start, kept.column)
+                located = (kept.node, (kept.start, kept.last + 1))
+            except _Unmappable:
+                preserved = self.preserved
+        saved = (self.model, self.preserved)
+        self.model, self.preserved = model, preserved
+        try:
+            rendered = self.mapping(node, (entry.start, entry.last + 1), item, located)
+        finally:
+            self.model, self.preserved = saved
+        if not rendered:
+            return None
+        first = rendered[0]
+        # The first line must hold a key of the item's mapping at its column,
+        # where the dash line's content began.
+        if (
+            len(first) <= key_column
+            or first[:key_column].strip()
+            or first[key_column] in " #"
+        ):
+            return None
+        dash = entry.column
+        return [first[:dash] + "-" + first[dash + 1 :]] + rendered[1:]
 
     def _restored_item(
         self, kept: _Entry, column: int, *, heads_list: bool
