@@ -148,6 +148,11 @@ Thirteen fixtures carry a `gates-collapsed` finding, now advisory. Twelve stay
 refused by other findings. Fixture `36596173514` had no other finding and
 replays clean with one advisory finding.
 
+Fixture `35898279912` carries one advisory
+`worked-example/computed-from-constants` finding, on a rounding half-increment
+that the candidate computes from a stated increment. It stays refused by its
+other findings. No fixture has the blocking `worked-example` finding.
+
 ### Arizona and date evidence diagnostics
 
 The six Arizona utility fixtures (`local-az-utility-block-*`) retain the

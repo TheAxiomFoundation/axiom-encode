@@ -2,8 +2,9 @@
 
 ``blocking`` (the default) refuses a candidate. ``advisory`` keeps the finding,
 records it and shows it to the reviewer, and does not refuse. Everything that
-is not positively advisory blocks. In this change exactly one check is
-advisory: ``complete-source-unit:source-explicit-conditions/gates-collapsed``.
+is not positively advisory blocks. Two checks are advisory:
+``complete-source-unit:source-explicit-conditions/gates-collapsed`` and
+``complete-source-unit:worked-example/computed-from-constants``.
 """
 
 from __future__ import annotations
@@ -41,10 +42,12 @@ from axiom_encode.harness.source_completeness import (
     analyze_complete_source_unit,
 )
 from axiom_encode.harness.validator_pipeline import ValidationResult, ValidatorPipeline
+from axiom_encode.harness.worked_example_rules import CHECK_COMPUTED_FROM_CONSTANTS
 from axiom_encode.run_log import Severity, StageStatus
 from scripts import replay_us_failure_bundles as replay
 
 GATES = "complete-source-unit:source-explicit-conditions/gates-collapsed"
+CONSTANTS = "complete-source-unit:worked-example/computed-from-constants"
 OTHER = "complete-source-unit:tests/output-unasserted"
 CITATION = "us-or/manual/odhs/open/page-644"
 SOURCE = "Households are eligible unless a member is disqualified."
@@ -154,8 +157,11 @@ def test_only_a_ci_check_can_be_advisory(gate):
     assert checks.check_definition_problems(_check(gate=gate)) == []
 
 
-def test_exactly_one_check_is_advisory():
-    assert checks.advisory_check_ids() == (GATES,)
+def test_exactly_two_checks_are_advisory():
+    assert checks.advisory_check_ids() == (GATES, CONSTANTS)
+    assert CHECK_COMPUTED_FROM_CONSTANTS.id == CONSTANTS
+    assert CHECK_COMPUTED_FROM_CONSTANTS.enforcement == ADVISORY
+    assert CHECK_COMPUTED_FROM_CONSTANTS.gate == "ci"
     assert CHECK_SOURCE_EXPLICIT_CONDITIONS_COLLAPSED.id == GATES
     assert CHECK_SOURCE_EXPLICIT_CONDITIONS_COLLAPSED.enforcement == ADVISORY
     assert CHECK_SOURCE_EXPLICIT_CONDITIONS_COLLAPSED.gate == "ci"
@@ -164,10 +170,10 @@ def test_exactly_one_check_is_advisory():
         for check in checks.load_checks().values()
         if check.enforcement == BLOCKING
     ]
-    assert len(blocking) == len(checks.load_checks()) - 1
+    assert len(blocking) == len(checks.load_checks()) - 2
 
 
-def test_the_committed_registry_labels_only_that_check():
+def test_the_committed_registry_labels_only_those_checks():
     registry = json.loads(
         (Path(checks.__file__).parent / checks.COMMITTED_REGISTRY_PATH).read_text()
     )
@@ -176,7 +182,7 @@ def test_the_committed_registry_labels_only_that_check():
         for entry in registry["checks"]
         if "enforcement" in entry
     }
-    assert labeled == {GATES: "advisory"}
+    assert labeled == {GATES: "advisory", CONSTANTS: "advisory"}
 
 
 # --------------------------------------------------------------------------
@@ -272,7 +278,7 @@ def test_every_other_declared_check_blocks():
     for check_id in registry:
         issue = ValidationIssue(f"finding of {check_id}", check=check_id)
         blocking, advisory = partition_by_enforcement([issue])
-        if check_id == GATES:
+        if check_id in (GATES, CONSTANTS):
             assert (blocking, advisory) == ([], [issue])
         else:
             assert (blocking, advisory) == ([issue], []), check_id
@@ -1436,7 +1442,12 @@ def test_the_committed_snapshot_pins_advisory_findings_apart():
     for case_id, row in snapshot["cases"].items():
         assert not any(f.startswith(GATES_CATEGORY) for f in row["findings"]), case_id
         for finding in row.get("advisory_findings", []):
-            assert finding.startswith(GATES_CATEGORY), case_id
+            if finding.startswith("[complete-source-unit:worked-example]"):
+                # The advisory worked-example finding; the blocking one has
+                # another message and never sits in this list.
+                assert "is computed from stated numbers only" in finding, case_id
+            else:
+                assert finding.startswith(GATES_CATEGORY), case_id
     assert snapshot["cases"][ONLY_GATES_FIXTURE]["issues"] == 0
     assert snapshot["cases"][GATES_AND_MORE_FIXTURE]["issues"] > 0
 

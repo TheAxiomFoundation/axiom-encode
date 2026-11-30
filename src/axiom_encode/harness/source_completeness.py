@@ -8026,6 +8026,12 @@ def _analyze_rulespec_payload(
         )
 
     issues.extend(companion_issues)
+    # A worked example encoded as a rule. The check reads the module alone.
+    from .worked_example_rules import worked_example_issues
+
+    issues.extend(
+        worked_example_issues(payload, corpus_citation_path=corpus_citation_path)
+    )
 
     return CompleteSourceUnitAnalysis(
         tuple(dict.fromkeys(issues)),
