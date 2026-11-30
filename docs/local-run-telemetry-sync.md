@@ -1,0 +1,126 @@
+# Local batch run telemetry sync
+
+A local batch runner calls `axiom-encode encode <citation> ... --no-sync` once
+per unit, through the signing supervisor, in an environment that holds no
+telemetry credential. With `--no-sync` the encode command opens no live-run row
+and writes no `encodings.encoding_runs` row, so the ops dashboard does not see
+the work.
+
+`python -m axiom_encode.local_run_sync` reads a **finished** run folder
+afterwards and upserts one `encodings.encoding_runs` row per encode attempt. It
+runs outside the encode process and outside the supervisor. The write
+credential is needed only in the environment of this one command.
+
+```bash
+# No network, no credential: print the rows and a summary line.
+python -m axiom_encode.local_run_sync --dry-run <run folder> [<run folder> ...]
+python -m axiom_encode.local_run_sync --dry-run --summary-only <run folder>
+
+# Upsert. Needs AXIOM_ENCODE_SUPABASE_URL and AXIOM_ENCODE_SUPABASE_SECRET_KEY
+# in the environment of this command.
+python -m axiom_encode.local_run_sync --write <run folder> [<run folder> ...]
+```
+
+One of `--dry-run` and `--write` is required. The command exits 0 when every
+row was written (or would be), 1 when a row was refused by the privacy check or
+an upsert failed, and 2 when a run folder cannot be read.
+
+## What it reads
+
+Nothing in the run folder is created or changed.
+
+| File | Use |
+| --- | --- |
+| `summary.json` | `run_state.status`. A folder without the file, or with status `running`, is skipped whole. |
+| `results.jsonl` | One object per encode attempt: `citation`, `run_id` (the encoder's own run id), `attempt`, `worker`, `outcome`, `ended_utc`, `target_path`, and the commit ids `encoder_commit`, `engine_ref`, `corpus_ref`, `policy_repo_head`. |
+| `workers/w<worker>/encodings.db` (`encodings.db` for a serial run) | The encoder's own record of the attempt, read through SQLite's immutable read-only mode. |
+
+The place of the database comes from the folder layout. The absolute paths that
+`results.jsonl` records are not used.
+
+## The row
+
+The row is the same payload the encode command syncs for a hosted run
+(`supabase_sync.encoding_run_payload`), with these differences:
+
+| Column | Local row |
+| --- | --- |
+| `id` | `local-<encoder run id>-<8 hex of sha256(run name, citation)>`. A hosted id is eight hex characters, so a local row can never replace a hosted row. The same folder always gives the same ids: a second sync rewrites the same rows. |
+| `data_source` | `local_batch` |
+| `timestamp` | The end of the encode loop in UTC (`outcome.encode_loop_timing.finished_at`, else the runner's `ended_utc`). The encoder database stores wall-clock time without a zone, which the remote `timestamptz` column would read as UTC. An attempt with neither time is skipped. |
+| `file_path` | `local-batch/generated/target/<model>/<target path>`, or null. Never a path on the machine, and never equal to a repository path. |
+| `rulespec_content` | Not sent. The candidate is unreviewed, and the public site can show the content of a row whose `file_path` matches a provision. |
+| `session_id` | Not sent. The session and its events (`telemetry.sdk_sessions`, `telemetry.sdk_session_events`) are not uploaded: they hold the working directory and file paths. |
+| `outcome.local_batch` | `{schema, run_name, encoder_run_id, attempt, worker, runner_outcome, encoder_commit, engine_ref, corpus_ref, policy_repo_head}`: which batch and attempt the row came from. |
+| `github_run_id`, `github_run_attempt`, `github_run_url` | Never set: there is no Actions run. |
+
+Sent as for a hosted run: `citation`, `complexity`, `iterations` (attempt,
+duration, success, errors with their typed `issue_document`, model, token
+counts, timing and phases), `total_duration_ms`, `agent_type`, `agent_model`,
+`encoder_version`, `has_issues`, `note`, the token and cost columns,
+`generation_attempt_count`, `outcome`, `scores`, `synced_at`.
+
+No row is written to `encodings.live_encoding_runs`: that table is presence of
+a run in flight, and the sync runs after the batch.
+
+## Privacy check
+
+Every string of a row, keys included, goes through two steps before the row
+counts as writable:
+
+1. **Scrub.** An absolute path under a home or system root (`/Users/...`,
+   `/home/...`, `~/...`, `/opt/...`, `/private/...`, `/var/...`, `/tmp/...`, a
+   drive path) becomes `<local-path>`. An e-mail address becomes `<email>`.
+   The summary counts the replacements.
+2. **Refuse.** A row that still holds a local path or an e-mail address, the
+   user or host name of the machine that runs the sync, or text shaped like
+   auth material (a JWT, an API key, a bearer token, a token field name, a
+   private key header) is not written. The summary lists the row id and the
+   kind of finding, never the matched text.
+
+## Skips
+
+The summary counts every attempt that gives no row:
+
+| Key | Meaning |
+| --- | --- |
+| `run_without_summary`, `run_not_finished` | The folder is not a finished run. |
+| `attempt_without_encoder_record` | The attempt ended before the encoder logged a run (a setup failure, a timeout). A hosted run in that state has no `encoding_runs` row either. |
+| `encoder_record_not_found`, `citation_mismatch`, `attempt_with_malformed_run_id` | The attempt and the encoder database do not agree. |
+| `attempt_without_utc_time` | No time with a zone. |
+| `duplicate_run_folder`, `duplicate_attempt` | The same folder or attempt was given twice. |
+| `refused_privacy` | See above. |
+
+## What the ops dashboard shows
+
+- **Fleet activity** reads `encoding_runs` directly, so a synced batch moves
+  "last encode". The batch appears after the sync, never while it runs.
+- **Pipeline** and **Validator rules** read `encodings.pipeline_attempts`,
+  which the axiom.org collector builds from GitHub Actions runs. A local row
+  has no Actions run, so those views do not count it until the collector reads
+  `data_source = local_batch` rows as cases of their own.
+- The collector joins an `encoding_runs` row without a run id to a dispatch by
+  citation and time window. It must leave `local_batch` rows out of that join
+  **before** the first sync, or local rows land on the hosted runs that ran at
+  the same time.
+
+## Database
+
+`data_source` had a `CHECK` constraint in `migrations/001_encoding_runs.sql`.
+If the live table still has one, it must allow `local_batch`; an upsert that
+the constraint rejects fails and writes nothing.
+
+```sql
+ALTER TABLE encodings.encoding_runs
+    DROP CONSTRAINT IF EXISTS encoding_runs_data_source_check;
+ALTER TABLE encodings.encoding_runs
+    ADD CONSTRAINT encoding_runs_data_source_check
+    CHECK (data_source IN ('reviewer_agent', 'ci_only', 'mock', 'manual_estimate',
+                           'apply_manifest', 'local_batch', 'unknown'));
+```
+
+To remove every local row again:
+
+```sql
+DELETE FROM encodings.encoding_runs WHERE data_source = 'local_batch';
+```
