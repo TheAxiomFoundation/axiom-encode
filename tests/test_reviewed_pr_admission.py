@@ -1599,8 +1599,7 @@ class _ResetOnce:
         monkeypatch.setattr(module.time, "time", lambda: self.clock)
         monkeypatch.setattr(module, "_jitter_seconds", lambda: 0.0)
         monkeypatch.setattr(module, "_process_waited", 0.0)
-        monkeypatch.setattr(module, "_process_reset_waits", 0)
-        monkeypatch.setattr(module, "_process_reset_waited", 0.0)
+        monkeypatch.setattr(module._reset_waits, "started", 0)
 
     def sleep(self, seconds):
         self.sleeps.append(seconds)
@@ -1675,7 +1674,7 @@ def test_an_admission_that_waited_for_the_reset_is_read_from_the_start(
     err = capsys.readouterr().err.splitlines()
     assert len(err) == 2 and "waiting 3550s for the stated reset" in err[0]
     assert err[1] == (
-        "GitHub admission admission: a read waited for the rate-limit reset; "
+        "GitHub admission decision: a read waited for the rate-limit reset; "
         "reading all of it again"
     )
 
@@ -1838,7 +1837,7 @@ def test_a_second_refusal_after_the_wait_fails_the_admission(api, monkeypatch, c
     assert caught.value.code == 403
     assert world.sleeps == [3550.0] and len(world.requests) == 7
     assert "already waited for once in this process" in capsys.readouterr().err
-    assert admission_module._reset_wait_allowed is False
+    assert admission_module._reset_wait_thread is None
 
 
 def test_a_reset_beyond_the_cap_fails_the_admission_without_a_wait(api, monkeypatch):
@@ -1866,8 +1865,44 @@ def test_two_revalidations_of_one_process_wait_for_the_reset_once(api, monkeypat
 
 
 def test_a_fetch_of_the_caller_never_waits_for_the_reset(api, monkeypatch):
-    """Only ``github_json`` waits. A decision over another fetch is one pass."""
-    _ResetOnce(api, monkeypatch, set())
-    _, reads = _clean_reads(lambda f: verify_reviewed_pr(SELECTOR, fetch=f), api)
-    assert len(reads) == VERIFY_READS
-    assert admission_module._process_reset_waits == 0
+    """Only ``github_json`` waits. A limit answer of another fetch is raised."""
+    import email.message
+    import io
+    import urllib.error
+
+    world = _ResetOnce(api, monkeypatch, set())
+    headers = email.message.Message()
+    headers["X-RateLimit-Remaining"] = "0"
+    headers["X-RateLimit-Reset"] = str(int(world.clock) + 59 * 60)
+    refused = urllib.error.HTTPError(
+        "https://api.github.com" + PR,
+        403,
+        "rate limit exceeded",
+        headers,
+        io.BytesIO(b"{}"),
+    )
+    reads = []
+
+    def fetch(path):
+        reads.append(path)
+        if len(reads) == 5:
+            raise refused
+        return api[path]
+
+    with pytest.raises(urllib.error.HTTPError) as caught:
+        verify_reviewed_pr(SELECTOR, fetch=fetch)
+    assert caught.value is refused
+    assert world.sleeps == [] and len(reads) == 5
+    assert admission_module._reset_waits.started == 0
+
+
+@pytest.mark.parametrize("limited", [0, 6, 12])
+def test_short_retries_do_not_restart_an_admission(api, monkeypatch, limited):
+    """As before this change: the read budget of a run (34 + 4k) holds when a
+    read of an admission is retried. Only the wait for the reset restarts."""
+    expected, clean = _clean_reads(lambda f: verify_reviewed_pr(SELECTOR, fetch=f), api)
+    world = _LimitedOnce(api, monkeypatch, {limited})
+    monkeypatch.setattr(admission_module._reset_waits, "started", 0)
+    assert verify_reviewed_pr(SELECTOR) == expected
+    assert world.sleeps == [30.0]
+    assert len(world.requests) == VERIFY_READS + 1

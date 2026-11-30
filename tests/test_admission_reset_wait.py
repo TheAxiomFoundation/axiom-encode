@@ -8,6 +8,9 @@ and the API are scripted (``World``); no test sleeps or opens a connection.
 from __future__ import annotations
 
 import email.utils
+import importlib.util
+import sys
+import threading
 import urllib.error
 
 import pytest
@@ -33,9 +36,8 @@ def world(monkeypatch):
     """A scripted API and clock, with the wait counters of a new process."""
 
     def build(answers, *, jitter=0.0):
-        monkeypatch.setattr(admission, "_process_reset_waits", 0)
-        monkeypatch.setattr(admission, "_process_reset_waited", 0.0)
-        monkeypatch.setattr(admission, "_reset_wait_allowed", False)
+        monkeypatch.setattr(admission._reset_waits, "started", 0)
+        monkeypatch.setattr(admission, "_reset_wait_thread", None)
         return World(monkeypatch, answers, jitter=jitter)
 
     return build
@@ -62,11 +64,10 @@ def test_a_reset_in_59_minutes_is_waited_for_and_the_read_starts_over(world, cap
     assert admission.github_json_single_read(PATH + "?per_page=100") == {"n": 2}
     assert api.sleeps == [59 * 60 + 10.0]
     assert len(api.requests) == 2
-    assert admission._process_reset_waits == 1
-    assert admission._process_reset_waited == 3550.0
+    assert admission._reset_waits.started == 1
     # The long wait does not use the budget of the short retries.
     assert admission._process_waited == 0.0
-    assert admission._reset_wait_allowed is False
+    assert admission._reset_wait_thread is None
     first, second = capsys.readouterr().err.splitlines()
     assert first == (
         f"GitHub admission read: HTTP 403 for {PATH}; attempt 1 of 4; "
@@ -95,16 +96,15 @@ def test_a_429_primary_limit_is_waited_for_too(world):
 
 
 def test_a_reset_in_10_seconds_is_an_ordinary_retry(world, capsys):
-    # 13 s fit the bounds of one read: the read is repeated in place. The pass
-    # slept more than 5 s, so the decision is then read once more.
-    api = world([primary_limit(reset_in=10), Response({"n": 1}), Response({"n": 2})])
-    assert admission.github_json_single_read(PATH) == {"n": 2}
-    assert api.sleeps == [13.0] and len(api.requests) == 3
-    assert admission._process_reset_waits == 0
+    # 13 s fit the bounds of one read: the read is repeated in place, with
+    # the margin of an ordinary retry.
+    api = world([primary_limit(reset_in=10), Response({"n": 1})])
+    assert admission.github_json_single_read(PATH) == {"n": 1}
+    assert api.sleeps == [13.0] and len(api.requests) == 2
+    assert admission._reset_waits.started == 0
     assert admission._process_waited == 13.0
-    lines = capsys.readouterr().err.splitlines()
-    assert "retry in 13s" in lines[0]
-    assert lines[1].endswith("single read: reads waited 13s; reading all of it again")
+    (line,) = capsys.readouterr().err.splitlines()
+    assert "retry in 13s" in line
 
 
 def test_a_reset_in_two_hours_fails_without_waiting(world, capsys):
@@ -113,8 +113,8 @@ def test_a_reset_in_two_hours_fails_without_waiting(world, capsys):
         admission.github_json_single_read(PATH)
     assert caught.value.code == 403 and caught.value.read() == LIMIT_BODY
     assert api.sleeps == [] and len(api.requests) == 1
-    assert admission._process_reset_waits == 0
-    assert admission._reset_wait_allowed is False
+    assert admission._reset_waits.started == 0
+    assert admission._reset_wait_thread is None
     (line,) = capsys.readouterr().err.splitlines()
     assert (
         "attempt 1 of 4; a wait of 7210s for the reset is beyond the bound of "
@@ -146,9 +146,9 @@ def test_the_cap_holds_for_the_whole_computed_wait(world, reset_in, jitter, wait
 
 def test_the_last_wait_of_one_read_is_still_an_ordinary_retry(world):
     # 297 + 3 = 300 s fits one read: no reset wait is used.
-    api = world([primary_limit(reset_in=297), Response(1), Response(2)])
-    assert admission.github_json_single_read(PATH) == 2
-    assert api.sleeps == [300.0] and admission._process_reset_waits == 0
+    api = world([primary_limit(reset_in=297), Response(1)])
+    assert admission.github_json_single_read(PATH) == 1
+    assert api.sleeps == [300.0] and admission._reset_waits.started == 0
 
 
 FAR = str(int(NOW) + 59 * 60)
@@ -240,8 +240,8 @@ def test_an_answer_that_is_not_the_primary_limit_never_gets_the_long_wait(world,
     # Whatever short retries the answer gets, no wait reaches for the reset.
     assert sum(api.sleeps) <= admission._RETRY_MAX_TOTAL_WAIT_SECONDS
     assert all(seconds <= 20 for seconds in api.sleeps)
-    assert admission._process_reset_waits == 0
-    assert admission._reset_wait_allowed is False
+    assert admission._reset_waits.started == 0
+    assert admission._reset_wait_thread is None
 
 
 @pytest.mark.parametrize("local_offset", [-600, 0, 600, 7200])
@@ -301,8 +301,8 @@ def test_a_second_primary_refusal_after_the_wait_fails_closed(world, capsys):
         admission.github_json_single_read(PATH)
     assert caught.value.code == 403 and caught.value.read() == LIMIT_BODY
     assert api.sleeps == [3550.0] and len(api.requests) == 2
-    assert admission._process_reset_waits == 1
-    assert admission._reset_wait_allowed is False
+    assert admission._reset_waits.started == 1
+    assert admission._reset_wait_thread is None
     lines = capsys.readouterr().err.splitlines()
     assert len(lines) == 3
     assert (
@@ -359,7 +359,7 @@ def test_a_read_outside_a_decision_does_not_wait_for_the_reset(world, capsys):
     api = world([primary_limit(reset_in=59 * 60), Response({"never": "read"})])
     with pytest.raises(urllib.error.HTTPError):
         admission.github_json(PATH)
-    assert api.sleeps == [] and admission._process_reset_waits == 0
+    assert api.sleeps == [] and admission._reset_waits.started == 0
     assert "beyond the bound of one read, not retried" in capsys.readouterr().err
 
 
@@ -370,7 +370,7 @@ def test_the_reset_wait_is_used_when_the_short_budget_of_the_process_is_spent(
     monkeypatch.setattr(admission, "_process_waited", 890.0)
     assert admission.github_json_single_read(PATH) == {"n": 1}
     assert api.sleeps == [40.0]
-    assert admission._process_reset_waits == 1 and admission._process_waited == 890.0
+    assert admission._reset_waits.started == 1 and admission._process_waited == 890.0
 
 
 def test_an_interrupted_wait_is_used_up(world, monkeypatch):
@@ -382,8 +382,8 @@ def test_an_interrupted_wait_is_used_up(world, monkeypatch):
     monkeypatch.setattr(admission.time, "sleep", interrupted)
     with pytest.raises(KeyboardInterrupt):
         admission.github_json_single_read(PATH)
-    assert admission._process_reset_waits == 1
-    assert admission._reset_wait_allowed is False
+    assert admission._reset_waits.started == 1
+    assert admission._reset_wait_thread is None
 
 
 def test_attempts_used_up_come_before_the_reset_wait(world):
@@ -394,7 +394,7 @@ def test_attempts_used_up_come_before_the_reset_wait(world):
         admission.github_json_single_read(PATH)
     assert caught.value.code == 403
     assert api.sleeps == [2.0, 4.0, 8.0]
-    assert admission._process_reset_waits == 0
+    assert admission._reset_waits.started == 0
 
 
 # --- the passes of one decision ----------------------------------------------
@@ -456,10 +456,12 @@ def test_a_decision_runs_at_most_three_passes(world, capsys):
     with pytest.raises(
         admission.AdmissionError, match="test reads could not be taken at one moment"
     ):
-        admission._read_at_one_moment(lambda: admission.github_json(PATH), "test")
+        admission._read_at_one_moment(
+            lambda: admission.github_json(PATH), "test", rerun_after_retries=True
+        )
     # The clock moved 30 s before the limit answer: 3510 s to the reset.
     assert api.sleeps == [30.0, 3520.0, 30.0] and len(api.requests) == 5
-    assert admission._reset_wait_allowed is False
+    assert admission._reset_wait_thread is None
 
 
 def test_the_third_pass_is_used_when_it_did_not_wait(world):
@@ -472,7 +474,10 @@ def test_the_third_pass_is_used_when_it_did_not_wait(world):
         ]
     )
     assert (
-        admission._read_at_one_moment(lambda: admission.github_json(PATH), "test") == 3
+        admission._read_at_one_moment(
+            lambda: admission.github_json(PATH), "test", rerun_after_retries=True
+        )
+        == 3
     )
     assert api.sleeps == [30.0, 3520.0]
 
@@ -496,12 +501,12 @@ def test_a_refusal_ends_the_decision_and_closes_the_wait_scope(world):
     world([])
 
     def refuses():
-        assert admission._reset_wait_allowed is True
+        assert admission._reset_wait_thread == threading.get_ident()
         raise admission.AdmissionError("refused")
 
     with pytest.raises(admission.AdmissionError, match="refused"):
         admission._read_at_one_moment(refuses, "test")
-    assert admission._reset_wait_allowed is False
+    assert admission._reset_wait_thread is None
 
 
 def test_a_decision_inside_a_decision_is_refused(world):
@@ -512,7 +517,7 @@ def test_a_decision_inside_a_decision_is_refused(world):
 
     with pytest.raises(admission.AdmissionError, match="nested in another decision"):
         admission._read_at_one_moment(nested, "test")
-    assert admission._reset_wait_allowed is False
+    assert admission._reset_wait_thread is None
 
 
 def test_a_5xx_never_gets_the_reset_wait_when_the_short_budget_is_spent(
@@ -528,4 +533,66 @@ def test_a_5xx_never_gets_the_reset_wait_when_the_short_budget_is_spent(
     monkeypatch.setattr(admission, "_process_waited", 899.0)
     with pytest.raises(urllib.error.HTTPError):
         admission.github_json_single_read(PATH)
-    assert api.sleeps == [] and admission._process_reset_waits == 0
+    assert api.sleeps == [] and admission._reset_waits.started == 0
+
+
+def test_without_the_rerun_rule_a_pass_that_retried_is_used(world):
+    # The admission and the single read: only the wait for the reset restarts.
+    api = world(
+        [http_error(429, "Too Many Requests", {"Retry-After": "30"}), Response(1)]
+    )
+    assert admission._read_at_one_moment(lambda: admission.github_json(PATH), "t") == 1
+    assert api.sleeps == [30.0] and len(api.requests) == 2
+
+
+def test_a_read_on_another_thread_does_not_wait_for_the_reset(world):
+    """The wait belongs to the thread of the decision, not to the process."""
+    api = world([primary_limit(reset_in=59 * 60), Response({"never": "read"})])
+    caught = []
+
+    def other_thread():
+        try:
+            admission.github_json(PATH)
+        except BaseException as exc:  # noqa: BLE001 - the test inspects it
+            caught.append(exc)
+
+    def decide():
+        thread = threading.Thread(target=other_thread)
+        thread.start()
+        thread.join()
+        return "decided"
+
+    assert admission._read_at_one_moment(decide, "test") == "decided"
+    (error,) = caught
+    assert isinstance(error, urllib.error.HTTPError) and error.code == 403
+    assert api.sleeps == [] and admission._reset_waits.started == 0
+
+
+def test_two_loaded_copies_of_the_file_share_the_one_wait(world, monkeypatch):
+    """The provisioner and the preflight load this file by path. A copy that
+    is loaded beside the package module must not get a wait of its own."""
+    api = world(
+        [
+            primary_limit(reset_in=30 * 60),
+            Response(1),
+            primary_limit(reset_in=30 * 60),
+            Response({"never": "read"}),
+        ]
+    )
+    spec = importlib.util.spec_from_file_location("_second_copy", admission.__file__)
+    copy = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, copy)
+    spec.loader.exec_module(copy)
+    assert copy is not admission and copy._reset_waits is admission._reset_waits
+    assert admission.github_json_single_read(PATH) == 1
+    assert admission._reset_waits.started == 1
+    # The copy reads through the same scripted ``urllib`` and clock.
+    with pytest.raises(urllib.error.HTTPError):
+        copy.github_json_single_read(PATH)
+    assert api.sleeps == [1810.0] and len(api.requests) == 3
+
+
+def test_a_rate_limit_answer_without_a_reset_cannot_be_waited_for():
+    error = limit({"X-RateLimit-Remaining": "0"})
+    with pytest.raises(admission.AdmissionError, match="states no reset"):
+        admission._reset_wait_seconds(error)
