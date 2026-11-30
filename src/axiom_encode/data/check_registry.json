@@ -302,6 +302,31 @@
       "why": "Companion tests are the executed evidence that the encoding behaves as the source says. A source-stated output, branch, boundary, exception or rounding rule without a test can be wrong without any gate noticing."
     },
     {
+      "category": "complete-source-unit:worked-example",
+      "cause": "encoder_output",
+      "enforcement": "advisory",
+      "fix": "If the numbers are the facts of an example, replace them by document-root `inputs` and keep the general rule, or remove the output when the unit states no general rule. If the source fixes the amount from fixed standards, keep it.",
+      "gate": "ci",
+      "id": "complete-source-unit:worked-example/computed-from-constants",
+      "requires": "A derived amount that combines numbers depends on at least one input, import, relation or period, unless the source itself fixes the amount from fixed standards.",
+      "severity": "important",
+      "site": "axiom_encode/harness/worked_example_rules.py:worked_example_issues",
+      "title": "Derived amount is computed from stated numbers only",
+      "why": "A formula over stated numbers alone returns one amount for every household. That is right for a fixed standard, and wrong when the numbers are the facts of one worked example."
+    },
+    {
+      "category": "complete-source-unit:worked-example",
+      "cause": "encoder_output",
+      "fix": "Remove the output that restates the example. If the source unit states a general rule, encode that rule with document-root `inputs` for the facts that the example fixes, under names that do not mark an example. Keep a number that only the example states as a parameter with an `example_` name that no formula reads. If the unit states no general rule, derive nothing: keep only those parameters, or defer the unit as illustrative (`module.status: deferred`, `rules: []`) when it states no number.",
+      "gate": "ci",
+      "id": "complete-source-unit:worked-example/example-named-output",
+      "requires": "No derived rule is named for a worked example or a sample person, and no formula reads a rule or input that is.",
+      "severity": "important",
+      "site": "axiom_encode/harness/worked_example_rules.py:worked_example_issues",
+      "title": "Worked example or sample person encoded as a rule",
+      "why": "A worked example applies a rule to one case. A derived output for that case returns the example's own result for every household, and companion tests that assert the same numbers pass."
+    },
+    {
       "category": "deferred-outputs",
       "cause": "encoder_output",
       "fix": "Write the deferred output under the module's own RuleSpec target, the prefix that its companion tests use, and add `#<output>`. Manual, guidance, policy and form sources are encoded under `policies/`, not `manuals/` or `forms/`.",
@@ -1298,6 +1323,6 @@
       "why": "A verifier switch may restate observed failures, but it cannot grant new waiver authority or change the policy bytes covered by that authority."
     }
   ],
-  "registry_sha256": "eca8c128714ed3271f14e8f525603ec8edcef44a706f5a059265a7714c97ae1b",
+  "registry_sha256": "65a6ff9ac4cb0d0e620b22e5746de84b3450abfe782d3b41e2207fee459743c8",
   "schema": "axiom-encode/check-registry/v1"
 }

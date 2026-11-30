@@ -96,9 +96,10 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
   blocks.
 - `declare_check` refuses a second declaration of a check id with another
   `enforcement`.
-- One check is advisory:
+- Two checks are advisory:
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
-  #2300). A test pins that list.
+  #2300) and `complete-source-unit:worked-example/computed-from-constants`
+  (see "Worked examples" below). A test pins that list.
 
 `checks.partition_by_enforcement(issues)` gives `(blocking, advisory)`. The CI
 step of the validator pipeline calls it once, where it builds its result:
@@ -486,6 +487,61 @@ admitted candidate into a refusal, and it adds a refusal to a candidate that
 other findings already refuse. The admission scorer has no category for this
 check, so it files the refusal as `unknown-prefix` and lists it in
 `unknown_issues`.
+
+## Worked examples
+
+Module: [`src/axiom_encode/harness/worked_example_rules.py`](../src/axiom_encode/harness/worked_example_rules.py).
+
+A manual shows a rule at work on one case: a sample person, a wage stub, two
+account balances and the result. A module that derives an output from those
+numbers states a rule that the source does not state. Its own companion tests
+pass, because they assert the same numbers. Two checks read the module alone
+(names and formula references, no source text).
+
+`complete-source-unit:worked-example/example-named-output` is blocking. It
+refuses
+
+- a `kind: derived` rule whose name marks a worked example or a sample person;
+- a rule of any kind whose formula reads a rule or input with such a name.
+
+A name is split at underscores and compared without case. It is marked when
+
+- its first part is `example`, alone or with digits (`example_rent`,
+  `example2_rent`);
+- a part `mr`, `mrs` or `ms` is followed by a part of exactly one letter
+  (`ms_j_countable_balance`, as in "Ms. J"; `ms_snap_limit` is not marked);
+- a later part is `example` and the rule or declared input has an amount type
+  (`Money`, `Rate`, `Count`, `Integer`, `Decimal`), as in
+  `stated_example_gross_income`.
+
+The plural `examples` is never a mark, and a later `example` part does not mark
+a Judgment: landed modules use both for a list that the law itself gives as
+examples (`notice_gives_document_examples`,
+`listed_verification_example_present`).
+
+A parameter with a marked name that no formula reads is not a finding. Numeric
+recall asks for a named scalar for every number of the source unit, also for
+the numbers of an example, and a module with no rule cannot name one. Such a
+parameter is the only form that the validator accepts today for a number that
+belongs to an example. So the accepted outcomes are:
+
+- the unit states a general rule: that rule with inputs, and the numbers of the
+  example as unread `example_` parameters;
+- the unit is only an illustration and states numbers: those parameters and no
+  derived rule;
+- the unit is only an illustration and states no number: `module.status:
+  deferred` with `rules: []`.
+
+`complete-source-unit:worked-example/computed-from-constants` is advisory. It
+reports a `kind: derived` rule of an amount type when at least one version
+formula is a computation (not one number and not one name), and every version
+formula reads only local parameters and derived rules that read no input,
+import, relation or period. A rule that already has the blocking finding gets
+no second one. This is the shape of an example under neutral names
+(`savings_balance + checking_balance - wage_deposit`). It is also the shape of
+a fixed standard (a threshold that the law states as half of another one), and
+on the landed modules it is mostly that. The module alone cannot tell them
+apart, so the reviewer, who has the source text, decides.
 
 ## Publish the registry
 

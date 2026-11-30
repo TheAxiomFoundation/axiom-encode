@@ -15,7 +15,7 @@
    "complete-source-unit:t1170-evidence": 28,
    "complete-source-unit:tests": 119
   },
-  "advisory": 14
+  "advisory": 15
  },
  "allowed_regressions": {},
  "cases": {
@@ -243,6 +243,9 @@
     "[complete-source-unit:tests] Companion tests do not demonstrate every source-stated rounding rule with distinct fractional input evidence on its affected principal output; missing at us/statute/7/2017/a [source unit], us/statute/7/2017/a [source unit]. A satisfying nearest/kaufmännisch shape is same-period paired cases with otherwise-identical inputs that drive the executed pre-rounding derived amount to 100.49 -> 100 and 100.50 -> 101; assert both the reached unrounded intermediate and the affected principal output in each case. Alternative: when the rounded computation depends on outputs that are not yet available (for example a cross-module base this module cannot compute), a PRECISE typed deferral of that branch removes this demand — declare `module.deferred_outputs: [{output: <namespaced branch output>, reason: <names the exact missing dependency citations>}]` instead of encoding a speculative mechanism.",
     "[complete-source-unit:tests] Companion tests do not demonstrate formula branch source unit formula clause 1 at us/statute/7/2017/a [source unit]. Exact source computation (characters 0:437): `The value of the allotment which State agencies shall be authorized to issue to any households certified as eligible to participate in the supplemental nutrition assistance program shall be equal to the cost to such households of the th ... ome, as determined in accordance with section 2014(d) and (e) of this title, rounded to the nearest lower whole dollar:`. The asserted principal formula must execute this source computation in its legally applicable companion-case period. Observed asserted candidate-case periods: 2026-01-01. Asserted principal formula(s) already execute this computation but are excluded from source-bound evidence: `snap_household_food_contribution`. To bind each named rule unambiguously, add a `versions[N].formula` proof atom whose `source.corpus_citation_path` is exactly `us/statute/7/2017/a` and whose short `source.excerpt` quotes this computation. A citation-only proof atom, human-readable rule-level `source:`, or self-import does not distinguish one internal formula clause from another. Each formula branch needs distinct executed test evidence; an internal formula-clause ordinal is not a legal paragraph number.",
     "[complete-source-unit:tests] Companion tests do not demonstrate formula branch source unit formula clause 2 at us/statute/7/2017/a [source unit]. Exact source computation (characters 438:719): `Provided , That for households of one and two persons the minimum allotment shall be 8 percent of the cost of the thrifty food plan for a household containing 1 member, as determined by the Secretary under section 2012 of this title , rounded to the nearest whole dollar increment.`. The asserted principal formula must execute this source computation in its legally applicable companion-case period. Observed asserted candidate-case periods: 2026-01-01. Each formula branch needs distinct executed test evidence; an internal formula-clause ordinal is not a legal paragraph number."
+   ],
+   "advisory_findings": [
+    "[complete-source-unit:worked-example] Derived amount `snap_minimum_allotment_rounding_half_increment` is computed from stated numbers only: its formula reads no input, import, relation or period. Examine whether the numbers are the facts of one worked example (then the output is not a rule) or fixed standards of the source."
    ]
   },
   "35952553153": {
