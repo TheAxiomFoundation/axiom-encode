@@ -23,7 +23,10 @@ python -m axiom_encode.local_run_sync --write <run folder> [<run folder> ...]
 
 One of `--dry-run` and `--write` is required. The command exits 0 when every
 row was written (or would be), 1 when a row was refused by the privacy check or
-an upsert failed, and 2 when a run folder cannot be read.
+an upsert failed, and 2 when a run folder cannot be read (it does not exist,
+`results.jsonl` is missing or malformed, two folders share a name) or `--write`
+has no credential. A folder is named by its resolved path, so `.` and the full
+path give the same rows.
 
 ## What it reads
 
@@ -31,7 +34,7 @@ Nothing in the run folder is created or changed.
 
 | File | Use |
 | --- | --- |
-| `summary.json` | `run_state.status`. A folder without the file, or with status `running`, is skipped whole. |
+| `summary.json` | `run_state.status`. A folder without the file, or with an in-flight status (`running`, `in_progress`, `starting`, `pending`), is skipped whole. |
 | `results.jsonl` | One object per encode attempt: `citation`, `run_id` (the encoder's own run id), `attempt`, `worker`, `outcome`, `ended_utc`, `target_path`, and the commit ids `encoder_commit`, `engine_ref`, `corpus_ref`, `policy_repo_head`. |
 | `workers/w<worker>/encodings.db` (`encodings.db` for a serial run) | The encoder's own record of the attempt, read through SQLite's immutable read-only mode. |
 
@@ -48,7 +51,7 @@ The row is the same payload the encode command syncs for a hosted run
 | `id` | `local-<encoder run id>-<8 hex of sha256(run name, citation)>`. A hosted id is eight hex characters, so a local row can never replace a hosted row. The same folder always gives the same ids: a second sync rewrites the same rows. |
 | `data_source` | `local_batch` |
 | `timestamp` | The end of the encode loop in UTC (`outcome.encode_loop_timing.finished_at`, else the runner's `ended_utc`). The encoder database stores wall-clock time without a zone, which the remote `timestamptz` column would read as UTC. An attempt with neither time is skipped. |
-| `file_path` | `local-batch/generated/target/<model>/<target path>`, or null. Never a path on the machine, and never equal to a repository path. |
+| `file_path` | `local-batch/generated/target/<model>/<target path>`, or null when the target path is not a relative module path that starts with a jurisdiction (`us-il/...yaml`). Never a path on the machine, and never equal to a repository path. |
 | `rulespec_content` | Not sent. The candidate is unreviewed, and the public site can show the content of a row whose `file_path` matches a provision. |
 | `session_id` | Not sent. The session and its events (`telemetry.sdk_sessions`, `telemetry.sdk_session_events`) are not uploaded: they hold the working directory and file paths. |
 | `outcome.local_batch` | `{schema, run_name, encoder_run_id, attempt, worker, runner_outcome, encoder_commit, engine_ref, corpus_ref, policy_repo_head}`: which batch and attempt the row came from. |
@@ -68,15 +71,25 @@ a run in flight, and the sync runs after the batch.
 Every string of a row, keys included, goes through two steps before the row
 counts as writable:
 
-1. **Scrub.** An absolute path under a home or system root (`/Users/...`,
-   `/home/...`, `~/...`, `/opt/...`, `/private/...`, `/var/...`, `/tmp/...`, a
-   drive path) becomes `<local-path>`. An e-mail address becomes `<email>`.
-   The summary counts the replacements.
-2. **Refuse.** A row that still holds a local path or an e-mail address, the
-   user or host name of the machine that runs the sync, or text shaped like
-   auth material (a JWT, an API key, a bearer token, a token field name, a
-   private key header) is not written. The summary lists the row id and the
-   kind of finding, never the matched text.
+1. **Scrub.** A machine-local path becomes `<local-path>`: a path under a home
+   root (`/Users/...`, `/home/...`, `~/...`, `$HOME/...`; taken to the end of
+   its line or quote, because a user folder may hold spaces), a `file:` URL, a
+   drive or UNC path, a path under a system root (`/opt`, `/private`, `/var`,
+   `/tmp`, `/nix`, `/workspace`, ...), and any other absolute path of three
+   segments or more. An e-mail address becomes `<email>`. The summary counts
+   the replacements. The scrub can remove harmless text too (the rest of a
+   line after a home path, an absolute path inside a repository).
+2. **Refuse.** A row is not written when, after the scrub, it still holds a
+   local path, a `/users/` or `/home/` segment anywhere, an e-mail address, or
+   the user or host name of the machine that runs the sync (names of four
+   characters or more); or when, before or after the scrub, it holds text
+   shaped like auth material (a JWT, a provider API key, a bearer or basic
+   header, a token or password field, a URL with a password, a private key
+   header). The summary lists the row id and the kind of finding, never the
+   matched text.
+
+The check is a pattern list, not a proof. Validator messages quote short
+fragments of the source and of the candidate, as they do in hosted rows.
 
 ## Skips
 
@@ -86,9 +99,11 @@ The summary counts every attempt that gives no row:
 | --- | --- |
 | `run_without_summary`, `run_not_finished` | The folder is not a finished run. |
 | `attempt_without_encoder_record` | The attempt ended before the encoder logged a run (a setup failure, a timeout). A hosted run in that state has no `encoding_runs` row either. |
-| `encoder_record_not_found`, `citation_mismatch`, `attempt_with_malformed_run_id` | The attempt and the encoder database do not agree. |
+| `encoder_record_not_found`, `citation_mismatch`, `attempt_with_malformed_run_id` | The attempt and the encoder database do not agree (or the database cannot be opened). |
+| `encoder_record_unreadable` | The encoder's own row parser rejects the record. |
+| `encoder_db_has_journal` | A non-empty `-wal` or `-journal` file sits next to the database, so the immutable read could be stale. |
 | `attempt_without_utc_time` | No time with a zone. |
-| `duplicate_run_folder`, `duplicate_attempt` | The same folder or attempt was given twice. |
+| `duplicate_run_folder`, `duplicate_attempt` | The same folder or attempt was given twice. Two different folders with one name are an error. |
 | `refused_privacy` | See above. |
 
 ## What the ops dashboard shows

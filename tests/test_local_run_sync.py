@@ -7,6 +7,7 @@ no test opens a network connection.
 import hashlib
 import json
 import re
+import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -274,9 +275,12 @@ class TestRowShape:
             None,
             "/Users/somebody/x.yaml",
             "../x.yaml",
-            "a/../b.yaml",
-            "a b.yaml",
-            "a.txt",
+            "us/../b.yaml",
+            "us/a b.yaml",
+            "us/a.txt",
+            "Users/somebody/x.yaml",
+            "home/somebody/x.yaml",
+            "x.yaml",
         ],
     )
     def test_unusable_target_path_gives_no_file_path(self, tmp_path, target_path):
@@ -372,6 +376,27 @@ class TestReadOnlyAndIdempotent:
             ("encodings", "encoding_runs")
         }
 
+    def test_row_ids_do_not_depend_on_how_the_folder_is_spelled(
+        self, tmp_path, monkeypatch
+    ):
+        run_dir = make_run_folder(tmp_path, [attempt_row()], [encoder_run()])
+        absolute = plan(run_dir).rows[0]["id"]
+
+        monkeypatch.chdir(run_dir)
+        dotted = plan(Path(".")).rows[0]
+        monkeypatch.chdir(tmp_path)
+        relative = plan(Path(RUN_NAME) / "workers" / "..").rows[0]
+
+        assert dotted["id"] == relative["id"] == absolute
+        assert dotted["outcome"]["local_batch"]["run_name"] == RUN_NAME
+
+    def test_two_folders_with_one_name_are_refused(self, tmp_path):
+        first = make_run_folder(tmp_path / "a", [attempt_row()], [encoder_run()])
+        second = make_run_folder(tmp_path / "b", [attempt_row()], [encoder_run()])
+
+        with pytest.raises(RunFolderError, match="share the name"):
+            plan_sync([first, second], synced_at=SYNCED_AT, sensitive_tokens=())
+
     def test_same_folder_given_twice_is_read_once(self, tmp_path):
         run_dir = make_run_folder(tmp_path, [attempt_row()], [encoder_run()])
 
@@ -446,6 +471,71 @@ class TestSkips:
 
         assert plan(run_dir).skipped == {"citation_mismatch": 1}
 
+    @pytest.mark.parametrize("status", ["in_progress", "Running", "starting"])
+    def test_other_in_flight_states_are_skipped(self, tmp_path, status):
+        run_dir = make_run_folder(
+            tmp_path, [attempt_row()], [encoder_run()], status=status
+        )
+
+        assert plan(run_dir).skipped == {"run_not_finished": 1}
+
+    @pytest.mark.parametrize(
+        ("column", "value"),
+        [
+            ("iterations_json", "{bad"),
+            ("iterations_json", '{"a": 1}'),
+            ("timestamp", "garbage"),
+            ("timestamp", None),
+            ("complexity_json", "null"),
+            ("input_tokens", "abc"),
+        ],
+    )
+    def test_unreadable_encoder_record_is_skipped_and_the_rest_is_kept(
+        self, tmp_path, column, value
+    ):
+        run_dir = make_run_folder(
+            tmp_path,
+            [attempt_row(), attempt_row("0badc0de", attempt=2)],
+            [encoder_run(), encoder_run("0badc0de")],
+        )
+        database = run_dir / "workers" / "w1" / "encodings.db"
+        connection = sqlite3.connect(database)
+        connection.execute(
+            f"UPDATE encoding_runs SET {column} = ? WHERE id = ?", (value, "745d8f2a")
+        )
+        connection.commit()
+        connection.close()
+
+        result = plan(run_dir)
+
+        assert [
+            row["outcome"]["local_batch"]["encoder_run_id"] for row in result.rows
+        ] == ["0badc0de"]
+        assert result.skipped == {"encoder_record_unreadable": 1}
+
+    @pytest.mark.parametrize("suffix", ["-wal", "-journal"])
+    def test_database_with_a_pending_journal_is_not_read(self, tmp_path, suffix):
+        run_dir = make_run_folder(tmp_path, [attempt_row()], [encoder_run()])
+        (run_dir / "workers" / "w1" / f"encodings.db{suffix}").write_bytes(b"pending")
+
+        result = plan(run_dir)
+
+        assert result.rows == []
+        assert result.skipped == {"encoder_db_has_journal": 1}
+
+    def test_missing_folder_is_an_error_without_the_path(self, tmp_path):
+        with pytest.raises(RunFolderError) as error:
+            plan(tmp_path / "absent")
+
+        assert str(tmp_path) not in str(error.value)
+
+    def test_results_file_that_is_not_text_is_an_error(self, tmp_path):
+        run_dir = make_run_folder(tmp_path, [attempt_row()], [encoder_run()])
+        (run_dir / "results.jsonl").write_bytes(b"\xff\xfe{}\n")
+
+        with pytest.raises(RunFolderError, match="not UTF-8"):
+            plan(run_dir)
+
     def test_malformed_results_line_is_an_error(self, tmp_path):
         run_dir = make_run_folder(tmp_path, [attempt_row()], [encoder_run()])
         (run_dir / "results.jsonl").write_text("{not json\n")
@@ -480,7 +570,7 @@ class TestPrivacy:
         assert "/private/var" not in text
         assert "example.org" not in text
         assert PATH_PLACEHOLDER in text and EMAIL_PLACEHOLDER in text
-        assert result.scrubbed["local_path"] >= 2
+        assert result.scrubbed["local_path"] >= 1
         assert result.scrubbed["email"] >= 1
         assert result.refusals == []
 
@@ -503,6 +593,18 @@ class TestPrivacy:
             "/private/tmp/x",
             "C:\\Users\\a\\b",
             "path=/var/folders/t5/abc/T/x",
+            "file:///Users/a/b",
+            "C:/Users/a/b",
+            "\\Users\\a\\b",
+            "\\\\server\\share\\a",
+            "/USERS/a/b",
+            "$HOME/work/a",
+            "${HOME}/a",
+            "~other/work/a",
+            "/nix/store/abc",
+            "/workspace/a/b",
+            "/somewhere/else/entirely.txt",
+            "prefix-/Users/a/b",
         ],
     )
     def test_scrub_replaces_machine_paths(self, text):
@@ -520,6 +622,36 @@ class TestPrivacy:
     )
     def test_scrub_keeps_citations_and_check_ids(self, text):
         assert scrub(text, local_run_sync.Counter()) == text
+
+    def test_scrub_takes_a_home_path_with_spaces_whole(self):
+        cleaned = scrub(
+            "cwd=/Users/Some Body/My Files/x.yaml", local_run_sync.Counter()
+        )
+
+        assert cleaned == f"cwd={PATH_PLACEHOLDER}"
+
+    @pytest.mark.parametrize(
+        "text", ["a.b@example.org", "user%40example.com", "x@localhost"]
+    )
+    def test_scrub_replaces_addresses(self, text):
+        assert scrub(text, local_run_sync.Counter()) == EMAIL_PLACEHOLDER
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "https://example.gov/a/b/c/d.pdf",
+            "26 USC 21@2024.01",
+            "pkg@1.2.3",
+            "rate ~/month",
+            "w/o and 24/7",
+            "`us/statute/7/2014/e/6` and (us/regulation/7/273/9)",
+        ],
+    )
+    def test_scrub_keeps_urls_versions_and_fractions(self, text):
+        assert scrub(text, local_run_sync.Counter()) == text
+
+    def test_final_check_refuses_a_home_root_the_scrub_did_not_match(self):
+        assert privacy_violations({"note": "odd/users/z"}, ()) == ["local_path"]
 
     def test_scrub_walks_keys_and_nested_values(self):
         counts = local_run_sync.Counter()
@@ -557,6 +689,13 @@ class TestPrivacy:
             ("Authorization: Bearer abcdefghijklmnopqrstuvwxyz", "bearer"),
             ('{"refresh_token": "x"}', "token_field"),
             ("-----BEGIN OPENSSH PRIVATE KEY-----", "private_key"),
+            ("github_pat_" + "A" * 30, "api_key"),
+            ("AKIA" + "A" * 16, "api_key"),
+            ("xoxb-1234567890-abcdef", "api_key"),
+            ("Authorization: Basic dXNlcjpwYXNzd29yZA==", "bearer"),
+            ("password=hunter2hunter2", "credential_field"),
+            ("OPENAI_API_KEY=abc", "credential_field"),
+            ("postgresql://postgres:secretpw@localhost:5432/db", "url_credential"),
         ],
     )
     def test_row_with_auth_material_is_refused(self, tmp_path, message, kind):
@@ -627,6 +766,20 @@ class TestCommand:
         assert summary["written"] == 1 and summary["failed"] == 0
         assert [data["data_source"] for _, _, data in client.upserts] == ["local_batch"]
 
+    def test_write_without_credentials_exits_2_with_one_line(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        run_dir = make_run_folder(tmp_path, [attempt_row()], [encoder_run()])
+        monkeypatch.delenv("AXIOM_ENCODE_SUPABASE_URL", raising=False)
+        monkeypatch.delenv("AXIOM_ENCODE_SUPABASE_SECRET_KEY", raising=False)
+
+        assert main(["--write", str(run_dir)]) == 2
+
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err.count("\n") == 1
+        assert "AXIOM_ENCODE_SUPABASE_SECRET_KEY" in captured.err
+
     def test_failed_upsert_gives_a_nonzero_exit(self, tmp_path, monkeypatch, capsys):
         run_dir = make_run_folder(tmp_path, [attempt_row()], [encoder_run()])
         client = FakeClient(
@@ -639,10 +792,10 @@ class TestCommand:
 
         assert code == 1
         assert client.upserts == []
-        assert (
-            json.loads(capsys.readouterr().out.splitlines()[-1])["summary"]["failed"]
-            == 1
-        )
+        captured = capsys.readouterr()
+        assert captured.out.count("\n") == 1
+        assert "Error syncing run" in captured.err
+        assert json.loads(captured.out)["summary"]["failed"] == 1
 
     def test_privacy_refusal_gives_a_nonzero_exit(self, tmp_path, monkeypatch, capsys):
         run_dir = make_run_folder(

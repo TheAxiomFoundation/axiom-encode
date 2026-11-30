@@ -37,6 +37,7 @@ for what the row leaves out.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import getpass
 import hashlib
@@ -76,28 +77,65 @@ _RUN_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
 _ENCODER_RUN_ID_RE = re.compile(r"[0-9a-f]{8}")
 _GIT_SHA_RE = re.compile(r"[0-9a-f]{7,64}")
 _TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
-_MODULE_PATH_RE = re.compile(
-    r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*"
-)
+_MODULE_PATH_RE = re.compile(r"[a-z]{2}(?:-[a-z0-9]+)*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)+")
 _ORIGIN_SHA_FIELDS = ("encoder_commit", "engine_ref", "corpus_ref", "policy_repo_head")
 
-# Absolute paths under a system or home root, wherever they sit in a string.
+# Machine-local paths, wherever they sit in a string. A path under a home
+# root runs to the end of its line or quote, because a user folder may hold
+# spaces; any other path stops at the first space or closing mark.
 _PATH_ROOTS = (
-    "Users|home|root|opt|private|var|tmp|usr|etc|Volumes|mnt|srv|Library|Applications"
+    "users|home|root|opt|private|var|tmp|usr|etc|volumes|mnt|srv|library|"
+    "applications|system|nix|data|workspace|github|run|media|app|__w"
 )
+_PATH_TAIL = r"""[^\s"'`<>|,;)\]}]*"""
+_HOME_TAIL = r"""[^"'`<>|;\r\n]*"""
 _LOCAL_PATH_RE = re.compile(
-    rf"(?<![A-Za-z0-9._~/-])(?:~|/(?:{_PATH_ROOTS}))/[^\s\"'`<>|,;)\]}}]*"
-    r"|(?<![A-Za-z0-9])[A-Za-z]:\\[^\s\"'`<>|,;)\]}]*"
+    "|".join(
+        (
+            # file: URLs and Windows drive or UNC paths
+            rf"file:/+{_HOME_TAIL}",
+            rf"(?<![A-Za-z0-9])[A-Za-z]:[\\/]{_HOME_TAIL}",
+            rf"\\\\[A-Za-z0-9._$-]+\\{_HOME_TAIL}",
+            rf"\\(?:users|home)\\{_HOME_TAIL}",
+            # home folders, wherever the root sits in the text
+            rf"/(?:users|home)/{_HOME_TAIL}",
+            rf"(?<![A-Za-z0-9._/-])~[A-Za-z0-9._-]*/(?=[A-Za-z0-9._-]+/){_HOME_TAIL}",
+            rf"\$\{{?HOME\}}?(?:/{_HOME_TAIL})?",
+            # other system roots
+            rf"(?<![A-Za-z0-9._~/-])/(?:{_PATH_ROOTS})/{_PATH_TAIL}",
+            # any other absolute path of three segments or more
+            rf"(?<![A-Za-z0-9._~/:§-])/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]{_PATH_TAIL}",
+        )
+    ),
+    re.IGNORECASE,
 )
-_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+# The final check looks for these even where the scrub pattern found no path.
+_HOME_ROOT_RE = re.compile(r"[\\/](?:users|home)[\\/]", re.IGNORECASE)
+_EMAIL_RE = re.compile(
+    r"[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"
+    r"|[A-Za-z0-9._%+-]+@localhost\b"
+)
 _AUTH_MATERIAL_RES = (
     ("jwt", re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
     (
         "api_key",
-        re.compile(r"\b(?:sk|sbp|sb_secret|ghp|gho|ghu|ghs|ghr)[-_][A-Za-z0-9_-]{20,}"),
+        re.compile(
+            r"\b(?:sk|sbp|sb_secret|sb_publishable|sess|ghp|gho|ghu|ghs|ghr|github_pat)"
+            r"[-_][A-Za-z0-9_-]{20,}"
+            r"|\bAKIA[0-9A-Z]{16}\b"
+            r"|\bxox[abprs]-[A-Za-z0-9-]{10,}"
+        ),
     ),
-    ("bearer", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/-]{20,}")),
+    ("bearer", re.compile(r"(?i)\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{16,}")),
     ("token_field", re.compile(r"(?i)\b(?:access|refresh|id)_token\b")),
+    (
+        "credential_field",
+        re.compile(
+            r"(?i)(?:password|passwd|api[_-]?key|secret[_-]?key|client[_-]?secret)"
+            r"[A-Za-z0-9_]*[\"']?\s*[=:]\s*\S"
+        ),
+    ),
+    ("url_credential", re.compile(r"://[^/\s:@]+:[^@/\s]+@")),
     ("private_key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
 )
 _MIN_SENSITIVE_TOKEN_LENGTH = 4
@@ -108,6 +146,14 @@ EMAIL_PLACEHOLDER = "<email>"
 
 class RunFolderError(ValueError):
     """A run folder that cannot be read as a finished local batch run."""
+
+
+class UnreadableEncoderRecord(ValueError):
+    """An encoder database row that the encoder's row parser rejects."""
+
+
+# ``run_state.status`` values of a run that may still write its folder.
+IN_FLIGHT_STATES = frozenset({"running", "in_progress", "starting", "pending"})
 
 
 @dataclasses.dataclass
@@ -154,6 +200,8 @@ def read_attempts(run_dir: Path) -> Iterator[dict]:
         lines = path.read_text().splitlines()
     except OSError as error:
         raise RunFolderError(f"cannot read results.jsonl: {error.strerror}") from None
+    except UnicodeDecodeError:
+        raise RunFolderError("results.jsonl is not UTF-8 text") from None
     for number, line in enumerate(lines, start=1):
         if not line.strip():
             continue
@@ -205,7 +253,27 @@ def load_encoder_run(db_path: Path, run_id: str) -> Optional[EncodingRun]:
     if row is None:
         return None
     parser = EncodingDB.__new__(EncodingDB)
-    return parser._row_to_run(row)
+    try:
+        return parser._row_to_run(row)
+    except Exception:
+        # A row the encoder's own parser cannot read (malformed JSON, a
+        # missing time): one such row must not stop the other attempts.
+        raise UnreadableEncoderRecord from None
+
+
+def has_pending_journal(db_path: Path) -> bool:
+    """Whether a write-ahead log or rollback journal sits next to the database.
+
+    The immutable read ignores both, so the database file alone may be stale
+    or torn while one of them holds data.
+    """
+    for suffix in ("-wal", "-journal"):
+        try:
+            if db_path.with_name(db_path.name + suffix).stat().st_size > 0:
+                return True
+        except OSError:
+            continue
+    return False
 
 
 # -- building one row ---------------------------------------------------------
@@ -375,7 +443,8 @@ def privacy_violations(row: dict, sensitive_tokens: Iterable[str]) -> list[str]:
     """
     text = json.dumps(row, ensure_ascii=False, sort_keys=True)
     found: list[str] = []
-    if _LOCAL_PATH_RE.search(text):
+    if _LOCAL_PATH_RE.search(text) or _HOME_ROOT_RE.search(text) or "\\\\" in text:
+        # ``text`` is JSON: one backslash of a value is two here.
         found.append("local_path")
     if _EMAIL_RE.search(text):
         found.append("email")
@@ -384,10 +453,17 @@ def privacy_violations(row: dict, sensitive_tokens: Iterable[str]) -> list[str]:
         if len(token) >= _MIN_SENSITIVE_TOKEN_LENGTH and token.casefold() in folded:
             found.append("machine_identity")
             break
-    for kind, pattern in _AUTH_MATERIAL_RES:
-        if pattern.search(text):
-            found.append(f"auth_material:{kind}")
+    found.extend(auth_material_kinds(text))
     return found
+
+
+def auth_material_kinds(text: str) -> list[str]:
+    """The kinds of auth-shaped text in ``text``, as ``auth_material:<kind>``."""
+    return [
+        f"auth_material:{kind}"
+        for kind, pattern in _AUTH_MATERIAL_RES
+        if pattern.search(text)
+    ]
 
 
 # -- planning and writing -----------------------------------------------------
@@ -414,18 +490,28 @@ def plan_sync(
     )
     plan = SyncPlan()
     seen_ids: set[str] = set()
+    seen_dirs: set[Path] = set()
     for run_dir in run_dirs:
-        run_dir = Path(run_dir)
-        run_name = run_folder_name(run_dir)
-        if run_name in plan.runs:
+        # Resolved, so the batch name (and with it every row id) does not
+        # depend on how the folder was spelled on the command line.
+        run_dir = Path(run_dir).resolve()
+        if run_dir in seen_dirs:
             plan.skipped["duplicate_run_folder"] += 1
             continue
+        seen_dirs.add(run_dir)
+        if not run_dir.is_dir():
+            raise RunFolderError("a run folder does not exist or is not a folder")
+        run_name = run_folder_name(run_dir)
+        if run_name in plan.runs:
+            raise RunFolderError(
+                f"two run folders share the name {run_name}; sync them one at a time"
+            )
         counts = plan.runs.setdefault(run_name, {"attempts": 0, "rows": 0})
         status = run_state(run_dir)
         if status is None:
             plan.skipped["run_without_summary"] += 1
             continue
-        if status == "running":
+        if status.casefold() in IN_FLIGHT_STATES:
             plan.skipped["run_not_finished"] += 1
             continue
         for attempt in read_attempts(run_dir):
@@ -441,7 +527,15 @@ def plan_sync(
             ):
                 plan.skipped["attempt_with_malformed_run_id"] += 1
                 continue
-            run = load_encoder_run(attempt_db_path(run_dir, attempt), encoder_run_id)
+            db_path = attempt_db_path(run_dir, attempt)
+            if has_pending_journal(db_path):
+                plan.skipped["encoder_db_has_journal"] += 1
+                continue
+            try:
+                run = load_encoder_run(db_path, encoder_run_id)
+            except UnreadableEncoderRecord:
+                plan.skipped["encoder_record_unreadable"] += 1
+                continue
             if run is None:
                 plan.skipped["encoder_record_not_found"] += 1
                 continue
@@ -455,8 +549,13 @@ def plan_sync(
             if row["id"] in seen_ids:
                 plan.skipped["duplicate_attempt"] += 1
                 continue
+            # Before the scrub too: it can replace half of a credential (the
+            # ``password@host`` of a connection URL reads as an address).
+            raw_auth = auth_material_kinds(
+                json.dumps(row, ensure_ascii=False, sort_keys=True)
+            )
             row = scrub(row, plan.scrubbed)
-            violations = privacy_violations(row, tokens)
+            violations = [*raw_auth, *privacy_violations(row, tokens)]
             if violations:
                 plan.skipped["refused_privacy"] += 1
                 plan.refusals.append(
@@ -472,11 +571,14 @@ def plan_sync(
 def write_rows(plan: SyncPlan, client: Any) -> dict[str, int]:
     """Upsert the plan's rows through ``client``; counts written and failed."""
     stats = {"written": 0, "failed": 0}
-    for row in plan.rows:
-        if upsert_encoding_run_payload(client, row):
-            stats["written"] += 1
-        else:
-            stats["failed"] += 1
+    # The shared upsert reports a failure with print(); keep stdout for the
+    # summary line.
+    with contextlib.redirect_stdout(sys.stderr):
+        for row in plan.rows:
+            if upsert_encoding_run_payload(client, row):
+                stats["written"] += 1
+            else:
+                stats["failed"] += 1
     return stats
 
 
@@ -511,6 +613,16 @@ def main(argv: Optional[list[str]] = None, *, stdout: Optional[TextIO] = None) -
     args = parser.parse_args(argv)
     out = stdout or sys.stdout
 
+    client = None
+    if args.write:
+        # Before the long read, and without a traceback: a missing credential
+        # is the common first-run mistake.
+        try:
+            client = get_supabase_client()
+        except ValueError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
+
     try:
         plan = plan_sync(args.run_dirs)
     except RunFolderError as error:
@@ -525,7 +637,7 @@ def main(argv: Optional[list[str]] = None, *, stdout: Optional[TextIO] = None) -
         print(json.dumps({"summary": summary}, sort_keys=True), file=out)
         return 1 if plan.refusals else 0
 
-    summary.update(write_rows(plan, get_supabase_client()))
+    summary.update(write_rows(plan, client))
     print(json.dumps({"summary": summary}, sort_keys=True), file=out)
     return 1 if plan.refusals or summary["failed"] else 0
 
