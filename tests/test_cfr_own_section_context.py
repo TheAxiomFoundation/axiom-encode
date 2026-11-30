@@ -314,6 +314,19 @@ class TestOwnSectionModules:
         assert own not in selected
         assert selected == [sibling, files["10"]]
 
+    def test_a_path_that_holds_only_the_unit_module_uses_the_next_ancestor(self, tree):
+        root, files = tree
+        _write(root / TARGET, _live("old_allotment"))
+        for letter in "abc":
+            _write(
+                root / f"regulations/7-cfr/273/10/{letter}.yaml",
+                _live(f"rule_{letter}"),
+            )
+        ancestor = _write(root / "regulations/7-cfr/273/10/e.yaml", _live("rule_e"))
+        selected = self._select(root, "paragraph (e)(2) of this section")
+        assert selected[0] == ancestor
+        assert root / TARGET not in selected
+
     def test_a_deferred_section_file_is_kept_when_nothing_is_live(self, tree):
         root, files = tree
         files["10"].write_text(_DEFERRED)

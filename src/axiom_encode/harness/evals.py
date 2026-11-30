@@ -8756,6 +8756,7 @@ def _cfr_section_group_context_modules(
             if relative is None:
                 continue
             live, _provision = _cfr_provision_context_modules(policy_root, relative)
+            live = [path for path in live if path.resolve() != excluded]
             if live:
                 add(live)
                 break
@@ -8874,7 +8875,8 @@ def _context_candidates_within_added_bound(
 # `(h)(1)(i)(A) through (i)(3)` reads `(i)(3)`. When more than one reading
 # fits, every reading is kept, the one at the depth of the last marker of the
 # item before it first: `(c)(1)(i) and (v)` reads `(c)(1)(v)` and then `(v)`.
-# An item with no reading is dropped.
+# An item with no reading is dropped. A second reading only adds a path; under
+# the four-module bound its module can take the place of a later reference.
 #
 # A `§ P.S(x)` citation of the unit's own section with paragraph fragments is
 # read too. Paragraph references come first in source order, then the `§`
