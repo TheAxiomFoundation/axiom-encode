@@ -93,14 +93,14 @@ _LOCAL_PATH_RE = re.compile(
     "|".join(
         (
             # file: URLs and Windows drive or UNC paths
-            rf"file:/+{_HOME_TAIL}",
-            rf"(?<![A-Za-z0-9])[A-Za-z]:[\\/]{_HOME_TAIL}",
+            rf"(?<![A-Za-z0-9])file:/+{_HOME_TAIL}",
+            rf"(?<![A-Za-z0-9])[A-Za-z]:[\\/](?=[^\\/\s\"']+[\\/]){_HOME_TAIL}",
             rf"\\\\[A-Za-z0-9._$-]+\\{_HOME_TAIL}",
-            rf"\\(?:users|home)\\{_HOME_TAIL}",
-            # home folders, wherever the root sits in the text
-            rf"/(?:users|home)/{_HOME_TAIL}",
+            rf"(?<![A-Za-z0-9._-])\\(?:users|home)\\{_HOME_TAIL}",
+            # home folders; not a ``home`` segment inside a relative path or a URL
+            rf"(?<![A-Za-z0-9._-])/(?:users|home)/{_HOME_TAIL}",
             rf"(?<![A-Za-z0-9._/-])~[A-Za-z0-9._-]*/(?=[A-Za-z0-9._-]+/){_HOME_TAIL}",
-            rf"\$\{{?HOME\}}?(?:/{_HOME_TAIL})?",
+            rf"\$\{{?HOME\b\}}?(?:/{_HOME_TAIL})?",
             # other system roots
             rf"(?<![A-Za-z0-9._~/-])/(?:{_PATH_ROOTS})/{_PATH_TAIL}",
             # any other absolute path of three segments or more
@@ -110,10 +110,13 @@ _LOCAL_PATH_RE = re.compile(
     re.IGNORECASE,
 )
 # The final check looks for these even where the scrub pattern found no path.
-_HOME_ROOT_RE = re.compile(r"[\\/](?:users|home)[\\/]", re.IGNORECASE)
+_HOME_ROOT_RE = re.compile(
+    r"(?<![A-Za-z0-9._-])[\\/](?:users|home)[\\/]", re.IGNORECASE
+)
 _EMAIL_RE = re.compile(
-    r"[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"
-    r"|[A-Za-z0-9._%+-]+@localhost\b"
+    r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}(?:@|%40)"
+    r"(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24}"
+    r"|(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@localhost\b"
 )
 _AUTH_MATERIAL_RES = (
     ("jwt", re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
@@ -126,13 +129,20 @@ _AUTH_MATERIAL_RES = (
             r"|\bxox[abprs]-[A-Za-z0-9-]{10,}"
         ),
     ),
-    ("bearer", re.compile(r"(?i)\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{16,}")),
+    (
+        "bearer",
+        # The token must hold a digit or "=": "Basic Responsibilities" is prose.
+        re.compile(
+            r"(?i)\b(?:bearer|basic)\s+(?=[A-Za-z._~+/-]{0,400}[0-9=])"
+            r"[A-Za-z0-9._~+/=-]{16,}"
+        ),
+    ),
     ("token_field", re.compile(r"(?i)\b(?:access|refresh|id)_token\b")),
     (
         "credential_field",
         re.compile(
             r"(?i)(?:password|passwd|api[_-]?key|secret[_-]?key|client[_-]?secret)"
-            r"[A-Za-z0-9_]*[\"']?\s*[=:]\s*\S"
+            r"[A-Za-z0-9_]{0,40}[\"']?\s*[=:]\s*(?!(?:true|false|null|none)\b)\S"
         ),
     ),
     ("url_credential", re.compile(r"://[^/\s:@]+:[^@/\s]+@")),
@@ -443,8 +453,7 @@ def privacy_violations(row: dict, sensitive_tokens: Iterable[str]) -> list[str]:
     """
     text = json.dumps(row, ensure_ascii=False, sort_keys=True)
     found: list[str] = []
-    if _LOCAL_PATH_RE.search(text) or _HOME_ROOT_RE.search(text) or "\\\\" in text:
-        # ``text`` is JSON: one backslash of a value is two here.
+    if _LOCAL_PATH_RE.search(text) or _HOME_ROOT_RE.search(text):
         found.append("local_path")
     if _EMAIL_RE.search(text):
         found.append("email")

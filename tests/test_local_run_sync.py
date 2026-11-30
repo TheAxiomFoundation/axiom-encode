@@ -8,6 +8,7 @@ import hashlib
 import json
 import re
 import sqlite3
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -604,7 +605,6 @@ class TestPrivacy:
             "/nix/store/abc",
             "/workspace/a/b",
             "/somewhere/else/entirely.txt",
-            "prefix-/Users/a/b",
         ],
     )
     def test_scrub_replaces_machine_paths(self, text):
@@ -651,7 +651,44 @@ class TestPrivacy:
         assert scrub(text, local_run_sync.Counter()) == text
 
     def test_final_check_refuses_a_home_root_the_scrub_did_not_match(self):
-        assert privacy_violations({"note": "odd/users/z"}, ()) == ["local_path"]
+        assert privacy_violations({"note": "x=\\home\\z"}, ()) == ["local_path"]
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "us-ca/manual/cdss/home/care",
+            "local-batch/generated/target/m/us-ca/policies/home/care.yaml",
+            "https://example.com/home/page and more text",
+            "the $homestead exemption",
+            "Option A:/B then more",
+            "profile:/x",
+        ],
+    )
+    def test_home_segment_inside_a_relative_path_is_kept(self, text):
+        assert scrub(text, local_run_sync.Counter()) == text
+        assert privacy_violations({"note": text}, ()) == []
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Basic Responsibilities of the agency",
+            "basic nondiscrimination requirements",
+            "api_key_present: true",
+            'regex \\d+ and a quoted "word"',
+        ],
+    )
+    def test_prose_is_not_auth_material(self, text):
+        assert privacy_violations({"note": text}, ()) == []
+
+    @pytest.mark.parametrize(
+        "text", ["a" * 50000, "a.b%" * 12500, "password" * 6000, "/a" * 20000]
+    )
+    def test_patterns_stay_fast_on_long_tokens(self, text):
+        started = time.monotonic()
+        scrub(text, local_run_sync.Counter())
+        privacy_violations({"note": text}, ())
+
+        assert time.monotonic() - started < 2.0
 
     def test_scrub_walks_keys_and_nested_values(self):
         counts = local_run_sync.Counter()
@@ -686,7 +723,7 @@ class TestPrivacy:
         [
             ("token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc", "jwt"),
             ("key sk-abcdefghijklmnopqrstuvwxyz0123", "api_key"),
-            ("Authorization: Bearer abcdefghijklmnopqrstuvwxyz", "bearer"),
+            ("Authorization: Bearer abcdefghijklmnop0123456789", "bearer"),
             ('{"refresh_token": "x"}', "token_field"),
             ("-----BEGIN OPENSSH PRIVATE KEY-----", "private_key"),
             ("github_pat_" + "A" * 30, "api_key"),
@@ -799,7 +836,7 @@ class TestCommand:
 
     def test_privacy_refusal_gives_a_nonzero_exit(self, tmp_path, monkeypatch, capsys):
         run_dir = make_run_folder(
-            tmp_path, [attempt_row()], [encoder_run(message="Bearer " + "a" * 30)]
+            tmp_path, [attempt_row()], [encoder_run(message="Bearer " + "a1" * 15)]
         )
         monkeypatch.setattr(local_run_sync, "machine_sensitive_tokens", frozenset)
 

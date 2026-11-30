@@ -78,14 +78,15 @@ counts as writable:
    `/tmp`, `/nix`, `/workspace`, ...), and any other absolute path of three
    segments or more. An e-mail address becomes `<email>`. The summary counts
    the replacements. The scrub can remove harmless text too (the rest of a
-   line after a home path, an absolute path inside a repository).
+   line after a home path, an absolute path inside a repository). A `home` or
+   `users` segment inside a relative path, a citation or a URL is kept.
 2. **Refuse.** A row is not written when, after the scrub, it still holds a
-   local path, a `/users/` or `/home/` segment anywhere, an e-mail address, or
+   local path, an e-mail address, or
    the user or host name of the machine that runs the sync (names of four
    characters or more); or when, before or after the scrub, it holds text
    shaped like auth material (a JWT, a provider API key, a bearer or basic
-   header, a token or password field, a URL with a password, a private key
-   header). The summary lists the row id and the kind of finding, never the
+   header whose token holds a digit or `=`, a token or password field with a
+   value, a URL with a password, a private key header). The summary lists the row id and the kind of finding, never the
    matched text.
 
 The check is a pattern list, not a proof. Validator messages quote short
