@@ -7404,6 +7404,8 @@ def prepare_eval_workspace(
                 _reject_composition_spec_eval_context(path)
                 selected.append(path)
                 explicit_context_paths.add(path)
+        # The cited-section selection keeps its base, so a unit gets the same
+        # cited modules as before; the own-section modules come after it.
         cited_cfr_modules = _select_cited_cfr_section_context_files(
             citation,
             source_text,
@@ -7412,14 +7414,23 @@ def prepare_eval_workspace(
             target_rel=target_rel,
             explicit_context_paths=explicit_context_paths,
         )
+        own_section_modules = _select_own_cfr_section_context_files(
+            citation,
+            source_text,
+            context_corpus_root,
+            base_selected=[*selected, *cited_cfr_modules],
+            target_rel=target_rel,
+            explicit_context_paths=explicit_context_paths,
+        )
         cited_cfr_tests = _cited_cfr_context_added_tests(
             context_corpus_root,
             base_selected=selected,
-            cited_modules=cited_cfr_modules,
+            cited_modules=[*cited_cfr_modules, *own_section_modules],
             target_rel=target_rel,
             explicit_context_paths=explicit_context_paths,
         )
         selected.extend(cited_cfr_modules)
+        selected.extend(own_section_modules)
 
         expanded_context = [
             (path, kind)
@@ -8709,19 +8720,23 @@ def _cfr_provision_context_modules(
 def _cfr_section_group_context_modules(
     policy_root: Path,
     group: _CitedCfrSectionGroup,
+    *,
+    exclude: Path | None = None,
 ) -> list[Path]:
     """Return at most 4 modules for one cited section, cited paragraphs first.
 
     For each cited paragraph (source order) the most specific existing path
-    with live modules comes first; then the section's own live modules. A
-    `status: deferred` or empty section file is kept only when no live module
-    exists for the section.
+    with live modules comes first; then the section's own live modules.
+    `exclude` (the unit's own module) is never returned. A `status: deferred`
+    or empty section file is kept only when the section has no other live
+    module than `exclude`.
     """
     modules: list[Path] = []
+    excluded = exclude.resolve() if exclude is not None else None
 
     def add(paths: list[Path]) -> None:
         for path in paths:
-            if path not in modules:
+            if path not in modules and path.resolve() != excluded:
                 modules.append(path)
 
     def relative_path(fragments: tuple[str, ...]) -> Path | None:
@@ -8741,6 +8756,7 @@ def _cfr_section_group_context_modules(
             if relative is None:
                 continue
             live, _provision = _cfr_provision_context_modules(policy_root, relative)
+            live = [path for path in live if path.resolve() != excluded]
             if live:
                 add(live)
                 break
@@ -8752,7 +8768,7 @@ def _cfr_section_group_context_modules(
         )
         add(live)
     if not modules and section_file is not None:
-        modules.append(section_file)
+        add([section_file])
     return modules[:_MAX_CITED_CFR_CONTEXT_MODULES_PER_SECTION]
 
 
@@ -8794,7 +8810,28 @@ def _select_cited_cfr_section_context_files(
     and the next one is tried. Companion tests of the added modules are not
     copied (`_cited_cfr_context_added_tests`), so they do not count.
     """
-    candidates = _cited_cfr_context_candidates(citation, source_text, policy_root)
+    return _context_candidates_within_added_bound(
+        _cited_cfr_context_candidates(citation, source_text, policy_root),
+        policy_root,
+        base_selected=base_selected,
+        target_rel=target_rel,
+        explicit_context_paths=explicit_context_paths,
+        max_added_files=_MAX_CITED_CFR_CONTEXT_ADDED_FILES,
+        max_added_chars=_MAX_CITED_CFR_CONTEXT_ADDED_CHARS,
+    )
+
+
+def _context_candidates_within_added_bound(
+    candidates: list[Path],
+    policy_root: Path,
+    *,
+    base_selected: list[Path],
+    target_rel: Path | None,
+    explicit_context_paths: set[Path] | None,
+    max_added_files: int,
+    max_added_chars: int,
+) -> list[Path]:
+    """Keep each candidate whose expanded context fits the added bound."""
     if not candidates:
         return []
 
@@ -8818,12 +8855,193 @@ def _select_cited_cfr_section_context_files(
             if not path.name.endswith(RULESPEC_TEST_FILE_SUFFIX)
         }
         added_chars = sum(len(path.read_text()) for path in added)
-        if (
-            len(added) <= _MAX_CITED_CFR_CONTEXT_ADDED_FILES
-            and added_chars <= _MAX_CITED_CFR_CONTEXT_ADDED_CHARS
-        ):
+        if len(added) <= max_added_files and added_chars <= max_added_chars:
             accepted.append(candidate)
     return accepted
+
+
+# References from a CFR unit to other paragraphs of its own section. One
+# closed form: `paragraph(s) (x)(y)` or a list of such paths joined by `,`,
+# `and`, `or`, `through` or `to` (range endpoints only), followed by `of this
+# section`. The keyword, the connectors and the suffix ignore case; markers
+# are ASCII letters and digits and keep their case.
+#
+# The first item of a list is a full path and must start with a lower-case
+# letter. A later item is read against the CFR marker order (letter, digit,
+# lower-case roman numeral, upper-case letter, digit, roman numeral): it is a
+# full path when its markers fit that order from the first level, and it
+# continues the item before it at each depth where its markers fit and that
+# item has the leading markers to lend. `(d)(4)(i) and (5)` reads `(d)(5)`;
+# `(h)(1)(i)(A) through (i)(3)` reads `(i)(3)`. When more than one reading
+# fits, every reading is kept, the one at the depth of the last marker of the
+# item before it first: `(c)(1)(i) and (v)` reads `(c)(1)(v)` and then `(v)`.
+# An item with no reading is dropped. A second reading only adds a path; under
+# the four-module bound its module can take the place of a later reference.
+#
+# A `§ P.S(x)` citation of the unit's own section with paragraph fragments is
+# read too. Paragraph references come first in source order, then the `§`
+# citations. Not read: a paragraph reference without `of this section`,
+# `subparagraph`, `clause`, and a reference to a paragraph inside the unit
+# itself. Each path is re-parsed by the corpus resolver.
+_OWN_SECTION_PARAGRAPH_PATH = r"(?:\([A-Za-z0-9]{1,8}\))+"
+_OWN_SECTION_PARAGRAPH_REFERENCE_RE = re.compile(
+    r"\b(?i:paragraphs?)\s+"
+    rf"(?P<items>{_OWN_SECTION_PARAGRAPH_PATH}"
+    r"(?:\s*(?:,\s*(?:(?i:and|or)\s+)?|\s(?i:and|or|through|to)\s+)"
+    rf"{_OWN_SECTION_PARAGRAPH_PATH})*)"
+    r"\s+(?i:of\s+this\s+section)\b"
+)
+_OWN_SECTION_PARAGRAPH_PATH_RE = re.compile(_OWN_SECTION_PARAGRAPH_PATH)
+_OWN_SECTION_MARKER_RE = re.compile(r"\(([A-Za-z0-9]{1,8})\)")
+_OWN_SECTION_MARKER_LEVEL_RES = (
+    re.compile(r"[a-z]+"),
+    re.compile(r"[0-9]+"),
+    re.compile(r"[ivxlc]+"),
+    re.compile(r"[A-Z]+"),
+    re.compile(r"[0-9]+"),
+    re.compile(r"[ivxlc]+"),
+)
+# Bounds for the own-section context. At most 16 referenced paragraph paths
+# (list items are read one at a time, and reading and resolver checks stop at
+# the sixteenth accepted path) and 4 modules: modules of referenced
+# paragraphs first, then the section file and its live subdirectory modules.
+# After transitive expansion the feature adds at most 16 files and 96,000
+# characters. A companion test that only these modules bring in is not
+# copied; one that another selector already brought in stays. The character
+# bound is larger than the cited-section bound because a section file is the
+# only module many sections have: measured on rulespec-us main, 7 CFR 273.10
+# expands to 50,670 characters and 7 CFR 273.9 to 65,656.
+_MAX_OWN_SECTION_REFERENCE_PATHS = 16
+_MAX_OWN_SECTION_CONTEXT_ADDED_FILES = 16
+_MAX_OWN_SECTION_CONTEXT_ADDED_CHARS = 96_000
+
+
+def _own_section_markers_fit(markers: tuple[str, ...], depth: int) -> bool:
+    """Return whether `markers` fit the CFR marker order from `depth` on."""
+    if depth + len(markers) > len(_OWN_SECTION_MARKER_LEVEL_RES):
+        return False
+    return all(
+        _OWN_SECTION_MARKER_LEVEL_RES[depth + index].fullmatch(marker) is not None
+        for index, marker in enumerate(markers)
+    )
+
+
+def _own_section_reference_list_paths(
+    items: Iterable[tuple[str, ...]],
+) -> Iterator[tuple[str, ...]]:
+    """Yield the full paragraph path, or paths, of each item of one list."""
+    previous: tuple[str, ...] | None = None
+    for item in items:
+        readings: list[tuple[str, ...]] = []
+        if previous is None:
+            if _OWN_SECTION_MARKER_LEVEL_RES[0].fullmatch(item[0]) is not None:
+                readings.append(item)
+        else:
+            tail = len(previous) - len(item)
+            depths = [tail] if tail > 0 else []
+            depths.append(0)
+            depths.extend(
+                depth for depth in range(len(previous) - 1, 0, -1) if depth != tail
+            )
+            for depth in depths:
+                if _own_section_markers_fit(item, depth):
+                    readings.append((*previous[:depth], *item))
+        if not readings:
+            continue
+        previous = readings[0]
+        yield from readings
+
+
+def _own_cfr_section_reference_group(
+    citation: str,
+    source_text: str,
+) -> _CitedCfrSectionGroup | None:
+    """Return the paragraphs of the unit's own section that the source cites.
+
+    `None` when the unit is not a US CFR provision or cites no paragraph of
+    its section outside itself.
+    """
+    unit_key = _us_cfr_unit_section_key(citation)
+    if unit_key is None:
+        return None
+    unit_fragments = tuple(
+        _corpus_resolver.normalize_corpus_identifier(citation).split("/")[5:]
+    )
+    paths: list[tuple[str, ...]] = []
+
+    def add(fragments: tuple[str, ...]) -> bool:
+        """Record one path; return whether the path bound is reached."""
+        if (
+            fragments
+            and fragments not in paths
+            and fragments[: len(unit_fragments)] != unit_fragments
+        ):
+            cited = _CitedCfrSection(*unit_key, fragments=fragments)
+            try:
+                resolver_path = _corpus_resolver.normalize_corpus_identifier(
+                    cited.label
+                )
+            except (_corpus_resolver.CorpusResolutionError, ValueError):
+                resolver_path = None
+            if resolver_path == cited.corpus_citation_path(len(fragments)):
+                paths.append(fragments)
+        return len(paths) >= _MAX_OWN_SECTION_REFERENCE_PATHS
+
+    def read() -> None:
+        for reference in _OWN_SECTION_PARAGRAPH_REFERENCE_RE.finditer(source_text):
+            items = (
+                tuple(_OWN_SECTION_MARKER_RE.findall(item.group(0)))
+                for item in _OWN_SECTION_PARAGRAPH_PATH_RE.finditer(
+                    source_text, reference.start("items"), reference.end("items")
+                )
+            )
+            for path in _own_section_reference_list_paths(items):
+                if add(path):
+                    return
+        for cited in _iter_cited_cfr_sections(source_text, unit_key[0]):
+            if cited.section_key == unit_key and add(cited.fragments):
+                return
+
+    read()
+    if not paths:
+        return None
+    return _CitedCfrSectionGroup(*unit_key, fragment_paths=tuple(paths))
+
+
+def _select_own_cfr_section_context_files(
+    citation: str,
+    source_text: str,
+    policy_root: Path,
+    *,
+    base_selected: list[Path],
+    target_rel: Path | None,
+    explicit_context_paths: set[Path] | None = None,
+) -> list[Path]:
+    """Select modules of the unit's own CFR section that its source refers to.
+
+    A unit that says `as calculated in paragraph (e)(1) of this section` gets
+    the live modules at that paragraph's path, or at its nearest ancestor
+    paragraph that has any, and then the section file and its live
+    subdirectory modules, so the encoder can import the value instead of
+    declaring a new input. The unit's own module is never selected.
+    """
+    group = _own_cfr_section_reference_group(citation, source_text)
+    if group is None:
+        return []
+    candidates = _cfr_section_group_context_modules(
+        policy_root,
+        group,
+        exclude=policy_root / target_rel if target_rel is not None else None,
+    )
+    return _context_candidates_within_added_bound(
+        candidates,
+        policy_root,
+        base_selected=base_selected,
+        target_rel=target_rel,
+        explicit_context_paths=explicit_context_paths,
+        max_added_files=_MAX_OWN_SECTION_CONTEXT_ADDED_FILES,
+        max_added_chars=_MAX_OWN_SECTION_CONTEXT_ADDED_CHARS,
+    )
 
 
 def _cited_cfr_context_added_tests(
@@ -13076,6 +13294,7 @@ import or re-export that exact canonical concept instead of duplicating it local
             corpus_citation_path or citation,
             source_text,
             rulespec_context_files,
+            target_ref_prefix=target_ref_prefix,
         )
         excluded_child_context_section = _format_excluded_child_context_guidance(
             source_text,
@@ -16070,17 +16289,37 @@ def _format_cited_regulation_context_guidance(
     citation: str,
     source_text: str,
     context_files: list[EvalContextFile],
+    *,
+    target_ref_prefix: str | None = None,
 ) -> str:
-    """List exports and input slots of copied modules for cited CFR sections."""
+    """List exports and input slots of copied modules for cited CFR sections.
+
+    The unit's own module (kind `existing_target`) is not listed. When
+    `target_ref_prefix` is given, a copied module whose imports reach the
+    target, directly or through other copied modules, is not listed either:
+    an import of it from the unit is a cycle.
+    """
     cited_labels = {
         group.section_key: group.label
         for group in _cited_cfr_sections_for_unit(citation, source_text)
     }
+    own_section = _own_cfr_section_reference_group(citation, source_text)
+    if own_section is not None:
+        cited_labels[own_section.section_key] = (
+            f"{own_section.label} (paragraphs of this section)"
+        )
     if not cited_labels:
         return ""
     lines: list[str] = []
+    reaching_target = (
+        _context_import_paths_reaching_target(context_files, target_ref_prefix)
+        if target_ref_prefix
+        else set()
+    )
     for item in context_files:
-        if item.kind.endswith("_test_context"):
+        if item.kind.endswith("_test_context") or item.kind == "existing_target":
+            continue
+        if item.import_path in reaching_target:
             continue
         match = _CFR_CONTEXT_IMPORT_PATH_RE.match(item.import_path or "")
         if match is None:
@@ -17333,6 +17572,45 @@ def _context_file_imported_symbols(payload: dict[str, object]) -> set[str]:
         if fragment and "." not in fragment:
             symbols.add(fragment)
     return symbols
+
+
+def _context_file_import_modules(source_path: str) -> set[str]:
+    """Return the module part of each import of a RuleSpec context file."""
+    try:
+        payload = yaml.safe_load(Path(source_path).read_text())
+    except (OSError, yaml.YAMLError, TypeError, ValueError):
+        return set()
+    if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
+        return set()
+    imports = payload.get("imports")
+    if not isinstance(imports, list):
+        return set()
+    return {item.split("#", 1)[0] for item in imports if isinstance(item, str)}
+
+
+def _context_import_paths_reaching_target(
+    context_files: list[EvalContextFile],
+    target_ref_prefix: str,
+) -> set[str]:
+    """Return copied modules whose imports reach the target module.
+
+    A module reaches the target when it imports it, or imports a copied
+    module that reaches it. Only copied context files are followed.
+    """
+    graph = {
+        item.import_path: _context_file_import_modules(item.source_path)
+        for item in context_files
+        if item.import_path and not item.kind.endswith("_test_context")
+    }
+    reaching = {path for path, imports in graph.items() if target_ref_prefix in imports}
+    changed = True
+    while changed:
+        changed = False
+        for path, imports in graph.items():
+            if path not in reaching and imports & reaching:
+                reaching.add(path)
+                changed = True
+    return reaching
 
 
 def _context_file_imports_target(source_path: str, target_ref_prefix: str) -> bool:
