@@ -1,0 +1,310 @@
+"""Own-section context for CFR units.
+
+A CFR unit that refers to another paragraph of its own section (`paragraph
+(e)(1) of this section`) gets that paragraph's RuleSpec module, or the section
+file when the paragraph has no module of its own. The reference grammar is
+closed, each path is re-parsed by the corpus resolver, the unit's own module
+is never selected, and the added context is bounded.
+"""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from axiom_encode.harness import evals
+from tests.test_cfr_cited_section_context import _DEFERRED, _live, _write
+from tests.test_evals import _canonical_rulespec_content_root
+
+UNIT = "us/regulation/7/273/10/e/2/ii"
+TARGET = Path("regulations/7-cfr/273/10/e/2/ii.yaml")
+
+
+@pytest.fixture
+def tree(tmp_path):
+    root = _canonical_rulespec_content_root(tmp_path / "repos", "us")
+    part = root / "regulations" / "7-cfr" / "273"
+    files = {
+        "10": _write(part / "10.yaml", _live("net_monthly_income")),
+        "9": _write(part / "9.yaml", _live("gross_income")),
+    }
+    _write(part / "10.test.yaml", "[]\n")
+    return root, files
+
+
+def _paths(text: str, unit: str = UNIT) -> list[tuple[str, ...]]:
+    group = evals._own_cfr_section_reference_group(unit, text)
+    return [] if group is None else list(group.fragment_paths)
+
+
+class TestOwnSectionReferenceGrammar:
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("as calculated in paragraph (e)(1) of this section.", [("e", "1")]),
+            ("under Paragraph (a) of this section", [("a",)]),
+            (
+                "Except as provided in paragraphs (a)(1), (e)(2)(iii) and "
+                "(e)(2)(vi) of this section, the allotment",
+                [("a", "1"), ("e", "2", "iii"), ("e", "2", "vi")],
+            ),
+            (
+                "paragraphs (c)(1), (c)(2), or (c)(3) of this section",
+                [("c", "1"), ("c", "2"), ("c", "3")],
+            ),
+            (
+                "paragraphs (d)(1) through (d)(6) of this section",
+                [("d", "1"), ("d", "6")],
+            ),
+            ("paragraph (e)(1)\nof this section", [("e", "1")]),
+            ("the limit in § 273.10(d)(3) applies", [("d", "3")]),
+            (
+                "paragraph (f) of this section and paragraph (f) of this section",
+                [("f",)],
+            ),
+        ],
+    )
+    def test_reads_paragraph_references_to_this_section(self, text, expected):
+        assert _paths(text) == expected
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "as calculated in paragraph (e)(1).",
+            "paragraph (e)(1) of this part",
+            "paragraph (e)(1) of that section",
+            "subparagraph (e)(1) of this section",
+            "clause (e)(1) of this section",
+            "paragraph e of this section",
+            "paragraph (e)(1), of this section",
+            "this section",
+            "§ 273.10 applies",
+            "§ 273.9(d)(3) applies",
+        ],
+    )
+    def test_does_not_read_forms_outside_the_grammar(self, text):
+        assert _paths(text) == []
+
+    def test_paragraph_references_come_before_section_sign_references(self):
+        assert _paths("see § 273.10(d)(3) and paragraph (a) of this section") == [
+            ("a",),
+            ("d", "3"),
+        ]
+
+    def test_a_reference_inside_the_unit_is_not_read(self):
+        assert _paths("paragraph (e)(2)(ii)(A) of this section") == []
+        assert _paths("paragraph (e)(2)(ii) of this section") == []
+
+    def test_an_ancestor_paragraph_is_read(self):
+        assert _paths("paragraph (e) of this section") == [("e",)]
+
+    def test_a_section_grain_unit_reads_none(self):
+        assert (
+            _paths("paragraph (e)(1) of this section", "us/regulation/7/273/10") == []
+        )
+
+    @pytest.mark.parametrize(
+        "unit", ["us/statute/7/2014/e", "us-ga/manual/dfcs/snap/3415/block-11"]
+    )
+    def test_a_unit_that_is_not_a_us_cfr_provision_reads_none(self, unit):
+        assert _paths("paragraph (e)(1) of this section", unit) == []
+
+    def test_drops_a_path_the_resolver_parses_differently(self, monkeypatch):
+        real = evals._corpus_resolver.normalize_corpus_identifier
+
+        def fake(identifier):
+            if identifier == "7 CFR 273.10(e)(1)":
+                return "us/regulation/7/273/10/e"
+            return real(identifier)
+
+        monkeypatch.setattr(evals._corpus_resolver, "normalize_corpus_identifier", fake)
+        assert _paths("paragraphs (a) and (e)(1) of this section") == [("a",)]
+
+    def test_keeps_the_first_sixteen_paths(self):
+        letters = "abcdfghijklmnopqrs"
+        text = " ".join(f"paragraph ({letter}) of this section." for letter in letters)
+        assert evals._MAX_OWN_SECTION_REFERENCE_PATHS == 16
+        assert _paths(text) == [(letter,) for letter in letters[:16]]
+
+    def test_a_long_space_run_does_not_backtrack(self):
+        text = ("paragraph (a)" + " " * 20_000 + "x ") * 20
+        assert _paths(text) == []
+
+
+class TestOwnSectionModules:
+    def _select(self, root, text, *, base=(), unit=UNIT, target=TARGET):
+        return evals._select_own_cfr_section_context_files(
+            unit, text, root, base_selected=list(base), target_rel=target
+        )
+
+    def test_falls_back_to_the_section_file(self, tree):
+        root, files = tree
+        assert self._select(root, "paragraph (e)(1) of this section") == [files["10"]]
+
+    def test_no_reference_selects_nothing(self, tree):
+        root, _files = tree
+        assert self._select(root, "the maximum allotment for the household") == []
+
+    def test_a_referenced_paragraph_module_comes_before_the_section_file(self, tree):
+        root, files = tree
+        paragraph = _write(
+            root / "regulations/7-cfr/273/10/e/1.yaml", _live("net_income_e1")
+        )
+        assert self._select(root, "paragraph (e)(1) of this section") == [
+            paragraph,
+            files["10"],
+        ]
+
+    def test_a_missing_paragraph_uses_its_nearest_ancestor_module(self, tree):
+        root, files = tree
+        ancestor = _write(root / "regulations/7-cfr/273/10/a.yaml", _live("month_rule"))
+        assert self._select(root, "paragraph (a)(1) of this section") == [
+            ancestor,
+            files["10"],
+        ]
+
+    def test_the_unit_module_is_never_selected(self, tree):
+        root, files = tree
+        own = _write(root / TARGET, _live("old_allotment"))
+        sibling = _write(
+            root / "regulations/7-cfr/273/10/e/2/iii.yaml", _live("sibling_rule")
+        )
+        selected = self._select(root, "paragraph (e)(2)(iii) of this section")
+        assert own not in selected
+        assert selected == [sibling, files["10"]]
+
+    def test_a_deferred_section_file_is_kept_when_nothing_is_live(self, tree):
+        root, files = tree
+        files["10"].write_text(_DEFERRED)
+        assert self._select(root, "paragraph (e)(1) of this section") == [files["10"]]
+
+    def test_an_excluded_section_file_is_not_the_deferred_fallback(self, tree):
+        root, files = tree
+        files["10"].write_text(_DEFERRED)
+        group = evals._CitedCfrSectionGroup("7", "273", "10", (("e", "1"),))
+        assert evals._cfr_section_group_context_modules(root, group) == [files["10"]]
+        assert (
+            evals._cfr_section_group_context_modules(root, group, exclude=files["10"])
+            == []
+        )
+
+    def test_the_per_section_module_bound_applies(self, tree):
+        root, _files = tree
+        for letter in "abcdef":
+            _write(
+                root / f"regulations/7-cfr/273/10/{letter}.yaml",
+                _live(f"rule_{letter}"),
+            )
+        text = "paragraphs (a), (b), (c), (d) and (f) of this section"
+        assert [p.stem for p in self._select(root, text)] == ["a", "b", "c", "d"]
+
+    def test_the_bounds_are_stated(self):
+        assert evals._MAX_OWN_SECTION_CONTEXT_ADDED_FILES == 16
+        assert evals._MAX_OWN_SECTION_CONTEXT_ADDED_CHARS == 96_000
+
+    def test_skips_a_candidate_over_the_character_bound(self, tree, monkeypatch):
+        root, files = tree
+        monkeypatch.setattr(evals, "_MAX_OWN_SECTION_CONTEXT_ADDED_CHARS", 10)
+        assert self._select(root, "paragraph (e)(1) of this section") == []
+        assert files["10"].exists()
+
+    def test_counts_transitive_imports_against_the_file_bound(self, tree, monkeypatch):
+        root, files = tree
+        files["10"].write_text(
+            _live("net_monthly_income", imports=("us:regulations/7-cfr/273/9",))
+        )
+        monkeypatch.setattr(evals, "_MAX_OWN_SECTION_CONTEXT_ADDED_FILES", 1)
+        assert self._select(root, "paragraph (e)(1) of this section") == []
+        assert self._select(
+            root, "paragraph (e)(1) of this section", base=[files["9"]]
+        ) == [files["10"]]
+
+    def test_a_section_larger_than_the_cited_bound_is_still_selected(self, tree):
+        root, files = tree
+        files["10"].write_text(_live("net_monthly_income") + "# " + "x" * 40_000 + "\n")
+        assert len(files["10"].read_text()) > evals._MAX_CITED_CFR_CONTEXT_ADDED_CHARS
+        assert self._select(root, "paragraph (e)(1) of this section") == [files["10"]]
+
+
+class TestOwnSectionGuidance:
+    def _items(self, root, *paths):
+        items = []
+        for path in paths:
+            relative = evals._context_import_relative_target(path, root)
+            items.append(
+                evals.EvalContextFile(
+                    source_path=str(path),
+                    workspace_path=str(Path("context") / relative),
+                    import_path=evals._context_import_target(path, relative),
+                    kind="implementation_precedent",
+                )
+            )
+        return items
+
+    def test_lists_the_exports_of_the_own_section_module(self, tree):
+        root, files = tree
+        guidance = evals._format_cited_regulation_context_guidance(
+            UNIT,
+            "net monthly income as calculated in paragraph (e)(1) of this section",
+            self._items(root, files["10"]),
+        )
+        assert (
+            "- Source cites `7 CFR 273.10 (paragraphs of this section)`; copied "
+            "context `us:regulations/7-cfr/273/10` exports "
+            "`us:regulations/7-cfr/273/10#net_monthly_income`."
+        ) in guidance
+
+    def test_no_guidance_without_a_paragraph_reference(self, tree):
+        root, files = tree
+        assert (
+            evals._format_cited_regulation_context_guidance(
+                UNIT, "see § 273.10", self._items(root, files["10"])
+            )
+            == ""
+        )
+
+
+def test_prepare_eval_workspace_copies_the_own_section_module(tree, tmp_path):
+    root, files = tree
+    workspace = evals.prepare_eval_workspace(
+        citation=UNIT,
+        runner=evals.parse_runner_spec("openai:gpt-5.5"),
+        output_root=tmp_path / "out",
+        source_text=(
+            "reduced by 30 percent of the household's net monthly income as "
+            "calculated in paragraph (e)(1) of this section."
+        ),
+        axiom_rules_path=root,
+        mode="repo-augmented",
+        source_metadata_payload={
+            "source_attestation": {"requested_corpus_citation_path": UNIT}
+        },
+        extra_context_paths=[],
+    )
+    manifest = json.loads(workspace.manifest_file.read_text())
+    copied = {item["source_path"]: item for item in manifest["context_files"]}
+    assert copied[str(files["10"])]["import_path"] == "us:regulations/7-cfr/273/10"
+    assert copied[str(files["10"])]["kind"] == "implementation_precedent"
+    assert str(files["10"].with_suffix(".test.yaml")) not in copied
+
+
+def test_prepare_eval_workspace_without_a_reference_copies_no_section_module(
+    tree, tmp_path
+):
+    root, files = tree
+    workspace = evals.prepare_eval_workspace(
+        citation=UNIT,
+        runner=evals.parse_runner_spec("openai:gpt-5.5"),
+        output_root=tmp_path / "out",
+        source_text="The allotment equals the maximum allotment.",
+        axiom_rules_path=root,
+        mode="repo-augmented",
+        source_metadata_payload={
+            "source_attestation": {"requested_corpus_citation_path": UNIT}
+        },
+        extra_context_paths=[],
+    )
+    manifest = json.loads(workspace.manifest_file.read_text())
+    assert str(files["10"]) not in {
+        item["source_path"] for item in manifest["context_files"]
+    }
