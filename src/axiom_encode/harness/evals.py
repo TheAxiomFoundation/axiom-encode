@@ -225,6 +225,7 @@ from .validator_pipeline import (
     _numeric_profile_for_citation_path,
     _parse_rulespec_target,
     _resolve_rulespec_target_file,
+    _rulespec_rule_names_from_file,
     _source_text_looks_like_table,
     build_existing_target_oracle_contract,
     evaluate_numeric_grounding_values_scoped,
@@ -1190,6 +1191,14 @@ def _eval_context_file_manifest_payload(item: EvalContextFile) -> dict[str, obje
     return payload
 
 
+@dataclass(frozen=True)
+class SiblingModuleRuleNames:
+    """Rule names that one other module in the target's directory defines."""
+
+    import_path: str
+    names: tuple[str, ...]
+
+
 @dataclass
 class EvalWorkspace:
     """Prepared workspace bundle for an eval run."""
@@ -1206,6 +1215,7 @@ class EvalWorkspace:
     context_files: list[EvalContextFile] = field(default_factory=list)
     review_findings_files: list[EvalContextFile] = field(default_factory=list)
     policy_prefix: str | None = None
+    sibling_module_rule_names: tuple[SiblingModuleRuleNames, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -7361,7 +7371,11 @@ def prepare_eval_workspace(
         if companion_item is not None:
             context_files.append(companion_item)
 
+    sibling_module_rule_names: tuple[SiblingModuleRuleNames, ...] = ()
     if mode == "repo-augmented":
+        sibling_module_rule_names = _same_directory_sibling_rule_names(
+            target_rel, context_corpus_root
+        )
         selected = _auto_select_context_files(citation, context_corpus_root)
         selected.extend(
             _select_child_fragment_context_files(citation, context_corpus_root)
@@ -7490,6 +7504,7 @@ def prepare_eval_workspace(
         context_files=context_files,
         review_findings_files=review_findings_files,
         policy_prefix=jurisdiction_prefix(context_corpus_root),
+        sibling_module_rule_names=sibling_module_rule_names,
     )
 
 
@@ -8140,6 +8155,100 @@ def _materialize_resolved_canonical_concept_companion_test(
         import_path=test_import_path,
         kind="implementation_test_context",
     )
+
+
+_SIBLING_RULE_NAME_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_SIBLING_IMPORT_PATH_PATTERN = re.compile(r"[A-Za-z0-9_.:/-]+")
+
+
+def _natural_file_name_key(name: str) -> tuple[tuple[int, int, str], ...]:
+    """Order `block-2` before `block-10`: ASCII digit runs compare as numbers."""
+    return tuple(
+        (0, int(part), "") if part.isascii() and part.isdigit() else (1, 0, part)
+        for part in re.split(r"([0-9]+)", name)
+        if part
+    )
+
+
+def _same_directory_sibling_rule_names(
+    target_rel: Path | None,
+    policy_root: Path,
+) -> tuple[SiblingModuleRuleNames, ...]:
+    """List the rule names that other modules in the target's directory define.
+
+    The scope and the name set are those of the validator's sibling rule name
+    collision check (``find_sibling_rule_name_collision_issues``): every other
+    non-test module in the target's directory of this checkout, and every
+    named entry under its ``rules``. Three things are left out: a symlinked
+    module, and, because their text goes into a prompt, a name that is not a
+    plain identifier and a module whose import path has other characters than
+    a path has. The list
+    is advice for the prompt. The validator stays the gate, so an unreadable
+    directory gives an empty list.
+
+    The modules are in order of distance from the target in the natural order
+    of the file names (`block-4` and `block-6` come first for `block-5`), so
+    a bounded list keeps the neighbouring units of the document.
+    """
+    if target_rel is None:
+        return ()
+    target_path = policy_root / target_rel
+    try:
+        target_parent = validate_rulespec_context_directory(
+            target_path.parent,
+            policy_root,
+        )
+    except UnsafeRulespecContextPath:
+        return ()
+    if target_parent is None:
+        return ()
+
+    target_key = _natural_file_name_key(target_path.name)
+    modules = sorted(
+        (
+            sibling
+            for sibling in target_parent.glob("*.yaml")
+            if not sibling.name.endswith(".test.yaml")
+            and sibling.name != target_path.name
+        ),
+        key=lambda sibling: (_natural_file_name_key(sibling.name), sibling.name),
+    )
+    before = sum(
+        1 for sibling in modules if _natural_file_name_key(sibling.name) < target_key
+    )
+    # Position `before` is where the target stands among its siblings.
+    by_distance = sorted(
+        enumerate(modules),
+        key=lambda item: (
+            before - item[0] if item[0] < before else item[0] - before + 1,
+            item[0],
+        ),
+    )
+
+    inventory: list[SiblingModuleRuleNames] = []
+    for _position, sibling in by_distance:
+        if sibling.is_symlink() or not sibling.is_file():
+            continue
+        names = tuple(
+            sorted(
+                name
+                for name in _rulespec_rule_names_from_file(sibling)
+                if _SIBLING_RULE_NAME_PATTERN.fullmatch(name)
+            )
+        )
+        if not names:
+            continue
+        try:
+            import_path = _context_import_target(
+                sibling,
+                _context_import_relative_target(sibling, policy_root),
+            )
+        except UnsafeRulespecContextPath:
+            continue
+        if not _SIBLING_IMPORT_PATH_PATTERN.fullmatch(import_path):
+            continue
+        inventory.append(SiblingModuleRuleNames(import_path=import_path, names=names))
+    return tuple(inventory)
 
 
 def _auto_select_context_files(citation: str, policy_root: Path) -> list[Path]:
@@ -12953,6 +13062,12 @@ import or re-export that exact canonical concept instead of duplicating it local
             target_file_name=target_file_name,
             target_ref_prefix=target_ref_prefix,
         )
+        sibling_rule_name_inventory_section = (
+            _format_same_directory_rule_name_inventory(
+                workspace.sibling_module_rule_names,
+                rulespec_context_files,
+            )
+        )
         cited_context_imports_section = _format_cited_context_import_guidance(
             source_text,
             rulespec_context_files,
@@ -13013,7 +13128,7 @@ Context files are precedent and dependency context, not independent legal author
 {existing_target_invalid_input_section}
 {existing_target_validation_section}
 {existing_target_valid_input_section}
-{branch_child_naming_section}
+{branch_child_naming_section}{sibling_rule_name_inventory_section}
 {cited_context_imports_section}{cited_regulation_context_section}
 {excluded_child_context_section}
 {unavailable_cited_context_section}
@@ -15802,6 +15917,78 @@ Sibling export naming for this target:
   branch, not the shared parent consequence. Use a concise semantic output
   name based on this branch's condition.
 - If the copied target exports a name that mainly describes the shared parent outcome rather than this branch's source-stated condition, treat that name as stale and rename it even when no sibling currently collides with it.
+"""
+
+
+# Most directories hold a few modules. A few hold hundreds (a whole statute
+# title or manual chapter in one directory), so the prompt list has a bound.
+_SIBLING_RULE_NAME_INVENTORY_LIMIT = 300
+
+
+def _format_same_directory_rule_name_inventory(
+    inventory: Sequence[SiblingModuleRuleNames],
+    context_files: list[EvalContextFile],
+) -> str:
+    """Tell the encoder which rule names the target's directory already holds.
+
+    Validation rejects a rule whose name equals a rule name of another module
+    in the same directory. The copied context holds only a few of those
+    modules, so the encoder gets the names of all of them before it writes.
+    """
+    if not inventory:
+        return ""
+
+    copied_keys = {
+        key
+        for item in context_files
+        if item.import_path
+        for key in [_context_import_path_key(item.import_path)]
+        if key is not None
+    }
+    lines: list[str] = []
+    listed_names = 0
+    omitted_names = 0
+    omitted_modules = 0
+    for item in inventory:
+        if listed_names + len(item.names) > _SIBLING_RULE_NAME_INVENTORY_LIMIT:
+            omitted_modules += 1
+            omitted_names += len(item.names)
+            continue
+        listed_names += len(item.names)
+        copied = (
+            " (copied context file)"
+            if _context_import_path_key(item.import_path) in copied_keys
+            else ""
+        )
+        names = ", ".join(f"`{name}`" for name in item.names)
+        lines.append(f"  - `{item.import_path}`{copied}: {names}")
+
+    omitted_note = ""
+    if omitted_modules:
+        omitted_note = (
+            f"\n- The list holds at most {_SIBLING_RULE_NAME_INVENTORY_LIMIT} "
+            f"names, nearest modules first, and a module that does not fit is "
+            f"left out: {omitted_names} more names in {omitted_modules} more "
+            "modules of this directory are not shown. Validation checks those "
+            "names too."
+        )
+    listing = "\n".join(lines) if lines else "  - (no module is shown)"
+
+    return f"""
+Rule names that other modules in this target's directory already define:
+- These modules encode other units stored in the same directory. Validation
+  rejects this file when one of its rules has exactly the same name as a rule
+  of one of them (`Sibling rule name collision`).
+{listing}{omitted_note}
+- Do not give any rule in this file a name from this list. Name each rule
+  for the condition, amount or outcome that this source unit itself states.
+- If this source unit restates a rule that a listed module already defines
+  and that module is a copied context file, import the rule from that module
+  and do not define it again. An instruction in this prompt that forbids an
+  import from that file (for example an import cycle) comes first.
+- If that module is not a copied context file, you cannot confirm that its
+  rule is the same rule. Do not import it. Encode what this source unit
+  states, under names that are not in this list.
 """
 
 
