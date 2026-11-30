@@ -1064,13 +1064,15 @@ def test_an_import_goes_above_the_notes_on_rules():
     assert added.replace("# rules: the allowance\n", "", 1) == dump.replace(
         "rules:\n", f"- {IMPORT_TARGET}\nrules:\n", 1
     )
-    # Without an imports block, the new block goes there too.
+    # Without an imports block, the new block goes there too, its item
+    # indented by two spaces as on main.
     bare = _above(
         _dump({"format": "rulespec/v1", "rules": [{"name": "a"}]}),
         {"rules:": ["# note"]},
     )
     assert cli._ensure_yaml_import_text(bare, IMPORT_TARGET) == (
-        f"format: rulespec/v1\nimports:\n- {IMPORT_TARGET}\n# note\nrules:\n- name: a\n"
+        f"format: rulespec/v1\nimports:\n  - {IMPORT_TARGET}\n# note\nrules:\n"
+        "- name: a\n"
     )
 
 
