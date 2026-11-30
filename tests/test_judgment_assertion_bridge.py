@@ -172,3 +172,245 @@ def test_a_pair_of_cases_shows_a_fact_under_an_imported_trigger(trigger):
     blocked = case(True, "not_holds")
     assert witnesses([case(False, "holds"), blocked]) == {True, False}
     assert witnesses([case(False, "not_holds"), blocked]) == set()
+
+
+# --- one module per case ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("trigger_key", "duty_key", "bridged"),
+    [
+        ("trigger", "duty", True),
+        ("us:statutes/2/2#trigger", "us:statutes/2/2#duty", True),
+        ("us:statutes/9/9#trigger", "us:statutes/2/2#duty", False),
+        ("us:statutes/9/9#trigger", "duty", False),
+        ("trigger", "us:statutes/2/2#duty", False),
+    ],
+)
+def test_a_judgment_is_bridged_only_if_the_case_asserts_one_module(
+    trigger_key, duty_key, bridged
+):
+    # Assertions match a rule by the name after "#", so without this check
+    # another module's "trigger" would stand in for this module's.
+    rules = rules_for("trigger and other")
+    found = resolved(rules, {trigger_key: "holds", duty_key: "holds"})
+    expected = {"trigger": True, "duty": True} if bridged else {"trigger": "holds"}
+    assert found == expected
+
+
+def test_an_assertion_for_a_rule_of_no_interest_does_not_count():
+    rules = rules_for("trigger and other")
+    outputs = {
+        "us:statutes/2/2#trigger": "holds",
+        "us:statutes/2/2#duty": "holds",
+        "us:statutes/9/9#unrelated": "holds",
+    }
+    assert resolved(rules, outputs) == {"trigger": True, "duty": True}
+
+
+# --- replays with a changed input -------------------------------------------
+#
+# To see whether a boundary or a fractional amount matters, the checker changes
+# one input and replays the case without its assertions. The replay keeps a
+# bridged judgment, and shows nothing if it has to drop one.
+
+
+def replayed(rules, outputs, inputs):
+    case = {
+        "name": "case",
+        "period": "2027-01",
+        "input": {"local_fact": True, **inputs},
+        "output": outputs,
+    }
+    dependencies = c._case_asserted_dependency_environment(
+        rules, case, formula_environment={}
+    )
+    execution = c._case_formula_execution(
+        rules["duty"],
+        case,
+        formula_environment={},
+        dependency_environment=dependencies,
+    )
+    return case, dependencies, execution
+
+
+def boundary_matters(rules, outputs, *, controller=None, **inputs):
+    case, dependencies, execution = replayed(rules, outputs, inputs)
+    root = {}
+    if controller is not None:
+        root = {"root_rule": rules["duty"], "root_execution": execution}
+        execution = c._case_formula_execution(
+            rules[controller],
+            case,
+            formula_environment={},
+            dependency_environment=dependencies,
+        )
+    return c._boundary_case_changes_formula_effect(
+        rules[controller or "duty"],
+        case,
+        input_key="days",
+        selector_names={"days"},
+        boundary_value=float(inputs["days"]),
+        execution=execution,
+        principal_rules=rules,
+        dependency_names=set(dependencies),
+        formula_environment={},
+        source_interval=None,
+        source_boolean_polarity=0,
+        **root,
+    )
+
+
+def fraction_matters(rules, outputs, **inputs):
+    case, dependencies, execution = replayed(rules, outputs, inputs)
+    return c._fractional_input_materially_affects_operand(
+        case,
+        "unused_operand",
+        evaluation_environment={},
+        operand_value=0.0,
+        rule=rules["duty"],
+        execution=execution,
+        principal_rules=rules,
+        formula_environment={},
+        dependency_names=set(dependencies),
+    )
+
+
+def written(value, as_text):
+    return ("holds" if value else "not_holds") if as_text else value
+
+
+@pytest.mark.parametrize("as_text", [True, False])
+@pytest.mark.parametrize("trigger", [True, False])
+@pytest.mark.parametrize("other", [True, False])
+def test_a_boundary_counts_only_if_the_formula_turns_on_it(trigger, other, as_text):
+    rules = rules_for("trigger and (days <= 30 or other)")
+    duty = trigger
+    outputs = {"trigger": written(trigger, as_text), "duty": written(duty, as_text)}
+    matters = boundary_matters(rules, outputs, days=30, other=other)
+    assert matters is (trigger and not other)
+
+
+@pytest.mark.parametrize("as_text", [True, False])
+@pytest.mark.parametrize("trigger", [True, False])
+@pytest.mark.parametrize("other", [True, False])
+def test_a_boundary_of_a_conditional_amount(trigger, other, as_text):
+    rules = rules_for(
+        "if trigger and (days <= 30 or other): 5 else: 7", dtype="Decimal"
+    )
+    outputs = {"trigger": written(trigger, as_text), "duty": 5 if trigger else 7}
+    matters = boundary_matters(rules, outputs, days=30, other=other)
+    assert matters is (trigger and not other)
+
+
+@pytest.mark.parametrize("as_text", [True, False])
+@pytest.mark.parametrize("trigger", [True, False])
+@pytest.mark.parametrize("other", [True, False])
+def test_a_boundary_behind_a_second_rule(trigger, other, as_text):
+    rules = rules_for("middle or other")
+    rules["middle"] = rule("middle", "trigger and days <= 30")
+    outputs = {
+        "trigger": written(trigger, as_text),
+        "middle": written(trigger, as_text),
+        "duty": written(trigger or other, as_text),
+    }
+    matters = boundary_matters(rules, outputs, days=30, other=other)
+    assert matters is (trigger and not other)
+
+
+@pytest.mark.parametrize("trigger", [True, False])
+def test_a_judgment_that_reads_a_held_judgment_is_held(trigger):
+    rules = rules_for("second and days <= 30")
+    rules["second"] = rule(
+        "second", "trigger and second_import", imports=["second_import"]
+    )
+    outputs = {
+        "trigger": "holds",
+        "second": written(trigger, True),
+        "duty": written(trigger, True),
+    }
+    assert boundary_matters(rules, outputs, days=30) is trigger
+
+
+@pytest.mark.parametrize("formula", ["trigger and days <= 30", "middle and days <= 30"])
+def test_a_judgment_that_reads_the_changed_input_is_not_held(formula):
+    # The import can answer differently for a different number of days, so the
+    # replay has no value for "trigger" and the boundary is not shown.
+    rules = rules_for(formula)
+    rules["trigger"] = rule(
+        "trigger", "imported_days >= days", imports=["imported_days"]
+    )
+    rules["middle"] = rule("middle", "trigger and local_fact")
+    outputs = {"trigger": "holds", "middle": "holds", "duty": "holds"}
+    assert boundary_matters(rules, outputs, days=30) is False
+
+
+def test_a_replay_prefers_what_the_facts_settle_to_the_held_judgment():
+    # At 10 days the import decides; at 9 the rule's own threshold does.
+    rules = rules_for("trigger")
+    rules["trigger"] = rule("trigger", f"days >= 10 and {IMPORTED}", imports=[IMPORTED])
+    assert boundary_matters(rules, {"trigger": "holds", "duty": "holds"}, days=10)
+
+
+@pytest.mark.parametrize("as_text", [True, False])
+@pytest.mark.parametrize("trigger", [True, False])
+@pytest.mark.parametrize("other", [True, False])
+def test_a_fraction_counts_only_if_the_formula_turns_on_it(trigger, other, as_text):
+    rules = rules_for("trigger and (amount >= 30.5 or other)")
+    outputs = {
+        "trigger": written(trigger, as_text),
+        "duty": written(trigger, as_text),
+    }
+    matters = fraction_matters(rules, outputs, amount=30.5, other=other)
+    assert matters is (trigger and not other)
+
+
+def test_a_fraction_is_not_shown_by_a_judgment_that_reads_it():
+    rules = rules_for("trigger and amount >= 0")
+    rules["trigger"] = rule(
+        "trigger", "imported_amount >= amount", imports=["imported_amount"]
+    )
+    outputs = {"trigger": "holds", "duty": "holds"}
+    assert fraction_matters(rules, outputs, amount=30.5) is False
+
+
+def test_a_replay_without_a_bridged_judgment_is_unchanged():
+    # Two imported amounts, both bridged: the replay reaches the other one,
+    # which it cannot value, and that difference still counts.
+    rules = rules_for("if days <= 30: low else: high", dtype="Decimal")
+    rules["low"] = rule("low", "imported_low", "Decimal", ["imported_low"])
+    rules["high"] = rule("high", "imported_high", "Decimal", ["imported_high"])
+    assert boundary_matters(rules, {"low": 5, "high": 7, "duty": 5}, days=30)
+
+
+@pytest.mark.parametrize("trigger_reads_days", [True, False])
+def test_the_rule_the_boundary_must_change_has_to_stay_resolved(trigger_reads_days):
+    # The controlling rule turns on the 30 days by itself. The rule it has to
+    # affect reads only "trigger", which the replay drops when it reads the days.
+    rules = rules_for("trigger and local_fact")
+    rules["middle"] = rule("middle", "days <= 30")
+    if trigger_reads_days:
+        rules["trigger"] = rule(
+            "trigger", "imported_days >= days", imports=["imported_days"]
+        )
+    outputs = {"trigger": "holds", "middle": "holds", "duty": "holds"}
+    assert not boundary_matters(rules, outputs, controller="middle", days=30)
+
+
+def test_a_replay_the_facts_settle_counts_though_a_judgment_dropped_out():
+    # At 31 days "days <= 30" is false, and the duty no longer needs "trigger".
+    rules = rules_for("days <= 30 and trigger")
+    rules["trigger"] = rule(
+        "trigger", "imported_days >= days", imports=["imported_days"]
+    )
+    assert boundary_matters(rules, {"trigger": "holds", "duty": "holds"}, days=30)
+
+
+def test_a_dropped_judgment_the_formula_does_not_read_is_no_reason():
+    # The replay is unresolved because of a fact the case leaves out. Main
+    # counts that difference, and "trigger" has no part in it.
+    rules = rules_for("if days <= 30: 5 else: missing_amount", dtype="Decimal")
+    rules["trigger"] = rule(
+        "trigger", "imported_days >= days", imports=["imported_days"]
+    )
+    assert boundary_matters(rules, {"trigger": "holds", "duty": 5}, days=30)

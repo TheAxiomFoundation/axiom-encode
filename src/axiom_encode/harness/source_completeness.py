@@ -32571,6 +32571,14 @@ def _case_input_formula_environment(
     return input_environment
 
 
+@dataclass(frozen=True)
+class _BridgedJudgment:
+    """A judgment a case asserts for a rule that reads another module's output."""
+
+    value: bool
+    reads: dict[str, Any]
+
+
 def _case_asserted_dependency_environment(
     principal_rules: dict[str, dict[str, Any]],
     case: dict[str, Any],
@@ -32597,8 +32605,16 @@ def _case_dependency_environment(
     require_asserted_value: bool,
     allowed_names: set[str] | None = None,
     allow_bound_row_assertions: bool = False,
+    bridged_judgments: dict[str, _BridgedJudgment] | None = None,
+    held_judgments: Mapping[str, _BridgedJudgment] | None = None,
 ) -> dict[str, Any]:
-    """Evaluate an acyclic reached subset of local principal outputs."""
+    """Evaluate an acyclic reached subset of local principal outputs.
+
+    ``bridged_judgments`` receives each judgment bridged from an assertion.
+    ``held_judgments`` gives those judgments to a replay of the same case with a
+    changed input. The replay keeps one only while the rule's formula reaches
+    the same names with the same values.
+    """
 
     constants = _formula_environment_for_case(formula_environment, case)
     inputs = _case_input_formula_environment(case)
@@ -32639,6 +32655,13 @@ def _case_dependency_environment(
                 continue
             value = _formula_execution_runtime_value(execution)
             if value is _UNRESOLVED_CONDITION_VALUE:
+                held = (held_judgments or {}).get(name)
+                if held is not None and held == _bridged_judgment(
+                    rule, execution, held.value, environment=environment
+                ):
+                    resolved[name] = environment[name] = held.value
+                    changed = True
+                    continue
                 if not require_asserted_value:
                     continue
                 asserted = _test_case_asserted_output_value(
@@ -32658,12 +32681,22 @@ def _case_dependency_environment(
                 ):
                     continue
                 value = asserted
-                if rule.get("dtype") == "Judgment":
+                judgment = (
+                    _bridged_judgment(
+                        rule,
+                        execution,
+                        _boolean_value(asserted),
+                        environment=environment,
+                    )
+                    if _case_outputs_name_one_module(case, principal_rules)
+                    else None
+                )
+                if judgment is not None:
                     # An asserted judgment is the string ``holds`` or
                     # ``not_holds``, which formula operators do not evaluate.
-                    judgment = _boolean_value(asserted)
-                    if judgment is not None:
-                        value = judgment
+                    value = judgment.value
+                    if bridged_judgments is not None:
+                        bridged_judgments[name] = judgment
             if require_asserted_value:
                 asserted = _test_case_asserted_output_value(
                     case,
@@ -32697,6 +32730,22 @@ def _formula_execution_is_blocked_only_by_external_imports(
 ) -> bool:
     """Allow engine-checked assertions to bridge opaque imported outputs."""
 
+    unresolved_names = (
+        _formula_execution_reached_names(execution, environment=environment)
+        - environment.keys()
+    )
+    if not unresolved_names:
+        return False
+    return unresolved_names <= _rule_external_import_output_names(rule)
+
+
+def _formula_execution_reached_names(
+    execution: _FormulaExecution,
+    *,
+    environment: dict[str, Any],
+) -> set[str]:
+    """Return the names an execution's leaf and reached selectors read."""
+
     reached_names = _reached_formula_expression_identifier_names(
         execution.leaf,
         environment=environment,
@@ -32710,10 +32759,92 @@ def _formula_execution_is_blocked_only_by_external_imports(
             environment=environment,
         )
     )
-    unresolved_names = reached_names - environment.keys()
-    if not unresolved_names:
+    return reached_names
+
+
+def _bridged_judgment(
+    rule: dict[str, Any],
+    execution: _FormulaExecution,
+    value: bool | None,
+    *,
+    environment: dict[str, Any],
+) -> _BridgedJudgment | None:
+    """Pair a judgment's value with everything its blocked formula reaches."""
+
+    if value is None or rule.get("dtype") != "Judgment":
+        return None
+    return _BridgedJudgment(
+        value,
+        {
+            name: environment.get(name, _UNRESOLVED_CONDITION_VALUE)
+            for name in _formula_execution_reached_names(
+                execution, environment=environment
+            )
+        },
+    )
+
+
+def _case_bridged_judgments(
+    principal_rules: dict[str, dict[str, Any]],
+    case: dict[str, Any],
+    *,
+    formula_environment: dict[str, Any],
+) -> dict[str, _BridgedJudgment]:
+    """Return the judgments this case's assertions bridge."""
+
+    bridged: dict[str, _BridgedJudgment] = {}
+    _case_dependency_environment(
+        principal_rules,
+        case,
+        formula_environment=formula_environment,
+        require_asserted_value=True,
+        bridged_judgments=bridged,
+    )
+    return bridged
+
+
+def _case_outputs_name_one_module(
+    case: dict[str, Any],
+    principal_rules: Mapping[str, dict[str, Any]],
+) -> bool:
+    """Whether the case's assertions of these rules share one module prefix.
+
+    Assertions match a rule by the name after ``#``, so a case could otherwise
+    lend this module's rule a judgment it asserts for another module's.
+    """
+
+    outputs = case.get("output")
+    if not isinstance(outputs, dict):
         return False
-    return unresolved_names <= _rule_external_import_output_names(rule)
+    prefixes = {
+        prefix
+        for prefix, _, name in (str(key).rpartition("#") for key in outputs)
+        if name in principal_rules
+    }
+    return len(prefixes) <= 1
+
+
+def _replay_lost_a_judgment(
+    executions: Iterable[_FormulaExecution],
+    *,
+    held_judgments: Mapping[str, _BridgedJudgment],
+    dependency_names: set[str],
+    replayed: Mapping[str, Any],
+) -> bool:
+    """Whether a replay is unresolved because a bridged judgment dropped out.
+
+    Such a replay shows nothing about the changed input: it differs from the
+    case only because the case's assertion no longer stands in for the import.
+    """
+
+    if held_judgments.keys() <= replayed.keys():
+        return False
+    lost = dependency_names - replayed.keys()
+    return any(
+        _formula_execution_runtime_value(execution) is _UNRESOLVED_CONDITION_VALUE
+        and _formula_execution_references_names(execution, lost)
+        for execution in executions
+    )
 
 
 def _rule_external_import_output_names(rule: dict[str, Any]) -> set[str]:
@@ -36183,6 +36314,9 @@ def _boundary_case_changes_formula_effect(
         if float(boundary_value).is_integer()
         else max(abs(boundary_value) * 1e-6, 1e-9)
     )
+    held_judgments = _case_bridged_judgments(
+        principal_rules, case, formula_environment=formula_environment
+    )
     controller_signature = _formula_execution_effect_signature(execution)
     effect_rule = root_rule or rule
     effect_execution = root_execution or execution
@@ -36233,6 +36367,7 @@ def _boundary_case_changes_formula_effect(
                 formula_environment=formula_environment,
                 require_asserted_value=False,
                 allowed_names=dependency_names,
+                held_judgments=held_judgments,
             )
             candidate_selector_values = tuple(
                 value
@@ -36268,6 +36403,12 @@ def _boundary_case_changes_formula_effect(
             if (
                 candidate_execution is not None
                 and candidate_root_execution is not None
+                and not _replay_lost_a_judgment(
+                    (candidate_execution, candidate_root_execution),
+                    held_judgments=held_judgments,
+                    dependency_names=dependency_names,
+                    replayed=candidate_dependencies,
+                )
                 and (
                     candidate_boolean is None
                     or source_interval is None
@@ -44778,6 +44919,9 @@ def _fractional_input_materially_affects_operand(
     inputs = case.get("input")
     if not isinstance(inputs, dict):
         return False
+    held_judgments = _case_bridged_judgments(
+        principal_rules, case, formula_environment=formula_environment
+    )
     operand_names = set(_FORMULA_IDENTIFIER.findall(operand))
     uses_derived_operand = bool(operand_names & dependency_names)
     for key, value in inputs.items():
@@ -44799,6 +44943,7 @@ def _fractional_input_materially_affects_operand(
             formula_environment=formula_environment,
             require_asserted_value=False,
             allowed_names=dependency_names,
+            held_judgments=held_judgments,
         )
         changed_environment = _formula_environment_for_case(
             formula_environment,
@@ -44824,9 +44969,18 @@ def _fractional_input_materially_affects_operand(
             formula_environment=formula_environment,
             dependency_environment=candidate_dependencies,
         )
-        if changed_execution is not None and (
-            changed_execution.trace != execution.trace
-            or changed_execution.evaluated_value != execution.evaluated_value
+        if (
+            changed_execution is not None
+            and not _replay_lost_a_judgment(
+                (changed_execution,),
+                held_judgments=held_judgments,
+                dependency_names=dependency_names,
+                replayed=candidate_dependencies,
+            )
+            and (
+                changed_execution.trace != execution.trace
+                or changed_execution.evaluated_value != execution.evaluated_value
+            )
         ):
             return True
     return False
