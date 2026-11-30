@@ -19621,6 +19621,14 @@ def _normalize_single_amount_row_test_content(
                 or should_keep(case.get("name"))
             )
         ]
+        # As in _normalize_test_periods_to_effective_dates: keep the model's
+        # text for every case left unchanged and rewrite only changed values;
+        # text the overlay's checks refuse gets the full dump.
+        kept, fallback_reason = render_repair_overlay_yaml_with_reason(
+            filtered, generated_text=content, preserved_text=None
+        )
+        if fallback_reason is None:
+            return kept
         return safe_dump_yaml(filtered, sort_keys=False).strip() + "\n"
 
     return normalized
