@@ -1,3 +1,9 @@
+## 0.2.2407
+
+- Sync finished local batch run folders to ops telemetry (#2393)
+- Keep a month test period that starts on the effective date (#2377)
+- List the directory's existing rule names in the encoder prompt (#2375)
+
 ## 0.2.2406
 
 - Keep the title number of a CFR section-sign citation out of numeric recall (#2382)
