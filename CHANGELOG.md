@@ -1,3 +1,7 @@
+## 0.2.2408
+
+- Say what to change for an unread deferral branch, a plain-scalar formula, and an unwitnessed clamp (#2391)
+
 ## 0.2.2407
 
 - Sync finished local batch run folders to ops telemetry (#2393)
