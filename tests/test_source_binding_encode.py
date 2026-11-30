@@ -259,7 +259,7 @@ def test_a_retained_candidate_that_names_another_source_is_not_accepted(tmp_path
         accept_valid_retry_candidate=True,
     )
     assert validated[0] == retained.encode()
-    # The retry overlay re-serializes the fresh output (as before this change);
+    # The retry overlay may rewrite the fresh output (as before this change);
     # the binder then pins that file, and those are the validated bytes.
     final = Path(result.output_file).read_bytes()
     assert validated[-1] == final

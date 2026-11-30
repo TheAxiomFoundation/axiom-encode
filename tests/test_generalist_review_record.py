@@ -418,7 +418,7 @@ rules:
         "corpus_citation_path": "us/statute/26/24",
         "source_sha256": "5" * 64,
     }
-    # The exact call `_stamp_generated_source_attestation_for_apply` makes.
+    # The fallback dump `_stamp_generated_source_attestation_for_apply` makes.
     dumped = safe_dump_yaml(document, sort_keys=False, allow_unicode=True).encode()
 
     assert dumped != original
@@ -2729,7 +2729,8 @@ def test_blocked_review_is_a_failed_iteration_in_the_run_log():
 
 
 def _as_apply_rewrites(raw: bytes) -> bytes:
-    """What `_stamp_generated_source_attestation_for_apply` writes for `raw`."""
+    """What `_stamp_generated_source_attestation_for_apply` writes for `raw` when
+    it cannot keep the text."""
 
     payload = yaml.safe_load(raw.decode())
     module = payload.setdefault("module", {})
