@@ -30,8 +30,10 @@ keeping the model's own text for every part the overlay left unchanged:
 
 The result must load (``yaml.safe_load``) to a value strictly equal to the
 merged value, and must hold nothing a YAML 1.2 reader could read differently
-from PyYAML (see :func:`yaml12_text_reuse_issue`). Whenever either check fails,
-or the model's text itself holds such a construct, the function returns
+from PyYAML (see :func:`yaml12_text_reuse_issue`), and must hold no comment
+where a step that reads the file line by line could misread it (see
+:func:`line_reader_text_issue`). Whenever a check fails, or the model's text
+itself holds a construct the first check refuses, the function returns
 ``safe_dump_yaml(value, sort_keys=False, allow_unicode=True)``: the overlay's
 previous output, byte for byte.
 """
@@ -278,8 +280,138 @@ def _text_has_comment(text: str) -> bool:
     return bool(text[position:].strip())
 
 
+def _comment_starts(text: str, tokens: list[yaml.Token]) -> list[int]:
+    """Where each comment outside the scanner's tokens starts in ``text``.
+
+    A comment after a block scalar's ``|`` or ``>`` header sits inside the
+    scalar's token and is not listed.
+    """
+
+    starts: list[int] = []
+    position = 0
+    for start, end in sorted(
+        (token.start_mark.index, token.end_mark.index) for token in tokens
+    ):
+        if start > position:
+            gap = text[position:start]
+            offset = 0
+            for segment in gap.split("\n"):
+                stripped = segment.lstrip(" \t")
+                if stripped.startswith("#"):
+                    starts.append(position + offset + len(segment) - len(stripped))
+                offset += len(segment) + 1
+        position = max(position, end)
+    tail = text[position:]
+    offset = 0
+    for segment in tail.split("\n"):
+        stripped = segment.lstrip(" \t")
+        if stripped.startswith("#"):
+            starts.append(position + offset + len(segment) - len(stripped))
+        offset += len(segment) + 1
+    return starts
+
+
+def line_reader_text_issue(text: str) -> str | None:
+    """Return why a step that reads ``text`` line by line could misread it.
+
+    Several validator and repair steps find a module's keys and imports with
+    line patterns instead of parsing it (``imports:`` alone on its line, then
+    one ``- target`` per line). ``safe_dump_yaml`` writes no comments, so those
+    patterns never had to skip one. Kept text is refused when it holds:
+
+    - a comment after a key, or after a lone ``-``, whose value starts on a
+      later line (``imports: # note``): a pattern for the bare key line misses
+      the key;
+    - in the top-level ``imports`` block, a comment after an entry, a comment
+      line above an entry, or an entry written over more than one line: the
+      import readers end the block at a comment line and read a comment after
+      an entry as part of it. Comment lines after the last entry stay.
+
+    Text the scanner cannot read is refused.
+    """
+
+    try:
+        tokens = list(yaml.scan(text, Loader=yaml.SafeLoader))
+    except yaml.YAMLError:
+        return "text cannot be scanned"
+    comments = _comment_starts(text, tokens)
+    spans = [token for token in tokens if token.end_mark.index > token.start_mark.index]
+
+    def token_before(comment: int) -> yaml.Token | None:
+        line = text.count("\n", 0, comment)
+        before = [
+            token
+            for token in spans
+            if token.end_mark.index <= comment and token.end_mark.line == line
+        ]
+        return max(before, key=lambda token: token.end_mark.index, default=None)
+
+    for comment in comments:
+        if isinstance(
+            token_before(comment),
+            (yaml.ValueToken, yaml.BlockEntryToken, yaml.KeyToken),
+        ):
+            return "a comment after a key or dash whose value starts on a later line"
+
+    depth = 0
+    imports: tuple[int, int] | None = None
+    imports_start: int | None = None
+    for position, token in enumerate(tokens):
+        if isinstance(
+            token,
+            (
+                yaml.BlockMappingStartToken,
+                yaml.BlockSequenceStartToken,
+                yaml.FlowMappingStartToken,
+                yaml.FlowSequenceStartToken,
+            ),
+        ):
+            depth += 1
+        elif isinstance(
+            token,
+            (yaml.BlockEndToken, yaml.FlowMappingEndToken, yaml.FlowSequenceEndToken),
+        ):
+            depth -= 1
+            if imports_start is not None and imports is None and depth < 1:
+                imports = (imports_start, token.start_mark.index)
+        elif isinstance(token, yaml.KeyToken) and depth == 1:
+            if imports_start is not None and imports is None:
+                imports = (imports_start, token.start_mark.index)
+            following = tokens[position + 1] if position + 1 < len(tokens) else None
+            if (
+                imports_start is None
+                and isinstance(following, yaml.ScalarToken)
+                and following.value == "imports"
+            ):
+                imports_start = token.start_mark.index
+    if imports_start is not None and imports is None:
+        imports = (imports_start, len(text))
+    if imports is None:
+        return None
+    lower, upper = imports
+    for token in spans:
+        if (
+            lower <= token.start_mark.index < upper
+            and isinstance(token, yaml.ScalarToken)
+            and token.start_mark.line != token.end_mark.line
+        ):
+            return "an imports entry written over more than one line"
+    for comment in comments:
+        if not lower <= comment < upper:
+            continue
+        if token_before(comment) is not None:
+            return "a comment after an imports entry"
+        if any(comment < token.start_mark.index < upper for token in spans):
+            return "a comment line above an imports entry"
+    return None
+
+
 def _same_yaml_value(left: object, right: object) -> bool:
-    """Equality that also requires equal types (``1``, ``1.0`` and ``True`` differ)."""
+    """Equality that also requires equal types and signs of zero.
+
+    ``1``, ``1.0`` and ``True`` differ, and so do ``0.0`` and ``-0.0``, in
+    values and in mapping keys.
+    """
 
     if type(left) is not type(right):
         return False
@@ -287,11 +419,11 @@ def _same_yaml_value(left: object, right: object) -> bool:
         assert isinstance(right, dict)
         if len(left) != len(right):
             return False
-        typed_right = {(type(key), key): value for key, value in right.items()}
+        typed_right = {_typed_key(key): value for key, value in right.items()}
         if len(typed_right) != len(right):
             return False
         for key, value in left.items():
-            typed_key = (type(key), key)
+            typed_key = _typed_key(key)
             if typed_key not in typed_right or not _same_yaml_value(
                 value, typed_right[typed_key]
             ):
@@ -302,12 +434,19 @@ def _same_yaml_value(left: object, right: object) -> bool:
         return len(left) == len(right) and all(
             _same_yaml_value(a, b) for a, b in zip(left, right)
         )
-    if isinstance(left, float) and (math.isnan(left) or math.isnan(right)):
-        return False
+    if isinstance(left, float):
+        assert isinstance(right, float)
+        if math.isnan(left) or math.isnan(right):
+            return False
+        return left == right and math.copysign(1.0, left) == math.copysign(1.0, right)
     return left == right
 
 
-def _typed_key(key: object) -> tuple[type, object]:
+def _typed_key(key: object) -> tuple[object, ...]:
+    """A mapping key with its type, and for a float its sign (``-0.0`` differs)."""
+
+    if type(key) is float:
+        return (float, key, math.copysign(1.0, key))
     return (type(key), key)
 
 
@@ -801,9 +940,9 @@ class _Renderer:
         # appends keys); keys the overlay added follow the model's last key.
         for entry in entries:
             if _typed_key(entry.key) not in targets:
-                # The overlay dropped this key (an emptied list). Its lines
-                # go; the comment and blank lines around them stay.
-                out.extend(lines[entry.lead : entry.start])
+                # The overlay dropped this key (an emptied list). Its lines go
+                # with the comment lines directly above them, which describe
+                # it; the blank lines and comments set apart below it stay.
                 out.extend(lines[entry.last + 1 : entry.end])
                 continue
             key, target_value = targets[_typed_key(entry.key)]
@@ -908,7 +1047,15 @@ class _Renderer:
             moved = self._preserved_slice(
                 preserved_entry, column, with_lead=not self.model_has_comment
             )
-            if moved is not None:
+            # A model that writes comments has chosen its notes, so a key it
+            # left out does not come back as the preserved candidate's text
+            # when that text holds a comment. A list is then restored item by
+            # item: the comment after the key and the note heading the first
+            # item stay out, and each later item keeps its own note. Any other
+            # value is written anew.
+            if moved is not None and not (
+                self.model_has_comment and _text_has_comment("\n".join(moved) + "\n")
+            ):
                 return moved
         if isinstance(target_value, list) and target_value:
             key_lines = _dump_lines({key: 0}, column)
@@ -1221,7 +1368,7 @@ def render_repair_overlay_yaml_with_reason(
         return fallback, f"text overlay failed ({type(exc).__name__})"
     if not _same_yaml_value(loaded, value):
         return fallback, "overlay text does not load to the merged value"
-    issue = yaml12_text_reuse_issue(text)
+    issue = yaml12_text_reuse_issue(text) or line_reader_text_issue(text)
     if issue is not None:
         return fallback, f"overlay text: {issue}"
     return text, None

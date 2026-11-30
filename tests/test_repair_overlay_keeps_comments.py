@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 import pytest
 import yaml
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
 from axiom_encode import cli
@@ -27,12 +27,39 @@ from axiom_encode.generalist_review_record import (
     applied_pair,
     review_evidence_digests,
 )
-from axiom_encode.harness import evals
+from axiom_encode.harness import evals, validator_pipeline
 from axiom_encode.harness import repair_overlay_text as overlay_text
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
 FIXTURES = Path(__file__).parent / "fixtures" / "repair_overlay_comments"
 REF = "us-az:policies/section"
+
+
+def _typed(value: object) -> object:
+    """``value`` with every scalar's type, for comparisons the renderer can't skew.
+
+    The renderer's own equality decides what it keeps, so the tests compare
+    with this instead: ``1``, ``1.0`` and ``True`` differ, a float compares by
+    its exact bits (``0.0`` and ``-0.0`` differ), and mappings ignore order.
+    """
+
+    if isinstance(value, dict):
+        return (
+            "mapping",
+            sorted(
+                ((repr(_typed(key)), _typed(item)) for key, item in value.items()),
+                key=lambda pair: pair[0],
+            ),
+        )
+    if isinstance(value, list):
+        return ("sequence", [_typed(item) for item in value])
+    if isinstance(value, float):
+        return ("float", value.hex())
+    return (type(value).__name__, value)
+
+
+def _same_typed(left: object, right: object) -> bool:
+    return _typed(left) == _typed(right)
 
 
 def _write_pair(root: Path, module_text: str, tests_text: str | None):
@@ -75,11 +102,9 @@ def _overlay_both(tmp_path, module_text, tests_text, candidate):
         yaml.safe_load(old[1]), sort_keys=False, allow_unicode=True
     )
     assert new[0] == old[0]
-    assert overlay_text._same_yaml_value(yaml.safe_load(new[1]), yaml.safe_load(old[1]))
+    assert _same_typed(yaml.safe_load(new[1]), yaml.safe_load(old[1]))
     if old[2] is not None:
-        assert overlay_text._same_yaml_value(
-            yaml.safe_load(new[2]), yaml.safe_load(old[2])
-        )
+        assert _same_typed(yaml.safe_load(new[2]), yaml.safe_load(old[2]))
     return new, old
 
 
@@ -368,7 +393,8 @@ module:
     on two lines.
 
 
-inputs:   # facts
+inputs:
+    # facts
   -   name: coal_used_as_utility   # odd indentation
       entity: Household
       dtype: Boolean
@@ -710,8 +736,9 @@ def _render(value, generated, preserved=None):
         value, generated_text=generated, preserved_text=preserved
     )
     assert reason is None, reason
-    assert overlay_text._same_yaml_value(yaml.safe_load(text), value)
+    assert _same_typed(yaml.safe_load(text), value)
     assert overlay_text.yaml12_text_reuse_issue(text) is None
+    assert overlay_text.line_reader_text_issue(text) is None
     return text
 
 
@@ -978,7 +1005,7 @@ def test_rulespec_us_2669_block_6_replacement_keeps_its_comments(tmp_path):
     ) in module
     for label in ("module", "tests"):
         index = {"module": 1, "tests": 2}[label]
-        assert overlay_text._same_yaml_value(
+        assert _same_typed(
             yaml.safe_load(results["new"][index]),
             yaml.safe_load(results["old"][index]),
         ), label
@@ -1278,9 +1305,7 @@ def test_existing_overlay_tests_load_the_same_as_the_full_dump(
         for old_text, new_text in zip(old[2], new[2]):
             assert (old_text is None) == (new_text is None)
             if old_text is not None:
-                assert overlay_text._same_yaml_value(
-                    yaml.safe_load(new_text), yaml.safe_load(old_text)
-                )
+                assert _same_typed(yaml.safe_load(new_text), yaml.safe_load(old_text))
         return new[0]
 
     monkeypatch.setattr(evals, "_overlay_validation_retry_candidate", differential)
@@ -1378,10 +1403,39 @@ def _overlay_documents(draw):
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
 @given(documents=_overlay_documents())
+# The whole `inputs:` key restored to a model that wrote a comment: the note
+# heading the list stays out, the next item's note returns.
+@example(
+    documents=(
+        "format: rulespec/v1\n# generated module comment\nrules: []\n",
+        "format: rulespec/v1\ninputs:\n"
+        "  # preserved note on fact_0\n  - name: fact_0\n    entity: Household\n"
+        "  # preserved note on fact_1\n  - name: fact_1\n    entity: Household\n"
+        "rules: []\n",
+        set(),
+        set(),
+        {"fact_0", "fact_1"},
+        True,
+        "fact_0",
+    )
+)
+# The merge drops the model's empty `inputs:`, and the comment directly above
+# it goes with it.
+@example(
+    documents=(
+        "format: rulespec/v1\n# generated module comment\ninputs: []\nrules: []\n",
+        "format: rulespec/v1\ninputs: []\nrules: []\n",
+        set(),
+        set(),
+        set(),
+        False,
+        None,
+    )
+)
 def test_random_named_lists_keep_every_kept_and_restored_comment(tmp_path, documents):
     generated, preserved, kept, removed, restored, omit_inputs, first = documents
     root = Path(tempfile.mkdtemp(dir=tmp_path, prefix="example-"))
-    new, _ = _overlay_both(root, generated, None, _baseline(preserved, None))
+    new, old = _overlay_both(root, generated, None, _baseline(preserved, None))
     module = new[1]
     for name in kept:
         note = f"# generated note on {name}"
@@ -1397,9 +1451,9 @@ def test_random_named_lists_keep_every_kept_and_restored_comment(tmp_path, docum
     for name in restored:
         note = f"# preserved note on {name}"
         # The note above the first preserved item heads the list: it returns
-        # (at the top of the list) only to a model that wrote no comment,
-        # unless the whole `inputs:` key comes back from the preserved text.
-        heads_the_list = name == first and not omit_inputs
+        # (at the top of the list) only to a model that wrote no comment, also
+        # when the whole `inputs:` key comes back.
+        heads_the_list = name == first
         assert (note in module) == (
             note in preserved and not (heads_the_list and model_wrote_comments)
         )
@@ -1410,9 +1464,13 @@ def test_random_named_lists_keep_every_kept_and_restored_comment(tmp_path, docum
         and not model_wrote_comments
     )
     assert len([line for line in module.splitlines() if line == KEY_NOTE]) <= 1
-    # No fallback: the full dump would have dropped this comment.
-    assert ("# generated module comment" in generated) == (
-        "# generated module comment" in module
+    # No fallback: the full dump would have dropped this comment. It sits
+    # directly above `inputs:` when the model writes that key, so it leaves
+    # with the key when the merged value has no `inputs` (see
+    # test_a_removed_key_takes_the_comment_lines_directly_above_it).
+    key_below_kept = omit_inputs or "inputs" in yaml.safe_load(old[1])
+    assert ("# generated module comment" in module) == (
+        "# generated module comment" in generated and key_below_kept
     )
 
 
@@ -1621,9 +1679,7 @@ def test_test_period_normalizer_changes_only_the_values_it_normalizes():
     # The changed case is the first: it keeps the file header above it and
     # the comment after the value written anew.
     assert normalized == generated.replace("1,234  # thousands", "1234  # thousands")
-    assert overlay_text._same_yaml_value(
-        yaml.safe_load(normalized), yaml.safe_load(old)
-    )
+    assert _same_typed(yaml.safe_load(normalized), yaml.safe_load(old))
     assert _comments(normalized) == _comments(GENERATED_TESTS)
 
 
@@ -1730,7 +1786,7 @@ def test_single_amount_test_normalizer_keeps_the_model_comments():
             "output": {f"{REF}#coal_allowance": 350},
         }
     ]
-    assert overlay_text._same_yaml_value(yaml.safe_load(normalized), expected)
+    assert _same_typed(yaml.safe_load(normalized), expected)
     # Text the overlay's checks refuse (a plain `1e5`) still gets the old dump.
     refused = SINGLE_AMOUNT_TESTS.replace("period: 2027", "period: 2027\n  label: 1e5")
     assert evals._normalize_single_amount_row_test_content(
@@ -1956,13 +2012,13 @@ def test_encode_apply_keeps_the_model_comments_and_block_formulas(tmp_path, case
     # The same repairs and values as the full-dump route.
     assert new["repairs"] == old["repairs"]
     for index in (0, 1):
-        assert overlay_text._same_yaml_value(
+        assert _same_typed(
             yaml.safe_load(new["applied"][index]), yaml.safe_load(old["applied"][index])
         )
         text = new["applied"][index].decode()
         assert overlay_text.yaml12_text_reuse_issue(text) is None
         if getattr(yaml, "CSafeLoader", None) is not None:
-            assert overlay_text._same_yaml_value(
+            assert _same_typed(
                 yaml.load(text, Loader=yaml.CSafeLoader), yaml.safe_load(text)
             )
     verification = yaml.safe_load(applied_module)["module"]["source_verification"]
@@ -1993,3 +2049,265 @@ def test_encode_apply_keeps_the_model_comments_and_block_formulas(tmp_path, case
     # The full-dump route lost every comment, as in rulespec-us#2668/#2669.
     assert _comments(old["applied"][0].decode()) == []
     assert "formula: |-" not in old["applied"][0].decode()
+
+
+# Equality --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "value, generated",
+    [({"a": 1}, "a: true\n"), ({"a": 1.0}, "a: 1\n"), ({"a": True}, "a: 1.0\n")],
+)
+def test_a_value_of_another_type_is_written_anew(value, generated):
+    assert _render(value, generated) == safe_dump_yaml(
+        value, sort_keys=False, allow_unicode=True
+    )
+
+
+@pytest.mark.parametrize(
+    "value, generated",
+    [
+        ({"x": -0.0}, "x: 0.0\n"),
+        ({"x": 0.0}, "x: -0.0\n"),
+        ({-0.0: "a"}, "0.0: a\n"),
+        ({0.0: "a"}, "-0.0: a\n"),
+    ],
+)
+def test_the_sign_of_zero_is_part_of_the_value(value, generated):
+    text = _render(value, generated)
+
+    assert text != generated
+    assert _same_typed(yaml.safe_load(text), value)
+    assert not overlay_text._same_yaml_value(yaml.safe_load(generated), value)
+
+
+def test_removing_the_item_after_a_keep_chomped_scalar_keeps_its_value():
+    # The blank line after the removed item would join the kept `|+` scalar,
+    # so the text no longer loads to the merged value and the dump is written.
+    generated = "- name: a\n  value: |+\n    line\n- name: b\n\n"
+    value = yaml.safe_load(generated)[:1]
+
+    text, reason = overlay_text.render_repair_overlay_yaml_with_reason(
+        value, generated_text=generated, preserved_text=None
+    )
+
+    assert reason == "overlay text does not load to the merged value"
+    assert _same_typed(yaml.safe_load(text), value)
+    assert yaml.safe_load(text)[0]["value"] == "line\n"
+
+
+# Removed and restored keys ------------------------------------------------
+
+
+def test_a_removed_key_takes_the_comment_lines_directly_above_it():
+    generated = """\
+format: rulespec/v1
+# These inputs have a billing linkage.
+inputs:
+  - name: x
+rules:
+  - name: y
+"""
+    value = yaml.safe_load(generated)
+    del value["inputs"]
+
+    assert _render(value, generated) == "format: rulespec/v1\nrules:\n  - name: y\n"
+
+
+def test_a_removed_key_leaves_a_comment_set_apart_above_it():
+    generated = """\
+format: rulespec/v1
+
+# Notes for the rest of the module.
+
+inputs:
+  - name: x
+rules:
+  - name: y
+"""
+    value = yaml.safe_load(generated)
+    del value["inputs"]
+
+    assert _render(value, generated) == generated.replace("inputs:\n  - name: x\n", "")
+
+
+def test_a_restored_key_brings_no_preserved_comment_to_a_model_with_comments():
+    # Neither the comment after the key nor the header above its first item.
+    preserved = """\
+format: rulespec/v1
+inputs: # stale coverage note
+  # Every input.
+  - name: x
+    dtype: Money
+rules:
+  - name: y
+"""
+    generated = "format: rulespec/v1\n# The model's note.\nrules:\n  - name: y\n"
+
+    text = _render(yaml.safe_load(preserved), generated, preserved)
+
+    assert text == generated + "inputs:\n  - name: x\n    dtype: Money\n"
+
+
+# Text a line reader could misread -------------------------------------------
+#
+# Several validator and repair steps read a module line by line: they look for
+# `imports:` alone on its line, then one `- target` per line. The dump never
+# writes a comment there, so text that would put one there is written as the
+# dump.
+
+IMPORTED = "us:statutes/26/3101/b/2#additional_medicare_tax_rate"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"format: rulespec/v1\nimports: # dependency\n  - {IMPORTED}\nrules: []\n",
+        "format: rulespec/v1\nrules: # every rule\n  - name: a\n",
+        "format: rulespec/v1\ninputs:   # facts\n  - name: a\nrules: []\n",
+        "rules:\n  - name: a\n    metadata: # notes\n      x: 1\n",
+        "- # the first case\n  name: a\n",
+        f"format: rulespec/v1\nimports:\n- a/b#c\n# the second import\n- {IMPORTED}\n"
+        "rules: []\n",
+        f"format: rulespec/v1\nimports:\n  # the first import\n  - {IMPORTED}\n"
+        "rules: []\n",
+        f"format: rulespec/v1\nimports:\n  - {IMPORTED}  # why\nrules: []\n",
+        f"format: rulespec/v1\nimports:\n  - '{IMPORTED}' # why\nrules: []\n",
+        'format: rulespec/v1\nimports:\n  - "us:statutes/26/3101/b/2#\n'
+        '    additional_medicare_tax_rate"\nrules: []\n',
+    ],
+)
+def test_text_a_line_reader_could_misread_is_written_as_the_dump(text):
+    value = yaml.safe_load(text)
+
+    rendered, reason = overlay_text.render_repair_overlay_yaml_with_reason(
+        value, generated_text=text, preserved_text=None
+    )
+
+    assert overlay_text.line_reader_text_issue(text) is not None
+    assert reason is not None
+    assert rendered == safe_dump_yaml(value, sort_keys=False, allow_unicode=True)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"format: rulespec/v1\nimports:\n  - {IMPORTED}\n# Rules follow.\nrules: []\n",
+        f"format: rulespec/v1\nimports:\n  - {IMPORTED}\n  # end of the imports\n"
+        "rules: []\n",
+        """\
+format: rulespec/v1
+# A header.
+rules:
+  # The first rule.
+  - name: a  # after a value
+    formula: |-
+      # a line of the formula
+      x
+""",
+    ],
+)
+def test_comments_no_line_reader_misreads_are_kept(text):
+    assert overlay_text.line_reader_text_issue(text) is None
+    assert _render(yaml.safe_load(text), text) == text
+
+
+def test_a_comment_on_imports_hides_the_import_from_the_validator_line_reader():
+    # Why the check above exists.
+    commented = f"format: rulespec/v1\nimports: # dependency\n  - {IMPORTED}\n"
+    read = validator_pipeline._extract_import_items_from_content
+
+    assert read(commented) == []
+    assert read(commented.replace(" # dependency", "")) == [IMPORTED]
+
+
+_THRESHOLDED_IMPORT = """\
+format: rulespec/v1
+rules:
+  - name: additional_medicare_tax_rate
+    kind: parameter
+    dtype: Rate
+    versions:
+      - effective_from: '2013-01-01'
+        formula: 0.009
+  - name: additional_medicare_wage_tax_threshold
+    kind: parameter
+    dtype: Money
+    versions:
+      - effective_from: '2013-01-01'
+        formula: 200000
+  - name: additional_medicare_excess_wages
+    kind: derived
+    dtype: Money
+    versions:
+      - effective_from: '2013-01-01'
+        formula: max(0, wages - additional_medicare_wage_tax_threshold)
+"""
+
+_FLATTENED_RATE_MODULE = f"""\
+format: rulespec/v1
+imports: # the rate this module flattens
+  - {IMPORTED}
+rules:
+  - name: tier_1_applicable_percentage
+    kind: derived
+    dtype: Rate
+    versions:
+      - effective_from: '2013-01-01'
+        formula: base_rate + additional_medicare_tax_rate
+"""
+
+
+def test_apply_stamp_keeps_the_flattened_rate_finding_under_a_commented_import(
+    tmp_path,
+):
+    repo = tmp_path / "rulespec-us" / "us"
+    imported_file = repo / "statutes" / "26" / "3101" / "b" / "2.yaml"
+    rules_file = repo / "statutes" / "26" / "3201.yaml"
+    imported_file.parent.mkdir(parents=True)
+    rules_file.parent.mkdir(parents=True, exist_ok=True)
+    imported_file.write_text(_THRESHOLDED_IMPORT, encoding="utf-8")
+    rules_file.write_text(_FLATTENED_RATE_MODULE, encoding="utf-8")
+    payload = yaml.safe_load(_FLATTENED_RATE_MODULE)
+
+    cli._write_apply_stamp_text(rules_file, payload)
+
+    assert rules_file.read_text(encoding="utf-8") == cli.apply_stamp_dump(payload)
+    pipeline = validator_pipeline.ValidatorPipeline(
+        policy_repo_path=repo,
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        local_corpus_release=None,
+        enable_oracles=False,
+    )
+    issues = pipeline._check_flattened_thresholded_imported_rates(rules_file)
+    assert len(issues) == 1
+    assert "additional_medicare_tax_rate" in issues[0]
+
+
+def test_oracle_case_reader_keeps_a_block_scalar_line_that_starts_with_a_hash(
+    tmp_path,
+):
+    # The kept companion text can hold this block scalar; the dump quoted it.
+    pipeline = validator_pipeline.ValidatorPipeline(
+        policy_repo_path=tmp_path,
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        local_corpus_release=None,
+        enable_oracles=False,
+    )
+    kept = """\
+- name: demo
+  period: 2026-01
+  input:
+    household_size: 1
+  output:
+    code: |-
+      # literal text
+"""
+    dumped = safe_dump_yaml(yaml.safe_load(kept), sort_keys=False, allow_unicode=True)
+
+    assert pipeline._extract_rulespec_tests(kept) == pipeline._extract_rulespec_tests(
+        dumped
+    )
+    assert [case["expect"] for case in pipeline._extract_rulespec_tests(kept)] == [
+        "# literal text"
+    ]
