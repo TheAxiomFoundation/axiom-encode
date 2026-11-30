@@ -1,11 +1,10 @@
 """Properties behind the apply guard's validation snapshot.
 
-Overlay validation stamps a generated module (which keeps the text, or re-dumps
-it with allow_unicode when the text cannot be kept), rewrites its non-ASCII
-escapes and records the bytes. Apply
-stamps the module again and refuses unless the bytes still match. These tests
-pin the two facts that comparison depends on, and the refusal's naming of
-what changed.
+Overlay validation stamps a generated module (a YAML re-dump with
+allow_unicode, plus the module's top-level comments), rewrites its non-ASCII
+escapes and records the bytes. Apply stamps the module again and refuses
+unless the bytes still match. These tests pin the two facts that comparison
+depends on, and the refusal's naming of what changed.
 """
 
 import copy
@@ -53,8 +52,9 @@ def _modules(*, backslash: bool) -> st.SearchStrategy[dict[str, object]]:
 
 
 def _stamp(text: str) -> str:
-    # The dump `_stamp_generated_source_attestation_for_apply` falls back to when
-    # it cannot keep the text. test_apply_stamp_keeps_text.py covers kept text.
+    # The re-dump `_stamp_generated_source_attestation_for_apply` writes after
+    # it sets the two source_verification fields. These modules have no
+    # comments for it to add back.
     return safe_dump_yaml(yaml.safe_load(text), sort_keys=False, allow_unicode=True)
 
 

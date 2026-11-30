@@ -321,7 +321,7 @@ from .harness.proof_validator import (
     proof_source_citation_paths,
     validate_rulespec_proofs,
 )
-from .harness.repair_overlay_text import render_repair_overlay_yaml_with_reason
+from .harness.repair_overlay_text import keep_yaml_comments
 from .harness.same_case_execution import (
     bind_execution_overlay_origin,
     capture_execution_git_origin,
@@ -15405,12 +15405,22 @@ def _ensure_yaml_import_text(
         if before_match is not None:
             line_start = before_match.start()
             return f"{content[:line_start]}{import_line}{content[line_start:]}"
-    rules_marker = "rules:\n"
-    if rules_marker not in content:
+    # The top-level key starts its line; `rules:` inside a comment, a scalar
+    # or a longer key is not it.
+    rules_match = re.search(r"(?m)^rules:\n", content)
+    if rules_match is None:
         raise RuntimeError("RuleSpec payload missing rules section")
+    at = rules_match.start()
+    # Comment lines directly above `rules:` are its notes: the import goes
+    # above them, so the imports block stays one run of lines.
+    while at > 0:
+        previous = content.rfind("\n", 0, at - 1) + 1
+        if not content.startswith("#", previous):
+            break
+        at = previous
     if re.search(r"(?m)^imports:\s*$", content):
-        return content.replace(rules_marker, import_line + rules_marker, 1)
-    return content.replace(rules_marker, f"imports:\n{import_line}{rules_marker}", 1)
+        return f"{content[:at]}{import_line}{content[at:]}"
+    return f"{content[:at]}imports:\n{import_line}{content[at:]}"
 
 
 def _append_rules_text_if_missing(
@@ -63918,38 +63928,26 @@ def _stamp_generated_source_attestation_for_apply(result, output_file: Path) -> 
     source_verification["source_sha256"] = attestation["source_sha256"]
     # The review record binds across this stamp only if the content digest
     # stays unchanged; a dump-derived hash cannot authorize changed content.
-    # Keeping the text changes only the two stamped scalars, which that
-    # digest leaves out.
+    # The comments the stamp adds back are not part of that digest.
     _write_apply_stamp_text(output_file, payload)
 
 
 def _write_apply_stamp_text(output_file: Path, payload: dict) -> None:
-    """Write the stamped ``payload`` over ``output_file``, keeping its text.
+    """Write the stamped ``payload`` over ``output_file`` as main did, with
+    the file's comments added back.
 
-    The model's comments and block scalars stay for every part the stamp
-    leaves unchanged; a file that already holds the stamped values keeps its
-    bytes. The text must pass the repair overlay's checks (it loads to exactly
-    ``payload`` and holds nothing a YAML 1.2 reader reads differently);
-    otherwise the file gets :func:`apply_stamp_dump`, as before. Stamping
-    twice gives the same bytes, so the validation snapshot survives the
-    apply-time stamp.
+    Every other line is :func:`apply_stamp_dump`'s, as before. Stamping twice
+    gives the same bytes, so the validation snapshot survives the apply-time
+    stamp.
     """
 
     try:
         current = output_file.read_bytes().decode("utf-8")
     except (OSError, UnicodeError):
         current = None
-    text: str | None = None
-    if current is not None:
-        kept, fallback_reason = render_repair_overlay_yaml_with_reason(
-            payload, generated_text=current, preserved_text=None
-        )
-        if fallback_reason is None:
-            text = kept
-    if text is None:
-        text = apply_stamp_dump(payload)
-    if text != current:
-        output_file.write_text(text, encoding="utf-8")
+    output_file.write_text(
+        keep_yaml_comments(apply_stamp_dump(payload), current), encoding="utf-8"
+    )
 
 
 def _supplemental_source_attestation_issues(
@@ -68687,14 +68685,14 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
     )
     if artifact_issue is not None:
         return False, [artifact_issue], {}
-    # When the stamp above falls back to a full dump of the module, it writes
-    # non-ASCII as characters except where PyYAML's emitter escapes them, and
-    # the rewrite keeps those escapes, so the rewrite leaves its output
-    # unchanged. It still changes the model's escapes in a module whose text
-    # the stamp kept, in modules the stamp returns early on (other backends,
-    # non-mapping payloads, reviewed-candidate promotions) and in the companion
-    # tests, which the stamp never writes. The rewrite keeps the loaded value,
-    # so the apply-time stamp keeps the rewritten bytes.
+    # When the stamp above re-dumps the module, it writes non-ASCII as
+    # characters except where PyYAML's emitter escapes them, and the rewrite
+    # keeps those escapes, so the rewrite changes at most escapes in the
+    # comments the stamp added back. It still changes modules the stamp
+    # returns early on (other backends, non-mapping payloads, reviewed-candidate
+    # promotions) and the companion tests, which the stamp never writes. The
+    # stamp copies comments as they are, so the apply-time stamp keeps the
+    # rewritten bytes.
     from .reviewed_repair_patch import ReviewedRepairResult
 
     if (

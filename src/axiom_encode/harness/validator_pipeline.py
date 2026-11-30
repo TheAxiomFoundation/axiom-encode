@@ -45096,9 +45096,15 @@ print("BENCHMARK:" + json.dumps(result))
             return inner
 
         try:
-            # The loader skips comments itself. Dropping every line that starts
-            # with `#` first would also drop such a line inside a block scalar.
-            parsed = yaml.safe_load(test_content)
+            content_lines = []
+            for line in test_content.split("\n"):
+                stripped = line.strip()
+                if stripped.startswith("#"):
+                    continue
+                content_lines.append(line)
+
+            clean_content = "\n".join(content_lines)
+            parsed = yaml.safe_load(clean_content)
 
             def append_top_level_io_tests(test_cases: Any) -> None:
                 if not isinstance(test_cases, list):

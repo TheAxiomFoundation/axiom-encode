@@ -199,10 +199,7 @@ from .policyengine_runtime import (
 )
 from .pricing import estimate_anthropic_refusal_cost_usd, estimate_usage_cost_usd
 from .proof_validator import find_interpretation_yaml_issues
-from .repair_overlay_text import (
-    render_repair_overlay_yaml,
-    render_repair_overlay_yaml_with_reason,
-)
+from .repair_overlay_text import keep_yaml_comments
 from .source_completeness import (
     _deferral_anchor_bases,
     _rulespec_target_base,
@@ -19621,15 +19618,11 @@ def _normalize_single_amount_row_test_content(
                 or should_keep(case.get("name"))
             )
         ]
-        # As in _normalize_test_periods_to_effective_dates: keep the model's
-        # text for every case left unchanged and rewrite only changed values;
-        # text the overlay's checks refuse gets the full dump.
-        kept, fallback_reason = render_repair_overlay_yaml_with_reason(
-            filtered, generated_text=content, preserved_text=None
+        # As in _normalize_test_periods_to_effective_dates: the dump, with
+        # the model's comments added back.
+        return keep_yaml_comments(
+            safe_dump_yaml(filtered, sort_keys=False).strip() + "\n", content
         )
-        if fallback_reason is None:
-            return kept
-        return safe_dump_yaml(filtered, sort_keys=False).strip() + "\n"
 
     return normalized
 
@@ -19640,9 +19633,15 @@ def _extract_effective_date_for_tests(
 ) -> date | None:
     """Return the earliest explicit effective date available for test normalization."""
     if rulespec_content:
+        # A comment line is a note, not a date the module declares.
+        declared = "\n".join(
+            line
+            for line in rulespec_content.split("\n")
+            if not line.lstrip().startswith("#")
+        )
         if from_match := re.search(
             r"\beffective_from:\s*['\"]?(\d{4}-\d{2}-\d{2})['\"]?",
-            rulespec_content,
+            declared,
         ):
             parsed = date.fromisoformat(from_match.group(1))
             if parsed != date(1, 1, 1):
@@ -20102,18 +20101,12 @@ def _normalize_test_periods_to_effective_dates(
                 continue
             filtered_cases.append(case)
         normalized_cases = [normalize_case(case) for case in filtered_cases]
-        # Keep the model's text (comments, block scalars) for every part the
-        # normalization leaves unchanged, so the repair overlay and apply
-        # receive what the model wrote: a changed case keeps its comments and
-        # only its changed values are rewritten, and text unchanged in value
-        # comes back as written. Text the overlay's checks refuse gets the
-        # full dump.
-        kept, fallback_reason = render_repair_overlay_yaml_with_reason(
-            normalized_cases, generated_text=content, preserved_text=None
+        # The dump, with the model's comments added back above the cases and
+        # keys they sat above (see ``repair_overlay_text``).
+        return keep_yaml_comments(
+            safe_dump_yaml(normalized_cases, sort_keys=False).strip() + "\n",
+            content,
         )
-        if fallback_reason is None:
-            return kept
-        return safe_dump_yaml(normalized_cases, sort_keys=False).strip() + "\n"
 
     return normalized
 
@@ -20806,10 +20799,10 @@ def _overlay_validation_retry_candidate(
 ) -> tuple[str, ...]:
     """Overlay partial repair output onto its integrity-bound prior candidate.
 
-    The merged files keep the model's YAML text where the overlay changed
-    nothing (see ``repair_overlay_text``). ``keep_generated_text=False`` writes
-    the full ``safe_dump_yaml`` dump instead, the bytes that registered
-    reviewed repair patches were reviewed against.
+    The merged files are the ``safe_dump_yaml`` dump with the model's
+    comments added back (see ``repair_overlay_text``).
+    ``keep_generated_text=False`` writes the dump alone, the bytes that
+    registered reviewed repair patches were reviewed against.
     """
 
     try:
@@ -21114,36 +21107,29 @@ def _overlay_validation_retry_candidate(
                 + ", ".join(f"`{name}`" for name in referenced_removed_inputs)
             )
 
-    # Keep the model's text (comments, block scalars) for every part the
-    # overlay left unchanged; the renderer falls back to the full dump below
-    # whenever text reuse is not provably equivalent for PyYAML and YAML 1.2.
+    # The dump, with the model's comments added back; every other line is the
+    # dump's, so a reader that skips comment lines reads what it read before.
     if merged_test_payload is not None:
+        test_dump = safe_dump_yaml(
+            merged_test_payload, sort_keys=False, allow_unicode=True
+        )
         _write_eval_artifact_text(
             test_file,
             (
-                render_repair_overlay_yaml(
-                    merged_test_payload,
-                    generated_text=generated_tests_text,
-                    preserved_text=candidate.tests,
-                )
+                keep_yaml_comments(test_dump, generated_tests_text)
                 if keep_generated_text
-                else safe_dump_yaml(
-                    merged_test_payload, sort_keys=False, allow_unicode=True
-                )
+                else test_dump
             ),
             artifact_root,
         )
 
+    rulespec_dump = safe_dump_yaml(generated, sort_keys=False, allow_unicode=True)
     _write_eval_artifact_text(
         rulespec_file,
         (
-            render_repair_overlay_yaml(
-                generated,
-                generated_text=generated_content,
-                preserved_text=candidate.rulespec,
-            )
+            keep_yaml_comments(rulespec_dump, generated_content)
             if keep_generated_text
-            else safe_dump_yaml(generated, sort_keys=False, allow_unicode=True)
+            else rulespec_dump
         ),
         artifact_root,
     )

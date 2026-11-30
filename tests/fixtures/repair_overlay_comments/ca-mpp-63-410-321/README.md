@@ -2,9 +2,10 @@
 
 A companion test file whose header comment sits directly above its first case,
 the layout of 51 of the 96 rulespec-us test files that carry comments at
-`475bff33`. The 11 header lines are the first case's lead comment lines, so a
-replacement that leaves out the unchanged first case used to get the whole
-header back at the end of the file, above that case (axiom-encode#2376).
+`475bff33`. The repair overlay keeps a header above the model's first case and
+restores a left-out case from the baseline without its comments, so a
+replacement that leaves out this first case must not carry the 11 header lines
+to the restored case at the end of the file (axiom-encode#2376).
 
 - `baseline.test.yaml` is `us-ca/regulations/mpp/63-410/321.test.yaml` from
   TheAxiomFoundation/rulespec-us at commit
