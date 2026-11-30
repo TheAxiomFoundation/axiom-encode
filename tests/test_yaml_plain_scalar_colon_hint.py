@@ -52,6 +52,9 @@ def test_plain_formula_line_gets_the_block_scalar_fix_with_its_line(content, lin
         "rules:\n  - description: see: this\n",
         "rules:\n  - formula: amount +\n      if gate: 1 else: 0\n",
         "rules:\n  - formulae: if gate: 1 else: 0\n",
+        # The mark is at the `formula:` key itself: an indentation error.
+        "rules:\n  - name: a\n    description: some text\n      formula: a + b\n",
+        "rules:\n  - description: see the\n      formula: if a: b else: 0\n",
     ],
 )
 def test_other_plain_scalar_colon_gets_the_conditional_fix(content):
@@ -60,6 +63,7 @@ def test_other_plain_scalar_colon_gets_the_conditional_fix(content):
     assert issue is not None
     assert issue.startswith(PREFIX)
     assert GENERIC_FIX in issue
+    assert "correct its indentation" in issue
     assert FORMULA_FIX not in issue
     assert evals.classify_validation_issue(issue) == "schema"
 
@@ -104,3 +108,15 @@ def test_hint_reads_only_the_parser_problem_and_mark():
     assert vp._yaml_plain_scalar_colon_hint(ValueError("bad")) == ""
     assert vp._yaml_plain_scalar_colon_hint(Other()) == ""
     assert vp._yaml_plain_scalar_colon_hint(NoMark()).startswith(f"\n{GENERIC_FIX}")
+
+
+@pytest.mark.parametrize("line_break", ["\n", "\r\n", "\x85", "\u2028"])
+def test_the_marked_line_is_found_after_any_yaml_line_break(line_break):
+    content = line_break.join(
+        ["rules:", "  - name: a", "    formula: if gate: amount else: 0", ""]
+    )
+
+    issue = _issue(content)
+
+    assert issue is not None
+    assert f"\nFix: line 3 {FORMULA_FIX}" in issue

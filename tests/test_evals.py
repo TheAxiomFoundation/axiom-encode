@@ -16234,8 +16234,10 @@ class TestEvalPrompt:
         assert "sets that input below zero" in tests_rule
         assert "zero does not exercise the floor" in tests_rule
         assert "Keep these cases when a retry rewrites the tests." in tests_rule
+        assert "If guards in the formula prevent every below-zero input" in tests_rule
         assert tests_rule.endswith(
-            "remove the redundant clamp instead of adding a case."
+            "restate the formula or remove the redundant clamp instead of adding a "
+            "case."
         )
         with_tests = prompt(True)
         assert formula_rule in with_tests

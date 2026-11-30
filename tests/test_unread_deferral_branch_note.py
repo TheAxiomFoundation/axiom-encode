@@ -15,17 +15,26 @@ UNLABELLED_SOURCE = "The credit is ten percent of cost.\n\nAn office issues rule
 LABELLED_SOURCE = "(a) The credit is ten percent of cost.\n(b) An office issues rules."
 NOTE_OPENING = "The source reader finds no branch"
 BRANCH_CITATION_HINT = "the literal canonical citation required in `reason`"
+RECOGNIZED_CITATION_HINT = "citation in `reason` is already recognized"
+US_CITATION_HINT = "the literal citation required in `reason` is"
+NO_ENTRY_ADVICE = "needs no `module.deferred_outputs` entry"
 
 
-def _deferral(source: str, output: str, reason: str, **extra: object):
+def _deferral(
+    source: str,
+    output: str,
+    reason: str,
+    citation: str = CITATION,
+    **extra: object,
+):
     payload = {
         "format": "rulespec/v1",
         "module": {"deferred_outputs": [{"output": output, "reason": reason, **extra}]},
     }
-    branches = sc.recognize_source_structure(source, corpus_citation_path=CITATION)
+    branches = sc.recognize_source_structure(source, corpus_citation_path=citation)
     return sc._deferred_coverage(
         payload,
-        corpus_citation_path=CITATION,
+        corpus_citation_path=citation,
         source_text=source,
         branches=branches,
     )
@@ -65,8 +74,11 @@ def test_unread_branch_in_an_unlabelled_unit_gets_the_note_not_the_citation_hint
     )
     assert f"{NOTE_OPENING} `2` in this source unit" in message
     assert "(it finds no labelled branches there)" in message
-    assert "needs no `module.deferred_outputs` entry" in message
+    assert "root the entry at the source unit itself" in message
+    assert "name a branch that the reader finds" not in message
+    assert NO_ENTRY_ADVICE in message
     assert BRANCH_CITATION_HINT not in message
+    assert RECOGNIZED_CITATION_HINT not in message
     assert "xx/statute/act/5(2)` when" not in message
 
 
@@ -100,7 +112,49 @@ def test_no_reason_wording_passes_for_an_unread_branch(reason, extra):
 
     assert covered == set()
     assert [issue.check for issue in issues] == [sc.CHECK_DEFERRAL_REASON_IMPRECISE.id]
-    assert NOTE_OPENING in str(issues[0])
+    message = str(issues[0])
+    assert NOTE_OPENING in message
+    assert BRANCH_CITATION_HINT not in message
+    assert RECOGNIZED_CITATION_HINT not in message
+
+
+def test_unread_branch_of_a_us_statute_drops_its_citation_hint():
+    citation = "us/statute/26/9999"
+    source = "(a) The credit is ten percent of cost.\n(b) An office issues rules."
+    reason = "Requires regulations."
+
+    covered, found = _deferral(
+        source, "us:statutes/26/9999/b#office_rules", reason, citation=citation
+    )
+    assert covered == set()
+    assert US_CITATION_HINT in str(found[0])
+    assert NOTE_OPENING not in str(found[0])
+
+    covered, unread = _deferral(
+        source, "us:statutes/26/9999/c#office_rules", reason, citation=citation
+    )
+    assert covered == set()
+    assert [issue.check for issue in unread] == [sc.CHECK_DEFERRAL_REASON_IMPRECISE.id]
+    assert US_CITATION_HINT not in str(unread[0])
+    assert f"{NOTE_OPENING} `c` in this source unit" in str(unread[0])
+
+
+def test_a_unit_root_deferral_can_still_be_precise_in_an_unlabelled_unit():
+    # The note points an unlabelled unit at the unit root. That route is the
+    # check's own: the reason must still cite a dependency the source links.
+    source = "The credit is the amount determined under section 9 of this Act."
+    covered, issues = _deferral(
+        source,
+        "xx:statutes/act/5#credit",
+        "Cannot be computed until section 9 is encoded.",
+    )
+    vague_covered, vague_issues = _deferral(
+        source, "xx:statutes/act/5#credit", "Requires regulations."
+    )
+
+    assert (covered, issues) == ({()}, [])
+    assert vague_covered == set()
+    assert len(vague_issues) == 1
 
 
 def test_unread_branch_in_a_labelled_unit_lists_the_branches_found():
@@ -114,7 +168,11 @@ def test_unread_branch_in_a_labelled_unit_lists_the_branches_found():
     assert len(issues) == 1
     message = str(issues[0])
     assert f"{NOTE_OPENING} `c` in this source unit" in message
-    assert "(the branches it finds are `a`, `b`)" in message
+    assert "(in document order, the branches it finds are `a`, `b`)" in message
+    assert "name a branch that the reader finds." in message
+    # In a labelled unit a paragraph can be a branch that needs coverage.
+    assert NO_ENTRY_ADVICE not in message
+    assert "root the entry at the source unit itself" not in message
     assert BRANCH_CITATION_HINT not in message
 
 
@@ -165,19 +223,16 @@ def test_the_note_is_empty_for_the_root_and_for_a_branch_the_reader_finds():
     assert sc._unread_deferral_branch_note(("a", "1"), branches) != ""
 
 
-def test_the_list_of_branches_found_is_bounded():
-    labels = "abcdefghijklmnop"
-    source = "\n".join(
-        f"({label}) Rule text {index}." for index, label in enumerate(labels)
-    )
+def test_the_list_of_branches_found_is_bounded_and_in_document_order():
+    source = "\n".join(f"({number}) Rule text {number}." for number in range(1, 17))
     branches = sc.recognize_source_structure(source, corpus_citation_path=CITATION)
-    found = sorted({"/".join(branch.path) for branch in branches if branch.path})
+    found = list(dict.fromkeys("/".join(b.path) for b in branches if b.path))
+    assert found[:3] == ["1", "2", "3"]
     assert len(found) > sc._UNREAD_DEFERRAL_BRANCH_LIST_LIMIT
 
     note = sc._unread_deferral_branch_note(("zz",), branches)
 
     shown = found[: sc._UNREAD_DEFERRAL_BRANCH_LIST_LIMIT]
     assert ", ".join(f"`{item}`" for item in shown) in note
-    omitted = len(found) - len(shown)
-    assert f"({omitted} more omitted)" in note
+    assert f"({len(found) - len(shown)} more omitted)" in note
     assert f"`{found[-1]}`" not in note

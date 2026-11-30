@@ -10102,25 +10102,35 @@ def _unread_deferral_branch_note(
 
     if not path or any(branch.path == path for branch in branches):
         return ""
-    found_paths = sorted({"/".join(branch.path) for branch in branches if branch.path})
-    shown = found_paths[:_UNREAD_DEFERRAL_BRANCH_LIST_LIMIT]
-    if shown:
+    # Document order, each path once.
+    found_paths = list(
+        dict.fromkeys("/".join(branch.path) for branch in branches if branch.path)
+    )
+    rendered = "/".join(path)
+    opening = f"\nThe source reader finds no branch `{rendered}` in this source unit"
+    binding = (
+        "A deferral reason is bound to the text of the branch that `output` "
+        "names, and this entry names no text that the reader holds; a new "
+        "wording of `reason` alone does not change that. "
+        "`module.deferred_outputs` records an executable output that the module "
+        "omits: encode the omitted rule, or "
+    )
+    if found_paths:
+        shown = found_paths[:_UNREAD_DEFERRAL_BRANCH_LIST_LIMIT]
         omitted = len(found_paths) - len(shown)
-        found = "the branches it finds are " + ", ".join(f"`{item}`" for item in shown)
+        found = ", ".join(f"`{item}`" for item in shown)
         if omitted:
             found += f" ({omitted} more omitted)"
-    else:
-        found = "it finds no labelled branches there"
-    rendered = "/".join(path)
+        return (
+            f"{opening} (in document order, the branches it finds are {found}). "
+            f"{binding}name a branch that the reader finds."
+        )
     return (
-        f"\nThe source reader finds no branch `{rendered}` in this source unit "
-        f"({found}). A deferral reason is bound to the text of the branch that "
-        "`output` names, and this entry names no text that the reader holds; a "
-        "new wording of `reason` alone does not change that. "
-        "`module.deferred_outputs` records an executable output that the module "
-        "omits: encode the omitted rule, or name a branch that the reader finds. "
-        "A paragraph that states no executable rule of its own (for example, one "
-        "that only directs an authority to issue rules) needs no "
+        f"{opening} (it finds no labelled branches there). {binding}root the "
+        "entry at the source unit itself, where the reason is read against the "
+        "whole source text. Because the reader finds no branches in this unit, "
+        "a paragraph that states no executable rule of its own (for example, "
+        "one that only directs an authority to issue rules) needs no "
         "`module.deferred_outputs` entry."
     )
 

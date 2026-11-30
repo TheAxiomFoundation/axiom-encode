@@ -1019,9 +1019,9 @@ _TESTS_PROTOCOL = """- Emit only RuleSpec YAML; use `.test.yaml` companions when
 - For every `max(0, <local input>)` in a formula, add a companion case that
   sets that input below zero (for example `-1`; zero does not exercise the
   floor) and asserts the rule that holds the clamp and the principal output
-  that consumes it. Keep these cases when a retry rewrites the tests. If no
-  below-zero value can reach the clamp, remove the redundant clamp instead of
-  adding a case.
+  that consumes it. Keep these cases when a retry rewrites the tests. If guards
+  in the formula prevent every below-zero input from reaching the clamp,
+  restate the formula or remove the redundant clamp instead of adding a case.
 - Never turn an imported derived rule into a fabricated `#input.<same_rule_name>`
   key. For example, use
   `<jurisdiction>:<repo-path>#imported_judgment: holds` or `not_holds`, not
