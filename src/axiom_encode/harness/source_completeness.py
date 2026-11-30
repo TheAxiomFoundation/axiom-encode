@@ -2308,16 +2308,43 @@ for those <source-stated modifiers> rates is supplied in the available context`;
 not repeat the dependency in that missing object or append a relative clause."""
 
 
+_RECOGNIZED_DEFERRAL_CITATION_HINT = (
+    "\nThe current-source branch citation in `reason` is already "
+    "recognized; correct the bounded dependency, runtime-gap, or repeal "
+    "tail without replacing that authenticated citation."
+)
+
+
 def _imprecise_deferral_retry_shape(
     *,
     corpus_citation_path: str,
     path: tuple[str, ...],
     reason: str = "",
+    branch_is_read: bool = True,
 ) -> str:
-    """Render branch-specific retry guidance without inventing source facts."""
+    """Render branch-specific retry guidance without inventing source facts.
+
+    ``branch_is_read=False`` marks a path that the source reader did not find.
+    The two hints that give a citation "required in `reason`" for the branch
+    are then left out: no reason binds to a branch without text. The hint
+    that keeps a citation the reason already holds stays.
+    """
 
     branch_hint = ""
-    if path and corpus_citation_path.startswith("us/statute/"):
+    if not branch_is_read:
+        if (
+            path
+            and reason
+            and _reason_cites_exact_current_statute_branch(
+                reason,
+                corpus_citation_path=corpus_citation_path,
+                path=path,
+                strict_terminal=True,
+            )
+            and not corpus_citation_path.startswith("us/statute/")
+        ):
+            branch_hint = _RECOGNIZED_DEFERRAL_CITATION_HINT
+    elif path and corpus_citation_path.startswith("us/statute/"):
         with contextlib.suppress(ValueError):
             citation = parse_usc_citation(corpus_citation_path)
             section = normalize_rulespec_path_segment(citation.section)
@@ -2340,11 +2367,7 @@ def _imprecise_deferral_retry_shape(
             strict_terminal=True,
         )
     ):
-        branch_hint = (
-            "\nThe current-source branch citation in `reason` is already "
-            "recognized; correct the bounded dependency, runtime-gap, or repeal "
-            "tail without replacing that authenticated citation."
-        )
+        branch_hint = _RECOGNIZED_DEFERRAL_CITATION_HINT
     elif path:
         citation_parts = [
             part for part in corpus_citation_path.strip("/").split("/") if part
@@ -10184,10 +10207,14 @@ def _deferred_coverage(
         else:
             branch_label = path[0] if path else "source unit"
             rendered_path = "/".join(path) or "<source-unit>"
+            unread_branch_note = _unread_deferral_branch_note(path, branches)
             retry_shape = _imprecise_deferral_retry_shape(
                 corpus_citation_path=corpus_citation_path,
                 path=display_path or path,
                 reason=reason,
+                # A citation "required in `reason`" would mislead for a branch
+                # the reader did not find.
+                branch_is_read=not unread_branch_note,
             )
             issues.append(
                 ValidationIssue(
@@ -10195,7 +10222,7 @@ def _deferred_coverage(
                     f"`module.deferred_outputs[{index}]` identifies source branch "
                     f"({branch_label}) (`{rendered_path}`) but its deferral does not "
                     "name an exact missing dependency, input, or runtime capability.\n"
-                    f"{retry_shape}",
+                    f"{retry_shape}{unread_branch_note}",
                     check=CHECK_DEFERRAL_REASON_IMPRECISE,
                     subject=IssueSubject(
                         citation=corpus_citation_path,
@@ -10406,6 +10433,59 @@ def _deferred_source_scope_text(
         return source_text
     candidates = [branch.text for branch in branches if branch.path == path]
     return max(candidates, key=len, default="")
+
+
+_UNREAD_DEFERRAL_BRANCH_LIST_LIMIT = 12
+
+
+def _unread_deferral_branch_note(
+    path: tuple[str, ...],
+    branches: Sequence[SourceStructureBranch],
+) -> str:
+    """Say that a refused deferral names a branch the source reader did not find.
+
+    A reason binds to the text of the named branch
+    (``_deferred_source_scope_text``). When the reader found no branch at that
+    path, that text is empty and a citation "required in `reason`" would mislead:
+    the note states the fact and lists the branches the reader did find. It
+    changes no verdict; it is appended only to a deferral that is already
+    refused.
+    """
+
+    if not path or any(branch.path == path for branch in branches):
+        return ""
+    # Document order, each path once.
+    found_paths = list(
+        dict.fromkeys("/".join(branch.path) for branch in branches if branch.path)
+    )
+    rendered = "/".join(path)
+    opening = f"\nThe source reader finds no branch `{rendered}` in this source unit"
+    binding = (
+        "A deferral reason is bound to the text of the branch that `output` "
+        "names, and this entry names no text that the reader holds; a new "
+        "wording of `reason` alone does not change that. "
+        "`module.deferred_outputs` records an executable output that the module "
+        "omits: encode the omitted rule, or "
+    )
+    if found_paths:
+        shown = found_paths[:_UNREAD_DEFERRAL_BRANCH_LIST_LIMIT]
+        omitted = len(found_paths) - len(shown)
+        found = ", ".join(f"`{item}`" for item in shown)
+        if omitted:
+            found += f" ({omitted} more omitted)"
+        return (
+            f"{opening} (in document order, the branches it finds are {found}). "
+            f"{binding}name a branch that the reader finds."
+        )
+    return (
+        f"{opening} (the reader recognizes no branch labels in this unit). "
+        f"{binding}root the entry at the source unit only when the whole unit "
+        "waits on an external dependency that the source text cites; a "
+        "unit-root entry defers every paragraph. Because the reader finds no "
+        "branches in this unit, a paragraph that states no executable rule of "
+        "its own (for example, one that only directs an authority to issue "
+        "rules) needs no `module.deferred_outputs` entry."
+    )
 
 
 def _deferred_branch_display_path(

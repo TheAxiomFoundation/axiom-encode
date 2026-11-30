@@ -16193,6 +16193,60 @@ class TestEvalPrompt:
         )
         assert "must never emit negative money" in prompt
 
+    def test_build_eval_prompt_carries_block_scalar_and_below_zero_clamp_rules(
+        self, tmp_path
+    ):
+        from axiom_encode.prompts.encoder import _FORMULA_PROTOCOL, _TESTS_PROTOCOL
+
+        def bullet(block: str, start: str) -> str:
+            begin = block.index(start)
+            end = block.find("\n- ", begin)
+            return " ".join(block[begin : end if end != -1 else None].split())
+
+        workspace = prepare_eval_workspace(
+            citation="us/guidance/example/fee",
+            runner=parse_runner_spec("codex:gpt-5.4"),
+            output_root=tmp_path / "out",
+            source_text="Mandatory association fees are an allowable expense.",
+            axiom_rules_path=_canonical_rulespec_content_root(tmp_path, "us"),
+            mode="cold",
+            extra_context_paths=[],
+        )
+
+        def prompt(include_tests: bool) -> str:
+            return " ".join(
+                _build_eval_prompt(
+                    "us/guidance/example/fee",
+                    "cold",
+                    workspace,
+                    [],
+                    target_file_name="fee.yaml",
+                    include_tests=include_tests,
+                ).split()
+            )
+
+        # The eval prompt carries the same two rules as the encoder prompt.
+        formula_rule = bullet(_FORMULA_PROTOCOL, "- A formula that holds `: `")
+        tests_rule = bullet(_TESTS_PROTOCOL, "- For every `max(0, <local input>)`")
+        assert "must be a `formula: |-` block scalar" in formula_rule
+        assert "read as a nested YAML mapping" in formula_rule
+        assert formula_rule.endswith("and the file does not parse.")
+        assert "sets that input below zero" in tests_rule
+        assert "zero does not exercise the floor" in tests_rule
+        assert "Keep these cases when a retry rewrites the tests." in tests_rule
+        assert "If guards in the formula prevent every below-zero input" in tests_rule
+        assert tests_rule.endswith(
+            "restate the formula or remove the redundant clamp instead of adding a "
+            "case."
+        )
+        with_tests = prompt(True)
+        assert formula_rule in with_tests
+        assert tests_rule in with_tests
+        assert with_tests.index("and `formula: |-`.") < with_tests.index(formula_rule)
+        without_tests = prompt(False)
+        assert formula_rule in without_tests
+        assert tests_rule not in without_tests
+
     def test_build_eval_prompt_requires_rulespec_conditional_expression_syntax(
         self, tmp_path
     ):

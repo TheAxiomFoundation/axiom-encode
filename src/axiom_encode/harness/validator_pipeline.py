@@ -615,8 +615,65 @@ def _safe_load_unique_keys(content: str) -> Any:
     return yaml.load(content, Loader=_UniqueKeySafeLoader)
 
 
+_YAML_PLAIN_FORMULA_LINE = re.compile(
+    r"\s*(?:-\s+)?formula:[ \t]+(?P<value>(?![|>'\"&!*\[{#])\S.*)"
+)
+
+
+def _yaml_plain_scalar_colon_hint(exc: BaseException) -> str:
+    """Return fix text for PyYAML's "mapping values are not allowed here".
+
+    The parser reports that problem at a `:` it cannot read as a mapping
+    value; the usual cause in a generated artifact is a plain (unquoted)
+    scalar that holds `: `, such as an Axiom `if ...: ... else: ...` formula
+    on the `formula:` line. The hint names the `formula:` line only when the
+    parser's mark lies inside a plain value that starts on that line after
+    `formula:`; a mark at the `formula:` key itself is an indentation error
+    and gets the conditional text. The hint adds text after the parser
+    message and reads nothing but the parser's own mark.
+    """
+
+    if getattr(exc, "problem", None) != "mapping values are not allowed here":
+        return ""
+    mark = getattr(exc, "problem_mark", None)
+    buffer = getattr(mark, "buffer", None)
+    pointer = getattr(mark, "pointer", None)
+    line_number = getattr(mark, "line", None)
+    column = getattr(mark, "column", None)
+    if (
+        isinstance(buffer, str)
+        and isinstance(pointer, int)
+        and isinstance(line_number, int)
+        and isinstance(column, int)
+        and 0 <= column <= pointer <= len(buffer)
+    ):
+        line_start = pointer - column
+        # PyYAML ends a line at any of these characters.
+        line_end = len(buffer)
+        for position in range(pointer, len(buffer)):
+            if buffer[position] in "\0\r\n\x85\u2028\u2029":
+                line_end = position
+                break
+        formula = _YAML_PLAIN_FORMULA_LINE.match(buffer[line_start:line_end])
+        if formula is not None and column > formula.start("value"):
+            return (
+                f"\nFix: line {line_number + 1} writes a formula as a plain YAML "
+                "scalar, and YAML reads the `: ` inside it as a nested mapping. "
+                "Write the formula as a block scalar: `formula: |-` and the whole "
+                "expression on the next line, indented deeper than `formula:`. Do "
+                "the same for every formula that holds `if ...: ... else: ...`."
+            )
+    return (
+        "\nFix: if the value on that line holds `: `, YAML reads it as a nested "
+        "mapping. Write a formula as a block scalar (`formula: |-` and the "
+        "expression on the next, deeper-indented line), and put any other value "
+        "that holds `: ` in quotes. If the line holds no such value, "
+        "correct its indentation."
+    )
+
+
 def _yaml_parse_issue(path: Path, exc: BaseException) -> str:
-    return f"{path.name} YAML parse failed: {exc}"
+    return f"{path.name} YAML parse failed: {exc}{_yaml_plain_scalar_colon_hint(exc)}"
 
 
 _LOCAL_REVIEWER_SYSTEM_PATH: tuple[str, ...] = (
