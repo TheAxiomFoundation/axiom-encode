@@ -73,12 +73,14 @@ def test_unread_branch_in_an_unlabelled_unit_gets_the_note_not_the_citation_hint
         "dependency, input, or runtime capability.\nRequired shape"
     )
     assert f"{NOTE_OPENING} `2` in this source unit" in message
-    assert "(it finds no labelled branches there)" in message
-    assert "root the entry at the source unit itself" in message
+    assert "(the reader recognizes no branch labels in this unit)" in message
+    assert "root the entry at the source unit only when the whole unit" in message
+    assert "a unit-root entry defers every paragraph" in message
+    # The reason cites the branch: the hint that keeps that citation stays.
+    assert RECOGNIZED_CITATION_HINT in message
     assert "name a branch that the reader finds" not in message
     assert NO_ENTRY_ADVICE in message
     assert BRANCH_CITATION_HINT not in message
-    assert RECOGNIZED_CITATION_HINT not in message
     assert "xx/statute/act/5(2)` when" not in message
 
 
@@ -115,7 +117,21 @@ def test_no_reason_wording_passes_for_an_unread_branch(reason, extra):
     message = str(issues[0])
     assert NOTE_OPENING in message
     assert BRANCH_CITATION_HINT not in message
+
+
+def test_unread_branch_without_a_branch_citation_gets_no_citation_hint():
+    covered, issues = _deferral(
+        UNLABELLED_SOURCE, "xx:statutes/act/5/2#office_rules", "Requires regulations."
+    )
+
+    assert covered == set()
+    message = str(issues[0])
+    assert NOTE_OPENING in message
+    assert BRANCH_CITATION_HINT not in message
     assert RECOGNIZED_CITATION_HINT not in message
+    assert message.count("\n" + NOTE_OPENING) == 1
+    shape = sc._imprecise_deferral_retry_shape(corpus_citation_path=CITATION, path=())
+    assert f"runtime capability.\n{shape}\n{NOTE_OPENING}" in message
 
 
 def test_unread_branch_of_a_us_statute_drops_its_citation_hint():
@@ -172,7 +188,7 @@ def test_unread_branch_in_a_labelled_unit_lists_the_branches_found():
     assert "name a branch that the reader finds." in message
     # In a labelled unit a paragraph can be a branch that needs coverage.
     assert NO_ENTRY_ADVICE not in message
-    assert "root the entry at the source unit itself" not in message
+    assert "root the entry at the source unit only" not in message
     assert BRANCH_CITATION_HINT not in message
 
 

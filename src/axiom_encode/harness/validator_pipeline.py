@@ -667,7 +667,7 @@ def _yaml_plain_scalar_colon_hint(exc: BaseException) -> str:
         "\nFix: if the value on that line holds `: `, YAML reads it as a nested "
         "mapping. Write a formula as a block scalar (`formula: |-` and the "
         "expression on the next, deeper-indented line), and put any other value "
-        "that holds `: ` in single quotes. If the line holds no such value, "
+        "that holds `: ` in quotes. If the line holds no such value, "
         "correct its indentation."
     )
 
