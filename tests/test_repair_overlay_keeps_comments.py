@@ -369,6 +369,59 @@ module:
 
 
 inputs:   # facts
+  -   name: coal_used_as_utility   # odd indentation
+      entity: Household
+      dtype: Boolean
+      period: Month
+rules:
+  - name: coal_utility
+    kind: derived
+    entity: Household
+    dtype: Judgment
+    period: Month
+    versions:
+    - effective_from: '2026-08-01'
+      formula: coal_used_as_utility  # one fact
+# Trailing comment."""
+
+NO_CHANGE_TESTS = f"""\
+-   name: coal_case   # odd indentation
+    period: 2026-08
+    input:
+          {REF}#input.coal_used_as_utility: true   # deeper indentation
+    output:
+      {REF}#coal_utility: holds
+"""
+
+
+def _no_change_candidate(module_text: str, tests_text: str):
+    return _baseline(
+        yaml.safe_dump(yaml.safe_load(module_text)),
+        yaml.safe_dump(yaml.safe_load(tests_text)),
+    )
+
+
+def test_no_change_overlay_keeps_both_files_byte_for_byte(tmp_path):
+    candidate = _no_change_candidate(NO_CHANGE_MODULE, NO_CHANGE_TESTS)
+    new, old = _overlay_both(tmp_path, NO_CHANGE_MODULE, NO_CHANGE_TESTS, candidate)
+
+    assert new == ((), NO_CHANGE_MODULE, NO_CHANGE_TESTS)
+    assert old[1] != NO_CHANGE_MODULE
+    assert old[2] != NO_CHANGE_TESTS
+
+
+# The same files written with flow collections. Flow text is never reused
+# (see test_flow_style_text_is_never_reused), so both get the old dump.
+FLOW_NO_CHANGE_MODULE = """\
+format: rulespec/v1
+# A module comment.
+module:
+  summary: >-
+    Folded summary text
+    on two lines.
+
+
+inputs:   # facts
   - {name: coal_used_as_utility, entity: Household, dtype: Boolean, period: Month}
 rules:
   - name: coal_utility
@@ -379,7 +432,7 @@ rules:
     versions: [{effective_from: '2026-08-01', formula: coal_used_as_utility}]
 # Trailing comment."""
 
-NO_CHANGE_TESTS = f"""\
+FLOW_NO_CHANGE_TESTS = f"""\
 -   name: coal_case   # odd indentation
     period: 2026-08
     input: {{{REF}#input.coal_used_as_utility: true}}
@@ -388,15 +441,25 @@ NO_CHANGE_TESTS = f"""\
 """
 
 
-def test_no_change_overlay_keeps_both_files_byte_for_byte(tmp_path):
-    candidate = _baseline(
-        yaml.safe_dump(yaml.safe_load(NO_CHANGE_MODULE)),
-        yaml.safe_dump(yaml.safe_load(NO_CHANGE_TESTS)),
-    )
-    new, old = _overlay_both(tmp_path, NO_CHANGE_MODULE, NO_CHANGE_TESTS, candidate)
+@pytest.mark.parametrize(
+    "text", [FLOW_NO_CHANGE_MODULE, FLOW_NO_CHANGE_TESTS], ids=["module", "tests"]
+)
+def test_reuse_check_refuses_flow_text_with_content(text):
+    assert overlay_text.yaml12_text_reuse_issue(text) == "non-empty flow collection"
 
-    assert new == ((), NO_CHANGE_MODULE, NO_CHANGE_TESTS)
-    assert old[1] != NO_CHANGE_MODULE
+
+def test_no_change_overlay_writes_flow_text_as_the_old_dump(tmp_path):
+    candidate = _no_change_candidate(FLOW_NO_CHANGE_MODULE, FLOW_NO_CHANGE_TESTS)
+    new, old = _overlay_both(
+        tmp_path, FLOW_NO_CHANGE_MODULE, FLOW_NO_CHANGE_TESTS, candidate
+    )
+
+    assert new == old
+    assert new[0] == ()
+    for text in new[1:]:
+        assert text == safe_dump_yaml(
+            yaml.safe_load(text), sort_keys=False, allow_unicode=True
+        )
 
 
 FAIL_CLOSED_MODULE = """\
