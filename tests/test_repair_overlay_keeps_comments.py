@@ -1673,6 +1673,73 @@ def test_test_period_normalizer_keeps_every_comment_of_a_changed_case():
     assert overlay_text.yaml12_text_reuse_issue(normalized) is None
 
 
+# A source text with one money amount on one line: the companion tests go
+# through the single-amount normalizer, which drops alternate-branch cases.
+SINGLE_AMOUNT_SOURCE = "The coal allowance is $350 per month.\n"
+SINGLE_AMOUNT_MODULE = """\
+format: rulespec/v1
+rules:
+  - name: coal_allowance
+    kind: parameter
+    entity: Household
+    dtype: Money
+    period: Year
+    versions:
+      - effective_from: '2026-08-01'
+        formula: 350
+"""
+SINGLE_AMOUNT_TESTS = f"""\
+# Cases for the coal allowance.
+- name: coal_allowance_amount
+  # The allowance is one amount.
+  period: 2026  # the year of the effective date
+  output:
+    {REF}#coal_allowance: 350  # dollars a month
+    {REF}#coal_allowance_label: coal
+# Not in the source: an alternate amount.
+- name: alternate_branch_amount
+  period: 2027
+  output:
+    {REF}#coal_allowance: 0
+"""
+
+
+def test_single_amount_test_normalizer_keeps_the_model_comments():
+    assert evals._is_single_amount_table_slice(SINGLE_AMOUNT_SOURCE)
+    normalized = evals._normalize_single_amount_row_test_content(
+        SINGLE_AMOUNT_TESTS,
+        rulespec_content=SINGLE_AMOUNT_MODULE,
+        source_text=SINGLE_AMOUNT_SOURCE,
+    )
+
+    # The alternate case goes with its comment, the annual period becomes
+    # the effective date, and the non-numeric output goes; the rest is the
+    # model's text.
+    assert normalized == (
+        "# Cases for the coal allowance.\n"
+        "- name: coal_allowance_amount\n"
+        "  # The allowance is one amount.\n"
+        "  period: '2026-08-01'  # the year of the effective date\n"
+        "  output:\n"
+        f"    {REF}#coal_allowance: 350  # dollars a month\n"
+    )
+    expected = [
+        {
+            "name": "coal_allowance_amount",
+            "period": "2026-08-01",
+            "output": {f"{REF}#coal_allowance": 350},
+        }
+    ]
+    assert overlay_text._same_yaml_value(yaml.safe_load(normalized), expected)
+    # Text the overlay's checks refuse (a plain `1e5`) still gets the old dump.
+    refused = SINGLE_AMOUNT_TESTS.replace("period: 2027", "period: 2027\n  label: 1e5")
+    assert evals._normalize_single_amount_row_test_content(
+        refused,
+        rulespec_content=SINGLE_AMOUNT_MODULE,
+        source_text=SINGLE_AMOUNT_SOURCE,
+    ) == (safe_dump_yaml(expected, sort_keys=False).strip() + "\n")
+
+
 @pytest.mark.parametrize(
     "generated",
     [
@@ -1742,7 +1809,14 @@ def _e2e_block_11(layout: str) -> tuple[str, str, str, str]:
 
 
 def _encode_apply_writes(
-    root: Path, block: str, module: str, tests: str, fixtures: Path, *, keep: bool
+    root: Path,
+    block: str,
+    module: str,
+    tests: str,
+    fixtures: Path,
+    *,
+    keep: bool,
+    source_text: str | None = None,
 ):
     """Model workspace files through materialization, overlay and both stamps.
 
@@ -1764,7 +1838,8 @@ def _encode_apply_writes(
     output = artifact_root / AZ_FAA5 / f"{block}.yaml"
     output.parent.mkdir(parents=True)
     companion = output.with_suffix(".test.yaml")
-    source_text = yaml.safe_load(baseline)["module"]["summary"] + "\n"
+    if source_text is None:
+        source_text = yaml.safe_load(baseline)["module"]["summary"] + "\n"
     assert evals._materialize_eval_artifact(
         "",
         output,
@@ -1820,22 +1895,41 @@ def _encode_apply_writes(
     [
         "block-6",
         "block-6 annual period",
+        "block-6 single-amount source",
         "block-11 explicit keys",
         "block-11 plain keys",
     ],
 )
 def test_encode_apply_keeps_the_model_comments_and_block_formulas(tmp_path, case):
+    source_text = None
     if case == "block-6 annual period":
         block, module, tests, fixtures = _e2e_block_6_annual_period()
-    elif case == "block-6":
+    elif case.startswith("block-6"):
         block, module, tests, fixtures = _e2e_block_6()
+        if case == "block-6 single-amount source":
+            # One money amount on one line: the companion tests go through
+            # the single-amount normalizer instead of the period normalizer.
+            source_text = SINGLE_AMOUNT_SOURCE
+            assert evals._is_single_amount_table_slice(source_text)
     else:
         block, module, tests, fixtures = _e2e_block_11(case.split(" ", 1)[1])
     new = _encode_apply_writes(
-        tmp_path / "new", block, module, tests, fixtures, keep=True
+        tmp_path / "new",
+        block,
+        module,
+        tests,
+        fixtures,
+        keep=True,
+        source_text=source_text,
     )
     old = _encode_apply_writes(
-        tmp_path / "old", block, module, tests, fixtures, keep=False
+        tmp_path / "old",
+        block,
+        module,
+        tests,
+        fixtures,
+        keep=False,
+        source_text=source_text,
     )
     applied_module, applied_tests = (raw.decode() for raw in new["applied"])
 
