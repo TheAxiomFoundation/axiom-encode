@@ -11,10 +11,11 @@ which it did not.
 This module counts, for the RuleSpec modules of one landing only, how the
 coverage classifier sees their executable outputs:
 
-- ``comparable_tested``: an exact PolicyEngine mapping exists and a companion
-  test asserts the output. The local PolicyEngine validator could compare it.
-- ``comparable_untested``: an exact mapping exists and no companion test
-  asserts the output.
+- ``comparable_tested``: an exact PolicyEngine mapping exists and the
+  classifier found test evidence for the output. It could be compared; this
+  command does not compare it.
+- ``comparable_untested``: an exact mapping exists and the classifier found
+  no test evidence for the output.
 - ``pending_classification``: declared in ``oracle-coverage-pending.yaml``.
   Nobody has decided whether the output is comparable.
 - ``known_not_comparable``: the registry classifies the output as out of
@@ -33,8 +34,15 @@ Run it on the checkout that holds the landing::
         --root /path/to/rulespec-us --base origin/main
 
 ``--base`` takes the modules that differ between the merge base of that ref
-and ``HEAD``. ``--files-from`` takes an explicit list of checkout-relative
-paths, one per line, instead.
+and ``HEAD``; uncommitted changes are not part of the landing.
+``--files-from`` takes an explicit list of checkout-relative paths, one per
+line, instead.
+
+A module is a ``.yaml`` or ``.yml`` file under a jurisdiction directory
+(``us``, ``us-vt``) or under ``programs``. A module that declares executable
+rules but has no classified output is listed under
+``modules_not_classified``: the classifier did not attribute its outputs to
+that file, so its counts are missing from the totals.
 """
 
 from __future__ import annotations
@@ -42,6 +50,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from collections import Counter
@@ -49,6 +58,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+import yaml
 from axiom_oracles.bridges.coverage import build_policyengine_coverage_report
 
 from ...repo_routing import is_composition_policy_repo_root
@@ -73,14 +83,18 @@ _FIXED_CLASSES = (
     "unmapped",
 )
 _CLASS_LABELS = {
-    COMPARABLE_TESTED: "comparable, asserted by a companion test",
-    COMPARABLE_UNTESTED: "comparable, no companion test asserts it",
+    COMPARABLE_TESTED: "could be compared (not compared here), has test evidence",
+    COMPARABLE_UNTESTED: "could be compared (not compared here), no test evidence",
     "pending_classification": "pending classification (declared debt)",
     "known_not_comparable": "known not comparable",
     "unmapped": "unmapped",
 }
 _YAML_SUFFIXES = (".yaml", ".yml")
-_TEST_SUFFIXES = (".test.yaml", ".test.yml")
+# The classifier reads only ``<module>.test.yaml`` as a companion test.
+_TEST_SUFFIX = ".test.yaml"
+_JURISDICTION_DIR = re.compile(r"[a-z]{2}(-[a-z0-9]+)*")
+_PROGRAMS_DIR = "programs"
+_EXECUTABLE_RULE_KINDS = frozenset({"parameter", "derived", "derived_relation"})
 
 
 class LandingSummaryError(ValueError):
@@ -90,9 +104,11 @@ class LandingSummaryError(ValueError):
 def module_path_for(path: str) -> str | None:
     """Return the RuleSpec module a changed checkout-relative path stands for.
 
-    A companion test stands for its module. Files at the top level of the
-    checkout (ledgers such as ``oracle-coverage-pending.yaml``) and files
-    under a dot-directory (``.axiom``, ``.github``) are not modules.
+    A companion test (``<module>.test.yaml``) stands for its module. Only
+    files under a jurisdiction directory or under ``programs`` are modules:
+    top-level ledgers (``oracle-coverage-pending.yaml``), dot-directories
+    (``.axiom``, ``.github``), ``_axiom`` directories and other directories
+    (``bulk``, ``docs``) are not.
     """
 
     text = path.strip()
@@ -104,12 +120,13 @@ def module_path_for(path: str) -> str | None:
             f"Changed path must be relative to the checkout: {text}"
         )
     parts = pure.parts
-    if len(parts) < 2 or any(part.startswith(".") for part in parts):
+    if len(parts) < 2 or any(part.startswith((".", "_")) for part in parts):
+        return None
+    if parts[0] != _PROGRAMS_DIR and not _JURISDICTION_DIR.fullmatch(parts[0]):
         return None
     normalized = pure.as_posix()
-    for suffix in _TEST_SUFFIXES:
-        if normalized.endswith(suffix):
-            return normalized[: -len(suffix)] + "." + suffix.rsplit(".", 1)[1]
+    if normalized.endswith(_TEST_SUFFIX):
+        return normalized[: -len(_TEST_SUFFIX)] + ".yaml"
     if normalized.endswith(_YAML_SUFFIXES):
         return normalized
     return None
@@ -120,9 +137,10 @@ def landing_modules(
 ) -> list[str]:
     """Return the sorted modules of a landing that exist in the checkout.
 
-    A path whose module is not in the checkout is skipped (a companion test
-    can outlive its module in a diff), or refused when ``strict`` is set (an
-    explicit list that names a missing module is a caller error).
+    A path whose module is not in the checkout is skipped (a diff lists
+    deleted modules, and a companion test can outlive its module), or refused
+    when ``strict`` is set (an explicit list that names a missing module is a
+    caller error).
     """
 
     modules: set[str] = set()
@@ -186,6 +204,7 @@ def summarize_landing(report: dict[str, Any], modules: Sequence[str]) -> dict[st
         "comparison_executed": False,
         "module_count": len(rows),
         "modules_without_outputs": [row["file"] for row in rows if row["outputs"] == 0],
+        "modules_not_classified": [],
         "modules_with_comparable_output": sum(
             1 for row in rows if any(row["classes"][name] for name in comparable)
         ),
@@ -203,6 +222,7 @@ def _git(root: Path, *args: str) -> str:
         {
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_OPTIONAL_LOCKS": "0",
             "GIT_TERMINAL_PROMPT": "0",
         }
     )
@@ -223,11 +243,13 @@ def _git(root: Path, *args: str) -> str:
 
 
 def changed_paths_from_git(root: Path, base: str) -> tuple[list[str], str, str]:
-    """Return paths added, modified or renamed between ``base`` and ``HEAD``.
+    """Return paths that differ between the merge base of ``base`` and ``HEAD``.
 
     The comparison starts at the merge base, so commits that reached ``base``
-    after the landing branched do not count. Returns the paths, the merge-base
-    commit and the ``HEAD`` commit.
+    after the landing branched do not count. Deleted paths are included: a
+    deleted companion test changes the classification of its module, and a
+    deleted module is dropped later because it is not in the checkout.
+    Returns the paths, the merge-base commit and the ``HEAD`` commit.
     """
 
     if base.startswith("-"):
@@ -239,19 +261,47 @@ def changed_paths_from_git(root: Path, base: str) -> tuple[list[str], str, str]:
         )
     head = _git(root, "rev-parse", "--verify", "HEAD^{commit}").strip()
     base_commit = _git(root, "rev-parse", "--verify", f"{base}^{{commit}}").strip()
-    merge_base = _git(root, "merge-base", base_commit, head).strip()
+    try:
+        merge_base = _git(root, "merge-base", base_commit, head).strip()
+    except LandingSummaryError as error:
+        raise LandingSummaryError(
+            f"{base} and HEAD have no common commit in this clone "
+            "(unrelated histories, or a shallow clone cut above the merge base)"
+        ) from error
     listing = _git(
         root,
         "diff",
         "--name-only",
         "--no-renames",
-        "--diff-filter=AM",
+        "--diff-filter=AMDT",
         "-z",
         merge_base,
         head,
         "--",
     )
     return [path for path in listing.split("\0") if path], merge_base, head
+
+
+def _declares_executable_rules(path: Path) -> bool:
+    """Say whether a module file declares a rule the classifier should count.
+
+    An unreadable or unparsable file counts as declaring one, so that it is
+    named and not silently reported as empty.
+    """
+
+    try:
+        payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return True
+    rules = payload.get("rules") if isinstance(payload, dict) else None
+    if not isinstance(rules, list):
+        return False
+    return any(
+        isinstance(rule, dict)
+        and rule.get("kind") in _EXECUTABLE_RULE_KINDS
+        and rule.get("name")
+        for rule in rules
+    )
 
 
 def _worktree_differs_from_head(root: Path) -> bool:
@@ -300,6 +350,11 @@ def build_landing_summary(
         raise LandingSummaryError(f"oracle-coverage-pending error: {error}") from error
 
     summary = summarize_landing(report, modules)
+    summary["modules_not_classified"] = [
+        module
+        for module in summary["modules_without_outputs"]
+        if _declares_executable_rules(checkout / module)
+    ]
     summary["root"] = str(checkout)
     summary.update(provenance)
     return summary
@@ -320,9 +375,12 @@ def format_landing_summary(summary: dict[str, Any]) -> str:
         lines.append(f"Head: {summary['head']}")
         if summary.get("worktree_clean") is False:
             lines.append(
-                "Warning: the working tree differs from Head; the counts "
-                "describe the working tree."
+                "Warning: the working tree differs from Head. The module list "
+                "comes from committed changes only; uncommitted modules are "
+                "not counted, and the classification reads the working tree."
             )
+    if summary["module_count"] == 0:
+        lines.append("No RuleSpec module is part of this landing.")
     lines.append(
         f"Modules: {summary['module_count']} ({without} without executable outputs)"
     )
@@ -330,9 +388,14 @@ def format_landing_summary(summary: dict[str, Any]) -> str:
     for name, count in classes.items():
         lines.append(f"  {_CLASS_LABELS.get(name, name)}: {count}")
     lines.append(
-        "Modules with at least one comparable output: "
+        "Modules with at least one output that could be compared: "
         f"{summary['modules_with_comparable_output']} of {summary['module_count']}"
     )
+    for module in summary.get("modules_not_classified") or []:
+        lines.append(
+            "Warning: not classified, missing from the counts above "
+            f"(declares executable rules, no classified output): {module}"
+        )
     return "\n".join(lines)
 
 
@@ -355,8 +418,8 @@ def _parser() -> argparse.ArgumentParser:
     source.add_argument(
         "--base",
         help=(
-            "Git ref the landing is based on; modules added or modified "
-            "between its merge base with HEAD and HEAD are summarized"
+            "Git ref the landing is based on; modules that differ between "
+            "its merge base with HEAD and HEAD are summarized"
         ),
     )
     source.add_argument(
@@ -374,7 +437,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.files_from is not None:
             try:
                 listed = args.files_from.read_text(encoding="utf-8").splitlines()
-            except OSError as error:
+            except (OSError, UnicodeDecodeError) as error:
                 raise LandingSummaryError(
                     f"Cannot read --files-from: {error}"
                 ) from error

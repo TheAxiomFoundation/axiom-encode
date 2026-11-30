@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -44,7 +45,12 @@ def _item(file: str, status: str, *, tested: bool = False) -> dict:
     [
         ("us-vt/policies/dcf/block-1.yaml", "us-vt/policies/dcf/block-1.yaml"),
         ("us-vt/policies/dcf/block-1.test.yaml", "us-vt/policies/dcf/block-1.yaml"),
-        ("us-vt/policies/dcf/block-1.test.yml", "us-vt/policies/dcf/block-1.yml"),
+        ("us-vt/policies/dcf/block-1.yml", "us-vt/policies/dcf/block-1.yml"),
+        ("uk/statutes/ukpga/1/1.yaml", "uk/statutes/ukpga/1/1.yaml"),
+        ("bulk/worklist.yaml", None),
+        ("docs/x.yaml", None),
+        ("us-vt/_axiom/x.yaml", None),
+        ("US/statutes/x.yaml", None),
         ("programs/us-az/snap/fy-2026.yaml", "programs/us-az/snap/fy-2026.yaml"),
         ("  us/statutes/7/2014.yaml\n", "us/statutes/7/2014.yaml"),
         ("oracle-coverage-pending.yaml", None),
@@ -138,7 +144,8 @@ def test_summarize_all_pending_landing_reports_zero_comparable():
     assert summary["modules_with_comparable_output"] == 0
     text = format_landing_summary({**summary, "root": "/x/rulespec-us"})
     assert "no PolicyEngine comparison was run" in text
-    assert "Modules with at least one comparable output: 0 of 2" in text
+    assert "Modules with at least one output that could be compared: 0 of 2" in text
+    assert "compared (not compared here)" in text
 
 
 def test_summarize_empty_landing():
@@ -146,6 +153,8 @@ def test_summarize_empty_landing():
     assert summary["module_count"] == 0
     assert summary["output_count"] == 0
     assert set(summary["classes"].values()) == {0}
+    text = format_landing_summary({**summary, "root": "/x/rulespec-us"})
+    assert "No RuleSpec module is part of this landing." in text
 
 
 _STATUSES = st.sampled_from(
@@ -306,6 +315,9 @@ def _git_checkout(tmp_path: Path) -> tuple[Path, str]:
     root = tmp_path / "rulespec-uk"
     _write(root / MODULE, _module_text("landing_summary_unmapped_output"))
     _write(root / "uk/statutes/ukpga/9999/1/old.yaml", _module_text("old_output"))
+    _write(root / "uk/statutes/ukpga/9999/1/base.yaml", _module_text("base_output"))
+    _write(root / "uk/statutes/ukpga/9999/1/kept.yaml", _module_text("kept_output"))
+    _write(root / "uk/statutes/ukpga/9999/1/kept.test.yaml", "[]\n")
     _write(root / "oracle-coverage-pending.yaml", "version: 1\nentries: []\n")
     _git(root, "init", "-q", "-b", "main")
     _git(root, "add", "-A")
@@ -314,6 +326,7 @@ def _git_checkout(tmp_path: Path) -> tuple[Path, str]:
     _write(root / OTHER_MODULE, _module_text("landing_summary_second_output"))
     _write(root / "uk/statutes/ukpga/9999/1/1.test.yaml", "[]\n")
     _git(root, "rm", "-q", "uk/statutes/ukpga/9999/1/old.yaml")
+    _git(root, "rm", "-q", "uk/statutes/ukpga/9999/1/kept.test.yaml")
     _write(
         root / "oracle-coverage-pending.yaml",
         f"""version: 1
@@ -327,6 +340,9 @@ entries:
     _git(root, "commit", "-q", "-m", "landing")
     _git(root, "checkout", "-q", "main")
     _write(root / "uk/statutes/ukpga/9999/1/later.yaml", _module_text("later_output"))
+    # Main also edits an existing module: a diff from main's tip, not from the
+    # merge base, would count it as part of the landing.
+    _write(root / "uk/statutes/ukpga/9999/1/base.yaml", _module_text("base_v2"))
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "main moves on")
     _git(root, "checkout", "-q", "landing")
@@ -342,28 +358,87 @@ def test_changed_paths_from_git_start_at_the_merge_base(tmp_path):
         "oracle-coverage-pending.yaml",
         "uk/statutes/ukpga/9999/1/1.test.yaml",
         OTHER_MODULE,
+        "uk/statutes/ukpga/9999/1/kept.test.yaml",
+        "uk/statutes/ukpga/9999/1/old.yaml",
     ]
+
+
+def test_git_selection_ignores_caller_git_environment(tmp_path, monkeypatch):
+    root, head = _git_checkout(tmp_path)
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    _git(other, "init", "-q", "-b", "main")
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(other))
+    _, _, reported_head = changed_paths_from_git(root, "main")
+    assert reported_head == head
 
 
 def test_build_from_git_base(tmp_path):
     root, head = _git_checkout(tmp_path)
     summary = build_landing_summary(root, base="main")
     assert summary["head"] == head
+    assert summary["base"] == _git(root, "merge-base", "main", "HEAD")
     assert summary["worktree_clean"] is True
-    assert [row["file"] for row in summary["modules"]] == [MODULE, OTHER_MODULE]
-    assert summary["classes"]["unmapped"] == 1
+    # The deleted companion test brings its module in; the deleted module and
+    # main's later edits stay out.
+    assert [row["file"] for row in summary["modules"]] == [
+        MODULE,
+        OTHER_MODULE,
+        "uk/statutes/ukpga/9999/1/kept.yaml",
+    ]
+    assert summary["modules_not_classified"] == []
+    assert summary["classes"]["unmapped"] == 2
     assert summary["classes"]["pending_classification"] == 1
 
-    _write(root / "uk/statutes/ukpga/9999/1/untracked.yaml", _module_text("x"))
+    # A tracked, uncommitted edit makes the tree dirty; so does an untracked file.
+    _write(root / MODULE, _module_text("landing_summary_unmapped_output") + "\n")
     dirty = build_landing_summary(root, base="main")
     assert dirty["worktree_clean"] is False
-    assert "working tree differs" in format_landing_summary(dirty)
+    text = format_landing_summary(dirty)
+    assert "working tree differs" in text
+    assert "uncommitted modules are not counted" in text
+    _git(root, "checkout", "-q", "--", MODULE)
+    assert build_landing_summary(root, base="main")["worktree_clean"] is True
+    _write(root / "uk/statutes/ukpga/9999/1/untracked.yaml", _module_text("x"))
+    assert build_landing_summary(root, base="main")["worktree_clean"] is False
+
+
+def test_empty_landing_from_git_says_so(tmp_path):
+    root, _ = _git_checkout(tmp_path)
+    summary = build_landing_summary(root, base="HEAD")
+    assert summary["module_count"] == 0
+    assert "No RuleSpec module is part of this landing." in format_landing_summary(
+        summary
+    )
+
+
+def test_module_with_rules_but_no_classified_output_is_named(tmp_path):
+    """The classifier keeps one file per legal ID; the other must not look empty."""
+    root = _checkout(tmp_path)
+    twin = MODULE[: -len(".yaml")] + ".yml"
+    _write(root / twin, _module_text("landing_summary_unmapped_output"))
+    _write(root / "uk/statutes/ukpga/9999/1/norules.yaml", "format: rulespec/v1\n")
+    summary = build_landing_summary(
+        root,
+        changed_paths=[MODULE, twin, "uk/statutes/ukpga/9999/1/norules.yaml"],
+    )
+    assert summary["output_count"] == 1
+    assert len(summary["modules_without_outputs"]) == 2
+    assert len(summary["modules_not_classified"]) == 1
+    assert summary["modules_not_classified"][0] in {MODULE, twin}
+    assert "Warning: not classified" in format_landing_summary(summary)
 
 
 def test_git_errors_are_input_errors(tmp_path):
     root, _ = _git_checkout(tmp_path)
     with pytest.raises(LandingSummaryError, match="git"):
         changed_paths_from_git(root, "no-such-ref")
+    _git(root, "checkout", "-q", "--orphan", "unrelated")
+    _git(root, "commit", "-q", "--allow-empty", "-m", "unrelated")
+    _git(root, "checkout", "-q", "-f", "landing")
+    with pytest.raises(LandingSummaryError, match="no common commit"):
+        changed_paths_from_git(root, "unrelated")
     with pytest.raises(LandingSummaryError, match="must not start"):
         changed_paths_from_git(root, "--output=/tmp/x")
     nested = root / "uk"
@@ -382,7 +457,7 @@ def test_main_never_fails_on_a_classification(tmp_path, capsys):
     assert main(["--root", str(root), "--files-from", str(listing)]) == 0
     text = capsys.readouterr().out
     assert "report only; no PolicyEngine comparison was run" in text
-    assert "unmapped: 1" in text
+    assert "  unmapped: 1" in text
     assert "pending classification (declared debt): 1" in text
 
     assert main(["--root", str(root), "--files-from", str(listing), "--json"]) == 0
@@ -397,6 +472,10 @@ def test_main_input_errors_exit_2(tmp_path, capsys):
     missing = tmp_path / "missing.txt"
     assert main(["--root", str(root), "--files-from", str(missing)]) == 2
     assert "Cannot read --files-from" in capsys.readouterr().err
+    binary = tmp_path / "binary.txt"
+    binary.write_bytes(b"\xff\xfe\n")
+    assert main(["--root", str(root), "--files-from", str(binary)]) == 2
+    assert "Cannot read --files-from" in capsys.readouterr().err
     assert main(["--root", str(root), "--base", "main"]) == 2
     assert "oracle landing summary error" in capsys.readouterr().err
     with pytest.raises(SystemExit) as usage:
@@ -410,7 +489,7 @@ def test_module_runs_as_a_script(tmp_path):
     listing.write_text(f"{MODULE}\n", encoding="utf-8")
     completed = subprocess.run(
         [
-            os.sys.executable,
+            sys.executable,
             "-m",
             landing_summary.__name__,
             "--root",
