@@ -3399,6 +3399,11 @@ _US_CFR_TITLE_SIGNS = "*/%#" + _US_LOCATOR_DASHES
 _US_CFR_TITLE_LIST_CONNECTOR = re.compile(
     r"(?:,|(?<![A-Za-z])(?:to|and|or|through))\Z", flags=re.IGNORECASE
 )
+_US_CFR_TITLE_LISTED_UNIT = re.compile(r"(?<=[0-9%])[^\S\r\n]+[A-Za-z]{1,16}\Z")
+_US_CFR_SECTION_SIGN_CITATION_END = re.compile(
+    r"(?<![\w.])(?:[1-9]|[1-4][0-9]|50)[^\S\r\n]+(?:CFR|C\.F\.R\.?)[^\S\r\n]*"
+    r"§{1,2}[^\S\r\n]*[1-9][0-9]{0,3}\.[0-9]+\Z"
+)
 
 
 def _us_cfr_space_start(text: str, end: int, *, across_lines: bool) -> int:
@@ -3420,8 +3425,8 @@ def _us_cfr_title_is_bound(text: str, start: int) -> bool:
     quotation mark. Across any space, line breaks included: a currency or
     mathematical sign, `*`, `/`, `%`, `#`, a dash, or an `x` after a digit.
     Across horizontal space on the number's line: a digit, a three-letter
-    upper-case currency code, or a digit followed by a comma or by `to`,
-    `and`, `or` or `through` (`5 to 7 CFR § ...`, `5, 6, 7 CFR § ...`).
+    upper-case currency code. Across any space: a listed number and its
+    connector (`_us_cfr_title_follows_listed_number`).
     """
 
     if start == 0:
@@ -3442,18 +3447,48 @@ def _us_cfr_title_is_bound(text: str, start: int) -> bool:
             operand = _us_cfr_space_start(text, before - 1, across_lines=True)
             if operand > 0 and text[operand - 1].isdigit():
                 return True
+    if _us_cfr_title_follows_listed_number(text, start):
+        return True
     before = _us_cfr_space_start(text, start, across_lines=False)
     if before == 0 or text[before - 1] in "\r\n":
         return False
-    if text[before - 1].isdigit() or _US_LOCATOR_PREVIOUS_CURRENCY_CODE.search(
-        text, max(0, before - 4), before
-    ):
-        return True
+    return bool(
+        text[before - 1].isdigit()
+        or _US_LOCATOR_PREVIOUS_CURRENCY_CODE.search(text, max(0, before - 4), before)
+    )
+
+
+def _us_cfr_title_follows_listed_number(text: str, start: int) -> bool:
+    """Whether a number and a list or range connector stand before a title.
+
+    `5 to 7 CFR § ...`, `5, 6, 7 CFR § ...`, `5%, 7 CFR § ...`, `5 units to 7
+    CFR § ...`: across any space, a comma or `to`, `and`, `or`, `through`, and
+    before it a number, a percentage, or a number and one word. A complete
+    citation before `and` or `or` is not such a number: in `7 CFR § 273.9 and
+    7 CFR § 273.10` the second 7 is a title.
+    """
+
+    before = _us_cfr_space_start(text, start, across_lines=True)
     connector = _US_CFR_TITLE_LIST_CONNECTOR.search(text, max(0, before - 8), before)
     if connector is None:
         return False
-    listed = _us_cfr_space_start(text, connector.start(), across_lines=False)
-    return listed > 0 and text[listed - 1].isdigit()
+    listed = _us_cfr_space_start(text, connector.start(), across_lines=True)
+    if connector.group().lower() in {
+        "and",
+        "or",
+    } and _US_CFR_SECTION_SIGN_CITATION_END.search(text, max(0, listed - 48), listed):
+        return False
+    word = _US_CFR_TITLE_LISTED_UNIT.search(text, max(0, listed - 24), listed)
+    if word is not None:
+        listed = word.start()
+    return listed > 0 and (
+        text[listed - 1].isdigit()
+        or text[listed - 1] == "%"
+        and _us_cfr_space_start(text, listed - 1, across_lines=False) > 0
+        and text[
+            _us_cfr_space_start(text, listed - 1, across_lines=False) - 1
+        ].isdigit()
+    )
 
 
 def _us_cfr_section_sign_title_spans(text: str) -> tuple[tuple[int, int], ...]:

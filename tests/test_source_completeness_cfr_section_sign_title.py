@@ -260,6 +260,15 @@ NOT_TITLES = (
     "limits of 130, 7 CFR § 273.9",
     "3 or 7 CFR § 273.9 members",
     "1 through 7 CFR § 273.9 members",
+    "5\nto 7 CFR § 273.9",
+    "5 to\n7 CFR § 273.9",
+    "5 units to 7 CFR § 273.9",
+    "5%, 7 CFR § 273.9",
+    "5 percent, 7 CFR § 273.9",
+    "Members 5 and 7 CFR § 273.9 apply",
+    # A dash or asterisk bullet.
+    "- 7 CFR § 273.9",
+    "* 7 CFR § 273.9",
     # A three-letter upper-case currency code before it.
     "USD 24 CFR § 273.9",
     "EUR 24 CFR § 273.9",
@@ -298,6 +307,11 @@ DEMANDED_VALUES = (
     ("USD 24 CFR § 273.9", 24),
     ("The limit - 7 CFR § 273.9 applies.", 7),
     ("The fee is $\n7 CFR § 273.9.", 7),
+    ("5\nto 7 CFR § 273.9", 7),
+    ("5 to\n7 CFR § 273.9", 7),
+    ("5 units to 7 CFR § 273.9", 7),
+    ("5%, 7 CFR § 273.9", 7),
+    ("Members 5 and 7 CFR § 273.9 apply", 7),
 )
 
 
@@ -673,6 +687,41 @@ def test_two_recall_views_share_the_title_decision(
     assert (
         with_rule.covered_source_numeric_occurrence_count
         <= with_rule.source_numeric_occurrence_count
+    )
+
+
+@pytest.mark.parametrize("connector", ("and", "or"))
+@pytest.mark.parametrize("profile", PROFILES)
+def test_title_after_a_complete_citation_and_a_connector_is_a_title(
+    connector: str, profile: str
+) -> None:
+    """`7 CFR § 273.9 and 7 CFR § 273.10`: the number before `and` is a section."""
+
+    source = f"See 7 CFR § 273.9 {connector} 7 CFR § 273.10(c). Pay $20."
+
+    assert _titles(source) == Counter({7.0: 2})
+    assert _views(source, profile) == (Counter([20.0]), Counter([20.0]))
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        # The number before the connector is not the section of a citation.
+        "Members 5 and 7 CFR § 273.9 apply",
+        "Sizes 273.9 and 7 CFR § 273.10 apply",
+        "7 CFR 273.9 and 7 CFR § 273.10 apply",
+        "75 CFR § 273.9 and 7 CFR § 273.10 apply",
+        "7 CFR § 273 and 7 CFR § 273.10 apply",
+        # Another connector, or a comma.
+        "7 CFR § 273.9 to 7 CFR § 273.10 apply",
+        "7 CFR § 273.9, 7 CFR § 273.10 apply",
+    ),
+)
+def test_other_numbers_before_a_connector_still_bind_the_title(source: str) -> None:
+    second = source.rindex("7 CFR §")
+
+    assert all(
+        start != second for start, _end in sc._us_cfr_section_sign_title_spans(source)
     )
 
 
