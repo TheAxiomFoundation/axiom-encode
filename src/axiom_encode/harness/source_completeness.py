@@ -2960,25 +2960,63 @@ def _us_locator_filtered_inventory(
     extract_numeric_occurrences: NumericOccurrenceExtractor,
     cfr_title_spans: Iterable[tuple[int, int]] = (),
 ) -> _UsLocatorFilteredInventory:
+    """The inventory of `text` and the decision to drop its locator numbers.
+
+    Without `cfr_title_spans` this is main's decision on the bibliographic
+    locators. With them, the result is main's decision or main's decision plus
+    the occurrences inside title spans, never anything else: the titles join
+    a consistent bibliographic decision only when the joint re-read is
+    consistent too, and stand alone, with their own re-read, when the
+    bibliographic decision is not consistent. A final check compares the two
+    results occurrence by occurrence.
+    """
+
     occurrences = tuple(extract_numeric_occurrences(text))
     spans = us_bibliographic_locator_spans(
         text, corpus_citation_path=corpus_citation_path
     )
-    cfr_title_spans = tuple(cfr_title_spans)
-    if cfr_title_spans:
-        # The titles join the bibliographic locators only when the joint
-        # re-read is consistent; otherwise the text keeps the decision it has
-        # without them.
-        joint = _us_locator_spans_filtered_inventory(
-            text,
-            occurrences,
-            tuple(sorted({*spans, *cfr_title_spans})),
-            extract_numeric_occurrences,
-        )
-        if joint.consistent:
-            return joint
-    return _us_locator_spans_filtered_inventory(
+    main = _us_locator_spans_filtered_inventory(
         text, occurrences, spans, extract_numeric_occurrences
+    )
+    title_spans = tuple(sorted(set(cfr_title_spans)))
+    if not title_spans:
+        return main
+    with_titles = _us_locator_spans_filtered_inventory(
+        text,
+        occurrences,
+        tuple(sorted({*spans, *title_spans})) if main.consistent else title_spans,
+        extract_numeric_occurrences,
+    )
+    if with_titles.consistent and _us_inventory_adds_only_title_drops(
+        main, with_titles, title_spans
+    ):
+        return with_titles
+    return main
+
+
+def _us_inventory_adds_only_title_drops(
+    main: _UsLocatorFilteredInventory,
+    with_titles: _UsLocatorFilteredInventory,
+    title_spans: Sequence[tuple[int, int]],
+) -> bool:
+    """Whether `with_titles` drops what `main` drops plus title numbers only.
+
+    `main` drops its locator numbers only when it is consistent. Every other
+    occurrence that `with_titles` drops must lie wholly inside a title span.
+    """
+
+    kept_by_main = Counter(
+        _us_locator_occurrence_key(item)
+        for item in (main.kept if main.consistent else main.occurrences)
+    )
+    kept_with_titles = Counter(
+        _us_locator_occurrence_key(item) for item in with_titles.kept
+    )
+    if kept_with_titles - kept_by_main:
+        return False
+    return all(
+        any(start <= key[1] and key[2] <= end for start, end in title_spans)
+        for key in kept_by_main - kept_with_titles
     )
 
 
@@ -3334,20 +3372,22 @@ _US_MANUAL_CROSS_REFERENCE_NUMERIC_RECALL_CITATION = re.compile(
 # title can change the reading of a neighbour (a value before it can join the
 # leftover marker, an unmasked `7 U.S.C.` after it can take the next number as
 # its section): then the re-read differs and the text keeps main's inventory.
-# So the result is main's inventory, or main's inventory without titles.
+# The filter also compares its result with main's, occurrence by occurrence:
+# every further dropped occurrence must lie inside a title span. So the result
+# is main's inventory, or main's inventory without title occurrences. Typed
+# recall, which reports a value once, keeps a title demanded when the source
+# text holds another number of the same value.
 #
 # A candidate is a number, the marker `CFR` or `C.F.R.`, one or two section
 # signs and a dotted `part.section` number, all on one line. It is a title
 # when the number is from 1 to 50 (the Code has 50 titles) and nothing binds
-# it: it does not touch a letter, a digit, a mark, a currency sign or any
-# punctuation except an opening bracket or quotation mark, and, across
-# horizontal space on its line, no digit, currency sign or mathematical sign
-# stands before it (`$ 7 CFR § ...`, `130  7 CFR § ...`), nor an `x` or a dash
-# whose left neighbour is a digit (`3 x 7 CFR § ...`, `30 - 7 CFR § ...`). A
-# number bound only by a word is a title (`The limit is 24 CFR § 273.10(f)
-# months` reads as title 24): no word list decides. Not candidates: `7 CFR §
-# 273`, a title and marker on separate lines, `7 cfr §`, `7 U.S.C. §` and
-# every citation without a section sign.
+# it (`_us_cfr_title_is_bound`). It must be such a title in the source text
+# itself, not only after an earlier deletion of the recall view. A number
+# bound to the marker only by a word that is not a list connector is a title
+# (`The limit is 24 CFR § 273.10(f) months` reads as title 24): no word list
+# of quantity words decides. Not candidates: `7 CFR § 273`, a title and marker
+# on separate lines, `7 cfr §`, `7 U.S.C. §` and every citation without a
+# section sign.
 _US_CFR_SECTION_SIGN_CITATION_CANDIDATE = re.compile(
     r"(?P<title>[0-9]+)"
     r"(?=[^\S\r\n]+(?:CFR|C\.F\.R\.?)[^\S\r\n]*§{1,2}[^\S\r\n]*"
@@ -3355,41 +3395,65 @@ _US_CFR_SECTION_SIGN_CITATION_CANDIDATE = re.compile(
 )
 _US_CFR_TITLE = re.compile(r"[1-9]|[1-4][0-9]|50")
 _US_CFR_TITLE_OPENERS = "([{\"'“‘"
-_US_CFR_TITLE_OPERAND_MARKS = "xX" + _US_LOCATOR_DASHES
+_US_CFR_TITLE_SIGNS = "*/%#" + _US_LOCATOR_DASHES
+_US_CFR_TITLE_LIST_CONNECTOR = re.compile(
+    r"(?:,|(?<![A-Za-z])(?:to|and|or|through))\Z", flags=re.IGNORECASE
+)
 
 
-def _us_cfr_horizontal_space_start(text: str, end: int) -> int:
-    """Start of the run of horizontal space that ends at `end`."""
+def _us_cfr_space_start(text: str, end: int, *, across_lines: bool) -> int:
+    """Start of the run of space that ends at `end`."""
 
-    while end > 0 and text[end - 1].isspace() and text[end - 1] not in "\r\n":
+    while (
+        end > 0
+        and text[end - 1].isspace()
+        and (across_lines or text[end - 1] not in "\r\n")
+    ):
         end -= 1
     return end
 
 
 def _us_cfr_title_is_bound(text: str, start: int) -> bool:
-    """Whether what stands before a candidate title makes it a quantity."""
+    """Whether what stands before a candidate title makes it a quantity.
+
+    Touching the number: anything but space or an opening bracket or
+    quotation mark. Across any space, line breaks included: a currency or
+    mathematical sign, `*`, `/`, `%`, `#`, a dash, or an `x` after a digit.
+    Across horizontal space on the number's line: a digit, a three-letter
+    upper-case currency code, or a digit followed by a comma or by `to`,
+    `and`, `or` or `through` (`5 to 7 CFR § ...`, `5, 6, 7 CFR § ...`).
+    """
 
     if start == 0:
         return False
     previous = text[start - 1]
     if not previous.isspace():
         return previous not in _US_CFR_TITLE_OPENERS
-    before = _us_cfr_horizontal_space_start(text, start)
+    before = _us_cfr_space_start(text, start, across_lines=True)
+    if before > 0:
+        previous = text[before - 1]
+        if previous in _US_CFR_TITLE_SIGNS or unicodedata.category(previous) in {
+            "Sc",
+            "Sm",
+            "Cf",
+        }:
+            return True
+        if previous in "xX":
+            operand = _us_cfr_space_start(text, before - 1, across_lines=True)
+            if operand > 0 and text[operand - 1].isdigit():
+                return True
+    before = _us_cfr_space_start(text, start, across_lines=False)
     if before == 0 or text[before - 1] in "\r\n":
         return False
-    previous = text[before - 1]
-    if previous in _US_CFR_TITLE_OPERAND_MARKS:
-        operand = _us_cfr_horizontal_space_start(text, before - 1)
-        return operand > 0 and (
-            text[operand - 1].isdigit()
-            or previous not in "xX"
-            and operand == before - 1
-        )
-    return (
-        previous.isdigit()
-        or previous in "*/%#"
-        or unicodedata.category(previous) in {"Sc", "Sm", "Cf"}
-    )
+    if text[before - 1].isdigit() or _US_LOCATOR_PREVIOUS_CURRENCY_CODE.search(
+        text, max(0, before - 4), before
+    ):
+        return True
+    connector = _US_CFR_TITLE_LIST_CONNECTOR.search(text, max(0, before - 8), before)
+    if connector is None:
+        return False
+    listed = _us_cfr_space_start(text, connector.start(), across_lines=False)
+    return listed > 0 and text[listed - 1].isdigit()
 
 
 def _us_cfr_section_sign_title_spans(text: str) -> tuple[tuple[int, int], ...]:
@@ -8053,37 +8117,89 @@ def _analyze_rulespec_payload(
     recall_views = [(source_text, numeric_recall_text)]
     if unrepresented_recall_text is not numeric_recall_text:
         recall_views.append((unrepresented_source_text, unrepresented_recall_text))
-    cfr_title_spans = [
-        _us_cfr_title_recall_spans(
-            text, recall, corpus_citation_path=corpus_citation_path
-        )
-        for text, recall in recall_views
-    ]
-    # One decision for both counts: locator numbers are dropped only when both
-    # views are consistent and agree on exactly which occurrences they drop.
-    # The two views then lose the same occurrences, so the covered count never
-    # exceeds the source count. It can be lower than main's when main counted
-    # a dropped locator number as grounded by an equal named scalar. CFR
-    # titles take part only when the decision holds with them; otherwise the
-    # decision is made without them.
-    for with_cfr_titles in (True, False) if any(cfr_title_spans) else (False,):
+
+    def locator_decision(
+        title_spans: Sequence[tuple[tuple[int, int], ...]],
+    ) -> tuple[_UsLocatorFilteredInventory, _UsLocatorFilteredInventory, bool]:
         inventories = [
             _us_locator_filtered_inventory(
                 recall,
                 corpus_citation_path=corpus_citation_path,
                 extract_numeric_occurrences=extract_numeric_occurrences,
-                cfr_title_spans=spans if with_cfr_titles else (),
+                cfr_title_spans=spans,
             )
-            for (_text, recall), spans in zip(recall_views, cfr_title_spans)
+            for (_text, recall), spans in zip(recall_views, title_spans)
         ]
-        source_inventory, unrepresented_inventory = inventories[0], inventories[-1]
-        drop_us_locators = (
-            source_inventory.consistent
-            and unrepresented_inventory.consistent
-            and source_inventory.dropped == unrepresented_inventory.dropped
+        source, unrepresented = inventories[0], inventories[-1]
+        return (
+            source,
+            unrepresented,
+            source.consistent
+            and unrepresented.consistent
+            and source.dropped == unrepresented.dropped,
         )
-        if drop_us_locators:
-            break
+
+    # One decision for both counts: locator numbers are dropped only when both
+    # views are consistent and agree on exactly which occurrences they drop.
+    # The two views then lose the same occurrences, so the covered count never
+    # exceeds the source count. It can be lower than main's when main counted
+    # a dropped locator number as grounded by an equal named scalar.
+    source_inventory, unrepresented_inventory, drop_us_locators = locator_decision(
+        [()] * len(recall_views)
+    )
+    # CFR titles. The decision with titles replaces the decision above only
+    # when it holds for both views and drops what that decision drops plus
+    # title numbers, checked by position. Typed recall reports a value once,
+    # so a title is dropped here only when the source text holds no other
+    # number of the same value: the tokenizer can read `7 CFR (a) 7 persons`
+    # as one citation, and the title is then the only demand for the real 7.
+    # The titles that stay must not change the decision: it has to hold for
+    # all titles first, as in the occurrence view, and then for the rest.
+    all_title_spans = [
+        _us_cfr_title_recall_spans(
+            text, recall, corpus_citation_path=corpus_citation_path
+        )
+        for text, recall in recall_views
+    ]
+    if any(all_title_spans):
+        source_values = {
+            occurrence.value for occurrence in extract_numeric_occurrences(source_text)
+        }
+        dropped_title_spans = [
+            tuple(
+                (start, end)
+                for start, end in spans
+                if float(recall[start:end]) not in source_values
+            )
+            for (_text, recall), spans in zip(recall_views, all_title_spans)
+        ]
+        main_decision = (source_inventory, unrepresented_inventory)
+        for title_spans in (
+            [all_title_spans]
+            if dropped_title_spans == all_title_spans
+            else [all_title_spans, dropped_title_spans]
+        ):
+            titled_source, titled_unrepresented, drop_titled = locator_decision(
+                title_spans
+            )
+            if not drop_titled or not all(
+                _us_inventory_adds_only_title_drops(
+                    replace(main, consistent=drop_us_locators), titled, spans
+                )
+                for main, titled, spans in zip(
+                    main_decision,
+                    (titled_source, titled_unrepresented),
+                    (title_spans[0], title_spans[-1]),
+                )
+            ):
+                break
+        else:
+            if any(dropped_title_spans):
+                source_inventory, unrepresented_inventory, drop_us_locators = (
+                    titled_source,
+                    titled_unrepresented,
+                    True,
+                )
     source_occurrences = tuple(
         occurrence
         for occurrence in (
