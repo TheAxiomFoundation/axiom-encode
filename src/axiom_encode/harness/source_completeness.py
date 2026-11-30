@@ -32658,6 +32658,12 @@ def _case_dependency_environment(
                 ):
                     continue
                 value = asserted
+                if rule.get("dtype") == "Judgment":
+                    # An asserted judgment is the string ``holds`` or
+                    # ``not_holds``, which formula operators do not evaluate.
+                    judgment = _boolean_value(asserted)
+                    if judgment is not None:
+                        value = judgment
             if require_asserted_value:
                 asserted = _test_case_asserted_output_value(
                     case,

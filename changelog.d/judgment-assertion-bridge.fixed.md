@@ -1,0 +1,1 @@
+Bridge an asserted judgment as a boolean. A rule that reads another module's output takes the value its case asserts, and `holds` or `not_holds` now reaches the `and`, `or`, `not` and `if` of the formulas that read the rule. Before, those formulas had no value, so no case pair under an imported trigger could satisfy the paired-case check.
