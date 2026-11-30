@@ -1837,7 +1837,7 @@ def test_a_second_refusal_after_the_wait_fails_the_admission(api, monkeypatch, c
     assert caught.value.code == 403
     assert world.sleeps == [3550.0] and len(world.requests) == 7
     assert "already waited for once in this process" in capsys.readouterr().err
-    assert admission_module._reset_wait_thread is None
+    assert admission_module._reset_waits.thread is None
 
 
 def test_a_reset_beyond_the_cap_fails_the_admission_without_a_wait(api, monkeypatch):

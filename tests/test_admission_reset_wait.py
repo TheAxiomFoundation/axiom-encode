@@ -21,6 +21,7 @@ from tests.test_admission_read_retry import (
     NOW,
     PATH,
     POLICY_BODY,
+    SECONDARY_BODY,
     URL,
     Response,
     World,
@@ -37,7 +38,7 @@ def world(monkeypatch):
 
     def build(answers, *, jitter=0.0):
         monkeypatch.setattr(admission._reset_waits, "started", 0)
-        monkeypatch.setattr(admission, "_reset_wait_thread", None)
+        monkeypatch.setattr(admission._reset_waits, "thread", None)
         return World(monkeypatch, answers, jitter=jitter)
 
     return build
@@ -67,7 +68,7 @@ def test_a_reset_in_59_minutes_is_waited_for_and_the_read_starts_over(world, cap
     assert admission._reset_waits.started == 1
     # The long wait does not use the budget of the short retries.
     assert admission._process_waited == 0.0
-    assert admission._reset_wait_thread is None
+    assert admission._reset_waits.thread is None
     first, second = capsys.readouterr().err.splitlines()
     assert first == (
         f"GitHub admission read: HTTP 403 for {PATH}; attempt 1 of 4; "
@@ -114,7 +115,7 @@ def test_a_reset_in_two_hours_fails_without_waiting(world, capsys):
     assert caught.value.code == 403 and caught.value.read() == LIMIT_BODY
     assert api.sleeps == [] and len(api.requests) == 1
     assert admission._reset_waits.started == 0
-    assert admission._reset_wait_thread is None
+    assert admission._reset_waits.thread is None
     (line,) = capsys.readouterr().err.splitlines()
     assert (
         "attempt 1 of 4; a wait of 7210s for the reset is beyond the bound of "
@@ -211,6 +212,14 @@ NOT_THE_PRIMARY_LIMIT = {
         {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": FAR},
         {"code": 401},
     ),
+    "secondary limit in the body, no Retry-After": (
+        {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": FAR},
+        {"reason": "Forbidden", "body": SECONDARY_BODY},
+    ),
+    "secondary limit in the reason of a 429": (
+        {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": FAR},
+        {"code": 429, "reason": "Secondary rate limit", "body": b"{}"},
+    ),
     "503 with the headers and words of a used-up budget": (
         {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": FAR},
         {"code": 503},
@@ -241,7 +250,7 @@ def test_an_answer_that_is_not_the_primary_limit_never_gets_the_long_wait(world,
     assert sum(api.sleeps) <= admission._RETRY_MAX_TOTAL_WAIT_SECONDS
     assert all(seconds <= 20 for seconds in api.sleeps)
     assert admission._reset_waits.started == 0
-    assert admission._reset_wait_thread is None
+    assert admission._reset_waits.thread is None
 
 
 @pytest.mark.parametrize("local_offset", [-600, 0, 600, 7200])
@@ -302,7 +311,7 @@ def test_a_second_primary_refusal_after_the_wait_fails_closed(world, capsys):
     assert caught.value.code == 403 and caught.value.read() == LIMIT_BODY
     assert api.sleeps == [3550.0] and len(api.requests) == 2
     assert admission._reset_waits.started == 1
-    assert admission._reset_wait_thread is None
+    assert admission._reset_waits.thread is None
     lines = capsys.readouterr().err.splitlines()
     assert len(lines) == 3
     assert (
@@ -383,7 +392,7 @@ def test_an_interrupted_wait_is_used_up(world, monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         admission.github_json_single_read(PATH)
     assert admission._reset_waits.started == 1
-    assert admission._reset_wait_thread is None
+    assert admission._reset_waits.thread is None
 
 
 def test_attempts_used_up_come_before_the_reset_wait(world):
@@ -461,7 +470,7 @@ def test_a_decision_runs_at_most_three_passes(world, capsys):
         )
     # The clock moved 30 s before the limit answer: 3510 s to the reset.
     assert api.sleeps == [30.0, 3520.0, 30.0] and len(api.requests) == 5
-    assert admission._reset_wait_thread is None
+    assert admission._reset_waits.thread is None
 
 
 def test_the_third_pass_is_used_when_it_did_not_wait(world):
@@ -501,12 +510,12 @@ def test_a_refusal_ends_the_decision_and_closes_the_wait_scope(world):
     world([])
 
     def refuses():
-        assert admission._reset_wait_thread == threading.get_ident()
+        assert admission._reset_waits.thread == threading.get_ident()
         raise admission.AdmissionError("refused")
 
     with pytest.raises(admission.AdmissionError, match="refused"):
         admission._read_at_one_moment(refuses, "test")
-    assert admission._reset_wait_thread is None
+    assert admission._reset_waits.thread is None
 
 
 def test_a_decision_inside_a_decision_is_refused(world):
@@ -517,7 +526,7 @@ def test_a_decision_inside_a_decision_is_refused(world):
 
     with pytest.raises(admission.AdmissionError, match="nested in another decision"):
         admission._read_at_one_moment(nested, "test")
-    assert admission._reset_wait_thread is None
+    assert admission._reset_waits.thread is None
 
 
 def test_a_5xx_never_gets_the_reset_wait_when_the_short_budget_is_spent(
@@ -596,3 +605,17 @@ def test_a_rate_limit_answer_without_a_reset_cannot_be_waited_for():
     error = limit({"X-RateLimit-Remaining": "0"})
     with pytest.raises(admission.AdmissionError, match="states no reset"):
         admission._reset_wait_seconds(error)
+
+
+def test_a_decision_of_another_loaded_copy_is_nested_too(world, monkeypatch):
+    """The open decision is known to every loaded copy of the file."""
+    world([Response({"never": "read"})])
+    spec = importlib.util.spec_from_file_location("_other_copy", admission.__file__)
+    copy = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, copy)
+    spec.loader.exec_module(copy)
+    with pytest.raises(copy.AdmissionError, match="nested in another decision"):
+        admission._read_at_one_moment(
+            lambda: copy.github_json_single_read(PATH), "test"
+        )
+    assert admission._reset_waits.thread is None

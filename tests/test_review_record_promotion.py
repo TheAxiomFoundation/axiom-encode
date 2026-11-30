@@ -761,7 +761,7 @@ def test_the_reader_entry_point_reads_again_after_a_wait_for_the_reset(
         calls.append(path)
         if len(calls) > 1:
             return answered(path)
-        if admission._reset_wait_thread is not None:
+        if admission._reset_waits.thread is not None:
             raise admission._ReadsRestart
         raise urllib.error.HTTPError(path, 403, "rate limit exceeded", None, None)
 

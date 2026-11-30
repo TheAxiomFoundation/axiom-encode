@@ -64,6 +64,8 @@ class World:
         monkeypatch.setattr(admission.time, "time", lambda: self.clock)
         monkeypatch.setattr(admission, "_jitter_seconds", lambda: jitter)
         monkeypatch.setattr(admission, "_process_waited", 0.0)
+        monkeypatch.setattr(admission._reset_waits, "started", 0)
+        monkeypatch.setattr(admission._reset_waits, "thread", None)
 
     def open(self, request, timeout):
         self.requests.append(request.full_url)
