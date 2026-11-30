@@ -9856,9 +9856,12 @@ def _deferred_coverage(
         else:
             branch_label = path[0] if path else "source unit"
             rendered_path = "/".join(path) or "<source-unit>"
+            unread_branch_note = _unread_deferral_branch_note(path, branches)
             retry_shape = _imprecise_deferral_retry_shape(
                 corpus_citation_path=corpus_citation_path,
-                path=display_path or path,
+                # The branch citation hint names a locator for the branch text.
+                # It would mislead for a branch the reader did not find.
+                path=() if unread_branch_note else display_path or path,
                 reason=reason,
             )
             issues.append(
@@ -9867,7 +9870,7 @@ def _deferred_coverage(
                     f"`module.deferred_outputs[{index}]` identifies source branch "
                     f"({branch_label}) (`{rendered_path}`) but its deferral does not "
                     "name an exact missing dependency, input, or runtime capability.\n"
-                    f"{retry_shape}",
+                    f"{retry_shape}{unread_branch_note}",
                     check=CHECK_DEFERRAL_REASON_IMPRECISE,
                     subject=IssueSubject(
                         citation=corpus_citation_path,
@@ -10078,6 +10081,48 @@ def _deferred_source_scope_text(
         return source_text
     candidates = [branch.text for branch in branches if branch.path == path]
     return max(candidates, key=len, default="")
+
+
+_UNREAD_DEFERRAL_BRANCH_LIST_LIMIT = 12
+
+
+def _unread_deferral_branch_note(
+    path: tuple[str, ...],
+    branches: Sequence[SourceStructureBranch],
+) -> str:
+    """Say that a refused deferral names a branch the source reader did not find.
+
+    A reason binds to the text of the named branch
+    (``_deferred_source_scope_text``). When the reader found no branch at that
+    path, that text is empty and the branch-citation retry hint would mislead:
+    the note states the fact and lists the branches the reader did find. It
+    changes no verdict; it is appended only to a deferral that is already
+    refused.
+    """
+
+    if not path or any(branch.path == path for branch in branches):
+        return ""
+    found_paths = sorted({"/".join(branch.path) for branch in branches if branch.path})
+    shown = found_paths[:_UNREAD_DEFERRAL_BRANCH_LIST_LIMIT]
+    if shown:
+        omitted = len(found_paths) - len(shown)
+        found = "the branches it finds are " + ", ".join(f"`{item}`" for item in shown)
+        if omitted:
+            found += f" ({omitted} more omitted)"
+    else:
+        found = "it finds no labelled branches there"
+    rendered = "/".join(path)
+    return (
+        f"\nThe source reader finds no branch `{rendered}` in this source unit "
+        f"({found}). A deferral reason is bound to the text of the branch that "
+        "`output` names, and this entry names no text that the reader holds; a "
+        "new wording of `reason` alone does not change that. "
+        "`module.deferred_outputs` records an executable output that the module "
+        "omits: encode the omitted rule, or name a branch that the reader finds. "
+        "A paragraph that states no executable rule of its own (for example, one "
+        "that only directs an authority to issue rules) needs no "
+        "`module.deferred_outputs` entry."
+    )
 
 
 def _deferred_branch_display_path(

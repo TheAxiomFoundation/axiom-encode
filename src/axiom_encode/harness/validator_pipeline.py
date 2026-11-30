@@ -615,8 +615,48 @@ def _safe_load_unique_keys(content: str) -> Any:
     return yaml.load(content, Loader=_UniqueKeySafeLoader)
 
 
+_YAML_PLAIN_FORMULA_LINE = re.compile(r"\s*(?:-\s+)?formula:[ \t]+(?![|>'\"&!*\[{#])\S")
+
+
+def _yaml_plain_scalar_colon_hint(exc: BaseException) -> str:
+    """Return fix text for PyYAML's "mapping values are not allowed here".
+
+    The parser reports that problem at a `: ` it cannot read as a mapping
+    value; the usual cause in a generated artifact is a plain (unquoted)
+    scalar that holds `: `, such as an Axiom `if ...: ... else: ...` formula
+    on the `formula:` line. The hint names the `formula:` line only when the
+    marked line is one; it adds text after the parser message and reads
+    nothing but the parser's own mark.
+    """
+
+    if getattr(exc, "problem", None) != "mapping values are not allowed here":
+        return ""
+    mark = getattr(exc, "problem_mark", None)
+    buffer = getattr(mark, "buffer", None)
+    line_number = getattr(mark, "line", None)
+    marked_line = ""
+    if isinstance(buffer, str) and isinstance(line_number, int) and line_number >= 0:
+        lines = buffer.split("\n")
+        if line_number < len(lines):
+            marked_line = lines[line_number]
+    if _YAML_PLAIN_FORMULA_LINE.match(marked_line):
+        return (
+            f"\nFix: line {line_number + 1} writes a formula as a plain YAML scalar, "
+            "and YAML reads the `: ` inside it as a nested mapping. Write the "
+            "formula as a block scalar: `formula: |-` and the whole expression on "
+            "the next line, indented deeper than `formula:`. Do the same for every "
+            "formula that holds `if ...: ... else: ...`."
+        )
+    return (
+        "\nFix: if the value on that line holds `: `, YAML reads it as a nested "
+        "mapping. Write a formula as a block scalar (`formula: |-` and the "
+        "expression on the next, deeper-indented line), and put any other value "
+        "that holds `: ` in single quotes."
+    )
+
+
 def _yaml_parse_issue(path: Path, exc: BaseException) -> str:
-    return f"{path.name} YAML parse failed: {exc}"
+    return f"{path.name} YAML parse failed: {exc}{_yaml_plain_scalar_colon_hint(exc)}"
 
 
 _LOCAL_REVIEWER_SYSTEM_PATH: tuple[str, ...] = (

@@ -1016,6 +1016,12 @@ _TESTS_PROTOCOL = """- Emit only RuleSpec YAML; use `.test.yaml` companions when
   sets the capped amount, not only in the at-limit case. Include a case with
   the amount exactly at the limit, and keep below-limit and above-limit cases,
   plus a negative-amount case when the clamp floors at zero.
+- For every `max(0, <local input>)` in a formula, add a companion case that
+  sets that input below zero (for example `-1`; zero does not exercise the
+  floor) and asserts the rule that holds the clamp and the principal output
+  that consumes it. Keep these cases when a retry rewrites the tests. If no
+  below-zero value can reach the clamp, remove the redundant clamp instead of
+  adding a case.
 - Never turn an imported derived rule into a fabricated `#input.<same_rule_name>`
   key. For example, use
   `<jurisdiction>:<repo-path>#imported_judgment: holds` or `not_holds`, not
@@ -1250,6 +1256,10 @@ _TESTS_PROTOCOL = """- Emit only RuleSpec YAML; use `.test.yaml` companions when
 """
 
 _FORMULA_PROTOCOL = """- Put formulas under `versions: - effective_from: 'YYYY-MM-DD'` and `formula: |-`.
+- A formula that holds `: ` (every `if condition: value else: other`) must be a
+  `formula: |-` block scalar: put the whole expression on the next line,
+  indented deeper than `formula:`. Written on the `formula:` line itself, the
+  `: ` is read as a nested YAML mapping and the file does not parse.
 - Do not encode legal effective dates as `dtype: String` parameters or date
   literal formulas such as `2025-01-01`. Axiom formulas have no date literal type.
   Use `effective_from` metadata for version timing, or use a
