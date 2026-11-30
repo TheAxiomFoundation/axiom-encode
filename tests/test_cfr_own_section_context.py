@@ -88,10 +88,39 @@ class TestOwnSectionReferenceGrammar:
     @pytest.mark.parametrize(
         ("text", "expected"),
         [
+            # `(ii)` fits the roman level and the letter level: both are kept.
             (
                 "paragraphs (d)(4)(i) and (ii) of this section",
-                [("d", "4", "i"), ("d", "4", "ii")],
+                [("d", "4", "i"), ("d", "4", "ii"), ("ii",)],
             ),
+            (
+                "paragraphs (c)(1)(i) and (v) of this section",
+                [("c", "1", "i"), ("c", "1", "v"), ("v",)],
+            ),
+            (
+                "paragraphs (h)(1)(i)(A) through (i)(3) of this section",
+                [("h", "1", "i", "A"), ("i", "3")],
+            ),
+            (
+                "paragraphs (a)(1)(i) and (2) of this section",
+                [("a", "1", "i"), ("a", "2")],
+            ),
+            (
+                "paragraphs (a)(1) and (2)(i) of this section",
+                [("a", "1"), ("a", "2", "i")],
+            ),
+            (
+                "paragraphs (a)(1)(i)(A)(1) and (2) of this section",
+                [("a", "1", "i", "A", "1"), ("a", "1", "i", "A", "2"), ("a", "2")],
+            ),
+            # No reading: a later item deeper than the six marker levels.
+            (
+                "paragraphs (a)(1)(i)(A)(1)(i) and (a)(1)(i)(A)(1)(i)(B) of this "
+                "section",
+                [("a", "1", "i", "A", "1", "i")],
+            ),
+            # No reading: an upper-case marker after a two-marker path.
+            ("paragraphs (a)(1) and (B) of this section", [("a", "1")]),
             ("paragraphs (a)(1) and (2) of this section", [("a", "1"), ("a", "2")]),
             (
                 "paragraphs (c)(2)(i)(A) through (C) of this section",
@@ -99,7 +128,7 @@ class TestOwnSectionReferenceGrammar:
             ),
             (
                 "paragraphs (d)(4)(i), (5)(ii) and (iii) of this section",
-                [("d", "4", "i"), ("d", "5", "ii"), ("d", "5", "iii")],
+                [("d", "4", "i"), ("d", "5", "ii"), ("d", "5", "iii"), ("iii",)],
             ),
             # A lower-case letter that is not a roman numeral is a new paragraph.
             (
@@ -141,10 +170,16 @@ class TestOwnSectionReferenceGrammar:
 
     def test_the_keyword_and_the_suffix_ignore_case_and_the_markers_do_not(self):
         assert _paths("PARAGRAPH (e)(1) OF THIS SECTION") == [("e", "1")]
-        assert _paths("paragraphs (c)(2)(i)(A) and (c)(2)(i)(a) of this section") == [
-            ("c", "2", "i", "A"),
-            ("c", "2", "i", "a"),
+        assert _paths("PARAGRAPHS (a), (b) AND (c) Through (d) OF THIS SECTION") == [
+            ("a",),
+            ("b",),
+            ("c",),
+            ("d",),
         ]
+        assert _paths(
+            "paragraph (c)(2)(i)(A) of this section and "
+            "paragraph (c)(2)(i)(a) of this section"
+        ) == [("c", "2", "i", "A"), ("c", "2", "i", "a")]
 
     def test_reading_stops_at_the_path_bound(self, monkeypatch):
         calls = []
@@ -160,6 +195,36 @@ class TestOwnSectionReferenceGrammar:
         text = " ".join(f"paragraph (a)({n}) of this section" for n in range(5_000))
         assert len(_paths(text)) == 16
         assert len(calls) < 40
+
+    def test_one_long_list_is_read_one_item_at_a_time(self, monkeypatch):
+        read = []
+        real = evals._own_section_markers_fit
+
+        def counting(markers, depth):
+            read.append(markers)
+            return real(markers, depth)
+
+        monkeypatch.setattr(evals, "_own_section_markers_fit", counting)
+        text = (
+            "paragraphs "
+            + ", ".join(f"(a)({n})" for n in range(5_000))
+            + " of this section"
+        )
+        assert len(_paths(text)) == 16
+        assert len(set(read)) < 40
+
+    def test_the_tied_reading_at_the_last_marker_depth_comes_first(self, tree):
+        root, files = tree
+        deep = _write(root / "regulations/7-cfr/273/10/c/1/v.yaml", _live("deep_v"))
+        top = _write(root / "regulations/7-cfr/273/10/v.yaml", _live("top_v"))
+        selected = evals._select_own_cfr_section_context_files(
+            UNIT,
+            "paragraphs (c)(1)(i) and (v) of this section",
+            root,
+            base_selected=[],
+            target_rel=TARGET,
+        )
+        assert selected[:2] == [deep, top]
 
     def test_paragraph_references_come_before_section_sign_references(self):
         assert _paths("see § 273.10(d)(3) and paragraph (a) of this section") == [
@@ -419,6 +484,45 @@ class TestOwnSectionGuidance:
         )
         assert "273/10/e#e_total" not in guarded
         assert "us:regulations/7-cfr/273/10#net_monthly_income" in guarded
+
+    def test_a_module_that_reaches_the_unit_through_another_is_not_listed(self, tree):
+        root, files = tree
+        e3 = _write(
+            root / "regulations/7-cfr/273/10/e/3.yaml",
+            _live("e3_rule", imports=("us:regulations/7-cfr/273/10/e/2/ii#x",)),
+        )
+        e1 = _write(
+            root / "regulations/7-cfr/273/10/e/1.yaml",
+            _live("e1_rule", imports=("us:regulations/7-cfr/273/10/e/3",)),
+        )
+        guidance = evals._format_cited_regulation_context_guidance(
+            UNIT,
+            "paragraph (e)(1) of this section",
+            self._items(root, e1, e3, files["10"]),
+            target_ref_prefix="us:regulations/7-cfr/273/10/e/2/ii",
+        )
+        assert "e1_rule" not in guidance
+        assert "e3_rule" not in guidance
+        assert "us:regulations/7-cfr/273/10#net_monthly_income" in guidance
+
+    def test_a_cited_section_module_that_imports_the_unit_is_not_listed(self, tree):
+        root, files = tree
+        files["9"].write_text(
+            _live("gross_income", imports=("us:regulations/7-cfr/273/10/e/2/ii",))
+        )
+        items = self._items(root, files["9"])
+        assert "gross_income" in evals._format_cited_regulation_context_guidance(
+            UNIT, "See § 273.9", items
+        )
+        assert (
+            evals._format_cited_regulation_context_guidance(
+                UNIT,
+                "See § 273.9",
+                items,
+                target_ref_prefix="us:regulations/7-cfr/273/10/e/2/ii",
+            )
+            == ""
+        )
 
     def test_no_guidance_without_a_paragraph_reference(self, tree):
         root, files = tree
