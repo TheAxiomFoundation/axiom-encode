@@ -20094,10 +20094,12 @@ def _normalize_test_periods_to_effective_dates(
                 continue
             filtered_cases.append(case)
         normalized_cases = [normalize_case(case) for case in filtered_cases]
-        # Keep the model's text (comments, block scalars) for every case the
+        # Keep the model's text (comments, block scalars) for every part the
         # normalization leaves unchanged, so the repair overlay and apply
-        # receive what the model wrote; text unchanged in value comes back as
-        # written. Text the overlay's checks refuse gets the full dump.
+        # receive what the model wrote: a changed case keeps its comments and
+        # only its changed values are rewritten, and text unchanged in value
+        # comes back as written. Text the overlay's checks refuse gets the
+        # full dump.
         kept, fallback_reason = render_repair_overlay_yaml_with_reason(
             normalized_cases, generated_text=content, preserved_text=None
         )
