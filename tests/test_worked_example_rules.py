@@ -110,6 +110,8 @@ def test_a_later_example_part_marks_an_amount_only(name):
         "ms_s_corporation_income_tax",  # a form or entity letter, not a person
         "ms_w_2_withholding",
         "ms_k_12_tuition_credit",
+        "ms_w_2g_winnings",
+        "ms_h_2a_worker_excluded",
         "ms_k_1_distributive_share",
         "ms_e_and_t_reimbursement",
         "ms_s_corp_rate",
@@ -131,6 +133,21 @@ def test_a_later_example_part_marks_an_amount_only(name):
 @pytest.mark.parametrize("dtype", ["", "Money", "Judgment"])
 def test_names_that_do_not(name, dtype):
     assert not name_marks_worked_example(name, dtype)
+
+
+def test_in_a_mississippi_unit_ms_is_the_jurisdiction_prefix():
+    name = "ms_d_snap_benefit"
+    assert name_marks_worked_example(name)
+    assert not name_marks_worked_example(name, jurisdiction="us-ms")
+    assert name_marks_worked_example("mrs_m_income", jurisdiction="us-ms")
+    rule = _rule(name, "base_benefit * 2")
+    assert (
+        worked_example_issues(
+            _payload(rule), corpus_citation_path="us-ms/manual/dhs/snap/block-1"
+        )
+        == []
+    )
+    assert _findings(rule) == [(NAMED, name)]
 
 
 # --------------------------------------------------------------------------
@@ -262,6 +279,44 @@ def test_a_marked_parameter_table_passes():
     assert _findings(table) == []
 
 
+def test_a_comment_or_a_string_that_says_example_is_not_a_reference():
+    assert (
+        _findings(
+            _rule("shelter_cost", "max(0, rent - paid)  # see example_rent: it's 550"),
+            _rule("label", "'it\\'s example_rent'", dtype="Text"),
+            _parameter("example_rent", "550  # stated in the example"),
+            _parameter("example_status", "'single'", dtype="Text"),
+            _parameter("example_bill", "((600))"),
+        )
+        == []
+    )
+
+
+def test_a_marked_parameter_with_one_computing_version_is_refused():
+    rule = _parameter("example_assets", "900 + 900")
+    rule["versions"].append({"effective_from": "2027-01-01", "formula": None})
+    assert _findings(rule) == [(NAMED, "example_assets")]
+
+
+def test_findings_do_not_depend_on_the_order_of_the_rules():
+    rules = [
+        _parameter("example_bill", 600),
+        _parameter("months", 6, dtype="Count"),
+        _parameter("base", 10),
+        _rule("monthly", "example_bill / months"),
+        _rule("double_base", "base * 2"),
+        _rule("triple", "double_base + base"),
+        _rule("loop_a", "loop_b + base"),
+        _rule("loop_b", "loop_a + 1"),
+        _rule("general", "income - base"),
+    ]
+    expected = {(NAMED, "monthly"), (CONSTANTS, "double_base"), (CONSTANTS, "triple")}
+    for shift in range(len(rules)):
+        rotated = rules[shift:] + rules[:shift]
+        assert set(_findings(*rotated)) == expected
+        assert set(_findings(*reversed(rotated))) == expected
+
+
 def test_the_finding_names_every_example_name_the_formula_reads():
     (issue,) = worked_example_issues(
         _payload(
@@ -359,6 +414,8 @@ def test_literal_arithmetic_with_no_name_is_a_finding():
         pytest.param((_rule("credit", 0),), id="yaml-number"),
         pytest.param((_rule("rate", 0.00001, dtype="Rate"),), id="yaml-small-float"),
         pytest.param((_rule("credit", "(100)"),), id="literal-in-parentheses"),
+        pytest.param((_rule("credit", "((-(100)))"),), id="nested-parentheses"),
+        pytest.param((_rule("credit", "100  # fixed"),), id="literal-and-comment"),
         pytest.param(
             (_parameter("limit", 2000), _rule("negative_limit", "-limit")),
             id="signed-alias",

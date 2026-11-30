@@ -502,8 +502,8 @@ pass, because they assert the same numbers. Two checks read the module alone
 refuses
 
 - a rule whose name marks a worked example or a sample person, unless the rule
-  is a `kind: parameter` that states one value (one number, one name, or a
-  `values` table);
+  is a `kind: parameter` that states one value (one number, one string, one
+  name, or a `values` table);
 - a rule of any kind whose formula reads a rule or input with such a name.
 
 A name is split at underscores and compared without case. It is marked when
@@ -511,9 +511,11 @@ A name is split at underscores and compared without case. It is marked when
 - its first part is `example`, alone or with digits (`example_rent`,
   `example2_rent`);
 - a part `mr`, `mrs` or `ms` is followed by a part of exactly one letter
-  (`ms_j_countable_balance`, as in "Ms. J"), unless a number or one of `and`,
-  `corp`, `corporation` follows the letter (`ms_w_2_withholding`,
-  `ms_s_corporation_income`); `ms_snap_limit` is not marked;
+  (`ms_j_countable_balance`, as in "Ms. J"), unless a part that starts with a
+  digit or one of `and`, `corp`, `corporation` follows the letter
+  (`ms_w_2_withholding`, `ms_s_corporation_income`); `ms_snap_limit` is not
+  marked, and in a `us-ms` unit `ms` is the jurisdiction prefix and never a
+  title;
 - a later part is `example` and the rule or declared input has an amount type
   (`Money`, `Rate`, `Count`, `Integer`, `Decimal`), as in
   `stated_example_gross_income`.
@@ -523,7 +525,9 @@ a Judgment: landed modules use both for a list that the law itself gives as
 examples (`notice_gives_document_examples`,
 `listed_verification_example_present`). Other words for a sample case
 (`sample`, `scenario`, `case_1`, `household_a`, a surname) are not marks; they
-also name real law.
+also name real law. String literals and `#` comments in a formula are not read.
+Known limit: outside `us-ms`, a name such as `ms_d_snap_benefit` or
+`icf_mr_a_rate` is read as a sample person; no landed module has that shape.
 
 A parameter with a marked name that no formula reads is not a finding. Numeric
 recall asks for a named scalar for every number of the source unit, also for

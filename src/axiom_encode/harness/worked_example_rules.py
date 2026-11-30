@@ -100,7 +100,6 @@ CHECK_COMPUTED_FROM_CONSTANTS = declare_check(
 _EXAMPLE_TOKEN = re.compile(r"example\d*")
 _HONORIFIC_TOKENS = frozenset({"mr", "mrs", "ms"})
 _IDENTIFIER = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\b")
-_QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
 _NUMBER_LITERAL = re.compile(r"(?:\d[\d_,]*(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?")
 _BARE_REFERENCE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\[[^\[\]]*\])?")
 # A one-letter part after `ms`, `mr` or `mrs` is a form or entity letter, not
@@ -133,6 +132,7 @@ _FORMULA_WORDS = frozenset(
         "none",
         "not",
         "not_holds",
+        "null",
         "or",
         "round",
         "sum",
@@ -143,7 +143,9 @@ _FORMULA_WORDS = frozenset(
 _AMOUNT_DTYPES = frozenset({"Count", "Decimal", "Integer", "Money", "Rate"})
 
 
-def name_marks_worked_example(name: str, dtype: str = "") -> bool:
+def name_marks_worked_example(
+    name: str, dtype: str = "", *, jurisdiction: str = ""
+) -> bool:
     """Return whether a rule or input name marks an example or a sample person.
 
     The name is split at underscores and compared without case. It is marked
@@ -154,8 +156,9 @@ def name_marks_worked_example(name: str, dtype: str = "") -> bool:
     - a part ``mr``, ``mrs`` or ``ms`` is followed by a part of exactly one
       letter (``ms_j_...``, as in "Ms. J"), unless a number or one of
       ``and``, ``corp``, ``corporation`` follows the letter (``ms_w_2_...``,
-      ``ms_s_corporation_...``); a jurisdiction prefix such as
-      ``ms_snap_...`` is not marked; or
+      ``ms_w_2g_...``, ``ms_s_corporation_...``); a jurisdiction prefix such
+      as ``ms_snap_...`` is not marked, and in a unit of ``jurisdiction``
+      ``us-ms`` the part ``ms`` is the prefix and never a title; or
     - a later part is ``example`` (with or without digits) and ``dtype`` is an
       amount type (``stated_example_gross_income``, Money).
 
@@ -171,12 +174,13 @@ def name_marks_worked_example(name: str, dtype: str = "") -> bool:
             return True
         if (
             part in _HONORIFIC_TOKENS
+            and not (part == "ms" and jurisdiction == "us-ms")
             and index + 1 < len(parts)
             and len(parts[index + 1]) == 1
             and parts[index + 1].isalpha()
         ):
             after = parts[index + 2] if index + 2 < len(parts) else ""
-            if not (after.isdigit() or after in _LETTER_IS_NOT_A_PERSON_BEFORE):
+            if not (after[:1].isdigit() or after in _LETTER_IS_NOT_A_PERSON_BEFORE):
                 return True
     return False
 
@@ -202,10 +206,36 @@ def _formulas(rule: Mapping[str, Any]) -> list[str] | None:
     return formulas
 
 
+def _code(formula: str) -> str:
+    """Return a formula with each string literal as ``""`` and no comment."""
+
+    out: list[str] = []
+    quote = ""
+    index = 0
+    while index < len(formula):
+        char = formula[index]
+        if quote:
+            if char == "\\":
+                index += 1
+            elif char == quote:
+                quote = ""
+        elif char in {"'", '"'}:
+            quote = char
+            out.append('""')
+        elif char == "#":
+            end = formula.find("\n", index)
+            index = len(formula) if end < 0 else end
+            continue
+        else:
+            out.append(char)
+        index += 1
+    return "".join(out)
+
+
 def _formula_names(formula: str) -> set[str]:
     return {
         name
-        for name in _IDENTIFIER.findall(_QUOTED.sub(" ", formula))
+        for name in _IDENTIFIER.findall(_code(formula))
         if name.lower() not in _FORMULA_WORDS
     }
 
@@ -222,22 +252,46 @@ def _version_names(rule: Mapping[str, Any]) -> set[str]:
     return names
 
 
+def _outer_parentheses_match(text: str) -> bool:
+    if not (text.startswith("(") and text.endswith(")")):
+        return False
+    depth = 0
+    for index, char in enumerate(text):
+        depth += (char == "(") - (char == ")")
+        if depth == 0:
+            return index == len(text) - 1
+    return False
+
+
 def _is_computation(formula: str) -> bool:
     """Return whether a formula does more than state or rename one value.
 
-    One number or one name is not a computation, also with a sign or inside
-    parentheses.
+    One number, one string or one name is not a computation, also with a sign
+    or inside parentheses.
     """
 
-    text = formula.strip()
+    text = _code(formula).strip()
     while True:
         if text[:1] in {"+", "-"}:
             text = text[1:].strip()
-        elif text.startswith("(") and text.endswith(")") and "(" not in text[1:]:
+        elif _outer_parentheses_match(text):
             text = text[1:-1].strip()
         else:
             break
-    return not (_NUMBER_LITERAL.fullmatch(text) or _BARE_REFERENCE.fullmatch(text))
+    return not (
+        text == '""'
+        or _NUMBER_LITERAL.fullmatch(text)
+        or _BARE_REFERENCE.fullmatch(text)
+    )
+
+
+def _any_version_computes(rule: Mapping[str, Any]) -> bool:
+    versions = rule.get("versions")
+    for version in versions if isinstance(versions, list) else ():
+        formula = version.get("formula") if isinstance(version, Mapping) else None
+        if isinstance(formula, str) and _is_computation(formula):
+            return True
+    return False
 
 
 def worked_example_issues(
@@ -280,8 +334,9 @@ def worked_example_issues(
             dtype = "" if name in duplicated else _text(by_name[name].get("dtype"))
         else:
             dtype = input_dtypes.get(name, "")
-        return name_marks_worked_example(name, dtype)
+        return name_marks_worked_example(name, dtype, jurisdiction=jurisdiction)
 
+    jurisdiction = corpus_citation_path.partition("/")[0].lower()
     constant: dict[str, bool] = {}
 
     reads_cache: dict[str, frozenset[str] | None] = {}
@@ -351,9 +406,7 @@ def worked_example_issues(
         # A marked parameter that states one value is how a module keeps a
         # number of an example out of its rules. Every other marked rule
         # is an output for the example.
-        states_one_value = kind == "parameter" and not any(
-            _is_computation(formula) for formula in formulas or ()
-        )
+        states_one_value = kind == "parameter" and not _any_version_computes(rule)
         if marked(name) and not states_one_value:
             issues.append(
                 ValidationIssue(
@@ -362,7 +415,9 @@ def worked_example_issues(
                     "person. An example applies a rule to one case; it is not "
                     "a rule of the source. Remove the output, or encode the "
                     "general rule that the source states with inputs for the "
-                    "facts of the case.",
+                    "facts of the case. If the rule is already a general rule "
+                    "of the source, give it a name that does not mark an "
+                    "example.",
                     check=CHECK_EXAMPLE_NAMED_OUTPUT,
                     subject=IssueSubject(citation=corpus_citation_path, rule=name),
                     expected="no output named for an example",
@@ -378,9 +433,9 @@ def worked_example_issues(
                     "[complete-source-unit:worked-example] The formula of rule "
                     f"`{name}` reads {listed}, named for a worked example or a "
                     "sample person. A rule must not compute from the facts of "
-                    "one example. Read document-root inputs for those facts, "
-                    "or remove the rule when the source states no general "
-                    "rule.",
+                    "one example. Read document-root inputs for those facts "
+                    "under names that do not mark an example, or remove the "
+                    "rule when the source states no general rule.",
                     check=CHECK_EXAMPLE_NAMED_OUTPUT,
                     subject=IssueSubject(citation=corpus_citation_path, rule=name),
                     expected="no formula reads a name that marks an example",
