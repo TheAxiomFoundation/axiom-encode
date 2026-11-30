@@ -67,10 +67,16 @@ Fixes-Run: 42409703021
 uv sync --locked --extra dev  # the locked set CI tests on; plain `uv sync` omits pytest and ruff
 uv run ruff check pyproject.toml src/axiom_encode scripts tests
 python -m compileall -q src/axiom_encode scripts
-uv run pytest -q tests/test_cli.py tests/test_rulespec_validation.py tests/test_evals.py -k "rulespec or EncoderPrompt"
+uv run pytest
 ```
 
 Use focused tests for small changes, then broaden checks when the change touches shared encoder behavior.
+
+A focused command for small RuleSpec validation or prompt changes:
+
+```bash
+uv run pytest -q tests/test_cli.py tests/test_rulespec_validation.py tests/test_evals.py -k "rulespec or prompt"
+```
 
 Run the full test suite with `uv run pytest` before publishing broad migration changes.
 
