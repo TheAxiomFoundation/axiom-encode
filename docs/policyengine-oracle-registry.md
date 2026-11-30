@@ -288,6 +288,44 @@ axiom-encode oracle-coverage \
   --fail-on-unvalidated-populace-surfaces
 ```
 
+## Landing Summary
+
+The coverage gate is a classification check. It passes when every executable
+output is mapped and asserted by a companion test, classified not comparable,
+or declared pending. It runs no PolicyEngine comparison, so a landing whose
+outputs are all pending or not comparable passes it.
+
+To record what the classifier says about the modules of one landing (a merge
+train, a promotion, one signed module), run the report-only summary on the
+checkout that holds the landing:
+
+```bash
+python -m axiom_encode.oracles.policyengine.landing_summary \
+  --root /path/to/rulespec-us --base origin/main
+```
+
+`--base` summarizes the modules added or modified between the merge base of
+that ref and `HEAD`. `--files-from <file>` takes one checkout-relative path
+per line instead. `--json` prints the per-module rows
+(`axiom-encode/oracle-landing-summary/v1`).
+
+```text
+Oracle classification of this landing (report only; no PolicyEngine comparison was run)
+Modules: 14 (0 without executable outputs)
+Executable outputs: 71
+  comparable, asserted by a companion test: 0
+  comparable, no companion test asserts it: 0
+  pending classification (declared debt): 21
+  known not comparable: 50
+  unmapped: 0
+Modules with at least one comparable output: 0 of 14
+```
+
+The summary never fails on a classification: it exits 0 with the report, or 2
+when its inputs are wrong. It is a counter for the landing record, not a gate.
+It does not say whether a composed program reaches a module or whether a
+comparison suite ran.
+
 ## Candidate Triage
 
 Use the candidate command to turn coverage into a priority queue:
