@@ -115,6 +115,7 @@ from axiom_encode.statute import (
 from axiom_encode.taiwan_article_structure import (
     TAIWAN_LEVEL_KINDS,
     TAIWAN_LEVEL_NAMES,
+    is_taiwan_article_path,
     taiwan_article_branches,
     taiwan_article_citations,
 )
@@ -4105,10 +4106,14 @@ def _with_display_paths(
     )
 
 
-def _is_taiwan_citation_path(corpus_citation_path: str) -> bool:
-    """True only when the citation's first segment is exactly `tw`."""
+def _is_taiwan_citation_path(corpus_citation_path: object) -> bool:
+    """True only for a Taiwanese article path, `tw/<class>/<instrument>/<article>`.
 
-    return corpus_citation_path.split("/", 1)[0] == "tw"
+    A bare `tw`, a path without an article segment (`.../fulu`) or one whose
+    last segment is not an article number (`4-1-1`) gets no Taiwan structure.
+    """
+
+    return is_taiwan_article_path(corpus_citation_path)
 
 
 def _taiwan_source_structure(source_text: str) -> tuple[SourceStructureBranch, ...]:
@@ -9391,6 +9396,8 @@ def _paths_from_source_reference(
     branches: Sequence[SourceStructureBranch] | None = None,
 ) -> set[tuple[str, ...]]:
     value = source.strip()
+    if not value:
+        return set()
     # A `tw/...` unit also reads its own Chinese-form citations
     # (`第10條之1第3項`), but only of branches the reader found.
     taiwan_paths = (
@@ -9400,7 +9407,7 @@ def _paths_from_source_reference(
         if branches is not None
         else set()
     )
-    if not value or not _source_reference_targets_authoritative_unit(
+    if not _source_reference_targets_authoritative_unit(
         value,
         corpus_citation_path=corpus_citation_path,
     ):
@@ -10205,18 +10212,21 @@ def _deferred_coverage(
                     corpus_citation_path=corpus_citation_path,
                     path=candidate_path,
                     authenticated_same_act_aliases=authenticated_same_act_aliases,
+                    taiwan_branches=branches,
                 )
                 or _reason_names_source_bound_runtime_gap(
                     reason,
                     candidate_scope_text,
                     path=candidate_path,
                     corpus_citation_path=corpus_citation_path,
+                    taiwan_branches=branches,
                 )
                 or _reason_covers_source_authenticated_repeal(
                     reason,
                     candidate_scope_text,
                     path=candidate_path,
                     corpus_citation_path=corpus_citation_path,
+                    taiwan_branches=branches,
                 )
             )
 
@@ -10274,6 +10284,7 @@ def _deferred_coverage(
                     corpus_citation_path=corpus_citation_path,
                     path=candidate,
                     authenticated_same_act_aliases=authenticated_same_act_aliases,
+                    taiwan_branches=branches,
                 )
                 for candidate, candidate_scope_text in most_specific_source_scopes.items()
             )
@@ -12882,6 +12893,7 @@ def _reason_dependency_is_source_bound(
     corpus_citation_path: str,
     path: tuple[str, ...] | None = None,
     authenticated_same_act_aliases: Sequence[str] = (),
+    taiwan_branches: Sequence[SourceStructureBranch] | None = None,
 ) -> bool:
     """Require one external dependency citation to bind to the deferred source."""
 
@@ -12891,6 +12903,7 @@ def _reason_dependency_is_source_bound(
         corpus_citation_path=corpus_citation_path,
         path=path,
         authenticated_same_act_aliases=authenticated_same_act_aliases,
+        taiwan_branches=taiwan_branches,
     ):
         return True
 
@@ -13026,6 +13039,7 @@ def _reason_names_missing_same_act_dependency(
     corpus_citation_path: str,
     path: tuple[str, ...] | None,
     authenticated_same_act_aliases: Sequence[str] = (),
+    taiwan_branches: Sequence[SourceStructureBranch] | None = None,
 ) -> bool:
     """Recognize an exact missing session-law section named by one source branch.
 
@@ -13050,6 +13064,7 @@ def _reason_names_missing_same_act_dependency(
         corpus_citation_path=corpus_citation_path,
         path=path,
         strict_terminal=True,
+        taiwan_branches=taiwan_branches,
     )
     if not exact_current_branch:
         current_section = corpus_citation_path.rstrip("/").rsplit("/", 1)[-1]
@@ -16587,6 +16602,7 @@ def _reason_names_source_bound_runtime_gap(
     *,
     path: tuple[str, ...],
     corpus_citation_path: str,
+    taiwan_branches: Sequence[SourceStructureBranch] | None = None,
 ) -> bool:
     """Accept a concrete runtime gap anchored to the exact current legal branch."""
 
@@ -16611,6 +16627,7 @@ def _reason_names_source_bound_runtime_gap(
         reason,
         corpus_citation_path=corpus_citation_path,
         path=path,
+        taiwan_branches=taiwan_branches,
     ):
         return False
 
@@ -16632,6 +16649,7 @@ def _reason_covers_source_authenticated_repeal(
     *,
     path: tuple[str, ...],
     corpus_citation_path: str,
+    taiwan_branches: Sequence[SourceStructureBranch] | None = None,
 ) -> bool:
     """Cover only an exact current branch whose authoritative text is a repeal."""
 
@@ -16653,6 +16671,7 @@ def _reason_covers_source_authenticated_repeal(
             strict_terminal=True,
             citation_must_end=True,
             citation_must_start=True,
+            taiwan_branches=taiwan_branches,
         ):
             continue
         return _repeal_reason_tail_is_bounded(

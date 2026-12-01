@@ -15075,16 +15075,22 @@ def _format_taiwan_paragraph_checklist(
     the check see the same branches.
     """
 
+    from axiom_encode.taiwan_article_structure import is_taiwan_article_path
+
     if (
         not complete_source_unit
         or not corpus_citation_path
-        or corpus_citation_path.split("/", 1)[0] != "tw"
+        or not is_taiwan_article_path(corpus_citation_path)
         or not attested_resolved_text_sha256
         or hashlib.sha256(source_text.encode("utf-8")).hexdigest()
         != attested_resolved_text_sha256
     ):
         return ""
-    from axiom_encode.taiwan_article_structure import taiwan_chinese_citation
+    from axiom_encode.taiwan_article_structure import (
+        TAIWAN_LEVEL_KINDS,
+        TAIWAN_LEVEL_NAMES,
+        taiwan_chinese_citation,
+    )
 
     from .source_completeness import (
         _branch_reason_citation_form,
@@ -15120,17 +15126,37 @@ def _format_taiwan_paragraph_checklist(
         chinese = taiwan_chinese_citation(unit, branch.path, branch.kind)
         forms = f"`{citation}` or `{chinese}`" if chinese else f"`{citation}`"
         rows.append(f"{indent}- {forms} ({level}): {excerpt}")
-    top_level = sum(1 for branch in branches if len(branch.path) == 1)
-    first = _branch_reason_citation_form(unit, branches[0])
-    second = _branch_reason_citation_form(
-        unit, next((b for b in branches[1:] if len(b.path) == 1), branches[-1])
-    )
+    top_level = [branch for branch in branches if len(branch.path) == 1]
+    # Level names come from the branch kinds: in an article with one 項 the
+    # 款 are the top level, so `(1)(3)` is 第1款第3目 there, 第1項第3款 elsewhere.
+    top_name = TAIWAN_LEVEL_NAMES[TAIWAN_LEVEL_KINDS.index(top_level[0].kind)]
+    if top_name == "項":
+        structure_text = (
+            f"The source reader numbers this article's {len(top_level)} unlabelled\n"
+            "paragraphs (項) by position and reads their 款 and 目."
+        )
+    else:
+        structure_text = (
+            "This article has one paragraph (項), so its "
+            f"{len(top_level)} {top_name} are the top\n"
+            f"level and are cited without the 項 (第N條第K{top_name})."
+        )
+    first = _branch_reason_citation_form(unit, top_level[0])
+    second = _branch_reason_citation_form(unit, top_level[-1])
+    nested = next((branch for branch in branches if len(branch.path) >= 2), None)
+    nested_text = ""
+    if nested is not None:
+        nested_form = _branch_reason_citation_form(unit, nested)
+        nested_level = _taiwan_branch_citation(unit, nested).partition(" [")[2]
+        nested_text = (
+            f" A nested path names one branch: `{nested_form}` is "
+            f"{nested_level.rstrip(']')}."
+        )
     rows_text = "\n".join(rows)
     return f"""
 === BEGIN TAIWAN PARAGRAPH COVERAGE CHECKLIST ===
-The source reader numbers this article's unlabelled paragraphs (項) by
-position and reads their 款 and 目. It finds {top_level} top-level branches; each
-款 and 目 is listed under the branch that contains it. As for every
+{structure_text} Each 款 and 目 is listed under the branch
+that contains it. As for every
 jurisdiction, each branch below must be covered by EITHER
   (a) a rule that cites it: copy one of its exact citation strings (the path
       form or the Chinese form) into that rule's `source:` field (a proof atom
@@ -15140,8 +15166,8 @@ jurisdiction, each branch below must be covered by EITHER
 Prefer (a). A rule that relies on several branches lists every full citation
 string in its one `source:` field, separated by commas, for example
 `source: {first}, {second}`. Write each citation in full: a bare `(3)` after a
-comma cites nothing, `{unit}(1)(3)` is 第1項第3款 (not 第1項 and 第3項), and a
-Chinese citation must name this article (`第1項` or `前項` alone is not read).
+comma cites nothing, and a Chinese citation must name this article (`第1項` or
+`前項` alone is not read, nor one after another law's name).{nested_text}
 `corpus_citation_path` stays `{unit}` in every field that has it.
 
 A definition paragraph (…所稱…，指…) and a delegation paragraph (…由…定之。 or

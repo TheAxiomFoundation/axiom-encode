@@ -43,6 +43,12 @@ DELEGATION_PARAGRAPH = (
 )
 
 
+def _doc(*blocks: str) -> str:
+    """Corpus shape: one block per 項/款/目, joined by one blank line."""
+
+    return "\n\n".join(blocks)
+
+
 def _paths(source: str, citation: str = STATUTE) -> list[tuple[str, ...]]:
     return [
         branch.path
@@ -145,14 +151,14 @@ def test_paragraphs_are_numbered_by_position_and_own_their_subparagraphs():
 
 
 def test_items_nest_under_the_preceding_subparagraph():
-    source = (
-        "本條例用詞，定義如下：\n"
-        "一、甲：\n"
-        "（一）子。\n"
-        "（二）丑。\n"
-        "（三）寅。\n"
-        "二、乙。\n"
-        "前項第一款之認定，由主管機關定之。"
+    source = _doc(
+        "本條例用詞，定義如下：",
+        "一、甲：",
+        "（一）子。",
+        "（二）丑。",
+        "（三）寅。",
+        "二、乙。",
+        "前項第一款之認定，由主管機關定之。",
     )
 
     assert _paths(source) == [
@@ -166,14 +172,22 @@ def test_items_nest_under_the_preceding_subparagraph():
     ]
     branches = sc.recognize_source_structure(source, corpus_citation_path=STATUTE)
     subparagraph_one = branches[1]
-    assert subparagraph_one.text == "一、甲：\n（一）子。\n（二）丑。\n（三）寅。"
+    assert subparagraph_one.text == _doc(
+        "一、甲：", "（一）子。", "（二）丑。", "（三）寅。"
+    )
     assert branches[2].kind == "item"
 
 
 def test_item_and_subparagraph_counts_restart_under_each_parent():
-    source = (
-        "主文：\n一、甲：\n（一）子。\n（二）丑。\n二、乙：\n（一）寅。\n"
-        "次項：\n一、丙。"
+    source = _doc(
+        "主文：",
+        "一、甲：",
+        "（一）子。",
+        "（二）丑。",
+        "二、乙：",
+        "（一）寅。",
+        "次項：",
+        "一、丙。",
     )
 
     assert _paths(source) == [
@@ -189,7 +203,9 @@ def test_item_and_subparagraph_counts_restart_under_each_parent():
 
 
 def test_full_width_and_ascii_item_parentheses_read_alike():
-    source = "主文：\n一、甲：\n(一)子。\n（二）丑。\n(三)寅。\n第二項。"
+    source = _doc(
+        "主文：", "一、甲：", "(一)子。", "（二）丑。", "(三)寅。", "第二項。"
+    )
 
     assert _paths(source) == [
         ("1",),
@@ -225,7 +241,7 @@ def test_subparagraph_numbers_beyond_ten():
         "二十",
         "二十一",
     ]
-    source = "主文：\n" + "\n".join(f"{label}、款文。" for label in labels) + "\n次項。"
+    source = _doc("主文：", *(f"{label}、款文。" for label in labels), "次項。")
 
     paths = _paths(source)
     assert paths[0] == ("1",)
@@ -243,7 +259,7 @@ def test_a_single_paragraph_article_has_no_branches():
 
 def test_a_single_paragraph_article_lists_its_subparagraphs_at_the_top_level():
     # Taiwanese practice cites 第X條第N款 when the article has one 項.
-    source = "有下列情形之一者，不適用之：\n一、甲。\n（一）子。\n二、乙。"
+    source = _doc("有下列情形之一者，不適用之：", "一、甲：", "（一）子。", "二、乙。")
 
     assert _paths(source) == [("1",), ("1", "1"), ("2",)]
     branches = sc.recognize_source_structure(source, corpus_citation_path=STATUTE)
@@ -262,14 +278,14 @@ def test_a_single_paragraph_article_lists_its_subparagraphs_at_the_top_level():
     "source",
     [
         # A 款 before any 項 line.
-        "一、甲。\n二、乙。\n後段。",
+        _doc("一、甲。", "二、乙。", "後段。"),
         # A 目 with no 款 before it.
-        "主文：\n（一）子。\n次項。",
+        _doc("主文：", "（一）子。", "次項。"),
         # A list that does not count from one.
-        "主文：\n一、甲。\n三、丙。\n次項。",
-        "主文：\n二、乙。\n次項。",
+        _doc("主文：", "一、甲。", "三、丙。", "次項。"),
+        _doc("主文：", "二、乙。", "次項。"),
         # A label outside the numeral grammar.
-        "主文：\n一、甲。\n十十、乙。\n次項。",
+        _doc("主文：", "一、甲。", "十十、乙。", "次項。"),
     ],
 )
 def test_an_unproven_article_yields_no_branches(source):
@@ -298,7 +314,7 @@ def test_an_unproven_article_yields_no_branches(source):
     "source",
     [
         ARTICLE_10_1,
-        "主文：\n一、甲：\n（一）子。\n(二)丑。\n二、乙。\n次項。",
+        _doc("主文：", "一、甲：", "（一）子。", "(二)丑。", "二、乙。", "次項。"),
         "(a) In general.—The credit is 10 percent.\n"
         "(b) Regulations.—The Secretary shall prescribe regulations.",
         "(1) Die Steuer beträgt 10 Prozent.\n(2) 1Das gilt nicht. 2Satz 1 gilt.",
@@ -318,7 +334,7 @@ def test_other_jurisdictions_read_exactly_as_before(monkeypatch, citation, sourc
 
 
 def test_the_same_text_is_read_only_under_a_tw_path():
-    source = "主文：\n一、甲：\n（一）子。\n二、乙。\n次項。"
+    source = _doc("主文：", "一、甲：", "（一）子。", "二、乙。", "次項。")
 
     assert _paths(source, "tw/statute/j0040051/10-1") == [
         ("1",),
@@ -445,8 +461,8 @@ def _read_seconds(source: str) -> float:
 
 
 def test_ten_thousand_lines_read_in_linear_time():
-    paragraphs = "\n".join("第項文字。" for _ in range(10_000))
-    subparagraphs = "主文：\n" + "\n".join("一、款文。" for _ in range(10_000))
+    paragraphs = _doc(*("項文字。" for _ in range(10_000)))
+    subparagraphs = _doc("主文：", *("一、款文。" for _ in range(10_000)))
     # Ten thousand paragraphs: every line is one branch.
     branches = sc.recognize_source_structure(
         paragraphs, corpus_citation_path=REGULATION
@@ -456,29 +472,30 @@ def test_ten_thousand_lines_read_in_linear_time():
     # Repeated `一、` labels break the count: no branches, quickly.
     assert _paths(subparagraphs, REGULATION) == []
 
-    small = _read_seconds("\n".join("第項文字。" for _ in range(1_000)))
+    small = _read_seconds(_doc(*("項文字。" for _ in range(1_000))))
     large = _read_seconds(paragraphs)
     # Ten times the lines; allow generous noise but not quadratic growth.
     assert large < max(small, 0.001) * 40
 
 
 def test_one_very_long_line_and_long_label_runs_stay_fast():
-    long_line = "甲" * 2_000_000
-    numeral_run = "一" * 200_000 + "、"
+    long_line = "甲" * 2_000_000 + "。"
+    numeral_run = "一" * 200_000 + "、文。"
     started = time.perf_counter()
     assert _paths(long_line, REGULATION) == []
-    # Seven numeral characters at most form a label: the run is a 項 line.
-    assert _paths("主文：\n" + numeral_run + "\n次項。", REGULATION) == [
+    # Seven numeral characters at most form a label: the run is a 項 block.
+    assert _paths(_doc("主文：", numeral_run, "次項。"), REGULATION) == [
         ("1",),
         ("2",),
         ("3",),
     ]
+    assert _paths("\n".join(["項。"] * 100_000), REGULATION) == []
     assert time.perf_counter() - started < 5
 
 
 # --- Chinese-form citations of the unit's own branches ----------------------
 
-SINGLE_PARAGRAPH = "有下列情形之一者，不適用之：\n一、甲。\n二、乙。"
+SINGLE_PARAGRAPH = _doc("有下列情形之一者，不適用之：", "一、甲。", "二、乙。")
 
 
 def _cited(text: str, *, citation: str = STATUTE, source: str = ARTICLE_10_1):

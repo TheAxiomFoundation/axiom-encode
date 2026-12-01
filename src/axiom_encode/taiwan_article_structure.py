@@ -1,24 +1,38 @@
 """Paragraph reader for Taiwanese law articles (corpus jurisdiction `tw`).
 
 A Taiwanese article (條) is the source unit. Its paragraphs (項) carry no
-printed label: the corpus prints each 項 as its own line, and a citation
-numbers them by position (第10條之1第9項). A 項 may list subparagraphs (款),
-printed `一、`, `二、`, and a 款 may list items (目), printed `（一）` or
-`(一)`.
+printed label; a citation numbers them by position (第10條之1第9項). A 項 may
+list subparagraphs (款), printed `一、`, `二、`, and a 款 may list items (目),
+printed `（一）` or `(一)`. Below a 目, Arabic sub-items (`1.`) may follow
+(中央法規標準法第8條); they are read as text of their 目, not as branches.
 
-The walk authenticates the whole article before it exposes a branch. A 款
-with no 項 line before it, a 目 with no 款 before it, a label that is not a
-well-formed Chinese numeral, or a list that does not count 1, 2, 3, ... from
-one makes the reader return no branches at all: a partial reading could give
-a deferral the text of the wrong paragraph.
+Boundary contract. The reader does not infer paragraphs from physical lines.
+The `tw` corpus ingests the Ministry of Justice database (law.moj.gov.tw),
+where each 項, 款, 目 or sub-item is its own `.law-article > div`; ingestion
+reads each div as one whitespace-normalized block and joins the blocks with
+one blank line. The reader accepts exactly that shape and returns NO branches
+for any text that departs from it:
 
-Paths follow Taiwanese citation practice:
+- the stripped text is blocks joined by exactly `\\n\\n`; no other line break,
+  and no block with leading or trailing white space;
+- every block ends with `。`, `：` or `；` (a heading, a table row, a wrapped
+  fragment or a deleted-article notice does not);
+- a block may not start with an unsupported label or a look-alike: Arabic or
+  full-width digits outside the sub-item form, a Chinese numeral followed by
+  `､`, `,`, `，`, `.`, `．` or `:`, an opening quote, or a 但書 (`但`); a
+  block may not hold a table separator or an unbalanced quote;
+- a 款 list opens only after its 項 ends with `：`, a 目 list only after its 款
+  ends with `：`, and sub-items only after their 目 ends with `：`; every list
+  counts 1, 2, 3, ... from one.
+
+A wrong paragraph number is worse than none: a deferral or a citation would
+bind to the wrong text. Paths follow Taiwanese citation practice:
 
 - Several 項: `("9",)` is 第9項, `("1", "2")` is 第1項第2款, and
   `("1", "2", "3")` is 第1項第2款第3目.
 - One 項: Taiwanese practice cites 第X條第N款 without the 項, so the 款 are
   the top level: `("2",)` is 第2款 and `("2", "3")` is 第2款第3目.
-- One 項 and no 款: no branches. The article is one paragraph, as before.
+- One 項 and no 款: no branches. The article is one paragraph.
 """
 
 from __future__ import annotations
@@ -50,12 +64,29 @@ _NUMERAL = re.compile(
     r"(?:(?P<tens>[一二三四五六七八九])?(?P<ten>十))?"
     r"(?P<units>[一二三四五六七八九])?"
 )
-# Bounded label prefixes: a label is at most 7 numeral characters, so the
-# reader inspects a fixed number of characters on each line.
-_SUBPARAGRAPH_MARKER = re.compile(rf"([{_NUMERAL_CHARS}]{{1,7}})、")
-_ITEM_MARKER = re.compile(rf"[（(]([{_NUMERAL_CHARS}]{{1,7}})[）)]")
-_LEADING_SPACE = re.compile(r"[ \t　]*")
-_LINE = re.compile(r"[^\n]*")
+# Label prefixes are bounded (at most 7 numeral characters), so the reader
+# inspects a fixed number of characters at the start of each block.
+_SUBPARAGRAPH_MARKER = re.compile(rf"([{_NUMERAL_CHARS}]{{1,7}})、(?=\S)")
+_ITEM_MARKER = re.compile(rf"[（(]([{_NUMERAL_CHARS}]{{1,7}})[）)](?=\S)")
+_SUB_ITEM_MARKER = re.compile(r"([1-9][0-9]{0,2})\.(?=\S)")
+# Fail-safe rejections: a block that starts like this makes the whole reading
+# unproven.
+_UNSUPPORTED_BLOCK_START = re.compile(
+    r"[0-9０-９]"
+    r"|[（(][0-9０-９]"
+    rf"|[{_NUMERAL_CHARS}]{{1,7}}[､,，.．:：]"
+    r"|[「『“‘\"']"
+    r"|但"
+)
+_BLOCK_TERMINATORS = ("。", "：", "；")
+_TABLE_MARKS = re.compile(r"[|｜\t]")
+_SEPARATOR = "\n\n"
+
+_ARTICLE_SEGMENT = re.compile(r"(?P<article>[1-9]\d{0,3})(?:-(?P<sub>[1-9]\d{0,2}))?")
+_ARTICLE_PATH = re.compile(
+    r"tw/(?P<document_class>[a-z]+)/[a-z0-9]{1,24}/"
+    r"(?P<segment>[1-9]\d{0,3}(?:-[1-9]\d{0,2})?)"
+)
 
 
 def chinese_label_number(text: str) -> int | None:
@@ -85,6 +116,15 @@ def chinese_label_number(text: str) -> int | None:
     return value or None
 
 
+def is_taiwan_article_path(corpus_citation_path: object) -> bool:
+    """True only for `tw/<class>/<instrument>/<article>`, e.g. `.../10-1`."""
+
+    return (
+        isinstance(corpus_citation_path, str)
+        and _ARTICLE_PATH.fullmatch(corpus_citation_path) is not None
+    )
+
+
 @dataclass(frozen=True)
 class TaiwanArticleBranch:
     """One 項, 款 or 目; `text` is exactly `source_text[start:end]`."""
@@ -97,32 +137,52 @@ class TaiwanArticleBranch:
 
 @dataclass
 class _Block:
-    level: int  # 0 = 項, 1 = 款, 2 = 目
+    level: int  # 0 = 項, 1 = 款, 2 = 目, 3 = Arabic sub-item (not a branch)
     number: int
     start: int
-    end: int  # end of the last non-blank line the block owns
+    end: int
+    text: str
 
 
 def _article_blocks(source_text: str) -> list[_Block] | None:
+    """Split on the corpus block contract, or None when the text departs."""
+
+    if not source_text or source_text != source_text.strip():
+        return None
     blocks: list[_Block] = []
-    for line in _LINE.finditer(source_text):
-        content = line.group(0).rstrip()
-        if not content.strip(" \t　"):
-            continue
-        indent = _LEADING_SPACE.match(content)
-        offset = indent.end() if indent is not None else 0
-        start = line.start() + offset
-        end = line.start() + len(content)
-        item = _ITEM_MARKER.match(content, offset)
-        subparagraph = _SUBPARAGRAPH_MARKER.match(content, offset)
-        marker = item or subparagraph
-        if marker is None:
-            blocks.append(_Block(0, 0, start, end))
-            continue
-        number = chinese_label_number(marker.group(1))
-        if number is None:
+    start = 0
+    for raw in source_text.split(_SEPARATOR):
+        end = start + len(raw)
+        if (
+            not raw
+            or raw != raw.strip()
+            or "\n" in raw
+            or "\r" in raw
+            or not raw.endswith(_BLOCK_TERMINATORS)
+            or _TABLE_MARKS.search(raw)
+            or raw.count("「") != raw.count("」")
+            or raw.count("『") != raw.count("』")
+        ):
             return None
-        blocks.append(_Block(2 if item else 1, number, start, end))
+        item = _ITEM_MARKER.match(raw)
+        subparagraph = _SUBPARAGRAPH_MARKER.match(raw)
+        sub_item = _SUB_ITEM_MARKER.match(raw)
+        marker = item or subparagraph or sub_item
+        if marker is None:
+            if _UNSUPPORTED_BLOCK_START.match(raw):
+                return None
+            blocks.append(_Block(0, 0, start, end, raw))
+        else:
+            number = (
+                int(marker.group(1))
+                if sub_item is not None and marker is sub_item
+                else chinese_label_number(marker.group(1))
+            )
+            if number is None:
+                return None
+            level = 2 if item else 1 if subparagraph else 3
+            blocks.append(_Block(level, number, start, end, raw))
+        start = end + len(_SEPARATOR)
     return blocks
 
 
@@ -132,30 +192,35 @@ def taiwan_article_branches(source_text: str) -> tuple[TaiwanArticleBranch, ...]
     blocks = _article_blocks(source_text)
     if not blocks:
         return ()
-    # Number every block by its position and check each list counts from 1.
     numbered: list[tuple[tuple[int, ...], _Block]] = []
-    counters = [0, 0, 0]
+    counters = [0, 0, 0, 0]
+    previous: _Block | None = None
     for block in blocks:
         if block.level == 0:
-            counters = [counters[0] + 1, 0, 0]
-            numbered.append(((counters[0],), block))
-            continue
-        if counters[block.level - 1] == 0:
-            return ()  # a 款 with no 項 line, or a 目 with no 款, before it
-        counters[block.level] += 1
-        if block.number != counters[block.level]:
-            return ()
-        if block.level == 1:
-            counters[2] = 0
+            counters = [counters[0] + 1, 0, 0, 0]
+        else:
+            parent_level = block.level - 1
+            if counters[parent_level] == 0 or previous is None:
+                return ()  # a list with no owner before it
+            opens_list = counters[block.level] == 0
+            if opens_list and (
+                previous.level != parent_level or not previous.text.endswith("：")
+            ):
+                return ()  # a list opens only after its owner ends with ：
+            counters[block.level] += 1
+            if block.number != counters[block.level]:
+                return ()
+            for deeper in range(block.level + 1, len(counters)):
+                counters[deeper] = 0
+        previous = block
         numbered.append((tuple(counters[: block.level + 1]), block))
 
     # One 項: its 款 are the top level, and an article with no 款 has no
     # branches at all.
     drop_paragraph = counters[0] == 1
-
     branches: list[TaiwanArticleBranch] = []
     for index, (numbers, block) in enumerate(numbered):
-        if drop_paragraph and block.level == 0:
+        if block.level == 3 or (drop_paragraph and block.level == 0):
             continue
         # A block owns every later block of a deeper level.
         end = block.end
@@ -194,7 +259,38 @@ _TAIWAN_CITATION = re.compile(
     rf"(?:{_CITATION_SPACE}第{_CITATION_SPACE}(?P<item>{_CITATION_NUMBER})"
     rf"{_CITATION_SPACE}目)?"
 )
-_UNIT_ARTICLE = re.compile(r"(?P<article>[1-9]\d{0,3})(?:-(?P<sub>[1-9]\d{0,2}))?")
+# A citation that continues past what the grammar reads (第1目之1, a further
+# 第…項/款/目/條, a 之 suffix) names a different provision: reject it whole.
+_UNREAD_CONTINUATION = re.compile(
+    rf"{_CITATION_SPACE}(?:之|第{_CITATION_SPACE}{_CITATION_NUMBER}"
+    rf"{_CITATION_SPACE}[條項款目])"
+)
+# Citations listed together share the instrument named before the first one.
+_CITATION_JOIN = re.compile(r"[ \t　、，,及或與和暨]*")
+# The text before a chain may end only like this (after optional space).
+_NEUTRAL_PRECEDERS = frozenset("、，,;；:：（(「『。．.!?！？依按及或與")
+# Endings of an instrument name: a citation after one names another law.
+_INSTRUMENT_NAME_ENDINGS = (
+    "法",
+    "條例",
+    "辦法",
+    "規則",
+    "細則",
+    "標準",
+    "準則",
+    "通則",
+    "律",
+    "章程",
+    "要點",
+    "綱要",
+    "條文",
+)
+# `本法`/`本條例` … name the current instrument, by its document class.
+_CURRENT_INSTRUMENT = {
+    "statute": ("本法", "本條例", "本律", "本通則"),
+    "regulation": ("本辦法", "本細則", "本規則", "本標準", "本準則"),
+}
+_UNIT_ARTICLE = _ARTICLE_SEGMENT
 
 
 def _citation_number(text: str) -> int | None:
@@ -207,7 +303,9 @@ def _citation_number(text: str) -> int | None:
 def taiwan_unit_article(corpus_citation_path: str) -> tuple[int, int | None] | None:
     """The article a `tw/...` unit path names: `10-1` is 第10條之1."""
 
-    match = _UNIT_ARTICLE.fullmatch(corpus_citation_path.rstrip("/").rsplit("/", 1)[-1])
+    if not is_taiwan_article_path(corpus_citation_path):
+        return None
+    match = _UNIT_ARTICLE.fullmatch(corpus_citation_path.rsplit("/", 1)[-1])
     if match is None:
         return None
     sub = match.group("sub")
@@ -220,7 +318,8 @@ class TaiwanCitation:
 
     `levels` names the cited levels in order (`("項", "款")`); `numbers` holds
     their numbers. A citation that names the article only, skips a level
-    (第N條第K項第I目) or names another article is not returned.
+    (第N條第K項第I目), continues past the grammar, names another article, or
+    follows another instrument's name is not returned.
     """
 
     levels: tuple[str, ...]
@@ -234,16 +333,43 @@ _ALLOWED_LEVELS = frozenset(
 )
 
 
+def _names_current_instrument(prefix: str, document_class: str) -> bool:
+    """The text before a citation chain leaves the instrument as this unit's."""
+
+    stripped = prefix.rstrip(" \t　")
+    if stripped.endswith(_CURRENT_INSTRUMENT.get(document_class, ())):
+        return True
+    if stripped.endswith(_INSTRUMENT_NAME_ENDINGS):
+        return False
+    if not stripped:
+        return True
+    return len(stripped) < len(prefix) or stripped[-1] in _NEUTRAL_PRECEDERS
+
+
 def taiwan_article_citations(
     text: str, corpus_citation_path: str
 ) -> tuple[TaiwanCitation, ...]:
     """Chinese-form citations in `text` of the article `corpus_citation_path`."""
 
     article = taiwan_unit_article(corpus_citation_path)
-    if article is None:
+    if article is None or not isinstance(text, str):
         return ()
+    document_class = corpus_citation_path.split("/", 2)[1]
     citations: list[TaiwanCitation] = []
+    chain_start = 0
+    previous_end: int | None = None
     for match in _TAIWAN_CITATION.finditer(text):
+        joined = (
+            previous_end is not None
+            and _CITATION_JOIN.fullmatch(text, previous_end, match.start()) is not None
+        )
+        if not joined:
+            chain_start = match.start()
+        previous_end = match.end()
+        if not _names_current_instrument(text[:chain_start], document_class):
+            continue
+        if _UNREAD_CONTINUATION.match(text, match.end()):
+            continue
         cited_article = _citation_number(match.group("article"))
         cited_sub = _citation_number(match.group("sub")) if match.group("sub") else None
         if (cited_article, cited_sub) != article:

@@ -36,6 +36,10 @@ SOURCE = (
 )
 
 
+def _normalized(text: str) -> str:
+    return " ".join(text.split())
+
+
 def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -88,7 +92,7 @@ def test_a_multi_paragraph_tw_unit_gets_the_checklist(tmp_path):
     # After the source text, beside the existing checklist slot.
     assert prompt.index("=== END SOURCE.TXT ===") < prompt.index(CHECKLIST_OPENING)
     checklist = _checklist(prompt)
-    assert "It finds 3 top-level branches" in checklist
+    assert "numbers this article's 3 unlabelled" in _normalized(checklist)
     rows = [line for line in checklist.splitlines() if line.lstrip().startswith("- `")]
     assert rows == [
         "  - `tw/statute/j0040051/10-1(1)` or `第10條之1第1項` (第1項): "
@@ -103,7 +107,7 @@ def test_a_multi_paragraph_tw_unit_gets_the_checklist(tmp_path):
         "前二項投資抵減之申請程序之辦法，由中央主管機關會同財政部定之。",
     ]
     assert (
-        "`source: tw/statute/j0040051/10-1(1), tw/statute/j0040051/10-1(2)`"
+        "`source: tw/statute/j0040051/10-1(1), tw/statute/j0040051/10-1(3)`"
         in checklist
     )
     assert "Do not write a `module.deferred_outputs` entry for them" in checklist
@@ -124,7 +128,7 @@ def test_listed_citations_round_trip_through_the_validator_reader(tmp_path):
     example = re.search(r"`source: ([^`]+)`", checklist).group(1)
     assert sc._paths_from_source_reference(
         example, corpus_citation_path=UNIT, list_continuations=True
-    ) == {("1",), ("2",)}
+    ) == {("1",), ("3",)}
     # The forms the checklist warns against do not cite paragraph 2.
     for wrong in (f"{UNIT}(1), (2)", "第2項", "前項", "第10條第2項"):
         assert ("2",) not in sc._paths_from_source_reference(
@@ -181,12 +185,12 @@ def test_the_checklist_reads_the_stripped_body(tmp_path):
     padded = "\n\n" + SOURCE + "\n\n"
     checklist = _checklist(_prompt(tmp_path, source_text=padded))
 
-    assert "It finds 3 top-level branches" in checklist
+    assert "numbers this article's 3 unlabelled" in _normalized(checklist)
     assert "`tw/statute/j0040051/10-1(3)` or `第10條之1第3項` (第3項)" in checklist
 
 
 def test_a_one_paragraph_article_lists_its_subparagraphs(tmp_path):
-    source = "有下列情形之一者，不適用之：\n一、甲。\n二、乙。"
+    source = "有下列情形之一者，不適用之：\n\n一、甲。\n\n二、乙。"
     checklist = _checklist(_prompt(tmp_path, source_text=source))
 
     assert (
@@ -304,6 +308,26 @@ def test_chinese_citations_of_another_article_cover_nothing():
 
     assert any("10-1(2) [第2項]" in finding for finding in findings)
     assert any("10-1(1)(1) [第1項第1款]" in finding for finding in findings)
+
+
+def test_chinese_citations_of_another_law_cover_nothing():
+    # Review finding: prefix every Chinese citation with another law's name.
+    module = _MODULE.format(
+        rate_source="所得稅法第10條之1第1項第1款、第10條之1第3項",
+        three_year_source="所得稅法第10條之1第1項第2款",
+        definition_source="所得稅法第10條之1第2項",
+        credit_source="所得稅法第10條之1第1項；同法第十條之一第二項",
+    )
+
+    findings = _structure_findings(module)
+
+    for level in (
+        "(1)(1) [第1項第1款]",
+        "(1)(2) [第1項第2款]",
+        "(2) [第2項]",
+        "(3) [第3項]",
+    ):
+        assert any(f"10-1{level}" in finding for finding in findings), level
 
 
 def test_chinese_citations_alone_can_cover_every_paragraph():
