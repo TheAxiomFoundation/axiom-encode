@@ -658,7 +658,7 @@ def test_a_restriction_in_a_cited_unit_supports_else_zero(excerpt, flagged):
         RESTRICTION_UNIT: RESTRICTION,
     }
     payload = _module(
-        "if household_participates: snap_allotment else: 0",
+        "if household_participation_permitted: snap_allotment else: 0",
         [_atom(excerpt, citation=RESTRICTION_UNIT, kind="condition")],
     )
     payload["module"]["source_verification"]["corpus_citation_path"] = own
@@ -669,7 +669,7 @@ def test_the_restriction_is_not_admissible_without_a_relation_or_word():
     texts = {**TEXTS, RESTRICTION_UNIT: RESTRICTION}
     # 273.10 neither imports nor cites 7 USC 2014.
     payload = _module(
-        "if household_participates: snap_allotment else: 0",
+        "if household_participation_permitted: snap_allotment else: 0",
         [_atom(STATED), _atom(RESTRICTION, citation=RESTRICTION_UNIT)],
     )
     assert DEFAULT in _checks(payload, texts)
@@ -855,7 +855,7 @@ def test_a_parameter_equal_to_zero_is_a_zero_floor():
 def test_negation_window_is_bounded_to_its_clause():
     assert (
         S.stating_phrase(
-            "constant-cap", ["no tax is due, up to $500 is allowed"], bound=500
+            "constant-cap", ["no tax is due; up to $500 is allowed"], bound=500
         )
         == "up to"
     )
@@ -866,19 +866,26 @@ def test_negation_window_is_bounded_to_its_clause():
 
 
 @pytest.mark.parametrize(
-    ("name", "dtype", "demanded"),
+    ("name", "dtype", "formula", "demanded"),
     [
-        ("taxable_income", "Money", True),
-        ("state_taxable_income", "Money", True),
-        ("snap_benefit_amount", "Money", True),
-        ("household_size", "Integer", False),
-        ("snap_benefit_flag", "Judgment", False),
+        ("taxable_income", "Money", "max(0, a - b)", True),
+        ("state_taxable_income", "Money", "max(0, a - b)", True),
+        (
+            "snap_benefit_amount",
+            "Money",
+            "max(0, maximum_allotment - net_income * 0.3)",
+            True,
+        ),
+        # Review r2 item 2: the validator accepts `allowance = balance`.
+        ("allowance", "Money", "max(0, balance)", False),
+        ("household_size", "Integer", "max(0, a - b)", False),
+        ("snap_benefit_flag", "Judgment", "max(0, a - b)", False),
     ],
 )
 def test_floors_a_validator_demands_are_reported_never_refused(
-    monkeypatch, name, dtype, demanded
+    monkeypatch, name, dtype, formula, demanded
 ):
-    payload = _module("max(0, a - b)", [_atom(STATED)], name=name)
+    payload = _module(formula, [_atom(STATED)], name=name)
     payload["rules"][0]["dtype"] = dtype
     findings = [
         i
@@ -961,5 +968,224 @@ def test_each_joined_fragment_needs_four_words_or_a_number():
     assert S.excerpt_is_long_enough(
         "Subtract the standard deduction ... the net monthly income"
     )
-    assert not S.excerpt_is_long_enough("Subtract it ... the net income")
+    assert not S.excerpt_is_long_enough(
+        "Subtract it ... the net income", contiguous=False
+    )
+    assert S.excerpt_is_long_enough("The allowance is $50; payable monthly.")
     assert S.excerpt_is_long_enough("one $209 ... two $223")
+
+
+def test_only_the_outer_taxable_income_floor_is_demanded():
+    payload = _module(
+        "max(0, income + max(0, deduction))", [_atom(STATED)], name="taxable_income"
+    )
+    fields = sorted(
+        str(i.subject.field)
+        for i in S.find_source_statement_issues(payload, source_texts=TEXTS)
+        if i.check == FLOOR
+    )
+    assert fields == ["None", S.DEMANDED_FLOOR_FIELD]
+
+
+def test_every_branch_default_is_examined():
+    # Review r2 item 1: a supported first branch hid the second.
+    sentence = (
+        "Only households that are eligible receive the travel allowance. "
+        "The reimbursement equals the charge."
+    )
+    for formula in (
+        "(if household_eligible: amount else: 0) + (if administrator_approves: charge else: 0)",
+        "(if administrator_approves: charge else: 0) + (if household_eligible: amount else: 0)",
+    ):
+        findings = [
+            i
+            for i in S.find_source_statement_issues(
+                _module(formula, [_atom(sentence)]), source_texts=_texts_with(sentence)
+            )
+            if i.check == DEFAULT
+        ]
+        assert len(findings) == 1 and "administrator_approves" in str(findings[0])
+
+
+def test_every_version_is_examined():
+    payload = _module("min(amount, 500)", [_atom(NOT_EXCEED)])
+    payload["rules"][0]["versions"].append(
+        {"effective_from": "2026-10-01", "formula": "min(amount, 500)"}
+    )
+    findings = [
+        i
+        for i in S.find_source_statement_issues(payload, source_texts=TEXTS)
+        if i.check == FLOOR
+    ]
+    assert [str(i).split("versions[")[1][:1] for i in findings] == ["1"]
+
+
+BOUND_PROBES = [
+    # Review r2 item 3.
+    ("min(income, 500)", "The deduction shall not exceed $400.", True),
+    ("min(income, ceiling)", "The deduction shall not exceed $400.", True),
+    ("min(income, ceiling)", "The deduction shall not exceed $500.", False),
+    ("max(income, 500, 1000)", "The allowance may never fall below $500.", True),
+    ("max(income, 500, 1000)", "The allowance may never fall below $1,000.", False),
+    ("min(income, 1000, 500)", "The allowance may never exceed $1000.", True),
+    ("min(rate, 0.125)", "The rate shall not exceed 0.12.", True),
+    ("min(rate, 0.125)", "The rate shall not exceed 0.125.", False),
+    ("min(rate, 0.5)", "The rate shall not exceed 50 percent.", False),
+    ("min(rate, 0.075)", "The rate shall not exceed 7.5%.", False),
+    ("min(amount, 12.5)", "The fee shall not exceed $12.50.", False),
+]
+
+
+@pytest.mark.parametrize(("formula", "sentence", "flagged"), BOUND_PROBES)
+def test_review_r2_numeric_bounds(formula, sentence, flagged):
+    ceiling = {"name": "ceiling", "kind": "parameter", "versions": [{"formula": "500"}]}
+    payload = _module(formula, [_atom(sentence)], extra_rules=[ceiling])
+    assert (FLOOR in _checks(payload, _texts_with(sentence))) is flagged
+
+
+WORDING_PROBES = [
+    # Review r2 item 4: (formula, sentence, flagged).
+    ("max(0, x)", "The resulting income may be below zero.", True),
+    ("max(0, x)", "The result shall not be below zero.", False),
+    ("min(amount, 50)", "Persons aged 50 or more shall receive the full amount.", True),
+    (
+        "min(amount, 500)",
+        "The amount shall not exceed, in any calendar month, $500.",
+        False,
+    ),
+    ("max(amount, 500)", "The amount shall be reduced below $500.", True),
+    ("max(amount, 500)", "The amount shall not be reduced below $500.", False),
+    (
+        "min(actual_expenses, scheduled_amount)",
+        "Of actual expenses and the scheduled amount, pay whichever amount is lower.",
+        False,
+    ),
+    (
+        "max(actual_expenses, scheduled_amount)",
+        "Of actual expenses and the scheduled amount, pay whichever amount is higher.",
+        False,
+    ),
+    (
+        "table[min(n, 8)]",
+        "Use the row for the household size; for sizes exceeding eight, use row eight.",
+        False,
+    ),
+    (
+        "table[max(n, 1)]",
+        "Use the row for the household size; for sizes below one, use row one.",
+        False,
+    ),
+    # Colorado 39-29-104: the first 625,000 tons are exempt.
+    (
+        "max(0, ore_tons - exemption_tons)",
+        "no tax provided for in this section shall be imposed on the first six hundred twenty-five thousand tons",
+        False,
+    ),
+    # Review r2 item 7: arithmetic forms of a zero floor.
+    ("(income + max(income, -income)) / 2", "The allowance shall equal income.", True),
+    (
+        "if income < 0: 0 * income else: income",
+        "The allowance shall equal income.",
+        True,
+    ),
+    ("if a <= b: a else: b", "The allowance shall equal income.", True),
+]
+
+
+@pytest.mark.parametrize(("formula", "sentence", "flagged"), WORDING_PROBES)
+def test_review_r2_wording(formula, sentence, flagged):
+    assert (
+        FLOOR in _checks(_module(formula, [_atom(sentence)]), _texts_with(sentence))
+    ) is flagged
+
+
+def test_a_lesser_or_equal_comparison_is_a_lesser_of():
+    parts = S.formula_parts("if a <= b: a else: b")
+    assert [c.kind for c in S.floor_constructs(parts, {})] == ["lesser-of"]
+    parts = S.formula_parts("if a >= b: b else: a")
+    assert [c.kind for c in S.floor_constructs(parts, {})] == ["lesser-of"]
+
+
+def test_a_zero_numerator_fallback_is_a_default():
+    sentence = "Each household shall receive the allowance."
+    payload = _module(
+        "if household_eligible: amount else: 0 / amount", [_atom(sentence)]
+    )
+    assert DEFAULT in _checks(payload, _texts_with(sentence))
+
+
+DEFAULT_LINK_PROBES = [
+    # Review r2 item 5.
+    (
+        "if household_age > 50: amount else: 0",
+        "No household shall be ineligible for the allowance on account of age.",
+        True,
+    ),
+    (
+        "if qualifies: 500 else: 0",
+        "A household with annual income below $10,000 shall receive $500. "
+        "In all other cases, the payment shall be zero.",
+        False,
+    ),
+]
+
+
+@pytest.mark.parametrize(("formula", "sentence", "flagged"), DEFAULT_LINK_PROBES)
+def test_review_r2_default_linkage(formula, sentence, flagged):
+    assert (
+        DEFAULT in _checks(_module(formula, [_atom(sentence)]), _texts_with(sentence))
+    ) is flagged
+
+
+def test_a_condition_alias_carries_its_definition_words():
+    qualifies = {
+        "name": "qualifies",
+        "kind": "derived",
+        "versions": [{"formula": "annual_income < 10000"}],
+    }
+    sentence = "A household with annual income below $10,000 is not eligible."
+    payload = _module(
+        "if qualifies: 500 else: 0", [_atom(sentence)], extra_rules=[qualifies]
+    )
+    assert DEFAULT not in _checks(payload, _texts_with(sentence))
+
+
+def test_a_generic_shared_word_does_not_link_a_restriction_to_an_age_gate():
+    texts = {**TEXTS, RESTRICTION_UNIT: RESTRICTION}
+    payload = _module(
+        "if household_age > 50: amount else: 0",
+        [_atom(STATED), _atom(RESTRICTION, citation=RESTRICTION_UNIT)],
+    )
+    payload["imports"] = ["us:statutes/7/2014"]
+    assert DEFAULT in _checks(payload, texts)
+
+
+@pytest.mark.parametrize(
+    ("excerpt", "ok"),
+    [
+        ("(1)", False),
+        ("(a) 1.", False),
+        ("$209", True),
+        ("5% FPL disregard", True),
+        ("Payment is prohibited.", False),
+    ],
+)
+def test_numbering_is_not_a_number(excerpt, ok):
+    assert S.excerpt_is_long_enough(excerpt) is ok
+
+
+def test_reports_carry_a_reviewer_question():
+    payload = _module("max(0, a - b)", [_atom(STATED)])
+    issues = S.find_source_statement_issues(payload, source_texts=TEXTS)
+    records, _ = S.bounded_report(issues)
+    by_check = {record["check"]: record for record in records}
+    question = by_check[FLOOR]["reviewer_question"]
+    assert question["schema"] == "axiom-encode/stating-text-question/v1"
+    assert question["construct"] == "max(0, a - b)"
+    assert "yes or no" in question["question"]
+    assert "reviewer_question" not in by_check.get(EXCERPT, {"x": 1})
+
+
+def test_a_zero_numerator_folds_inside_a_conditional_bound():
+    parts = S.formula_parts("if x < 0: 0 / x else: x")
+    assert [c.kind for c in S.floor_constructs(parts, {})] == ["zero-floor"]

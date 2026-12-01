@@ -53,10 +53,12 @@ jurisdictions), so a module in another language finds no stating phrase.
 from __future__ import annotations
 
 import ast
+import copy
 import json
 import re
 import unicodedata
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any, Final, Iterable, Iterator, Mapping
 
 import yaml
@@ -427,7 +429,58 @@ def _clamp_call(node: ast.AST) -> _Bound | None:
     return None
 
 
+class _Fold(ast.NodeTransformer):
+    """Elementary arithmetic folds: ``0 * x`` and ``0 / x`` are ``0``,
+    ``x + 0``, ``x - 0``, ``x * 1`` and ``x / 1`` are ``x``; numbers are
+    floats, so ``0`` and ``0.0`` compare equal."""
+
+    def visit_Constant(self, node: ast.Constant) -> ast.AST:
+        if isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+            return ast.copy_location(ast.Constant(float(node.value)), node)
+        return node
+
+    def visit_BinOp(self, node: ast.BinOp) -> ast.AST:
+        self.generic_visit(node)
+        left, right = _literal_number(node.left), _literal_number(node.right)
+        zero = ast.copy_location(ast.Constant(0.0), node)
+        if isinstance(node.op, ast.Mult):
+            if left == 0 or right == 0:
+                return zero
+            if left == 1:
+                return node.right
+            if right == 1:
+                return node.left
+        if isinstance(node.op, (ast.Div, ast.FloorDiv)):
+            if left == 0:
+                return zero
+            if right == 1:
+                return node.left
+        if isinstance(node.op, ast.Add):
+            if left == 0:
+                return node.right
+            if right == 0:
+                return node.left
+        if isinstance(node.op, ast.Sub) and right == 0:
+            return node.left
+        return node
+
+
+def _normalize(node: ast.AST | None) -> ast.AST | None:
+    if node is None:
+        return None
+    return _Fold().visit(copy.deepcopy(node))
+
+
+def _same(first: ast.AST | None, second: ast.AST | None) -> bool:
+    return (
+        first is not None
+        and second is not None
+        and ast.dump(_normalize(first)) == ast.dump(_normalize(second))  # type: ignore[arg-type]
+    )
+
+
 def _negated(value: ast.AST) -> ast.AST | None:
+    value = _normalize(value)  # type: ignore[assignment]
     if isinstance(value, ast.UnaryOp) and isinstance(value.op, ast.USub):
         return value.operand
     if (
@@ -441,42 +494,81 @@ def _negated(value: ast.AST) -> ast.AST | None:
 
 def _is_absolute_value(bound: _Bound) -> bool:
     """``max(X, -X)`` / ``max(X, 0 - X)``: an absolute value, not a bound."""
+    return _absolute_value_operand(bound) is not None
+
+
+def _absolute_value_operand(bound: _Bound) -> ast.AST | None:
     if bound.function != "max" or len(bound.operands) != 2:
-        return False
+        return None
     first, second = bound.operands
-    return any(
-        inner is not None and ast.dump(inner) == ast.dump(other)
-        for inner, other in ((_negated(second), first), (_negated(first), second))
-    )
+    for inner, other in ((_negated(second), first), (_negated(first), second)):
+        if _same(inner, other):
+            return other
+    return None
+
+
+def _halved_absolute_floor(node: ast.AST) -> bool:
+    """``(X + max(X, -X)) / 2`` (or ``* 0.5``) is ``max(0, X)``."""
+    if not isinstance(node, ast.BinOp):
+        return False
+    if isinstance(node.op, ast.Div) and _literal_number(node.right) == 2:
+        total = node.left
+    elif isinstance(node.op, ast.Mult) and _literal_number(node.right) == 0.5:
+        total = node.left
+    elif isinstance(node.op, ast.Mult) and _literal_number(node.left) == 0.5:
+        total = node.right
+    else:
+        return False
+    if not (isinstance(total, ast.BinOp) and isinstance(total.op, ast.Add)):
+        return False
+    for call, other in ((total.left, total.right), (total.right, total.left)):
+        bound = _clamp_call(call)
+        if bound is not None and _same(_absolute_value_operand(bound), other):
+            return True
+    return False
+
+
+def _numeric_operands(
+    bound: _Bound, constants: Mapping[str, float]
+) -> tuple[list[float], bool]:
+    """Known numeric operand values, and whether any operand is a constant."""
+    values: list[float] = []
+    has_constant = False
+    for operand in bound.operands:
+        value = _number(_normalize(operand), constants)
+        if value is None:
+            continue
+        has_constant = True
+        if value == value:  # not NaN (a parameter of unknown value)
+            values.append(value)
+    return values, has_constant
 
 
 def _classify(bound: _Bound, constants: Mapping[str, float]) -> Construct:
-    if bound.function == "max" and any(_is_zero(o, constants) for o in bound.operands):
+    """Classify by the effective bound: the least numeric operand of a
+    ``min`` and the greatest of a ``max`` (parameters at their values)."""
+    values, has_constant = _numeric_operands(bound, constants)
+    effective = (
+        (min(values) if bound.function == "min" else max(values)) if values else None
+    )
+    if bound.function == "max" and effective == 0:
         return Construct(CONSTRUCT_ZERO_FLOOR, bound.text)
-    literal = next(
-        (
-            value
-            for operand in bound.operands
-            if (value := _literal_number(operand)) is not None
-        ),
-        None,
-    )
-    has_constant = literal is not None or any(
-        isinstance(operand, ast.Name) and operand.id in constants
-        for operand in bound.operands
-    )
     if bound.function == "min":
         kind = CONSTRUCT_CONSTANT_CAP if has_constant else CONSTRUCT_LESSER_OF
     else:
         kind = CONSTRUCT_CONSTANT_FLOOR if has_constant else CONSTRUCT_GREATER_OF
-    return Construct(kind, bound.text, literal)
+    return Construct(kind, bound.text, effective)
 
 
 _COMPARISONS: Final = {ast.Lt: "lt", ast.LtE: "lt", ast.Gt: "gt", ast.GtE: "gt"}
 
 
 def _conditional_bound(node: Any) -> _Bound | None:
-    """``if a < b: a else: b`` is ``min(a, b)``; ``if a > b: a else: b`` max."""
+    """``if a < b: a else: b`` is ``min(a, b)``; ``if a > b: a else: b`` max.
+
+    Operands and branches are compared after elementary folds, so
+    ``if x < 0: 0 * x else: x`` is ``max(x, 0)``.
+    """
     if node.kind != "if" or len(node.selectors) != 1 or len(node.choices) != 2:
         return None
     test = sc._parse_formula_expression(node.selectors[0])
@@ -490,25 +582,34 @@ def _conditional_bound(node: Any) -> _Bound | None:
     ):
         return None
     left, right = test.left, test.comparators[0]
-    pair = {ast.dump(left), ast.dump(right)}
-    if {ast.dump(then), ast.dump(other)} != pair or len(pair) != 2:
+    if _same(left, right):
         return None
-    takes_left = ast.dump(then) == ast.dump(left)
+    if _same(then, left) and _same(other, right):
+        takes_left = True
+    elif _same(then, right) and _same(other, left):
+        takes_left = False
+    else:
+        return None
     smaller = (_COMPARISONS[type(test.ops[0])] == "lt") == takes_left
     text = f"if {node.selectors[0].strip()}: {node.choices[0].strip()} else: "
     text += node.choices[1].strip()
-    return _Bound("min" if smaller else "max", (left, right), text)
+    return _Bound(
+        "min" if smaller else "max",
+        (_normalize(left), _normalize(right)),  # type: ignore[arg-type]
+        text,
+    )
 
 
 def floor_constructs(
     parts: FormulaParts, constants: Mapping[str, float] | Iterable[str]
 ) -> tuple[Construct, ...]:
-    """Each bound of the formula, classified.
+    """Each bound of the formula, classified, one per occurrence.
 
-    ``constants`` maps a same-module literal parameter to its value (an
-    iterable of names is read as parameters of unknown value). Each
-    ``min``/``max`` inside a subscript index is an index clamp of its own
-    direction; ``max(X, -X)`` is an absolute value and no construct.
+    ``constants`` maps a same-module parameter to its literal value (NaN when
+    unknown; an iterable of names is read as parameters of unknown value).
+    Each ``min``/``max`` inside a subscript index is an index clamp of its
+    own direction; ``max(X, -X)`` alone is an absolute value and no
+    construct, but ``(X + max(X, -X)) / 2`` is a zero floor.
     """
     values = _constant_values(constants)
     found: list[Construct] = []
@@ -522,21 +623,22 @@ def floor_constructs(
                 if bound is None or id(inner) in index_calls:
                     continue
                 index_calls.add(id(inner))
-                literal = next(
-                    (
-                        value
-                        for operand in bound.operands
-                        if (value := _literal_number(operand)) is not None
-                    ),
-                    None,
+                numbers, _ = _numeric_operands(bound, values)
+                effective = (
+                    (min(numbers) if bound.function == "min" else max(numbers))
+                    if numbers
+                    else None
                 )
                 kind = (
                     CONSTRUCT_INDEX_UPPER
                     if bound.function == "min"
                     else CONSTRUCT_INDEX_LOWER
                 )
-                found.append(Construct(kind, bound.text, literal))
+                found.append(Construct(kind, bound.text, effective))
         for node in ast.walk(expression):
+            if _halved_absolute_floor(node):
+                found.append(Construct(CONSTRUCT_ZERO_FLOOR, ast.unparse(node)))
+                continue
             bound = _clamp_call(node)
             if bound is None or id(node) in index_calls or _is_absolute_value(bound):
                 continue
@@ -582,7 +684,9 @@ def default_constructs(
             continue
         if _conditional_bound(node) is not None:
             continue  # an elementary bound, read by check 2
-        if _folds_to_empty_or_false(sc._parse_formula_expression(fallback), values):
+        if _folds_to_empty_or_false(
+            _normalize(sc._parse_formula_expression(fallback)), values
+        ):
             label = "else:" if kind == CONSTRUCT_ELSE_DEFAULT else "_ =>"
             found.append(
                 Construct(
@@ -599,23 +703,27 @@ def default_constructs(
 # --------------------------------------------------------------------------
 
 #: Phrases that state a bound, per construct and direction, for English
-#: text. Each list is closed: a construct passes only when one of its own
-#: phrases occurs in an admissible excerpt, no negator (:data:`NEGATORS`)
-#: precedes it in its clause, and (for a literal bound) the clause also
-#: prints that number. The phrases were chosen from the excerpts of the 2,690
-#: rules on rulespec-us main ``1aaae575`` whose formula has one of these
-#: constructs (1- to 4-word n-grams ranked by lift over all excerpts on main)
-#: and corrected by hand reads: wording that names a computation without a
-#: bound ("subtract", "minus", "difference", "reduced by", "balance") is on
-#: no list, and a cap phrase never supports a floor (nor the reverse).
+#: text. Each list is closed. A plain phrase states the bound only when no
+#: negator (:data:`NEGATORS`) precedes it within :data:`NEGATION_WINDOW`
+#: words of its clause ("at least", "up to"). A phrase marked ``!`` names
+#: the forbidden region and states the bound only as a prohibition, that is
+#: with such a negator before it ("shall not exceed", "may never fall below",
+#: "(but not below zero)"); "may be below zero" states nothing. For a known
+#: numeric bound the clause (a sentence part between ``.;:!?`` or a line end;
+#: commas and parentheses do not split it) must also print that number
+#: exactly, in figures, with thousands separators, as a small number word,
+#: or as a percentage. The phrases were chosen from the excerpts of the
+#: 2,690 rules on rulespec-us main ``1aaae575`` whose formula has one of these
+#: constructs (n-grams ranked by lift over all excerpts on main) and corrected
+#: by hand reads. Wording that names a computation without a bound
+#: ("subtract", "minus", "difference", "reduced by", "balance") is on no
+#: list, and a cap phrase never supports a floor (nor the reverse). These are
+#: lexical tests: they do not decide what a sentence means.
 _EN_CAP: Final = (
-    "not to exceed",
-    "not exceed",
-    "not exceeding",
-    "never exceed",
-    "no more than",
-    "not more than",
-    "not greater than",
+    "!exceed",
+    "!exceeding",
+    "!more than",
+    "!greater than",
     "up to",
     "a maximum of",
     "maximum of",
@@ -625,24 +733,15 @@ _EN_CAP: Final = (
     "capped at",
     "cap of",
     "at most",
-    "in no event exceed",
-    "or more",
-    "and over",
-    "or over",
-    "and above",
+    "the first",
 )
 _EN_FLOOR: Final = (
-    "not less than",
-    "no less than",
-    "not be less than",
+    "!below",
+    "!less than",
     "at least",
     "a minimum of",
     "minimum of",
     "minimum",
-    "never fall below",
-    "not fall below",
-    "not below",
-    "reduced below",
 )
 _EN_LESSER_OF: Final = (
     "lesser of",
@@ -655,13 +754,13 @@ _EN_LESSER_OF: Final = (
     "whichever is smaller",
     "whichever is smallest",
     "amount is smallest",
+    "amount is lower",
+    "amount is less",
     "whichever is earlier",
     "if earlier",
-    "not exceed the",
-    "not to exceed the",
-    "not exceeding the",
-    "no more than the",
-    "not more than the",
+    "!exceed the",
+    "!exceeding the",
+    "!more than the",
     "limited to the",
     "up to the",
 )
@@ -676,10 +775,12 @@ _EN_GREATER_OF: Final = (
     "whichever is higher",
     "whichever is largest",
     "amount is largest",
+    "amount is higher",
+    "amount is greater",
     "whichever is later",
     "if later",
-    "not less than the",
-    "no less than the",
+    "!less than the",
+    "!below the",
     "at least the",
 )
 _EN_NONNEGATIVE: Final = (
@@ -690,21 +791,20 @@ _EN_NONNEGATIVE: Final = (
     "if any",
     "to the extent that",
     "remainder",
-    "below zero",
-    "less than zero",
-    "to zero",
-    "below $0",
-    "less than $0",
-    "to $0",
+    "the first",
+    "reduced to zero",
     "zero or less",
     "enter -0-",
     "nonnegative",
     "non-negative",
-    "cannot be negative",
-    "not be negative",
     "greater of zero",
     "greater of 0",
     "greater of $0",
+    "!below zero",
+    "!less than zero",
+    "!below $0",
+    "!less than $0",
+    "!negative",
 )
 _EN_INDEX_UPPER: Final = (
     "or more",
@@ -714,18 +814,20 @@ _EN_INDEX_UPPER: Final = (
     "or larger",
     "or any larger",
     "or greater",
+    "exceeding",
     "lesser of",
     "maximum of",
     "up to",
-    "not to exceed",
+    "!exceed",
 )
 _EN_INDEX_LOWER: Final = (
     "at least",
-    "not less than",
     "or fewer",
     "or less",
+    "below",
     "minimum",
     "greater of",
+    "!less than",
 )
 _EN_DEFAULT: Final = (
     "not eligible",
@@ -797,6 +899,18 @@ _EN_DEFAULT: Final = (
     "only persons",
 )
 
+#: A sentence that names the other cases explicitly ("In all other cases,
+#: the payment shall be zero.") links its outcome to the fallback branch
+#: without a shared word.
+_EN_OTHER_CASES: Final = (
+    "in all other cases",
+    "in any other case",
+    "in other cases",
+    "otherwise",
+    "every other",
+    "all other",
+)
+
 #: Allow-lists per language. Only English text exists in the corpus the
 #: checks were built against; a module in another language finds no phrase.
 STATING_PHRASES: Final[Mapping[str, Mapping[str, tuple[str, ...]]]] = {
@@ -815,17 +929,12 @@ STATING_PHRASES: Final[Mapping[str, Mapping[str, tuple[str, ...]]]] = {
     },
 }
 
-#: Words that negate a bound phrase when they precede it in its clause,
-#: within :data:`NEGATION_WINDOW` words ("does not have a maximum of").
+#: Words that negate the phrase after them within :data:`NEGATION_WINDOW`
+#: words of its clause.
 NEGATORS: Final = frozenset(
     {"not", "no", "never", "without", "nor", "neither", "cannot", "none"}
 )
 NEGATION_WINDOW: Final = 4
-#: Constructs whose phrases are themselves negative outcomes: no negation
-#: window applies to them.
-_NEGATIVE_OUTCOME_CONSTRUCTS: Final = frozenset(
-    {CONSTRUCT_ELSE_DEFAULT, CONSTRUCT_MATCH_DEFAULT}
-)
 
 _TYPOGRAPHIC: Final = str.maketrans(
     {
@@ -856,15 +965,19 @@ def _phrase_pattern(phrase: str) -> re.Pattern[str]:
 
 _PHRASE_PATTERNS: Final = {
     language: {
-        construct: tuple((phrase, _phrase_pattern(phrase)) for phrase in phrases)
+        construct: tuple(
+            (phrase, phrase.startswith("!"), _phrase_pattern(phrase.lstrip("!")))
+            for phrase in phrases
+        )
         for construct, phrases in lists.items()
     }
     for language, lists in STATING_PHRASES.items()
 }
+_OTHER_CASES_PATTERNS: Final = tuple(_phrase_pattern(p) for p in _EN_OTHER_CASES)
 
-# A clause ends at sentence or clause punctuation (not a decimal point or a
-# thousands separator) or a line end.
-_CLAUSE_SPLIT = re.compile(r"(?<!\d)[.](?!\d)|[;:!?\n]|(?<=\D),|,(?=\D)")
+# A clause ends at sentence punctuation (not a decimal point), a semicolon,
+# a colon or a line end. Commas and parentheses do not end it.
+_CLAUSE_SPLIT = re.compile(r"(?<!\d)[.](?!\d)|[;:!?\n]")
 _SMALL_NUMBER_WORDS: Final = (
     "zero one two three four five six seven eight nine ten eleven twelve "
     "thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"
@@ -875,28 +988,43 @@ def _clauses(text: str) -> list[str]:
     return [part.strip() for part in _CLAUSE_SPLIT.split(text) if part.strip()]
 
 
-def _sentences(text: str) -> list[str]:
-    return [
-        part.strip()
-        for part in re.split(r"(?<!\d)[.](?!\d)|[;!?\n]", text)
-        if part.strip()
-    ]
-
-
-def _prints_number(clause: str, value: float) -> bool:
-    if value != value:  # NaN: an unknown parameter value
-        return True
-    if value == int(value):
-        whole = int(value)
-        forms = {str(whole), f"{whole:,}"}
+def _number_forms(value: float) -> set[str]:
+    """Exact printed forms of ``value``: no rounding."""
+    exact = Decimal(repr(value)).normalize()
+    forms: set[str] = set()
+    if exact == exact.to_integral_value():
+        whole = int(exact)
+        forms.update({str(whole), f"{whole:,}", f"{whole:,}.00", f"{whole}.00"})
         if 0 <= whole < len(_SMALL_NUMBER_WORDS):
             forms.add(_SMALL_NUMBER_WORDS[whole])
     else:
-        forms = {f"{value:g}", f"{value:,.2f}"}
-    return any(
-        re.search(r"(?<![\w.])\$?" + re.escape(form) + r"(?![\w]|[.,]\d)", clause)
-        for form in forms
-    )
+        plain = format(exact, "f")
+        forms.add(plain)
+        if exact.as_tuple().exponent == -1:
+            forms.add(plain + "0")  # 12.5 printed as 12.50
+    return forms
+
+
+def _prints_number(clause: str, value: float) -> bool:
+    if value != value:  # NaN: a parameter of unknown value
+        return True
+    figure = r"(?<![\w.,])\$?{}(?![\w]|[.,]\d)"
+    if any(
+        re.search(figure.format(re.escape(form)), clause)
+        for form in _number_forms(value)
+    ):
+        return True
+    if 0 < value < 1:  # a rate may be printed as a percentage
+        percent = Decimal(repr(value)) * 100
+        for form in _number_forms(float(percent)):
+            if re.search(
+                r"(?<![\w.,])"
+                + re.escape(form)
+                + r"\s*(?:%|percent\b|per\s*cent\b|per\s+centum\b)",
+                clause,
+            ):
+                return True
+    return False
 
 
 def _negated_before(clause: str, start: int) -> bool:
@@ -904,6 +1032,18 @@ def _negated_before(clause: str, start: int) -> bool:
     return any(
         word in NEGATORS or word.endswith("n't") for word in words[-NEGATION_WINDOW:]
     )
+
+
+def _phrase_states(
+    pattern: re.Pattern[str], prohibition: bool, clause: str, bound: float | None
+) -> bool:
+    for match in pattern.finditer(clause):
+        if _negated_before(clause, match.start()) != prohibition:
+            continue
+        if bound is not None and not _prints_number(clause, bound):
+            continue
+        return True
+    return False
 
 
 def stating_phrase(
@@ -914,27 +1054,40 @@ def stating_phrase(
 ) -> str | None:
     """The first allow-listed phrase of ``construct`` that states it.
 
-    The phrase must occur in a clause of an excerpt with no negator before it
-    in that clause (except for negative-outcome constructs) and, when the
-    construct has a literal ``bound``, with that number in the same clause.
-    The number may sit in the clause's own sentence for a cap or floor
-    phrase that ends its clause ("limited to $500").
+    A plain phrase must not be negated in its clause, a ``!`` phrase must be
+    (a prohibition), and a known ``bound`` must be printed in the same
+    clause.
     """
     texts = [_normalized_wording(excerpt) for excerpt in excerpts]
     for lists in _PHRASE_PATTERNS.values():
-        for phrase, pattern in lists.get(construct, ()):
+        for phrase, prohibition, pattern in lists.get(construct, ()):
             for text in texts:
-                for sentence in _sentences(text):
-                    for clause in _clauses(sentence):
-                        for match in pattern.finditer(clause):
-                            if (
-                                construct not in _NEGATIVE_OUTCOME_CONSTRUCTS
-                                and _negated_before(clause, match.start())
-                            ):
-                                continue
-                            if bound is not None and not _prints_number(clause, bound):
-                                continue
-                            return phrase
+                for clause in _clauses(text):
+                    if _phrase_states(pattern, prohibition, clause, bound):
+                        return phrase.lstrip("!")
+    return None
+
+
+def default_is_stated(
+    construct: str, excerpts: Iterable[str], condition_tokens: frozenset[str]
+) -> str | None:
+    """A default phrase linked to the fallback, or ``None``.
+
+    Linked means: in a sentence that names the other cases ("in all other
+    cases", "otherwise"), or in an excerpt that shares a content word with
+    the condition (generic entity words do not count).
+    """
+    for excerpt in excerpts:
+        text = _normalized_wording(excerpt)
+        for sentence in re.split(r"(?<!\d)[.](?!\d)|[!?\n]", text):
+            if any(pattern.search(sentence) for pattern in _OTHER_CASES_PATTERNS):
+                phrase = stating_phrase(construct, [sentence])
+                if phrase:
+                    return phrase
+        if condition_tokens & _tokens(excerpt):
+            phrase = stating_phrase(construct, [excerpt])
+            if phrase:
+                return phrase
     return None
 
 
@@ -986,23 +1139,30 @@ def excerpt_is_verbatim(*, source_text: str, excerpt: str) -> bool:
 
 #: A short quote that prints a number with at most a unit or label ("$209",
 #: "5% FPL disregard", "6+ Members $299") is a table cell or amount and is
-#: exempt from :data:`MIN_EXCERPT_WORDS`.
+#: exempt from :data:`MIN_EXCERPT_WORDS`. A list or section label such as
+#: "(1)", "(a)" or "1." is numbering, not a number.
 _NUMBER_TOKEN = re.compile(r"\d")
+_NUMBERING = re.compile(r"\(\s*[0-9A-Za-z]{1,5}\s*\)|(?:^|\s)\d{1,3}[.)](?=\s|$)|§+")
 
 
 def _fragment_is_long_enough(fragment: str) -> bool:
     words = re.findall(r"\w+", fragment)
     return len(words) >= MIN_EXCERPT_WORDS or (
-        bool(words) and _NUMBER_TOKEN.search(fragment) is not None
+        bool(words) and _NUMBER_TOKEN.search(_NUMBERING.sub(" ", fragment)) is not None
     )
 
 
-def excerpt_is_long_enough(excerpt: str) -> bool:
-    """At least 4 words in the excerpt (or in each joined fragment), or a
-    number with its unit or label. No sentence shape is required: partial
-    quotes, table rows and computations state rules too."""
+def excerpt_is_long_enough(excerpt: str, *, contiguous: bool = True) -> bool:
+    """At least 4 words, or a number with its unit or label.
+
+    An excerpt that the source prints as one contiguous quotation is judged
+    whole ("The allowance is $50; payable monthly."); only an excerpt
+    authenticated fragment by fragment needs each fragment to qualify. No
+    sentence shape is required: partial quotes, table rows and computations
+    state rules too.
+    """
     fragments = excerpt_fragments(excerpt)
-    if len(fragments) > 1:
+    if not contiguous and len(fragments) > 1:
         return all(map(_fragment_is_long_enough, fragments))
     return _fragment_is_long_enough(excerpt)
 
@@ -1130,11 +1290,17 @@ def _rule_excerpts(
             continue
         resolved = None if source_texts is None else source_texts.get(citation_path)
         for _field, text in texts:
-            verbatim = source_texts is None or (
+            contiguous = source_texts is None or (
+                resolved is not None
+                and _source_contains_proof_evidence(
+                    source_text=resolved, evidence_text=text
+                )
+            )
+            verbatim = contiguous or (
                 resolved is not None
                 and excerpt_is_verbatim(source_text=resolved, excerpt=text)
             )
-            clause = excerpt_is_long_enough(text)
+            clause = excerpt_is_long_enough(text, contiguous=contiguous)
             excerpts.append(
                 _Excerpt(
                     citation_path,
@@ -1169,7 +1335,7 @@ _DEMANDED_DTYPES: Final = frozenset(
 
 
 def floor_is_demanded(rule: Mapping[str, Any]) -> bool:
-    """Whether the nonnegative-floor validator demands a floor for this rule."""
+    """Whether the nonnegative-floor validator applies to this rule at all."""
     from . import validator_pipeline as vp  # imported late: vp imports this module
 
     if str(rule.get("kind") or "").strip().lower() != "derived":
@@ -1181,6 +1347,63 @@ def floor_is_demanded(rule: Mapping[str, Any]) -> bool:
         vp._NONNEGATIVE_TAXABLE_INCOME_NAME_PATTERN.fullmatch(name)
         or vp._NONNEGATIVE_REDUCTION_AMOUNT_NAME_PATTERN.search(name)
     )
+
+
+def demanded_floors(rule: Mapping[str, Any], formula: str) -> frozenset[str]:
+    """The zero-floor calls (as ``ast.unparse`` text) the validator demands.
+
+    Mirrors ``find_nonnegative_amount_reduction_issues``: for a taxable
+    income output, the floor that is a whole result expression; for a
+    benefit-style output, a floor whose argument subtracts an
+    income/contribution/reduction from a maximum, and a floor of an income
+    base inside ``min``. Any other floor of such a rule is not demanded.
+    """
+    if not floor_is_demanded(rule):
+        return frozenset()
+    from . import validator_pipeline as vp
+
+    name = str(rule.get("name") or "").strip()
+    taxable = bool(vp._NONNEGATIVE_TAXABLE_INCOME_NAME_PATTERN.fullmatch(name))
+    demanded: set[str] = set()
+    for text in vp._formula_result_expressions(formula):
+        expression = sc._parse_formula_expression(text)
+        if expression is None:
+            continue
+        if taxable:
+            bound = _clamp_call(expression)
+            if bound is not None and _classify(bound, {}).kind == CONSTRUCT_ZERO_FLOOR:
+                demanded.add(bound.text)
+            continue
+        for node in ast.walk(expression):
+            bound = _clamp_call(node)
+            if bound is None or _classify(bound, {}).kind != CONSTRUCT_ZERO_FLOOR:
+                continue
+            arguments = [
+                ast.unparse(operand)
+                for operand in bound.operands
+                if _literal_number(operand) != 0
+            ]
+            if any(
+                vp._NONNEGATIVE_REDUCTION_FORMULA_PATTERN.search(argument)
+                for argument in arguments
+            ):
+                demanded.add(bound.text)
+        for node in ast.walk(expression):
+            outer = _clamp_call(node)
+            if outer is None or outer.function != "min":
+                continue
+            for operand in outer.operands:
+                inner = _clamp_call(operand)
+                if (
+                    inner is not None
+                    and _classify(inner, {}).kind == CONSTRUCT_ZERO_FLOOR
+                    and any(
+                        vp._INCOME_BASE_IDENTIFIER_PATTERN.fullmatch(ast.unparse(item))
+                        for item in inner.operands
+                    )
+                ):
+                    demanded.add(inner.text)
+    return frozenset(demanded)
 
 
 # --------------------------------------------------------------------------
@@ -1248,6 +1471,11 @@ def find_source_statement_issues(
                 if len(values) == 1 and None not in values
                 else float("nan")
             )
+    formulas_by_name = {
+        str(rule.get("name")): " ".join(formula for _, formula in _rule_formulas(rule))
+        for rule in rules
+        if isinstance(rule, Mapping) and rule.get("name")
+    }
     issues: list[ValidationIssue] = []
     for index, rule in enumerate(rules):
         if not isinstance(rule, Mapping):
@@ -1260,6 +1488,7 @@ def find_source_statement_issues(
                 units=units,
                 source_texts=source_texts,
                 constants=constants,
+                formulas_by_name=formulas_by_name,
             )
         )
     return issues
@@ -1273,7 +1502,9 @@ def _rule_issues(
     units: frozenset[str],
     source_texts: Mapping[str, str | None] | None,
     constants: Mapping[str, float],
+    formulas_by_name: Mapping[str, str] | None = None,
 ) -> Iterator[ValidationIssue]:
+    formulas_by_name = formulas_by_name or {}
     excerpts, path_only, imports = _rule_excerpts(rule, source_texts=source_texts)
     citation = unit or None
     formulas = _rule_formulas(rule)
@@ -1347,9 +1578,10 @@ def _rule_issues(
             )
     if not formulas:
         return
-    demanded = floor_is_demanded(rule)
-    seen: set[tuple[str, str]] = set()
+    # Every construct of every version is examined on its own: no
+    # deduplication across versions or across branches of one formula.
     for version, formula in formulas:
+        demanded = demanded_floors(rule, formula)
         admissible = [
             item
             for item in excerpts
@@ -1360,13 +1592,11 @@ def _rule_issues(
         stating = [item.text for item in admissible]
         parts = formula_parts(formula)
         for construct in floor_constructs(parts, constants):
-            key = (construct.kind, construct.text)
-            if key in seen:
-                continue
-            seen.add(key)
             if stating_phrase(construct.kind, stating, bound=construct.bound):
                 continue
-            is_demanded = demanded and construct.kind == CONSTRUCT_ZERO_FLOOR
+            is_demanded = (
+                construct.kind == CONSTRUCT_ZERO_FLOOR and construct.text in demanded
+            )
             yield ValidationIssue(
                 f"[proof:operator-support/floor-unstated] Rule `{name}` "
                 f"versions[{version}] has a {construct.kind} "
@@ -1389,23 +1619,17 @@ def _rule_issues(
                 evidence=_examined(admissible),
             )
         for construct in default_constructs(parts, constants):
-            key = (construct.kind, construct.text)
-            if key in seen:
-                continue
-            seen.add(key)
-            condition_tokens = _tokens(construct.condition_text)
-            relevant = [
-                text
-                for text in stating
-                if condition_tokens and (_tokens(text) & condition_tokens)
-            ]
-            if stating_phrase(construct.kind, relevant):
+            condition_tokens = _condition_tokens(
+                construct.condition_text, formulas_by_name
+            )
+            if default_is_stated(construct.kind, stating, condition_tokens):
                 continue
             yield ValidationIssue(
                 f"[proof:operator-support/default-unstated] Rule `{name}` "
-                f"versions[{version}] falls back to `{construct.text}` and no "
-                f"admissible excerpt on that formula that shares a word with "
-                f"the condition states that outcome. Excerpts examined: "
+                f"versions[{version}] falls back to `{construct.text}` "
+                f"(condition `{_quote(construct.condition_text, 100)}`) and no "
+                f"admissible excerpt on that formula states that outcome for "
+                f"the other cases. Excerpts examined: "
                 f"{_examined(admissible)}. Quote the sentence that states it; "
                 "if no sentence does, do not write the conditional (encode the "
                 "stated amount and the condition as separate rules).",
@@ -1415,6 +1639,44 @@ def _rule_issues(
                 found=construct.text[:400],
                 evidence=_examined(admissible),
             )
+
+
+#: Entity words that every condition shares with every sentence of a
+#: program; they link no population.
+_GENERIC_TOKENS: Final = frozenset(
+    {
+        "household",
+        "person",
+        "individual",
+        "member",
+        "taxpayer",
+        "applicant",
+        "recipient",
+        "unit",
+        "family",
+        "client",
+        "participant",
+        "au",
+        "eu",
+        "case",
+        "amount",
+    }
+)
+
+
+def _condition_tokens(
+    condition: str, formulas_by_name: Mapping[str, str]
+) -> frozenset[str]:
+    """Content tokens of a condition, with one level of same-module aliases.
+
+    A condition naming a rule of the module (``qualifies``) also carries the
+    words of that rule's formula (``annual_income < 10000``).
+    """
+    text = condition
+    for identifier in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", condition):
+        if identifier in formulas_by_name:
+            text += " " + _formula_identifiers(formulas_by_name[identifier])
+    return _tokens(text) - _GENERIC_TOKENS
 
 
 def partition_source_statement_issues(
@@ -1458,7 +1720,11 @@ def bounded_report(
     size = 2
     for issue in issues:
         record = issue_record(issue, gate="ci", message_limit=MAX_REPORT_MESSAGE_CHARS)
-        record_size = len(json.dumps(record, sort_keys=True).encode("utf-8")) + 1
+        question = reviewer_question(issue)
+        if question is not None:
+            record["reviewer_question"] = question
+        # Each record plus its ", " separator in a JSON list.
+        record_size = len(json.dumps(record, sort_keys=True).encode("utf-8")) + 2
         if len(records) >= MAX_REPORT_RECORDS or size + record_size > MAX_REPORT_BYTES:
             check_id = str(getattr(issue, "check", "") or "")
             truncated[check_id] = truncated.get(check_id, 0) + 1
@@ -1466,3 +1732,31 @@ def bounded_report(
         records.append(record)
         size += record_size
     return records, truncated
+
+
+def reviewer_question(issue: Any) -> dict[str, Any] | None:
+    """A floor or default finding as a yes/no question for a reviewer.
+
+    Data only: the lexical check does not decide meaning, so each finding of
+    checks 2 and 3 can be put to a reviewer as "does this quoted sentence
+    state this construct?". Nothing sends it yet.
+    """
+    check_id = getattr(issue, "check", None)
+    if check_id not in (CHECK_FLOOR_UNSTATED.id, CHECK_DEFAULT_UNSTATED.id):
+        return None
+    construct = str(getattr(issue, "found", "") or "")
+    subject = getattr(issue, "subject", None)
+    what = "bound" if check_id == CHECK_FLOOR_UNSTATED.id else "fallback outcome"
+    return {
+        "schema": "axiom-encode/stating-text-question/v1",
+        "check": check_id,
+        "rule": getattr(subject, "rule", None),
+        "citation": getattr(subject, "citation", None),
+        "construct": construct,
+        "quotes": str(getattr(issue, "evidence", "") or ""),
+        "question": (
+            f"Does any quoted sentence state the {what} `{construct}` for "
+            f"rule `{getattr(subject, 'rule', '')}`? Answer yes or no and "
+            "name the sentence."
+        ),
+    }
