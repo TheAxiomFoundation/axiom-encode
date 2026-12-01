@@ -493,9 +493,8 @@ def parameter_scope(legal_id: str) -> tuple[str, ...]:
 
 
 def _leaf_in_scope(leaf_path: str, scope: tuple[str, ...]) -> bool:
-    if leaf_path.startswith("gov.contrib."):
-        return False
-    return leaf_path.startswith(scope) if scope else False
+    # No scope names gov.contrib, so reform proposals are never compared.
+    return bool(scope) and leaf_path.startswith(scope)
 
 
 def _leaf_unit_class(leaf: ParameterLeaf) -> str | None:

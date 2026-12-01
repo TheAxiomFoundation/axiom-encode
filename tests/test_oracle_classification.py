@@ -182,6 +182,30 @@ def test_every_version_must_match(index) -> None:
     )
 
 
+def test_exact_match_beside_an_in_effect_match_is_not_proposed(
+    pe_tree: Path,
+) -> None:
+    # Another leaf already holds 0.075 on 2020-01-01 from an earlier date; it
+    # could be the real counterpart, so the exact match is not unique.
+    _write(pe_tree, "gov/states/dc/older.yaml", _leaf({"2019-01-01": 0.075}, "/1"))
+    index = oc.load_parameter_index(pe_tree)
+    rows = _classify(
+        DC, _module(_param("rate", [("2020-01-01", 0.075)], dtype="Rate")), index
+    )
+    assert rows["rate"]["class"] == "unclassified"
+    assert rows["rate"]["detail"]["exact_leaf_matches"] == 1
+    assert rows["rate"]["detail"]["in_effect_only_matches"] == 1
+
+
+def test_no_scope_reaches_contributed_reforms() -> None:
+    scopes = [subtree for _root, row in oc.FEDERAL_PARAMETER_SCOPES for subtree in row]
+    scopes += list(oc.parameter_scope("us-dc:x#y"))
+    assert scopes and not any(scope.startswith("gov.contrib") for scope in scopes)
+    assert all(scope.startswith("gov.") and scope.endswith(".") for scope in scopes)
+    assert oc.parameter_scope("us:policies/cbp/x#y") == ()
+    assert oc.parameter_scope("uk:x#y") == ()
+
+
 def test_two_matching_leaves_are_ambiguous(index) -> None:
     rows = _classify(
         "us-vt/policies/x.yaml",
