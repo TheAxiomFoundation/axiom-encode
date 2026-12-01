@@ -467,3 +467,93 @@ def test_a_numeral_followed_by_an_ideograph_is_paragraph_text(paragraph):
 
 def test_an_unbalanced_corner_quote_makes_the_reading_unproven():
     assert _paths(_doc("條文修正為：『甲應納稅。", "乙免稅。』。")) == []
+
+
+# --- Review round 5: label-like detection uses the Unicode numeric value ----
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        _doc("主文：", "一、甲。", "貮、乙。", "次項。"),
+        _doc("主文：", "一、甲。", "〢、乙。", "次項。"),
+        _doc("主文：", "一、甲：", "（一）子。", "（貮）丑。", "次項。"),
+    ],
+)
+def test_the_reviewers_unsupported_numerals_leave_the_reading_unproven(source):
+    # Independently: 項1 holds 款1 and an unsupported second item, so no
+    # paragraph number can be proven, and 第10條之1第2項 binds to nothing.
+    branches = sc.recognize_source_structure(source, corpus_citation_path=STATUTE)
+
+    assert branches == ()
+    assert (
+        sc._paths_from_source_reference(
+            "第10條之1第2項",
+            corpus_citation_path=STATUTE,
+            branches=branches,
+            list_continuations=True,
+        )
+        == set()
+    )
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        *(f"{numeral}、" for numeral in "壹貳參肆伍陸柒捌玖拾"),
+        "貮、",
+        "〡、",
+        "〢、",
+        "〣、",
+        "１、",
+        "١、",  # Arabic-Indic one
+        "٣.",
+        "①",
+        "⑴",
+        "⒈",
+        "Ⅰ、",
+        "Ⅰ",
+        "（壹）",
+        "（貮）",
+        "（１）",
+        "（Ⅱ）",
+        "〔一〕",
+        "廿、",
+        "萬、",
+    ],
+)
+def test_every_numeral_variant_is_label_like_and_unsupported(label):
+    block = f"{label}乙。"
+
+    assert sc_label_like(block)
+    assert _paths(_doc("主文：", "一、甲。", block, "次項。")) == []
+    assert _paths(_doc("主文。", block, "次項。")) == []
+
+
+@pytest.mark.parametrize(
+    "paragraph",
+    [
+        "一百十三年度以前之支出不適用之。",
+        "二人以上共同申請者，應推派代表。",
+        "三年內不得再申請。",
+        "兩年以上之計畫，得分期辦理。",
+        "十分之一之金額免稅。",
+        "廿日內補正之。",
+    ],
+)
+def test_a_numeral_run_followed_by_an_ideograph_stays_a_paragraph(paragraph):
+    assert not sc_label_like(paragraph)
+    assert _paths(_doc("甲。", paragraph)) == [("1",), ("2",)]
+
+
+def sc_label_like(block: str) -> bool:
+    from axiom_encode.taiwan_article_structure import _is_label_like
+
+    return _is_label_like(block)
+
+
+@pytest.mark.parametrize(
+    ("block", "expected"), [("一", True), ("（壹", True), ("", False)]
+)
+def test_label_detection_handles_a_block_that_ends_in_its_numeral(block, expected):
+    assert sc_label_like(block) is expected

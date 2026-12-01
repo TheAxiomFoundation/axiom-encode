@@ -84,22 +84,27 @@ _NUMERAL = re.compile(
     r"(?P<units>[一二三四五六七八九])?"
 )
 # Every block is first classified as label-like or not, positively on the
-# numeral: a block is label-like when it starts with an optional opening
-# bracket (Unicode Ps or Pi) and optional white space, then a numeral token,
-# then any character that is not a letter, digit or mark (any punctuation,
-# symbol, bracket or space, in any Unicode category P*, S* or Z*), or the end.
-# Every separator variant (`、`, `､`, `﹑`, `﹐`, `.`, `)` ...) is caught without
-# a list. A numeral followed by an ideograph (`一百十三年`) is text. An
-# enclosed numeral code point (`①`, `⑴`, `⒈`, `㈠`) is label-like on its own.
-# A label-like block must match one supported label exactly; otherwise the
-# whole reading is unproven. Only a block that is not label-like can be a 項.
-_LABEL_NUMERAL_CHARS = frozenset(
-    "一二三四五六七八九十百千零〇兩壹貳參叁肆伍陸柒捌玖拾佰仟"
-    "0123456789０１２３４５６７８９"
-)
-_ENCLOSED_NUMERALS = re.compile(
-    r"[\u2460-\u24ff\u2776-\u2793\u3220-\u3229\u3280-\u3289]"
-)
+# numeral, by Unicode property rather than a list. After an optional opening
+# bracket (Unicode Ps or Pi) and optional white space, a block is label-like
+# when its first character is a numeral that is not a letter (Unicode No or
+# Nl: `①`, `⑴`, `⒈`, `㈠`, `Ⅰ`, Suzhou `〢`), or when it starts with a run of
+# characters that have a Unicode numeric value (CJK numerals including the
+# financial forms `壹`, `貮`, digits of every script) followed by any
+# punctuation, symbol or space (Unicode P*, S*, Z*) or the end. So every
+# numeral variant and every separator variant is caught without a list. A
+# numeral run followed by an ideograph, letter or digit is text: `一百十三年`,
+# `二人以上`, `三年內` stay 項. A label-like block must match one supported
+# label exactly; otherwise the whole reading is unproven. Only a block that is
+# not label-like can be a 項.
+#
+# Python's Unicode database gives every CJK numeral a value (〇, 零, 十, 百,
+# 千, 萬, 万, 億, 兩, 两, 廿, 卅, 卌 included); the set below only keeps them
+# label numerals should a database without Unihan values be used.
+_CJK_NUMERALS = frozenset("〇零一二三四五六七八九十百千萬万億兩两廿卅卌")
+
+
+def _is_numeral(char: str) -> bool:
+    return char in _CJK_NUMERALS or unicodedata.numeric(char, None) is not None
 
 
 def _is_label_like(block: str) -> bool:
@@ -108,13 +113,13 @@ def _is_label_like(block: str) -> bool:
         position = 1
         while position < len(block) and block[position].isspace():
             position += 1
-    if position < len(block) and _ENCLOSED_NUMERALS.match(block, position):
+    if position == len(block) or not _is_numeral(block[position]):
+        return False
+    if unicodedata.category(block[position]) in ("No", "Nl"):
         return True
     numeral_end = position
-    while numeral_end < len(block) and block[numeral_end] in _LABEL_NUMERAL_CHARS:
+    while numeral_end < len(block) and _is_numeral(block[numeral_end]):
         numeral_end += 1
-    if numeral_end == position:
-        return False
     if numeral_end == len(block):
         return True
     return unicodedata.category(block[numeral_end])[0] in ("P", "S", "Z")
