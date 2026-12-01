@@ -9050,6 +9050,28 @@ def test_codex_prompt_timeouts_use_long_limits_for_large_source(tmp_path):
     assert _codex_prompt_timeouts(workspace) == (1800, 900)
 
 
+@pytest.mark.parametrize(
+    ("source_chars", "expected"),
+    [(3_999, (600, 300)), (4_000, (1800, 900)), (13_770, (1800, 900))],
+)
+def test_codex_prompt_timeouts_switch_to_long_limits_at_4000_chars(
+    tmp_path, source_chars, expected
+):
+    # 7 CFR 273.1 (13,770 characters) was stopped twice by the 300 s idle
+    # limit while the model wrote its answer: it now gets the long limits.
+    workspace = prepare_eval_workspace(
+        citation="us/statute/7/2014",
+        runner=parse_runner_spec("codex:gpt-5.4"),
+        output_root=tmp_path / "out",
+        source_text="x" * source_chars,
+        axiom_rules_path=_canonical_rulespec_content_root(tmp_path, "us"),
+        mode="cold",
+        extra_context_paths=[],
+    )
+
+    assert _codex_prompt_timeouts(workspace) == expected
+
+
 def test_codex_prompt_timeouts_use_long_env_for_large_source(tmp_path, monkeypatch):
     monkeypatch.setenv("AXIOM_ENCODE_CODEX_LONG_TIMEOUT_SECONDS", "240")
     monkeypatch.setenv("AXIOM_ENCODE_CODEX_LONG_IDLE_TIMEOUT_SECONDS", "60")
@@ -9112,6 +9134,104 @@ def test_run_codex_prompt_eval_records_idle_timeout_threshold(tmp_path):
     assert response.timeout_seconds == 300
     assert response.trace["timeout_reason"] == "idle"
     assert response.trace["timeout_seconds"] == 300
+
+
+def test_codex_timeout_error_names_limit_last_event_and_its_age(tmp_path):
+    runner = parse_runner_spec("codex:gpt-5.4")
+    workspace = prepare_eval_workspace(
+        citation="us/statute/7/2014",
+        runner=runner,
+        output_root=tmp_path / "out",
+        source_text="short source",
+        axiom_rules_path=_canonical_rulespec_content_root(tmp_path, "us"),
+        mode="cold",
+        extra_context_paths=[],
+    )
+    events = [
+        {"type": "thread.started", "thread_id": "t"},
+        {"type": "turn.started"},
+        {
+            "type": "item.completed",
+            "item": {"type": "command_execution", "command": "cat a", "id": "1"},
+        },
+    ]
+
+    class FakePopen:
+        def __init__(self, cmd, stdout, stderr, text, cwd, stdin=None, env=None):
+            self.args = cmd
+            self.returncode = None
+            stdout.write("".join(json.dumps(event) + "\n" for event in events))
+            stdout.flush()
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+        def kill(self):
+            self.returncode = -9
+
+    timeout = subprocess.TimeoutExpired(cmd=["codex", "exec"], timeout=300)
+    timeout.timeout_reason = "idle"
+    timeout.last_activity_age_seconds = 300.4
+    with (
+        patch("axiom_encode.harness.evals.subprocess.Popen", FakePopen),
+        patch(
+            "axiom_encode.harness.evals._wait_for_codex_process",
+            side_effect=timeout,
+        ),
+    ):
+        response = _run_codex_prompt_eval(runner, workspace, "prompt")
+
+    assert response.error == (
+        "Codex eval timed out: idle limit 300 s; last event `item.completed` "
+        "(command_execution) 300 s before the stop; 3 events, 1 completed "
+        "commands, no final answer"
+    )
+    assert response.timed_out is True
+    assert "timed out" in response.error.lower()
+
+
+def test_codex_timeout_error_without_events():
+    assert evals_module._codex_timeout_error(
+        timeout_reason="wall",
+        timeout_seconds=600.0,
+        last_activity_age_seconds=None,
+        events=[],
+    ) == (
+        "Codex eval timed out: wall limit 600 s; no event; 0 events, "
+        "0 completed commands, no final answer"
+    )
+
+
+def test_wait_for_codex_process_reports_age_of_last_activity(tmp_path):
+    class NeverEnds:
+        args = ["codex"]
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            pass
+
+        def wait(self, timeout=None):
+            return 0
+
+        def kill(self):
+            pass
+
+    with pytest.raises(subprocess.TimeoutExpired) as caught:
+        evals_module._wait_for_codex_process(
+            NeverEnds(),
+            last_message_file=tmp_path / "last.txt",
+            timeout=30,
+            heartbeat_paths=[tmp_path / "stdout"],
+            max_idle_seconds=0.2,
+            poll_interval=0.01,
+        )
+    assert caught.value.timeout_reason == "idle"
+    assert caught.value.last_activity_age_seconds >= 0.2
 
 
 def test_codex_idle_timeout_precedes_longer_case_budget(tmp_path, monkeypatch):
@@ -21560,7 +21680,7 @@ cases:
                     "wall_seconds": 2345,
                     "idle_seconds": 678,
                 },
-                "long_source_char_threshold": 40_000,
+                "long_source_char_threshold": 4_000,
             },
             "openai": {
                 "request_connect_seconds": 30,

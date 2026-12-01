@@ -525,7 +525,20 @@ def rulemaking_explicit_output_required_message(
 _CLAUDE_DEFAULT_TIMEOUT_SECONDS = 1800
 _CODEX_DEFAULT_TIMEOUT_SECONDS = 600
 _CODEX_DEFAULT_IDLE_TIMEOUT_SECONDS = 300
-_CODEX_LONG_SOURCE_CHAR_THRESHOLD = 40_000
+# Source length from which Codex gets the long wall and idle limits. Codex
+# `exec --json` emits no event while the model writes its final answer (the
+# answer arrives as one `agent_message` when it is complete), so the whole
+# answer must fit inside the idle limit. Evidence (900 successful Codex encodes
+# under ~/axiom-encode-bulk/runs, 2026-11, gpt-6.1-sol, reasoning low): output
+# runs at 44-49 tokens/s (p50 44.3, p99 48.5); output tokens grow with source
+# length (r = 0.63; fit 1,242 + 2.15 tokens per source character, p95 residual
+# +2,503), not with prompt length (r = 0.21) or numbers in the source (0.22).
+# At 4,000 source characters the p95 answer is about 12,300 tokens, about
+# 275 s at 45 tokens/s: the 300 s idle limit. The largest successful answer
+# was 12,268 tokens (source 2,812 characters). 7 CFR 273.1 (13,770
+# characters, predicted about 31,000 tokens or about 690 s) was stopped twice
+# by the 300 s idle limit while the model wrote its answer (2026-12-01).
+_CODEX_LONG_SOURCE_CHAR_THRESHOLD = 4_000
 _CODEX_LONG_SOURCE_TIMEOUT_SECONDS = 1800
 _CODEX_LONG_SOURCE_IDLE_TIMEOUT_SECONDS = 900
 _EVAL_CASE_DEFAULT_TIMEOUT_SECONDS = 3600
@@ -18519,6 +18532,7 @@ def _run_codex_prompt_eval(
     timeout_stage = None
     timeout_reason = None
     triggering_timeout_seconds: float | None = None
+    last_activity_age_seconds: float | None = None
     with (
         # A seekable file, not a pipe: nothing has to feed the child while the
         # wait loop below polls it, so a full pipe cannot block the timeouts.
@@ -18575,6 +18589,7 @@ def _run_codex_prompt_eval(
             timeout_stage = "case_budget" if case_budget_triggered else "encoder"
             timeout_reason = "wall" if case_budget_triggered else backend_timeout_reason
             triggering_timeout_seconds = float(exc.timeout)
+            last_activity_age_seconds = getattr(exc, "last_activity_age_seconds", None)
             process.kill()
             process.wait()
         else:
@@ -18678,7 +18693,12 @@ def _run_codex_prompt_eval(
         final_text = ""
         error = "Eval case budget timed out"
     elif timed_out and not error and not final_text:
-        error = "Codex eval timed out"
+        error = _codex_timeout_error(
+            timeout_reason=timeout_reason,
+            timeout_seconds=triggering_timeout_seconds,
+            last_activity_age_seconds=last_activity_age_seconds,
+            events=events,
+        )
 
     if (
         process.returncode != 0
@@ -18715,6 +18735,50 @@ def _run_codex_prompt_eval(
         timeout_reason=timeout_reason,
         timeout_seconds=triggering_timeout_seconds if timed_out else None,
         timeout_attempts=1 if timed_out else 0,
+    )
+
+
+def _codex_timeout_error(
+    *,
+    timeout_reason: str | None,
+    timeout_seconds: float | None,
+    last_activity_age_seconds: float | None,
+    events: Sequence[Mapping[str, object]],
+) -> str:
+    """Say which Codex limit stopped the run, and what the model did last.
+
+    The idle clock restarts on any change of Codex's output files; Codex
+    `exec --json` writes nothing while the model writes its final answer, so
+    "idle" can mean a stalled backend or an answer longer than the limit.
+    """
+    limit = (
+        f"{timeout_reason} limit {timeout_seconds:.0f} s"
+        if timeout_reason and timeout_seconds is not None
+        else "limit"
+    )
+    last_event = "no event"
+    if events:
+        payload = events[-1]
+        item = payload.get("item")
+        item_type = item.get("type") if isinstance(item, Mapping) else None
+        last_event = f"last event `{payload.get('type')}`" + (
+            f" ({item_type})" if item_type else ""
+        )
+    age = (
+        f" {last_activity_age_seconds:.0f} s before the stop"
+        if last_activity_age_seconds is not None
+        else ""
+    )
+    commands = sum(
+        1
+        for payload in events
+        if payload.get("type") == "item.completed"
+        and isinstance(payload.get("item"), Mapping)
+        and payload["item"].get("type") == "command_execution"
+    )
+    return (
+        f"Codex eval timed out: {limit}; {last_event}{age}; "
+        f"{len(events)} events, {commands} completed commands, no final answer"
     )
 
 
@@ -18918,12 +18982,14 @@ def _wait_for_codex_process(
         if now - start >= timeout:
             error = subprocess.TimeoutExpired(process.args, timeout)
             error.timeout_reason = "wall"
+            error.last_activity_age_seconds = now - last_activity_at
             raise error
         completed = process.poll() is not None
         now = time.monotonic()
         if now - start >= timeout:
             error = subprocess.TimeoutExpired(process.args, timeout)
             error.timeout_reason = "wall"
+            error.last_activity_age_seconds = now - last_activity_at
             raise error
         if completed:
             return False
@@ -18941,6 +19007,7 @@ def _wait_for_codex_process(
                 process.wait()
             error = subprocess.TimeoutExpired(process.args, max_idle_seconds)
             error.timeout_reason = "idle"
+            error.last_activity_age_seconds = now - last_activity_at
             raise error
 
         if last_message_file.exists():
