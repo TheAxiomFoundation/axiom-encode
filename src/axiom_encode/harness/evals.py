@@ -13745,7 +13745,7 @@ Preferred principal output:
             source_text,
             corpus_citation_path,
             complete_source_unit=require_complete_source_unit,
-            attested_source_sha256=_workspace_attested_source_sha256(workspace),
+            resolved_text_sha256=_workspace_resolved_text_sha256(workspace),
         )
     )
     if _source_identifier_requests_percentage_rate_boundary(citation, source_text):
@@ -14868,14 +14868,16 @@ def _workspace_corpus_citation_path(workspace: EvalWorkspace) -> str | None:
     return citation_path or None
 
 
-def _workspace_attested_source_sha256(workspace: EvalWorkspace) -> str | None:
+def _workspace_resolved_text_sha256(workspace: EvalWorkspace) -> str | None:
     source_metadata = workspace.source_metadata
     if not isinstance(source_metadata, dict):
         return None
     attestation = source_metadata.get("source_attestation")
     if not isinstance(attestation, dict):
         return None
-    value = attestation.get("source_sha256")
+    # The digest of the resolved unit text (the slice that the prompt and the
+    # check read); `source_sha256` is the stored parent body.
+    value = attestation.get("resolved_text_sha256")
     return value if isinstance(value, str) and value else None
 
 
@@ -14958,7 +14960,7 @@ def _format_branchless_unit_deferral_guidance(
     corpus_citation_path: str | None,
     *,
     complete_source_unit: bool,
-    attested_source_sha256: str | None,
+    resolved_text_sha256: str | None,
 ) -> str:
     """Tell the first prompt that the source reader finds no branch in this unit.
 
@@ -14971,16 +14973,17 @@ def _format_branchless_unit_deferral_guidance(
 
     The reader runs here on the workspace text, in which `\r\n` and a bare
     `\r` are already `\n`; the check reads the resolver's body. The guidance
-    is given only when the workspace text is byte-equal to the attested body
-    (`source_attestation.source_sha256`), so both readers see the same text.
+    is given only when the workspace text is byte-equal to the resolved unit text
+    (`source_attestation.resolved_text_sha256`), so both readers see the same
+    text.
     """
 
     if not complete_source_unit or not corpus_citation_path or not source_text.strip():
         return ""
     if (
-        not attested_source_sha256
+        not resolved_text_sha256
         or hashlib.sha256(source_text.encode("utf-8")).hexdigest()
-        != attested_source_sha256
+        != resolved_text_sha256
     ):
         return ""
     # Statute and regulation units only. A manual, form or guidance unit has a

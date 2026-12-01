@@ -26,7 +26,7 @@ def _guidance(text, path, *, complete_source_unit, attested="same"):
         text,
         path,
         complete_source_unit=complete_source_unit,
-        attested_source_sha256=_sha(text) if attested == "same" else attested,
+        resolved_text_sha256=_sha(text) if attested == "same" else attested,
     )
 
 
@@ -138,7 +138,8 @@ def _complete_source_prompt(tmp_path, citation, text, *, complete=True, attest=T
         source_metadata={
             "source_attestation": {
                 "requested_corpus_citation_path": citation,
-                "source_sha256": _sha(text) if attest else "0" * 64,
+                "source_sha256": "f" * 64,  # the stored parent body; not the unit text
+                "resolved_text_sha256": _sha(text) if attest else "0" * 64,
             }
         },
     )
@@ -259,7 +260,8 @@ def test_guidance_does_not_depend_on_the_backend_or_the_jurisdiction(tmp_path):
         source_metadata={
             "source_attestation": {
                 "requested_corpus_citation_path": "tw/statute/j0040051/10-1",
-                "source_sha256": _sha(UNLABELLED),
+                "source_sha256": "f" * 64,
+                "resolved_text_sha256": _sha(UNLABELLED),
             }
         },
     )
@@ -275,3 +277,28 @@ def test_guidance_does_not_depend_on_the_backend_or_the_jurisdiction(tmp_path):
             require_complete_source_unit=True,
         )
         assert MARK in prompt, backend
+        assert STATIC_RULE in prompt, backend
+    repair = evals._build_eval_prompt(
+        "tw/statute/j0040051/10-1",
+        "cold",
+        workspace,
+        [],
+        "statutes/x/1.yaml",
+        include_tests=True,
+        runner_backend="codex",
+        require_complete_source_unit=True,
+        validation_retry_feedback=("yaml parse error at line 67",),
+        validation_retry_candidate=evals.ValidationRetryCandidate(
+            "rules: []", "cases: []"
+        ),
+    )
+    assert STATIC_RULE in repair
+
+
+STATIC_RULE = "Write every `metadata.proof.atoms` entry in YAML block style"
+
+
+def test_a_resolved_slice_of_a_larger_stored_body_still_gets_the_guidance(tmp_path):
+    """Review round 4: the guard compares the unit text, not the parent body."""
+    prompt = _complete_source_prompt(tmp_path, "tw/statute/j0040051/10-1", UNLABELLED)
+    assert MARK in prompt
