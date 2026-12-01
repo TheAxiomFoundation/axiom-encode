@@ -240,7 +240,9 @@ def _assert_local_diagnostic_provenance(directory, case):
             provenance["input_origins"]["candidate.test.yaml"]
             == module.with_suffix(".test.yaml").as_posix()
         )
-        assert set(provenance["input_git_blob_sha1"]) == set(provenance["input_origins"])
+        assert set(provenance["input_git_blob_sha1"]) == set(
+            provenance["input_origins"]
+        )
     for name, relative in provenance["input_origins"].items():
         if rulespec_repository is not None and name != "source.txt":
             assert provenance["input_git_blob_sha1"][name] == _git_blob_sha1(
