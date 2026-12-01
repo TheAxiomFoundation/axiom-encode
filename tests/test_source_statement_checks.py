@@ -155,7 +155,8 @@ def test_the_registry_declares_the_three_checks_blocking_in_ci():
         assert check.enforcement == "blocking"
         assert check.fix and check.why
     assert "no-else" not in registry[DEFAULT].fix
-    assert "requires an `else:` branch" in registry[DEFAULT].fix
+    assert "requires `else:`" in registry[DEFAULT].fix
+    assert "limited to those households" in registry[DEFAULT].fix
 
 
 # --------------------------------------------------------------------------
@@ -580,3 +581,27 @@ def test_the_real_finder_runs_in_the_ci_step(tmp_path, monkeypatch):
     result = _ci(tmp_path, monkeypatch, spy)
     assert len(seen) == 1 and seen[0][0] == CONTENT
     assert "source_statement_report" not in result.details
+
+
+RESTRICTION_UNIT = "us/statute/7/2014/a"
+RESTRICTION = (
+    "Participation in the supplemental nutrition assistance program shall be "
+    "limited to those households whose incomes and other financial resources "
+    "are determined to be a substantial limiting factor."
+)
+
+
+@pytest.mark.parametrize(
+    ("excerpt", "flagged"),
+    [
+        (RESTRICTION, False),
+        ("Participation in the supplemental nutrition assistance program", True),
+    ],
+)
+def test_a_restriction_in_another_unit_supports_else_zero(excerpt, flagged):
+    texts = {**TEXTS, RESTRICTION_UNIT: RESTRICTION}
+    payload = _module(
+        "if snap_eligible: snap_allotment else: 0",
+        [_atom(STATED), _atom(excerpt, citation=RESTRICTION_UNIT, kind="condition")],
+    )
+    assert (DEFAULT in _checks(payload, texts)) is flagged

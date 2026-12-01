@@ -1168,7 +1168,7 @@
     {
       "category": "proof:operator-support",
       "cause": "encoder_output",
-      "fix": "Quote the sentence that states the zero or negative outcome (for example 'no benefits shall be issued', 'is not eligible'). The rules engine requires an `else:` branch, so when the text is silent do not write the conditional: encode the stated amount as its own rule and the condition as its own Judgment rule, and leave their combination to the module whose text states it (or defer that output with `module.deferred_outputs`).",
+      "fix": "Quote, in a `source` atom of this rule, the sentence that states the zero or negative outcome ('no benefits shall be issued', 'is not eligible') or that restricts the amount to the condition's population ('participation ... shall be limited to those households whose ...', 'only households that ...'); it may cite another unit. Example: `snap_benefit: if snap_eligible: allotment else: 0` is supported by an atom quoting 7 USC 2014(a) 'Participation in the supplemental nutrition assistance program shall be limited to those households whose incomes'. The rules engine requires `else:`, so when no sentence states or restricts it, do not write the conditional: encode the amount as an ungated rule and the condition as its own Judgment rule, or defer the gated output in `module.deferred_outputs`.",
       "gate": "ci",
       "id": "proof:operator-support/default-unstated",
       "requires": "A conditional whose final `else:` branch (or `_ =>` match arm) is a literal `0`, `false` or an empty value has, among the excerpts of the rule's own source atoms, a phrase from the allow-list that states the zero or negative outcome.",
@@ -1334,6 +1334,6 @@
       "why": "A verifier switch may restate observed failures, but it cannot grant new waiver authority or change the policy bytes covered by that authority."
     }
   ],
-  "registry_sha256": "d2320973750b54908d8c0435f5f74ea1cc32dec80e3be02a939d2752c9fdb60a",
+  "registry_sha256": "122b540363d31d27469b75bb67478fe9f65a54d5aa049fb436bc7947b1fb54dc",
   "schema": "axiom-encode/check-registry/v1"
 }

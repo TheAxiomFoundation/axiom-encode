@@ -134,13 +134,19 @@ CHECK_DEFAULT_UNSTATED = declare_check(
         "decides real cases."
     ),
     fix=(
-        "Quote the sentence that states the zero or negative outcome (for "
-        "example 'no benefits shall be issued', 'is not eligible'). The rules "
-        "engine requires an `else:` branch, so when the text is silent do not "
-        "write the conditional: encode the stated amount as its own rule and "
-        "the condition as its own Judgment rule, and leave their combination "
-        "to the module whose text states it (or defer that output with "
-        "`module.deferred_outputs`)."
+        "Quote, in a `source` atom of this rule, the sentence that states the "
+        "zero or negative outcome ('no benefits shall be issued', 'is not "
+        "eligible') or that restricts the amount to the condition's population "
+        "('participation ... shall be limited to those households whose ...', "
+        "'only households that ...'); it may cite another unit. Example: "
+        "`snap_benefit: if snap_eligible: allotment else: 0` is supported by "
+        "an atom quoting 7 USC 2014(a) 'Participation in the supplemental "
+        "nutrition assistance program shall be limited to those households "
+        "whose incomes'. The rules engine requires `else:`, so when no "
+        "sentence states or restricts it, do not write the conditional: "
+        "encode the amount as an ungated rule and the condition as its own "
+        "Judgment rule, or defer the gated output in "
+        "`module.deferred_outputs`."
     ),
     cause="encoder_output",
     gate="ci",
@@ -592,6 +598,18 @@ _EN_DEFAULT: Final = (
     "do not include",
     "do not get",
     "does not get",
+    # A restriction of the benefit to the gated population states, by its
+    # contrapositive, that everyone else gets none: 7 USC 2014(a)
+    # "Participation in the supplemental nutrition assistance program shall
+    # be limited to those households whose incomes ..." supports
+    # `if snap_eligible: allotment else: 0`.
+    "limited to those",
+    "be limited to households",
+    "restricted to those",
+    "only those",
+    "only households",
+    "only individuals",
+    "only persons",
 )
 
 #: Allow-lists per language. Only English text exists in the corpus the
@@ -923,9 +941,11 @@ def _rule_issues(
                 f"falls back to `{construct.text}` and no excerpt of its "
                 f"source atoms states that outcome. Excerpts examined: "
                 f"{_examined(item for item in excerpts if item.verbatim)}. "
-                "Quote the sentence that states it; if the text is silent, "
-                "do not write the conditional (encode the stated amount and "
-                "the condition as separate rules).",
+                "Quote the sentence that states it or that restricts the "
+                "amount to the condition's population (it may cite another "
+                "unit); if no sentence does, do not write the conditional "
+                "(encode the stated amount and the condition as separate "
+                "rules).",
                 check=CHECK_DEFAULT_UNSTATED,
                 subject=IssueSubject(citation=citation, rule=name),
                 expected="an excerpt stating the zero or negative outcome",

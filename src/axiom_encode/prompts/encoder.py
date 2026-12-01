@@ -1324,11 +1324,15 @@ _FORMULA_PROTOCOL = """- Put formulas under `versions: - effective_from: 'YYYY-M
   zero", "not to exceed", "the lesser of", "no benefits shall be issued", "is
   not eligible"), and quote that sentence as the `source.excerpt` of an atom of
   the same rule. This takes precedence over the floor bullets and examples
-  above: when the source states no bound, write no floor or clamp. When the
-  source states no outcome for the other case, do not write the conditional
-  (the formula syntax requires `else:`); encode the stated amount as its own
-  rule and the condition as its own rule, and leave their combination to the
-  module whose text states it.
+  above: when the source states no bound, write no floor or clamp. An
+  `else: 0` is supported by a sentence that states the zero outcome or
+  restricts the amount to the condition's population; quote it even when it is
+  in another unit (for `if snap_eligible: allotment else: 0`, 7 USC 2014(a)
+  "Participation in the supplemental nutrition assistance program shall be
+  limited to those households whose incomes"). When no sentence states or
+  restricts it, do not write the conditional (the formula syntax requires
+  `else:`); encode the amount and the condition as separate rules, or defer the
+  gated output.
 - Taxpayer elections such as electing to itemize deductions are legitimate
   election-state inputs to the legal computation. Do not mark a taxable-income
   rule unsupported merely because the taxpayer could optimize that election
