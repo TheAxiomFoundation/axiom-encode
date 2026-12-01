@@ -189,7 +189,7 @@ admission switch of slices 1–2. A test pins that every use of the receipt
 module in `cli.py` outside its own two functions sits behind
 `_replacement_receipt.enabled()`.
 
-**Working design (assumption, not yet confirmed by the owner).** The bytes on
+**Design basis (owner decision, 2026-12-01).** The bytes on
 protected main are the authority for the predecessor. The receipt binds those
 exact bytes by digest. An existing owner manifest of any class (verified v5,
 legacy v1 manual or generated, deterministic-repair, codex-manual,
@@ -228,6 +228,10 @@ the candidate with its importer closure against the base tree, signs, and
 installs in one journaled transaction (canonical owner replaced or added,
 every other owner deleted by exact digest, rollback on a failed
 post-install check). The final status check admits exactly that set.
+Validation is `_validate_reviewed_candidate_unit`, the same validator as a
+new-module promotion, with no replacement-specific exceptions: every check it
+runs or later switches to refuse (for example the planned `proof:` source
+evidence and operator-support checks) applies to replacements too.
 
 **Not covered yet.** The generalist review (`--require-review` refuses);
 execution of program specs (checked statically by `replacement_check` only);

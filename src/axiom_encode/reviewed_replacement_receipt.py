@@ -5,7 +5,7 @@ not exactly ``True``, no reader in ``cli`` calls this module and the field
 below is an unsupported field of the reviewed-candidate v5 manifest, refused
 with the error that the readers give today.
 
-Working design (an assumption the owner has not yet confirmed in words): the
+Design basis (owner decision, 2026-12-01): the
 bytes on protected main are the authority for the predecessor. The receipt
 binds those exact bytes by digest. An existing owner manifest of any class
 (verified v5, legacy v1 manual or generated, deterministic-repair,
