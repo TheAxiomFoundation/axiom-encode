@@ -302,3 +302,26 @@ def test_a_resolved_slice_of_a_larger_stored_body_still_gets_the_guidance(tmp_pa
     """Review round 4: the guard compares the unit text, not the parent body."""
     prompt = _complete_source_prompt(tmp_path, "tw/statute/j0040051/10-1", UNLABELLED)
     assert MARK in prompt
+
+
+def test_a_label_after_the_first_line_suppresses_the_guidance(monkeypatch):
+    """The reader gets the whole stripped body, not its first line."""
+    text = "Title\n(a) Repealed."
+    assert _guidance(text, "us/statute/26/1", complete_source_unit=True) == ""
+    seen = {}
+
+    def reader(source_text, *, corpus_citation_path=""):
+        seen["text"] = source_text
+        return ()
+
+    monkeypatch.setattr(evals, "recognize_source_structure", reader)
+    _guidance("  " + text + "\n", "us/statute/26/1", complete_source_unit=True)
+    assert seen == {"text": text}
+
+
+def test_the_unit_root_sentence_keeps_its_two_restrictions():
+    text = _guidance(UNLABELLED, "tw/statute/j0040051/10-1", complete_source_unit=True)
+    assert (
+        "only when the whole unit waits on an external dependency that the "
+        "source text cites" in text
+    )
