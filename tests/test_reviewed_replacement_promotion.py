@@ -41,15 +41,37 @@ GIT_ENV = {
     "GIT_AUTHOR_DATE": "2026-01-01T00:00:00+00:00",
     "GIT_COMMITTER_DATE": "2026-01-01T00:00:00+00:00",
 }
-V5 = {"schema_version": "axiom-encode/applied-rulespec/v5", "tool": receipt.TOOL}
-V1_MANUAL = {"schema_version": "axiom-encode/applied-rulespec/v1", "backend": "manual"}
+PAIR = [{"path": PRIMARY}, {"path": COMPANION}]
+# The same pair, as a jurisdiction-layout manifest lists it (relative).
+PAIR_IN_JURISDICTION = [
+    {"path": PRIMARY.split("/", 1)[1]},
+    {"path": COMPANION.split("/", 1)[1]},
+]
+V5 = {
+    "schema_version": "axiom-encode/applied-rulespec/v5",
+    "tool": receipt.TOOL,
+    "applied_files": PAIR,
+}
+V1_MANUAL = {
+    "schema_version": "axiom-encode/applied-rulespec/v1",
+    "backend": "manual",
+    "applied_files": PAIR_IN_JURISDICTION,
+}
 V1_GENERATED = {
     "schema_version": "axiom-encode/applied-rulespec/v1",
     "backend": "openai",
+    "applied_files": PAIR,
 }
 REPAIR = {
     "schema_version": "axiom-encode/applied-rulespec/v1",
     "runner": "deterministic-repair",
+    "applied_files": PAIR,
+}
+# A manifest of another module that only stands at an owner position.
+OTHER_MODULE = {
+    "schema_version": "axiom-encode/applied-rulespec/v1",
+    "backend": "manual",
+    "applied_files": [{"path": "us-tn/statutes/7/2015/f.yaml"}],
 }
 SITUATIONS = {
     "verified-v5": {CANONICAL: V5},
@@ -57,6 +79,7 @@ SITUATIONS = {
     "v1-generated": {CANONICAL: V1_GENERATED},
     "deterministic-repair": {HISTORICAL: REPAIR},
     "two-owners": {CANONICAL: V1_GENERATED, JURISDICTION: V1_MANUAL},
+    "ignored-at-position": {JURISDICTION: V1_MANUAL, HISTORICAL: OTHER_MODULE},
     "no-owner": {},
 }
 
@@ -290,6 +313,7 @@ class Writer:
                         "reasons": evidence["reasons"],
                         "signature_verified": False,
                         "binds_current_bytes": evidence["binds_current_bytes"],
+                        "coverage": "exact",
                     }
                 )
             return admission.replacement_admission_record(
@@ -456,9 +480,17 @@ def test_replacement_supersedes_every_owner(tmp_path, monkeypatch, situation):
     assert binding["base_commit"] == run.base
     assert binding["candidate_commit"] == run.head
     assert binding["predecessor"]["primary_sha256"] == sha(run.blob(run.base, PRIMARY))
+    ignored = {
+        item["path"] for item in run.record["predecessor"]["ignored_at_position"]
+    }
+    superseded = {p: raw for p, raw in run.owners.items() if p not in ignored}
     assert {
         o["path"]: o["sha256"] for o in binding["predecessor"]["superseded_manifests"]
-    } == {path: sha(raw) for path, raw in run.owners.items()}
+    } == {path: sha(raw) for path, raw in superseded.items()}
+    assert binding["predecessor"]["ignored_at_position"] == [
+        {"path": path, "sha256": sha(run.owners[path])} for path in sorted(ignored)
+    ]
+    assert (situation == "ignored-at-position") == bool(ignored)
     assert {
         o["path"]: o["evidence"] for o in binding["predecessor"]["superseded_manifests"]
     } == {o["path"]: o["evidence"] for o in run.record["predecessor"]["owners"]}
@@ -472,7 +504,7 @@ def test_replacement_supersedes_every_owner(tmp_path, monkeypatch, situation):
         payload, TEST_APPLY_SIGNING_BROKER
     )
     expected = {(" M " if CANONICAL in run.owners else "?? ") + CANONICAL} | {
-        " D " + path for path in run.owners if path != CANONICAL
+        " D " + path for path in superseded if path != CANONICAL
     }
     assert run.status() == expected
     # The dependents baseline is the base tree's jurisdiction, not the checkout.

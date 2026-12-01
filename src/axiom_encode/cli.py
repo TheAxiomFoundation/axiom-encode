@@ -12172,9 +12172,18 @@ def _cmd_promote_reviewed_replacement(args) -> None:
     if record.get("schema") != replacement_admission.RECORD_SCHEMA or (
         not isinstance(predecessor, dict)
         or set(predecessor)
-        != {"base_commit", "primary_sha256", "companion_sha256", "owners"}
-        or not isinstance(predecessor["owners"], list)
-        or not all(isinstance(owner, dict) for owner in predecessor["owners"])
+        != {
+            "base_commit",
+            "primary_sha256",
+            "companion_sha256",
+            "owners",
+            "ignored_at_position",
+        }
+        or not all(
+            isinstance(predecessor[key], list)
+            and all(isinstance(item, dict) for item in predecessor[key])
+            for key in ("owners", "ignored_at_position")
+        )
     ):
         raise ValueError(
             "reviewed replacement admission record is not "
@@ -12187,9 +12196,11 @@ def _cmd_promote_reviewed_replacement(args) -> None:
     ):
         raise ValueError("admitted predecessor differs from the bytes at the base")
     owners = predecessor["owners"]
+    # Superseded owners plus manifests of other modules that merely stand at
+    # an owner position (``ignored_at_position``): together, the census.
     recorded_census = [
         (owner.get("path"), owner.get("layout"), owner.get("sha256"))
-        for owner in owners
+        for owner in [*owners, *predecessor["ignored_at_position"]]
     ]
     actual_census = [
         (path, _replacement_receipt.LAYOUTS[layouts.index(path)], digest(raw))
@@ -12198,13 +12209,22 @@ def _cmd_promote_reviewed_replacement(args) -> None:
     if sorted(recorded_census, key=repr) != sorted(actual_census, key=repr):
         raise ValueError("admitted owner census differs from the base census")
     owner_evidence = {owner["path"]: owner.get("evidence") for owner in owners}
+    ignored = {
+        item["path"]: census[item["path"]]
+        for item in predecessor["ignored_at_position"]
+    }
+    if layouts[0] in ignored:
+        raise ValueError(
+            "the canonical owner position holds a manifest of another module"
+        )
+    superseded = {path: raw for path, raw in census.items() if path not in ignored}
     preservation = _source_relation_preservation_issues(
         old[primary].decode("utf-8"), new[primary].decode("utf-8")
     )
     if preservation:
         raise ValueError("; ".join(preservation))
     canonical_manifest = repo_path / layouts[0]
-    deleted_owners = [repo_path / path for path in census if path != layouts[0]]
+    deleted_owners = [repo_path / path for path in superseded if path != layouts[0]]
     expected_records = {
         (b" M " if layouts[0] in census else b"?? ") + os.fsencode(layouts[0])
     } | {
@@ -12363,7 +12383,11 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                                 ],
                                 "evidence": owner_evidence[path],
                             }
-                            for path, raw in census.items()
+                            for path, raw in superseded.items()
+                        ],
+                        ignored_at_position=[
+                            {"path": path, "sha256": digest(raw)}
+                            for path, raw in ignored.items()
                         ],
                         admission_record_sha256=(
                             _replacement_receipt.canonical_json_sha256(record)
@@ -12379,6 +12403,7 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                             )
                         ),
                         removed_exports=report["exports"]["removed"],
+                        added_exports=report["exports"]["added"],
                         dependents=dependents,
                         generator=generator,
                         axiom_encode_version=__version__,
@@ -27849,6 +27874,18 @@ def guard_generated_change_issues(
         path for path in changed if _is_auxiliary_provenance_receipt_path(Path(path))
     ]
     if not protected and not changed_manifest_paths and not auxiliary_receipt_paths:
+        if _replacement_receipt.enabled():
+            # A change of only an old-layout owner, a program spec or another
+            # unprotected file can still break an installed receipt's
+            # persistent invariants.
+            return _guard_reviewed_replacement_issues(
+                repo_path,
+                changed=changed,
+                base_ref=base_ref,
+                head_ref=head_ref,
+                base_tree_cache={},
+                roots=roots,
+            )
         return []
 
     expected_manifest_waiver_set_sha256, waiver_transition_issues = (
@@ -28241,6 +28278,9 @@ def _guard_reviewed_replacement_issues(
     def head_closure(primary: str) -> list[dict]:
         return _replacement_receipt.dependent_closure(repo_root, primary)
 
+    def co_scope_names(primary: str) -> dict[str, set[str]]:
+        return _replacement_receipt.co_scope_names(repo_root, primary)
+
     candidates = set(_all_applied_encoding_manifest_paths(repo_root, roots=roots))
     candidates.update(
         path
@@ -28252,18 +28292,29 @@ def _guard_reviewed_replacement_issues(
         if faults:
             issues.extend(f"{manifest_path} {fault}" for fault in faults)
             continue
-        if raw is None or b'"' + _replacement_receipt.BINDING_FIELD.encode() not in raw:
+        if raw is None:
+            continue
+        # Decide on the decoded JSON, never on raw bytes: a key may be
+        # spelled with escapes ("\u0072eviewed_replacement").
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeError, ValueError, RecursionError):
+            continue  # Not JSON: the ordinary head verification refuses it.
+        if (
+            not isinstance(payload, dict)
+            or _replacement_receipt.BINDING_FIELD not in payload
+        ):
             continue
         try:
             payload = _replacement_receipt.strict_loads(raw)
         except (UnicodeError, ValueError, RecursionError) as exc:
             issues.append(f"{manifest_path} is not strict JSON: {exc}")
             continue
-        if (
-            not isinstance(payload, dict)
-            or payload.get("tool") != APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL
-            or _replacement_receipt.BINDING_FIELD not in payload
-        ):
+        if payload.get("tool") != APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL:
+            issues.append(
+                f"{manifest_path} carries a reviewed_replacement receipt on "
+                "another tool"
+            )
             continue
         shape = _replacement_receipt.binding_issues(
             payload, manifest_label=manifest_path, manifest_path=manifest_path
@@ -28279,6 +28330,7 @@ def _guard_reviewed_replacement_issues(
                 manifest_path=manifest_path,
                 read_head=read_head,
                 export_readers=export_readers,
+                co_scope_names=co_scope_names,
             )
         )
         if manifest_path not in changed or base_ref is None:

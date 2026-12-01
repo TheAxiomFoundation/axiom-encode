@@ -108,7 +108,7 @@ class Replacement:
     owner deleted.
     """
 
-    def __init__(self, tmp_path: Path, situation: str):
+    def __init__(self, tmp_path: Path, situation: str, extra_base: dict | None = None):
         self.repo = tmp_path / "rulespec-us"
         self.repo.mkdir()
         git(self.repo, "init", "-b", "main")
@@ -122,6 +122,8 @@ class Replacement:
         self.write(COMPANION, b"[]  # old\n")
         self.write(DEPENDENT, dependent_module())
         for path, raw in self.owners.items():
+            self.write(path, raw)
+        for path, raw in (extra_base or {}).items():
             self.write(path, raw)
         self.base = self.commit("base")
         self.old = {PRIMARY: self.read(PRIMARY), COMPANION: self.read(COMPANION)}
@@ -841,3 +843,163 @@ def test_loader_refuses_a_duplicate_key_only_when_switched_on(tmp_path, monkeypa
     assert any("is not strict JSON" in issue for issue in load())
     monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", False)
     assert not any("is not strict JSON" in issue for issue in load())
+
+
+# --- Review round 2 ------------------------------------------------------------
+
+
+def escaped(raw: bytes) -> bytes:
+    """The same JSON with the receipt key spelled with a unicode escape."""
+    return raw.replace(b'"reviewed_replacement"', b'"\\u0072eviewed_replacement"')
+
+
+def test_escaped_receipt_key_is_still_a_receipt(tmp_path, switch_on):
+    case = Replacement(tmp_path, "two-owners")
+    case.install(case.payload(), keep=(JURISDICTION,))
+    case.write(CANONICAL, escaped(case.read(CANONICAL)))
+    assert b'"reviewed_replacement"' not in case.read(CANONICAL)
+    assert any("leaves superseded owner" in i for i in case.guard())  # PR mode
+    assert any("leaves superseded owner" in i for i in full_tree(case))  # --all
+
+
+def test_escaped_receipt_on_another_tool_refuses(tmp_path, switch_on):
+    case = Replacement(tmp_path, "v1-manual")
+    payload = case.payload()
+    payload["tool"] = cli.APPLIED_ENCODING_MODEL_TOOL
+    case.install(payload)
+    case.write(CANONICAL, escaped(case.read(CANONICAL)))
+    assert any("receipt on another tool" in i for i in full_tree(case))
+
+
+def scoped(case: Replacement, *members: str) -> None:
+    case.write(
+        "programs/us-az/p.yaml",
+        (
+            "program: us-az/p\nscope:\n  state:\n"
+            + "".join(f"    - {m}\n" for m in members)
+        ).encode(),
+    )
+
+
+CO_SCOPED = "us-az/policies/des/faa5/other.yaml"
+RULE_X = (
+    "rules:\n  - name: x\n    kind: parameter\n    dtype: Rate\n"
+    "    versions:\n      - effective_from: '0001-01-01'\n        formula: '1'\n"
+)
+
+
+PROGRAM = "programs/us-az/p.yaml"
+PROGRAM_BYTES = (
+    b"program: us-az/p\nscope:\n  state:\n"
+    b"    - policies/des/faa5/expanded\n    - policies/des/faa5/other\n"
+)
+
+
+def test_co_scoped_module_is_bound_and_its_change_refuses(tmp_path, switch_on):
+    case = Replacement(
+        tmp_path,
+        "v1-manual",
+        {CO_SCOPED: b"format: rulespec/v1\nrules: []\n", PROGRAM: PROGRAM_BYTES},
+    )
+    closure = receipt.dependent_closure(case.repo, PRIMARY)
+    assert {"path": CO_SCOPED, "kind": "co-scoped", "jurisdiction": "us-az"} in closure
+    binding = case.binding(
+        added_exports=["x"],
+        dependents=[
+            {
+                "path": item["path"],
+                "sha256": sha(case.read(item["path"])),
+                "kind": item["kind"],
+            }
+            for item in closure
+        ],
+    )
+    # The candidate primary adds x; main meanwhile gives the co-scoped Q an x.
+    case.install(case.payload(binding))
+    assert case.guard() == []
+    case.write(CO_SCOPED, ("format: rulespec/v1\n" + RULE_X).encode())
+    issues = case.guard()
+    assert any(f"dependent {CO_SCOPED} changed" in i for i in issues), issues
+    assert any("added export x" in i for i in issues), issues
+    assert any("added export x" in i for i in full_tree(case))
+
+
+def test_co_scoped_reader_of_a_removed_export_refuses(tmp_path, switch_on):
+    case = Replacement(tmp_path, "v1-manual")
+    case.install(case.payload(case.binding(removed_exports=["limit"])))
+    case.commit("replacement merged")
+    case.write(
+        CO_SCOPED,
+        (
+            "format: rulespec/v1\nrules:\n  - name: y\n    kind: derived\n"
+            "    dtype: Rate\n    versions:\n      - effective_from: '0001-01-01'\n"
+            "        formula: limit * 2\n"
+        ).encode(),
+    )
+    scoped(case, "policies/des/faa5/expanded", "policies/des/faa5/other")
+    assert any("removed export limit" in i and CO_SCOPED in i for i in full_tree(case))
+
+
+def test_ignored_manifest_at_an_owner_position(tmp_path, switch_on):
+    other = json.dumps(
+        {"applied_files": [{"path": "us-tn/policies/des/faa5/expanded.yaml"}]}
+    ).encode()
+    case = Replacement(tmp_path, "no-owner", {HISTORICAL: other})
+    binding = case.binding(
+        ignored_at_position=[{"path": HISTORICAL, "sha256": sha(other)}],
+    )
+    case.install(case.payload(binding))
+    assert case.guard() == []
+    # Changed in the installing change: refused.
+    case.write(HISTORICAL, other + b" ")
+    assert any("ignored manifest" in i for i in case.guard())
+    case.write(HISTORICAL, other)
+    case.commit("replacement merged")
+    # Later it may change, but never to name this module.
+    case.write(
+        HISTORICAL,
+        json.dumps({"applied_files": [{"path": PRIMARY}]}).encode(),
+    )
+    assert any("now names this module" in i for i in full_tree(case))
+
+
+def _public_guard(case: Replacement, changed: list[str], base: str) -> list[str]:
+    """The public guard entry point, with the toolchain/corpus loaders stubbed."""
+    from unittest.mock import MagicMock
+
+    with (
+        patch.object(cli, "load_rulespec_toolchain", MagicMock()),
+        patch.object(
+            cli, "verify_rulespec_validation_waiver_set", return_value="c" * 64
+        ),
+        patch.object(cli, "load_rulespec_local_corpus_release", return_value=object()),
+    ):
+        return cli.guard_generated_change_issues(
+            case.repo,
+            corpus_path=case.repo,
+            base_ref=base,
+            changed_files=changed,
+        )
+
+
+@pytest.mark.parametrize("change", ["restored-owner", "program-reader"])
+def test_unprotected_change_reaches_the_persistent_checks(
+    tmp_path, monkeypatch, change
+):
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", True)
+    case = Replacement(tmp_path, "v1-manual")
+    case.install(case.payload(case.binding(removed_exports=["limit"])))
+    merged = case.commit("replacement merged")
+    if change == "restored-owner":
+        case.write(JURISDICTION, case.owners[JURISDICTION])
+        changed, expected = [JURISDICTION], "leaves superseded owner"
+    else:
+        case.write(
+            "programs/us-az/p.yaml",
+            b"program: us-az/p\noutputs: [limit]\nscope:\n  state:\n"
+            b"    - policies/des/faa5/expanded\n",
+        )
+        changed, expected = ["programs/us-az/p.yaml"], "removed export limit"
+    assert any(expected in i for i in _public_guard(case, changed, merged))
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", False)
+    assert _public_guard(case, changed, merged) == []

@@ -90,15 +90,27 @@ _BINDING_KEYS: Final = frozenset(
     }
 )
 _PREDECESSOR_KEYS: Final = frozenset(
-    {"primary_sha256", "companion_sha256", "superseded_manifests"}
+    {
+        "primary_sha256",
+        "companion_sha256",
+        "superseded_manifests",
+        "ignored_at_position",
+    }
 )
 _SUPERSEDED_KEYS: Final = frozenset({"path", "sha256", "layout", "evidence"})
 _CANDIDATE_KEYS: Final = frozenset({"primary_sha256", "companion_sha256"})
 _CHECK_KEYS: Final = frozenset(
-    {"report_sha256", "declared_changes_sha256", "form", "removed_exports"}
+    {
+        "report_sha256",
+        "declared_changes_sha256",
+        "form",
+        "removed_exports",
+        "added_exports",
+    }
 )
 _DEPENDENT_KEYS: Final = frozenset({"path", "sha256", "kind"})
-_DEPENDENT_KINDS: Final = frozenset({"importer", "program"})
+_DEPENDENT_KINDS: Final = frozenset({"importer", "program", "co-scoped"})
+_IGNORED_KEYS: Final = frozenset({"path", "sha256"})
 _GENERATOR_KEYS: Final = frozenset({"identity", "evidence_sha256"})
 _VALIDATOR_KEYS: Final = frozenset({"axiom_encode_version", "axiom_encode_commit"})
 
@@ -197,10 +209,12 @@ def build_binding(
     new_primary_sha256: str,
     new_companion_sha256: str,
     superseded_manifests: Iterable[Mapping[str, str]],
+    ignored_at_position: Iterable[Mapping[str, str]] = (),
     admission_record_sha256: str,
     replacement_check_report_sha256: str,
     declared_changes_sha256: str | None,
     removed_exports: Iterable[str],
+    added_exports: Iterable[str] = (),
     dependents: Iterable[Mapping[str, str]],
     generator: Mapping[str, str],
     axiom_encode_version: str,
@@ -218,6 +232,13 @@ def build_binding(
         "predecessor": {
             "primary_sha256": old_primary_sha256,
             "companion_sha256": old_companion_sha256,
+            "ignored_at_position": sorted(
+                (
+                    {"path": item["path"], "sha256": item["sha256"]}
+                    for item in ignored_at_position
+                ),
+                key=lambda item: item["path"],
+            ),
             "superseded_manifests": sorted(
                 (dict(item) for item in superseded_manifests),
                 key=lambda item: item["path"],
@@ -233,6 +254,7 @@ def build_binding(
             "declared_changes_sha256": declared_changes_sha256,
             "form": FORM_SAME_PATH,
             "removed_exports": sorted(removed_exports),
+            "added_exports": sorted(added_exports),
         },
         "dependents": sorted(
             (dict(item) for item in dependents), key=lambda item: item["path"]
@@ -350,6 +372,31 @@ def _shape_issues(binding: object) -> list[str]:
                     "reviewed_replacement superseded_manifests are not sorted "
                     "and distinct"
                 )
+            ignored = predecessor["ignored_at_position"]
+            ignored_paths = []
+            if not isinstance(ignored, list):
+                issues.append("reviewed_replacement ignored_at_position is not a list")
+            else:
+                for index, item in enumerate(ignored):
+                    if (
+                        not isinstance(item, dict)
+                        or set(item) != _IGNORED_KEYS
+                        or item["path"] not in layouts[1:]
+                        or not _is_sha256(item["sha256"])
+                    ):
+                        issues.append(
+                            "reviewed_replacement ignored_at_position"
+                            f"[{index}] is invalid"
+                        )
+                        continue
+                    ignored_paths.append(item["path"])
+                if ignored_paths != sorted(set(ignored_paths)) or set(
+                    ignored_paths
+                ) & set(paths):
+                    issues.append(
+                        "reviewed_replacement ignored_at_position is not sorted, "
+                        "distinct and disjoint from the superseded owners"
+                    )
 
     candidate = binding["candidate"]
     if not isinstance(candidate, dict) or set(candidate) != _CANDIDATE_KEYS:
@@ -378,18 +425,19 @@ def _shape_issues(binding: object) -> list[str]:
             issues.append(
                 "reviewed_replacement replacement_check declared changes is invalid"
             )
-        removed = check["removed_exports"]
-        if (
-            not isinstance(removed, list)
-            or removed != sorted(set(removed))
-            or not all(
-                isinstance(name, str) and _IDENTIFIER.fullmatch(name)
-                for name in removed
-            )
-        ):
-            issues.append(
-                "reviewed_replacement replacement_check removed_exports is invalid"
-            )
+        for key in ("removed_exports", "added_exports"):
+            names = check[key]
+            if (
+                not isinstance(names, list)
+                or names != sorted(set(names))
+                or not all(
+                    isinstance(name, str) and _IDENTIFIER.fullmatch(name)
+                    for name in names
+                )
+            ):
+                issues.append(
+                    f"reviewed_replacement replacement_check {key} is invalid"
+                )
         if check["form"] != FORM_SAME_PATH:
             issues.append(
                 "reviewed_replacement replacement_check form is not same_path"
@@ -553,7 +601,11 @@ def base_issues(
                 f"digest differs from the bytes of {path} at the base"
             )
     recorded = {
-        owner["path"]: owner["sha256"] for owner in predecessor["superseded_manifests"]
+        owner["path"]: owner["sha256"]
+        for owner in [
+            *predecessor["superseded_manifests"],
+            *predecessor["ignored_at_position"],
+        ]
     }
     census: dict[str, str] = {}
     for path in owner_layout_paths(primary):
@@ -586,6 +638,7 @@ def persistent_issues(
     manifest_path: str,
     read_head: ReadBytes,
     export_readers: Callable[[str], "dict[str, set[str]]"],
+    co_scope_names: Callable[[str], "dict[str, set[str]]"] | None = None,
 ) -> list[str]:
     """Invariants of an installed receipt, checked in every guard mode.
 
@@ -599,15 +652,27 @@ def persistent_issues(
     _require_enabled()
     issues: list[str] = []
     primary = str(binding["rulespec_path"])
+    predecessor = binding["predecessor"]
+    assert isinstance(predecessor, dict)
+    ignored = {item["path"] for item in predecessor["ignored_at_position"]}
     for path in owner_layout_paths(primary):
         if path == manifest_path:
             continue
         raw, faults = read_head(path)
         issues.extend(f"{manifest_label} {fault}" for fault in faults)
-        if raw is not None:
+        if raw is None:
+            continue
+        if path not in ignored:
             issues.append(
                 f"{manifest_label} reviewed_replacement leaves superseded owner "
                 f"{path} in the head"
+            )
+        elif covers_pair(raw, path=path, primary=primary) is not False:
+            # A manifest of another module may stand at this position, but
+            # it must never name this module (or become unreadable).
+            issues.append(
+                f"{manifest_label} reviewed_replacement manifest {path} at an "
+                "owner position now names this module or cannot be read"
             )
     candidate = binding["candidate"]
     assert isinstance(candidate, dict)
@@ -637,6 +702,21 @@ def persistent_issues(
             issues.append(
                 f"{manifest_label} reviewed_replacement removed export {name}, "
                 f"which {', '.join(sorted(readers[name]))} still read"
+            )
+    added = set(check["added_exports"])
+    if added and co_scope_names is not None:
+        try:
+            taken = co_scope_names(primary)
+        except (ValueError, OSError) as exc:
+            return issues + [
+                f"{manifest_label} reviewed_replacement cannot census the "
+                f"program scopes of {primary}: {exc}"
+            ]
+        for name in sorted(added & set(taken)):
+            issues.append(
+                f"{manifest_label} reviewed_replacement added export {name}, "
+                f"which {', '.join(sorted(taken[name]))} also define in a shared "
+                "program scope"
             )
     return issues
 
@@ -686,7 +766,43 @@ def installation_issues(
                 f"{manifest_label} reviewed_replacement dependent {item['path']} "
                 "changed after validation"
             )
+    predecessor = binding["predecessor"]
+    assert isinstance(predecessor, dict)
+    for item in predecessor["ignored_at_position"]:
+        raw, faults = read_head(item["path"])
+        issues.extend(f"{manifest_label} {fault}" for fault in faults)
+        if not faults and (raw is None or _digest(raw) != item["sha256"]):
+            issues.append(
+                f"{manifest_label} reviewed_replacement ignored manifest "
+                f"{item['path']} changed in the installing change"
+            )
     return issues
+
+
+def covers_pair(raw: bytes, *, path: str, primary: str) -> bool | None:
+    """Whether a manifest's live ``applied_files`` name the primary or companion.
+
+    Paths are read for the manifest's layout as the existing readers read
+    them (a ``<jurisdiction>/.axiom`` manifest lists jurisdiction-relative
+    paths). ``None`` when it cannot be read. The same rule as
+    ``reviewed_replacement_admission.owner_coverage``.
+    """
+    try:
+        payload = strict_loads(raw)
+    except (UnicodeError, ValueError, RecursionError):
+        return None
+    entries = payload.get("applied_files") if isinstance(payload, dict) else None
+    if not isinstance(entries, list):
+        return None
+    layouts = owner_layout_paths(primary)
+    prefix = primary.split("/", 1)[0] + "/" if path == layouts[1] else ""
+    covered = set()
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+            return None
+        if entry.get("deleted") is not True:
+            covered.add(prefix + entry["path"])
+    return bool(covered & {primary, companion_path(primary)})
 
 
 # --- Dependents --------------------------------------------------------------
@@ -736,13 +852,15 @@ def dependent_closure(repo: Path, primary: str) -> list[dict]:
     ]
     programs_root = repo / "programs"
     specs = sorted(programs_root.rglob("*.yaml")) if programs_root.is_dir() else []
+    co_scoped: set[str] = set()
     for spec in specs:
         program = rc._load_yaml(spec, "program spec")
         relative = PurePosixPath(spec.relative_to(repo).as_posix())
         if not isinstance(program, dict):
             raise rc.ReplacementCheckError(f"program spec is not a mapping: {relative}")
         rc._check_program_shape(program, relative.as_posix())
-        if set(rc._program_scope_paths(program, spec, repo)) & closure:
+        scope = rc._program_scope_paths(program, spec, repo)
+        if set(scope) & closure:
             entries.append(
                 {
                     "path": relative.as_posix(),
@@ -750,6 +868,15 @@ def dependent_closure(repo: Path, primary: str) -> list[dict]:
                     "jurisdiction": _program_jurisdiction(program, relative),
                 }
             )
+        if primary in scope:
+            # The composer binds names across one program scope, so every
+            # module that shares a scope with the primary is bound too.
+            co_scoped.update(scope)
+    known = {entry["path"] for entry in entries} | {primary}
+    for path in sorted(co_scoped - known):
+        entries.append(
+            {"path": path, "kind": "co-scoped", "jurisdiction": path.split("/", 1)[0]}
+        )
     return entries
 
 
@@ -764,7 +891,7 @@ def foreign_dependents(primary: str, closure: Iterable[Mapping[str, str]]) -> li
     return sorted(
         f"{item['path']} ({item['kind']}, {item['jurisdiction']})"
         for item in closure
-        if item["jurisdiction"] != jurisdiction
+        if item["jurisdiction"] != jurisdiction and item["kind"] != "co-scoped"
     )
 
 
@@ -814,10 +941,55 @@ def export_readers(repo: Path, primary: str) -> dict[str, set[str]]:
         if not isinstance(program, dict):
             continue
         relative = spec.relative_to(repo).as_posix()
-        if primary in rc._program_scope_paths(program, spec, repo):
-            for name in rc._program_read_names(program):
-                readers.setdefault(name, set()).add(relative)
+        scope = rc._program_scope_paths(program, spec, repo)
+        if primary not in scope:
+            continue
+        for name in rc._program_read_names(program):
+            readers.setdefault(name, set()).add(relative)
+        # A co-scoped module reads by bare name what the composer binds.
+        for member in scope:
+            if member == primary or not (repo / member).is_file():
+                continue
+            rules = rc._module_rules(
+                rc._load_yaml(repo / member, "scoped module"), member
+            )
+            for name in rc._formula_identifiers(rules) - set(rules):
+                readers.setdefault(name, set()).add(f"{member} (via {relative})")
     return {name: found for name, found in readers.items() if name not in defined}
+
+
+def co_scope_names(repo: Path, primary: str) -> dict[str, set[str]]:
+    """{name: definers} in every program scope that holds ``primary``.
+
+    The names that ``replacement_check`` treats as taken: transformations
+    of each scoping program and rules of each other module of its scope.
+    A rule the replacement added must not take one of them.
+    """
+    from . import replacement_check as rc
+
+    repo = Path(repo)
+    taken: dict[str, set[str]] = {}
+    programs_root = repo / "programs"
+    specs = sorted(programs_root.rglob("*.yaml")) if programs_root.is_dir() else []
+    for spec in specs:
+        program = rc._load_yaml(spec, "program spec")
+        if not isinstance(program, dict):
+            continue
+        relative = spec.relative_to(repo).as_posix()
+        scope = rc._program_scope_paths(program, spec, repo)
+        if primary not in scope:
+            continue
+        for name in rc._program_defined_names(program):
+            taken.setdefault(name, set()).add(relative)
+        for member in scope:
+            if member == primary or not (repo / member).is_file():
+                continue
+            rules = rc._module_rules(
+                rc._load_yaml(repo / member, "scoped module"), member
+            )
+            for name in rules:
+                taken.setdefault(name, set()).add(f"{member} (via {relative})")
+    return taken
 
 
 def strict_loads(raw: bytes) -> object:

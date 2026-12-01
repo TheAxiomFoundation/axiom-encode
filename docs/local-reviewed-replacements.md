@@ -267,17 +267,26 @@ lets it authenticate a superseded owner that fails current verification
 inventory, so `guard-generated --all` checks them too, and separates:
 
 - persistent invariants, in every mode: no owner layout other than the
-  canonical one names the path (read explicitly, changed or not); the
-  primary and companion have the signed digests; no current module or
-  program reads an export that the receipt's `removed_exports` removed,
-  unless the primary defines it again. Recorded dependent bytes are not
+  canonical one names the path (read explicitly, changed or not; a
+  manifest recorded in `ignored_at_position` may stay, but must never name
+  this module); the primary and companion have the signed digests; no
+  current module, program or co-scoped module reads an export that the
+  receipt's `removed_exports` removed, unless the primary defines it again;
+  no name in `added_exports` is defined by a program or a co-scoped module
+  of a scope that holds the primary. Recorded dependent bytes are not
   persistent, so a later reviewed change of a dependent is not refused.
+  These checks also run when a pull request changes only unprotected files
+  (an old-layout owner, a program spec), before the guard's early return.
+  A receipt is found on the decoded JSON, so an escaped key
+  (`"\u0072eviewed_replacement"`) is still a receipt.
 - installation-time assertions, for a changed receipt with a base: the
   predecessor bytes and the owner census at the base (missing, extra or
   changed owners refuse; the recorded base must be an ancestor of the
   guard's base), the dependent closure recomputed from the head (every
-  transitive importer in every jurisdiction and every scoping program)
-  equal to the recorded one, and the recorded dependents' bytes.
+  transitive importer in every jurisdiction, every scoping program, and
+  every module that shares a program scope with the primary) equal to the
+  recorded one, the recorded dependents' bytes, and the bytes of every
+  manifest in `ignored_at_position`.
 
 **Writer.** `promote-reviewed-candidate --replace` exists only when both
 switches are on (switched off, the parser, its help and its errors are
