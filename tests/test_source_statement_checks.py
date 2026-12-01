@@ -1,0 +1,582 @@
+"""Stating-text checks: every derived rule is stated by a quoted sentence.
+
+``proof:source-evidence/excerpt-required``, ``proof:operator-support/floor-
+unstated`` and ``proof:operator-support/default-unstated`` with their modes.
+"""
+
+from __future__ import annotations
+
+import inspect
+import subprocess
+import textwrap
+import typing
+
+import pytest
+import yaml
+
+from axiom_encode import checks
+from axiom_encode.harness import source_statement_checks as S
+from axiom_encode.harness import validator_pipeline
+from axiom_encode.harness.validator_pipeline import ValidatorPipeline
+
+UNIT = "us/regulation/7/273/10"
+SOURCE = (
+    "(1) Add the gross monthly income of all members to determine the total "
+    "gross income. (2) Subtract the standard deduction; the result, if any, "
+    "is the net income. (3) The deduction shall not exceed $500. (4) The "
+    "allowance is the lesser of the cost or the cap. (5) A household that "
+    "fails the test is not eligible and no benefits shall be issued. "
+    "(6) For households of 8 or more, use the largest amount. "
+    "(7) The household's net monthly income has been determined. "
+    "(8) Payments between $0.54 and $1.00 are rounded."
+)
+TEXTS = {
+    UNIT: SOURCE,
+    f"{UNIT}/e": SOURCE,
+    f"{UNIT}0": SOURCE,
+    "us/regulation/7/273/9": "Other text.",
+}
+
+EXCERPT = "proof:source-evidence/excerpt-required"
+FLOOR = "proof:operator-support/floor-unstated"
+DEFAULT = "proof:operator-support/default-unstated"
+
+
+def _atom(excerpt=None, *, path="versions[0].formula", citation=UNIT, kind="formula"):
+    source = {"corpus_citation_path": citation}
+    if excerpt is not None:
+        source["excerpt"] = excerpt
+    return {"path": path, "kind": kind, "source": source}
+
+
+IMPORT_ATOM = {
+    "path": "versions[0].formula",
+    "kind": "import",
+    "import": {"target": "us:statutes/7/2014#x", "output": "x", "hash": "sha256:0"},
+}
+
+
+def _module(formula, atoms, *, kind="derived", extra_rules=(), name="rule_a"):
+    rule = {
+        "name": name,
+        "kind": kind,
+        "entity": "Household",
+        "dtype": "Money",
+        "period": "Month",
+        "versions": [{"effective_from": "2025-10-01", "formula": formula}],
+    }
+    if atoms is not None:
+        rule["metadata"] = {"proof": {"atoms": list(atoms)}}
+    return {
+        "format": "rulespec/v1",
+        "module": {"source_verification": {"corpus_citation_path": UNIT}},
+        "rules": [rule, *extra_rules],
+    }
+
+
+def _findings(payload, texts=TEXTS):
+    return [
+        (issue.check, issue.subject.rule)
+        for issue in S.find_source_statement_issues(payload, source_texts=texts)
+    ]
+
+
+def _checks(payload, texts=TEXTS):
+    return [check for check, _rule in _findings(payload, texts)]
+
+
+STATED = (
+    "Add the gross monthly income of all members to determine the total gross income."
+)
+
+# --------------------------------------------------------------------------
+# Modes: declared Final, pinned to "report", read at call time
+# --------------------------------------------------------------------------
+
+
+def test_every_mode_ships_in_report_and_is_final():
+    assert S.EXCERPT_REQUIRED_MODE == "report"
+    assert S.FLOOR_UNSTATED_MODE == "report"
+    assert S.DEFAULT_UNSTATED_MODE == "report"
+    hints = inspect.get_annotations(S, eval_str=False)
+    for name in (
+        "EXCERPT_REQUIRED_MODE",
+        "FLOOR_UNSTATED_MODE",
+        "DEFAULT_UNSTATED_MODE",
+    ):
+        assert "Final" in str(hints[name]), name
+    assert S.MODES == ("off", "report", "refuse")
+    assert S.source_statement_checks_refuse() is False
+    assert typing.get_origin(typing.Final[str]) is typing.Final
+
+
+@pytest.mark.parametrize("value", ["Report", "warn", "", None, "refuse "])
+def test_an_unknown_mode_raises(monkeypatch, value):
+    monkeypatch.setattr(S, "FLOOR_UNSTATED_MODE", value)
+    with pytest.raises(ValueError):
+        S.check_mode(FLOOR)
+
+
+@pytest.mark.parametrize(
+    ("mode", "refused", "reported"),
+    [("off", 0, 0), ("report", 0, 1), ("refuse", 1, 0)],
+)
+def test_partition_follows_each_mode_at_call_time(monkeypatch, mode, refused, reported):
+    payload = _module("max(0, a - b)", [_atom(STATED)])
+    issues = S.find_source_statement_issues(payload, source_texts=TEXTS)
+    assert [issue.check for issue in issues] == [FLOOR]
+    monkeypatch.setattr(S, "FLOOR_UNSTATED_MODE", mode)
+    got = S.partition_source_statement_issues(issues)
+    assert (len(got[0]), len(got[1])) == (refused, reported)
+
+
+def test_modes_are_independent(monkeypatch):
+    payload = _module("max(0, a - b)", [])
+    issues = S.find_source_statement_issues(payload, source_texts=TEXTS)
+    assert sorted(issue.check for issue in issues) == [FLOOR, EXCERPT]
+    monkeypatch.setattr(S, "EXCERPT_REQUIRED_MODE", "refuse")
+    monkeypatch.setattr(S, "FLOOR_UNSTATED_MODE", "off")
+    refused, reported = S.partition_source_statement_issues(issues)
+    assert [issue.check for issue in refused] == [EXCERPT]
+    assert reported == []
+    assert S.source_statement_checks_refuse() is True
+
+
+def test_untyped_and_other_findings_are_never_partitioned_in():
+    other = checks.ValidationIssue("x", check="proof:source-evidence/not-found")
+    assert S.partition_source_statement_issues([other, "text"]) == ([], [])
+
+
+def test_the_registry_declares_the_three_checks_blocking_in_ci():
+    registry = checks.load_checks()
+    for check_id in (EXCERPT, FLOOR, DEFAULT):
+        check = registry[check_id]
+        assert check.gate == "ci"
+        assert check.enforcement == "blocking"
+        assert check.fix and check.why
+    assert "no-else" not in registry[DEFAULT].fix
+    assert "requires an `else:` branch" in registry[DEFAULT].fix
+
+
+# --------------------------------------------------------------------------
+# Check 1: excerpt-required
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("atoms", "flagged"),
+    [
+        ([_atom(STATED)], False),
+        ([_atom(STATED, citation=f"{UNIT}/e")], False),  # a descendant path
+        ([_atom(STATED), IMPORT_ATOM], False),
+        ([_atom()], True),  # citation path only
+        ([IMPORT_ATOM], True),  # import only
+        ([], True),
+        (None, True),
+        ([_atom(STATED, citation="us/regulation/7/273/9")], True),  # another unit
+        ([_atom(STATED, citation="us/regulation/7/273/1")], True),  # prefix, not child
+        ([_atom(STATED, citation=f"{UNIT}0")], True),  # sibling sharing a prefix
+        ([_atom("Add the net income of all members.")], True),  # not verbatim
+        ([_atom(STATED, path="versions[0].effective_from")], True),
+        ([_atom(STATED, path="versions[1].formula")], False),
+        (
+            [
+                _atom(
+                    "Add the gross monthly income ... to determine the total gross income."
+                )
+            ],
+            False,
+        ),
+        ([_atom("Add the gross monthly income \u2026 total gross income.")], False),
+        ([_atom("Add the gross monthly income ... the total net income.")], True),
+        ([_atom("Subtract the standard deduction; is the net income.")], False),
+        ([_atom("Subtract the standard deduction; is the gross income.")], True),
+        ([_atom("   ")], True),
+    ],
+)
+def test_excerpt_required_table(atoms, flagged):
+    payload = _module("a + b", atoms)
+    assert (EXCERPT in _checks(payload)) is flagged
+
+
+def test_unresolved_citation_never_supports():
+    payload = _module("a + b", [_atom(STATED)])
+    assert EXCERPT in _checks(payload, texts={})
+    assert EXCERPT in _checks(payload, texts={UNIT: None})
+
+
+def test_without_a_bound_corpus_a_nonempty_excerpt_counts():
+    assert _checks(_module("a + b", [_atom("anything")]), texts=None) == []
+    assert _checks(_module("a + b", [_atom()]), texts=None) == [EXCERPT]
+
+
+def test_an_alias_needs_an_excerpt_stating_the_equivalence():
+    findings = S.find_source_statement_issues(
+        _module("imported_value", [IMPORT_ATOM]), source_texts=TEXTS
+    )
+    assert [issue.check for issue in findings] == [EXCERPT]
+    assert "alias of one name" in str(findings[0])
+    assert "equivalence" in str(findings[0])
+    assert _checks(_module("imported_value", [_atom(STATED), IMPORT_ATOM])) == []
+
+
+@pytest.mark.parametrize(
+    ("kind", "formula", "in_scope"),
+    [
+        ("parameter", "0.20", False),
+        ("parameter", "-5", False),
+        ("parameter", "true", False),
+        ("parameter", "rate * 12", True),
+        ("parameter", "if a: 1 else: 2", True),
+        ("derived", "35", True),
+        ("derived_relation", "a", True),
+        ("source_relation", "a + b", False),
+        ("data_relation", "a + b", False),
+    ],
+)
+def test_scope_of_check_one(kind, formula, in_scope):
+    assert (EXCERPT in _checks(_module(formula, [], kind=kind))) is in_scope
+
+
+def test_parameter_table_is_out_of_scope():
+    payload = _module("1", [])
+    payload["rules"][0]["kind"] = "parameter"
+    payload["rules"][0]["versions"] = [
+        {"effective_from": "2025-10-01", "values": {1: 5}}
+    ]
+    assert _checks(payload) == []
+
+
+def test_composition_and_other_formats_are_out_of_scope():
+    payload = _module("max(0, a)", [])
+    payload["module"]["kind"] = "composition"
+    assert _checks(payload) == []
+    assert S.find_source_statement_issues("format: other\n", source_texts=TEXTS) == []
+    assert S.find_source_statement_issues("::: not yaml", source_texts=TEXTS) == []
+
+
+def test_issue_names_rule_construct_and_examined_excerpts():
+    (issue,) = S.find_source_statement_issues(
+        _module("a + b", [_atom("Add the net income of all members.")]),
+        source_texts=TEXTS,
+    )
+    text = str(issue)
+    assert "`rule_a`" in text
+    assert "not verbatim" in text
+    assert '"Add the net income of all members."' in text
+    assert issue.subject.citation == UNIT
+    assert issue.subject.rule == "rule_a"
+
+
+def test_string_content_is_read_like_a_payload():
+    content = yaml.safe_dump(_module("a + b", [_atom()]))
+    assert [
+        i.check for i in S.find_source_statement_issues(content, source_texts=TEXTS)
+    ] == [EXCERPT]
+
+
+# --------------------------------------------------------------------------
+# Check 2: floor-unstated
+# --------------------------------------------------------------------------
+
+LESSER = "The allowance is the lesser of the cost or the cap."
+IF_ANY = "Subtract the standard deduction; the result, if any, is the net income."
+NOT_EXCEED = "The deduction shall not exceed $500."
+OR_MORE = "For households of 8 or more, use the largest amount."
+NET = "The household's net monthly income has been determined."
+PARAM = {
+    "name": "cap_param",
+    "kind": "parameter",
+    "versions": [{"effective_from": "2025-10-01", "formula": "500"}],
+    "metadata": {"proof": {"atoms": [_atom(NOT_EXCEED, kind="amount")]}},
+}
+
+
+@pytest.mark.parametrize(
+    ("formula", "excerpt", "construct", "flagged"),
+    [
+        ("max(0, a - b)", NET, "zero-floor", True),
+        ("max(0, a - b)", IF_ANY, "zero-floor", False),
+        ("max(a - b, 0)", NET, "zero-floor", True),
+        ("max(a - b, 0.0)", IF_ANY, "zero-floor", False),
+        ("min(a, 500)", NET, "constant-cap", True),
+        ("min(a, 500)", NOT_EXCEED, "constant-cap", False),
+        ("min(a, cap_param)", NET, "constant-cap", True),
+        ("min(a, cap_param)", NOT_EXCEED, "constant-cap", False),
+        ("max(a, 5)", NET, "constant-floor", True),
+        ("min(a, 0)", NET, "constant-cap", True),
+        ("min(0, a)", NOT_EXCEED, "constant-cap", False),
+        ("min(a, b)", NET, "lesser-of", True),
+        ("min(a, b)", LESSER, "lesser-of", False),
+        ("min(a, b)", NOT_EXCEED, "lesser-of", False),
+        ("max(a, b)", LESSER, "greater-of", True),
+        ("table[max(min(n, 8), 1)]", NET, "index-clamp", True),
+        ("table[max(min(n, 8), 1)]", OR_MORE, "index-clamp", False),
+        ("if c: max(0, a - b) else: d", NET, "zero-floor", True),
+        ("x + (if c: min(a, 500) else: d)", NET, "constant-cap", True),
+        ("if c:\n  a\nelif d:\n  max(0, e)\nelse:\n  f", NET, "zero-floor", True),
+        ("match n:\n  1 => max(0, a)\n  _ => b", NET, "zero-floor", True),
+    ],
+)
+def test_floor_constructs_table(formula, excerpt, construct, flagged):
+    payload = _module(formula, [_atom(excerpt)], extra_rules=[PARAM])
+    issues = [
+        issue
+        for issue in S.find_source_statement_issues(payload, source_texts=TEXTS)
+        if issue.check == FLOOR and issue.subject.rule == "rule_a"
+    ]
+    assert bool(issues) is flagged
+    if flagged:
+        assert construct in str(issues[0])
+        assert "Excerpts examined" in str(issues[0])
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "a + b",
+        "floor(a * 0.2)",
+        "max(a, -a)",
+        "max(a, 0 - a)",
+        "max(a)",
+        "if c: a else: b",
+    ],
+)
+def test_not_a_floor_construct(formula):
+    assert FLOOR not in _checks(_module(formula, [_atom(STATED)]))
+
+
+def test_index_clamp_counts_once():
+    parts = S.formula_parts("table[max(min(n, 8), 1)]")
+    kinds = [c.kind for c in S.floor_constructs(parts, frozenset())]
+    assert kinds == ["index-clamp"]
+
+
+def test_a_stating_phrase_in_a_non_verbatim_excerpt_does_not_count():
+    payload = _module("max(0, a - b)", [_atom("the excess, if any, invented here")])
+    assert sorted(_checks(payload)) == [FLOOR, EXCERPT]
+
+
+def test_a_stating_phrase_in_another_cited_unit_counts_for_the_floor():
+    texts = {**TEXTS, "us/regulation/7/273/9": "The amount, if any, is paid."}
+    payload = _module(
+        "max(0, a - b)",
+        [
+            _atom(STATED),
+            _atom("The amount, if any, is paid.", citation="us/regulation/7/273/9"),
+        ],
+    )
+    assert _checks(payload, texts) == []
+
+
+def test_phrases_match_whole_words_only():
+    assert S.stating_phrase("zero-floor", ["the excessive amount"]) is None
+    assert S.stating_phrase("zero-floor", ["the nonexcess amount"]) is None
+    assert S.stating_phrase("else-default", ["costs US$0 here"]) is None
+    assert S.stating_phrase("zero-floor", ["the excess amount"]) == "excess"
+    assert S.stating_phrase("constant-cap", ["UP  TO\n$5"]) == "up to"
+    assert S.stating_phrase("else-default", ["between $0.54 and $1"]) is None
+    assert S.stating_phrase("else-default", ["a zero grant ($0)"]) == "$0"
+
+
+def test_non_english_wording_is_not_on_any_list():
+    # The corpus holds only English text; a French cap phrase states nothing
+    # to these lists, so the construct is reported, never silently passed.
+    assert list(S.STATING_PHRASES) == ["en"]
+    assert S.stating_phrase("constant-cap", ["ne peut excéder 500 euros"]) is None
+    assert S.stating_phrase("lesser-of", ["el menor de los dos"]) is None
+
+
+def test_no_list_holds_a_bare_computation_word():
+    words = {
+        phrase
+        for lists in S.STATING_PHRASES.values()
+        for p in lists.values()
+        for phrase in p
+    }
+    for bare in ("subtract", "minus", "difference", "reduced by", "if", "not", "no"):
+        assert bare not in words
+
+
+# --------------------------------------------------------------------------
+# Check 3: default-unstated
+# --------------------------------------------------------------------------
+
+INELIGIBLE = (
+    "A household that fails the test is not eligible and no benefits shall be issued."
+)
+
+
+@pytest.mark.parametrize(
+    ("formula", "excerpt", "flagged"),
+    [
+        ("if c: a else: 0", STATED, True),
+        ("if c: a else: 0", INELIGIBLE, False),
+        ("if c: a else: 0.0", STATED, True),
+        ("if c: true else: false", STATED, True),
+        ('if c: "x" else: ""', STATED, True),
+        ("if c: a else: []", STATED, True),
+        ("if c:\n  a\nelif d:\n  b\nelse:\n  0", STATED, True),
+        ("if c: a else: if d: b else: 0", STATED, True),
+        ("match n:\n  1 => a\n  _ => 0", STATED, True),
+        ("match n:\n  1 => 0\n  _ => a", STATED, False),
+        ("match n:\n  1 => a\n  2 => 0", STATED, False),
+        ("if c: 0 else: a", STATED, False),
+        ("if c: a else: b", STATED, False),
+        ("if c: a else: 1", STATED, False),
+        ("a * 0", STATED, False),
+    ],
+)
+def test_default_constructs_table(formula, excerpt, flagged):
+    assert (DEFAULT in _checks(_module(formula, [_atom(excerpt)]))) is flagged
+
+
+def test_default_issue_tells_what_to_do_when_the_text_is_silent():
+    (issue,) = [
+        i
+        for i in S.find_source_statement_issues(
+            _module("if c: a else: 0", [_atom(STATED)]), source_texts=TEXTS
+        )
+        if i.check == DEFAULT
+    ]
+    assert "else: 0" in str(issue)
+    assert "do not write the conditional" in str(issue)
+
+
+def test_rule_level_findings_are_deterministic():
+    payload = _module("if c: max(0, a - b) else: 0", [_atom()])
+    first = [
+        str(i) for i in S.find_source_statement_issues(payload, source_texts=TEXTS)
+    ]
+    second = [
+        str(i) for i in S.find_source_statement_issues(payload, source_texts=TEXTS)
+    ]
+    assert first == second
+    assert len(first) == 3
+
+
+# --------------------------------------------------------------------------
+# The CI step: "report" changes no verdict, "refuse" blocks
+# --------------------------------------------------------------------------
+
+CONTENT = textwrap.dedent(
+    f"""\
+    format: rulespec/v1
+    module:
+      status: deferred
+      summary: A deferred unit with one unstated floor.
+      source_verification:
+        corpus_citation_path: {UNIT}
+    rules: []
+    """
+)
+
+
+def _ci(tmp_path, monkeypatch, findings):
+    """Run the real CI step; the engine, corpus and the finder are stubs."""
+    finder = (
+        findings
+        if callable(findings)
+        else (lambda content, source_texts: list(findings))
+    )
+    policy_repo = tmp_path / "rulespec-us" / "us"
+    policy_repo.mkdir(parents=True, exist_ok=True)
+    pipeline = ValidatorPipeline(
+        policy_repo_path=policy_repo,
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        local_corpus_release=None,
+        source_citation_path=UNIT,
+        enable_oracles=False,
+        enforce_repository_layout=False,
+    )
+    rules_file = policy_repo / "regulations/7-cfr/273/10.yaml"
+    rules_file.parent.mkdir(parents=True, exist_ok=True)
+    rules_file.write_text(CONTENT)
+    monkeypatch.setattr(
+        validator_pipeline, "_fetch_corpus_source_text", lambda _c: SOURCE
+    )
+    monkeypatch.setattr(
+        pipeline, "_source_texts_for_rulespec_content", lambda _c: {UNIT: SOURCE}
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "_compile_rulespec_to_artifact",
+        lambda _p, _o: (
+            subprocess.CompletedProcess(["test-engine"], 0, "", ""),
+            {"program": {"parameters": [], "derived": [], "relations": []}},
+        ),
+    )
+    monkeypatch.setattr(pipeline, "_complete_source_unit_issues", lambda *a, **k: [])
+    monkeypatch.setattr(validator_pipeline, "find_source_statement_issues", finder)
+    return pipeline._normalize_validation_staging_result(
+        pipeline._run_rulespec_ci(rules_file)
+    )
+
+
+def _finding(check):
+    return checks.ValidationIssue(
+        f"[{check}] Rule `rule_a` finding.",
+        check=check,
+        subject=checks.IssueSubject(citation=UNIT, rule="rule_a"),
+    )
+
+
+@pytest.mark.parametrize("check_id", [EXCERPT, FLOOR, DEFAULT])
+def test_report_mode_changes_no_verdict(tmp_path, monkeypatch, check_id):
+    baseline = _ci(tmp_path / "a", monkeypatch, [])
+    result = _ci(tmp_path / "b", monkeypatch, [_finding(check_id)])
+    assert (result.passed, result.issues, result.error) == (
+        baseline.passed,
+        baseline.issues,
+        baseline.error,
+    )
+    assert result.advisory_issues == baseline.advisory_issues
+    (record,) = result.details["source_statement_report"]
+    assert record["check"] == check_id
+    assert "enforcement" not in record
+    assert "source_statement_report" not in baseline.details
+
+
+@pytest.mark.parametrize("check_id", [EXCERPT, FLOOR, DEFAULT])
+def test_off_mode_records_nothing(tmp_path, monkeypatch, check_id):
+    monkeypatch.setattr(S, S._CHECK_MODE_NAMES[check_id], "off")
+    baseline = _ci(tmp_path / "a", monkeypatch, [])
+    result = _ci(tmp_path / "b", monkeypatch, [_finding(check_id)])
+    assert result.details == baseline.details
+    assert (result.passed, result.issues) == (baseline.passed, baseline.issues)
+
+
+@pytest.mark.parametrize("check_id", [EXCERPT, FLOOR, DEFAULT])
+def test_refuse_mode_blocks(tmp_path, monkeypatch, check_id):
+    monkeypatch.setattr(S, S._CHECK_MODE_NAMES[check_id], "refuse")
+    finding = _finding(check_id)
+    result = _ci(tmp_path, monkeypatch, [finding])
+    assert result.passed is False
+    assert finding in result.issues
+    assert "source_statement_report" not in result.details
+
+
+def test_a_crash_in_report_mode_changes_no_verdict(tmp_path, monkeypatch):
+    def boom(content, source_texts):
+        raise RuntimeError("parser crashed")
+
+    baseline = _ci(tmp_path / "a", monkeypatch, [])
+    result = _ci(tmp_path / "b", monkeypatch, boom)
+    assert (result.passed, result.issues) == (baseline.passed, baseline.issues)
+    assert "parser crashed" in result.details["source_statement_report_error"]
+    monkeypatch.setattr(S, "FLOOR_UNSTATED_MODE", "refuse")
+    with pytest.raises(RuntimeError, match="parser crashed"):
+        _ci(tmp_path / "c", monkeypatch, boom)
+
+
+def test_the_real_finder_runs_in_the_ci_step(tmp_path, monkeypatch):
+    seen = []
+    real = S.find_source_statement_issues
+
+    def spy(content, source_texts):
+        seen.append((content, dict(source_texts)))
+        return real(content, source_texts=source_texts)
+
+    result = _ci(tmp_path, monkeypatch, spy)
+    assert len(seen) == 1 and seen[0][0] == CONTENT
+    assert "source_statement_report" not in result.details

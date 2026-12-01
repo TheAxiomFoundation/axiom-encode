@@ -1024,6 +1024,11 @@ class EvalArtifactMetrics:
     # the whole message. They never decide ``ci_pass`` and are never in
     # ``ci_issues``; the reviewer sees them as warnings to examine.
     advisory_issues: list[dict[str, object]] = field(default_factory=list)
+    # ``validation-issue/v2`` records of the stating-text checks in "report"
+    # mode (``harness/source_statement_checks.py``). Recorded only: they
+    # never decide ``ci_pass``, are never in ``ci_issues`` and are not shown
+    # to the reviewer or the model.
+    source_statement_report: list[dict[str, object]] = field(default_factory=list)
 
 
 _VALIDATION_ISSUE_CLASSIFIERS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -1462,6 +1467,8 @@ class EvalResult:
                 data["metrics"].pop("manual_outcome_exception_advice", None)
             if not self.metrics.advisory_issues:
                 data["metrics"].pop("advisory_issues", None)
+            if not self.metrics.source_statement_report:
+                data["metrics"].pop("source_statement_report", None)
         return _bind_eval_result_payload(data)
 
 
@@ -5598,7 +5605,10 @@ _REVIEWER_DEPENDENT_METRIC_FIELDS = (
 # (an advisory failure records no advice). A persisted row and its fresh
 # revalidation may therefore differ only in advice; that must not refuse a
 # resume. The persisted advice stays in the row as recorded.
-_ADVISORY_METRIC_FIELDS = ("manual_outcome_exception_advice",)
+_ADVISORY_METRIC_FIELDS = (
+    "manual_outcome_exception_advice",
+    "source_statement_report",
+)
 
 
 def _reviewer_independent_metrics(
@@ -6527,6 +6537,9 @@ def _eval_result_from_payload(
                 metrics_payload.get("manual_outcome_exception_advice") or []
             ),
             advisory_issues=list(metrics_payload.get("advisory_issues") or []),
+            source_statement_report=list(
+                metrics_payload.get("source_statement_report") or []
+            ),
             embedded_source_present=bool(
                 metrics_payload.get("embedded_source_present", False)
             ),
@@ -10151,6 +10164,9 @@ def _evaluate_artifact_in_scope(
             ci_result.details.get("manual_outcome_exception_advice") or []
         ),
         advisory_issues=ci_advisory_records,
+        source_statement_report=list(
+            ci_result.details.get("source_statement_report") or []
+        ),
         embedded_source_present=bool(embedded_source),
         grounded_numeric_count=sum(1 for item in grounding_metrics if item.grounded),
         ungrounded_numeric_count=sum(
@@ -13992,10 +14008,14 @@ RuleSpec requirements:
   `derived_relation` rule. Each atom must point to release-bound corpus source
   text or an explicit imported RuleSpec export supporting that rule's
   formula/value.
-- For source-backed proof atoms, `source.corpus_citation_path` is sufficient.
-  Add `source.excerpt` only for numeric amounts, rates, dates, or necessary
-  disambiguation; keep excerpts short and do not quote long definitions or
-  institutional descriptions.
+- Every `derived` and `derived_relation` rule, and every `parameter` whose
+  formula computes, needs a source proof atom at `versions[i].formula` whose
+  `corpus_citation_path` is this module's unit and whose `source.excerpt`
+  quotes, verbatim and contiguous, the sentence of that unit that states the
+  rule. A citation path alone, or an `import` atom alone, does not support a
+  rule. Also quote the words of numeric amounts, rates and dates. Keep each
+  excerpt to the stating sentence; for two separate sentences use two atoms,
+  not `...`.
 - For imported proof support, put `import:` at the proof atom top level
   (for example `kind: import` plus `import.target: us:statutes/...#symbol`);
   do not put imported RuleSpec targets under `source:`. Import proof atoms must
@@ -14446,6 +14466,7 @@ RuleSpec requirements:
 - Benefit, allotment, credit, deduction, allowance, and subsidy formulas must never emit negative money. When subtracting an income, contribution, or other reduction from a maximum amount, floor the result with `max(0, ...)` before applying downstream minimum-benefit or issuance branches. When a nonnegative credit, deduction, allowance, subsidy, or benefit is a percentage of `min(income, cap)` or similar, floor the income base at zero: use `rate * min(max(0, earned_income), cap)`, not `rate * min(earned_income, cap)`.
 - Outputs named `taxable_income` or ending in `_taxable_income` must also never be negative. Wrap the final selected branch at zero, including both sides of conditionals: use `if condition: max(0, branch_a) else: max(0, branch_b)`, not `if condition: branch_a else: branch_b`.
 - A single source-stated amount or a bare input that a rule returns as its result (not a difference, not an operand of the floor rules above, and not the cap clamp or excess forms below) gets no zero floor of its own: do not wrap it in `max(0, ...)` unless the source states a floor for it ("not less than zero", "but not below zero", "cannot be negative") or the existing encoding of the same rule already has one. If the rule returns that amount, return it without a floor, e.g. `if amount_qualifies: stated_amount else: 0`, not `if amount_qualifies: max(0, stated_amount) else: 0`. This bullet does not change any rule about a difference, a subtraction, an income base, taxable income, an excess, or a cap: those keep the forms required above and below.
+- A `max(0, ...)` floor, any other `min`/`max` bound, and a conditional whose fallback is `0` or `false` are rules too: write one only when a sentence of the source states it (for example "the excess, if any", "but not below zero", "not to exceed", "the lesser of", "no benefits shall be issued", "is not eligible"), and quote that sentence as the `source.excerpt` of an atom of the same rule. This takes precedence over the floor bullets and examples above: when the source states no bound, write no floor or clamp. When the source states no outcome for the other case, do not write the conditional (the formula syntax requires `else:`); encode the stated amount as its own rule and the condition as its own rule, and leave their combination to the module whose text states it.
 - Taxpayer elections such as electing to itemize deductions are legitimate
   election-state inputs to the legal computation. Do not mark a taxable-income
   rule unsupported merely because the taxpayer could optimize that election

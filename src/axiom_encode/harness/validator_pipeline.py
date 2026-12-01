@@ -68,6 +68,7 @@ from axiom_encode.checks import (
     advisory_log_line,
     advisory_review_context,
     declare_check,
+    issue_record,
     map_issue_text,
     partition_by_enforcement,
 )
@@ -238,6 +239,11 @@ from .source_completeness import (
     collect_artifact_numeric_bindings,
     manual_outcome_exception_advice,
     source_states_stated_conversion_result,
+)
+from .source_statement_checks import (
+    find_source_statement_issues,
+    partition_source_statement_issues,
+    source_statement_checks_refuse,
 )
 from .start_date_evidence import (
     StartDateEvidence,
@@ -41480,6 +41486,29 @@ class ValidatorPipeline:
             )
         )
         issues.extend(proof_issues)
+        # Stating-text checks (source_statement_checks): a finding of a check
+        # in "refuse" mode is a blocking CI issue; one in "report" mode is
+        # recorded only in `details["source_statement_report"]` and changes
+        # neither `passed`, `issues`, `error` nor the reviewer's input.
+        statement_report: list[dict[str, Any]] = []
+        statement_report_error: str | None = None
+        try:
+            refused_statement_issues, reported_statement_issues = (
+                partition_source_statement_issues(
+                    find_source_statement_issues(
+                        content, source_texts=proof_source_texts
+                    )
+                )
+            )
+        except Exception as exc:
+            if source_statement_checks_refuse():
+                raise
+            refused_statement_issues, reported_statement_issues = [], []
+            statement_report_error = f"{type(exc).__name__}: {exc}"[:400]
+        issues.extend(refused_statement_issues)
+        statement_report = [
+            issue_record(issue, gate="ci") for issue in reported_statement_issues
+        ]
         issues.extend(find_structured_scale_parameter_issues(content))
         issues.extend(find_versioned_derived_formula_issues(content))
         issues.extend(find_local_dependency_temporal_coverage_issues(content))
@@ -41760,11 +41789,23 @@ class ValidatorPipeline:
                 duration_ms=duration,
                 error=issues[0] if issues else None,
                 raw_output=raw_output,
-                details=(
-                    {"manual_outcome_exception_advice": list(manual_advice)}
-                    if manual_advice
-                    else {}
-                ),
+                details={
+                    **(
+                        {"manual_outcome_exception_advice": list(manual_advice)}
+                        if manual_advice
+                        else {}
+                    ),
+                    **(
+                        {"source_statement_report": statement_report}
+                        if statement_report
+                        else {}
+                    ),
+                    **(
+                        {"source_statement_report_error": statement_report_error}
+                        if statement_report_error
+                        else {}
+                    ),
+                },
                 advisory_issues=advisory_issues,
             )
         finally:

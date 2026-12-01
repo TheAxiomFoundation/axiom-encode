@@ -1166,6 +1166,42 @@
       "why": "Missing or duplicate primary records cannot bind the reviewed guidance to one signed transaction."
     },
     {
+      "category": "proof:operator-support",
+      "cause": "encoder_output",
+      "fix": "Quote the sentence that states the zero or negative outcome (for example 'no benefits shall be issued', 'is not eligible'). The rules engine requires an `else:` branch, so when the text is silent do not write the conditional: encode the stated amount as its own rule and the condition as its own Judgment rule, and leave their combination to the module whose text states it (or defer that output with `module.deferred_outputs`).",
+      "gate": "ci",
+      "id": "proof:operator-support/default-unstated",
+      "requires": "A conditional whose final `else:` branch (or `_ =>` match arm) is a literal `0`, `false` or an empty value has, among the excerpts of the rule's own source atoms, a phrase from the allow-list that states the zero or negative outcome.",
+      "severity": "important",
+      "site": "axiom_encode/harness/source_statement_checks.py:find_source_statement_issues",
+      "title": "Zero or false fallback branch that no excerpt states",
+      "why": "A fallback of zero or false is a rule about the cases the text does not describe. When the text is silent, the fallback is invented and decides real cases."
+    },
+    {
+      "category": "proof:operator-support",
+      "cause": "encoder_output",
+      "fix": "Quote, in a `source` atom of this rule, the sentence that states the bound (for example 'not to exceed', 'the lesser of', 'if any'). If the text does not state it, remove the `min`/`max`: write the computation the text states and nothing more.",
+      "gate": "ci",
+      "id": "proof:operator-support/floor-unstated",
+      "requires": "A formula with `max(0, X)`, `max(X, 0)`, a `min`/`max` with a literal or same-module parameter bound, a `min`/`max` of two values, or a `min`/`max` inside a table index has, among the excerpts of the rule's own source atoms, a phrase from the allow-list of that construct that states the bound.",
+      "severity": "important",
+      "site": "axiom_encode/harness/source_statement_checks.py:find_source_statement_issues",
+      "title": "Floor or clamp that no excerpt of the rule states",
+      "why": "A floor or a cap changes results at the boundary. When the text does not state it, the bound is invented: a zero floor hides a negative result that the text leaves to another rule, and a clamped table index answers for a household size the table does not cover."
+    },
+    {
+      "category": "proof:source-evidence",
+      "cause": "encoder_output",
+      "fix": "Add a `source` proof atom at `versions[i].formula` whose `corpus_citation_path` is the module's unit and whose `excerpt` copies, verbatim and contiguous, the sentence that states this rule. For a rule that only renames an imported term, quote the sentence that states the equivalence. If no sentence of the unit states the rule, remove the rule.",
+      "gate": "ci",
+      "id": "proof:source-evidence/excerpt-required",
+      "requires": "Each `derived` / `derived_relation` rule, and each `parameter` whose formula computes, has a proof atom on a `versions[i].formula` path with `source.corpus_citation_path` equal to the module's unit (or a descendant path of it) and a non-empty `source.excerpt` that is verbatim in that text. An `import` atom never satisfies this.",
+      "severity": "important",
+      "site": "axiom_encode/harness/source_statement_checks.py:find_source_statement_issues",
+      "title": "Derived rule has no verbatim excerpt of its own unit",
+      "why": "A rule is not hand-written only if a sentence of the text states it. A citation path without an excerpt names a document, not the sentence that defines the rule, so nothing shows where the formula comes from."
+    },
+    {
       "category": "proof:source-evidence",
       "cause": "encoder_output",
       "fix": "Copy a short contiguous excerpt verbatim from the cited provision (no ellipsis, paraphrase or joined fragments), or cite the provision that holds the text.",
@@ -1298,6 +1334,6 @@
       "why": "A verifier switch may restate observed failures, but it cannot grant new waiver authority or change the policy bytes covered by that authority."
     }
   ],
-  "registry_sha256": "eca8c128714ed3271f14e8f525603ec8edcef44a706f5a059265a7714c97ae1b",
+  "registry_sha256": "d2320973750b54908d8c0435f5f74ea1cc32dec80e3be02a939d2752c9fdb60a",
   "schema": "axiom-encode/check-registry/v1"
 }
