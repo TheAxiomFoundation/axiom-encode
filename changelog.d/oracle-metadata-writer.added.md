@@ -1,0 +1,1 @@
+Add an inactive writer and typed check for a tool-computed `metadata.oracle` block (class, reason, basis, optional target) on each executable rule, built on the report-only oracle classifier; nothing in the encode pipeline calls it yet.
