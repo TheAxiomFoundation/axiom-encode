@@ -130,3 +130,68 @@ def test_the_flow_form_the_rule_names_is_a_yaml_error_and_block_form_parses():
     assert yaml.safe_load(block) == {
         "atoms": [{"path": "versions[0].formula", "kind": "amount"}]
     }
+
+
+def _complete_source_prompt(tmp_path, citation, text, *, complete=True):
+    source = tmp_path / "source.txt"
+    source.write_text(text)
+    workspace = evals.EvalWorkspace(
+        tmp_path,
+        source,
+        tmp_path / "manifest.json",
+        source_metadata={
+            "source_attestation": {"requested_corpus_citation_path": citation}
+        },
+    )
+    return evals._build_eval_prompt(
+        citation,
+        "cold",
+        workspace,
+        [],
+        "statutes/x/1.yaml",
+        include_tests=True,
+        runner_backend="openai",
+        require_complete_source_unit=complete,
+    )
+
+
+MARK = "finds no branch labels in this source unit"
+
+
+def test_built_prompt_carries_the_guidance_for_an_unlabelled_statute(tmp_path):
+    prompt = _complete_source_prompt(tmp_path, "tw/statute/j0040051/10-1", UNLABELLED)
+    assert prompt.count(MARK) == 1
+
+
+def test_built_prompt_omits_it_outside_complete_source_mode(tmp_path):
+    prompt = _complete_source_prompt(
+        tmp_path, "tw/statute/j0040051/10-1", UNLABELLED, complete=False
+    )
+    assert MARK not in prompt
+
+
+def test_built_prompt_omits_it_for_a_labelled_unit(tmp_path):
+    prompt = _complete_source_prompt(tmp_path, "us/regulation/7/273/2", LABELLED)
+    assert MARK not in prompt
+
+
+def test_manual_form_and_guidance_units_get_no_guidance(tmp_path):
+    """A `policies/` target keeps its partial-output deferrals (review round 1)."""
+    text = "Count public transport fares. The mileage amount is set elsewhere.\n"
+    for citation in (
+        "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-10",
+        "us/guidance/usda/fns/snap-fy2026-cola/page-1",
+        "us/form/irs/1040/line-1",
+    ):
+        assert (
+            _format_branchless_unit_deferral_guidance(
+                text, citation, complete_source_unit=True
+            )
+            == ""
+        )
+    prompt = _complete_source_prompt(
+        tmp_path,
+        "us-az/manual/des/faa5/na-medical-expenses-and-deduction/block-10",
+        text,
+    )
+    assert MARK not in prompt

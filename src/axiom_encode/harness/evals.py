@@ -14955,9 +14955,21 @@ def _format_branchless_unit_deferral_guidance(
     branch in the unit, a branch-rooted entry names no text and is refused. The
     refusal explains that, but only after a failed attempt; this states the
     same fact before the first one. It changes no verdict.
+
+    The reader runs here on the workspace text, in which `\r\n` and a bare
+    `\r` are already `\n`; the check reads the resolver's body. For a body
+    that separates lines with a bare `\r` the two can differ, and this
+    guidance can then be absent where the check finds no branch.
     """
 
     if not complete_source_unit or not corpus_citation_path or not source_text.strip():
+        return ""
+    # Statute and regulation units only. A manual, form or guidance unit has a
+    # `policies/` target that the deferral check does not anchor to the unit
+    # path, so a module-root entry there defers one output, not every paragraph
+    # (see the manual-sentence deferral rules); this text would be wrong for it.
+    parts = [part for part in corpus_citation_path.strip("/").split("/") if part]
+    if len(parts) < 2 or parts[1] not in {"statute", "regulation"}:
         return ""
     try:
         branches = recognize_source_structure(
