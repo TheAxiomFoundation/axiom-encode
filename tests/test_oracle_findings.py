@@ -365,10 +365,9 @@ def test_known_wrong_value_is_no_licence_to_land_more():
     wrong = [finding(cause="axiom-encoding-wrong", issue=OUR_ISSUE)]
     unchanged = decide(diff(base_ours=0.15), wrong)
     assert isinstance(unchanged, Explained) and "pre-existing" in unchanged.note
-    assert (
-        decide(diff(base_has_output=False, base_ours=None), wrong).reason
-        == "known-wrong-not-licence"
-    )
+    introduced = decide(diff(base_has_output=False, base_ours=None), wrong)
+    assert introduced.reason == "known-wrong-not-licence"
+    assert "introduces" in introduced.detail
     changed = [
         finding(
             cause="axiom-encoding-wrong", issue=OUR_ISSUE, evidence=observed(axiom=0.17)
@@ -437,8 +436,9 @@ def test_checks_are_declared_with_the_intended_enforcement():
     )
     runtime = registry["oracle:policyengine-us/runtime-unavailable"]
     assert (runtime.cause, runtime.enforcement) == ("infra", "blocking")
-    stale = registry["oracle:policyengine-us/finding-stale"]
-    assert stale.enforcement == "advisory"
+    # Specified, not declared: the registry pins exactly one advisory check.
+    assert "oracle:policyengine-us/finding-stale" not in registry
+    assert of.FINDING_STALE_SPEC["enforcement"] == "advisory"
 
 
 def test_gate_issues_are_typed_and_explained_differences_emit_none():
@@ -447,16 +447,18 @@ def test_gate_issues_are_typed_and_explained_differences_emit_none():
     issues = gate_issues(
         [unexplained, explained],
         unavailable=[("policyengine-us", VA, "runtime missing")],
-        stale=[("policyengine-us", finding(), "agrees for 2025")],
     )
     assert [i.check for i in issues] == [
         "oracle:policyengine-us/unexplained-difference",
         "oracle:policyengine-us/runtime-unavailable",
-        "oracle:policyengine-us/finding-stale",
     ]
     assert "outside-values" in issues[0]
     blocking, advisory = checks.partition_by_enforcement(issues)
-    assert len(blocking) == 2 and len(advisory) == 1
+    assert len(blocking) == 2 and advisory == []
+    lines = of.stale_report_lines([("policyengine-us", finding(), "agrees for 2025")])
+    assert lines and all(
+        isinstance(line, str) and "finding-stale" in line for line in lines
+    )
 
 
 # ---------------------------------------------------------------- drafts and schema
@@ -668,3 +670,18 @@ def test_variable_issue_needs_a_household_and_rejects_private_keys():
             counterpart_registry=REGISTRY,
             household={},
         )
+
+
+def test_one_stated_value_is_checked_together_with_max_abs_diff():
+    indexed = finding(
+        cause="axiom-encoding-wrong",
+        issue=OUR_ISSUE,
+        evidence={
+            "report": "r",
+            "axiom_ids": [VA],
+            "max_abs_diff": 0.1,
+            "observed": {"axiom": 0.15, "from": "2025-01-01"},
+        },
+    )
+    assert isinstance(decide(findings=[indexed]), Explained)
+    assert decide(diff(ours=0.12, base_ours=0.12), [indexed]).reason == "outside-values"

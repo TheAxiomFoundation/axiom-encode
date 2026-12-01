@@ -455,11 +455,13 @@ def bounds_problem(
 ) -> Unexplained | None:
     """Is the observed difference inside what the finding describes?
 
-    A finding must state its values (``observed.axiom`` and
+    A finding must state both values (``observed.axiom`` and
     ``observed.counterpart``) or a largest absolute difference
     (``max_abs_diff``); otherwise it is ``finding-unbounded``: a finding about
-    15% against 20% must not explain 15% against 25%. Stated values are
-    compared with the comparison's own tolerance. ``observed.from``/``to``
+    15% against 20% must not explain 15% against 25%. Every value it states
+    is checked, with the comparison's own tolerance, so a series that the
+    counterpart indexes year by year is stated as our constant value plus
+    ``max_abs_diff`` and a period. ``observed.from``/``to``
     bound the period (the whole difference period must lie inside), and
     ``observed.counterpart_versions`` bounds the counterpart version
     (``from`` inclusive, ``to_exclusive`` exclusive). ``observed.fixed_in``
@@ -511,15 +513,14 @@ def bounds_problem(
             "finding-unbounded",
             "the finding states neither the two values nor max_abs_diff",
         )
-    if has_values:
-        if not (
-            difference.tolerance.close(difference.ours, observed["axiom"])
-            and difference.tolerance.close(difference.theirs, observed["counterpart"])
-        ):
+    for side, value, label in (
+        ("axiom", difference.ours, "ours"),
+        ("counterpart", difference.theirs, "the counterpart's"),
+    ):
+        if side in observed and not difference.tolerance.close(value, observed[side]):
             return Unexplained(
                 "outside-values",
-                f"observed {difference.ours!r} vs {difference.theirs!r}; the finding explains "
-                f"{observed['axiom']!r} vs {observed['counterpart']!r}",
+                f"{label} value is {value!r}; the finding explains {observed[side]!r}",
             )
     if isinstance(max_abs, (int, float)) and not isinstance(max_abs, bool):
         if not all(
@@ -730,6 +731,35 @@ def check_id(counterpart: str, name: str) -> str:
     return f"oracle:{counterpart}/{name}"
 
 
+#: Specified, not declared. ``oracle:<counterpart>/finding-stale`` must be
+#: advisory (refusing would deadlock the fix that made the finding stale), and
+#: ``tests/test_check_enforcement.py`` pins exactly one advisory check today.
+#: Declaring it is an owner decision; until then stale findings go to the PR or
+#: train body through ``stale_report_lines`` and never into an issue list (an
+#: undeclared check id would block).
+FINDING_STALE_SPEC: Mapping[str, str] = {
+    "title": "A recorded finding no longer matches what is observed",
+    "requires": (
+        "Each classified finding still describes an observed difference: its issue "
+        "is open, the counterpart has not reached its fixed_in, and the outputs "
+        "still disagree inside its period."
+    ),
+    "why": (
+        "A finding that outlives its difference can later explain a new, different "
+        "difference; findings must shrink as differences close."
+    ),
+    "fix": (
+        "Remove or update the finding in axiom-mappings findings.yaml in a follow-up "
+        "pull request; name it in the train body. The landing that closed the "
+        "difference is not refused for it."
+    ),
+    "cause": "validator",
+    "gate": "ci",
+    "severity": "minor",
+    "enforcement": "advisory",
+}
+
+
 def register_checks(declare: Any) -> None:
     """Declare the oracle gate's checks (``checks.CHECK_MODULES`` imports this)."""
 
@@ -760,29 +790,6 @@ def register_checks(declare: Any) -> None:
             site=site,
         )
         declare(
-            check_id(counterpart, "finding-stale"),
-            title=f"A recorded {counterpart} finding no longer matches what is observed",
-            requires=(
-                "Each classified finding still describes an observed difference: its "
-                "issue is open, the counterpart has not reached its fixed_in, and the "
-                "outputs still disagree inside its period."
-            ),
-            why=(
-                "A finding that outlives its difference can later explain a new, "
-                "different difference; findings must shrink as differences close."
-            ),
-            fix=(
-                "Remove or update the finding in axiom-mappings findings.yaml in a "
-                "follow-up pull request; name it in the train body. The landing that "
-                "closed the difference is not refused for it."
-            ),
-            cause="validator",
-            gate="ci",
-            site=site,
-            severity="minor",
-            enforcement="advisory",
-        )
-        declare(
             check_id(counterpart, "runtime-unavailable"),
             title=f"{counterpart} could not run for a comparable output",
             requires=(
@@ -808,11 +815,10 @@ def gate_issues(
     decisions: Sequence[tuple[ObservedDifference, Decision]],
     *,
     unavailable: Sequence[tuple[str, str, str]] = (),
-    stale: Sequence[tuple[str, Mapping[str, Any], str]] = (),
 ) -> list[Any]:
-    """Typed issues for the gate: one per unexplained difference, per output
-    that could not be compared (``(counterpart, legal id or program, reason)``)
-    and per stale finding (``(counterpart, finding, reason)``)."""
+    """Typed, blocking issues for the gate: one per unexplained difference and
+    one per comparable output that could not be compared
+    (``(counterpart, legal id or program, reason)``)."""
 
     from axiom_encode.checks import IssueSubject, ValidationIssue
 
@@ -845,17 +851,20 @@ def gate_issues(
                 evidence=reason,
             )
         )
-    for counterpart, finding, reason in stale:
-        issues.append(
-            ValidationIssue(
-                f"[oracle:{counterpart}] stale finding {finding.get('program')} / "
-                f"{finding.get('variable')}: {reason}",
-                check=check_id(counterpart, "finding-stale"),
-                subject=IssueSubject(field=str(finding.get("variable"))),
-                evidence=reason,
-            )
-        )
     return issues
+
+
+def stale_report_lines(
+    stale: Sequence[tuple[str, Mapping[str, Any], str]],
+) -> list[str]:
+    """Follow-up lines for the PR or train body, one per stale finding
+    (``(counterpart, finding, reason)``). They refuse nothing."""
+
+    return [
+        f"[oracle:{counterpart}/finding-stale] remove or update "
+        f"{finding.get('program')} / {finding.get('variable')} in axiom-mappings: {reason}"
+        for counterpart, finding, reason in stale
+    ]
 
 
 # --------------------------------------------------------------------------
@@ -1006,7 +1015,7 @@ def counterpart_issue_draft(
         raise PrivateDataError(", ".join(problems))
     start, end = period_interval(difference.period)
     title = (
-        f"{difference.variable.rpartition('.')[2] or difference.variable}: "
+        f"{difference.variable}: "
         f"{_number_text(difference.theirs)} for {difference.period}, "
         f"{citation} gives {_number_text(difference.ours)}"
     )

@@ -1143,19 +1143,6 @@
     },
     {
       "category": "oracle:policyengine-us",
-      "cause": "validator",
-      "enforcement": "advisory",
-      "fix": "Remove or update the finding in axiom-mappings findings.yaml in a follow-up pull request; name it in the train body. The landing that closed the difference is not refused for it.",
-      "gate": "ci",
-      "id": "oracle:policyengine-us/finding-stale",
-      "requires": "Each classified finding still describes an observed difference: its issue is open, the counterpart has not reached its fixed_in, and the outputs still disagree inside its period.",
-      "severity": "minor",
-      "site": "axiom_encode/oracle_findings.py:gate_issues",
-      "title": "A recorded policyengine-us finding no longer matches what is observed",
-      "why": "A finding that outlives its difference can later explain a new, different difference; findings must shrink as differences close."
-    },
-    {
-      "category": "oracle:policyengine-us",
       "cause": "infra",
       "fix": "Check the pinned counterpart runtime (version, install, adapter) and retry the validation without changing the RuleSpec. The candidate is not at fault.",
       "gate": "oracle",
@@ -1335,6 +1322,6 @@
       "why": "A verifier switch may restate observed failures, but it cannot grant new waiver authority or change the policy bytes covered by that authority."
     }
   ],
-  "registry_sha256": "b1c53c08f6bb7da2df15d05b91e55e3f87b817335bf9ff9055b0b2585efc9130",
+  "registry_sha256": "18e9dae58d53897f3afd39a76de744396e76d6fcf162ce5ed7ecac4f04732677",
   "schema": "axiom-encode/check-registry/v1"
 }
