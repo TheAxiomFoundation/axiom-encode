@@ -1030,6 +1030,8 @@ class EvalArtifactMetrics:
     # never decide ``ci_pass``, are never in ``ci_issues`` and are not shown
     # to the reviewer or the model.
     source_statement_report: list[dict[str, object]] = field(default_factory=list)
+    # Findings left out of ``source_statement_report`` by its bounds, per check.
+    source_statement_report_truncated: dict[str, int] = field(default_factory=dict)
 
 
 _VALIDATION_ISSUE_CLASSIFIERS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -1470,6 +1472,8 @@ class EvalResult:
                 data["metrics"].pop("advisory_issues", None)
             if not self.metrics.source_statement_report:
                 data["metrics"].pop("source_statement_report", None)
+            if not self.metrics.source_statement_report_truncated:
+                data["metrics"].pop("source_statement_report_truncated", None)
         return _bind_eval_result_payload(data)
 
 
@@ -5609,6 +5613,7 @@ _REVIEWER_DEPENDENT_METRIC_FIELDS = (
 _ADVISORY_METRIC_FIELDS = (
     "manual_outcome_exception_advice",
     "source_statement_report",
+    "source_statement_report_truncated",
 )
 
 
@@ -6540,6 +6545,9 @@ def _eval_result_from_payload(
             advisory_issues=list(metrics_payload.get("advisory_issues") or []),
             source_statement_report=list(
                 metrics_payload.get("source_statement_report") or []
+            ),
+            source_statement_report_truncated=dict(
+                metrics_payload.get("source_statement_report_truncated") or {}
             ),
             embedded_source_present=bool(
                 metrics_payload.get("embedded_source_present", False)
@@ -10167,6 +10175,9 @@ def _evaluate_artifact_in_scope(
         advisory_issues=ci_advisory_records,
         source_statement_report=list(
             ci_result.details.get("source_statement_report") or []
+        ),
+        source_statement_report_truncated=dict(
+            ci_result.details.get("source_statement_report_truncated") or {}
         ),
         embedded_source_present=bool(embedded_source),
         grounded_numeric_count=sum(1 for item in grounding_metrics if item.grounded),
@@ -14476,7 +14487,7 @@ RuleSpec requirements:
   include trailing commas in calls such as `min(a, b)` or `max(0, x)`, and do
   not write tuple-style expressions.
 - Supported scalar functions are `min(...)`, `max(...)`, `floor(x)`, and `ceil(x)`. Do not use Python-only functions such as `round(...)`; express nearest-multiple rounding as `floor((x / multiple) + 0.5) * multiple` for nonnegative amounts.
-- A `max(0, ...)` floor, any other `min`/`max` bound, and a conditional whose fallback is `0` or `false` are rules too: write one only when a sentence of the source states it (for example "the excess, if any", "but not below zero", "not to exceed", "the lesser of", "no benefits shall be issued", "is not eligible"), and quote that sentence as the `source.excerpt` of an atom of the same rule. When the source states no bound, write no floor or clamp. A rule's name never calls for a floor: a benefit, allotment, credit, deduction, allowance, subsidy or taxable-income amount that the source's arithmetic can make negative stays as computed, e.g. `maximum_allotment - household_contribution`, not `max(0, maximum_allotment - household_contribution)`, unless a sentence states the floor. The same holds for a returned amount, an income base inside `min(...)`, and each branch of a conditional. An `else: 0` is supported by a sentence that states the zero outcome or restricts the amount to the condition's population; quote it even when it is in another unit (for `if snap_eligible: allotment else: 0`, 7 USC 2014(a) "Participation in the supplemental nutrition assistance program shall be limited to those households whose incomes"). When no sentence states or restricts it, do not write the conditional (the formula syntax requires `else:`); encode the amount and the condition as separate rules, or defer the gated output.
+- A `max(0, ...)` floor, any other `min`/`max` bound, and a conditional whose fallback is `0` or `false` are rules too: write one only when a sentence of the source states it (for example "the excess, if any", "but not below zero", "not to exceed", "the lesser of", "no benefits shall be issued", "is not eligible"), and quote that sentence as the `source.excerpt` of an atom of the same rule. When the source states no bound, write no floor or clamp. A rule's name never calls for a floor: a benefit, allotment, credit, deduction, allowance, subsidy or taxable-income amount that the source's arithmetic can make negative stays as computed, e.g. `maximum_allotment - household_contribution`, not `max(0, maximum_allotment - household_contribution)`, unless a sentence states the floor. The same holds for a returned amount, an income base inside `min(...)`, and each branch of a conditional. An `else: 0` is supported by a sentence that states the zero outcome or restricts the amount to the condition's population and shares a word with the condition; quote it on the same version's formula atom, from this unit or a unit this module imports or this unit's text cites. For example, in the 7 USC 2017(a) module (whose text cites "section 2014(d) and (e) of this title"), `if household_participates: allotment else: 0` may quote 7 USC 2014(a) "Participation in the supplemental nutrition assistance program shall be limited to those households whose incomes"; whether such a restriction suffices is pending an owner decision. When no sentence states or restricts it, do not write the conditional (the formula syntax requires `else:`); encode the amount and the condition as separate rules, or defer the gated output.
 - Taxpayer elections such as electing to itemize deductions are legitimate
   election-state inputs to the legal computation. Do not mark a taxable-income
   rule unsupported merely because the taxpayer could optimize that election
