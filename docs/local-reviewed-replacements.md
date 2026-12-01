@@ -236,26 +236,48 @@ no new tool.
 
 **Readers (only when switched on).** The exact-schema reader admits the field
 on the reviewed-candidate contract; the verified loader checks it against
-the signed payload; the changed-manifest coverage reader lets it authenticate
-a superseded owner that fails current verification (exact digest); a new
-guard check reads, at the guard's base, the predecessor bytes and the owner
-census (missing, extra or changed owners refuse; the recorded base must be an
-ancestor of the guard's base), and, in the head, every other owner layout of
-the path (a left-behind owner refuses even when it is not a changed path)
-and every recorded dependent.
+the signed payload and parses a receipt-bearing manifest strictly (no
+duplicate key, no non-finite number); the changed-manifest coverage reader
+lets it authenticate a superseded owner that fails current verification
+(exact digest). A guard check finds every receipt in the full head manifest
+inventory, so `guard-generated --all` checks them too, and separates:
 
-**Writer.** `promote-reviewed-candidate --replace` reads the admission only
-from the trusted runtime attestation (`reviewed_replacement_admission`),
+- persistent invariants, in every mode: no owner layout other than the
+  canonical one names the path (read explicitly, changed or not); the
+  primary and companion have the signed digests; no current module or
+  program reads an export that the receipt's `removed_exports` removed,
+  unless the primary defines it again. Recorded dependent bytes are not
+  persistent, so a later reviewed change of a dependent is not refused.
+- installation-time assertions, for a changed receipt with a base: the
+  predecessor bytes and the owner census at the base (missing, extra or
+  changed owners refuse; the recorded base must be an ancestor of the
+  guard's base), the dependent closure recomputed from the head (every
+  transitive importer in every jurisdiction and every scoping program)
+  equal to the recorded one, and the recorded dependents' bytes.
+
+**Writer.** `promote-reviewed-candidate --replace` exists only when both
+switches are on (switched off, the parser, its help and its errors are
+main's, and the admission module is not imported). It reads the admission
+only from the trusted runtime attestation (`reviewed_replacement_admission`),
 refuses a record that is not schema v2, requires the record's predecessor
 (base commit, old digests, and the owner census as an exact set of path,
 layout and digest) to equal what it reads from Git, takes each superseded
-owner's evidence label from the record,
-re-verifies it live before validation and before signing, reads bytes and
-the census from Git, runs `replacement_check` as a hard preflight, validates
-the candidate with its importer closure against the base tree, signs, and
+owner's evidence label from the record, and re-verifies the admission live
+before validation and before signing. It uses only Git commands that the
+trusted wrapper admits (`ls-tree` for blob ids, `cat-file blob <id>`,
+`cat-file --batch`): the base tree is materialized as exact raw blobs (not
+`git archive`, which honours `export-ignore`/`export-subst`), refusing
+symlinks, gitlinks, unsafe paths and over-bound files. It runs
+`replacement_check` as a hard preflight, computes the complete dependent
+closure and refuses a dependent in another jurisdiction at any depth (a
+program's jurisdiction is its `program:` id), records the closure and the
+removed exports, validates the candidate with its importers against the
+base tree (the existing target's oracle contract and the dependents'
+regression baseline both come from the protected-base bytes), signs, and
 installs in one journaled transaction (canonical owner replaced or added,
-every other owner deleted by exact digest, rollback on a failed
-post-install check). The final status check admits exactly that set.
+every other owner deleted by exact digest). The post-install check, inside
+the transaction, verifies the manifest, the guard check and the exact
+checkout status, so a failure or a stray change rolls back.
 Validation is `_validate_reviewed_candidate_unit`, the same validator as a
 new-module promotion, with no replacement-specific exceptions: every check it
 runs or later switches to refuse (for example the planned `proof:` source
@@ -265,7 +287,9 @@ evidence and operator-support checks) applies to replacements too.
 execution of program specs (checked statically by `replacement_check` only);
 dependents in another jurisdiction (refused); dependents that pin a
 proof-import hash of the replaced module (refused as supplemental changes);
-composition files (design below); the workflow slice.
+composition files (design below); the workflow slice. Cost: the guard parses
+every head manifest that names the field, and every module and program spec
+once per receipt that it checks.
 
 **Composition files (#1723), design only.** Select by path, not citation:
 when the base and the head primary both declare `module.kind: composition`,

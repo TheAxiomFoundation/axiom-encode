@@ -3240,14 +3240,18 @@ def main():
         type=Path,
         help="Explicit axiom-compose executable for composition modules",
     )
-    promote_reviewed_candidate_parser.add_argument(
-        "--replace",
-        action="store_true",
-        help=(
-            "Reviewed same-path replacement of a module already on main "
-            "(inactive: refuses while the replacement switches are off)"
-        ),
-    )
+    if _replacement_receipt.enabled():
+        # Exposed only with both replacement switches on: switched off, the
+        # parser, its help and its errors are those of main, and the admission
+        # module is not imported.
+        from . import reviewed_replacement_admission as _replacement_admission
+
+        if _replacement_admission.REVIEWED_REPLACEMENT_ENABLED is True:
+            promote_reviewed_candidate_parser.add_argument(
+                "--replace",
+                action="store_true",
+                help=("Reviewed same-path replacement of a module already on main"),
+            )
     promote_reviewed_candidate_parser.add_argument(
         "--require-review",
         action="store_true",
@@ -11853,6 +11857,100 @@ def cmd_promote_reviewed_candidate(args):
 REVIEWED_REPLACEMENT_SWITCHED_OFF = "reviewed replacement promotion is switched off"
 
 
+_REPLACEMENT_BASE_MAX_FILE_BYTES = 10 * 1024 * 1024
+_REPLACEMENT_BASE_MAX_TOTAL_BYTES = 1024 * 1024 * 1024
+_REPLACEMENT_BASE_TOP_FILES = re.compile(r"[A-Za-z0-9._-]+\.(?:yaml|toml)")
+
+
+def _materialize_reviewed_replacement_base(
+    repo_path: Path, commit: str, destination: Path
+) -> None:
+    """Write the RuleSpec part of ``commit``'s tree as exact raw blobs.
+
+    Not ``git archive``: archive honours ``.gitattributes`` (``export-ignore``
+    can hide an importer, ``export-subst`` can rewrite a file), and the
+    trusted Git wrapper does not admit it. ``ls-tree -r -l`` lists the exact
+    tree and ``cat-file --batch`` returns raw bytes with no attribute
+    processing, as the provisioner exports the encoder. Selected: every
+    jurisdiction directory, ``programs/``, ``.axiom/`` and top-level
+    ``*.yaml``/``*.toml`` registries. A selected symlink, gitlink, non-blob,
+    unsafe path or over-bound file refuses; nothing else is written.
+    """
+
+    listing = subprocess.check_output(
+        [
+            "git",
+            "-C",
+            str(repo_path),
+            "ls-tree",
+            "-r",
+            "-l",
+            "-z",
+            "--full-tree",
+            commit,
+        ]
+    )
+    selected: list[tuple[str, str, int]] = []
+    total = 0
+    for record in listing.split(b"\0"):
+        if not record:
+            continue
+        meta, separator, raw_path = record.partition(b"\t")
+        fields = meta.split()
+        path = os.fsdecode(raw_path)
+        if separator != b"\t" or len(fields) != 4:
+            raise ValueError(f"malformed base tree entry: {record!r}")
+        parts = path.split("/")
+        top = parts[0]
+        if not (
+            _replacement_receipt._JURISDICTION.fullmatch(top)
+            or top in {"programs", ".axiom"}
+            or (len(parts) == 1 and _REPLACEMENT_BASE_TOP_FILES.fullmatch(top))
+        ):
+            continue
+        mode, kind, oid, size = (field.decode("ascii") for field in fields)
+        if mode in {"120000", "160000"} or kind != "blob":
+            raise ValueError(f"base tree entry {path} is not a regular file")
+        if (
+            mode not in {"100644", "100755"}
+            or re.fullmatch(r"[0-9a-f]{40}", oid) is None
+            or not path.isascii()
+            or any(part in {"", ".", ".."} for part in parts)
+        ):
+            raise ValueError(f"base tree entry {path} is unsafe")
+        if not size.isdigit() or int(size) > _REPLACEMENT_BASE_MAX_FILE_BYTES:
+            raise ValueError(f"base tree entry {path} exceeds its byte bound")
+        total += int(size)
+        if total > _REPLACEMENT_BASE_MAX_TOTAL_BYTES:
+            raise ValueError("base tree exceeds its byte bound")
+        selected.append((path, oid, int(size)))
+    output = subprocess.run(
+        ["git", "-C", str(repo_path), "cat-file", "--batch"],
+        input=b"".join(oid.encode() + b"\n" for _path, oid, _size in selected),
+        capture_output=True,
+        check=True,
+    ).stdout
+    destination.mkdir()
+    root = destination.resolve()
+    cursor = 0
+    for path, oid, size in selected:
+        header_end = output.index(b"\n", cursor)
+        if output[cursor:header_end] != f"{oid} blob {size}".encode():
+            raise ValueError(f"base blob {path} is not the listed object")
+        start = header_end + 1
+        raw = output[start : start + size]
+        if len(raw) != size or output[start + size : start + size + 1] != b"\n":
+            raise ValueError(f"base blob {path} is truncated")
+        cursor = start + size + 1
+        target = root / path
+        if root not in target.resolve().parents:
+            raise ValueError(f"base tree entry {path} escapes the tree")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(raw)
+    if cursor != len(output):
+        raise ValueError("base blob stream has trailing data")
+
+
 def _trusted_reviewed_replacement_admission() -> dict:
     """The run-scoped reviewed replacement admission, or refuse.
 
@@ -12014,13 +12112,22 @@ def _cmd_promote_reviewed_replacement(args) -> None:
         )
 
     def blob(commit: str, path: str) -> bytes | None:
+        # Only commands the trusted Git wrapper admits: ls-tree resolves the
+        # blob id, cat-file reads it by that id (never <commit>:<path>).
         listing = git_output("ls-tree", "-z", "--full-tree", commit, "--", path)
         if not listing:
             return None
-        mode, kind = listing.split(b" ", 2)[:2]
-        if mode != b"100644" or kind != b"blob":
+        meta, separator, listed = listing.rstrip(b"\0").partition(b"\t")
+        fields = meta.split(b" ")
+        if (
+            separator != b"\t"
+            or listed != os.fsencode(path)
+            or len(fields) != 3
+            or fields[:2] != [b"100644", b"blob"]
+            or re.fullmatch(rb"[0-9a-f]{40}", fields[2]) is None
+        ):
             raise ValueError(f"{path} at {commit} is not a regular file")
-        return git_output("cat-file", "blob", f"{commit}:{path}")
+        return git_output("cat-file", "blob", fields[2].decode("ascii"))
 
     def head_bytes(relative: Path, *, label: str) -> bytes:
         raw = read_bounded_regular_file(
@@ -12098,17 +12205,39 @@ def _cmd_promote_reviewed_replacement(args) -> None:
         raise ValueError("; ".join(preservation))
     canonical_manifest = repo_path / layouts[0]
     deleted_owners = [repo_path / path for path in census if path != layouts[0]]
+    expected_records = {
+        (b" M " if layouts[0] in census else b"?? ") + os.fsencode(layouts[0])
+    } | {
+        b" D " + os.fsencode(path.relative_to(repo_path).as_posix())
+        for path in deleted_owners
+    }
+
+    def checkout_status(*, exclude_transaction: bool) -> set[bytes]:
+        records = {
+            item
+            for item in subprocess.check_output(
+                [
+                    "git",
+                    "-C",
+                    str(repo_path),
+                    "status",
+                    "--porcelain=v1",
+                    "-z",
+                    "--untracked-files=all",
+                    "--ignored=matching",
+                ]
+            ).split(b"\0")
+            if item
+        }
+        if exclude_transaction:
+            # The journal and backups of the open transaction itself.
+            bookkeeping = os.fsencode(_APPLY_TRANSACTION_DIRECTORY.as_posix()) + b"/"
+            records = {item for item in records if not item[3:].startswith(bookkeeping)}
+        return records
 
     with tempfile.TemporaryDirectory() as temporary:
         base_tree = Path(temporary).resolve() / repo_path.name
-        base_tree.mkdir()
-        archive = git_output("archive", "--format=tar", base)
-        subprocess.run(
-            ["tar", "-x", "-C", str(base_tree)],
-            input=archive,
-            check=True,
-            env={**os.environ, "COPYFILE_DISABLE": "1"},
-        )
+        _materialize_reviewed_replacement_base(repo_path, base, base_tree)
         record_file = None
         if behavior_record is not None:
             record_file = Path(temporary) / "behavior-change-record.json"
@@ -12133,26 +12262,31 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                 )
             )
         jurisdiction = primary.parts[0]
-        foreign = [
-            path
-            for path in (*report["importers"], *report["programs"])
-            if Path(path).parts[0] != jurisdiction
-        ]
+        # The complete closure: every transitive importer in every
+        # jurisdiction and every scoping program. Only the primary and its
+        # companion change, so the base tree's closure is the closure of the
+        # base with the candidate overlaid.
+        try:
+            closure = _replacement_receipt.dependent_closure(
+                base_tree, primary.as_posix()
+            )
+        except (ValueError, OSError) as exc:
+            raise ValueError(f"reviewed replacement dependents: {exc}") from exc
+        foreign = _replacement_receipt.foreign_dependents(primary.as_posix(), closure)
         if foreign:
             raise ValueError(
                 "reviewed replacement has dependents outside its jurisdiction, "
                 "which overlay validation does not cover: " + ", ".join(foreign)
             )
         dependents = []
-        for kind, paths in (
-            ("importer", report["importers"]),
-            ("program", report["programs"]),
-        ):
-            for path in paths:
-                raw = head_bytes(Path(path), label=f"replacement dependent {path}")
-                if blob(base, path) != raw:
-                    raise ValueError(f"candidate changes dependent {path}")
-                dependents.append({"path": path, "sha256": digest(raw), "kind": kind})
+        for item in closure:
+            path = item["path"]
+            raw = head_bytes(Path(path), label=f"replacement dependent {path}")
+            if blob(base, path) != raw:
+                raise ValueError(f"candidate changes dependent {path}")
+            dependents.append(
+                {"path": path, "sha256": digest(raw), "kind": item["kind"]}
+            )
 
         _recover_apply_transaction(repo_path)
         with _authoritative_rulespec_dependency_scope(dependency_roots):
@@ -12244,6 +12378,7 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                                 behavior_record
                             )
                         ),
+                        removed_exports=report["exports"]["removed"],
                         dependents=dependents,
                         generator=generator,
                         axiom_encode_version=__version__,
@@ -12307,6 +12442,12 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                             "installed reviewed replacement failed verification: "
                             + "; ".join(str(issue) for issue in issues)
                         )
+                    # Inside the transaction, so a stray change rolls back.
+                    if checkout_status(exclude_transaction=True) != expected_records:
+                        raise RuntimeError(
+                            "reviewed replacement changed paths other than its "
+                            "owner manifests"
+                        )
 
                 _install_apply_transaction(
                     [(canonical_manifest, manifest_bytes)]
@@ -12324,29 +12465,7 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                     historical_manifest_deletions=frozenset(deleted_owners),
                 )
 
-    changed_records = {
-        item
-        for item in subprocess.check_output(
-            [
-                "git",
-                "-C",
-                str(repo_path),
-                "status",
-                "--porcelain=v1",
-                "-z",
-                "--untracked-files=all",
-                "--ignored=matching",
-            ]
-        ).split(b"\0")
-        if item
-    }
-    expected_records = {
-        (b" M " if layouts[0] in census else b"?? ") + os.fsencode(layouts[0])
-    } | {
-        b" D " + os.fsencode(path.relative_to(repo_path).as_posix())
-        for path in deleted_owners
-    }
-    if changed_records != expected_records:
+    if checkout_status(exclude_transaction=False) != expected_records:
         raise RuntimeError(
             "reviewed replacement changed paths other than its owner manifests"
         )
@@ -28073,16 +28192,17 @@ def _guard_reviewed_replacement_issues(
     base_tree_cache: dict[str, _GuardBaseReceiptTree],
     roots: tuple[str, ...],
 ) -> list[str]:
-    """Check the receipt of every changed reviewed-replacement manifest.
+    """Check every reviewed-replacement receipt in the head.
 
     Only called while ``reviewed_replacement_receipt`` is switched on. The
-    manifest's signature, schema, field shape and applied-file digests are
-    verified by the ordinary head verification of every changed manifest.
-    This adds what needs the trees: with a base, the predecessor bytes and
-    the owner census at the base (``base_issues``); always, the head holds no
-    other owner layout of the path and every recorded dependent unchanged
-    (``head_issues``). Without a base (gitless or a full-tree run on
-    protected main) the base half was enforced when the change merged.
+    receipts are found in the full head manifest inventory (plus the changed
+    paths), so a full-tree run checks them too. The manifest's signature,
+    schema and applied-file digests are verified by the ordinary head
+    verification. This adds, for every receipt, the persistent invariants
+    (``persistent_issues``) and, for a receipt that this change installs
+    (a changed manifest with a base), the installation-time assertions:
+    the predecessor bytes and owner census at the base (``base_issues``) and
+    the recomputed dependent closure (``installation_issues``).
     """
 
     issues: list[str] = []
@@ -28115,19 +28235,30 @@ def _guard_reviewed_replacement_issues(
             max_bytes=10 * 1024 * 1024,
         )
 
-    for manifest_path in sorted(set(changed)):
-        if not _is_applied_encoding_manifest_path(Path(manifest_path), roots=roots):
-            continue
+    def export_readers(primary: str) -> dict[str, set[str]]:
+        return _replacement_receipt.export_readers(repo_root, primary)
+
+    def head_closure(primary: str) -> list[dict]:
+        return _replacement_receipt.dependent_closure(repo_root, primary)
+
+    candidates = set(_all_applied_encoding_manifest_paths(repo_root, roots=roots))
+    candidates.update(
+        path
+        for path in changed
+        if _is_applied_encoding_manifest_path(Path(path), roots=roots)
+    )
+    for manifest_path in sorted(candidates):
         raw, faults = read_head(manifest_path)
         if faults:
             issues.extend(f"{manifest_path} {fault}" for fault in faults)
             continue
-        if raw is None:
+        if raw is None or b'"' + _replacement_receipt.BINDING_FIELD.encode() not in raw:
             continue
         try:
-            payload = json.loads(raw.decode("utf-8"))
-        except (UnicodeError, json.JSONDecodeError, RecursionError):
-            continue  # The ordinary head verification refuses it.
+            payload = _replacement_receipt.strict_loads(raw)
+        except (UnicodeError, ValueError, RecursionError) as exc:
+            issues.append(f"{manifest_path} is not strict JSON: {exc}")
+            continue
         if (
             not isinstance(payload, dict)
             or payload.get("tool") != APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL
@@ -28141,35 +28272,45 @@ def _guard_reviewed_replacement_issues(
             issues.extend(shape)
             continue
         binding = payload[_replacement_receipt.BINDING_FIELD]
-        if base_ref is not None:
-            ancestor = subprocess.run(
-                [
-                    "git",
-                    "-C",
-                    str(repo_root),
-                    "merge-base",
-                    "--is-ancestor",
-                    binding["base_commit"],
-                    base_ref,
-                ],
-                capture_output=True,
-                env=_rulespec_migration_git_environment(),
-                check=False,
-            )
-            issues.extend(
-                _replacement_receipt.base_issues(
-                    binding,
-                    manifest_label=manifest_path,
-                    read_base=read_base,
-                    recorded_base_is_ancestor=ancestor.returncode == 0,
-                )
-            )
         issues.extend(
-            _replacement_receipt.head_issues(
+            _replacement_receipt.persistent_issues(
                 binding,
                 manifest_label=manifest_path,
                 manifest_path=manifest_path,
                 read_head=read_head,
+                export_readers=export_readers,
+            )
+        )
+        if manifest_path not in changed or base_ref is None:
+            continue
+        ancestor = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo_root),
+                "merge-base",
+                "--is-ancestor",
+                binding["base_commit"],
+                base_ref,
+            ],
+            capture_output=True,
+            env=_rulespec_migration_git_environment(),
+            check=False,
+        )
+        issues.extend(
+            _replacement_receipt.base_issues(
+                binding,
+                manifest_label=manifest_path,
+                read_base=read_base,
+                recorded_base_is_ancestor=ancestor.returncode == 0,
+            )
+        )
+        issues.extend(
+            _replacement_receipt.installation_issues(
+                binding,
+                manifest_label=manifest_path,
+                read_head=read_head,
+                head_closure=head_closure,
             )
         )
     return issues
@@ -35524,6 +35665,12 @@ def _load_verified_applied_encoding_manifest_payload(
                 payload, manifest_label=manifest_label, manifest_path=manifest_label
             )
         )
+        try:
+            # A receipt-bearing manifest has one reading: no duplicate key
+            # (last-key-wins could hide one) and no non-finite number.
+            _replacement_receipt.strict_loads(manifest_bytes)
+        except (UnicodeError, ValueError, RecursionError) as exc:
+            issues.append(f"{manifest_label} is not strict JSON: {exc}")
     if expected_encoder_identity is None:
         try:
             expected_encoder_identity = _current_guard_encoder_execution_identity()
@@ -38482,6 +38629,17 @@ _REVIEWED_CANDIDATE_PROMOTION_ATTR = "_axiom_reviewed_candidate_promotion"
 # tree (old bytes), not with the candidate checkout, which already holds the
 # new bytes and would tolerate every regression it causes.
 _REVIEWED_REPLACEMENT_BASELINE_ATTR = "_axiom_reviewed_replacement_baseline_root"
+
+
+def _reviewed_replacement_baseline_root(
+    result: object, policy_content_root: Path
+) -> Path:
+    """The protected-base content root of a reviewed replacement, else the checkout."""
+
+    baseline = vars(result).get(_REVIEWED_REPLACEMENT_BASELINE_ATTR)
+    return Path(baseline) if baseline is not None else policy_content_root
+
+
 # The checkout-relative files of the other units of a multi-unit promotion.
 # The apply overlay of this unit is staged without them.
 _PROMOTION_BATCH_ISOLATION_ATTR = "_axiom_promotion_batch_isolation"
@@ -69447,7 +69605,12 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
         policy_repo_path,
         relative_output,
     )
-    existing_output = policy_content_root / relative_output
+    # A reviewed replacement's existing target is the protected-base module,
+    # not the candidate checkout (which holds the new bytes already).
+    existing_output = (
+        _reviewed_replacement_baseline_root(result, policy_content_root)
+        / relative_output
+    )
     existing_target_oracle_contract = None
     if (
         replacement_overlay_scope
@@ -69700,8 +69863,8 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                 ],
                 {},
             )
-        dependent_baseline_root = (
-            vars(result).get(_REVIEWED_REPLACEMENT_BASELINE_ATTR) or policy_content_root
+        dependent_baseline_root = _reviewed_replacement_baseline_root(
+            result, policy_content_root
         )
         dependent_pipeline = (
             _DependentRegressionPipeline(

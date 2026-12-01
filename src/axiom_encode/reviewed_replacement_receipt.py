@@ -38,8 +38,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Callable, Final, Iterable, Mapping
 
 # --- The switch. OFF. ---------------------------------------------------------
@@ -68,6 +69,8 @@ _SHA1 = re.compile(r"[0-9a-f]{40}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _REPOSITORY = re.compile(r"TheAxiomFoundation/rulespec-[a-z]{2}")
 _EVIDENCE = re.compile(r"[A-Za-z0-9._:/@+ -]{1,200}")
+_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_JURISDICTION = re.compile(r"[a-z]{2}(?:-[a-z0-9]+)*")
 
 _BINDING_KEYS: Final = frozenset(
     {
@@ -91,7 +94,9 @@ _PREDECESSOR_KEYS: Final = frozenset(
 )
 _SUPERSEDED_KEYS: Final = frozenset({"path", "sha256", "layout", "evidence"})
 _CANDIDATE_KEYS: Final = frozenset({"primary_sha256", "companion_sha256"})
-_CHECK_KEYS: Final = frozenset({"report_sha256", "declared_changes_sha256", "form"})
+_CHECK_KEYS: Final = frozenset(
+    {"report_sha256", "declared_changes_sha256", "form", "removed_exports"}
+)
 _DEPENDENT_KEYS: Final = frozenset({"path", "sha256", "kind"})
 _DEPENDENT_KINDS: Final = frozenset({"importer", "program"})
 _GENERATOR_KEYS: Final = frozenset({"identity", "evidence_sha256"})
@@ -195,6 +200,7 @@ def build_binding(
     admission_record_sha256: str,
     replacement_check_report_sha256: str,
     declared_changes_sha256: str | None,
+    removed_exports: Iterable[str],
     dependents: Iterable[Mapping[str, str]],
     generator: Mapping[str, str],
     axiom_encode_version: str,
@@ -226,6 +232,7 @@ def build_binding(
             "report_sha256": replacement_check_report_sha256,
             "declared_changes_sha256": declared_changes_sha256,
             "form": FORM_SAME_PATH,
+            "removed_exports": sorted(removed_exports),
         },
         "dependents": sorted(
             (dict(item) for item in dependents), key=lambda item: item["path"]
@@ -370,6 +377,18 @@ def _shape_issues(binding: object) -> list[str]:
         ):
             issues.append(
                 "reviewed_replacement replacement_check declared changes is invalid"
+            )
+        removed = check["removed_exports"]
+        if (
+            not isinstance(removed, list)
+            or removed != sorted(set(removed))
+            or not all(
+                isinstance(name, str) and _IDENTIFIER.fullmatch(name)
+                for name in removed
+            )
+        ):
+            issues.append(
+                "reviewed_replacement replacement_check removed_exports is invalid"
             )
         if check["form"] != FORM_SAME_PATH:
             issues.append(
@@ -560,19 +579,22 @@ def base_issues(
     return issues
 
 
-def head_issues(
+def persistent_issues(
     binding: Mapping[str, object],
     *,
     manifest_label: str,
     manifest_path: str,
     read_head: ReadBytes,
+    export_readers: Callable[[str], "dict[str, set[str]]"],
 ) -> list[str]:
-    """Issues of the field against the head tree.
+    """Invariants of an installed receipt, checked in every guard mode.
 
-    No owner layout other than ``manifest_path`` names the primary in the
-    head (this closes the pull-request-mode blind spot: those paths are read
-    explicitly, changed or not), and every recorded dependent has its
-    recorded bytes.
+    No owner layout other than ``manifest_path`` names the primary (read
+    explicitly, changed or not); the primary and companion still have the
+    receipt's new digests; and no current module or program reads an export
+    that the receipt's declared removals removed, unless the current primary
+    defines that name again. Recorded dependent bytes are NOT persistent: a
+    later reviewed change of a dependent is legitimate.
     """
     _require_enabled()
     issues: list[str] = []
@@ -587,8 +609,75 @@ def head_issues(
                 f"{manifest_label} reviewed_replacement leaves superseded owner "
                 f"{path} in the head"
             )
+    candidate = binding["candidate"]
+    assert isinstance(candidate, dict)
+    for path, expected in (
+        (primary, candidate["primary_sha256"]),
+        (companion_path(primary), candidate["companion_sha256"]),
+    ):
+        raw, faults = read_head(path)
+        issues.extend(f"{manifest_label} {fault}" for fault in faults)
+        if not faults and (raw is None or _digest(raw) != expected):
+            issues.append(
+                f"{manifest_label} reviewed_replacement {path} differs from its "
+                "signed digest"
+            )
+    check = binding["replacement_check"]
+    assert isinstance(check, dict)
+    removed = set(check["removed_exports"])
+    if removed:
+        try:
+            readers = export_readers(primary)
+        except (ValueError, OSError) as exc:
+            return issues + [
+                f"{manifest_label} reviewed_replacement cannot census the "
+                f"readers of {primary}: {exc}"
+            ]
+        for name in sorted(removed & set(readers)):
+            issues.append(
+                f"{manifest_label} reviewed_replacement removed export {name}, "
+                f"which {', '.join(sorted(readers[name]))} still read"
+            )
+    return issues
+
+
+def installation_issues(
+    binding: Mapping[str, object],
+    *,
+    manifest_label: str,
+    read_head: ReadBytes,
+    head_closure: Callable[[str], "list[dict]"],
+) -> list[str]:
+    """Assertions of the change that installs a receipt (PR or diff mode).
+
+    The complete dependent closure recomputed from the head tree (every
+    transitive importer and every scoping program, in every jurisdiction)
+    equals the recorded one, path and kind, and every recorded dependent has
+    its recorded bytes. A dependent added by main or by the same change
+    after signing therefore refuses until the replacement is signed again.
+    """
+    _require_enabled()
+    issues: list[str] = []
     dependents = binding["dependents"]
     assert isinstance(dependents, list)
+    try:
+        closure = head_closure(str(binding["rulespec_path"]))
+    except (ValueError, OSError) as exc:
+        return [
+            f"{manifest_label} reviewed_replacement cannot recompute its "
+            f"dependents: {exc}"
+        ]
+    recorded = {(item["path"], item["kind"]) for item in dependents}
+    current = {(item["path"], item["kind"]) for item in closure}
+    if recorded != current:
+        missing = sorted(f"{path} ({kind})" for path, kind in current - recorded)
+        extra = sorted(f"{path} ({kind})" for path, kind in recorded - current)
+        issues.append(
+            f"{manifest_label} reviewed_replacement dependents differ from the "
+            "head closure"
+            + (f"; unrecorded {', '.join(missing)}" if missing else "")
+            + (f"; no longer dependent {', '.join(extra)}" if extra else "")
+        )
     for item in dependents:
         raw, faults = read_head(item["path"])
         issues.extend(f"{manifest_label} {fault}" for fault in faults)
@@ -598,6 +687,165 @@ def head_issues(
                 "changed after validation"
             )
     return issues
+
+
+# --- Dependents --------------------------------------------------------------
+
+
+def _program_jurisdiction(program: object, spec_relative: PurePosixPath) -> str:
+    name = program.get("program") if isinstance(program, dict) else None
+    if isinstance(name, str) and _JURISDICTION.fullmatch(name.split("/", 1)[0]):
+        return name.split("/", 1)[0]
+    return spec_relative.parts[1] if len(spec_relative.parts) > 2 else ""
+
+
+def dependent_closure(repo: Path, primary: str) -> list[dict]:
+    """Every module and program that depends on ``primary`` in a tree.
+
+    Modules: the transitive importer closure over every jurisdiction
+    directory. Programs: every spec under ``programs/`` whose scope names
+    ``primary`` or a module of that closure. Each entry has ``path``,
+    ``kind`` (``importer`` or ``program``) and ``jurisdiction`` (a module's
+    first path part; a program's ``program:`` id prefix). Raises
+    ``ValueError`` for anything it cannot parse or resolve.
+    """
+    from . import replacement_check as rc
+
+    repo = Path(repo)
+    imports: dict[str, set[str]] = {}
+    for file in rc._rulespec_files(repo):
+        relative = file.relative_to(repo).as_posix()
+        payload = rc._load_yaml(file, "module")
+        imports[relative] = {
+            f"{owner}/{module}.yaml"
+            for owner, module, _name in rc._import_targets(
+                payload, relative.split("/", 1)[0], relative
+            )
+        }
+    closure = {primary}
+    frontier = [primary]
+    while frontier:
+        target = frontier.pop()
+        for module, targets in imports.items():
+            if target in targets and module not in closure:
+                closure.add(module)
+                frontier.append(module)
+    entries = [
+        {"path": path, "kind": "importer", "jurisdiction": path.split("/", 1)[0]}
+        for path in sorted(closure - {primary})
+    ]
+    programs_root = repo / "programs"
+    specs = sorted(programs_root.rglob("*.yaml")) if programs_root.is_dir() else []
+    for spec in specs:
+        program = rc._load_yaml(spec, "program spec")
+        relative = PurePosixPath(spec.relative_to(repo).as_posix())
+        if not isinstance(program, dict):
+            raise rc.ReplacementCheckError(f"program spec is not a mapping: {relative}")
+        rc._check_program_shape(program, relative.as_posix())
+        if set(rc._program_scope_paths(program, spec, repo)) & closure:
+            entries.append(
+                {
+                    "path": relative.as_posix(),
+                    "kind": "program",
+                    "jurisdiction": _program_jurisdiction(program, relative),
+                }
+            )
+    return entries
+
+
+def foreign_dependents(primary: str, closure: Iterable[Mapping[str, str]]) -> list[str]:
+    """Dependents outside the primary's jurisdiction, at any depth.
+
+    Overlay validation covers the primary's jurisdiction only, so the writer
+    refuses these. A program is foreign when its ``program:`` id names
+    another jurisdiction; its ``programs/`` path says nothing about that.
+    """
+    jurisdiction = primary.split("/", 1)[0]
+    return sorted(
+        f"{item['path']} ({item['kind']}, {item['jurisdiction']})"
+        for item in closure
+        if item["jurisdiction"] != jurisdiction
+    )
+
+
+def export_readers(repo: Path, primary: str) -> dict[str, set[str]]:
+    """{rule name of no current definition: readers} for ``primary``.
+
+    Readers are modules that import ``primary`` (a named import, or a whole
+    import whose formulas name the identifier) and programs that scope it
+    (every name the spec names). Names the current primary defines are left
+    out. Raises ``ValueError`` for anything it cannot parse or resolve.
+    """
+    from . import replacement_check as rc
+
+    repo = Path(repo)
+    jurisdiction, module = rc._anchor(primary)
+    current = repo / primary
+    defined = (
+        set(rc._module_rules(rc._load_yaml(current, "replaced module"), primary))
+        if current.is_file()
+        else set()
+    )
+    readers: dict[str, set[str]] = {}
+    for file in rc._rulespec_files(repo):
+        relative = file.relative_to(repo).as_posix()
+        if relative == primary:
+            continue
+        payload = rc._load_yaml(file, "module")
+        targets = [
+            target
+            for target in rc._import_targets(
+                payload, relative.split("/", 1)[0], relative
+            )
+            if target[:2] == (jurisdiction, module)
+        ]
+        names = {name for *_, name in targets if name is not None}
+        if any(name is None for *_, name in targets) and isinstance(
+            payload.get("rules"), list
+        ):
+            rules = rc._module_rules(payload, relative)
+            names |= rc._formula_identifiers(rules) - set(rules)
+        for name in names:
+            readers.setdefault(name, set()).add(relative)
+    programs_root = repo / "programs"
+    specs = sorted(programs_root.rglob("*.yaml")) if programs_root.is_dir() else []
+    for spec in specs:
+        program = rc._load_yaml(spec, "program spec")
+        if not isinstance(program, dict):
+            continue
+        relative = spec.relative_to(repo).as_posix()
+        if primary in rc._program_scope_paths(program, spec, repo):
+            for name in rc._program_read_names(program):
+                readers.setdefault(name, set()).add(relative)
+    return {name: found for name, found in readers.items() if name not in defined}
+
+
+def strict_loads(raw: bytes) -> object:
+    """JSON with no duplicate key and no non-finite number, or ``ValueError``."""
+
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            if key in result:
+                raise ValueError(f"duplicate key {key!r}")
+            result[key] = value
+        return result
+
+    def constant(name):
+        raise ValueError(f"non-finite number {name}")
+
+    def number(text):
+        value = float(text)
+        if not math.isfinite(value):
+            raise ValueError(f"non-finite number {text}")
+        return value
+
+    return json.loads(
+        raw.decode("utf-8"),
+        object_pairs_hook=pairs,
+        parse_constant=constant,
+        parse_float=number,
+    )
 
 
 def superseded_claims(

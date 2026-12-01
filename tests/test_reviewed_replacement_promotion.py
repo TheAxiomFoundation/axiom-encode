@@ -7,11 +7,14 @@ transaction that supersedes every owner manifest of the path.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import hashlib
 import json
 import os
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -23,6 +26,12 @@ from axiom_encode import reviewed_replacement_admission as admission
 from axiom_encode import reviewed_replacement_receipt as receipt
 from tests.test_cli import AXIOM_ENCODE_TEST_VERSION, TEST_APPLY_SIGNING_BROKER
 
+# Test Git calls use the real binary by absolute path: the trusted wrapper
+# that some tests put on PATH admits only the writer's own commands.
+GIT = shutil.which("git")
+REAL_VERIFY = admission.verify_replacement_candidate
+ROOT = "/repos/TheAxiomFoundation/rulespec-us"
+PR_PATH = ROOT + "/pulls/42"
 CITATION = "us/statute/7/2015/f"
 PRIMARY = "us/statutes/7/2015/f.yaml"
 COMPANION = "us/statutes/7/2015/f.test.yaml"
@@ -58,7 +67,7 @@ def sha(raw: bytes | None) -> str | None:
 
 def git(repo: Path, *args: str) -> str:
     return subprocess.run(
-        ["git", "-C", str(repo), *args],
+        [GIT, "-C", str(repo), *args],
         check=True,
         capture_output=True,
         text=True,
@@ -104,8 +113,11 @@ class Writer:
         self.write(COMPANION, b"[]  # new\n")
         self.head = self.commit("candidate")
         self.record = self.admission_record()
+        self.admitted = self.record
         self.live_record = self.record
         self.verifications = 0
+        self.real_verifications = 0
+        self.wrapper = False
         self.signed = 0
         self.validated: list[object] = []
         self.fail_post_install = False
@@ -138,14 +150,115 @@ class Writer:
     def blob(self, commit: str, path: str) -> bytes | None:
         try:
             return subprocess.run(
-                ["git", "-C", str(self.repo), "show", f"{commit}:{path}"],
+                [GIT, "-C", str(self.repo), "show", f"{commit}:{path}"],
                 check=True,
                 capture_output=True,
             ).stdout
         except subprocess.CalledProcessError:
             return None
 
+    def github(self) -> dict:
+        """GitHub's JSON for PR 42 (base -> head), served from the local Git."""
+
+        def tree(commit: str) -> dict:
+            listing = subprocess.run(
+                [GIT, "-C", str(self.repo), "ls-tree", "-r", "-t", "-z", commit],
+                check=True,
+                capture_output=True,
+            ).stdout
+            entries = []
+            for record in filter(None, listing.split(b"\0")):
+                meta, _tab, path = record.partition(b"\t")
+                mode, kind, oid = meta.decode().split()
+                entries.append(
+                    {"path": path.decode(), "mode": mode, "type": kind, "sha": oid}
+                )
+            return {"truncated": False, "tree": entries}
+
+        names = subprocess.run(
+            [
+                GIT,
+                "-C",
+                str(self.repo),
+                "diff",
+                "--name-status",
+                "-z",
+                self.base,
+                self.head,
+            ],
+            check=True,
+            capture_output=True,
+        ).stdout.split(b"\0")
+        status = {"M": "modified", "A": "added", "D": "removed"}
+        changed = [
+            {"filename": names[i + 1].decode(), "status": status[names[i].decode()]}
+            for i in range(0, len(names) - 1, 2)
+        ]
+        identity = {
+            "number": 42,
+            "state": "open",
+            "merged": False,
+            "changed_files": len(changed),
+            "head": {
+                "sha": self.head,
+                "ref": "codex/candidate",
+                "repo": {"full_name": "TheAxiomFoundation/rulespec-us"},
+            },
+            "base": {
+                "sha": self.base,
+                "ref": "main",
+                "repo": {"full_name": "TheAxiomFoundation/rulespec-us"},
+            },
+            "user": {"id": 110687043},
+        }
+        api = {
+            PR_PATH: identity,
+            ROOT + "/git/ref/heads/main": {"object": {"sha": self.base}},
+            ROOT + f"/compare/{self.base}...{self.head}": {
+                "status": "ahead",
+                "merge_base_commit": {"sha": self.base},
+                "files": changed,
+            },
+            ROOT + "/git/ref/heads/codex%2Fcandidate": {"object": {"sha": self.head}},
+            PR_PATH + "/files?per_page=100&page=1": changed,
+        }
+        for commit in (self.base, self.head):
+            listed = tree(commit)
+            api[ROOT + f"/git/trees/{commit}?recursive=1"] = listed
+            for item in listed["tree"]:
+                if item["type"] != "blob":
+                    continue
+                raw = subprocess.run(
+                    [GIT, "-C", str(self.repo), "cat-file", "blob", item["sha"]],
+                    check=True,
+                    capture_output=True,
+                ).stdout
+                api[ROOT + f"/git/blobs/{item['sha']}"] = {
+                    "sha": item["sha"],
+                    "size": len(raw),
+                    "encoding": "base64",
+                    "content": base64.b64encode(raw).decode(),
+                    "node_id": "x",
+                    "url": "x",
+                }
+        return api
+
+    def fetch(self, path: str):
+        return json.loads(json.dumps(self.api[path]))
+
     def admission_record(self) -> dict:
+        """What the real slice 1-2 verifier admits, read from fake GitHub."""
+        self.api = self.github()
+        with pytest.MonkeyPatch.context() as switch:
+            switch.setattr(admission, "REVIEWED_REPLACEMENT_ENABLED", True)
+            return REAL_VERIFY(self.selector(), fetch=self.fetch)
+
+    def selector(self):
+        return admission.ReplacementSelector(
+            "us", 42, self.head, CITATION, PRIMARY, "codex/candidate"
+        )
+
+    def builder_record(self) -> dict:
         """The record of the real slice 1-2 builder, census from the base."""
         with pytest.MonkeyPatch.context() as switch:
             switch.setattr(admission, "REVIEWED_REPLACEMENT_ENABLED", True)
@@ -196,6 +309,12 @@ class Writer:
     def _verify_candidate(self, selector):
         assert selector.head == self.head and selector.rulespec_path == PRIMARY
         self.verifications += 1
+        if self.record is self.admitted and self.live_record is self.record:
+            # The real verifier, live, on what GitHub serves now.
+            self.real_verifications += 1
+            return REAL_VERIFY(selector, fetch=self.fetch)
+        # A test that tampers with the attested record reaches the writer's
+        # own checks only when the live re-verification agrees with it.
         return self.live_record if self.verifications > 1 else self.record
 
     def _validate(self, result, **_kwargs):
@@ -246,6 +365,18 @@ class Writer:
             )
         )
         monkeypatch.setenv(cli._TRUSTED_RUNTIME_ENV, "1")
+        if self.wrapper:
+            # The provisioned trusted Git wrapper, with its real argument
+            # policy, is the only `git` the writer finds.
+            from scripts.provision_verification_supervisor import (
+                _install_trusted_git_wrapper,
+            )
+
+            tools = self.tmp_path / "trusted-tools"
+            tools.mkdir(exist_ok=True)
+            if not (tools / "git").exists():
+                _install_trusted_git_wrapper(tools, Path(sys.executable), Path(GIT))
+            monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
         self._real_sign = cli._sign_applied_encoding_manifest
         stubs = {
             "_load_trusted_runtime_attestation": {
@@ -303,7 +434,7 @@ class Writer:
     def status(self) -> set[str]:
         return set(
             subprocess.run(
-                ["git", "-C", str(self.repo), "status", "--porcelain=v1", "-uall"],
+                [GIT, "-C", str(self.repo), "status", "--porcelain=v1", "-uall"],
                 check=True,
                 capture_output=True,
                 text=True,
@@ -350,6 +481,7 @@ def test_replacement_supersedes_every_owner(tmp_path, monkeypatch, situation):
     assert baseline.name == "us" and baseline.parent.name == "rulespec-us"
     assert baseline.parent != run.repo
     assert run.verifications == 2 and run.signed == 1
+    assert run.real_verifications == 2  # the real slice 1-2 verifier, twice
     # The downstream guard check accepts what was installed.
     assert (
         cli._guard_reviewed_replacement_issues(
@@ -533,7 +665,7 @@ def test_undeclared_rule_removal_refuses(tmp_path, monkeypatch):
     run.write(PRIMARY, module("new"))
     run.head = run.commit("candidate removes the rule")
     run.record = run.admission_record()
-    run.live_record = run.record
+    run.admitted = run.live_record = run.record
     run.args.reviewed_rulespec_ref = run.head
     with pytest.raises(ValueError, match="replacement_check refused"):
         run.run(monkeypatch)
@@ -548,6 +680,7 @@ def test_undeclared_rule_removal_refuses(tmp_path, monkeypatch):
     run.verifications = 0
     run.run(monkeypatch)
     binding = json.loads((run.repo / CANONICAL).read_text())[receipt.BINDING_FIELD]
+    assert binding["replacement_check"]["removed_exports"] == ["limit"]
     assert binding["replacement_check"]["declared_changes_sha256"] == (
         receipt.canonical_json_sha256(run.behavior_change_record)
     )
@@ -583,7 +716,7 @@ def test_candidate_that_changes_an_owner_manifest_refuses(tmp_path, monkeypatch)
     run = Writer(tmp_path, "v1-manual")
     run.write(JURISDICTION, b"{}\n")
     run.head = run.commit("candidate also edits the owner")
-    run.record = run.admission_record()
+    run.record = run.builder_record()  # the real verifier refuses it first
     run.live_record = run.record
     run.args.reviewed_rulespec_ref = run.head
     with pytest.raises(ValueError, match="changes owner manifest"):
@@ -599,3 +732,219 @@ def test_only_exact_true_selects_the_replacement_mode(tmp_path, monkeypatch, val
         with pytest.raises(ValueError):
             run.run(monkeypatch)
     writer.assert_not_called()
+
+
+# --- Review round 1 ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "situation", ["two-owners", "no-owner", "deterministic-repair"]
+)
+def test_writer_runs_under_the_trusted_git_wrapper(tmp_path, monkeypatch, situation):
+    run = Writer(tmp_path, situation, importer=True)
+    run.wrapper = True
+    run.run(monkeypatch)
+    assert (run.repo / CANONICAL).is_file()
+    assert run.real_verifications == 2
+
+
+def test_wrapper_refuses_the_commands_the_writer_no_longer_uses(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "no-owner")
+    run.wrapper = True
+    with pytest.raises(ValueError):  # anything: we only want PATH set up
+        run.args.require_review = True
+        run.run(monkeypatch)
+    wrapper = str(tmp_path / "trusted-tools" / "git")
+    for arguments in (
+        ["archive", "--format=tar", run.base],
+        ["cat-file", "blob", f"{run.base}:{PRIMARY}"],
+    ):
+        refused = subprocess.run(
+            [wrapper, "-C", str(run.repo), *arguments], capture_output=True
+        )
+        assert refused.returncode == 126, arguments
+
+
+def test_transitive_dependent_in_another_jurisdiction_refuses(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "v1-manual", importer=True)
+    git(run.repo, "checkout", "-q", run.base)
+    git(run.repo, "checkout", "-q", "-B", "main")
+    run.write(
+        "us-tn/policies/r.yaml",
+        b"format: rulespec/v1\nimports:\n  - us:statutes/7/2015/g\nrules: []\n",
+    )
+    run.base = run.commit("base with a second-level importer in another state")
+    run.write(PRIMARY, module("new"))
+    run.write(COMPANION, b"[]  # new\n")
+    run.head = run.commit("candidate")
+    run.args.reviewed_rulespec_ref = run.head
+    run.record = run.admitted = run.live_record = run.admission_record()
+    with pytest.raises(ValueError, match="us-tn/policies/r.yaml"):
+        run.run(monkeypatch)
+    run.assert_untouched()
+
+
+def test_program_scoping_the_module_is_a_local_dependent(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "v1-manual")
+    git(run.repo, "checkout", "-q", run.base)
+    git(run.repo, "checkout", "-q", "-B", "main")
+    run.write(
+        "programs/us/p.yaml",
+        b"program: us/p\nscope:\n  federal:\n    - statutes/7/2015/f\n",
+    )
+    run.base = run.commit("base with a program")
+    run.write(PRIMARY, module("new"))
+    run.write(COMPANION, b"[]  # new\n")
+    run.head = run.commit("candidate")
+    run.args.reviewed_rulespec_ref = run.head
+    run.record = run.admitted = run.live_record = run.admission_record()
+    run.run(monkeypatch)
+    binding = json.loads((run.repo / CANONICAL).read_text())[receipt.BINDING_FIELD]
+    assert binding["dependents"] == [
+        {
+            "path": "programs/us/p.yaml",
+            "sha256": sha((run.repo / "programs/us/p.yaml").read_bytes()),
+            "kind": "program",
+        }
+    ]
+
+
+def test_stray_change_during_the_run_rolls_back(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "two-owners")
+    validate = run._validate
+
+    def stray(result, **kwargs):
+        (run.repo / "stray.txt").write_text("left by validation\n")
+        return validate(result, **kwargs)
+
+    run._validate = stray
+    with pytest.raises(RuntimeError, match="changed paths other than"):
+        run.run(monkeypatch)
+    # Rolled back: the owners are back, no receipt, only the stray file.
+    assert run.status() == {"?? stray.txt"}
+    for path, raw in run.owners.items():
+        assert (run.repo / path).read_bytes() == raw
+
+
+def test_head_moved_after_admission_refuses(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "v1-manual")
+    run.write("us/other.yaml", b"format: rulespec/v1\nrules: []\n")
+    run.commit("HEAD moves past the admitted candidate")
+    with pytest.raises(ValueError, match="does not match its exact ref"):
+        run.run(monkeypatch)
+    assert run.signed == 0 and not (run.repo / CANONICAL).exists()
+
+
+def _help(monkeypatch) -> str:
+    import io
+
+    monkeypatch.setenv("COLUMNS", "100")
+    monkeypatch.setattr(
+        sys, "argv", ["axiom-encode", "promote-reviewed-candidate", "--help"]
+    )
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), pytest.raises(SystemExit):
+        cli.main()
+    return out.getvalue()
+
+
+def test_switched_off_help_is_mains(monkeypatch):
+    pinned = (
+        Path(__file__).parent
+        / "fixtures/reviewed_replacement/promote_reviewed_candidate_help_main.txt"
+    ).read_text()
+    assert _help(monkeypatch) == pinned
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", True)
+    assert _help(monkeypatch) == pinned  # the admission switch is still off
+    monkeypatch.setattr(admission, "REVIEWED_REPLACEMENT_ENABLED", True)
+    assert "--replace" in _help(monkeypatch)
+
+
+def test_switched_off_replace_is_an_unrecognized_argument(tmp_path):
+    code = (
+        "import sys\n"
+        "import axiom_encode.cli as cli\n"
+        "sys.argv = ['axiom-encode', 'promote-reviewed-candidate', '--repo', 'r',"
+        " '--rulespec-path', 'p', '--citation', 'c', '--reviewed-rulespec-ref', 'x',"
+        " '--axiom-rules-engine-path', 'e', '--corpus-path', 'k', '--replace']\n"
+        "try:\n"
+        "    cli.main()\n"
+        "except SystemExit as exit:\n"
+        "    print('exit', exit.code)\n"
+        "print('admission imported',"
+        " 'axiom_encode.reviewed_replacement_admission' in sys.modules)\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, cwd=tmp_path
+    )
+    assert "unrecognized arguments: --replace" in done.stderr
+    assert "exit 2" in done.stdout
+    assert "admission imported False" in done.stdout
+
+
+CTC_BASE = (
+    b"format: rulespec/v1\nrules:\n  - name: ctc_phaseout_increment\n"
+    b"    kind: parameter\n    dtype: Money\n    unit: USD\n    period: Year\n"
+    b"    versions:\n      - effective_from: '2018-01-01'\n        formula: '1000'\n"
+)
+
+
+def test_existing_target_contract_comes_from_the_protected_base(tmp_path):
+    """The reviewer's case: a registry-mapped export removed by the candidate."""
+    from axiom_encode.harness.evals import (
+        _build_existing_target_oracle_contract_for_file as contract_of,
+    )
+
+    checkout = tmp_path / "checkout" / "us"
+    base = tmp_path / "base" / "us"
+    relative = Path("statutes/26/24.yaml")
+    for root, raw in (
+        (checkout, b"format: rulespec/v1\nrules: []\n"),
+        (base, CTC_BASE),
+    ):
+        (root / relative).parent.mkdir(parents=True)
+        (root / relative).write_bytes(raw)
+    plain = SimpleNamespace()
+    replacement = SimpleNamespace()
+    setattr(replacement, cli._REVIEWED_REPLACEMENT_BASELINE_ATTR, base)
+    assert cli._reviewed_replacement_baseline_root(plain, checkout) == checkout
+    assert cli._reviewed_replacement_baseline_root(replacement, checkout) == base
+    target = "us:statutes/26/24"
+    from_base = contract_of(
+        cli._reviewed_replacement_baseline_root(replacement, checkout) / relative,
+        target=target,
+    )
+    assert [surface.name for surface in from_base.surfaces] == [
+        "ctc_phaseout_increment"
+    ]
+    # The candidate checkout alone gives no contract: nothing to preserve.
+    assert contract_of(checkout / relative, target=target) is None
+
+
+def test_overlay_validation_reads_both_baselines_through_the_helper():
+    """The existing target and the dependent baseline both use the base root."""
+    import ast
+    import inspect
+
+    source = inspect.getsource(
+        cli._validate_generated_encoding_candidate_in_policy_overlay_with_release
+    )
+    tree = ast.parse(source)
+    assigned = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+            if isinstance(target, ast.Name) and target.id in {
+                "existing_output",
+                "dependent_baseline_root",
+            }:
+                assigned[target.id] = ast.unparse(node.value)
+    assert (
+        "_reviewed_replacement_baseline_root(result, policy_content_root)"
+        in (assigned["existing_output"])
+    )
+    assert assigned["dependent_baseline_root"] == (
+        "_reviewed_replacement_baseline_root(result, policy_content_root)"
+    )
+    assert "baseline_root=dependent_baseline_root" in source
+    assert "policy_repo_path=dependent_baseline_root" in source

@@ -83,6 +83,17 @@ def git(repo: Path, *args: str) -> str:
     ).stdout.strip()
 
 
+def dependent_module(*names: str, rules: str = "rules: []\n") -> bytes:
+    """A module that imports the primary (whole, or the named rules)."""
+    target = "us-az:policies/des/faa5/expanded"
+    imports = [f"{target}#{name}" for name in names] or [target]
+    return (
+        "format: rulespec/v1\nimports:\n"
+        + "".join(f"  - {item}\n" for item in imports)
+        + rules
+    ).encode()
+
+
 def owner_bytes(payload: dict) -> bytes:
     return (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode()
 
@@ -109,7 +120,7 @@ class Replacement:
         }
         self.write(PRIMARY, b"format: rulespec/v1\nrules: []\n# old\n")
         self.write(COMPANION, b"[]  # old\n")
-        self.write(DEPENDENT, b"format: rulespec/v1\nimports: [x]\nrules: []\n")
+        self.write(DEPENDENT, dependent_module())
         for path, raw in self.owners.items():
             self.write(path, raw)
         self.base = self.commit("base")
@@ -158,6 +169,7 @@ class Replacement:
             admission_record_sha256="1" * 64,
             replacement_check_report_sha256="2" * 64,
             declared_changes_sha256=None,
+            removed_exports=[],
             dependents=[
                 {
                     "path": DEPENDENT,
@@ -304,11 +316,13 @@ def test_valid_replacement_passes_for_every_predecessor(tmp_path, switch_on, sit
     case = Replacement(tmp_path, situation)
     case.install(case.payload())
     assert case.guard() == []
-    # Full-tree mode on protected main has no base: the head half still runs.
+    # Full-tree mode on protected main: no base, no changed paths. The
+    # receipt is found in the manifest inventory and its persistent
+    # invariants hold.
     assert (
         cli._guard_reviewed_replacement_issues(
             case.repo,
-            changed=case.changed(),
+            changed=[],
             base_ref=None,
             head_ref="HEAD",
             base_tree_cache={},
@@ -425,7 +439,7 @@ def test_dependent_changed_after_validation_refuses(tmp_path, switch_on):
     assert any(f"dependent {DEPENDENT} changed" in i for i in case.guard())
 
 
-def test_head_other_than_reviewed_ref_refuses(tmp_path, switch_on):
+def test_receipt_candidate_other_than_reviewed_ref_refuses(tmp_path, switch_on):
     case = Replacement(tmp_path, "v1-manual")
     payload = case.payload()
     payload["reviewed_rulespec_ref"] = "f" * 40
@@ -598,7 +612,11 @@ def _gated_by_switch() -> list[str]:
     import inspect
 
     tree = ast.parse(inspect.getsource(cli))
-    own = {"_guard_reviewed_replacement_issues", "_cmd_promote_reviewed_replacement"}
+    own = {
+        "_guard_reviewed_replacement_issues",
+        "_cmd_promote_reviewed_replacement",
+        "_materialize_reviewed_replacement_base",
+    }
     ungated = []
 
     def calls_enabled(node) -> bool:
@@ -612,8 +630,8 @@ def _gated_by_switch() -> list[str]:
         )
 
     def visit(node, gated: bool, function: str | None):
-        if isinstance(node, ast.FunctionDef):
-            function = node.name
+        if isinstance(node, ast.FunctionDef) and function is None:
+            function = node.name  # the outermost function
         if isinstance(node, ast.If) and calls_enabled(node.test):
             for child in node.body:
                 visit(child, True, function)
@@ -646,3 +664,151 @@ def test_plain_reviewed_candidate_manifest_is_not_a_replacement(tmp_path, switch
     del payload[receipt.BINDING_FIELD]
     case.install(payload)
     assert case.guard() == []
+
+
+# --- Review round 1: closure, persistent invariants, strict JSON -------------
+
+
+def full_tree(case: Replacement) -> list[str]:
+    """``guard-generated --all``: no base, no changed paths."""
+    return cli._guard_reviewed_replacement_issues(
+        case.repo,
+        changed=[],
+        base_ref=None,
+        head_ref="HEAD",
+        base_tree_cache={},
+        roots=ROOTS,
+    )
+
+
+def test_full_tree_finds_a_restored_superseded_owner(tmp_path, switch_on):
+    case = Replacement(tmp_path, "v1-manual")
+    case.install(case.payload())
+    case.commit("replacement merged")
+    case.write(JURISDICTION, case.owners[JURISDICTION])
+    assert any(f"leaves superseded owner {JURISDICTION}" in i for i in full_tree(case))
+
+
+def test_full_tree_checks_the_signed_digests(tmp_path, switch_on):
+    case = Replacement(tmp_path, "v1-manual")
+    case.install(case.payload())
+    case.write(PRIMARY, b"format: rulespec/v1\nrules: []\n# later\n")
+    assert any(
+        f"{PRIMARY} differs from its signed digest" in i for i in full_tree(case)
+    )
+
+
+def test_dependent_added_in_the_same_change_refuses(tmp_path, switch_on):
+    case = Replacement(tmp_path, "v1-manual")
+    case.install(case.payload())
+    case.write("us-az/policies/des/faa5/other.yaml", dependent_module())
+    issues = case.guard()
+    assert any(
+        "unrecorded us-az/policies/des/faa5/other.yaml (importer)" in i for i in issues
+    ), issues
+
+
+def test_transitive_dependent_is_part_of_the_closure(tmp_path, switch_on):
+    case = Replacement(tmp_path, "v1-manual")
+    case.install(case.payload())
+    case.write(
+        "us-tn/policies/r.yaml",
+        b"format: rulespec/v1\nimports:\n  - us-az:policies/des/faa5/benefit\nrules: []\n",
+    )
+    issues = case.guard()
+    assert any("unrecorded us-tn/policies/r.yaml (importer)" in i for i in issues)
+
+
+def test_later_dependent_update_is_not_refused(tmp_path, switch_on):
+    case = Replacement(tmp_path, "v1-manual")
+    case.install(case.payload())
+    case.commit("replacement merged")
+    # A later reviewed change of the dependent: installation assertions do
+    # not run for an unchanged receipt, and the persistent ones still hold.
+    case.write(DEPENDENT, dependent_module(rules="rules: []\n# later\n"))
+    assert full_tree(case) == []
+    assert (
+        cli._guard_reviewed_replacement_issues(
+            case.repo,
+            changed=[DEPENDENT],
+            base_ref=case.commit("dependent update"),
+            head_ref="HEAD",
+            base_tree_cache={},
+            roots=ROOTS,
+        )
+        == []
+    )
+
+
+def test_reader_of_a_removed_export_refuses_at_any_time(tmp_path, switch_on):
+    case = Replacement(tmp_path, "v1-manual")
+    case.install(case.payload(case.binding(removed_exports=["limit"])))
+    assert case.guard() == []
+    case.commit("replacement merged")
+    later = "us-az/policies/des/faa5/later.yaml"
+    case.write(later, dependent_module("limit"))
+    issues = full_tree(case)
+    assert any(f"removed export limit, which {later} still read" in i for i in issues)
+    # A whole-module import whose formula names it counts too.
+    case.write(
+        later,
+        dependent_module(
+            rules=(
+                "rules:\n  - name: x\n    kind: derived\n    dtype: Rate\n"
+                "    versions:\n      - effective_from: '0001-01-01'\n"
+                "        formula: limit * 2\n"
+            )
+        ),
+    )
+    assert any("removed export limit" in i for i in full_tree(case))
+
+
+def test_removed_export_defined_again_is_not_a_violation(tmp_path, switch_on):
+    case = Replacement(tmp_path, "v1-manual")
+    case.install(case.payload(case.binding(removed_exports=["limit"])))
+    case.commit("replacement merged")
+    later = "us-az/policies/des/faa5/later.yaml"
+    case.write(later, dependent_module("limit"))
+    readers = receipt.export_readers(case.repo, PRIMARY)
+    assert readers == {"limit": {later}}
+    case.write(
+        PRIMARY,
+        b"format: rulespec/v1\nrules:\n  - name: limit\n    kind: parameter\n"
+        b"    dtype: Rate\n    versions:\n      - effective_from: '0001-01-01'\n"
+        b"        formula: '1'\n",
+    )
+    assert receipt.export_readers(case.repo, PRIMARY) == {}
+
+
+def test_closure_kinds_and_jurisdictions(tmp_path):
+    case = Replacement(tmp_path, "no-owner")
+    case.write(
+        "us-tn/policies/r.yaml",
+        b"format: rulespec/v1\nimports:\n  - us-az:policies/des/faa5/benefit\nrules: []\n",
+    )
+    case.write(
+        "programs/us-az/p.yaml",
+        b"program: us-az/p\nscope:\n  state:\n    - policies/des/faa5/benefit\n",
+    )
+    closure = receipt.dependent_closure(case.repo, PRIMARY)
+    assert closure == [
+        {"path": DEPENDENT, "kind": "importer", "jurisdiction": "us-az"},
+        {"path": "us-tn/policies/r.yaml", "kind": "importer", "jurisdiction": "us-tn"},
+        {"path": "programs/us-az/p.yaml", "kind": "program", "jurisdiction": "us-az"},
+    ]
+    assert receipt.foreign_dependents(PRIMARY, closure) == [
+        "us-tn/policies/r.yaml (importer, us-tn)"
+    ]
+
+
+@pytest.mark.parametrize(
+    "prefix", [b'"reviewed_replacement": NaN, ', b'"tool": "x", ', b'"a": 1e400, ']
+)
+def test_receipt_manifest_must_be_strict_json(tmp_path, switch_on, prefix):
+    case = Replacement(tmp_path, "v1-manual")
+    raw = owner_bytes(case.payload())
+    case.install(case.payload())
+    case.write(CANONICAL, b"{" + prefix + raw.lstrip()[1:])
+    assert any("is not strict JSON" in i for i in case.guard())
+    with pytest.raises(ValueError):
+        receipt.strict_loads(case.read(CANONICAL))
