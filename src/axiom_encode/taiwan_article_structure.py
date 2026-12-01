@@ -16,14 +16,19 @@ for any text that departs from it:
 - the stripped text is blocks joined by exactly `\\n\\n`; no other line break,
   and no block with leading or trailing white space;
 - every block ends with `。`, `：` or `；` (a heading, a table row, a wrapped
-  fragment or a deleted-article notice does not);
-- a block may not start with an unsupported label or a look-alike: Arabic or
-  full-width digits outside the sub-item form, a Chinese numeral followed by
-  `､`, `,`, `，`, `.`, `．` or `:`, an opening quote, or a 但書 (`但`); a
-  block may not hold a table separator or an unbalanced quote;
-- a 款 list opens only after its 項 ends with `：`, a 目 list only after its 款
-  ends with `：`, and sub-items only after their 目 ends with `：`; every list
-  counts 1, 2, 3, ... from one.
+  fragment or a deleted-article notice does not), and holds no table mark, no
+  run of spaces, no Unicode space other than a single ASCII space, and no
+  unbalanced quote;
+- every block is first classified as label-like or not (a numeral, optionally
+  bracketed, followed by a separator, bracket or space). A label-like block
+  must be exactly a supported label (`一、`, `（一）`/`(一)`, or `1.` below a
+  目, optionally followed by one space); anything else makes the reading
+  unproven. Only a block that is not label-like can be a 項, and not when it
+  opens with a quote or a closed continuation word (但, 惟, 而, 且, 並, 又,
+  亦, 或, 及, 與, 則);
+- a block ending with `：` must be followed by a block one level deeper; a 款
+  list opens only after its 項 ends with `：` (and likewise for 目 and
+  sub-items); every list counts 1, 2, 3, ... from one.
 
 A wrong paragraph number is worse than none: a deferral or a citation would
 bind to the wrong text. Paths follow Taiwanese citation practice:
@@ -64,20 +69,32 @@ _NUMERAL = re.compile(
     r"(?:(?P<tens>[一二三四五六七八九])?(?P<ten>十))?"
     r"(?P<units>[一二三四五六七八九])?"
 )
-# Label prefixes are bounded (at most 7 numeral characters), so the reader
-# inspects a fixed number of characters at the start of each block.
-_SUBPARAGRAPH_MARKER = re.compile(rf"([{_NUMERAL_CHARS}]{{1,7}})、(?=\S)")
-_ITEM_MARKER = re.compile(rf"[（(]([{_NUMERAL_CHARS}]{{1,7}})[）)](?=\S)")
-_SUB_ITEM_MARKER = re.compile(r"([1-9][0-9]{0,2})\.(?=\S)")
-# Fail-safe rejections: a block that starts like this makes the whole reading
-# unproven.
-_UNSUPPORTED_BLOCK_START = re.compile(
-    r"[0-9０-９]"
-    r"|[（(][0-9０-９]"
-    rf"|[{_NUMERAL_CHARS}]{{1,7}}[､,，.．:：]"
-    r"|[「『“‘\"']"
-    r"|但"
+# Every block is first classified as label-like or not, with a broad
+# detector: a numeral (Chinese, financial, Arabic or full-width), optionally
+# after an opening bracket, followed by any separator, a closing bracket or
+# white space; or an opening bracket directly followed by a numeral. A
+# label-like block must match one supported label exactly; otherwise the whole
+# reading is unproven. Only a block that is not label-like can be a 項.
+_LABEL_NUMERAL = r"(?:[一二三四五六七八九十百零〇]{1,7}|[壹貳參肆伍陸柒捌玖拾佰]{1,7}|[0-9０-９]{1,4})"
+_LABEL_LIKE = re.compile(
+    r"[（(［\[〔【「『〈《]\s*"
+    + _LABEL_NUMERAL
+    + r"|"
+    + _LABEL_NUMERAL
+    + r"\s*(?:[、､,，.．:：;；)）\]］〕】」』〉》]|\s)"
 )
+# The supported labels, exactly; one ASCII space may follow a label.
+_SUBPARAGRAPH_MARKER = re.compile(rf"([{_NUMERAL_CHARS}]{{1,7}})、 ?(?=\S)")
+_ITEM_MARKER = re.compile(rf"[（(]([{_NUMERAL_CHARS}]{{1,7}})[）)] ?(?=\S)")
+_SUB_ITEM_MARKER = re.compile(r"([1-9][0-9]{0,2})\. ?(?=\S)")
+# A block that is not label-like is still unproven when it opens with a quote
+# or with a word that continues the preceding sentence. This continuation list
+# is closed and negative: no opener of the 108 pilot articles' 項 is on it,
+# but a 項 is not proven by its first character (a limit).
+_UNPROVEN_BLOCK_START = re.compile(r"[「『“‘\"']|[但惟而且並又亦或及與則]")
+# Only single ASCII spaces may separate text inside a block: a run of spaces,
+# a full-width or other Unicode space marks a table or a layout.
+_LAYOUT_SPACE = re.compile(r"  |[^\S ]")
 _BLOCK_TERMINATORS = ("。", "：", "；")
 _TABLE_MARKS = re.compile(r"[|｜\t]")
 _SEPARATOR = "\n\n"
@@ -156,8 +173,7 @@ def _article_blocks(source_text: str) -> list[_Block] | None:
         if (
             not raw
             or raw != raw.strip()
-            or "\n" in raw
-            or "\r" in raw
+            or _LAYOUT_SPACE.search(raw)
             or not raw.endswith(_BLOCK_TERMINATORS)
             or _TABLE_MARKS.search(raw)
             or raw.count("「") != raw.count("」")
@@ -169,7 +185,7 @@ def _article_blocks(source_text: str) -> list[_Block] | None:
         sub_item = _SUB_ITEM_MARKER.match(raw)
         marker = item or subparagraph or sub_item
         if marker is None:
-            if _UNSUPPORTED_BLOCK_START.match(raw):
+            if _LABEL_LIKE.match(raw) or _UNPROVEN_BLOCK_START.match(raw):
                 return None
             blocks.append(_Block(0, 0, start, end, raw))
         else:
@@ -195,7 +211,13 @@ def taiwan_article_branches(source_text: str) -> tuple[TaiwanArticleBranch, ...]
     numbered: list[tuple[tuple[int, ...], _Block]] = []
     counters = [0, 0, 0, 0]
     previous: _Block | None = None
-    for block in blocks:
+    for index, block in enumerate(blocks):
+        # A block ending with ： opens a list: the next block is one level
+        # deeper (a colon-ended heading or table row is not a 項).
+        if block.text.endswith("：") and (
+            index + 1 == len(blocks) or blocks[index + 1].level != block.level + 1
+        ):
+            return ()
         if block.level == 0:
             counters = [counters[0] + 1, 0, 0, 0]
         else:
@@ -260,36 +282,43 @@ _TAIWAN_CITATION = re.compile(
     rf"{_CITATION_SPACE}目)?"
 )
 # A citation that continues past what the grammar reads (第1目之1, a further
-# 第…項/款/目/條, a 之 suffix) names a different provision: reject it whole.
-_UNREAD_CONTINUATION = re.compile(
-    rf"{_CITATION_SPACE}(?:之|第{_CITATION_SPACE}{_CITATION_NUMBER}"
-    rf"{_CITATION_SPACE}[條項款目])"
-)
-# Citations listed together share the instrument named before the first one.
-_CITATION_JOIN = re.compile(r"[ \t　、，,及或與和暨]*")
-# The text before a chain may end only like this (after optional space).
-_NEUTRAL_PRECEDERS = frozenset("、，,;；:：（(「『。．.!?！？依按及或與")
-# Endings of an instrument name: a citation after one names another law.
-_INSTRUMENT_NAME_ENDINGS = (
-    "法",
-    "條例",
-    "辦法",
-    "規則",
-    "細則",
-    "標準",
-    "準則",
-    "通則",
-    "律",
-    "章程",
-    "要點",
-    "綱要",
-    "條文",
-)
+# 第…項/款/目/條, a 之 suffix), after any white space, names a different
+# provision: reject it whole.
+_UNREAD_CONTINUATION = re.compile(rf"\s*(?:之|第\s*{_CITATION_NUMBER}\s*[條項款目])")
 # `本法`/`本條例` … name the current instrument, by its document class.
 _CURRENT_INSTRUMENT = {
     "statute": ("本法", "本條例", "本律", "本通則"),
     "regulation": ("本辦法", "本細則", "本規則", "本標準", "本準則"),
 }
+
+# Whole-context allow-lists. A Chinese-form citation is read only in a context
+# that leaves no room for another instrument's name.
+#
+# `source:` field: the text splits into segments on a closed separator set; a
+# citation is read only when its trimmed segment is exactly the citation,
+# optionally preceded by a standalone current-instrument token and followed by
+# one closed part-of-paragraph word, and when no earlier segment holds any
+# other CJK text (a list after any law name is rejected whole).
+_SOURCE_SEGMENT_SEPARATORS = re.compile(r"[、，,;；\n及或與]")
+_SOURCE_PART_SUFFIXES = ("本文", "但書", "前段", "中段", "後段", "規定")
+# Text a clean segment may hold besides ASCII and white space: citations,
+# relative level citations (第1款), current-instrument tokens, part words.
+_CLEAN_SEGMENT_TOKEN = re.compile(
+    rf"第\s*{_CITATION_NUMBER}\s*[條項款目]|之\s*{_CITATION_NUMBER}"
+    r"|本(?:法|條例|律|通則|辦法|細則|規則|標準|準則)"
+    r"|本文|但書|前段|中段|後段|規定|至"
+)
+_CJK = re.compile(
+    r"[\u2e80-\u2fdf\u3005-\u3007\u3021-\u3029\u3040-\u30ff"
+    r"\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]"
+)
+# `reason` field (prose): the citation must follow the start, white space or a
+# closed separator, and the nearest text before it in the same clause must not
+# be CJK (a CJK word there could be a law name governing it), except a
+# standalone current-instrument token.
+_REASON_SEPARATORS = frozenset("、，,;；:：（()「」『』\"'“”‘’[]［］【】<>〈〉《》-—–/")
+_CLAUSE_BOUNDARIES = frozenset("。；;.!?！？\n")
+_REASON_LOOKBEHIND = 64
 _UNIT_ARTICLE = _ARTICLE_SEGMENT
 
 
@@ -333,40 +362,130 @@ _ALLOWED_LEVELS = frozenset(
 )
 
 
-def _names_current_instrument(prefix: str, document_class: str) -> bool:
-    """The text before a citation chain leaves the instrument as this unit's."""
+def _token_before(text: str, end: int, tokens: tuple[str, ...]) -> int:
+    """Start of a current-instrument token that ends at `end`, else -1.
 
-    stripped = prefix.rstrip(" \t　")
-    if stripped.endswith(_CURRENT_INSTRUMENT.get(document_class, ())):
-        return True
-    if stripped.endswith(_INSTRUMENT_NAME_ENDINGS):
+    The token is standalone only when no CJK text governs it; the look-behind
+    in `_reason_context_allows` checks that from the token's start, so
+    `教育基本法` (基 before 本法) is rejected there.
+    """
+
+    for token in tokens:
+        start = end - len(token)
+        if start >= 0 and text.startswith(token, start):
+            return start
+    return -1
+
+
+def _reason_context_allows(text: str, start: int, tokens: tuple[str, ...]) -> bool:
+    """Prose: nothing CJK governs the citation within its clause."""
+
+    token_start = _token_before(text, start, tokens)
+    if token_start >= 0:
+        start = token_start
+    elif start > 0 and not (
+        text[start - 1].isspace()
+        or text[start - 1] in _REASON_SEPARATORS
+        or text[start - 1] in _CLAUSE_BOUNDARIES
+    ):
         return False
-    if not stripped:
-        return True
-    return len(stripped) < len(prefix) or stripped[-1] in _NEUTRAL_PRECEDERS
+    position = start - 1
+    floor = max(-1, start - 1 - _REASON_LOOKBEHIND)
+    while position > floor:
+        char = text[position]
+        if char in _CLAUSE_BOUNDARIES:
+            return True
+        if char.isspace() or char in _REASON_SEPARATORS:
+            position -= 1
+            continue
+        return _CJK.match(char) is None
+    # Start of the text, or a separator run longer than the bounded look-behind
+    # (fail closed).
+    return position == -1
+
+
+def _segment_is_clean(segment: str) -> bool:
+    return _CJK.search(_CLEAN_SEGMENT_TOKEN.sub("", segment)) is None
+
+
+_SEGMENT_AFFIX_LIMIT = 8
+
+
+def _source_segment_accepts(
+    text: str,
+    segment: tuple[int, int],
+    match_start: int,
+    match_end: int,
+    tokens: tuple[str, ...],
+) -> bool:
+    """`source:`: the trimmed segment is exactly [本X]citation[part word].
+
+    `segment` holds the offsets of its first and past-last non-space
+    characters; the head and tail read are bounded, so a long segment costs
+    nothing per citation.
+    """
+
+    first, last = segment
+    head_length = match_start - first
+    tail_length = last - match_end
+    if not (0 <= head_length <= _SEGMENT_AFFIX_LIMIT):
+        return False
+    if not (0 <= tail_length <= _SEGMENT_AFFIX_LIMIT):
+        return False
+    head = text[first:match_start].strip()
+    tail = text[match_end:last].strip()
+    return head in ("", *tokens) and tail in ("", *_SOURCE_PART_SUFFIXES)
 
 
 def taiwan_article_citations(
-    text: str, corpus_citation_path: str
+    text: str, corpus_citation_path: str, *, context: str
 ) -> tuple[TaiwanCitation, ...]:
-    """Chinese-form citations in `text` of the article `corpus_citation_path`."""
+    """Chinese-form citations in `text` of the article `corpus_citation_path`.
 
+    `context` is `"source"` for a rule's `source:` field and `"reason"` for a
+    deferral reason; each has its own whole-context allow-list (see above).
+    """
+
+    if context not in ("source", "reason"):
+        raise ValueError(f"unknown citation context: {context!r}")
     article = taiwan_unit_article(corpus_citation_path)
     if article is None or not isinstance(text, str):
         return ()
-    document_class = corpus_citation_path.split("/", 2)[1]
+    tokens = _CURRENT_INSTRUMENT.get(corpus_citation_path.split("/", 2)[1], ())
     citations: list[TaiwanCitation] = []
-    chain_start = 0
-    previous_end: int | None = None
+    # Per segment, once: its end, its trimmed bounds, and whether it or any
+    # earlier segment holds CJK text other than citation tokens.
+    segment_ends: list[int] = []
+    segment_bounds: list[tuple[int, int]] = []
+    segment_dirty_before: list[bool] = []
+    if context == "source":
+        cursor = 0
+        dirty = False
+        boundaries = [
+            (separator.start(), separator.end())
+            for separator in _SOURCE_SEGMENT_SEPARATORS.finditer(text)
+        ]
+        boundaries.append((len(text), len(text)))
+        for separator_start, separator_end in boundaries:
+            segment = text[cursor:separator_start]
+            leading = len(segment) - len(segment.lstrip())
+            trailing = len(segment.rstrip())
+            segment_ends.append(separator_start)
+            segment_bounds.append((cursor + leading, cursor + trailing))
+            segment_dirty_before.append(dirty)
+            if not _segment_is_clean(segment):
+                dirty = True
+            cursor = separator_end
+    segment_index = 0
     for match in _TAIWAN_CITATION.finditer(text):
-        joined = (
-            previous_end is not None
-            and _CITATION_JOIN.fullmatch(text, previous_end, match.start()) is not None
-        )
-        if not joined:
-            chain_start = match.start()
-        previous_end = match.end()
-        if not _names_current_instrument(text[:chain_start], document_class):
+        if context == "source":
+            while segment_ends[segment_index] < match.start():
+                segment_index += 1
+            if segment_dirty_before[segment_index] or not _source_segment_accepts(
+                text, segment_bounds[segment_index], match.start(), match.end(), tokens
+            ):
+                continue
+        elif not _reason_context_allows(text, match.start(), tokens):
             continue
         if _UNREAD_CONTINUATION.match(text, match.end()):
             continue

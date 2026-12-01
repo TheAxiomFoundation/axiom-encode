@@ -9512,6 +9512,7 @@ def _taiwan_cited_branches(
     *,
     corpus_citation_path: str,
     branches: Sequence[SourceStructureBranch],
+    context: str,
 ) -> tuple[tuple[tuple[str, ...], int, int], ...]:
     """Branches of a `tw/...` unit that `text` cites in Chinese form.
 
@@ -9527,7 +9528,9 @@ def _taiwan_cited_branches(
     if not kinds:
         return ()
     cited: list[tuple[tuple[str, ...], int, int]] = []
-    for citation in taiwan_article_citations(text, corpus_citation_path):
+    for citation in taiwan_article_citations(
+        text, corpus_citation_path, context=context
+    ):
         path = tuple(str(number) for number in citation.numbers)
         kind = TAIWAN_LEVEL_KINDS[TAIWAN_LEVEL_NAMES.index(citation.levels[-1])]
         if kinds.get(path) == kind:
@@ -9544,7 +9547,10 @@ def _taiwan_cited_branch_paths(
     return {
         path
         for path, _start, _end in _taiwan_cited_branches(
-            text, corpus_citation_path=corpus_citation_path, branches=branches
+            text,
+            corpus_citation_path=corpus_citation_path,
+            branches=branches,
+            context="source",
         )
     }
 
@@ -10226,7 +10232,6 @@ def _deferred_coverage(
                     candidate_scope_text,
                     path=candidate_path,
                     corpus_citation_path=corpus_citation_path,
-                    taiwan_branches=branches,
                 )
             )
 
@@ -16649,9 +16654,14 @@ def _reason_covers_source_authenticated_repeal(
     *,
     path: tuple[str, ...],
     corpus_citation_path: str,
-    taiwan_branches: Sequence[SourceStructureBranch] | None = None,
 ) -> bool:
-    """Cover only an exact current branch whose authoritative text is a repeal."""
+    """Cover only an exact current branch whose authoritative text is a repeal.
+
+    A Taiwanese branch never reaches this check with a repeal: a deleted
+    article (`（刪除）`) fails the block contract and has no branches, and an
+    English `Repealed.` block ends without `。`. So no Taiwanese citation form
+    is threaded here.
+    """
 
     if not path or not source_scope_text.strip():
         return False
@@ -16671,7 +16681,6 @@ def _reason_covers_source_authenticated_repeal(
             strict_terminal=True,
             citation_must_end=True,
             citation_must_start=True,
-            taiwan_branches=taiwan_branches,
         ):
             continue
         return _repeal_reason_tail_is_bounded(
@@ -17056,6 +17065,7 @@ def _reason_cites_exact_current_statute_branch(
             reason,
             corpus_citation_path=corpus_citation_path,
             branches=taiwan_branches,
+            context="reason",
         ):
             if (
                 cited_path == path
@@ -17286,7 +17296,8 @@ def _branch_reason_citation_form(
     """
 
     unit = corpus_citation_path.strip().rstrip("/")
-    if branch.path and _is_taiwan_citation_path(unit):
+    # Gate on the path as given: `" tw/..."` is not a Taiwanese unit.
+    if branch.path and _is_taiwan_citation_path(corpus_citation_path):
         # `tw/statute/j0040051/10-1(9)`: the canonical form that
         # `_reason_cites_exact_current_statute_branch` and
         # `_paths_from_source_reference` read.

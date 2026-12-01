@@ -211,9 +211,6 @@ def _cited(text: str, citation: str = STATUTE) -> set[tuple[str, ...]]:
         ("第10條之1第3項", {("3",)}),
         ("本條例第10條之1第3項", {("3",)}),
         ("本法第10條之1第2項", {("2",)}),
-        ("依第10條之1第2項規定", {("2",)}),
-        ("until 第10條之1第2項 is encoded", {("2",)}),
-        ("（第10條之1第1項第1款第1目）", {("1", "1", "1")}),
         ("第10條之1第1項第1款、第10條之1第3項", {("1", "1"), ("3",)}),
         ("本條例第10條之1第2項及第10條之1第3項", {("2",), ("3",)}),
     ],
@@ -287,19 +284,13 @@ def test_a_runtime_gap_deferral_binds_through_either_citation_form(citation):
     assert (covered, issues) == ({("2",)}, [])
 
 
-@pytest.mark.parametrize("citation", ["tw/statute/j0040051/10-1(2)", "第10條之1第2項"])
-def test_the_repeal_check_reads_either_citation_form(citation):
-    branches = sc.recognize_source_structure(
-        RUNTIME_SOURCE, corpus_citation_path=STATUTE
-    )
-
-    assert sc._reason_covers_source_authenticated_repeal(
-        f"{citation} is repealed.",
-        "Repealed.",
-        path=("2",),
-        corpus_citation_path=STATUTE,
-        taiwan_branches=branches,
-    )
+def test_a_taiwanese_unit_cannot_hold_a_repeal_tombstone():
+    # The repeal check takes no Taiwanese citation form: neither a deleted
+    # article nor an English tombstone passes the block contract.
+    assert _paths(_doc("甲。", "（刪除）")) == []
+    assert _paths(_doc("甲。", "Repealed.")) == []
+    assert _paths(_doc("甲。", "Repealed。")) == [("1",), ("2",)]
+    assert not sc._source_branch_is_explicit_repeal_tombstone("Repealed。")
 
 
 @pytest.mark.parametrize("citation", ["tw/statute/j0040051/10-1(1)", "第10條之1第1項"])

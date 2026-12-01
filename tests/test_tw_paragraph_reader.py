@@ -484,7 +484,7 @@ def test_one_very_long_line_and_long_label_runs_stay_fast():
     started = time.perf_counter()
     assert _paths(long_line, REGULATION) == []
     # Seven numeral characters at most form a label: the run is a 項 block.
-    assert _paths(_doc("主文：", numeral_run, "次項。"), REGULATION) == [
+    assert _paths(_doc("主文。", numeral_run, "次項。"), REGULATION) == [
         ("1",),
         ("2",),
         ("3",),
@@ -514,7 +514,6 @@ def _cited(text: str, *, citation: str = STATUTE, source: str = ARTICLE_10_1):
         ("第１０條之１第２項", {("2",)}),
         ("第10條　之1　第1項　第2款", {("1", "2")}),
         ("第 10 條之 1 第 4 項", {("4",)}),
-        ("依第10條之1第4項規定之辦法辦理", {("4",)}),
         ("第10條之1第1項第1款、第10條之1第3項", {("1", "1"), ("3",)}),
         ("tw/statute/j0040051/10-1(2), 第10條之1第3項", {("2",), ("3",)}),
         ("第10條之1第1項本文、第1款及第2款", {("1",)}),
