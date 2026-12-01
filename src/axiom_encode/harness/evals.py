@@ -164,6 +164,16 @@ from axiom_encode.toolchain import (
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
 from .amendment_timing import amendment_timing_issues
+from .context_budget import (
+    CONTEXT_INTERFACE_KIND,
+    MAX_EVAL_CONTEXT_FILES,
+    MAX_EVAL_CONTEXT_FULL_MODULE_CHARS,
+    MAX_EVAL_CONTEXT_TOTAL_CHARS,
+    ContextBudgetEntry,
+    ContextPriority,
+    plan_context_budget,
+    render_context_module_interface,
+)
 from .coverage_index import format_coverage_index
 from .dependency_stubs import (
     ResolvedCanonicalConcept,
@@ -1216,6 +1226,12 @@ class EvalWorkspace:
     review_findings_files: list[EvalContextFile] = field(default_factory=list)
     policy_prefix: str | None = None
     sibling_module_rule_names: tuple[SiblingModuleRuleNames, ...] = ()
+    # Context files the budget withheld from the model (dropped, or given in
+    # interface form). Their real bytes are kept outside the model's
+    # workspace, under `withheld_context_root`, so the eval root still gets
+    # every import the selectors chose.
+    withheld_context_root: Path | None = None
+    withheld_context_files: list[EvalContextFile] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -7312,6 +7328,9 @@ def prepare_eval_workspace(
         )
 
     context_files: list[EvalContextFile] = []
+    # Parallel to `context_files`: each file's budget priority and, for a
+    # companion test, the index of its module (`_enforce_eval_context_budget`).
+    context_priorities: list[tuple[ContextPriority, int | None]] = []
     context_root = workspace_root / "context"
     for index, (document, rendered_document) in enumerate(
         zip(
@@ -7335,6 +7354,7 @@ def prepare_eval_workspace(
                 citation_path=document.citation_path,
             )
         )
+        context_priorities.append((ContextPriority.FIXED, None))
     context_corpus_root = _repo_augmented_context_root(axiom_rules_path)
     target_rel = (
         Path(target_relative_output)
@@ -7350,6 +7370,7 @@ def prepare_eval_workspace(
                 workspace_root=workspace_root,
             )
         )
+        context_priorities.append((ContextPriority.FIXED, None))
     for resolved_concept in resolve_canonical_concepts_from_text(
         source_text,
         axiom_rules_path,
@@ -7362,6 +7383,7 @@ def prepare_eval_workspace(
             policy_root=context_corpus_root,
         )
         context_files.append(context_item)
+        context_priorities.append((ContextPriority.FIXED, None))
         companion_item = _materialize_resolved_canonical_concept_companion_test(
             context_item=context_item,
             resolved_concept=resolved_concept,
@@ -7370,6 +7392,7 @@ def prepare_eval_workspace(
         )
         if companion_item is not None:
             context_files.append(companion_item)
+            context_priorities.append((ContextPriority.TEST, len(context_files) - 2))
 
     sibling_module_rule_names: tuple[SiblingModuleRuleNames, ...] = ()
     if mode == "repo-augmented":
@@ -7377,23 +7400,21 @@ def prepare_eval_workspace(
             target_rel, context_corpus_root
         )
         selected = _auto_select_context_files(citation, context_corpus_root)
-        selected.extend(
-            _select_child_fragment_context_files(citation, context_corpus_root)
-        )
-        selected.extend(
-            _select_same_section_subsection_context_files(
+        precedent_paths = list(selected)
+        cited_paths: list[Path] = [
+            *_select_child_fragment_context_files(citation, context_corpus_root),
+            *_select_same_section_subsection_context_files(
                 citation,
                 source_text,
                 context_corpus_root,
-            )
-        )
-        selected.extend(
-            _select_cross_section_context_files(
+            ),
+            *_select_cross_section_context_files(
                 citation,
                 source_text,
                 context_corpus_root,
-            )
-        )
+            ),
+        ]
+        selected.extend(cited_paths)
         explicit_context_paths: set[Path] = set()
         for extra_path in extra_context_paths or []:
             path = Path(extra_path)
@@ -7404,6 +7425,7 @@ def prepare_eval_workspace(
                 _reject_composition_spec_eval_context(path)
                 selected.append(path)
                 explicit_context_paths.add(path)
+                cited_paths.append(path)
         # The cited-section selection keeps its base, so a unit gets the same
         # cited modules as before; the own-section modules come after it.
         cited_cfr_modules = _select_cited_cfr_section_context_files(
@@ -7431,6 +7453,15 @@ def prepare_eval_workspace(
         )
         selected.extend(cited_cfr_modules)
         selected.extend(own_section_modules)
+        cited_paths.extend(cited_cfr_modules)
+        cited_paths.extend(own_section_modules)
+        selector_priorities = _context_selector_priorities(
+            precedent_paths=precedent_paths,
+            cited_paths=cited_paths,
+            policy_root=context_corpus_root,
+            target_rel=target_rel,
+        )
+        module_indexes: dict[Path, int] = {}
 
         expanded_context = [
             (path, kind)
@@ -7460,6 +7491,30 @@ def prepare_eval_workspace(
                     kind=kind,
                 )
             )
+            context_priorities.append(
+                _expanded_context_priority(
+                    source_path,
+                    kind,
+                    selector_priorities=selector_priorities,
+                    module_indexes=module_indexes,
+                )
+            )
+            if not source_path.name.endswith(RULESPEC_TEST_FILE_SUFFIX):
+                module_indexes[_rulespec_test_path(source_path).resolve()] = (
+                    len(context_files) - 1
+                )
+
+    withheld_context_root = workspace_root.parent / "withheld-context"
+    context_files, withheld_context_files, context_budget_record = (
+        _enforce_eval_context_budget(
+            workspace_root=workspace_root,
+            withheld_root=withheld_context_root,
+            context_files=context_files,
+            context_priorities=context_priorities,
+            citation=citation,
+            source_text=source_text,
+        )
+    )
 
     manifest_file = workspace_root / "context-manifest.json"
     manifest_payload: dict[str, object] = {
@@ -7500,6 +7555,8 @@ def prepare_eval_workspace(
         manifest_payload["dropped_amendment_documents"] = list(
             rendered_context.dropped_amendment_documents
         )
+    if context_budget_record is not None:
+        manifest_payload["context_budget"] = context_budget_record
     manifest_file.write_text(json.dumps(manifest_payload, indent=2, sort_keys=True))
 
     return EvalWorkspace(
@@ -7516,6 +7573,10 @@ def prepare_eval_workspace(
         review_findings_files=review_findings_files,
         policy_prefix=jurisdiction_prefix(context_corpus_root),
         sibling_module_rule_names=sibling_module_rule_names,
+        withheld_context_root=(
+            withheld_context_root if withheld_context_files else None
+        ),
+        withheld_context_files=withheld_context_files,
     )
 
 
@@ -8260,6 +8321,267 @@ def _same_directory_sibling_rule_names(
             continue
         inventory.append(SiblingModuleRuleNames(import_path=import_path, names=names))
     return tuple(inventory)
+
+
+def _context_selector_priorities(
+    *,
+    precedent_paths: Sequence[Path],
+    cited_paths: Sequence[Path],
+    policy_root: Path,
+    target_rel: Path | None,
+) -> dict[Path, ContextPriority]:
+    """Return the budget priority of each selected module, by resolved path.
+
+    Modules that the unit's text cites are CITED; same-directory precedents
+    are PRECEDENT; the direct imports of the existing target and of the cited
+    modules are DIRECT_IMPORT. A module that several selectors chose takes the
+    highest of their priorities. Modules not in the map are OTHER.
+    """
+    priorities: dict[Path, ContextPriority] = {}
+
+    def assign(path: Path, priority: ContextPriority) -> None:
+        resolved = path.resolve()
+        priorities[resolved] = min(priorities.get(resolved, priority), priority)
+
+    for path in precedent_paths:
+        assign(path, ContextPriority.PRECEDENT)
+    for path in cited_paths:
+        assign(path, ContextPriority.CITED)
+    importers = list(cited_paths)
+    if target_rel is not None and (policy_root / target_rel).is_file():
+        importers.append(policy_root / target_rel)
+    for path in importers:
+        if not _is_under_root(path, policy_root):
+            continue
+        try:
+            dependencies = _resolve_context_imports(path, policy_root)
+        except (OSError, ValueError, UnsafeRulespecContextPath):
+            # `_expand_context_files` reports an unsafe import; the priority
+            # map only orders files and must not fail first.
+            continue
+        for dependency in dependencies:
+            assign(dependency, ContextPriority.DIRECT_IMPORT)
+    return priorities
+
+
+def _expanded_context_priority(
+    source_path: Path,
+    kind: str,
+    *,
+    selector_priorities: Mapping[Path, ContextPriority],
+    module_indexes: Mapping[Path, int],
+) -> tuple[ContextPriority, int | None]:
+    """Return the budget priority of one expanded context file."""
+    resolved = source_path.resolve()
+    if kind == "existing_target":
+        return ContextPriority.FIXED, None
+    if kind.endswith("_test_context"):
+        return ContextPriority.TEST, module_indexes.get(resolved)
+    return selector_priorities.get(resolved, ContextPriority.OTHER), None
+
+
+def _cited_paragraph_paths_by_section(
+    citation: str, source_text: str
+) -> dict[tuple[str, str, str], tuple[tuple[str, ...], ...]]:
+    """Return the cited paragraph paths of each CFR section the unit cites."""
+    groups = list(_cited_cfr_sections_for_unit(citation, source_text))
+    own_section = _own_cfr_section_reference_group(citation, source_text)
+    if own_section is not None:
+        groups.append(own_section)
+    paths: dict[tuple[str, str, str], tuple[tuple[str, ...], ...]] = {}
+    for group in groups:
+        paths[group.section_key] = (
+            *paths.get(group.section_key, ()),
+            *group.fragment_paths,
+        )
+    return paths
+
+
+def _enforce_eval_context_budget(
+    *,
+    workspace_root: Path,
+    withheld_root: Path,
+    context_files: list[EvalContextFile],
+    context_priorities: Sequence[tuple[ContextPriority, int | None]],
+    citation: str,
+    source_text: str,
+) -> tuple[list[EvalContextFile], list[EvalContextFile], dict[str, object] | None]:
+    """Own the final context set: enforce the total context budget.
+
+    Every file that entered the workspace as context, whatever selector
+    proposed it, including transitive imports and companion tests, counts
+    against ``MAX_EVAL_CONTEXT_TOTAL_CHARS`` characters and
+    ``MAX_EVAL_CONTEXT_FILES`` files. ``plan_context_budget`` decides, in the
+    priority order existing target (and harness-resolved items) > modules
+    the text cites > their direct imports > same-directory precedents >
+    everything else > companion tests, which files stay in full, which cited
+    or directly imported modules are given in interface form, and which are
+    dropped.
+
+    A withheld file is moved out of the model's workspace to the same
+    relative path under ``withheld_root``; `_hydrate_eval_root` still copies
+    its real bytes into the eval root, so imports and proof hashes resolve to
+    the real module. An interface view is written where the module was, as
+    `<module>.interface.txt`, with kind `implementation_interface`, the real
+    `source_path` and the real import path, so the prompt lists the hash of
+    the real module.
+
+    Returns the context files the model sees (original order), the withheld
+    files, and the manifest record (None when nothing was withheld, so a
+    workspace within the budget is byte-identical to one without it).
+    """
+    entry_of_item: list[int] = []
+    entry_items: list[int] = []
+    first_item_by_path: dict[str, int] = {}
+    entries: list[ContextBudgetEntry] = []
+    for index, item in enumerate(context_files):
+        earlier = first_item_by_path.get(item.workspace_path)
+        if earlier is not None:
+            # Two items for one copied file: the file is planned once.
+            entry_of_item.append(entry_of_item[earlier])
+            continue
+        first_item_by_path[item.workspace_path] = index
+        priority, module_item = context_priorities[index]
+        chars = len(
+            (workspace_root / item.workspace_path)
+            .read_bytes()
+            .decode("utf-8", errors="replace")
+        )
+        entries.append(
+            ContextBudgetEntry(
+                chars=chars,
+                priority=priority,
+                module_index=(
+                    entry_of_item[module_item] if module_item is not None else None
+                ),
+            )
+        )
+        entry_of_item.append(len(entries) - 1)
+        entry_items.append(index)
+
+    referenced: dict[tuple[str, str, str], tuple[tuple[str, ...], ...]] = {}
+    referenced_loaded = False
+    interfaces: dict[int, str | None] = {}
+
+    def interface_text(entry_index: int) -> str | None:
+        nonlocal referenced, referenced_loaded
+        if entry_index in interfaces:
+            return interfaces[entry_index]
+        item = context_files[entry_items[entry_index]]
+        rendered: str | None = None
+        full_hash = _context_file_hash(item.source_path)
+        if (
+            item.import_path is not None
+            and full_hash is not None
+            and item.workspace_path.endswith(RULESPEC_FILE_SUFFIX)
+            and not item.workspace_path.endswith(RULESPEC_TEST_FILE_SUFFIX)
+        ):
+            if not referenced_loaded:
+                referenced = _cited_paragraph_paths_by_section(citation, source_text)
+                referenced_loaded = True
+            match = _CFR_CONTEXT_IMPORT_PATH_RE.match(item.import_path)
+            section_key = (
+                (match.group("title"), match.group("part"), match.group("section"))
+                if match is not None
+                else None
+            )
+            rendered = render_context_module_interface(
+                (workspace_root / item.workspace_path).read_text(encoding="utf-8"),
+                import_path=item.import_path,
+                full_sha256=full_hash,
+                section_key=section_key[1:] if section_key is not None else None,
+                referenced_fragment_paths=(
+                    referenced.get(section_key, ()) if section_key else ()
+                ),
+            )
+        interfaces[entry_index] = rendered
+        return rendered
+
+    def interface_chars(entry_index: int) -> int | None:
+        rendered = interface_text(entry_index)
+        return len(rendered) if rendered is not None else None
+
+    decisions = plan_context_budget(entries, interface_chars=interface_chars)
+    if all(decision.action == "full" for decision in decisions):
+        return context_files, [], None
+
+    visible: list[EvalContextFile] = []
+    withheld: list[EvalContextFile] = []
+    withheld_records: list[dict[str, object]] = []
+    moved_parents: set[Path] = set()
+    interface_writes: list[tuple[Path, str]] = []
+    for index, item in enumerate(context_files):
+        entry_index = entry_of_item[index]
+        decision = decisions[entry_index]
+        if decision.action == "full":
+            visible.append(item)
+            continue
+        withheld.append(item)
+        if first_item_by_path[item.workspace_path] != index:
+            continue
+        workspace_file = workspace_root / item.workspace_path
+        record: dict[str, object] = {
+            "workspace_path": item.workspace_path,
+            "kind": item.kind,
+            "priority": entries[entry_index].priority.name.lower(),
+            "chars": entries[entry_index].chars,
+            "sha256": _context_file_hash(str(workspace_file)),
+            "action": decision.action,
+            "reason": decision.reason,
+        }
+        if item.import_path is not None:
+            record["import_path"] = item.import_path
+        withheld_file = withheld_root / item.workspace_path
+        withheld_file.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(workspace_file, withheld_file)
+        moved_parents.add(workspace_file.parent)
+        if decision.action == "interface":
+            rendered = interfaces[entry_index]
+            assert rendered is not None
+            interface_relative = Path(item.workspace_path).with_suffix(".interface.txt")
+            interface_writes.append((workspace_root / interface_relative, rendered))
+            record["interface_path"] = str(interface_relative)
+            record["interface_chars"] = len(rendered)
+            visible.append(
+                EvalContextFile(
+                    source_path=item.source_path,
+                    workspace_path=str(interface_relative),
+                    import_path=item.import_path,
+                    kind=CONTEXT_INTERFACE_KIND,
+                    label=item.label,
+                    citation_path=item.citation_path,
+                )
+            )
+        withheld_records.append(record)
+    context_dir = (workspace_root / "context").resolve()
+    for parent in sorted(moved_parents, key=lambda p: len(p.parts), reverse=True):
+        current = parent.resolve()
+        while current != context_dir and context_dir in current.parents:
+            if not current.is_dir() or any(current.iterdir()):
+                break
+            current.rmdir()
+            current = current.parent
+    for path, rendered in interface_writes:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(rendered, encoding="utf-8")
+
+    kept_chars = 0
+    for entry, decision in zip(entries, decisions, strict=True):
+        if decision.action == "full":
+            kept_chars += entry.chars
+        elif decision.action == "interface":
+            kept_chars += decision.interface_chars or 0
+    record_payload: dict[str, object] = {
+        "max_total_chars": MAX_EVAL_CONTEXT_TOTAL_CHARS,
+        "max_files": MAX_EVAL_CONTEXT_FILES,
+        "max_full_module_chars": MAX_EVAL_CONTEXT_FULL_MODULE_CHARS,
+        "candidate_files": len(entries),
+        "candidate_chars": sum(entry.chars for entry in entries),
+        "kept_files": sum(1 for d in decisions if d.action != "dropped"),
+        "kept_chars": kept_chars,
+        "withheld": withheld_records,
+    }
+    return visible, withheld, record_payload
 
 
 def _auto_select_context_files(citation: str, policy_root: Path) -> list[Path]:
@@ -15087,6 +15409,16 @@ def _format_context_file_listing(
     context_hash = _context_file_hash(item.source_path)
     hash_detail = f"; context hash `{context_hash}`" if context_hash else ""
     export_detail = _context_file_export_detail(item)
+    if item.kind == CONTEXT_INTERFACE_KIND:
+        # An abridged view: the hash and the exports are those of the real
+        # module (`source_path`), not of the view's bytes.
+        return (
+            f"- inspect `{item.workspace_path}`; import target `{item.import_path}`"
+            f"{hash_detail}{export_detail}{details}{kind}; abridged interface view "
+            "of a module too large for the context budget: import only the exact "
+            "rule names it shows, and cite the listed context hash (the hash of "
+            "the full module) in import proof atoms"
+        )
     if item.import_path is None:
         return (
             f"- inspect `{item.workspace_path}`{hash_detail}{details}{kind}; "
@@ -17927,7 +18259,20 @@ def _hydrate_eval_root(
             return
         _secure_atomic_eval_write(eval_root, target_relative, source_raw)
 
-    for item in workspace.context_files:
+    # The model saw `context_files`; the budget moved the real bytes of the
+    # files it withheld under `withheld_context_root`. The eval root gets the
+    # real bytes of both, never an interface view.
+    hydration_items = [
+        (workspace.root, item)
+        for item in workspace.context_files
+        if item.kind != CONTEXT_INTERFACE_KIND
+    ]
+    if workspace.withheld_context_root is not None:
+        hydration_items.extend(
+            (workspace.withheld_context_root, item)
+            for item in workspace.withheld_context_files
+        )
+    for item_root, item in hydration_items:
         workspace_path = Path(item.workspace_path)
         if not workspace_path.parts or workspace_path.parts[0] != "context":
             continue
@@ -17937,7 +18282,7 @@ def _hydrate_eval_root(
         target_relative = _import_target_to_path(item.import_path)
         if target_relative in protected:
             continue
-        source = workspace.root / workspace_path
+        source = item_root / workspace_path
         prefix = _import_target_prefix(item.import_path)
         if prefix and prefix != workspace.policy_prefix:
             # Cross-authority imports resolve only through explicitly declared

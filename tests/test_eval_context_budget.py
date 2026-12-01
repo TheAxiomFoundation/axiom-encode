@@ -1,0 +1,646 @@
+"""Total context budget for eval workspaces.
+
+`_enforce_eval_context_budget` owns the final context set: every file that
+enters the workspace as context counts against one total character budget
+and one file count, whatever selector proposed it. When the budget binds,
+files are kept by priority (existing target > cited modules > their direct
+imports > same-directory precedents > everything else > companion tests); a
+cited module too large to give in full is given in interface form; the
+manifest records what the model did not see. Within the budget the workspace
+is the one the selectors produced.
+"""
+
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+
+from axiom_encode.harness import context_budget as cb
+from axiom_encode.harness import evals
+from tests.test_cfr_cited_section_context import tree as cfr_tree  # noqa: F401
+from tests.test_evals import _canonical_rulespec_content_root
+
+P = cb.ContextPriority
+
+
+def _entries(*specs):
+    return [cb.ContextBudgetEntry(*spec) for spec in specs]
+
+
+def _no_interface(_index):
+    return None
+
+
+class TestPlan:
+    def test_everything_fits_keeps_everything_in_full(self):
+        entries = _entries(
+            (10, P.FIXED),
+            (10, P.CITED),
+            (10, P.TEST, 1),
+            (10, P.PRECEDENT),
+            (10, P.OTHER),
+        )
+        decisions = cb.plan_context_budget(
+            entries,
+            interface_chars=_no_interface,
+            max_total_chars=50,
+            max_files=5,
+            max_full_module_chars=10,
+        )
+        assert [d.action for d in decisions] == ["full"] * 5
+
+    def test_priority_order_when_budget_binds(self):
+        # Original order is the reverse of the priority order.
+        entries = _entries(
+            (10, P.TEST, 4),  # 0: test of the cited module
+            (10, P.OTHER),  # 1
+            (10, P.PRECEDENT),  # 2
+            (10, P.DIRECT_IMPORT),  # 3
+            (10, P.CITED),  # 4
+            (10, P.FIXED),  # 5
+        )
+        for budget, kept in [
+            (10, {5}),
+            (20, {5, 4}),
+            (30, {5, 4, 3}),
+            (40, {5, 4, 3, 2}),
+            (50, {5, 4, 3, 2, 1}),
+            (60, {0, 1, 2, 3, 4, 5}),
+        ]:
+            decisions = cb.plan_context_budget(
+                entries,
+                interface_chars=_no_interface,
+                max_total_chars=budget,
+                max_files=10,
+                max_full_module_chars=100,
+            )
+            assert {i for i, d in enumerate(decisions) if d.action == "full"} == kept
+
+    def test_tests_follow_the_priority_of_their_modules(self):
+        entries = _entries(
+            (10, P.PRECEDENT),  # 0
+            (10, P.CITED),  # 1
+            (10, P.TEST, 0),  # 2: precedent's test
+            (10, P.TEST, 1),  # 3: cited module's test
+        )
+        decisions = cb.plan_context_budget(
+            entries,
+            interface_chars=_no_interface,
+            max_total_chars=30,
+            max_files=10,
+            max_full_module_chars=100,
+        )
+        assert [d.action for d in decisions] == ["full", "full", "dropped", "full"]
+        assert decisions[2].reason == "total_chars_budget"
+
+    def test_fixed_files_stay_over_the_budget(self):
+        entries = _entries((90, P.FIXED), (90, P.FIXED), (5, P.CITED))
+        decisions = cb.plan_context_budget(
+            entries,
+            interface_chars=_no_interface,
+            max_total_chars=100,
+            max_files=10,
+            max_full_module_chars=10,
+        )
+        assert [d.action for d in decisions] == ["full", "full", "dropped"]
+
+    def test_oversized_cited_module_becomes_interface_and_its_test_is_dropped(
+        self,
+    ):
+        entries = _entries((500, P.CITED), (40, P.TEST, 0), (20, P.PRECEDENT))
+        decisions = cb.plan_context_budget(
+            entries,
+            interface_chars=lambda index: 30 if index == 0 else None,
+            max_total_chars=1000,
+            max_files=10,
+            max_full_module_chars=100,
+        )
+        assert decisions[0] == cb.ContextBudgetDecision(
+            "interface", "module_exceeds_full_text_cap", interface_chars=30
+        )
+        assert decisions[1] == cb.ContextBudgetDecision(
+            "dropped", "module_not_in_full_context"
+        )
+        assert decisions[2].action == "full"
+
+    def test_direct_import_gets_interface_but_precedent_is_dropped(self):
+        entries = _entries((500, P.DIRECT_IMPORT), (500, P.PRECEDENT))
+        decisions = cb.plan_context_budget(
+            entries,
+            interface_chars=lambda index: 30,
+            max_total_chars=1000,
+            max_files=10,
+            max_full_module_chars=100,
+        )
+        assert decisions[0].action == "interface"
+        assert decisions[1] == cb.ContextBudgetDecision(
+            "dropped", "module_exceeds_full_text_cap"
+        )
+
+    def test_cited_module_that_misses_the_remaining_budget_becomes_interface(
+        self,
+    ):
+        entries = _entries((80, P.FIXED), (50, P.CITED))
+        decisions = cb.plan_context_budget(
+            entries,
+            interface_chars=lambda index: 15,
+            max_total_chars=100,
+            max_files=10,
+            max_full_module_chars=100,
+        )
+        assert decisions[1] == cb.ContextBudgetDecision(
+            "interface", "total_chars_budget", interface_chars=15
+        )
+
+    def test_interface_that_does_not_fit_is_dropped(self):
+        entries = _entries((80, P.FIXED), (500, P.CITED))
+        decisions = cb.plan_context_budget(
+            entries,
+            interface_chars=lambda index: 30,
+            max_total_chars=100,
+            max_files=10,
+            max_full_module_chars=100,
+        )
+        assert decisions[1] == cb.ContextBudgetDecision(
+            "dropped", "module_exceeds_full_text_cap; interface total_chars_budget"
+        )
+
+    def test_file_count_budget(self):
+        entries = _entries((1, P.CITED), (1, P.CITED), (1, P.OTHER))
+        decisions = cb.plan_context_budget(
+            entries,
+            interface_chars=_no_interface,
+            max_total_chars=1000,
+            max_files=2,
+            max_full_module_chars=100,
+        )
+        assert [d.action for d in decisions] == ["full", "full", "dropped"]
+        assert decisions[2].reason == "file_count_budget"
+
+    def test_budget_constants_are_the_documented_values(self):
+        assert cb.MAX_EVAL_CONTEXT_TOTAL_CHARS == 240_000
+        assert cb.MAX_EVAL_CONTEXT_FILES == 48
+        assert cb.MAX_EVAL_CONTEXT_FULL_MODULE_CHARS == 64_000
+        assert cb.CONTEXT_INTERFACE_FORMULA_CHARS == 300
+
+
+def _rule(name: str, source: str, formula: str) -> dict:
+    return {
+        "name": name,
+        "kind": "derived",
+        "entity": "Person",
+        "dtype": "Judgment",
+        "period": "Month",
+        "source": source,
+        "metadata": {"proof": {"atoms": [{"kind": "condition"}]}},
+        "versions": [
+            {"effective_from": "2020-01-01", "formula": "true"},
+            {"effective_from": "2025-10-01", "formula": formula},
+        ],
+    }
+
+
+def _big_module(rule_count: int = 60, formula_chars: int = 800) -> str:
+    rules = [
+        _rule(
+            f"rule_{index:03d}",
+            f"7 CFR 273.4(a)({index % 7 + 1})" if index else "7 CFR 273.4(c)(2)",
+            " or ".join(f"fact_{index}_{n}" for n in range(formula_chars // 12)),
+        )
+        for index in range(rule_count)
+    ]
+    rules.append(
+        {
+            "name": "parameter_amount",
+            "kind": "parameter",
+            "dtype": "Money",
+            "unit": "USD",
+            "source": "7 CFR 273.4(b)",
+            "versions": [{"effective_from": "2025-10-01", "value": 42}],
+        }
+    )
+    return yaml.safe_dump(
+        {
+            "format": "rulespec/v1",
+            "module": {
+                "summary": "Citizenship and alien status.\nSecond line.",
+                "source_verification": {
+                    "corpus_citation_path": "us/regulation/7/273/4"
+                },
+                "deferred_outputs": [{"output": "us:regulations/7-cfr/273/4#later"}],
+            },
+            "rules": rules,
+        },
+        sort_keys=False,
+    )
+
+
+class TestInterfaceRendering:
+    def test_round_trip_lists_every_rule_and_the_full_hash(self):
+        text = _big_module()
+        full_hash = "sha256:" + hashlib.sha256(text.encode()).hexdigest()
+        view = cb.render_context_module_interface(
+            text, import_path="us:regulations/7-cfr/273/4", full_sha256=full_hash
+        )
+        assert view is not None
+        assert len(view) < len(text)
+        parsed = yaml.safe_load(view)
+        names = [rule["name"] for rule in yaml.safe_load(text)["rules"]]
+        assert [rule["name"] for rule in parsed["rules"]] == names
+        assert parsed["interface_of"] == "us:regulations/7-cfr/273/4"
+        assert parsed["full_module_sha256"] == full_hash
+        assert parsed["full_module_chars"] == len(text)
+        assert full_hash in view.splitlines()[4]
+        assert parsed["module"]["deferred_outputs"] == [
+            "us:regulations/7-cfr/273/4#later"
+        ]
+        first = parsed["rules"][0]
+        assert {
+            "kind": "derived",
+            "entity": "Person",
+            "dtype": "Judgment",
+            "period": "Month",
+            "source": "7 CFR 273.4(c)(2)",
+            "versions": 2,
+            "latest_effective_from": "2025-10-01",
+        }.items() <= first.items()
+        assert "metadata" not in first
+        assert first["formula"].startswith("fact_0_0 or ")
+        assert len(first["formula"]) < 300 + 40
+        assert first["formula"].endswith("more characters]")
+        parameter = parsed["rules"][-1]
+        assert parameter["unit"] == "USD"
+        assert parameter["value"] == "value: 42\n"
+
+    def test_rules_cited_by_paragraph_come_first_with_full_formula(self):
+        text = _big_module(rule_count=8)
+        view = cb.render_context_module_interface(
+            text,
+            import_path="us:regulations/7-cfr/273/4",
+            full_sha256="sha256:x",
+            section_key=("273", "4"),
+            referenced_fragment_paths=(("a", "3"),),
+        )
+        parsed = yaml.safe_load(view)
+        source = {rule["name"]: rule for rule in yaml.safe_load(text)["rules"]}
+        cited = [rule for rule in parsed["rules"] if rule.get("cited_by_this_unit")]
+        assert [rule["name"] for rule in cited] == ["rule_002"]
+        assert parsed["rules"][0]["name"] == "rule_002"
+        assert (
+            parsed["rules"][0]["formula"]
+            == source["rule_002"]["versions"][-1]["formula"]
+        )
+        assert sorted(rule["name"] for rule in parsed["rules"]) == sorted(source)
+
+    def test_section_citation_without_paragraph_marks_nothing(self):
+        view = cb.render_context_module_interface(
+            _big_module(rule_count=4),
+            import_path="us:regulations/7-cfr/273/4",
+            full_sha256="sha256:x",
+            section_key=("273", "4"),
+            referenced_fragment_paths=((),),
+        )
+        assert not any(
+            rule.get("cited_by_this_unit") for rule in yaml.safe_load(view)["rules"]
+        )
+
+    def test_rendering_is_deterministic_and_rejects_non_modules(self):
+        text = _big_module(rule_count=5)
+        kwargs = {"import_path": "us:x", "full_sha256": "sha256:x"}
+        assert cb.render_context_module_interface(
+            text, **kwargs
+        ) == cb.render_context_module_interface(text, **kwargs)
+        assert cb.render_context_module_interface("- a\n", **kwargs) is None
+        assert cb.render_context_module_interface("a: [", **kwargs) is None
+
+
+def _write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+def _small(name: str, imports: tuple[str, ...] = ()) -> str:
+    block = "".join(f"  - {target}\n" for target in imports)
+    return (
+        "format: rulespec/v1\n" + (f"imports:\n{block}" if imports else "") + "rules:\n"
+        f"  - name: {name}\n"
+        "    kind: derived\n"
+        "    entity: Person\n"
+        "    dtype: Judgment\n"
+        "    period: Month\n"
+        "    versions:\n"
+        "      - effective_from: '2014-01-01'\n"
+        "        formula: true\n"
+    )
+
+
+UNIT = "us/regulation/7/273/1"
+SOURCE = "Aliens and students as specified in §§ 273.4 and 273.5, respectively."
+
+
+@pytest.fixture
+def part_tree(tmp_path):
+    root = _canonical_rulespec_content_root(tmp_path / "repos", "us")
+    part = root / "regulations" / "7-cfr" / "273"
+    files = {
+        "4": _write(
+            part / "4.yaml",
+            _big_module(rule_count=110).replace(
+                "rules:\n", "imports:\n  - us:statutes/7/2012/j\nrules:\n", 1
+            ),
+        ),
+        "4.test": _write(part / "4.test.yaml", "- name: t\n" + "#" * 90_000 + "\n"),
+        "5": _write(part / "5.yaml", _small("student_rule")),
+        "5.test": _write(part / "5.test.yaml", "[]\n"),
+        "10": _write(part / "10.yaml", _small("p")),
+        "j": _write(
+            root / "statutes" / "7" / "2012" / "j.yaml",
+            _small("j_rule_with_a_name_longer_than_the_precedent_rule"),
+        ),
+    }
+    return root, files
+
+
+def _prepare(root: Path, out: Path, source: str = SOURCE, citation: str = UNIT):
+    return evals.prepare_eval_workspace(
+        citation=citation,
+        runner=evals.parse_runner_spec("codex:gpt-5.5"),
+        output_root=out,
+        source_text=source,
+        axiom_rules_path=root,
+        mode="repo-augmented",
+        extra_context_paths=[],
+    )
+
+
+def _tree(root: Path) -> dict[str, bytes]:
+    return {
+        str(path.relative_to(root)): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+class TestWorkspaceBudget:
+    def test_oversized_cited_module_is_given_as_interface(self, part_tree, tmp_path):
+        root, files = part_tree
+        workspace = _prepare(root, tmp_path / "out")
+        by_kind = {}
+        for item in workspace.context_files:
+            by_kind.setdefault(item.kind, []).append(item)
+        (interface,) = by_kind[cb.CONTEXT_INTERFACE_KIND]
+        assert (
+            interface.workspace_path == "context/regulations/7-cfr/273/4.interface.txt"
+        )
+        assert interface.source_path == str(files["4"])
+        assert interface.import_path == "us:regulations/7-cfr/273/4"
+        # The model's workspace does not hold the full module or its test.
+        assert not (workspace.root / "context/regulations/7-cfr/273/4.yaml").exists()
+        assert not (
+            workspace.root / "context/regulations/7-cfr/273/4.test.yaml"
+        ).exists()
+        view = (workspace.root / interface.workspace_path).read_text()
+        real_hash = "sha256:" + hashlib.sha256(files["4"].read_bytes()).hexdigest()
+        assert yaml.safe_load(view)["full_module_sha256"] == real_hash
+        # The direct import of the cited module is still given in full.
+        assert any(
+            item.workspace_path == "context/statutes/7/2012/j.yaml"
+            for item in workspace.context_files
+        )
+
+    def test_prompt_lists_the_hash_of_the_real_module(self, part_tree, tmp_path):
+        root, files = part_tree
+        workspace = _prepare(root, tmp_path / "out")
+        (interface,) = [
+            item
+            for item in workspace.context_files
+            if item.kind == cb.CONTEXT_INTERFACE_KIND
+        ]
+        listing = evals._format_context_file_listing(interface)
+        real_hash = "sha256:" + hashlib.sha256(files["4"].read_bytes()).hexdigest()
+        view_hash = (
+            "sha256:"
+            + hashlib.sha256(
+                (workspace.root / interface.workspace_path).read_bytes()
+            ).hexdigest()
+        )
+        assert f"context hash `{real_hash}`" in listing
+        assert view_hash not in listing
+        assert "abridged interface view" in listing
+        assert "`us:regulations/7-cfr/273/4#rule_000`" in listing
+        prompt = evals._build_eval_prompt(
+            UNIT,
+            "repo-augmented",
+            workspace,
+            workspace.context_files,
+            "1.yaml",
+            include_tests=True,
+            runner_backend="codex",
+        )
+        assert listing in prompt
+
+    def test_manifest_records_what_the_model_did_not_see(self, part_tree, tmp_path):
+        root, files = part_tree
+        workspace = _prepare(root, tmp_path / "out")
+        manifest = json.loads(workspace.manifest_file.read_text())
+        record = manifest["context_budget"]
+        assert record["max_total_chars"] == cb.MAX_EVAL_CONTEXT_TOTAL_CHARS
+        withheld = {item["workspace_path"]: item for item in record["withheld"]}
+        module = withheld["context/regulations/7-cfr/273/4.yaml"]
+        assert module["action"] == "interface"
+        assert module["priority"] == "cited"
+        assert module["reason"] == "module_exceeds_full_text_cap"
+        assert module["chars"] == len(files["4"].read_text())
+        assert module["sha256"] == (
+            "sha256:" + hashlib.sha256(files["4"].read_bytes()).hexdigest()
+        )
+        assert module["interface_path"] == (
+            "context/regulations/7-cfr/273/4.interface.txt"
+        )
+        test = withheld["context/regulations/7-cfr/273/4.test.yaml"]
+        assert test["action"] == "dropped"
+        assert test["reason"] == "module_not_in_full_context"
+        listed = {item["workspace_path"] for item in manifest["context_files"]}
+        assert not listed & set(withheld) - {module["interface_path"]}
+        assert record["kept_chars"] <= cb.MAX_EVAL_CONTEXT_TOTAL_CHARS
+        assert record["candidate_chars"] > record["kept_chars"]
+
+    def test_eval_root_gets_the_real_bytes_of_withheld_files(self, part_tree, tmp_path):
+        root, files = part_tree
+        workspace = _prepare(root, tmp_path / "out")
+        eval_root = tmp_path / "eval-root"
+        eval_root.mkdir()
+        evals._hydrate_eval_root(eval_root, workspace)
+        hydrated = eval_root / "regulations/7-cfr/273/4.yaml"
+        assert hydrated.read_bytes() == files["4"].read_bytes()
+        assert (eval_root / "regulations/7-cfr/273/4.test.yaml").read_bytes() == (
+            files["4.test"].read_bytes()
+        )
+        assert not list(eval_root.rglob("*.interface.txt"))
+        # The withheld store is outside the model's workspace.
+        assert workspace.withheld_context_root is not None
+        assert workspace.root not in workspace.withheld_context_root.parents
+
+    def test_eval_root_is_the_same_as_without_the_budget(
+        self, part_tree, tmp_path, monkeypatch
+    ):
+        root, _files = part_tree
+        budgeted = _prepare(root, tmp_path / "budgeted")
+        monkeypatch.setattr(
+            evals,
+            "_enforce_eval_context_budget",
+            lambda **kwargs: (kwargs["context_files"], [], None),
+        )
+        unbudgeted = _prepare(root, tmp_path / "unbudgeted")
+        roots = []
+        for name, workspace in (("a", budgeted), ("b", unbudgeted)):
+            eval_root = tmp_path / f"eval-{name}"
+            eval_root.mkdir()
+            evals._hydrate_eval_root(eval_root, workspace)
+            roots.append(_tree(eval_root))
+        assert roots[0] == roots[1]
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "Students as specified in § 273.5.",
+            "Nothing cited here.",
+            "See § 273.5 and § 273.10 of this part.",
+        ],
+    )
+    def test_workspace_within_the_budget_is_unchanged(
+        self, part_tree, tmp_path, monkeypatch, source
+    ):
+        root, files = part_tree
+        # Without 273.4 in the directory the context fits.
+        files["4"].unlink()
+        files["4.test"].unlink()
+        budgeted = _prepare(root, tmp_path / "budgeted", source=source)
+        monkeypatch.setattr(
+            evals,
+            "_enforce_eval_context_budget",
+            lambda **kwargs: (kwargs["context_files"], [], None),
+        )
+        unbudgeted = _prepare(root, tmp_path / "unbudgeted", source=source)
+        assert _tree(budgeted.root) == _tree(unbudgeted.root)
+        assert budgeted.context_files == unbudgeted.context_files
+        assert budgeted.withheld_context_files == []
+        assert budgeted.withheld_context_root is None
+        assert "context_budget" not in json.loads(budgeted.manifest_file.read_text())
+        assert not (budgeted.root.parent / "withheld-context").exists()
+
+    def test_same_directory_precedents_lose_to_cited_modules(
+        self, part_tree, tmp_path, monkeypatch
+    ):
+        root, files = part_tree
+        # The precedent is smaller than the import: only the priority order
+        # keeps the import and drops the precedent.
+        assert len(files["10"].read_text()) < len(files["j"].read_text())
+        budget = len(files["5"].read_text()) + len(files["j"].read_text())
+        monkeypatch.setattr(
+            evals,
+            "plan_context_budget",
+            lambda entries, **kwargs: cb.plan_context_budget(
+                entries, max_total_chars=budget, **kwargs
+            ),
+        )
+        workspace = _prepare(root, tmp_path / "out")
+        manifest = json.loads(workspace.manifest_file.read_text())
+        withheld = {
+            item["workspace_path"]: item
+            for item in manifest["context_budget"]["withheld"]
+        }
+        kept = {item.workspace_path for item in workspace.context_files}
+        # 273.5 (cited) and 7 USC 2012(j) (direct import of cited 273.4) are
+        # kept; 273.10 is only a same-directory precedent and is dropped.
+        assert kept == {
+            "context/regulations/7-cfr/273/5.yaml",
+            "context/statutes/7/2012/j.yaml",
+        }
+        assert withheld["context/regulations/7-cfr/273/10.yaml"]["priority"] == (
+            "precedent"
+        )
+        assert withheld["context/regulations/7-cfr/273/10.yaml"]["reason"] == (
+            "total_chars_budget"
+        )
+        assert withheld["context/regulations/7-cfr/273/4.yaml"]["action"] == ("dropped")
+        assert withheld["context/regulations/7-cfr/273/4.yaml"]["reason"] == (
+            "module_exceeds_full_text_cap; interface total_chars_budget"
+        )
+        assert withheld["context/regulations/7-cfr/273/5.test.yaml"]["reason"] == (
+            "total_chars_budget"
+        )
+        assert not (workspace.root / "context/regulations").exists() or not any(
+            (workspace.root / "context/regulations").rglob("10.yaml")
+        )
+
+
+_CFR_SOURCES = [
+    "The agency uses the standard established under 42 CFR 435.811.",
+    "See § 435.120 and § 435.230.",
+    "Under § 435.230(a) or § 435.230(b)(1).",
+    "Groups in §§ 435.120 through 435.236.",
+    "See 20 CFR 416.1100 for income.",
+    "Under § 435.603(d) and § 435.603(e).",
+    "MAGI under § 435.603.",
+    "See § 435.123(b) and paragraph (c) of this section.",
+    "Nothing cited.",
+    "See § 435.811 and 20 CFR 416.1100.",
+    "Under § 435.236.",
+    "Under § 435.230(c).",
+    "See §§ 435.811, 435.120 and 435.230.",
+    "As in paragraph (a)(1) of this section.",
+    "Under 42 CFR 435.603(e)(2)(i).",
+    "See § 435.725 only.",
+    "Under § 435.123.",
+    "See § 435.120(a) and § 435.811(b).",
+    "Under 42 C.F.R. 435.230 and § 435.603(f).",
+    "See § 435.811; § 435.123; § 435.603; § 435.230; § 435.120.",
+]
+
+
+@pytest.mark.parametrize("source", _CFR_SOURCES)
+@pytest.mark.parametrize(
+    "citation", ["us/regulation/42/435/725", "us/regulation/42/436/10"]
+)
+def test_units_within_the_budget_get_the_same_workspace(
+    cfr_tree,  # noqa: F811 - the imported cited-section fixture
+    tmp_path,
+    monkeypatch,
+    source,
+    citation,
+):
+    """Forty unit/source pairs: the budget changes no file and no manifest."""
+    root, _files = cfr_tree
+    budgeted = _prepare(root, tmp_path / "budgeted", source=source, citation=citation)
+    monkeypatch.setattr(
+        evals,
+        "_enforce_eval_context_budget",
+        lambda **kwargs: (kwargs["context_files"], [], None),
+    )
+    unbudgeted = _prepare(
+        root, tmp_path / "unbudgeted", source=source, citation=citation
+    )
+    assert _tree(budgeted.root) == _tree(unbudgeted.root)
+    assert budgeted.manifest_file.read_bytes() == unbudgeted.manifest_file.read_bytes()
+    assert budgeted.context_files == unbudgeted.context_files
+
+
+def test_cfr_budget_cases_copy_cited_modules(cfr_tree, tmp_path):  # noqa: F811
+    """The byte-identity cases above are not vacuous: most copy modules."""
+    root, _files = cfr_tree
+    copied = [
+        len(
+            _prepare(
+                root,
+                tmp_path / str(index),
+                source=source,
+                citation="us/regulation/42/436/10",
+            ).context_files
+        )
+        for index, source in enumerate(_CFR_SOURCES)
+    ]
+    assert sum(1 for count in copied if count) >= 15
