@@ -180,3 +180,77 @@ signing run or its dispatcher, check generation or budget evidence, validate
 dependents or the full transaction, write or read a replacement receipt,
 change a guard or manifest reader, or change a workflow. Those are later
 slices, under the contract above.
+
+## Slices 3–4: replacement receipt, readers and writer (inactive)
+
+**Switched off.** `src/axiom_encode/reviewed_replacement_receipt.py` holds
+`REVIEWED_REPLACEMENT_RECEIPT_ENABLED = False`. The writer also needs the
+admission switch of slices 1–2. A test pins that every use of the receipt
+module in `cli.py` outside its own two functions sits behind
+`_replacement_receipt.enabled()`.
+
+**Working design (assumption, not yet confirmed by the owner).** The bytes on
+protected main are the authority for the predecessor. The receipt binds those
+exact bytes by digest. An existing owner manifest of any class (verified v5,
+legacy v1 manual or generated, deterministic-repair, codex-manual,
+manual-apply-manifest) or no owner at all is evidence only, and the receipt
+supersedes it.
+
+**Form.** The receipt is one signed field, `reviewed_replacement`
+(schema `axiom-encode/reviewed-rulespec-replacement/v1`), of the ordinary
+reviewed-candidate v5 manifest at the canonical owner path. It binds the
+repository, PR, base and candidate commits, the path, the old primary and
+companion digests at the base, every superseded owner manifest found in the
+three layouts (path, digest, layout, evidence label; zero or more), the new
+digests, the admission record digest, the `replacement_check` report digest
+and the behaviour-change record digest, the dependents (importers and
+program specs, with digests), the generator identity and evidence digest,
+and the validator (encoder version and commit, equal to the signer's). It is
+not a separate receipt file: one owner record names the path, and the
+readers that verify, count and classify a reviewed-candidate manifest need
+no new tool.
+
+**Readers (only when switched on).** The exact-schema reader admits the field
+on the reviewed-candidate contract; the verified loader checks it against
+the signed payload; the changed-manifest coverage reader lets it authenticate
+a superseded owner that fails current verification (exact digest); a new
+guard check reads, at the guard's base, the predecessor bytes and the owner
+census (missing, extra or changed owners refuse; the recorded base must be an
+ancestor of the guard's base), and, in the head, every other owner layout of
+the path (a left-behind owner refuses even when it is not a changed path)
+and every recorded dependent.
+
+**Writer.** `promote-reviewed-candidate --replace` reads the admission only
+from the trusted runtime attestation (`reviewed_replacement_admission`),
+re-verifies it live before validation and before signing, reads bytes and
+the census from Git, runs `replacement_check` as a hard preflight, validates
+the candidate with its importer closure against the base tree, signs, and
+installs in one journaled transaction (canonical owner replaced or added,
+every other owner deleted by exact digest, rollback on a failed
+post-install check). The final status check admits exactly that set.
+
+**Not covered yet.** The generalist review (`--require-review` refuses);
+execution of program specs (checked statically by `replacement_check` only);
+dependents in another jurisdiction (refused); dependents that pin a
+proof-import hash of the replaced module (refused as supplemental changes);
+composition files (design below); the workflow slice; slices 1–2 still
+refuse zero or several owners and the deterministic-repair class, which this
+design admits.
+
+**Composition files (#1723), design only.** Select by path, not citation:
+when the base and the head primary both declare `module.kind: composition`,
+the replacement mode skips `citation_rulespec_path(citation) == path` and
+takes the citation from the base `module.source_verification` (unchanged in
+the head). `replacement_check` must pass with every removed rule declared in
+`removed_exports` and no reader left; an imports-only result is allowed.
+Validation needs the composition pipeline (`--axiom-compose-path`) and a
+source attestation for a citation whose canonical path is not the file
+(possibly another jurisdiction), which `_validate_reviewed_candidate_unit`
+and `_manifest_primary_source_verifications` do not support today.
+
+**Rollout order.** (1) Merge the encoder change with both switches off.
+(2) Version bump. (3) Bump `axiom_encode_ref` in rulespec-us
+`.axiom/workflow-toolchain.toml` so the guard runs these readers.
+(4) Turn the receipt switch on (readers), version bump, repin the guard.
+(5) Land the workflow slice, then turn the admission switch on (writer).
+(6) Canary one replacement with a v1 owner, then one with no owner.

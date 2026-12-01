@@ -638,3 +638,11 @@ def _gated_by_switch() -> list[str]:
 
 def test_every_cli_reader_change_is_behind_the_switch():
     assert _gated_by_switch() == []
+
+
+def test_plain_reviewed_candidate_manifest_is_not_a_replacement(tmp_path, switch_on):
+    case = Replacement(tmp_path, "no-owner")
+    payload = case.payload()
+    del payload[receipt.BINDING_FIELD]
+    case.install(payload)
+    assert case.guard() == []

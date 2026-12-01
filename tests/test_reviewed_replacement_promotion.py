@@ -500,3 +500,26 @@ def test_review_is_not_supported_yet(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="generalist review"):
         run.run(monkeypatch)
     run.assert_untouched()
+
+
+def test_candidate_that_changes_an_owner_manifest_refuses(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "v1-manual")
+    run.write(JURISDICTION, b"{}\n")
+    run.head = run.commit("candidate also edits the owner")
+    run.record = run.admission_record()
+    run.record["predecessor"]["sha256"] = sha(run.owners[JURISDICTION])
+    run.live_record = run.record
+    run.args.reviewed_rulespec_ref = run.head
+    with pytest.raises(ValueError, match="changes owner manifest"):
+        run.run(monkeypatch)
+    run.assert_untouched()
+
+
+@pytest.mark.parametrize("value", ["yes", 1])
+def test_only_exact_true_selects_the_replacement_mode(tmp_path, monkeypatch, value):
+    run = Writer(tmp_path, "no-owner")
+    run.args.replace = value
+    with patch.object(cli, "_cmd_promote_reviewed_replacement") as writer:
+        with pytest.raises(ValueError):
+            run.run(monkeypatch)
+    writer.assert_not_called()
