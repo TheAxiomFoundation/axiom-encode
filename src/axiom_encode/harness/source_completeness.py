@@ -112,6 +112,11 @@ from axiom_encode.statute import (
     normalize_rulespec_path_segment,
     parse_usc_citation,
 )
+from axiom_encode.taiwan_article_structure import (
+    TAIWAN_LEVEL_KINDS,
+    TAIWAN_LEVEL_NAMES,
+    taiwan_article_branches,
+)
 
 from .physical_allowance_conditions import read_physical_allowance_condition
 from .same_case_execution import SameCaseEvidence, formula_witnesses
@@ -4099,6 +4104,29 @@ def _with_display_paths(
     )
 
 
+def _is_taiwan_citation_path(corpus_citation_path: str) -> bool:
+    """True only when the citation's first segment is exactly `tw`."""
+
+    return corpus_citation_path.split("/", 1)[0] == "tw"
+
+
+def _taiwan_source_structure(source_text: str) -> tuple[SourceStructureBranch, ...]:
+    """Read a Taiwanese article's 項, 款 and 目 (see taiwan_article_structure)."""
+
+    return tuple(
+        SourceStructureBranch(
+            branch.path,
+            branch.kind,
+            f"({branch.path[-1]})",
+            source_text[branch.start : branch.end],
+            branch.start,
+            branch.end,
+            display_path=branch.path,
+        )
+        for branch in taiwan_article_branches(source_text)
+    )
+
+
 def recognize_source_structure(
     source_text: str, *, corpus_citation_path: str = ""
 ) -> tuple[SourceStructureBranch, ...]:
@@ -4108,8 +4136,14 @@ def recognize_source_structure(
     drafting conventions; a U.S. source never numbers its sentences that way,
     so U.S. corpus paths do not recognize them (`K-40ES`, `42CFR`, `22VAC40`
     and `Form G-2RP` are not "Satz 40", "Satz 42", "Satz 22" or "Satz 2").
+
+    A Taiwanese article (citation path `tw/...`) has its own reader: its
+    paragraphs (項) are unlabelled lines numbered by position, with 款 and 目
+    lists below them. No other jurisdiction reaches that reader.
     """
 
+    if _is_taiwan_citation_path(corpus_citation_path):
+        return _taiwan_source_structure(source_text)
     if _IRS_REVENUE_PROCEDURE_CITATION.fullmatch(corpus_citation_path):
         return _with_display_paths(_irs_revenue_procedure_structure(source_text))
 
@@ -17091,6 +17125,8 @@ def _branch_citation(
         # Name the branch beside the unit path, never as `<path>(a)(1)`: that
         # string looks like a path but is rejected as a `corpus_citation_path`.
         return f"{', '.join(components)} of {corpus_citation_path}"
+    if _is_taiwan_citation_path(corpus_citation_path):
+        return _taiwan_branch_citation(corpus_citation_path, branch)
     if _uses_english_branch_labels(corpus_citation_path):
         return _english_branch_citation(corpus_citation_path, branch)
     citation = corpus_citation_path
@@ -17105,6 +17141,34 @@ def _branch_citation(
         else:
             components.append(f"Nummer {component}")
     return f"{citation}({branch.path[0]}) [{', '.join(components)}]"
+
+
+def _taiwan_branch_citation(
+    corpus_citation_path: str,
+    branch: SourceStructureBranch,
+) -> str:
+    """Render `tw/statute/j0040051/10-1(1)(2) [第1項第2款]`.
+
+    The parenthesized form is the one `reason` and rule `source:` accept;
+    the bracket names the levels the way a Taiwanese citation does. An
+    article with one 項 cites its 款 directly (第2款), so the level names
+    end at the branch's own level.
+    """
+
+    unit = corpus_citation_path.strip().rstrip("/")
+    levels: tuple[str, ...] = ()
+    if branch.kind in TAIWAN_LEVEL_KINDS:
+        depth = TAIWAN_LEVEL_KINDS.index(branch.kind) + 1
+        if len(branch.path) <= depth:
+            levels = TAIWAN_LEVEL_NAMES[depth - len(branch.path) : depth]
+    designation = "".join(f"({component})" for component in branch.path)
+    if len(levels) != len(branch.path):
+        return f"{unit}{designation}"
+    names = "".join(
+        f"第{component}{level}"
+        for component, level in zip(branch.path, levels, strict=True)
+    )
+    return f"{unit}{designation} [{names}]"
 
 
 def _uses_english_branch_labels(corpus_citation_path: str) -> bool:
@@ -17131,6 +17195,11 @@ def _branch_reason_citation_form(
     """
 
     unit = corpus_citation_path.strip().rstrip("/")
+    if branch.path and _is_taiwan_citation_path(unit):
+        # `tw/statute/j0040051/10-1(9)`: the canonical form that
+        # `_reason_cites_exact_current_statute_branch` and
+        # `_paths_from_source_reference` read.
+        return unit + "".join(f"({component})" for component in branch.path)
     if (
         not branch.path
         or any(component.startswith("satz-") for component in branch.path)
