@@ -206,6 +206,7 @@ from .source_completeness import (
     complete_source_numeric_recall_occurrences,
     mask_armenian_amendment_history,
     mask_example_cross_references,
+    recognize_source_structure,
 )
 from .start_date_evidence import (
     is_manual_citation,
@@ -13755,6 +13756,14 @@ Preferred principal output:
 """
 
     guidance_parts = [render_uk_legislation_guidance()]
+    guidance_parts.append(
+        _format_branchless_unit_deferral_guidance(
+            source_text,
+            corpus_citation_path,
+            complete_source_unit=require_complete_source_unit,
+            resolved_text_sha256=_workspace_resolved_text_sha256(workspace),
+        )
+    )
     if _source_identifier_requests_percentage_rate_boundary(citation, source_text):
         guidance_parts.append(render_rate_only_source_boundary_guidance())
     if _is_single_amount_table_slice(source_text):
@@ -14008,6 +14017,10 @@ RuleSpec requirements:
   `derived_relation` rule. Each atom must point to release-bound corpus source
   text or an explicit imported RuleSpec export supporting that rule's
   formula/value.
+- Write every `metadata.proof.atoms` entry in YAML block style, one key per
+  line. Do not write an atom as a flow mapping (`- {{path: ..., kind: ...}}`):
+  an unquoted `path` such as `versions[0].formula` inside `{{...}}` is a YAML
+  syntax error and the whole file is refused.
 - Every `derived` and `derived_relation` rule, and every `parameter` whose
   formula computes, needs a source proof atom at `versions[i].formula` whose
   `corpus_citation_path` is this module's unit and whose `source.excerpt`
@@ -14876,6 +14889,19 @@ def _workspace_corpus_citation_path(workspace: EvalWorkspace) -> str | None:
     return citation_path or None
 
 
+def _workspace_resolved_text_sha256(workspace: EvalWorkspace) -> str | None:
+    source_metadata = workspace.source_metadata
+    if not isinstance(source_metadata, dict):
+        return None
+    attestation = source_metadata.get("source_attestation")
+    if not isinstance(attestation, dict):
+        return None
+    # The digest of the resolved unit text (the slice that the prompt and the
+    # check read); `source_sha256` is the stored parent body.
+    value = attestation.get("resolved_text_sha256")
+    return value if isinstance(value, str) and value else None
+
+
 def _build_eval_prompt(
     citation: str,
     mode: EvalMode,
@@ -14948,6 +14974,74 @@ def _source_identifier_requests_percentage_rate_boundary(
     if not parts or parts[-1].lower() != "rate":
         return False
     return bool(re.search(r"(?i)(?:\bper\s+cent\b|\bpercent(?:age)?\b|%)", source_text))
+
+
+def _format_branchless_unit_deferral_guidance(
+    source_text: str,
+    corpus_citation_path: str | None,
+    *,
+    complete_source_unit: bool,
+    resolved_text_sha256: str | None,
+) -> str:
+    """Tell the first prompt that the source reader finds no branch in this unit.
+
+    The complete-source deferral check binds a `module.deferred_outputs` reason
+    to the text of the branch that `output` names. When the reader
+    (`recognize_source_structure`, the same call the check makes) finds no
+    branch in the unit, a branch-rooted entry names no text and is refused. The
+    refusal explains that, but only after a failed attempt; this states the
+    same fact before the first one. It changes no verdict.
+
+    The reader runs here on the workspace text, in which `\r\n` and a bare
+    `\r` are already `\n`; the check reads the resolver's body. The guidance
+    is given only when the workspace text is byte-equal to the resolved unit text
+    (`source_attestation.resolved_text_sha256`), so both readers see the same
+    text.
+    """
+
+    if not complete_source_unit or not corpus_citation_path or not source_text.strip():
+        return ""
+    if (
+        not resolved_text_sha256
+        or hashlib.sha256(source_text.encode("utf-8")).hexdigest()
+        != resolved_text_sha256
+    ):
+        return ""
+    # Statute and regulation units only. A manual, form or guidance unit has a
+    # `policies/` target that the deferral check does not anchor to the unit
+    # path, so a module-root entry there defers one output, not every paragraph
+    # (see the manual-sentence deferral rules); this text would be wrong for it.
+    parts = [part for part in corpus_citation_path.strip("/").split("/") if part]
+    if len(parts) < 2 or parts[1] not in {"statute", "regulation"}:
+        return ""
+    # The completeness check strips the body before it reads the structure
+    # (`analyze_complete_source_unit`); read the same text here.
+    source_text = source_text.strip()
+    try:
+        branches = recognize_source_structure(
+            source_text, corpus_citation_path=corpus_citation_path
+        )
+    except Exception:
+        return ""
+    if any(branch.path for branch in branches):
+        return ""
+    # The subparagraph checklist uses another reader. When it lists items, it
+    # already tells the model how to account for each one; say nothing here.
+    from .validator_pipeline import _high_signal_top_level_subparagraphs
+
+    if _high_signal_top_level_subparagraphs(source_text):
+        return ""
+    return (
+        "- The source reader finds no branch labels in this source unit. A "
+        "`module.deferred_outputs` reason is bound to the text of the branch "
+        "that `output` names, so an entry whose `output` path adds a paragraph "
+        "or item segment below the unit path names no text that the reader "
+        "holds and is refused. A paragraph that states no executable rule of "
+        "its own (for example, one that only directs an authority to issue "
+        "rules) needs no `module.deferred_outputs` entry. Root an entry at the "
+        "source unit only when the whole unit waits on an external dependency "
+        "that the source text cites; a unit-root entry defers every paragraph."
+    )
 
 
 def _format_subparagraph_coverage_checklist(

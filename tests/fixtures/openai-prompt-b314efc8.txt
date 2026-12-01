@@ -147,6 +147,10 @@ RuleSpec requirements:
   `derived_relation` rule. Each atom must point to release-bound corpus source
   text or an explicit imported RuleSpec export supporting that rule's
   formula/value.
+- Write every `metadata.proof.atoms` entry in YAML block style, one key per
+  line. Do not write an atom as a flow mapping (`- {path: ..., kind: ...}`):
+  an unquoted `path` such as `versions[0].formula` inside `{...}` is a YAML
+  syntax error and the whole file is refused.
 - Every `derived` and `derived_relation` rule, and every `parameter` whose
   formula computes, needs a source proof atom at `versions[i].formula` whose
   `corpus_citation_path` is this module's unit and whose `source.excerpt`
