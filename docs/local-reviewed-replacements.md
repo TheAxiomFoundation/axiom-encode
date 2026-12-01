@@ -246,6 +246,10 @@ and every recorded dependent.
 
 **Writer.** `promote-reviewed-candidate --replace` reads the admission only
 from the trusted runtime attestation (`reviewed_replacement_admission`),
+refuses a record that is not schema v2, requires the record's predecessor
+(base commit, old digests, and the owner census as an exact set of path,
+layout and digest) to equal what it reads from Git, takes each superseded
+owner's evidence label from the record,
 re-verifies it live before validation and before signing, reads bytes and
 the census from Git, runs `replacement_check` as a hard preflight, validates
 the candidate with its importer closure against the base tree, signs, and

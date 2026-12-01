@@ -12058,19 +12058,39 @@ def _cmd_promote_reviewed_replacement(args) -> None:
         if blob("HEAD", path) != raw:
             raise ValueError(f"candidate changes owner manifest {path}")
         census[path] = raw
-    # The admitted owner (if any) is one piece of evidence of the census;
-    # the receipt supersedes every owner found, of any class.
+    # The v2 record's predecessor is the authority the receipt binds: the
+    # base commit, the old primary and companion digests, and the full owner
+    # census (evidence only). Each must equal what this run reads from Git.
     predecessor = record.get("predecessor")
-    if predecessor is None:
-        if census:
-            raise ValueError(
-                "admission names no predecessor owner but the base has "
-                + ", ".join(sorted(census))
-            )
-    elif not isinstance(predecessor, dict) or digest(
-        census.get(str(predecessor.get("path")))
-    ) != predecessor.get("sha256"):
-        raise ValueError("admitted predecessor owner is not in the base census")
+    if record.get("schema") != replacement_admission.RECORD_SCHEMA or (
+        not isinstance(predecessor, dict)
+        or set(predecessor)
+        != {"base_commit", "primary_sha256", "companion_sha256", "owners"}
+        or not isinstance(predecessor["owners"], list)
+        or not all(isinstance(owner, dict) for owner in predecessor["owners"])
+    ):
+        raise ValueError(
+            "reviewed replacement admission record is not "
+            + replacement_admission.RECORD_SCHEMA
+        )
+    if (
+        predecessor["base_commit"] != base
+        or predecessor["primary_sha256"] != digest(old[primary])
+        or predecessor["companion_sha256"] != digest(old[companion])
+    ):
+        raise ValueError("admitted predecessor differs from the bytes at the base")
+    owners = predecessor["owners"]
+    recorded_census = [
+        (owner.get("path"), owner.get("layout"), owner.get("sha256"))
+        for owner in owners
+    ]
+    actual_census = [
+        (path, _replacement_receipt.LAYOUTS[layouts.index(path)], digest(raw))
+        for path, raw in census.items()
+    ]
+    if sorted(recorded_census, key=repr) != sorted(actual_census, key=repr):
+        raise ValueError("admitted owner census differs from the base census")
+    owner_evidence = {owner["path"]: owner.get("evidence") for owner in owners}
     preservation = _source_relation_preservation_issues(
         old[primary].decode("utf-8"), new[primary].decode("utf-8")
     )
@@ -12207,7 +12227,7 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                                 "layout": _replacement_receipt.LAYOUTS[
                                     layouts.index(path)
                                 ],
-                                "evidence": _replacement_receipt.evidence_label(raw),
+                                "evidence": owner_evidence[path],
                             }
                             for path, raw in census.items()
                         ],

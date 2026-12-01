@@ -146,33 +146,52 @@ class Writer:
             return None
 
     def admission_record(self) -> dict:
-        owner = sorted(self.owners)[0] if self.owners else None
-        return {
-            "authorizes_signing": False,
-            "base_commit": self.base,
-            "candidate_commit": self.head,
-            "citation": CITATION,
-            "companion": {
-                "new_sha256": sha(self.blob(self.head, COMPANION)),
-                "old_sha256": sha(self.blob(self.base, COMPANION)),
-            },
-            "pr": 42,
-            "predecessor": None
-            if owner is None
-            else {
-                "class": "v1-manual",
-                "path": owner,
-                "sha256": sha(self.owners[owner]),
-                "signature_verified": False,
-            },
-            "primary": {
-                "new_sha256": sha(self.blob(self.head, PRIMARY)),
-                "old_sha256": sha(self.blob(self.base, PRIMARY)),
-            },
-            "repository": "TheAxiomFoundation/rulespec-us",
-            "rulespec_path": PRIMARY,
-            "schema": admission.RECORD_SCHEMA,
-        }
+        """The record of the real slice 1-2 builder, census from the base."""
+        with pytest.MonkeyPatch.context() as switch:
+            switch.setattr(admission, "REVIEWED_REPLACEMENT_ENABLED", True)
+            expected_files = {PRIMARY: sha(self.blob(self.base, PRIMARY))}
+            if self.blob(self.base, COMPANION) is not None:
+                expected_files[COMPANION] = sha(self.blob(self.base, COMPANION))
+            owners = []
+            for layout, path in zip(
+                admission.LAYOUTS, (CANONICAL, JURISDICTION, HISTORICAL)
+            ):
+                raw = self.blob(self.base, path)
+                if raw is None:
+                    continue
+                evidence = admission.owner_evidence(
+                    raw,
+                    expected_files=expected_files,
+                    primary=PRIMARY,
+                    citation=CITATION,
+                    layout=layout,
+                )
+                owners.append(
+                    {
+                        "path": path,
+                        "layout": layout,
+                        "blob_sha": admission._git_blob_sha(raw),
+                        "sha256": sha(raw),
+                        "size": len(raw),
+                        "evidence": evidence["label"],
+                        "reasons": evidence["reasons"],
+                        "signature_verified": False,
+                        "binds_current_bytes": evidence["binds_current_bytes"],
+                    }
+                )
+            return admission.replacement_admission_record(
+                repository="TheAxiomFoundation/rulespec-us",
+                pr=42,
+                base_commit=self.base,
+                candidate_commit=self.head,
+                citation=CITATION,
+                rulespec_path=PRIMARY,
+                old_primary_sha256=sha(self.blob(self.base, PRIMARY)),
+                new_primary_sha256=sha(self.blob(self.head, PRIMARY)),
+                old_companion_sha256=sha(self.blob(self.base, COMPANION)),
+                new_companion_sha256=sha(self.blob(self.head, COMPANION)),
+                owners=owners,
+            )
 
     def _verify_candidate(self, selector):
         assert selector.head == self.head and selector.rulespec_path == PRIMARY
@@ -309,6 +328,10 @@ def test_replacement_supersedes_every_owner(tmp_path, monkeypatch, situation):
     assert {
         o["path"]: o["sha256"] for o in binding["predecessor"]["superseded_manifests"]
     } == {path: sha(raw) for path, raw in run.owners.items()}
+    assert {
+        o["path"]: o["evidence"] for o in binding["predecessor"]["superseded_manifests"]
+    } == {o["path"]: o["evidence"] for o in run.record["predecessor"]["owners"]}
+    assert run.record["schema"] == admission.RECORD_SCHEMA
     assert binding["admission_record_sha256"] == receipt.canonical_json_sha256(
         run.record
     )
@@ -423,21 +446,75 @@ def test_stale_base_refuses(tmp_path, monkeypatch):
     run.assert_untouched()
 
 
-def test_admitted_owner_missing_from_census_refuses(tmp_path, monkeypatch):
-    run = Writer(tmp_path, "no-owner")
-    run.record = dict(
-        run.record,
-        predecessor={"class": "v1-manual", "path": JURISDICTION, "sha256": "1" * 64},
-    )
-    with pytest.raises(ValueError, match="not in the base census"):
+def _owner(path: str, raw: bytes) -> dict:
+    layout = receipt.LAYOUTS[receipt.owner_layout_paths(PRIMARY).index(path)]
+    return {
+        "path": path,
+        "layout": layout,
+        "blob_sha": admission._git_blob_sha(raw),
+        "sha256": sha(raw),
+        "size": len(raw),
+        "evidence": "other",
+        "reasons": [],
+        "signature_verified": False,
+        "binds_current_bytes": False,
+    }
+
+
+@pytest.mark.parametrize(
+    "defect", ["owner-dropped", "owner-added", "owner-digest", "owner-layout", "base"]
+)
+def test_census_other_than_admitted_refuses(tmp_path, monkeypatch, defect):
+    run = Writer(tmp_path, "two-owners")
+    run.record = json.loads(json.dumps(run.record))
+    owners = run.record["predecessor"]["owners"]
+    if defect == "owner-dropped":
+        owners.pop()
+        match = "owner census differs"
+    elif defect == "owner-added":
+        owners.append(_owner(HISTORICAL, b"{}\n"))
+        match = "owner census differs"
+    elif defect == "owner-digest":
+        owners[0]["sha256"] = "9" * 64
+        match = "owner census differs"
+    elif defect == "owner-layout":
+        owners[0]["layout"] = "historical-root"
+        match = "owner census differs"
+    else:
+        run.record["predecessor"]["base_commit"] = run.head
+        match = "predecessor differs from the bytes at the base"
+    with pytest.raises(ValueError, match=match):
         run.run(monkeypatch)
     run.assert_untouched()
 
 
-def test_no_predecessor_with_owner_at_base_refuses(tmp_path, monkeypatch):
+@pytest.mark.parametrize("which", ["primary_sha256", "companion_sha256"])
+def test_predecessor_digest_other_than_base_refuses(tmp_path, monkeypatch, which):
     run = Writer(tmp_path, "v1-manual")
-    run.record = dict(run.record, predecessor=None)
-    with pytest.raises(ValueError, match="names no predecessor owner"):
+    run.record = json.loads(json.dumps(run.record))
+    run.record["predecessor"][which] = "9" * 64
+    with pytest.raises(ValueError, match="predecessor differs"):
+        run.run(monkeypatch)
+    run.assert_untouched()
+
+
+def test_v1_admission_record_refuses(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "v1-manual")
+    owner = run.record["predecessor"]["owners"][0]
+    run.record = dict(
+        run.record,
+        schema="axiom-encode/reviewed-rulespec-replacement-admission/v1",
+        predecessor={
+            "class": "v1-manual",
+            "path": owner["path"],
+            "sha256": owner["sha256"],
+            "signature_verified": False,
+        },
+    )
+    with pytest.raises(
+        ValueError,
+        match="is not axiom-encode/reviewed-rulespec-replacement-admission/v2",
+    ):
         run.run(monkeypatch)
     run.assert_untouched()
 
@@ -507,7 +584,6 @@ def test_candidate_that_changes_an_owner_manifest_refuses(tmp_path, monkeypatch)
     run.write(JURISDICTION, b"{}\n")
     run.head = run.commit("candidate also edits the owner")
     run.record = run.admission_record()
-    run.record["predecessor"]["sha256"] = sha(run.owners[JURISDICTION])
     run.live_record = run.record
     run.args.reviewed_rulespec_ref = run.head
     with pytest.raises(ValueError, match="changes owner manifest"):
