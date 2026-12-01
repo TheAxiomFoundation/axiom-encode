@@ -1163,8 +1163,21 @@ def test_owner_lookup_alone_refuses_a_directory_collision(on):
         predecessor_owner(Reads(api), SELECTOR.repository, BASE, PATH)
 
 
-def test_head_only_owner_directory_collision_is_refused(on):
-    """The base is clean; the head adds a folded alias of an owner directory."""
+def test_head_only_owner_directory_collision_reaches_the_final_check(on, monkeypatch):
+    """Defence in depth: with the scope check out of the way, the final
+    owner check against the head tree refuses a head-only owner alias."""
+    api = make_api()
+    alias = ".axiom/encoding-manifests/US-AZ/x.json"
+    api[ROOT + f"/git/trees/{HEAD}?recursive=1"]["tree"] += [
+        {"path": ".axiom/encoding-manifests/US-AZ", "type": "tree"}
+        | {"mode": "040000", "sha": "f" * 40},
+        entry(alias, b"{}"),
+    ]
+    monkeypatch.setattr(rra, "replacement_scope_issue", lambda *args: None)
+    refused(api, ".axiom/encoding-manifests/US-AZ collides with")
+
+
+def test_head_only_owner_alias_is_refused_by_the_scope_first(on):
     api = make_api()
     alias = ".axiom/encoding-manifests/US-AZ/x.json"
     api[ROOT + f"/git/trees/{HEAD}?recursive=1"]["tree"].append(entry(alias, b"{}"))
@@ -1172,3 +1185,31 @@ def test_head_only_owner_directory_collision_is_refused(on):
         item.append({"filename": alias, "status": "added"})
     api[PR]["changed_files"] += 1
     refused(api, "written by the signing run")
+
+
+def test_pr_file_count_differs_from_its_file_list(on):
+    api = make_api()
+    api[PR]["changed_files"] += 1
+    refused(api, "file count differs")
+
+
+@pytest.mark.parametrize(
+    "alias,colliding",
+    [
+        (
+            ".axiom/index/Provisions_to_rules.json",
+            ".axiom/index/Provisions_to_rules.json",
+        ),
+        (".axiom/INDEX/other.json", ".axiom/INDEX"),
+    ],
+)
+def test_changed_index_is_checked_for_case_collisions(on, alias, colliding):
+    refused(
+        make_api(extra_head={INDEX_PATH: b"{}\n"}, extra_both={alias: b"OUTSIDE\n"}),
+        f"{colliding} collides with",
+    )
+
+
+def test_unchanged_index_alias_is_not_an_admitted_collision(on):
+    """Without an index change the index is not admitted, as before."""
+    assert admit(make_api(extra_both={".axiom/INDEX/other.json": b"x\n"}))

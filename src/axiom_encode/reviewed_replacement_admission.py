@@ -262,7 +262,10 @@ def replacement_scope_issue(
                 ".axiom paths are written by the signing run, not the candidate"
             )
     primary, companion = selector.rulespec_path, selector.companion
-    collision = _case_collision_issue((primary, companion), base_tree, head_tree)
+    # The index, when it changes, is admitted too: no tree path may fold to it
+    # or to one of its directories.
+    admitted = (primary, companion) + ((INDEX_PATH,) if INDEX_PATH in status else ())
+    collision = _case_collision_issue(admitted, base_tree, head_tree)
     if collision is not None:
         return collision
     for path in sorted(status):
@@ -465,8 +468,8 @@ def _layout_binding_issue(
 ) -> str | None:
     """Whether ``applied_files``, read for the owner's layout, binds the old bytes.
 
-    As the existing readers resolve them (``content_merge_guard._manifest_area``
-    and the verified loader's root prefix): an entry of a manifest under the
+    As the existing readers resolve them (the merge guard's manifest-area
+    prefix and the verified loader's root prefix): an entry of a manifest under the
     repository root ``.axiom`` (canonical and historical-root layouts) is a
     repository path; an entry of a manifest under ``<jurisdiction>/.axiom``
     is relative to that jurisdiction. The resolved map must equal
@@ -832,6 +835,8 @@ def verify_replacement_candidate(
     owner = predecessor_owner(
         fetch, selector.repository, base, primary, base_tree=base_tree
     )
+    # Defence in depth: the scope check already refuses every changed .axiom
+    # path, so the head adds no alias of the owner that the base lacks.
     collision = _case_collision_issue((owner["path"],), head_tree)
     if collision is not None:
         raise AdmissionError(collision)
