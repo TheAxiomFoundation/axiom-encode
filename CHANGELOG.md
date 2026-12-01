@@ -1,3 +1,8 @@
+## 0.2.2409
+
+- Select own-section modules for a CFR unit that cites a paragraph of this section (#2399)
+- Read reference title dashes, ordinal ranges and article list items as prose, not arithmetic (#2379)
+
 ## 0.2.2408
 
 - Say what to change for an unread deferral branch, a plain-scalar formula, and an unwitnessed clamp (#2391)
