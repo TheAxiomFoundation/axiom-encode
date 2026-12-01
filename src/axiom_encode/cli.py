@@ -27356,6 +27356,18 @@ def guard_generated_change_issues(
         )
     )
     manifest_issues.extend(
+        _guard_owner_rollback_issues(
+            repo_path,
+            changed=changed,
+            base_ref=base_ref,
+            head_ref=head_ref,
+            historical_head_ref=head_ref,
+            retrospective=retrospective,
+            base_tree_cache=base_tree_cache,
+            roots=roots,
+        )
+    )
+    manifest_issues.extend(
         _guard_auxiliary_provenance_issues(
             repo_path,
             changed_receipt_paths=auxiliary_receipt_paths,
@@ -28577,6 +28589,244 @@ def _guard_changed_manifest_coverage_issues(
             path_migration_receipt_proof_cache=path_migration_receipt_proof_cache,
         )
     )
+    return issues
+
+
+def _signed_manifest_generated_at(payload: object) -> datetime | None:
+    """Return the signed, timezone-aware generated_at of a manifest, or None."""
+
+    value = payload.get("generated_at") if isinstance(payload, dict) else None
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+def _guard_owner_rollback_issues(
+    repo_path: Path,
+    *,
+    changed: list[str],
+    base_ref: str | None,
+    head_ref: str,
+    historical_head_ref: str,
+    retrospective: bool,
+    base_tree_cache: dict[str, _GuardBaseReceiptTree],
+    roots: tuple[str, ...],
+) -> list[str]:
+    """Refuse an older signed owner that replays over a verified base owner.
+
+    A head manifest whose bytes differ from the base bytes at its path is a
+    new claimant. It must be signed later (``generated_at`` is inside the
+    signed payload) than every signature-verified base owner it displaces:
+    the base manifest at its own path, the base canonical owner of each file
+    it lists, and each changed base manifest that lists one of those files.
+    Every writer stamps the signing time, so a fresh encode, refresh,
+    retirement or migration passes, while an older signed manifest restored
+    byte for byte, or copied to another manifest path, does not. Some writers
+    stamp whole seconds, so an equal time is admitted only when complete Git
+    history shows the claimant bytes never stood at its path or the owner's
+    path (a shallow clone fails closed). The owner's own bytes at
+    another path carry no new authority and are not compared. A deliberate
+    revert to an older signed version needs a fresh signature.
+    """
+
+    changed_manifests = {
+        path
+        for path in changed
+        if _is_applied_encoding_manifest_path(Path(path), roots=roots)
+    }
+    if not changed_manifests:
+        return []
+    base = base_ref or head_ref
+    if base_ref is None and not (repo_path / ".git").exists():
+        return []
+    head_paths, inventory_issues = _guard_head_manifest_inventory(
+        repo_path, roots=roots
+    )
+    if inventory_issues:
+        return inventory_issues
+    if base not in base_tree_cache:
+        base_tree_cache[base] = _guard_base_receipt_tree(repo_path, base)
+    tree = base_tree_cache[base]
+    if tree.issue:
+        return [f"{path} {tree.issue}" for path in sorted(changed_manifests)]
+
+    def base_object_id(path: str) -> str | None:
+        records = tree.records.get(os.fsencode(path), [])
+        if len(records) != 1:
+            return None if not records else ""
+        fields = records[0].split(b"\t", 1)[0].split()
+        return fields[2].decode("ascii") if len(fields) >= 3 else ""
+
+    signing_broker: SigningBroker | Ed25519PublicKey | None = None
+    owners: dict[str, tuple[bytes, datetime | None, set[str]] | None] = {}
+
+    def verified_owner(path: str) -> tuple[bytes, datetime | None, set[str]] | None:
+        nonlocal signing_broker
+        if path in owners:
+            return owners[path]
+        owners[path] = None
+        raw, read_issues = _guard_base_receipt_bytes(
+            repo_path, base, Path(path), base_tree_cache=base_tree_cache
+        )
+        if raw is None or read_issues:
+            return None
+        if signing_broker is None:
+            signing_broker = _applied_encoding_manifest_verifier()
+            if not signing_broker:
+                raise SigningBrokerError(
+                    "A protected signing broker is required to verify base receipts"
+                )
+        claims, claim_issues = _guard_base_manifest_claims(
+            raw,
+            repo_path=repo_path,
+            manifest_path=path,
+            historical_head_ref=historical_head_ref,
+            retrospective=retrospective,
+            roots=roots,
+            signing_broker=signing_broker,
+            snapshot_commit=base,
+        )
+        if claim_issues:
+            # An unverified predecessor is an obligation for the replacement
+            # readers, never an ordering authority.
+            return None
+        owners[path] = (raw, _signed_manifest_generated_at(json.loads(raw)), claims)
+        return owners[path]
+
+    def earlier_blobs(*paths: str) -> tuple[set[str], str | None]:
+        """Blob ids the paths held in any commit reachable from the base.
+
+        Uses only Git query shapes the trusted Git wrapper admits.
+        """
+
+        try:
+            if (
+                _rulespec_migration_git(
+                    repo_path, "rev-parse", "--is-shallow-repository"
+                ).strip()
+                != "false"
+            ):
+                raise RuntimeError("shallow history")
+            base_commit = _rulespec_migration_git(
+                repo_path, "rev-parse", f"{base}^{{commit}}"
+            ).strip()
+            first_parents = _rulespec_migration_git(
+                repo_path, "rev-list", "--first-parent", base_commit
+            ).split()
+            if re.fullmatch(r"[0-9a-f]{40}", base_commit) is None or not first_parents:
+                raise RuntimeError("no first-parent history")
+            root = first_parents[-1]
+            commits = {root}
+            if root != base_commit:
+                commits.update(
+                    _rulespec_migration_git(
+                        repo_path,
+                        "log",
+                        "--full-history",
+                        "-m",
+                        "--format=%H",
+                        "--no-renames",
+                        f"{root}..{base_commit}",
+                        "--",
+                        *paths,
+                    ).split()
+                )
+            seen = set()
+            for commit in sorted(commits):
+                for path in paths:
+                    listing = _rulespec_migration_git_bytes(
+                        repo_path, "ls-tree", "-z", commit, "--", path
+                    )
+                    for record in listing.split(b"\0"):
+                        fields = record.split(b"\t", 1)[0].split()
+                        if len(fields) == 3:
+                            seen.add(fields[2].decode("ascii"))
+        except (OSError, RuntimeError, UnicodeError):
+            return set(), (
+                "cannot prove from complete Git history that it is not an "
+                "earlier owner signed at the same time"
+            )
+        return seen, None
+
+    issues: list[str] = []
+    for claimant in head_paths:
+        try:
+            raw = read_bounded_regular_file(
+                repo_path,
+                repo_path / claimant,
+                label="head provenance claimant",
+                max_bytes=1024 * 1024,
+            )
+        except (OSError, UnsafeCorpusPathError):
+            # The verified loaders refuse unsafe or unreadable receipts.
+            continue
+        object_id = hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest()
+        if base_object_id(claimant) == object_id:
+            continue
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeError, json.JSONDecodeError, RecursionError):
+            continue
+        entries = payload.get("applied_files") if isinstance(payload, dict) else None
+        covered = (
+            {
+                item["path"]
+                for item in entries
+                if isinstance(item, dict) and isinstance(item.get("path"), str)
+            }
+            if isinstance(entries, list)
+            else set()
+        )
+        candidates = {claimant} | changed_manifests
+        for path in covered:
+            relative = Path(path)
+            if _is_protected_rulespec_yaml_path(relative, roots=roots):
+                if path.endswith(RULESPEC_TEST_FILE_SUFFIX):
+                    relative = Path(path[: -len(RULESPEC_TEST_FILE_SUFFIX)] + ".yaml")
+                candidates.add(_applied_encoding_manifest_path(relative).as_posix())
+        claimant_time = _signed_manifest_generated_at(payload)
+        try:
+            for owner in sorted(candidates):
+                verified = verified_owner(owner)
+                if verified is None:
+                    continue
+                owner_raw, owner_time, owner_claims = verified
+                if owner != claimant and not owner_claims & covered:
+                    continue
+                if raw == owner_raw:
+                    # The same signed owner, kept or moved: no new authority.
+                    continue
+                if (
+                    owner_time is not None
+                    and claimant_time is not None
+                    and claimant_time == owner_time
+                ):
+                    # Second-precision writers can tie: decide a tie by
+                    # history, so a manifest already used at either path
+                    # cannot return.
+                    seen, history_issue = earlier_blobs(claimant, owner)
+                    if history_issue:
+                        issues.append(f"{claimant} {history_issue}")
+                        continue
+                    if object_id not in seen:
+                        continue
+                if (
+                    owner_time is None
+                    or claimant_time is None
+                    or not claimant_time > owner_time
+                ):
+                    issues.append(
+                        f"{claimant} does not supersede the verified base owner "
+                        f"{owner}: its signed generated_at is not later than "
+                        "the owner's; restoring an older signed owner needs a "
+                        "fresh signature"
+                    )
+        except SigningBrokerError as exc:
+            return [str(exc)]
     return issues
 
 

@@ -1,0 +1,1 @@
+Refuse a pull request that restores an older signed owner manifest over a verified one: a new or changed manifest must be signed later than every verified base owner it displaces (equal whole-second times are decided by Git history).
