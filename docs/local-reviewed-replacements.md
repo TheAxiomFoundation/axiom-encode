@@ -140,7 +140,7 @@ JSON `fetch` as `verify_reviewed_pr`):
   `.axiom.` are refused too; only the exact canonical index path is exempt.
   Every changed path must be plain ASCII in `[A-Za-z0-9._/-]` with no segment
   that ends in a dot. No path of the base or head tree may fold to the
-  primary, the companion, the owner manifest or one of their directories
+  primary, the companion, an owner manifest or one of their directories
   while being a different path (case collisions). The PR file list, the
   comparison and the complete tree delta must agree, and every changed entry
   is a regular 100644 blob. Both trees may hold only blobs and `040000`
@@ -153,31 +153,42 @@ JSON `fetch` as `verify_reviewed_pr`):
   over 1 MB), size-bounded before decoding (10 MiB per module, 4 MiB per
   manifest), required to hash to that blob id, then hashed with sha256. The new
   primary carries the candidate source pin (`require_candidate_source_pin`).
-- Predecessor owner on the base tree: exactly one of the three layouts that
-  `_legacy_replacement_base_manifest_path` knows (canonical
+- Predecessor authority (owner decision, 2026-12-01: "The bytes on protected
+  main are the authority for the predecessor; the replacement receipt binds
+  those exact bytes by digest; an existing owner manifest of any class, or
+  none, is evidence only and the receipt supersedes it."): the record binds
+  the base commit and the old primary and companion digests read from it.
+  No owner class refuses, and zero owners is admitted.
+- Owner census on the base tree: every manifest present in any of the three
+  layouts that `_legacy_replacement_base_manifest_path` knows (canonical
   `.axiom/encoding-manifests/<path>.json`, jurisdiction
   `<jurisdiction>/.axiom/encoding-manifests/<rest>.json`, historical root
-  `.axiom/encoding-manifests/<rest>.json`). Zero or several refuse; a tree
-  path that folds to a layout path counts, and refuses unless it is that exact
-  path. A test keeps the path rules equal to that function.
-- Predecessor class: `v5-signed` (v5 label, well-formed ed25519 signature
-  object, the replacement citation, the exact old bytes; the signature itself
-  is **not** verified, `signature_verified: false`), `v1-manual` or
-  `v1-generated` (`legacy_v1_manifest_issues`, called as the in-place legacy
-  replacement calls it; the v1 HMAC is shape evidence and is never verified),
-  or `unsupported` with reasons. Every class must also bind the old bytes with
-  `applied_files` read for the owner's layout, as the existing readers read
-  them: entries of a manifest under the root `.axiom` (canonical, historical
-  root) are repository paths; entries under `<jurisdiction>/.axiom` are
-  relative to that jurisdiction. The owner bytes must be strict JSON: a
-  duplicate key or a non-finite number (`NaN`, `Infinity`, an overflowing
-  float) refuses, although older readers accept both. The `deterministic-repair` v1 shape, a v6
-  label and every v1 shape that the legacy classes refuse are `unsupported`.
-- Record: schema `axiom-encode/reviewed-rulespec-replacement-admission/v1`,
-  sorted keys, no timestamp, binding repository, PR, base and candidate
-  commits, citation, path, old and new primary and companion sha256 (old
-  companion `null` when the companion is new), the predecessor path, sha256 and
-  class, and `authorizes_signing: false`.
+  `.axiom/encoding-manifests/<rest>.json`), zero or more, each with path,
+  layout, blob id, sha256 and size, so the receipt can supersede every one and
+  the guard can require that none is left. Only tree-shape attacks refuse: a
+  tree path that folds to a layout path but is not exactly it, a path that
+  folds to an owner's directory, or an owner that is not a regular 100644
+  blob. A test keeps the path rules equal to that function.
+- Evidence label per owner, which never refuses: `v5-signed-shape` (v5 label
+  and a well-formed ed25519 signature object; the signature is **not**
+  verified), `v1-manual` / `v1-generated` (`legacy_v1_manifest_issues`, called
+  as the in-place legacy replacement calls it, admits it; the v1 HMAC is never
+  verified), `deterministic-repair`, `other` (with reasons) or `unparseable`.
+  Each carries `signature_verified: false` and `binds_current_bytes`: whether
+  `applied_files`, read for the owner's layout as the existing readers read
+  them (root `.axiom` entries are repository paths; `<jurisdiction>/.axiom`
+  entries are relative to the jurisdiction), names exactly the base bytes.
+  Owner bytes that are not strict JSON (a duplicate key, a non-finite number,
+  invalid UTF-8) are labelled `unparseable` and recorded by digest, not
+  refused: the receipt binds and supersedes the bytes and no decision reads
+  their content, so a reader that parses them differently cannot change what
+  is decided, and refusing would leave such an owner unsupersedable.
+- Record: schema `axiom-encode/reviewed-rulespec-replacement-admission/v2`,
+  sorted keys, owners in path order, no timestamp, binding repository, PR,
+  base and candidate commits, citation, path, old and new primary and
+  companion sha256 (old companion `null` when the companion is new),
+  `predecessor: {base_commit, primary_sha256, companion_sha256, owners}`, and
+  `authorizes_signing: false`.
 
 What it does not do: verify any signature, check reviews, the veto, the
 signing run or its dispatcher, check generation or budget evidence, validate

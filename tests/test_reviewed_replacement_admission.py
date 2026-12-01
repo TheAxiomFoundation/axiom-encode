@@ -24,8 +24,8 @@ from axiom_encode.reviewed_replacement_admission import (
     RECORD_SCHEMA,
     SWITCHED_OFF,
     ReplacementSelector,
-    classify_predecessor,
-    predecessor_owner,
+    owner_evidence,
+    predecessor_census,
     replacement_admission_record,
     replacement_scope_issue,
     verify_replacement_candidate,
@@ -365,12 +365,12 @@ def _entry_points():
     )
     yield (
         "owner",
-        lambda: predecessor_owner(reads, SELECTOR.repository, BASE, PATH),
+        lambda: predecessor_census(reads, SELECTOR.repository, BASE, PATH),
         reads,
     )
     yield (
-        "classify",
-        lambda: classify_predecessor(
+        "evidence",
+        lambda: owner_evidence(
             encode(manual_v1()),
             expected_files={},
             primary=PATH,
@@ -429,13 +429,25 @@ def test_valid_replacement_is_admitted_and_bound(on):
             "new_sha256": sha256(NEW_COMPANION),
             "old_sha256": sha256(OLD_COMPANION),
         },
-        "predecessor": {
-            "class": "v1-manual",
-            "path": CANONICAL,
-            "sha256": sha256(encode(manual_v1())),
-            "signature_verified": False,
-        },
         "pr": 7,
+        "predecessor": {
+            "base_commit": BASE,
+            "companion_sha256": sha256(OLD_COMPANION),
+            "owners": [
+                {
+                    "binds_current_bytes": True,
+                    "blob_sha": blob_id(encode(manual_v1())),
+                    "evidence": "v1-manual",
+                    "layout": "canonical",
+                    "path": CANONICAL,
+                    "reasons": [],
+                    "sha256": sha256(encode(manual_v1())),
+                    "signature_verified": False,
+                    "size": len(encode(manual_v1())),
+                }
+            ],
+            "primary_sha256": sha256(OLD_PRIMARY),
+        },
         "primary": {
             "new_sha256": sha256(NEW_PRIMARY),
             "old_sha256": sha256(OLD_PRIMARY),
@@ -651,34 +663,59 @@ def test_merge_base_differs_from_the_pr_base(on):
 # --- Predecessor owner -----------------------------------------------------------
 
 
-def test_zero_owners(on):
-    refused(make_api(owners={}), "has 0 owner manifests on main")
+def test_zero_owners_are_admitted_with_an_empty_census(on):
+    """Owner decision 2026-12-01: no owner is evidence too; the base bytes rule."""
+    record = admit(make_api(owners={}))
+    assert record["predecessor"]["owners"] == []
+    assert record["predecessor"]["primary_sha256"] == sha256(OLD_PRIMARY)
 
 
 @pytest.mark.parametrize(
     "layouts",
-    [(CANONICAL, HISTORICAL), (CANONICAL, JURISDICTION), (JURISDICTION, HISTORICAL)],
+    [
+        (CANONICAL, HISTORICAL),
+        (CANONICAL, JURISDICTION),
+        (JURISDICTION, HISTORICAL),
+        (CANONICAL, JURISDICTION, HISTORICAL),
+    ],
 )
-def test_two_owners_in_two_layouts(on, layouts):
-    owners = {path: encode(manual_v1()) for path in layouts}
-    refused(make_api(owners=owners), "has 2 owner manifests")
+def test_several_owners_are_all_in_the_census(on, layouts):
+    owners = {path: encode(deterministic_repair_v1()) for path in layouts}
+    owners[layouts[0]] = encode(manual_v1())
+    census = admit(make_api(owners=owners))["predecessor"]["owners"]
+    assert [owner["path"] for owner in census] == sorted(layouts)
+    by_path = {owner["path"]: owner for owner in census}
+    assert by_path[layouts[0]]["sha256"] == sha256(encode(manual_v1()))
+    assert all(owner["signature_verified"] is False for owner in census)
 
 
 @pytest.mark.parametrize("layout", [CANONICAL, JURISDICTION, HISTORICAL])
-def test_each_layout_alone_is_the_owner(on, layout):
+def test_each_layout_alone_is_the_census(on, layout):
     api = make_api(owners={layout: encode(manual_v1())})
-    owner = predecessor_owner(Reads(api), SELECTOR.repository, BASE, PATH)
+    (owner,) = predecessor_census(Reads(api), SELECTOR.repository, BASE, PATH)
     assert owner["path"] == layout
     assert owner["sha256"] == sha256(encode(manual_v1()))
     assert owner["size"] == len(encode(manual_v1()))
     assert owner["blob_sha"] == blob_id(encode(manual_v1()))
 
 
+def test_census_lists_layouts_in_order(on):
+    owners = {p: encode(manual_v1()) for p in (HISTORICAL, CANONICAL, JURISDICTION)}
+    census = predecessor_census(
+        Reads(make_api(owners=owners)), SELECTOR.repository, BASE, PATH
+    )
+    assert [o["layout"] for o in census] == [
+        "canonical",
+        "jurisdiction",
+        "historical-root",
+    ]
+
+
 def test_owner_directory_counts_as_present_and_refuses(on):
     """``git ls-tree`` lists a tree at the path; the cli then refuses it."""
     api = make_api(owners={CANONICAL + "/x": b"{}"})
     with pytest.raises(AdmissionError, match="not a regular 100644 blob"):
-        predecessor_owner(Reads(api), SELECTOR.repository, BASE, PATH)
+        predecessor_census(Reads(api), SELECTOR.repository, BASE, PATH)
 
 
 def test_owner_bytes_bound_to_tree(on):
@@ -735,7 +772,7 @@ def test_owner_path_rules_refuse_like_the_cli_function(source):
         rra._owner_manifest_candidates(source)
 
 
-# --- Predecessor class ----------------------------------------------------------
+# --- Owner evidence labels -------------------------------------------------------
 
 
 def classify(payload, *, companion=True, layout="canonical"):
@@ -743,74 +780,94 @@ def classify(payload, *, companion=True, layout="canonical"):
     if companion:
         expected[COMPANION] = sha256(OLD_COMPANION)
     raw = payload if isinstance(payload, bytes) else encode(payload)
-    return classify_predecessor(
+    return owner_evidence(
         raw, expected_files=expected, primary=PATH, citation=CITATION, layout=layout
     )
 
 
-def test_class_v1_manual(on):
-    verdict = classify(manual_v1())
-    assert verdict["class"] == "v1-manual" and verdict["reasons"] == []
-    assert verdict["signature_verified"] is False
-
-
-def test_class_v1_manual_without_manual_exception_in_place(on):
-    payload = manual_v1()
-    del payload["manual_exception"]
-    assert classify(payload)["class"] == "v1-manual"
-
-
-def test_class_v1_generated(on):
-    verdict = classify(generated_v1(), layout="jurisdiction")
-    assert verdict["class"] == "v1-generated" and verdict["reasons"] == []
-
-
-def test_class_v5_signed(on):
-    verdict = classify(signed_v5())
-    assert verdict == {
-        "class": "v5-signed",
+def test_label_v1_manual(on):
+    assert classify(manual_v1()) == {
+        "label": "v1-manual",
         "reasons": [],
         "signature_verified": False,
-        "schema_version": "axiom-encode/applied-rulespec/v5",
-        "tool": "axiom-encode promote-reviewed-candidate",
-        "backend": None,
-        "runner": None,
+        "binds_current_bytes": True,
     }
 
 
-def test_v5_owner_admits_the_replacement(on):
+def test_label_v1_manual_without_manual_exception_in_place(on):
+    payload = manual_v1()
+    del payload["manual_exception"]
+    assert classify(payload)["label"] == "v1-manual"
+
+
+def test_label_v1_generated(on):
+    verdict = classify(generated_v1(), layout="jurisdiction")
+    assert verdict["label"] == "v1-generated" and verdict["reasons"] == []
+    assert verdict["binds_current_bytes"] is True
+
+
+def test_label_v5_signed_shape(on):
+    assert classify(signed_v5()) == {
+        "label": "v5-signed-shape",
+        "reasons": [],
+        "signature_verified": False,
+        "binds_current_bytes": True,
+    }
+
+
+def test_v5_owner_is_in_the_census(on):
     record = admit(make_api(owners={CANONICAL: encode(signed_v5())}))
-    assert record["predecessor"]["class"] == "v5-signed"
-    assert record["predecessor"]["signature_verified"] is False
+    (owner,) = record["predecessor"]["owners"]
+    assert owner["evidence"] == "v5-signed-shape"
+    assert owner["signature_verified"] is False
+
+
+@pytest.mark.parametrize(
+    "change,label",
+    [
+        (lambda p: p["signature"].update(algorithm="hmac-sha256"), "other"),
+        (lambda p: p["signature"].update(key_id="axiom-encode-apply-v1"), "other"),
+        (lambda p: p["signature"].update(value="AAAA"), "other"),
+        (lambda p: p["signature"].pop("value"), "other"),
+        (lambda p: p.update(citation="us-az/other"), "v5-signed-shape"),
+        (lambda p: p.pop("tool"), "v5-signed-shape"),
+    ],
+)
+def test_v5_shape_problems_are_reasons_not_refusals(on, change, label):
+    payload = signed_v5()
+    change(payload)
+    verdict = classify(payload)
+    assert verdict["label"] == label and verdict["reasons"]
 
 
 @pytest.mark.parametrize(
     "change",
     [
-        lambda p: p["signature"].update(algorithm="hmac-sha256"),
-        lambda p: p["signature"].update(key_id="axiom-encode-apply-v1"),
-        lambda p: p["signature"].update(value="AAAA"),
-        lambda p: p["signature"].pop("value"),
-        lambda p: p.update(citation="us-az/other"),
         lambda p: p["applied_files"].pop(),
         lambda p: p["applied_files"][0].update(sha256="0" * 64),
-        lambda p: p.pop("tool"),
     ],
 )
-def test_v5_pure_checks_refuse(on, change):
+def test_binds_current_bytes_false_when_digests_differ(on, change):
     payload = signed_v5()
     change(payload)
-    assert classify(payload)["class"] == "unsupported"
+    verdict = classify(payload)
+    assert verdict["binds_current_bytes"] is False
+    assert verdict["label"] == "v5-signed-shape"
 
 
-def test_deterministic_repair_is_unsupported_and_named(on):
-    verdict = classify(deterministic_repair_v1())
-    assert verdict["class"] == "unsupported"
-    assert "deterministic-repair v1 owner" in verdict["reasons"][0]
-    refused(
-        make_api(owners={HISTORICAL: encode(deterministic_repair_v1())}),
-        "deterministic-repair",
-    )
+def test_label_deterministic_repair(on):
+    verdict = classify(deterministic_repair_v1(), layout="jurisdiction")
+    assert verdict == {
+        "label": "deterministic-repair",
+        "reasons": [],
+        "signature_verified": False,
+        "binds_current_bytes": True,
+    }
+    record = admit(make_api(owners={HISTORICAL: encode(deterministic_repair_v1())}))
+    (owner,) = record["predecessor"]["owners"]
+    assert owner["evidence"] == "deterministic-repair"
+    # A historical-root owner lists repository paths; these are relative.
+    assert owner["binds_current_bytes"] is False
 
 
 def test_deterministic_repair_refused_by_the_legacy_reader_too():
@@ -826,30 +883,33 @@ def test_deterministic_repair_refused_by_the_legacy_reader_too():
     assert issues == ["legacy ownership manifest class is unsupported"]
 
 
-def test_generated_with_module_path_citation_is_unsupported(on):
+def test_generated_with_module_path_citation_is_other(on):
     """Shape of the real shelter-deduction owner: citation is the module path."""
     verdict = classify(
         generated_v1("us-az/policies/des/faa5/example/block"), layout="jurisdiction"
     )
-    assert verdict["class"] == "unsupported"
+    assert verdict["label"] == "other"
+    assert verdict["binds_current_bytes"] is True
     assert verdict["reasons"] == [
         "v1-generated shape refused: legacy generated ownership manifest "
         "citation is stale"
     ]
 
 
-def test_manual_that_binds_only_the_companion_is_unsupported(on):
+def test_manual_that_binds_only_the_companion_is_other(on):
     """Shape of the real state-plan-composition owner."""
     payload = manual_v1()
     payload["applied_files"] = payload["applied_files"][1:]
-    assert classify(payload)["class"] == "unsupported"
+    verdict = classify(payload)
+    assert verdict["label"] == "other"
+    assert verdict["binds_current_bytes"] is False
 
 
-def test_manual_apply_manifest_codex_is_unsupported(on):
+def test_manual_apply_manifest_codex_is_other(on):
     """Shape of the real canonical 7 CFR 273.9 owner (codex backend, manual runner)."""
     payload = generated_v1()
     payload.update(tool="axiom-encode manual-apply-manifest", runner="manual")
-    assert classify(payload)["class"] == "unsupported"
+    assert classify(payload, layout="jurisdiction")["label"] == "other"
 
 
 @pytest.mark.parametrize(
@@ -861,14 +921,34 @@ def test_manual_apply_manifest_codex_is_unsupported(on):
         (b'{"a": -Infinity}', "non-finite"),
         (b'{"a": 1e999}', "non-finite"),
         (b"[]", "not a JSON object"),
+    ],
+)
+def test_label_unparseable(on, raw, reason):
+    verdict = classify(raw)
+    assert verdict["label"] == "unparseable"
+    assert verdict["binds_current_bytes"] is None
+    assert reason in verdict["reasons"][0]
+
+
+def test_unparseable_owner_is_admitted_and_recorded_by_digest(on):
+    raw = b'{"schema_version": 1, "schema_version": 2}'
+    record = admit(make_api(owners={CANONICAL: raw}))
+    (owner,) = record["predecessor"]["owners"]
+    assert owner["evidence"] == "unparseable"
+    assert owner["sha256"] == sha256(raw)
+
+
+@pytest.mark.parametrize(
+    "raw,reason",
+    [
         (encode({"schema_version": "axiom-encode/applied-rulespec/v6"}), "v6"),
-        (encode({"schema_version": "axiom-encode/applied-rulespec/v4"}), "unknown"),
+        (encode({"schema_version": "axiom-encode/applied-rulespec/v4"}), "v4"),
         (encode({"schema_version": "axiom-encode/applied-rulespec/v1"}), "class"),
     ],
 )
-def test_unsupported_classes(on, raw, reason):
+def test_label_other(on, raw, reason):
     verdict = classify(raw)
-    assert verdict["class"] == "unsupported"
+    assert verdict["label"] == "other"
     assert reason in verdict["reasons"][0]
 
 
@@ -909,6 +989,22 @@ def test_v1_label_matches_the_legacy_dispatch(payload):
 # --- Record -----------------------------------------------------------------
 
 
+def census_entry(**change):
+    entry = {
+        "path": CANONICAL,
+        "layout": "canonical",
+        "blob_sha": "5" * 40,
+        "sha256": "4" * 64,
+        "size": 10,
+        "evidence": "deterministic-repair",
+        "reasons": [],
+        "signature_verified": False,
+        "binds_current_bytes": False,
+    }
+    entry.update(change)
+    return entry
+
+
 def record_args(**change):
     args = dict(
         repository="TheAxiomFoundation/rulespec-us",
@@ -921,9 +1017,7 @@ def record_args(**change):
         new_primary_sha256="2" * 64,
         old_companion_sha256=None,
         new_companion_sha256="3" * 64,
-        predecessor_path=CANONICAL,
-        predecessor_sha256="4" * 64,
-        predecessor_class="v1-manual",
+        owners=[census_entry()],
     )
     args.update(change)
     return args
@@ -931,7 +1025,7 @@ def record_args(**change):
 
 def test_record_schema_and_exact_keys(on):
     record = replacement_admission_record(**record_args())
-    assert record["schema"] == "axiom-encode/reviewed-rulespec-replacement-admission/v1"
+    assert record["schema"] == "axiom-encode/reviewed-rulespec-replacement-admission/v2"
     assert set(record) == {
         "authorizes_signing",
         "base_commit",
@@ -947,11 +1041,11 @@ def test_record_schema_and_exact_keys(on):
     }
     assert set(record["primary"]) == {"old_sha256", "new_sha256"}
     assert set(record["companion"]) == {"old_sha256", "new_sha256"}
-    assert set(record["predecessor"]) == {
-        "class",
-        "path",
-        "sha256",
-        "signature_verified",
+    assert record["predecessor"] == {
+        "base_commit": BASE,
+        "companion_sha256": None,
+        "owners": [dict(sorted(census_entry().items()))],
+        "primary_sha256": "1" * 64,
     }
     assert record["authorizes_signing"] is False
     assert record["companion"]["old_sha256"] is None
@@ -960,14 +1054,38 @@ def test_record_schema_and_exact_keys(on):
     assert "generated_at" not in dumped and "time" not in dumped
 
 
+def test_record_sorts_owners_and_drops_raw(on):
+    owners = [
+        census_entry(path=HISTORICAL, layout="historical-root") | {"raw": b"x"},
+        census_entry(),
+    ]
+    record = replacement_admission_record(**record_args(owners=owners))
+    assert [o["path"] for o in record["predecessor"]["owners"]] == sorted(
+        [HISTORICAL, CANONICAL]
+    )
+    assert "raw" not in json.dumps(record)
+
+
+def test_record_with_no_owner(on):
+    record = replacement_admission_record(**record_args(owners=[]))
+    assert record["predecessor"]["owners"] == []
+
+
 @pytest.mark.parametrize(
     "change",
     [
-        {"predecessor_class": "unsupported"},
         {"old_primary_sha256": "X" * 64},
         {"new_primary_sha256": "1" * 64},
         {"old_companion_sha256": "short"},
         {"base_commit": "main"},
+        {"owners": [census_entry(layout="jurisdiction")]},
+        {"owners": [census_entry(path="us-az/other.json")]},
+        {"owners": [census_entry(evidence="v5-signed")]},
+        {"owners": [census_entry(signature_verified=True)]},
+        {"owners": [census_entry(sha256="short")]},
+        {"owners": [census_entry(binds_current_bytes="yes")]},
+        {"owners": [census_entry(), census_entry()]},
+        {"owners": [{"path": CANONICAL}]},
     ],
 )
 def test_record_refuses_bad_inputs(on, change):
@@ -1007,35 +1125,39 @@ def relative_v5() -> dict:
 
 def test_jurisdiction_owner_with_relative_entries_binds(on):
     record = admit(make_api(owners={JURISDICTION: encode(relative_v5())}))
-    assert record["predecessor"]["class"] == "v5-signed"
-    assert classify(relative_v5(), layout="jurisdiction")["class"] == "v5-signed"
+    (owner,) = record["predecessor"]["owners"]
+    assert owner["evidence"] == "v5-signed-shape"
+    assert owner["binds_current_bytes"] is True
+    assert classify(relative_v5(), layout="jurisdiction")["binds_current_bytes"]
 
 
 def test_jurisdiction_owner_with_repository_paths_does_not_bind(on):
     """Readers prefix the jurisdiction: these entries name us-az/us-az/..."""
     verdict = classify(signed_v5(), layout="jurisdiction")
-    assert verdict["class"] == "unsupported"
+    assert verdict["binds_current_bytes"] is False
     assert "jurisdiction layout do not bind" in verdict["reasons"][0]
-    refused(make_api(owners={JURISDICTION: encode(signed_v5())}), "jurisdiction layout")
+    record = admit(make_api(owners={JURISDICTION: encode(signed_v5())}))
+    assert record["predecessor"]["owners"][0]["binds_current_bytes"] is False
 
 
 @pytest.mark.parametrize("layout", ["canonical", "historical-root"])
 def test_root_owner_with_relative_entries_does_not_bind(on, layout):
-    assert classify(relative_v5(), layout=layout)["class"] == "unsupported"
+    assert classify(relative_v5(), layout=layout)["binds_current_bytes"] is False
     verdict = classify(generated_v1(), layout=layout)
-    assert verdict["class"] == "unsupported"
+    assert verdict["label"] == "v1-generated"
+    assert verdict["binds_current_bytes"] is False
     assert verdict["reasons"] == [
-        f"v1-generated applied_files read for the {layout} layout do not bind "
+        f"applied_files read for the {layout} layout do not bind "
         "the exact old primary/test bytes"
     ]
 
 
 def test_jurisdiction_manual_owner_cannot_bind(on):
     """The manual class needs repository paths; the layout needs relative ones."""
-    assert classify(manual_v1(), layout="jurisdiction")["class"] == "unsupported"
+    assert classify(manual_v1(), layout="jurisdiction")["binds_current_bytes"] is False
     payload = manual_v1()
     payload["applied_files"] = old_files(relative=True)
-    assert classify(payload, layout="jurisdiction")["class"] == "unsupported"
+    assert classify(payload, layout="jurisdiction")["label"] == "other"
 
 
 def test_owner_reports_its_layout(on):
@@ -1045,7 +1167,7 @@ def test_owner_reports_its_layout(on):
         ("historical-root", HISTORICAL),
     ):
         api = make_api(owners={path: encode(manual_v1())})
-        owner = predecessor_owner(Reads(api), SELECTOR.repository, BASE, PATH)
+        (owner,) = predecessor_census(Reads(api), SELECTOR.repository, BASE, PATH)
         assert owner["layout"] == layout
 
 
@@ -1132,7 +1254,7 @@ def test_case_collision_only_at_the_head_is_refused(on):
 def test_owner_case_variant_alone_is_refused(on):
     variant = CANONICAL.replace("example/block.json", "example/Block.json")
     with pytest.raises(AdmissionError, match="case variant"):
-        predecessor_owner(
+        predecessor_census(
             Reads(make_api(owners={variant: encode(manual_v1())})),
             SELECTOR.repository,
             BASE,
@@ -1140,10 +1262,10 @@ def test_owner_case_variant_alone_is_refused(on):
         )
 
 
-def test_owner_and_its_case_variant_are_two_owners(on):
+def test_owner_and_its_case_variant_are_refused(on):
     variant = CANONICAL.replace("us-az/", "US-AZ/", 1)
     owners = {CANONICAL: encode(manual_v1()), variant: encode(manual_v1())}
-    refused(make_api(owners=owners), "has 2 owner manifests")
+    refused(make_api(owners=owners), "case variant")
 
 
 def test_case_collision_with_an_owner_directory(on):
@@ -1160,7 +1282,7 @@ def test_unrelated_paths_do_not_collide(on):
 def test_owner_lookup_alone_refuses_a_directory_collision(on):
     api = make_api(extra_both={".axiom/Encoding-Manifests/x.json": b"{}"})
     with pytest.raises(AdmissionError, match="collides with"):
-        predecessor_owner(Reads(api), SELECTOR.repository, BASE, PATH)
+        predecessor_census(Reads(api), SELECTOR.repository, BASE, PATH)
 
 
 def test_head_only_owner_directory_collision_reaches_the_final_check(on, monkeypatch):
