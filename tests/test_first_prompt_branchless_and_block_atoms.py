@@ -1,0 +1,132 @@
+"""First-prompt rules for two refusals seen only after a failed attempt.
+
+A unit in which the source reader finds no branch (for example a Taiwan
+article written without paragraph labels) and a proof atom written as a YAML
+flow mapping with an unquoted bracket path.
+"""
+
+from __future__ import annotations
+
+import yaml
+
+from axiom_encode.harness import evals
+from axiom_encode.harness.evals import _format_branchless_unit_deferral_guidance
+from axiom_encode.harness.source_completeness import recognize_source_structure
+
+UNLABELLED = (
+    "納稅義務人之所得達一定金額者，應依本條規定計算基本稅額。\n"
+    "前項規定之施行細則，由主管機關定之。\n"
+)
+LABELLED = "(a) A household is eligible.\n(b) The agency shall issue rules.\n"
+
+
+def test_unit_without_branch_labels_gets_the_guidance():
+    assert (
+        recognize_source_structure(
+            UNLABELLED, corpus_citation_path="tw/statute/j0040051/10-1"
+        )
+        == ()
+    )
+    text = _format_branchless_unit_deferral_guidance(
+        UNLABELLED, "tw/statute/j0040051/10-1", complete_source_unit=True
+    )
+    assert "finds no branch labels in this source unit" in text
+    assert "needs no `module.deferred_outputs` entry" in text
+    assert "unit-root entry defers every paragraph" in text
+
+
+def test_unit_with_branch_labels_gets_nothing():
+    path = "us/regulation/7/273/2"
+    assert recognize_source_structure(LABELLED, corpus_citation_path=path)
+    assert (
+        _format_branchless_unit_deferral_guidance(
+            LABELLED, path, complete_source_unit=True
+        )
+        == ""
+    )
+
+
+def test_no_guidance_outside_complete_source_mode_or_without_a_path():
+    assert (
+        _format_branchless_unit_deferral_guidance(
+            UNLABELLED, "tw/statute/j0040051/10-1", complete_source_unit=False
+        )
+        == ""
+    )
+    assert (
+        _format_branchless_unit_deferral_guidance(
+            UNLABELLED, None, complete_source_unit=True
+        )
+        == ""
+    )
+    assert (
+        _format_branchless_unit_deferral_guidance(
+            "  \n", "tw/statute/j0040051/10-1", complete_source_unit=True
+        )
+        == ""
+    )
+
+
+def test_no_guidance_when_the_subparagraph_checklist_lists_items(monkeypatch):
+    from axiom_encode.harness import validator_pipeline
+
+    monkeypatch.setattr(
+        validator_pipeline,
+        "_high_signal_top_level_subparagraphs",
+        lambda text: [("1", "text")],
+    )
+    assert (
+        _format_branchless_unit_deferral_guidance(
+            UNLABELLED, "tw/statute/j0040051/10-1", complete_source_unit=True
+        )
+        == ""
+    )
+
+
+def test_guidance_wording_matches_the_refusal_note():
+    """The first prompt and the refusal say the same thing about such a unit."""
+    from axiom_encode.harness.source_completeness import _unread_deferral_branch_note
+
+    note = _unread_deferral_branch_note(("9",), ())
+    text = _format_branchless_unit_deferral_guidance(
+        UNLABELLED, "tw/statute/j0040051/10-1", complete_source_unit=True
+    )
+    for phrase in (
+        "needs no `module.deferred_outputs` entry",
+        "a unit-root entry defers every paragraph",
+        "only directs an authority to issue",
+    ):
+        assert phrase in note.replace("\n", " ") and phrase in text
+
+
+def test_rendered_prompt_requires_block_style_proof_atoms(tmp_path):
+    source = tmp_path / "source.txt"
+    source.write_text("The annual allowance is 100.\n")
+    workspace = evals.EvalWorkspace(tmp_path, source, tmp_path / "manifest.json")
+    prompt = evals._build_eval_prompt(
+        "uk/statute/2020/1/section/1",
+        "cold",
+        workspace,
+        [],
+        "statutes/2020/1/1.yaml",
+        include_tests=True,
+        runner_backend="openai",
+    )
+    assert "Write every `metadata.proof.atoms` entry in YAML block style" in prompt
+    assert "(`- {path: ..., kind: ...}`)" in prompt
+    assert "inside `{...}` is a YAML" in prompt
+    assert "Ellipsis" not in prompt
+
+
+def test_the_flow_form_the_rule_names_is_a_yaml_error_and_block_form_parses():
+    flow = "atoms:\n  - {path: versions[0].formula, kind: amount}\n"
+    try:
+        yaml.safe_load(flow)
+    except yaml.YAMLError as error:
+        assert "expected ',' or '}', but got '['" in str(error)
+    else:  # pragma: no cover
+        raise AssertionError("the flow form parsed")
+    block = "atoms:\n  - path: versions[0].formula\n    kind: amount\n"
+    assert yaml.safe_load(block) == {
+        "atoms": [{"path": "versions[0].formula", "kind": "amount"}]
+    }
