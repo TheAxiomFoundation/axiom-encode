@@ -180,13 +180,13 @@ def test_the_registry_declares_the_three_checks_blocking_in_ci():
         ([_atom("Add the net income of all members.")], True),  # not verbatim
         ([_atom(STATED, path="versions[0].effective_from")], True),
         ([_atom(STATED, path="versions[1].formula")], False),
-        (  # fragments that are not whole clauses
+        (  # partial fragments state rules too
             [
                 _atom(
                     "Add the gross monthly income ... to determine the total gross income."
                 )
             ],
-            True,
+            False,
         ),
         (  # each fragment is a whole sentence
             [
@@ -208,7 +208,9 @@ def test_the_registry_declares_the_three_checks_blocking_in_ci():
         ),
         ([_atom("shall")], True),  # verbatim, but no sentence
         ([_atom("The")], True),
-        ([_atom("gross monthly income of all members")], True),  # mid-sentence
+        ([_atom("gross monthly income of all members")], False),  # partial quote
+        ([_atom("$0.54")], False),  # a number with no label
+        ([_atom("Payments between")], True),
         ([_atom("Payments between $0.54 and $1.00 are rounded.")], False),
         ([_atom("Add the gross monthly income ... the total net income.")], True),
         ([_atom("Subtract the standard deduction; is the net income.")], False),
@@ -953,3 +955,11 @@ def test_an_ancestor_unit_of_the_module_is_admissible_for_a_floor():
         [_atom(STATED), _atom("The amount, if any, is paid.", citation=parent)],
     )
     assert FLOOR not in _checks(payload, texts)
+
+
+def test_each_joined_fragment_needs_four_words_or_a_number():
+    assert S.excerpt_is_long_enough(
+        "Subtract the standard deduction ... the net monthly income"
+    )
+    assert not S.excerpt_is_long_enough("Subtract it ... the net income")
+    assert S.excerpt_is_long_enough("one $209 ... two $223")

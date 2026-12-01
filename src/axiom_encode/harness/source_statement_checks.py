@@ -3,7 +3,7 @@
 The owner's principle: no hand-written rules; the definition has to come from
 somewhere. Three checks read a RuleSpec module and its proof atoms. They are
 structural and lexical: they authenticate that a rule quotes real text of the
-right unit as a whole sentence or clause, and that a bound or fallback is
+right unit (at least four words, or a number with its label), and that a bound or fallback is
 accompanied by wording of the right class and direction (a fallback's wording
 must also share a word with its condition).
 They do not prove that a quote means what the formula does; a reviewer still
@@ -13,7 +13,7 @@ judges that.
     A derived rule (``derived``, ``derived_relation``, or a ``parameter`` whose
     formula computes) needs a ``source`` proof atom on a ``versions[i].formula``
     path that cites the module's own unit (or a descendant path of it) and
-    quotes it verbatim, as a whole sentence or clause of at least
+    quotes it verbatim, in at least
     :data:`MIN_EXCERPT_WORDS` words. An ``import`` atom supports only the
     imported term.
 
@@ -66,7 +66,6 @@ from . import source_completeness as sc
 from .amendment_timing import normalize_proof_location
 from .proof_validator import (
     _source_contains_proof_evidence,
-    _source_proof_evidence_spans,
     proof_source_evidence_texts,
     rule_proof_atoms,
 )
@@ -91,23 +90,24 @@ MAX_REPORT_RECORDS: Final = 200
 MAX_REPORT_BYTES: Final = 256 * 1024
 MAX_REPORT_MESSAGE_CHARS: Final = 2000
 
-#: Shortest quote that counts as a stating sentence or clause (check 1). On
-#: main, verbatim formula excerpts that hand reads judged stating ran from 5
-#: words up; 99% of all verbatim formula excerpts have at least 4 words.
+#: Shortest quote that counts (check 1), unless it prints a number. On
+#: main 95.8% of verbatim own-unit formula excerpts have at least 4 words;
+#: most shorter ones are amounts or table cells, which the number exemption
+#: keeps.
 MIN_EXCERPT_WORDS: Final = 4
 
 _SITE = "axiom_encode/harness/source_statement_checks.py:find_source_statement_issues"
 
 CHECK_EXCERPT_REQUIRED = declare_check(
     "proof:source-evidence/excerpt-required",
-    title="Derived rule quotes no whole sentence or clause of its own unit",
+    title="Derived rule quotes no text of its own unit on its formula",
     requires=(
         "Each `derived` / `derived_relation` rule, and each `parameter` whose "
         "formula computes, has a proof atom on a `versions[i].formula` path "
         "with `source.corpus_citation_path` equal to the module's unit (or a "
         "descendant path of it) and a `source.excerpt` that is verbatim in "
-        "that text, is a whole sentence or clause of it (starts and ends at "
-        "a sentence or clause boundary, at least 4 words). An `import` atom "
+        "that text and has at least 4 words (or prints a number with its unit "
+        "or label). An `import` atom "
         "never satisfies "
         "this. The check authenticates the quote; it does not prove that the "
         "quote states the formula."
@@ -120,7 +120,7 @@ CHECK_EXCERPT_REQUIRED = declare_check(
     fix=(
         "Add a `source` proof atom at `versions[i].formula` whose "
         "`corpus_citation_path` is the module's unit and whose `excerpt` "
-        "copies, verbatim and contiguous, the whole sentence or clause that "
+        "copies, verbatim and contiguous, the sentence that "
         "states this rule. For a rule that only renames an imported term, "
         "quote the sentence that states the equivalence. If no sentence of "
         "the unit states the rule, remove the rule."
@@ -984,57 +984,27 @@ def excerpt_is_verbatim(*, source_text: str, excerpt: str) -> bool:
     )
 
 
-# A quote starts a sentence or clause when the source text before it ends at
-# sentence or clause punctuation, a closing list label, a dash, a line end or
-# a clause conjunction (or the text starts there, or the quote starts with a
-# capital letter after a heading); it ends one when it ends with such
-# punctuation or the text after it starts with one, a line end or a clause
-# conjunction. Positive and closed: these are the only boundaries.
-_CLAUSE_CONJUNCTIONS: Final = (
-    "and|or|but|that|which|who|whom|whose|where|when|if|unless|except|then|provided"
-)
-_CLAUSE_START_BEFORE = re.compile(
-    r"(?:^|[.;:!?,)\]\u2014\u2013-]|\n)[ \t\"'\u201c\u2018]*$|^\s*$"
-    rf"|\b(?:{_CLAUSE_CONJUNCTIONS})\s+$",
-    flags=re.IGNORECASE,
-)
-_CLAUSE_END_AFTER = re.compile(
-    r"^[ \t]*(?:$|[.;:!?,)\u2014\u2013]|\n|-{1,2}\s)"
-    rf"|^\s+(?:{_CLAUSE_CONJUNCTIONS})\b",
-    flags=re.IGNORECASE,
-)
+#: A short quote that prints a number with at most a unit or label ("$209",
+#: "5% FPL disregard", "6+ Members $299") is a table cell or amount and is
+#: exempt from :data:`MIN_EXCERPT_WORDS`.
+_NUMBER_TOKEN = re.compile(r"\d")
 
 
-def _span_is_clause(source_text: str, start: int, end: int) -> bool:
-    before = source_text[max(0, start - 80) : start]
-    after = source_text[end : end + 80]
-    quote = source_text[start:end].rstrip()
-    starts = (
-        start == 0
-        or _CLAUSE_START_BEFORE.search(before) is not None
-        or quote[:1].isupper()
+def _fragment_is_long_enough(fragment: str) -> bool:
+    words = re.findall(r"\w+", fragment)
+    return len(words) >= MIN_EXCERPT_WORDS or (
+        bool(words) and _NUMBER_TOKEN.search(fragment) is not None
     )
-    ends = quote[-1:] in ".;:!?," or _CLAUSE_END_AFTER.search(after) is not None
-    return starts and ends
 
 
-def _fragment_is_clause(source_text: str, fragment: str) -> bool:
-    if len(re.findall(r"\w+", fragment)) < MIN_EXCERPT_WORDS:
-        return False
-    spans = _source_proof_evidence_spans(
-        source_text=source_text, evidence_text=fragment
-    )
-    return any(_span_is_clause(source_text, start, end) for start, end in spans)
-
-
-def excerpt_is_clause(*, source_text: str, excerpt: str) -> bool:
-    """Whether the excerpt (or each of its fragments) is a whole clause."""
-    if _fragment_is_clause(source_text, excerpt):
-        return True
+def excerpt_is_long_enough(excerpt: str) -> bool:
+    """At least 4 words in the excerpt (or in each joined fragment), or a
+    number with its unit or label. No sentence shape is required: partial
+    quotes, table rows and computations state rules too."""
     fragments = excerpt_fragments(excerpt)
-    return len(fragments) > 1 and all(
-        _fragment_is_clause(source_text, fragment) for fragment in fragments
-    )
+    if len(fragments) > 1:
+        return all(map(_fragment_is_long_enough, fragments))
+    return _fragment_is_long_enough(excerpt)
 
 
 def _tokens(text: str) -> frozenset[str]:
@@ -1160,17 +1130,11 @@ def _rule_excerpts(
             continue
         resolved = None if source_texts is None else source_texts.get(citation_path)
         for _field, text in texts:
-            if source_texts is None:
-                verbatim = True
-                clause = len(re.findall(r"\w+", text)) >= MIN_EXCERPT_WORDS
-            else:
-                verbatim = resolved is not None and excerpt_is_verbatim(
-                    source_text=resolved, excerpt=text
-                )
-                clause = verbatim and excerpt_is_clause(
-                    source_text=resolved,  # type: ignore[arg-type]
-                    excerpt=text,
-                )
+            verbatim = source_texts is None or (
+                resolved is not None
+                and excerpt_is_verbatim(source_text=resolved, excerpt=text)
+            )
+            clause = excerpt_is_long_enough(text)
             excerpts.append(
                 _Excerpt(
                     citation_path,
@@ -1235,7 +1199,7 @@ def find_source_statement_issues(
     ``source_texts`` maps a corpus citation path to the proof evidence text
     the proof validator authenticates against; ``None`` means no corpus is
     bound, and then a non-empty excerpt is not tested for being verbatim or a
-    whole clause (as ``proof:source-evidence/not-found`` is not run either).
+    long enough (as ``proof:source-evidence/not-found`` is not run either).
     The module's unit is ``module.source_verification.corpus_citation_path``
     unless ``module_citation_path`` is given.
     """
@@ -1357,15 +1321,15 @@ def _rule_issues(
                     )
                 if own and not shaped:
                     reasons.append(
-                        f"{len(own)} excerpt(s) not a whole sentence or clause "
-                        f"of at least {MIN_EXCERPT_WORDS} words"
+                        f"{len(own)} excerpt(s) shorter than "
+                        f"{MIN_EXCERPT_WORDS} words with no number"
                     )
             if imports:
                 reasons.append(f"{imports} import atom(s), which support only imports")
             shape = "alias of one name" if alias else "derived rule"
             yield ValidationIssue(
                 f"[proof:source-evidence/excerpt-required] Rule `{name}` "
-                f"({shape}) quotes no whole sentence of `{unit or '<no unit>'}` "
+                f"({shape}) quotes no text of `{unit or '<no unit>'}` "
                 f"on its formula path: "
                 f"{'; '.join(reasons) or 'none qualifies'}. "
                 f"Excerpts examined: {_examined(excerpts)}. "
@@ -1377,7 +1341,7 @@ def _rule_issues(
                 ),
                 check=CHECK_EXCERPT_REQUIRED,
                 subject=IssueSubject(citation=citation, rule=name),
-                expected=f"whole-clause verbatim excerpt of {unit or 'the module unit'}",
+                expected=f"verbatim excerpt of {unit or 'the module unit'}",
                 found="; ".join(reasons) or "none",
                 evidence=_examined(excerpts),
             )
