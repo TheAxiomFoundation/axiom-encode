@@ -9186,8 +9186,8 @@ def test_codex_timeout_error_names_limit_last_event_and_its_age(tmp_path):
 
     assert response.error == (
         "Codex eval timed out: idle limit 300 s; last event `item.completed` "
-        "(command_execution) 300 s before the stop; 3 events, 1 completed "
-        "commands, no final answer"
+        "(command_execution); last output activity 300 s before the stop; "
+        "3 events, 1 completed commands, no final answer"
     )
     assert response.timed_out is True
     assert "timed out" in response.error.lower()

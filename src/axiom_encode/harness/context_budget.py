@@ -116,6 +116,8 @@ def plan_context_budget(
     max_total_chars: int = MAX_EVAL_CONTEXT_TOTAL_CHARS,
     max_files: int = MAX_EVAL_CONTEXT_FILES,
     max_full_module_chars: int = MAX_EVAL_CONTEXT_FULL_MODULE_CHARS,
+    reserved_chars: int = 0,
+    reserved_files: int = 0,
 ) -> list[ContextBudgetDecision]:
     """Decide which candidate context files the workspace keeps, and how.
 
@@ -136,11 +138,15 @@ def plan_context_budget(
 
     When every file fits and no module is over the cap, every file is kept
     in full, so the workspace is the one the selectors produced.
+
+    ``reserved_chars`` and ``reserved_files`` are taken by required inputs
+    outside the candidate list (review findings, producer guidance) before
+    any candidate; when they alone exceed the budget, only FIXED files stay.
     """
 
     decisions: list[ContextBudgetDecision | None] = [None] * len(entries)
     used_chars = 0
-    used_files = 0
+    used_files = reserved_files
 
     def fits(chars: int) -> str | None:
         if used_files + 1 > max_files:
@@ -247,6 +253,22 @@ def _represent_interface_str(dumper: yaml.SafeDumper, value: str) -> yaml.Node:
 _InterfaceDumper.add_representer(str, _represent_interface_str)
 
 
+def _latest_version(versions: list[object]) -> object:
+    """Return the version with the latest `effective_from`.
+
+    The engine selects a version by effective date, not by list position, so
+    the view must too. A version without a date sorts first; among equal
+    dates the later-listed version wins.
+    """
+
+    def key(item: tuple[int, object]) -> tuple[str, int]:
+        index, version = item
+        start = version.get("effective_from") if isinstance(version, dict) else None
+        return (str(start) if start is not None else "", index)
+
+    return max(enumerate(versions), key=key)[1]
+
+
 def _excerpt(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
@@ -304,7 +326,7 @@ def render_context_module_interface(
                 view[key] = rule[key]
         versions = rule.get("versions")
         if isinstance(versions, list) and versions:
-            latest = versions[-1]
+            latest = _latest_version(versions)
             view["versions"] = len(versions)
             if isinstance(latest, dict):
                 if latest.get("effective_from") is not None:

@@ -644,3 +644,192 @@ def test_cfr_budget_cases_copy_cited_modules(cfr_tree, tmp_path):  # noqa: F811
         for index, source in enumerate(_CFR_SOURCES)
     ]
     assert sum(1 for count in copied if count) >= 15
+
+
+class TestReviewRoundOne:
+    def test_equal_priority_keeps_the_original_order(self):
+        entries = _entries((10, P.CITED), (10, P.CITED), (10, P.PRECEDENT))
+        decisions = cb.plan_context_budget(
+            entries,
+            interface_chars=_no_interface,
+            max_total_chars=10,
+            max_files=10,
+            max_full_module_chars=100,
+        )
+        assert [d.action for d in decisions] == ["full", "dropped", "dropped"]
+
+    def test_reserved_required_inputs_are_taken_first(self):
+        entries = _entries((10, P.FIXED), (10, P.CITED))
+        decisions = cb.plan_context_budget(
+            entries,
+            interface_chars=_no_interface,
+            max_total_chars=100,
+            max_files=10,
+            max_full_module_chars=100,
+            reserved_chars=95,
+        )
+        assert [d.action for d in decisions] == ["full", "dropped"]
+
+    def test_view_shows_visibility_and_the_chronologically_latest_version(self):
+        text = yaml.safe_dump(
+            {
+                "format": "rulespec/v1",
+                "rules": [
+                    {
+                        "name": "public_rule",
+                        "kind": "derived",
+                        "visibility": "public",
+                        "versions": [
+                            {"effective_from": "2026-01-01", "formula": "false"},
+                            {
+                                "effective_from": "2020-01-01",
+                                "effective_to": "2025-12-31",
+                                "formula": "true",
+                            },
+                        ],
+                    }
+                ],
+            },
+            sort_keys=False,
+        )
+        rule = yaml.safe_load(
+            cb.render_context_module_interface(
+                text, import_path="us:x", full_sha256="sha256:x"
+            )
+        )["rules"][0]
+        assert rule["visibility"] == "public"
+        assert rule["latest_effective_from"] == "2026-01-01"
+        assert rule["formula"] == "false"
+        assert rule["versions"] == 2
+
+    def test_interface_path_does_not_overwrite_a_real_file(self, tmp_path):
+        root = tmp_path / "ws"
+        real_dir = tmp_path / "rules"
+        module_rel = "context/regulations/7-cfr/273/4.yaml"
+        other_rel = "context/regulations/7-cfr/273/4.interface.txt"
+        module_source = _write(real_dir / "4.yaml", _big_module(rule_count=110))
+        other_source = _write(real_dir / "4.interface.txt", "real file\n")
+        _write(root / module_rel, module_source.read_text())
+        _write(root / other_rel, other_source.read_text())
+        context_files = [
+            evals.EvalContextFile(
+                str(other_source), other_rel, None, "definition_stub"
+            ),
+            evals.EvalContextFile(
+                str(module_source),
+                module_rel,
+                "us:regulations/7-cfr/273/4",
+                "implementation_precedent",
+            ),
+        ]
+        visible, withheld, record = evals._enforce_eval_context_budget(
+            workspace_root=root,
+            withheld_root=tmp_path / "withheld-context",
+            context_files=context_files,
+            context_priorities=[(P.FIXED, None), (P.CITED, None)],
+            citation=UNIT,
+            source_text=SOURCE,
+        )
+        (view,) = [i for i in visible if i.kind == cb.CONTEXT_INTERFACE_KIND]
+        assert view.workspace_path == (
+            "context/regulations/7-cfr/273/4.interface-2.txt"
+        )
+        assert (root / other_rel).read_text() == "real file\n"
+        assert record["withheld"][0]["interface_path"] == view.workspace_path
+        source = _write(root / "source.txt", SOURCE)
+        workspace = evals.EvalWorkspace(
+            root,
+            source,
+            root / "context-manifest.json",
+            context_files=visible,
+            policy_prefix="us",
+            withheld_context_root=tmp_path / "withheld-context",
+            withheld_context_files=withheld,
+        )
+        eval_root = tmp_path / "eval-root"
+        eval_root.mkdir()
+        evals._hydrate_eval_root(eval_root, workspace)
+        assert (eval_root / "regulations/7-cfr/273/4.yaml").read_bytes() == (
+            module_source.read_bytes()
+        )
+        assert not [
+            path
+            for path in eval_root.rglob("*")
+            if path.is_file() and "ABRIDGED" in path.read_text()
+        ]
+
+    def test_cycle_guidance_follows_withheld_modules(self, tmp_path):
+        rules = tmp_path / "rules"
+        four = _write(
+            rules / "4.yaml", _small("section_4_rule", ("us:statutes/9/a#a_rule",))
+        )
+        a = _write(rules / "a.yaml", _small("a_rule", ("us:statutes/9/b#b_rule",)))
+        b = _write(
+            rules / "b.yaml",
+            _small("b_rule", ("us:regulations/7-cfr/273/1#unit_rule",)),
+        )
+        visible = [
+            evals.EvalContextFile(
+                str(four),
+                "context/regulations/7-cfr/273/4.yaml",
+                "us:regulations/7-cfr/273/4",
+                "implementation_precedent",
+            ),
+            evals.EvalContextFile(
+                str(a), "context/statutes/9/a.yaml", "us:statutes/9/a", "x"
+            ),
+        ]
+        withheld = [
+            evals.EvalContextFile(
+                str(b), "context/statutes/9/b.yaml", "us:statutes/9/b", "x"
+            )
+        ]
+        kwargs = {"target_ref_prefix": "us:regulations/7-cfr/273/1"}
+        source = "Students as specified in § 273.4."
+        unaware = evals._format_cited_regulation_context_guidance(
+            UNIT, source, visible, **kwargs
+        )
+        aware = evals._format_cited_regulation_context_guidance(
+            UNIT, source, visible, withheld_context_files=withheld, **kwargs
+        )
+        assert "us:regulations/7-cfr/273/4#section_4_rule" in unaware
+        assert "us:regulations/7-cfr/273/4" not in aware
+
+    def test_required_inputs_take_their_share_first(self, part_tree, tmp_path):
+        root, files = part_tree
+        findings = _write(root / "findings.txt", "f" * 239_900 + "\n")
+        workspace = evals.prepare_eval_workspace(
+            citation=UNIT,
+            runner=evals.parse_runner_spec("codex:gpt-5.5"),
+            output_root=tmp_path / "out",
+            source_text=SOURCE,
+            axiom_rules_path=root,
+            mode="repo-augmented",
+            extra_context_paths=[],
+            review_findings_paths=[findings],
+        )
+        record = json.loads(workspace.manifest_file.read_text())["context_budget"]
+        assert record["required_input_chars"] == 239_901
+        assert record["required_input_files"] == 1
+        assert record["required_inputs_over_budget"] is False
+        withheld = {item["workspace_path"] for item in record["withheld"]}
+        assert "context/regulations/7-cfr/273/5.yaml" in withheld
+        assert len(workspace.review_findings_files) == 1
+
+    def test_required_input_overflow_is_recorded(self, tmp_path):
+        root = _canonical_rulespec_content_root(tmp_path / "repos", "us")
+        findings = _write(root / "findings.txt", "f" * 300_000 + "\n")
+        workspace = evals.prepare_eval_workspace(
+            citation=UNIT,
+            runner=evals.parse_runner_spec("codex:gpt-5.5"),
+            output_root=tmp_path / "out",
+            source_text="Nothing cited.",
+            axiom_rules_path=root,
+            mode="cold",
+            extra_context_paths=[],
+            review_findings_paths=[findings],
+        )
+        record = json.loads(workspace.manifest_file.read_text())["context_budget"]
+        assert record["required_input_chars"] == 300_001
+        assert record["required_inputs_over_budget"] is True
+        assert record["withheld"] == []

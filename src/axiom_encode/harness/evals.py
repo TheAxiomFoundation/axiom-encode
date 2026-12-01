@@ -7527,6 +7527,12 @@ def prepare_eval_workspace(
             context_priorities=context_priorities,
             citation=citation,
             source_text=source_text,
+            # Review findings and producer guidance are required inputs: the
+            # model must read them, so they take their share first.
+            required_input_chars=sum(
+                len(str(item["content"])) for item in review_findings_evidence
+            ),
+            required_input_files=len(review_findings_evidence),
         )
     )
 
@@ -8419,8 +8425,16 @@ def _enforce_eval_context_budget(
     context_priorities: Sequence[tuple[ContextPriority, int | None]],
     citation: str,
     source_text: str,
+    required_input_chars: int = 0,
+    required_input_files: int = 0,
 ) -> tuple[list[EvalContextFile], list[EvalContextFile], dict[str, object] | None]:
     """Own the final context set: enforce the total context budget.
+
+    Required inputs outside the context list (review findings, producer
+    guidance; ``required_input_chars`` and ``required_input_files``) take
+    their share of the budget first. They are never withheld: when they alone
+    exceed the budget, every optional file is withheld and the manifest
+    record says ``required_inputs_over_budget``.
 
     Every file that entered the workspace as context, whatever selector
     proposed it, including transitive imports and companion tests, counts
@@ -8436,7 +8450,8 @@ def _enforce_eval_context_budget(
     relative path under ``withheld_root``; `_hydrate_eval_root` still copies
     its real bytes into the eval root, so imports and proof hashes resolve to
     the real module. An interface view is written where the module was, as
-    `<module>.interface.txt`, with kind `implementation_interface`, the real
+    `<module>.interface.txt` (or `<module>.interface-N.txt` when that path is
+    taken by another file), with kind `implementation_interface`, the real
     `source_path` and the real import path, so the prompt lists the hash of
     the real module.
 
@@ -8515,9 +8530,39 @@ def _enforce_eval_context_budget(
         rendered = interface_text(entry_index)
         return len(rendered) if rendered is not None else None
 
-    decisions = plan_context_budget(entries, interface_chars=interface_chars)
-    if all(decision.action == "full" for decision in decisions):
+    decisions = plan_context_budget(
+        entries,
+        interface_chars=interface_chars,
+        reserved_chars=required_input_chars,
+        reserved_files=required_input_files,
+    )
+    required_over_budget = (
+        required_input_chars > MAX_EVAL_CONTEXT_TOTAL_CHARS
+        or required_input_files > MAX_EVAL_CONTEXT_FILES
+    )
+    if (
+        all(decision.action == "full" for decision in decisions)
+        and not required_over_budget
+    ):
         return context_files, [], None
+
+    taken_paths = {item.workspace_path for item in context_files}
+    taken_paths.update(
+        path.relative_to(workspace_root).as_posix()
+        for path in workspace_root.rglob("*")
+        if path.is_file()
+    )
+
+    def interface_path_for(workspace_path: str) -> Path:
+        stem = Path(workspace_path).with_suffix("")
+        counter = 1
+        while True:
+            suffix = ".interface.txt" if counter == 1 else f".interface-{counter}.txt"
+            candidate = stem.with_name(stem.name + suffix)
+            if candidate.as_posix() not in taken_paths:
+                taken_paths.add(candidate.as_posix())
+                return candidate
+            counter += 1
 
     visible: list[EvalContextFile] = []
     withheld: list[EvalContextFile] = []
@@ -8552,7 +8597,7 @@ def _enforce_eval_context_budget(
         if decision.action == "interface":
             rendered = interfaces[entry_index]
             assert rendered is not None
-            interface_relative = Path(item.workspace_path).with_suffix(".interface.txt")
+            interface_relative = interface_path_for(item.workspace_path)
             interface_writes.append((workspace_root / interface_relative, rendered))
             record["interface_path"] = str(interface_relative)
             record["interface_chars"] = len(rendered)
@@ -8595,6 +8640,10 @@ def _enforce_eval_context_budget(
         "kept_chars": kept_chars,
         "withheld": withheld_records,
     }
+    if required_input_chars or required_input_files:
+        record_payload["required_input_chars"] = required_input_chars
+        record_payload["required_input_files"] = required_input_files
+        record_payload["required_inputs_over_budget"] = required_over_budget
     return visible, withheld, record_payload
 
 
@@ -13631,6 +13680,7 @@ import or re-export that exact canonical concept instead of duplicating it local
             source_text,
             rulespec_context_files,
             target_ref_prefix=target_ref_prefix,
+            withheld_context_files=workspace.withheld_context_files,
         )
         excluded_child_context_section = _format_excluded_child_context_guidance(
             source_text,
@@ -16730,13 +16780,16 @@ def _format_cited_regulation_context_guidance(
     context_files: list[EvalContextFile],
     *,
     target_ref_prefix: str | None = None,
+    withheld_context_files: Sequence[EvalContextFile] = (),
 ) -> str:
     """List exports and input slots of copied modules for cited CFR sections.
 
     The unit's own module (kind `existing_target`) is not listed. When
     `target_ref_prefix` is given, a copied module whose imports reach the
     target, directly or through other copied modules, is not listed either:
-    an import of it from the unit is a cycle.
+    an import of it from the unit is a cycle. Reachability follows the
+    withheld modules too (the eval root holds their real bytes), so a module
+    whose path to the target runs through a withheld module is not listed.
     """
     cited_labels = {
         group.section_key: group.label
@@ -16751,7 +16804,9 @@ def _format_cited_regulation_context_guidance(
         return ""
     lines: list[str] = []
     reaching_target = (
-        _context_import_paths_reaching_target(context_files, target_ref_prefix)
+        _context_import_paths_reaching_target(
+            [*context_files, *withheld_context_files], target_ref_prefix
+        )
         if target_ref_prefix
         else set()
     )
@@ -18858,8 +18913,10 @@ def _codex_timeout_error(
         last_event = f"last event `{payload.get('type')}`" + (
             f" ({item_type})" if item_type else ""
         )
+    # The clock restarts on any change of Codex's output files (an event or
+    # other stdout/stderr output); events carry no timestamps.
     age = (
-        f" {last_activity_age_seconds:.0f} s before the stop"
+        f"; last output activity {last_activity_age_seconds:.0f} s before the stop"
         if last_activity_age_seconds is not None
         else ""
     )
