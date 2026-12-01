@@ -22232,9 +22232,16 @@ def _rule_cited_source_paths(
     corpus_citation_path: str,
 ) -> set[tuple[str, ...]]:
     source = str(rule.get("source") or "").strip()
+    # A Taiwanese principal output owns the abbreviated items of its citation
+    # list (`第10條之1第1項、第2項`), as `_rule_coverage` counts them. Every
+    # other jurisdiction keeps main's reading here.
+    taiwan_principal = _is_taiwan_citation_path(corpus_citation_path) and str(
+        rule.get("kind") or ""
+    ).strip().lower() in {"derived", "derived_relation"}
     paths = _paths_from_source_reference(
         source,
         corpus_citation_path=corpus_citation_path,
+        list_continuations=taiwan_principal,
         branches=branches,
     )
     if paths:

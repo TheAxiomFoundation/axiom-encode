@@ -244,9 +244,35 @@ def _article_blocks(source_text: str) -> list[_Block] | None:
     return blocks
 
 
+# Characters that can hide or alter a label without being seen: combining
+# marks (incl. variation selectors), format characters (zero-width space and
+# joiners, BOM, bidi controls, soft hyphen), controls other than a line feed,
+# and private-use, surrogate or unassigned code points. None occurs in the 108
+# pilot articles, which are also all in NFC.
+_HIDDEN_CATEGORIES = frozenset({"Mn", "Mc", "Me", "Cf", "Co", "Cs", "Cn"})
+
+
+def taiwan_text_is_clean(text: str) -> bool:
+    """True when `text` is NFC and holds no hidden or invisible character.
+
+    The Taiwan readers (paragraphs and `source:` citations) read nothing in a
+    text that fails this, before any block or citation logic.
+    """
+
+    if not unicodedata.is_normalized("NFC", text):
+        return False
+    for char in set(text):
+        category = unicodedata.category(char)
+        if category in _HIDDEN_CATEGORIES or (category == "Cc" and char != "\n"):
+            return False
+    return True
+
+
 def taiwan_article_branches(source_text: str) -> tuple[TaiwanArticleBranch, ...]:
     """Return the 項/款/目 branches of one article, or () when unproven."""
 
+    if not taiwan_text_is_clean(source_text):
+        return ()
     blocks = _article_blocks(source_text)
     if not blocks:
         return ()
@@ -326,7 +352,16 @@ _TAIWAN_CITATION = re.compile(
 # `本法`/`本條例` … name the current instrument, by its document class.
 _CURRENT_INSTRUMENT = {
     "statute": ("本法", "本條例", "本律", "本通則"),
-    "regulation": ("本辦法", "本細則", "本規則", "本標準", "本準則"),
+    # 中央法規標準法第3條: 規程、規則、細則、辦法、綱要、標準、準則.
+    "regulation": (
+        "本規程",
+        "本規則",
+        "本細則",
+        "本辦法",
+        "本綱要",
+        "本標準",
+        "本準則",
+    ),
 }
 
 # Whole-string grammars. Three rounds of local context rules each left a hole,
@@ -567,7 +602,7 @@ def taiwan_source_citations(
     """
 
     article = taiwan_unit_article(corpus_citation_path)
-    if article is None or not isinstance(text, str):
+    if article is None or not isinstance(text, str) or not taiwan_text_is_clean(text):
         return ()
     return _source_citations(text, corpus_citation_path, article)
 
