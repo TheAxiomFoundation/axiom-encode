@@ -954,6 +954,22 @@ def _rule_issues(
             )
 
 
+def rule_zero_floor_statement(
+    rule: Mapping[str, Any],
+    *,
+    source_texts: Mapping[str, str | None] | None,
+) -> tuple[str | None, tuple[str, ...]]:
+    """The phrase that states a zero floor in the rule's own excerpts, if any.
+
+    Returns the first allow-listed ``zero-floor`` phrase found in a verbatim
+    excerpt of the rule's ``source`` atoms (the test of
+    ``proof:operator-support/floor-unstated``), and those excerpts.
+    """
+    excerpts, _path_only, _imports = _rule_excerpts(rule, source_texts=source_texts)
+    stating = tuple(item.text for item in excerpts if item.verbatim)
+    return stating_phrase(CONSTRUCT_ZERO_FLOOR, stating), stating
+
+
 def partition_source_statement_issues(
     issues: Iterable[Any],
 ) -> tuple[list[ValidationIssue], list[ValidationIssue]]:

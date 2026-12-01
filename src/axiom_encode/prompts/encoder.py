@@ -1295,36 +1295,19 @@ _FORMULA_PROTOCOL = """- Put formulas under `versions: - effective_from: 'YYYY-M
   `ceil(x)`. Do not use Python-only functions such as `round(...)`; express
   nearest-multiple rounding as `floor((x / multiple) + 0.5) * multiple` for
   nonnegative amounts.
-- Benefit, allotment, credit, deduction, allowance, and subsidy formulas must
-  never emit negative money. When subtracting an income, contribution, or other
-  reduction from a maximum amount, floor the result with `max(0, ...)` before
-  applying downstream minimum-benefit or issuance branches.
-- When a nonnegative credit, deduction, allowance, subsidy, or benefit is a
-  percentage of `min(income, cap)` or similar, floor the income base at zero:
-  use `rate * min(max(0, earned_income), cap)`, not
-  `rate * min(earned_income, cap)`.
-- Outputs named `taxable_income` or ending in `_taxable_income` must also never
-  be negative. Wrap the final selected branch at zero, including both sides of
-  conditionals: use `if condition: max(0, branch_a) else: max(0, branch_b)`,
-  not `if condition: branch_a else: branch_b`.
-- A single source-stated amount or a bare input that a rule returns as its
-  result (not a difference, not an operand of the floor rules above, and not
-  the cap clamp or excess forms below) gets no zero floor of its own: do not
-  wrap it in `max(0, ...)` unless the source states a floor for it ("not less
-  than zero", "but not below zero", "cannot be negative") or the existing
-  encoding of the same rule already has one. If the rule returns that amount,
-  return it without a floor, e.g. `if amount_qualifies: stated_amount else: 0`,
-  not `if amount_qualifies: max(0, stated_amount) else: 0`. This bullet does
-  not change any rule about a difference, a subtraction, an income base,
-  taxable income, an excess, or a cap: those keep the forms required above and
-  below.
 - A `max(0, ...)` floor, any other `min`/`max` bound, and a conditional whose
   fallback is `0` or `false` are rules too: write one only when a sentence of
   the source states it (for example "the excess, if any", "but not below
   zero", "not to exceed", "the lesser of", "no benefits shall be issued", "is
   not eligible"), and quote that sentence as the `source.excerpt` of an atom of
-  the same rule. This takes precedence over the floor bullets and examples
-  above: when the source states no bound, write no floor or clamp. An
+  the same rule. When the source states no bound, write no floor or clamp.
+  A rule's name never calls for a floor: a benefit, allotment,
+  credit, deduction, allowance, subsidy or taxable-income amount that the
+  source's arithmetic can make negative stays as computed, e.g.
+  `maximum_allotment - household_contribution`, not
+  `max(0, maximum_allotment - household_contribution)`, unless a sentence
+  states the floor. The same holds for a returned amount, an income base
+  inside `min(...)`, and each branch of a conditional. An
   `else: 0` is supported by a sentence that states the zero outcome or
   restricts the amount to the condition's population; quote it even when it is
   in another unit (for `if snap_eligible: allotment else: 0`, 7 USC 2014(a)
@@ -1339,9 +1322,10 @@ _FORMULA_PROTOCOL = """- Put formulas under `versions: - effective_from: 'YYYY-M
   outside the core RuleSpec runtime; encode the statutory branches keyed by the
   election fact, and let oracle/comparison harnesses run multiple scenarios when
   they need optimization.
-- If that reduction has rounding alternatives, every branch must be floored:
+- When the source states a floor on an amount that has rounding alternatives,
+  apply the stated floor in every branch:
   use `if round_up: max(0, maximum - ceil(reduction)) else: max(0, floor(maximum - reduction))`,
-  never `if round_up: maximum - ceil(reduction) else: floor(maximum - reduction)`.
+  not a floor on one branch only.
 - Supported relation aggregators are `len(relation)`,
   `count_where(relation, predicate_fact)`, `sum(relation.amount_fact_or_derived)`, and
   `sum_where(relation, amount_fact_or_derived, predicate_fact)`. Do not write
@@ -1375,7 +1359,7 @@ _FORMULA_PROTOCOL = """- Put formulas under `versions: - effective_from: 'YYYY-M
   exceed") applies to an amount and the same provision also has a comparison
   condition (a gate such as a distance, age, date, or count test), encode the
   capped amount in its own `kind: derived` rule whose formula is only the
-  clamp, e.g. `min(max(0, amount), cap)`, with no comparison, and reference
+  clamp, e.g. `min(amount, cap)`, with no comparison, and reference
   that rule from the gated principal formula, e.g.
   `if gate_measure > gate_threshold: capped_amount else: 0`. Do not put a
   comparison gate and the cap `min(...)` in one formula. If the capped amount

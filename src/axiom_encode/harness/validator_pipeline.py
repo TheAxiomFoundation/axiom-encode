@@ -44,7 +44,16 @@ from decimal import Decimal, InvalidOperation
 from difflib import SequenceMatcher
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Callable, Iterable, Iterator, Mapping, Optional, Sequence
+from typing import (
+    Any,
+    Callable,
+    Final,
+    Iterable,
+    Iterator,
+    Mapping,
+    Optional,
+    Sequence,
+)
 
 import yaml
 from axiom_oracles.bridges.adapters import (
@@ -243,6 +252,7 @@ from .source_completeness import (
 from .source_statement_checks import (
     find_source_statement_issues,
     partition_source_statement_issues,
+    rule_zero_floor_statement,
     source_statement_checks_refuse,
 )
 from .start_date_evidence import (
@@ -28477,8 +28487,177 @@ def _filing_status_codes_in_formula(formula: str) -> set[int]:
     return codes
 
 
-def find_nonnegative_amount_reduction_issues(content: str) -> list[str]:
-    """Flag benefit-style reductions that can fall below zero."""
+# --------------------------------------------------------------------------
+# Nonnegative floors demanded by convention (PR #62, 2026-05-12)
+#
+# These three checks demand `max(0, ...)` from a rule's NAME (taxable income;
+# allotment, benefit, credit, deduction, allowance, subsidy) and from the shape
+# of its formula, not from a sentence of the text it encodes. Owner decision of
+# 2026-12-01 ("no hand written rules, the definition has to come from
+# somewhere"): they only report. A floor needs a quoted sentence that states it
+# (`proof:operator-support/floor-unstated`), or the missing floor is a recorded
+# difference from the oracle. Each check has a mode read at call time:
+# "off" drops its findings, "report" records them only in the CI result's
+# `details["source_statement_report"]` (no verdict change), "refuse" makes them
+# blocking CI issues as before. No environment variable, no flag.
+# --------------------------------------------------------------------------
+
+NONNEGATIVE_FLOOR_TAXABLE_INCOME_MODE: Final[str] = "report"
+NONNEGATIVE_FLOOR_AMOUNT_REDUCTION_MODE: Final[str] = "report"
+NONNEGATIVE_FLOOR_INCOME_BASE_MODE: Final[str] = "report"
+
+#: `repair_nonnegative_amount_reductions` inserts `max(0, ...)` into the
+#: model's formulas at apply time. The model did not write that floor and the
+#: text does not state it, so the repair is off: with this ``False`` the
+#: model's formula is left as written. Only an exact ``True`` turns it on.
+NONNEGATIVE_FLOOR_REPAIR_ENABLED: Final[bool] = False
+
+
+def nonnegative_floor_repair_enabled() -> bool:
+    """Whether the apply step may insert a zero floor (read at call time)."""
+    return NONNEGATIVE_FLOOR_REPAIR_ENABLED is True
+
+
+_NONNEGATIVE_FLOOR_SITE = (
+    "axiom_encode/harness/validator_pipeline.py:"
+    "find_nonnegative_amount_reduction_issues"
+)
+_NONNEGATIVE_FLOOR_WHY = (
+    "The floor is demanded by the rule's name and the shape of its formula, "
+    "not by the text. A floor the text does not state is a hand-written rule: "
+    "it changes the result whenever the unfloored amount is negative."
+)
+_NONNEGATIVE_FLOOR_FIX = (
+    "If a sentence of the text states the floor ('but not below zero', 'if "
+    "any', 'if the result is negative, enter 0'), write `max(0, ...)` and "
+    "quote that sentence in a `source` atom of the rule. If no sentence "
+    "states it, leave the amount as the text computes it, negative included."
+)
+CHECK_NONNEGATIVE_FLOOR_TAXABLE_INCOME = declare_check(
+    "convention:nonnegative-floor/taxable-income-demanded",
+    title="Zero floor demanded on taxable income by convention",
+    requires=(
+        "A derived numeric rule named `taxable_income` or `<prefix>_taxable_income` "
+        "floors every result branch at zero."
+    ),
+    why=_NONNEGATIVE_FLOOR_WHY,
+    fix=_NONNEGATIVE_FLOOR_FIX,
+    cause="encoder_output",
+    gate="ci",
+    site=_NONNEGATIVE_FLOOR_SITE,
+)
+CHECK_NONNEGATIVE_FLOOR_AMOUNT_REDUCTION = declare_check(
+    "convention:nonnegative-floor/amount-reduction-demanded",
+    title="Zero floor demanded on a reduced benefit amount by convention",
+    requires=(
+        "A derived numeric rule whose name has an allotment, benefit, credit, "
+        "deduction, allowance, subsidy or phased_in token, and whose result "
+        "subtracts an income-, contribution- or reduction-named term from a "
+        "maximum, wraps that result in `max(0, ...)`."
+    ),
+    why=_NONNEGATIVE_FLOOR_WHY,
+    fix=_NONNEGATIVE_FLOOR_FIX,
+    cause="encoder_output",
+    gate="ci",
+    site=_NONNEGATIVE_FLOOR_SITE,
+)
+CHECK_NONNEGATIVE_FLOOR_INCOME_BASE = declare_check(
+    "convention:nonnegative-floor/income-base-demanded",
+    title="Zero floor demanded on an income base inside min() by convention",
+    requires=(
+        "A derived numeric rule whose name has an allotment, benefit, credit, "
+        "deduction, allowance, subsidy or phased_in token floors each income, "
+        "earnings or wages term inside `min(...)` at zero."
+    ),
+    why=_NONNEGATIVE_FLOOR_WHY,
+    fix=_NONNEGATIVE_FLOOR_FIX,
+    cause="encoder_output",
+    gate="ci",
+    site=_NONNEGATIVE_FLOOR_SITE,
+)
+_NONNEGATIVE_FLOOR_CHECK_MODE_NAMES: Final = {
+    CHECK_NONNEGATIVE_FLOOR_TAXABLE_INCOME.id: "NONNEGATIVE_FLOOR_TAXABLE_INCOME_MODE",
+    CHECK_NONNEGATIVE_FLOOR_AMOUNT_REDUCTION.id: (
+        "NONNEGATIVE_FLOOR_AMOUNT_REDUCTION_MODE"
+    ),
+    CHECK_NONNEGATIVE_FLOOR_INCOME_BASE.id: "NONNEGATIVE_FLOOR_INCOME_BASE_MODE",
+}
+_NONNEGATIVE_FLOOR_MODES: Final = ("off", "report", "refuse")
+
+
+def nonnegative_floor_check_mode(check_id: str) -> str:
+    """The current mode of one convention floor check; a typo raises."""
+    name = _NONNEGATIVE_FLOOR_CHECK_MODE_NAMES.get(check_id)
+    if name is None:
+        raise KeyError(check_id)
+    mode = globals()[name]
+    if not isinstance(mode, str) or mode not in _NONNEGATIVE_FLOOR_MODES:
+        raise ValueError(
+            f"{name} must be one of {_NONNEGATIVE_FLOOR_MODES}, not {mode!r}"
+        )
+    return mode
+
+
+def partition_nonnegative_floor_issues(
+    issues: Iterable[Any],
+) -> tuple[list[Any], list[Any]]:
+    """Split convention floor findings into ``(refused, reported)`` by mode.
+
+    A finding of a check in ``off`` mode is dropped; an issue that is not a
+    finding of these three checks raises, so nothing else is reclassified.
+    """
+    refused: list[Any] = []
+    reported: list[Any] = []
+    for issue in issues:
+        mode = nonnegative_floor_check_mode(getattr(issue, "check", None))
+        if mode == "refuse":
+            refused.append(issue)
+        elif mode == "report":
+            reported.append(issue)
+    return refused, reported
+
+
+def _nonnegative_floor_issue(
+    *,
+    check: Any,
+    name: str,
+    demand: str,
+    rule: Mapping[str, Any],
+    formula: str,
+    source_texts: Mapping[str, str | None] | None,
+) -> ValidationIssue:
+    phrase, stating = rule_zero_floor_statement(rule, source_texts=source_texts)
+    stated = (
+        f"an excerpt of the rule states a floor ({phrase!r})"
+        if phrase is not None
+        else "no excerpt of the rule states a floor"
+    )
+    quoted = "; ".join(f'"{re.sub(r"\s+", " ", text)[:160]}"' for text in stating)
+    return ValidationIssue(
+        f"[{check.id}] {demand} This floor is demanded by convention (the "
+        f"rule's name and formula shape), not by the text; {stated}. "
+        f"Excerpts examined: {quoted or 'none'}.",
+        check=check,
+        subject=IssueSubject(rule=name),
+        expected="a zero floor demanded by convention, not by the text",
+        found=formula,
+        evidence=(
+            f"stating phrase: {phrase}" if phrase is not None else "no stating phrase"
+        ),
+    )
+
+
+def find_nonnegative_amount_reduction_issues(
+    content: str,
+    *,
+    source_texts: Mapping[str, str | None] | None = None,
+) -> list[ValidationIssue]:
+    """Findings of the three convention floor checks, whatever their modes.
+
+    ``source_texts`` maps a corpus citation path to its proof evidence text, as
+    for ``find_source_statement_issues``; ``None`` means no corpus is bound and
+    a non-empty excerpt is not tested for being verbatim.
+    """
     payload = _rulespec_payload(content)
     if payload is None:
         return []
@@ -28487,7 +28666,7 @@ def find_nonnegative_amount_reduction_issues(content: str) -> list[str]:
     if not isinstance(rules, list):
         return []
 
-    issues: list[str] = []
+    issues: list[ValidationIssue] = []
     for rule in rules:
         if not isinstance(rule, dict):
             continue
@@ -28517,10 +28696,20 @@ def find_nonnegative_amount_reduction_issues(content: str) -> list[str]:
             if is_taxable_income:
                 if not _taxable_income_formula_has_zero_floor(formula):
                     issues.append(
-                        "Nonnegative taxable income missing floor: "
-                        f"`{name}` can return a negative amount. Taxable income "
-                        "outputs used for current-law tax calculations must floor "
-                        "the selected branch at zero."
+                        _nonnegative_floor_issue(
+                            check=CHECK_NONNEGATIVE_FLOOR_TAXABLE_INCOME,
+                            name=name,
+                            demand=(
+                                "Nonnegative taxable income missing floor: "
+                                f"`{name}` can return a negative amount. Taxable "
+                                "income outputs used for current-law tax "
+                                "calculations must floor the selected branch at "
+                                "zero."
+                            ),
+                            rule=rule,
+                            formula=formula,
+                            source_texts=source_texts,
+                        )
                     )
                 continue
             result_expressions = _formula_result_expressions(formula)
@@ -28539,20 +28728,41 @@ def find_nonnegative_amount_reduction_issues(content: str) -> list[str]:
                 if not unfloored_income_base_expressions:
                     continue
                 issues.append(
-                    "Nonnegative amount income base missing floor: "
-                    f"`{name}` uses an income, earnings, or wages base inside "
-                    "`min(...)` without flooring that base at zero. Benefit, "
-                    "allotment, credit, deduction, allowance, and subsidy outputs "
-                    "must use `max(0, income)` when a negative income input could "
-                    "otherwise produce a negative amount."
+                    _nonnegative_floor_issue(
+                        check=CHECK_NONNEGATIVE_FLOOR_INCOME_BASE,
+                        name=name,
+                        demand=(
+                            "Nonnegative amount income base missing floor: "
+                            f"`{name}` uses an income, earnings, or wages base "
+                            "inside `min(...)` without flooring that base at "
+                            "zero. Benefit, allotment, credit, deduction, "
+                            "allowance, and subsidy outputs must use "
+                            "`max(0, income)` when a negative income input "
+                            "could otherwise produce a negative amount."
+                        ),
+                        rule=rule,
+                        formula=formula,
+                        source_texts=source_texts,
+                    )
                 )
             else:
                 issues.append(
-                    "Nonnegative amount reduction missing floor: "
-                    f"`{name}` subtracts an income/contribution-style reduction from a "
-                    "maximum amount but does not floor the result at zero. Benefit, "
-                    "allotment, credit, deduction, allowance, and subsidy outputs must "
-                    "use `max(0, ...)` before downstream minimums or eligibility branches."
+                    _nonnegative_floor_issue(
+                        check=CHECK_NONNEGATIVE_FLOOR_AMOUNT_REDUCTION,
+                        name=name,
+                        demand=(
+                            "Nonnegative amount reduction missing floor: "
+                            f"`{name}` subtracts an income/contribution-style "
+                            "reduction from a maximum amount but does not floor "
+                            "the result at zero. Benefit, allotment, credit, "
+                            "deduction, allowance, and subsidy outputs must use "
+                            "`max(0, ...)` before downstream minimums or "
+                            "eligibility branches."
+                        ),
+                        rule=rule,
+                        formula=formula,
+                        source_texts=source_texts,
+                    )
                 )
     return issues
 
@@ -41572,7 +41782,19 @@ class ValidatorPipeline:
         issues.extend(find_formula_date_literal_issues(content))
         issues.extend(find_temporal_value_fact_name_issues(content))
         issues.extend(find_judgment_conditional_formula_issues(content))
-        issues.extend(find_nonnegative_amount_reduction_issues(content))
+        # Convention floor checks: "refuse" findings block, "report" findings
+        # go only to `details["source_statement_report"]` (no verdict change).
+        refused_floor_issues, reported_floor_issues = (
+            partition_nonnegative_floor_issues(
+                find_nonnegative_amount_reduction_issues(
+                    content, source_texts=proof_source_texts
+                )
+            )
+        )
+        issues.extend(refused_floor_issues)
+        statement_report.extend(
+            issue_record(issue, gate="ci") for issue in reported_floor_issues
+        )
         issues.extend(
             find_current_year_final_amount_table_issues(
                 content,
