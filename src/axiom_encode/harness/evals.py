@@ -13778,7 +13778,7 @@ Preferred principal output:
         source_text,
         corpus_citation_path,
         complete_source_unit=require_complete_source_unit,
-        attested_source_sha256=_taiwan_checklist_attested_sha256(workspace),
+        attested_resolved_text_sha256=_taiwan_checklist_attested_sha256(workspace),
     )
     inline_source = f"""
 === BEGIN SOURCE.TXT ===
@@ -15036,7 +15036,12 @@ Subparagraphs requiring action:
 
 
 def _taiwan_checklist_attested_sha256(workspace: EvalWorkspace) -> str | None:
-    """The resolver-attested `source_sha256` of the workspace source, if any."""
+    """The attested digest of the resolved unit text, if any.
+
+    `resolved_text_sha256` is the digest of the unit slice that the prompt and
+    the completeness check read. `source_sha256` is the stored parent body; for
+    a unit sliced out of a larger body the two differ.
+    """
 
     source_metadata = workspace.source_metadata
     if not isinstance(source_metadata, dict):
@@ -15044,7 +15049,7 @@ def _taiwan_checklist_attested_sha256(workspace: EvalWorkspace) -> str | None:
     attestation = source_metadata.get("source_attestation")
     if not isinstance(attestation, dict):
         return None
-    value = attestation.get("source_sha256")
+    value = attestation.get("resolved_text_sha256")
     return value if isinstance(value, str) and value else None
 
 
@@ -15053,7 +15058,7 @@ def _format_taiwan_paragraph_checklist(
     corpus_citation_path: str | None,
     *,
     complete_source_unit: bool,
-    attested_source_sha256: str | None,
+    attested_resolved_text_sha256: str | None,
 ) -> str:
     """List a Taiwanese article's 項 (with their 款 and 目) for the first prompt.
 
@@ -15064,7 +15069,8 @@ def _format_taiwan_paragraph_checklist(
     them, with the exact citation string that `_paths_from_source_reference`
     reads, before the first attempt. It changes no verdict.
 
-    The text is read only when it is byte-equal to the attested body, and it is
+    The text is read only when it is byte-equal to the attested resolved unit
+    text (`resolved_text_sha256`), and it is
     stripped first, as `analyze_complete_source_unit` does, so this reader and
     the check see the same branches.
     """
@@ -15073,11 +15079,13 @@ def _format_taiwan_paragraph_checklist(
         not complete_source_unit
         or not corpus_citation_path
         or corpus_citation_path.split("/", 1)[0] != "tw"
-        or not attested_source_sha256
+        or not attested_resolved_text_sha256
         or hashlib.sha256(source_text.encode("utf-8")).hexdigest()
-        != attested_source_sha256
+        != attested_resolved_text_sha256
     ):
         return ""
+    from axiom_encode.taiwan_article_structure import taiwan_chinese_citation
+
     from .source_completeness import (
         _branch_reason_citation_form,
         _taiwan_branch_citation,
@@ -15109,7 +15117,9 @@ def _format_taiwan_paragraph_checklist(
         ):
             own_text = branch.text[: branches[index + 1].start - branch.start]
         excerpt = _compact_source_excerpt(own_text, limit=60)
-        rows.append(f"{indent}- `{citation}` ({level}): {excerpt}")
+        chinese = taiwan_chinese_citation(unit, branch.path, branch.kind)
+        forms = f"`{citation}` or `{chinese}`" if chinese else f"`{citation}`"
+        rows.append(f"{indent}- {forms} ({level}): {excerpt}")
     top_level = sum(1 for branch in branches if len(branch.path) == 1)
     first = _branch_reason_citation_form(unit, branches[0])
     second = _branch_reason_citation_form(
@@ -15122,16 +15132,16 @@ The source reader numbers this article's unlabelled paragraphs (項) by
 position and reads their 款 and 目. It finds {top_level} top-level branches; each
 款 and 目 is listed under the branch that contains it. As for every
 jurisdiction, each branch below must be covered by EITHER
-  (a) a rule that cites it: copy its exact citation string into that rule's
-      `source:` field (a proof atom whose `source.excerpt` is verbatim text of
-      that branch also covers it), OR
+  (a) a rule that cites it: copy one of its exact citation strings (the path
+      form or the Chinese form) into that rule's `source:` field (a proof atom
+      whose `source.excerpt` is verbatim text of that branch also covers it), OR
   (b) a `module.deferred_outputs` entry whose `reason` names an exact missing
       dependency that the text of that branch itself cites.
 Prefer (a). A rule that relies on several branches lists every full citation
 string in its one `source:` field, separated by commas, for example
-`source: {first}, {second}`. Repeat the unit path for each branch: a bare
-`(3)` after a comma cites nothing, `{unit}(1)(3)` is 第1項第3款 (not 第1項 and
-第3項), and a Chinese citation such as `第1項` is not read as a citation.
+`source: {first}, {second}`. Write each citation in full: a bare `(3)` after a
+comma cites nothing, `{unit}(1)(3)` is 第1項第3款 (not 第1項 and 第3項), and a
+Chinese citation must name this article (`第1項` or `前項` alone is not read).
 `corpus_citation_path` stays `{unit}` in every field that has it.
 
 A definition paragraph (…所稱…，指…) and a delegation paragraph (…由…定之。 or

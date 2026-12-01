@@ -116,6 +116,7 @@ from axiom_encode.taiwan_article_structure import (
     TAIWAN_LEVEL_KINDS,
     TAIWAN_LEVEL_NAMES,
     taiwan_article_branches,
+    taiwan_article_citations,
 )
 
 from .physical_allowance_conditions import read_physical_allowance_condition
@@ -8988,6 +8989,7 @@ def _rule_coverage(
         paths = _paths_from_source_reference(
             str(rule.get("source") or ""),
             corpus_citation_path=corpus_citation_path,
+            branches=branches,
             # Only a principal output encodes every branch its citation
             # lists; a parameter citing `(c)(3)(vi)-(vii)` for an age of 18
             # does not encode those deeming exemptions.
@@ -9386,14 +9388,24 @@ def _paths_from_source_reference(
     *,
     corpus_citation_path: str,
     list_continuations: bool = False,
+    branches: Sequence[SourceStructureBranch] | None = None,
 ) -> set[tuple[str, ...]]:
     value = source.strip()
+    # A `tw/...` unit also reads its own Chinese-form citations
+    # (`第10條之1第3項`), but only of branches the reader found.
+    taiwan_paths = (
+        _taiwan_cited_branch_paths(
+            value, corpus_citation_path=corpus_citation_path, branches=branches
+        )
+        if branches is not None
+        else set()
+    )
     if not value or not _source_reference_targets_authoritative_unit(
         value,
         corpus_citation_path=corpus_citation_path,
     ):
-        return set()
-    paths: set[tuple[str, ...]] = set()
+        return taiwan_paths
+    paths: set[tuple[str, ...]] = set(taiwan_paths)
     us_source = (
         list_continuations
         and _US_CORPUS_CITATION_PATH.match(corpus_citation_path) is not None
@@ -9486,6 +9498,48 @@ def _paths_from_source_reference(
     if not paths:
         paths.add(())
     return paths
+
+
+def _taiwan_cited_branches(
+    text: str,
+    *,
+    corpus_citation_path: str,
+    branches: Sequence[SourceStructureBranch],
+) -> tuple[tuple[tuple[str, ...], int, int], ...]:
+    """Branches of a `tw/...` unit that `text` cites in Chinese form.
+
+    Each Chinese citation (`taiwan_article_citations`) must name this unit's
+    own article, and the path it spells must be a branch the reader found at
+    the cited level: `第10條之1第2款` names 款 2 only in an article with one
+    項, whose 款 are its top level. Returns `(path, start, end)` per match.
+    """
+
+    if not _is_taiwan_citation_path(corpus_citation_path):
+        return ()
+    kinds = {branch.path: branch.kind for branch in branches if branch.path}
+    if not kinds:
+        return ()
+    cited: list[tuple[tuple[str, ...], int, int]] = []
+    for citation in taiwan_article_citations(text, corpus_citation_path):
+        path = tuple(str(number) for number in citation.numbers)
+        kind = TAIWAN_LEVEL_KINDS[TAIWAN_LEVEL_NAMES.index(citation.levels[-1])]
+        if kinds.get(path) == kind:
+            cited.append((path, citation.start, citation.end))
+    return tuple(cited)
+
+
+def _taiwan_cited_branch_paths(
+    text: str,
+    *,
+    corpus_citation_path: str,
+    branches: Sequence[SourceStructureBranch],
+) -> set[tuple[str, ...]]:
+    return {
+        path
+        for path, _start, _end in _taiwan_cited_branches(
+            text, corpus_citation_path=corpus_citation_path, branches=branches
+        )
+    }
 
 
 _US_CODE_TITLE_BEFORE_SECTION_SIGN = re.compile(
@@ -10181,6 +10235,7 @@ def _deferred_coverage(
                     corpus_citation_path=corpus_citation_path,
                     path=branch.path,
                     strict_terminal=True,
+                    taiwan_branches=branches,
                 )
             }
             most_specific_cited_branches = {
@@ -16909,8 +16964,13 @@ def _reason_cites_exact_current_statute_branch(
     strict_terminal: bool = False,
     citation_must_end: bool = False,
     citation_must_start: bool = False,
+    taiwan_branches: Sequence[SourceStructureBranch] | None = None,
 ) -> bool:
-    """Bind a runtime-gap reason to one complete current-source branch."""
+    """Bind a runtime-gap reason to one complete current-source branch.
+
+    With ``taiwan_branches``, a `tw/...` unit also reads its own Chinese-form
+    citation (`第10條之1第9項`) of exactly ``path``.
+    """
 
     dash_pattern = (
         "[-\\u2010\\u2011\\u2012\\u2013\\u2014\\u2015\\u2212\\ufe58\\ufe63\\uff0d]"
@@ -16972,6 +17032,18 @@ def _reason_cites_exact_current_statute_branch(
     )
     if canonical_pattern.search(reason):
         return True
+    if taiwan_branches is not None:
+        for cited_path, start, end in _taiwan_cited_branches(
+            reason,
+            corpus_citation_path=corpus_citation_path,
+            branches=taiwan_branches,
+        ):
+            if (
+                cited_path == path
+                and not (citation_must_start and reason[:start].strip())
+                and not (citation_must_end and reason[end:].strip())
+            ):
+                return True
 
     citation_parts = [
         part for part in corpus_citation_path.strip("/").split("/") if part
@@ -22172,6 +22244,7 @@ def _rule_cited_source_paths(
     paths = _paths_from_source_reference(
         source,
         corpus_citation_path=corpus_citation_path,
+        branches=branches,
     )
     if paths:
         return paths

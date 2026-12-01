@@ -175,3 +175,117 @@ def taiwan_article_branches(source_text: str) -> tuple[TaiwanArticleBranch, ...]
             )
         )
     return tuple(branches)
+
+
+# --- Chinese citations of this article's own branches ------------------------
+
+_CITATION_NUMBER = r"(?:[0-9０-９]{1,3}|[一二三四五六七八九十百零〇]{1,7})"
+_CITATION_SPACE = r"[ \t　]{0,3}"
+# 第N條(之M)? then 第K項, 第J款 and 第I目, each optional, in that order. The
+# whole run is read as one citation, so `第10條之1第1項第2款` names 款 2 of
+# 項 1, never 項 1 alone.
+_TAIWAN_CITATION = re.compile(
+    rf"第{_CITATION_SPACE}(?P<article>{_CITATION_NUMBER}){_CITATION_SPACE}條"
+    rf"(?:{_CITATION_SPACE}之{_CITATION_SPACE}(?P<sub>{_CITATION_NUMBER}))?"
+    rf"(?:{_CITATION_SPACE}第{_CITATION_SPACE}(?P<paragraph>{_CITATION_NUMBER})"
+    rf"{_CITATION_SPACE}項)?"
+    rf"(?:{_CITATION_SPACE}第{_CITATION_SPACE}(?P<subparagraph>{_CITATION_NUMBER})"
+    rf"{_CITATION_SPACE}款)?"
+    rf"(?:{_CITATION_SPACE}第{_CITATION_SPACE}(?P<item>{_CITATION_NUMBER})"
+    rf"{_CITATION_SPACE}目)?"
+)
+_UNIT_ARTICLE = re.compile(r"(?P<article>[1-9]\d{0,3})(?:-(?P<sub>[1-9]\d{0,2}))?")
+
+
+def _citation_number(text: str) -> int | None:
+    if text[0] in "0123456789０１２３４５６７８９":
+        value = int(text)  # int() reads full-width digits too
+        return value if value and not text.startswith(("0", "０")) else None
+    return chinese_label_number(text)
+
+
+def taiwan_unit_article(corpus_citation_path: str) -> tuple[int, int | None] | None:
+    """The article a `tw/...` unit path names: `10-1` is 第10條之1."""
+
+    match = _UNIT_ARTICLE.fullmatch(corpus_citation_path.rstrip("/").rsplit("/", 1)[-1])
+    if match is None:
+        return None
+    sub = match.group("sub")
+    return int(match.group("article")), int(sub) if sub else None
+
+
+@dataclass(frozen=True)
+class TaiwanCitation:
+    """One `第N條…` citation of the unit's own article.
+
+    `levels` names the cited levels in order (`("項", "款")`); `numbers` holds
+    their numbers. A citation that names the article only, skips a level
+    (第N條第K項第I目) or names another article is not returned.
+    """
+
+    levels: tuple[str, ...]
+    numbers: tuple[int, ...]
+    start: int
+    end: int
+
+
+_ALLOWED_LEVELS = frozenset(
+    {("項",), ("項", "款"), ("項", "款", "目"), ("款",), ("款", "目")}
+)
+
+
+def taiwan_article_citations(
+    text: str, corpus_citation_path: str
+) -> tuple[TaiwanCitation, ...]:
+    """Chinese-form citations in `text` of the article `corpus_citation_path`."""
+
+    article = taiwan_unit_article(corpus_citation_path)
+    if article is None:
+        return ()
+    citations: list[TaiwanCitation] = []
+    for match in _TAIWAN_CITATION.finditer(text):
+        cited_article = _citation_number(match.group("article"))
+        cited_sub = _citation_number(match.group("sub")) if match.group("sub") else None
+        if (cited_article, cited_sub) != article:
+            continue
+        levels: list[str] = []
+        numbers: list[int] = []
+        for group, level in (
+            ("paragraph", "項"),
+            ("subparagraph", "款"),
+            ("item", "目"),
+        ):
+            raw = match.group(group)
+            if raw is None:
+                continue
+            number = _citation_number(raw)
+            if number is None:
+                break
+            levels.append(level)
+            numbers.append(number)
+        else:
+            if tuple(levels) in _ALLOWED_LEVELS:
+                citations.append(
+                    TaiwanCitation(
+                        tuple(levels), tuple(numbers), match.start(), match.end()
+                    )
+                )
+    return tuple(citations)
+
+
+def taiwan_chinese_citation(
+    corpus_citation_path: str, path: tuple[str, ...], kind: str
+) -> str | None:
+    """Render `第10條之1第1項第2款` for a branch, or None without an article."""
+
+    article = taiwan_unit_article(corpus_citation_path)
+    if article is None or kind not in TAIWAN_LEVEL_KINDS:
+        return None
+    depth = TAIWAN_LEVEL_KINDS.index(kind) + 1
+    if not path or len(path) > depth:
+        return None
+    levels = TAIWAN_LEVEL_NAMES[depth - len(path) : depth]
+    head = f"第{article[0]}條" + (f"之{article[1]}" if article[1] else "")
+    return head + "".join(
+        f"第{number}{level}" for number, level in zip(path, levels, strict=True)
+    )

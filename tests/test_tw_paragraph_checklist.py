@@ -47,14 +47,17 @@ def _prompt(
     citation: str = UNIT,
     complete: bool = True,
     attested: str | None = "match",
+    parent_body_sha256: str | None = None,
 ) -> str:
     source_file = tmp_path / "source.txt"
     source_file.write_text(source_text)
     attestation: dict[str, object] = {"requested_corpus_citation_path": citation}
     if attested == "match":
-        attestation["source_sha256"] = _sha(source_text)
+        attestation["resolved_text_sha256"] = _sha(source_text)
     elif attested is not None:
-        attestation["source_sha256"] = attested
+        attestation["resolved_text_sha256"] = attested
+    if parent_body_sha256 is not None:
+        attestation["source_sha256"] = parent_body_sha256
     workspace = EvalWorkspace(
         root=tmp_path,
         source_text_file=source_file,
@@ -88,15 +91,15 @@ def test_a_multi_paragraph_tw_unit_gets_the_checklist(tmp_path):
     assert "It finds 3 top-level branches" in checklist
     rows = [line for line in checklist.splitlines() if line.lstrip().startswith("- `")]
     assert rows == [
-        "  - `tw/statute/j0040051/10-1(1)` (第1項): "
+        "  - `tw/statute/j0040051/10-1(1)` or `第10條之1第1項` (第1項): "
         "公司投資於智慧機械之支出，得選擇以下列方式之一抵減應納營利事業所得稅額：",
-        "    - `tw/statute/j0040051/10-1(1)(1)` (第1項第1款): "
+        "    - `tw/statute/j0040051/10-1(1)(1)` or `第10條之1第1項第1款` (第1項第1款): "
         "一、於支出金額百分之五限度內，抵減當年度應納營利事業所得稅額。",
-        "    - `tw/statute/j0040051/10-1(1)(2)` (第1項第2款): "
+        "    - `tw/statute/j0040051/10-1(1)(2)` or `第10條之1第1項第2款` (第1項第2款): "
         "二、於支出金額百分之三限度內，自當年度起三年內抵減各年度應納營利事業所得稅額。",
-        "  - `tw/statute/j0040051/10-1(2)` (第2項): "
+        "  - `tw/statute/j0040051/10-1(2)` or `第10條之1第2項` (第2項): "
         "第一項所稱智慧機械，指運用機器人或積層製造之智慧技術元素。",
-        "  - `tw/statute/j0040051/10-1(3)` (第3項): "
+        "  - `tw/statute/j0040051/10-1(3)` or `第10條之1第3項` (第3項): "
         "前二項投資抵減之申請程序之辦法，由中央主管機關會同財政部定之。",
     ]
     assert (
@@ -109,23 +112,35 @@ def test_a_multi_paragraph_tw_unit_gets_the_checklist(tmp_path):
 def test_listed_citations_round_trip_through_the_validator_reader(tmp_path):
     checklist = _checklist(_prompt(tmp_path))
     branches = sc.recognize_source_structure(SOURCE, corpus_citation_path=UNIT)
-    listed = re.findall(r"- `([^`]+)` \(", checklist)
+    listed = re.findall(r"- `([^`]+)` or `([^`]+)` \(", checklist)
 
     assert len(listed) == len(branches)
-    for citation, branch in zip(listed, branches, strict=True):
-        assert sc._paths_from_source_reference(citation, corpus_citation_path=UNIT) == {
-            branch.path
-        }
+    for forms, branch in zip(listed, branches, strict=True):
+        for citation in forms:
+            assert sc._paths_from_source_reference(
+                citation, corpus_citation_path=UNIT, branches=branches
+            ) == {branch.path}
     # The several-branch example covers each branch it lists.
     example = re.search(r"`source: ([^`]+)`", checklist).group(1)
     assert sc._paths_from_source_reference(
         example, corpus_citation_path=UNIT, list_continuations=True
     ) == {("1",), ("2",)}
     # The forms the checklist warns against do not cite paragraph 2.
-    for wrong in (f"{UNIT}(1), (2)", "第10條之1第2項"):
+    for wrong in (f"{UNIT}(1), (2)", "第2項", "前項", "第10條第2項"):
         assert ("2",) not in sc._paths_from_source_reference(
-            wrong, corpus_citation_path=UNIT, list_continuations=True
+            wrong, corpus_citation_path=UNIT, list_continuations=True, branches=branches
         )
+
+
+def test_the_resolved_text_digest_gates_the_checklist(tmp_path):
+    # A unit sliced from a larger body: the parent digest differs from the
+    # digest of the resolved unit text, which is the one compared.
+    parent = _sha("parent body " + SOURCE)
+    sliced = _prompt(tmp_path, parent_body_sha256=parent)
+    assert CHECKLIST_OPENING in sliced
+
+    parent_only = _prompt(tmp_path, attested=None, parent_body_sha256=_sha(SOURCE))
+    assert CHECKLIST_OPENING not in parent_only
 
 
 @pytest.mark.parametrize(
@@ -167,15 +182,21 @@ def test_the_checklist_reads_the_stripped_body(tmp_path):
     checklist = _checklist(_prompt(tmp_path, source_text=padded))
 
     assert "It finds 3 top-level branches" in checklist
-    assert "`tw/statute/j0040051/10-1(3)` (第3項)" in checklist
+    assert "`tw/statute/j0040051/10-1(3)` or `第10條之1第3項` (第3項)" in checklist
 
 
 def test_a_one_paragraph_article_lists_its_subparagraphs(tmp_path):
     source = "有下列情形之一者，不適用之：\n一、甲。\n二、乙。"
     checklist = _checklist(_prompt(tmp_path, source_text=source))
 
-    assert "  - `tw/statute/j0040051/10-1(1)` (第1款): 一、甲。" in checklist
-    assert "  - `tw/statute/j0040051/10-1(2)` (第2款): 二、乙。" in checklist
+    assert (
+        "  - `tw/statute/j0040051/10-1(1)` or `第10條之1第1款` (第1款): 一、甲。"
+        in checklist
+    )
+    assert (
+        "  - `tw/statute/j0040051/10-1(2)` or `第10條之1第2款` (第2款): 二、乙。"
+        in checklist
+    )
 
 
 # --- The instruction is satisfiable -----------------------------------------
@@ -255,7 +276,7 @@ def _structure_findings(module: str) -> list[str]:
     ]
 
 
-def test_chinese_citations_leave_the_paragraphs_uncovered():
+def test_chinese_citations_cover_the_paragraphs_they_name():
     module = _MODULE.format(
         rate_source="第10條之1第1項第1款",
         three_year_source="第10條之1第1項第2款",
@@ -266,8 +287,34 @@ def test_chinese_citations_leave_the_paragraphs_uncovered():
 
     findings = _structure_findings(module)
 
+    # Only the delegation paragraph, which no rule cites, remains.
+    assert len(findings) == 1
+    assert "10-1(3) [第3項]" in findings[0]
+
+
+def test_chinese_citations_of_another_article_cover_nothing():
+    module = _MODULE.format(
+        rate_source="第10條第1項第1款",
+        three_year_source="第10條之2第1項第2款",
+        definition_source="第9條之1第2項",
+        credit_source="第1項",
+    )
+
+    findings = _structure_findings(module)
+
     assert any("10-1(2) [第2項]" in finding for finding in findings)
-    assert any("10-1(3) [第3項]" in finding for finding in findings)
+    assert any("10-1(1)(1) [第1項第1款]" in finding for finding in findings)
+
+
+def test_chinese_citations_alone_can_cover_every_paragraph():
+    module = _MODULE.format(
+        rate_source="第10條之1第1項第1款、第10條之1第3項",
+        three_year_source="第10條之1第1項第2款",
+        definition_source="第10條之1第2項",
+        credit_source="第10條之1第1項；第十條之一第二項",
+    )
+
+    assert _structure_findings(module) == []
 
 
 def test_citations_in_the_checklist_form_cover_every_paragraph():

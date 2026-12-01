@@ -474,3 +474,132 @@ def test_one_very_long_line_and_long_label_runs_stay_fast():
         ("3",),
     ]
     assert time.perf_counter() - started < 5
+
+
+# --- Chinese-form citations of the unit's own branches ----------------------
+
+SINGLE_PARAGRAPH = "有下列情形之一者，不適用之：\n一、甲。\n二、乙。"
+
+
+def _cited(text: str, *, citation: str = STATUTE, source: str = ARTICLE_10_1):
+    branches = sc.recognize_source_structure(source, corpus_citation_path=citation)
+    return sc._paths_from_source_reference(
+        text, corpus_citation_path=citation, branches=branches
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "paths"),
+    [
+        ("第10條之1第3項", {("3",)}),
+        ("第十條之一第三項", {("3",)}),
+        ("第10條之一第1項", {("1",)}),
+        ("第１０條之１第２項", {("2",)}),
+        ("第10條　之1　第1項　第2款", {("1", "2")}),
+        ("第 10 條之 1 第 4 項", {("4",)}),
+        ("依第10條之1第4項規定之辦法辦理", {("4",)}),
+        ("第10條之1第1項第1款、第10條之1第3項", {("1", "1"), ("3",)}),
+        ("tw/statute/j0040051/10-1(2), 第10條之1第3項", {("2",), ("3",)}),
+        ("第10條之1第1項本文、第1款及第2款", {("1",)}),
+    ],
+)
+def test_chinese_citations_of_this_article_are_read(text, paths):
+    assert _cited(text) == paths
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "第10條第3項",  # 之 missing: another article
+        "第10條之2第3項",  # 之 mismatch
+        "第9條之1第3項",  # article mismatch
+        "第3項",  # no article: relative forms are not read
+        "前項",
+        "第10條之1",  # names no branch
+        "第10條之1第9項",  # no such branch
+        "第10條之1第2款",  # several 項: a 款 needs its 項
+        "第10條之1第1項第1目",  # skips the 款
+        "第10條之1第01項",  # leading zero
+        "第10條之1第十十項",  # outside the numeral grammar
+        "10-1(3)",
+    ],
+)
+def test_other_citations_are_not_read(text):
+    assert _cited(text) == set()
+
+
+def test_a_one_paragraph_article_reads_its_subparagraph_citations():
+    unit = "tw/statute/j0040051/5"
+
+    assert _cited("第5條第2款", citation=unit, source=SINGLE_PARAGRAPH) == {("2",)}
+    # Its only 項 has no branch; 第5條第2項 names nothing here.
+    assert _cited("第5條第2項", citation=unit, source=SINGLE_PARAGRAPH) == set()
+    assert _cited("第5條之1第2款", citation=unit, source=SINGLE_PARAGRAPH) == set()
+
+
+def test_an_underivable_unit_article_reads_nothing():
+    unit = "tw/statute/j0040051/article-ten"
+
+    assert _cited("第10條之1第3項", citation=unit) == set()
+
+
+def test_chinese_citations_are_tw_only():
+    branches = sc.recognize_source_structure(ARTICLE_10_1, corpus_citation_path=STATUTE)
+    for citation in ("us/statute/26/10-1", "de/statutes/estg/10-1", "uk/a/10-1"):
+        assert (
+            sc._paths_from_source_reference(
+                "第10條之1第3項", corpus_citation_path=citation, branches=branches
+            )
+            == set()
+        )
+        for text in ("(a)(1) rule", f"{citation}(a)", "第10條之1第3項 (a)"):
+            assert sc._paths_from_source_reference(
+                text, corpus_citation_path=citation, branches=branches
+            ) == sc._paths_from_source_reference(text, corpus_citation_path=citation)
+
+
+def test_a_reason_binds_a_chinese_citation_of_exactly_that_branch():
+    branches = sc.recognize_source_structure(ARTICLE_10_1, corpus_citation_path=STATUTE)
+
+    def cites(reason, path, **kwargs):
+        return sc._reason_cites_exact_current_statute_branch(
+            reason,
+            corpus_citation_path=STATUTE,
+            path=path,
+            strict_terminal=True,
+            **kwargs,
+        )
+
+    reason = "第10條之1第4項 delegates the procedure to an implementing regulation."
+    assert cites(reason, ("4",), taiwan_branches=branches)
+    assert not cites(reason, ("4",))  # without the unit's branches: not read
+    assert not cites(reason, ("3",), taiwan_branches=branches)
+    assert not cites("第10條之1第1項第2款", ("1",), taiwan_branches=branches)
+    assert cites(
+        "第10條之1第4項", ("4",), taiwan_branches=branches, citation_must_start=True
+    )
+    assert not cites(
+        "See 第10條之1第4項", ("4",), taiwan_branches=branches, citation_must_start=True
+    )
+    assert not cites(
+        "第10條之1第4項 is cited",
+        ("4",),
+        taiwan_branches=branches,
+        citation_must_end=True,
+    )
+
+
+def test_hostile_citation_text_is_read_in_linear_time():
+    branches = sc.recognize_source_structure(ARTICLE_10_1, corpus_citation_path=STATUTE)
+    texts = [
+        "第10條之1第" * 50_000,
+        "第" + "一" * 200_000 + "條",
+        "第10條之1第1項" * 20_000,
+        ("第 　" * 3 + "10") * 30_000,
+    ]
+    started = time.perf_counter()
+    for text in texts:
+        sc._paths_from_source_reference(
+            text, corpus_citation_path=STATUTE, branches=branches
+        )
+    assert time.perf_counter() - started < 5
