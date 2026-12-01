@@ -42,7 +42,6 @@ from dataclasses import replace as dataclass_replace
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from difflib import SequenceMatcher
-from itertools import groupby
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Callable, Iterable, Iterator, Mapping, Optional, Sequence
@@ -2721,141 +2720,6 @@ _MONTH_NAME_DAY_PATTERN = re.compile(
 )
 _MONTH_DAY_OF_MONTH_PATTERN = re.compile(
     r"\b\d{1,2}(?:st|nd|rd|th)\s+day\s+of\s+(?:a|the)\s+month\b",
-    re.IGNORECASE,
-)
-# Belgian legal French and Dutch write the percent sign out ("28 pour cent",
-# "2,5 pourcents", "9 procent") or abbreviate it ("60 pct."), and German
-# statutes abbreviate "vom Hundert" ("15 v. H."). Only Belgian sources (the
-# be-BE profile) read the Belgian words, and only Belgian and German sources
-# read "v. H.": every other source keeps main's markers, since "28 pct." may
-# name a police precinct there and "pour cent" is no English.
-#
-# "pour cent" (also "pourcent", "pour-cent", "pourcents") may also count a
-# hundred of something ("2 pour cent kilogrammes" is two per hundred
-# kilograms), so it is a percent only where no count can follow:
-# - before the end of the text, ";", ")", "]", "|" or a full stop;
-# - before more rates after ",", "et", "ou" or "à", each marked "pour cent",
-#   "%", "p.c." or "procent", when the last marker closes by these rules
-#   ("5 pour cent, 10 pour cent et 15 % du montant"); a count at the end
-#   makes counts of the whole list, whatever its markers ("2 pour cent et 3
-#   pour cent kilogrammes", "2 pour cent et 3 p.c. kilogrammes");
-# - before a soft closer (",", ":", "»", "”", or a quotation mark set against
-#   "cent") or one of the phrases below, unless a figure, a number word,
-#   "quelques", "plusieurs" or "demi" (behind "et" or "ou" too) or an opening
-#   mark comes next ("2 pour cent, deux cents kilogrammes", "2 pour cent de
-#   quelques kilogrammes", "2 pour cent, et demi").
-# The phrases: "de", "du", "des", "d'"; "l'an", "l'année"; "par"; "pour" or
-# "sur" before a determiner or the end of the text; "au moins", "au plus",
-# "au maximum", "au minimum", "au total"; "maximum", "minimum", "environ";
-# "jusqu'à", "jusqu'au", "jusqu'aux"; "à compter", "à partir", "à
-# concurrence"; "est", "sont", "sera", "seront", "serait", "seraient",
-# "était", "étaient"; and "respectivement", "annuellement", "mensuellement".
-# So "28 pour cent du montant", "5 pour cent l'an", "5 pour cent, à compter
-# du" and "20 pour cent pour chaque enfant" are rates, while "2 pour cent et
-# quelques kilogrammes", "5 pour cent mille habitants", "2 pour cent (100)
-# kilogrammes" and '2 pour cent "kilogrammes"' are not. The rules drop real
-# rates with them ("5 pour cent applicable aux revenus", "5 pour cent de
-# 1000 euros", "5 pour cent, 200 euros", "5 pour cent en tout", "5 pour cent
-# — ", "2 pour cent et 3 p.c. de 200 euros", and "2 pour cent et 3 p.c. Le
-# taux", where the abbreviation's full stop ends the sentence); main grounds
-# none of them either. "pour mille" is per mille and never
-# matches. "pct" and "v. H." match in their own case only: "28 PCT
-# applications" and Dutch "v.h." (formerly) are no rates.
-_FRENCH_COUNT_AFTER_POUR_CENT_BODY = (
-    r"(?:(?:et|ou)\s+)?"
-    r"(?:\d|(?:(?<!['’])une?|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|"
-    r"onze|douze|treize|quatorze|quinze|seize|vingts?|trente|quarante|"
-    r"cinquante|soixante|septante|octante|huitante|nonante|cents?|milles?|"
-    r"millions?|milliards?|dizaines?|douzaines?|vingtaines?|trentaines?|"
-    r"quarantaines?|cinquantaines?|soixantaines?|centaines?|milliers?|"
-    r"quelques|plusieurs|demie?s?)\b|[(\[«“\"'‘-])"
-)
-_FRENCH_DETERMINER_AFTER_POUR_CENT_BODY = (
-    r"(?:(?:le|la|les|leurs?|ce|cet|cette|ces|son|sa|ses|chaque|toute?s?)"
-    r"(?![\w'’-])|l['’])"
-)
-_FRENCH_PHRASE_AFTER_POUR_CENT_BODY = (
-    r"(?:(?:"
-    r"de|du|des|par|maximum|minimum|environ|"
-    r"est|sont|sera|seront|serait|seraient|était|étaient|"
-    r"respectivement|annuellement|mensuellement|"
-    r"l['’](?:an|année)|"
-    r"au\s+(?:moins|plus|maximum|minimum|total)|"
-    r"jusqu['’](?:à|au|aux)|"
-    r"à\s+(?:compter|partir|concurrence)"
-    r")(?![\w'’-])|d['’]|(?:pour|sur)(?=\s*\Z)|"
-    rf"(?:pour|sur)\s+{_FRENCH_DETERMINER_AFTER_POUR_CENT_BODY})"
-)
-_POUR_CENT_WORD_BODY = r"pour[ \t-]*cents?\b"
-# What closes "pour cent" short of a list: a hard closer, or a soft closer or
-# phrase that no count follows.
-_POUR_CENT_CLOSING_BODY = (
-    r"\s*(?:\Z|;|\.(?!\S)|[|)\]])|"
-    r"(?:\s*[,:»”]|[\"'’](?!\w)|"
-    rf"\s*{_FRENCH_PHRASE_AFTER_POUR_CENT_BODY})"
-    rf"(?!\s*{_FRENCH_COUNT_AFTER_POUR_CENT_BODY})"
-)
-# The next figure of a list of rates: ",", "et", "ou" or "à", then a figure,
-# which dots or no-break spaces may group.
-_FRENCH_RATE_LIST_MEMBER_BODY = (
-    r"\s*(?:,|(?:et|ou|à)(?!\w))\s*"
-    r"\d+(?:[.,\u00a0\u202f]\d+)*[ \t\u00a0\u202f]*"
-)
-# The marker on a later figure of a list of rates: "%", "p.c.",
-# "procent(en)", "procentpunt(en)" or "pour cent".
-_FRENCH_RATE_LIST_MARKER_BODY = (
-    rf"(?:%|p\.[ \t]?c\.|procent(?:en|punt(?:en)?)?\b|{_POUR_CENT_WORD_BODY})"
-)
-# The rest of a list of rates after "pour cent": more marked figures, the
-# last marker closing as "pour cent" does, whichever marker it is. So a count
-# at the end leaves the list's "pour cent" unread whatever marks its last
-# figure ("2 pour cent et 3 p.c. kilogrammes", "2 pour cent et 3 %
-# kilogrammes").
-_FRENCH_RATE_LIST_AFTER_POUR_CENT_BODY = (
-    rf"(?:{_FRENCH_RATE_LIST_MEMBER_BODY}{_FRENCH_RATE_LIST_MARKER_BODY})*"
-    rf"{_FRENCH_RATE_LIST_MEMBER_BODY}{_FRENCH_RATE_LIST_MARKER_BODY}"
-    rf"(?:{_POUR_CENT_CLOSING_BODY})"
-)
-# The Belgian words that spell a percent out: "pour cent" where it closes or
-# opens a list of rates, and Dutch "procent(en)" and "procentpunt(en)".
-_BELGIAN_PERCENT_SPELLED_BODY = (
-    rf"\b{_POUR_CENT_WORD_BODY}"
-    rf"(?={_POUR_CENT_CLOSING_BODY}|{_FRENCH_RATE_LIST_AFTER_POUR_CENT_BODY})|"
-    r"\bprocent(?:en|punt(?:en)?)?\b"
-)
-_BELGIAN_PERCENT_WORD_BODY = rf"{_BELGIAN_PERCENT_SPELLED_BODY}|\b(?-i:pct)\b\.?"
-_GERMAN_VOM_HUNDERT_ABBREVIATION_BODY = r"\b(?-i:v\.[ \t]?H\.)"
-# Main's markers that make the figure right before them a rate, which every
-# source reads.
-_RATE_MARKER_AFTER_FIGURE_BODY = (
-    r"%|"
-    r"\bp\.?[ \t]*c\.?\b|"
-    r"\bpercent\b|"
-    r"\bper[ \t-]+cent(?:um)?\b|"
-    r"\bProzent\b|"
-    r"\b(?:Beitragssatz|Prozent)punkt(?:e|en|es|s)?\b|"
-    r"\bvom[ \t]+Hundert\b"
-)
-# The word right before a figure that Belgian texts restate in parentheses
-# ahead of their own rate marker: a French, Dutch or German preposition or
-# copula ("pour (75) pour cent", "tarief van (9) procent", "Satz von (15)
-# Prozent", "taux de (101) %"). The word starts the text or follows a space,
-# an apostrophe or a mark typed for one ("jusqu'à (17) pour cent",
-# "jusqu´à", "jusqu`à", "jusquʼà", "jusqu′à") or an opening bracket or quote,
-# so the end of a URL ("https://example.be/de (17) pour cent", "example.de
-# (17) %") is no lead-in. After any other word a whole or dotted figure in
-# parentheses restates no rate, and a label-shaped one stays the label it
-# looks like, as on main: after a structural word ("article 5 bis (2) pour
-# cent", "Item (117) Percent"), a spelled number ("vingt-huit (28) pour
-# cent", "l'article six (112) procent") or a figure ("5 (2) pour cent"). The
-# label cleaner and the parenthesized reader both read it.
-_RATE_RESTATEMENT_PREPOSITION_PATTERN = re.compile(
-    r"(?<![^\s'’\u02bc\u00b4`\u2032(\[«“„\"‘])(?:"
-    r"pour|de|du|des|à|sur|soit|est|sont|sera|seront|était|étaient|"
-    r"environ|moins|que|"
-    r"van|tot|met|op|voor|dan|bij|zijn|bedraagt|bedragen|"
-    r"von|zu|um|auf|mit|über|unter|als|beträgt|betragen|je"
-    r")[ \t\u00a0\u202f]\Z",
     re.IGNORECASE,
 )
 _STRUCTURAL_SOURCE_SUBDIVISION_MARKER_PATTERN = re.compile(
@@ -8920,251 +8784,18 @@ _PERCENT_MARKER_AFTER_NUMBER_WRAP_PATTERN = re.compile(
     _WRAP_SPACE_FRAGMENT + r"*(?:%|\bp\.?\s*c\.?\b)",
     re.IGNORECASE,
 )
-# The marker after a figure in the range and decimal-comma readers.
-_FIGURE_RATE_MARKER_BODY = r"(?:%|\bp\.?\s*c\.?\b|\b(?:percent|per\s*cent(?:um)?)\b)"
-# A Belgian source's range and decimal-comma readers take its own words too:
-# "entre 10 et 20 pour cent" and "van 10 tot 20 procent" are two rates each,
-# as "10 to 20 percent" is.
-_BELGIAN_FIGURE_RATE_MARKER_BODY = (
-    r"(?:%|\bp\.?\s*c\.?\b|\b(?:percent|per\s*cent(?:um)?)\b|"
-    r"\bProzent\b|\bvom\s+Hundert\b|"
-    rf"{_BELGIAN_PERCENT_WORD_BODY}|{_GERMAN_VOM_HUNDERT_ABBREVIATION_BODY})"
-)
-# Cleaning may blank what follows "pour cent" (a label, a dotted figure, a
-# figure at the start of a line, a date), and "pour cent" then seems to close
-# where the source keeps it open. So the range and decimal-comma readers find
-# a Belgian marker in the cleaned text with "pour cent" bare, then judge the
-# whole marker, closing rule and all, in the source, as the after-figure
-# reader does.
-_BELGIAN_FIGURE_RATE_MARKER_WORD_BODY = (
-    rf"(?:\b{_POUR_CENT_WORD_BODY}|{_BELGIAN_FIGURE_RATE_MARKER_BODY})"
-)
-_BELGIAN_FIGURE_RATE_MARKER_AFTER_PATTERN = re.compile(
-    rf"\s*{_BELGIAN_FIGURE_RATE_MARKER_BODY}",
-    re.IGNORECASE,
-)
 _LOCAL_RATE_CONTEXT_AFTER_NUMBER_PATTERN = re.compile(
-    rf"[ \t]*(?:{_RATE_MARKER_AFTER_FIGURE_BODY})",
-    re.IGNORECASE,
-)
-# German and Belgian typography set a no-break space before the marker
-# ("28\u00a0%", "28\u202fProzent"). German sources read "v. H." too, and
-# Belgian sources their own words as well.
-_LOCALE_LOCAL_RATE_CONTEXT_AFTER_NUMBER_PATTERNS = {
-    "de-DE": re.compile(
-        rf"[ \t\u00a0\u202f]*(?:{_RATE_MARKER_AFTER_FIGURE_BODY}|"
-        rf"{_GERMAN_VOM_HUNDERT_ABBREVIATION_BODY})",
-        re.IGNORECASE,
-    ),
-    "be-BE": re.compile(
-        rf"[ \t\u00a0\u202f]*(?:{_RATE_MARKER_AFTER_FIGURE_BODY}|"
-        rf"{_BELGIAN_PERCENT_WORD_BODY}|{_GERMAN_VOM_HUNDERT_ABBREVIATION_BODY})",
-        re.IGNORECASE,
-    ),
-}
-# The markers that spell a percent out in Belgian, Dutch and German sources.
-_SPELLED_PERCENT_MARKER_BODY = (
+    r"[ \t]*(?:"
+    r"%|"
+    r"\bp\.?[ \t]*c\.?\b|"
+    r"\bpercent\b|"
+    r"\bper[ \t-]+cent(?:um)?\b|"
     r"\bProzent\b|"
     r"\b(?:Beitragssatz|Prozent)punkt(?:e|en|es|s)?\b|"
-    r"\bvom[ \t]+Hundert\b|"
-    rf"{_BELGIAN_PERCENT_SPELLED_BODY}"
-)
-# The markers before which a Belgian source may restate a label-shaped figure
-# in parentheses ("pour (75) pour cent", "tarief van (9) procent"): the words
-# that spell a percent out. A source may define an abbreviation as anything
-# ("p.c." for "parties civiles", "pct." for a precinct), so before "p.c.",
-# "pct." or "v. H.", as before "%" or an English word, the parenthesis stays
-# the label it looks like, as on main.
-_BELGIAN_RESTATED_RATE_MARKER_PATTERN = re.compile(
-    rf"[ \t\u00a0\u202f]*(?:{_SPELLED_PERCENT_MARKER_BODY})",
+    r"\bvom[ \t]+Hundert\b"
+    r")",
     re.IGNORECASE,
 )
-# The markers that make any figure restated in parentheses a rate: the
-# percent sign and the words that spell a percent out.
-_PARENTHESIZED_FIGURE_RATE_MARKER_PATTERN = re.compile(
-    r"[ \t\u00a0\u202f]*(?:"
-    r"%|\bpercent\b|\bper[ \t-]+cent(?:um)?\b|"
-    rf"{_SPELLED_PERCENT_MARKER_BODY})",
-    re.IGNORECASE,
-)
-# A figure that ends in a decimal comma and its fraction ("14,75", "1.000,5").
-_DECIMAL_COMMA_FRACTION_END_PATTERN = re.compile(r",\d+\Z")
-# The spaces print puts between groups of three digits: an ordinary,
-# no-break, figure, thin or narrow no-break space ("12 345").
-_PRINTED_FIGURE_GROUPING_SPACES = " \u00a0\u2007\u2009\u202f"
-# The slashes of a printed fraction: the solidus, the fraction slash, the
-# division slash and the fullwidth solidus.
-_PRINTED_FRACTION_SLASHES = "/\u2044\u2215\uff0f"
-# A slash with any spaces around it joins two figures into one fraction
-# ("1/2", "1    /    2"), as main reads "1    /    2 %" (0.5 percent).
-_SPACED_FRACTION_SLASH_BEFORE_PATTERN = re.compile(
-    rf"[0-9]\s*[{_PRINTED_FRACTION_SLASHES}]\s*\Z"
-)
-_SPACED_FRACTION_SLASH_AFTER_PATTERN = re.compile(
-    rf"\s*[{_PRINTED_FRACTION_SLASHES}]\s*[0-9]"
-)
-# The spaces that join a mixed number's whole to its fraction, as main reads
-# "16 1/2 %" and "16\t1/2 %" (16.5 percent): horizontal spaces, no line
-# break.
-_MIXED_NUMBER_SPACE_BODY = "[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+"
-# The fraction of a mixed number ("1/2" of "16 1/2", "1 / 2" of "16 1 / 2",
-# "½" of "16 ½").
-_PRINTED_FRACTION_BODY = (
-    rf"[0-9]+\s*[{_PRINTED_FRACTION_SLASHES}]\s*[0-9]|"
-    "[\u00bc-\u00be\u2150-\u215e]"
-)
-_PRINTED_FRACTION_START_PATTERN = re.compile(_PRINTED_FRACTION_BODY)
-# The whole of a mixed number before its fraction, and the fraction after
-# its whole.
-_MIXED_NUMBER_WHOLE_BEFORE_PATTERN = re.compile(rf"[0-9]{_MIXED_NUMBER_SPACE_BODY}\Z")
-_MIXED_NUMBER_FRACTION_AFTER_PATTERN = re.compile(
-    rf"{_MIXED_NUMBER_SPACE_BODY}(?:{_PRINTED_FRACTION_BODY})"
-)
-# The words that spell a number in French, Dutch, German and English: the
-# units, teens and tens, the hundreds and larger scales, the decimal words
-# "virgule" and "komma", and the fraction words ("quart", "kwart",
-# "Viertel").
-_FRENCH_FRACTION_WORD_BODY = (
-    r"demie?s?|tiers|quarts?|"
-    r"(?:deux|trois|quatr|cinqu|six|sept|huit|neuv|dix|onz|douz|treiz|"
-    r"quatorz|quinz|seiz|vingt|trent|quarant|cinquant|soixant|septant|"
-    r"octant|huitant|nonant|cent|mill)i[eè]mes?"
-)
-_DUTCH_TENS_WORD_BODY = r"\w*(?:twin|der|veer|vijf|zes|zeven|tach|negen)tig"
-_DUTCH_FRACTION_WORD_BODY = (
-    r"half|halve|kwart(?:en)?|(?:der|vier|vijf|zes|zeven|negen|tien)den?|"
-    r"\w*(?:acht|honderd|duizend)sten?"
-)
-_GERMAN_TENS_WORD_BODY = (
-    r"\w*(?:zwanzig|drei(?:ß|ss)ig|vierzig|f(?:ü|ue)nfzig|sechzig|siebzig|"
-    r"achtzig|neunzig)"
-)
-_GERMAN_FRACTION_WORD_BODY = (
-    r"halbe?[mnrs]?|drittel|viertel|f(?:ü|ue)nftel|sechstel|siebtel|achtel|"
-    r"neuntel|zehntel|hundertstel|tausendstel"
-)
-_SPELLED_NUMBER_SCALE_WORD_BODY = (
-    r"cents?|mille|\w*honderd(?:en)?|\w*duizend(?:en)?|\w*hundert|"
-    r"\w*tausend|hundred|thousand"
-)
-_SPELLED_NUMBER_WORD_BODY = (
-    # French, with the Belgian "septante", "octante", "huitante", "nonante".
-    r"z[ée]ro|une?|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|"
-    r"douze|treize|quatorze|quinze|seize|vingts?|trente|quarante|cinquante|"
-    r"soixante|septante|octante|huitante|nonante|milli(?:on|ard)s?|virgule|"
-    rf"{_FRENCH_FRACTION_WORD_BODY}|"
-    # Dutch.
-    r"nul|een|één|eén|twee|drie|vier|vijf|zes|zeven|acht|negen|tien|elf|"
-    r"twaalf|\w*(?:der|veer|vijf|zes|zeven|acht|negen)tien|"
-    rf"{_DUTCH_TENS_WORD_BODY}|miljoen(?:en)?|miljard(?:en)?|komma|"
-    rf"{_DUTCH_FRACTION_WORD_BODY}|"
-    # German.
-    r"null|eins?|eine[mnrs]?|zwei|zwo|drei|f(?:ü|ue)nf|sechs|sieben|neun|"
-    r"zehn|zw(?:ö|oe)lf|(?:drei|vier|f(?:ü|ue)nf|sech|sieb|acht|neun)zehn|"
-    rf"{_GERMAN_TENS_WORD_BODY}|millionen?|milliarden?|"
-    rf"{_GERMAN_FRACTION_WORD_BODY}|"
-    # English.
-    r"zero|one|two|three|four|five|seven|eight|nine|ten|eleven|twelve|"
-    r"thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|"
-    r"thirty|forty|fifty|sixty|seventy|eighty|ninety|million|billion|"
-    r"halves|quarters?|thirds?|"
-    rf"{_SPELLED_NUMBER_SCALE_WORD_BODY}"
-)
-# The hyphens that join a spelled number's words (the plain, soft and
-# non-breaking ones) and the marks some sources print in their place: the
-# figure, en and em dashes, the horizontal bar and the minus sign.
-_SPELLED_NUMBER_HYPHENS = "-\u00ad\u2010-\u2015\u2212"
-# What joins the words of one spelled number: a hyphen or a dash in its
-# place ("vingt-huit"), or a space ("cent cinq", "deux virgule cinq", "twee
-# komma vijf").
-_SPELLED_NUMBER_JOIN_BODY = rf"\s*[{_SPELLED_NUMBER_HYPHENS}]\s*|\s+"
-# The conjunction a spelled number goes on after ("vingt et un", "vijf en
-# twintig", "fünf und zwanzig", "deux et un quart"), and the words it goes
-# on with: French "un" and "onze", a Dutch or German ten, or a fraction.
-# Before any other word the conjunction joins two members of a list ("cinq
-# et deux pour cent").
-_SPELLED_NUMBER_CONJUNCTION_BODY = (
-    rf"(?:\s+|\s*[{_SPELLED_NUMBER_HYPHENS}]\s*)(?:et|en|und)"
-    rf"(?:\s+|\s*[{_SPELLED_NUMBER_HYPHENS}]\s*)"
-)
-_SPELLED_NUMBER_CONJOINED_WORD_BODY = (
-    rf"une?|onze|{_DUTCH_TENS_WORD_BODY}|{_GERMAN_TENS_WORD_BODY}|"
-    rf"(?:(?:{_SPELLED_NUMBER_WORD_BODY})[{_SPELLED_NUMBER_HYPHENS}\s]+)*"
-    rf"(?:{_FRENCH_FRACTION_WORD_BODY}|{_DUTCH_FRACTION_WORD_BODY}|"
-    rf"{_GERMAN_FRACTION_WORD_BODY}|halves|quarters?|thirds?)"
-)
-# A number word or a digit of the same number before a reading, and after
-# it.
-_SPELLED_NUMBER_PART_BEFORE_PATTERN = re.compile(
-    rf"(?:\b(?P<word>{_SPELLED_NUMBER_WORD_BODY})|[0-9])"
-    rf"(?:(?P<conjunction>{_SPELLED_NUMBER_CONJUNCTION_BODY})|"
-    rf"{_SPELLED_NUMBER_JOIN_BODY})\Z",
-    re.IGNORECASE,
-)
-_SPELLED_NUMBER_PART_AFTER_PATTERN = re.compile(
-    rf"(?:{_SPELLED_NUMBER_CONJUNCTION_BODY})"
-    rf"(?:{_SPELLED_NUMBER_CONJOINED_WORD_BODY})\b|"
-    rf"(?:{_SPELLED_NUMBER_JOIN_BODY})"
-    rf"(?:(?:{_SPELLED_NUMBER_WORD_BODY})\b|[0-9])",
-    re.IGNORECASE,
-)
-_SPELLED_NUMBER_CONJOINED_WORD_PATTERN = re.compile(
-    rf"(?:{_SPELLED_NUMBER_CONJOINED_WORD_BODY})\b",
-    re.IGNORECASE,
-)
-_SPELLED_NUMBER_SCALE_WORD_PATTERN = re.compile(
-    _SPELLED_NUMBER_SCALE_WORD_BODY,
-    re.IGNORECASE,
-)
-# The word before a scale word that makes the scale word a percent or
-# per-mille marker ("pour cent", "pour-cent", "per cent", "vom Hundert",
-# "pour mille"). Such a marker ends its number and joins it to no next one:
-# "deux pour cent et trois pour cent" is a list.
-_PERCENT_SCALE_WORD_LEAD_PATTERN = re.compile(
-    r"\b(?:pour|per|vom|von|ten|op)[ \t-]*\Z",
-    re.IGNORECASE,
-)
-# The word right before a figure and what joins it to the figure's first
-# digit: a hyphen, a dash, a space or a run of commas and dots ("deux
-# virgule 5", "deux 5", "deux,5").
-_WORD_BEFORE_FIGURE_PATTERN = re.compile(
-    rf"(?<!\w)(?P<word>\w+)(?P<join>{_SPELLED_NUMBER_JOIN_BODY}|[.,]+)\Z"
-)
-_SPELLED_NUMBER_WORD_PATTERN = re.compile(
-    _SPELLED_NUMBER_WORD_BODY,
-    re.IGNORECASE,
-)
-# The articles that share a number word's spelling ("un", "een", "ein").
-_NUMBER_WORD_ARTICLE_PATTERN = re.compile(r"une?|een|eine?[mnrs]?", re.IGNORECASE)
-# Groups of three that grouping spaces join into one figure ("12 345").
-_SPACE_GROUPED_FIGURE_PATTERN = re.compile(
-    r"(?<![0-9])[1-9][0-9]{0,2}(?P<join>[ \u00a0\u2007\u2009\u202f])[0-9]{3}"
-    r"(?:(?P=join)[0-9]{3})*(?![0-9])"
-)
-# The longest figure the Belgian reading check widens to; a longer run of
-# joined digits reads no Belgian figure.
-_PRINTED_FIGURE_MAX_LENGTH = 64
-# The marks a source prints between a figure's digits: a decimal comma or
-# point, a grouping dot, and the apostrophe some sources group digits with
-# ("1'250").
-_PRINTED_FIGURE_MARKS = ".,'\u2019"
-# A figure as a Belgian source prints it: a decimal comma ("2,5", "1,250"),
-# dots or grouping spaces between groups of three ("1.250", "12 345,5"), or
-# a point that ends no such group ("12.5"). A figure that only English prints
-# ("1,250.5", "1,250,000") has its English value, its only one.
-_BELGIAN_DECIMAL_COMMA_FIGURE_PATTERN = re.compile(r"[0-9]+(?:,[0-9]+)?")
-_BELGIAN_GROUPED_FIGURE_PATTERN = re.compile(
-    r"[1-9][0-9]{0,2}(?P<join>[. \u00a0\u2007\u2009\u202f])[0-9]{3}"
-    r"(?:(?P=join)[0-9]{3})*"
-    r"(?:,[0-9]+)?"
-)
-_ENGLISH_GROUPED_FIGURE_PATTERN = re.compile(
-    r"[1-9][0-9]{0,2}(?:,[0-9]{3})+\.[0-9]+|[1-9][0-9]{0,2}(?:,[0-9]{3}){2,}"
-)
-_DECIMAL_POINT_FIGURE_PATTERN = re.compile(r"[0-9]+\.[0-9]+")
-# The closing parenthesis of a figure restated in parentheses ("(14,75)
-# p.c."), read before the marker that follows it.
-_PARENTHESIZED_FIGURE_CLOSE_PATTERN = re.compile(r"[ \t\u00a0\u202f]*\)")
 _GENERIC_RATE_MARKER_PATTERN = re.compile(
     r"(?:"
     r"%|"
@@ -9191,31 +8822,6 @@ _TABLE_RATE_HEADER_PATTERN = re.compile(
     r")",
     re.IGNORECASE,
 )
-# The words a source's own percent markers add to a rate column's header,
-# read only in the header row right above a Markdown table's delimiter row,
-# where the table declares its columns.
-_TABLE_LOCALE_RATE_HEADER_PATTERNS = {
-    "be-BE": re.compile(
-        rf"{_BELGIAN_PERCENT_WORD_BODY}|{_GERMAN_VOM_HUNDERT_ABBREVIATION_BODY}",
-        re.IGNORECASE,
-    ),
-    "de-DE": re.compile(_GERMAN_VOM_HUNDERT_ABBREVIATION_BODY),
-}
-# A body cell whose own marker follows its figure ("2,5 procent", "(14,75)
-# pour cent") holds a value in its source's own words.
-_TABLE_LOCALE_VALUE_CELL_RATE_PATTERN = re.compile(
-    rf"\d(?:\s*\))?\s*(?:{_BELGIAN_PERCENT_WORD_BODY}|"
-    rf"{_GERMAN_VOM_HUNDERT_ABBREVIATION_BODY})",
-    re.IGNORECASE,
-)
-# A body cell whose marker follows a figure ("28 percent", "(14,75) p.c.")
-# holds a value, not a header: it types itself and declares nothing about the
-# rest of its column.
-_TABLE_VALUE_CELL_RATE_PATTERN = re.compile(
-    rf"\d(?:\s*\))?\s*(?:{_RATE_MARKER_AFTER_FIGURE_BODY})",
-    re.IGNORECASE,
-)
-_PIPE_TABLE_DELIMITER_CELL_PATTERN = re.compile(r":?-+:?")
 _DANISH_RATE_MARKER_BODY = (
     r"(?:\bpct(?:\.(?!\w)|(?![\w.]))|\bprocent(?:point|enhed(?:er)?)?\b)"
 )
@@ -15053,16 +14659,13 @@ def _clean_source_text_for_numeric_extraction_tracked(
     text: str,
     *,
     profile: str = "legacy",
-    belgian_restatements: list[tuple[int, int]] | None = None,
 ) -> _TrackedText:
     """Strip structural source scaffolding, carrying each character's source offset.
 
     Edits that remove text blank it in place; the few that insert (a space
     after a currency glyph glued to its amount) mark only the inserted
     character as having no source. Line terminators are kept, so a CRLF
-    or a trailing newline moves nothing. ``belgian_restatements`` collects
-    the span in ``text`` of each label the be-BE cleaner keeps as a restated
-    rate where main blanks it ("Satz von (1.250) Prozent").
+    or a trailing newline moves nothing.
     """
     if profile == "da-DK":
         masked = _danish_equal_length_numeric_mask(text).text
@@ -15352,19 +14955,7 @@ def _clean_source_text_for_numeric_extraction_tracked(
     tracked = tracked.sub(_SLASH_DATE_PATTERN, _blank_match)
     tracked = tracked.sub(_MONTH_NAME_DAY_PATTERN, _blank_match)
     tracked = tracked.sub(_MONTH_DAY_OF_MONTH_PATTERN, _blank_match)
-    tracked = tracked.sub(
-        _STRUCTURAL_SOURCE_SUBDIVISION_MARKER_PATTERN,
-        (
-            functools.partial(
-                _blank_subdivision_label,
-                source=text,
-                offsets=tracked.offsets,
-                kept=belgian_restatements,
-            )
-            if profile == "be-BE"
-            else _blank_match
-        ),
-    )
+    tracked = tracked.sub(_STRUCTURAL_SOURCE_SUBDIVISION_MARKER_PATTERN, _blank_match)
     tracked = tracked.sub(
         _SCHEDULE_SIZE_CAP_RESTATEMENT_PATTERN,
         _restate_schedule_size_cap_in_place,
@@ -15391,47 +14982,6 @@ def _restate_schedule_size_cap_in_place(match: re.Match[str]) -> str:
 def _blank_match(match: re.Match[str]) -> str:
     """Replace a match with spaces of its own width, so offsets stay put."""
     return " " * len(match.group(0))
-
-
-def _blank_subdivision_label(
-    match: re.Match[str],
-    *,
-    source: str,
-    offsets: Sequence[int | None],
-    kept: list[tuple[int, int]] | None = None,
-) -> str:
-    """Blank a Belgian subdivision label unless it restates a rate figure.
-
-    ``pour (75) pour cent`` restates the rate 75 percent: a French, Dutch or
-    German preposition or copula and one space come before the parenthesis,
-    and a word that spells a percent out follows it. Otherwise ``(17)`` is
-    the label it looks like (``Item (17) Percent``, ``met (17) p.c.``,
-    ``pour (17) p.c.``, ``l'article six (12) procent``, ``apply. (17)
-    procent``, ``5 (2) pour cent``): an abbreviation may stand for anything
-    its source defines, so it licenses no restatement.
-
-    ``source`` is the text before cleaning and ``offsets`` place each
-    character of the matched text in it. This reads the label in ``source``,
-    as the readers read its figure: an edit before this one may have
-    blanked what follows the marker ("pour cent 2026-01-01." closes at the
-    full stop once the date is blank), and a label kept for a rate the
-    readers then decline would ground its bare figure. ``kept`` collects the
-    span in ``source`` of each label kept.
-    """
-    start, end = match.span()
-    opening, closing = offsets[start], offsets[end - 1]
-    if (
-        opening is not None
-        and closing is not None
-        and _BELGIAN_RESTATED_RATE_MARKER_PATTERN.match(source, closing + 1)
-        and _RATE_RESTATEMENT_PREPOSITION_PATTERN.search(
-            source[max(0, opening - 64) : opening]
-        )
-    ):
-        if kept is not None:
-            kept.append((opening, closing + 1))
-        return match.group(0)
-    return _blank_match(match)
 
 
 def _strip_superseded_bracketed_numeric_text(match: re.Match[str]) -> str:
@@ -15930,33 +15480,13 @@ def _pipe_table_next_width(line: str, width: int | None) -> int:
     count is the width, and a later row's leading pipe that keeps the row at
     that width marks an empty first cell.
     """
-    separators = _pipe_table_separators(line)
-    starts, ends = _pipe_table_line_borders(line, separators)
+    starts = line.lstrip().startswith("|")
+    ends = line.rstrip().endswith("|")
     if width is None:
         return 0 if starts or ends else len(_pipe_table_line_cells(line, None))
-    if starts and (ends or len(separators) + 1 > width):
+    if starts and (ends or line.count("|") + 1 > width):
         return 0
     return width
-
-
-# A backslash before a pipe makes the pipe part of its cell ("Type \| Category"),
-# the way GitHub-flavored Markdown reads a table row.
-_PIPE_TABLE_SEPARATOR_PATTERN = re.compile(r"(?<!\\)\|")
-
-
-def _pipe_table_separators(line: str) -> list[int]:
-    """Return the offsets of the pipes that separate ``line``'s cells."""
-    return [match.start() for match in _PIPE_TABLE_SEPARATOR_PATTERN.finditer(line)]
-
-
-def _pipe_table_line_borders(line: str, separators: Sequence[int]) -> tuple[bool, bool]:
-    """Return whether a separator opens and whether one closes ``line``."""
-    if not separators:
-        return False, False
-    return (
-        not line[: separators[0]].strip(),
-        not line[separators[-1] + 1 :].strip(),
-    )
 
 
 def _pipe_table_line_cells(
@@ -15974,18 +15504,20 @@ def _pipe_table_line_cells(
     the block looks bordered anywhere, so a bordered or mixed Markdown table
     keeps the border rule on every row; with ``None``, borders are dropped.
     """
-    separators = _pipe_table_separators(line)
-    boundaries = [-1, *separators, len(line)]
+    boundaries = [
+        -1,
+        *(match.start() for match in re.finditer(r"\|", line)),
+        len(line),
+    ]
     cells = [
         (boundaries[index] + 1, boundaries[index + 1])
         for index in range(len(boundaries) - 1)
     ]
     if width is not None and len(cells) == width:
         return cells
-    starts, ends = _pipe_table_line_borders(line, separators)
-    if starts and cells:
+    if line.lstrip().startswith("|") and cells:
         cells = cells[1:]
-    if ends and cells:
+    if line.rstrip().endswith("|") and cells:
         cells = cells[:-1]
     return cells
 
@@ -16225,385 +15757,14 @@ def _local_rate_context_after_number(
             patterns=(_GENERIC_RATE_MARKER_PATTERN, _DANISH_RATE_MARKER_PATTERN),
             boundaries=boundaries,
         )
-    return bool(_local_rate_context_pattern(profile).match(text, end))
+    return bool(_LOCAL_RATE_CONTEXT_AFTER_NUMBER_PATTERN.match(text, end))
 
 
-def _local_rate_context_pattern(profile: str) -> re.Pattern[str]:
-    """Return the markers after a figure that make it a rate in ``profile``."""
-    return _LOCALE_LOCAL_RATE_CONTEXT_AFTER_NUMBER_PATTERNS.get(
-        profile, _LOCAL_RATE_CONTEXT_AFTER_NUMBER_PATTERN
-    )
-
-
-def _parenthesized_figure_rate_context(
-    text: str,
-    span: tuple[int, int],
-    *,
-    profile: str,
-    value: float,
-    boundaries: _NumericContextBoundaries | None = None,
-) -> bool:
-    """Return whether a rate marker follows a figure restated in parentheses.
-
-    Belgian statutes restate a figure in parentheses and put the marker after
-    them: "(14,75) p.c. du montant" and "pour (75) pour cent" are rates. A
-    figure right before the opening parenthesis, across any space or a comma,
-    owns the marker instead ("5 (2,5) p.c." is five percent and a note), so it
-    blocks the reading, and an unopened parenthesis ("2) p.c.", a list label)
-    is no restatement. Only Belgian sources read it; elsewhere the parenthesis
-    is a label or a note, as on main.
-
-    A whole or dotted figure in parentheses may count, cite or label ("(101)
-    p.c. applicants", "(101.5)", "Item (117) Percent"), so it restates a
-    rate only after the lead-in a label needs, a preposition or copula and
-    one space ("taux de (101) % du montant"), and only before the percent
-    sign or a word that spells a percent out: an abbreviation ("p.c.",
-    "pct.", "v. H.") may stand for whatever its source defines. A fraction
-    with a decimal comma neither counts nor cites, so any marker makes it a
-    rate, an abbreviation too, after any word ("(14,75) p.c."): main reads
-    "14,75 p.c." as a rate. ``value`` is the reading's value of the figure,
-    and a zero fraction reads whole ("(2,0)", or "(1,000)", which may group
-    a count). ``occurrence`` asks this reader only about a reading that
-    takes the figure the Belgian way (``_reads_belgian_figure``), so
-    "(1.250) pour cent" types 1250 and never 1.25.
-    """
-    if profile != "be-BE":
-        return False
-    start, end = span
-    opening = start - 1
-    while opening >= 0 and text[opening] in _LOCALE_NUMERIC_GROUPING_SPACES + "\t":
-        opening -= 1
-    if opening < 0 or text[opening] != "(":
-        return False
-    before = opening - 1
-    while before >= 0 and (text[before].isspace() or text[before] == ","):
-        before -= 1
-    if before >= 0 and text[before].isdigit():
-        return False
-    closing = _PARENTHESIZED_FIGURE_CLOSE_PATTERN.match(text, end)
-    if closing is None:
-        return False
-    fraction = not float(value).is_integer() and bool(
-        _DECIMAL_COMMA_FRACTION_END_PATTERN.search(text, start, end)
-    )
-    if not fraction and not _RATE_RESTATEMENT_PREPOSITION_PATTERN.search(
-        text[max(0, opening - 64) : opening]
-    ):
-        return False
-    if _PARENTHESIZED_FIGURE_RATE_MARKER_PATTERN.match(text, closing.end()):
-        return True
-    if not fraction:
-        return False
-    return _local_rate_context_after_number(
-        text,
-        closing.end(),
-        profile=profile,
-        boundaries=boundaries,
-    )
-
-
-def _is_printed_figure_character(character: str) -> bool:
-    """Return whether a character is a digit or a fraction glyph ("½")."""
-    return (
-        "0" <= character <= "9"
-        or "\u00bc" <= character <= "\u00be"
-        or "\u2150" <= character <= "\u215e"
-    )
-
-
-def _widen_printed_figure(
-    text: str,
-    start: int,
-    end: int,
-    joins: str,
-) -> tuple[int, int] | None:
-    """Widen a figure's span over the digits and ``joins`` that continue it.
-
-    Returns None for a figure longer than ``_PRINTED_FIGURE_MAX_LENGTH``.
-    """
-    while start > 0 and (
-        _is_printed_figure_character(text[start - 1])
-        or (
-            start > 1
-            and text[start - 1] in joins
-            and _is_printed_figure_character(text[start - 2])
-        )
-    ):
-        start -= 1
-        if end - start > _PRINTED_FIGURE_MAX_LENGTH:
-            return None
-    while end < len(text) and (
-        _is_printed_figure_character(text[end])
-        or (
-            end + 1 < len(text)
-            and text[end] in joins
-            and _is_printed_figure_character(text[end + 1])
-        )
-    ):
-        end += 1
-        if end - start > _PRINTED_FIGURE_MAX_LENGTH:
-            return None
-    return start, end
-
-
-def _belgian_figure_value(figure: str) -> float | None:
-    """Return the value a printed figure states in a Belgian source, if any."""
-    if _BELGIAN_DECIMAL_COMMA_FIGURE_PATTERN.fullmatch(figure):
-        return float(figure.replace(",", "."))
-    grouped = _BELGIAN_GROUPED_FIGURE_PATTERN.fullmatch(figure)
-    if grouped:
-        return float(figure.replace(grouped["join"], "").replace(",", "."))
-    if _ENGLISH_GROUPED_FIGURE_PATTERN.fullmatch(figure):
-        return float(figure.replace(",", ""))
-    if _DECIMAL_POINT_FIGURE_PATTERN.fullmatch(figure):
-        return float(figure)
-    return None
-
-
-def _ascii_digit_text(text: str) -> str:
-    """Return ``text`` with every decimal digit printed in ASCII ("２,５" as "2,5").
-
-    Each digit stays one character, so every span holds.
-    """
-    table = {
-        ord(character): str(unicodedata.decimal(character))
-        for character in set(text)
-        if character.isdecimal() and not "0" <= character <= "9"
-    }
-    return text.translate(table) if table else text
-
-
-def _joins_spelled_number(text: str, start: int, end: int) -> bool:
-    """Return whether a reading is one part of a longer spelled-out number.
-
-    Main's readers read a spelled number word by word where their tables
-    lack it: "vingt-huit" as 20 and 8, "cent cinq" as 5, "deux virgule cinq"
-    as 2 and 5, "twee komma vijf" as 5. A part joins a number word or a digit
-    of its number by a hyphen or a space, or by the "et", "en" or "und" a
-    number goes on after: before "un" or "onze" ("vingt et un"), a Dutch or
-    German ten ("vijf en veertig") or a fraction ("cinq et un quart"). The
-    scale word of a percent marker ("pour cent", "vom Hundert") ends its
-    number: "deux pour cent et trois pour cent" is a list.
-    """
-    before = _SPELLED_NUMBER_PART_BEFORE_PATTERN.search(
-        text, max(0, start - _PRINTED_FIGURE_MAX_LENGTH), start
-    )
-    if (
-        before is not None
-        and not (
-            before["word"] is not None
-            and _SPELLED_NUMBER_SCALE_WORD_PATTERN.fullmatch(before["word"])
-            and _PERCENT_SCALE_WORD_LEAD_PATTERN.search(
-                text, max(0, before.start("word") - 16), before.start("word")
-            )
-        )
-        and (
-            before["conjunction"] is None
-            or _SPELLED_NUMBER_CONJOINED_WORD_PATTERN.match(text, start, end)
-        )
-    ):
-        return True
-    return bool(_SPELLED_NUMBER_PART_AFTER_PATTERN.match(text, end))
-
-
-def _spelled_number_leads_figure(text: str, first: int) -> bool:
-    """Return whether a number word makes a figure the tail of a longer number.
-
-    Main's readers read a number spelled partly in words part by part:
-    "deux virgule 5" as 2 and 5, "2 virgule 5" as 2 and 5. A number word
-    joined to the figure's first digit by a hyphen, a dash, a space or a run
-    of commas and dots ("deux 5", "deux,5") leaves the figure a part of that
-    number. The scale word of a percent marker ends its number ("1 pour
-    cent,5 pour cent"), and an article joins no number ("un 5 pour cent").
-    """
-    before = _WORD_BEFORE_FIGURE_PATTERN.search(
-        text, max(0, first - _PRINTED_FIGURE_MAX_LENGTH), first
-    )
-    if before is None or not _SPELLED_NUMBER_WORD_PATTERN.fullmatch(before["word"]):
-        return False
-    word, word_start = before["word"], before.start("word")
-    if _SPELLED_NUMBER_SCALE_WORD_PATTERN.fullmatch(word) and (
-        _PERCENT_SCALE_WORD_LEAD_PATTERN.search(
-            text, max(0, word_start - 16), word_start
-        )
-    ):
-        return False
-    return not (
-        before["join"].isspace() and _NUMBER_WORD_ARTICLE_PATTERN.fullmatch(word)
-    )
-
-
-def _reads_belgian_figure(text: str, span: tuple[int, int], value: float) -> bool:
-    """Return whether a reading takes its whole figure the Belgian way.
-
-    Main's readers read a figure the English way: one drops its commas ("2,5"
-    as 25, "1,250" as 1250), one takes a grouping dot for a decimal point
-    ("1.250" as 1.25), and some read a part of it: the "5" of "1.250,5", ",5",
-    "2'5" or "deux virgule 5", the "345,5" of "12 345,5", the "2" of "1/2" or
-    "1    /    2", the "16" and the "½" of "16 ½", the "1⁄2" of "1.250 1⁄2",
-    the "huit" of "vingt-huit". A Belgian source states none of those values.
-    A grouping space joins a figure only where it groups three digits
-    ("12 345,5", not "2025 125,5"). A whole figure with no comma or dot ("28",
-    "16 1/2") and a whole spelled number ("vingt-cinq") have no other value to
-    mistake; any other figure must take its Belgian value. ``text`` prints its
-    digits in ASCII (``_ascii_digit_text``), so "２,５" reads as "2,5" does.
-    """
-    start, end = span
-    first = next(
-        (
-            index
-            for index in range(start, end)
-            if _is_printed_figure_character(text[index])
-        ),
-        None,
-    )
-    if first is None:
-        return not _joins_spelled_number(text, start, end)
-    last = 1 + next(
-        index
-        for index in range(end - 1, first - 1, -1)
-        if _is_printed_figure_character(text[index])
-    )
-    if last - first > _PRINTED_FIGURE_MAX_LENGTH:
-        return False
-    if _widen_printed_figure(text, first, last, _PRINTED_FIGURE_MARKS) != (
-        first,
-        last,
-    ):
-        return False
-    # A run of commas and dots right before the figure parts a list after a
-    # letter, a percent sign or a closing bracket or quote ("1 pour cent,2
-    # pour cent", "5 %,2 pour cent", "1 p.c.,2 pour cent"). After anything
-    # else (a space, an opening bracket or quote, another figure, the text's
-    # start) it leaves the figure the tail of another ("taux de ,5", "2 ,5",
-    # "(,5)", "«,5", "2.,5").
-    mark = first
-    while mark > 0 and text[mark - 1] in ".,":
-        mark -= 1
-    if mark < first and not (
-        mark > 0
-        and (
-            text[mark - 1].isalpha()
-            or text[mark - 1] == "%"
-            or unicodedata.category(text[mark - 1]) in ("Pe", "Pf")
-        )
-    ):
-        return False
-    if _spelled_number_leads_figure(text, first):
-        return False
-    if _SPACED_FRACTION_SLASH_BEFORE_PATTERN.search(
-        text, max(0, first - _PRINTED_FIGURE_MAX_LENGTH), first
-    ) or _SPACED_FRACTION_SLASH_AFTER_PATTERN.match(
-        text, last, last + _PRINTED_FIGURE_MAX_LENGTH
-    ):
-        return False
-    if (
-        _MIXED_NUMBER_WHOLE_BEFORE_PATTERN.search(
-            text, max(0, first - _PRINTED_FIGURE_MAX_LENGTH), first
-        )
-        and _PRINTED_FRACTION_START_PATTERN.match(text, first)
-    ) or _MIXED_NUMBER_FRACTION_AFTER_PATTERN.match(
-        text, last, last + _PRINTED_FIGURE_MAX_LENGTH
-    ):
-        return False
-    wide = _widen_printed_figure(
-        text, first, last, ".,/⁄" + _PRINTED_FIGURE_GROUPING_SPACES
-    )
-    if wide is None:
-        return False
-    if any(
-        group.start() < last
-        and group.end() > first
-        and (group.start() < first or group.end() > last)
-        for group in _SPACE_GROUPED_FIGURE_PATTERN.finditer(text, *wide)
-    ):
-        return False
-    figure = text[first:last]
-    if "." not in figure and "," not in figure:
-        return True
-    reading = _belgian_figure_value(figure)
-    return reading is not None and math.isclose(
-        abs(value),
-        reading,
-        rel_tol=0,
-        abs_tol=NUMERIC_GROUNDING_ABS_TOLERANCE,
-    )
-
-
-def _table_rate_header_matches(
-    text: str,
-    *,
-    profile: str,
-    row: str = "undelimited",
-) -> bool:
-    """Return whether a table header contains a profile-specific rate marker.
-
-    ``row`` places the cell in its Markdown table: "header" above the
-    delimiter row, "body" below it, "undelimited" in a block without one. A
-    header cell may name the rate in its source's own words too (Belgian
-    words, German "v. H."); a body cell whose marker follows its own figure is
-    a value and types no column.
-    """
+def _table_rate_header_matches(text: str, *, profile: str) -> bool:
+    """Return whether a table header contains a profile-specific rate marker."""
     if profile == "da-DK":
         return False
-    locale_header = _TABLE_LOCALE_RATE_HEADER_PATTERNS.get(profile)
-    if row == "header" and locale_header and locale_header.search(text):
-        return True
-    if row == "body" and locale_header is not None:
-        text = _TABLE_VALUE_CELL_RATE_PATTERN.sub(" ", text)
     return bool(_TABLE_RATE_HEADER_PATTERN.search(text))
-
-
-def _table_repeats_locale_rate_header(text: str, *, profile: str) -> bool:
-    """Return whether a body cell names its column in its source's own words.
-
-    A cell whose own marker follows its figure ("2,5 procent") is a value.
-    """
-    locale_header = _TABLE_LOCALE_RATE_HEADER_PATTERNS.get(profile)
-    return bool(
-        locale_header
-        and locale_header.search(_TABLE_LOCALE_VALUE_CELL_RATE_PATTERN.sub(" ", text))
-    )
-
-
-def _pipe_table_is_delimiter_row(line: str) -> bool:
-    """Return whether ``line`` is a Markdown delimiter row (``| --- | :-: |``).
-
-    Whitespace around the row and its cells is no part of it.
-    """
-    separators = _pipe_table_separators(line)
-    if not separators:
-        return False
-    cells = _pipe_table_line_cells(line, None)
-    return bool(cells) and all(
-        _PIPE_TABLE_DELIMITER_CELL_PATTERN.fullmatch(line[start:end].strip())
-        for start, end in cells
-    )
-
-
-def _pipe_table_row_kinds(lines: Sequence[str]) -> list[str]:
-    """Identify the headers and bodies of the Markdown tables in a pipe block.
-
-    A header stands immediately above a delimiter with the same number of
-    cells. Pipe text before the first delimiter stays undelimited unless it
-    is the header.
-    """
-    rows: list[str] = []
-    in_body = False
-    for index, line in enumerate(lines):
-        if not _pipe_table_is_delimiter_row(line):
-            rows.append("body" if in_body else "undelimited")
-            continue
-        if (
-            index
-            and rows[-1] != "delimiter"
-            and len(_pipe_table_line_cells(lines[index - 1], None))
-            == len(_pipe_table_line_cells(line, None))
-        ):
-            rows[-1] = "header"
-        rows.append("delimiter")
-        in_body = True
-    return rows
 
 
 def _currency_marker_before_number(
@@ -16696,7 +15857,7 @@ def _inline_pipe_table_rate_cell_spans(
     rate_cells: list[tuple[int, int]] = []
     recognized = False
     previous_table_end = 0
-    separator_pattern = re.compile(r"(?<!\\)\|(?:[ \t]*:?-{3,}:?[ \t]*\|){2,}")
+    separator_pattern = re.compile(r"\|(?:[ \t]*:?-{3,}:?[ \t]*\|){2,}")
     continuation_columns: frozenset[int] = frozenset()
     continuation_width: int | None = None
     for separator in separator_pattern.finditer(line):
@@ -16713,7 +15874,7 @@ def _inline_pipe_table_rate_cell_spans(
         continuation_width = None
         header_pipes = [
             match.start()
-            for match in _PIPE_TABLE_SEPARATOR_PATTERN.finditer(
+            for match in re.compile(r"\|").finditer(
                 line, previous_table_end, header_end
             )
         ]
@@ -16729,7 +15890,7 @@ def _inline_pipe_table_rate_cell_spans(
         # A later header lies after this separator. Bounding the next search
         # here keeps one long flattened line linear in its table count.
         previous_table_end = separator.end()
-        if len(header_pipes) != width + 1 or header_pipes[-1] != header_end - 1:
+        if len(header_pipes) != width + 1:
             continue
         headers = [
             line[left + 1 : right]
@@ -16741,7 +15902,7 @@ def _inline_pipe_table_rate_cell_spans(
         columns = {
             index
             for index, cell in enumerate(headers)
-            if _table_rate_header_matches(cell, profile=profile, row="header")
+            if _table_rate_header_matches(cell, profile=profile)
         }
         cursor = separator.end()
         while cursor < len(line):
@@ -16752,10 +15913,9 @@ def _inline_pipe_table_rate_cell_spans(
             row_cells: list[tuple[int, int]] = []
             cursor += 1
             for _ in range(width):
-                pipe = _PIPE_TABLE_SEPARATOR_PATTERN.search(line, cursor)
-                if pipe is None or not line[cursor : pipe.start()].strip():
+                end = line.find("|", cursor)
+                if end < 0 or not line[cursor:end].strip():
                     break
-                end = pipe.start()
                 row_cells.append((cursor, end))
                 cursor = end + 1
             if len(row_cells) != width:
@@ -16773,8 +15933,7 @@ def _inline_pipe_table_rate_cell_spans(
             if separator_pattern.match(line, tail):
                 break
             if tail < len(line) and line[tail] != "|":
-                pipe = _PIPE_TABLE_SEPARATOR_PATTERN.search(line, tail)
-                next_pipe = pipe.start() if pipe is not None else -1
+                next_pipe = line.find("|", tail)
                 # Prose between tables has words and punctuation, and the pipe
                 # after it opens a new header. A decimal or "(iv)" cell, or any
                 # text closed by a row-ending pipe, is an extra cell instead,
@@ -16796,12 +15955,7 @@ def _inline_pipe_table_rate_cell_spans(
                         or not re.search(r"[^\W\d_]{2,}", gap)
                     ):
                         break
-            for column in sorted(columns):
-                start, end = row_cells[column]
-                if not _table_repeats_locale_rate_header(
-                    line[start:end], profile=profile
-                ):
-                    rate_cells.append((start, end))
+            rate_cells.extend(row_cells[column] for column in sorted(columns))
             previous_table_end = cursor
         if cursor >= len(line):
             continuation_columns = frozenset(columns)
@@ -16818,76 +15972,46 @@ def _pipe_table_rate_cell_spans(
 ) -> tuple[tuple[int, int], ...]:
     """Index cells whose pipe-table column has an explicit percentage header."""
     rate_cells: list[tuple[int, int]] = []
-    locale_table = profile in _TABLE_LOCALE_RATE_HEADER_PATTERNS
+    rate_columns: set[int] = set()
+    width: int | None = None
+    inline_width: int | None = None
     line_offset = 0
-    for has_pipes, block in groupby(
-        text.splitlines(keepends=True), key=lambda line: "|" in line
-    ):
-        if not has_pipes:
-            line_offset += sum(map(len, block))
+    for line_with_ending in text.splitlines(keepends=True):
+        line = line_with_ending.rstrip("\r\n")
+        if "|" not in line:
+            rate_columns.clear()
+            width = None
+            inline_width = None
+            line_offset += len(line_with_ending)
             continue
 
-        lines = list(block)
-        rows = _pipe_table_row_kinds([line.rstrip("\r\n") for line in lines])
-        rate_columns: set[int] = set()
-        width: int | None = None
-        inline_width: int | None = None
-        for line_with_ending, row in zip(lines, rows, strict=True):
-            offset = line_offset
+        inline_cells = _inline_pipe_table_rate_cell_spans(line, profile=profile)
+        if inline_cells is not None:
+            spans, continuation_columns, inline_width = inline_cells
+            rate_columns = set(continuation_columns)
+            rate_cells.extend(
+                (line_offset + start, line_offset + end) for start, end in spans
+            )
+            # Rows that continue a flattened Markdown table are bordered.
+            width = 0
             line_offset += len(line_with_ending)
-            line = line_with_ending.rstrip("\r\n")
-            inline_cells = _inline_pipe_table_rate_cell_spans(line, profile=profile)
-            if inline_cells is not None:
-                spans, continuation_columns, inline_width = inline_cells
-                rate_columns = set(continuation_columns)
-                rate_cells.extend(
-                    (offset + start, offset + end) for start, end in spans
-                )
-                # Rows that continue a flattened Markdown table are bordered.
-                width = 0
+            continue
+
+        width = _pipe_table_next_width(line, width)
+        cells = _pipe_table_line_cells(line, width)
+
+        if inline_width is not None and len(cells) != inline_width:
+            rate_columns.clear()
+            inline_width = None
+        for column, (start, end) in enumerate(cells):
+            if _table_rate_header_matches(line[start:end], profile=profile):
+                rate_columns.add(column)
+        for column in rate_columns:
+            if column >= len(cells):
                 continue
-
-            if row == "header" and locale_table:
-                width = inline_width = None
-                rate_columns.clear()
-            elif (
-                row == "header"
-                and inline_width is None
-                and line.lstrip().startswith("|")
-            ):
-                # The Markdown header's leading pipe is a border even if
-                # earlier pipe prose happened to count it as an extra cell.
-                width = None
-            width = _pipe_table_next_width(line, width)
-            cells = _pipe_table_line_cells(line, width)
-
-            if inline_width is not None:
-                if len(cells) != inline_width:
-                    rate_columns.clear()
-                    inline_width = None
-                elif row == "undelimited":
-                    row = "body"
-
-            # A locale-only header types its column below it. Its own figures
-            # and those in any repeated heading are outside that context.
-            locale_headers: set[int] = set()
-            for column, (start, end) in enumerate(cells):
-                cell = line[start:end]
-                if _table_rate_header_matches(cell, profile=profile, row=row):
-                    rate_columns.add(column)
-                    if locale_table and not _table_rate_header_matches(
-                        cell, profile="legacy", row=row
-                    ):
-                        locale_headers.add(column)
-                elif row != "header" and _table_repeats_locale_rate_header(
-                    cell, profile=profile
-                ):
-                    locale_headers.add(column)
-            for column in rate_columns - locale_headers:
-                if column >= len(cells):
-                    continue
-                start, end = cells[column]
-                rate_cells.append((offset + start, offset + end))
+            start, end = cells[column]
+            rate_cells.append((line_offset + start, line_offset + end))
+        line_offset += len(line_with_ending)
     return tuple(rate_cells)
 
 
@@ -17222,12 +16346,7 @@ class _LegacyNumericCollector:
     rate_table_cell_spans: tuple[tuple[int, int], ...] = field(init=False)
     rate_table_cell_span_starts: tuple[int, ...] = field(init=False)
     rate_table_cell_prefix_max_ends: tuple[int, ...] = field(init=False)
-    # The rate cells main's markers alone declare, built on first use.
-    legacy_rate_table_cell_index: tuple[tuple[int, ...], tuple[int, ...]] | None = (
-        field(init=False, default=None)
-    )
     shared_rate_spans: tuple[tuple[int, int], ...] = field(init=False)
-    legacy_shared_rate_spans: tuple[tuple[int, int], ...] = field(init=False)
     temporal_component_spans: tuple[tuple[int, int], ...] = field(init=False)
     standalone_month_header_year_spans: tuple[tuple[int, int], ...] = field(init=False)
     structural_component_spans: tuple[tuple[int, int], ...] = field(init=False)
@@ -17236,13 +16355,6 @@ class _LegacyNumericCollector:
     context_text: str = field(init=False)
     context_boundaries: _NumericContextBoundaries = field(init=False)
     money_spans: tuple[tuple[int, int], ...] = field(init=False)
-    # The figures the be-BE cleaner keeps as restated rates where main
-    # blanks them as labels ("Satz von (1.250) Prozent"), set by the
-    # tokenizer once it has cleaned the source.
-    belgian_restatement_spans: tuple[tuple[int, int], ...] = ()
-    # The source with its digits in ASCII, which the Belgian figure check
-    # reads.
-    belgian_figure_text: str = field(init=False)
 
     def __post_init__(self) -> None:
         # Context is classified on the text with its line ends and the wrap
@@ -17255,9 +16367,6 @@ class _LegacyNumericCollector:
             self.source
             if self.profile == "da-DK"
             else _bind_hebrew_source_text(self.source)
-        )
-        self.belgian_figure_text = (
-            _ascii_digit_text(self.source) if self.profile == "be-BE" else self.source
         )
         self.rate_table_cell_spans = (
             ()
@@ -17310,7 +16419,6 @@ class _LegacyNumericCollector:
             )
         }
         shared_rate_spans: set[tuple[int, int]] = set()
-        legacy_shared_rate_spans: set[tuple[int, int]] = set()
         for match in _TEMPORAL_YEAR_RANGE_PATTERN.finditer(self.context_text):
             endpoint_spans = (match.span("start"), match.span("end"))
             has_money_context = (
@@ -17345,36 +16453,8 @@ class _LegacyNumericCollector:
                 boundaries=self.context_boundaries,
             ):
                 shared_rate_spans.update(endpoint_spans)
-            if self.profile == "be-BE" and _local_rate_context_after_number(
-                self.context_text,
-                match.end(),
-                profile="legacy",
-                boundaries=self.context_boundaries,
-            ):
-                legacy_shared_rate_spans.update(endpoint_spans)
         self.money_spans = tuple(sorted(money_spans))
         self.shared_rate_spans = tuple(sorted(shared_rate_spans))
-        self.legacy_shared_rate_spans = (
-            tuple(sorted(legacy_shared_rate_spans))
-            if self.profile == "be-BE"
-            else self.shared_rate_spans
-        )
-
-    def rate_table_cell_index(
-        self,
-        profile: str,
-    ) -> tuple[tuple[int, ...], tuple[int, ...]]:
-        """Return the containment index of the rate cells ``profile`` declares."""
-        if profile == self.profile:
-            return (
-                self.rate_table_cell_span_starts,
-                self.rate_table_cell_prefix_max_ends,
-            )
-        if self.legacy_rate_table_cell_index is None:
-            self.legacy_rate_table_cell_index = _span_containment_index(
-                _pipe_table_rate_cell_spans(self.context_text, profile=profile)
-            )
-        return self.legacy_rate_table_cell_index
 
     def occurrence(
         self,
@@ -17394,22 +16474,6 @@ class _LegacyNumericCollector:
             require_exact=self.profile == "da-DK",
         )
         start, end = source_span
-        reading_value = value if source_value is None else source_value
-        # A Belgian source's own markers, restatements and headers type only
-        # a reading that takes its figure whole and the Belgian way: "2,5
-        # procent" states 2.5 percent, never 25. Any other reading, the English
-        # one or a part of the figure, takes rate context only from main's
-        # markers: one right after it, a table cell's or a year range's. No
-        # reader forces its rate, main's included, so the "250" of "1,250
-        # percent" states no rate here.
-        rate_profile = self.profile
-        if self.profile == "be-BE" and not _reads_belgian_figure(
-            self.belgian_figure_text,
-            source_span,
-            reading_value,
-        ):
-            rate_profile = "legacy"
-            force_rate_context = False
         in_structural_component = _span_is_contained_in_index(
             source_span,
             self.structural_component_span_starts,
@@ -17423,7 +16487,8 @@ class _LegacyNumericCollector:
             and not in_structural_component
             and _span_is_contained_in_index(
                 source_span,
-                *self.rate_table_cell_index(rate_profile),
+                self.rate_table_cell_span_starts,
+                self.rate_table_cell_prefix_max_ends,
             )
         )
         has_rate_context = (
@@ -17431,24 +16496,13 @@ class _LegacyNumericCollector:
             or _local_rate_context_after_number(
                 self.context_text,
                 end,
-                profile=rate_profile,
-                boundaries=self.context_boundaries,
-            )
-            or _parenthesized_figure_rate_context(
-                self.context_text,
-                source_span,
-                profile=rate_profile,
-                value=reading_value,
+                profile=self.profile,
                 boundaries=self.context_boundaries,
             )
             or has_table_rate_context
             or any(
                 start >= rate_start and end <= rate_end
-                for rate_start, rate_end in (
-                    self.shared_rate_spans
-                    if rate_profile == self.profile
-                    else self.legacy_shared_rate_spans
-                )
+                for rate_start, rate_end in self.shared_rate_spans
             )
         )
         has_money_context = (
@@ -17492,32 +16546,11 @@ class _LegacyNumericCollector:
             has_rate_context=has_rate_context,
             has_temporal_context=has_temporal_context,
             has_structural_context=has_structural_context,
-            source_value=reading_value,
+            source_value=value if source_value is None else source_value,
             requires_rate_context=requires_rate_context,
             is_word_number=is_word_number,
             alternative_values=alternative_values,
             requires_month_context=requires_month_context,
-        )
-
-    def reads_on_main(self, occurrence: NumericOccurrence) -> bool:
-        """Return whether main makes a reading, or the Belgian one stands for it.
-
-        The be-BE cleaner keeps a figure restated in parentheses before a
-        word that spells a percent out ("Satz von (1.250) Prozent"), which
-        main blanks as a label. Only the reading that takes it whole and the
-        Belgian way (1250) reads there. Main makes no other (1.25, the
-        "250"), so none grounds anything, a rate or an amount.
-        """
-        return not (
-            any(
-                occurrence.start >= restated_start and occurrence.end <= restated_end
-                for restated_start, restated_end in self.belgian_restatement_spans
-            )
-            and not _reads_belgian_figure(
-                self.belgian_figure_text,
-                (occurrence.start, occurrence.end),
-                occurrence.source_value,
-            )
         )
 
     def add_grounding(
@@ -17527,9 +16560,7 @@ class _LegacyNumericCollector:
         value: float,
         **kwargs: Any,
     ) -> None:
-        occurrence = self.occurrence(view, span, value, **kwargs)
-        if self.reads_on_main(occurrence):
-            self.grounding.append(occurrence)
+        self.grounding.append(self.occurrence(view, span, value, **kwargs))
 
     def add_inventory(
         self,
@@ -17538,17 +16569,16 @@ class _LegacyNumericCollector:
         value: float,
         **kwargs: Any,
     ) -> None:
-        occurrence = self.occurrence(view, span, value, **kwargs)
-        if self.reads_on_main(occurrence):
-            self.inventory.append(occurrence)
+        self.inventory.append(self.occurrence(view, span, value, **kwargs))
 
 
-_NUMERIC_EXTRACTION_PROFILES = frozenset(
-    {"legacy", "be-BE", "en-US", "en-GB", "de-DE", "da-DK"}
-)
-# The profiles the legacy tokenizer reads: be-BE is the legacy reading with
-# the Belgian rate markers (_BELGIAN_PERCENT_WORD_BODY).
 _LEGACY_NUMERIC_PROFILES = frozenset({"legacy", "be-BE"})
+_NUMERIC_EXTRACTION_PROFILES = _LEGACY_NUMERIC_PROFILES | {
+    "en-US",
+    "en-GB",
+    "de-DE",
+    "da-DK",
+}
 _DECIMAL_COMMA_NUMERIC_PROFILES = frozenset({"de-DE", "da-DK"})
 _LOCALE_NUMERIC_GROUPING_SPACES = " \u00a0\u202f"
 # An ASCII space commonly separates adjacent Danish table values (for example,
@@ -17775,8 +16805,6 @@ def _numeric_profile_for_citation_path(citation_path: str | None) -> str:
         return "de-DE"
     if canonical.startswith("dk/"):
         return "da-DK"
-    # Belgium's federal and regional corpora: be/, be-vlg/, be-wal/, be-bru/,
-    # be-dg/.
     if re.match(r"be(?:-[a-z]+)?/", canonical):
         return "be-BE"
     return "legacy"
@@ -18936,49 +17964,6 @@ def _occurrence_value_matches(left: float, right: float) -> bool:
     )
 
 
-def _figure_rate_marker_follows_in_source(
-    collector: _LegacyNumericCollector,
-    view: _NumericTextView,
-    span: tuple[int, int],
-    marker: re.Pattern[str],
-) -> bool:
-    """Return whether ``marker`` follows a cleaned-text figure in the source.
-
-    Cleaning can blank what follows "pour cent" (a label, a dotted figure, a
-    figure at the start of a line, a date), so a reader that finds a figure
-    and its marker in the cleaned text judges the marker, closing rule and
-    all, in the source, as the after-figure reader does. A figure that maps to
-    no source text has no marker there.
-    """
-    try:
-        end = view.source_span(span)[1]
-    except ValueError:
-        return False
-    return bool(marker.match(collector.context_text, end))
-
-
-def _range_endpoints_meet_in_source(
-    collector: _LegacyNumericCollector,
-    view: _NumericTextView,
-    first: tuple[int, int],
-    second: tuple[int, int],
-    gap: re.Pattern[str],
-) -> bool:
-    """Return whether only the range's separator parts its endpoints in the source.
-
-    Cleaning blanks a label, a date or a code between two figures ("1 (10) à
-    2 pour cent", "1 2026-01-01 à 2"), and the cleaned text then shows a range
-    the source does not print. A range whose endpoints map to no source text
-    is no range there.
-    """
-    try:
-        first_end = view.source_span(first)[1]
-        second_start = view.source_span(second)[0]
-    except ValueError:
-        return False
-    return bool(gap.fullmatch(collector.context_text, first_end, second_start))
-
-
 # Chinese (zh-Hant / zh-Hans) statutes print amounts, rates and years as
 # numerals written in characters: Taiwan's Statute for Industrial Innovation
 # Article 10-1 states its band as 新臺幣一百萬元以上、二十億元以下, its rates as
@@ -19101,6 +18086,313 @@ def _iter_roc_era_year_matches(text: str) -> list[tuple[tuple[int, int], float]]
     return matches
 
 
+# A bare "pour cent" can also count hundreds (e.g. "deux pour cent
+# kilogrammes"). Keep the existing Belgian closing phrases and rate lists.
+_FRENCH_COUNT_AFTER_POUR_CENT_BODY = (
+    r"(?:(?:et|ou)\s+)?"
+    r"(?:\d|(?:(?<!['’])une?|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|"
+    r"onze|douze|treize|quatorze|quinze|seize|vingts?|trente|quarante|"
+    r"cinquante|soixante|septante|octante|huitante|nonante|cents?|milles?|"
+    r"millions?|milliards?|dizaines?|douzaines?|vingtaines?|trentaines?|"
+    r"quarantaines?|cinquantaines?|soixantaines?|centaines?|milliers?|"
+    r"quelques|plusieurs|demie?s?)\b|[(\[«“\"'‘-])"
+)
+_FRENCH_DETERMINER_AFTER_POUR_CENT_BODY = (
+    r"(?:(?:le|la|les|leurs?|ce|cet|cette|ces|son|sa|ses|chaque|toute?s?)"
+    r"(?![\w'’-])|l['’])"
+)
+_FRENCH_PHRASE_AFTER_POUR_CENT_BODY = (
+    r"(?:(?:"
+    r"de|du|des|par|maximum|minimum|environ|"
+    r"est|sont|sera|seront|serait|seraient|était|étaient|"
+    r"respectivement|annuellement|mensuellement|"
+    r"l['’](?:an|année)|"
+    r"au\s+(?:moins|plus|maximum|minimum|total)|"
+    r"jusqu['’](?:à|au|aux)|"
+    r"à\s+(?:compter|partir|concurrence)"
+    r")(?![\w'’-])|d['’]|(?:pour|sur)(?=\s*\Z)|"
+    rf"(?:pour|sur)\s+{_FRENCH_DETERMINER_AFTER_POUR_CENT_BODY})"
+)
+_POUR_CENT_WORD_BODY = r"pour[ \t-]*cents?\b"
+# What closes "pour cent" short of a list: a hard closer, or a soft closer or
+# phrase that no count follows.
+_POUR_CENT_CLOSING_BODY = (
+    r"\s*(?:\Z|;|\.(?!\S)|[|)\]])|"
+    r"(?:\s*[,:»”]|[\"'’](?!\w)|"
+    rf"\s*{_FRENCH_PHRASE_AFTER_POUR_CENT_BODY})"
+    rf"(?!\s*{_FRENCH_COUNT_AFTER_POUR_CENT_BODY})"
+)
+# The next figure of a list of rates: ",", "et", "ou" or "à", then a figure,
+# which dots or no-break spaces may group.
+_FRENCH_RATE_LIST_MEMBER_BODY = (
+    r"\s*(?:,|(?:et|ou|à)(?!\w))\s*"
+    r"\d+(?:[.,\u00a0\u202f]\d+)*[ \t\u00a0\u202f]*"
+)
+# The marker on a later figure of a list of rates: "%", "p.c.",
+# "procent(en)", "procentpunt(en)" or "pour cent".
+_FRENCH_RATE_LIST_MARKER_BODY = (
+    rf"(?:%|p\.[ \t]?c\.|procent(?:en|punt(?:en)?)?\b|{_POUR_CENT_WORD_BODY})"
+)
+# The rest of a list of rates after "pour cent": more marked figures, the
+# last marker closing as "pour cent" does, whichever marker it is. So a count
+# at the end leaves the list's "pour cent" unread whatever marks its last
+# figure ("2 pour cent et 3 p.c. kilogrammes", "2 pour cent et 3 %
+# kilogrammes").
+_FRENCH_RATE_LIST_AFTER_POUR_CENT_BODY = (
+    rf"(?:{_FRENCH_RATE_LIST_MEMBER_BODY}{_FRENCH_RATE_LIST_MARKER_BODY})*"
+    rf"{_FRENCH_RATE_LIST_MEMBER_BODY}{_FRENCH_RATE_LIST_MARKER_BODY}"
+    rf"(?:{_POUR_CENT_CLOSING_BODY})"
+)
+
+_BELGIAN_PERCENT_WORD = re.compile(
+    r"(?<![^\W\d])(?:"
+    rf"(?P<french>{_POUR_CENT_WORD_BODY})|"
+    r"procent(?:en|punt(?:en)?)?\b|(?-i:pct)\b\.?|(?-i:v\.[ \t]?H\.)|"
+    r"(?P<legacy>p\.[ \t]?c\.|Prozent\b|vom[ \t]+Hundert\b|"
+    r"(?:Beitragssatz|Prozent)punkt(?:e|en|es|s)?\b))",
+    re.IGNORECASE,
+)
+_BELGIAN_POUR_CENT_END = re.compile(
+    rf"(?:{_POUR_CENT_CLOSING_BODY}|{_FRENCH_RATE_LIST_AFTER_POUR_CENT_BODY})",
+    re.IGNORECASE,
+)
+_BELGIAN_PERCENT_FIGURE_BODY = r"[0-9]{1,3}(?:,[0-9]{1,6})?"
+_BELGIAN_PERCENT_FIGURE_BEFORE = re.compile(
+    rf"(?:\((?P<restated>{_BELGIAN_PERCENT_FIGURE_BODY})\)|"
+    rf"(?P<figure>{_BELGIAN_PERCENT_FIGURE_BODY}))[ \u00a0\u202f]?\Z"
+)
+_BELGIAN_PERCENT_FIGURE_LOOKBACK = len("(000,000000) ")
+_BELGIAN_PERCENT_OPENING_QUOTES = "\"'„‚"
+_BELGIAN_PERCENT_APOSTROPHES = "'`´‘’‛ʼʻʹʽ′‵՚＇"
+_BELGIAN_PERCENT_PIPE_ROW = re.compile(r"(?:\A|(?<=[\r\n]))[^\r\n]*\|[^\r\n]*")
+_BELGIAN_PERCENT_CONJUNCTIONS = frozenset({"et", "en", "und", "and"})
+_FRENCH_FRACTION_WORD_BODY = (
+    r"premi(?:er|ère)s?|second(?:e)?s?|demie?s?|tiers|quarts?|"
+    r"(?:deux|trois|quatr|cinqu|six|sept|huit|neuv|dix|onz|douz|treiz|"
+    r"quatorz|quinz|seiz|vingt|trent|quarant|cinquant|soixant|septant|"
+    r"octant|huitant|nonant|cent|mill)i[eè]mes?"
+)
+_DUTCH_TENS_WORD_BODY = r"\w*(?:twin|der|veer|vijf|zes|zeven|tach|negen)tig"
+_DUTCH_FRACTION_WORD_BODY = (
+    r"eerste|tweede|(?:ander|\w*een)?hal(?:f|ve)|kwart(?:en)?|"
+    r"(?:der|vier|vijf|zes|zeven|negen|tien)den?|"
+    r"\w*(?:acht|honderd|duizend)sten?"
+)
+_GERMAN_TENS_WORD_BODY = (
+    r"\w*(?:zwanzig|drei(?:ß|ss)ig|vierzig|f(?:ü|ue)nfzig|sechzig|siebzig|"
+    r"achtzig|neunzig)"
+)
+_GERMAN_FRACTION_WORD_BODY = (
+    r"erste?[mnrs]?|anderthalb|\w*einhalb|halbe?[mnrs]?|"
+    r"drittel|viertel|f(?:ü|ue)nftel|sechstel|siebtel|achtel|"
+    r"neuntel|zehntel|hundertstel|tausendstel"
+)
+_SPELLED_NUMBER_SCALE_WORD_BODY = (
+    r"cents?|milles?|\w*(?:honderd|duizend|hundert|tausend)\w*|"
+    r"billi(?:on|ard)s?|trilli(?:on|ard)s?|hundred|thousand"
+)
+_SPELLED_NUMBER_WORD_BODY = (
+    # French, with the Belgian "septante", "octante", "huitante", "nonante".
+    r"z[ée]ro|une?|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|"
+    r"douze|treize|quatorze|quinze|seize|vingts?|trente|quarante|cinquante|"
+    r"soixante|septante|octante|huitante|nonante|milli(?:on|ard)s?|virgule|"
+    rf"{_FRENCH_FRACTION_WORD_BODY}|"
+    # Dutch.
+    r"nul|een|één|eén|éen|twee|drie|vier|vijf|zes|zeven|acht|negen|tien|elf|"
+    r"twaalf|\w*(?:der|veer|vijf|zes|zeven|acht|negen)tien|"
+    rf"{_DUTCH_TENS_WORD_BODY}|miljoen(?:en)?|miljard(?:en)?|"
+    rf"{_DUTCH_FRACTION_WORD_BODY}|"
+    # German.
+    r"null|eins?|eine[mnrs]?|zwei|zwo|drei|f(?:ü|ue)nf|sechs|sieben|neun|"
+    r"zehn|zw(?:ö|oe)lf|(?:drei|vier|f(?:ü|ue)nf|sech|sieb|acht|neun)zehn|"
+    rf"{_GERMAN_TENS_WORD_BODY}|millionen?|milliarden?|"
+    rf"{_GERMAN_FRACTION_WORD_BODY}|"
+    # English.
+    r"zero|one|two|three|four|five|seven|eight|nine|ten|eleven|twelve|"
+    r"thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|"
+    r"thirty|forty|fifty|sixty|seventy|eighty|ninety|million|billion|"
+    r"halves|quarters?|thirds?|"
+    rf"{_SPELLED_NUMBER_SCALE_WORD_BODY}"
+)
+
+_BELGIAN_PERCENT_NUMBER_WORD = re.compile(
+    rf"(?:{_SPELLED_NUMBER_WORD_BODY}|virgule|komma|point|punt)",
+    re.IGNORECASE,
+)
+
+
+def _belgian_percent_opener(character: str) -> bool:
+    return character in _BELGIAN_PERCENT_OPENING_QUOTES + ":" or unicodedata.category(
+        character
+    ) in ("Ps", "Pi")
+
+
+def _belgian_percent_word_before(text: str, end: int) -> tuple[int, str]:
+    start = end
+    while start:
+        character = text[start - 1]
+        if not (
+            character.isalnum()
+            or character == "_"
+            or unicodedata.category(character).startswith("M")
+        ):
+            break
+        start -= 1
+    return start, unicodedata.normalize("NFC", text[start:end])
+
+
+def _belgian_percent_clean_left_boundary(
+    text: str, start: int, marker_ends: set[int]
+) -> bool:
+    if start and not (
+        text[start - 1].isspace() or _belgian_percent_opener(text[start - 1])
+    ):
+        return False
+
+    end = start
+    while end:
+        character = text[end - 1]
+        if character in _BELGIAN_PERCENT_APOSTROPHES and (
+            end < start or (end > 1 and text[end - 2].isalnum())
+        ):
+            break
+        if not (character.isspace() or _belgian_percent_opener(character)):
+            break
+        end -= 1
+
+    # Check behind a conjunction as well, so "mille et 5" remains one figure
+    # while a complete marker before the conjunction ends the preceding one.
+    word_start, word = _belgian_percent_word_before(text, end)
+    if word.casefold() in _BELGIAN_PERCENT_CONJUNCTIONS:
+        end = word_start
+        while end and text[end - 1].isspace():
+            end -= 1
+        _, word = _belgian_percent_word_before(text, end)
+    if (
+        not end
+        or end in marker_ends
+        or (text[end - 1] == "," and end - 1 in marker_ends)
+    ):
+        return True
+
+    previous = text[end - 1]
+    name = unicodedata.name(previous, "")
+    if (
+        previous.isnumeric()
+        or previous in _BELGIAN_PERCENT_APOSTROPHES + "./,⧸−"
+        or unicodedata.category(previous) in ("Pd", "Cf")
+        or any(
+            part in name
+            for part in (
+                "COMMA",
+                "FULL STOP",
+                "DOT",
+                "SOLIDUS",
+                "SLASH",
+                "SUPERSCRIPT",
+                "SUBSCRIPT",
+                "MINUS",
+            )
+        )
+    ):
+        return False
+    return not _BELGIAN_PERCENT_NUMBER_WORD.fullmatch(word)
+
+
+def _tokenize_belgian_percent_words(text: str) -> _NumericTokenization:
+    baseline = _tokenize_numeric_occurrences_from_text(text)
+    markers = tuple(
+        marker
+        for marker in _BELGIAN_PERCENT_WORD.finditer(text)
+        if marker["french"] is None or _BELGIAN_POUR_CENT_END.match(text, marker.end())
+    )
+    if not markers:
+        return baseline
+
+    # Some Belgian markers also have legacy readers (e.g. "p.c."). Keep
+    # existing evidence that is independent of those markers. Neutralize
+    # their letters in place so the comparison keeps the same source spans.
+    neutral = _BELGIAN_PERCENT_WORD.sub(
+        lambda marker: (
+            re.sub(r"[A-Za-z]", "z", marker[0])
+            if marker["legacy"] is not None
+            else marker[0]
+        ),
+        text,
+    )
+    independent = _tokenize_numeric_occurrences_from_text(neutral)
+    grounding = set(independent.grounding)
+    inventory = set(independent.inventory)
+    marker_ends = {marker.end() for marker in markers}
+    pipe_rows = tuple(
+        match.span() for match in _BELGIAN_PERCENT_PIPE_ROW.finditer(text)
+    )
+    pipe_starts, pipe_ends = _span_containment_index(pipe_rows)
+    rates: list[NumericOccurrence] = []
+    recalled_rates: list[NumericOccurrence] = []
+    for marker in markers:
+        figure = _BELGIAN_PERCENT_FIGURE_BEFORE.search(
+            text,
+            max(0, marker.start() - _BELGIAN_PERCENT_FIGURE_LOOKBACK),
+            marker.start(),
+        )
+        if figure is None or not _belgian_percent_clean_left_boundary(
+            text, figure.start(), marker_ends
+        ):
+            continue
+        restated = figure["restated"] is not None
+        span = figure.span("restated" if restated else "figure")
+        if _span_is_contained_in_index(span, pipe_starts, pipe_ends):
+            continue
+        raw = text[slice(*span)]
+        printed = float(raw.replace(",", "."))
+        rate = printed / 100
+        if not restated:
+            twin = text[: marker.start()] + "%" + text[marker.end() :]
+            # Require the legacy reader to supply this exact rate from the
+            # same digits. A direct reading has the same grounding tolerance
+            # as the rate emitted below, even for near-equal literals.
+            if not any(
+                item.span == span
+                and item.has_rate_context
+                and not item.requires_month_context
+                and item.value == rate
+                for item in _tokenize_numeric_occurrences_from_text(twin).grounding
+            ):
+                continue
+        occurrence = NumericOccurrence(
+            value=rate,
+            start=span[0],
+            end=span[1],
+            raw=raw,
+            has_rate_context=True,
+            source_value=printed,
+            requires_rate_context=True,
+        )
+        rates.append(occurrence)
+        recalled_rates.append(dataclass_replace(occurrence, value=printed))
+
+    rate_spans = _SpanList(item.span for item in rates)
+    return _NumericTokenization(
+        grounding=(
+            *(
+                item
+                for item in baseline.grounding
+                if item in grounding and not _span_overlaps(item.span, rate_spans)
+            ),
+            *rates,
+        ),
+        inventory=(
+            *(
+                item
+                for item in baseline.inventory
+                if item in inventory and not _span_overlaps(item.span, rate_spans)
+            ),
+            *recalled_rates,
+        ),
+    )
+
+
 # Complete-source-unit analysis re-tokenizes the same branch texts once per
 # formula rule they are matched against; on one module ~95% of calls repeat
 # an already-seen text. The result is a tuple of frozen occurrences, so it
@@ -19114,10 +18406,12 @@ def _tokenize_numeric_occurrences_from_text(
     """Tokenize once into typed grounding and source-inventory emission streams."""
     if profile not in _NUMERIC_EXTRACTION_PROFILES:
         raise ValueError(f"Unsupported numeric profile: {profile}")
-    if profile not in _LEGACY_NUMERIC_PROFILES:
+    if profile == "be-BE":
+        return _tokenize_belgian_percent_words(text)
+    if profile != "legacy":
         return _tokenize_profiled_numeric_occurrences(text, profile=profile)
 
-    collector = _LegacyNumericCollector(text, profile=profile)
+    collector = _LegacyNumericCollector(text)
     source_view = _NumericTextView.identity(text)
     implied_cents_matches = _iter_form_implied_cents_matches(text)
     raw_tracked = _bind_hebrew_source_text_tracked(
@@ -19133,22 +18427,13 @@ def _tokenize_numeric_occurrences_from_text(
     # ends and maqaf wrap space read as the cleaner reads them, each
     # character carrying its offset into text; offsets carried through the
     # cleaning of raw_text are offsets into raw_text, composed here.
-    belgian_restatements: list[tuple[int, int]] = []
-    cleaned_tracked = _clean_source_text_for_numeric_extraction_tracked(
-        raw_text, profile=profile, belgian_restatements=belgian_restatements
-    )
+    cleaned_tracked = _clean_source_text_for_numeric_extraction_tracked(raw_text)
     cleaned_tracked = _TrackedText(
         cleaned_tracked.text,
         [
             None if offset is None else raw_tracked.offsets[offset]
             for offset in cleaned_tracked.offsets
         ],
-    )
-    collector.belgian_restatement_spans = tuple(
-        (raw_tracked.offsets[start], raw_tracked.offsets[end - 1] + 1)
-        for start, end in belgian_restatements
-        if raw_tracked.offsets[start] is not None
-        and raw_tracked.offsets[end - 1] is not None
     )
     cleaned_before_schedule = cleaned_tracked.text
     cleaned_before_schedule_view = _NumericTextView.tracked(text, cleaned_tracked)
@@ -19608,18 +18893,7 @@ def _tokenize_numeric_occurrences_from_text(
                 continue
             if (
                 _PERCENT_MARKER_AFTER_NUMBER_WRAP_PATTERN.match(cleaned, match.end())
-                or (
-                    _figure_rate_marker_follows_in_source(
-                        collector,
-                        cleaned_view,
-                        match.span(),
-                        _local_rate_context_pattern(profile),
-                    )
-                    if profile == "be-BE"
-                    else _local_rate_context_pattern(profile).match(
-                        cleaned, match.end()
-                    )
-                )
+                or _LOCAL_RATE_CONTEXT_AFTER_NUMBER_PATTERN.match(cleaned, match.end())
                 or _HEBREW_PERCENT_WORD_PATTERN.match(cleaned, match.end())
             ):
                 # "16 1⁄2%" and "10 1⁄4 percent" are the rates 0.165 and
@@ -19749,11 +19023,6 @@ def _tokenize_numeric_occurrences_from_text(
                     float(match.group(group_index).replace(",", "")),
                 )
 
-    figure_rate_marker = (
-        _BELGIAN_FIGURE_RATE_MARKER_WORD_BODY
-        if profile == "be-BE"
-        else _FIGURE_RATE_MARKER_BODY
-    )
     percentage_number = (
         r"-?(?:\d{1,3}(?:[.\u00a0\u202f ]\d{3})+|\d+)"
         r"(?:,\d{1,4})?"
@@ -19761,29 +19030,12 @@ def _tokenize_numeric_occurrences_from_text(
     range_separator = (
         "(?:and|to|through|thru|et|\\u00e0|a|tot|bis|en|[-\\u2010-\\u2015])"
     )
-    range_gap = re.compile(rf"\s+{range_separator}\s+", re.IGNORECASE)
     for match in re.finditer(
         rf"\b({percentage_number})\s+{range_separator}\s+({percentage_number})"
-        rf"\s*{figure_rate_marker}",
+        r"\s*(?:%|\bp\.?\s*c\.?\b|\b(?:percent|per\s*cent(?:um)?)\b)",
         cleaned,
         re.IGNORECASE,
     ):
-        if profile == "be-BE" and not (
-            _figure_rate_marker_follows_in_source(
-                collector,
-                cleaned_view,
-                match.span(2),
-                _BELGIAN_FIGURE_RATE_MARKER_AFTER_PATTERN,
-            )
-            and _range_endpoints_meet_in_source(
-                collector,
-                cleaned_view,
-                match.span(1),
-                match.span(2),
-                range_gap,
-            )
-        ):
-            continue
         for group_index in (1, 2):
             raw = _normalize_european_decimal_number(match.group(group_index))
             with contextlib.suppress(ValueError):
@@ -19802,17 +19054,10 @@ def _tokenize_numeric_occurrences_from_text(
     for match in re.finditer(
         r"(?:^|(?<=[\s(\[+\-−*/\"'`“”‘’])|(?<=(?<!\d),))"
         r"(-?(?:\d{1,3}(?:[.\u00a0\u202f ]\d{3})+|\d+),\d{1,4})"
-        rf"\s*{figure_rate_marker}",
+        r"\s*(?:%|\bp\.?\s*c\.?\b|\b(?:percent|per\s*cent(?:um)?)\b)",
         cleaned,
         re.IGNORECASE,
     ):
-        if profile == "be-BE" and not _figure_rate_marker_follows_in_source(
-            collector,
-            cleaned_view,
-            match.span(1),
-            _BELGIAN_FIGURE_RATE_MARKER_AFTER_PATTERN,
-        ):
-            continue
         raw = _normalize_european_decimal_number(match.group(1))
         with contextlib.suppress(ValueError):
             source_value = float(raw)
@@ -37175,6 +36420,10 @@ def _find_source_text_value_issues(
 ) -> list[str]:
     """Check expected values are present in the ingested source page text."""
     numeric_profile = _numeric_profile_for_citation_path(source_label)
+    requires_numeric_evidence = numeric_profile not in _LEGACY_NUMERIC_PROFILES or (
+        numeric_profile == "be-BE"
+        and _BELGIAN_PERCENT_WORD.search(source_text) is not None
+    )
     normalized_text = _normalize_source_verification_text(source_text)
     if isinstance(expected_value, dict):
         issues: list[str] = []
@@ -37182,7 +36431,7 @@ def _find_source_text_value_issues(
         for raw_key, expected_cell in expected_value.items():
             cell_key = str(raw_key)
             if (
-                numeric_profile not in _LEGACY_NUMERIC_PROFILES
+                requires_numeric_evidence
                 and _numeric_rule_value(expected_cell) is not None
             ):
                 profiled_numeric_cells.append((cell_key, expected_cell))
@@ -37198,7 +36447,7 @@ def _find_source_text_value_issues(
                     f"{_format_verification_value(expected_cell)}."
                 )
         if (
-            numeric_profile in _LEGACY_NUMERIC_PROFILES
+            not requires_numeric_evidence
             and issues
             and _source_text_contains_table_value_multiset(
                 normalized_text,
@@ -37222,7 +36471,7 @@ def _find_source_text_value_issues(
         return issues
 
     expected_is_numeric = _numeric_rule_value(expected_value) is not None
-    if numeric_profile not in _LEGACY_NUMERIC_PROFILES and expected_is_numeric:
+    if expected_is_numeric and requires_numeric_evidence:
         value_is_present = _source_text_contains_numeric_value_equivalent(
             source_text,
             expected_value,

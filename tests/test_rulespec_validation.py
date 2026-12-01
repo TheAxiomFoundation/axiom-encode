@@ -14554,9 +14554,6 @@ def test_da_numeric_profile_terminates_at_glued_juris_sentence_marker():
             "da-DK",
         ),
         ("de/statute/estg/32a", "de-DE"),
-        ("be/statute/loi/1987/02/27/1987022077/article/12", "be-BE"),
-        ("be-vlg/statute/example/1", "be-BE"),
-        ("be-dg/statute/example/1", "be-BE"),
         ("us/statute/example/1", "legacy"),
         ("us-al/statute/40-18-5", "legacy"),
         (None, "legacy"),
@@ -25496,12 +25493,10 @@ rules:
         tokenizer_calls += 1
         return original_tokenizer(text, profile=profile)
 
-    def counting_cleaner(text, *, profile="legacy", belgian_restatements=None):
+    def counting_cleaner(text, *, profile="legacy"):
         nonlocal cleaner_calls
         cleaner_calls += 1
-        return original_cleaner(
-            text, profile=profile, belgian_restatements=belgian_restatements
-        )
+        return original_cleaner(text, profile=profile)
 
     monkeypatch.setattr(
         validator_pipeline,

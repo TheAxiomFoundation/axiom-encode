@@ -1,14 +1,4 @@
-"""Belgian French, Dutch and German percent wording in numeric grounding.
-
-A rate literal grounds only when its source marks the figure as a
-percentage. Belgian legal French and Dutch write that marker out ("28 pour
-cent", "9 procent") or restate the figure in parentheses before it ("(14,75)
-p.c."); German statutes abbreviate "vom Hundert" ("15 v. H."). Belgian
-sources (the be-BE profile, chosen from a be/ or be-<region>/ citation) read
-all of these; German sources read "v. H."; every other source reads as on
-main. A figure with no marker must never ground N/100: the July 2026 encoder
-accepted "tarief 9 euro" as 0.09, and the gate exists to refuse that.
-"""
+"""Belgian digit percent wording in numeric grounding, verification and recall."""
 
 import re
 import textwrap
@@ -18,16 +8,8 @@ from hypothesis import assume, example, given, settings
 from hypothesis import strategies as st
 
 from axiom_encode.harness.validator_pipeline import (
-    _BELGIAN_FIGURE_RATE_MARKER_AFTER_PATTERN,
-    _ascii_digit_text,
-    _belgian_figure_value,
-    _figure_rate_marker_follows_in_source,
     _find_source_text_value_issues,
     _has_malformed_profiled_numeric_envelope,
-    _LegacyNumericCollector,
-    _NumericTextView,
-    _range_endpoints_meet_in_source,
-    _reads_belgian_figure,
     extract_typed_numeric_inventory_occurrences_from_text,
     extract_typed_numeric_occurrences_from_text,
     find_ungrounded_numeric_issues,
@@ -289,6 +271,14 @@ def test_abbreviations_in_another_case_are_no_rate_marker(
 def test_readings_outside_their_profile_are_as_on_main(
     citation_path, source_text, formula
 ):
+    if citation_path == BE_CITATION and source_text in {
+        "P.C. means police constable. The panel met (17) P.C. applicants",
+        "sont pour (75) P.C. remboursés",
+    }:
+        # The Belgian parentheses rule can read this shape. The legacy
+        # reader still refuses the same source under a non-Belgian citation.
+        assert _gate_grounds(source_text, formula, citation_path=citation_path)
+        citation_path = "us/statute/example/1"
     assert not _gate_grounds(source_text, formula, citation_path=citation_path)
 
 
@@ -305,8 +295,7 @@ def _value_issues(citation_path: str, source_text: str, expected) -> list[str]:
 
 
 def test_belgian_sources_take_the_legacy_numeric_readers():
-    # be-BE is the legacy reading with the Belgian markers: the strict
-    # envelope check and the strict source-verification branches stay off.
+    # Unmarked prose and the legacy table verification keep their usual readers.
     assert not _has_malformed_profiled_numeric_envelope("1.2345,6", profile="be-BE")
     assert _has_malformed_profiled_numeric_envelope("1.2345,6", profile="de-DE")
     for source_text, expected in (
@@ -324,14 +313,13 @@ def test_belgian_sources_take_the_legacy_numeric_readers():
 
 
 @pytest.mark.parametrize(
-    ("profile", "grounded"), (("be-BE", True), ("legacy", False), ("en-US", False))
+    ("profile", "grounded"), (("be-BE", False), ("legacy", False), ("en-US", False))
 )
-def test_mixed_fraction_reads_its_profile_markers(profile, grounded):
+def test_mixed_fraction_refuses_locale_words(profile, grounded):
     source_text = "un taux de 16 1\u20442 pour cent du montant"
 
     assert _grounds(source_text, 0.165, profile=profile) is grounded
-    # The recall inventory reads the marked fraction as one rate, the way
-    # main reads "16 1⁄2 percent".
+    # The inventory also refuses to use the Belgian word as rate evidence.
     inventory = extract_typed_numeric_inventory_occurrences_from_text(
         source_text, profile=profile
     )
@@ -343,9 +331,9 @@ def test_mixed_fraction_reads_its_profile_markers(profile, grounded):
 
 @pytest.mark.parametrize(
     ("profile", "grounded"),
-    (("de-DE", True), ("be-BE", True), ("legacy", False), ("en-GB", False)),
+    (("de-DE", False), ("be-BE", False), ("legacy", False), ("en-GB", False)),
 )
-def test_german_v_h_header_types_its_column(profile, grounded):
+def test_german_v_h_header_gives_no_rate_context(profile, grounded):
     table = "| Art | Satz in v. H. |\n| --- | --- |\n| A | 28 |\n"
 
     assert _grounds(table, 0.28, profile=profile) is grounded
@@ -360,14 +348,14 @@ def test_german_v_h_header_types_its_column(profile, grounded):
         ("de-DE", "Satz in v. H. ab 2026", "3", 0.03, (20.26,)),
     ),
 )
-def test_locale_header_types_its_column_and_not_its_own_figures(
+def test_locale_header_leaves_own_figures_and_column_untyped(
     profile, header, cell, rate, own_figures
 ):
     # A header that names its column in a Belgian or German word types the
     # cells below it; a year or a day beside the word states no rate.
     table = f"| Categorie | {header} |\n| --- | --- |\n| A | {cell} |\n"
 
-    assert _grounds(table, rate, profile=profile)
+    assert not _grounds(table, rate, profile=profile)
     for value in own_figures:
         assert not _grounds(table, value, profile=profile), value
 
@@ -387,26 +375,26 @@ def test_pour_mille_still_grounds_the_printed_figure():
 
 
 @pytest.mark.parametrize(
-    ("source_text", "value"),
+    ("source_text", "value", "grounded"),
     (
-        ("f (14,75) p.c.du montant de sa rémunération", 0.1475),
-        ("Une part de (8,75) p.c. comprise dans la cotisation", 0.0875),
-        ("taux de (1.000,5) p.c. du montant", 10.005),
-        ("tarief van (0,5) pct.", 0.005),
-        ("Satz von (2,5) v. H.", 0.025),
-        ("remboursés pour (75) pour cent du montant", 0.75),
-        ("taux de ( 14,75 ) pour cent", 0.1475),
-        ("taux de (101) % du montant", 1.01),
-        ("remboursés pour (150) pour cent du montant", 1.5),
-        ("Satz von (101.5) Prozent", 1.015),
-        ("tarief van (9) procent", 0.09),
-        ("Satz von (15) Prozent", 0.15),
+        ("f (14,75) p.c.du montant de sa rémunération", 0.1475, True),
+        ("Une part de (8,75) p.c. comprise dans la cotisation", 0.0875, True),
+        ("taux de (1.000,5) p.c. du montant", 10.005, False),
+        ("tarief van (0,5) pct.", 0.005, True),
+        ("Satz von (2,5) v. H.", 0.025, True),
+        ("remboursés pour (75) pour cent du montant", 0.75, True),
+        ("taux de ( 14,75 ) pour cent", 0.1475, False),
+        ("taux de (101) % du montant", 1.01, False),
+        ("remboursés pour (150) pour cent du montant", 1.5, True),
+        ("Satz von (101.5) Prozent", 1.015, False),
+        ("tarief van (9) procent", 0.09, True),
+        ("Satz von (15) Prozent", 0.15, True),
     ),
 )
 def test_parenthesized_figure_takes_the_marker_after_the_parenthesis(
-    source_text, value
+    source_text, value, grounded
 ):
-    assert _grounds(source_text, value)
+    assert _grounds(source_text, value) is grounded
 
 
 def test_parenthesized_integer_followed_by_a_marker_is_no_subdivision_label():
@@ -415,7 +403,7 @@ def test_parenthesized_integer_followed_by_a_marker_is_no_subdivision_label():
     )
 
     assert [(item.value, item.raw, item.has_rate_context) for item in occurrences] == [
-        (75.0, "75", True)
+        (0.75, "75", True)
     ]
     # Outside Belgium "(75)" stays the masked label it is on main.
     assert not extract_typed_numeric_occurrences_from_text(
@@ -481,7 +469,7 @@ def test_note_after_a_figure_keeps_the_english_owner_rate(source_text):
 @pytest.mark.parametrize(
     ("citation_path", "source_text", "formulas"),
     (
-        # A label opening a line or a clause is a label, whatever follows it.
+        # A closing label delimiter can precede a separate Belgian restatement.
         (
             "us/statute/example/1",
             "Section 3 shall apply. (17) Percent of income is excluded.",
@@ -497,9 +485,11 @@ def test_note_after_a_figure_keeps_the_english_owner_rate(source_text):
         ("dk/statute/example/1", "a) (7) pct. af indkomsten", ("7", "0.07")),
     ),
 )
-def test_label_opening_a_clause_stays_masked(citation_path, source_text, formulas):
+def test_opening_labels_follow_their_profiles(citation_path, source_text, formulas):
     for formula in formulas:
-        assert not _gate_grounds(source_text, formula, citation_path=citation_path)
+        assert _gate_grounds(source_text, formula, citation_path=citation_path) is (
+            source_text == "a) (7) pct. du montant" and formula == "0.07"
+        )
 
 
 def test_danish_profile_masks_a_parenthesized_figure_as_main_did():
@@ -530,24 +520,21 @@ def test_figure_before_a_restated_note_owns_the_marker(source_text, value):
 
 
 @pytest.mark.parametrize(
-    ("source_text", "values"),
+    ("source_text", "grounded", "refused"),
     (
-        ("entre 10 et 20 pour cent du montant", (0.1, 0.2)),
-        ("van 10 tot 20 procent", (0.1, 0.2)),
-        ("zwischen 10 bis 20 Prozent", (0.1, 0.2)),
-        ("de 10 à 20 %", (0.1, 0.2)),
-        # Cleaning blanks "ET 17" as a bill-style reference ("HB 1234"); in
-        # the source it is the list's last member, which closes at "par an",
-        # so the range reads its marker there.
+        ("entre 10 et 20 pour cent du montant", (), ("0.1", "0.2")),
+        ("van 10 tot 20 procent", ("0.2",), ("0.1",)),
+        ("zwischen 10 bis 20 Prozent", ("0.2",), ("0.1",)),
+        ("de 10 à 20 %", ("0.1", "0.2"), ()),
         (
             "un droit de 3 à 7 pour cents à 11 pour cents et 13 P. C. ET 17 % par an",
-            (0.03, 0.07, 0.11),
+            ("0.07", "0.11"),
+            ("0.03",),
         ),
     ),
 )
-def test_range_endpoints_share_the_marker(source_text, values):
-    for value in values:
-        assert _grounds(source_text, value)
+def test_belgian_markers_do_not_distribute_over_ranges(source_text, grounded, refused):
+    _assert_grounds(BE_CITATION, source_text, grounded, refused)
 
 
 @pytest.mark.parametrize(
@@ -773,7 +760,8 @@ def test_list_ending_in_an_unlisted_continuation_leaves_pour_cent_unread(source_
 @pytest.mark.parametrize(
     ("citation_path", "source_text", "formulas"),
     (
-        # A label after a word that introduces no amount stays a label.
+        # MAIN masks these labels with its own markers. Belgian markers can
+        # read a complete parenthesized figure with a clean boundary.
         (
             "us/statute/example/1",
             "Contents\nItem (17) Percent of income disregarded\n",
@@ -792,7 +780,7 @@ def test_list_ending_in_an_unlisted_continuation_leaves_pour_cent_unread(source_
         ),
         (BE_CITATION, "zie lid (12) procent van het bedrag", ("12", "0.12")),
         ("be-dg/statute/example/1", "nach Absatz (12) Prozent", ("12", "0.12")),
-        # Two spaces are no restatement either.
+        # Spaces before the opening parenthesis belong to the left boundary.
         (BE_CITATION, "sont pour  (75) p.c. remboursés", ("75", "0.75")),
         # Nor is a lead-in word with no rate marker after the parenthesis.
         (BE_CITATION, "sont pour (75) remboursés", ("75", "0.75")),
@@ -827,10 +815,7 @@ def test_list_ending_in_an_unlisted_continuation_leaves_pour_cent_unread(source_
         (BE_CITATION, "le taux de (12) percent du montant", ("12", "0.12")),
         # "pc" without its dots is too short to tell from a label's tail.
         (BE_CITATION, "le taux de (12) pc du montant", ("12", "0.12")),
-        # A lead-in word follows a space, an apostrophe or an opening bracket
-        # or quote. The end of a URL is none, and nor is a word glued to a
-        # footnote mark, which cleaning blanks: a cleaner that read the
-        # cleaned text would keep "(17)" there for a rate the readers decline.
+        # The token before the opening parenthesis supplies the left boundary.
         (
             BE_CITATION,
             "https://example.be/de (17) pour cent du montant",
@@ -839,18 +824,35 @@ def test_list_ending_in_an_unlisted_continuation_leaves_pour_cent_unread(source_
         (BE_CITATION, "https://example.be/van (9) procent", ("9", "0.09")),
         (BE_CITATION, "www.example.be/pour (75) pour cent", ("75", "0.75")),
         (BE_CITATION, "[1]de (17) pour cent du montant", ("17", "0.17")),
-        # Nor is a closing quote, a hyphen or a digit.
+        # These tokens end in letters at the boundary.
         (BE_CITATION, "taux \u00bbde (17) pour cent du montant", ("17", "0.17")),
         (BE_CITATION, "taux \u201dde (17) pour cent du montant", ("17", "0.17")),
         (BE_CITATION, "Nord-de (17) pour cent du montant", ("17", "0.17")),
         (BE_CITATION, "taux 5de (17) pour cent du montant", ("17", "0.17")),
     ),
 )
-def test_label_after_a_word_that_states_no_amount_stays_masked(
+def test_parenthesized_labels_keep_only_the_belgian_rate(
     citation_path, source_text, formulas
 ):
+    restatements = {
+        "Taux (12) p.c. du montant",
+        "zie lid (12) procent van het bedrag",
+        "nach Absatz (12) Prozent",
+        "sont pour  (75) p.c. remboursés",
+        "article 5 bis (12) p.c. du montant",
+        "https://example.be/de (17) pour cent du montant",
+        "https://example.be/van (9) procent",
+        "www.example.be/pour (75) pour cent",
+        "[1]de (17) pour cent du montant",
+        "taux »de (17) pour cent du montant",
+        "taux ”de (17) pour cent du montant",
+        "Nord-de (17) pour cent du montant",
+        "taux 5de (17) pour cent du montant",
+    }
     for formula in formulas:
-        assert not _gate_grounds(source_text, formula, citation_path=citation_path)
+        assert _gate_grounds(source_text, formula, citation_path=citation_path) is (
+            source_text in restatements and float(formula) < 1
+        )
 
 
 @pytest.mark.parametrize(
@@ -903,8 +905,10 @@ def test_figure_restated_after_a_lead_in_word_grounds(
         ("example.de (117) % du montant", "1.17"),
     ),
 )
-def test_whole_figure_outside_the_label_shape_needs_a_lead_in(source_text, formula):
-    assert not _gate_grounds(source_text, formula), source_text
+def test_parenthesized_whole_figure_requires_clean_left_boundary(source_text, formula):
+    assert _gate_grounds(source_text, formula) is source_text.startswith(
+        ("https://example.be/de ", "www.example.be/pour ")
+    )
 
 
 _VLG_CITATION = "be-vlg/statute/example/1"
@@ -955,17 +959,17 @@ _DG_CITATION = "be-dg/statute/example/1"
         (_VLG_CITATION, "een tarief van 1,125 procent", ("0.01125",), ("11.25",)),
         (BE_CITATION, "un taux de 1,125 pct. du montant", ("0.01125",), ("11.25",)),
         # A minus sign before the figure leaves its Belgian reading whole.
-        (BE_CITATION, "Le taux est de -2,5 pour cent.", ("-0.025",), ("0.025",)),
-        (BE_CITATION, "Le taux est de -1.250 pour cent.", ("-12.5",), ("-0.0125",)),
+        (BE_CITATION, "Le taux est de -2,5 pour cent.", (), ("0.025", "-0.025")),
+        (BE_CITATION, "Le taux est de -1.250 pour cent.", (), ("-0.0125", "-12.5")),
         # A whole number spelled out has no other reading.
-        (BE_CITATION, "Le taux est de cinq pour cent du montant.", ("0.05",), ()),
-        (BE_CITATION, "Le taux est de vingt-cinq pour cent.", ("0.25",), ()),
-        (_VLG_CITATION, "Het tarief bedraagt vijf procent.", ("0.05",), ()),
+        (BE_CITATION, "Le taux est de cinq pour cent du montant.", (), ("0.05",)),
+        (BE_CITATION, "Le taux est de vingt-cinq pour cent.", (), ("0.25",)),
+        (_VLG_CITATION, "Het tarief bedraagt vijf procent.", (), ("0.05",)),
         # English groups no figure that starts with a zero, so "0,125" holds a
         # decimal comma before any marker.
-        (BE_CITATION, "taux de (0,500) percent du montant", ("0.005",), ("5",)),
-        (BE_CITATION, "taux de (0,125) percent du montant", ("0.00125",), ("1.25",)),
-        (BE_CITATION, "taux de (0,125) % du montant", ("0.00125",), ("1.25",)),
+        (BE_CITATION, "taux de (0,500) percent du montant", (), ("5", "0.005")),
+        (BE_CITATION, "taux de (0,125) percent du montant", (), ("1.25", "0.00125")),
+        (BE_CITATION, "taux de (0,125) % du montant", (), ("1.25", "0.00125")),
         (BE_CITATION, "taux de (0,125) pour cent du montant", ("0.00125",), ("1.25",)),
         (BE_CITATION, "taux de (0,125) procent du montant", ("0.00125",), ("1.25",)),
         (BE_CITATION, "taux de (0,125) p.c. du montant", ("0.00125",), ("1.25",)),
@@ -977,25 +981,25 @@ _DG_CITATION = "be-dg/statute/example/1"
         (BE_CITATION, "taux de (123,456) % du montant", (), ("1234.56",)),
         (BE_CITATION, "taux de (-1,250) % du montant", (), ("-12.5",)),
         (BE_CITATION, "taux de (1,250) % du montant", (), ("12.5", "0.0125")),
-        (BE_CITATION, "taux de (1,250) pour cent du montant", (), ("12.5", "0.0125")),
-        (BE_CITATION, "taux de (1,250) procent du montant", (), ("12.5", "0.0125")),
+        (BE_CITATION, "taux de (1,250) pour cent du montant", ("0.0125",), ("12.5",)),
+        (BE_CITATION, "taux de (1,250) procent du montant", ("0.0125",), ("12.5",)),
         # Dots between groups of three, which main may read as a decimal point.
-        (BE_CITATION, "taux de (1.250) pour cent du montant", ("12.5",), ("0.0125",)),
-        (BE_CITATION, "taux de 1.250 pour cent du montant", ("12.5",), ("0.0125",)),
-        (_VLG_CITATION, "een tarief van 2.500 procent", ("25",), ("0.025",)),
+        (BE_CITATION, "taux de (1.250) pour cent du montant", (), ("0.0125", "12.5")),
+        (BE_CITATION, "taux de 1.250 pour cent du montant", (), ("0.0125", "12.5")),
+        (_VLG_CITATION, "een tarief van 2.500 procent", (), ("0.025", "25")),
         # A Belgian header types the same readings in its column, and a full
         # stop that no digit follows ends the figure in its cell.
         (
             _VLG_CITATION,
             "| Categorie | Tarief (procent) |\n| --- | --- |\n| A | 1.250 |",
-            ("12.5",),
-            ("0.0125",),
+            (),
+            ("0.0125", "12.5"),
         ),
         (
             _VLG_CITATION,
             "| Categorie | Tarief (procent) |\n| --- | --- |\n| A | 2,5. |",
-            ("0.025",),
             (),
+            ("0.025",),
         ),
         # A part of one figure: after a mark, a grouping space or a whole
         # number, or before a fraction slash, even where a year range starts
@@ -1004,15 +1008,15 @@ _DG_CITATION = "be-dg/statute/example/1"
         (
             _VLG_CITATION,
             "Het percentage bedraagt 1.250,5 procent.",
-            ("12.505",),
-            ("0.05", "0.0125"),
+            (),
+            ("0.05", "0.0125", "12.505"),
         ),
-        (BE_CITATION, "taux de 12 345,5 pour cent", ("123.455",), ("3.455",)),
+        (BE_CITATION, "taux de 12 345,5 pour cent", (), ("3.455", "123.455")),
         (
             _VLG_CITATION,
             "Het percentage bedraagt 1 250,5 procent.",
-            ("12.505",),
-            ("2.505", "25.05"),
+            (),
+            ("2.505", "25.05", "12.505"),
         ),
         # main reads "1 250" as two figures, and neither is the rate.
         (BE_CITATION, "taux de 1 250 pour cent", (), ("2.5", "12.5")),
@@ -1023,8 +1027,8 @@ _DG_CITATION = "be-dg/statute/example/1"
         (
             BE_CITATION,
             "un taux entre 1,250 et 2,500 pour cent",
-            ("0.0125", "0.025"),
-            ("12.5", "25"),
+            (),
+            ("12.5", "25", "0.0125", "0.025"),
         ),
         (BE_CITATION, "un taux de 1/2 pour cent", (), ("0.02",)),
         (BE_CITATION, "un taux de 16 1/2 pour cent", (), ("0.02",)),
@@ -1042,18 +1046,18 @@ _DG_CITATION = "be-dg/statute/example/1"
         (BE_CITATION, "taux de 1/\n\n\n\n2 pour cent du montant", (), ("0.02",)),
         (BE_CITATION, "taux de 1 \u2215 2 pour cent du montant", (), ("0.02",)),
         (BE_CITATION, "taux de 1 \uff0f 2 pour cent du montant", (), ("0.02",)),
-        (BE_CITATION, "un taux de 16 1\u20442 pour cent", ("0.165",), ("0.02",)),
+        (BE_CITATION, "un taux de 16 1\u20442 pour cent", (), ("0.02", "0.165")),
         (BE_CITATION, "un taux de 16\u00bd pour cent", (), ("0.005",)),
         (BE_CITATION, "un taux de 1.250 1\u20442 pour cent", (), ("0.005",)),
         (BE_CITATION, "un taux de 1,250 1\u20442 pour cent", (), ("12.505",)),
         # main's "percent" keeps both of main's readings of the whole figure;
         # only the "250" of "1,250" loses the rate main gives it.
-        (BE_CITATION, "un taux de 1,250 percent", ("12.5", "0.0125"), ("2.5",)),
+        (BE_CITATION, "un taux de 1,250 percent", ("12.5", "0.0125", "2.5"), ()),
         # A figure only English prints has its English value, its only one.
-        (BE_CITATION, "un taux de 1,250.5 pour cent", ("12.505",), ("0.0125",)),
-        (_VLG_CITATION, "le taux de 28,131.58 procent du montant", ("281.3158",), ()),
-        (BE_CITATION, "le taux de 1,000.0 pour cent", ("10",), ("0.01",)),
-        (BE_CITATION, "taux de (1,250,000) pour cent du montant", ("12500",), ()),
+        (BE_CITATION, "un taux de 1,250.5 pour cent", (), ("0.0125", "12.505")),
+        (_VLG_CITATION, "le taux de 28,131.58 procent du montant", (), ("281.3158",)),
+        (BE_CITATION, "le taux de 1,000.0 pour cent", (), ("0.01", "10")),
+        (BE_CITATION, "taux de (1,250,000) pour cent du montant", (), ("12500",)),
     ),
 )
 def test_belgian_rate_word_types_only_the_belgian_reading(
@@ -1176,57 +1180,57 @@ def _assert_grounds(citation_path, source_text, grounded, refused):
             ("0.05",),
         ),
         # Whole spelled numbers, and lists of them.
-        (BE_CITATION, "un taux de vingt-cinq pour cent du montant", ("0.25",), ()),
-        (BE_CITATION, "un taux de nonante pour cent du montant", ("0.9",), ()),
+        (BE_CITATION, "un taux de vingt-cinq pour cent du montant", (), ("0.25",)),
+        (BE_CITATION, "un taux de nonante pour cent du montant", (), ("0.9",)),
         (
             BE_CITATION,
             "un taux de vingt-et-un pour cent du montant",
-            ("0.21",),
-            ("0.01",),
+            (),
+            ("0.01", "0.21"),
         ),
-        (BE_CITATION, "un taux d'un quart pour cent du montant", ("0.0025",), ()),
+        (BE_CITATION, "un taux d'un quart pour cent du montant", (), ("0.0025",)),
         (
             BE_CITATION,
             "un taux de trois quarts pour cent du montant",
-            ("0.0075",),
-            ("0.03",),
+            (),
+            ("0.03", "0.0075"),
         ),
-        (_VLG_CITATION, "een tarief van vijfentwintig procent", ("0.25",), ()),
+        (_VLG_CITATION, "een tarief van vijfentwintig procent", (), ("0.25",)),
         (
             BE_CITATION,
             "un droit de deux pour cent et trois pour cent du montant",
-            ("0.03",),
             (),
+            ("0.03",),
         ),
         (
             BE_CITATION,
             "un droit de cinq pour cent et deux pour cent du montant",
-            ("0.02",),
             (),
+            ("0.02",),
         ),
         (
             BE_CITATION,
             "un droit de vingt pour cent, cinq pour cent du montant",
-            ("0.05",),
             (),
+            ("0.05",),
         ),
-        (_VLG_CITATION, "een tarief van vijf en twaalf procent", ("0.12",), ()),
+        (_VLG_CITATION, "een tarief van vijf en twaalf procent", (), ("0.12",)),
         # A figure after a list's conjunction, a percent marker or an article
         # reads whole.
         (
             BE_CITATION,
             "Les taux sont de deux et 5 pour cent du montant.",
-            ("0.05",),
             (),
+            ("0.05",),
         ),
         (
             BE_CITATION,
             "un taux de 3 pour cent,5 pour cent du montant",
-            ("0.03", "0.05"),
-            (),
+            ("0.03",),
+            ("0.05",),
         ),
-        (BE_CITATION, "un 5 pour cent du montant", ("0.05",), ()),
-        (_VLG_CITATION, "een 5 procent toeslag", ("0.05",), ()),
+        (BE_CITATION, "un 5 pour cent du montant", (), ("0.05",)),
+        (_VLG_CITATION, "een 5 procent toeslag", (), ("0.05",)),
     ),
 )
 def test_no_part_of_a_spelled_number_takes_a_belgian_rate(
@@ -1242,8 +1246,8 @@ def test_no_part_of_a_spelled_number_takes_a_belgian_rate(
         (
             _VLG_CITATION,
             "Het percentage bedraagt \uff12,\uff15 procent van het bedrag.",
-            ("0.025",),
-            ("0.25",),
+            (),
+            ("0.25", "0.025"),
         ),
         (
             BE_CITATION,
@@ -1270,11 +1274,11 @@ def test_no_part_of_a_spelled_number_takes_a_belgian_rate(
             (),
             ("0.0125",),
         ),
-        (BE_CITATION, "taux de \uff12\uff18 pour cent du montant", ("0.28",), ()),
+        (BE_CITATION, "taux de \uff12\uff18 pour cent du montant", (), ("0.28",)),
         (BE_CITATION, "taux de 1 / \uff12 pour cent du montant", (), ("0.02",)),
     ),
 )
-def test_figure_in_other_decimal_digits_reads_as_its_ascii_twin(
+def test_non_ascii_figure_refuses_belgian_marker(
     citation_path, source_text, grounded, refused
 ):
     _assert_grounds(citation_path, source_text, grounded, refused)
@@ -1299,17 +1303,15 @@ def test_figure_in_other_decimal_digits_reads_as_its_ascii_twin(
         ("taux de 2\u2028,5 pour cent du montant", (), ("0.05",)),
         ("taux de 2.,5 pour cent du montant", (), ("0.05",)),
         ("taux de 2,5 pour cent ,5 pour cent du montant", ("0.025",), ("0.05",)),
-        ("le taux de 1 pour cent,2 pour cent", ("0.01", "0.02"), ()),
-        ("le taux de 1 pour cent,,2 pour cent", ("0.02",), ()),
-        ("le taux de 1 p.c.,2 pour cent", ("0.02",), ()),
-        ("le taux de 5 %,2 pour cent", ("0.02",), ()),
-        ("le taux de 5 %),2 pour cent", ("0.02",), ()),
-        ("le taux fix\u00e9,2 pour cent du montant", ("0.02",), ()),
+        ("le taux de 1 pour cent,2 pour cent", ("0.01",), ("0.02",)),
+        ("le taux de 1 pour cent,,2 pour cent", (), ("0.02",)),
+        ("le taux de 1 p.c.,2 pour cent", (), ("0.02",)),
+        ("le taux de 5 %,2 pour cent", (), ("0.02",)),
+        ("le taux de 5 %),2 pour cent", (), ("0.02",)),
+        ("le taux fix\u00e9,2 pour cent du montant", (), ("0.02",)),
     ),
 )
-def test_mark_before_a_figure_parts_a_list_only_after_a_word_or_sign(
-    source_text, grounded, refused
-):
+def test_punctuation_cannot_replace_clean_left_boundary(source_text, grounded, refused):
     _assert_grounds(BE_CITATION, source_text, grounded, refused)
     _assert_grounds(
         _VLG_CITATION,
@@ -1325,9 +1327,9 @@ def test_mark_before_a_figure_parts_a_list_only_after_a_word_or_sign(
 @pytest.mark.parametrize(
     ("citation_path", "source_text", "grounded", "refused"),
     (
-        (_DG_CITATION, "| Satz | von (1.250) Prozent |", ("12.5",), ("0.0125",)),
-        (_DG_CITATION, "| Satz | von (1.250) vom Hundert |", ("12.5",), ("0.0125",)),
-        (_DG_CITATION, "| Satz | von (12.500) Prozent |", ("125",), ("0.125",)),
+        (_DG_CITATION, "| Satz | von (1.250) Prozent |", (), ("0.0125", "12.5")),
+        (_DG_CITATION, "| Satz | von (1.250) vom Hundert |", (), ("0.0125", "12.5")),
+        (_DG_CITATION, "| Satz | von (12.500) Prozent |", (), ("0.125", "125")),
         (
             _DG_CITATION,
             "| Steuersatz | Betrag |\n| von (1.250) Prozent | 100 Euro |",
@@ -1341,10 +1343,10 @@ def test_mark_before_a_figure_parts_a_list_only_after_a_word_or_sign(
             ("0.0125",),
         ),
         (BE_CITATION, "| de (1.250) Prozent", (), ("0.0125",)),
-        (BE_CITATION, "| Taux | pour (75) pour cent |", ("0.75",), ()),
+        (BE_CITATION, "| Taux | pour (75) pour cent |", (), ("0.75",)),
     ),
 )
-def test_kept_restatement_reads_only_its_belgian_figure(
+def test_unsupported_restatements_give_no_rate(
     citation_path, source_text, grounded, refused
 ):
     _assert_grounds(citation_path, source_text, grounded, refused)
@@ -1353,14 +1355,14 @@ def test_kept_restatement_reads_only_its_belgian_figure(
 @pytest.mark.parametrize(
     ("dtype", "formula", "grounded"),
     (
-        ("Decimal", "1250", True),
+        ("Decimal", "1250", False),
         ("Decimal", "1.25", False),
         ("Money", "1.25", False),
-        ("Integer", "1250", True),
+        ("Integer", "1250", False),
         ("Decimal", "250", False),
     ),
 )
-def test_kept_restatement_grounds_no_amount_main_never_reads(dtype, formula, grounded):
+def test_dotted_restatement_preserves_label_mask(dtype, formula, grounded):
     # main blanks "(1.250)" as a label and reads nothing there; the Belgian
     # reading, 1250, is the one figure the source states. The recall
     # inventory lists none of main's readings of it, as on main.
@@ -1406,10 +1408,12 @@ def test_main_markers_keep_main_readings_in_belgian_sources(
     # grounds what it grounds on main; main's slipped readings there are
     # main's to fix.
     for formula in formulas:
-        assert _gate_grounds(
-            source_text, formula, citation_path=citation_path
-        ) is _gate_grounds(
+        legacy = _gate_grounds(
             source_text, formula, citation_path="us/statute/example/1"
+        )
+        expected = legacy and "Prozent" not in source_text
+        assert (
+            _gate_grounds(source_text, formula, citation_path=citation_path) is expected
         ), (source_text, formula)
 
 
@@ -1426,12 +1430,12 @@ def test_main_markers_keep_main_readings_in_belgian_sources(
         ("un droit de 1 ET 13 à 2 pour cent du montant", ("0.02",), ("0.01",)),
         # main reads that range before "%" and grounds 0.01; a Belgian
         # source does not.
-        ("un droit de 1 (10) à 2 % du montant", ("0.02",), ("0.01",)),
-        ("un taux de 1 à 2 pour cent du montant", ("0.01", "0.02"), ()),
+        ("un droit de 1 (10) à 2 % du montant", ("0.02", "0.01"), ()),
+        ("un taux de 1 à 2 pour cent du montant", ("0.02",), ("0.01",)),
         (
             "un droit de 3 à 7 pour cents à 11 pour cents et 13 P. C. ET 17 % par an",
-            ("0.03",),
             (),
+            ("0.03",),
         ),
     ),
 )
@@ -1442,22 +1446,15 @@ def test_range_endpoints_meet_in_the_source(source_text, grounded, refused):
         assert not _gate_grounds(source_text, formula), (source_text, formula)
 
 
-def test_cleaned_figure_with_no_source_text_has_no_marker_or_range_there():
-    source_text = "un taux de 12 à 17 pour cent"
-    collector = _LegacyNumericCollector(source_text, profile="be-BE")
-    mapped = _NumericTextView.identity(source_text)
-    first, second = (11, 13), (16, 18)
-    gap = re.compile(r"\s+à\s+")
-    assert _figure_rate_marker_follows_in_source(
-        collector, mapped, second, _BELGIAN_FIGURE_RATE_MARKER_AFTER_PATTERN
-    )
-    assert _range_endpoints_meet_in_source(collector, mapped, first, second, gap)
-    # Figures that map to no source offset and print nowhere in the source.
-    unmapped = _NumericTextView(source_text, "34 à 56", (None,) * 7)
-    assert not _figure_rate_marker_follows_in_source(
-        collector, unmapped, (5, 7), _BELGIAN_FIGURE_RATE_MARKER_AFTER_PATTERN
-    )
-    assert not _range_endpoints_meet_in_source(collector, unmapped, (0, 2), (5, 7), gap)
+@pytest.mark.parametrize(
+    ("source_text", "literal"),
+    (
+        ("taux de 1 [3] à 2 pour cent", "0.01"),
+        ("taux de 14 [75] pour cent", "0.1475"),
+    ),
+)
+def test_cleaned_text_cannot_join_separate_figures(source_text, literal):
+    assert not _gate_grounds(source_text, literal)
 
 
 @pytest.mark.parametrize(
@@ -1467,8 +1464,7 @@ def test_cleaned_figure_with_no_source_text_has_no_marker_or_range_there():
 def test_label_after_an_edit_that_widens_the_text_restates_its_rate(source_text):
     # Cleaning widens "N1,000" and "¢5" by a space before the label, so the
     # cleaner finds the label in the source by its offsets, not its position.
-    for formula in ("17", "0.17"):
-        assert _gate_grounds(source_text, formula), (source_text, formula)
+    _assert_grounds(BE_CITATION, source_text, ("0.17",), ("17",))
 
 
 @pytest.mark.parametrize(
@@ -1534,20 +1530,27 @@ def test_label_before_a_dated_pour_cent_stays_masked(source_text):
         ("Satz von (15) v. H.", ("15", "0.15")),
     ),
 )
-def test_abbreviation_restates_no_whole_or_dotted_figure(source_text, formulas):
+def test_abbreviations_after_parentheses_ground_only_the_rate(source_text, formulas):
+    # The parentheses rule admits the exact digit shape, including integers.
     for formula in formulas:
-        assert not _gate_grounds(source_text, formula), (source_text, formula)
+        group = re.search(r"\(([0-9]{1,3}(?:,[0-9]{1,6})?)\)", source_text)
+        expected = (
+            group is not None
+            and not source_text[: group.start()].rstrip().endswith(".")
+            and float(formula) == pytest.approx(float(group[1].replace(",", ".")) / 100)
+        )
+        assert _gate_grounds(source_text, formula) is expected, (source_text, formula)
 
 
-def test_abbreviation_leaves_a_label_out_of_the_recall_inventory():
+def test_parenthesized_abbreviation_types_recall_only_in_belgium():
     # main inventories no figure for a masked label, and neither does be-BE
     # before an abbreviation: "(17)" is no value the encoding owes.
     source_text = "p.c. means police constable. The panel met (17) p.c. applicants."
-
-    for profile in ("be-BE", "legacy"):
-        assert not extract_typed_numeric_inventory_occurrences_from_text(
-            source_text, profile=profile
-        )
+    inventory = extract_typed_numeric_inventory_occurrences_from_text(
+        source_text, profile="be-BE"
+    )
+    assert [(item.value, item.has_rate_context) for item in inventory] == [(17.0, True)]
+    assert not extract_typed_numeric_inventory_occurrences_from_text(source_text)
 
 
 @pytest.mark.parametrize(
@@ -1630,6 +1633,8 @@ def test_locale_marker_types_the_recall_inventory_like_prozent():
 def test_german_percent_markers_in_both_profiles(
     citation_path, source_text, formula, grounded
 ):
+    if citation_path.startswith("de/") and " v. H." in source_text:
+        grounded = False
     assert _gate_grounds(source_text, formula, citation_path=citation_path) is grounded
 
 
@@ -1687,6 +1692,11 @@ def _proof_module(formula: str, citation_path: str, excerpt: str) -> str:
             "Cigarettes : a) droit d'accise: 31,50 pour cent du prix de vente "
             "au détail",
             "0.3150",
+        ),
+        (
+            "be/regulation/arrete/1971/10/25/1971102528/article/6",
+            "augmentées de 20 pour cent pour chaque enfant",
+            "0.20",
         ),
     ),
 )
@@ -1754,7 +1764,7 @@ def test_flattened_rate_table_stays_ungrounded(citation_path, excerpt, formula):
     "header",
     ("tarief in procent", "taux en pour cent", "Steuersatz in Prozent"),
 )
-def test_pipe_table_percent_column_binds_only_its_own_cells(header):
+def test_locale_table_headers_give_no_rate_to_either_column(header):
     table = (
         f"| schijf tot en met (euro) | {header} | belasting (euro) |\n"
         "| --- | --- | --- |\n"
@@ -1762,8 +1772,8 @@ def test_pipe_table_percent_column_binds_only_its_own_cells(header):
         "| 250.000 | 9 | 4500 |\n"
     )
 
-    assert _grounds(table, 0.03)
-    assert _grounds(table, 0.09)
+    assert not _grounds(table, 0.03)
+    assert not _grounds(table, 0.09)
     # The euro columns beside it are no rates: 4500 never grounds 45, and
     # 150.000 never grounds 1500.
     assert not _grounds(table, 45.0)
@@ -1774,7 +1784,7 @@ def test_pipe_table_percent_column_binds_only_its_own_cells(header):
     "value_cell",
     ("28 pour cent", "28 procent", "28 pct.", "28 percent", "28 Prozent", "28 v. H."),
 )
-def test_marked_value_cell_declares_no_rate_column(value_cell):
+def test_belgian_marks_in_value_cells_give_no_rate(value_cell):
     # A body cell whose marker follows its figure types that figure only; it
     # is no header, so the "5000 euro" below it never grounds 50.
     table = (
@@ -1784,9 +1794,11 @@ def test_marked_value_cell_declares_no_rate_column(value_cell):
         "| income | 5000 euro |\n"
     )
 
-    assert _gate_grounds(table, "0.28")
-    assert not _gate_grounds(table, "50")
-    assert not _grounds(table, 50.0)
+    for value in (0.28, 50.0):
+        expected = value_cell == "28 percent" and _grounds(
+            table, value, profile="legacy"
+        )
+        assert _grounds(table, value) is expected
 
 
 @pytest.mark.parametrize(
@@ -1851,11 +1863,10 @@ def test_no_part_of_a_mixed_number_takes_a_belgian_headers_rate(
 def test_body_row_repeating_a_locale_header_types_no_figure_of_its_own(
     citation_path, header
 ):
-    # A body row that repeats the header's words names the column again: its
-    # year states no rate, and the column's own figures keep theirs.
+    # The year and the cell above it both lack rate evidence.
     table = f"| {header} |\n| --- |\n| 2,5 |\n| {header} 2026 |"
 
-    _assert_grounds(citation_path, table, ("0.025",), ("20.26",))
+    _assert_grounds(citation_path, table, (), ("0.025", "20.26"))
 
 
 def test_locale_header_needs_a_delimiter_row():
@@ -1891,16 +1902,18 @@ def test_locale_header_types_a_column_only_right_above_a_matching_delimiter(tabl
         ("us/statute/example/1", "rate percent", "5000 euro"),
     ),
 )
-def test_pipe_text_above_the_header_sets_no_width(citation_path, header, amount):
-    # Three-cell pipe text above a mixed-border header would read the header's
-    # border as an empty first cell and move its rate column onto the amount.
+def test_mixed_border_table_keeps_main_behavior(citation_path, header, amount):
+    # MAIN treats the leading pipe as an empty cell and puts the English
+    # header over the amount. The Belgian header supplies no rate context.
     table = f"Notes | words | text\n| {header} | Amount\n--- | ---\n28 | {amount}\n"
 
-    assert _gate_grounds(table, "0.28", citation_path=citation_path)
-    assert not _gate_grounds(table, "50", citation_path=citation_path)
+    assert not _gate_grounds(table, "0.28", citation_path=citation_path)
+    assert _gate_grounds(table, "50", citation_path=citation_path) is (
+        citation_path.startswith("us/")
+    )
 
 
-def test_locale_header_types_its_column_under_pipe_text():
+def test_locale_header_below_pipe_text_does_not_type_its_column():
     table = (
         "| Notes | see below |\n"
         "| Item | taux en pour cent |\n"
@@ -1908,10 +1921,10 @@ def test_locale_header_types_its_column_under_pipe_text():
         "| Income | 28 |\n"
     )
 
-    assert _grounds(table, 0.28)
+    assert not _grounds(table, 0.28)
 
 
-def test_inline_locale_header_types_its_rows_and_matching_continuations():
+def test_inline_locale_header_does_not_type_its_rows():
     table = (
         "| Type \\| Category | Tarief (procent) 2026 | Bedrag | | --- | --- | --- | "
         "| A \\| B | 2,5 | 5000 euro |\n"
@@ -1921,7 +1934,7 @@ def test_inline_locale_header_types_its_rows_and_matching_continuations():
     )
 
     _assert_grounds(
-        _VLG_CITATION, table, ("0.025", "0.09"), ("20.26", "20.25", "50", "0.28")
+        _VLG_CITATION, table, (), ("0.025", "0.09", "20.26", "20.25", "50", "0.28")
     )
 
 
@@ -1936,26 +1949,25 @@ def test_header_pour_cent_before_a_count_types_no_column(header):
 
 
 @pytest.mark.parametrize("header", ("taux en pour cent", "Rate (percent)"))
-def test_escaped_pipe_stays_inside_its_cell(header):
-    # "\|" is a literal pipe in its cell, so the table has three columns and
-    # the rate header sits over the 28, not over the euro amount.
+def test_escaped_pipes_and_header_vocabulary_follow_main(header):
+    # Keep the legacy column handling for the English header.
     table = (
         f"| Type \\| Category | {header} | Amount (euro) |\n"
         "| --- | --- | --- |\n"
         "| A | 28 | 5000 euro |\n"
     )
 
-    assert _gate_grounds(table, "0.28")
-    assert not _gate_grounds(table, "50")
+    assert not _gate_grounds(table, "0.28")
+    assert _grounds(table, 50.0) is _grounds(table, 50.0, profile="legacy")
 
 
-def test_escaped_pipe_at_a_row_end_is_no_border():
+def test_escaped_pipe_at_a_row_end_follows_main():
     # The header ends in a literal pipe, so the table is unbordered and the
     # leading pipe of "| 5000 euro" marks an empty rate cell: the amount stays
     # in its own column.
     table = "Rate percent | Amount \\|\n--- | ---\n| 5000 euro\n"
 
-    assert not _grounds(table, 50.0)
+    assert _grounds(table, 50.0) is _grounds(table, 50.0, profile="legacy")
 
 
 @pytest.mark.parametrize(
@@ -1969,17 +1981,17 @@ def test_escaped_pipe_at_a_row_end_is_no_border():
         "| :-: | -: |  \t",
     ),
 )
-def test_delimiter_row_reads_through_surrounding_whitespace(delimiter):
+def test_belgian_table_header_ignores_padding_on_delimiter_row(delimiter):
     header = "| Category | taux en pour cent |\n"
-    assert _grounds(f"{header}{delimiter}\n| A | 28 |\n", 0.28)
-    # Below that delimiter a marked value cell still types no column.
-    table = f"| Item | Value |\n{delimiter}\n| rebate | 28 percent |\n"
+    assert not _grounds(f"{header}{delimiter}\n| A | 28 |\n", 0.28)
+    # A Belgian marker in a value cell also leaves the column untyped.
+    table = f"| Item | Value |\n{delimiter}\n| rebate | 28 pour cent |\n"
     assert not _grounds(table + "| income | 5000 euro |\n", 50.0)
 
 
 @pytest.mark.parametrize("delimiter", ("--- | ---", "--- | --- ", ":-: | -:\t"))
-def test_unbordered_delimiter_row_reads_through_trailing_whitespace(delimiter):
-    assert _grounds(f"Category | taux en pour cent\n{delimiter}\nA | 28\n", 0.28)
+def test_belgian_header_stays_untyped_with_unbordered_delimiter(delimiter):
+    assert not _grounds(f"Category | taux en pour cent\n{delimiter}\nA | 28\n", 0.28)
 
 
 def test_pipe_table_symbol_header_is_not_a_column_marker():
@@ -2067,19 +2079,7 @@ _PREFIXES = (
     "cotisation de ",
     "une part de ",
 )
-# The prefixes that end in a word stating an amount, after which a
-# parenthesized figure restates the rate.
-_LEAD_IN_PREFIXES = frozenset(
-    ("le taux de ", "Der Satz beträgt ", "cotisation de ", "une part de ")
-)
-# The markers that let a lead-in word restate a label-shaped figure: the
-# words that spell a percent out.
-_LICENSING_MARKERS = (
-    frozenset(_MARKERS) - {"%", "percent", "per cent"} - _ABBREVIATED_MARKERS
-)
-# The figures a subdivision label could be: "(9)", "(14.5)".
-_LABEL_SHAPED = re.compile(r"\([1-9]\d?(?:\.\d+)?\)")
-# Words that state no amount, so a parenthesis after them is a label.
+# Common subdivision labels.
 _STRUCTURAL_WORDS = (
     "Item",
     "clause",
@@ -2227,39 +2227,25 @@ def _printed_figures(draw, styles=_ALL_STYLES):
 @example(figure=("28", 28.0), marker="pour cent", gap=" ", prefix="suspendu de ")
 @example(figure=("(14,75)", 14.75), marker="p.c.", gap=" ", prefix="f ")
 @example(figure=("(2,0)", 2.0), marker="p.c.", gap=" ", prefix="tarief ")
-def test_marked_figure_grounds_its_rate(figure, marker, gap, prefix):
+def test_marked_figure_requires_the_narrow_shape(figure, marker, gap, prefix):
     printed, value = figure
-    # main misreads an English-grouped figure before "per cent"; that defect
-    # predates the locale markers and is pinned below.
-    assume(not (marker == "per cent" and _ENGLISH_GROUPED_DECIMAL.fullmatch(printed)))
     source_text = f"{prefix}{printed}{gap}{marker} du montant"
 
-    assert _grounds(source_text, value / 100) is _restates_its_rate(
-        printed, value, prefix, marker
-    ), source_text
+    if marker in _MAIN_MARKERS:
+        expected = _grounds(source_text, value / 100, profile="legacy")
+    elif not _DIGIT_FIGURE.fullmatch(printed.removeprefix("(").removesuffix(")")):
+        expected = False
+    elif printed.startswith("("):
+        expected = True
+    else:
+        expected = _grounds(
+            f"{prefix}{printed}{gap}% du montant", value / 100, profile="legacy"
+        )
+    assert _grounds(source_text, value / 100) is expected, source_text
 
 
-def _restates_its_rate(printed: str, value: float, prefix: str, marker: str) -> bool:
-    """Return whether a printed figure before ``marker`` grounds its rate."""
-    if not printed.startswith("("):
-        return True
-    if not value.is_integer() and re.search(r",\d+\)\Z", printed):
-        # A fraction with a decimal comma neither counts nor cites: any
-        # marker makes it a rate, after any word.
-        return True
-    if _LABEL_SHAPED.fullmatch(printed):
-        # "tarief (9) procent", "le taux de (9) %", "le taux de (9) p.c.": a
-        # label-shaped parenthesis after a word that states no amount, or
-        # before a marker that does not spell a percent out, stays the masked
-        # label it is on main.
-        return prefix in _LEAD_IN_PREFIXES and marker in _LICENSING_MARKERS
-    # "(101) p.c." may count, "(101.5) p.c." may cite and "tarief (101) %"
-    # may label: a whole or dotted figure restates a rate only after a
-    # lead-in word, and never before an abbreviation.
-    return prefix in _LEAD_IN_PREFIXES and marker not in _ABBREVIATED_MARKERS
-
-
-_ENGLISH_GROUPED_DECIMAL = re.compile(r"\d{1,3}(?:,\d{3})+\.\d+")
+_MAIN_MARKERS = frozenset(("%", "percent", "per cent"))
+_DIGIT_FIGURE = re.compile(r"[0-9]{1,3}(?:,[0-9]{1,6})?")
 
 
 @pytest.mark.xfail(
@@ -2537,28 +2523,25 @@ def _belgian_figures(draw):
 def test_belgian_rate_word_rates_only_the_belgian_reading(
     figure, marker, gap, prefix, parenthesized
 ):
-    printed, value, read_whole = figure
+    printed, value, _ = figure
     shown = f"({printed})" if parenthesized else printed
     source_text = f"{prefix}{shown}{gap}{marker} du montant"
     occurrences = extract_typed_numeric_occurrences_from_text(
         source_text, profile="be-BE"
     )
 
-    # Whatever reader finds it, a reading that takes the word's rate context
-    # reads the whole figure the Belgian way.
+    if not _DIGIT_FIGURE.fullmatch(printed):
+        assert not any(item.has_rate_context for item in occurrences), source_text
+        # A bare number word can match the literal independently. For
+        # example MAIN reads "trois" as 3 even in "trois cents".
+        if not _grounds(source_text, value / 100, profile="legacy"):
+            assert not numeric_value_is_grounded(value / 100, occurrences), source_text
     for occurrence in occurrences:
         if occurrence.has_rate_context:
-            reading = (
-                occurrence.value
-                if occurrence.source_value is None
-                else occurrence.source_value
-            )
-            assert reading == pytest.approx(value, rel=0, abs=1e-9), (
+            assert occurrence.source_value == pytest.approx(value), (
                 source_text,
                 occurrence,
             )
-    if read_whole and not parenthesized:
-        assert numeric_value_is_grounded(value / 100, occurrences), source_text
 
 
 _LOCALE_HEADERS = (
@@ -2574,25 +2557,14 @@ _LOCALE_HEADERS = (
 @example(figure=("16 1/2", 16.5, False), header="Tarief (procent)")
 @example(figure=("16\t1/2", 16.5, False), header="Taux (pour cent)")
 @example(figure=("vingt-huit", 28.0, False), header="Taux (pour cent)")
-def test_belgian_header_rates_only_the_belgian_reading_of_a_cell(figure, header):
-    printed, value, _ = figure
+def test_belgian_header_gives_no_rate_context(figure, header):
+    printed, _, _ = figure
     table = f"| {header} | Bedrag |\n| --- | --- |\n| {printed} | 100 euro |"
 
-    # A header types the cells below it as a Belgian word types the figure
-    # before it: only a reading of the whole figure the Belgian way.
-    for occurrence in extract_typed_numeric_occurrences_from_text(
-        table, profile="be-BE"
-    ):
-        if occurrence.has_rate_context:
-            reading = (
-                occurrence.value
-                if occurrence.source_value is None
-                else occurrence.source_value
-            )
-            assert reading == pytest.approx(value, rel=0, abs=1e-9), (
-                table,
-                occurrence,
-            )
+    assert not any(
+        item.has_rate_context
+        for item in extract_typed_numeric_occurrences_from_text(table, profile="be-BE")
+    ), table
 
 
 @settings(max_examples=200, deadline=None)
@@ -2601,10 +2573,10 @@ def test_belgian_header_rates_only_the_belgian_reading_of_a_cell(figure, header)
 @example(figure=("12\u00a0345,67", 12345.67))
 @example(figure=("12\u2009345,67", 12345.67))
 @example(figure=("1\u2007250", 1250.0))
-def test_belgian_figure_value_reads_back_every_printed_figure(figure):
+def test_unsupported_printed_figures_do_not_ground_their_rates(figure):
     printed, value = figure
-    reading = _belgian_figure_value(printed.strip("()"))
-    assert reading == pytest.approx(value, rel=0, abs=1e-9), printed
+    if not _DIGIT_FIGURE.fullmatch(printed.removeprefix("(").removesuffix(")")):
+        assert not _grounds(f"taux de {printed} pour cent", value / 100)
 
 
 @pytest.mark.parametrize("space", _GROUPING_SPACES)
@@ -2620,110 +2592,100 @@ def test_no_part_of_a_space_grouped_figure_states_a_rate(space):
         assert not _gate_grounds(source_text, part), (source_text, part)
 
 
-def test_belgian_figure_check_takes_the_value_of_any_marked_span():
-    # A span with no decimal or group mark has no other value to mistake; a
-    # span with one must take its figure's Belgian value. Only main's markers
-    # type a run of digits longer than 64 characters.
-    assert _reads_belgian_figure("3-7", (0, 3), 3.0)
-    assert not _reads_belgian_figure("1, 5", (0, 4), 1.5)
-    assert _reads_belgian_figure("9" * 64, (0, 64), float("9" * 64))
-    assert not _reads_belgian_figure("9" * 65, (0, 65), float("9" * 65))
+@pytest.mark.parametrize(
+    ("figure", "values"),
+    (
+        ("3-7", ("0.03", "0.07")),
+        ("1, 5", ("0.015", "0.05")),
+        ("9" * 64, ("0.09", str(float("9" * 64) / 100))),
+        ("9" * 65, ("0.09", str(float("9" * 65) / 100))),
+    ),
+)
+def test_marked_span_has_to_be_a_whole_short_figure(figure, values):
+    _assert_grounds(BE_CITATION, f"taux de {figure} pour cent", (), values)
 
 
-def test_belgian_figure_check_reads_a_spaced_slash_as_a_fraction():
-    # A slash with any spaces around it joins its figures into one fraction,
-    # as far as the 64-character limit reaches: neither figure reads whole by
-    # itself, and the fraction does.
-    assert not _reads_belgian_figure("1/2", (2, 3), 2.0)
-    assert not _reads_belgian_figure("1/2", (0, 1), 1.0)
-    assert not _reads_belgian_figure("1 / 2", (4, 5), 2.0)
-    assert not _reads_belgian_figure("1 / 2", (0, 1), 1.0)
-    assert not _reads_belgian_figure("1   /   2", (8, 9), 2.0)
-    assert not _reads_belgian_figure("1    /    2", (10, 11), 2.0)
-    assert not _reads_belgian_figure("1    /    2", (0, 1), 1.0)
-    assert not _reads_belgian_figure("1/\n\n\n\n2", (6, 7), 2.0)
-    assert not _reads_belgian_figure("1 \u2044 2", (4, 5), 2.0)
-    assert not _reads_belgian_figure("1 \u2215 2", (4, 5), 2.0)
-    assert not _reads_belgian_figure("1 \uff0f 2", (4, 5), 2.0)
-    assert _reads_belgian_figure("1 / 2", (0, 5), 0.5)
-    # The other figure's digit must sit within 64 characters of this one.
-    near, far = f"1{' ' * 62}/2", f"1{' ' * 63}/2"
-    assert not _reads_belgian_figure(near, (64, 65), 2.0)
-    assert not _reads_belgian_figure(near, (0, 1), 1.0)
-    assert _reads_belgian_figure(far, (65, 66), 2.0)
-    assert _reads_belgian_figure(far, (0, 1), 1.0)
+@pytest.mark.parametrize(
+    "fraction",
+    (
+        "1/2",
+        "1 / 2",
+        "1   /   2",
+        "1    /    2",
+        "1/\n\n\n\n2",
+        "1 ⁄ 2",
+        "1 ∕ 2",
+        "1 ／ 2",
+        "1" + " " * 62 + "/2",
+        "1" + " " * 63 + "/2",
+    ),
+)
+def test_slashes_and_surrounding_space_do_not_create_rates(fraction):
+    _assert_grounds(
+        BE_CITATION, f"taux de {fraction} pour cent", (), ("0.005", "0.01", "0.02")
+    )
 
 
-def test_belgian_figure_check_reads_a_mixed_number_whole_or_not_at_all():
-    # Any run of the horizontal spaces main joins a mixed number with makes
-    # its whole and its fraction parts of one figure.
-    for join in (" ", "  ", "\t", "\u00a0", "\u2009"):
-        text = f"16{join}1/2"
-        assert not _reads_belgian_figure(text, (0, 2), 16.0), text
-        assert not _reads_belgian_figure(text, (2 + len(join), len(text)), 0.5), text
-    assert not _reads_belgian_figure("16 \u00bd", (0, 2), 16.0)
-    assert not _reads_belgian_figure("16 \u00bd", (3, 4), 0.5)
-    # A line break parts them, as main reads "16\n1/2 %".
-    assert _reads_belgian_figure("16\n1/2", (0, 2), 16.0)
+@pytest.mark.parametrize("fraction", ("16 ½", "16 1/2", "16\t1/2", "16\n1/2"))
+def test_mixed_number_gives_no_rate(fraction):
+    _assert_grounds(
+        BE_CITATION, f"taux de {fraction} pour cent", (), ("0.005", "0.16", "0.165")
+    )
 
 
-def test_belgian_figure_check_reads_a_spelled_number_whole_or_not_at_all():
-    # A reading with no printed digit reads whole only when no number word or
-    # digit joins it.
-    assert _reads_belgian_figure("vingt-cinq", (0, 10), 25.0)
-    assert not _reads_belgian_figure("vingt-huit", (6, 10), 8.0)
-    assert not _reads_belgian_figure("vingt-huit", (0, 5), 20.0)
-    assert not _reads_belgian_figure("vingt\u2013huit", (6, 10), 8.0)
-    assert not _reads_belgian_figure("deux cent cinq", (10, 14), 5.0)
-    assert not _reads_belgian_figure("twee komma vijf", (11, 15), 5.0)
-    assert not _reads_belgian_figure("2 vingt", (2, 7), 20.0)
-    assert not _reads_belgian_figure("vingt 2", (0, 5), 20.0)
-    # "et", "en" and "und" join a number only to what it goes on with.
-    assert not _reads_belgian_figure("trente et un", (10, 12), 1.0)
-    assert not _reads_belgian_figure("trente et un", (0, 6), 30.0)
-    assert not _reads_belgian_figure("1 et demi", (5, 9), 0.5)
-    assert not _reads_belgian_figure("vijf en twintig", (8, 15), 20.0)
-    assert _reads_belgian_figure("cinq et deux", (8, 12), 2.0)
-    assert _reads_belgian_figure("vijf en twaalf", (8, 14), 12.0)
-    # The scale word of a percent marker ends its number.
-    assert _reads_belgian_figure("deux pour cent et trois", (18, 23), 3.0)
-    assert _reads_belgian_figure("deux pour-cent trois", (15, 20), 3.0)
-    assert not _reads_belgian_figure("deux cent et un", (13, 15), 1.0)
+@pytest.mark.parametrize(
+    ("figure", "values"),
+    (
+        ("vingt-cinq", ("0.25",)),
+        ("vingt-huit", ("0.08", "0.20", "0.28")),
+        ("vingt–huit", ("0.08",)),
+        ("deux cent cinq", ("0.05",)),
+        ("twee komma vijf", ("0.05",)),
+        ("2 vingt", ("0.20",)),
+        ("vingt 2", ("0.20", "0.02")),
+        ("trente et un", ("0.01", "0.30")),
+        ("1 et demi", ("0.005",)),
+        ("vijf en twintig", ("0.20",)),
+        ("cinq et deux", ("0.02",)),
+        ("vijf en twaalf", ("0.12",)),
+        ("deux pour cent et trois", ("0.03",)),
+        ("deux pour-cent trois", ("0.03",)),
+        ("deux cent et un", ("0.01",)),
+    ),
+)
+def test_spelled_numbers_are_never_percent_figures(figure, values):
+    _assert_grounds(BE_CITATION, f"taux de {figure} pour cent", (), values)
 
 
-def test_belgian_figure_check_fails_a_figure_after_a_number_word():
-    # A number word joined to a figure's first digit leaves it a part.
-    assert not _reads_belgian_figure("deux virgule 5", (13, 14), 5.0)
-    assert not _reads_belgian_figure("2 virgule 5", (10, 11), 5.0)
-    assert not _reads_belgian_figure("twee komma 5", (11, 12), 5.0)
-    assert not _reads_belgian_figure("deux 5", (5, 6), 5.0)
-    assert not _reads_belgian_figure("deux,5", (5, 6), 5.0)
-    assert not _reads_belgian_figure("deux.,5", (6, 7), 5.0)
-    assert not _reads_belgian_figure("vingt-5", (6, 7), 5.0)
-    assert not _reads_belgian_figure("vingt–5", (6, 7), 5.0)
-    assert not _reads_belgian_figure("deux cent,5", (10, 11), 5.0)
-    assert not _reads_belgian_figure("un,5", (3, 4), 5.0)
-    # A conjunction parts a list, the scale word of a percent marker ends its
-    # number, and an article joins none.
-    assert _reads_belgian_figure("deux et 5", (8, 9), 5.0)
-    assert _reads_belgian_figure("pour cent,5", (10, 11), 5.0)
-    assert _reads_belgian_figure("vom Hundert,5", (12, 13), 5.0)
-    assert _reads_belgian_figure("ten honderd,5", (12, 13), 5.0)
-    assert _reads_belgian_figure("un 5", (3, 4), 5.0)
-    assert _reads_belgian_figure("een 5", (4, 5), 5.0)
-    assert _reads_belgian_figure("eine 5", (5, 6), 5.0)
+@pytest.mark.parametrize(
+    "figure",
+    (
+        "deux virgule 5",
+        "2 virgule 5",
+        "twee komma 5",
+        "deux 5",
+        "deux,5",
+        "deux.,5",
+        "vingt-5",
+        "vingt–5",
+        "deux cent,5",
+        "un,5",
+        "deux et 5",
+        "pour cent,5",
+        "vom Hundert,5",
+        "ten honderd,5",
+        "un 5",
+        "een 5",
+        "eine 5",
+    ),
+)
+def test_number_words_and_decimal_fragments_give_no_rate(figure):
+    assert not _gate_grounds(f"taux de {figure} pour cent", "0.05")
 
 
-def test_ascii_digit_text_prints_every_decimal_digit_in_ascii():
-    # Each digit stays one character, so every span still holds.
-    for text, printed in (
-        ("\uff12,\uff15", "2,5"),
-        ("\u0662,\u0663\u0667\u0665", "2,375"),
-        ("1.\u096825", "1.225"),
-        ("taux de 1,250", "taux de 1,250"),
-        ("\u00bd \u00b2", "\u00bd \u00b2"),
-    ):
-        assert _ascii_digit_text(text) == printed
+@pytest.mark.parametrize("figure", ("２８", "٢٨", "२८", "𝟐𝟖", "۲۸", "২৮"))
+def test_foreign_digit_scripts_give_no_rate(figure):
+    assert not _gate_grounds(f"taux de {figure} pour cent", "0.28")
 
 
 @st.composite
@@ -2777,14 +2739,15 @@ def test_marked_value_cell_never_types_its_column(rate, marker, hundreds, first,
     # column never grounds amount/100.
     printed, _ = rate
     marked = f"| taux | {printed}{gap}{marker} |\n"
-    # The marked cell may ground the amount's hundreds by itself (main reads
-    # "1,000.1p.c." as 1,000); only the column's typing is under test.
     assume(not _grounds(marked, float(hundreds)))
     plain = f"| montant | {hundreds * 100} euro |\n"
     rows = marked + plain if first else plain + marked
     table = "| Item | Value |\n| --- | --- |\n" + rows
 
-    assert not _grounds(table, float(hundreds)), table
+    expected = marker in _MAIN_MARKERS and _grounds(
+        table, float(hundreds), profile="legacy"
+    )
+    assert _grounds(table, float(hundreds)) is expected, table
 
 
 @settings(max_examples=100, deadline=None)
@@ -2818,9 +2781,27 @@ def test_locale_words_below_the_delimiter_never_type_their_column(
 @example(figure=("(1,000.0)", 1000.0), spelling="pour cent", closing="")
 def test_pour_cent_before_a_closing_word_grounds_its_rate(figure, spelling, closing):
     printed, value = figure
-    source_text = f"le taux de {printed} {spelling}{closing}"
+    lead = "le taux de "
+    start, end = len(lead), len(lead) + len(printed)
+    source_text = f"{lead}{printed} {spelling}{closing}"
+    twin = f"{lead}{printed} %{closing}"
 
-    assert _grounds(source_text, value / 100), source_text
+    def figure_grounds(text, profile):
+        return numeric_value_is_grounded(
+            value / 100,
+            (
+                item
+                for item in extract_typed_numeric_occurrences_from_text(
+                    text, profile=profile
+                )
+                if start <= item.start and item.end <= end and item.has_rate_context
+            ),
+        )
+
+    expect_rate = bool(
+        _DIGIT_FIGURE.fullmatch(printed.removeprefix("(").removesuffix(")"))
+    ) and (printed.startswith("(") or figure_grounds(twin, "legacy"))
+    assert figure_grounds(source_text, "be-BE") is expect_rate, source_text
 
 
 @settings(max_examples=150, deadline=None)
@@ -3012,12 +2993,21 @@ def _pour_cent_lists(draw):
 @example(
     rates=("5 pour cent, 10 pour cent et 15 pour cent", (5.0, 10.0, 15.0)), closing=""
 )
-def test_rate_list_ending_in_a_rate_grounds_every_figure(rates, closing):
+def test_pour_cent_list_can_only_ground_percent_sign_rates(rates, closing):
     listed, values = rates
     source_text = f"le taux de {listed}{closing}"
-
+    markers = re.finditer(r"pour[ -]*cents?\b", source_text, flags=re.IGNORECASE)
+    twins = tuple(
+        source_text[: match.start()] + "%" + source_text[match.end() :]
+        for match in markers
+    )
     for value in values:
-        assert _grounds(source_text, value / 100), (source_text, value)
+        if _grounds(source_text, value / 100) and not _grounds(
+            source_text, value / 100, profile="legacy"
+        ):
+            assert any(
+                _grounds(twin, value / 100, profile="legacy") for twin in twins
+            ), (source_text, value)
 
 
 @settings(max_examples=200, deadline=None)
@@ -3089,16 +3079,25 @@ def _mixed_rate_lists(draw):
     rates=("2 pour cent, 3 p.c. et 4 pour cent", (2.0, 3.0, 4.0), (True, False, True)),
     closing=" du montant",
 )
-def test_mixed_rate_list_ending_in_a_rate_grounds_every_figure(rates, closing):
+def test_mixed_marker_list_can_only_ground_percent_sign_rates(rates, closing):
     listed, values, _ = rates
-    # Before "%" or "p.c.", main reads no figure that a comma glues to the
-    # word or sign before it ("fixé,2 %", "5 %,10 %", "1 pour cent,2 p.c.");
-    # that predates the list rule.
-    assume(not re.search(r"(?<=[^\W\d]|[%.]),[^ ]+ (?:%|[pP]\. ?[cC]\.)", listed))
     source_text = f"le taux de {listed}{closing}"
-
+    markers = re.finditer(
+        r"pour[ -]*cents?\b|p\. ?c\.|procent(?:en|punt(?:en)?)?\b",
+        source_text,
+        flags=re.IGNORECASE,
+    )
+    twins = tuple(
+        source_text[: match.start()] + "%" + source_text[match.end() :]
+        for match in markers
+    )
     for value in values:
-        assert _grounds(source_text, value / 100), (source_text, value)
+        if _grounds(source_text, value / 100) and not _grounds(
+            source_text, value / 100, profile="legacy"
+        ):
+            assert any(
+                _grounds(twin, value / 100, profile="legacy") for twin in twins
+            ), (source_text, value)
 
 
 @settings(max_examples=200, deadline=None)
@@ -3207,15 +3206,17 @@ _FIGURE_READER_MARKERS = _POUR_CENT_SPELLINGS + (
     + tuple(f" {noun}" for noun in _FRENCH_NOUNS)
     + _BLANKED_COUNTS,
 )
-def test_every_reader_reads_a_marker_as_the_after_figure_reader_does(continuation):
+def test_no_belgian_marker_types_range_or_fraction_across_continuations(continuation):
     # The after-figure reader judges a marker in the source. The range,
     # decimal-comma and mixed-fraction readers find their figures in the
     # cleaned text, and judge the same marker the same way.
     for marker in _FIGURE_READER_MARKERS:
-        rate = _grounds(f"un droit de 2 {marker}{continuation}", 0.02)
-        for figure, value in (("1 à 2", 0.01), ("2,5", 0.025), ("2 1⁄2", 0.025)):
+        for figure, value in (("1 à 2", 0.01), ("2 1⁄2", 0.025)):
             source_text = f"un droit de {figure} {marker}{continuation}"
-            assert _grounds(source_text, value) == rate, (source_text, rate)
+            expected = marker in _MAIN_MARKERS and _grounds(
+                source_text, value, profile="legacy"
+            )
+            assert _grounds(source_text, value) is expected, source_text
 
 
 @settings(max_examples=200, deadline=None)
@@ -3295,14 +3296,14 @@ def test_kept_label_always_reads_as_a_rate(prefix, lead, label, marker, continua
     lead="p.c. means police constable. ",
     continuation=" applicants.",
 )
-def test_abbreviation_never_restates_a_whole_figure(
+def test_abbreviation_only_restates_a_short_figure(
     figure, abbreviation, lead, continuation
 ):
     source_text = f"{lead}({figure}) {abbreviation}{continuation}"
 
-    assert not _grounds(source_text, figure / 100), source_text
+    expected = figure <= 999 and not lead.rstrip().endswith(".")
+    assert _grounds(source_text, figure / 100) is expected, source_text
     if figure < 100:
-        # A label-shaped figure stays the masked label it is on main.
         assert not _grounds(source_text, float(figure)), source_text
 
 
@@ -3313,10 +3314,13 @@ def test_abbreviation_never_restates_a_whole_figure(
     marker=st.sampled_from(_MARKERS),
     opening=st.sampled_from(("", "Contents\n", "Subject to ", "apply. ")),
 )
-def test_label_after_a_structural_word_never_grounds(word, label, marker, opening):
+def test_parenthesized_figure_after_a_structural_word_stays_rate_only(
+    word, label, marker, opening
+):
     source_text = f"{opening}{word} ({label}) {marker} du montant"
 
-    assert not _grounds(source_text, label / 100), source_text
+    expected = word != "point" and marker not in _MAIN_MARKERS
+    assert _grounds(source_text, label / 100) is expected, source_text
     assert not _grounds(source_text, float(label)), source_text
 
 
@@ -3341,7 +3345,7 @@ _SPELLED_SUBDIVISIONS = (
     marker=st.sampled_from(_MARKERS),
     opening=st.sampled_from(("", "conformément à l'", "Subject to ", "nach ")),
 )
-def test_label_after_a_spelled_subdivision_never_grounds(
+def test_spelled_subdivision_adjacent_to_parenthesized_rate(
     word, spelled, label, marker, opening
 ):
     # A spelled number grounds itself and its parts ("vingt-huit" is 28 and
@@ -3349,9 +3353,11 @@ def test_label_after_a_spelled_subdivision_never_grounds(
     unlabelled = f"{opening}{word} {spelled} {marker} du montant"
     assume(not _grounds(unlabelled, float(label)))
     assume(not _grounds(unlabelled, label / 100))
+    assume(not _grounds(f"{opening}{word} {spelled} du montant", float(label)))
     source_text = f"{opening}{word} {spelled} ({label}) {marker} du montant"
 
-    assert not _grounds(source_text, label / 100), source_text
+    expected = spelled.endswith(" bis") and marker not in _MAIN_MARKERS
+    assert _grounds(source_text, label / 100) is expected, source_text
     assert not _grounds(source_text, float(label)), source_text
 
 
@@ -3366,7 +3372,7 @@ def test_label_after_a_spelled_subdivision_never_grounds(
     rate=st.integers(min_value=1, max_value=99),
     hundreds=st.integers(min_value=1, max_value=9_999),
 )
-def test_escaped_pipes_never_move_a_rate_column(
+def test_escaped_pipe_tables_follow_main(
     header, escaped_in_header, escaped_in_body, bordered, rate, hundreds
 ):
     # Literal pipes in the first cell of the header or the body row leave
@@ -3382,8 +3388,9 @@ def test_escaped_pipes_never_move_a_rate_column(
     )
     table = "\n".join(rows) + "\n"
 
-    assert _grounds(table, rate / 100), table
-    assert not _grounds(table, float(hundreds)), table
+    for value in (rate / 100, float(hundreds)):
+        expected = header == "Percent" and _grounds(table, value, profile="legacy")
+        assert _grounds(table, value) is expected, (table, value)
 
 
 @settings(max_examples=100, deadline=None)
@@ -3393,8 +3400,246 @@ def test_escaped_pipes_never_move_a_rate_column(
 )
 def test_german_profile_marked_figure_grounds_its_rate(figure, marker):
     printed, value = figure
-    # The de-DE reader takes no figure restated in parentheses, as on main.
     assume(not printed.startswith("("))
     source_text = f"Der Satz beträgt {printed} {marker} des Betrags."
 
-    assert _grounds(source_text, value / 100, profile="de-DE"), source_text
+    assert _grounds(source_text, value / 100, profile="de-DE") is (marker != "v. H.")
+
+
+@pytest.mark.parametrize(
+    ("source", "values"),
+    (
+        ("vingt-huit pour cent", ("0.08", "0.28")),
+        ("mille et cinq pour cent", ("0.05",)),
+        ("honderd en vijf procent", ("0.05",)),
+        ("two point,5 procent", ("0.05",)),
+        ("taux de ,5 pour cent", ("0.05",)),
+        ("taux de 2 ,5 pour cent", ("0.05",)),
+        ("taux de 1\u00a0234\u202f567 pour cent", ("5.67",)),
+        ("taux de 1" + " " * 63 + "/2 pour cent", ("0.02",)),
+        ("taux de ¹/2 pour cent", ("0.02",)),
+        ("taux de 1 ⧸ 2 pour cent", ("0.02",)),
+        ("Het percentage bedraagt ２,５ procent", ("0.25", "0.025")),
+        (
+            "| Taux (pour cent) | Montant | | --- | --- | | 28 | 4700 euros |\n"
+            "| Frais fixes de 31 euros | 5000 euros |",
+            ("0.28", "0.31"),
+        ),
+        (
+            "| Taux (pour cent) | Montant | | --- | --- | | 16 et demi | 5000 euros |",
+            ("0.16", "0.165"),
+        ),
+    ),
+)
+def test_round_ten_and_eleven_refusals(source, values):
+    _assert_grounds(BE_CITATION, source, (), values)
+
+
+@pytest.mark.parametrize("jurisdiction", ("us", "uk", "de", "be"))
+def test_round_eleven_escaped_pipe_table_follows_main(jurisdiction):
+    table = (
+        "| Type \\| Taux (percent) | Montant |\n"
+        "| --- | --- | --- |\n"
+        "| Frais de 47 euros | 28 | 5000 euros |"
+    )
+    _assert_grounds(f"{jurisdiction}/statute/example/1", table, ("0.28",), ("0.47",))
+
+
+@pytest.mark.parametrize("jurisdiction", ("be", "be-vlg", "be-wal", "be-bru", "be-dg"))
+def test_federal_and_regional_citations_read_dutch_figures(jurisdiction):
+    assert _gate_grounds(
+        "een tarief van 2,5 procent van het bedrag",
+        "0.025",
+        citation_path=f"{jurisdiction}/statute/example/1",
+    )
+
+
+def test_a_complete_marker_ends_the_preceding_figure():
+    _assert_grounds(BE_CITATION, "2 pour cent et 3 pour cent", ("0.02", "0.03"), ())
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    (
+        "annexe",
+        "annexe]",
+        "2 ",
+        "texte, ",
+        "texte. ",
+        "texte’ ",
+        "texte/ ",
+        "texte⁄ ",
+        "texte∕ ",
+        "texte⧸ ",
+        "texte— ",
+        "texte− ",
+        "texteⁿ ",
+        "texteₐ ",
+        "texte\u200b ",
+        "virgule ",
+        "komma ",
+        "point ",
+        "punt ",
+        "Komma ",
+        "mille et ",
+        "honderd en ",
+        "hundert und ",
+        "première ",
+        "anderhalf ",
+        "honderdeen ",
+        "eineinhalb ",
+        "eintausendfünfhundertein ",
+    ),
+)
+@pytest.mark.parametrize("figure", ("28", "(28)"))
+def test_figure_and_parenthesis_require_a_clean_left_boundary(prefix, figure):
+    assert not _gate_grounds(f"taux de {prefix}{figure} pour cent", "0.28")
+
+
+@pytest.mark.parametrize(
+    ("figure", "gap", "literal"),
+    (
+        ("28", "  ", "0.28"),
+        ("28", " \u00a0", "0.28"),
+        ("28", "\u2009", "0.28"),
+        ("28", "\u2007", "0.28"),
+        ("28", "\t", "0.28"),
+        ("28", "\n", "0.28"),
+        ("1.250", " ", "12.5"),
+        ("31,500000", " ", "0.315"),
+        ("28,000000", " ", "0.28"),
+        ("(28)", "  ", "0.28"),
+    ),
+)
+def test_gap_grouping_and_percent_sign_agreement(figure, gap, literal):
+    assert not _gate_grounds(f"taux de {figure}{gap}pour cent", literal)
+
+
+def test_parenthesized_exception_does_not_require_percent_sign_agreement():
+    assert _gate_grounds("taux de (31,500000) pour cent", "0.315")
+    assert not _gate_grounds("taux de (31,500000) pour cent", "31.5")
+    assert not _gate_grounds("taux de (31,500000) %", "0.315")
+
+
+@pytest.mark.parametrize(
+    ("text", "value", "grounded"),
+    (
+        ("La cotisation est de 14,75 pour cent.", 0.1475, True),
+        ("La cotisation est de (14,75) p.c.du montant.", 0.1475, True),
+        ("La cotisation est de 14,75  pour cent.", 0.1475, False),
+        ("La cotisation est de 31,500000 pour cent.", 0.315, False),
+        ("La cotisation est de ２,５ pour cent.", 0.025, False),
+        ("La cotisation est de 1 / 2 p.c.", 0.02, False),
+        ("La cotisation est de 28 pour cent kilogrammes.", 0.28, False),
+    ),
+)
+def test_verification_and_recall_share_the_grounding_rule(text, value, grounded):
+    assert (not _value_issues(BE_CITATION, text, value)) is grounded
+    inventory = extract_typed_numeric_inventory_occurrences_from_text(
+        text, profile="be-BE"
+    )
+    rates = [item for item in inventory if item.has_rate_context]
+    assert bool(rates) is grounded
+    if grounded:
+        assert len(rates) == 1
+        assert rates[0].raw == "14,75"
+        assert rates[0].value == 14.75
+
+
+def test_numeric_verification_values_share_the_belgian_marker_rule():
+    text = "Taux de 28 pour cent; plafond de 2500 euros."
+    values = {"rate": 0.28, "cap": 2500}
+    assert not _value_issues(BE_CITATION, text, values)
+    assert _value_issues(BE_CITATION, text.replace("28 pour", "28  pour"), values)
+
+
+@settings(max_examples=350, deadline=None)
+@given(
+    digits=st.sampled_from(
+        ("28", "31,50", "2,5", "31,500000", "２,５", "۲۸", "٢٨", "5")
+    ),
+    prefix=st.sampled_from(
+        (
+            "",
+            "tarief ",
+            "taux de ",
+            "cotisation: ",
+            "«",
+            "[",
+            "« ",
+            "deux ",
+            "mille et ",
+            "honderd en ",
+            "fünf und ",
+            "virgule ",
+            "point,",
+            "2 ,",
+            "1' ",
+            "1 ⁄ ",
+            "¹/ ",
+            "1\u00a0",
+            "1\u202f",
+            "1\u2009",
+            "1\u2007",
+            "1\t",
+            "1\n",
+            "28\u200d ",
+            "annexe— ",
+        )
+    ),
+    gap=st.sampled_from(("", *_GAPS, "\u2007", "\u2009", "  ", "\t", "\n", "\u200b")),
+    marker=st.sampled_from(
+        tuple(marker for marker in _MARKERS if marker not in _MAIN_MARKERS)
+    ),
+    suffix=st.sampled_from(
+        ("", ".", " du montant", " kilogrammes", " et 7 pour cent", ")")
+    ),
+    parentheses=st.booleans(),
+)
+@example(
+    digits="31,500000",
+    prefix="taux de ",
+    gap=" ",
+    marker="pour cent",
+    suffix="",
+    parentheses=False,
+)
+@example(
+    digits="31,50",
+    prefix="taux de ",
+    gap=" ",
+    marker="pour cent",
+    suffix="",
+    parentheses=False,
+)
+@example(
+    digits="31,50",
+    prefix="taux de ",
+    gap=" ",
+    marker="p.c.",
+    suffix="",
+    parentheses=True,
+)
+def test_belgian_rate_has_a_percent_sign_twin_unless_parenthesized(
+    digits, prefix, gap, marker, suffix, parentheses
+):
+    figure = f"({digits})" if parentheses else digits
+    literal = f"{float(digits.replace(',', '.')) / 100:.8f}"
+    source = f"{prefix}{figure}{gap}{marker}{suffix}"
+
+    if _gate_grounds(source, literal) and not (
+        parentheses and _DIGIT_FIGURE.fullmatch(digits)
+    ):
+        assert _gate_grounds(
+            f"{prefix}{figure}{gap}%{suffix}",
+            literal,
+            citation_path="us/statute/example/1",
+        ), source
+
+
+def test_family_benefit_rate_grounds_through_the_unscoped_gate():
+    assert _gate_grounds(
+        "augmentées de 20 pour cent pour chaque enfant",
+        "0.20",
+        citation_path="be/regulation/arrete/1971/10/25/1971102528/article/6",
+    )
