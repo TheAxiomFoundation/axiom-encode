@@ -394,11 +394,37 @@ def test_switch_not_exactly_true_refuses_every_entry_point_without_reading(
 
 
 def test_nothing_imports_the_module():
+    """Only the inactive replacement writer imports it (slice 4).
+
+    That writer, ``cli._cmd_promote_reviewed_replacement`` with its trusted
+    admission reader, refuses unless
+    this switch and the receipt switch are both on. The receipt module only
+    names it in a comment.
+    """
+    import inspect
+
+    from axiom_encode import cli
+
     root = Path(rra.__file__).resolve().parents[2]
+    writer = (
+        inspect.getsource(cli._cmd_promote_reviewed_replacement),
+        inspect.getsource(cli._trusted_reviewed_replacement_admission),
+    )
     for path in [*(root / "src").rglob("*.py"), *(root / "scripts").rglob("*.py")]:
         if path.name == "reviewed_replacement_admission.py":
             continue
-        assert "reviewed_replacement_admission" not in path.read_text(), path
+        text = path.read_text()
+        if path.name == "cli.py":
+            for source in writer:
+                text = text.replace(source, "")
+        elif path.name == "reviewed_replacement_receipt.py":
+            assert "import" not in "".join(
+                line
+                for line in text.splitlines()
+                if "reviewed_replacement_admission" in line
+            ), path
+            continue
+        assert "reviewed_replacement_admission" not in text, path
 
 
 def test_the_document_states_the_switch():
