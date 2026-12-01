@@ -414,3 +414,79 @@ def test_a_dropped_judgment_the_formula_does_not_read_is_no_reason():
         "trigger", "imported_days >= days", imports=["imported_days"]
     )
     assert boundary_matters(rules, {"trigger": "holds", "duty": 5}, days=30)
+
+
+def test_a_judgment_is_not_held_when_an_operand_it_never_reached_changes():
+    # "days >= 10" sits after the import, so the evaluator never reaches it.
+    # At 9 days the trigger is false whatever the import says, and the duty is
+    # false at every number of days: the boundary decides nothing.
+    rules = rules_for("trigger and days < 10")
+    rules["trigger"] = rule("trigger", f"{IMPORTED} and days >= 10", imports=[IMPORTED])
+    outputs = {"trigger": "holds", "duty": "not_holds"}
+    assert boundary_matters(rules, outputs, days=10) is False
+
+
+def test_a_judgment_that_reads_a_local_rule_without_a_value_is_not_held():
+    # "missing" never gets a value, so it could turn on the days.
+    rules = rules_for("trigger and days <= 30")
+    rules["trigger"] = rule("trigger", f"{IMPORTED} and missing", imports=[IMPORTED])
+    rules["missing"] = rule("missing", "absent_fact")
+    outputs = {"trigger": "holds", "duty": "holds"}
+    assert boundary_matters(rules, outputs, days=30) is False
+
+
+def test_a_judgment_waits_for_a_local_rule_listed_after_it():
+    # "trigger" comes before "middle" in the rules, so the first pass meets it
+    # before "middle" has a value. It is bridged once "middle" has one, and the
+    # replay can then hold it.
+    rules = rules_for("trigger and days <= 30")
+    rules["trigger"] = rule("trigger", f"{IMPORTED} and middle", imports=[IMPORTED])
+    rules["middle"] = rule("middle", "local_fact")
+    outputs = {"trigger": "holds", "middle": "holds", "duty": "holds"}
+    assert boundary_matters(rules, outputs, days=30) is True
+
+
+def test_an_unrelated_dropped_judgment_leaves_main_credit_in_place():
+    # The trigger reads the days, so the replay drops it, but neither the duty
+    # nor the amounts it reads depend on the trigger.
+    rules = rules_for("if days <= 30: low else: high", dtype="Decimal")
+    rules["low"] = rule("low", "imported_low", "Decimal", ["imported_low"])
+    rules["high"] = rule("high", "imported_high", "Decimal", ["imported_high"])
+    rules["trigger"] = rule(
+        "trigger", "imported_days >= days", imports=["imported_days"]
+    )
+    outputs = {"low": 5, "high": 7, "duty": 5, "trigger": "holds"}
+    assert boundary_matters(rules, outputs, days=30)
+
+
+def test_a_selector_pair_does_not_swap_in_the_other_case_judgment():
+    # The two cases assert the trigger opposite ways, and the duty reads it
+    # only through an amount. In the first case's world the amount is 100, so
+    # turning "showing" off there changes nothing. In the second case's world
+    # the amount is 0, so turning "showing" on does change the duty.
+    rules = rules_for("amount > 50 or showing")
+    rules["amount"] = rule("amount", "if trigger: 100 else: 0", "Decimal")
+
+    def case(showing, trigger, amount, duty):
+        return {
+            "name": f"showing {showing}",
+            "period": "2027-01",
+            "input": {"local_fact": True, "showing": showing},
+            "output": {"trigger": trigger, "amount": amount, "duty": duty},
+        }
+
+    cases = [
+        case(True, "holds", 100, "holds"),
+        case(False, "not_holds", 0, "not_holds"),
+    ]
+    found = {
+        (witness.rule_name, witness.active_value)
+        for witness in c._toggled_formula_boolean_selectors(
+            rules,
+            asserted_by_rule={name: cases for name in rules},
+            formula_environment={},
+        )
+        if witness.selector_name == "showing"
+    }
+    assert ("duty", True) in found
+    assert ("duty", False) not in found

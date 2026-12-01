@@ -32612,8 +32612,9 @@ def _case_dependency_environment(
 
     ``bridged_judgments`` receives each judgment bridged from an assertion.
     ``held_judgments`` gives those judgments to a replay of the same case with a
-    changed input. The replay keeps one only while the rule's formula reaches
-    the same names with the same values.
+    changed input. The replay keeps one only while every name the rule's formula
+    reads, reached or not, has the same value, and only the rule's own imported
+    outputs are unresolved.
     """
 
     constants = _formula_environment_for_case(formula_environment, case)
@@ -32637,8 +32638,14 @@ def _case_dependency_environment(
         environment[name] = value
 
     resolved: dict[str, Any] = {}
-    for _ in range(len(candidates) + 1):
+    # A judgment whose formula also reads a local rule that is still unresolved
+    # waits for that rule, so the names it records carry their values. When
+    # nothing else resolves, a last pass bridges the waiting judgments as they
+    # stand.
+    settle = False
+    for _ in range(2 * len(candidates) + 2):
         changed = False
+        waiting = False
         for name, rule in candidates.items():
             if name in resolved or name in environment:
                 continue
@@ -32656,8 +32663,12 @@ def _case_dependency_environment(
             value = _formula_execution_runtime_value(execution)
             if value is _UNRESOLVED_CONDITION_VALUE:
                 held = (held_judgments or {}).get(name)
-                if held is not None and held == _bridged_judgment(
-                    rule, execution, held.value, environment=environment
+                if held is not None and _bridged_judgment_holds(
+                    rule,
+                    held,
+                    _bridged_judgment(
+                        rule, execution, held.value, environment=environment
+                    ),
                 ):
                     resolved[name] = environment[name] = held.value
                     changed = True
@@ -32691,6 +32702,14 @@ def _case_dependency_environment(
                     if _case_outputs_name_one_module(case, principal_rules)
                     else None
                 )
+                if (
+                    judgment is not None
+                    and not settle
+                    and _bridged_judgment_unresolved_local_names(rule, judgment)
+                    & (candidates.keys() - resolved.keys() - {name})
+                ):
+                    waiting = True
+                    continue
                 if judgment is not None:
                     # An asserted judgment is the string ``holds`` or
                     # ``not_holds``, which formula operators do not evaluate.
@@ -32718,6 +32737,9 @@ def _case_dependency_environment(
             environment[name] = value
             changed = True
         if not changed:
+            if waiting and not settle:
+                settle = True
+                continue
             break
     return resolved
 
@@ -32762,6 +32784,33 @@ def _formula_execution_reached_names(
     return reached_names
 
 
+def _formula_execution_read_names(execution: _FormulaExecution) -> set[str]:
+    """Return every name an execution's leaf and selectors read.
+
+    Unlike ``_formula_execution_reached_names`` this keeps the operands an
+    ``and`` or ``or`` never reached: a replay can change one of them while the
+    operand before it stays unresolved.
+    """
+
+    names: set[str] = set()
+    texts = [selector for step in execution.trace for selector in step.selectors]
+    texts.append(execution.leaf)
+    for text in texts:
+        expression = _parse_formula_expression(text)
+        if expression is None:
+            names.update(_FORMULA_IDENTIFIER.findall(text))
+            continue
+        called = {
+            id(node.func) for node in ast.walk(expression) if isinstance(node, ast.Call)
+        }
+        names.update(
+            node.id
+            for node in ast.walk(expression)
+            if isinstance(node, ast.Name) and id(node) not in called
+        )
+    return names
+
+
 def _bridged_judgment(
     rule: dict[str, Any],
     execution: _FormulaExecution,
@@ -32769,7 +32818,7 @@ def _bridged_judgment(
     *,
     environment: dict[str, Any],
 ) -> _BridgedJudgment | None:
-    """Pair a judgment's value with everything its blocked formula reaches."""
+    """Pair a judgment's value with every name its blocked formula reads."""
 
     if value is None or rule.get("dtype") != "Judgment":
         return None
@@ -32777,10 +32826,40 @@ def _bridged_judgment(
         value,
         {
             name: environment.get(name, _UNRESOLVED_CONDITION_VALUE)
-            for name in _formula_execution_reached_names(
-                execution, environment=environment
-            )
+            for name in _formula_execution_read_names(execution)
         },
+    )
+
+
+def _bridged_judgment_unresolved_local_names(
+    rule: dict[str, Any],
+    judgment: _BridgedJudgment,
+) -> set[str]:
+    """Return the names a judgment reads without a value, other than its imports."""
+
+    return {
+        name
+        for name, value in judgment.reads.items()
+        if value is _UNRESOLVED_CONDITION_VALUE
+    } - _rule_external_import_output_names(rule)
+
+
+def _bridged_judgment_holds(
+    rule: dict[str, Any],
+    held: _BridgedJudgment,
+    replayed: _BridgedJudgment | None,
+) -> bool:
+    """Whether a replay may keep a judgment the case bridged.
+
+    Every name the formula reads must keep its value. A local name without a
+    value could hide a dependence on the changed input, so only the rule's own
+    imported outputs may stay unresolved.
+    """
+
+    return (
+        replayed is not None
+        and held == replayed
+        and not _bridged_judgment_unresolved_local_names(rule, replayed)
     )
 
 
@@ -32801,6 +32880,22 @@ def _case_bridged_judgments(
         bridged_judgments=bridged,
     )
     return bridged
+
+
+def _bridged_judgment_values(
+    principal_rules: dict[str, dict[str, Any]],
+    case: dict[str, Any],
+    *,
+    formula_environment: dict[str, Any],
+) -> dict[str, bool]:
+    """Return the value of each judgment this case's assertions bridge."""
+
+    return {
+        name: judgment.value
+        for name, judgment in _case_bridged_judgments(
+            principal_rules, case, formula_environment=formula_environment
+        ).items()
+    }
 
 
 def _case_outputs_name_one_module(
@@ -32828,6 +32923,8 @@ def _replay_lost_a_judgment(
     executions: Iterable[_FormulaExecution],
     *,
     held_judgments: Mapping[str, _BridgedJudgment],
+    principal_rules: Mapping[str, dict[str, Any]],
+    case: dict[str, Any],
     dependency_names: set[str],
     replayed: Mapping[str, Any],
 ) -> bool:
@@ -32835,11 +32932,30 @@ def _replay_lost_a_judgment(
 
     Such a replay shows nothing about the changed input: it differs from the
     case only because the case's assertion no longer stands in for the import.
+    A dropped judgment counts, and so does a dependency the replay could not
+    value because its formula reads one. A replay unresolved for any other
+    reason is judged as on main.
     """
 
-    if held_judgments.keys() <= replayed.keys():
+    lost = held_judgments.keys() - replayed.keys()
+    if not lost:
         return False
-    lost = dependency_names - replayed.keys()
+    readers: dict[str, set[str]] = {}
+    for name in dependency_names - replayed.keys() - lost:
+        rule = principal_rules.get(name)
+        if rule is None:
+            continue
+        text = _rule_formula_text_for_case(rule, case)
+        if text is None:
+            text = _rule_formula_text(rule)
+        readers[name] = set(_FORMULA_IDENTIFIER.findall(text))
+    grew = True
+    while grew:
+        grew = False
+        for name, names in readers.items():
+            if name not in lost and names & lost:
+                lost.add(name)
+                grew = True
     return any(
         _formula_execution_runtime_value(execution) is _UNRESOLVED_CONDITION_VALUE
         and _formula_execution_references_names(execution, lost)
@@ -36406,6 +36522,8 @@ def _boundary_case_changes_formula_effect(
                 and not _replay_lost_a_judgment(
                     (candidate_execution, candidate_root_execution),
                     held_judgments=held_judgments,
+                    principal_rules=principal_rules,
+                    case=candidate_case,
                     dependency_names=dependency_names,
                     replayed=candidate_dependencies,
                 )
@@ -43739,6 +43857,9 @@ def _exception_witness_for_case_pair(
         dependency_environment=exception_dependencies,
     )
     counterfactual_dependencies = ordinary_dependencies
+    # The exception case's values stand in only when they follow from its
+    # inputs. A bridged judgment follows from the case's assertion instead, so
+    # both cases must bridge the same judgments.
     if _direct_boolean_intervention_matches_case(
         ordinary_case,
         exception_case,
@@ -43746,6 +43867,10 @@ def _exception_witness_for_case_pair(
         active_value=active_value,
         ordinary_dependencies=ordinary_dependencies,
         exception_dependencies=exception_dependencies,
+    ) and _bridged_judgment_values(
+        principal_rules, ordinary_case, formula_environment=formula_environment
+    ) == _bridged_judgment_values(
+        principal_rules, exception_case, formula_environment=formula_environment
     ):
         counterfactual_dependencies = exception_dependencies
     counterfactual_execution = _case_formula_execution_with_boolean_selector(
@@ -44974,6 +45099,8 @@ def _fractional_input_materially_affects_operand(
             and not _replay_lost_a_judgment(
                 (changed_execution,),
                 held_judgments=held_judgments,
+                principal_rules=principal_rules,
+                case=candidate_case,
                 dependency_names=dependency_names,
                 replayed=candidate_dependencies,
             )
