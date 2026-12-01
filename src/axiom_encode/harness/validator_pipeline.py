@@ -68,7 +68,6 @@ from axiom_encode.checks import (
     advisory_log_line,
     advisory_review_context,
     declare_check,
-    issue_record,
     map_issue_text,
     partition_by_enforcement,
 )
@@ -241,6 +240,7 @@ from .source_completeness import (
     source_states_stated_conversion_result,
 )
 from .source_statement_checks import (
+    bounded_report,
     find_source_statement_issues,
     partition_source_statement_issues,
     source_statement_checks_refuse,
@@ -41491,7 +41491,9 @@ class ValidatorPipeline:
         # recorded only in `details["source_statement_report"]` and changes
         # neither `passed`, `issues`, `error` nor the reviewer's input.
         statement_report: list[dict[str, Any]] = []
+        statement_report_truncated: dict[str, int] = {}
         statement_report_error: str | None = None
+        refused_statement_issues: list[Any] = []
         try:
             refused_statement_issues, reported_statement_issues = (
                 partition_source_statement_issues(
@@ -41500,15 +41502,16 @@ class ValidatorPipeline:
                     )
                 )
             )
+            statement_report, statement_report_truncated = bounded_report(
+                reported_statement_issues
+            )
         except Exception as exc:
             if source_statement_checks_refuse():
                 raise
-            refused_statement_issues, reported_statement_issues = [], []
+            refused_statement_issues = []
+            statement_report, statement_report_truncated = [], {}
             statement_report_error = f"{type(exc).__name__}: {exc}"[:400]
         issues.extend(refused_statement_issues)
-        statement_report = [
-            issue_record(issue, gate="ci") for issue in reported_statement_issues
-        ]
         issues.extend(find_structured_scale_parameter_issues(content))
         issues.extend(find_versioned_derived_formula_issues(content))
         issues.extend(find_local_dependency_temporal_coverage_issues(content))
@@ -41798,6 +41801,15 @@ class ValidatorPipeline:
                     **(
                         {"source_statement_report": statement_report}
                         if statement_report
+                        else {}
+                    ),
+                    **(
+                        {
+                            "source_statement_report_truncated": (
+                                statement_report_truncated
+                            )
+                        }
+                        if statement_report_truncated
                         else {}
                     ),
                     **(

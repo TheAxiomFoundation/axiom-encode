@@ -1168,10 +1168,10 @@
     {
       "category": "proof:operator-support",
       "cause": "encoder_output",
-      "fix": "Quote, in a `source` atom of this rule, the sentence that states the zero or negative outcome ('no benefits shall be issued', 'is not eligible') or that restricts the amount to the condition's population ('participation ... shall be limited to those households whose ...', 'only households that ...'); it may cite another unit. Example: `snap_benefit: if snap_eligible: allotment else: 0` is supported by an atom quoting 7 USC 2014(a) 'Participation in the supplemental nutrition assistance program shall be limited to those households whose incomes'. The rules engine requires `else:`, so when no sentence states or restricts it, do not write the conditional: encode the amount as an ungated rule and the condition as its own Judgment rule, or defer the gated output in `module.deferred_outputs`.",
+      "fix": "Quote, in a `source` atom on this version's formula, the sentence that states the zero or negative outcome ('no benefits shall be issued', 'is not eligible', 'shall receive nothing'), or (pending owner decision) one that restricts the amount to the condition's population ('shall be limited to those households whose ...'); a sentence of another unit is admissible only when the module imports that unit's module or its own text cites that unit. The rules engine requires `else:`, so when no sentence states or restricts it, do not write the conditional: encode the amount as an ungated rule and the condition as its own Judgment rule, or defer the gated output in `module.deferred_outputs`.",
       "gate": "ci",
       "id": "proof:operator-support/default-unstated",
-      "requires": "A conditional whose final `else:` branch (or `_ =>` match arm) is a literal `0`, `false` or an empty value has, among the excerpts of the rule's own source atoms, a phrase from the allow-list that states the zero or negative outcome.",
+      "requires": "A conditional whose final `else:` branch (or `_ =>` match arm) is `0`, `false` or an empty value (also after trivial folding such as `0 * x`) has, in an admissible excerpt on the same version's formula, a phrase that states the zero or negative outcome and shares a word with the condition.",
       "severity": "important",
       "site": "axiom_encode/harness/source_statement_checks.py:find_source_statement_issues",
       "title": "Zero or false fallback branch that no excerpt states",
@@ -1180,10 +1180,10 @@
     {
       "category": "proof:operator-support",
       "cause": "encoder_output",
-      "fix": "Quote, in a `source` atom of this rule, the sentence that states the bound (for example 'not to exceed', 'the lesser of', 'if any'). If the text does not state it, remove the `min`/`max`: write the computation the text states and nothing more.",
+      "fix": "Quote, in a `source` atom on this version's formula, the sentence that states the bound (for example 'not to exceed $500', 'the lesser of', 'the excess, if any'). If the text does not state it, remove the bound: write the computation the text states and nothing more. A floor that a validator demands (taxable income, benefit reductions) is reported, not refused, until the owner decides that demand.",
       "gate": "ci",
       "id": "proof:operator-support/floor-unstated",
-      "requires": "A formula with `max(0, X)`, `max(X, 0)`, a `min`/`max` with a literal or same-module parameter bound, a `min`/`max` of two values, or a `min`/`max` inside a table index has, among the excerpts of the rule's own source atoms, a phrase from the allow-list of that construct that states the bound.",
+      "requires": "A formula with `max(0, X)`, a `min`/`max` with a literal or parameter bound, a `min`/`max` of two values, a bound inside a table index, or the same bound written as `if a < b: a else: b` has, in an admissible excerpt on the same version's formula, a phrase of that construct's class and direction that no negator precedes in its clause, in the same clause as a literal bound.",
       "severity": "important",
       "site": "axiom_encode/harness/source_statement_checks.py:find_source_statement_issues",
       "title": "Floor or clamp that no excerpt of the rule states",
@@ -1192,13 +1192,13 @@
     {
       "category": "proof:source-evidence",
       "cause": "encoder_output",
-      "fix": "Add a `source` proof atom at `versions[i].formula` whose `corpus_citation_path` is the module's unit and whose `excerpt` copies, verbatim and contiguous, the sentence that states this rule. For a rule that only renames an imported term, quote the sentence that states the equivalence. If no sentence of the unit states the rule, remove the rule.",
+      "fix": "Add a `source` proof atom at `versions[i].formula` whose `corpus_citation_path` is the module's unit and whose `excerpt` copies, verbatim and contiguous, the whole sentence or clause that states this rule. For a rule that only renames an imported term, quote the sentence that states the equivalence. If no sentence of the unit states the rule, remove the rule.",
       "gate": "ci",
       "id": "proof:source-evidence/excerpt-required",
-      "requires": "Each `derived` / `derived_relation` rule, and each `parameter` whose formula computes, has a proof atom on a `versions[i].formula` path with `source.corpus_citation_path` equal to the module's unit (or a descendant path of it) and a non-empty `source.excerpt` that is verbatim in that text. An `import` atom never satisfies this.",
+      "requires": "Each `derived` / `derived_relation` rule, and each `parameter` whose formula computes, has a proof atom on a `versions[i].formula` path with `source.corpus_citation_path` equal to the module's unit (or a descendant path of it) and a `source.excerpt` that is verbatim in that text, is a whole sentence or clause of it (starts and ends at a sentence or clause boundary, at least 4 words). An `import` atom never satisfies this. The check authenticates the quote; it does not prove that the quote states the formula.",
       "severity": "important",
       "site": "axiom_encode/harness/source_statement_checks.py:find_source_statement_issues",
-      "title": "Derived rule has no verbatim excerpt of its own unit",
+      "title": "Derived rule quotes no whole sentence or clause of its own unit",
       "why": "A rule is not hand-written only if a sentence of the text states it. A citation path without an excerpt names a document, not the sentence that defines the rule, so nothing shows where the formula comes from."
     },
     {
@@ -1334,6 +1334,6 @@
       "why": "A verifier switch may restate observed failures, but it cannot grant new waiver authority or change the policy bytes covered by that authority."
     }
   ],
-  "registry_sha256": "122b540363d31d27469b75bb67478fe9f65a54d5aa049fb436bc7947b1fb54dc",
+  "registry_sha256": "b7a1a90e7462129eab5f8f6699eeb59f826d098eedf4a1db9a9d8e2bcc091f9a",
   "schema": "axiom-encode/check-registry/v1"
 }

@@ -1324,15 +1324,26 @@ _FORMULA_PROTOCOL = """- Put formulas under `versions: - effective_from: 'YYYY-M
   zero", "not to exceed", "the lesser of", "no benefits shall be issued", "is
   not eligible"), and quote that sentence as the `source.excerpt` of an atom of
   the same rule. This takes precedence over the floor bullets and examples
-  above: when the source states no bound, write no floor or clamp. An
-  `else: 0` is supported by a sentence that states the zero outcome or
-  restricts the amount to the condition's population; quote it even when it is
-  in another unit (for `if snap_eligible: allotment else: 0`, 7 USC 2014(a)
-  "Participation in the supplemental nutrition assistance program shall be
-  limited to those households whose incomes"). When no sentence states or
-  restricts it, do not write the conditional (the formula syntax requires
-  `else:`); encode the amount and the condition as separate rules, or defer the
-  gated output.
+  above and below, with one exception: a zero floor that a validator demands
+  (an output named `taxable_income` or ending in `_taxable_income`; a benefit,
+  allotment, credit, deduction, allowance or subsidy output that subtracts an
+  income, contribution or reduction, including its income base inside `min`
+  and each rounding alternative) stays, and you quote the governing sentence
+  or definition that states it when one exists (for example a form line "if
+  zero or less, enter -0-"); such a floor without text is reported to the
+  owner, not refused. Otherwise, when the source states no bound, write no
+  floor or clamp. An `else: 0` is supported by a sentence that states the
+  zero outcome or restricts the amount to the condition's population and
+  shares a word with the condition; quote it on the same version's formula
+  atom, from this unit or a unit this module imports or this unit's text
+  cites. For example, in the 7 USC 2017(a) module (whose text cites "section
+  2014(d) and (e) of this title"), `if household_participates: allotment
+  else: 0` may quote 7 USC 2014(a) "Participation in the supplemental
+  nutrition assistance program shall be limited to those households whose
+  incomes"; whether such a restriction suffices is pending an owner decision.
+  When no sentence states or restricts it, do not write the conditional (the
+  formula syntax requires `else:`); encode the amount and the condition as
+  separate rules, or defer the gated output.
 - Taxpayer elections such as electing to itemize deductions are legitimate
   election-state inputs to the legal computation. Do not mark a taxable-income
   rule unsupported merely because the taxpayer could optimize that election
