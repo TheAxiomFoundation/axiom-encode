@@ -1,0 +1,640 @@
+"""The signed receipt of a reviewed same-path replacement and its readers.
+
+Slice 3 of the reviewed replacement lane. The receipt is a signed field of
+the reviewed-candidate v5 manifest; ``REVIEWED_REPLACEMENT_RECEIPT_ENABLED``
+is off, and with it off every reader result is the one it gives today.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import os
+import subprocess
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+import axiom_encode.cli as cli
+from axiom_encode import reviewed_replacement_admission as admission
+from axiom_encode import reviewed_replacement_receipt as receipt
+from tests.test_cli import TEST_APPLY_SIGNING_BROKER
+
+PRIMARY = "us-az/policies/des/faa5/expanded.yaml"
+COMPANION = "us-az/policies/des/faa5/expanded.test.yaml"
+CANONICAL, JURISDICTION, HISTORICAL = receipt.owner_layout_paths(PRIMARY)
+DEPENDENT = "us-az/policies/des/faa5/benefit.yaml"
+ROOTS = tuple(sorted(cli.RULESPEC_ATOMIC_MODULE_ROOTS))
+GIT_ENV = {
+    "GIT_AUTHOR_DATE": "2026-01-01T00:00:00+00:00",
+    "GIT_COMMITTER_DATE": "2026-01-01T00:00:00+00:00",
+}
+
+# Owner manifests of every predecessor class the census must treat as
+# evidence. Their content is never trusted, only bound by digest.
+V5_OWNER = {
+    "schema_version": "axiom-encode/applied-rulespec/v5",
+    "tool": "axiom-encode promote-reviewed-candidate",
+    "signature": {"algorithm": "ed25519-domain-v1", "value": "x"},
+}
+V1_MANUAL = {
+    "schema_version": "axiom-encode/applied-rulespec/v1",
+    "tool": "axiom-encode sign-applied-files",
+    "backend": "manual",
+    "runner": "manual-attestation",
+}
+V1_GENERATED = {
+    "schema_version": "axiom-encode/applied-rulespec/v1",
+    "tool": "axiom-encode encode --apply",
+    "backend": "openai",
+}
+DETERMINISTIC_REPAIR = {
+    "schema_version": "axiom-encode/applied-rulespec/v1",
+    "runner": "deterministic-repair",
+}
+SITUATIONS = {
+    "verified-v5": {CANONICAL: V5_OWNER},
+    "v1-manual": {JURISDICTION: V1_MANUAL},
+    "v1-generated": {CANONICAL: V1_GENERATED},
+    "deterministic-repair": {HISTORICAL: DETERMINISTIC_REPAIR},
+    "two-owners": {CANONICAL: V1_GENERATED, JURISDICTION: V1_MANUAL},
+    "no-owner": {},
+}
+
+
+@pytest.fixture
+def switch_on(monkeypatch):
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", True)
+
+
+def sha(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+        env={**os.environ, **GIT_ENV},
+    ).stdout.strip()
+
+
+def owner_bytes(payload: dict) -> bytes:
+    return (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode()
+
+
+class Replacement:
+    """A rulespec-us repository: a base on main and a replacement head.
+
+    The base holds the old primary, companion, a dependent and the owner
+    manifests of one situation. The candidate commit changes the primary and
+    the companion. The working tree then holds what the signing run installs:
+    the new canonical manifest with its receipt, and every other superseded
+    owner deleted.
+    """
+
+    def __init__(self, tmp_path: Path, situation: str):
+        self.repo = tmp_path / "rulespec-us"
+        self.repo.mkdir()
+        git(self.repo, "init", "-b", "main")
+        git(self.repo, "config", "user.email", "test@example.com")
+        git(self.repo, "config", "user.name", "Test User")
+        self.owners = {
+            path: owner_bytes(payload)
+            for path, payload in SITUATIONS[situation].items()
+        }
+        self.write(PRIMARY, b"format: rulespec/v1\nrules: []\n# old\n")
+        self.write(COMPANION, b"[]  # old\n")
+        self.write(DEPENDENT, b"format: rulespec/v1\nimports: [x]\nrules: []\n")
+        for path, raw in self.owners.items():
+            self.write(path, raw)
+        self.base = self.commit("base")
+        self.old = {PRIMARY: self.read(PRIMARY), COMPANION: self.read(COMPANION)}
+        self.write(PRIMARY, b"format: rulespec/v1\nrules: []\n# new\n")
+        self.write(COMPANION, b"[]  # new\n")
+        self.candidate = self.commit("candidate")
+        self.new = {PRIMARY: self.read(PRIMARY), COMPANION: self.read(COMPANION)}
+
+    def write(self, path: str, raw: bytes) -> None:
+        target = self.repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(raw)
+        target.chmod(0o644)
+
+    def read(self, path: str) -> bytes:
+        return (self.repo / path).read_bytes()
+
+    def commit(self, message: str) -> str:
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", message)
+        return git(self.repo, "rev-parse", "HEAD")
+
+    def binding(self, **overrides) -> dict:
+        values = dict(
+            repository="TheAxiomFoundation/rulespec-us",
+            pr=42,
+            base_commit=self.base,
+            candidate_commit=self.candidate,
+            rulespec_path=PRIMARY,
+            old_primary_sha256=sha(self.old[PRIMARY]),
+            old_companion_sha256=sha(self.old[COMPANION]),
+            new_primary_sha256=sha(self.new[PRIMARY]),
+            new_companion_sha256=sha(self.new[COMPANION]),
+            superseded_manifests=[
+                {
+                    "path": path,
+                    "sha256": sha(raw),
+                    "layout": receipt.LAYOUTS[
+                        receipt.owner_layout_paths(PRIMARY).index(path)
+                    ],
+                    "evidence": receipt.evidence_label(raw),
+                }
+                for path, raw in self.owners.items()
+            ],
+            admission_record_sha256="1" * 64,
+            replacement_check_report_sha256="2" * 64,
+            declared_changes_sha256=None,
+            dependents=[
+                {
+                    "path": DEPENDENT,
+                    "sha256": sha(self.read(DEPENDENT)),
+                    "kind": "importer",
+                }
+            ],
+            generator={"identity": "codex:gpt-5", "evidence_sha256": "3" * 64},
+            axiom_encode_version="0.2.9999",
+            axiom_encode_commit="b" * 40,
+        )
+        values.update(overrides)
+        return receipt.build_binding(**values)
+
+    def payload(self, binding: dict | None = None) -> dict:
+        payload = {
+            "schema_version": cli.APPLIED_ENCODING_MANIFEST_SCHEMA,
+            "generated_at": "2026-01-02T03:04:05+00:00",
+            "tool": cli.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
+            "axiom_encode_version": "0.2.9999",
+            "axiom_encode_git": {
+                "root": "/opt/axiom-verification",
+                "commit": "b" * 40,
+                "dirty_tracked": False,
+                "version": "0.2.9999",
+                "version_commit": "b" * 40,
+                "identity_source": "trusted-runtime-attestation",
+            },
+            "run_id": "12345",
+            "citation": "us-az/manual/des/faa5/block-4",
+            "reviewed_rulespec_ref": self.candidate,
+            "validation_waiver_set_sha256": "c" * 64,
+            "applied_files": [
+                {"path": PRIMARY, "sha256": sha(self.new[PRIMARY])},
+                {"path": COMPANION, "sha256": sha(self.new[COMPANION])},
+            ],
+            "source_attestation": {},
+            "validation_execution": {},
+            receipt.BINDING_FIELD: binding if binding is not None else self.binding(),
+        }
+        cli._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
+        return payload
+
+    def install(self, payload: dict, *, keep: tuple[str, ...] = ()) -> None:
+        """What the signing run installs: the manifest, owners deleted."""
+        for path in self.owners:
+            if path != CANONICAL and path not in keep:
+                (self.repo / path).unlink()
+        self.write(CANONICAL, owner_bytes(payload))
+
+    def changed(self) -> list[str]:
+        return sorted(
+            {PRIMARY, COMPANION, CANONICAL}
+            | {path for path in self.owners if path != CANONICAL}
+        )
+
+    def guard(self, base_ref: str | None = None) -> list[str]:
+        return cli._guard_reviewed_replacement_issues(
+            self.repo,
+            changed=self.changed(),
+            base_ref=self.base if base_ref is None else base_ref,
+            head_ref="HEAD",
+            base_tree_cache={},
+            roots=ROOTS,
+        )
+
+
+# --- The switch ---------------------------------------------------------------
+
+
+def test_the_switch_is_off_and_pinned():
+    assert receipt.REVIEWED_REPLACEMENT_RECEIPT_ENABLED is False
+    assert receipt.enabled() is False
+    with pytest.raises(receipt.ReceiptError, match="switched off"):
+        receipt.binding_issues({}, manifest_label="m", manifest_path="m")
+
+
+@pytest.mark.parametrize("value", [1, "True", None, False])
+def test_only_exact_true_turns_it_on(monkeypatch, value):
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", value)
+    assert receipt.enabled() is False
+
+
+def test_tool_and_layouts_equal_the_existing_readers():
+    assert receipt.TOOL == cli.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL
+    assert receipt.MANIFEST_DIR == cli.APPLIED_ENCODING_MANIFEST_DIR.as_posix()
+    for primary in (PRIMARY, "us/statutes/7/2015/f.yaml", "nz/acts/a/b/c.yaml"):
+        assert receipt.owner_layout_paths(
+            primary
+        ) == admission._owner_manifest_candidates(primary)
+        assert receipt.owner_layout_paths(primary)[0] == (
+            cli._applied_encoding_manifest_path(Path(primary)).as_posix()
+        )
+
+
+# --- Readers with the switch off: today's result -----------------------------
+
+
+def test_switch_off_schema_refuses_with_the_existing_error(tmp_path, switch_on):
+    case = Replacement(tmp_path, "v1-manual")
+    payload = case.payload()
+    receipt.REVIEWED_REPLACEMENT_RECEIPT_ENABLED = False  # monkeypatch restores
+    off = cli._applied_manifest_exact_schema_issues(payload, manifest_label="m")
+    other = dict(payload)
+    other["unrelated_field"] = other.pop(receipt.BINDING_FIELD)
+    baseline = cli._applied_manifest_exact_schema_issues(other, manifest_label="m")
+    assert off == [
+        issue.replace("unrelated_field", receipt.BINDING_FIELD) for issue in baseline
+    ]
+    assert "unsupported reviewed_replacement" in off[0]
+
+
+def test_switch_on_schema_admits_the_field(tmp_path, switch_on):
+    case = Replacement(tmp_path, "v1-manual")
+    payload = case.payload()
+    assert cli._applied_manifest_exact_schema_issues(payload, manifest_label="m") == []
+    without = dict(payload)
+    del without[receipt.BINDING_FIELD]
+    assert cli._applied_manifest_exact_schema_issues(without, manifest_label="m") == []
+    # The field is admitted only on the reviewed-candidate contract.
+    model = dict(payload, backend="openai", tool=cli.APPLIED_ENCODING_MODEL_TOOL)
+    assert cli._applied_manifest_exact_schema_issues(model, manifest_label="m")
+
+
+def test_signature_covers_the_receipt(tmp_path, switch_on):
+    case = Replacement(tmp_path, "v1-manual")
+    payload = case.payload()
+    assert cli._applied_manifest_exact_schema_issues(payload, manifest_label="m") == []
+    assert not cli._applied_encoding_manifest_signature_issue(
+        payload, TEST_APPLY_SIGNING_BROKER
+    )
+    tampered = copy.deepcopy(payload)
+    tampered[receipt.BINDING_FIELD]["predecessor"]["superseded_manifests"] = []
+    assert cli._applied_encoding_manifest_signature_issue(
+        tampered, TEST_APPLY_SIGNING_BROKER
+    )
+
+
+# --- The guard: valid replacement for every predecessor situation ------------
+
+
+@pytest.mark.parametrize("situation", sorted(SITUATIONS))
+def test_valid_replacement_passes_for_every_predecessor(tmp_path, switch_on, situation):
+    case = Replacement(tmp_path, situation)
+    case.install(case.payload())
+    assert case.guard() == []
+    # Full-tree mode on protected main has no base: the head half still runs.
+    assert (
+        cli._guard_reviewed_replacement_issues(
+            case.repo,
+            changed=case.changed(),
+            base_ref=None,
+            head_ref="HEAD",
+            base_tree_cache={},
+            roots=ROOTS,
+        )
+        == []
+    )
+
+
+def test_owner_left_behind_in_another_layout_refuses(tmp_path, switch_on):
+    case = Replacement(tmp_path, "two-owners")
+    case.install(case.payload(), keep=(JURISDICTION,))
+    issues = case.guard()
+    assert any(f"leaves superseded owner {JURISDICTION}" in i for i in issues), issues
+    # Even when that owner is not among the changed paths (PR-mode blind spot).
+    issues = cli._guard_reviewed_replacement_issues(
+        case.repo,
+        changed=[PRIMARY, COMPANION, CANONICAL],
+        base_ref=case.base,
+        head_ref="HEAD",
+        base_tree_cache={},
+        roots=ROOTS,
+    )
+    assert any(f"leaves superseded owner {JURISDICTION}" in i for i in issues), issues
+
+
+def test_unrecorded_owner_at_base_refuses(tmp_path, switch_on):
+    case = Replacement(tmp_path, "two-owners")
+    binding = case.binding()
+    binding["predecessor"]["superseded_manifests"] = [
+        owner
+        for owner in binding["predecessor"]["superseded_manifests"]
+        if owner["path"] == CANONICAL
+    ]
+    case.install(case.payload(binding))
+    issues = case.guard()
+    assert any(f"unrecorded {JURISDICTION}" in i for i in issues), issues
+
+
+def test_new_owner_layout_added_in_head_refuses(tmp_path, switch_on):
+    case = Replacement(tmp_path, "no-owner")
+    case.install(case.payload())
+    case.write(HISTORICAL, b"{}\n")
+    assert any("leaves superseded owner" in i for i in case.guard())
+
+
+@pytest.mark.parametrize("which", ["primary", "companion", "owner"])
+def test_wrong_predecessor_digest_refuses(tmp_path, switch_on, which):
+    case = Replacement(tmp_path, "v1-manual")
+    binding = case.binding()
+    if which == "owner":
+        binding["predecessor"]["superseded_manifests"][0]["sha256"] = "9" * 64
+        expected = "changed " + JURISDICTION
+    else:
+        binding["predecessor"][f"{which}_sha256"] = "9" * 64
+        expected = f"predecessor {which} digest differs"
+    case.install(case.payload(binding))
+    assert any(expected in issue for issue in case.guard())
+
+
+def test_companion_absence_is_bound_too(tmp_path, switch_on):
+    case = Replacement(tmp_path, "no-owner")
+    # A null old companion digest says the companion is new; the base has one.
+    case.install(case.payload(case.binding(old_companion_sha256=None)))
+    assert any("predecessor companion digest differs" in i for i in case.guard())
+
+
+def test_stale_base_refuses(tmp_path, switch_on):
+    case = Replacement(tmp_path, "v1-manual")
+    # A base that is not an ancestor of the guard's base: a side branch.
+    git(case.repo, "checkout", "-q", "-b", "side", case.base)
+    case.write("us-az/other.txt", b"x\n")
+    side = case.commit("side")
+    git(case.repo, "checkout", "-q", "main")
+    case.install(case.payload(case.binding(base_commit=side)))
+    assert any("base is stale" in issue for issue in case.guard())
+
+
+def test_main_moved_without_touching_the_predecessor_passes(tmp_path, switch_on):
+    case = Replacement(tmp_path, "v1-manual")
+    git(case.repo, "checkout", "-q", "-b", "queue", case.base)
+    case.write("us-az/unrelated.txt", b"x\n")
+    moved = case.commit("unrelated main change")
+    git(case.repo, "checkout", "-q", "main")
+    case.install(case.payload())
+    assert case.guard(base_ref=moved) == []
+
+
+def test_main_moved_and_changed_the_predecessor_refuses(tmp_path, switch_on):
+    case = Replacement(tmp_path, "v1-manual")
+    git(case.repo, "checkout", "-q", "-b", "queue", case.base)
+    case.write(PRIMARY, b"format: rulespec/v1\nrules: []\n# other\n")
+    moved = case.commit("another change of the predecessor")
+    git(case.repo, "checkout", "-q", "main")
+    case.install(case.payload())
+    assert any("predecessor primary" in i for i in case.guard(base_ref=moved))
+
+
+@pytest.mark.parametrize("which", [PRIMARY, COMPANION])
+def test_candidate_modified_after_admission_refuses(tmp_path, switch_on, which):
+    case = Replacement(tmp_path, "v1-manual")
+    binding = case.binding()
+    key = "primary_sha256" if which == PRIMARY else "companion_sha256"
+    binding["candidate"][key] = "8" * 64
+    case.install(case.payload(binding))
+    issues = case.guard()
+    assert any("candidate digests differ from its applied files" in i for i in issues)
+
+
+def test_dependent_changed_after_validation_refuses(tmp_path, switch_on):
+    case = Replacement(tmp_path, "v1-manual")
+    case.install(case.payload())
+    case.write(DEPENDENT, b"format: rulespec/v1\nrules: []\n")
+    assert any(f"dependent {DEPENDENT} changed" in i for i in case.guard())
+
+
+def test_head_other_than_reviewed_ref_refuses(tmp_path, switch_on):
+    case = Replacement(tmp_path, "v1-manual")
+    payload = case.payload()
+    payload["reviewed_rulespec_ref"] = "f" * 40
+    cli._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
+    case.install(payload)
+    assert any("differs from reviewed_rulespec_ref" in i for i in case.guard())
+
+
+def test_receipt_off_the_canonical_path_refuses(tmp_path, switch_on):
+    case = Replacement(tmp_path, "v1-manual")
+    payload = case.payload()
+    assert receipt.binding_issues(
+        payload, manifest_label="m", manifest_path=JURISDICTION
+    ) == ["m reviewed_replacement is not at the canonical owner path of " + PRIMARY]
+
+
+def test_validator_identity_must_be_the_signer(tmp_path, switch_on):
+    case = Replacement(tmp_path, "v1-manual")
+    payload = case.payload()
+    payload["axiom_encode_git"] = dict(payload["axiom_encode_git"], commit="a" * 40)
+    assert any(
+        "validator identity differs" in i
+        for i in receipt.binding_issues(
+            payload, manifest_label="m", manifest_path=CANONICAL
+        )
+    )
+    with pytest.raises(receipt.ReceiptError, match="generator names the central"):
+        case.binding(
+            generator={"identity": "axiom-encode", "evidence_sha256": "3" * 64}
+        )
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda b: b.update(schema="other"),
+        lambda b: b.update(extra=1),
+        lambda b: b.update(pr=0),
+        lambda b: b.update(base_commit="x"),
+        lambda b: b["predecessor"].update(
+            primary_sha256=b["candidate"]["primary_sha256"]
+        ),
+        lambda b: b["predecessor"]["superseded_manifests"].append(
+            {
+                "path": "elsewhere.json",
+                "sha256": "1" * 64,
+                "layout": "canonical",
+                "evidence": "x",
+            }
+        ),
+        lambda b: b["predecessor"]["superseded_manifests"].__setitem__(
+            0, {**b["predecessor"]["superseded_manifests"][0], "layout": "canonical"}
+        ),
+        lambda b: b["replacement_check"].update(form="split_or_move"),
+        lambda b: b["dependents"].append(dict(b["dependents"][0])),
+        lambda b: b["dependents"][0].update(kind="other"),
+    ],
+)
+def test_malformed_receipt_refuses(tmp_path, switch_on, mutate):
+    case = Replacement(tmp_path, "v1-manual")
+    binding = case.binding()
+    mutate(binding)
+    payload = case.payload(binding)
+    assert receipt.binding_issues(payload, manifest_label="m", manifest_path=CANONICAL)
+
+
+def test_superseded_claims_need_the_recorded_digest(tmp_path, switch_on):
+    case = Replacement(tmp_path, "two-owners")
+    payload = case.payload()
+    owners = {
+        o["path"]: o["sha256"]
+        for o in payload[receipt.BINDING_FIELD]["predecessor"]["superseded_manifests"]
+    }
+    bases = {path: (digest, ["fails"]) for path, digest in owners.items()}
+    assert receipt.superseded_claims(payload, bases) == sorted(owners)
+    bases[JURISDICTION] = ("0" * 64, ["fails"])
+    assert receipt.superseded_claims(payload, bases) == [CANONICAL]
+    other_tool = dict(payload, tool=cli.APPLIED_ENCODING_MODEL_TOOL)
+    assert receipt.superseded_claims(other_tool, bases) == []
+
+
+# --- The guard entry points: switch off is today's behaviour -----------------
+
+
+def _coverage(case: Replacement, payload: dict) -> list[str]:
+    """``_guard_changed_manifest_coverage_issues`` with its heavy readers stubbed.
+
+    Every base owner fails current verification (a replacement base); the
+    head manifest verifies. Only the claimant table decides the result.
+    """
+
+    def verify(_repo, path, **_kwargs):
+        assert path == CANONICAL
+        return payload, "", sha(owner_bytes(payload)), []
+
+    with (
+        patch.object(
+            cli,
+            "_applied_encoding_manifest_verifier",
+            return_value=TEST_APPLY_SIGNING_BROKER,
+        ),
+        patch.object(
+            cli,
+            "_guard_base_manifest_claims",
+            return_value=(set(), ["base owner is not a v5 receipt"]),
+        ),
+        patch.object(
+            cli, "_guard_head_manifest_inventory", return_value=([CANONICAL], [])
+        ),
+        patch.object(
+            cli, "_load_verified_applied_encoding_manifest_payload", side_effect=verify
+        ),
+        patch.object(
+            cli,
+            "_load_applied_encoding_manifest_entries",
+            return_value=(
+                {
+                    PRIMARY: {sha(case.new[PRIMARY])},
+                    COMPANION: {sha(case.new[COMPANION])},
+                },
+                [],
+            ),
+        ),
+        patch.object(cli, "_generated_provenance_gate_issues", return_value=[]),
+    ):
+        return cli._guard_changed_manifest_coverage_issues(
+            case.repo,
+            changed=case.changed(),
+            base_ref=case.base,
+            head_ref="HEAD",
+            all_files=False,
+            historical_verification=False,
+            historical_head_ref="HEAD",
+            retrospective=False,
+            base_tree_cache={},
+            roots=ROOTS,
+            local_corpus_release=object(),
+            expected_encoder_identity={},
+            expected_waiver_set_sha256="c" * 64,
+            expected_legacy_replacement_waiver_set_sha256="c" * 64,
+            path_migration_receipt_proof_cache={},
+        )
+
+
+# A canonical-layout base owner that fails verification is a replacement base
+# of the coverage reader; owners in the other layouts are not seen there at
+# all (the receipt's base census and head check cover them).
+@pytest.mark.parametrize("situation", ["v1-generated", "two-owners"])
+def test_claimant_table_authenticates_superseded_owners_only_when_on(
+    tmp_path, monkeypatch, situation
+):
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", True)
+    case = Replacement(tmp_path, situation)
+    payload = case.payload()
+    case.install(payload)
+    assert _coverage(case, payload) == []
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", False)
+    off = _coverage(case, payload)
+    assert off and set(off) == {"base owner is not a v5 receipt"}
+
+
+def _gated_by_switch() -> list[str]:
+    """Every use of the receipt module in ``cli`` outside its own functions.
+
+    Returns the uses that are not inside an ``if`` (or the left operand of
+    an ``and``) that calls ``_replacement_receipt.enabled()``. With the
+    switch off none of them runs, so every reader result is today's.
+    """
+    import ast
+    import inspect
+
+    tree = ast.parse(inspect.getsource(cli))
+    own = {"_guard_reviewed_replacement_issues", "_cmd_promote_reviewed_replacement"}
+    ungated = []
+
+    def calls_enabled(node) -> bool:
+        return any(
+            isinstance(sub, ast.Call)
+            and isinstance(sub.func, ast.Attribute)
+            and sub.func.attr == "enabled"
+            and isinstance(sub.func.value, ast.Name)
+            and sub.func.value.id == "_replacement_receipt"
+            for sub in ast.walk(node)
+        )
+
+    def visit(node, gated: bool, function: str | None):
+        if isinstance(node, ast.FunctionDef):
+            function = node.name
+        if isinstance(node, ast.If) and calls_enabled(node.test):
+            for child in node.body:
+                visit(child, True, function)
+            for child in node.orelse:
+                visit(child, gated, function)
+            visit(node.test, True, function)
+            return
+        if (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "_replacement_receipt"
+            and not gated
+            and function not in own
+        ):
+            ungated.append(f"{function}:{node.lineno}")
+        for child in ast.iter_child_nodes(node):
+            visit(child, gated, function)
+
+    visit(tree, False, None)
+    return ungated
+
+
+def test_every_cli_reader_change_is_behind_the_switch():
+    assert _gated_by_switch() == []

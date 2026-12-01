@@ -117,6 +117,7 @@ from axiom_encode.yaml_serialization import (
 )
 
 from . import applied_manifest_v6 as _manifest_v6
+from . import reviewed_replacement_receipt as _replacement_receipt
 from . import validation_waiver_partition as _waiver_partition
 from . import validation_waivers as _validation_waivers
 from . import version_provenance as _version_provenance
@@ -27373,6 +27374,17 @@ def guard_generated_change_issues(
             path_migration_receipt_proof_cache=path_migration_receipt_proof_cache,
         )
     )
+    if _replacement_receipt.enabled():
+        manifest_issues.extend(
+            _guard_reviewed_replacement_issues(
+                repo_path,
+                changed=changed,
+                base_ref=base_ref,
+                head_ref=head_ref,
+                base_tree_cache=base_tree_cache,
+                roots=roots,
+            )
+        )
     if manifest_issues or not protected:
         return manifest_issues
 
@@ -27527,6 +27539,117 @@ def _guard_base_receipt_bytes(
     except (OSError, ValueError, UnicodeError):
         return None, [f"{label} is not an exact bounded regular base receipt"]
     return completed.stdout, []
+
+
+def _guard_reviewed_replacement_issues(
+    repo_path: Path,
+    *,
+    changed: Sequence[str],
+    base_ref: str | None,
+    head_ref: str,
+    base_tree_cache: dict[str, _GuardBaseReceiptTree],
+    roots: tuple[str, ...],
+) -> list[str]:
+    """Check the receipt of every changed reviewed-replacement manifest.
+
+    Only called while ``reviewed_replacement_receipt`` is switched on. The
+    manifest's signature, schema, field shape and applied-file digests are
+    verified by the ordinary head verification of every changed manifest.
+    This adds what needs the trees: with a base, the predecessor bytes and
+    the owner census at the base (``base_issues``); always, the head holds no
+    other owner layout of the path and every recorded dependent unchanged
+    (``head_issues``). Without a base (gitless or a full-tree run on
+    protected main) the base half was enforced when the change merged.
+    """
+
+    issues: list[str] = []
+    repo_root = Path(repo_path)
+
+    def read_head(path: str) -> tuple[bytes | None, list[str]]:
+        relative = Path(path)
+        if _is_unambiguously_absent_repo_path(repo_root, relative):
+            return None, []
+        try:
+            return (
+                read_bounded_regular_file(
+                    repo_root,
+                    repo_root / relative,
+                    label="reviewed replacement head file",
+                    max_bytes=10 * 1024 * 1024,
+                ),
+                [],
+            )
+        except (OSError, UnsafeCorpusPathError):
+            return None, [f"cannot read {path} in the head safely"]
+
+    def read_base(path: str) -> tuple[bytes | None, list[str]]:
+        assert base_ref is not None
+        return _guard_base_receipt_bytes(
+            repo_root,
+            base_ref,
+            Path(path),
+            base_tree_cache=base_tree_cache,
+            max_bytes=10 * 1024 * 1024,
+        )
+
+    for manifest_path in sorted(set(changed)):
+        if not _is_applied_encoding_manifest_path(Path(manifest_path), roots=roots):
+            continue
+        raw, faults = read_head(manifest_path)
+        if faults:
+            issues.extend(f"{manifest_path} {fault}" for fault in faults)
+            continue
+        if raw is None:
+            continue
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeError, json.JSONDecodeError, RecursionError):
+            continue  # The ordinary head verification refuses it.
+        if (
+            not isinstance(payload, dict)
+            or payload.get("tool") != APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL
+            or _replacement_receipt.BINDING_FIELD not in payload
+        ):
+            continue
+        shape = _replacement_receipt.binding_issues(
+            payload, manifest_label=manifest_path, manifest_path=manifest_path
+        )
+        if shape:
+            issues.extend(shape)
+            continue
+        binding = payload[_replacement_receipt.BINDING_FIELD]
+        if base_ref is not None:
+            ancestor = subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(repo_root),
+                    "merge-base",
+                    "--is-ancestor",
+                    binding["base_commit"],
+                    base_ref,
+                ],
+                capture_output=True,
+                env=_rulespec_migration_git_environment(),
+                check=False,
+            )
+            issues.extend(
+                _replacement_receipt.base_issues(
+                    binding,
+                    manifest_label=manifest_path,
+                    read_base=read_base,
+                    recorded_base_is_ancestor=ancestor.returncode == 0,
+                )
+            )
+        issues.extend(
+            _replacement_receipt.head_issues(
+                binding,
+                manifest_label=manifest_path,
+                manifest_path=manifest_path,
+                read_head=read_head,
+            )
+        )
+    return issues
 
 
 def _unreceipted_retirement_manifest_issues(
@@ -28466,6 +28589,15 @@ def _guard_changed_manifest_coverage_issues(
                 if base and binding.get("legacy_manifest_sha256") == base[0]:
                     replacement_claimants[base_path].append(manifest_path)
                     claimants.append(manifest_path)
+        if _replacement_receipt.enabled():
+            # A reviewed replacement supersedes every recorded owner whose
+            # exact base bytes failed verification; it authenticates them
+            # only after its own full verification below.
+            for base_path in _replacement_receipt.superseded_claims(
+                payload, replacement_bases
+            ):
+                replacement_claimants[base_path].append(manifest_path)
+                claimants.append(manifest_path)
         entries = payload.get("applied_files")
         if not isinstance(entries, list):
             continue
@@ -31185,6 +31317,16 @@ def _applied_manifest_exact_schema_issues(
                 manifest_label=manifest_label,
                 field_variants=_REVIEWED_CANDIDATE_V6_MANIFEST_VARIANTS,
             )
+        )
+    if (
+        contract == "reviewed candidate promotion"
+        and not v6
+        and _replacement_receipt.enabled()
+        and _replacement_receipt.BINDING_FIELD in payload
+    ):
+        # A reviewed replacement: the same contract plus its signed receipt.
+        variants = tuple(
+            fields | {_replacement_receipt.BINDING_FIELD} for fields in variants
         )
     admitted_fields = frozenset().union(*variants)
     if not v6 and frozenset(payload) not in variants:
@@ -34849,6 +34991,16 @@ def _load_verified_applied_encoding_manifest_payload(
             admit_v6=True,
         )
     )
+    if (
+        _replacement_receipt.enabled()
+        and tool == APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL
+        and _replacement_receipt.BINDING_FIELD in payload
+    ):
+        issues.extend(
+            _replacement_receipt.binding_issues(
+                payload, manifest_label=manifest_label, manifest_path=manifest_label
+            )
+        )
     if expected_encoder_identity is None:
         try:
             expected_encoder_identity = _current_guard_encoder_execution_identity()
