@@ -143,7 +143,11 @@ JSON `fetch` as `verify_reviewed_pr`):
   primary, the companion, the owner manifest or one of their directories
   while being a different path (case collisions). The PR file list, the
   comparison and the complete tree delta must agree, and every changed entry
-  is a regular 100644 blob.
+  is a regular 100644 blob. Both trees may hold only blobs and `040000`
+  directories (a submodule anywhere refuses). The terminal directories of the
+  base and the head (a directory with no listed child, or the empty tree
+  `4b825dc6…`) must be the same: an empty directory may not appear, vanish or
+  change, for example at a second owner manifest path or under `.axiom`.
 - Content: the old and new primary and companion bytes, read through the Git
   blob API by the blob id of their tree entry (the contents API omits files
   over 1 MB), size-bounded before decoding (10 MiB per module, 4 MiB per
@@ -180,3 +184,12 @@ signing run or its dispatcher, check generation or budget evidence, validate
 dependents or the full transaction, write or read a replacement receipt,
 change a guard or manifest reader, or change a workflow. Those are later
 slices, under the contract above.
+
+Open issue for a separate signing-lane change (not fixed here): the
+new-module lane has the same gap. `reviewed_pr_admission._leaf_entries` keeps
+only non-tree entries, so `_require_immutable_delta` compares leaves only, and
+`verify_reviewed_pr` admits a candidate head that also adds or removes an
+empty directory (an entry of type `tree` with no child, for example at an
+owner manifest path or under `.axiom`) that the PR file list never shows.
+The fix belongs in `reviewed_pr_admission.py`, a signing-lane file, so it
+needs its own reviewed PR and version bump.

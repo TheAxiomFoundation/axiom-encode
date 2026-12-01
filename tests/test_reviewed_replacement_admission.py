@@ -1213,3 +1213,92 @@ def test_changed_index_is_checked_for_case_collisions(on, alias, colliding):
 def test_unchanged_index_alias_is_not_an_admitted_collision(on):
     """Without an index change the index is not admitted, as before."""
     assert admit(make_api(extra_both={".axiom/INDEX/other.json": b"x\n"}))
+
+
+# --- Empty directories and entry kinds -----------------------------------------
+
+EMPTY = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+
+def tree_entry(path: str, sha: str = EMPTY) -> dict:
+    return {"path": path, "type": "tree", "mode": "040000", "sha": sha}
+
+
+def add_to(api, ref, *entries):
+    api[ROOT + f"/git/trees/{ref}?recursive=1"]["tree"].extend(entries)
+
+
+def test_empty_alternate_owner_tree_added_in_the_head(on):
+    """The reviewer's case: a second owner as an empty tree at the head."""
+    api = make_api()
+    add_to(
+        api,
+        HEAD,
+        tree_entry("us-az/.axiom", "f" * 40),
+        tree_entry("us-az/.axiom/encoding-manifests", "f" * 40),
+        tree_entry("us-az/.axiom/encoding-manifests/policies", "f" * 40),
+        tree_entry(JURISDICTION),
+    )
+    refused(api, "empty directory " + JURISDICTION)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [".axiom/legacy-replacements/x", "us-az/policies/des/faa5/example/new"],
+)
+def test_empty_tree_added(on, path):
+    api = make_api()
+    add_to(api, HEAD, tree_entry(path))
+    refused(api, "empty directory " + path)
+
+
+def test_terminal_tree_with_another_id_added(on):
+    api = make_api()
+    add_to(api, HEAD, tree_entry(".axiom/receipts", "1" * 40))
+    refused(api, "empty directory .axiom/receipts")
+
+
+def test_empty_tree_removed(on):
+    api = make_api()
+    add_to(api, BASE, tree_entry(".axiom/empty"))
+    refused(api, "empty directory .axiom/empty")
+
+
+def test_unchanged_empty_tree_is_admitted(on):
+    api = make_api()
+    add_to(api, BASE, tree_entry("us-az/empty"))
+    add_to(api, HEAD, tree_entry("us-az/empty"))
+    assert admit(api)["pr"] == 7
+
+
+@pytest.mark.parametrize("ref", [BASE, HEAD])
+def test_submodule_anywhere_is_refused(on, ref):
+    api = make_api()
+    add_to(
+        api,
+        ref,
+        {"path": "vendor", "type": "commit", "mode": "160000"} | {"sha": "1" * 40},
+    )
+    with pytest.raises(
+        AdmissionError, match="holds vendor, which is not a blob or a directory"
+    ):
+        admit(api)
+
+
+def test_companion_symlink_on_main_made_regular(on):
+    """Base companion mode 120000, head 100644, same blob: refused."""
+    api = make_api(companion="unchanged")
+    base = api[ROOT + f"/git/trees/{BASE}?recursive=1"]["tree"]
+    next(e for e in base if e["path"] == COMPANION)["mode"] = "120000"
+    for item in change_set(api):
+        item.append({"filename": COMPANION, "status": "modified"})
+    api[PR]["changed_files"] += 1
+    refused(api, COMPANION + " on main is not a regular 100644 blob")
+
+
+def test_directory_listed_with_the_empty_tree_id_and_children(on):
+    """An inconsistent listing: the empty tree id on a directory with files."""
+    api = make_api()
+    head = api[ROOT + f"/git/trees/{HEAD}?recursive=1"]["tree"]
+    next(e for e in head if e["path"] == "us-az")["sha"] = EMPTY
+    refused(api, "empty directory us-az")

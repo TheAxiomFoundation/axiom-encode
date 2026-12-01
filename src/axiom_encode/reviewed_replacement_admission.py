@@ -80,6 +80,9 @@ DETERMINISTIC_REPAIR_RUNNER: Final = "deterministic-repair"
 MAX_MODULE_BYTES: Final = 10 * 1024 * 1024
 MAX_MANIFEST_BYTES: Final = 4 * 1024 * 1024
 
+# The id of the empty Git tree. GitHub's tree API can list it as an entry.
+EMPTY_TREE_SHA: Final = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
 LAYOUT_CANONICAL: Final = "canonical"
 LAYOUT_JURISDICTION: Final = "jurisdiction"
 LAYOUT_HISTORICAL_ROOT: Final = "historical-root"
@@ -212,6 +215,38 @@ def _case_collision_issue(admitted: Iterable[str], *trees: dict) -> str | None:
     return None
 
 
+def _terminal_trees(tree: dict) -> dict[str, str]:
+    """Tree entries with no listed child, or with the empty tree id.
+
+    ``_leaf_entries`` keeps only non-tree entries, so the immutable delta of
+    ``_require_immutable_delta`` cannot see an empty directory appear, vanish
+    or change. Such a directory can stand at an owner manifest path (a second
+    owner) or under ``.axiom``. This module refuses every change of one.
+    """
+    entries = tree["tree"]
+    parents = set()
+    for entry in entries:
+        parts = entry["path"].split("/")
+        parents.update("/".join(parts[:end]) for end in range(1, len(parts)))
+    return {
+        entry["path"]: entry["sha"]
+        for entry in entries
+        if entry["type"] == "tree"
+        and (entry["path"] not in parents or entry["sha"] == EMPTY_TREE_SHA)
+    }
+
+
+def _entry_kind_issue(tree: dict, label: str) -> str | None:
+    """Only blobs and ``040000`` trees; no submodule or other entry kind."""
+    for entry in tree["tree"]:
+        if entry["type"] == "tree" and entry["mode"] == "040000":
+            continue
+        if entry["type"] == "blob":
+            continue
+        return f"{label} tree holds {entry['path']}, which is not a blob or a directory"
+    return None
+
+
 def replacement_scope_issue(
     selector: ReplacementSelector,
     files: list[dict],
@@ -237,6 +272,21 @@ def replacement_scope_issue(
         _leaf_entries(head_tree)
     except AdmissionError as exc:
         return str(exc)
+    for tree, label in ((base_tree, "base"), (head_tree, "candidate")):
+        kind = _entry_kind_issue(tree, label)
+        if kind is not None:
+            return kind
+    base_empty, head_empty = _terminal_trees(base_tree), _terminal_trees(head_tree)
+    if base_empty != head_empty:
+        changed = sorted(
+            path
+            for path in base_empty.keys() | head_empty.keys()
+            if base_empty.get(path) != head_empty.get(path)
+        )
+        return (
+            f"candidate adds, removes or changes the empty directory {changed[0]}; "
+            "a replacement changes no directory entry"
+        )
     status: dict[str, object] = {}
     for item in files:
         path = item.get("filename") if isinstance(item, dict) else None
