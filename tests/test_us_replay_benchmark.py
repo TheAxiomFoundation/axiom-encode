@@ -21,8 +21,9 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 import yaml
@@ -43,6 +44,7 @@ from scripts.replay_us_failure_bundles import (
     _git_blob_sha1,
     _read_inside,
     analyzer_module_paths,
+    build_parser,
     build_report,
     case_is_control,
     compare_reports,
@@ -369,6 +371,56 @@ def test_fixtures_carry_provenance_and_stay_small():
         - usc_1396a_xx_bytes
         <= BASE_MAX_FIXTURE_BYTES
     )
+
+
+def test_usc_1396a_xx_fixture_pins_rulespec_provenance():
+    directory = FIXTURES / USC_1396A_XX_FIXTURE
+    provenance = load_fixture(directory).provenance
+    assert provenance["rulespec_repository"] == "TheAxiomFoundation/rulespec-us"
+    assert provenance["rulespec_ref"] == "475bff3308d583be03062c924f75e1f0bae01281"
+    assert provenance["module_path"] == "us/statutes/42/1396a/xx.yaml"
+    assert provenance["candidate_apply_manifest"] == (
+        ".axiom/encoding-manifests/us/statutes/42/1396a/xx.json"
+    )
+    assert provenance["candidate_apply_manifest_git_blob_sha1"] == (
+        "88eded10f90008c5dc43678f04fe2b979e8c97a5"
+    )
+    provider = "providers/us/statutes/26/3304.yaml"
+    assert provenance["context_imports"] == {"us:statutes/26/3304": provider}
+
+    # Git blobs and raw SHA-256s from the pinned rulespec-us revision.
+    expected = {
+        "candidate.yaml": (
+            "ed0bf80a83de2a7f4d2a832223c63ba2f14e06e2",
+            "b387ca2b62e96b93cb4e7c2f6277a2c83b2dc311327c318e10142d281c4ea047",
+        ),
+        "candidate.test.yaml": (
+            "859fef70bfad3007f939c795472bd839de9c93ea",
+            "15d9056fb28e894ce391d0fb5bd101ef8bceb476acd5288bdc7e49d7a2115f89",
+        ),
+        provider: (
+            "42738de963f9ba4dd2f3e07f3de824f2d3095c1a",
+            "86fc1e04b86968a3fea7737fce53a8297bc20be9c7896e4527512caed95bff86",
+        ),
+    }
+    declared_blobs = (
+        provenance["input_git_blob_sha1"] | provenance["provider_git_blob_sha1"]
+    )
+    for relative, (blob, sha256) in expected.items():
+        data = _read_inside(directory, relative)
+        assert _git_blob_sha1(data) == blob == declared_blobs[relative], relative
+        assert hashlib.sha256(data).hexdigest() == sha256, relative
+        assert provenance["files"][relative] == sha256, relative
+
+
+def test_usc_1396a_xx_diagnostic_command_uses_relative_paths():
+    provenance = load_fixture(FIXTURES / USC_1396A_XX_FIXTURE).provenance
+    command = shlex.split(provenance["diagnostic_command"])
+    assert command[:3] == ["python", "scripts/replay_us_failure_bundles.py", "replay"]
+    args = build_parser().parse_args(command[2:])
+    assert args.bundles is None
+    for path in (args.fixtures, args.out):
+        assert path and not PureWindowsPath(path).anchor and not path.startswith("~")
 
 
 def test_printed_table_fixture_keeps_its_derived_runtime_input_origin():

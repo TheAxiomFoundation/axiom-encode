@@ -10,7 +10,7 @@
   "encoder_commit": "813cfb3818574c0b884c5dfc2c074b86d528c373",
   "encoder_tree": "4cc7614e432b7da42958b8da4d1637be5573a090",
   "encoder_version": "0.2.2409",
-  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures /workspace/work/axiom-2366/fixtures --jobs 1 --out /workspace/work/axiom-2366/main-result.json",
+  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures work/usc-1396a-xx/fixtures --jobs 1 --out work/usc-1396a-xx/main-result.json",
   "input_origins": {
     "candidate.yaml": "us/statutes/42/1396a/xx.yaml",
     "candidate.test.yaml": "us/statutes/42/1396a/xx.test.yaml",
@@ -32,8 +32,9 @@
     "corpus_lock": "https://github.com/TheAxiomFoundation/axiom-corpus/pull/1017",
     "corpus_version": "2026-06-29-pl-119-21-medicaid-community-engagement-r2026-07-15-self-contained-r2026-11-26-line-structure"
   },
-  "candidate_history": "The supervised encoder produced the candidate and companion on 2026-07-20 against an earlier corpus body. This offline diagnostic pairs those bytes with the later signed line-structure body.",
+  "candidate_history": "The apply manifest records backend manual, runner manual-attestation, and generated_at 2026-07-20T17:29:04.484275+00:00. It binds the candidate and companion SHA-256 digests and records null run_id and generation_prompt_sha256 fields. No supervised generation run is recorded for these bytes. This offline diagnostic pairs them with the later signed line-structure body.",
   "candidate_apply_manifest": ".axiom/encoding-manifests/us/statutes/42/1396a/xx.json",
+  "candidate_apply_manifest_git_blob_sha1": "88eded10f90008c5dc43678f04fe2b979e8c97a5",
   "context_imports": {
     "us:statutes/26/3304": "providers/us/statutes/26/3304.yaml"
   },

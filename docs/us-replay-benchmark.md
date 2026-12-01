@@ -39,7 +39,7 @@ of signed runs:
   defaults to `visible`; private fixture sets may use `held_out`.
 
 Local fixtures declare `origin: local-diagnostic`. Their metadata records the
-public source, candidate and companion origins, producer commit and tree,
+public source, candidate and companion origins, replay commit and tree,
 replay command and file hashes. They retain the rejected offline findings and
 byte-identical repository inputs. They carry no hosted run URL, signed source
 attestation or native bundle inventory. The same hash checks and public-data
@@ -110,10 +110,18 @@ authenticate production sources or activate a protected runtime.
 ### Other public diagnostics
 
 `local-usc-42-1396a-xx-outline-67eb657c` retains the signed Medicaid
-community engagement text, the July encoder candidate and companion, and
-the imported 26 U.S.C. 3304 module. Its offline replay replaces findings
-that name phantom provisions with findings on the provisions in the
-Office of the Law Revision Counsel's outline.
+community engagement text, the candidate and companion bound by the July
+manual apply manifest at `rulespec-us` commit `475bff33`, and the imported
+26 U.S.C. 3304 module. Its offline replay replaces findings that name phantom
+provisions with findings on the provisions in the Office of the Law Revision
+Counsel's outline.
+
+To reproduce the recorded `issues.json`, copy the entire fixture directory
+from this revision into `work/usc-1396a-xx/fixtures/` in a checkout of
+`813cfb3818574c0b884c5dfc2c074b86d528c373`. Activate that checkout's locked
+development environment and run the `diagnostic_command` from `fixture.json`
+at the checkout root. The report in `work/usc-1396a-xx/main-result.json`
+reproduces the recorded findings under `cases`.
 
 The section 219(g) fixture retains a RuleSpec candidate and six companion
 cases from public `rulespec-us` commit `a7c6d805`, plus the decoded public
@@ -239,15 +247,16 @@ The snapshot pins 19 clean fixtures and 48 refused fixtures, with 2,747
 blocking findings, 14 advisory findings, no replay errors and no regression
 allowances.
 
-All 62 snapshot rows from `f2a130a7724e999b4cdaf2602b66671c980ff5f5` retain
-every field. The three Schedule N and T1170 fixtures add 48, 35 and 35
-findings respectively, and their rows match the previous feature snapshot at
+At merge `0ec934377`, all 62 snapshot rows from
+`f2a130a7724e999b4cdaf2602b66671c980ff5f5` retained every field. The three
+Schedule N and T1170 fixtures added 48, 35 and 35 findings respectively, and
+their rows matched the previous feature snapshot at
 `27feed8631241a35a713f8e919ac7bf72c686a57`. Against that feature snapshot,
-50 rows remain equal and 15 change, with no fixture additions or removals.
-Companion-test findings fall from 206 to 117: 90 formula-branch test findings
-disappear and one clamp finding appears. Boundary findings add source and
-principal-output details. Clamp findings require a reached negative witness
-and explain how to remove an unreachable clamp.
+50 rows remained equal and 15 changed, with no fixture additions or removals.
+Companion-test findings fell from 206 to 117 as 90 formula-branch test findings
+disappeared and one clamp finding appeared. Boundary findings added source and
+principal-output details. Clamp findings required a reached negative witness
+and explained how to remove an unreachable clamp.
 
 The date-silent merge and proof-alias fixtures remain clean. The child-credit
 and retirement-transfer diagnostics retain six and 19 findings, and the
@@ -263,11 +272,11 @@ separately:
 | `local-date-silent-merge-41088317595` | 61,524 | 65,536 |
 | `local-date-proof-alias-41648809989` | 38,278 | 65,536 |
 | `local-435-554-flat-roman-20261127` | 161,766 | 196,608 |
-| `local-usc-42-1396a-xx-outline-67eb657c` | 105,122 | 131,072 |
+| `local-usc-42-1396a-xx-outline-67eb657c` | 105,372 | 131,072 |
 
 The Schedule N allowance rounds its unchanged diagnostic up to four 64 KiB
 blocks. All other fixture directories total 5,209,785 bytes under their
-unchanged 5 MiB cap of 5,242,880 bytes. The full set occupies 6,575,573 bytes
+unchanged 5 MiB cap of 5,242,880 bytes. The full set occupies 6,575,823 bytes
 under 6,750,208. The test checks each named fixture and the shared subtotal;
 other fixtures cannot consume a named allowance. It counts files inside
 fixture directories and excludes the root snapshot.
