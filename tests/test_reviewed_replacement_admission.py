@@ -380,6 +380,11 @@ def _entry_points():
         ),
         reads,
     )
+    yield (
+        "coverage",
+        lambda: owner_coverage(encode(manual_v1()), layout="canonical", primary=PATH),
+        reads,
+    )
     yield "record", lambda: replacement_admission_record(**record_args()), reads
 
 
@@ -951,12 +956,10 @@ def test_label_unparseable(on, raw, reason):
     assert reason in verdict["reasons"][0]
 
 
-def test_unparseable_owner_is_admitted_and_recorded_by_digest(on):
+@pytest.mark.parametrize("path", [CANONICAL, JURISDICTION, HISTORICAL])
+def test_unparseable_owner_is_refused_in_every_layout(on, path):
     raw = b'{"schema_version": 1, "schema_version": 2}'
-    record = admit(make_api(owners={CANONICAL: raw}))
-    (owner,) = record["predecessor"]["owners"]
-    assert owner["evidence"] == "unparseable"
-    assert owner["sha256"] == sha256(raw)
+    refused(make_api(owners={path: raw}), "cannot be read for coverage")
 
 
 @pytest.mark.parametrize(
@@ -1133,6 +1136,7 @@ def test_record_with_no_owner(on):
         {"owners": [{"path": CANONICAL}]},
         {"owners": [census_entry(coverage="partial")]},
         {"owners": [census_entry(coverage="unrelated")]},
+        {"owners": [census_entry(coverage="unreadable")]},
         {
             "owners": [
                 census_entry(
@@ -1526,7 +1530,7 @@ def entries_for(layout, paths):
         ([], ("unrelated", ())),
     ],
 )
-def test_coverage_classes_in_each_layout(layout, paths, expected):
+def test_coverage_classes_in_each_layout(on, layout, paths, expected):
     assert coverage_of(entries_for(layout, paths), layout) == expected
 
 
@@ -1543,16 +1547,16 @@ def test_coverage_classes_in_each_layout(layout, paths, expected):
         b'{"applied_files": [7]}',
     ],
 )
-def test_coverage_unreadable_in_each_layout(layout, raw):
+def test_coverage_unreadable_in_each_layout(on, layout, raw):
     assert owner_coverage(raw, layout=layout, primary=PATH) == ("unreadable", ())
 
 
-def test_deleted_entries_are_not_coverage():
+def test_deleted_entries_are_not_coverage(on):
     entries = [*entries_for("canonical", [PATH]), {"path": OTHER, "deleted": True}]
     assert coverage_of(entries, "canonical") == ("exact", ())
 
 
-def test_jurisdiction_layout_resolves_relative_paths():
+def test_jurisdiction_layout_resolves_relative_paths(on):
     """Repository paths in a jurisdiction manifest name us-az/us-az/...: unrelated."""
     assert coverage_of(entries_for("canonical", [PATH]), "jurisdiction") == (
         "unrelated",
@@ -1598,18 +1602,50 @@ def test_reviewer_california_owner_at_historical_root_is_ignored(on, paths):
     ]
 
 
-@pytest.mark.parametrize("path", [CANONICAL, JURISDICTION])
-def test_unreadable_owner_at_a_position_naming_the_module_is_superseded(on, path):
-    raw = b'{"applied_files": 1, "applied_files": 2}'
-    record = admit(make_api(owners={path: raw}))
-    (owner,) = record["predecessor"]["owners"]
-    assert owner["coverage"] == "unreadable"
-    assert owner["evidence"] == "unparseable"
-    assert owner["sha256"] == sha256(raw)
+@pytest.mark.parametrize("path", [CANONICAL, JURISDICTION, HISTORICAL])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'{"applied_files": 1, "applied_files": 2}',
+        b"{}",
+        b'{"applied_files": [7]}',
+    ],
+)
+def test_unreadable_owner_is_refused_in_every_layout(on, path, raw):
+    refused(make_api(owners={path: raw}), "cannot be read for coverage")
 
 
-def test_unreadable_owner_at_historical_root_is_refused(on):
-    refused(make_api(owners={HISTORICAL: b"{}"}), "does not name the jurisdiction")
+def partial_with_bad_metadata(path: str, metadata: bytes) -> bytes:
+    """A partial owner (pair plus OTHER) made unreadable by bad metadata."""
+    manifest = manual_v1()
+    manifest["applied_files"] = old_files(relative=path == JURISDICTION)
+    other = OTHER.removeprefix("us-az/") if path == JURISDICTION else OTHER
+    manifest["applied_files"].append({"path": other, "sha256": sha256(b"OTHER")})
+    text = json.dumps(manifest, sort_keys=True)
+    return (text[:-1] + ", " + metadata.decode() + "}").encode()
+
+
+@pytest.mark.parametrize("path", [CANONICAL, JURISDICTION, HISTORICAL])
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        b'"tool": "duplicate"',
+        b'"generated_at": NaN',
+        b'"trace_sha256": Infinity',
+        b'"size": 1e999',
+    ],
+)
+def test_partial_owner_with_bad_metadata_is_refused(on, path, metadata):
+    """Round-5 reproduction: unreadable must not hide a claim on OTHER."""
+    raw = partial_with_bad_metadata(path, metadata)
+    assert owner_coverage(raw, layout=LAYOUT_OF[path], primary=PATH) == (
+        "unreadable",
+        (),
+    )
+    refused(
+        make_api(owners={path: raw}, extra_both={OTHER: b"OTHER"}),
+        "cannot be read for coverage",
+    )
 
 
 def test_companion_only_owner_is_exact(on):
