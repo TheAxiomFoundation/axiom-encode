@@ -56,29 +56,47 @@ from .reviewed_pr_admission import (
 REVIEWED_REPLACEMENT_ENABLED: Final[bool] = False
 SWITCHED_OFF: Final = "reviewed replacement admission is switched off"
 
-RECORD_SCHEMA: Final = "axiom-encode/reviewed-rulespec-replacement-admission/v1"
+# v2 (owner decision of 2026-12-01): the base bytes are the authority; the
+# record carries the full owner census as evidence instead of one owner class.
+RECORD_SCHEMA: Final = "axiom-encode/reviewed-rulespec-replacement-admission/v2"
 
 # The manifest layouts that ``cli._legacy_replacement_base_manifest_path``
 # knows. Mirrored here (that function lives in cli.py, which this module must
 # not import); a test compares both on a table of paths.
 MANIFEST_DIR: Final = ".axiom/encoding-manifests"
 
-CLASS_V5_SIGNED: Final = "v5-signed"
-CLASS_V1_GENERATED: Final = "v1-generated"
-CLASS_V1_MANUAL: Final = "v1-manual"
-CLASS_UNSUPPORTED: Final = "unsupported"
+# Evidence labels of one owner manifest. None of them refuses or authorizes.
+LABEL_V5_SIGNED_SHAPE: Final = "v5-signed-shape"
+LABEL_V1_MANUAL: Final = "v1-manual"
+LABEL_V1_GENERATED: Final = "v1-generated"
+LABEL_DETERMINISTIC_REPAIR: Final = "deterministic-repair"
+LABEL_OTHER: Final = "other"
+LABEL_UNPARSEABLE: Final = "unparseable"
+LABELS: Final = frozenset(
+    {
+        LABEL_V5_SIGNED_SHAPE,
+        LABEL_V1_MANUAL,
+        LABEL_V1_GENERATED,
+        LABEL_DETERMINISTIC_REPAIR,
+        LABEL_OTHER,
+        LABEL_UNPARSEABLE,
+    }
+)
 V5_SCHEMA: Final = "axiom-encode/applied-rulespec/v5"
 V6_SCHEMA: Final = "axiom-encode/applied-rulespec/v6"
 V1_SCHEMA: Final = "axiom-encode/applied-rulespec/v1"
 V5_SIGNATURE_ALGORITHM: Final = "ed25519-domain-v1"
 # The historical deterministic repair shape: no axiom-encode source writes
-# or reads it. It is named so the refusal says what it is.
+# or reads it. It gets its own evidence label.
 DETERMINISTIC_REPAIR_RUNNER: Final = "deterministic-repair"
 
 # Read through the Git blob API (base64, up to 100 MB), not the contents API,
 # which omits the content of a file over 1 MB.
 MAX_MODULE_BYTES: Final = 10 * 1024 * 1024
 MAX_MANIFEST_BYTES: Final = 4 * 1024 * 1024
+
+# The id of the empty Git tree. GitHub's tree API can list it as an entry.
+EMPTY_TREE_SHA: Final = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 LAYOUT_CANONICAL: Final = "canonical"
 LAYOUT_JURISDICTION: Final = "jurisdiction"
@@ -212,6 +230,38 @@ def _case_collision_issue(admitted: Iterable[str], *trees: dict) -> str | None:
     return None
 
 
+def _terminal_trees(tree: dict) -> dict[str, str]:
+    """Tree entries with no listed child, or with the empty tree id.
+
+    ``_leaf_entries`` keeps only non-tree entries, so the immutable delta of
+    ``_require_immutable_delta`` cannot see an empty directory appear, vanish
+    or change. Such a directory can stand at an owner manifest path (a second
+    owner) or under ``.axiom``. This module refuses every change of one.
+    """
+    entries = tree["tree"]
+    parents = set()
+    for entry in entries:
+        parts = entry["path"].split("/")
+        parents.update("/".join(parts[:end]) for end in range(1, len(parts)))
+    return {
+        entry["path"]: entry["sha"]
+        for entry in entries
+        if entry["type"] == "tree"
+        and (entry["path"] not in parents or entry["sha"] == EMPTY_TREE_SHA)
+    }
+
+
+def _entry_kind_issue(tree: dict, label: str) -> str | None:
+    """Only blobs and ``040000`` trees; no submodule or other entry kind."""
+    for entry in tree["tree"]:
+        if entry["type"] == "tree" and entry["mode"] == "040000":
+            continue
+        if entry["type"] == "blob":
+            continue
+        return f"{label} tree holds {entry['path']}, which is not a blob or a directory"
+    return None
+
+
 def replacement_scope_issue(
     selector: ReplacementSelector,
     files: list[dict],
@@ -237,6 +287,21 @@ def replacement_scope_issue(
         _leaf_entries(head_tree)
     except AdmissionError as exc:
         return str(exc)
+    for tree, label in ((base_tree, "base"), (head_tree, "candidate")):
+        kind = _entry_kind_issue(tree, label)
+        if kind is not None:
+            return kind
+    base_empty, head_empty = _terminal_trees(base_tree), _terminal_trees(head_tree)
+    if base_empty != head_empty:
+        changed = sorted(
+            path
+            for path in base_empty.keys() | head_empty.keys()
+            if base_empty.get(path) != head_empty.get(path)
+        )
+        return (
+            f"candidate adds, removes or changes the empty directory {changed[0]}; "
+            "a replacement changes no directory entry"
+        )
     status: dict[str, object] = {}
     for item in files:
         path = item.get("filename") if isinstance(item, dict) else None
@@ -262,7 +327,10 @@ def replacement_scope_issue(
                 ".axiom paths are written by the signing run, not the candidate"
             )
     primary, companion = selector.rulespec_path, selector.companion
-    collision = _case_collision_issue((primary, companion), base_tree, head_tree)
+    # The index, when it changes, is admitted too: no tree path may fold to it
+    # or to one of its directories.
+    admitted = (primary, companion) + ((INDEX_PATH,) if INDEX_PATH in status else ())
+    collision = _case_collision_issue(admitted, base_tree, head_tree)
     if collision is not None:
         return collision
     for path in sorted(status):
@@ -381,22 +449,24 @@ def _owner_manifest_candidates(primary: str) -> tuple[str, str, str]:
     return canonical.as_posix(), jurisdiction.as_posix(), historical_root.as_posix()
 
 
-def predecessor_owner(
+def predecessor_census(
     fetch: Callable[[str], object],
     repository: str,
     base_commit: str,
     primary: str,
     *,
     base_tree: dict | None = None,
-) -> dict:
-    """The one owner manifest of ``primary`` in the base tree, or refuse.
+) -> list[dict]:
+    """Every owner manifest of ``primary`` in the base tree: zero or more.
 
-    Exactly one of the three layouts must be present (as any tree entry, as
-    ``git ls-tree`` sees it); zero or several refuse. A tree path that folds
-    to a layout path counts as present too, and refuses unless it is that
-    exact path; no tree path may fold to one of the owner's directories. The
-    owner must be a regular 100644 blob. Returns its path, layout, blob id,
-    sha256, size and bytes.
+    Owner decision, 2026-12-01: the bytes on protected main are the authority
+    for the predecessor; an owner manifest of any class, or none, is evidence
+    and the replacement receipt supersedes every one of them. So the census
+    lists each of the three layouts that is present, in layout order, and
+    refuses only tree-shape attacks: a tree path that folds to a layout path
+    but is not exactly it, a tree path that folds to one of an owner's
+    directories, or an owner that is not a regular 100644 blob. Each entry
+    has path, layout, blob id, sha256, size and the bytes (``raw``).
     """
     _require_enabled()
     if not re.fullmatch(r"TheAxiomFoundation/rulespec-[a-z]{2}", repository):
@@ -412,29 +482,30 @@ def predecessor_owner(
     entries = {entry["path"]: entry for entry in base_tree["tree"]}
     candidates = _owner_manifest_candidates(primary)
     folded = {_fold(path) for path in candidates}
-    present = sorted(path for path in entries if _fold(path) in folded)
-    if len(present) != 1:
-        raise AdmissionError(
-            f"{primary} has {len(present)} owner manifests on main "
-            f"({', '.join(present) or 'none'}); a replacement needs exactly one"
+    for path in sorted(entries):
+        if _fold(path) in folded and path not in candidates:
+            raise AdmissionError(f"{path} is a case variant of an owner manifest path")
+    census = []
+    for layout, path in zip(LAYOUTS, candidates):
+        if path not in entries:
+            continue
+        collision = _case_collision_issue((path,), base_tree)
+        if collision is not None:
+            raise AdmissionError(collision)
+        raw = _read_blob(
+            fetch, root, path, base_commit, entries[path], max_bytes=MAX_MANIFEST_BYTES
         )
-    path = present[0]
-    if path not in candidates:
-        raise AdmissionError(f"{path} is a case variant of an owner manifest path")
-    collision = _case_collision_issue((path,), base_tree)
-    if collision is not None:
-        raise AdmissionError(collision)
-    raw = _read_blob(
-        fetch, root, path, base_commit, entries[path], max_bytes=MAX_MANIFEST_BYTES
-    )
-    return {
-        "path": path,
-        "layout": LAYOUTS[candidates.index(path)],
-        "blob_sha": entries[path]["sha"],
-        "sha256": hashlib.sha256(raw).hexdigest(),
-        "size": len(raw),
-        "raw": raw,
-    }
+        census.append(
+            {
+                "path": path,
+                "layout": layout,
+                "blob_sha": entries[path]["sha"],
+                "sha256": hashlib.sha256(raw).hexdigest(),
+                "size": len(raw),
+                "raw": raw,
+            }
+        )
+    return census
 
 
 # --- Predecessor class -------------------------------------------------------
@@ -448,11 +519,11 @@ def _v1_label(payload: Mapping[str, object]) -> str | None:
         or backend == "manual"
         or payload.get("runner") == "manual-attestation"
     ):
-        return CLASS_V1_MANUAL
+        return LABEL_V1_MANUAL
     if tool == LEGACY_GENERATED_TOOL or (
         isinstance(backend, str) and backend in LEGACY_GENERATED_BACKENDS
     ):
-        return CLASS_V1_GENERATED
+        return LABEL_V1_GENERATED
     return None
 
 
@@ -465,8 +536,8 @@ def _layout_binding_issue(
 ) -> str | None:
     """Whether ``applied_files``, read for the owner's layout, binds the old bytes.
 
-    As the existing readers resolve them (``content_merge_guard._manifest_area``
-    and the verified loader's root prefix): an entry of a manifest under the
+    As the existing readers resolve them (the merge guard's manifest-area
+    prefix and the verified loader's root prefix): an entry of a manifest under the
     repository root ``.axiom`` (canonical and historical-root layouts) is a
     repository path; an entry of a manifest under ``<jurisdiction>/.axiom``
     is relative to that jurisdiction. The resolved map must equal
@@ -560,7 +631,7 @@ def _v5_issues(
     return refusals
 
 
-def classify_predecessor(
+def owner_evidence(
     raw: bytes,
     *,
     expected_files: Mapping[str, str],
@@ -568,84 +639,67 @@ def classify_predecessor(
     citation: str,
     layout: str,
 ) -> dict:
-    """Classify the owner manifest bytes of an in-place replacement.
+    """An evidence label for one census entry. It never refuses.
 
     ``expected_files`` maps the checkout-relative primary and companion paths
-    that exist on the base to their sha256. ``layout`` is where the owner was
-    found (``LAYOUTS``); every class must also bind those bytes with its
-    ``applied_files`` read for that layout (``_layout_binding_issue``). The
-    bytes must be strict JSON: a duplicate key or a non-finite number refuses
-    (older readers accept both; a signing gate does not). Classes:
+    on the base to their sha256. The result has ``label``, ``reasons``
+    (why a stricter class does not fit), ``signature_verified: False`` (no
+    signature is verified here) and ``binds_current_bytes``: whether its
+    ``applied_files``, read for ``layout`` as the existing readers read them,
+    name exactly the base bytes (``None`` when unparseable). Labels:
 
-    - ``v5-signed``: ``applied-rulespec/v5`` with a well-formed ed25519
-      signature object, the replacement citation and the exact old bytes.
-      The signature itself is NOT verified here (that needs the apply trust
-      root; the signing slice does it), nor the v5 exact field set of its
-      tool; the result says ``signature_verified: False``.
-    - ``v1-manual`` / ``v1-generated``: ``legacy_v1_manifest_issues`` admits
-      it, called as the in-place legacy replacement calls it. Its HMAC is
-      never verified by any reader; it is shape evidence only.
-    - ``unsupported`` with the reasons: anything else, including the
-      ``deterministic-repair`` v1 shape, a v6 label (its reader is off) and
-      a v1 manifest whose class refuses it.
+    - ``v5-signed-shape``: ``applied-rulespec/v5`` with a well-formed ed25519
+      signature object (the signature itself is not verified);
+    - ``v1-manual`` / ``v1-generated``: ``legacy_v1_manifest_issues``, called
+      as the in-place legacy replacement calls it, admits it;
+    - ``deterministic-repair``: the v1 shape with that runner, which no
+      reader accepts;
+    - ``other``: any other JSON object, with the reasons;
+    - ``unparseable``: not strict UTF-8 JSON (a duplicate key, a non-finite
+      number, invalid UTF-8) or not an object. It is recorded, not refused:
+      the receipt binds the digest of the bytes and supersedes them, and no
+      decision reads their content, so a reader that parses them differently
+      cannot change what is decided. Refusing would leave a malformed owner
+      that no replacement could ever supersede.
     """
     _require_enabled()
     if layout not in LAYOUTS:
         raise AdmissionError("unknown owner manifest layout")
 
-    def result(label: str, reasons: list[str], payload: object) -> dict:
-        fields = payload if isinstance(payload, dict) else {}
+    def result(label: str, reasons: list[str], binds: bool | None) -> dict:
         return {
-            "class": label,
+            "label": label,
             "reasons": reasons,
             "signature_verified": False,
-            "schema_version": fields.get("schema_version"),
-            "tool": fields.get("tool"),
-            "backend": fields.get("backend"),
-            "runner": fields.get("runner"),
+            "binds_current_bytes": binds,
         }
 
     try:
         payload = _strict_json(raw)
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:
-        return result(
-            CLASS_UNSUPPORTED, [f"owner manifest is not strict UTF-8 JSON: {exc}"], None
-        )
+        return result(LABEL_UNPARSEABLE, [f"not strict UTF-8 JSON: {exc}"], None)
     if not isinstance(payload, dict):
-        return result(
-            CLASS_UNSUPPORTED, ["owner manifest is not a JSON object"], payload
-        )
+        return result(LABEL_UNPARSEABLE, ["not a JSON object"], None)
+    binding = _layout_binding_issue(
+        payload, expected_files=expected_files, layout=layout, primary=primary
+    )
+    binds = binding is None
+    reasons = [] if binds else [binding]
     schema = payload.get("schema_version")
     if schema == V5_SCHEMA:
-        refusals = _v5_issues(payload, expected_citation=citation)
-        binding = _layout_binding_issue(
-            payload, expected_files=expected_files, layout=layout, primary=primary
-        )
-        if binding is not None:
-            refusals.append(f"v5 {binding}")
-        return result(
-            CLASS_UNSUPPORTED if refusals else CLASS_V5_SIGNED, refusals, payload
-        )
-    if schema == V6_SCHEMA:
-        return result(
-            CLASS_UNSUPPORTED,
-            ["applied-rulespec/v6 owner: its reader is switched off"],
-            payload,
-        )
+        shape = _v5_issues(payload, expected_citation=citation)
+        signature = [reason for reason in shape if "signature" in reason]
+        label = LABEL_OTHER if signature else LABEL_V5_SIGNED_SHAPE
+        return result(label, shape + reasons, binds)
     if schema != V1_SCHEMA:
+        return result(LABEL_OTHER, [f"schema {schema!r}"] + reasons, binds)
+    if payload.get("runner") == DETERMINISTIC_REPAIR_RUNNER:
+        return result(LABEL_DETERMINISTIC_REPAIR, reasons, binds)
+    shape = _v1_label(payload)
+    if shape is None:
         return result(
-            CLASS_UNSUPPORTED, [f"owner manifest schema {schema!r} is unknown"], payload
+            LABEL_OTHER, ["no legacy v1 class admits this shape"] + reasons, binds
         )
-    label = _v1_label(payload)
-    if label is None:
-        reason = "legacy ownership manifest class is unsupported"
-        if payload.get("runner") == DETERMINISTIC_REPAIR_RUNNER:
-            reason = (
-                "deterministic-repair v1 owner (backend "
-                f"{payload.get('backend')!r}, tool {payload.get('tool')!r}): "
-                "neither the manual nor the generated v1 class admits it"
-            )
-        return result(CLASS_UNSUPPORTED, [reason], payload)
     issues = legacy_v1_manifest_issues(
         payload,
         expected_files=expected_files,
@@ -655,18 +709,31 @@ def classify_predecessor(
         allow_unmarked_manual_exception=True,
         allow_in_place_module_citation=True,
     )
-    reasons = [f"{label} shape refused: {issue}" for issue in issues]
-    binding = _layout_binding_issue(
-        payload, expected_files=expected_files, layout=layout, primary=primary
-    )
-    if binding is not None:
-        reasons.append(f"{label} {binding}")
-    if reasons:
-        return result(CLASS_UNSUPPORTED, reasons, payload)
-    return result(label, [], payload)
+    if issues:
+        return result(
+            LABEL_OTHER,
+            [f"{shape} shape refused: {i}" for i in issues] + reasons,
+            binds,
+        )
+    return result(shape, reasons, binds)
 
 
 # --- Record ------------------------------------------------------------------
+
+
+_OWNER_KEYS: Final = frozenset(
+    {
+        "path",
+        "layout",
+        "blob_sha",
+        "sha256",
+        "size",
+        "evidence",
+        "reasons",
+        "signature_verified",
+        "binds_current_bytes",
+    }
+)
 
 
 def replacement_admission_record(
@@ -681,24 +748,19 @@ def replacement_admission_record(
     new_primary_sha256: str,
     old_companion_sha256: str | None,
     new_companion_sha256: str,
-    predecessor_path: str,
-    predecessor_sha256: str,
-    predecessor_class: str,
+    owners: list[Mapping[str, object]],
 ) -> dict:
     """The record of one admitted replacement. Authorizes no signing.
 
-    Keys are in sorted order at every level and there is no timestamp, so
-    ``json.dumps`` of equal inputs gives equal bytes.
+    ``predecessor`` is the authority the receipt binds: the base commit and
+    the old primary and companion digests read from it, plus the full owner
+    census (``owners``, evidence only, every one to be superseded). The old
+    digests also stay under ``primary`` and ``companion`` beside the new
+    ones. Keys are in sorted order at every level, owners in path order, and
+    there is no timestamp, so ``json.dumps`` of equal inputs gives equal bytes.
     """
     _require_enabled()
-    if predecessor_class not in {CLASS_V5_SIGNED, CLASS_V1_GENERATED, CLASS_V1_MANUAL}:
-        raise AdmissionError("an unsupported predecessor cannot be recorded")
-    for value in (
-        old_primary_sha256,
-        new_primary_sha256,
-        new_companion_sha256,
-        predecessor_sha256,
-    ):
+    for value in (old_primary_sha256, new_primary_sha256, new_companion_sha256):
         if not isinstance(value, str) or not _SHA256.fullmatch(value):
             raise AdmissionError("record digest is not 64 lowercase hex")
     if old_companion_sha256 is not None and not _SHA256.fullmatch(
@@ -710,6 +772,26 @@ def replacement_admission_record(
             raise AdmissionError("record commit is not exact")
     if old_primary_sha256 == new_primary_sha256:
         raise AdmissionError("a replacement must change the primary bytes")
+    layouts = dict(zip(_owner_manifest_candidates(rulespec_path), LAYOUTS))
+    census = []
+    for owner in owners:
+        item = {key: owner.get(key) for key in sorted(_OWNER_KEYS)}
+        if (
+            set(owner) - {"raw"} != _OWNER_KEYS
+            or layouts.get(str(item["path"])) != item["layout"]
+            or not _SHA1.fullmatch(str(item["blob_sha"]))
+            or not _SHA256.fullmatch(str(item["sha256"]))
+            or type(item["size"]) is not int
+            or item["evidence"] not in LABELS
+            or not isinstance(item["reasons"], list)
+            or item["signature_verified"] is not False
+            or item["binds_current_bytes"] not in (True, False, None)
+        ):
+            raise AdmissionError("record owner census entry is malformed")
+        census.append(item)
+    census.sort(key=lambda item: str(item["path"]))
+    if len({item["path"] for item in census}) != len(census):
+        raise AdmissionError("record owner census names a path twice")
     return {
         "authorizes_signing": False,
         "base_commit": base_commit,
@@ -721,10 +803,10 @@ def replacement_admission_record(
         },
         "pr": pr,
         "predecessor": {
-            "class": predecessor_class,
-            "path": predecessor_path,
-            "sha256": predecessor_sha256,
-            "signature_verified": False,
+            "base_commit": base_commit,
+            "companion_sha256": old_companion_sha256,
+            "owners": census,
+            "primary_sha256": old_primary_sha256,
         },
         "primary": {
             "new_sha256": new_primary_sha256,
@@ -751,8 +833,8 @@ def verify_replacement_candidate(
     candidate is ``ahead`` of it with that merge base; the branch tip is the
     head; the scope (``replacement_scope_issue``); the old and new primary
     and companion bytes, each bound to its Git blob id; the candidate source
-    pin; the one predecessor owner and its class; and that the PR did not
-    move during the reads. Reviews, the signing run and the dispatcher are
+    pin; the owner census on the base (zero or more owners, each labelled as
+    evidence; none refuses); and that the PR did not move during the reads. Reviews, the signing run and the dispatcher are
     NOT checked here: the wiring slice binds them as the promotion lane does.
     """
     _require_enabled()
@@ -829,23 +911,35 @@ def verify_replacement_candidate(
     expected_files = {primary: digest(old_primary)}
     if old_companion is not None:
         expected_files[companion] = digest(old_companion)
-    owner = predecessor_owner(
+    census = predecessor_census(
         fetch, selector.repository, base, primary, base_tree=base_tree
     )
-    collision = _case_collision_issue((owner["path"],), head_tree)
-    if collision is not None:
-        raise AdmissionError(collision)
-    verdict = classify_predecessor(
-        owner["raw"],
-        expected_files=expected_files,
-        primary=primary,
-        citation=selector.citation,
-        layout=owner["layout"],
-    )
-    if verdict["class"] == CLASS_UNSUPPORTED:
-        raise AdmissionError(
-            f"predecessor owner {owner['path']} is unsupported: "
-            + "; ".join(verdict["reasons"])
+    owners = []
+    for owner in census:
+        # Defence in depth: the scope check already refuses every changed
+        # .axiom path, so the head adds no alias of an owner the base lacks.
+        collision = _case_collision_issue((owner["path"],), head_tree)
+        if collision is not None:
+            raise AdmissionError(collision)
+        evidence = owner_evidence(
+            owner["raw"],
+            expected_files=expected_files,
+            primary=primary,
+            citation=selector.citation,
+            layout=owner["layout"],
+        )
+        owners.append(
+            {
+                "path": owner["path"],
+                "layout": owner["layout"],
+                "blob_sha": owner["blob_sha"],
+                "sha256": owner["sha256"],
+                "size": owner["size"],
+                "evidence": evidence["label"],
+                "reasons": evidence["reasons"],
+                "signature_verified": False,
+                "binds_current_bytes": evidence["binds_current_bytes"],
+            }
         )
 
     after = _object(fetch(pr_path), "PR recheck")
@@ -863,7 +957,5 @@ def verify_replacement_candidate(
         new_primary_sha256=digest(new_primary),
         old_companion_sha256=None if old_companion is None else digest(old_companion),
         new_companion_sha256=digest(new_companion),
-        predecessor_path=owner["path"],
-        predecessor_sha256=owner["sha256"],
-        predecessor_class=verdict["class"],
+        owners=owners,
     )
