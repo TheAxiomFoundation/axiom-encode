@@ -1911,6 +1911,20 @@ def test_locale_header_types_its_column_under_pipe_text():
     assert _grounds(table, 0.28)
 
 
+def test_inline_locale_header_types_its_rows_and_matching_continuations():
+    table = (
+        "| Type \\| Category | Tarief (procent) 2026 | Bedrag | | --- | --- | --- | "
+        "| A \\| B | 2,5 | 5000 euro |\n"
+        "| C | 9 | 6000 euro |\n"
+        "| D | Tarief (procent) 2025 | 7000 euro |\n"
+        "| E | 28 | 8000 euro | extra |\n"
+    )
+
+    _assert_grounds(
+        _VLG_CITATION, table, ("0.025", "0.09"), ("20.26", "20.25", "50", "0.28")
+    )
+
+
 @pytest.mark.parametrize(
     "header",
     ("droit en pour cent-mille", "droit pour cent (100) kg", "pour cent à deux cents"),

@@ -9324,9 +9324,14 @@ rules: []
         extract_numeric_occurrences=EN_NUMERIC_OCCURRENCE_EXTRACTOR,
     )
 
-    assert _has_issue(result, "us/regulation/7/273/4(a)", "Nummer 3")
-    assert _has_issue(result, "us/regulation/7/273/4(c)", "Nummer 3")
-    assert not _has_issue(result, "us/regulation/7/273/4(3) [Absatz 3]")
+    assert _has_issue(result, "paragraph (a)(3) of us/regulation/7/273/4")
+    assert _has_issue(result, "paragraph (c)(3) of us/regulation/7/273/4")
+    assert not _has_issue(result, "paragraph (3) of us/regulation/7/273/4")
+    assert not any(
+        label in issue
+        for issue in result.issues
+        for label in ("Absatz", "Nummer", "Buchstabe")
+    )
 
 
 def test_parenthesized_cfr_outline_is_recognized_with_bounded_runtime():
@@ -11240,11 +11245,29 @@ def test_formula_interval_uses_controlled_comparison_as_stronger_lower_bound(
     assert interval.upper is None
 
 
-def test_formula_interval_rejects_long_nonmatching_upper_gap_with_bounded_runtime():
+@pytest.mark.parametrize(
+    ("extract_numeric_occurrences", "extractor_cached"),
+    (
+        pytest.param(
+            EN_NUMERIC_GROUNDING_OCCURRENCE_EXTRACTOR, True, id="extractor-cached"
+        ),
+        pytest.param(
+            LEGACY_NUMERIC_GROUNDING_OCCURRENCE_EXTRACTOR,
+            False,
+            id="legacy-extractor-uncached",
+        ),
+    ),
+)
+def test_formula_interval_rejects_long_nonmatching_upper_gap_with_bounded_runtime(
+    extract_numeric_occurrences, extractor_cached
+):
     def interval_for(width):
+        if not extractor_cached:
+            validator_pipeline_module._tokenize_numeric_occurrences_from_text.cache_clear()
+            validator_pipeline_module._hebrew_paragraph_and_heading_index.cache_clear()
         return completeness_module._formula_interval_from_text(
             "income greater than 1" + " " * width + "x 2",
-            extract_numeric_occurrences=EN_NUMERIC_GROUNDING_OCCURRENCE_EXTRACTOR,
+            extract_numeric_occurrences=extract_numeric_occurrences,
         )
 
     def check(interval):
@@ -11253,24 +11276,34 @@ def test_formula_interval_rejects_long_nonmatching_upper_gap_with_bounded_runtim
         assert interval.lower.value == 1
         assert interval.upper is None
 
-    def work(width):
+    def work(width, batch):
         def check_batch(intervals):
             for interval in intervals:
                 check(interval)
 
-        # One batch size for both widths keeps the narrow sample above the
-        # CPU floor without changing the ratio.
-        return lowest_work(lambda: [interval_for(width) for _ in range(8)], check_batch)
+        # A batch keeps a narrow sample above the CPU floor; one batch size
+        # for both widths of a pair keeps the ratio.
+        return lowest_work(
+            lambda: [interval_for(width) for _ in range(batch)], check_batch
+        )
 
-    # A regex scanning the raw space run from every position is quadratic in
-    # the gap. Correct code is not linear beyond a few hundred spaces either:
-    # an existing optional-currency pattern backtracks across the run, so the
-    # pairs stay narrow. The first step stops a cubic scan before it reaches
-    # widths where it runs for minutes; the second catches a quadratic one in
-    # plain runs. Under coverage the fixed cost of each call can hide a
-    # quadratic gap scan here, so the next test measures the gap parser alone.
-    assert_linear_growth(work(32), work(256), input_ratio=8)
-    assert_linear_growth(work(64), work(1_024), input_ratio=16)
+    # The parser runs the numeric extractor on its text, and the extractor
+    # caches its tokenization of each text, so a repeated call skips it. With
+    # the cache kept, the lowest sample measures the parser's own work, where a
+    # quadratic scan of the gap outgrows everything else. With both caches
+    # cleared before every call, on the legacy profile production defaults to,
+    # each sample counts the extractor's work on the text too. That work is
+    # linear but large: it can hide a quadratic scan of the parser's own, which
+    # the cached variant catches, and the uncached variant catches a
+    # superlinear scan inside the extractor.
+    # A search that rescans the raw space run from every position is quadratic
+    # in the gap, and one whose pattern also splits the run between two
+    # adjacent ``\s*`` is cubic. The first step stops a cubic scan before it
+    # reaches widths where it runs for minutes, and the wide pair catches a
+    # quadratic one. One call at 1,000 spaces already costs more than the CPU
+    # floor, so that pair samples single calls.
+    assert_linear_growth(work(32, 8), work(256, 8), input_ratio=8)
+    assert_linear_growth(work(1_000, 1), work(16_000, 1), input_ratio=16)
     # Keep the original 10,000-space rejection, once and untimed.
     check(interval_for(10_000))
 
@@ -11304,11 +11337,11 @@ def test_formula_upper_gap_parser_stays_linear_on_wide_space_runs(monkeypatch):
             lambda: [original(text, occurrences) for _ in range(8)], check
         )
 
-    # The interval parser's own patterns cap the test above at 1,024 spaces.
-    # Called alone with the arguments that parser passes it, the gap parser
-    # stays linear far wider, where a quadratic scan of the gap outgrows the
-    # fixed cost of each call even under coverage. The short first step fails
-    # a cubic scan before the wide pair would run it for minutes.
+    # Called alone with the arguments the interval parser passes it, the gap
+    # parser carries none of the rest of that parser's fixed cost, so a
+    # quadratic scan of the gap outgrows each call's own cost at narrower
+    # widths, even under coverage. The short first step fails a cubic scan
+    # before the wide pair would run it for minutes.
     assert_linear_growth(work(125), work(500), input_ratio=4)
     assert_linear_growth(work(500), work(8_000), input_ratio=16)
 
@@ -28357,11 +28390,14 @@ def test_formula_runtime_numeric_equality_is_exact():
         (Decimal("100.48999999999999"), 100.49),
         (Decimal("197.50000000000002"), 197.5),
         (Decimal("100.49999999999998"), 100.5),
+        (Decimal("0.99999999999999995"), 1),
+        (Decimal("99.00000000000001"), 99),
+        (2**52 + 1, float(2**52 + 2)),
     ],
 )
 def test_asserted_money_runtime_equality_tolerates_one_binary64_step(
-    runtime: Decimal,
-    asserted: float,
+    runtime: Decimal | int,
+    asserted: float | int,
 ):
     assert completeness_module._asserted_formula_runtime_values_equal(
         {"dtype": "Money"}, runtime, asserted
@@ -28379,6 +28415,12 @@ def test_asserted_money_runtime_equality_tolerates_one_binary64_step(
         ),
         ({"dtype": "Money"}, Decimal(2**53 + 1), float(2**53 + 1)),
         ({"dtype": "Money"}, Decimal("0.9999999999999998"), 1.0),
+        ({"dtype": "Decimal"}, Decimal("0.99999999999999995"), 1),
+        ({"dtype": "Money"}, Decimal("0.9999999999999998"), 1),
+        ({"dtype": "Money"}, Decimal("0.99999999999999995"), True),
+        ({"dtype": "Money"}, Decimal("0.99999999999999995"), Decimal(1)),
+        ({"dtype": "Money"}, Decimal(2**53 + 1), 2**53),
+        ({"dtype": "Money"}, 2**52 + 1, 2**52 + 2),
     ],
 )
 def test_asserted_money_runtime_equality_rejects_non_cent_or_unsafe_collapses(
@@ -30661,9 +30703,7 @@ rules:
         "For taxable years beginning in 2026, the amount is calculated by multiplying income by the rate.",
         "For taxable years beginning subsequent to 2025, the amount is calculated by multiplying income by the rate.",
         "For taxable years beginning prior to 2027, the amount is calculated by multiplying income by the rate.",
-        "For taxable years after 2025 and before 2027, the amount is calculated by multiplying income by the rate.",
         "For taxable years beginning after 2025 through 2027, the amount is calculated by multiplying income by the rate.",
-        "For taxable years commencing after 2025 and ending prior to 2027, the amount is calculated by multiplying income by the rate.",
         "For taxable years beginning not earlier than 2026, the amount is calculated by multiplying income by the rate.",
         "For taxable years ending 2026, the amount is calculated by multiplying income by the rate.",
         "For taxable years ending in 2026, the amount is calculated by multiplying income by the rate.",
@@ -30672,7 +30712,6 @@ rules:
         "For taxable years 2025, 2026, and 2027, the amount is calculated by multiplying income by the rate.",
         "For taxable years 2025-2027, the amount is calculated by multiplying income by the rate.",
         "For taxable years 2025 or 2026, the amount is calculated by multiplying income by the rate.",
-        "For taxable years beginning after 2025 up to and including 2027, the amount is calculated by multiplying income by the rate.",
         "For tax years beginning after December 31, 2005 and ending on or before December 31, 2006, the amount is calculated by multiplying income by the rate.",
     ),
 )
@@ -30721,6 +30760,66 @@ rules:
     )
 
     assert not result.issues
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        "For taxable years after 2025 and before 2027, the amount is calculated by multiplying income by the rate.",
+        "For taxable years commencing after 2025 and ending prior to 2027, the amount is calculated by multiplying income by the rate.",
+        "For taxable years beginning after 2025 up to and including 2027, the amount is calculated by multiplying income by the rate.",
+    ),
+)
+def test_applicability_range_end_year_stays_demanded(source):
+    # The preface is still not a coefficient, and its start year is exempt.
+    # Its end year stays demanded: a version's `effective_from` states the
+    # start, and no check binds a version's end to the source (#1801 review).
+    content = f"""\
+format: rulespec/v1
+module:
+  source_verification:
+    corpus_citation_path: us-la/statute/47:294
+rules:
+  - name: adjusted_amount
+    kind: derived
+    dtype: Money
+    source: us-la/statute/47:294
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: formula
+            source:
+              corpus_citation_path: us-la/statute/47:294
+              excerpt: >-
+                {source}
+    versions:
+      - effective_from: '2026-01-01'
+        formula: income * rate
+"""
+    case = {
+        "name": "effective formula",
+        "period": "2026",
+        "input": {"income": 100, "rate": 0.05},
+        "output": {"adjusted_amount": 5},
+    }
+
+    result = analyze_complete_source_unit(
+        content,
+        source,
+        corpus_citation_path="us-la/statute/47:294",
+        test_cases=[case],
+        extract_numeric_occurrences=EN_NUMERIC_OCCURRENCE_EXTRACTOR,
+        extract_numeric_grounding_occurrences=(
+            EN_NUMERIC_GROUNDING_OCCURRENCE_EXTRACTOR
+        ),
+        extract_named_scalars=extract_named_scalar_occurrences,
+        numeric_value_is_grounded=numeric_value_is_grounded,
+    )
+
+    assert [issue.split(" has ", 1)[0] for issue in map(str, result.issues)] == [
+        "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 2027"
+    ]
 
 
 def test_tax_year_range_preface_does_not_hide_following_percentage():
@@ -31262,7 +31361,14 @@ rules:
 
     assert not _has_issue(correct, "formula branch")
     assert _has_issue(misbound_principal_proof, "formula branch", "(ii)")
-    assert _has_issue(wrong_citation_principal_proof, "formula branch", "(ii)")
+    # A wrong-citation proof leaves (ii) without a bound principal output. The
+    # formula-output finding rejects it once; no duplicate tests finding.
+    assert _has_issue(
+        wrong_citation_principal_proof,
+        "[complete-source-unit:formula-output]",
+        "`(ii) for tax years beginning after december 31, 2006 fifty percent",
+    )
+    assert not _has_issue(wrong_citation_principal_proof, "formula branch", "(ii)")
     assert _has_issue(repeated_rate, "formula branch", "(ii)")
     assert _has_issue(missing_later_case, "formula branch", "(ii)")
     assert _has_issue(unrelated_cap_masks_repeated_rate, "formula branch", "(ii)")
@@ -31626,7 +31732,14 @@ rules:
         numeric_value_is_grounded=numeric_value_is_grounded,
     )
 
-    assert _has_issue(result, "formula branch")
+    # The wrong multiplier cannot bind the source computation, so the
+    # formula-output finding rejects it (without a duplicate tests finding).
+    assert _has_issue(
+        result,
+        "[complete-source-unit:formula-output]",
+        "explicit source computation",
+    )
+    assert not _has_issue(result, "formula branch")
 
 
 @pytest.mark.parametrize(

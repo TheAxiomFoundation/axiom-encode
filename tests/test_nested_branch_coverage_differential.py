@@ -262,6 +262,26 @@ def baseline_worker(tmp_path_factory):
     """Pin the historical baseline; explicit commits can verify newer baselines."""
     commit = os.environ.get("AXIOM_DIFFERENTIAL_BASELINE_COMMIT", BASELINE_COMMIT)
     assert re.fullmatch(r"[0-9a-f]{40}", commit), "Use an explicit baseline commit"
+    # The CI test shards check out full history and always run this; the
+    # draft quick-test job checks out two commits only. Skip there, and only
+    # there: a full checkout without the commit still fails below.
+    present = subprocess.run(
+        ["git", "cat-file", "-e", f"{commit}^{{commit}}"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        check=False,
+        timeout=HANG_TIMEOUT_SECONDS,
+    )
+    shallow = subprocess.run(
+        ["git", "rev-parse", "--is-shallow-repository"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=HANG_TIMEOUT_SECONDS,
+    )
+    if present.returncode != 0 and shallow.stdout.strip() == "true":
+        pytest.skip(f"baseline commit {commit} is not in this shallow checkout")
     export_root = tmp_path_factory.mktemp("nested-coverage-baseline")
     archive_path = export_root / "baseline.tar"
     with archive_path.open("wb") as archive:
@@ -1022,13 +1042,100 @@ def _complete_source_obligations(module, complete_source_module, outline):
     )
     # Compare every completeness finding, branch, and numeric occurrence count,
     # including numeric recall, without sharing either implementation's results.
-    serialized = dataclasses.asdict(result)
+    # Branch wording is not an obligation: U.S. findings now label a branch
+    # `us/x(a)(1) [paragraph (a)(1)]` where the baseline said `us/x(a)
+    # [Absatz a, Nummer 1]`, and branches carry a display-only printed-case
+    # path. Both sides reduce a rendered branch citation to its path.
+    import re as _re
+
+    def _branch_path(match):
+        if match.group("german"):
+            parts = [
+                (
+                    "satz-" + component.split()[-1]
+                    if component.strip().startswith("Satz")
+                    else component.split()[-1].lower()
+                )
+                for component in match.group("german").split(",")
+            ]
+        else:
+            parts = [
+                part.lower()
+                for part in _re.findall(r"\(([^()\s]+)\)", match.group("fragment"))
+            ] + [
+                "satz-" + component.split()[-1]
+                for component in match.group("english").split(",")
+                if component.strip().startswith("sentence ")
+            ]
+        return f"{match.group('citation')}<{'/'.join(parts)}>"
+
+    rendered_branch = _re.compile(
+        r"(?P<citation>[^\s()\[\]]+?)(?:\([^()\s]+\) "
+        r"\[(?P<german>(?:Absatz|Nummer|Buchstabe|Satz) [^\]]*)\]|"
+        r"(?P<fragment>(?:\([^()\s]+\))+) \[(?P<english>(?:paragraph|"
+        r"provision|sentence) [^\]]*)\])"
+    )
+    # U.S. findings now name a branch beside the unit path,
+    # `paragraph (a)(1) of us/x`, so the joined `us/x(a)(1)` never reads as a
+    # corpus citation path. Rewrite that form to the bracketed English form
+    # first; the old form has no ` of ` after its labels, so it is untouched.
+    beside_unit = _re.compile(
+        r"\b(?P<labels>(?:(?:paragraph|provision) "
+        r"(?P<fragment>(?:\([^()\s]+\))+)|sentence \S+)"
+        r"(?:, (?:paragraph|provision|sentence) \S+)*)"
+        r" of (?P<citation>[^\s()\[\]`]+?)(?=[\s,;:`]|\.(?:\s|$)|$)"
+    )
+
+    def _bracketed(match):
+        fragment = match.group("fragment") or ""
+        return f"{match.group('citation')}{fragment} [{match.group('labels')}]"
+
+    # The accepted-citation note after a U.S. locator is wording, not a demand.
+    citation_note = _re.compile(
+        r" To cite this branch in `reason` or `source:`, write `[^`]+`; "
+        r"`corpus_citation_path` stays `[^`]+`\."
+    )
+
+    payload = dataclasses.asdict(result)
+    # Companion-case synthesis hints are not findings and postdate the baseline.
+    payload.pop("companion_test_obligations", None)
+    # The source view's values (#1801) postdate the baseline too. They are the
+    # values behind `source_numeric_occurrence_count`, which stays compared,
+    # and every numeric-recall finding stays compared exactly.
+    payload.pop("source_numeric_occurrence_values", None)
     # The pinned baseline predates this optional branch metadata. Fill only
     # absent defaults so actual metadata values remain part of the comparison.
-    for branch in serialized["branches"]:
+    for branch in payload["branches"]:
+        branch.pop("display_path", None)
         branch.setdefault("computation_chapeaux", ())
         branch.setdefault("required_principal_output", None)
-    return serialized
+    # The first numeric-recall issue carries a repair-context suffix (source
+    # locations of every missing value) that the pinned baseline predates. It
+    # describes demands and never changes them, so only that suffix is
+    # removed: the demanded value, every other finding and all counts are
+    # still compared exactly.
+    # Self-contained: the baseline worker runs this function's source alone.
+    recall_head = _re.compile(
+        r"^\[complete-source-unit:numeric-recall\] Authoritative corpus numeric "
+        r"value \S+ has no named scalar representation\. `module\.summary` is not "
+        r"consulted\."
+    )
+    payload["issues"] = tuple(
+        rendered_branch.sub(
+            _branch_path,
+            beside_unit.sub(
+                _bracketed,
+                citation_note.sub(
+                    "",
+                    head.group(0)
+                    if (head := recall_head.match(issue)) is not None
+                    else issue,
+                ),
+            ),
+        )
+        for issue in payload["issues"]
+    )
+    return payload
 
 
 @given(outline=constructed_outlines())
