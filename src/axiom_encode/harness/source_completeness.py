@@ -9541,6 +9541,10 @@ def _taiwan_cited_branches(
         kind = TAIWAN_LEVEL_KINDS[TAIWAN_LEVEL_NAMES.index(citation.levels[-1])]
         if kinds.get(path) == kind:
             cited.append((path, citation.start, citation.end))
+        elif context == "source":
+            # A `source:` string is read whole or not at all: one citation of
+            # a branch the reader did not find leaves every citation unread.
+            return ()
     return tuple(cited)
 
 

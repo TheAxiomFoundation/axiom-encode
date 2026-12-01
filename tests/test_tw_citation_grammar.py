@@ -53,7 +53,73 @@ READ_SOURCES = [
     ("第10條之1第1項本文；第10條之1第2項", {("1",), ("2",)}),
     ("tw/statute/j0040051/10-1(2), 第10條之1第3項", {("2",), ("3",)}),
     ("第10條之1第1項第1款、tw/statute/j0040051/10-1/3", {("1", "1"), ("3",)}),
+    # Abbreviated items, resolved against the immediately preceding item.
+    ("第10條之1第1項、第3項", {("1",), ("3",)}),
+    ("第10條之1第1項第1款及第2款", {("1", "1"), ("1", "2")}),
+    ("第10條之1第1項本文、第1款及第2款", {("1",), ("1", "1"), ("1", "2")}),
+    ("第10條之1第1項、第1款", {("1",), ("1", "1")}),
+    ("第10條之1第1項第1款、第1目", {("1", "1"), ("1", "1", "1")}),
+    ("第10條之1第1項第2款、第1款第1目", {("1", "2"), ("1", "1", "1")}),
+    ("第10條之1第2項、第3項、第1項第2款", {("2",), ("3",), ("1", "2")}),
+    ("本條例第10條之1第1項、第2項", {("1",), ("2",)}),
+    ("第10條之1第1項、第3項；第10條之1第1項第2款", {("1",), ("3",), ("1", "2")}),
+    (
+        "第10條之1第1項本文、第1款及第2款；第2項",
+        {("1",), ("1", "1"), ("1", "2"), ("2",)},
+    ),
+    ("第10條之1第1項第1款第1目、第3項", {("1", "1", "1"), ("3",)}),
 ]
+ABBREVIATED_UNREAD = [
+    "第3項",  # no preceding item
+    "第10條之1第1項第1款第1目、第2款",  # a 款 after a 目-level item
+    "第10條之1第1項、第1目",  # skips the 款 level
+    "第10條之1第1項、第1款第1目第1目",  # levels out of order
+    "tw/statute/j0040051/10-1(1), 第2款",  # after a path-form item
+    "第10條之1第1項、tw/statute/j0040051/10-1(3), 第2款",
+    "第10條之1第1項、第9項",  # inherited path does not exist
+    "第10條之1第2項、第1款",  # 項2 has no 款
+    "第10條之1第1項第1款、第5款",  # no 款5
+    "第10條之1第1項至第3項",  # ranges stay unread (a limit)
+    "第10條之1第1項、第3項至第5項",
+    "所得稅法第9條第1項、第3項",
+    "第10條之1第9項、第10條之1第1項",  # one unfound branch: nothing read
+]
+
+
+@pytest.mark.parametrize("text", ABBREVIATED_UNREAD)
+def test_unresolvable_abbreviated_items_leave_the_string_unread(text):
+    # No Chinese-form citation is read; only main's path-form reading remains.
+    assert sc._paths_from_source_reference(
+        text, corpus_citation_path=STATUTE, branches=BRANCHES
+    ) == sc._paths_from_source_reference(text, corpus_citation_path=STATUTE)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "第10條之1第1項、第1目",  # a skipped level
+        "第10條之1第1項第1款第1目、第2款",  # a 款 after a 目
+        "第10條之1第1項、第1款第1款",  # levels out of order
+        "第10條之1第1項、第1目第1款",
+        "第10條之1第1項、tw/statute/j0040051/10-1(3), 第2款",  # after a path
+    ],
+)
+def test_wrong_inheritance_is_refused_before_any_branch_check(text):
+    from axiom_encode.taiwan_article_structure import taiwan_article_citations
+
+    assert taiwan_article_citations(text, STATUTE, context="source") == ()
+
+
+def test_abbreviated_items_are_not_read_in_a_reason():
+    assert not sc._reason_cites_exact_current_statute_branch(
+        "第3項 cannot be encoded.",
+        corpus_citation_path=STATUTE,
+        path=("3",),
+        strict_terminal=True,
+        taiwan_branches=BRANCHES,
+    )
+
+
 UNREAD_SOURCES = [
     # Round 1.
     "所得稅法第10條之1第1項",
@@ -93,7 +159,6 @@ UNREAD_SOURCES = [
     "第10條之1第1項第1款第1目    之1",
     "第10條之1第1項第1款第1目\n之1",
     "第10條之1第1項第1款第1目 之1",
-    "第10條之1第1項本文、第1款及第2款",
     # Round 3.
     "Income Tax Act, 第10條之1第1項",
     "tw/statute/g0340003/10-1, 第10條之1第1項",

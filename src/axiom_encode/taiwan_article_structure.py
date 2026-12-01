@@ -311,9 +311,11 @@ _CURRENT_INSTRUMENT = {
 # over, as items joined by one closed separator. Each item is either a
 # path-form citation of this unit (its own corpus path, with an optional
 # branch suffix) or an optional current-instrument token, a Chinese-form
-# citation of this unit's article, and an optional part word. Anything else
-# anywhere in the string (another unit's path, ASCII words, brackets, another
-# article, a relative 第1款) means no Chinese-form citation in it is read.
+# citation of this unit's article, and an optional part word; after a Chinese
+# item, an abbreviated item (`第3項`, `第2款`) resolves against it (see
+# `_resolve_relative`). Anything else anywhere in the string (another unit's
+# path, ASCII words, brackets, another article, a range, an unresolvable
+# abbreviated item) means no Chinese-form citation in it is read.
 #
 # `reason` field: a Chinese-form citation is read only when the reason starts
 # with it (after optional white space and an optional current-instrument
@@ -412,14 +414,78 @@ def _own_citation(
     return TaiwanCitation(tuple(levels), tuple(numbers), match.start(), match.end())
 
 
+_LEVEL_ORDER = {"項": 0, "款": 1, "目": 2}
+# An abbreviated item after a full citation of this article omits leading
+# levels: `第3項`, `第2款`, `第2款第1目`, `第1目`. Levels must be in order.
+_RELATIVE_CITATION = re.compile(
+    rf"第{_CITATION_SPACE}(?P<n1>{_CITATION_NUMBER}){_CITATION_SPACE}(?P<l1>[項款目])"
+    rf"(?:{_CITATION_SPACE}第{_CITATION_SPACE}(?P<n2>{_CITATION_NUMBER})"
+    rf"{_CITATION_SPACE}(?P<l2>[款目]))?"
+    rf"(?:{_CITATION_SPACE}第{_CITATION_SPACE}(?P<n3>{_CITATION_NUMBER})"
+    rf"{_CITATION_SPACE}(?P<l3>目))?"
+)
+
+
+def _resolve_relative(
+    match: re.Match[str], previous: TaiwanCitation
+) -> TaiwanCitation | None:
+    """Resolve `第2款` against the immediately preceding item, as drafted.
+
+    The abbreviated item starts at the preceding item's last level (a sibling:
+    `第1項、第3項`, `第1款及第2款`) or one level deeper (a child: `第1項本文、
+    第1款`), or is a 項, which needs only the article. Anything else (a 款
+    after a 目, or a skipped level) is not resolved.
+    """
+
+    levels: list[str] = []
+    numbers: list[int] = []
+    for number_group, level_group in (("n1", "l1"), ("n2", "l2"), ("n3", "l3")):
+        level = match.group(level_group)
+        if level is None:
+            continue
+        number = _citation_number(match.group(number_group))
+        if number is None:
+            return None
+        levels.append(level)
+        numbers.append(number)
+    last = _LEVEL_ORDER[previous.levels[-1]]
+    first = _LEVEL_ORDER[levels[0]]
+    if levels[0] == "項" and previous.levels[0] == "項":
+        # A 項 depends only on the article, which the string already fixed:
+        # `第1項第1款及第2款；第2項` is 第2項 of the same article.
+        keep = 0
+    elif first == last:
+        keep = len(previous.levels) - 1  # a sibling
+    else:
+        keep = len(previous.levels)  # a child
+    resolved_levels = (*previous.levels[:keep], *levels)
+    # Rejects every other shape: a skipped level (`第1項、第1目`), a 款 after a
+    # 目, an out-of-order item (`第1款第1款`).
+    if resolved_levels not in _ALLOWED_LEVELS:
+        return None
+    return TaiwanCitation(
+        resolved_levels,
+        (*previous.numbers[:keep], *numbers),
+        match.start(),
+        match.end(),
+    )
+
+
 def _source_citations(
     text: str, corpus_citation_path: str, article: tuple[int, int | None]
 ) -> tuple[TaiwanCitation, ...]:
-    """Parse the whole `source:` string, or read nothing (one linear pass)."""
+    """Parse the whole `source:` string, or read nothing (one linear pass).
+
+    An abbreviated item (`第3項`, `第2款`) resolves against the immediately
+    preceding Chinese item; after a path-form item, or as the first item, it
+    makes the whole string unread. Ranges (`第1項至第3項`) are not items: a
+    string holding one reads nothing.
+    """
 
     tokens = _current_instrument_tokens(corpus_citation_path)
     path_item = re.compile(re.escape(corpus_citation_path) + _PATH_SUFFIX)
     citations: list[TaiwanCitation] = []
+    previous: TaiwanCitation | None = None
     position = len(text) - len(text.lstrip())
     end = len(text.rstrip())
     if position >= end:
@@ -430,17 +496,28 @@ def _source_citations(
         path_match = path_item.match(text, position)
         if path_match is not None:
             position = path_match.end()
+            previous = None
         else:
-            citation_match = _TAIWAN_CITATION.match(
-                text, _match_token(text, position, tokens)
-            )
-            if citation_match is None:
-                return ()
-            citation = _own_citation(citation_match, article)
+            item_start = _match_token(text, position, tokens)
+            citation_match = _TAIWAN_CITATION.match(text, item_start)
+            if citation_match is not None:
+                citation = _own_citation(citation_match, article)
+                item_end = citation_match.end()
+            else:
+                relative = (
+                    _RELATIVE_CITATION.match(text, position)
+                    if previous is not None
+                    else None
+                )
+                if relative is None:
+                    return ()
+                citation = _resolve_relative(relative, previous)
+                item_end = relative.end()
             if citation is None:
                 return ()
             citations.append(citation)
-            position = citation_match.end()
+            previous = citation
+            position = item_end
             suffix = _SOURCE_PART_SUFFIX.match(text, position)
             if suffix is not None:
                 position = suffix.end()
