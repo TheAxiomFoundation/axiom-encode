@@ -18157,8 +18157,15 @@ _BELGIAN_POUR_CENT_END = re.compile(
     re.IGNORECASE,
 )
 _BELGIAN_PERCENT_FIGURE_BODY = r"[0-9]{1,3}(?:,[0-9]{1,6})?"
+# A figure in parentheses restates a rate only with its decimal comma, as in
+# "(14,75) p.c.". A whole number in parentheses before a marker is as often a
+# label (an article, an annex, a count) as a rate, and "(1,250)" could group
+# thousands; main's "%" reader reads neither as a rate.
+_BELGIAN_PERCENT_RESTATED_FIGURE_BODY = (
+    r"(?:0,[0-9]{1,6}|[0-9]{1,3},(?![0-9]{3}\))[0-9]{1,6})"
+)
 _BELGIAN_PERCENT_FIGURE_BEFORE = re.compile(
-    rf"(?:\((?P<restated>{_BELGIAN_PERCENT_FIGURE_BODY})\)|"
+    rf"(?:\((?P<restated>{_BELGIAN_PERCENT_RESTATED_FIGURE_BODY})\)|"
     rf"(?P<figure>{_BELGIAN_PERCENT_FIGURE_BODY}))[ \u00a0\u202f]?\Z"
 )
 _BELGIAN_PERCENT_FIGURE_LOOKBACK = len("(000,000000) ")
@@ -18299,6 +18306,40 @@ def _belgian_percent_clean_left_boundary(
     return not _BELGIAN_PERCENT_NUMBER_WORD.fullmatch(word)
 
 
+def _belgian_percent_twin_rates(
+    text: str, markers: Sequence[re.Match[str]]
+) -> tuple[set[tuple[int, int, float]], Callable[[int], int]]:
+    """Read text once with every Belgian marker written as "%".
+
+    Return main's legacy rate readings of that twin, keyed by span and value,
+    and a map from a position outside the markers to its twin position.
+    """
+    pieces: list[str] = []
+    marker_ends: list[int] = []
+    shifts: list[int] = []
+    previous = 0
+    shift = 0
+    for marker in markers:
+        pieces.append(text[previous : marker.start()])
+        pieces.append("%")
+        previous = marker.end()
+        shift += len(marker[0]) - 1
+        marker_ends.append(marker.end())
+        shifts.append(shift)
+    pieces.append(text[previous:])
+
+    def twin_position(position: int) -> int:
+        index = bisect_right(marker_ends, position)
+        return position - (shifts[index - 1] if index else 0)
+
+    readings = {
+        (item.start, item.end, item.value)
+        for item in _tokenize_numeric_occurrences_from_text("".join(pieces)).grounding
+        if item.has_rate_context and not item.requires_month_context
+    }
+    return readings, twin_position
+
+
 def _tokenize_belgian_percent_words(text: str) -> _NumericTokenization:
     baseline = _tokenize_numeric_occurrences_from_text(text)
     markers = tuple(
@@ -18309,27 +18350,12 @@ def _tokenize_belgian_percent_words(text: str) -> _NumericTokenization:
     if not markers:
         return baseline
 
-    # Some Belgian markers also have legacy readers (e.g. "p.c."). Keep
-    # existing evidence that is independent of those markers. Neutralize
-    # their letters in place so the comparison keeps the same source spans.
-    neutral = _BELGIAN_PERCENT_WORD.sub(
-        lambda marker: (
-            re.sub(r"[A-Za-z]", "z", marker[0])
-            if marker["legacy"] is not None
-            else marker[0]
-        ),
-        text,
-    )
-    independent = _tokenize_numeric_occurrences_from_text(neutral)
-    grounding = set(independent.grounding)
-    inventory = set(independent.inventory)
     marker_ends = {marker.end() for marker in markers}
     pipe_rows = tuple(
         match.span() for match in _BELGIAN_PERCENT_PIPE_ROW.finditer(text)
     )
     pipe_starts, pipe_ends = _span_containment_index(pipe_rows)
-    rates: list[NumericOccurrence] = []
-    recalled_rates: list[NumericOccurrence] = []
+    candidates: list[tuple[tuple[int, int], str, float, bool]] = []
     for marker in markers:
         figure = _BELGIAN_PERCENT_FIGURE_BEFORE.search(
             text,
@@ -18345,21 +18371,31 @@ def _tokenize_belgian_percent_words(text: str) -> _NumericTokenization:
         if _span_is_contained_in_index(span, pipe_starts, pipe_ends):
             continue
         raw = text[slice(*span)]
-        printed = float(raw.replace(",", "."))
+        candidates.append((span, raw, float(raw.replace(",", ".")), restated))
+
+    # A figure's "%" twin is the text with every Belgian marker written as
+    # "%"; one legacy read of it serves every figure.
+    twin_readings: set[tuple[int, int, float]] = set()
+    twin_position: Callable[[int], int] = int
+    if any(not restated for *_, restated in candidates):
+        twin_readings, twin_position = _belgian_percent_twin_rates(text, markers)
+    rates: list[NumericOccurrence] = []
+    recalled_rates: list[NumericOccurrence] = []
+    for span, raw, printed, restated in candidates:
         rate = printed / 100
-        if not restated:
-            twin = text[: marker.start()] + "%" + text[marker.end() :]
-            # Require the legacy reader to supply this exact rate from the
-            # same digits. A direct reading has the same grounding tolerance
-            # as the rate emitted below, even for near-equal literals.
-            if not any(
-                item.span == span
-                and item.has_rate_context
-                and not item.requires_month_context
-                and item.value == rate
-                for item in _tokenize_numeric_occurrences_from_text(twin).grounding
-            ):
-                continue
+        # Require the legacy reader to supply this exact rate from the same
+        # digits in the twin. A direct reading has the same grounding
+        # tolerance as the rate emitted below, even for near-equal literals.
+        if (
+            not restated
+            and (
+                twin_position(span[0]),
+                twin_position(span[1]),
+                rate,
+            )
+            not in twin_readings
+        ):
+            continue
         occurrence = NumericOccurrence(
             value=rate,
             start=span[0],
@@ -18372,21 +18408,28 @@ def _tokenize_belgian_percent_words(text: str) -> _NumericTokenization:
         rates.append(occurrence)
         recalled_rates.append(dataclass_replace(occurrence, value=printed))
 
-    rate_spans = _SpanList(item.span for item in rates)
+    # Recall lists a Belgian rate in place of main's plain reading of the same
+    # digits. Where main already lists those digits as a rate (as it does
+    # before "p.c."), main's entry stands.
+    main_rate_spans = _SpanList(
+        item.span for item in baseline.inventory if item.has_rate_context
+    )
+    recalled_rates = [
+        item
+        for item in recalled_rates
+        if not _span_overlaps(item.span, main_rate_spans)
+    ]
+    recalled_spans = _SpanList(item.span for item in recalled_rates)
     return _NumericTokenization(
-        grounding=(
-            *(
-                item
-                for item in baseline.grounding
-                if item in grounding and not _span_overlaps(item.span, rate_spans)
-            ),
-            *rates,
-        ),
+        # Every reading main's legacy profile gives stands, so a Belgian source
+        # never loses one (e.g. "de 5 à 10 p.c." keeps 0.05); the Belgian
+        # rule only adds rates.
+        grounding=(*baseline.grounding, *rates),
         inventory=(
             *(
                 item
                 for item in baseline.inventory
-                if item in inventory and not _span_overlaps(item.span, rate_spans)
+                if not _span_overlaps(item.span, recalled_spans)
             ),
             *recalled_rates,
         ),
@@ -36420,10 +36463,47 @@ def _find_source_text_value_issues(
 ) -> list[str]:
     """Check expected values are present in the ingested source page text."""
     numeric_profile = _numeric_profile_for_citation_path(source_label)
-    requires_numeric_evidence = numeric_profile not in _LEGACY_NUMERIC_PROFILES or (
-        numeric_profile == "be-BE"
-        and _BELGIAN_PERCENT_WORD.search(source_text) is not None
+    if numeric_profile != "be-BE":
+        return _profiled_source_text_value_issues(
+            source_label=source_label,
+            source_text=source_text,
+            value_name=value_name,
+            expected_value=expected_value,
+            numeric_profile=numeric_profile,
+        )
+    # Main's legacy check stands for a Belgian source; a Belgian percent word
+    # only adds evidence for a scalar value ("14,75 pour cent" verifies 0.1475).
+    # Main's check already accepts every value its legacy readers ground, so
+    # the be-BE readings below add only the Belgian rates.
+    issues = _profiled_source_text_value_issues(
+        source_label=source_label,
+        source_text=source_text,
+        value_name=value_name,
+        expected_value=expected_value,
+        numeric_profile="legacy",
     )
+    if (
+        issues
+        and not isinstance(expected_value, dict)
+        and _BELGIAN_PERCENT_WORD.search(source_text) is not None
+        and _source_text_contains_numeric_value_equivalent(
+            source_text,
+            expected_value,
+            profile=numeric_profile,
+        )
+    ):
+        return []
+    return issues
+
+
+def _profiled_source_text_value_issues(
+    *,
+    numeric_profile: str,
+    source_label: str,
+    source_text: str,
+    value_name: str,
+    expected_value: Any,
+) -> list[str]:
     normalized_text = _normalize_source_verification_text(source_text)
     if isinstance(expected_value, dict):
         issues: list[str] = []
@@ -36431,7 +36511,7 @@ def _find_source_text_value_issues(
         for raw_key, expected_cell in expected_value.items():
             cell_key = str(raw_key)
             if (
-                requires_numeric_evidence
+                numeric_profile != "legacy"
                 and _numeric_rule_value(expected_cell) is not None
             ):
                 profiled_numeric_cells.append((cell_key, expected_cell))
@@ -36447,7 +36527,7 @@ def _find_source_text_value_issues(
                     f"{_format_verification_value(expected_cell)}."
                 )
         if (
-            not requires_numeric_evidence
+            numeric_profile == "legacy"
             and issues
             and _source_text_contains_table_value_multiset(
                 normalized_text,
@@ -36471,7 +36551,7 @@ def _find_source_text_value_issues(
         return issues
 
     expected_is_numeric = _numeric_rule_value(expected_value) is not None
-    if expected_is_numeric and requires_numeric_evidence:
+    if numeric_profile != "legacy" and expected_is_numeric:
         value_is_present = _source_text_contains_numeric_value_equivalent(
             source_text,
             expected_value,
