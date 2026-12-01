@@ -195,3 +195,39 @@ def test_manual_form_and_guidance_units_get_no_guidance(tmp_path):
         text,
     )
     assert MARK not in prompt
+
+
+def test_leading_whitespace_does_not_hide_a_branch_label():
+    """The check strips the body first; so does the guidance (review round 2)."""
+    for lead in ("\u00a0", "\f", "  \n"):
+        text = lead + "(a) Repealed."
+        assert recognize_source_structure(
+            text.strip(), corpus_citation_path="us/statute/26/1"
+        )
+        assert (
+            _format_branchless_unit_deferral_guidance(
+                text, "us/statute/26/1", complete_source_unit=True
+            )
+            == ""
+        )
+
+
+def test_regulation_units_get_the_guidance_and_the_reader_gets_the_citation(
+    monkeypatch,
+):
+    text = _format_branchless_unit_deferral_guidance(
+        UNLABELLED, "tw/regulation/j0040062/9", complete_source_unit=True
+    )
+    assert "an entry whose `output` path adds a paragraph" in text
+    assert "only when the whole unit waits on an external dependency" in text
+    seen = {}
+
+    def reader(source_text, *, corpus_citation_path=""):
+        seen["path"] = corpus_citation_path
+        return ()
+
+    monkeypatch.setattr(evals, "recognize_source_structure", reader)
+    _format_branchless_unit_deferral_guidance(
+        UNLABELLED, "tw/regulation/j0040062/9", complete_source_unit=True
+    )
+    assert seen == {"path": "tw/regulation/j0040062/9"}

@@ -14971,6 +14971,9 @@ def _format_branchless_unit_deferral_guidance(
     parts = [part for part in corpus_citation_path.strip("/").split("/") if part]
     if len(parts) < 2 or parts[1] not in {"statute", "regulation"}:
         return ""
+    # The completeness check strips the body before it reads the structure
+    # (`analyze_complete_source_unit`); read the same text here.
+    source_text = source_text.strip()
     try:
         branches = recognize_source_structure(
             source_text, corpus_citation_path=corpus_citation_path
