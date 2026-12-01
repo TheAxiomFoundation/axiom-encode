@@ -40,6 +40,7 @@ from scripts.replay_us_failure_bundles import (
     ReplayCase,
     UnsafeBundlePath,
     _context_key,
+    _git_blob_sha1,
     _read_inside,
     analyzer_module_paths,
     build_report,
@@ -101,12 +102,16 @@ PRINTED_TABLE_FIXTURE_ALLOWANCE = 12 * 64 * 1024
 # main adds its public fixtures; the remaining fixtures keep the 5 MiB cap.
 SCHEDULE_N_FIXTURE = "local-schedule-n-20261113"
 SCHEDULE_N_FIXTURE_ALLOWANCE = 4 * 64 * 1024
+# The retained 1396a(xx) diagnostic has its own two-block allowance.
+USC_1396A_XX_FIXTURE = "local-usc-42-1396a-xx-outline-67eb657c"
+USC_1396A_XX_FIXTURE_ALLOWANCE = 2 * 64 * 1024
 MAX_FIXTURE_BYTES = (
     BASE_MAX_FIXTURE_BYTES
     + RAW_MERGE_FIXTURE_ALLOWANCE
     + PROOF_ALIAS_FIXTURE_ALLOWANCE
     + PRINTED_TABLE_FIXTURE_ALLOWANCE
     + SCHEDULE_N_FIXTURE_ALLOWANCE
+    + USC_1396A_XX_FIXTURE_ALLOWANCE
 )
 LABEL_KEYS = ("expected_class", "expected_subclass", "class_evidence", "class_source")
 # Private corpus: never committed (see docs/us-replay-benchmark.md).
@@ -223,7 +228,25 @@ def _assert_local_diagnostic_provenance(directory, case):
         "source.txt",
     }
     repository = Path(__file__).resolve().parents[1]
+    rulespec_repository = provenance.get("rulespec_repository")
+    if rulespec_repository is not None:
+        assert rulespec_repository == "TheAxiomFoundation/rulespec-us"
+        assert re.fullmatch(r"[0-9a-f]{40}", provenance["rulespec_ref"])
+        module = Path(provenance["module_path"])
+        assert module.parts[0] == "us"
+        assert ".." not in module.parts
+        assert provenance["input_origins"]["candidate.yaml"] == module.as_posix()
+        assert (
+            provenance["input_origins"]["candidate.test.yaml"]
+            == module.with_suffix(".test.yaml").as_posix()
+        )
+        assert set(provenance["input_git_blob_sha1"]) == set(provenance["input_origins"])
     for name, relative in provenance["input_origins"].items():
+        if rulespec_repository is not None and name != "source.txt":
+            assert provenance["input_git_blob_sha1"][name] == _git_blob_sha1(
+                (directory / name).read_bytes()
+            )
+            continue
         source = repository / relative
         assert source.resolve().is_relative_to(repository / "tests/fixtures")
         assert not source.is_symlink()
@@ -311,12 +334,22 @@ def test_fixtures_carry_provenance_and_stay_small():
     assert SCHEDULE_N_FIXTURE_ALLOWANCE == (
         (schedule_n_bytes + 64 * 1024 - 1) // (64 * 1024)
     ) * (64 * 1024)
+    usc_1396a_xx_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / USC_1396A_XX_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < usc_1396a_xx_bytes <= USC_1396A_XX_FIXTURE_ALLOWANCE
+    assert USC_1396A_XX_FIXTURE_ALLOWANCE == (
+        (usc_1396a_xx_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
     assert (
         total
         - raw_merge_bytes
         - proof_alias_bytes
         - printed_table_bytes
         - schedule_n_bytes
+        - usc_1396a_xx_bytes
         <= BASE_MAX_FIXTURE_BYTES
     )
 

@@ -8,7 +8,7 @@ snapshot and guards clean fixtures against regressions.
 ## What it measures
 
 `scripts/replay_us_failure_bundles.py` runs `analyze_complete_source_unit`
-(the `[complete-source-unit:*]` checks in the CI validator) over 65 fixtures in
+(the `[complete-source-unit:*]` checks in the CI validator) over 66 fixtures in
 `tests/fixtures/us_replay_benchmark/`. It supplies the citation's numeric
 profile, companion test cases, imported symbol contents, resolved deferral
 providers and same-act aliases from source metadata, as
@@ -108,6 +108,12 @@ Signed test releases authenticate local test fixtures; they do not
 authenticate production sources or activate a protected runtime.
 
 ### Other public diagnostics
+
+`local-usc-42-1396a-xx-outline-67eb657c` retains the signed Medicaid
+community engagement text, the July encoder candidate and companion, and
+the imported 26 U.S.C. 3304 module. Its offline replay replaces findings
+that name phantom provisions with findings on the provisions in the
+Office of the Law Revision Counsel's outline.
 
 The section 219(g) fixture retains a RuleSpec candidate and six companion
 cases from public `rulespec-us` commit `a7c6d805`, plus the decoded public
@@ -223,14 +229,15 @@ grant no full release-bound proof authentication.
 
 ### Snapshot and fixture size
 
-The fixture inventory covers 50 distinct citations, including federal
+The fixture inventory covers 51 distinct citations, including federal
 statutes, CFR regulations, IRS and FNS guidance, state statutes, manuals,
-Canadian guidance and forms, and one Israeli statute. Its 65 fixtures include
+Canadian guidance and forms, and one Israeli statute. Its 66 fixtures include
 one Arizona control whose candidate passed validation before a provenance
 guard refused the run.
 
-The snapshot pins 18 clean fixtures, 47 refused fixtures and 2,621 findings,
-with no replay errors or regression allowances.
+The snapshot pins 19 clean fixtures and 47 refused fixtures, with 2,745
+blocking findings, 13 advisory findings, no replay errors and no regression
+allowances.
 
 All 62 snapshot rows from `f2a130a7724e999b4cdaf2602b66671c980ff5f5` retain
 every field. The three Schedule N and T1170 fixtures add 48, 35 and 35
@@ -255,11 +262,12 @@ separately:
 | `local-schedule-n-20261113` | 236,974 | 262,144 |
 | `local-date-silent-merge-41088317595` | 61,524 | 65,536 |
 | `local-date-proof-alias-41648809989` | 38,278 | 65,536 |
+| `local-usc-42-1396a-xx-outline-67eb657c` | 105,122 | 131,072 |
 
 The Schedule N allowance rounds its unchanged diagnostic up to four 64 KiB
-blocks. All other fixture directories total 5,209,785 bytes under their
-unchanged 5 MiB cap of 5,242,880 bytes. The full set occupies 6,308,685 bytes
-under 6,422,528. The test checks each named fixture and the shared subtotal;
+blocks. All other fixture directories total 5,211,298 bytes under their
+unchanged 5 MiB cap of 5,242,880 bytes. The full set occupies 6,415,320 bytes
+under 6,553,600. The test checks each named fixture and the shared subtotal;
 other fixtures cannot consume a named allowance. It counts files inside
 fixture directories and excludes the root snapshot.
 
