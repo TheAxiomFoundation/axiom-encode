@@ -483,12 +483,9 @@ def test_one_very_long_line_and_long_label_runs_stay_fast():
     numeral_run = "一" * 200_000 + "、文。"
     started = time.perf_counter()
     assert _paths(long_line, REGULATION) == []
-    # Seven numeral characters at most form a label: the run is a 項 block.
-    assert _paths(_doc("主文。", numeral_run, "次項。"), REGULATION) == [
-        ("1",),
-        ("2",),
-        ("3",),
-    ]
+    # A numeral run followed by punctuation is label-like but no supported
+    # label (at most seven numeral characters): no branches.
+    assert _paths(_doc("主文。", numeral_run, "次項。"), REGULATION) == []
     assert _paths("\n".join(["項。"] * 100_000), REGULATION) == []
     assert time.perf_counter() - started < 5
 
@@ -501,7 +498,7 @@ SINGLE_PARAGRAPH = _doc("有下列情形之一者，不適用之：", "一、甲
 def _cited(text: str, *, citation: str = STATUTE, source: str = ARTICLE_10_1):
     branches = sc.recognize_source_structure(source, corpus_citation_path=citation)
     return sc._paths_from_source_reference(
-        text, corpus_citation_path=citation, branches=branches
+        text, corpus_citation_path=citation, branches=branches, list_continuations=True
     )
 
 
@@ -575,9 +572,7 @@ def test_chinese_citations_are_tw_only():
             ) == sc._paths_from_source_reference(text, corpus_citation_path=citation)
 
 
-def test_a_reason_binds_a_chinese_citation_of_exactly_that_branch():
-    branches = sc.recognize_source_structure(ARTICLE_10_1, corpus_citation_path=STATUTE)
-
+def test_a_reason_binds_only_the_path_form_of_a_branch():
     def cites(reason, path, **kwargs):
         return sc._reason_cites_exact_current_statute_branch(
             reason,
@@ -587,23 +582,9 @@ def test_a_reason_binds_a_chinese_citation_of_exactly_that_branch():
             **kwargs,
         )
 
-    reason = "第10條之1第4項 delegates the procedure to an implementing regulation."
-    assert cites(reason, ("4",), taiwan_branches=branches)
-    assert not cites(reason, ("4",))  # without the unit's branches: not read
-    assert not cites(reason, ("3",), taiwan_branches=branches)
-    assert not cites("第10條之1第1項第2款", ("1",), taiwan_branches=branches)
-    assert cites(
-        "第10條之1第4項", ("4",), taiwan_branches=branches, citation_must_start=True
-    )
-    assert not cites(
-        "See 第10條之1第4項", ("4",), taiwan_branches=branches, citation_must_start=True
-    )
-    assert not cites(
-        "第10條之1第4項 is cited",
-        ("4",),
-        taiwan_branches=branches,
-        citation_must_end=True,
-    )
+    assert cites("tw/statute/j0040051/10-1(4) delegates the procedure.", ("4",))
+    assert not cites("第10條之1第4項 delegates the procedure.", ("4",))
+    assert not cites("第10條之1第4項", ("4",), citation_must_start=True)
 
 
 def test_hostile_citation_text_is_read_in_linear_time():

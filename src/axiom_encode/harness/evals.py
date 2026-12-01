@@ -15182,9 +15182,9 @@ jurisdiction, each branch below must be covered by EITHER
       form or the Chinese form) into that rule's `source:` field (a proof atom
       whose `source.excerpt` is verbatim text of that branch also covers it), OR
   (b) a `module.deferred_outputs` entry whose `reason` names an exact missing
-      dependency that the text of that branch itself cites. A `reason` must
-      start with its Chinese-form citation; elsewhere in `reason` only the
-      path form is read.
+      dependency that the text of that branch itself cites. In a `reason`,
+      cite the paragraph in the path form; the Chinese form is read in
+      `source:` only.
 Prefer (a). A rule that relies on several branches lists every full citation
 string in its one `source:` field, separated by commas, for example
 `source: {first}, {second}`. Write each citation in full: a bare `(3)` after a

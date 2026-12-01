@@ -14,7 +14,7 @@ import pytest
 
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
-from axiom_encode.taiwan_article_structure import taiwan_article_citations
+from axiom_encode.taiwan_article_structure import taiwan_source_citations
 
 STATUTE = "tw/statute/j0040051/10-1"
 
@@ -123,18 +123,17 @@ REVIEWER_INPUTS = [
 def _source_paths(text: str) -> set[tuple[str, ...]]:
     branches = sc.recognize_source_structure(ARTICLE, corpus_citation_path=STATUTE)
     return sc._paths_from_source_reference(
-        text, corpus_citation_path=STATUTE, branches=branches
+        text, corpus_citation_path=STATUTE, branches=branches, list_continuations=True
     )
 
 
 def _reason_cites(text: str, path: tuple[str, ...]) -> bool:
-    branches = sc.recognize_source_structure(ARTICLE, corpus_citation_path=STATUTE)
+    # Review round 4: a reason reads no Chinese-form citation at all.
     return sc._reason_cites_exact_current_statute_branch(
         text,
         corpus_citation_path=STATUTE,
         path=path,
         strict_terminal=True,
-        taiwan_branches=branches,
     )
 
 
@@ -208,8 +207,8 @@ def test_reasons_reject_governed_citations(text):
         "第10條之1第1項",
     ],
 )
-def test_reasons_read_a_leading_citation(text):
-    assert _reason_cites(text, ("1",))
+def test_reasons_read_no_leading_chinese_citation_either(text):
+    assert not _reason_cites(text, ("1",))
 
 
 @pytest.mark.parametrize(
@@ -261,8 +260,14 @@ def test_a_qualified_runtime_gap_reason_is_refused():
     assert [issue.check for issue in issues] == [sc.CHECK_DEFERRAL_REASON_IMPRECISE.id]
 
 
-@pytest.mark.parametrize("citation", ["tw/statute/j0040051/10-1(2)", "第10條之1第2項"])
-def test_a_same_act_dependency_binds_through_either_citation_form(citation):
+@pytest.mark.parametrize(
+    ("citation", "expected"),
+    [
+        ("tw/statute/j0040051/10-1(2)", ({("2",)}, [])),
+        ("第10條之1第2項", None),  # the same as a reason with no citation
+    ],
+)
+def test_a_same_act_dependency_binds_only_through_the_path_form(citation, expected):
     source = _doc(
         "甲應繳納稅額。",
         "Subject to section 5 of this act, the credit applies to the taxpayer。",
@@ -281,9 +286,20 @@ def test_a_same_act_dependency_binds_through_either_citation_form(citation):
         },
     }
 
-    assert sc._deferred_coverage(
-        payload, corpus_citation_path=STATUTE, source_text=source, branches=branches
-    ) == ({("2",)}, [])
+    def checks(reason):
+        payload["module"]["deferred_outputs"][0]["reason"] = reason
+        covered, issues = sc._deferred_coverage(
+            payload, corpus_citation_path=STATUTE, source_text=source, branches=branches
+        )
+        return covered, [issue.check for issue in issues]
+
+    result = checks(payload["module"]["deferred_outputs"][0]["reason"])
+    if expected is not None:
+        assert result == expected
+    else:
+        assert result == checks(
+            "Cannot be computed until section 5 of this act is encoded."
+        )
 
 
 _MODULE = """\
@@ -373,20 +389,20 @@ def test_wrapping_every_citation_in_another_law_returns_all_five_findings():
 # --- Finding 4: linear time -------------------------------------------------
 
 
-def _citations_seconds(repetitions: int, context: str) -> float:
-    text = "第10條之1第1項。" * repetitions
+def _citations_seconds(repetitions: int, item: str) -> float:
+    text = item * repetitions
     timings = []
     for _ in range(2):
         started = time.perf_counter()
-        taiwan_article_citations(text, STATUTE, context=context)
+        taiwan_source_citations(text, STATUTE)
         timings.append(time.perf_counter() - started)
     return min(timings)
 
 
-@pytest.mark.parametrize("context", ["source", "reason"])
-def test_citation_parsing_grows_linearly(context):
-    small = _citations_seconds(30_000, context)
-    large = _citations_seconds(90_000, context)
+@pytest.mark.parametrize("item", ["第10條之1第1項。", "第10條之1第1項、", "第3項、"])
+def test_citation_parsing_grows_linearly(item):
+    small = _citations_seconds(30_000, item)
+    large = _citations_seconds(90_000, item)
 
     # Three times the input; quadratic growth would be about nine times.
     assert large < max(small, 0.01) * 6
@@ -411,3 +427,43 @@ def test_a_padded_tw_path_gets_no_taiwanese_feedback():
     for branch in branches:
         assert sc._branch_reason_citation_note(citation, branch) == ""
         assert "[第" not in sc._branch_citation(citation, branch)
+
+
+# --- Review round 4: label-like detection is positive on the numeral --------
+
+
+@pytest.mark.parametrize(
+    "label_block",
+    [
+        "二﹑乙。",  # U+FE51 small ideographic comma
+        "二﹐乙。",  # U+FE50 small comma
+        "二‧乙。",
+        "二〕乙。",
+        "二』乙。",
+        "二・乙。",
+        "①甲。",
+        "⑴甲。",
+        "⒈甲。",
+        "㈠甲。",
+        "（壹）甲。",
+        "〈一〉甲。",
+        "【1】甲。",
+        "１．甲。",
+        "一",
+    ],
+)
+def test_every_numeral_then_punctuation_block_is_label_like(label_block):
+    assert _paths(_doc("主文：", "一、甲。", label_block, "次項。")) == []
+    assert _paths(_doc("主文。", label_block, "次項。")) == []
+
+
+@pytest.mark.parametrize(
+    "paragraph",
+    ["一百十三年度以前之支出不適用之。", "十分之一之金額免稅。", "二級主管均得申請。"],
+)
+def test_a_numeral_followed_by_an_ideograph_is_paragraph_text(paragraph):
+    assert _paths(_doc("甲。", paragraph)) == [("1",), ("2",)]
+
+
+def test_an_unbalanced_corner_quote_makes_the_reading_unproven():
+    assert _paths(_doc("條文修正為：『甲應納稅。", "乙免稅。』。")) == []

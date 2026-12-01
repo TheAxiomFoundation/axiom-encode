@@ -201,7 +201,7 @@ ARTICLE = _doc(
 def _cited(text: str, citation: str = STATUTE) -> set[tuple[str, ...]]:
     branches = sc.recognize_source_structure(ARTICLE, corpus_citation_path=citation)
     return sc._paths_from_source_reference(
-        text, corpus_citation_path=citation, branches=branches
+        text, corpus_citation_path=citation, branches=branches, list_continuations=True
     )
 
 
@@ -255,8 +255,11 @@ RUNTIME_SOURCE = _doc(
 )
 
 
-@pytest.mark.parametrize("citation", ["tw/statute/j0040051/10-1(2)", "第10條之1第2項"])
-def test_a_runtime_gap_deferral_binds_through_either_citation_form(citation):
+@pytest.mark.parametrize(
+    ("citation", "binds"),
+    [("tw/statute/j0040051/10-1(2)", True), ("第10條之1第2項", False)],
+)
+def test_a_runtime_gap_deferral_binds_only_through_the_path_form(citation, binds):
     payload = {
         "format": "rulespec/v1",
         "module": {
@@ -281,7 +284,14 @@ def test_a_runtime_gap_deferral_binds_through_either_citation_form(citation):
         branches=branches,
     )
 
-    assert (covered, issues) == ({("2",)}, [])
+    if binds:
+        assert (covered, issues) == ({("2",)}, [])
+    else:
+        # Review round 4: a reason reads no Chinese-form citation.
+        assert covered == set()
+        assert [issue.check for issue in issues] == [
+            sc.CHECK_DEFERRAL_REASON_IMPRECISE.id
+        ]
 
 
 def test_a_taiwanese_unit_cannot_hold_a_repeal_tombstone():
@@ -296,7 +306,8 @@ def test_a_taiwanese_unit_cannot_hold_a_repeal_tombstone():
 @pytest.mark.parametrize("citation", ["tw/statute/j0040051/10-1(1)", "第10條之1第1項"])
 def test_a_root_deferral_citing_a_branch_reports_the_dropped_branch(citation):
     # The reviewer's case: a unit-root output whose otherwise precise reason
-    # cites one exact branch. Both forms must name the branch alike.
+    # cites one exact branch. Only the path form names the branch; a reason
+    # with the Chinese form reads as if it cited nothing.
     source = _doc(
         "Tax is determined under 26 USC 1。",
         "Applicants must apply by the due date。",
@@ -315,14 +326,18 @@ def test_a_root_deferral_citing_a_branch_reports_the_dropped_branch(citation):
     }
     branches = sc.recognize_source_structure(source, corpus_citation_path=STATUTE)
 
-    covered, issues = sc._deferred_coverage(
-        payload, corpus_citation_path=STATUTE, source_text=source, branches=branches
-    )
+    def result(reason):
+        payload["module"]["deferred_outputs"][0]["reason"] = reason
+        covered, issues = sc._deferred_coverage(
+            payload, corpus_citation_path=STATUTE, source_text=source, branches=branches
+        )
+        return covered, [issue.check for issue in issues]
 
-    assert covered == set()
-    assert [issue.check for issue in issues] == [
-        sc.CHECK_DEFERRAL_BRANCH_DROPPED_FROM_OUTPUT.id
-    ]
+    cited = result(f"{citation} cannot be computed until 26 USC 1 is encoded.")
+    if citation.startswith("tw/"):
+        assert cited == (set(), [sc.CHECK_DEFERRAL_BRANCH_DROPPED_FROM_OUTPUT.id])
+    else:
+        assert cited == result("Cannot be computed until 26 USC 1 is encoded.")
 
 
 # --- P3-6: checklist prose follows the branch kinds -------------------------

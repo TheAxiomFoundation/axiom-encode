@@ -117,7 +117,7 @@ from axiom_encode.taiwan_article_structure import (
     TAIWAN_LEVEL_NAMES,
     is_taiwan_article_path,
     taiwan_article_branches,
-    taiwan_article_citations,
+    taiwan_source_citations,
 )
 
 from .physical_allowance_conditions import read_physical_allowance_condition
@@ -2427,9 +2427,9 @@ def _imprecise_deferral_retry_shape(
             )
             if _is_taiwan_citation_path(corpus_citation_path):
                 branch_hint += (
-                    " A Chinese-form citation of this article (`第N條…第K項`) "
-                    "is read only when `reason` starts with it; elsewhere in "
-                    "`reason` write the parenthesized form."
+                    " In `reason`, cite the paragraph in this parenthesized "
+                    "form: a Chinese-form citation (`第N條…第K項`) is read in "
+                    "`source:` only."
                 )
     example = (
         _US_IMPRECISE_DEFERRAL_RETRY_EXAMPLE
@@ -9408,7 +9408,10 @@ def _paths_from_source_reference(
     # (`第10條之1第3項`), but only of branches the reader found.
     taiwan_paths = (
         _taiwan_cited_branch_paths(
-            value, corpus_citation_path=corpus_citation_path, branches=branches
+            value,
+            corpus_citation_path=corpus_citation_path,
+            branches=branches,
+            list_continuations=list_continuations,
         )
         if branches is not None
         else set()
@@ -9513,56 +9516,38 @@ def _paths_from_source_reference(
     return paths
 
 
-def _taiwan_cited_branches(
-    text: str,
-    *,
-    corpus_citation_path: str,
-    branches: Sequence[SourceStructureBranch],
-    context: str,
-) -> tuple[tuple[tuple[str, ...], int, int], ...]:
-    """Branches of a `tw/...` unit that `text` cites in Chinese form.
-
-    Each Chinese citation (`taiwan_article_citations`) must name this unit's
-    own article, and the path it spells must be a branch the reader found at
-    the cited level: `第10條之1第2款` names 款 2 only in an article with one
-    項, whose 款 are its top level. Returns `(path, start, end)` per match.
-    """
-
-    if not _is_taiwan_citation_path(corpus_citation_path):
-        return ()
-    kinds = {branch.path: branch.kind for branch in branches if branch.path}
-    if not kinds:
-        return ()
-    cited: list[tuple[tuple[str, ...], int, int]] = []
-    for citation in taiwan_article_citations(
-        text, corpus_citation_path, context=context
-    ):
-        path = tuple(str(number) for number in citation.numbers)
-        kind = TAIWAN_LEVEL_KINDS[TAIWAN_LEVEL_NAMES.index(citation.levels[-1])]
-        if kinds.get(path) == kind:
-            cited.append((path, citation.start, citation.end))
-        elif context == "source":
-            # A `source:` string is read whole or not at all: one citation of
-            # a branch the reader did not find leaves every citation unread.
-            return ()
-    return tuple(cited)
-
-
 def _taiwan_cited_branch_paths(
     text: str,
     *,
     corpus_citation_path: str,
     branches: Sequence[SourceStructureBranch],
+    list_continuations: bool,
 ) -> set[tuple[str, ...]]:
-    return {
-        path
-        for path, _start, _end in _taiwan_cited_branches(
-            text,
-            corpus_citation_path=corpus_citation_path,
-            branches=branches,
-            context="source",
-        )
-    }
+    """Branches of a `tw/...` unit that a `source:` string cites in Chinese form.
+
+    The string is read whole or not at all (`taiwan_source_citations`), and
+    every cited path must be a branch the reader found at the cited level:
+    `第10條之1第2款` names 款 2 only in an article with one 項, whose 款 are its
+    top level. One citation of an unfound branch leaves every citation
+    unread. As for a U.S. list (`26 U.S.C. 21(a), (b)`), an abbreviated item
+    (`第2項` after `第10條之1第1項`) covers its branch only for a principal
+    output (`list_continuations`); a full citation always does.
+    """
+
+    if not _is_taiwan_citation_path(corpus_citation_path):
+        return set()
+    kinds = {branch.path: branch.kind for branch in branches if branch.path}
+    if not kinds:
+        return set()
+    cited: set[tuple[str, ...]] = set()
+    for citation in taiwan_source_citations(text, corpus_citation_path):
+        path = tuple(str(number) for number in citation.numbers)
+        kind = TAIWAN_LEVEL_KINDS[TAIWAN_LEVEL_NAMES.index(citation.levels[-1])]
+        if kinds.get(path) != kind:
+            return set()
+        if list_continuations or not citation.abbreviated:
+            cited.add(path)
+    return cited
 
 
 _US_CODE_TITLE_BEFORE_SECTION_SIGN = re.compile(
@@ -10228,14 +10213,12 @@ def _deferred_coverage(
                     corpus_citation_path=corpus_citation_path,
                     path=candidate_path,
                     authenticated_same_act_aliases=authenticated_same_act_aliases,
-                    taiwan_branches=branches,
                 )
                 or _reason_names_source_bound_runtime_gap(
                     reason,
                     candidate_scope_text,
                     path=candidate_path,
                     corpus_citation_path=corpus_citation_path,
-                    taiwan_branches=branches,
                 )
                 or _reason_covers_source_authenticated_repeal(
                     reason,
@@ -10260,7 +10243,6 @@ def _deferred_coverage(
                     corpus_citation_path=corpus_citation_path,
                     path=branch.path,
                     strict_terminal=True,
-                    taiwan_branches=branches,
                 )
             }
             most_specific_cited_branches = {
@@ -10299,7 +10281,6 @@ def _deferred_coverage(
                     corpus_citation_path=corpus_citation_path,
                     path=candidate,
                     authenticated_same_act_aliases=authenticated_same_act_aliases,
-                    taiwan_branches=branches,
                 )
                 for candidate, candidate_scope_text in most_specific_source_scopes.items()
             )
@@ -12908,7 +12889,6 @@ def _reason_dependency_is_source_bound(
     corpus_citation_path: str,
     path: tuple[str, ...] | None = None,
     authenticated_same_act_aliases: Sequence[str] = (),
-    taiwan_branches: Sequence[SourceStructureBranch] | None = None,
 ) -> bool:
     """Require one external dependency citation to bind to the deferred source."""
 
@@ -12918,7 +12898,6 @@ def _reason_dependency_is_source_bound(
         corpus_citation_path=corpus_citation_path,
         path=path,
         authenticated_same_act_aliases=authenticated_same_act_aliases,
-        taiwan_branches=taiwan_branches,
     ):
         return True
 
@@ -13054,7 +13033,6 @@ def _reason_names_missing_same_act_dependency(
     corpus_citation_path: str,
     path: tuple[str, ...] | None,
     authenticated_same_act_aliases: Sequence[str] = (),
-    taiwan_branches: Sequence[SourceStructureBranch] | None = None,
 ) -> bool:
     """Recognize an exact missing session-law section named by one source branch.
 
@@ -13079,7 +13057,6 @@ def _reason_names_missing_same_act_dependency(
         corpus_citation_path=corpus_citation_path,
         path=path,
         strict_terminal=True,
-        taiwan_branches=taiwan_branches,
     )
     if not exact_current_branch:
         current_section = corpus_citation_path.rstrip("/").rsplit("/", 1)[-1]
@@ -16617,7 +16594,6 @@ def _reason_names_source_bound_runtime_gap(
     *,
     path: tuple[str, ...],
     corpus_citation_path: str,
-    taiwan_branches: Sequence[SourceStructureBranch] | None = None,
 ) -> bool:
     """Accept a concrete runtime gap anchored to the exact current legal branch."""
 
@@ -16642,7 +16618,6 @@ def _reason_names_source_bound_runtime_gap(
         reason,
         corpus_citation_path=corpus_citation_path,
         path=path,
-        taiwan_branches=taiwan_branches,
     ):
         return False
 
@@ -16665,13 +16640,7 @@ def _reason_covers_source_authenticated_repeal(
     path: tuple[str, ...],
     corpus_citation_path: str,
 ) -> bool:
-    """Cover only an exact current branch whose authoritative text is a repeal.
-
-    A Taiwanese branch never reaches this check with a repeal: a deleted
-    article (`（刪除）`) fails the block contract and has no branches, and an
-    English `Repealed.` block ends without `。`. So no Taiwanese citation form
-    is threaded here.
-    """
+    """Cover only an exact current branch whose authoritative text is a repeal."""
 
     if not path or not source_scope_text.strip():
         return False
@@ -17002,13 +16971,8 @@ def _reason_cites_exact_current_statute_branch(
     strict_terminal: bool = False,
     citation_must_end: bool = False,
     citation_must_start: bool = False,
-    taiwan_branches: Sequence[SourceStructureBranch] | None = None,
 ) -> bool:
-    """Bind a runtime-gap reason to one complete current-source branch.
-
-    With ``taiwan_branches``, a `tw/...` unit also reads its own Chinese-form
-    citation (`第10條之1第9項`) of exactly ``path``.
-    """
+    """Bind a runtime-gap reason to one complete current-source branch."""
 
     dash_pattern = (
         "[-\\u2010\\u2011\\u2012\\u2013\\u2014\\u2015\\u2212\\ufe58\\ufe63\\uff0d]"
@@ -17070,19 +17034,6 @@ def _reason_cites_exact_current_statute_branch(
     )
     if canonical_pattern.search(reason):
         return True
-    if taiwan_branches is not None:
-        for cited_path, start, end in _taiwan_cited_branches(
-            reason,
-            corpus_citation_path=corpus_citation_path,
-            branches=taiwan_branches,
-            context="reason",
-        ):
-            if (
-                cited_path == path
-                and not (citation_must_start and reason[:start].strip())
-                and not (citation_must_end and reason[end:].strip())
-            ):
-                return True
 
     citation_parts = [
         part for part in corpus_citation_path.strip("/").split("/") if part

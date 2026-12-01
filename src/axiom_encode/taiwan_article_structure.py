@@ -56,6 +56,7 @@ bind to the wrong text. Paths follow Taiwanese citation practice:
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 
 TAIWAN_LEVEL_NAMES = ("項", "款", "目")
@@ -82,20 +83,43 @@ _NUMERAL = re.compile(
     r"(?:(?P<tens>[一二三四五六七八九])?(?P<ten>十))?"
     r"(?P<units>[一二三四五六七八九])?"
 )
-# Every block is first classified as label-like or not, with a broad
-# detector: a numeral (Chinese, financial, Arabic or full-width), optionally
-# after an opening bracket, followed by any separator, a closing bracket or
-# white space; or an opening bracket directly followed by a numeral. A
-# label-like block must match one supported label exactly; otherwise the whole
-# reading is unproven. Only a block that is not label-like can be a 項.
-_LABEL_NUMERAL = r"(?:[一二三四五六七八九十百零〇]{1,7}|[壹貳參肆伍陸柒捌玖拾佰]{1,7}|[0-9０-９]{1,4})"
-_LABEL_LIKE = re.compile(
-    r"[（(［\[〔【「『〈《]\s*"
-    + _LABEL_NUMERAL
-    + r"|"
-    + _LABEL_NUMERAL
-    + r"\s*(?:[、､,，.．:：;；)）\]］〕】」』〉》]|\s)"
+# Every block is first classified as label-like or not, positively on the
+# numeral: a block is label-like when it starts with an optional opening
+# bracket (Unicode Ps or Pi) and optional white space, then a numeral token,
+# then any character that is not a letter, digit or mark (any punctuation,
+# symbol, bracket or space, in any Unicode category P*, S* or Z*), or the end.
+# Every separator variant (`、`, `､`, `﹑`, `﹐`, `.`, `)` ...) is caught without
+# a list. A numeral followed by an ideograph (`一百十三年`) is text. An
+# enclosed numeral code point (`①`, `⑴`, `⒈`, `㈠`) is label-like on its own.
+# A label-like block must match one supported label exactly; otherwise the
+# whole reading is unproven. Only a block that is not label-like can be a 項.
+_LABEL_NUMERAL_CHARS = frozenset(
+    "一二三四五六七八九十百千零〇兩壹貳參叁肆伍陸柒捌玖拾佰仟"
+    "0123456789０１２３４５６７８９"
 )
+_ENCLOSED_NUMERALS = re.compile(
+    r"[\u2460-\u24ff\u2776-\u2793\u3220-\u3229\u3280-\u3289]"
+)
+
+
+def _is_label_like(block: str) -> bool:
+    position = 0
+    if block and unicodedata.category(block[0]) in ("Ps", "Pi"):
+        position = 1
+        while position < len(block) and block[position].isspace():
+            position += 1
+    if position < len(block) and _ENCLOSED_NUMERALS.match(block, position):
+        return True
+    numeral_end = position
+    while numeral_end < len(block) and block[numeral_end] in _LABEL_NUMERAL_CHARS:
+        numeral_end += 1
+    if numeral_end == position:
+        return False
+    if numeral_end == len(block):
+        return True
+    return unicodedata.category(block[numeral_end])[0] in ("P", "S", "Z")
+
+
 # The supported labels, exactly; one ASCII space may follow a label.
 _SUBPARAGRAPH_MARKER = re.compile(rf"([{_NUMERAL_CHARS}]{{1,7}})、 ?(?=\S)")
 _ITEM_MARKER = re.compile(rf"[（(]([{_NUMERAL_CHARS}]{{1,7}})[）)] ?(?=\S)")
@@ -198,7 +222,7 @@ def _article_blocks(source_text: str) -> list[_Block] | None:
         sub_item = _SUB_ITEM_MARKER.match(raw)
         marker = item or subparagraph or sub_item
         if marker is None:
-            if _LABEL_LIKE.match(raw) or _UNPROVEN_BLOCK_START.match(raw):
+            if _is_label_like(raw) or _UNPROVEN_BLOCK_START.match(raw):
                 return None
             blocks.append(_Block(0, 0, start, end, raw))
         else:
@@ -294,10 +318,6 @@ _TAIWAN_CITATION = re.compile(
     rf"(?:{_CITATION_SPACE}第{_CITATION_SPACE}(?P<item>{_CITATION_NUMBER})"
     rf"{_CITATION_SPACE}目)?"
 )
-# A citation that continues past what the grammar reads (第1目之1, a further
-# 第…項/款/目/條, a 之 suffix), after any white space, names a different
-# provision: reject it whole.
-_UNREAD_CONTINUATION = re.compile(rf"\s*(?:之|第\s*{_CITATION_NUMBER}\s*[條項款目])")
 # `本法`/`本條例` … name the current instrument, by its document class.
 _CURRENT_INSTRUMENT = {
     "statute": ("本法", "本條例", "本律", "本通則"),
@@ -317,14 +337,11 @@ _CURRENT_INSTRUMENT = {
 # path, ASCII words, brackets, another article, a range, an unresolvable
 # abbreviated item) means no Chinese-form citation in it is read.
 #
-# `reason` field: a Chinese-form citation is read only when the reason starts
-# with it (after optional white space and an optional current-instrument
-# token) and white space, a closed terminator, or the end follows. A reason
-# must lead with its Chinese citation; elsewhere only the path form is read.
+# A deferral `reason` reads no Chinese-form citation at all; it cites a branch
+# in the path form (`tw/statute/j0040051/10-1(2)`).
 _SOURCE_SEPARATOR = re.compile(r"\s*(?:[、，,;；及或與]|\n)\s*")
 _SOURCE_PART_SUFFIX = re.compile(r"\s*(?:本文|但書|前段|中段|後段|規定)")
 _PATH_SUFFIX = r"(?:(?:\([A-Za-z0-9-]+\))+|(?:/[A-Za-z0-9-]+)+)?"
-_REASON_TERMINATORS = frozenset("，,。.;；:：")
 
 _UNIT_ARTICLE = _ARTICLE_SEGMENT
 
@@ -362,6 +379,9 @@ class TaiwanCitation:
     numbers: tuple[int, ...]
     start: int
     end: int
+    # An abbreviated list item (`第2項` after `第10條之1第1項`): it covers its
+    # branch only for a principal output, like a U.S. `(a), (b)` list.
+    abbreviated: bool = False
 
 
 _ALLOWED_LEVELS = frozenset(
@@ -468,6 +488,7 @@ def _resolve_relative(
         (*previous.numbers[:keep], *numbers),
         match.start(),
         match.end(),
+        abbreviated=True,
     )
 
 
@@ -529,42 +550,21 @@ def _source_citations(
         position = separator.end()
 
 
-def _reason_citations(
-    text: str, corpus_citation_path: str, article: tuple[int, int | None]
+def taiwan_source_citations(
+    text: str, corpus_citation_path: str
 ) -> tuple[TaiwanCitation, ...]:
-    """Read only a Chinese-form citation that opens the reason."""
+    """Chinese-form citations of this article in a rule's `source:` string.
 
-    position = len(text) - len(text.lstrip())
-    position = _match_token(
-        text, position, _current_instrument_tokens(corpus_citation_path)
-    )
-    match = _TAIWAN_CITATION.match(text, position)
-    if match is None or _UNREAD_CONTINUATION.match(text, match.end()):
-        return ()
-    following = text[match.end() : match.end() + 1]
-    if following and not (following.isspace() or following in _REASON_TERMINATORS):
-        return ()
-    citation = _own_citation(match, article)
-    return (citation,) if citation is not None else ()
-
-
-def taiwan_article_citations(
-    text: str, corpus_citation_path: str, *, context: str
-) -> tuple[TaiwanCitation, ...]:
-    """Chinese-form citations in `text` of the article `corpus_citation_path`.
-
-    `context` is `"source"` for a rule's `source:` field and `"reason"` for a
-    deferral reason; each has its own whole-string grammar (see above).
+    The whole string must parse (see the grammar above), or nothing is read.
+    A deferral `reason` never reads the Chinese form: prose has no whole-string
+    grammar, so a reason cites a branch only in the path form, which carries
+    the instrument in the path itself.
     """
 
-    if context not in ("source", "reason"):
-        raise ValueError(f"unknown citation context: {context!r}")
     article = taiwan_unit_article(corpus_citation_path)
     if article is None or not isinstance(text, str):
         return ()
-    if context == "source":
-        return _source_citations(text, corpus_citation_path, article)
-    return _reason_citations(text, corpus_citation_path, article)
+    return _source_citations(text, corpus_citation_path, article)
 
 
 def taiwan_chinese_citation(

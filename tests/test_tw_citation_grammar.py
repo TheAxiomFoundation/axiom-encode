@@ -105,19 +105,9 @@ def test_unresolvable_abbreviated_items_leave_the_string_unread(text):
     ],
 )
 def test_wrong_inheritance_is_refused_before_any_branch_check(text):
-    from axiom_encode.taiwan_article_structure import taiwan_article_citations
+    from axiom_encode.taiwan_article_structure import taiwan_source_citations
 
-    assert taiwan_article_citations(text, STATUTE, context="source") == ()
-
-
-def test_abbreviated_items_are_not_read_in_a_reason():
-    assert not sc._reason_cites_exact_current_statute_branch(
-        "第3項 cannot be encoded.",
-        corpus_citation_path=STATUTE,
-        path=("3",),
-        strict_terminal=True,
-        taiwan_branches=BRANCHES,
-    )
+    assert taiwan_source_citations(text, STATUTE) == ()
 
 
 UNREAD_SOURCES = [
@@ -173,7 +163,10 @@ UNREAD_SOURCES = [
 def test_sources_that_are_wholly_this_units_citations_are_read(text, paths):
     assert (
         sc._paths_from_source_reference(
-            text, corpus_citation_path=STATUTE, branches=BRANCHES
+            text,
+            corpus_citation_path=STATUTE,
+            branches=BRANCHES,
+            list_continuations=True,
         )
         == paths
     )
@@ -190,51 +183,95 @@ def test_any_other_source_text_reads_no_chinese_citation(text):
 
 def _reason_cites(text: str, path: tuple[str, ...]) -> bool:
     return sc._reason_cites_exact_current_statute_branch(
-        text,
-        corpus_citation_path=STATUTE,
-        path=path,
-        strict_terminal=True,
-        taiwan_branches=BRANCHES,
+        text, corpus_citation_path=STATUTE, path=path, strict_terminal=True
     )
+
+
+# Review round 4: a deferral reason reads no Chinese-form citation at all. It
+# cites a branch only in the path form, which carries the instrument itself.
+REASONS = [
+    # Round 4: postfixed foreign qualifiers.
+    ("第10條之1第2項 of the Income Tax Act cannot be encoded.", ("2",)),
+    ("第10條之1第2項 （所得稅法） cannot be encoded.", ("2",)),
+    # Rounds 1-3: leading, qualified, embedded and abbreviated citations.
+    ("第10條之1第1項 cannot be encoded.", ("1",)),
+    ("  本條例第10條之1第2項 cannot be encoded.", ("2",)),
+    ("第10條之1第1項：cannot be encoded.", ("1",)),
+    ("第10條之1第1項，所定之辦法尚未編碼。", ("1",)),
+    ("第10條之1第1項第1款第1目 cannot be encoded.", ("1", "1", "1")),
+    ("第10條之1第4項 delegates the procedure.", ("4",)),
+    ("第3項 cannot be encoded.", ("3",)),
+    ("所得稅法（第9條；第10條之1第2項） cannot be encoded.", ("2",)),
+    ("所得稅法第9條(1)、第10條之1第2項 cannot be encoded.", ("2",)),
+    ("Income Tax Act, 第10條之1第1項 cannot be encoded.", ("1",)),
+    ("tw/statute/g0340003/10-1, 第10條之1第1項 cannot be encoded.", ("1",)),
+    ("教育基本法第10條之1第1項 cannot be encoded.", ("1",)),
+    ("所得稅法（第10條之1第1項） cannot be encoded.", ("1",)),
+    ("所得稅法：第10條之1第1項 cannot be encoded.", ("1",)),
+    ("所得稅法第9條第1項、第3項及第10條之1第1項 cannot.", ("1",)),
+    ("所得稅法 第10條之1第1項 cannot be encoded.", ("1",)),
+    ("Cannot be encoded until 第10條之1第1項 is read.", ("1",)),
+    ("Cannot be encoded until 本條例第10條之1第1項 is read.", ("1",)),
+    ("所得稅法 applies. 第10條之1第1項 cannot be encoded.", ("1",)),
+    ("per第10條之1第1項 cannot be encoded.", ("1",)),
+    ("第10條之1第1項第1款第1目 之1 cannot be encoded.", ("1", "1", "1")),
+    ("第10條之1第1項之規定 cannot be encoded.", ("1",)),
+]
+
+
+@pytest.mark.parametrize(("text", "path"), REASONS)
+def test_a_reason_reads_no_chinese_citation(text, path):
+    assert not _reason_cites(text, path)
 
 
 @pytest.mark.parametrize(
     ("text", "path"),
     [
-        ("第10條之1第1項 cannot be encoded.", ("1",)),
-        ("  本條例第10條之1第2項 cannot be encoded.", ("2",)),
-        ("第10條之1第1項：cannot be encoded.", ("1",)),
-        ("第10條之1第1項，所定之辦法尚未編碼。", ("1",)),
-        ("第10條之1第1項第1款第1目 cannot be encoded.", ("1", "1", "1")),
+        ("tw/statute/j0040051/10-1(2) cannot be encoded.", ("2",)),
+        (
+            "Cannot be encoded until tw/statute/j0040051/10-1(1)(1)(1) is.",
+            ("1", "1", "1"),
+        ),
     ],
 )
-def test_a_reason_that_starts_with_its_citation_reads_it(text, path):
+def test_a_reason_reads_the_path_form(text, path):
     assert _reason_cites(text, path)
 
 
 @pytest.mark.parametrize(
-    ("text", "path"),
+    "reason",
     [
-        ("所得稅法（第9條；第10條之1第2項） cannot be encoded.", ("2",)),
-        ("所得稅法第9條(1)、第10條之1第2項 cannot be encoded.", ("2",)),
-        ("Income Tax Act, 第10條之1第1項 cannot be encoded.", ("1",)),
-        ("tw/statute/g0340003/10-1, 第10條之1第1項 cannot be encoded.", ("1",)),
-        ("教育基本法第10條之1第1項 cannot be encoded.", ("1",)),
-        ("所得稅法（第10條之1第1項） cannot be encoded.", ("1",)),
-        ("所得稅法：第10條之1第1項 cannot be encoded.", ("1",)),
-        ("所得稅法第9條第1項、第3項及第10條之1第1項 cannot.", ("1",)),
-        ("所得稅法 第10條之1第1項 cannot be encoded.", ("1",)),
-        ("Cannot be encoded until 第10條之1第1項 is read.", ("1",)),
-        ("所得稅法 applies. 第10條之1第1項 cannot be encoded.", ("1",)),
-        ("per第10條之1第1項 cannot be encoded.", ("1",)),
-        ("第10條之1第1項第1款第1目 之1 cannot be encoded.", ("1", "1", "1")),
-        ("第10條之1第1項之規定 cannot be encoded.", ("1",)),
-        ("第10條之1第1項X cannot be encoded.", ("1",)),
-        ("第10條之1第1項第2款 cannot be encoded.", ("1",)),
+        "第10條之1第2項 of the Income Tax Act cannot be encoded because the "
+        "runtime lacks an agency report document-submission capability.",
+        "第10條之1第2項 （所得稅法） cannot be encoded because the runtime lacks "
+        "an agency report document-submission capability.",
     ],
 )
-def test_a_reason_reads_no_other_chinese_citation(text, path):
-    assert not _reason_cites(text, path)
+def test_the_reviewers_postfixed_qualifiers_do_not_authorize_the_deferral(reason):
+    source = _doc(
+        "甲應繳納稅額。",
+        "The agency shall submit a copy of the report to the office。",
+    )
+    branches = sc.recognize_source_structure(source, corpus_citation_path=STATUTE)
+    payload = {
+        "format": "rulespec/v1",
+        "module": {
+            "deferred_outputs": [
+                {
+                    "output": "tw:statutes/j0040051/10-1/2#agency_report_submission",
+                    "reason": reason,
+                }
+            ]
+        },
+    }
+
+    covered, issues = sc._deferred_coverage(
+        payload, corpus_citation_path=STATUTE, source_text=source, branches=branches
+    )
+
+    assert covered == set()
+    assert [issue.check for issue in issues] == [sc.CHECK_DEFERRAL_REASON_IMPRECISE.id]
+    assert "is read in `source:` only" in str(issues[0])
 
 
 def test_the_reviewers_foreign_reason_does_not_authorize_the_deferral():
@@ -263,7 +300,7 @@ def test_the_reviewers_foreign_reason_does_not_authorize_the_deferral():
 
     assert covered != {("2",)}
     assert [issue.check for issue in issues] == [sc.CHECK_DEFERRAL_REASON_IMPRECISE.id]
-    assert "read only when `reason` starts with it" in str(issues[0])
+    assert "is read in `source:` only" in str(issues[0])
 
 
 _MODULE = """\
@@ -409,3 +446,86 @@ def test_sixty_long_paragraphs_keep_the_checklist_bounded(tmp_path):
     assert len(rows) == 60
     assert all(len(row) <= 60 for row in rows)
     assert len(checklist) < 10_000
+
+
+# --- Review round 4: abbreviated items and the principal-output restriction -
+
+AGE_SOURCE = _doc("申請人年齡應滿十八歲。", "在監服刑者不得申請。")
+AGE_MODULE = """\
+format: rulespec/v1
+module:
+  source_verification:
+    corpus_citation_path: tw/statute/j0040051/10-1
+rules:
+- name: age_threshold
+  kind: {kind}
+  dtype: Integer
+  source: {source}
+  versions:
+  - effective_from: '2025-01-01'
+    formula: '18'
+"""
+
+
+def _age_structure_findings(kind: str, source: str) -> list[str]:
+    profile = vp._numeric_profile_for_citation_path(STATUTE)
+    module = AGE_MODULE.format(kind=kind, source=source)
+    if kind == "derived":
+        module = module.replace(
+            "  dtype: Integer\n", "  entity: Person\n  dtype: Integer\n  period: Year\n"
+        )
+    analysis = sc.analyze_complete_source_unit(
+        module,
+        AGE_SOURCE,
+        corpus_citation_path=STATUTE,
+        test_cases=[],
+        extract_numeric_occurrences=functools.partial(
+            vp.extract_typed_numeric_inventory_occurrences_from_text, profile=profile
+        ),
+        extract_numeric_grounding_occurrences=functools.partial(
+            vp.extract_typed_numeric_occurrences_from_text, profile=profile
+        ),
+        extract_named_scalars=vp.extract_named_scalar_occurrences,
+        numeric_value_is_grounded=vp.numeric_value_is_grounded,
+    )
+    return [
+        str(issue)
+        for issue in analysis.issues
+        if str(issue).startswith("[complete-source-unit:structure]")
+    ]
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["第10條之1第1項、第2項", "tw/statute/j0040051/10-1(1), (2)"],
+)
+def test_a_parameter_does_not_cover_an_abbreviated_list_item(source):
+    findings = _age_structure_findings("parameter", source)
+
+    assert len(findings) == 1
+    assert "10-1(2) [第2項]" in findings[0]
+
+
+def test_a_parameter_covers_every_full_citation_it_lists():
+    assert _age_structure_findings("parameter", "第10條之1第1項、第10條之1第2項") == []
+
+
+def test_a_derived_rule_covers_an_abbreviated_list_item():
+    assert _age_structure_findings("derived", "第10條之1第1項、第2項") == []
+
+
+def test_list_continuations_gate_only_abbreviated_items():
+    branches = sc.recognize_source_structure(AGE_SOURCE, corpus_citation_path=STATUTE)
+
+    def paths(text, continuations):
+        return sc._paths_from_source_reference(
+            text,
+            corpus_citation_path=STATUTE,
+            branches=branches,
+            list_continuations=continuations,
+        )
+
+    assert paths("第10條之1第1項、第2項", False) == {("1",)}
+    assert paths("第10條之1第1項、第2項", True) == {("1",), ("2",)}
+    # A string with an unfound branch is still read whole or not at all.
+    assert paths("第10條之1第1項、第3項", False) == set()
