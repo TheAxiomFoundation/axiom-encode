@@ -1,0 +1,950 @@
+"""The inactive same-path replacement admission (slices 1-2).
+
+Synthetic fixtures only. The predecessor manifests below copy the SHAPES of
+real owner manifests on rulespec-us main (named in each fixture), not their
+bytes.
+"""
+
+import base64
+import copy
+import hashlib
+import json
+from pathlib import Path, PurePosixPath
+
+import pytest
+
+from axiom_encode import reviewed_replacement_admission as rra
+from axiom_encode.legacy_replacement import (
+    legacy_generated_manifest_issues,
+    legacy_manual_manifest_issues,
+    legacy_v1_manifest_issues,
+)
+from axiom_encode.reviewed_pr_admission import INDEX_PATH, AdmissionError
+from axiom_encode.reviewed_replacement_admission import (
+    RECORD_SCHEMA,
+    SWITCHED_OFF,
+    ReplacementSelector,
+    classify_predecessor,
+    predecessor_owner,
+    replacement_admission_record,
+    replacement_scope_issue,
+    verify_replacement_candidate,
+)
+
+HEAD = "a" * 40
+BASE = "b" * 40
+ROOT = "/repos/TheAxiomFoundation/rulespec-us"
+PR = ROOT + "/pulls/7"
+PATH = "us-az/policies/des/faa5/example/block.yaml"
+COMPANION = "us-az/policies/des/faa5/example/block.test.yaml"
+CITATION = "us-az/manual/des/faa5/example/block-1"
+SELECTOR = ReplacementSelector("us", 7, HEAD, CITATION, PATH, "codex/replace")
+CANONICAL = ".axiom/encoding-manifests/us-az/policies/des/faa5/example/block.json"
+JURISDICTION = "us-az/.axiom/encoding-manifests/policies/des/faa5/example/block.json"
+HISTORICAL = ".axiom/encoding-manifests/policies/des/faa5/example/block.json"
+
+
+def primary(text: str) -> bytes:
+    return (
+        "format: rulespec/v1\n"
+        "module:\n"
+        "  source_verification:\n"
+        f"    corpus_citation_path: {CITATION}\n"
+        f"    source_sha256: {'d' * 64}\n"
+        "  summary: |-\n"
+        f"    {text}\n"
+        "rules: []\n"
+    ).encode()
+
+
+OLD_PRIMARY = primary("Old synthetic text.")
+NEW_PRIMARY = primary("New synthetic text.")
+OLD_COMPANION = b"- name: old case\n"
+NEW_COMPANION = b"- name: new case\n"
+
+
+def sha256(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def blob_id(raw: bytes) -> str:
+    return hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest()
+
+
+def hmac_signature() -> dict:
+    return {
+        "algorithm": "hmac-sha256",
+        "key_id": "axiom-encode-apply-v1",
+        "value": "e" * 64,
+    }
+
+
+def old_files(relative: bool = False, companion: bool = True) -> list[dict]:
+    files = [{"path": PATH, "sha256": sha256(OLD_PRIMARY)}]
+    if companion:
+        files.append({"path": COMPANION, "sha256": sha256(OLD_COMPANION)})
+    if relative:
+        for item in files:
+            item["path"] = item["path"].removeprefix("us-az/")
+    return files
+
+
+def manual_v1() -> dict:
+    """Shape of .axiom/encoding-manifests/us/regulations/7-cfr/273/10.json."""
+    return {
+        "applied_files": old_files(),
+        "axiom_encode_git": {
+            "commit": "1" * 40,
+            "dirty_tracked": False,
+            "root": "axiom-encode",
+            "version": "0.2.1201",
+            "version_commit": "2" * 40,
+        },
+        "axiom_encode_version": "0.2.1201",
+        "backend": "manual",
+        "citation": "us-az:policies/des/faa5/example/block",
+        "context_manifest_file": None,
+        "context_manifest_sha256": None,
+        "generated_at": "2026-07-11T19:27:32+00:00",
+        "generated_output_file": "sign-applied/block.yaml",
+        "generated_output_root": "sign-applied",
+        "generated_output_sha256": sha256(OLD_PRIMARY),
+        "generation_prompt_sha256": None,
+        "manual_exception": "TheAxiomFoundation/rulespec-us#1",
+        "model": "",
+        "run_id": None,
+        "runner": "manual-attestation",
+        "schema_version": "axiom-encode/applied-rulespec/v1",
+        "signature": hmac_signature(),
+        "supersedes": {"manifest_sha256": "3" * 64, "tool": "x"},
+        "tool": "axiom-encode sign-applied-files",
+        "trace_file": None,
+        "trace_sha256": None,
+    }
+
+
+def generated_v1(citation: str = CITATION) -> dict:
+    """Shape of us-az/.axiom/.../shelter-deduction.json (openai, relative)."""
+    return {
+        "applied_files": old_files(relative=True),
+        "axiom_encode_git": {
+            "commit": "1" * 40,
+            "dirty_tracked": False,
+            "root": "axiom-encode",
+            "version": "0.2.329",
+            "version_commit": "2" * 40,
+        },
+        "axiom_encode_version": "0.2.329",
+        "backend": "openai",
+        "citation": citation,
+        "context_manifest_file": "run/context.json",
+        "context_manifest_sha256": "4" * 64,
+        "generated_at": "2026-05-27T13:26:44+00:00",
+        "generated_output_file": "run/block.yaml",
+        "generated_output_root": "run",
+        "generated_output_sha256": sha256(OLD_PRIMARY),
+        "generation_prompt_sha256": "5" * 64,
+        "model": "gpt-5.5",
+        "run_id": "0ed86e98",
+        "runner": "openai-gpt-5.5",
+        "schema_version": "axiom-encode/applied-rulespec/v1",
+        "signature": hmac_signature(),
+        "tool": "axiom-encode encode --apply",
+        "trace_file": "run/trace.json",
+        "trace_sha256": "6" * 64,
+    }
+
+
+def deterministic_repair_v1() -> dict:
+    """Shape of .axiom/encoding-manifests/regulations/7-cfr/273/8.json."""
+    return {
+        "applied_files": old_files(relative=True),
+        "axiom_encode_git": {"commit": "1" * 40, "dirty_tracked": False, "root": "r"},
+        "axiom_encode_version": "0.2.93",
+        "backend": "deterministic",
+        "citation": "us-az:policies/des/faa5/example/block",
+        "context_manifest_file": None,
+        "context_manifest_sha256": None,
+        "generated_at": "2026-05-22T09:17:53+00:00",
+        "generated_output_file": None,
+        "generated_output_root": None,
+        "generated_output_sha256": None,
+        "generation_prompt_sha256": None,
+        "model": "manual-repair-v1",
+        "run_id": "deterministic-repair",
+        "runner": "deterministic-repair",
+        "schema_version": "axiom-encode/applied-rulespec/v1",
+        "signature": hmac_signature(),
+        "tool": "axiom-encode deterministic/manual repair",
+        "trace_file": None,
+        "trace_sha256": None,
+    }
+
+
+def signed_v5() -> dict:
+    """Shape of .axiom/encoding-manifests/us/regulations/7-cfr/273/4.json."""
+    return {
+        "applied_files": old_files(),
+        "axiom_encode_git": {"commit": "1" * 40},
+        "axiom_encode_version": "0.2.2049",
+        "citation": CITATION,
+        "generated_at": "2026-09-25T17:27:35+00:00",
+        "reviewed_rulespec_ref": "7" * 40,
+        "run_id": "36166100091",
+        "schema_version": "axiom-encode/applied-rulespec/v5",
+        "signature": {
+            "algorithm": "ed25519-domain-v1",
+            "key_id": "sha256:" + "8" * 64,
+            "value": base64.b64encode(b"\x01" * 64).decode(),
+        },
+        "source_attestation": {"source_sha256": "9" * 64},
+        "tool": "axiom-encode promote-reviewed-candidate",
+        "validation_execution": {"schema": "x"},
+        "validation_waiver_set_sha256": "a" * 64,
+    }
+
+
+def encode(payload: dict) -> bytes:
+    return (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode()
+
+
+def entry(path: str, raw: bytes, mode: str = "100644") -> dict:
+    return {"path": path, "type": "blob", "mode": mode, "sha": blob_id(raw)}
+
+
+def contents(path: str, raw: bytes) -> dict:
+    return {
+        "type": "file",
+        "path": path,
+        "encoding": "base64",
+        "content": base64.b64encode(raw).decode(),
+        "size": len(raw),
+        "sha": blob_id(raw),
+    }
+
+
+def make_api(
+    *,
+    companion: str = "modified",
+    owners: dict | None = None,
+    extra_head: dict | None = None,
+) -> dict:
+    """A same-path replacement of PATH on BASE by HEAD, as GitHub serves it."""
+    owners = {CANONICAL: encode(manual_v1())} if owners is None else owners
+    base_files = {PATH: OLD_PRIMARY, **owners, "README.md": b"readme\n"}
+    head_files = {PATH: NEW_PRIMARY, **owners, "README.md": b"readme\n"}
+    changed = [{"filename": PATH, "status": "modified"}]
+    if companion == "modified":
+        base_files[COMPANION] = OLD_COMPANION
+        head_files[COMPANION] = NEW_COMPANION
+        changed.append({"filename": COMPANION, "status": "modified"})
+    elif companion == "added":
+        head_files[COMPANION] = NEW_COMPANION
+        changed.append({"filename": COMPANION, "status": "added"})
+    else:
+        base_files[COMPANION] = OLD_COMPANION
+        head_files[COMPANION] = OLD_COMPANION
+    for path, raw in (extra_head or {}).items():
+        head_files[path] = raw
+        changed.append(
+            {
+                "filename": path,
+                "status": "modified" if path in base_files else "added",
+            }
+        )
+
+    def tree(files: dict) -> dict:
+        dirs = set()
+        for path in files:
+            parts = path.split("/")[:-1]
+            dirs.update("/".join(parts[: i + 1]) for i in range(len(parts)))
+        trees = [
+            {"path": d, "type": "tree", "mode": "040000", "sha": "f" * 40}
+            for d in sorted(dirs)
+        ]
+        return {
+            "truncated": False,
+            "tree": trees + [entry(p, raw) for p, raw in sorted(files.items())],
+        }
+
+    result = {
+        PR: {
+            "number": 7,
+            "state": "open",
+            "merged": False,
+            "changed_files": len(changed),
+            "head": {
+                "sha": HEAD,
+                "ref": SELECTOR.branch,
+                "repo": {"full_name": SELECTOR.repository},
+            },
+            "base": {
+                "sha": BASE,
+                "ref": "main",
+                "repo": {"full_name": SELECTOR.repository},
+            },
+            "user": {"id": 110687043},
+        },
+        ROOT + "/git/ref/heads/main": {"object": {"sha": BASE}},
+        ROOT + f"/compare/{BASE}...{HEAD}": {
+            "status": "ahead",
+            "merge_base_commit": {"sha": BASE},
+            "files": copy.deepcopy(changed),
+        },
+        ROOT + "/git/ref/heads/codex%2Freplace": {"object": {"sha": HEAD}},
+        PR + "/files?per_page=100&page=1": changed,
+        ROOT + f"/git/trees/{BASE}?recursive=1": tree(base_files),
+        ROOT + f"/git/trees/{HEAD}?recursive=1": tree(head_files),
+    }
+    for ref, files in ((BASE, base_files), (HEAD, head_files)):
+        for path, raw in files.items():
+            result[f"{ROOT}/contents/{path}?ref={ref}"] = contents(path, raw)
+    return result
+
+
+class Reads(dict):
+    def __init__(self, api):
+        super().__init__(api)
+        self.paths = []
+
+    def __call__(self, path):
+        self.paths.append(path)
+        return copy.deepcopy(self[path])
+
+
+@pytest.fixture
+def on(monkeypatch):
+    monkeypatch.setattr(rra, "REVIEWED_REPLACEMENT_ENABLED", True)
+
+
+def admit(api):
+    return verify_replacement_candidate(SELECTOR, fetch=Reads(api))
+
+
+def refused(api, match):
+    with pytest.raises(AdmissionError, match=match):
+        admit(api)
+
+
+def change_set(api):
+    """Rewrite the PR file list and the comparison together."""
+    return api[PR + "/files?per_page=100&page=1"], api[
+        ROOT + f"/compare/{BASE}...{HEAD}"
+    ]["files"]
+
+
+# --- The switch ----------------------------------------------------------------
+
+
+def test_the_switch_is_off_and_pinned():
+    """The one pin of the shipped value. Turning it on changes it here."""
+    source = Path(rra.__file__).read_text()
+    assert rra.REVIEWED_REPLACEMENT_ENABLED is False
+    assert "\nREVIEWED_REPLACEMENT_ENABLED: Final[bool] = False\n" in source
+    assert "os.environ" not in source and "getenv" not in source
+
+
+def _entry_points():
+    api = make_api()
+    reads = Reads(api)
+    tree = api[ROOT + f"/git/trees/{BASE}?recursive=1"]
+    yield "verify", lambda: verify_replacement_candidate(SELECTOR, fetch=reads), reads
+    yield (
+        "scope",
+        lambda: replacement_scope_issue(SELECTOR, [], tree, tree, {"files": []}),
+        reads,
+    )
+    yield (
+        "owner",
+        lambda: predecessor_owner(reads, SELECTOR.repository, BASE, PATH),
+        reads,
+    )
+    yield (
+        "classify",
+        lambda: classify_predecessor(
+            encode(manual_v1()), expected_files={}, primary=PATH, citation=CITATION
+        ),
+        reads,
+    )
+    yield "record", lambda: replacement_admission_record(**record_args()), reads
+
+
+@pytest.mark.parametrize("value", [False, None, 0, 1, "True", [True]])
+def test_switch_not_exactly_true_refuses_every_entry_point_without_reading(
+    monkeypatch, value
+):
+    monkeypatch.setattr(rra, "REVIEWED_REPLACEMENT_ENABLED", value)
+    for name, call, reads in _entry_points():
+        with pytest.raises(AdmissionError, match=SWITCHED_OFF):
+            call()
+        assert reads.paths == [], name
+
+
+def test_nothing_imports_the_module():
+    root = Path(rra.__file__).resolve().parents[2]
+    for path in [*(root / "src").rglob("*.py"), *(root / "scripts").rglob("*.py")]:
+        if path.name == "reviewed_replacement_admission.py":
+            continue
+        assert "reviewed_replacement_admission" not in path.read_text(), path
+
+
+def test_the_document_states_the_switch():
+    text = (
+        Path(__file__).resolve().parents[1] / "docs/local-reviewed-replacements.md"
+    ).read_text()
+    section = text.split("## Slice 1–2: replacement admission (inactive)")[1]
+    assert ("**Switched off.**" in section) is (
+        rra.REVIEWED_REPLACEMENT_ENABLED is False
+    )
+    assert "`REVIEWED_REPLACEMENT_ENABLED = False`" in section
+    assert RECORD_SCHEMA in section
+    assert "not implemented or activated" in text
+
+
+# --- A valid replacement --------------------------------------------------------
+
+
+def test_valid_replacement_is_admitted_and_bound(on):
+    api = make_api()
+    record = admit(api)
+    assert record == {
+        "authorizes_signing": False,
+        "base_commit": BASE,
+        "candidate_commit": HEAD,
+        "citation": CITATION,
+        "companion": {
+            "new_sha256": sha256(NEW_COMPANION),
+            "old_sha256": sha256(OLD_COMPANION),
+        },
+        "predecessor": {
+            "class": "v1-manual",
+            "path": CANONICAL,
+            "sha256": sha256(encode(manual_v1())),
+            "signature_verified": False,
+        },
+        "pr": 7,
+        "primary": {
+            "new_sha256": sha256(NEW_PRIMARY),
+            "old_sha256": sha256(OLD_PRIMARY),
+        },
+        "repository": "TheAxiomFoundation/rulespec-us",
+        "rulespec_path": PATH,
+        "schema": RECORD_SCHEMA,
+    }
+    assert list(record) == sorted(record)
+    assert json.dumps(record) == json.dumps(admit(make_api()))
+
+
+def test_companion_unchanged(on):
+    record = admit(make_api(companion="unchanged"))
+    assert record["companion"] == {
+        "new_sha256": sha256(OLD_COMPANION),
+        "old_sha256": sha256(OLD_COMPANION),
+    }
+
+
+def test_companion_added(on):
+    manifest = manual_v1()
+    manifest["applied_files"] = old_files(companion=False)
+    record = admit(make_api(companion="added", owners={CANONICAL: encode(manifest)}))
+    assert record["companion"] == {
+        "new_sha256": sha256(NEW_COMPANION),
+        "old_sha256": None,
+    }
+
+
+def test_index_path_is_permitted_as_in_the_new_module_lane(on):
+    assert admit(make_api(extra_head={INDEX_PATH: b"{}\n"}))["pr"] == 7
+
+
+# --- Scope refusals ---------------------------------------------------------------
+
+
+def test_primary_missing_from_base_is_a_new_module(on):
+    api = make_api()
+    base = api[ROOT + f"/git/trees/{BASE}?recursive=1"]
+    base["tree"] = [e for e in base["tree"] if e["path"] != PATH]
+    for item in change_set(api):
+        item[0]["status"] = "added"
+    refused(api, "promotion lane")
+
+
+@pytest.mark.parametrize("status", ["added", "removed", "renamed", "copied", None])
+def test_primary_status_other_than_modified(on, status):
+    api = make_api()
+    for item in change_set(api):
+        item[0]["status"] = status
+    refused(api, "modif|removes and renames nothing")
+
+
+@pytest.mark.parametrize("status", ["removed", "renamed"])
+def test_companion_removed_or_renamed(on, status):
+    api = make_api()
+    for item in change_set(api):
+        item[1]["status"] = status
+    refused(api, "removes and renames nothing")
+
+
+def test_companion_status_must_match_base(on):
+    api = make_api(companion="added")
+    for item in change_set(api):
+        item[1]["status"] = "modified"
+    refused(api, "must show .* as added")
+
+
+def test_extra_changed_file(on):
+    refused(make_api(extra_head={"README.md": b"changed\n"}), "outside the replacement")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        CANONICAL,
+        JURISDICTION,
+        ".axiom/legacy-replacements/" + "0" * 64 + ".json",
+        ".axiom/pending-validation-fingerprints.json",
+        "us/.axiom/encoding-manifests/regulations/x.json",
+    ],
+)
+def test_manifest_receipt_or_axiom_path_changed(on, path):
+    refused(make_api(extra_head={path: b"{}\n"}), "written by the signing run")
+
+
+@pytest.mark.parametrize("mode", ["100755", "120000"])
+def test_non_regular_candidate_mode(on, mode):
+    api = make_api()
+    tree = api[ROOT + f"/git/trees/{HEAD}?recursive=1"]["tree"]
+    next(e for e in tree if e["path"] == PATH)["mode"] = mode
+    refused(api, "not a regular blob")
+
+
+def test_non_regular_primary_on_main(on):
+    api = make_api()
+    tree = api[ROOT + f"/git/trees/{BASE}?recursive=1"]["tree"]
+    next(e for e in tree if e["path"] == PATH)["mode"] = "100755"
+    refused(api, "on main is not a regular 100644 blob")
+
+
+def test_file_list_that_hides_a_tree_change(on):
+    api = make_api()
+    tree = api[ROOT + f"/git/trees/{HEAD}?recursive=1"]["tree"]
+    tree.append(entry(".github/workflows/x.yml", b"x"))
+    refused(api, "file scope differs from complete immutable tree delta")
+
+
+def test_stale_base(on):
+    api = make_api()
+    api[ROOT + "/git/ref/heads/main"] = {"object": {"sha": "c" * 40}}
+    refused(api, "not the current main head")
+
+
+def test_not_ahead(on):
+    api = make_api()
+    api[ROOT + f"/compare/{BASE}...{HEAD}"]["status"] = "diverged"
+    refused(api, "descend from the current main head")
+
+
+def test_branch_moved(on):
+    api = make_api()
+    api[ROOT + "/git/ref/heads/codex%2Freplace"] = {"object": {"sha": "c" * 40}}
+    refused(api, "branch moved")
+
+
+def test_pr_moves_during_admission(on):
+    api = make_api()
+    reads = Reads(api)
+    calls = {"n": 0}
+
+    def fetch(path):
+        if path == PR:
+            calls["n"] += 1
+            if calls["n"] == 2:
+                moved = copy.deepcopy(api[PR])
+                moved["base"]["sha"] = "c" * 40
+                return moved
+        return reads(path)
+
+    with pytest.raises(AdmissionError, match="moved during admission"):
+        verify_replacement_candidate(SELECTOR, fetch=fetch)
+
+
+def test_missing_source_pin(on):
+    api = make_api()
+    raw = NEW_PRIMARY.replace(b"source_sha256", b"source_digest")
+    head_tree = api[ROOT + f"/git/trees/{HEAD}?recursive=1"]["tree"]
+    next(e for e in head_tree if e["path"] == PATH)["sha"] = blob_id(raw)
+    api[f"{ROOT}/contents/{PATH}?ref={HEAD}"] = contents(PATH, raw)
+    refused(api, "not bound to its source")
+
+
+# --- Content binding ------------------------------------------------------------
+
+
+def test_contents_sha_differs_from_tree(on):
+    api = make_api()
+    api[f"{ROOT}/contents/{PATH}?ref={HEAD}"]["sha"] = "c" * 40
+    refused(api, "not the regular file of its tree")
+
+
+def test_contents_bytes_do_not_hash_to_the_tree_blob(on):
+    api = make_api()
+    swapped = contents(PATH, primary("Substituted text."))
+    swapped["sha"] = blob_id(NEW_PRIMARY)  # claims the tree's blob id
+    api[f"{ROOT}/contents/{PATH}?ref={HEAD}"] = swapped
+    refused(api, "does not hash to its Git blob")
+
+
+def test_old_bytes_bound_too(on):
+    api = make_api()
+    swapped = contents(PATH, primary("Substituted old."))
+    swapped["sha"] = blob_id(OLD_PRIMARY)
+    api[f"{ROOT}/contents/{PATH}?ref={BASE}"] = swapped
+    refused(api, "does not hash to its Git blob")
+
+
+def test_size_mismatch(on):
+    api = make_api()
+    api[f"{ROOT}/contents/{PATH}?ref={HEAD}"]["size"] += 1
+    refused(api, "size differs")
+
+
+# --- Predecessor owner -----------------------------------------------------------
+
+
+def test_zero_owners(on):
+    refused(make_api(owners={}), "has 0 owner manifests on main")
+
+
+@pytest.mark.parametrize(
+    "layouts",
+    [(CANONICAL, HISTORICAL), (CANONICAL, JURISDICTION), (JURISDICTION, HISTORICAL)],
+)
+def test_two_owners_in_two_layouts(on, layouts):
+    owners = {path: encode(manual_v1()) for path in layouts}
+    refused(make_api(owners=owners), "has 2 owner manifests")
+
+
+@pytest.mark.parametrize("layout", [CANONICAL, JURISDICTION, HISTORICAL])
+def test_each_layout_alone_is_the_owner(on, layout):
+    api = make_api(owners={layout: encode(manual_v1())})
+    owner = predecessor_owner(Reads(api), SELECTOR.repository, BASE, PATH)
+    assert owner["path"] == layout
+    assert owner["sha256"] == sha256(encode(manual_v1()))
+    assert owner["size"] == len(encode(manual_v1()))
+    assert owner["blob_sha"] == blob_id(encode(manual_v1()))
+
+
+def test_owner_directory_counts_as_present_and_refuses(on):
+    """``git ls-tree`` lists a tree at the path; the cli then refuses it."""
+    api = make_api(owners={CANONICAL + "/x": b"{}"})
+    with pytest.raises(AdmissionError, match="not a regular 100644 blob"):
+        predecessor_owner(Reads(api), SELECTOR.repository, BASE, PATH)
+
+
+def test_owner_bytes_bound_to_tree(on):
+    api = make_api()
+    swapped = contents(CANONICAL, b"{}")
+    swapped["sha"] = blob_id(encode(manual_v1()))
+    api[f"{ROOT}/contents/{CANONICAL}?ref={BASE}"] = swapped
+    refused(api, "does not hash to its Git blob")
+
+
+# Paths that the cli function and this module both see; the parity test runs
+# the cli function with Git replaced by a recorder.
+PARITY_PATHS = [
+    "us/regulations/7-cfr/273/3.yaml",
+    "us/regulations/7-cfr/273/10.yaml",
+    "us/policies/usda/snap/state-plan-composition.yaml",
+    PATH,
+    "us-az/policies/des/faa5/na-eligibility-and-benefit-determination/"
+    "fy-2026-benefit-calculation.yaml",
+    "nz/legislation/act/1964/136/s-1.2.yaml",
+    "us-tn/a/b",
+    "us/x/y.z.yaml",
+]
+
+
+@pytest.mark.parametrize("source", PARITY_PATHS)
+def test_owner_path_rules_equal_the_cli_function(source, monkeypatch):
+    from axiom_encode import cli
+
+    asked = []
+
+    def git_bytes(repo, *args):
+        asked.append(args[-1])
+        return b"listed" if args[-1] == asked[0] else b""
+
+    monkeypatch.setattr(cli, "_rulespec_migration_git_bytes", git_bytes)
+    monkeypatch.setattr(cli, "_rulespec_migration_base_blob", lambda *a: b"")
+    found = cli._legacy_replacement_base_manifest_path(
+        Path("."), BASE, PurePosixPath(source)
+    )
+    assert tuple(asked) == rra._owner_manifest_candidates(source)
+    assert found.as_posix() == rra._owner_manifest_candidates(source)[0]
+
+
+@pytest.mark.parametrize("source", ["us/a.yaml", "/us/a/b.yaml", "us/../a/b.yaml"])
+def test_owner_path_rules_refuse_like_the_cli_function(source):
+    from axiom_encode import cli
+
+    with pytest.raises(RuntimeError):
+        cli._legacy_replacement_base_manifest_path(
+            Path("."), BASE, PurePosixPath(source)
+        )
+    with pytest.raises(AdmissionError, match="canonical jurisdiction path"):
+        rra._owner_manifest_candidates(source)
+
+
+# --- Predecessor class ----------------------------------------------------------
+
+
+def classify(payload, *, companion=True):
+    expected = {PATH: sha256(OLD_PRIMARY)}
+    if companion:
+        expected[COMPANION] = sha256(OLD_COMPANION)
+    raw = payload if isinstance(payload, bytes) else encode(payload)
+    return classify_predecessor(
+        raw, expected_files=expected, primary=PATH, citation=CITATION
+    )
+
+
+def test_class_v1_manual(on):
+    verdict = classify(manual_v1())
+    assert verdict["class"] == "v1-manual" and verdict["reasons"] == []
+    assert verdict["signature_verified"] is False
+
+
+def test_class_v1_manual_without_manual_exception_in_place(on):
+    payload = manual_v1()
+    del payload["manual_exception"]
+    assert classify(payload)["class"] == "v1-manual"
+
+
+def test_class_v1_generated(on):
+    verdict = classify(generated_v1())
+    assert verdict["class"] == "v1-generated" and verdict["reasons"] == []
+
+
+def test_class_v5_signed(on):
+    verdict = classify(signed_v5())
+    assert verdict == {
+        "class": "v5-signed",
+        "reasons": [],
+        "signature_verified": False,
+        "schema_version": "axiom-encode/applied-rulespec/v5",
+        "tool": "axiom-encode promote-reviewed-candidate",
+        "backend": None,
+        "runner": None,
+    }
+
+
+def test_v5_owner_admits_the_replacement(on):
+    record = admit(make_api(owners={CANONICAL: encode(signed_v5())}))
+    assert record["predecessor"]["class"] == "v5-signed"
+    assert record["predecessor"]["signature_verified"] is False
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda p: p["signature"].update(algorithm="hmac-sha256"),
+        lambda p: p["signature"].update(key_id="axiom-encode-apply-v1"),
+        lambda p: p["signature"].update(value="AAAA"),
+        lambda p: p["signature"].pop("value"),
+        lambda p: p.update(citation="us-az/other"),
+        lambda p: p["applied_files"].pop(),
+        lambda p: p["applied_files"][0].update(sha256="0" * 64),
+        lambda p: p.pop("tool"),
+    ],
+)
+def test_v5_pure_checks_refuse(on, change):
+    payload = signed_v5()
+    change(payload)
+    assert classify(payload)["class"] == "unsupported"
+
+
+def test_deterministic_repair_is_unsupported_and_named(on):
+    verdict = classify(deterministic_repair_v1())
+    assert verdict["class"] == "unsupported"
+    assert "deterministic-repair v1 owner" in verdict["reasons"][0]
+    refused(
+        make_api(owners={HISTORICAL: encode(deterministic_repair_v1())}),
+        "deterministic-repair",
+    )
+
+
+def test_deterministic_repair_refused_by_the_legacy_reader_too():
+    issues = legacy_v1_manifest_issues(
+        deterministic_repair_v1(),
+        expected_files={PATH: sha256(OLD_PRIMARY), COMPANION: sha256(OLD_COMPANION)},
+        expected_primary_path=PATH,
+        expected_citation=CITATION,
+        jurisdiction_prefix="us-az",
+        allow_unmarked_manual_exception=True,
+        allow_in_place_module_citation=True,
+    )
+    assert issues == ["legacy ownership manifest class is unsupported"]
+
+
+def test_generated_with_module_path_citation_is_unsupported(on):
+    """Shape of the real shelter-deduction owner: citation is the module path."""
+    verdict = classify(generated_v1("us-az/policies/des/faa5/example/block"))
+    assert verdict["class"] == "unsupported"
+    assert verdict["reasons"] == [
+        "v1-generated shape refused: legacy generated ownership manifest "
+        "citation is stale"
+    ]
+
+
+def test_manual_that_binds_only_the_companion_is_unsupported(on):
+    """Shape of the real state-plan-composition owner."""
+    payload = manual_v1()
+    payload["applied_files"] = payload["applied_files"][1:]
+    assert classify(payload)["class"] == "unsupported"
+
+
+def test_manual_apply_manifest_codex_is_unsupported(on):
+    """Shape of the real canonical 7 CFR 273.9 owner (codex backend, manual runner)."""
+    payload = generated_v1()
+    payload.update(tool="axiom-encode manual-apply-manifest", runner="manual")
+    assert classify(payload)["class"] == "unsupported"
+
+
+@pytest.mark.parametrize(
+    "raw,reason",
+    [
+        (b"\xff", "not UTF-8 JSON"),
+        (b"[]", "not a JSON object"),
+        (encode({"schema_version": "axiom-encode/applied-rulespec/v6"}), "v6"),
+        (encode({"schema_version": "axiom-encode/applied-rulespec/v4"}), "unknown"),
+        (encode({"schema_version": "axiom-encode/applied-rulespec/v1"}), "class"),
+    ],
+)
+def test_unsupported_classes(on, raw, reason):
+    verdict = classify(raw)
+    assert verdict["class"] == "unsupported"
+    assert reason in verdict["reasons"][0]
+
+
+@pytest.mark.parametrize(
+    "payload", [manual_v1(), generated_v1(), deterministic_repair_v1(), signed_v5()]
+)
+def test_v1_label_matches_the_legacy_dispatch(payload):
+    """The label this module names is the class the legacy reader dispatches to."""
+    expected = {PATH: sha256(OLD_PRIMARY), COMPANION: sha256(OLD_COMPANION)}
+    common = dict(expected_files=expected)
+    label = rra._v1_label(payload)
+    full = legacy_v1_manifest_issues(
+        payload,
+        **common,
+        expected_primary_path=PATH,
+        expected_citation=CITATION,
+        jurisdiction_prefix="us-az",
+        allow_unmarked_manual_exception=True,
+        allow_in_place_module_citation=True,
+    )
+    if label == "v1-manual":
+        assert full == legacy_manual_manifest_issues(
+            payload, **common, allow_unmarked_manual_exception=True
+        )
+    elif label == "v1-generated":
+        assert full == legacy_generated_manifest_issues(
+            payload,
+            **common,
+            expected_primary_path=PATH,
+            expected_citation=CITATION,
+            jurisdiction_prefix="us-az",
+            allow_in_place_module_citation=True,
+        )
+    else:
+        assert full == ["legacy ownership manifest class is unsupported"]
+
+
+# --- Record -----------------------------------------------------------------
+
+
+def record_args(**change):
+    args = dict(
+        repository="TheAxiomFoundation/rulespec-us",
+        pr=7,
+        base_commit=BASE,
+        candidate_commit=HEAD,
+        citation=CITATION,
+        rulespec_path=PATH,
+        old_primary_sha256="1" * 64,
+        new_primary_sha256="2" * 64,
+        old_companion_sha256=None,
+        new_companion_sha256="3" * 64,
+        predecessor_path=CANONICAL,
+        predecessor_sha256="4" * 64,
+        predecessor_class="v1-manual",
+    )
+    args.update(change)
+    return args
+
+
+def test_record_schema_and_exact_keys(on):
+    record = replacement_admission_record(**record_args())
+    assert record["schema"] == "axiom-encode/reviewed-rulespec-replacement-admission/v1"
+    assert set(record) == {
+        "authorizes_signing",
+        "base_commit",
+        "candidate_commit",
+        "citation",
+        "companion",
+        "predecessor",
+        "pr",
+        "primary",
+        "repository",
+        "rulespec_path",
+        "schema",
+    }
+    assert set(record["primary"]) == {"old_sha256", "new_sha256"}
+    assert set(record["companion"]) == {"old_sha256", "new_sha256"}
+    assert set(record["predecessor"]) == {
+        "class",
+        "path",
+        "sha256",
+        "signature_verified",
+    }
+    assert record["authorizes_signing"] is False
+    assert record["companion"]["old_sha256"] is None
+    dumped = json.dumps(record)
+    assert dumped == json.dumps(record, sort_keys=True)
+    assert "generated_at" not in dumped and "time" not in dumped
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"predecessor_class": "unsupported"},
+        {"old_primary_sha256": "X" * 64},
+        {"new_primary_sha256": "1" * 64},
+        {"old_companion_sha256": "short"},
+        {"base_commit": "main"},
+    ],
+)
+def test_record_refuses_bad_inputs(on, change):
+    with pytest.raises(AdmissionError):
+        replacement_admission_record(**record_args(**change))
+
+
+# --- Selector -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("country", "USA"),
+        ("pr", 0),
+        ("head", "main"),
+        ("rulespec_path", "us-az/a/b.test.yaml"),
+        ("rulespec_path", "us-az/../b.yaml"),
+        ("citation", "nz/act/1"),
+    ],
+)
+def test_selector_validation(field, value):
+    fields = dict(SELECTOR.__dict__)
+    fields[field] = value
+    with pytest.raises(AdmissionError):
+        ReplacementSelector(**fields)

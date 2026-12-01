@@ -110,3 +110,58 @@ This is a proposal for extending the established NZ handoff, not an assertion
 that its existing authorization covers Arizona. Route confirmation is requested
 on [rulespec-us #2022](https://github.com/TheAxiomFoundation/rulespec-us/pull/2022#issuecomment-6635900144). The read-only inventory can be reviewed
 and tested before that decision; no production signer consumes it.
+
+## Slice 1–2: replacement admission (inactive)
+
+**Switched off.** `src/axiom_encode/reviewed_replacement_admission.py` holds
+`REVIEWED_REPLACEMENT_ENABLED = False`, a constant read at call time. No
+environment variable, flag, dispatch input or setting turns it. While it is not
+exactly `True`, every public entry point refuses with one fixed error before it
+reads anything. Nothing in `src/`, `scripts/` or the workflows imports the
+module, so turning the switch on does not by itself activate anything.
+Replacement signing stays **not implemented or activated**.
+
+What the module checks, for one candidate pull request that modifies one
+primary already on `main` at the same path (all reads through the same GitHub
+JSON `fetch` as `verify_reviewed_pr`):
+
+- PR identity: open, not merged, exact head and branch, same repository, base
+  `main`; the base is the current `main` head; the candidate is `ahead` with
+  that merge base; the branch tip is the head; the PR does not move during the
+  reads.
+- Scope: the primary is on `main` as a regular 100644 blob and has status
+  `modified`. Its companion is `modified`, `added` (only when absent on
+  `main`) or unchanged, and present at the head. The only other permitted path
+  is the derived index `.axiom/index/provisions_to_rules.json` (`added` or
+  `modified`), exactly as the new-module lane permits it. Nothing is removed or
+  renamed. No other `.axiom` path changes (manifests, receipts, registries):
+  the signing run writes those. The PR file list, the comparison and the
+  complete tree delta must agree, and every changed entry is a regular 100644
+  blob.
+- Content: the old and new primary and companion bytes, each bound to its tree
+  entry by its Git blob id (sha1 of the blob), then hashed with sha256. The new
+  primary carries the candidate source pin (`require_candidate_source_pin`).
+- Predecessor owner on the base tree: exactly one of the three layouts that
+  `_legacy_replacement_base_manifest_path` knows (canonical
+  `.axiom/encoding-manifests/<path>.json`, jurisdiction
+  `<jurisdiction>/.axiom/encoding-manifests/<rest>.json`, historical root
+  `.axiom/encoding-manifests/<rest>.json`). Zero or several refuse. A test
+  keeps the path rules equal to that function.
+- Predecessor class: `v5-signed` (v5 label, well-formed ed25519 signature
+  object, the replacement citation, the exact old bytes; the signature itself
+  is **not** verified, `signature_verified: false`), `v1-manual` or
+  `v1-generated` (`legacy_v1_manifest_issues`, called as the in-place legacy
+  replacement calls it; the v1 HMAC is shape evidence and is never verified),
+  or `unsupported` with reasons. The `deterministic-repair` v1 shape, a v6
+  label and every v1 shape that the legacy classes refuse are `unsupported`.
+- Record: schema `axiom-encode/reviewed-rulespec-replacement-admission/v1`,
+  sorted keys, no timestamp, binding repository, PR, base and candidate
+  commits, citation, path, old and new primary and companion sha256 (old
+  companion `null` when the companion is new), the predecessor path, sha256 and
+  class, and `authorizes_signing: false`.
+
+What it does not do: verify any signature, check reviews, the veto, the
+signing run or its dispatcher, check generation or budget evidence, validate
+dependents or the full transaction, write or read a replacement receipt,
+change a guard or manifest reader, or change a workflow. Those are later
+slices, under the contract above.
