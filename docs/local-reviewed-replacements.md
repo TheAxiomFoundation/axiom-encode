@@ -164,11 +164,34 @@ JSON `fetch` as `verify_reviewed_pr`):
   `.axiom/encoding-manifests/<path>.json`, jurisdiction
   `<jurisdiction>/.axiom/encoding-manifests/<rest>.json`, historical root
   `.axiom/encoding-manifests/<rest>.json`), zero or more, each with path,
-  layout, blob id, sha256 and size, so the receipt can supersede every one and
-  the guard can require that none is left. Only tree-shape attacks refuse: a
-  tree path that folds to a layout path but is not exactly it, a path that
-  folds to an owner's directory, or an owner that is not a regular 100644
-  blob. A test keeps the path rules equal to that function.
+  layout, blob id, sha256 and size. Tree-shape attacks refuse: a tree path
+  that folds to a layout path but is not exactly it, a path that folds to an
+  owner's directory, or an owner that is not a regular 100644 blob. A test
+  keeps the path rules equal to that function.
+- Coverage, not position, decides what is superseded. The owner decision is
+  about the class and validity of an owner; it does not license retiring
+  ownership of other files. The principle of
+  `cli._require_applied_manifest_not_shrunk` holds: no manifest's coverage
+  shrinks silently. Coverage is the set of `applied_files` paths not marked
+  `deleted: true`, resolved for the layout as the existing readers resolve
+  them (root `.axiom`: repository paths; `<jurisdiction>/.axiom`: relative to
+  the jurisdiction), compared with the pair (primary and companion):
+  - `exact` (covers a path of the pair and nothing else): listed in `owners`
+    for supersession;
+  - `partial` (covers the pair and other paths): refused, naming the other
+    paths. Shrinking such a manifest needs its remainder signed, a later
+    slice;
+  - `unrelated` (covers no path of the pair, for example another
+    jurisdiction's module at the historical-root position, or a pre-monorepo
+    manifest whose paths no longer name this module): never touched; listed in
+    `ignored_at_position` with its digest so the receipt and the guard can
+    require it unchanged;
+  - `unreadable` (not strict JSON, no `applied_files` list, or an entry
+    without a string `path`): superseded at the canonical or jurisdiction
+    position, which names exactly this module's jurisdiction and path, so it
+    can belong to no other module; refused at the historical-root position,
+    which omits the jurisdiction and could belong to another jurisdiction's
+    module.
 - Evidence label per owner, which never refuses: `v5-signed-shape` (v5 label
   and a well-formed ed25519 signature object; the signature is **not**
   verified), `v1-manual` / `v1-generated` (`legacy_v1_manifest_issues`, called
@@ -187,7 +210,8 @@ JSON `fetch` as `verify_reviewed_pr`):
   sorted keys, owners in path order, no timestamp, binding repository, PR,
   base and candidate commits, citation, path, old and new primary and
   companion sha256 (old companion `null` when the companion is new),
-  `predecessor: {base_commit, primary_sha256, companion_sha256, owners}`, and
+  `predecessor: {base_commit, primary_sha256, companion_sha256, owners,
+  ignored_at_position}` (each owner also names its `coverage`), and
   `authorizes_signing: false`.
 
 What it does not do: verify any signature, check reviews, the veto, the

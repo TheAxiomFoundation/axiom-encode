@@ -27,7 +27,7 @@ import unicodedata
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import Callable, Final, Iterable, Mapping
+from typing import Callable, Final, Iterable, Mapping, Sequence
 
 from .legacy_replacement import (
     LEGACY_GENERATED_BACKENDS,
@@ -72,6 +72,12 @@ LABEL_V1_GENERATED: Final = "v1-generated"
 LABEL_DETERMINISTIC_REPAIR: Final = "deterministic-repair"
 LABEL_OTHER: Final = "other"
 LABEL_UNPARSEABLE: Final = "unparseable"
+# Coverage of one manifest at an owner position, from its ``applied_files``
+# read for its layout, against the admitted pair (primary and companion).
+COVERAGE_EXACT: Final = "exact"  # covers only paths of the pair
+COVERAGE_PARTIAL: Final = "partial"  # covers the pair and other paths
+COVERAGE_UNRELATED: Final = "unrelated"  # covers no path of the pair
+COVERAGE_UNREADABLE: Final = "unreadable"  # coverage cannot be determined
 LABELS: Final = frozenset(
     {
         LABEL_V5_SIGNED_SHAPE,
@@ -718,6 +724,52 @@ def owner_evidence(
     return result(shape, reasons, binds)
 
 
+# --- Coverage ----------------------------------------------------------------
+
+
+def owner_coverage(
+    raw: bytes, *, layout: str, primary: str
+) -> tuple[str, tuple[str, ...]]:
+    """What a manifest at an owner position covers, and the paths outside the pair.
+
+    Coverage is the set of ``applied_files`` paths that are not marked
+    ``deleted: true`` (as ``cli._require_applied_manifest_not_shrunk`` counts
+    them), resolved for the layout as the existing readers resolve them: a
+    root ``.axiom`` manifest lists repository paths; a
+    ``<jurisdiction>/.axiom`` manifest lists paths relative to that
+    jurisdiction. The pair is the primary and its companion.
+
+    - ``exact``: covers at least one path of the pair and nothing else;
+    - ``partial``: covers a path of the pair and other paths (returned);
+    - ``unrelated``: covers no path of the pair (for example a manifest at the
+      historical-root position of another jurisdiction's module, or a stale
+      pre-monorepo manifest whose paths no longer name this module);
+    - ``unreadable``: not strict UTF-8 JSON, not an object, no
+      ``applied_files`` list, or an entry without a string ``path``.
+    """
+    if layout not in LAYOUTS:
+        raise AdmissionError("unknown owner manifest layout")
+    try:
+        payload = _strict_json(raw)
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return COVERAGE_UNREADABLE, ()
+    entries = payload.get("applied_files") if isinstance(payload, dict) else None
+    if not isinstance(entries, list):
+        return COVERAGE_UNREADABLE, ()
+    prefix = primary.split("/", 1)[0] + "/" if layout == LAYOUT_JURISDICTION else ""
+    covered = set()
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+            return COVERAGE_UNREADABLE, ()
+        if entry.get("deleted") is not True:
+            covered.add(prefix + entry["path"])
+    pair = {primary, primary.removesuffix(".yaml") + ".test.yaml"}
+    if not covered & pair:
+        return COVERAGE_UNRELATED, ()
+    others = tuple(sorted(covered - pair))
+    return (COVERAGE_PARTIAL if others else COVERAGE_EXACT), others
+
+
 # --- Record ------------------------------------------------------------------
 
 
@@ -732,7 +784,11 @@ _OWNER_KEYS: Final = frozenset(
         "reasons",
         "signature_verified",
         "binds_current_bytes",
+        "coverage",
     }
+)
+_IGNORED_KEYS: Final = frozenset(
+    {"path", "layout", "blob_sha", "sha256", "size", "coverage"}
 )
 
 
@@ -748,13 +804,18 @@ def replacement_admission_record(
     new_primary_sha256: str,
     old_companion_sha256: str | None,
     new_companion_sha256: str,
-    owners: list[Mapping[str, object]],
+    owners: Sequence[Mapping[str, object]],
+    ignored_at_position: Sequence[Mapping[str, object]] = (),
 ) -> dict:
     """The record of one admitted replacement. Authorizes no signing.
 
     ``predecessor`` is the authority the receipt binds: the base commit and
-    the old primary and companion digests read from it, plus the full owner
-    census (``owners``, evidence only, every one to be superseded). The old
+    the old primary and companion digests read from it, plus the owners to
+    supersede (``owners``: coverage ``exact``, or ``unreadable`` at a
+    position that names exactly this module; evidence only) and the manifests
+    that stand at an owner position but cover none of the pair
+    (``ignored_at_position``: coverage ``unrelated``; never touched, bound by
+    digest so the receipt and guard can require them unchanged). The old
     digests also stay under ``primary`` and ``companion`` beside the new
     ones. Keys are in sorted order at every level, owners in path order, and
     there is no timestamp, so ``json.dumps`` of equal inputs gives equal bytes.
@@ -786,11 +847,31 @@ def replacement_admission_record(
             or not isinstance(item["reasons"], list)
             or item["signature_verified"] is not False
             or item["binds_current_bytes"] not in (True, False, None)
+            or item["coverage"] not in (COVERAGE_EXACT, COVERAGE_UNREADABLE)
+            or (
+                item["coverage"] == COVERAGE_UNREADABLE
+                and item["layout"] == LAYOUT_HISTORICAL_ROOT
+            )
         ):
             raise AdmissionError("record owner census entry is malformed")
         census.append(item)
     census.sort(key=lambda item: str(item["path"]))
-    if len({item["path"] for item in census}) != len(census):
+    ignored = []
+    for entry in ignored_at_position:
+        item = {key: entry.get(key) for key in sorted(_IGNORED_KEYS)}
+        if (
+            set(entry) - {"raw"} != _IGNORED_KEYS
+            or layouts.get(str(item["path"])) != item["layout"]
+            or not _SHA1.fullmatch(str(item["blob_sha"]))
+            or not _SHA256.fullmatch(str(item["sha256"]))
+            or type(item["size"]) is not int
+            or item["coverage"] != COVERAGE_UNRELATED
+        ):
+            raise AdmissionError("record ignored manifest entry is malformed")
+        ignored.append(item)
+    ignored.sort(key=lambda item: str(item["path"]))
+    paths = [item["path"] for item in census + ignored]
+    if len(set(paths)) != len(paths):
         raise AdmissionError("record owner census names a path twice")
     return {
         "authorizes_signing": False,
@@ -805,6 +886,7 @@ def replacement_admission_record(
         "predecessor": {
             "base_commit": base_commit,
             "companion_sha256": old_companion_sha256,
+            "ignored_at_position": ignored,
             "owners": census,
             "primary_sha256": old_primary_sha256,
         },
@@ -915,12 +997,38 @@ def verify_replacement_candidate(
         fetch, selector.repository, base, primary, base_tree=base_tree
     )
     owners = []
+    ignored = []
     for owner in census:
         # Defence in depth: the scope check already refuses every changed
         # .axiom path, so the head adds no alias of an owner the base lacks.
         collision = _case_collision_issue((owner["path"],), head_tree)
         if collision is not None:
             raise AdmissionError(collision)
+        coverage, others = owner_coverage(
+            owner["raw"], layout=owner["layout"], primary=primary
+        )
+        if coverage == COVERAGE_PARTIAL:
+            # No silent coverage shrink (cli._require_applied_manifest_not_shrunk):
+            # superseding this manifest would retire ownership of other files.
+            raise AdmissionError(
+                f"owner manifest {owner['path']} also covers "
+                f"{', '.join(others)}; a replacement cannot retire it whole, and "
+                "shrinking it needs the remainder signed (a later slice)"
+            )
+        if coverage == COVERAGE_UNRELATED:
+            ignored.append(
+                {key: owner[key] for key in _IGNORED_KEYS - {"coverage"}}
+                | {"coverage": coverage}
+            )
+            continue
+        if coverage == COVERAGE_UNREADABLE and owner["layout"] == (
+            LAYOUT_HISTORICAL_ROOT
+        ):
+            raise AdmissionError(
+                f"owner manifest {owner['path']} cannot be read for coverage, and "
+                "its historical-root position does not name the jurisdiction, so "
+                "it may belong to another module"
+            )
         evidence = owner_evidence(
             owner["raw"],
             expected_files=expected_files,
@@ -939,6 +1047,7 @@ def verify_replacement_candidate(
                 "reasons": evidence["reasons"],
                 "signature_verified": False,
                 "binds_current_bytes": evidence["binds_current_bytes"],
+                "coverage": coverage,
             }
         )
 
@@ -958,4 +1067,5 @@ def verify_replacement_candidate(
         old_companion_sha256=None if old_companion is None else digest(old_companion),
         new_companion_sha256=digest(new_companion),
         owners=owners,
+        ignored_at_position=ignored,
     )

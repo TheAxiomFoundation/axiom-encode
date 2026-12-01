@@ -24,6 +24,7 @@ from axiom_encode.reviewed_replacement_admission import (
     RECORD_SCHEMA,
     SWITCHED_OFF,
     ReplacementSelector,
+    owner_coverage,
     owner_evidence,
     predecessor_census,
     replacement_admission_record,
@@ -471,10 +472,12 @@ def test_valid_replacement_is_admitted_and_bound(on):
         "predecessor": {
             "base_commit": BASE,
             "companion_sha256": sha256(OLD_COMPANION),
+            "ignored_at_position": [],
             "owners": [
                 {
                     "binds_current_bytes": True,
                     "blob_sha": blob_id(encode(manual_v1())),
+                    "coverage": "exact",
                     "evidence": "v1-manual",
                     "layout": "canonical",
                     "path": CANONICAL,
@@ -708,6 +711,13 @@ def test_zero_owners_are_admitted_with_an_empty_census(on):
     assert record["predecessor"]["primary_sha256"] == sha256(OLD_PRIMARY)
 
 
+def exact_owner(layout_path: str, payload: dict) -> bytes:
+    """``payload`` with applied_files that cover exactly the pair at that position."""
+    payload = copy.deepcopy(payload)
+    payload["applied_files"] = old_files(relative=layout_path == JURISDICTION)
+    return encode(payload)
+
+
 @pytest.mark.parametrize(
     "layouts",
     [
@@ -717,14 +727,26 @@ def test_zero_owners_are_admitted_with_an_empty_census(on):
         (CANONICAL, JURISDICTION, HISTORICAL),
     ],
 )
-def test_several_owners_are_all_in_the_census(on, layouts):
-    owners = {path: encode(deterministic_repair_v1()) for path in layouts}
-    owners[layouts[0]] = encode(manual_v1())
+def test_several_exact_owners_are_all_in_the_census(on, layouts):
+    """Distinct bytes per owner: each entry binds its own blob, digest and size."""
+    shapes = [manual_v1(), deterministic_repair_v1(), signed_v5()]
+    labels = ["v1-manual", "deterministic-repair", "v5-signed-shape"]
+    owners = {path: exact_owner(path, shape) for path, shape in zip(layouts, shapes)}
     census = admit(make_api(owners=owners))["predecessor"]["owners"]
     assert [owner["path"] for owner in census] == sorted(layouts)
     by_path = {owner["path"]: owner for owner in census}
-    assert by_path[layouts[0]]["sha256"] == sha256(encode(manual_v1()))
-    assert all(owner["signature_verified"] is False for owner in census)
+    assert len({raw for raw in owners.values()}) == len(layouts)
+    for (path, raw), label in zip(owners.items(), labels):
+        owner = by_path[path]
+        assert owner["blob_sha"] == blob_id(raw)
+        assert owner["sha256"] == sha256(raw)
+        assert owner["size"] == len(raw)
+        assert owner["coverage"] == "exact"
+        assert owner["signature_verified"] is False
+        # The manual class needs repository paths; a jurisdiction owner lists
+        # relative ones, so it is evidence of another shape there.
+        expected = "other" if (label, path) == ("v1-manual", JURISDICTION) else label
+        assert owner["evidence"] == expected
 
 
 @pytest.mark.parametrize("layout", [CANONICAL, JURISDICTION, HISTORICAL])
@@ -901,11 +923,10 @@ def test_label_deterministic_repair(on):
         "signature_verified": False,
         "binds_current_bytes": True,
     }
-    record = admit(make_api(owners={HISTORICAL: encode(deterministic_repair_v1())}))
+    record = admit(make_api(owners={JURISDICTION: encode(deterministic_repair_v1())}))
     (owner,) = record["predecessor"]["owners"]
     assert owner["evidence"] == "deterministic-repair"
-    # A historical-root owner lists repository paths; these are relative.
-    assert owner["binds_current_bytes"] is False
+    assert owner["binds_current_bytes"] is True
 
 
 def test_deterministic_repair_refused_by_the_legacy_reader_too():
@@ -1038,6 +1059,20 @@ def census_entry(**change):
         "reasons": [],
         "signature_verified": False,
         "binds_current_bytes": False,
+        "coverage": "exact",
+    }
+    entry.update(change)
+    return entry
+
+
+def ignored_entry(**change):
+    entry = {
+        "path": HISTORICAL,
+        "layout": "historical-root",
+        "blob_sha": "6" * 40,
+        "sha256": "7" * 64,
+        "size": 11,
+        "coverage": "unrelated",
     }
     entry.update(change)
     return entry
@@ -1082,6 +1117,7 @@ def test_record_schema_and_exact_keys(on):
     assert record["predecessor"] == {
         "base_commit": BASE,
         "companion_sha256": None,
+        "ignored_at_position": [],
         "owners": [dict(sorted(census_entry().items()))],
         "primary_sha256": "1" * 64,
     }
@@ -1104,6 +1140,15 @@ def test_record_sorts_owners_and_drops_raw(on):
     assert "raw" not in json.dumps(record)
 
 
+def test_record_carries_ignored_manifests(on):
+    record = replacement_admission_record(
+        **record_args(ignored_at_position=[ignored_entry() | {"raw": b"x"}])
+    )
+    assert record["predecessor"]["ignored_at_position"] == [
+        dict(sorted(ignored_entry().items()))
+    ]
+
+
 def test_record_with_no_owner(on):
     record = replacement_admission_record(**record_args(owners=[]))
     assert record["predecessor"]["owners"] == []
@@ -1124,6 +1169,18 @@ def test_record_with_no_owner(on):
         {"owners": [census_entry(binds_current_bytes="yes")]},
         {"owners": [census_entry(), census_entry()]},
         {"owners": [{"path": CANONICAL}]},
+        {"owners": [census_entry(coverage="partial")]},
+        {"owners": [census_entry(coverage="unrelated")]},
+        {
+            "owners": [
+                census_entry(
+                    path=HISTORICAL, layout="historical-root", coverage="unreadable"
+                )
+            ]
+        },
+        {"ignored_at_position": [ignored_entry(coverage="exact")]},
+        {"ignored_at_position": [ignored_entry(layout="canonical")]},
+        {"ignored_at_position": [ignored_entry(path=CANONICAL, layout="canonical")]},
     ],
 )
 def test_record_refuses_bad_inputs(on, change):
@@ -1175,7 +1232,11 @@ def test_jurisdiction_owner_with_repository_paths_does_not_bind(on):
     assert verdict["binds_current_bytes"] is False
     assert "jurisdiction layout do not bind" in verdict["reasons"][0]
     record = admit(make_api(owners={JURISDICTION: encode(signed_v5())}))
-    assert record["predecessor"]["owners"][0]["binds_current_bytes"] is False
+    # Those entries name us-az/us-az/...: no path of the pair, so the
+    # manifest is unrelated, left untouched and recorded by digest.
+    assert record["predecessor"]["owners"] == []
+    (ignored,) = record["predecessor"]["ignored_at_position"]
+    assert ignored["coverage"] == "unrelated" and ignored["path"] == JURISDICTION
 
 
 @pytest.mark.parametrize("layout", ["canonical", "historical-root"])
@@ -1462,3 +1523,139 @@ def test_directory_listed_with_the_empty_tree_id_and_children(on):
     head = api[ROOT + f"/git/trees/{HEAD}?recursive=1"]["tree"]
     next(e for e in head if e["path"] == "us-az")["sha"] = EMPTY
     refused(api, "empty directory us-az")
+
+
+# --- Coverage of a manifest at an owner position (review round 4) --------------
+
+OTHER = "us-az/policies/other.yaml"
+
+
+def coverage_of(entries, layout):
+    return owner_coverage(
+        encode({"applied_files": entries}), layout=layout, primary=PATH
+    )
+
+
+LAYOUT_OF = {
+    CANONICAL: "canonical",
+    JURISDICTION: "jurisdiction",
+    HISTORICAL: "historical-root",
+}
+
+
+def entries_for(layout, paths):
+    """applied_files that name ``paths`` as a reader of ``layout`` resolves them."""
+    strip = layout == "jurisdiction"
+    return [
+        {"path": p.removeprefix("us-az/") if strip else p, "sha256": "1" * 64}
+        for p in paths
+    ]
+
+
+@pytest.mark.parametrize("layout", ["canonical", "jurisdiction", "historical-root"])
+@pytest.mark.parametrize(
+    "paths,expected",
+    [
+        ([PATH, COMPANION], ("exact", ())),
+        ([PATH], ("exact", ())),
+        ([COMPANION], ("exact", ())),
+        ([PATH, COMPANION, OTHER], ("partial", (OTHER,))),
+        ([OTHER], ("unrelated", ())),
+        ([], ("unrelated", ())),
+    ],
+)
+def test_coverage_classes_in_each_layout(layout, paths, expected):
+    assert coverage_of(entries_for(layout, paths), layout) == expected
+
+
+@pytest.mark.parametrize("layout", ["canonical", "jurisdiction", "historical-root"])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"\xff",
+        b'{"applied_files": [], "applied_files": []}',
+        b"[]",
+        b"{}",
+        b'{"applied_files": {}}',
+        b'{"applied_files": [{"sha256": "x"}]}',
+        b'{"applied_files": [7]}',
+    ],
+)
+def test_coverage_unreadable_in_each_layout(layout, raw):
+    assert owner_coverage(raw, layout=layout, primary=PATH) == ("unreadable", ())
+
+
+def test_deleted_entries_are_not_coverage():
+    entries = [*entries_for("canonical", [PATH]), {"path": OTHER, "deleted": True}]
+    assert coverage_of(entries, "canonical") == ("exact", ())
+
+
+def test_jurisdiction_layout_resolves_relative_paths():
+    """Repository paths in a jurisdiction manifest name us-az/us-az/...: unrelated."""
+    assert coverage_of(entries_for("canonical", [PATH]), "jurisdiction") == (
+        "unrelated",
+        (),
+    )
+
+
+def test_reviewer_partial_owner_is_refused_through_the_verifier(on):
+    """Round-4 reproduction (a): superseding would retire other.yaml's owner."""
+    manifest = manual_v1()
+    manifest["applied_files"].append({"path": OTHER, "sha256": sha256(b"OTHER")})
+    refused(
+        make_api(owners={CANONICAL: encode(manifest)}, extra_both={OTHER: b"OTHER"}),
+        f"also covers {OTHER}",
+    )
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        ["us-ca/policies/des/faa5/example/block.yaml"],
+        ["policies/des/faa5/example/block.yaml"],
+    ],
+)
+def test_reviewer_california_owner_at_historical_root_is_ignored(on, paths):
+    """Round-4 reproduction (b): another jurisdiction's module at the same
+    relative path is not superseded; it is recorded, by digest, as ignored."""
+    manifest = deterministic_repair_v1()
+    manifest["applied_files"] = [{"path": p, "sha256": "1" * 64} for p in paths]
+    raw = encode(manifest)
+    record = admit(make_api(owners={CANONICAL: encode(manual_v1()), HISTORICAL: raw}))
+    predecessor = record["predecessor"]
+    assert [o["path"] for o in predecessor["owners"]] == [CANONICAL]
+    assert predecessor["ignored_at_position"] == [
+        {
+            "blob_sha": blob_id(raw),
+            "coverage": "unrelated",
+            "layout": "historical-root",
+            "path": HISTORICAL,
+            "sha256": sha256(raw),
+            "size": len(raw),
+        }
+    ]
+
+
+@pytest.mark.parametrize("path", [CANONICAL, JURISDICTION])
+def test_unreadable_owner_at_a_position_naming_the_module_is_superseded(on, path):
+    raw = b'{"applied_files": 1, "applied_files": 2}'
+    record = admit(make_api(owners={path: raw}))
+    (owner,) = record["predecessor"]["owners"]
+    assert owner["coverage"] == "unreadable"
+    assert owner["evidence"] == "unparseable"
+    assert owner["sha256"] == sha256(raw)
+
+
+def test_unreadable_owner_at_historical_root_is_refused(on):
+    refused(make_api(owners={HISTORICAL: b"{}"}), "does not name the jurisdiction")
+
+
+def test_companion_only_owner_is_exact(on):
+    """Shape of the real state-plan-composition owner: it lists the companion."""
+    manifest = manual_v1()
+    manifest["applied_files"] = manifest["applied_files"][1:]
+    (owner,) = admit(make_api(owners={CANONICAL: encode(manifest)}))["predecessor"][
+        "owners"
+    ]
+    assert owner["coverage"] == "exact"
+    assert owner["binds_current_bytes"] is False
