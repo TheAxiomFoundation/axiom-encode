@@ -212,15 +212,20 @@ def entry(path: str, raw: bytes, mode: str = "100644") -> dict:
     return {"path": path, "type": "blob", "mode": mode, "sha": blob_id(raw)}
 
 
-def contents(path: str, raw: bytes) -> dict:
+def git_blob(raw: bytes) -> dict:
+    """The Git blob API response (base64 for any size up to 100 MB)."""
     return {
-        "type": "file",
-        "path": path,
+        "sha": blob_id(raw),
+        "size": len(raw),
         "encoding": "base64",
         "content": base64.b64encode(raw).decode(),
-        "size": len(raw),
-        "sha": blob_id(raw),
+        "node_id": "x",
+        "url": "x",
     }
+
+
+def blob_key(raw: bytes) -> str:
+    return f"{ROOT}/git/blobs/{blob_id(raw)}"
 
 
 def make_api(
@@ -228,11 +233,15 @@ def make_api(
     companion: str = "modified",
     owners: dict | None = None,
     extra_head: dict | None = None,
+    extra_both: dict | None = None,
+    new_primary: bytes = NEW_PRIMARY,
 ) -> dict:
     """A same-path replacement of PATH on BASE by HEAD, as GitHub serves it."""
     owners = {CANONICAL: encode(manual_v1())} if owners is None else owners
     base_files = {PATH: OLD_PRIMARY, **owners, "README.md": b"readme\n"}
-    head_files = {PATH: NEW_PRIMARY, **owners, "README.md": b"readme\n"}
+    head_files = {PATH: new_primary, **owners, "README.md": b"readme\n"}
+    base_files.update(extra_both or {})
+    head_files.update(extra_both or {})
     changed = [{"filename": PATH, "status": "modified"}]
     if companion == "modified":
         base_files[COMPANION] = OLD_COMPANION
@@ -296,9 +305,9 @@ def make_api(
         ROOT + f"/git/trees/{BASE}?recursive=1": tree(base_files),
         ROOT + f"/git/trees/{HEAD}?recursive=1": tree(head_files),
     }
-    for ref, files in ((BASE, base_files), (HEAD, head_files)):
-        for path, raw in files.items():
-            result[f"{ROOT}/contents/{path}?ref={ref}"] = contents(path, raw)
+    for files in (base_files, head_files):
+        for raw in files.values():
+            result[blob_key(raw)] = git_blob(raw)
     return result
 
 
@@ -362,7 +371,11 @@ def _entry_points():
     yield (
         "classify",
         lambda: classify_predecessor(
-            encode(manual_v1()), expected_files={}, primary=PATH, citation=CITATION
+            encode(manual_v1()),
+            expected_files={},
+            primary=PATH,
+            citation=CITATION,
+            layout="canonical",
         ),
         reads,
     )
@@ -573,39 +586,66 @@ def test_missing_source_pin(on):
     raw = NEW_PRIMARY.replace(b"source_sha256", b"source_digest")
     head_tree = api[ROOT + f"/git/trees/{HEAD}?recursive=1"]["tree"]
     next(e for e in head_tree if e["path"] == PATH)["sha"] = blob_id(raw)
-    api[f"{ROOT}/contents/{PATH}?ref={HEAD}"] = contents(PATH, raw)
+    api[blob_key(raw)] = git_blob(raw)
     refused(api, "not bound to its source")
 
 
 # --- Content binding ------------------------------------------------------------
 
 
-def test_contents_sha_differs_from_tree(on):
+def test_blob_response_sha_differs_from_tree(on):
     api = make_api()
-    api[f"{ROOT}/contents/{PATH}?ref={HEAD}"]["sha"] = "c" * 40
-    refused(api, "not the regular file of its tree")
+    api[blob_key(NEW_PRIMARY)]["sha"] = "c" * 40
+    refused(api, "not the blob of its tree")
 
 
-def test_contents_bytes_do_not_hash_to_the_tree_blob(on):
+def test_blob_without_base64_content_is_refused(on):
+    """The contents API shape of a file over 1 MB: no content."""
     api = make_api()
-    swapped = contents(PATH, primary("Substituted text."))
+    api[blob_key(NEW_PRIMARY)].update(encoding="none", content="")
+    refused(api, "not the blob of its tree")
+
+
+def test_blob_bytes_do_not_hash_to_the_tree_blob(on):
+    api = make_api()
+    swapped = git_blob(primary("Substituted text."))
     swapped["sha"] = blob_id(NEW_PRIMARY)  # claims the tree's blob id
-    api[f"{ROOT}/contents/{PATH}?ref={HEAD}"] = swapped
+    api[blob_key(NEW_PRIMARY)] = swapped
     refused(api, "does not hash to its Git blob")
 
 
 def test_old_bytes_bound_too(on):
     api = make_api()
-    swapped = contents(PATH, primary("Substituted old."))
+    swapped = git_blob(primary("Substituted old."))
     swapped["sha"] = blob_id(OLD_PRIMARY)
-    api[f"{ROOT}/contents/{PATH}?ref={BASE}"] = swapped
+    api[blob_key(OLD_PRIMARY)] = swapped
     refused(api, "does not hash to its Git blob")
 
 
 def test_size_mismatch(on):
     api = make_api()
-    api[f"{ROOT}/contents/{PATH}?ref={HEAD}"]["size"] += 1
+    api[blob_key(NEW_PRIMARY)]["size"] += 1
     refused(api, "size differs")
+
+
+def test_primary_over_one_megabyte_is_read_through_the_blob_api(on):
+    big = primary("x" * (2 * 1024 * 1024))
+    reads = Reads(make_api(new_primary=big))
+    record = verify_replacement_candidate(SELECTOR, fetch=reads)
+    assert record["primary"]["new_sha256"] == sha256(big)
+    assert blob_key(big) in reads.paths
+    assert not any("/contents/" in path for path in reads.paths)
+
+
+def test_blob_over_its_bound_is_refused_before_decoding(on, monkeypatch):
+    monkeypatch.setattr(rra, "MAX_MODULE_BYTES", len(NEW_PRIMARY) - 1)
+    refused(make_api(), "exceeds its bound")
+
+
+def test_merge_base_differs_from_the_pr_base(on):
+    api = make_api()
+    api[ROOT + f"/compare/{BASE}...{HEAD}"]["merge_base_commit"] = {"sha": "c" * 40}
+    refused(api, "descend from the current main head")
 
 
 # --- Predecessor owner -----------------------------------------------------------
@@ -643,9 +683,9 @@ def test_owner_directory_counts_as_present_and_refuses(on):
 
 def test_owner_bytes_bound_to_tree(on):
     api = make_api()
-    swapped = contents(CANONICAL, b"{}")
+    swapped = git_blob(b"{}")
     swapped["sha"] = blob_id(encode(manual_v1()))
-    api[f"{ROOT}/contents/{CANONICAL}?ref={BASE}"] = swapped
+    api[blob_key(encode(manual_v1()))] = swapped
     refused(api, "does not hash to its Git blob")
 
 
@@ -698,13 +738,13 @@ def test_owner_path_rules_refuse_like_the_cli_function(source):
 # --- Predecessor class ----------------------------------------------------------
 
 
-def classify(payload, *, companion=True):
+def classify(payload, *, companion=True, layout="canonical"):
     expected = {PATH: sha256(OLD_PRIMARY)}
     if companion:
         expected[COMPANION] = sha256(OLD_COMPANION)
     raw = payload if isinstance(payload, bytes) else encode(payload)
     return classify_predecessor(
-        raw, expected_files=expected, primary=PATH, citation=CITATION
+        raw, expected_files=expected, primary=PATH, citation=CITATION, layout=layout
     )
 
 
@@ -721,7 +761,7 @@ def test_class_v1_manual_without_manual_exception_in_place(on):
 
 
 def test_class_v1_generated(on):
-    verdict = classify(generated_v1())
+    verdict = classify(generated_v1(), layout="jurisdiction")
     assert verdict["class"] == "v1-generated" and verdict["reasons"] == []
 
 
@@ -788,7 +828,9 @@ def test_deterministic_repair_refused_by_the_legacy_reader_too():
 
 def test_generated_with_module_path_citation_is_unsupported(on):
     """Shape of the real shelter-deduction owner: citation is the module path."""
-    verdict = classify(generated_v1("us-az/policies/des/faa5/example/block"))
+    verdict = classify(
+        generated_v1("us-az/policies/des/faa5/example/block"), layout="jurisdiction"
+    )
     assert verdict["class"] == "unsupported"
     assert verdict["reasons"] == [
         "v1-generated shape refused: legacy generated ownership manifest "
@@ -813,7 +855,11 @@ def test_manual_apply_manifest_codex_is_unsupported(on):
 @pytest.mark.parametrize(
     "raw,reason",
     [
-        (b"\xff", "not UTF-8 JSON"),
+        (b"\xff", "not strict UTF-8 JSON"),
+        (b'{"schema_version": 1, "schema_version": 2}', "duplicate JSON key"),
+        (b'{"a": NaN}', "non-finite"),
+        (b'{"a": -Infinity}', "non-finite"),
+        (b'{"a": 1e999}', "non-finite"),
         (b"[]", "not a JSON object"),
         (encode({"schema_version": "axiom-encode/applied-rulespec/v6"}), "v6"),
         (encode({"schema_version": "axiom-encode/applied-rulespec/v4"}), "unknown"),
@@ -948,3 +994,181 @@ def test_selector_validation(field, value):
     fields[field] = value
     with pytest.raises(AdmissionError):
         ReplacementSelector(**fields)
+
+
+# --- Owner layout semantics ---------------------------------------------------
+
+
+def relative_v5() -> dict:
+    payload = signed_v5()
+    payload["applied_files"] = old_files(relative=True)
+    return payload
+
+
+def test_jurisdiction_owner_with_relative_entries_binds(on):
+    record = admit(make_api(owners={JURISDICTION: encode(relative_v5())}))
+    assert record["predecessor"]["class"] == "v5-signed"
+    assert classify(relative_v5(), layout="jurisdiction")["class"] == "v5-signed"
+
+
+def test_jurisdiction_owner_with_repository_paths_does_not_bind(on):
+    """Readers prefix the jurisdiction: these entries name us-az/us-az/..."""
+    verdict = classify(signed_v5(), layout="jurisdiction")
+    assert verdict["class"] == "unsupported"
+    assert "jurisdiction layout do not bind" in verdict["reasons"][0]
+    refused(make_api(owners={JURISDICTION: encode(signed_v5())}), "jurisdiction layout")
+
+
+@pytest.mark.parametrize("layout", ["canonical", "historical-root"])
+def test_root_owner_with_relative_entries_does_not_bind(on, layout):
+    assert classify(relative_v5(), layout=layout)["class"] == "unsupported"
+    verdict = classify(generated_v1(), layout=layout)
+    assert verdict["class"] == "unsupported"
+    assert verdict["reasons"] == [
+        f"v1-generated applied_files read for the {layout} layout do not bind "
+        "the exact old primary/test bytes"
+    ]
+
+
+def test_jurisdiction_manual_owner_cannot_bind(on):
+    """The manual class needs repository paths; the layout needs relative ones."""
+    assert classify(manual_v1(), layout="jurisdiction")["class"] == "unsupported"
+    payload = manual_v1()
+    payload["applied_files"] = old_files(relative=True)
+    assert classify(payload, layout="jurisdiction")["class"] == "unsupported"
+
+
+def test_owner_reports_its_layout(on):
+    for layout, path in (
+        ("canonical", CANONICAL),
+        ("jurisdiction", JURISDICTION),
+        ("historical-root", HISTORICAL),
+    ):
+        api = make_api(owners={path: encode(manual_v1())})
+        owner = predecessor_owner(Reads(api), SELECTOR.repository, BASE, PATH)
+        assert owner["layout"] == layout
+
+
+def test_unknown_layout_is_refused(on):
+    with pytest.raises(AdmissionError, match="unknown owner manifest layout"):
+        classify(manual_v1(), layout="root")
+
+
+# --- Folded aliases ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".AXIOM/encoding-manifests/us-az/x.json",
+        "us-az/.Axiom/encoding-manifests/x.json",
+        ".axiom/INDEX/provisions_to_rules.json",
+        ".AXIOM/index/provisions_to_rules.json",
+    ],
+)
+def test_axiom_case_aliases_are_signing_owned(on, path):
+    refused(make_api(extra_head={path: b"{}\n"}), "written by the signing run")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".axiom./encoding-manifests/x.json",
+        "us-az/.axiom../x.json",
+        "us-az/\uff0eaxiom/x.json",
+        "us-az/policies/des/faa5/example/bl\u00f6ck.yaml",
+        "us-az/policies/des/faa5/example/block .yaml",
+    ],
+)
+def test_non_plain_changed_paths_are_refused(on, path):
+    refused(make_api(extra_head={path: b"x\n"}), "not a plain ASCII path")
+
+
+@pytest.mark.parametrize(
+    "segment", [".AXIOM", ".axiom.", ".axiom. ", "\uff0eaxiom", ".\uff41xiom"]
+)
+def test_signing_owned_folds_every_alias(segment):
+    assert rra._is_signing_owned(f"us/{segment}/x.json")
+    assert not rra._is_signing_owned(INDEX_PATH)
+
+
+@pytest.mark.parametrize(
+    "rulespec_path",
+    [
+        "us/.AXIOM/foo/x.yaml",
+        "us/.axiom/foo/x.yaml",
+        "us/a./b/x.yaml",
+        "us/\u00e4/b/x.yaml",
+    ],
+)
+def test_selector_refuses_folded_or_non_plain_primary(rulespec_path):
+    with pytest.raises(AdmissionError):
+        ReplacementSelector("us", 7, HEAD, "us/x", rulespec_path, "b")
+
+
+# --- Case collisions -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "us-az/policies/des/faa5/example/Block.yaml",
+        "us-az/policies/des/faa5/example/BLOCK.test.yaml",
+        "us-az/policies/des/faa5/Example/other.yaml",
+        "US-AZ/readme.md",
+        "us-az/policies/des/faa5/example/block.yaml./x",
+    ],
+)
+def test_case_collision_with_the_primary_or_its_directories(on, path):
+    refused(make_api(extra_both={path: b"x\n"}), "collides with")
+
+
+def test_case_collision_only_at_the_head_is_refused(on):
+    api = make_api(extra_head={"us-az/policies/des/faa5/example/Block.yaml": b"x"})
+    with pytest.raises(AdmissionError, match="collides with|not a plain|outside"):
+        admit(api)
+
+
+def test_owner_case_variant_alone_is_refused(on):
+    variant = CANONICAL.replace("example/block.json", "example/Block.json")
+    with pytest.raises(AdmissionError, match="case variant"):
+        predecessor_owner(
+            Reads(make_api(owners={variant: encode(manual_v1())})),
+            SELECTOR.repository,
+            BASE,
+            PATH,
+        )
+
+
+def test_owner_and_its_case_variant_are_two_owners(on):
+    variant = CANONICAL.replace("us-az/", "US-AZ/", 1)
+    owners = {CANONICAL: encode(manual_v1()), variant: encode(manual_v1())}
+    refused(make_api(owners=owners), "has 2 owner manifests")
+
+
+def test_case_collision_with_an_owner_directory(on):
+    refused(
+        make_api(extra_both={".axiom/Encoding-Manifests/x.json": b"{}"}),
+        "collides with",
+    )
+
+
+def test_unrelated_paths_do_not_collide(on):
+    assert admit(make_api(extra_both={"us-az/policies/other/Block.yaml": b"x"}))
+
+
+def test_owner_lookup_alone_refuses_a_directory_collision(on):
+    api = make_api(extra_both={".axiom/Encoding-Manifests/x.json": b"{}"})
+    with pytest.raises(AdmissionError, match="collides with"):
+        predecessor_owner(Reads(api), SELECTOR.repository, BASE, PATH)
+
+
+def test_head_only_owner_directory_collision_is_refused(on):
+    """The base is clean; the head adds a folded alias of an owner directory."""
+    api = make_api()
+    alias = ".axiom/encoding-manifests/US-AZ/x.json"
+    api[ROOT + f"/git/trees/{HEAD}?recursive=1"]["tree"].append(entry(alias, b"{}"))
+    for item in change_set(api):
+        item.append({"filename": alias, "status": "added"})
+    api[PR]["changed_files"] += 1
+    refused(api, "written by the signing run")

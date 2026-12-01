@@ -23,10 +23,11 @@ import binascii
 import hashlib
 import json
 import re
+import unicodedata
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import Callable, Final, Mapping
+from typing import Callable, Final, Iterable, Mapping
 
 from .legacy_replacement import (
     LEGACY_GENERATED_BACKENDS,
@@ -74,8 +75,15 @@ V5_SIGNATURE_ALGORITHM: Final = "ed25519-domain-v1"
 # or reads it. It is named so the refusal says what it is.
 DETERMINISTIC_REPAIR_RUNNER: Final = "deterministic-repair"
 
+# Read through the Git blob API (base64, up to 100 MB), not the contents API,
+# which omits the content of a file over 1 MB.
 MAX_MODULE_BYTES: Final = 10 * 1024 * 1024
 MAX_MANIFEST_BYTES: Final = 4 * 1024 * 1024
+
+LAYOUT_CANONICAL: Final = "canonical"
+LAYOUT_JURISDICTION: Final = "jurisdiction"
+LAYOUT_HISTORICAL_ROOT: Final = "historical-root"
+LAYOUTS: Final = (LAYOUT_CANONICAL, LAYOUT_JURISDICTION, LAYOUT_HISTORICAL_ROOT)
 
 _SHA1 = re.compile(r"[0-9a-f]{40}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -85,6 +93,27 @@ _PATH = re.compile(r"[A-Za-z0-9._/-]+")
 def _require_enabled() -> None:
     if REVIEWED_REPLACEMENT_ENABLED is not True:
         raise AdmissionError(SWITCHED_OFF)
+
+
+def _fold_segment(segment: str) -> str:
+    """One path segment as a case-insensitive, normalising filesystem sees it."""
+    return unicodedata.normalize("NFKC", segment).casefold().rstrip(". ")
+
+
+def _fold(path: str) -> str:
+    return "/".join(_fold_segment(part) for part in path.split("/"))
+
+
+def _plain_path(path: str) -> bool:
+    """ASCII, the selector character set, and no segment ending in a dot.
+
+    Such a path folds only by case, so ``_fold`` decides every alias of it.
+    """
+    return (
+        _safe_path(path)
+        and path.isascii()
+        and not any(part.endswith(".") for part in path.split("/"))
+    )
 
 
 def _safe_path(value: object) -> bool:
@@ -133,6 +162,10 @@ class ReplacementSelector:
             ".test.yaml"
         ):
             raise AdmissionError("candidate must name a primary YAML")
+        if not _plain_path(self.rulespec_path) or any(
+            _fold_segment(part) == ".axiom" for part in self.rulespec_path.split("/")
+        ):
+            raise AdmissionError("candidate primary is not a plain module path")
 
     @property
     def repository(self) -> str:
@@ -147,9 +180,36 @@ class ReplacementSelector:
 
 
 def _is_signing_owned(path: str) -> bool:
-    """A manifest, receipt or other ``.axiom`` path that only signing writes."""
-    parts = path.split("/")
-    return ".axiom" in parts and path != INDEX_PATH
+    """A manifest, receipt or other ``.axiom`` path that only signing writes.
+
+    Any segment that folds to ``.axiom`` (``.AXIOM``, ``.axiom.``, a
+    compatibility form) counts; only the exact canonical index is exempt.
+    """
+    return path != INDEX_PATH and any(
+        _fold_segment(part) == ".axiom" for part in path.split("/")
+    )
+
+
+def _case_collision_issue(admitted: Iterable[str], *trees: dict) -> str | None:
+    """A tree path that folds to an admitted path or one of its directories.
+
+    Two such Git paths cannot stay distinct on a case-insensitive or
+    normalising checkout, so the bytes that were bound may not be the bytes a
+    checkout holds.
+    """
+    folded: dict[str, str] = {}
+    for path in admitted:
+        parts = path.split("/")
+        for end in range(1, len(parts) + 1):
+            prefix = "/".join(parts[:end])
+            folded[_fold(prefix)] = prefix
+    for tree in trees:
+        for entry in tree["tree"]:
+            path = entry["path"]
+            exact = folded.get(_fold(path))
+            if exact is not None and exact != path:
+                return f"{path} collides with {exact} under case folding"
+    return None
 
 
 def replacement_scope_issue(
@@ -184,6 +244,12 @@ def replacement_scope_issue(
             return "candidate PR lists an invalid or duplicate changed file"
         status[path] = item.get("status")
     for path in sorted(status):
+        if not _plain_path(path):
+            return (
+                f"candidate PR changes {path!r}, which is not a plain ASCII path "
+                "without a trailing-dot segment"
+            )
+    for path in sorted(status):
         if status[path] not in {"added", "modified"}:
             return (
                 f"candidate PR {status[path]!s} {path}; a replacement removes "
@@ -196,6 +262,9 @@ def replacement_scope_issue(
                 ".axiom paths are written by the signing run, not the candidate"
             )
     primary, companion = selector.rulespec_path, selector.companion
+    collision = _case_collision_issue((primary, companion), base_tree, head_tree)
+    if collision is not None:
+        return collision
     for path in sorted(status):
         if path not in {primary, companion, INDEX_PATH}:
             return (
@@ -251,31 +320,33 @@ def _read_blob(
     *,
     max_bytes: int,
 ) -> bytes:
-    """The exact bytes of one tree entry, bound to its Git blob id."""
-    if entry.get("type") != "blob" or entry.get("mode") != "100644":
-        raise AdmissionError(f"{path} at {ref[:12]} is not a regular 100644 blob")
-    blob = _object(
-        fetch(f"{root}/contents/{urllib.parse.quote(path, safe='/')}?ref={ref}"),
-        "file content",
-    )
+    """The exact bytes of one tree entry, read by its Git blob id.
+
+    The Git blob API serves any size up to 100 MB as base64 (the contents API
+    omits the content over 1 MB). The size is checked against the bound
+    before decoding, and the bytes must hash to the blob id.
+    """
+    sha = entry.get("sha")
     if (
-        blob.get("type") != "file"
-        or blob.get("path") != path
-        or blob.get("encoding") != "base64"
-        or blob.get("sha") != entry.get("sha")
+        entry.get("type") != "blob"
+        or entry.get("mode") != "100644"
+        or not isinstance(sha, str)
+        or not _SHA1.fullmatch(sha)
     ):
-        raise AdmissionError(
-            f"{path} at {ref[:12]} is not the regular file of its tree"
-        )
+        raise AdmissionError(f"{path} at {ref[:12]} is not a regular 100644 blob")
+    blob = _object(fetch(f"{root}/git/blobs/{sha}"), "Git blob")
+    size = blob.get("size")
+    if blob.get("sha") != sha or blob.get("encoding") != "base64":
+        raise AdmissionError(f"{path} at {ref[:12]} is not the blob of its tree")
+    if type(size) is not int or size < 0 or size > max_bytes:
+        raise AdmissionError(f"{path} content size differs or exceeds its bound")
     try:
         raw = base64.b64decode("".join(blob["content"].splitlines()), validate=True)
     except (KeyError, TypeError, AttributeError, binascii.Error, ValueError) as exc:
         raise AdmissionError(f"{path} content encoding is invalid") from exc
-    if len(raw) != blob.get("size") or len(raw) > max_bytes:
+    if len(raw) != size:
         raise AdmissionError(f"{path} content size differs or exceeds its bound")
-    # Stronger than the new-module lane: the bytes must hash to the tree's
-    # blob id, so the content response cannot substitute other bytes.
-    if _git_blob_sha(raw) != entry.get("sha"):
+    if _git_blob_sha(raw) != sha:
         raise AdmissionError(f"{path} content does not hash to its Git blob")
     return raw
 
@@ -321,8 +392,11 @@ def predecessor_owner(
     """The one owner manifest of ``primary`` in the base tree, or refuse.
 
     Exactly one of the three layouts must be present (as any tree entry, as
-    ``git ls-tree`` sees it); zero or several refuse. The owner must be a
-    regular 100644 blob. Returns its path, blob id, sha256, size and bytes.
+    ``git ls-tree`` sees it); zero or several refuse. A tree path that folds
+    to a layout path counts as present too, and refuses unless it is that
+    exact path; no tree path may fold to one of the owner's directories. The
+    owner must be a regular 100644 blob. Returns its path, layout, blob id,
+    sha256, size and bytes.
     """
     _require_enabled()
     if not re.fullmatch(r"TheAxiomFoundation/rulespec-[a-z]{2}", repository):
@@ -337,18 +411,25 @@ def predecessor_owner(
     _leaf_entries(base_tree)  # complete, well formed, no duplicate paths
     entries = {entry["path"]: entry for entry in base_tree["tree"]}
     candidates = _owner_manifest_candidates(primary)
-    present = [path for path in candidates if path in entries]
+    folded = {_fold(path) for path in candidates}
+    present = sorted(path for path in entries if _fold(path) in folded)
     if len(present) != 1:
         raise AdmissionError(
             f"{primary} has {len(present)} owner manifests on main "
             f"({', '.join(present) or 'none'}); a replacement needs exactly one"
         )
     path = present[0]
+    if path not in candidates:
+        raise AdmissionError(f"{path} is a case variant of an owner manifest path")
+    collision = _case_collision_issue((path,), base_tree)
+    if collision is not None:
+        raise AdmissionError(collision)
     raw = _read_blob(
         fetch, root, path, base_commit, entries[path], max_bytes=MAX_MANIFEST_BYTES
     )
     return {
         "path": path,
+        "layout": LAYOUTS[candidates.index(path)],
         "blob_sha": entries[path]["sha"],
         "sha256": hashlib.sha256(raw).hexdigest(),
         "size": len(raw),
@@ -375,10 +456,77 @@ def _v1_label(payload: Mapping[str, object]) -> str | None:
     return None
 
 
-def _v5_issues(
+def _layout_binding_issue(
     payload: Mapping[str, object],
     *,
     expected_files: Mapping[str, str],
+    layout: str,
+    primary: str,
+) -> str | None:
+    """Whether ``applied_files``, read for the owner's layout, binds the old bytes.
+
+    As the existing readers resolve them (``content_merge_guard._manifest_area``
+    and the verified loader's root prefix): an entry of a manifest under the
+    repository root ``.axiom`` (canonical and historical-root layouts) is a
+    repository path; an entry of a manifest under ``<jurisdiction>/.axiom``
+    is relative to that jurisdiction. The resolved map must equal
+    ``expected_files`` exactly.
+    """
+    if layout not in LAYOUTS:
+        raise AdmissionError("unknown owner manifest layout")
+    prefix = primary.split("/", 1)[0] + "/" if layout == LAYOUT_JURISDICTION else ""
+    entries = payload.get("applied_files")
+    if not isinstance(entries, list):
+        return "applied_files is malformed"
+    resolved: dict[str, str] = {}
+    for index, entry in enumerate(entries):
+        if (
+            not isinstance(entry, dict)
+            or set(entry) != {"path", "sha256"}
+            or not isinstance(entry.get("path"), str)
+            or not isinstance(entry.get("sha256"), str)
+            or not _SHA256.fullmatch(entry["sha256"])
+            or prefix + entry["path"] in resolved
+        ):
+            return f"applied_files[{index}] is malformed"
+        resolved[prefix + entry["path"]] = entry["sha256"]
+    if resolved != dict(expected_files):
+        return (
+            f"applied_files read for the {layout} layout do not bind the exact "
+            "old primary/test bytes"
+        )
+    return None
+
+
+def _strict_json(raw: bytes) -> object:
+    """Parse JSON, refusing duplicate keys and non-finite numbers."""
+
+    def pairs(items: list[tuple[str, object]]) -> dict:
+        keys = [key for key, _ in items]
+        if len(set(keys)) != len(keys):
+            raise ValueError("duplicate JSON key")
+        return dict(items)
+
+    def constant(name: str) -> object:
+        raise ValueError(f"non-finite JSON number {name}")
+
+    def number(text: str) -> float:
+        value = float(text)
+        if value in (float("inf"), float("-inf")):
+            raise ValueError("non-finite JSON number")
+        return value
+
+    return json.loads(
+        raw.decode("utf-8"),
+        object_pairs_hook=pairs,
+        parse_constant=constant,
+        parse_float=number,
+    )
+
+
+def _v5_issues(
+    payload: Mapping[str, object],
+    *,
     expected_citation: str,
 ) -> list[str]:
     """What a pure reader can check of a v5 manifest without the trust root."""
@@ -409,25 +557,6 @@ def _v5_issues(
         refusals.append("v5 manifest names no tool")
     if payload.get("citation") != expected_citation:
         refusals.append("v5 manifest citation differs from the replacement citation")
-    actual: dict[str, str] = {}
-    entries = payload.get("applied_files")
-    if not isinstance(entries, list):
-        refusals.append("v5 applied_files is malformed")
-    else:
-        for index, entry in enumerate(entries):
-            if (
-                not isinstance(entry, dict)
-                or set(entry) != {"path", "sha256"}
-                or not isinstance(entry.get("path"), str)
-                or not isinstance(entry.get("sha256"), str)
-                or not _SHA256.fullmatch(entry["sha256"])
-                or entry["path"] in actual
-            ):
-                refusals.append(f"v5 applied_files[{index}] is malformed")
-                continue
-            actual[entry["path"]] = entry["sha256"]
-    if actual != dict(expected_files):
-        refusals.append("v5 manifest does not bind the exact old primary/test bytes")
     return refusals
 
 
@@ -437,11 +566,16 @@ def classify_predecessor(
     expected_files: Mapping[str, str],
     primary: str,
     citation: str,
+    layout: str,
 ) -> dict:
     """Classify the owner manifest bytes of an in-place replacement.
 
     ``expected_files`` maps the checkout-relative primary and companion paths
-    that exist on the base to their sha256. Classes:
+    that exist on the base to their sha256. ``layout`` is where the owner was
+    found (``LAYOUTS``); every class must also bind those bytes with its
+    ``applied_files`` read for that layout (``_layout_binding_issue``). The
+    bytes must be strict JSON: a duplicate key or a non-finite number refuses
+    (older readers accept both; a signing gate does not). Classes:
 
     - ``v5-signed``: ``applied-rulespec/v5`` with a well-formed ed25519
       signature object, the replacement citation and the exact old bytes.
@@ -456,6 +590,8 @@ def classify_predecessor(
       a v1 manifest whose class refuses it.
     """
     _require_enabled()
+    if layout not in LAYOUTS:
+        raise AdmissionError("unknown owner manifest layout")
 
     def result(label: str, reasons: list[str], payload: object) -> dict:
         fields = payload if isinstance(payload, dict) else {}
@@ -470,19 +606,26 @@ def classify_predecessor(
         }
 
     try:
-        payload = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
-        return result(CLASS_UNSUPPORTED, ["owner manifest is not UTF-8 JSON"], None)
+        payload = _strict_json(raw)
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+        return result(
+            CLASS_UNSUPPORTED, [f"owner manifest is not strict UTF-8 JSON: {exc}"], None
+        )
     if not isinstance(payload, dict):
         return result(
             CLASS_UNSUPPORTED, ["owner manifest is not a JSON object"], payload
         )
     schema = payload.get("schema_version")
     if schema == V5_SCHEMA:
-        issues = _v5_issues(
-            payload, expected_files=expected_files, expected_citation=citation
+        refusals = _v5_issues(payload, expected_citation=citation)
+        binding = _layout_binding_issue(
+            payload, expected_files=expected_files, layout=layout, primary=primary
         )
-        return result(CLASS_UNSUPPORTED if issues else CLASS_V5_SIGNED, issues, payload)
+        if binding is not None:
+            refusals.append(f"v5 {binding}")
+        return result(
+            CLASS_UNSUPPORTED if refusals else CLASS_V5_SIGNED, refusals, payload
+        )
     if schema == V6_SCHEMA:
         return result(
             CLASS_UNSUPPORTED,
@@ -512,10 +655,14 @@ def classify_predecessor(
         allow_unmarked_manual_exception=True,
         allow_in_place_module_citation=True,
     )
-    if issues:
-        return result(
-            CLASS_UNSUPPORTED, [f"{label} shape refused: {i}" for i in issues], payload
-        )
+    reasons = [f"{label} shape refused: {issue}" for issue in issues]
+    binding = _layout_binding_issue(
+        payload, expected_files=expected_files, layout=layout, primary=primary
+    )
+    if binding is not None:
+        reasons.append(f"{label} {binding}")
+    if reasons:
+        return result(CLASS_UNSUPPORTED, reasons, payload)
     return result(label, [], payload)
 
 
@@ -685,11 +832,15 @@ def verify_replacement_candidate(
     owner = predecessor_owner(
         fetch, selector.repository, base, primary, base_tree=base_tree
     )
+    collision = _case_collision_issue((owner["path"],), head_tree)
+    if collision is not None:
+        raise AdmissionError(collision)
     verdict = classify_predecessor(
         owner["raw"],
         expected_files=expected_files,
         primary=primary,
         citation=selector.citation,
+        layout=owner["layout"],
     )
     if verdict["class"] == CLASS_UNSUPPORTED:
         raise AdmissionError(
