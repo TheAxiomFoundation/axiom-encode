@@ -1003,3 +1003,29 @@ def test_unprotected_change_reaches_the_persistent_checks(
     assert any(expected in i for i in _public_guard(case, changed, merged))
     monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", False)
     assert _public_guard(case, changed, merged) == []
+
+
+def test_co_scoped_module_elsewhere_is_not_foreign():
+    closure = [
+        {
+            "path": "us/statutes/7/2015/f.yaml",
+            "kind": "co-scoped",
+            "jurisdiction": "us",
+        },
+        {"path": "us/statutes/7/2015/g.yaml", "kind": "importer", "jurisdiction": "us"},
+    ]
+    assert receipt.foreign_dependents(PRIMARY, closure) == [
+        "us/statutes/7/2015/g.yaml (importer, us)"
+    ]
+
+
+def test_program_transformation_names_are_taken(tmp_path):
+    case = Replacement(
+        tmp_path,
+        "no-owner",
+        {
+            PROGRAM: b"program: us-az/p\ntransformations:\n  - name: x\n    formula: '1'\n"
+            b"scope:\n  state:\n    - policies/des/faa5/expanded\n"
+        },
+    )
+    assert receipt.co_scope_names(case.repo, PRIMARY) == {"x": {PROGRAM}}

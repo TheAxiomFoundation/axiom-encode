@@ -1011,3 +1011,17 @@ def test_base_with_an_unsafe_entry_is_not_materialized(tmp_path, entry):
         is None
     )
     assert (tmp_path / "base" / PRIMARY).read_bytes() == run.blob(run.base, PRIMARY)
+
+
+def test_canonical_position_holding_another_module_refuses(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "verified-v5")
+    run.record = json.loads(json.dumps(run.record))
+    predecessor = run.record["predecessor"]
+    owner = predecessor["owners"].pop()
+    predecessor["ignored_at_position"] = [
+        {key: owner[key] for key in ("path", "layout", "blob_sha", "sha256", "size")}
+        | {"coverage": "unrelated"}
+    ]
+    with pytest.raises(ValueError, match="canonical owner position holds"):
+        run.run(monkeypatch)
+    run.assert_untouched()
