@@ -812,3 +812,32 @@ def test_receipt_manifest_must_be_strict_json(tmp_path, switch_on, prefix):
     assert any("is not strict JSON" in i for i in case.guard())
     with pytest.raises(ValueError):
         receipt.strict_loads(case.read(CANONICAL))
+
+
+def test_loader_refuses_a_duplicate_key_only_when_switched_on(tmp_path, monkeypatch):
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", True)
+    case = Replacement(tmp_path, "v1-manual")
+    raw = owner_bytes(case.payload())
+    case.install(case.payload())
+    case.write(CANONICAL, b'{"reviewed_replacement": NaN, ' + raw.lstrip()[1:])
+
+    from unittest.mock import MagicMock
+
+    monkeypatch.setattr(cli, "load_rulespec_toolchain", MagicMock())
+
+    def load():
+        _payload, _prefix, _digest, issues = (
+            cli._load_verified_applied_encoding_manifest_payload(
+                case.repo,
+                CANONICAL,
+                signing_broker=TEST_APPLY_SIGNING_BROKER,
+                expected_waiver_set_sha256="c" * 64,
+                expected_encoder_identity={},
+                local_corpus_release=object(),
+            )
+        )
+        return [str(issue) for issue in issues]
+
+    assert any("is not strict JSON" in issue for issue in load())
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", False)
+    assert not any("is not strict JSON" in issue for issue in load())

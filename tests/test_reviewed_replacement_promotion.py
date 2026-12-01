@@ -948,3 +948,34 @@ def test_overlay_validation_reads_both_baselines_through_the_helper():
     )
     assert "baseline_root=dependent_baseline_root" in source
     assert "policy_repo_path=dependent_baseline_root" in source
+
+
+@pytest.mark.parametrize("entry", ["symlink", "gitlink"])
+def test_base_with_an_unsafe_entry_is_not_materialized(tmp_path, entry):
+    run = Writer(tmp_path, "no-owner")
+    if entry == "symlink":
+        (run.repo / "us/link.yaml").symlink_to("statutes/7/2015/f.yaml")
+        git(run.repo, "add", "us/link.yaml")
+        git(run.repo, "commit", "-q", "-m", "unsafe entry")
+    else:
+        git(
+            run.repo,
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            f"160000,{run.base},us/vendored",
+        )
+        git(run.repo, "commit", "-q", "-m", "unsafe entry")
+    commit = git(run.repo, "rev-parse", "HEAD")
+    with pytest.raises(ValueError, match="not a regular file"):
+        cli._materialize_reviewed_replacement_base(
+            run.repo, commit, tmp_path / "materialized"
+        )
+    # Outside the selected roots an unsafe entry is skipped, not written.
+    assert (
+        cli._materialize_reviewed_replacement_base(
+            run.repo, run.base, tmp_path / "base"
+        )
+        is None
+    )
+    assert (tmp_path / "base" / PRIMARY).read_bytes() == run.blob(run.base, PRIMARY)
