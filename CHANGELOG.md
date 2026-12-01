@@ -1,3 +1,33 @@
+## 0.2.2409
+
+- Select own-section modules for a CFR unit that cites a paragraph of this section (#2399)
+- Read reference title dashes, ordinal ranges and article list items as prose, not arithmetic (#2379)
+
+## 0.2.2408
+
+- Say what to change for an unread deferral branch, a plain-scalar formula, and an unwitnessed clamp (#2391)
+
+## 0.2.2407
+
+- Sync finished local batch run folders to ops telemetry (#2393)
+- Keep a month test period that starts on the effective date (#2377)
+- List the directory's existing rule names in the encoder prompt (#2375)
+
+## 0.2.2406
+
+- Keep the title number of a CFR section-sign citation out of numeric recall (#2382)
+- Make AGENTS.md the one copy of the agent instructions (#2385)
+
+## 0.2.2405
+
+- Resolve flat Federal Register Roman proof ancestry (#2365)
+- Refuse Python startup carriers the signing supervisor missed (#2370)
+- Record Max's acceptance of the sign-first promotion order (#2373)
+
+## 0.2.2404
+
+- Let a promotion dispatch require a published, hash-bound review record of every unit (switched off, #2319) (#2362)
+
 ## 0.2.2403
 
 - Sign from the newest versioned main commit while a version bump is pending (#2333)

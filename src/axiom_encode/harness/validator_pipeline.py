@@ -615,8 +615,65 @@ def _safe_load_unique_keys(content: str) -> Any:
     return yaml.load(content, Loader=_UniqueKeySafeLoader)
 
 
+_YAML_PLAIN_FORMULA_LINE = re.compile(
+    r"\s*(?:-\s+)?formula:[ \t]+(?P<value>(?![|>'\"&!*\[{#])\S.*)"
+)
+
+
+def _yaml_plain_scalar_colon_hint(exc: BaseException) -> str:
+    """Return fix text for PyYAML's "mapping values are not allowed here".
+
+    The parser reports that problem at a `:` it cannot read as a mapping
+    value; the usual cause in a generated artifact is a plain (unquoted)
+    scalar that holds `: `, such as an Axiom `if ...: ... else: ...` formula
+    on the `formula:` line. The hint names the `formula:` line only when the
+    parser's mark lies inside a plain value that starts on that line after
+    `formula:`; a mark at the `formula:` key itself is an indentation error
+    and gets the conditional text. The hint adds text after the parser
+    message and reads nothing but the parser's own mark.
+    """
+
+    if getattr(exc, "problem", None) != "mapping values are not allowed here":
+        return ""
+    mark = getattr(exc, "problem_mark", None)
+    buffer = getattr(mark, "buffer", None)
+    pointer = getattr(mark, "pointer", None)
+    line_number = getattr(mark, "line", None)
+    column = getattr(mark, "column", None)
+    if (
+        isinstance(buffer, str)
+        and isinstance(pointer, int)
+        and isinstance(line_number, int)
+        and isinstance(column, int)
+        and 0 <= column <= pointer <= len(buffer)
+    ):
+        line_start = pointer - column
+        # PyYAML ends a line at any of these characters.
+        line_end = len(buffer)
+        for position in range(pointer, len(buffer)):
+            if buffer[position] in "\0\r\n\x85\u2028\u2029":
+                line_end = position
+                break
+        formula = _YAML_PLAIN_FORMULA_LINE.match(buffer[line_start:line_end])
+        if formula is not None and column > formula.start("value"):
+            return (
+                f"\nFix: line {line_number + 1} writes a formula as a plain YAML "
+                "scalar, and YAML reads the `: ` inside it as a nested mapping. "
+                "Write the formula as a block scalar: `formula: |-` and the whole "
+                "expression on the next line, indented deeper than `formula:`. Do "
+                "the same for every formula that holds `if ...: ... else: ...`."
+            )
+    return (
+        "\nFix: if the value on that line holds `: `, YAML reads it as a nested "
+        "mapping. Write a formula as a block scalar (`formula: |-` and the "
+        "expression on the next, deeper-indented line), and put any other value "
+        "that holds `: ` in quotes. If the line holds no such value, "
+        "correct its indentation."
+    )
+
+
 def _yaml_parse_issue(path: Path, exc: BaseException) -> str:
-    return f"{path.name} YAML parse failed: {exc}"
+    return f"{path.name} YAML parse failed: {exc}{_yaml_plain_scalar_colon_hint(exc)}"
 
 
 _LOCAL_REVIEWER_SYSTEM_PATH: tuple[str, ...] = (
@@ -627,6 +684,25 @@ _LOCAL_REVIEWER_SYSTEM_PATH: tuple[str, ...] = (
 )
 _LOCAL_REVIEWER_CONFIG_DIR_NAMES: tuple[str, ...] = ("CODEX_HOME", "CLAUDE_CONFIG_DIR")
 _REVIEWER_UNAVAILABLE = "reviewer_unavailable"
+# The text forms of a generalist reviewer issue. The issue list of a review
+# is text only; these two functions are the one place that writes its marks,
+# and ``candidate_review_record.parse_issue_text`` reads exactly them back.
+NON_BLOCKING_ISSUE_PREFIX = "[non-blocking] "
+REVIEW_CALLS_DETAIL = "review_calls"
+
+
+def non_blocking_issue_text(issue: str) -> str:
+    """Mark one issue as non-blocking. A blocking issue carries no mark."""
+
+    return f"{NON_BLOCKING_ISSUE_PREFIX}{issue}"
+
+
+def review_call_issue_text(index: int, total: int, issue: str) -> str:
+    """Name the call of a chunked review that reported ``issue``."""
+
+    return f"[review call {index} of {total}] {issue}"
+
+
 # The reviewer CLI one thread last started, as (backend, model). A review
 # record names its reviewer from this; nothing reads it to decide a verdict.
 _REVIEWER_CLI_STARTED = threading.local()
@@ -44212,7 +44288,7 @@ Output ONLY valid JSON:
 
                 issues = list(blocking_issues)
                 issues.extend(
-                    f"[non-blocking] {issue}" for issue in non_blocking_issues
+                    non_blocking_issue_text(issue) for issue in non_blocking_issues
                 )
             else:
                 passed = bool(data.get("passed", score >= 7.0))
@@ -44327,9 +44403,25 @@ Output ONLY valid JSON:
         number = f"review call {calls_made} of {len(prompts)}"
         duration = int((time.time() - start) * 1000)
         issues = [
-            f"[review call {index} of {len(prompts)}] {issue}"
+            review_call_issue_text(index, len(prompts), issue)
             for index, result in enumerate(results, start=1)
             for issue in result.issues
+        ]
+        # One entry per call that was made, in order: what a review record
+        # keeps about each call. ``prompt_sha256`` is the digest of the exact
+        # prompt of that call, so of everything the call was shown.
+        review_calls = [
+            {
+                "index": index,
+                "total": len(prompts),
+                "passed": result.passed is True and result.score is not None,
+                "score": result.score,
+                "prompt_sha256": call_sha256,
+                "error": result.error,
+            }
+            for index, (result, call_sha256) in enumerate(
+                zip(results, prompt_sha256s), start=1
+            )
         ]
         if stopped is not None and stopped.score is None:
             # No readable verdict for one chunk: never a pass, and not a
@@ -44340,9 +44432,10 @@ Output ONLY valid JSON:
                 score=None,
                 issues=issues,
                 duration_ms=duration,
-                raw_output=stopped.raw_output,
+                raw_output="\n".join(result.raw_output or "" for result in results),
                 error=f"{number}: {stopped.error or 'no verdict'}",
                 prompt_sha256=prompt_sha256,
+                details={REVIEW_CALLS_DETAIL: review_calls},
             )
 
         whole = stopped is None and calls_made == len(prompts)
@@ -44368,7 +44461,10 @@ Output ONLY valid JSON:
             duration_ms=duration,
             raw_output="\n".join(result.raw_output or "" for result in results),
             prompt_sha256=prompt_sha256,
-            details={"review_evidence": review_evidence},
+            details={
+                "review_evidence": review_evidence,
+                REVIEW_CALLS_DETAIL: review_calls,
+            },
         )
 
     def _required_policyengine_runtime(self) -> PolicyEngineRuntime:

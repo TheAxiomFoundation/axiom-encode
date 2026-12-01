@@ -225,6 +225,7 @@ from .validator_pipeline import (
     _numeric_profile_for_citation_path,
     _parse_rulespec_target,
     _resolve_rulespec_target_file,
+    _rulespec_rule_names_from_file,
     _source_text_looks_like_table,
     build_existing_target_oracle_contract,
     evaluate_numeric_grounding_values_scoped,
@@ -1190,6 +1191,14 @@ def _eval_context_file_manifest_payload(item: EvalContextFile) -> dict[str, obje
     return payload
 
 
+@dataclass(frozen=True)
+class SiblingModuleRuleNames:
+    """Rule names that one other module in the target's directory defines."""
+
+    import_path: str
+    names: tuple[str, ...]
+
+
 @dataclass
 class EvalWorkspace:
     """Prepared workspace bundle for an eval run."""
@@ -1206,6 +1215,7 @@ class EvalWorkspace:
     context_files: list[EvalContextFile] = field(default_factory=list)
     review_findings_files: list[EvalContextFile] = field(default_factory=list)
     policy_prefix: str | None = None
+    sibling_module_rule_names: tuple[SiblingModuleRuleNames, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -7361,7 +7371,11 @@ def prepare_eval_workspace(
         if companion_item is not None:
             context_files.append(companion_item)
 
+    sibling_module_rule_names: tuple[SiblingModuleRuleNames, ...] = ()
     if mode == "repo-augmented":
+        sibling_module_rule_names = _same_directory_sibling_rule_names(
+            target_rel, context_corpus_root
+        )
         selected = _auto_select_context_files(citation, context_corpus_root)
         selected.extend(
             _select_child_fragment_context_files(citation, context_corpus_root)
@@ -7390,6 +7404,8 @@ def prepare_eval_workspace(
                 _reject_composition_spec_eval_context(path)
                 selected.append(path)
                 explicit_context_paths.add(path)
+        # The cited-section selection keeps its base, so a unit gets the same
+        # cited modules as before; the own-section modules come after it.
         cited_cfr_modules = _select_cited_cfr_section_context_files(
             citation,
             source_text,
@@ -7398,14 +7414,23 @@ def prepare_eval_workspace(
             target_rel=target_rel,
             explicit_context_paths=explicit_context_paths,
         )
+        own_section_modules = _select_own_cfr_section_context_files(
+            citation,
+            source_text,
+            context_corpus_root,
+            base_selected=[*selected, *cited_cfr_modules],
+            target_rel=target_rel,
+            explicit_context_paths=explicit_context_paths,
+        )
         cited_cfr_tests = _cited_cfr_context_added_tests(
             context_corpus_root,
             base_selected=selected,
-            cited_modules=cited_cfr_modules,
+            cited_modules=[*cited_cfr_modules, *own_section_modules],
             target_rel=target_rel,
             explicit_context_paths=explicit_context_paths,
         )
         selected.extend(cited_cfr_modules)
+        selected.extend(own_section_modules)
 
         expanded_context = [
             (path, kind)
@@ -7490,6 +7515,7 @@ def prepare_eval_workspace(
         context_files=context_files,
         review_findings_files=review_findings_files,
         policy_prefix=jurisdiction_prefix(context_corpus_root),
+        sibling_module_rule_names=sibling_module_rule_names,
     )
 
 
@@ -8142,6 +8168,100 @@ def _materialize_resolved_canonical_concept_companion_test(
     )
 
 
+_SIBLING_RULE_NAME_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_SIBLING_IMPORT_PATH_PATTERN = re.compile(r"[A-Za-z0-9_.:/-]+")
+
+
+def _natural_file_name_key(name: str) -> tuple[tuple[int, int, str], ...]:
+    """Order `block-2` before `block-10`: ASCII digit runs compare as numbers."""
+    return tuple(
+        (0, int(part), "") if part.isascii() and part.isdigit() else (1, 0, part)
+        for part in re.split(r"([0-9]+)", name)
+        if part
+    )
+
+
+def _same_directory_sibling_rule_names(
+    target_rel: Path | None,
+    policy_root: Path,
+) -> tuple[SiblingModuleRuleNames, ...]:
+    """List the rule names that other modules in the target's directory define.
+
+    The scope and the name set are those of the validator's sibling rule name
+    collision check (``find_sibling_rule_name_collision_issues``): every other
+    non-test module in the target's directory of this checkout, and every
+    named entry under its ``rules``. Three things are left out: a symlinked
+    module, and, because their text goes into a prompt, a name that is not a
+    plain identifier and a module whose import path has other characters than
+    a path has. The list
+    is advice for the prompt. The validator stays the gate, so an unreadable
+    directory gives an empty list.
+
+    The modules are in order of distance from the target in the natural order
+    of the file names (`block-4` and `block-6` come first for `block-5`), so
+    a bounded list keeps the neighbouring units of the document.
+    """
+    if target_rel is None:
+        return ()
+    target_path = policy_root / target_rel
+    try:
+        target_parent = validate_rulespec_context_directory(
+            target_path.parent,
+            policy_root,
+        )
+    except UnsafeRulespecContextPath:
+        return ()
+    if target_parent is None:
+        return ()
+
+    target_key = _natural_file_name_key(target_path.name)
+    modules = sorted(
+        (
+            sibling
+            for sibling in target_parent.glob("*.yaml")
+            if not sibling.name.endswith(".test.yaml")
+            and sibling.name != target_path.name
+        ),
+        key=lambda sibling: (_natural_file_name_key(sibling.name), sibling.name),
+    )
+    before = sum(
+        1 for sibling in modules if _natural_file_name_key(sibling.name) < target_key
+    )
+    # Position `before` is where the target stands among its siblings.
+    by_distance = sorted(
+        enumerate(modules),
+        key=lambda item: (
+            before - item[0] if item[0] < before else item[0] - before + 1,
+            item[0],
+        ),
+    )
+
+    inventory: list[SiblingModuleRuleNames] = []
+    for _position, sibling in by_distance:
+        if sibling.is_symlink() or not sibling.is_file():
+            continue
+        names = tuple(
+            sorted(
+                name
+                for name in _rulespec_rule_names_from_file(sibling)
+                if _SIBLING_RULE_NAME_PATTERN.fullmatch(name)
+            )
+        )
+        if not names:
+            continue
+        try:
+            import_path = _context_import_target(
+                sibling,
+                _context_import_relative_target(sibling, policy_root),
+            )
+        except UnsafeRulespecContextPath:
+            continue
+        if not _SIBLING_IMPORT_PATH_PATTERN.fullmatch(import_path):
+            continue
+        inventory.append(SiblingModuleRuleNames(import_path=import_path, names=names))
+    return tuple(inventory)
+
+
 def _auto_select_context_files(citation: str, policy_root: Path) -> list[Path]:
     """Best-effort auto-context selection for target files and nearby precedent."""
     selected: list[Path] = []
@@ -8600,19 +8720,23 @@ def _cfr_provision_context_modules(
 def _cfr_section_group_context_modules(
     policy_root: Path,
     group: _CitedCfrSectionGroup,
+    *,
+    exclude: Path | None = None,
 ) -> list[Path]:
     """Return at most 4 modules for one cited section, cited paragraphs first.
 
     For each cited paragraph (source order) the most specific existing path
-    with live modules comes first; then the section's own live modules. A
-    `status: deferred` or empty section file is kept only when no live module
-    exists for the section.
+    with live modules comes first; then the section's own live modules.
+    `exclude` (the unit's own module) is never returned. A `status: deferred`
+    or empty section file is kept only when the section has no other live
+    module than `exclude`.
     """
     modules: list[Path] = []
+    excluded = exclude.resolve() if exclude is not None else None
 
     def add(paths: list[Path]) -> None:
         for path in paths:
-            if path not in modules:
+            if path not in modules and path.resolve() != excluded:
                 modules.append(path)
 
     def relative_path(fragments: tuple[str, ...]) -> Path | None:
@@ -8632,6 +8756,7 @@ def _cfr_section_group_context_modules(
             if relative is None:
                 continue
             live, _provision = _cfr_provision_context_modules(policy_root, relative)
+            live = [path for path in live if path.resolve() != excluded]
             if live:
                 add(live)
                 break
@@ -8643,7 +8768,7 @@ def _cfr_section_group_context_modules(
         )
         add(live)
     if not modules and section_file is not None:
-        modules.append(section_file)
+        add([section_file])
     return modules[:_MAX_CITED_CFR_CONTEXT_MODULES_PER_SECTION]
 
 
@@ -8685,7 +8810,28 @@ def _select_cited_cfr_section_context_files(
     and the next one is tried. Companion tests of the added modules are not
     copied (`_cited_cfr_context_added_tests`), so they do not count.
     """
-    candidates = _cited_cfr_context_candidates(citation, source_text, policy_root)
+    return _context_candidates_within_added_bound(
+        _cited_cfr_context_candidates(citation, source_text, policy_root),
+        policy_root,
+        base_selected=base_selected,
+        target_rel=target_rel,
+        explicit_context_paths=explicit_context_paths,
+        max_added_files=_MAX_CITED_CFR_CONTEXT_ADDED_FILES,
+        max_added_chars=_MAX_CITED_CFR_CONTEXT_ADDED_CHARS,
+    )
+
+
+def _context_candidates_within_added_bound(
+    candidates: list[Path],
+    policy_root: Path,
+    *,
+    base_selected: list[Path],
+    target_rel: Path | None,
+    explicit_context_paths: set[Path] | None,
+    max_added_files: int,
+    max_added_chars: int,
+) -> list[Path]:
+    """Keep each candidate whose expanded context fits the added bound."""
     if not candidates:
         return []
 
@@ -8709,12 +8855,193 @@ def _select_cited_cfr_section_context_files(
             if not path.name.endswith(RULESPEC_TEST_FILE_SUFFIX)
         }
         added_chars = sum(len(path.read_text()) for path in added)
-        if (
-            len(added) <= _MAX_CITED_CFR_CONTEXT_ADDED_FILES
-            and added_chars <= _MAX_CITED_CFR_CONTEXT_ADDED_CHARS
-        ):
+        if len(added) <= max_added_files and added_chars <= max_added_chars:
             accepted.append(candidate)
     return accepted
+
+
+# References from a CFR unit to other paragraphs of its own section. One
+# closed form: `paragraph(s) (x)(y)` or a list of such paths joined by `,`,
+# `and`, `or`, `through` or `to` (range endpoints only), followed by `of this
+# section`. The keyword, the connectors and the suffix ignore case; markers
+# are ASCII letters and digits and keep their case.
+#
+# The first item of a list is a full path and must start with a lower-case
+# letter. A later item is read against the CFR marker order (letter, digit,
+# lower-case roman numeral, upper-case letter, digit, roman numeral): it is a
+# full path when its markers fit that order from the first level, and it
+# continues the item before it at each depth where its markers fit and that
+# item has the leading markers to lend. `(d)(4)(i) and (5)` reads `(d)(5)`;
+# `(h)(1)(i)(A) through (i)(3)` reads `(i)(3)`. When more than one reading
+# fits, every reading is kept, the one at the depth of the last marker of the
+# item before it first: `(c)(1)(i) and (v)` reads `(c)(1)(v)` and then `(v)`.
+# An item with no reading is dropped. A second reading only adds a path; under
+# the four-module bound its module can take the place of a later reference.
+#
+# A `§ P.S(x)` citation of the unit's own section with paragraph fragments is
+# read too. Paragraph references come first in source order, then the `§`
+# citations. Not read: a paragraph reference without `of this section`,
+# `subparagraph`, `clause`, and a reference to a paragraph inside the unit
+# itself. Each path is re-parsed by the corpus resolver.
+_OWN_SECTION_PARAGRAPH_PATH = r"(?:\([A-Za-z0-9]{1,8}\))+"
+_OWN_SECTION_PARAGRAPH_REFERENCE_RE = re.compile(
+    r"\b(?i:paragraphs?)\s+"
+    rf"(?P<items>{_OWN_SECTION_PARAGRAPH_PATH}"
+    r"(?:\s*(?:,\s*(?:(?i:and|or)\s+)?|\s(?i:and|or|through|to)\s+)"
+    rf"{_OWN_SECTION_PARAGRAPH_PATH})*)"
+    r"\s+(?i:of\s+this\s+section)\b"
+)
+_OWN_SECTION_PARAGRAPH_PATH_RE = re.compile(_OWN_SECTION_PARAGRAPH_PATH)
+_OWN_SECTION_MARKER_RE = re.compile(r"\(([A-Za-z0-9]{1,8})\)")
+_OWN_SECTION_MARKER_LEVEL_RES = (
+    re.compile(r"[a-z]+"),
+    re.compile(r"[0-9]+"),
+    re.compile(r"[ivxlc]+"),
+    re.compile(r"[A-Z]+"),
+    re.compile(r"[0-9]+"),
+    re.compile(r"[ivxlc]+"),
+)
+# Bounds for the own-section context. At most 16 referenced paragraph paths
+# (list items are read one at a time, and reading and resolver checks stop at
+# the sixteenth accepted path) and 4 modules: modules of referenced
+# paragraphs first, then the section file and its live subdirectory modules.
+# After transitive expansion the feature adds at most 16 files and 96,000
+# characters. A companion test that only these modules bring in is not
+# copied; one that another selector already brought in stays. The character
+# bound is larger than the cited-section bound because a section file is the
+# only module many sections have: measured on rulespec-us main, 7 CFR 273.10
+# expands to 50,670 characters and 7 CFR 273.9 to 65,656.
+_MAX_OWN_SECTION_REFERENCE_PATHS = 16
+_MAX_OWN_SECTION_CONTEXT_ADDED_FILES = 16
+_MAX_OWN_SECTION_CONTEXT_ADDED_CHARS = 96_000
+
+
+def _own_section_markers_fit(markers: tuple[str, ...], depth: int) -> bool:
+    """Return whether `markers` fit the CFR marker order from `depth` on."""
+    if depth + len(markers) > len(_OWN_SECTION_MARKER_LEVEL_RES):
+        return False
+    return all(
+        _OWN_SECTION_MARKER_LEVEL_RES[depth + index].fullmatch(marker) is not None
+        for index, marker in enumerate(markers)
+    )
+
+
+def _own_section_reference_list_paths(
+    items: Iterable[tuple[str, ...]],
+) -> Iterator[tuple[str, ...]]:
+    """Yield the full paragraph path, or paths, of each item of one list."""
+    previous: tuple[str, ...] | None = None
+    for item in items:
+        readings: list[tuple[str, ...]] = []
+        if previous is None:
+            if _OWN_SECTION_MARKER_LEVEL_RES[0].fullmatch(item[0]) is not None:
+                readings.append(item)
+        else:
+            tail = len(previous) - len(item)
+            depths = [tail] if tail > 0 else []
+            depths.append(0)
+            depths.extend(
+                depth for depth in range(len(previous) - 1, 0, -1) if depth != tail
+            )
+            for depth in depths:
+                if _own_section_markers_fit(item, depth):
+                    readings.append((*previous[:depth], *item))
+        if not readings:
+            continue
+        previous = readings[0]
+        yield from readings
+
+
+def _own_cfr_section_reference_group(
+    citation: str,
+    source_text: str,
+) -> _CitedCfrSectionGroup | None:
+    """Return the paragraphs of the unit's own section that the source cites.
+
+    `None` when the unit is not a US CFR provision or cites no paragraph of
+    its section outside itself.
+    """
+    unit_key = _us_cfr_unit_section_key(citation)
+    if unit_key is None:
+        return None
+    unit_fragments = tuple(
+        _corpus_resolver.normalize_corpus_identifier(citation).split("/")[5:]
+    )
+    paths: list[tuple[str, ...]] = []
+
+    def add(fragments: tuple[str, ...]) -> bool:
+        """Record one path; return whether the path bound is reached."""
+        if (
+            fragments
+            and fragments not in paths
+            and fragments[: len(unit_fragments)] != unit_fragments
+        ):
+            cited = _CitedCfrSection(*unit_key, fragments=fragments)
+            try:
+                resolver_path = _corpus_resolver.normalize_corpus_identifier(
+                    cited.label
+                )
+            except (_corpus_resolver.CorpusResolutionError, ValueError):
+                resolver_path = None
+            if resolver_path == cited.corpus_citation_path(len(fragments)):
+                paths.append(fragments)
+        return len(paths) >= _MAX_OWN_SECTION_REFERENCE_PATHS
+
+    def read() -> None:
+        for reference in _OWN_SECTION_PARAGRAPH_REFERENCE_RE.finditer(source_text):
+            items = (
+                tuple(_OWN_SECTION_MARKER_RE.findall(item.group(0)))
+                for item in _OWN_SECTION_PARAGRAPH_PATH_RE.finditer(
+                    source_text, reference.start("items"), reference.end("items")
+                )
+            )
+            for path in _own_section_reference_list_paths(items):
+                if add(path):
+                    return
+        for cited in _iter_cited_cfr_sections(source_text, unit_key[0]):
+            if cited.section_key == unit_key and add(cited.fragments):
+                return
+
+    read()
+    if not paths:
+        return None
+    return _CitedCfrSectionGroup(*unit_key, fragment_paths=tuple(paths))
+
+
+def _select_own_cfr_section_context_files(
+    citation: str,
+    source_text: str,
+    policy_root: Path,
+    *,
+    base_selected: list[Path],
+    target_rel: Path | None,
+    explicit_context_paths: set[Path] | None = None,
+) -> list[Path]:
+    """Select modules of the unit's own CFR section that its source refers to.
+
+    A unit that says `as calculated in paragraph (e)(1) of this section` gets
+    the live modules at that paragraph's path, or at its nearest ancestor
+    paragraph that has any, and then the section file and its live
+    subdirectory modules, so the encoder can import the value instead of
+    declaring a new input. The unit's own module is never selected.
+    """
+    group = _own_cfr_section_reference_group(citation, source_text)
+    if group is None:
+        return []
+    candidates = _cfr_section_group_context_modules(
+        policy_root,
+        group,
+        exclude=policy_root / target_rel if target_rel is not None else None,
+    )
+    return _context_candidates_within_added_bound(
+        candidates,
+        policy_root,
+        base_selected=base_selected,
+        target_rel=target_rel,
+        explicit_context_paths=explicit_context_paths,
+        max_added_files=_MAX_OWN_SECTION_CONTEXT_ADDED_FILES,
+        max_added_chars=_MAX_OWN_SECTION_CONTEXT_ADDED_CHARS,
+    )
 
 
 def _cited_cfr_context_added_tests(
@@ -12953,6 +13280,12 @@ import or re-export that exact canonical concept instead of duplicating it local
             target_file_name=target_file_name,
             target_ref_prefix=target_ref_prefix,
         )
+        sibling_rule_name_inventory_section = (
+            _format_same_directory_rule_name_inventory(
+                workspace.sibling_module_rule_names,
+                rulespec_context_files,
+            )
+        )
         cited_context_imports_section = _format_cited_context_import_guidance(
             source_text,
             rulespec_context_files,
@@ -12961,6 +13294,7 @@ import or re-export that exact canonical concept instead of duplicating it local
             corpus_citation_path or citation,
             source_text,
             rulespec_context_files,
+            target_ref_prefix=target_ref_prefix,
         )
         excluded_child_context_section = _format_excluded_child_context_guidance(
             source_text,
@@ -13013,7 +13347,7 @@ Context files are precedent and dependency context, not independent legal author
 {existing_target_invalid_input_section}
 {existing_target_validation_section}
 {existing_target_valid_input_section}
-{branch_child_naming_section}
+{branch_child_naming_section}{sibling_rule_name_inventory_section}
 {cited_context_imports_section}{cited_regulation_context_section}
 {excluded_child_context_section}
 {unavailable_cited_context_section}
@@ -13204,6 +13538,7 @@ Test file rules:
 - Never assign an imported module's computed `#rule_name` output in `input:`. If this file imports that rule, the compiled program computes it. To make an imported output true, false, or equal a value, mirror the imported file's companion test pattern by setting its underlying `#input.<fact>` and `#relation.<name>` keys.
 - When a test is meant to exercise a threshold, cap, or boundary on an imported derived output, do not assume one upstream raw input equals that imported output. First compute the imported formula from the upstream inputs you set; if the upstream formula has deductions, rates, or offsets that make the exact boundary awkward, choose clearly below/above-boundary inputs instead of an exact boundary case.
 - When a cap is encoded in its own derived rule because the provision also has a comparison gate, assert that cap rule's output, and the output of any derived rule that computes the capped amount, in every companion case that sets the capped amount, not only in the at-limit case. Include a case with the amount exactly at the limit, and keep below-limit and above-limit cases, plus a negative-amount case when the clamp floors at zero.
+- For every `max(0, <local input>)` in a formula, add a companion case that sets that input below zero (for example `-1`; zero does not exercise the floor) and asserts the rule that holds the clamp and, when one exists, the principal output that consumes it. Keep these cases when a retry rewrites the tests. If guards in the formula prevent every below-zero input from reaching the clamp, restate the formula or remove the redundant clamp instead of adding a case.
 - Never turn an imported derived rule into a fabricated `#input.<same_rule_name>` key. For example, use `<jurisdiction>:<repo-path>#imported_judgment: holds` or `not_holds`, not `<jurisdiction>:<repo-path>#input.imported_judgment`.
 - Do not invent `#input` keys for imported files. Use only the bare fact names that the imported file's formulas actually reference, or mirror the imported file's companion `.test.yaml` input pattern when it is supplied in context. If that imported output is driven by an upstream structural relation, set the upstream `#relation.<name>` rows used by the companion test instead of creating a local input under the imported file.
 - A `#relation.<name>` input value must be a YAML list of row mappings. Never use a scalar row such as `- true`. Bad: `<jurisdiction>:<repo-path>#relation.member_of_household: [- true]`. Good: `<jurisdiction>:<repo-path>#relation.member_of_household:` followed by `- <jurisdiction>:<repo-path>#input.member_has_required_status: true`.
@@ -14086,6 +14421,7 @@ RuleSpec requirements:
 - Do not create derived `dtype: Boolean` helper rules with logical formulas. Use `dtype: Judgment` for derived legal predicates, or leave simple local facts as factual `{target_ref_prefix + "#input.<fact>" if target_ref_prefix else "<jurisdiction>:<path>#input.<fact>"}` keys consumed by formulas and tests.
 - Use `unit: USD`, `unit: GBP`, or another explicit unit for money outputs when the source states a currency.
 - Put each rule's formulas under `versions: - effective_from: 'YYYY-MM-DD'` and `formula: |-`.
+- A formula that holds `: ` (every `if condition: value else: other`) must be a `formula: |-` block scalar: put the whole expression on the next line, indented deeper than `formula:`. Written on the `formula:` line itself, the `: ` is read as a nested YAML mapping and the file does not parse.
 - Do not encode legal effective dates as `dtype: String` parameters or date
   literal formulas such as `2025-01-01`. Axiom formulas have no date literal type.
   Use `effective_from` metadata for version timing, or use a
@@ -15805,6 +16141,78 @@ Sibling export naming for this target:
 """
 
 
+# Most directories hold a few modules. A few hold hundreds (a whole statute
+# title or manual chapter in one directory), so the prompt list has a bound.
+_SIBLING_RULE_NAME_INVENTORY_LIMIT = 300
+
+
+def _format_same_directory_rule_name_inventory(
+    inventory: Sequence[SiblingModuleRuleNames],
+    context_files: list[EvalContextFile],
+) -> str:
+    """Tell the encoder which rule names the target's directory already holds.
+
+    Validation rejects a rule whose name equals a rule name of another module
+    in the same directory. The copied context holds only a few of those
+    modules, so the encoder gets the names of all of them before it writes.
+    """
+    if not inventory:
+        return ""
+
+    copied_keys = {
+        key
+        for item in context_files
+        if item.import_path
+        for key in [_context_import_path_key(item.import_path)]
+        if key is not None
+    }
+    lines: list[str] = []
+    listed_names = 0
+    omitted_names = 0
+    omitted_modules = 0
+    for item in inventory:
+        if listed_names + len(item.names) > _SIBLING_RULE_NAME_INVENTORY_LIMIT:
+            omitted_modules += 1
+            omitted_names += len(item.names)
+            continue
+        listed_names += len(item.names)
+        copied = (
+            " (copied context file)"
+            if _context_import_path_key(item.import_path) in copied_keys
+            else ""
+        )
+        names = ", ".join(f"`{name}`" for name in item.names)
+        lines.append(f"  - `{item.import_path}`{copied}: {names}")
+
+    omitted_note = ""
+    if omitted_modules:
+        omitted_note = (
+            f"\n- The list holds at most {_SIBLING_RULE_NAME_INVENTORY_LIMIT} "
+            f"names, nearest modules first, and a module that does not fit is "
+            f"left out: {omitted_names} more names in {omitted_modules} more "
+            "modules of this directory are not shown. Validation checks those "
+            "names too."
+        )
+    listing = "\n".join(lines) if lines else "  - (no module is shown)"
+
+    return f"""
+Rule names that other modules in this target's directory already define:
+- These modules encode other units stored in the same directory. Validation
+  rejects this file when one of its rules has exactly the same name as a rule
+  of one of them (`Sibling rule name collision`).
+{listing}{omitted_note}
+- Do not give any rule in this file a name from this list. Name each rule
+  for the condition, amount or outcome that this source unit itself states.
+- If this source unit restates a rule that a listed module already defines
+  and that module is a copied context file, import the rule from that module
+  and do not define it again. An instruction in this prompt that forbids an
+  import from that file (for example an import cycle) comes first.
+- If that module is not a copied context file, you cannot confirm that its
+  rule is the same rule. Do not import it. Encode what this source unit
+  states, under names that are not in this list.
+"""
+
+
 def _format_cited_context_import_guidance(
     source_text: str,
     context_files: list[EvalContextFile],
@@ -15881,17 +16289,37 @@ def _format_cited_regulation_context_guidance(
     citation: str,
     source_text: str,
     context_files: list[EvalContextFile],
+    *,
+    target_ref_prefix: str | None = None,
 ) -> str:
-    """List exports and input slots of copied modules for cited CFR sections."""
+    """List exports and input slots of copied modules for cited CFR sections.
+
+    The unit's own module (kind `existing_target`) is not listed. When
+    `target_ref_prefix` is given, a copied module whose imports reach the
+    target, directly or through other copied modules, is not listed either:
+    an import of it from the unit is a cycle.
+    """
     cited_labels = {
         group.section_key: group.label
         for group in _cited_cfr_sections_for_unit(citation, source_text)
     }
+    own_section = _own_cfr_section_reference_group(citation, source_text)
+    if own_section is not None:
+        cited_labels[own_section.section_key] = (
+            f"{own_section.label} (paragraphs of this section)"
+        )
     if not cited_labels:
         return ""
     lines: list[str] = []
+    reaching_target = (
+        _context_import_paths_reaching_target(context_files, target_ref_prefix)
+        if target_ref_prefix
+        else set()
+    )
     for item in context_files:
-        if item.kind.endswith("_test_context"):
+        if item.kind.endswith("_test_context") or item.kind == "existing_target":
+            continue
+        if item.import_path in reaching_target:
             continue
         match = _CFR_CONTEXT_IMPORT_PATH_RE.match(item.import_path or "")
         if match is None:
@@ -17144,6 +17572,45 @@ def _context_file_imported_symbols(payload: dict[str, object]) -> set[str]:
         if fragment and "." not in fragment:
             symbols.add(fragment)
     return symbols
+
+
+def _context_file_import_modules(source_path: str) -> set[str]:
+    """Return the module part of each import of a RuleSpec context file."""
+    try:
+        payload = yaml.safe_load(Path(source_path).read_text())
+    except (OSError, yaml.YAMLError, TypeError, ValueError):
+        return set()
+    if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
+        return set()
+    imports = payload.get("imports")
+    if not isinstance(imports, list):
+        return set()
+    return {item.split("#", 1)[0] for item in imports if isinstance(item, str)}
+
+
+def _context_import_paths_reaching_target(
+    context_files: list[EvalContextFile],
+    target_ref_prefix: str,
+) -> set[str]:
+    """Return copied modules whose imports reach the target module.
+
+    A module reaches the target when it imports it, or imports a copied
+    module that reaches it. Only copied context files are followed.
+    """
+    graph = {
+        item.import_path: _context_file_import_modules(item.source_path)
+        for item in context_files
+        if item.import_path and not item.kind.endswith("_test_context")
+    }
+    reaching = {path for path, imports in graph.items() if target_ref_prefix in imports}
+    changed = True
+    while changed:
+        changed = False
+        for path, imports in graph.items():
+            if path not in reaching and imports & reaching:
+                reaching.add(path)
+                changed = True
+    return reaching
 
 
 def _context_file_imports_target(source_path: str, target_ref_prefix: str) -> bool:
@@ -19785,6 +20252,11 @@ def _normalize_nonannual_test_period_value(
             return period
         if re.fullmatch(r"\d{4}-\d{2}", period):
             if period == effective_date.strftime("%Y-%m"):
+                if granularity is None and effective_date.day == 1:
+                    # No rule declares a period, and the month starts on the
+                    # effective date, so it resolves the same version as the
+                    # day. A bare ISO day is a form the validator refuses.
+                    return period
                 return effective_date.isoformat()
             return period
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", period):
