@@ -91,6 +91,7 @@ CHECK_MODULES: tuple[str, ...] = (
     "axiom_encode.harness.validator_pipeline",
     "axiom_encode.generalist_review_record",
     "axiom_encode.infra_checks",
+    "axiom_encode.oracle_findings",
     "axiom_encode.producer_review_guidance",
     "axiom_encode.repair_companion",
     "axiom_encode.reviewed_repair_patch",

@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "axiom-mappings/findings.schema.json",
+  "title": "Known disagreements, each recorded once",
+  "type": "object",
+  "required": [
+    "findings"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "program",
+          "variable",
+          "counterpart",
+          "cause"
+        ],
+        "properties": {
+          "program": {
+            "type": "string"
+          },
+          "variable": {
+            "type": "string"
+          },
+          "counterpart": {
+            "enum": [
+              "policyengine",
+              "taxsim",
+              "other"
+            ]
+          },
+          "cause": {
+            "type": "string"
+          },
+          "issue": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "variable",
+              "parameter"
+            ],
+            "description": "what disagrees: a variable's value (default) or a parameter's dated value"
+          },
+          "evidence": {
+            "type": "object",
+            "description": "where the disagreement was seen (a report, the dates and values)"
+          }
+        }
+      }
+    }
+  }
+}

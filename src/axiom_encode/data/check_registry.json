@@ -1142,6 +1142,43 @@
       "why": "A valid signature alone does not prove the repair came from the authorized seed and patch."
     },
     {
+      "category": "oracle:policyengine-us",
+      "cause": "validator",
+      "enforcement": "advisory",
+      "fix": "Remove or update the finding in axiom-mappings findings.yaml in a follow-up pull request; name it in the train body. The landing that closed the difference is not refused for it.",
+      "gate": "ci",
+      "id": "oracle:policyengine-us/finding-stale",
+      "requires": "Each classified finding still describes an observed difference: its issue is open, the counterpart has not reached its fixed_in, and the outputs still disagree inside its period.",
+      "severity": "minor",
+      "site": "axiom_encode/oracle_findings.py:gate_issues",
+      "title": "A recorded policyengine-us finding no longer matches what is observed",
+      "why": "A finding that outlives its difference can later explain a new, different difference; findings must shrink as differences close."
+    },
+    {
+      "category": "oracle:policyengine-us",
+      "cause": "infra",
+      "fix": "Check the pinned counterpart runtime (version, install, adapter) and retry the validation without changing the RuleSpec. The candidate is not at fault.",
+      "gate": "oracle",
+      "id": "oracle:policyengine-us/runtime-unavailable",
+      "requires": "The pinned counterpart runtime runs and returns a value for every output that the registry marks comparable.",
+      "severity": "important",
+      "site": "axiom_encode/oracle_findings.py:gate_issues",
+      "title": "policyengine-us could not run for a comparable output",
+      "why": "A comparable output that was not compared must not pass silently: without the comparison, an unexplained difference cannot be excluded."
+    },
+    {
+      "category": "oracle:policyengine-us",
+      "cause": "encoder_output",
+      "fix": "Read the law for the period. If the encoding is wrong, fix the rule and re-validate. If the counterpart is wrong or behind, file an issue in its repository and record a finding that links it, with the two values and the period, in axiom-mappings (reviewed by someone other than this candidate's author). Do not change a correct rule to match the counterpart.",
+      "gate": "oracle",
+      "id": "oracle:policyengine-us/unexplained-difference",
+      "requires": "Every comparable output agrees with the counterpart, or a classified finding at the pinned axiom-mappings release explains the difference (same output, real cause, evidence link, values and period inside).",
+      "severity": "important",
+      "site": "axiom_encode/oracle_findings.py:gate_issues",
+      "title": "Output disagrees with policyengine-us and no finding explains it",
+      "why": "An unexplained difference means one side is wrong and nobody knows which; the landing would serve a number nobody can defend."
+    },
+    {
       "category": "producer-guidance:manifest-binding",
       "cause": "encoder_output",
       "fix": "Inspect the cited manifest and guidance context; regenerate against the reviewed immutable producer and authenticated source after correcting the mismatch.",
@@ -1298,6 +1335,6 @@
       "why": "A verifier switch may restate observed failures, but it cannot grant new waiver authority or change the policy bytes covered by that authority."
     }
   ],
-  "registry_sha256": "eca8c128714ed3271f14e8f525603ec8edcef44a706f5a059265a7714c97ae1b",
+  "registry_sha256": "b1c53c08f6bb7da2df15d05b91e55e3f87b817335bf9ff9055b0b2585efc9130",
   "schema": "axiom-encode/check-registry/v1"
 }

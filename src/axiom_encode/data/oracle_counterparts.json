@@ -1,0 +1,158 @@
+{
+  "schema": "axiom-encode/oracle-counterparts/v1",
+  "source": "Each entry was checked against TheAxiomFoundation/axiom-oracles main ac40f2560b76 (2026-11-29): its adapters (axiom_oracles/adapters/<adapter>), pyproject extras, issue ledgers (axiom_oracles/data/*_issues.json) and the repository links in its own files. `repository` is null when axiom-oracles names no public repository with an issue tracker for that counterpart.",
+  "counterparts": {
+    "accessnyc": {
+      "adapter": "accessnyc",
+      "dashboard_ledger": null,
+      "encode_gate": false,
+      "mappings_counterpart": "other",
+      "note": "ACCESS NYC screening rules. axiom-oracles cites no repository for them.",
+      "repository": null
+    },
+    "canada-official": {
+      "adapter": "canada_official",
+      "dashboard_ledger": null,
+      "encode_gate": false,
+      "mappings_counterpart": "other",
+      "note": "Government of Canada published calculators. No repository.",
+      "repository": null
+    },
+    "entitledto": {
+      "adapter": "entitledto",
+      "dashboard_ledger": null,
+      "encode_gate": false,
+      "mappings_counterpart": "other",
+      "note": "Commercial UK calculator; the adapter docstring says it exposes no open-source engine.",
+      "repository": null
+    },
+    "etmod": {
+      "adapter": "euromod",
+      "dashboard_ledger": "axiom_oracles/data/etmod_issues.json",
+      "encode_gate": false,
+      "mappings_counterpart": "other",
+      "note": "SOUTHMOD Ethiopia model (UNU-WIDER). Licence bars redistribution; findings go to the SOUTHMOD ledger shown on axiom.org/oracles.",
+      "repository": null
+    },
+    "euromod": {
+      "adapter": "euromod",
+      "dashboard_ledger": "axiom_oracles/data/euromod_issues.json",
+      "encode_gate": false,
+      "mappings_counterpart": "other",
+      "note": "JRC EUROMOD. axiom-oracles files engine and model issues in this repository (euromod_issues.json upstream_url).",
+      "repository": "ec-jrc/JRC-EUROMOD-software-source-code"
+    },
+    "gettsim": {
+      "adapter": "gettsim",
+      "dashboard_ledger": null,
+      "encode_gate": false,
+      "mappings_counterpart": "other",
+      "note": "GETTSIM (pyproject extra gettsim==1.2).",
+      "repository": "ttsim-dev/gettsim"
+    },
+    "ghamod": {
+      "adapter": "euromod",
+      "dashboard_ledger": "axiom_oracles/data/ghamod_issues.json",
+      "encode_gate": false,
+      "mappings_counterpart": "other",
+      "note": "SOUTHMOD Ghana model (UNU-WIDER).",
+      "repository": null
+    },
+    "microzamod": {
+      "adapter": "euromod",
+      "dashboard_ledger": "axiom_oracles/data/microzamod_issues.json",
+      "encode_gate": false,
+      "mappings_counterpart": "other",
+      "note": "SOUTHMOD Zambia model (UNU-WIDER).",
+      "repository": null
+    },
+    "policyengine-canada": {
+      "adapter": "policyengine",
+      "dashboard_ledger": null,
+      "encode_gate": false,
+      "mappings_counterpart": "policyengine",
+      "note": "PolicyEngine Canada.",
+      "repository": "PolicyEngine/policyengine-canada"
+    },
+    "policyengine-uk": {
+      "adapter": "policyengine",
+      "dashboard_ledger": null,
+      "encode_gate": false,
+      "mappings_counterpart": "policyengine",
+      "note": "PolicyEngine UK.",
+      "repository": "PolicyEngine/policyengine-uk"
+    },
+    "policyengine-us": {
+      "adapter": "policyengine",
+      "dashboard_ledger": null,
+      "encode_gate": true,
+      "mappings_counterpart": "policyengine",
+      "note": "PolicyEngine US (pyproject extra policyengine; the counterpart of _run_policyengine_bound).",
+      "repository": "PolicyEngine/policyengine-us"
+    },
+    "prd": {
+      "adapter": "prd",
+      "dashboard_ledger": null,
+      "encode_gate": false,
+      "mappings_counterpart": "other",
+      "note": "Atlanta Fed Policy Rules Database. axiom-oracles cites no repository.",
+      "repository": null
+    },
+    "rwamod": {
+      "adapter": "euromod",
+      "dashboard_ledger": "axiom_oracles/data/rwamod_issues.json",
+      "encode_gate": false,
+      "mappings_counterpart": "other",
+      "note": "SOUTHMOD Rwanda model (UNU-WIDER).",
+      "repository": null
+    },
+    "spsm": {
+      "adapter": "spsm",
+      "dashboard_ledger": null,
+      "encode_gate": false,
+      "mappings_counterpart": "other",
+      "note": "Statistics Canada SPSM. No repository.",
+      "repository": null
+    },
+    "taxcalc": {
+      "adapter": "taxcalc",
+      "dashboard_ledger": null,
+      "encode_gate": false,
+      "mappings_counterpart": "other",
+      "note": "Tax-Calculator (pyproject extra taxcalc==6.7.1).",
+      "repository": "PSLmodels/Tax-Calculator"
+    },
+    "taxsim": {
+      "adapter": "taxsim",
+      "dashboard_ledger": null,
+      "encode_gate": false,
+      "mappings_counterpart": "taxsim",
+      "note": "NBER TAXSIM executable, as packaged by policyengine-taxsim. NBER publishes no repository; PolicyEngine/policyengine-taxsim is the packager and emulator, not TAXSIM. No ledger exists yet: a TAXSIM difference cannot be explained until one does.",
+      "repository": null
+    },
+    "ugamod": {
+      "adapter": "euromod",
+      "dashboard_ledger": null,
+      "encode_gate": false,
+      "mappings_counterpart": "other",
+      "note": "SOUTHMOD Uganda model (UNU-WIDER). No ledger: the dashboard notes that no comparison found a value mismatch.",
+      "repository": null
+    },
+    "ukmod": {
+      "adapter": "euromod",
+      "dashboard_ledger": "axiom_oracles/data/euromod_issues.json",
+      "encode_gate": false,
+      "mappings_counterpart": "other",
+      "note": "UKMOD (CeMPA). axiom-oracles clones this repository; that it takes issues is not verified.",
+      "repository": "centreformicrosimulation/UKMOD-PUBLIC"
+    },
+    "yale-tariff-tracker": {
+      "adapter": null,
+      "dashboard_ledger": null,
+      "encode_gate": false,
+      "mappings_counterpart": "other",
+      "note": "Budget Lab at Yale tariff rate tracker (us/tariff-duty oracle).",
+      "repository": "Budget-Lab-Yale/tariff-rate-tracker"
+    }
+  }
+}
