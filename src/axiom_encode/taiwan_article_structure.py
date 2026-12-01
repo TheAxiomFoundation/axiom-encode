@@ -244,16 +244,36 @@ def _article_blocks(source_text: str) -> list[_Block] | None:
     return blocks
 
 
-# Characters that can hide or alter a label without being seen: combining
-# marks (incl. variation selectors), format characters (zero-width space and
-# joiners, BOM, bidi controls, soft hyphen), controls other than a line feed,
-# and private-use, surrogate or unassigned code points. None occurs in the 108
-# pilot articles, which are also all in NFC.
-_HIDDEN_CATEGORIES = frozenset({"Mn", "Mc", "Me", "Cf", "Co", "Cs", "Cn"})
+# Positive allow-list of what Taiwanese law text may contain, as explicit
+# code-point ranges (not Unicode categories: a default-ignorable character
+# such as U+3164 HANGUL FILLER is a letter by category, and Python has no
+# Default_Ignorable_Code_Point property). Derived from the 110 local `tw`
+# corpus rows (108 article bodies, 949 distinct characters: 892 URO
+# ideographs, 47 printable ASCII characters including the space, and
+# `、。〔〕（），／：；`). Every other code point makes the text unproven.
+_ALLOWED_RANGES = (
+    (0x000A, 0x000A),  # line feed: the block separator
+    (0x0020, 0x007E),  # printable ASCII, incl. the space (paths, digits)
+    (0x3000, 0x3000),  # ideographic space: allowed in a citation string; the
+    # block contract still refuses it inside an article
+    (0x3001, 0x3002),  # 、。 (in the corpus)
+    (0x3008, 0x3011),  # 〈〉《》「」『』【】: quotes and brackets the
+    # block contract checks
+    (0x3014, 0x3015),  # 〔〕 (in the corpus)
+    (0x3400, 0x4DBF),  # CJK Unified Ideographs Extension A
+    (0x4E00, 0x9FFF),  # CJK Unified Ideographs (URO; 892 corpus characters)
+    (0xFF01, 0xFF5E),  # full-width ASCII forms (（），／：； in the corpus,
+    # full-width digits in citations)
+)
+
+
+def _allowed_char(char: str) -> bool:
+    code = ord(char)
+    return any(low <= code <= high for low, high in _ALLOWED_RANGES)
 
 
 def taiwan_text_is_clean(text: str) -> bool:
-    """True when `text` is NFC and holds no hidden or invisible character.
+    """True when `text` is NFC and every character is on the allow-list.
 
     The Taiwan readers (paragraphs and `source:` citations) read nothing in a
     text that fails this, before any block or citation logic.
@@ -261,11 +281,7 @@ def taiwan_text_is_clean(text: str) -> bool:
 
     if not unicodedata.is_normalized("NFC", text):
         return False
-    for char in set(text):
-        category = unicodedata.category(char)
-        if category in _HIDDEN_CATEGORIES or (category == "Cc" and char != "\n"):
-            return False
-    return True
+    return all(_allowed_char(char) for char in set(text))
 
 
 def taiwan_article_branches(source_text: str) -> tuple[TaiwanArticleBranch, ...]:
