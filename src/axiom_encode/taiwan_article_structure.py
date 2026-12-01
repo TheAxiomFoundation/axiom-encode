@@ -30,6 +30,19 @@ for any text that departs from it:
   list opens only after its 項 ends with `：` (and likewise for 目 and
   sub-items); every list counts 1, 2, 3, ... from one.
 
+Limit (boundary provenance). The contract is syntactic: it trusts that each
+block is one div of the official page. A layout that breaks that provenance
+but stays well formed, such as one legal 項 split into two blank-separated
+complete sentences, a punctuation-ended single-space table row, or a
+separately blocked continuation that starts with a word not on the closed
+list (其…), is still numbered as extra 項: wrong numbering, not a refusal. The
+real fix is provenance, not more syntax: ingestion records, per article row,
+the authoritative 項 count read from the page structure (for example
+`metadata.paragraph_count`, the number of `.law-article > div` nodes at the
+paragraph level, next to the existing `citation_suffix`), the resolver carries
+it into the source attestation, and the reader refuses when its 項 count
+differs.
+
 A wrong paragraph number is worse than none: a deferral or a citation would
 bind to the wrong text. Paths follow Taiwanese citation practice:
 
@@ -291,34 +304,26 @@ _CURRENT_INSTRUMENT = {
     "regulation": ("本辦法", "本細則", "本規則", "本標準", "本準則"),
 }
 
-# Whole-context allow-lists. A Chinese-form citation is read only in a context
-# that leaves no room for another instrument's name.
+# Whole-string grammars. Three rounds of local context rules each left a hole,
+# so a Chinese-form citation is no longer judged by what is near it.
 #
-# `source:` field: the text splits into segments on a closed separator set; a
-# citation is read only when its trimmed segment is exactly the citation,
-# optionally preceded by a standalone current-instrument token and followed by
-# one closed part-of-paragraph word, and when no earlier segment holds any
-# other CJK text (a list after any law name is rejected whole).
-_SOURCE_SEGMENT_SEPARATORS = re.compile(r"[、，,;；\n及或與]")
-_SOURCE_PART_SUFFIXES = ("本文", "但書", "前段", "中段", "後段", "規定")
-# Text a clean segment may hold besides ASCII and white space: citations,
-# relative level citations (第1款), current-instrument tokens, part words.
-_CLEAN_SEGMENT_TOKEN = re.compile(
-    rf"第\s*{_CITATION_NUMBER}\s*[條項款目]|之\s*{_CITATION_NUMBER}"
-    r"|本(?:法|條例|律|通則|辦法|細則|規則|標準|準則)"
-    r"|本文|但書|前段|中段|後段|規定|至"
-)
-_CJK = re.compile(
-    r"[\u2e80-\u2fdf\u3005-\u3007\u3021-\u3029\u3040-\u30ff"
-    r"\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]"
-)
-# `reason` field (prose): the citation must follow the start, white space or a
-# closed separator, and the nearest text before it in the same clause must not
-# be CJK (a CJK word there could be a law name governing it), except a
-# standalone current-instrument token.
-_REASON_SEPARATORS = frozenset("、，,;；:：（()「」『』\"'“”‘’[]［］【】<>〈〉《》-—–/")
-_CLAUSE_BOUNDARIES = frozenset("。；;.!?！？\n")
-_REASON_LOOKBEHIND = 64
+# `source:` field: the ENTIRE trimmed string must parse, with nothing left
+# over, as items joined by one closed separator. Each item is either a
+# path-form citation of this unit (its own corpus path, with an optional
+# branch suffix) or an optional current-instrument token, a Chinese-form
+# citation of this unit's article, and an optional part word. Anything else
+# anywhere in the string (another unit's path, ASCII words, brackets, another
+# article, a relative 第1款) means no Chinese-form citation in it is read.
+#
+# `reason` field: a Chinese-form citation is read only when the reason starts
+# with it (after optional white space and an optional current-instrument
+# token) and white space, a closed terminator, or the end follows. A reason
+# must lead with its Chinese citation; elsewhere only the path form is read.
+_SOURCE_SEPARATOR = re.compile(r"\s*(?:[、，,;；及或與]|\n)\s*")
+_SOURCE_PART_SUFFIX = re.compile(r"\s*(?:本文|但書|前段|中段|後段|規定)")
+_PATH_SUFFIX = r"(?:(?:\([A-Za-z0-9-]+\))+|(?:/[A-Za-z0-9-]+)+)?"
+_REASON_TERMINATORS = frozenset("，,。.;；:：")
+
 _UNIT_ARTICLE = _ARTICLE_SEGMENT
 
 
@@ -362,79 +367,108 @@ _ALLOWED_LEVELS = frozenset(
 )
 
 
-def _token_before(text: str, end: int, tokens: tuple[str, ...]) -> int:
-    """Start of a current-instrument token that ends at `end`, else -1.
+def _current_instrument_tokens(corpus_citation_path: str) -> tuple[str, ...]:
+    return _CURRENT_INSTRUMENT.get(corpus_citation_path.split("/", 2)[1], ())
 
-    The token is standalone only when no CJK text governs it; the look-behind
-    in `_reason_context_allows` checks that from the token's start, so
-    `教育基本法` (基 before 本法) is rejected there.
-    """
+
+def _match_token(text: str, position: int, tokens: tuple[str, ...]) -> int:
+    """Position after a current-instrument token at `position` (and spaces)."""
 
     for token in tokens:
-        start = end - len(token)
-        if start >= 0 and text.startswith(token, start):
-            return start
-    return -1
+        if text.startswith(token, position):
+            position += len(token)
+            while position < len(text) and text[position] in " \t\u3000":
+                position += 1
+            return position
+    return position
 
 
-def _reason_context_allows(text: str, start: int, tokens: tuple[str, ...]) -> bool:
-    """Prose: nothing CJK governs the citation within its clause."""
+def _own_citation(
+    match: re.Match[str], article: tuple[int, int | None]
+) -> TaiwanCitation | None:
+    """The citation if it names this article at a supported level shape."""
 
-    token_start = _token_before(text, start, tokens)
-    if token_start >= 0:
-        start = token_start
-    elif start > 0 and not (
-        text[start - 1].isspace()
-        or text[start - 1] in _REASON_SEPARATORS
-        or text[start - 1] in _CLAUSE_BOUNDARIES
+    cited_article = _citation_number(match.group("article"))
+    cited_sub = _citation_number(match.group("sub")) if match.group("sub") else None
+    if (cited_article, cited_sub) != article:
+        return None
+    levels: list[str] = []
+    numbers: list[int] = []
+    for group, level in (
+        ("paragraph", "項"),
+        ("subparagraph", "款"),
+        ("item", "目"),
     ):
-        return False
-    position = start - 1
-    floor = max(-1, start - 1 - _REASON_LOOKBEHIND)
-    while position > floor:
-        char = text[position]
-        if char in _CLAUSE_BOUNDARIES:
-            return True
-        if char.isspace() or char in _REASON_SEPARATORS:
-            position -= 1
+        raw = match.group(group)
+        if raw is None:
             continue
-        return _CJK.match(char) is None
-    # Start of the text, or a separator run longer than the bounded look-behind
-    # (fail closed).
-    return position == -1
+        number = _citation_number(raw)
+        if number is None:
+            return None
+        levels.append(level)
+        numbers.append(number)
+    if tuple(levels) not in _ALLOWED_LEVELS:
+        return None
+    return TaiwanCitation(tuple(levels), tuple(numbers), match.start(), match.end())
 
 
-def _segment_is_clean(segment: str) -> bool:
-    return _CJK.search(_CLEAN_SEGMENT_TOKEN.sub("", segment)) is None
+def _source_citations(
+    text: str, corpus_citation_path: str, article: tuple[int, int | None]
+) -> tuple[TaiwanCitation, ...]:
+    """Parse the whole `source:` string, or read nothing (one linear pass)."""
+
+    tokens = _current_instrument_tokens(corpus_citation_path)
+    path_item = re.compile(re.escape(corpus_citation_path) + _PATH_SUFFIX)
+    citations: list[TaiwanCitation] = []
+    position = len(text) - len(text.lstrip())
+    end = len(text.rstrip())
+    if position >= end:
+        return ()
+    while True:
+        # Whatever follows an item must be a separator or the end, so a
+        # longer path (`…/10-12`) or a trailing word fails below.
+        path_match = path_item.match(text, position)
+        if path_match is not None:
+            position = path_match.end()
+        else:
+            citation_match = _TAIWAN_CITATION.match(
+                text, _match_token(text, position, tokens)
+            )
+            if citation_match is None:
+                return ()
+            citation = _own_citation(citation_match, article)
+            if citation is None:
+                return ()
+            citations.append(citation)
+            position = citation_match.end()
+            suffix = _SOURCE_PART_SUFFIX.match(text, position)
+            if suffix is not None:
+                position = suffix.end()
+        if position >= end:
+            return tuple(citations)
+        separator = _SOURCE_SEPARATOR.match(text, position)
+        if separator is None:
+            return ()
+        position = separator.end()
 
 
-_SEGMENT_AFFIX_LIMIT = 8
+def _reason_citations(
+    text: str, corpus_citation_path: str, article: tuple[int, int | None]
+) -> tuple[TaiwanCitation, ...]:
+    """Read only a Chinese-form citation that opens the reason."""
 
-
-def _source_segment_accepts(
-    text: str,
-    segment: tuple[int, int],
-    match_start: int,
-    match_end: int,
-    tokens: tuple[str, ...],
-) -> bool:
-    """`source:`: the trimmed segment is exactly [本X]citation[part word].
-
-    `segment` holds the offsets of its first and past-last non-space
-    characters; the head and tail read are bounded, so a long segment costs
-    nothing per citation.
-    """
-
-    first, last = segment
-    head_length = match_start - first
-    tail_length = last - match_end
-    if not (0 <= head_length <= _SEGMENT_AFFIX_LIMIT):
-        return False
-    if not (0 <= tail_length <= _SEGMENT_AFFIX_LIMIT):
-        return False
-    head = text[first:match_start].strip()
-    tail = text[match_end:last].strip()
-    return head in ("", *tokens) and tail in ("", *_SOURCE_PART_SUFFIXES)
+    position = len(text) - len(text.lstrip())
+    position = _match_token(
+        text, position, _current_instrument_tokens(corpus_citation_path)
+    )
+    match = _TAIWAN_CITATION.match(text, position)
+    if match is None or _UNREAD_CONTINUATION.match(text, match.end()):
+        return ()
+    following = text[match.end() : match.end() + 1]
+    if following and not (following.isspace() or following in _REASON_TERMINATORS):
+        return ()
+    citation = _own_citation(match, article)
+    return (citation,) if citation is not None else ()
 
 
 def taiwan_article_citations(
@@ -443,7 +477,7 @@ def taiwan_article_citations(
     """Chinese-form citations in `text` of the article `corpus_citation_path`.
 
     `context` is `"source"` for a rule's `source:` field and `"reason"` for a
-    deferral reason; each has its own whole-context allow-list (see above).
+    deferral reason; each has its own whole-string grammar (see above).
     """
 
     if context not in ("source", "reason"):
@@ -451,71 +485,9 @@ def taiwan_article_citations(
     article = taiwan_unit_article(corpus_citation_path)
     if article is None or not isinstance(text, str):
         return ()
-    tokens = _CURRENT_INSTRUMENT.get(corpus_citation_path.split("/", 2)[1], ())
-    citations: list[TaiwanCitation] = []
-    # Per segment, once: its end, its trimmed bounds, and whether it or any
-    # earlier segment holds CJK text other than citation tokens.
-    segment_ends: list[int] = []
-    segment_bounds: list[tuple[int, int]] = []
-    segment_dirty_before: list[bool] = []
     if context == "source":
-        cursor = 0
-        dirty = False
-        boundaries = [
-            (separator.start(), separator.end())
-            for separator in _SOURCE_SEGMENT_SEPARATORS.finditer(text)
-        ]
-        boundaries.append((len(text), len(text)))
-        for separator_start, separator_end in boundaries:
-            segment = text[cursor:separator_start]
-            leading = len(segment) - len(segment.lstrip())
-            trailing = len(segment.rstrip())
-            segment_ends.append(separator_start)
-            segment_bounds.append((cursor + leading, cursor + trailing))
-            segment_dirty_before.append(dirty)
-            if not _segment_is_clean(segment):
-                dirty = True
-            cursor = separator_end
-    segment_index = 0
-    for match in _TAIWAN_CITATION.finditer(text):
-        if context == "source":
-            while segment_ends[segment_index] < match.start():
-                segment_index += 1
-            if segment_dirty_before[segment_index] or not _source_segment_accepts(
-                text, segment_bounds[segment_index], match.start(), match.end(), tokens
-            ):
-                continue
-        elif not _reason_context_allows(text, match.start(), tokens):
-            continue
-        if _UNREAD_CONTINUATION.match(text, match.end()):
-            continue
-        cited_article = _citation_number(match.group("article"))
-        cited_sub = _citation_number(match.group("sub")) if match.group("sub") else None
-        if (cited_article, cited_sub) != article:
-            continue
-        levels: list[str] = []
-        numbers: list[int] = []
-        for group, level in (
-            ("paragraph", "項"),
-            ("subparagraph", "款"),
-            ("item", "目"),
-        ):
-            raw = match.group(group)
-            if raw is None:
-                continue
-            number = _citation_number(raw)
-            if number is None:
-                break
-            levels.append(level)
-            numbers.append(number)
-        else:
-            if tuple(levels) in _ALLOWED_LEVELS:
-                citations.append(
-                    TaiwanCitation(
-                        tuple(levels), tuple(numbers), match.start(), match.end()
-                    )
-                )
-    return tuple(citations)
+        return _source_citations(text, corpus_citation_path, article)
+    return _reason_citations(text, corpus_citation_path, article)
 
 
 def taiwan_chinese_citation(

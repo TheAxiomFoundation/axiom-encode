@@ -516,7 +516,8 @@ def _cited(text: str, *, citation: str = STATUTE, source: str = ARTICLE_10_1):
         ("第 10 條之 1 第 4 項", {("4",)}),
         ("第10條之1第1項第1款、第10條之1第3項", {("1", "1"), ("3",)}),
         ("tw/statute/j0040051/10-1(2), 第10條之1第3項", {("2",), ("3",)}),
-        ("第10條之1第1項本文、第1款及第2款", {("1",)}),
+        # A relative 第1款 is not an item of the grammar: nothing is read.
+        ("第10條之1第1項本文、第1款及第2款", set()),
     ],
 )
 def test_chinese_citations_of_this_article_are_read(text, paths):

@@ -2425,6 +2425,12 @@ def _imprecise_deferral_retry_shape(
                 "`corpus_citation_path` field that cites this unit stays "
                 f"`{corpus_citation_path.rstrip('/')}`."
             )
+            if _is_taiwan_citation_path(corpus_citation_path):
+                branch_hint += (
+                    " A Chinese-form citation of this article (`第N條…第K項`) "
+                    "is read only when `reason` starts with it; elsewhere in "
+                    "`reason` write the parenthesized form."
+                )
     example = (
         _US_IMPRECISE_DEFERRAL_RETRY_EXAMPLE
         if _US_CORPUS_CITATION_PATH.match(corpus_citation_path)

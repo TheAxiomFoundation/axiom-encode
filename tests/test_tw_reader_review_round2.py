@@ -168,7 +168,8 @@ def test_source_fields_reject_every_qualified_context(text):
         ("第10條之1第1項但書", {("1",)}),
         ("第10條之1第1項、第10條之1第3項", {("1",), ("3",)}),
         ("第10條之1第1項及第10條之1第3項", {("1",), ("3",)}),
-        ("第10條之1第1項本文、第1款及第2款；第10條之1第2項", {("1",), ("2",)}),
+        ("第10條之1第1項本文、第1款及第2款；第10條之1第2項", set()),
+        ("第10條之1第1項本文；第10條之1第2項", {("1",), ("2",)}),
         ("tw/statute/j0040051/10-1(2), 第10條之1第3項", {("2",), ("3",)}),
     ],
 )
@@ -199,14 +200,27 @@ def test_reasons_reject_governed_citations(text):
     "text",
     [
         "第10條之1第1項 cannot be encoded.",
+        "  本條例第10條之1第1項 cannot be encoded.",
+        "第10條之1第1項：cannot be encoded.",
+        "第10條之1第1項",
+    ],
+)
+def test_reasons_read_a_leading_citation(text):
+    assert _reason_cites(text, ("1",))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # A reason must lead with its Chinese citation.
         "Cannot be encoded until 第10條之1第1項 is read.",
         "Cannot be encoded until 本條例第10條之1第1項 is read.",
         "Cannot be encoded (第10條之1第1項).",
         "所得稅法 applies. 第10條之1第1項 cannot be encoded.",
     ],
 )
-def test_reasons_read_ungoverned_citations(text):
-    assert _reason_cites(text, ("1",))
+def test_reasons_read_no_chinese_citation_after_other_text(text):
+    assert not _reason_cites(text, ("1",))
 
 
 @pytest.mark.parametrize("gap", ["    ", "\n", " ", "　", " \t "])

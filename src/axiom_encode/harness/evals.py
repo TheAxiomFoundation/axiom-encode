@@ -13779,6 +13779,7 @@ Preferred principal output:
         corpus_citation_path,
         complete_source_unit=require_complete_source_unit,
         attested_resolved_text_sha256=_taiwan_checklist_attested_sha256(workspace),
+        attested_corpus_citation_path=_taiwan_checklist_attested_path(workspace),
     )
     inline_source = f"""
 === BEGIN SOURCE.TXT ===
@@ -15053,12 +15054,30 @@ def _taiwan_checklist_attested_sha256(workspace: EvalWorkspace) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _taiwan_checklist_attested_path(workspace: EvalWorkspace) -> str | None:
+    """The requested citation path exactly as attested, not stripped.
+
+    `_workspace_corpus_citation_path` strips it; the Taiwan checklist gates on
+    the raw value so that `" tw/..."` (not a Taiwanese path) gets nothing.
+    """
+
+    source_metadata = workspace.source_metadata
+    if not isinstance(source_metadata, dict):
+        return None
+    attestation = source_metadata.get("source_attestation")
+    if not isinstance(attestation, dict):
+        return None
+    value = attestation.get("requested_corpus_citation_path")
+    return value if isinstance(value, str) else None
+
+
 def _format_taiwan_paragraph_checklist(
     source_text: str,
     corpus_citation_path: str | None,
     *,
     complete_source_unit: bool,
     attested_resolved_text_sha256: str | None,
+    attested_corpus_citation_path: str | None,
 ) -> str:
     """List a Taiwanese article's 項 (with their 款 and 目) for the first prompt.
 
@@ -15081,6 +15100,7 @@ def _format_taiwan_paragraph_checklist(
         not complete_source_unit
         or not corpus_citation_path
         or not is_taiwan_article_path(corpus_citation_path)
+        or attested_corpus_citation_path != corpus_citation_path
         or not attested_resolved_text_sha256
         or hashlib.sha256(source_text.encode("utf-8")).hexdigest()
         != attested_resolved_text_sha256
@@ -15162,7 +15182,9 @@ jurisdiction, each branch below must be covered by EITHER
       form or the Chinese form) into that rule's `source:` field (a proof atom
       whose `source.excerpt` is verbatim text of that branch also covers it), OR
   (b) a `module.deferred_outputs` entry whose `reason` names an exact missing
-      dependency that the text of that branch itself cites.
+      dependency that the text of that branch itself cites. A `reason` must
+      start with its Chinese-form citation; elsewhere in `reason` only the
+      path form is read.
 Prefer (a). A rule that relies on several branches lists every full citation
 string in its one `source:` field, separated by commas, for example
 `source: {first}, {second}`. Write each citation in full: a bare `(3)` after a
