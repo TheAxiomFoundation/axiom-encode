@@ -284,6 +284,24 @@ class FormulaParts:
     #: Each placeholder that stands for an embedded conditional in an outer
     #: expression, with that conditional's original text.
     placeholders: Mapping[str, str] = dataclasses.field(default_factory=dict)
+    #: For each branch, the placeholders of itself and of the conditionals
+    #: it sits in (its ancestry), so a conditional inside a table index is
+    #: known to be one.
+    ancestry: tuple[tuple[str, ...], ...] = ()
+
+    def in_subscript(self, branch_index: int) -> bool:
+        """Whether branch ``branch_index`` sits inside a subscript index."""
+        names = set(self.ancestry[branch_index]) if self.ancestry else set()
+        if not names:
+            return False
+        for expression in self.expressions:
+            for node in ast.walk(expression):
+                if isinstance(node, ast.Subscript) and any(
+                    isinstance(inner, ast.Name) and inner.id in names
+                    for inner in ast.walk(node.slice)
+                ):
+                    return True
+        return False
 
     def original(self, text: str) -> str:
         """``text`` with each placeholder replaced by its conditional."""
@@ -299,10 +317,13 @@ def formula_parts(formula: str) -> FormulaParts:
     expressions: list[ast.expr] = []
     branches: list[Any] = []
     placeholders: dict[str, str] = {}
+    ancestry: list[tuple[str, ...]] = []
     parsed = _collect_formula_parts(
-        formula, expressions, branches, placeholders, depth=0
+        formula, expressions, branches, placeholders, ancestry, (), depth=0
     )
-    return FormulaParts(tuple(expressions), tuple(branches), parsed, placeholders)
+    return FormulaParts(
+        tuple(expressions), tuple(branches), parsed, placeholders, tuple(ancestry)
+    )
 
 
 def _collect_formula_parts(
@@ -310,6 +331,8 @@ def _collect_formula_parts(
     expressions: list[ast.expr],
     branches: list[Any],
     placeholders: dict[str, str],
+    ancestry: list[tuple[str, ...]],
+    inherited: tuple[str, ...],
     *,
     depth: int,
 ) -> bool:
@@ -326,18 +349,34 @@ def _collect_formula_parts(
         expressions.append(expression)
         return True
     branches.append(node)
+    own = inherited
+    ancestry.append(own)
     ok = True
     if not sc._formula_branch_spans_expression(stripped, node):
         placeholder = _BRANCH_PLACEHOLDER.format(len(placeholders))
         placeholders[placeholder] = stripped[node.start : node.end].strip()
+        own = (*inherited, placeholder)
+        ancestry[-1] = own
         outer = stripped[: node.start] + placeholder + stripped[node.end :]
         ok = _collect_formula_parts(
-            outer, expressions, branches, placeholders, depth=depth + 1
+            outer,
+            expressions,
+            branches,
+            placeholders,
+            ancestry,
+            inherited,
+            depth=depth + 1,
         )
     for part in (*node.selectors, *node.choices):
         ok = (
             _collect_formula_parts(
-                part, expressions, branches, placeholders, depth=depth + 1
+                part,
+                expressions,
+                branches,
+                placeholders,
+                ancestry,
+                own,
+                depth=depth + 1,
             )
             and ok
         )
@@ -422,6 +461,7 @@ FLOOR_CONSTRUCTS: Final = (
     CONSTRUCT_GREATER_OF,
     CONSTRUCT_INDEX_UPPER,
     CONSTRUCT_INDEX_LOWER,
+    "bound-form-not-recognized",
 )
 
 
@@ -588,41 +628,109 @@ def _classify(bound: _Bound, constants: Mapping[str, float]) -> Construct:
 _COMPARISONS: Final = {ast.Lt: "lt", ast.LtE: "lt", ast.Gt: "gt", ast.GtE: "gt"}
 
 
-def _conditional_bound(node: Any) -> _Bound | None:
-    """``if a < b: a else: b`` is ``min(a, b)``; ``if a > b: a else: b`` max.
+def _branch_pairs(node: Any) -> tuple[list[tuple[str, str]], str | None]:
+    """``(condition, value)`` pairs and the final value of a conditional.
 
-    Operands and branches are compared after elementary folds, so
-    ``if x < 0: 0 * x else: x`` is ``max(x, 0)``.
+    An ``elif`` chain and a nested ``else: if ...`` are flattened, so the
+    final value is the one the chain falls through to. A ``match`` on a
+    comparison with ``true``/``false`` arms is read as the same ``if``. Other
+    matches have no pairs.
     """
-    if node.kind != "if" or len(node.selectors) != 1 or len(node.choices) != 2:
-        return None
-    test = sc._parse_formula_expression(node.selectors[0])
-    then, other = (sc._parse_formula_expression(choice) for choice in node.choices)
-    if (
-        not isinstance(test, ast.Compare)
-        or len(test.ops) != 1
-        or type(test.ops[0]) not in _COMPARISONS
-        or then is None
-        or other is None
-    ):
-        return None
-    left, right = test.left, test.comparators[0]
-    if _same(left, right):
-        return None
-    if _same(then, left) and _same(other, right):
-        takes_left = True
-    elif _same(then, right) and _same(other, left):
-        takes_left = False
+    if node.kind == "if":
+        if len(node.choices) != len(node.selectors) + 1:
+            return [], None
+        pairs = list(zip(node.selectors, node.choices[:-1]))
+        final = node.choices[-1].strip()
+    elif node.kind == "match":
+        patterns = [pattern.strip() for pattern in node.patterns]
+        if (
+            len(patterns) != 2
+            or patterns[-1] != "_"
+            or patterns[0]
+            not in {
+                "true",
+                "false",
+            }
+        ):
+            return [], None
+        if patterns[0] == "true":
+            pairs = [(node.selectors[0], node.choices[0])]
+            final = node.choices[1].strip()
+        else:
+            pairs = [(node.selectors[0], node.choices[1])]
+            final = node.choices[0].strip()
     else:
-        return None
-    smaller = (_COMPARISONS[type(test.ops[0])] == "lt") == takes_left
-    text = f"if {node.selectors[0].strip()}: {node.choices[0].strip()} else: "
-    text += node.choices[1].strip()
-    return _Bound(
-        "min" if smaller else "max",
-        (_normalize(left), _normalize(right)),  # type: ignore[arg-type]
-        text,
-    )
+        return [], None
+    for _ in range(_MAX_FORMULA_DEPTH):
+        inner = sc._first_formula_branch_node(final)
+        if inner is None or not sc._formula_branch_spans_expression(final, inner):
+            break
+        _inner_pairs, inner_final = _branch_pairs(inner)
+        if inner_final is None:
+            break
+        final = inner_final
+    return pairs, final
+
+
+#: Kind of a conditional that compares two values and returns one of them in
+#: a way no rule here classifies (``if x > 8: 8 else: x + 1``): reported as
+#: a form the check does not recognize, never as a wrong class.
+CONSTRUCT_FORM_NOT_RECOGNIZED: Final = "bound-form-not-recognized"
+
+
+def _conditional_bounds(node: Any) -> tuple[list[_Bound], list[str]]:
+    """Bounds written as conditionals, and pairs whose form is unknown.
+
+    ``if a < b: a else: b`` is ``min(a, b)``; ``if a > b: a else: b`` is
+    ``max(a, b)``; the same holds for each pair of an ``elif`` chain (or a
+    nested ``else: if``) against the value the chain falls through to, and
+    for a ``match`` on the comparison. Operands and values are compared
+    after elementary folds, so ``if x < 0: 0 * x else: x`` is
+    ``max(x, 0)``. A pair whose value is one side of its comparison while
+    the fall-through value is not the other side is returned as text, to be
+    reported as a form not recognized.
+    """
+    pairs, final = _branch_pairs(node)
+    bounds: list[_Bound] = []
+    unknown: list[str] = []
+    other = sc._parse_formula_expression(final) if final is not None else None
+    for selector, choice in pairs:
+        test = sc._parse_formula_expression(selector)
+        then = sc._parse_formula_expression(choice)
+        if (
+            not isinstance(test, ast.Compare)
+            or len(test.ops) != 1
+            or type(test.ops[0]) not in _COMPARISONS
+            or then is None
+            or other is None
+        ):
+            continue
+        left, right = test.left, test.comparators[0]
+        if _same(left, right):
+            continue
+        if _same(then, left) and _same(other, right):
+            takes_left = True
+        elif _same(then, right) and _same(other, left):
+            takes_left = False
+        else:
+            if _same(then, left) or _same(then, right):
+                unknown.append(f"if {selector.strip()}: {choice.strip()} else: {final}")
+            continue
+        smaller = (_COMPARISONS[type(test.ops[0])] == "lt") == takes_left
+        bounds.append(
+            _Bound(
+                "min" if smaller else "max",
+                (_normalize(left), _normalize(right)),  # type: ignore[arg-type]
+                f"if {selector.strip()}: {choice.strip()} else: {final}",
+            )
+        )
+    return bounds, unknown
+
+
+def _conditional_bound(node: Any) -> _Bound | None:
+    """The single bound of a two-way conditional, if it is one."""
+    bounds, _ = _conditional_bounds(node)
+    return bounds[0] if len(bounds) == 1 else None
 
 
 def floor_constructs(
@@ -668,10 +776,26 @@ def floor_constructs(
             if bound is None or id(node) in index_calls or _is_absolute_value(bound):
                 continue
             found.append(_classify(bound, values))
-    for node in parts.branches:
-        bound = _conditional_bound(node)
-        if bound is not None:
-            found.append(_classify(bound, values))
+    for index, node in enumerate(parts.branches):
+        bounds, unknown = _conditional_bounds(node)
+        indexed = parts.in_subscript(index)
+        for bound in bounds:
+            if indexed:
+                numbers, _ = _numeric_operands(bound, values)
+                effective = (
+                    (min(numbers) if bound.function == "min" else max(numbers))
+                    if numbers
+                    else None
+                )
+                kind = (
+                    CONSTRUCT_INDEX_UPPER
+                    if bound.function == "min"
+                    else CONSTRUCT_INDEX_LOWER
+                )
+                found.append(Construct(kind, bound.text, effective))
+            else:
+                found.append(_classify(bound, values))
+        found.extend(Construct(CONSTRUCT_FORM_NOT_RECOGNIZED, text) for text in unknown)
     # Report the formula's own text, never a placeholder of an embedded
     # conditional.
     return tuple(
@@ -699,21 +823,48 @@ def default_constructs(
     values = constants or {}
     found: list[Construct] = []
     for node in parts.branches:
+        if _conditional_bounds(node)[0]:
+            continue  # an elementary bound, read by check 2
         if node.kind == "if":
             if len(node.choices) != len(node.selectors) + 1:
                 continue
             kind = CONSTRUCT_ELSE_DEFAULT
+            condition = " ".join(node.selectors)
+            # `if not C: 0 else: A` is `if C: A else: 0`.
+            test = sc._parse_formula_expression(node.selectors[0])
+            if (
+                len(node.selectors) == 1
+                and isinstance(test, ast.UnaryOp)
+                and isinstance(test.op, ast.Not)
+                and sc._first_formula_branch_node(node.choices[0].strip()) is None
+                and _folds_to_empty_or_false(
+                    _normalize(sc._parse_formula_expression(node.choices[0])), values
+                )
+            ):
+                found.append(
+                    Construct(
+                        kind,
+                        parts.original(
+                            f"if {node.selectors[0].strip()}: {node.choices[0].strip()}"
+                        ),
+                        condition_text=parts.original(ast.unparse(test.operand)),
+                    )
+                )
+                continue
         elif node.kind == "match":
             if not node.patterns or node.patterns[-1].strip() != "_":
                 continue
             kind = CONSTRUCT_MATCH_DEFAULT
+            # The subject and every non-default pattern name the population
+            # of the other arms ("rural" in `match class: "rural" => ...`).
+            condition = " ".join(
+                [*node.selectors, *(p for p in node.patterns if p.strip() != "_")]
+            )
         else:
             continue
         fallback = node.choices[-1]
         if sc._first_formula_branch_node(fallback.strip()) is not None:
             continue
-        if _conditional_bound(node) is not None:
-            continue  # an elementary bound, read by check 2
         if _folds_to_empty_or_false(
             _normalize(sc._parse_formula_expression(fallback)), values
         ):
@@ -724,7 +875,7 @@ def default_constructs(
                     parts.original(f"{label} {fallback.strip()}"),
                     # The condition's own words: an embedded conditional
                     # shows (and matches) as written, not as a placeholder.
-                    condition_text=parts.original(" ".join(node.selectors)),
+                    condition_text=parts.original(condition),
                 )
             )
     return tuple(found)
@@ -1590,7 +1741,15 @@ def _rule_issues(
             yield ValidationIssue(
                 f"[proof:operator-support/floor-unstated] Rule `{name}` "
                 f"versions[{version}] has a {construct.kind} "
-                f"`{_quote(construct.text, 120)}` that no admissible excerpt on "
+                f"`{_quote(construct.text, 120)}` "
+                + (
+                    "(FORM NOT RECOGNIZED: a conditional that returns one side "
+                    "of its own comparison in a form this check does not "
+                    "classify; read it by hand). "
+                    if construct.kind == CONSTRUCT_FORM_NOT_RECOGNIZED
+                    else ""
+                )
+                + f"that no admissible excerpt on "
                 f"that formula states. Excerpts examined: {_examined(admissible)}. "
                 "Quote the sentence that states the bound, or remove it."
                 + (

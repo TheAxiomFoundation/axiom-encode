@@ -1244,3 +1244,164 @@ def test_a_nested_condition_keeps_its_words_for_the_default():
         assert DEFAULT not in _checks(
             _module(formula, [_atom(sentence)]), _texts_with(sentence)
         ), formula
+
+
+# --------------------------------------------------------------------------
+# Equivalence matrix: every syntactic form of one construct gets the same
+# class and the same pass/flag result for the same quote.
+# --------------------------------------------------------------------------
+
+EQUIVALENT_FORMS = {
+    "zero-floor": [
+        "max(0, x)",
+        "max(x, 0)",
+        "if x < 0: 0 else: x",
+        "if x > 0: x else: 0",
+        "if 0 > x: 0 else: x",
+        "if x >= 0: x else: 0",
+        "if x < 0:\n  0\nelse:\n  x",
+        "match x < 0:\n  true => 0\n  _ => x",
+        "match x >= 0:\n  false => 0\n  _ => x",
+        "if x < 0: 0 * x else: x",
+        "(x + max(x, -x)) / 2",
+    ],
+    "constant-cap": [
+        "min(x, 500)",
+        "min(500, x)",
+        "if x > 500: 500 else: x",
+        "if x <= 500: x else: 500",
+        "match x > 500:\n  true => 500\n  _ => x",
+    ],
+    "constant-floor": [
+        "max(x, 500)",
+        "if x < 500: 500 else: x",
+        "if x >= 500: x else: 500",
+        "match x < 500:\n  true => 500\n  _ => x",
+    ],
+    "lesser-of": [
+        "min(a, b)",
+        "if a < b: a else: b",
+        "if a > b: b else: a",
+        "match a < b:\n  true => a\n  _ => b",
+    ],
+    "greater-of": [
+        "max(a, b)",
+        "if a > b: a else: b",
+        "if a < b: b else: a",
+        "match a > b:\n  true => a\n  _ => b",
+    ],
+    "index-upper-clamp": [
+        "table[min(n, 8)]",
+        "table[(if n > 8: 8 else: n)]",
+        "table[(if n <= 8: n else: 8)]",
+        "table[(match n > 8:\n  true => 8\n  _ => n)]",
+    ],
+    "index-lower-clamp": [
+        "table[max(n, 1)]",
+        "table[(if n < 1: 1 else: n)]",
+        "table[(if n >= 1: n else: 1)]",
+    ],
+    "zero-default": [
+        "if eligible: amount else: 0",
+        "if eligible:\n  amount\nelse:\n  0",
+        "if not eligible: 0 else: amount",
+        "if eligible: amount else: 0 * amount",
+        "if eligible: amount else: 0 / amount",
+        "match eligible:\n  true => amount\n  _ => 0",
+    ],
+}
+STATING_QUOTES = {
+    "zero-floor": "The allowance is the excess, if any, of the income over the costs.",
+    "constant-cap": "The allowance shall not exceed $500.",
+    "constant-floor": "The allowance shall not be less than $500.",
+    "lesser-of": "The allowance is the lesser of the two amounts.",
+    "greater-of": "The allowance is the greater of the two amounts.",
+    "index-upper-clamp": "For households of 8 or more, use the row for 8.",
+    "index-lower-clamp": "Use the row for at least 1 member.",
+    "zero-default": "An individual who is not eligible shall receive no allowance.",
+}
+NEUTRAL_QUOTE = "The allowance is computed from the income of the household."
+_DEFAULT_KINDS = {"else-default", "match-default"}
+
+
+def _kinds(formula):
+    parts = S.formula_parts(formula)
+    kinds = [c.kind for c in S.floor_constructs(parts, {})]
+    kinds += [
+        "zero-default" if c.kind in _DEFAULT_KINDS else c.kind
+        for c in S.default_constructs(parts)
+    ]
+    return kinds
+
+
+def _flags(formula, quote):
+    payload = _module(formula, [_atom(quote)])
+    return sorted(set(_checks(payload, _texts_with(quote))) - {EXCERPT})
+
+
+@pytest.mark.parametrize("kind", sorted(EQUIVALENT_FORMS))
+def test_every_form_of_a_construct_gets_the_same_class(kind):
+    for formula in EQUIVALENT_FORMS[kind]:
+        assert _kinds(formula) == [kind], formula
+        assert _kinds(f"y + ({formula})") == [kind], formula  # inside arithmetic
+
+
+@pytest.mark.parametrize("kind", sorted(EQUIVALENT_FORMS))
+def test_every_form_of_a_construct_gets_the_same_verdict_for_one_quote(kind):
+    check = DEFAULT if kind == "zero-default" else FLOOR
+    for formula in EQUIVALENT_FORMS[kind]:
+        assert _flags(formula, STATING_QUOTES[kind]) == [], formula
+        assert _flags(formula, NEUTRAL_QUOTE) == [check], formula
+
+
+def test_a_clamp_chain_equals_nested_min_and_max():
+    expected = sorted(_kinds("max(min(n, 8), 1)"))
+    assert expected == ["constant-cap", "constant-floor"]
+    for formula in (
+        "if n > 8: 8 else: if n < 1: 1 else: n",
+        "if n > 8:\n  8\nelif n < 1:\n  1\nelse:\n  n",
+    ):
+        assert sorted(_kinds(formula)) == expected, formula
+    assert sorted(_kinds("table[max(min(n, 8), 1)]")) == sorted(
+        _kinds("table[(if n > 8: 8 else: if n < 1: 1 else: n)]")
+    )
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "if x > 8: 8 else: x + 1",
+        "if x < 0: 0 else: y",
+        "match x > 8:\n  true => 8\n  _ => y",
+    ],
+)
+def test_an_unrecognized_bound_form_is_marked_not_misclassified(formula):
+    assert _kinds(formula) == ["bound-form-not-recognized"]
+    (finding,) = [
+        i for i in _issues(_module(formula, [_atom(STATED)])) if i.check == FLOOR
+    ]
+    assert "FORM NOT RECOGNIZED" in str(finding)
+
+
+def test_a_match_default_reads_its_patterns_like_an_if():
+    # Review r7 item 1.
+    sentence = (
+        "The allowance shall be paid only to individuals who reside in rural areas."
+    )
+    for formula in (
+        'if beneficiary_class == "rural": amount else: 0',
+        'match beneficiary_class:\n  "rural" => amount\n  _ => 0',
+    ):
+        assert DEFAULT not in _checks(
+            _module(formula, [_atom(sentence)]), _texts_with(sentence)
+        ), formula
+
+
+def test_a_conditional_table_clamp_is_an_index_clamp():
+    # Review r7 item 2.
+    sentence = "For households of 8 or more, use the amount listed for 8 persons."
+    for formula in ("table[min(size, 8)]", "table[(if size > 8: 8 else: size)]"):
+        assert _kinds(formula) == ["index-upper-clamp"], formula
+        assert FLOOR not in _checks(
+            _module(formula, [_atom(sentence)]), _texts_with(sentence)
+        ), formula
