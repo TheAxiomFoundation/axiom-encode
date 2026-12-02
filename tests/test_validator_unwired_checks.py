@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ast
 import re
+from functools import cache
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -35,39 +36,70 @@ KNOWN_UNWIRED = frozenset(
 )
 
 
-def _check_method_names() -> set[str]:
+@cache
+def _check_method_names() -> frozenset[str]:
     tree = ast.parse(PIPELINE.read_text(encoding="utf-8"))
     pipeline_class = next(
         node
         for node in tree.body
         if isinstance(node, ast.ClassDef) and node.name == "ValidatorPipeline"
     )
-    return {
+    return frozenset(
         node.name
         for node in pipeline_class.body
         if isinstance(node, ast.FunctionDef) and node.name.startswith("_check_")
-    }
+    )
 
 
-def _referenced_names() -> set[str]:
+def _docstring_nodes(tree: ast.AST) -> set[int]:
+    """Ids of the string constants that are docstrings."""
+    nodes: set[int] = set()
+    for node in ast.walk(tree):
+        if not isinstance(
+            node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+        ):
+            continue
+        body = node.body
+        if (
+            body
+            and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant)
+            and isinstance(body[0].value.value, str)
+        ):
+            nodes.add(id(body[0].value))
+    return nodes
+
+
+@cache
+def _referenced_names() -> frozenset[str]:
     """Names used as an attribute or a bare name in encoder code.
 
     A ``def`` is not a use, so a method that only defines itself is absent.
-    A name inside a string counts too (``getattr(self, "_check_x")``).
+    A name inside a string counts too (``getattr(self, "_check_x")``), but a
+    mention in a docstring does not.
+
+    Limits: a use is matched by name alone, so a same-named attribute of
+    another class counts, and so does a call from a method that itself has no
+    caller.
     """
     used: set[str] = set()
     roots = (REPO_ROOT / "src" / "axiom_encode", REPO_ROOT / "scripts")
     for root in roots:
         for path in sorted(root.rglob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"))
+            docstrings = _docstring_nodes(tree)
             for node in ast.walk(tree):
                 if isinstance(node, ast.Attribute):
                     used.add(node.attr)
                 elif isinstance(node, ast.Name):
                     used.add(node.id)
-                elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                elif (
+                    isinstance(node, ast.Constant)
+                    and isinstance(node.value, str)
+                    and id(node) not in docstrings
+                ):
                     used.update(re.findall(r"\b_check_[a-z0-9_]+\b", node.value))
-    return used
+    return frozenset(used)
 
 
 def test_every_check_method_has_a_caller_in_encoder_code():
