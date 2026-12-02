@@ -2,8 +2,10 @@
 
 Status: **design only. Not built.** The measurement below shows that the
 signing runtime cannot execute the programs that read the federal SNAP
-sections today. The last section names what is missing and the smallest
-change that supplies it. Nothing in this document turns anything on.
+sections today. Section 12 names what is missing and the smallest change
+that supplies it. Section 13 explains why the served programs execute on
+the validation engine although it cannot compile them, and recommends an
+engine plan. Nothing in this document turns anything on.
 
 This document extends "Slices 3–4" of
 [local-reviewed-replacements.md](local-reviewed-replacements.md). Read the
@@ -333,7 +335,120 @@ is to make rulespec-us use one engine for both pins. That needs every program
 to compile with `89571cc2`, which needs 273.7 and the modules with unknown
 `source_verification` fields fixed first: the replacements this lane is for.
 
-## 13. Remaining work after the program engine is provisioned
+## 13. Engines (decision memo, 2026-12-02)
+
+### 13.1 Which binary does what
+
+axiom-api #358 (approved in review round 13) serves Arizona, New York and
+California SNAP on engine `89571cc2`, which cannot compile any SNAP program
+(section 8). There is no contradiction. In #358, `89571cc2` only **executes**
+artifacts. An older-line engine compiles them.
+
+| Stage | Parses ProgramSpec and module YAML into a composition | Parses RuleSpec YAML and produces the compiled artifact | Executes the artifact |
+| --- | --- | --- | --- |
+| (i) Hosted validation of a candidate (`targeted-signed-reencode.yml`, `promote-reviewed-candidate`) | composer `fabe0b3b` (launcher), only for a `module.kind: composition` file | validation engine `89571cc2` (`compile`, or `compile-composed` for a composition) | `89571cc2` `run-compiled` (companion tests) |
+| (ii) Served API today (axiom-api main, per the #358 description) | none for SNAP: hand-cut July artifacts | an engine of the `c8e8db1` era, artifact format 1 | `c8e8db1` (engine 0.1.0) |
+| (iii) axiom-api #358 | composer `fabe0b3b` in rulespec-us `program-artifacts` CI | program engine `98af0dce` `compile` (engine 0.1.2), release `program-artifacts-16a667719019`, corpus `16a66771` | `89571cc2` (engine 0.2.2), loading format-2 JSON only |
+
+Evidence for (iii): axiom-api `data/program-artifacts.lock.json` pins that
+release by sha256 per file. The served `us-az-snap.compiled.json` records
+`built_by_engine.git_sha = 98af0dce`, engine version 0.1.2, format 2. The
+release manifest says the same for all 134 programs (rulespec-us #1954).
+`98af0dce` predates the removal of plural `corpus_citation_paths` and of
+`source_verification.values`, so it still parses those modules. `89571cc2`
+never sees RuleSpec YAML in #358.
+
+### 13.2 The two engines
+
+- `98af0dce`, merged 2026-09-28 15:35 EDT, is the tip of `release/v0.1`
+  (tag v0.1.2). That branch left main on 2026-07-05 (`e19f1b7`) and has 12
+  release commits since.
+- `89571cc2`, merged 2026-09-28 12:15 EDT, is on main (engine 0.2.2). It has
+  102 commits that `98af0dce` does not have.
+- So `98af0dce` is the **older line**, although it merged three hours later.
+  It lacks engine #130 (2026-07-27), which stopped lowering from erasing
+  commencement dates. rulespec-us #1954 shows the effect: `98af0dce` drops a
+  rule's lone open-ended version, so that rule applies at every date.
+
+### 13.3 Why rulespec-us pins two engines
+
+- rulespec-us #1279 (2026-08-18, `c5577811`) introduced "role-specific
+  immutable engine pins": validation and generation on main's engine, and
+  "artifact schema-2 publication" on `ffd82132` of the v0.1 line.
+- rulespec-us #1443 (2026-10-04, `a77bf8d4`, decision d273) moved the
+  artifact pin to `98af0dce` (v0.1.2, which refuses unsupported request pins).
+- The reason in practice: the v0.1 line still compiles the whole corpus,
+  including retired metadata. Main's engine refuses 218 of the modules that
+  programs read (section 13.4).
+- The encoder pin-decoupling stack (axiom-encode #2091, #2097, #2101,
+  rulespec-us #2059) concerns encoder pins, not engines. It is not related.
+
+**Consequence.** What is validated at landing is not what is served. The
+lane compiles modules with `89571cc2`. Production compiles programs with
+`98af0dce` and executes them with `89571cc2` (after #358). The two
+compilers differ in at least one known semantic: lone open-ended versions.
+
+### 13.4 Options
+
+**(1) Bind the program engine in the signing runtime beside the validation
+engine.**
+
+- The lane compiles every program exactly as publication does, with
+  `98af0dce`. It executes the artifacts with the engine that serves them.
+- "Cleanly executable": yes for the served pipeline, compiler and executor
+  byte for byte. But it validates a compiler that the validation engine
+  disagrees with, and it keeps two semantics in the repository.
+- Cost: one more engine build (43 s here, cached on runners).
+- It is also required for option (2): moving to one engine changes served
+  artifacts, and only a run of both compilers shows which outputs change.
+
+**(2) Move to one engine pin** (artifact pin equal to the validation pin, at
+`89571cc2` or later with rulespec-us #1941 and #1954).
+
+- Must be fixed on main first: **218 modules** that programs read and that
+  `89571cc2` refuses:
+  - 187 with plural `corpus_citation_paths` (171 read by the tariff
+    schedule programs, 71 by the tariff duty program, 8 by SNAP, 8 by FIIT,
+    2 by TANF; one module can serve several families);
+  - 31 with `source_verification.values` (27 read by SNAP, 4 by FIIT).
+- The 11 SNAP programs need 35 of them. Nine of those 35 are federal
+  targets of this lane: 273.7, 273.8, 273.9, 273.10, 273.24, 2017(a) and
+  the three FY2026 COLA tables.
+- Each program that `89571cc2` refuses reads at least one of these modules.
+  No program fails for another reason. So after the fix, all 134 programs
+  should compile with one engine. This is a measurement, not yet a proof.
+- Both classes are source metadata. rulespec-us #1764 (draft) migrates all
+  388 such modules mechanically. It waits on Max's migration-shape decision
+  and on protected signing of every changed module.
+- Served outputs change where a rule has one open-ended version (engine
+  #130). rulespec-us #1954 has a checker that allows exactly that change.
+- "Cleanly executable": **yes, fully**. One engine parses, compiles and
+  executes at landing and in production.
+
+**(3) Other.**
+
+- (3a) Validate programs with both compilers and require equal executable
+  semantics. This costs twice as much, and it cannot run until (2) is done,
+  because `89571cc2` compiles no SNAP program.
+- (3b) Publish the artifacts that the lane compiles. This is the same as
+  (2), seen from the publishing side.
+
+### 13.5 Recommendation
+
+Make (2) the target, because only one engine makes what is validated at
+landing equal to what is served. Build (1) now:
+
+- the cross-jurisdiction lane can run against the served pipeline before
+  #1764 lands;
+- the move to one engine needs both compilers side by side to measure the
+  served-output change;
+- after the move, the two pins are equal and the second binding becomes a
+  check that they agree.
+
+Clean re-encodes of the federal SNAP sections remove 9 of the 35 SNAP
+blockers, so this lane and option (2) move toward the same end state.
+
+## 14. Remaining work after the program engine is provisioned
 
 1. Universe validator module behind a new switch (`Final`, exact `True`
    only), with the differential report: about 3 days.
