@@ -501,3 +501,28 @@ def test_provisioning_off_leaves_the_existing_engine_steps_unchanged():
     )
     assert "program" not in steps["Build Axiom rules engine"]["run"]
     assert os.path.basename(str(WORKFLOW)) == "targeted-signed-reencode.yml"
+
+
+@pytest.mark.parametrize("payload", ["[]", '"x"', "null", "7"])
+def test_install_refuses_a_receipt_that_is_not_an_object(tmp_path, payload):
+    binary = _bound_engine(tmp_path / "engine")
+    (tmp_path / "engine" / "axiom-rules-engine.provenance.json").write_text(payload)
+    with pytest.raises(SystemExit, match="does not bind"):
+        provisioner._install_program_rules_engine(tmp_path, binary, COMMIT)
+
+
+def test_install_refuses_when_the_installed_copy_reads_back_differently(
+    tmp_path, monkeypatch
+):
+    binary = _bound_engine(tmp_path / "engine")
+    destination = tmp_path / "opt"
+    destination.mkdir()
+    real = provisioner._read_regular_file
+
+    def read(path, *, max_bytes, label):
+        raw = real(path, max_bytes=max_bytes, label=label)
+        return raw + b"!" if label == "installed program engine" else raw
+
+    monkeypatch.setattr(provisioner, "_read_regular_file", read)
+    with pytest.raises(SystemExit, match="installed program engine differs"):
+        provisioner._install_program_rules_engine(destination, binary, COMMIT)
