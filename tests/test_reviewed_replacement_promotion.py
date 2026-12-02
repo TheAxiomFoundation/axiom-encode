@@ -24,6 +24,7 @@ import pytest
 import axiom_encode.cli as cli
 from axiom_encode import reviewed_replacement_admission as admission
 from axiom_encode import reviewed_replacement_receipt as receipt
+from axiom_encode import reviewed_replacement_universe as universe
 from tests.test_cli import AXIOM_ENCODE_TEST_VERSION, TEST_APPLY_SIGNING_BROKER
 
 # Test Git calls use the real binary by absolute path: the trusted wrapper
@@ -159,6 +160,34 @@ class Writer:
             directory.mkdir(exist_ok=True)
         self.behavior_change_record = None
         self.generator = {"identity": "codex:gpt-5", "evidence_sha256": "3" * 64}
+        # The real tools of whole-tree validation (the ``tools`` fixture);
+        # a test that reaches that stage without them fails.
+        self.tools: universe.Tools | None = None
+        self.tool_requests: list[dict] = []
+
+    def _tools(self, **kwargs):
+        self.tool_requests.append(kwargs)
+        if self.tools is None:
+            raise ValueError("this test supplies no whole-tree validation tools")
+        return self.tools
+
+    def read_set(self, commit: str) -> dict:
+        listing = subprocess.run(
+            [
+                GIT,
+                "-C",
+                str(self.repo),
+                "ls-tree",
+                "-r",
+                "-l",
+                "-z",
+                "--full-tree",
+                commit,
+            ],
+            check=True,
+            capture_output=True,
+        ).stdout
+        return receipt.read_set(listing)
 
     def write(self, path: str, raw: bytes) -> None:
         target = self.repo / path
@@ -366,6 +395,7 @@ class Writer:
     def run(self, monkeypatch, *, receipt_on=True, admission_on=True):
         monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", receipt_on)
         monkeypatch.setattr(admission, "REVIEWED_REPLACEMENT_ENABLED", admission_on)
+        monkeypatch.setattr(universe, "UNIVERSE_VALIDATION_ENABLED", True)
         runtime = self.tmp_path / "runtime-attestation.json"
         runtime.write_text(
             json.dumps(
@@ -438,6 +468,8 @@ class Writer:
                 "side_effect": self._verify_installed
             },
             "_sign_applied_encoding_manifest": {"side_effect": self._sign},
+            # Only where the tools are; whole-tree validation runs for real.
+            "_reviewed_replacement_universe_tools": {"side_effect": self._tools},
         }
         with contextlib.ExitStack() as stack:
             for name, kwargs in stubs.items():
@@ -470,9 +502,38 @@ class Writer:
         assert self.signed == 0
 
 
+@pytest.fixture
+def tools(real_engine, real_program_tools, monkeypatch) -> universe.Tools:
+    """The real validation engine, program engine and composer."""
+    monkeypatch.setattr(universe, "UNIVERSE_VALIDATION_ENABLED", True)
+    composer = real_program_tools.composer
+    return universe.Tools(
+        validation_engine=real_engine.binary,
+        program_engine=real_program_tools.program_engine,
+        composer=composer,
+        identities={
+            "validation_engine": universe.validation_engine_identity(
+                real_engine.binary
+            ),
+            "program_engine": universe.program_engine_identity(
+                real_program_tools.program_engine,
+                real_program_tools.program_engine_commit,
+            ),
+            # The CI composer has no provisioned runtime attestation.
+            "composer": {
+                "commit": os.environ.get("AXIOM_COMPOSE_REF") or "0" * 40,
+                "package_tree_sha256": "0" * 64,
+                "launcher_sha256": sha(composer.read_bytes()),
+            },
+        },
+        validation_engine_checkout=real_engine.root,
+    )
+
+
 @pytest.mark.parametrize("situation", sorted(SITUATIONS))
-def test_replacement_supersedes_every_owner(tmp_path, monkeypatch, situation):
+def test_replacement_supersedes_every_owner(tmp_path, monkeypatch, situation, tools):
     run = Writer(tmp_path, situation)
+    run.tools = tools
     run.run(monkeypatch)
     payload = json.loads((run.repo / CANONICAL).read_text())
     binding = payload[receipt.BINDING_FIELD]
@@ -514,6 +575,22 @@ def test_replacement_supersedes_every_owner(tmp_path, monkeypatch, situation):
     assert baseline.parent != run.repo
     assert run.verifications == 2 and run.signed == 1
     assert run.real_verifications == 2  # the real slice 1-2 verifier, twice
+    # The whole-tree validation that ran is bound: real read sets of both
+    # commits, the tool identities, every unit, and no resolver output.
+    whole = binding["cross_jurisdiction"]
+    assert whole["base_read_set"] == run.read_set(run.base)
+    assert whole["candidate_read_set"] == run.read_set(run.head)
+    assert whole["tools"] == {k: dict(v) for k, v in tools.identities.items()}
+    assert whole["units"] == 1
+    assert whole["dependents"] == []
+    assert run.tool_requests == [
+        {
+            "repo_path": run.repo.resolve(),
+            "jurisdiction": "us",
+            "axiom_rules_path": run.args.axiom_rules_path.resolve(),
+            "axiom_compose_path": None,
+        }
+    ]
     # The downstream guard check accepts what was installed.
     assert (
         cli._guard_reviewed_replacement_issues(
@@ -526,20 +603,6 @@ def test_replacement_supersedes_every_owner(tmp_path, monkeypatch, situation):
         )
         == []
     )
-
-
-def test_importer_is_bound_as_a_dependent(tmp_path, monkeypatch):
-    run = Writer(tmp_path, "v1-manual", importer=True)
-    run.run(monkeypatch)
-    binding = json.loads((run.repo / CANONICAL).read_text())[receipt.BINDING_FIELD]
-    assert binding["dependents"] == [
-        {
-            "path": IMPORTER,
-            "sha256": sha((run.repo / IMPORTER).read_bytes()),
-            "kind": "importer",
-            "companion_sha256": None,
-        }
-    ]
 
 
 @pytest.mark.parametrize(
@@ -572,8 +635,9 @@ def test_unadmitted_head_refuses(tmp_path, monkeypatch):
     run.assert_untouched()
 
 
-def test_admission_that_moved_before_signing_refuses(tmp_path, monkeypatch):
+def test_admission_that_moved_before_signing_refuses(tmp_path, monkeypatch, tools):
     run = Writer(tmp_path, "v1-manual")
+    run.tools = tools
     run.live_record = dict(run.record, pr=43)
     with pytest.raises(ValueError, match="no longer current"):
         run.run(monkeypatch)
@@ -684,8 +748,9 @@ def test_v1_admission_record_refuses(tmp_path, monkeypatch):
     run.assert_untouched()
 
 
-def test_undeclared_rule_removal_refuses(tmp_path, monkeypatch):
+def test_undeclared_rule_removal_refuses(tmp_path, monkeypatch, tools):
     run = Writer(tmp_path, "v1-manual")
+    run.tools = tools
     git(run.repo, "checkout", "-q", run.base)
     git(run.repo, "checkout", "-q", "-B", "main")
     rule = (
@@ -719,8 +784,9 @@ def test_undeclared_rule_removal_refuses(tmp_path, monkeypatch):
     )
 
 
-def test_failed_post_install_check_rolls_back(tmp_path, monkeypatch):
+def test_failed_post_install_check_rolls_back(tmp_path, monkeypatch, tools):
     run = Writer(tmp_path, "two-owners")
+    run.tools = tools
     run.fail_post_install = True
     with pytest.raises(RuntimeError, match="failed verification"):
         run.run(monkeypatch)
@@ -729,8 +795,9 @@ def test_failed_post_install_check_rolls_back(tmp_path, monkeypatch):
         assert (run.repo / path).read_bytes() == raw
 
 
-def test_generator_named_as_validator_refuses(tmp_path, monkeypatch):
+def test_generator_named_as_validator_refuses(tmp_path, monkeypatch, tools):
     run = Writer(tmp_path, "v1-manual")
+    run.tools = tools
     run.generator = {"identity": "axiom-encode", "evidence_sha256": "3" * 64}
     with pytest.raises(receipt.ReceiptError, match="generator names the central"):
         run.run(monkeypatch)
@@ -773,8 +840,11 @@ def test_only_exact_true_selects_the_replacement_mode(tmp_path, monkeypatch, val
 @pytest.mark.parametrize(
     "situation", ["two-owners", "no-owner", "deterministic-repair"]
 )
-def test_writer_runs_under_the_trusted_git_wrapper(tmp_path, monkeypatch, situation):
+def test_writer_runs_under_the_trusted_git_wrapper(
+    tmp_path, monkeypatch, situation, tools
+):
     run = Writer(tmp_path, situation, importer=True)
+    run.tools = tools
     run.wrapper = True
     run.run(monkeypatch)
     assert (run.repo / CANONICAL).is_file()
@@ -798,53 +868,9 @@ def test_wrapper_refuses_the_commands_the_writer_no_longer_uses(tmp_path, monkey
         assert refused.returncode == 126, arguments
 
 
-def test_transitive_dependent_in_another_jurisdiction_refuses(tmp_path, monkeypatch):
-    run = Writer(tmp_path, "v1-manual", importer=True)
-    git(run.repo, "checkout", "-q", run.base)
-    git(run.repo, "checkout", "-q", "-B", "main")
-    run.write(
-        "us-tn/policies/r.yaml",
-        b"format: rulespec/v1\nimports:\n  - us:statutes/7/2015/g\nrules: []\n",
-    )
-    run.base = run.commit("base with a second-level importer in another state")
-    run.write(PRIMARY, module("new"))
-    run.write(COMPANION, b"[]  # new\n")
-    run.head = run.commit("candidate")
-    run.args.reviewed_rulespec_ref = run.head
-    run.record = run.admitted = run.live_record = run.admission_record()
-    with pytest.raises(ValueError, match="us-tn/policies/r.yaml"):
-        run.run(monkeypatch)
-    run.assert_untouched()
-
-
-def test_program_scoping_the_module_is_a_local_dependent(tmp_path, monkeypatch):
-    run = Writer(tmp_path, "v1-manual")
-    git(run.repo, "checkout", "-q", run.base)
-    git(run.repo, "checkout", "-q", "-B", "main")
-    run.write(
-        "programs/us/p.yaml",
-        b"program: us/p\nscope:\n  federal:\n    - statutes/7/2015/f\n",
-    )
-    run.base = run.commit("base with a program")
-    run.write(PRIMARY, module("new"))
-    run.write(COMPANION, b"[]  # new\n")
-    run.head = run.commit("candidate")
-    run.args.reviewed_rulespec_ref = run.head
-    run.record = run.admitted = run.live_record = run.admission_record()
-    run.run(monkeypatch)
-    binding = json.loads((run.repo / CANONICAL).read_text())[receipt.BINDING_FIELD]
-    assert binding["dependents"] == [
-        {
-            "path": "programs/us/p.yaml",
-            "sha256": sha((run.repo / "programs/us/p.yaml").read_bytes()),
-            "kind": "program",
-            "companion_sha256": None,
-        }
-    ]
-
-
-def test_stray_change_during_the_run_rolls_back(tmp_path, monkeypatch):
+def test_stray_change_during_the_run_rolls_back(tmp_path, monkeypatch, tools):
     run = Writer(tmp_path, "two-owners")
+    run.tools = tools
     validate = run._validate
 
     def stray(result, **kwargs):
@@ -1043,68 +1069,6 @@ def _rebase(run: Writer, files: dict, candidate_rules: str = "rules: []\n") -> N
     run.record = run.admitted = run.live_record = run.admission_record()
 
 
-def test_added_name_taken_through_a_program_scope_import_refuses(tmp_path, monkeypatch):
-    run = Writer(tmp_path, "v1-manual")
-    _rebase(
-        run,
-        {
-            "us/statutes/7/2015/q.yaml": b"format: rulespec/v1\nimports:\n"
-            b"  - us:statutes/7/2015/r\nrules: []\n",
-            "us/statutes/7/2015/r.yaml": b"format: rulespec/v1\nrules:\n"
-            b"  - name: x\n    kind: parameter\n    dtype: Rate\n    versions:\n"
-            b"      - effective_from: '0001-01-01'\n        formula: '1'\n",
-            "programs/us/s.yaml": b"program: us/s\nscope:\n  federal:\n"
-            b"    - statutes/7/2015/f\n    - statutes/7/2015/q\n",
-        },
-        candidate_rules=(
-            "rules:\n  - name: x\n    kind: parameter\n    dtype: Rate\n"
-            "    versions:\n      - effective_from: '0001-01-01'\n        formula: '2'\n"
-        ),
-    )
-    with pytest.raises(ValueError, match=r"shared program scope already defines: x"):
-        run.run(monkeypatch)
-    run.assert_untouched()
-
-
-def test_dependent_companion_is_bound(tmp_path, monkeypatch):
-    run = Writer(tmp_path, "v1-manual", importer=True)
-    _rebase(run, {IMPORTER.removesuffix(".yaml") + ".test.yaml": b"[]  # g tests\n"})
-    run.run(monkeypatch)
-    binding = json.loads((run.repo / CANONICAL).read_text())[receipt.BINDING_FIELD]
-    assert binding["dependents"][0]["companion_sha256"] == sha(b"[]  # g tests\n")
-
-
-def test_program_reading_the_primary_through_an_importer_refuses(tmp_path, monkeypatch):
-    run = Writer(tmp_path, "v1-manual")
-    rule = (
-        "rules:\n  - name: p\n    kind: parameter\n    dtype: Rate\n"
-        "    versions:\n      - effective_from: '0001-01-01'\n        formula: '1'\n"
-    )
-    _rebase(
-        run,
-        {
-            PRIMARY: module("old", rules=rule),
-            "us/statutes/7/2015/q.yaml": b"format: rulespec/v1\nimports:\n"
-            b"  - us:statutes/7/2015/f\nrules: []\n",
-            "programs/us/s.yaml": b"program: us/s\ntransformations:\n"
-            b"  - name: r\n    formula: p + 1\n"
-            b"scope:\n  federal:\n    - statutes/7/2015/q\n",
-        },
-        candidate_rules=rule,
-    )
-    with pytest.raises(ValueError, match="unsupported program dependency"):
-        run.run(monkeypatch)
-    run.assert_untouched()
-
-
-def test_implicit_program_scope_refuses_the_writer(tmp_path, monkeypatch):
-    run = Writer(tmp_path, "v1-manual")
-    _rebase(run, {"programs/us/s.yaml": b"program: us/s\noutputs: [p]\n"})
-    with pytest.raises(ValueError, match="has no explicit scope"):
-        run.run(monkeypatch)
-    run.assert_untouched()
-
-
 def test_base_with_an_undecodable_name_is_not_materialized(tmp_path):
     run = Writer(tmp_path, "no-owner")
     blob = (
@@ -1142,3 +1106,133 @@ def test_base_with_an_undecodable_name_is_not_materialized(tmp_path):
     assert (
         tmp_path / "ok/us/.axiom/encoding-manifests/statutes/42/1437c–1.json"
     ).read_bytes() == b"{}\n"
+
+
+# --- Executed whole-tree validation through the writer ------------------------------
+
+LIMIT = (
+    "rules:\n  - name: limit\n    kind: parameter\n    dtype: Rate\n"
+    "    versions:\n      - effective_from: '0001-01-01'\n        formula: '{value}'\n"
+)
+TN_MODULE = """\
+format: rulespec/v1
+module:
+  summary: Tennessee amount, reading the federal limit.
+imports:
+  - us:statutes/7/2015/f
+rules:
+  - name: tn_amount
+    kind: derived
+    entity: Person
+    dtype: Money
+    period: Year
+    unit: USD
+    versions:
+      - effective_from: '2020-01-01'
+        formula: demo_income * limit
+"""
+TN_TEST = """\
+- name: amount_of_1000
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us-tn:statutes/1/tn#input.demo_income: 1000
+  output:
+    us-tn:statutes/1/tn#tn_amount: {value}
+"""
+TN_PROGRAM = """\
+program: us-tn/demo
+period: '2026'
+outputs:
+  - tn_amount
+scope:
+  state:
+    - statutes/1/tn
+"""
+LIMIT_CHANGE = {
+    "schema": "axiom-encode/replacement-behavior-change/v1",
+    "replaced": PRIMARY,
+    "source_change": {"citation": CITATION},
+    "changes": [{"output": "limit", "effective_from": "0001-01-01", "reason": "amended"}],
+}
+
+
+def _federal_writer(tmp_path, tools, *, tn_expected: str) -> Writer:
+    """A federal primary read by a Tennessee module and a Tennessee program."""
+    run = Writer(tmp_path, "v1-manual")
+    run.tools = tools
+    git(run.repo, "checkout", "-q", run.base)
+    git(run.repo, "checkout", "-q", "-B", "main")
+    run.write(PRIMARY, module("old", rules=LIMIT.format(value="1")))
+    run.write("us-tn/statutes/1/tn.yaml", TN_MODULE.encode())
+    run.write(
+        "us-tn/statutes/1/tn.test.yaml", TN_TEST.format(value=tn_expected).encode()
+    )
+    run.write("programs/us-tn/demo/fy-2026.yaml", TN_PROGRAM.encode())
+    run.base = run.commit("base with a federal limit and a Tennessee reader")
+    run.owners = {JURISDICTION: run.blob(run.base, JURISDICTION)}
+    run.write(PRIMARY, module("new", rules=LIMIT.format(value="2")))
+    run.head = run.commit("candidate raises the limit")
+    run.record = run.admission_record()
+    run.admitted = run.live_record = run.record
+    run.args.reviewed_rulespec_ref = run.head
+    run.behavior_change_record = LIMIT_CHANGE
+    return run
+
+
+def test_foreign_importer_and_program_are_validated_and_bound(
+    tmp_path, monkeypatch, tools
+):
+    # The Tennessee case expects the candidate's value (1000 * 2): it fails
+    # on the base and passes on the candidate, which is not worse.
+    run = _federal_writer(tmp_path, tools, tn_expected="2000")
+    run.run(monkeypatch)
+    binding = json.loads((run.repo / CANONICAL).read_text())[receipt.BINDING_FIELD]
+    whole = binding["cross_jurisdiction"]
+    assert {
+        item["path"]: (item["kind"], item["status"]) for item in whole["dependents"]
+    } == {
+        "us-tn/statutes/1/tn.yaml": ("module", "changed"),
+        "programs/us-tn/demo/fy-2026.yaml": ("program", "changed"),
+    }
+    assert whole["declared_names"] == ["limit"]
+    assert whole["units"] == 3
+    for item in whole["dependents"]:
+        assert item["base_artifact_sha256"] != item["candidate_artifact_sha256"]
+
+
+def test_a_foreign_companion_case_that_fails_refuses_the_writer(
+    tmp_path, monkeypatch, tools
+):
+    run = _federal_writer(tmp_path, tools, tn_expected="1000")
+    with pytest.raises(ValueError, match="whole-tree validation refused") as caught:
+        run.run(monkeypatch)
+    assert "us-tn/statutes/1/tn.yaml: companion case amount_of_1000 fails on C" in str(
+        caught.value
+    )
+    run.assert_untouched()
+
+
+def test_an_undeclared_foreign_program_change_refuses_the_writer(
+    tmp_path, monkeypatch, tools
+):
+    run = _federal_writer(tmp_path, tools, tn_expected="2000")
+    # replacement_check sees the change too; the record declares it, but the
+    # whole-tree comparison is given no declaration of it.
+    monkeypatch.setattr(
+        "axiom_encode.reviewed_replacement_universe.declared_names",
+        lambda report: set(),
+    )
+    with pytest.raises(ValueError, match="whole-tree validation refused") as caught:
+        run.run(monkeypatch)
+    assert "programs/us-tn/demo/fy-2026.yaml: primary entry" in str(caught.value)
+    run.assert_untouched()
+
+
+def test_whole_tree_validation_without_tools_refuses_the_writer(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "v1-manual")
+    with pytest.raises(ValueError, match="supplies no whole-tree validation tools"):
+        run.run(monkeypatch)
+    run.assert_untouched()

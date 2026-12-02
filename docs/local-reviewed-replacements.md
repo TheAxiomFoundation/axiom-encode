@@ -242,14 +242,16 @@ manual-apply-manifest) or no owner at all is evidence only, and the receipt
 supersedes it.
 
 **Form.** The receipt is one signed field, `reviewed_replacement`
-(schema `axiom-encode/reviewed-rulespec-replacement/v1`), of the ordinary
+(schema `axiom-encode/reviewed-rulespec-replacement/v2`), of the ordinary
 reviewed-candidate v5 manifest at the canonical owner path. It binds the
 repository, PR, base and candidate commits, the path, the old primary and
 companion digests at the base, every superseded owner manifest found in the
 three layouts (path, digest, layout, evidence label; zero or more), the new
 digests, the admission record digest, the `replacement_check` report digest
-and the behaviour-change record digest, the dependents (importers and
-program specs, with digests), the generator identity and evidence digest,
+and the behaviour-change record digest, the whole-tree validation
+(`cross_jurisdiction`: read sets of both trees, tool identities, report
+digest, dependents read from the engines' artifacts, pre-existing failures,
+declared names), the generator identity and evidence digest,
 and the validator (encoder version and commit, equal to the signer's). It is
 not a separate receipt file: one owner record names the path, and the
 readers that verify, count and classify a reviewed-candidate manifest need
@@ -266,30 +268,22 @@ inventory, so `guard-generated --all` checks them too, and separates:
 - persistent invariants, in every mode: no owner layout other than the
   canonical one names the path (read explicitly, changed or not; a
   manifest recorded in `ignored_at_position` may stay, but must never name
-  this module); the primary and companion have the signed digests; no
-  current module, program or co-scoped module reads an export that the
-  receipt's `removed_exports` removed, unless the primary defines it again;
-  no name in `added_exports` is defined by a program or a co-scoped module
-  of a scope that holds the primary. Recorded dependent bytes are not
-  persistent, so a later reviewed change of a dependent is not refused.
-  These checks also run when a pull request changes only unprotected files
-  (an old-layout owner, a program spec), before the guard's early return.
-  A receipt is found on the decoded JSON, so an escaped key
+  this module); the primary and companion have the signed digests. Nothing
+  else is persistent: a later reviewed change of any other file goes
+  through rulespec-us CI. These checks also run when a pull request changes
+  only unprotected files (an old-layout owner), before the guard's early
+  return. A receipt is found on the decoded JSON, so an escaped key
   (`"\u0072eviewed_replacement"`) is still a receipt.
 - installation-time assertions, for a changed receipt with a base: the
   predecessor bytes and the owner census at the base (missing, extra or
   changed owners refuse; the recorded base must be an ancestor of the
-  guard's base), the dependent closure recomputed from the head (every
-  transitive importer in every jurisdiction, every program whose resolved
-  scope holds the primary, and every other module of those resolved
-  scopes) equal to the recorded one, the recorded dependents' bytes and
-  their companion tests (presence and digest), and the bytes of every
-  manifest in `ignored_at_position`. A resolved scope is the program's
-  scope entries plus their recursive imports; one resolver
-  (`resolved_program_scopes`) serves the closure, the added-name collision
-  check and the removed-export reader census, in the writer and the guard.
-  The encoder has no composer scope resolver of its own (axiom-compose is
-  external), so it follows `replacement_check`'s scope and import parsing.
+  guard's base); the read set of the recorded base commit equal to the
+  bound one; the read set of the installing head equal to the bound
+  candidate read set; and the bytes of every manifest in
+  `ignored_at_position`. A read set is the digest of every `git ls-tree`
+  entry of a commit (mode, type, object id, size and path) except the owner
+  manifest directories. There is no dependent resolver: any change of any
+  read path after validation refuses, and the replacement is signed again.
 
 **Writer.** `promote-reviewed-candidate --replace` exists only when both
 switches are on (switched off, the parser, its help and its errors are
@@ -304,12 +298,17 @@ trusted wrapper admits (`ls-tree` for blob ids, `cat-file blob <id>`,
 `cat-file --batch`): the base tree is materialized as exact raw blobs (not
 `git archive`, which honours `export-ignore`/`export-subst`), refusing
 symlinks, gitlinks, unsafe paths and over-bound files. It runs
-`replacement_check` as a hard preflight, computes the complete dependent
-closure and refuses a dependent in another jurisdiction at any depth (a
-program's jurisdiction is its `program:` id), records the closure and the
-removed exports, validates the candidate with its importers against the
-base tree (the existing target's oracle contract and the dependents'
-regression baseline both come from the protected-base bytes), signs, and
+`replacement_check` as a hard preflight, materializes the full base and
+candidate trees from Git objects, and runs whole-tree validation
+(`reviewed_replacement_universe`; design in
+[reviewed-replacement-cross-jurisdiction.md](reviewed-replacement-cross-jurisdiction.md)):
+every module of both trees compiled by the validation engine, every program
+composed by the pinned composer and compiled by the program engine, the
+engines' artifacts compared, changed modules' companion tests run case by
+case on both trees, and every changed unit compiled twice. It binds the
+result in the receipt's `cross_jurisdiction` field (read sets of both trees,
+tool identities, report digest, dependents from the artifacts, pre-existing
+failures by count and digest, declared names), signs, and
 installs in one journaled transaction (canonical owner replaced or added,
 every other owner deleted by exact digest). The post-install check, inside
 the transaction, verifies the manifest, the guard check and the exact
@@ -319,33 +318,20 @@ new-module promotion, with no replacement-specific exceptions: every check it
 runs or later switches to refuse (for example the planned `proof:` source
 evidence and operator-support checks) applies to replacements too.
 
-**Admissible shape (first version, fail closed).** The lane does not
-re-implement the composer; what it cannot see, it refuses
-(`reviewed_replacement_receipt`, "The admissible shape"):
-
-1. One module replaced at its own path, with its companion.
-2. Every module reached (importers at any depth; every module of a program
-   scope that holds the primary, with its recursive imports) is a module
-   file of a recognized jurisdiction (the encoder's `repo_routing`
-   recognizer) that loads and parses. An unresolved import refuses; it is
-   never read as "no imports".
-3. No importer at any depth outside the primary's jurisdiction.
-4. No program of the primary's country without an explicit scope (the
-   composer discovers such modules; the encoder cannot call that).
-5. No program whose resolved scope holds the primary reads a rule name of
-   the old or new primary, and no other module of that scope reads one by
-   bare name ("unsupported program dependency": validation executes
-   importers only).
-6. No added name collides in a resolved scope; no removed name has a reader.
-7. Not a composition file; no importer pins a proof-import hash of it.
+**Admissible shape.** One module replaced at its own path, with its
+companion; not a composition file; no module of the tree pins a proof import
+of it (a whole-tree scan). Every other condition of the first version (rules
+2 to 6: resolution of importers and program scopes, jurisdiction, explicit
+scopes, program readers, name collisions) is replaced by the comparison of
+whole-tree validation, which needs no resolver. The resolver functions
+(`resolved_program_scopes`, `dependent_closure`, `export_readers`,
+`co_scope_names`, `unsupported_program_dependencies`) are removed.
 
 **Not covered yet.** The generalist review (`--require-review` refuses);
-execution of program specs (checked statically by `replacement_check` only);
-dependents in another jurisdiction (refused); dependents that pin a
-proof-import hash of the replaced module (refused as supplemental changes);
-composition files (design below); the workflow slice. Cost: the guard parses
-every head manifest that names the field, and every module and program spec
-once per receipt that it checks.
+composition files (design below); the workflow slice, which must also turn
+on the program-engine provisioning (no replacement can be admitted without
+the program engine). Cost: whole-tree validation compiles every module and
+program twice (about 17 minutes on 12 workers for rulespec-us).
 
 **Composition files (#1723), design only.** Select by path, not citation:
 when the base and the head primary both declare `module.kind: composition`,

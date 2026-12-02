@@ -153,7 +153,9 @@ class Tools:
     validation_engine: Path
     program_engine: Path
     composer: Path
-    identities: Mapping[str, str] = field(default_factory=dict)
+    identities: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    # The bound engine checkout the encoder's test executor binds.
+    validation_engine_checkout: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -371,6 +373,18 @@ def split_entries(
     # fast_path is derived from the whole program; the loader recomputes it.
     metadata.pop("fast_path", None)
     rest["metadata"] = metadata
+    # The unit table: the engine emits it only when the program has entries
+    # (a primary whose last rule goes away drops it from its own artifact).
+    # Every unit that an entry outside the primary names must stay identical;
+    # other unit definitions belong to the primary.
+    units = program.get("units")
+    if isinstance(units, list):
+        used = {text for entry in other.values() for text in _strings(entry)}
+        rest["program"]["units"] = [
+            unit
+            for unit in units
+            if not isinstance(unit, dict) or unit.get("name") in used
+        ]
     return primary, other, _canonical(rest)
 
 
@@ -717,3 +731,204 @@ def recheck_determinism(
                 )
     report["passed"] = not report["refusals"]
     return report
+
+
+# --- Identities, the whole run, and the bound field -------------------------------
+
+COMPOSER_ATTESTATION: Final = "runtime-attestation.json"
+COMPOSER_ATTESTATION_SCHEMA: Final = "axiom-encode/trusted-axiom-compose/v1"
+_SHA1_TEXT = re.compile(r"[0-9a-f]{40}")
+_SHA256_TEXT = re.compile(r"[0-9a-f]{64}")
+
+
+def _file_sha256(path: Path, label: str) -> str:
+    path = Path(path)
+    if path.is_symlink() or not path.is_file():
+        raise UniverseError(f"{label} {path} is not a regular file")
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def validation_engine_identity(binary: Path) -> dict:
+    """{commit, sha256} of the bound validation engine, from its receipt."""
+    _require_enabled()
+    from .engine_binding import read_engine_binding_receipt
+
+    digest = _file_sha256(binary, "validation engine")
+    receipt = read_engine_binding_receipt(Path(binary))
+    commit = receipt.get("engine_commit") if isinstance(receipt, dict) else None
+    if (
+        not isinstance(commit, str)
+        or _SHA1_TEXT.fullmatch(commit) is None
+        or receipt.get("binary_sha256") != digest
+    ):
+        raise UniverseError("the validation engine carries no binding receipt")
+    return {"commit": commit, "sha256": digest}
+
+
+def program_engine_identity(binary: Path, commit: str) -> dict:
+    """{commit, sha256} of the program engine, as the attestation names it."""
+    _require_enabled()
+    if _SHA1_TEXT.fullmatch(str(commit)) is None:
+        raise UniverseError("program engine commit is not a full SHA")
+    return {"commit": commit, "sha256": _file_sha256(binary, "program engine")}
+
+
+def composer_identity(launcher: Path, expected_commit: str) -> dict:
+    """{commit, package_tree_sha256, launcher_sha256} of the composer.
+
+    From the runtime attestation that ``provision_axiom_compose_runtime``
+    writes beside the launcher; its commit must be the RuleSpec pin
+    ``axiom_compose_ref``.
+    """
+    _require_enabled()
+    launcher = Path(launcher)
+    attestation = launcher.parent / COMPOSER_ATTESTATION
+    if attestation.is_symlink() or not attestation.is_file():
+        raise UniverseError("the composer has no runtime attestation")
+    try:
+        payload = json.loads(attestation.read_text(encoding="utf-8"))
+    except (UnicodeError, ValueError) as exc:
+        raise UniverseError(f"the composer attestation is not JSON: {exc}") from exc
+    if (
+        not isinstance(payload, dict)
+        or payload.get("schema") != COMPOSER_ATTESTATION_SCHEMA
+        or payload.get("commit") != expected_commit
+        or not isinstance(payload.get("package_tree_sha256"), str)
+        or _SHA256_TEXT.fullmatch(payload["package_tree_sha256"]) is None
+    ):
+        raise UniverseError(
+            "the composer attestation is not the RuleSpec-pinned composer"
+        )
+    return {
+        "commit": expected_commit,
+        "package_tree_sha256": payload["package_tree_sha256"],
+        "launcher_sha256": _file_sha256(launcher, "composer launcher"),
+    }
+
+
+def proof_import_pins(tree: Path, units: Units, primary: str) -> list[str]:
+    """Modules of ``tree`` that pin a proof import of ``primary``.
+
+    A proof atom ``import: {target: <primary target>#<name>, hash: ...}``
+    pins the primary's bytes; the replacement makes that hash stale, and
+    only a second unit could update it. Scans every module, at any nesting
+    depth, so no resolver decides which modules can hold such a pin. A
+    module that is not YAML refuses too.
+    """
+    _require_enabled()
+    import yaml
+
+    prefix = _target_of(primary) + "#"
+
+    def pins(node: object) -> bool:
+        if isinstance(node, dict):
+            imported = node.get("import")
+            if isinstance(imported, dict) and str(
+                imported.get("target", "")
+            ).startswith(prefix):
+                return True
+            return any(pins(value) for value in node.values())
+        if isinstance(node, list):
+            return any(pins(value) for value in node)
+        return False
+
+    found = []
+    for module in units.modules:
+        if module == primary:
+            continue
+        try:
+            payload = yaml.safe_load((Path(tree) / module).read_text(encoding="utf-8"))
+        except (UnicodeError, yaml.YAMLError):
+            found.append(f"{module} cannot be read for proof-import pins")
+            continue
+        if pins(payload):
+            found.append(f"{module} pins a proof import of {primary}")
+    return found
+
+
+def validate_replacement(
+    tools: Tools,
+    base_tree: Path,
+    candidate_tree: Path,
+    *,
+    primary: str,
+    declared: set[str],
+    workers: int,
+) -> dict:
+    """Every stage on both trees; the report, refusals included.
+
+    Both trees must have exactly the same units: a replacement changes the
+    bytes of one primary and its companion, never which files exist.
+    """
+    _require_enabled()
+    if tools.validation_engine_checkout is None:
+        raise UniverseError("the validation engine checkout is not bound")
+    units = enumerate_units(base_tree)
+    if enumerate_units(candidate_tree) != units:
+        raise UniverseError("the candidate tree has other units than the base tree")
+    if primary not in units.modules:
+        raise UniverseError(f"{primary} is not a module of the tree")
+    pinned = proof_import_pins(candidate_tree, units, primary)
+    if pinned:
+        raise UniverseError("; ".join(pinned))
+    base = run_tree(tools, base_tree, units, workers=workers)
+    candidate = run_tree(tools, candidate_tree, units, workers=workers)
+    report = compare_trees(base, candidate, units, primary=primary, declared=declared)
+    report = check_companion_tests(
+        tools.validation_engine_checkout, base_tree, candidate_tree, report
+    )
+    return recheck_determinism(tools, base_tree, candidate_tree, report)
+
+
+def binding_field(
+    report: Mapping,
+    *,
+    base_read_set: Mapping,
+    candidate_read_set: Mapping,
+    tools: Tools,
+    declared: set[str],
+) -> dict:
+    """The ``cross_jurisdiction`` field of the receipt, from a passed report.
+
+    Dependents are the units whose artifact holds the primary or changed,
+    read from the engines' artifacts; pre-existing failures are bound by
+    count and digest; the whole report is bound by digest.
+    """
+    _require_enabled()
+    if not report.get("passed"):
+        raise UniverseError("a refused report cannot be bound")
+    dependents = [
+        {
+            "path": unit["path"],
+            "kind": unit["kind"],
+            "status": unit["status"],
+            "base_artifact_sha256": unit["base_sha256"],
+            "candidate_artifact_sha256": unit["candidate_sha256"],
+        }
+        for unit in report["units"]
+        if unit["path"] != report["primary"]
+        and (unit["holds_primary"] or unit["status"] in {"changed", "newly-compiles"})
+    ]
+    failures = sorted(
+        (unit["path"], unit["base_error"])
+        for unit in report["units"]
+        if unit["status"] == "pre-existing-failure"
+    )
+    return {
+        "schema": "axiom-encode/reviewed-replacement-whole-tree/v1",
+        "base_read_set": dict(base_read_set),
+        "candidate_read_set": dict(candidate_read_set),
+        "tools": {name: dict(value) for name, value in tools.identities.items()},
+        "report_sha256": hashlib.sha256(
+            json.dumps(report, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest(),
+        "units": len(report["units"]),
+        "declared_names": sorted(declared),
+        "dependents": sorted(dependents, key=lambda item: item["path"]),
+        "preexisting_failures": {
+            "count": len(failures),
+            "sha256": hashlib.sha256(
+                json.dumps(failures, separators=(",", ":")).encode()
+            ).hexdigest(),
+        },
+    }

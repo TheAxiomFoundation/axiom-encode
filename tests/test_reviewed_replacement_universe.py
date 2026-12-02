@@ -152,15 +152,18 @@ def test_only_exact_true_switches_on(monkeypatch, value):
     assert universe.enabled() is False
 
 
-def test_nothing_imports_the_module_yet():
+def test_only_the_writer_imports_the_module():
+    import re
+
     src = Path(universe.__file__).resolve().parent
-    importers = [
+    pattern = re.compile(r"(import|from)[^\n]*reviewed_replacement_universe")
+    importers = sorted(
         path.name
         for path in src.rglob("*.py")
         if path.name != "reviewed_replacement_universe.py"
-        and "reviewed_replacement_universe" in path.read_text()
-    ]
-    assert importers == []
+        and pattern.search(path.read_text())
+    )
+    assert importers == ["cli.py"]
 
 
 # --- Enumeration (no resolver) ------------------------------------------------------
@@ -705,3 +708,83 @@ def test_stage_runs_no_test_for_other_statuses(monkeypatch, companion_trees, sta
     calls = _fake_tests(monkeypatch, {})
     universe.check_companion_tests(Path("/engine"), b, c, _report(status))
     assert calls == []
+
+
+def test_units_that_an_entry_outside_the_primary_names_must_stay():
+    usd = {"name": "USD", "kind": "currency", "minor_units": 2}
+    eur = {"name": "EUR", "kind": "currency", "minor_units": 2}
+    entry = {"id": "us:other#x", "name": "x", "unit": "USD"}
+    primary_entry = {"id": "us:statutes/1/rate#r", "name": "r", "unit": "EUR"}
+    same = dict(primary_target="us:statutes/1/rate", declared={"r"})
+    # The primary's own unit may come and go.
+    base = _artifact([entry, primary_entry], units=[usd, eur])
+    gone = _artifact([entry], units=[usd])
+    outcome = universe.compare_unit(
+        "p",
+        "program",
+        _result(base, digest="a" * 64),
+        _result(gone, digest="b" * 64),
+        **same,
+    )
+    assert not any("outside its entries" in r for r in outcome.refusals)
+    # A unit another entry names may not change.
+    changed = _artifact([entry, primary_entry], units=[dict(usd, minor_units=3), eur])
+    outcome = universe.compare_unit(
+        "p",
+        "program",
+        _result(base, digest="a" * 64),
+        _result(changed, digest="b" * 64),
+        **same,
+    )
+    assert "p: the artifact outside its entries changed" in outcome.refusals
+
+
+def test_a_proof_import_pin_of_the_primary_anywhere_refuses(tmp_path):
+    pin = """\
+format: rulespec/v1
+module:
+  summary: pins the primary
+rules:
+  - name: x
+    kind: parameter
+    metadata:
+      proof:
+        atoms:
+          - kind: import
+            import:
+              target: us:statutes/1/rate#demo_rate
+              hash: sha256:0000
+    versions:
+      - effective_from: '2020-01-01'
+        formula: '1'
+"""
+    files = _base_files(**{"us-ca/statutes/9/far.yaml": pin})
+    b, _c = _trees(tmp_path, files, {})
+    units = universe.enumerate_units(b)
+    assert universe.proof_import_pins(b, units, PRIMARY) == [
+        f"us-ca/statutes/9/far.yaml pins a proof import of {PRIMARY}"
+    ]
+    other = pin.replace("us:statutes/1/rate#", "us:statutes/1/other#")
+    (b / "us-ca/statutes/9/far.yaml").write_text(other)
+    assert universe.proof_import_pins(b, units, PRIMARY) == []
+
+
+def test_validation_refuses_a_pinned_primary_before_compiling(
+    tools, tmp_path, monkeypatch
+):
+    pin = "format: rulespec/v1\nrules: []\nx:\n  - import:\n      target: us:statutes/1/rate#demo_rate\n"
+    files = _base_files(**{"us-ca/statutes/9/far.yaml": pin})
+    b, c = _trees(tmp_path, files, {PRIMARY: RATE.format(value="0.3")})
+    monkeypatch.setattr(
+        universe, "run_tree", lambda *a, **k: pytest.fail("compiled before refusing")
+    )
+    checkout_tools = universe.Tools(
+        tools.validation_engine,
+        tools.program_engine,
+        tools.composer,
+        validation_engine_checkout=Path("/engine"),
+    )
+    with pytest.raises(universe.UniverseError, match="pins a proof import"):
+        universe.validate_replacement(
+            checkout_tools, b, c, primary=PRIMARY, declared=set(), workers=1
+        )
