@@ -1,8 +1,5 @@
 """Adversarial labels retain baseline demands; repeal waivers only narrow."""
 
-import re
-import unicodedata
-
 import pytest
 import yaml
 from hypothesis import assume, example, given, settings
@@ -136,34 +133,23 @@ LABEL_TOKENS = st.one_of(
     NUMERIC_LABELS, ROMAN_LABELS, ROMAN_LABELS.map(str.lower), LETTER_LABELS
 )
 PRESENTATION_GAPS = st.text(alphabet=" \t\u00a0\u200b\u2060", max_size=4)
-# Substantive vocabulary: a label that says one of these is not a structural
-# label but a sentence that makes its paragraph high-signal, so the property
-# below would not hold for it. Generated words ("word", "title", "closing")
-# can spell them, and which words Hypothesis draws depends on the string
-# constants of every loaded module (its local-constants pool), so a new module
-# anywhere could bring such a label in. ``test_substantive_vocabulary_matches``
-# keeps this list equal to the validator's high-signal pattern.
-SUBSTANTIVE_TERMS = (
-    "means",
-    "shall be considered",
-    "is defined as",
-    "shall be deemed",
-    "eligible",
-    "ineligible",
-)
-_SUBSTANTIVE = re.compile(
-    r"\b(?:"
-    + "|".join(term.replace(" ", r"\s+") for term in SUBSTANTIVE_TERMS)
-    + r")\b",
-    flags=re.IGNORECASE,
-)
 
 
-def _is_substantive(label: str) -> bool:
-    """Whether a label, read as a reader of any presentation would, says a term."""
-    plain = unicodedata.normalize("NFKC", label)
-    plain = plain.replace("\u200b", "").replace("\u2060", "")
-    return _SUBSTANTIVE.search(plain) is not None
+def _is_substantive(label: str, line_leading: bool) -> bool:
+    """Whether the validator reads the inserted heading itself as high-signal.
+
+    Such a label is not a structural label but a sentence that makes its
+    paragraph high-signal ("Aa Means"), so the property below does not apply
+    to it. Generated words ("word", "title", "closing") can spell one, and
+    which words Hypothesis draws depends on the string constants of every
+    loaded module (its local-constants pool), so a new module anywhere could
+    bring one in (CI run 46890042687). The filter is the validator's own
+    predicate on the exact raw text the property inserts, with no
+    normalisation, so it can neither keep a label the validator reads as
+    high-signal nor drop one it does not.
+    """
+    inserted = _inserted_heading(label, line_leading)
+    return vp._HIGH_SIGNAL_SUBPARAGRAPH_PATTERN.search(inserted) is not None
 
 
 @st.composite
@@ -271,25 +257,53 @@ def structural_label_presentations(draw):
         label = prefix + label + suffix
     if family in {"bare", "symbol", "word", "title"}:
         label = draw(PRESENTATION_GAPS) + label
-    assume(not _is_substantive(label))
-    return label, family in {"bare", "symbol", "word", "title"}
+    line_leading = family in {"bare", "symbol", "word", "title"}
+    assume(not _is_substantive(label, line_leading))
+    return label, line_leading
 
 
-def test_substantive_vocabulary_matches_the_validator():
-    """The generator's exclusion list is the validator's high-signal vocabulary."""
-    pattern = vp._HIGH_SIGNAL_SUBPARAGRAPH_PATTERN
-    inner = pattern.pattern.removeprefix(r"\b(?:").removesuffix(r")\b")
-    production = {term.replace(r"\s+", " ") for term in inner.split("|")}
-    assert production == set(SUBSTANTIVE_TERMS)
-    assert pattern.flags & re.IGNORECASE
+# (label, line_leading, whether the validator reads the label as high-signal)
+SUBSTANTIVE_CASES = [
+    ("Aa Means", True, True),  # drawn by CI run 46890042687
+    ("_\u200bMeans:_", True, True),  # zero-width space: a word boundary
+    ("**Ineligible**", True, True),
+    ("Shall Be Deemed", True, True),
+    ("Means", False, True),
+    ("\uff2d\uff45\uff41\uff4e\uff53\uff1a", True, False),  # fullwidth
+    ("_Means:_", True, False),  # underscore joins the word
+    ("Meanses", True, False),
+    ("Aa Mean", True, False),
+]
+
+
+@pytest.mark.parametrize("label,line_leading,substantive", SUBSTANTIVE_CASES)
+def test_filter_agrees_with_the_validator_outcome(label, line_leading, substantive):
+    """The filter rejects exactly the labels that add a demand of their own.
+
+    Checked on the validator's outcome, not on its pattern: a label it reads
+    as high-signal turns the direct case's (a) into a second demand.
+    """
+    assert _is_substantive(label, line_leading) is substantive
+    inserted = _inserted_heading(label, line_leading)
+    direct = "(5) Prior numbered material.\n(a) Details." + inserted + f"(c) {CUE}\n"
+    issues = _coverage_issues(direct, citation=CITATION + "/6")
+    assert any("26 USC 21(a)" in issue for issue in issues) is substantive
+    assert len(issues) == (2 if substantive else 1)
 
 
 @pytest.mark.parametrize(
-    "label", ["Aa Means", "Ｍｅａｎｓ:", "**Ineligible**", "Shall\u200b Be Deemed"]
+    "label,line_leading",
+    [
+        (label, lead)
+        for label, lead, substantive in SUBSTANTIVE_CASES
+        if not substantive
+    ],
 )
-def test_substantive_labels_are_not_structural_presentations(label):
-    """CI run 46890042687 drew ("Aa Means", True): its paragraph says "means"."""
-    assert _is_substantive(label)
+def test_structural_cases_keep_the_property(label, line_leading):
+    """Labels the filter keeps satisfy the whole property (pinned cases)."""
+    test_generated_structural_uncertainty_keeps_demands_and_narrows_waiver.hypothesis.inner_test(
+        presentation=(label, line_leading)
+    )
 
 
 def _inserted_heading(label, line_leading):
