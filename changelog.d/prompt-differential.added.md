@@ -1,1 +1,1 @@
-Add `scripts/prompt_differential.py`: compare the rendered first-attempt encoder prompt of twelve synthetic targets between a base ref and the working tree, with no model call (`docs/prompt-differential.md`).
+Add `scripts/prompt_differential.py`: compare the rendered first-attempt encoder prompt of a fixed set of synthetic requests between a base ref and the working tree, with no model call (`docs/prompt-differential.md`).

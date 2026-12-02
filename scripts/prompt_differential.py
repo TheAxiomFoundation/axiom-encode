@@ -406,21 +406,46 @@ def compare(
         if name not in expect_changed:
             problems.append(f"{name}: prompt changed but is not in --expect-changed")
     for name in sorted(expect_changed & set(head)):
-        if name not in changed:
+        b, h = base.get(name), head[name]
+        both_rendered = b is not None and "error" not in b and "error" not in h
+        if both_rendered and name not in changed:
             problems.append(f"{name}: expected to change but is byte-identical")
     return changed, problems
 
 
 def _line_delta(base_text: str, head_text: str) -> tuple[int, int]:
+    """Lines added and removed. Line endings count, so a change of only the
+    final newline is one line removed and one added."""
+
     added = removed = 0
-    for line in difflib.unified_diff(
-        base_text.splitlines(), head_text.splitlines(), lineterm="", n=0
-    ):
-        if line.startswith("+") and not line.startswith("+++"):
-            added += 1
-        elif line.startswith("-") and not line.startswith("---"):
-            removed += 1
+    matcher = difflib.SequenceMatcher(
+        None,
+        base_text.splitlines(keepends=True),
+        head_text.splitlines(keepends=True),
+        autojunk=False,
+    )
+    for tag, base_start, base_end, head_start, head_end in matcher.get_opcodes():
+        if tag != "equal":
+            removed += base_end - base_start
+            added += head_end - head_start
     return added, removed
+
+
+def _unified_diff(name: str, base_text: str, head_text: str) -> str:
+    """A unified diff that keeps line endings and marks a missing final newline."""
+
+    out: list[str] = []
+    for line in difflib.unified_diff(
+        base_text.splitlines(keepends=True),
+        head_text.splitlines(keepends=True),
+        f"base/{name}",
+        f"head/{name}",
+    ):
+        if line.endswith("\n"):
+            out.append(line)
+        else:
+            out.append(line + "\n\\ No newline at end of file\n")
+    return "".join(out)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -482,17 +507,7 @@ def main(argv: list[str] | None = None) -> int:
                 if args.diff_dir is not None:
                     args.diff_dir.mkdir(parents=True, exist_ok=True)
                     (args.diff_dir / f"{name}.diff").write_text(
-                        "\n".join(
-                            difflib.unified_diff(
-                                base_text.splitlines(),
-                                head_text.splitlines(),
-                                f"base/{name}",
-                                f"head/{name}",
-                                lineterm="",
-                            )
-                        )
-                        + "\n",
-                        encoding="utf-8",
+                        _unified_diff(name, base_text, head_text), encoding="utf-8"
                     )
             elif (
                 name in base

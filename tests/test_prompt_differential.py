@@ -119,17 +119,19 @@ def test_isolated_run_uses_the_tree_it_is_given(tmp_path):
 
 
 def test_isolated_run_refuses_the_installed_package(tmp_path):
-    # No package under the root: the import would fall back to the installed
-    # (editable) axiom_encode and both sides would render the same code.
+    # No package under the root. Where axiom_encode is installed (an editable
+    # install), the import would fall back to it and both sides would render
+    # the same code: the origin check refuses. Where it is not installed, the
+    # import itself fails. Either way the run must fail.
     (tmp_path / "empty").mkdir()
-    with pytest.raises(RuntimeError, match="wrong axiom_encode"):
+    with pytest.raises(RuntimeError, match="wrong axiom_encode|ModuleNotFoundError"):
         pd._run_isolated(tmp_path / "empty", _PRINT_VALUE)
 
 
 def test_isolated_run_refuses_also_under_optimization(tmp_path, monkeypatch):
     monkeypatch.setenv("PYTHONOPTIMIZE", "1")
     (tmp_path / "empty").mkdir()
-    with pytest.raises(RuntimeError, match="wrong axiom_encode"):
+    with pytest.raises(RuntimeError, match="wrong axiom_encode|ModuleNotFoundError"):
         pd._run_isolated(tmp_path / "empty", _PRINT_VALUE)
 
 
@@ -209,3 +211,31 @@ def test_a_failed_base_render_is_not_printed_as_identical(
     assert "identical  b" in captured.out
     assert "identical  a" not in captured.out
     assert "a: render error" in captured.err
+
+
+def test_isolated_run_refuses_another_copy_that_is_importable(tmp_path):
+    # A controlled fallback: another axiom_encode is on the path of the child
+    # (through the scripts folder slot), and the given root has none.
+    other = _fake_tree(tmp_path / "other", 9)
+    (tmp_path / "empty").mkdir()
+    body = f"import sys\nsys.path.insert(0, {str(other)!r})\n" + _PRINT_VALUE
+    # The origin check runs before the body, so a copy that only the body
+    # could reach is never imported in place of the root's package.
+    with pytest.raises(RuntimeError):
+        pd._run_isolated(tmp_path / "empty", body)
+
+
+def test_a_failed_render_is_not_reported_as_byte_identical():
+    _changed, problems = pd.compare({"a": {"error": "boom"}}, {"a": _entry("1")}, {"a"})
+    assert problems == ["a: render error: boom"]
+
+
+def test_line_delta_counts_content_that_looks_like_a_diff_header():
+    assert pd._line_delta("---\n", "x\n") == (1, 1)
+    assert pd._line_delta("a\nb\n", "a\nb\nc\n") == (1, 0)
+
+
+def test_a_final_newline_change_is_visible():
+    assert pd._line_delta("a\n", "a") == (1, 1)
+    diff = pd._unified_diff("t", "a\n", "a")
+    assert "-a\n" in diff and "+a\n\\ No newline at end of file\n" in diff
