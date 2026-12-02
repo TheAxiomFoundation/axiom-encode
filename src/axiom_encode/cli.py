@@ -27368,6 +27368,15 @@ def guard_generated_change_issues(
         )
     )
     manifest_issues.extend(
+        _guard_old_layout_owner_issues(
+            repo_path,
+            changed=changed,
+            roots=roots,
+            base_ref=None if all_files else base_ref or head_ref,
+            base_tree_cache=base_tree_cache,
+        )
+    )
+    manifest_issues.extend(
         _guard_auxiliary_provenance_issues(
             repo_path,
             changed_receipt_paths=auxiliary_receipt_paths,
@@ -28522,6 +28531,44 @@ def _guard_changed_manifest_coverage_issues(
             for item in payload["applied_files"]:
                 claims.add(_prefix_applied_manifest_path(item["path"], root_prefix))
         if not authenticated:
+            # A stale historical-root owner may be deleted, and only deleted,
+            # when verified canonical owners cover what it names with the
+            # current bytes.
+            superseded = _stale_historical_root_owner_coverage(
+                repo_path, base_path, base_blobs[base_path], roots=roots
+            )
+            if superseded:
+                owner_entries, owner_issues = _load_applied_encoding_manifest_entries(
+                    repo_path,
+                    sorted(
+                        {
+                            _applied_encoding_manifest_path(
+                                _old_layout_primary(Path(path))
+                            ).as_posix()
+                            for path in superseded
+                        }
+                    ),
+                    historical_verification=historical_verification,
+                    historical_head_ref=historical_head_ref,
+                    retrospective=retrospective,
+                    roots=roots,
+                    local_corpus_release=local_corpus_release,
+                    expected_encoder_identity=expected_encoder_identity,
+                    expected_waiver_set_sha256=expected_waiver_set_sha256,
+                    expected_legacy_replacement_waiver_set_sha256=(
+                        expected_legacy_replacement_waiver_set_sha256
+                    ),
+                    post_waiver_dependent_manifests=post_waiver_dependent_manifests,
+                    path_migration_receipt_proof_cache=path_migration_receipt_proof_cache,
+                    retirement_changed_paths=set(changed),
+                    retirement_base_ref=base_ref or head_ref,
+                    base_tree_cache=base_tree_cache,
+                )
+                if not owner_issues and all(
+                    _sha256_file(repo_path / path) in owner_entries.get(path, set())
+                    for path in superseded
+                ):
+                    continue
             issues.extend(base_issues)
     if issues:
         return issues
@@ -28828,6 +28875,351 @@ def _guard_owner_rollback_issues(
         except SigningBrokerError as exc:
             return [str(exc)]
     return issues
+
+
+_OWNER_LAYOUT_JURISDICTION = re.compile(r"[a-z]{2}(?:-[a-z0-9_]+)*")
+
+
+def _old_layout_primary(path: Path) -> Path:
+    """The primary module of a primary or companion path."""
+
+    text = path.as_posix()
+    if text.endswith(RULESPEC_TEST_FILE_SUFFIX):
+        return Path(text[: -len(RULESPEC_TEST_FILE_SUFFIX)] + ".yaml")
+    return path
+
+
+def _old_layout_owner_coverage(
+    repo_path: Path, owner: Path, *, layout: str, jurisdiction: str
+) -> set[str] | None:
+    """Repository paths an old-layout owner names, or None when unreadable.
+
+    A ``<jurisdiction>/.axiom`` manifest lists paths relative to that
+    jurisdiction. A historical-root manifest names no jurisdiction: a full
+    repository path counts as written, and a jurisdiction-relative path
+    counts for ``jurisdiction`` only when no other jurisdiction holds a file
+    at that relative path (then it is that module's record, not this one's).
+    Entries marked ``deleted`` cover nothing.
+    """
+
+    try:
+        raw = read_bounded_regular_file(
+            repo_path,
+            repo_path / owner,
+            label="old-layout owner manifest",
+            max_bytes=16 * 1024 * 1024,
+        )
+        payload = json.loads(raw.decode("utf-8"))
+    except (
+        OSError,
+        UnsafeCorpusPathError,
+        UnicodeError,
+        json.JSONDecodeError,
+        RecursionError,
+    ):
+        return None
+    entries = payload.get("applied_files") if isinstance(payload, dict) else None
+    if not isinstance(entries, list):
+        return None
+    covered: set[str] = set()
+    for item in entries:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+            return None
+        if item.get("deleted") is True:
+            continue
+        path = item["path"]
+        if layout == "jurisdiction":
+            covered.add(f"{jurisdiction}/{path}")
+            continue
+        covered.add(path)
+        first = path.split("/", 1)[0]
+        if _OWNER_LAYOUT_JURISDICTION.fullmatch(first) and (repo_path / first).is_dir():
+            continue
+        try:
+            others = [
+                child.name
+                for child in repo_path.iterdir()
+                if child.name != jurisdiction
+                and _OWNER_LAYOUT_JURISDICTION.fullmatch(child.name)
+                and not _is_unambiguously_absent_repo_path(
+                    repo_path, Path(child.name) / path
+                )
+            ]
+        except OSError:
+            return None
+        if not others:
+            covered.add(f"{jurisdiction}/{path}")
+    return covered
+
+
+def _old_layout_owner_paths(primary: Path) -> tuple[tuple[str, Path], ...]:
+    """The jurisdiction and historical-root owner positions of a primary.
+
+    The same path rules as ``_legacy_replacement_base_manifest_path``.
+    """
+
+    rest = Path(*primary.parts[1:])
+    return (
+        (
+            "jurisdiction",
+            (Path(primary.parts[0]) / APPLIED_ENCODING_MANIFEST_DIR / rest).with_suffix(
+                ".json"
+            ),
+        ),
+        (
+            "historical-root",
+            (APPLIED_ENCODING_MANIFEST_DIR / rest).with_suffix(".json"),
+        ),
+    )
+
+
+def _guard_preserved_obsolete_alias(
+    repo_path: Path,
+    owner: Path,
+    primary: Path,
+    *,
+    base_ref: str,
+    roots: tuple[str, ...],
+    base_tree_cache: dict[str, _GuardBaseReceiptTree],
+) -> bool:
+    """Whether an unchanged historical-root owner is a tolerated obsolete alias.
+
+    The changed-receipt coverage reader already tolerates an unchanged
+    obsolete manual alias whose every claim differs from a preserved claim of
+    a signature-verified, unchanged canonical owner
+    (``_guard_unchanged_obsolete_manual_alias``). Apply the same predicate,
+    with the same preserved claims, so this check does not refuse it.
+    """
+
+    canonical = _applied_encoding_manifest_path(primary).as_posix()
+    base_raw, base_issues = _guard_base_receipt_bytes(
+        repo_path, base_ref, Path(canonical), base_tree_cache=base_tree_cache
+    )
+    if base_raw is None or base_issues:
+        return False
+    try:
+        signing_broker = _applied_encoding_manifest_verifier()
+        if not signing_broker:
+            return False
+        _claims, claim_issues = _guard_base_manifest_claims(
+            base_raw,
+            repo_path=repo_path,
+            manifest_path=canonical,
+            historical_head_ref="HEAD",
+            retrospective=False,
+            roots=roots,
+            signing_broker=signing_broker,
+            snapshot_commit=base_ref,
+        )
+        base_entries = json.loads(base_raw).get("applied_files")
+        head_payload = json.loads(
+            read_bounded_regular_file(
+                repo_path,
+                repo_path / canonical,
+                label="preserved canonical owner",
+                max_bytes=1024 * 1024,
+            ).decode("utf-8")
+        )
+        alias_raw = read_bounded_regular_file(
+            repo_path,
+            repo_path / owner,
+            label="unchanged obsolete receipt",
+            max_bytes=1024 * 1024,
+        )
+        alias_payload = json.loads(alias_raw.decode("utf-8"))
+    except (
+        SigningBrokerError,
+        OSError,
+        UnsafeCorpusPathError,
+        UnicodeError,
+        ValueError,
+        RecursionError,
+        AttributeError,
+    ):
+        return False
+    if (
+        claim_issues
+        or not isinstance(base_entries, list)
+        or not isinstance(head_payload, dict)
+        or head_payload.get("applied_files") != base_entries
+        or not isinstance(alias_payload, dict)
+    ):
+        return False
+    preserved: dict[str, str] = {}
+    for item in base_entries:
+        if not isinstance(item, dict) or set(item) != {"path", "sha256"}:
+            return False
+        path = item["path"]
+        if not isinstance(path, str) or not isinstance(item["sha256"], str):
+            return False
+        live_raw, read_issues = _guard_base_receipt_bytes(
+            repo_path, base_ref, Path(path), base_tree_cache=base_tree_cache
+        )
+        try:
+            live = read_bounded_regular_file(
+                repo_path,
+                repo_path / path,
+                label="preserved canonical claim",
+                max_bytes=4 * 1024 * 1024,
+            )
+        except (OSError, UnsafeCorpusPathError):
+            return False
+        if (
+            read_issues
+            or live_raw != live
+            or hashlib.sha256(live).hexdigest() != item["sha256"]
+        ):
+            return False
+        preserved[path] = item["sha256"]
+    return _guard_unchanged_obsolete_manual_alias(
+        repo_path,
+        manifest_path=owner.as_posix(),
+        raw=alias_raw,
+        payload=alias_payload,
+        base_ref=base_ref,
+        roots=roots,
+        base_tree_cache=base_tree_cache,
+        preserved_claims=preserved,
+    )
+
+
+def _guard_old_layout_owner_issues(
+    repo_path: Path,
+    *,
+    changed: list[str],
+    roots: tuple[str, ...],
+    base_ref: str | None = None,
+    base_tree_cache: dict[str, _GuardBaseReceiptTree] | None = None,
+) -> list[str]:
+    """Refuse a second, old-layout owner beside a module the change touches.
+
+    For each live primary whose primary, companion or canonical owner the
+    change adds or modifies, an owner manifest at its jurisdiction or
+    historical-root position that covers the primary or its companion is a
+    second owner record. Delete it in the same change. An owner that cannot be
+    read for coverage fails closed. The one exception is the unchanged
+    obsolete manual alias that the coverage reader already tolerates beside a
+    verified, unchanged canonical owner (``base_ref`` given, not ``--all``).
+    """
+
+    if base_tree_cache is None:
+        base_tree_cache = {}
+
+    primaries: set[Path] = set()
+    for label in changed:
+        path = Path(label)
+        if _is_protected_rulespec_yaml_path(path, roots=roots):
+            primary = _old_layout_primary(path)
+        elif (
+            _is_applied_encoding_manifest_path(path, roots=roots)
+            and len(path.parts) > 3
+            and _OWNER_LAYOUT_JURISDICTION.fullmatch(path.parts[2])
+        ):
+            primary = Path(*path.parts[2:]).with_suffix(".yaml")
+        else:
+            continue
+        if (
+            len(primary.parts) < 3
+            or not _is_protected_rulespec_yaml_path(primary, roots=roots)
+            or _is_unambiguously_absent_repo_path(repo_path, primary)
+        ):
+            continue
+        primaries.add(primary)
+    issues: list[str] = []
+    for primary in sorted(primaries):
+        pair = {primary.as_posix(), companion_path(primary).as_posix()}
+        for layout, owner in _old_layout_owner_paths(primary):
+            if _is_unambiguously_absent_repo_path(repo_path, owner):
+                continue
+            covered = _old_layout_owner_coverage(
+                repo_path, owner, layout=layout, jurisdiction=primary.parts[0]
+            )
+            if covered is None:
+                issues.append(
+                    f"{primary.as_posix()} has an owner manifest "
+                    f"{owner.as_posix()} in the {layout} layout that cannot be "
+                    "read for coverage"
+                )
+            elif covered & pair:
+                if (
+                    layout == "historical-root"
+                    and base_ref is not None
+                    and owner.as_posix() not in changed
+                    and _guard_preserved_obsolete_alias(
+                        repo_path,
+                        owner,
+                        primary,
+                        base_ref=base_ref,
+                        roots=roots,
+                        base_tree_cache=base_tree_cache,
+                    )
+                ):
+                    continue
+                issues.append(
+                    f"{primary.as_posix()} has a second owner manifest "
+                    f"{owner.as_posix()} in the {layout} layout that covers "
+                    f"{', '.join(sorted(covered & pair))}; delete the stale "
+                    "owner in the same change"
+                )
+    return issues
+
+
+def _stale_historical_root_owner_coverage(
+    repo_path: Path, base_path: str, raw: bytes, *, roots: tuple[str, ...]
+) -> set[str]:
+    """Live files a deleted historical-root owner names at its own position.
+
+    Empty unless ``base_path`` is a historical-root manifest, absent from the
+    head, whose every covered entry resolves to a live protected file of a
+    module whose historical-root position is ``base_path``.
+    """
+
+    path = Path(base_path)
+    if (
+        len(path.parts) < 3
+        or path.parts[:2] != APPLIED_ENCODING_MANIFEST_DIR.parts
+        or _OWNER_LAYOUT_JURISDICTION.fullmatch(path.parts[2])
+        or not _is_unambiguously_absent_repo_path(repo_path, path)
+    ):
+        return set()
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError, RecursionError):
+        return set()
+    entries = payload.get("applied_files") if isinstance(payload, dict) else None
+    if not isinstance(entries, list) or not entries:
+        return set()
+    resolved: set[str] = set()
+    for item in entries:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+            return set()
+        if item.get("deleted") is True:
+            continue
+        candidates = [
+            target
+            for target in [item["path"]]
+            + [
+                f"{child.name}/{item['path']}"
+                for child in sorted(repo_path.iterdir())
+                if _OWNER_LAYOUT_JURISDICTION.fullmatch(child.name)
+            ]
+            if _is_protected_rulespec_yaml_path(Path(target), roots=roots)
+            and len(Path(target).parts) >= 3
+            and not _is_unambiguously_absent_repo_path(repo_path, Path(target))
+        ]
+        if len(candidates) != 1:
+            return set()
+        target = Path(candidates[0])
+        if (
+            dict(_old_layout_owner_paths(_old_layout_primary(target)))[
+                "historical-root"
+            ]
+            != path
+            or not (repo_path / target).is_file()
+        ):
+            return set()
+        resolved.add(target.as_posix())
+    return resolved
 
 
 def _is_unambiguously_absent_repo_path(repo_path: Path, relative: Path) -> bool:

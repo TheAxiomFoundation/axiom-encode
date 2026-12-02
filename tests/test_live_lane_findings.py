@@ -1,4 +1,7 @@
-"""Guard regressions for the live signing lane: rollback replay (finding 10).
+"""Guard regressions for the live signing lane.
+
+Finding 10: rollback replay of an older signed owner manifest.
+Finding 11: a stale old-layout owner beside a module the change touches.
 
 Each case runs ``guard_generated_change_issues`` over a real two-commit Git
 fixture (base = current main, head = the pull request in the working tree).
@@ -213,3 +216,206 @@ class TestRollbackReplay(_GuardFixtures):
         repo = tmp_path
         main, _, _ = self._history(repo, t1=T1, t2=T2)
         assert self._guard(repo, main, [MANIFEST]) == []
+
+
+JURISDICTION_OWNER = "us/.axiom/encoding-manifests/regulations/example.json"
+OTHER_RULE = "us-ca/regulations/example.yaml"
+
+
+def _v1_owner(paths: list[str]) -> str:
+    return (
+        json.dumps(
+            {
+                "schema_version": "axiom-encode/applied-rulespec/v1",
+                "backend": "manual",
+                "tool": "axiom-encode sign-applied-files",
+                "applied_files": [{"path": path, "sha256": "e" * 64} for path in paths],
+            }
+        )
+        + "\n"
+    )
+
+
+class TestOldLayoutOwner(_GuardFixtures):
+    """Finding 11: a second owner record must not survive a promotion."""
+
+    def _base_with(self, repo: Path, files: dict[str, str]) -> str:
+        for relative, text in files.items():
+            target = repo / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+        return self._commit(repo, "main")
+
+    def test_jurisdiction_layout_owner_beside_a_new_module_is_refused(self, tmp_path):
+        repo = tmp_path
+        main = self._base_with(
+            repo, {JURISDICTION_OWNER: _v1_owner(["regulations/example.yaml"])}
+        )
+        self._pair(repo, "new", generated_at=T1)
+        assert self._guard(repo, main, [RULE, MANIFEST]) == [
+            f"{RULE} has a second owner manifest {JURISDICTION_OWNER} in the "
+            f"jurisdiction layout that covers {RULE}; delete the stale owner in "
+            "the same change"
+        ]
+
+    def test_historical_root_owner_beside_a_new_module_is_refused(self, tmp_path):
+        repo = tmp_path
+        main = self._base_with(
+            repo,
+            {HISTORICAL_ROOT_MANIFEST: _v1_owner(["regulations/example.yaml"])},
+        )
+        self._pair(repo, "new", generated_at=T1)
+        issues = self._guard(repo, main, [RULE, MANIFEST])
+        assert issues == [
+            f"{RULE} has a second owner manifest {HISTORICAL_ROOT_MANIFEST} in "
+            f"the historical-root layout that covers {RULE}; delete the stale "
+            "owner in the same change"
+        ]
+
+    def test_reencode_of_a_module_with_a_stale_owner_is_refused(self, tmp_path):
+        repo = tmp_path
+        self._pair(repo, "A", generated_at=T1)
+        owner = repo / JURISDICTION_OWNER
+        owner.parent.mkdir(parents=True)
+        owner.write_text(_v1_owner(["regulations/example.test.yaml"]))
+        main = self._commit(repo, "main with a stale companion owner")
+        self._pair(repo, "B", generated_at=T2)
+        issues = self._guard(repo, main, [RULE, MANIFEST])
+        assert any("us/regulations/example.test.yaml" in i for i in issues)
+
+    def test_manifest_only_refresh_of_a_module_with_a_stale_owner_is_refused(
+        self, tmp_path
+    ):
+        repo = tmp_path
+        self._pair(repo, "A", generated_at=T1)
+        owner = repo / JURISDICTION_OWNER
+        owner.parent.mkdir(parents=True)
+        owner.write_text(_v1_owner(["regulations/example.yaml"]))
+        main = self._commit(repo, "main with a stale owner")
+        self._pair(repo, "A", generated_at=T2)
+        issues = self._guard(repo, main, [MANIFEST])
+        assert any(i.startswith(f"{RULE} has a second owner manifest") for i in issues)
+
+    def test_historical_root_owner_of_another_jurisdiction_is_unrelated(self, tmp_path):
+        repo = tmp_path
+        main = self._base_with(
+            repo,
+            {
+                OTHER_RULE: "format: rulespec/v1\nrules: []\n",
+                HISTORICAL_ROOT_MANIFEST: _v1_owner(["regulations/example.yaml"]),
+            },
+        )
+        self._pair(repo, "new", generated_at=T1)
+        assert self._guard(repo, main, [RULE, MANIFEST]) == []
+
+    def test_deleted_and_unrelated_entries_do_not_cover(self, tmp_path):
+        repo = tmp_path
+        owner = json.loads(_v1_owner(["regulations/other.yaml"]))
+        owner["applied_files"].append(
+            {"path": "regulations/example.yaml", "deleted": True}
+        )
+        main = self._base_with(repo, {JURISDICTION_OWNER: json.dumps(owner)})
+        self._pair(repo, "new", generated_at=T1)
+        assert self._guard(repo, main, [RULE, MANIFEST]) == []
+
+    def test_unreadable_old_layout_owner_fails_closed(self, tmp_path):
+        repo = tmp_path
+        main = self._base_with(repo, {JURISDICTION_OWNER: "{not json\n"})
+        self._pair(repo, "new", generated_at=T1)
+        assert self._guard(repo, main, [RULE, MANIFEST]) == [
+            f"{RULE} has an owner manifest {JURISDICTION_OWNER} in the "
+            "jurisdiction layout that cannot be read for coverage"
+        ]
+
+    def test_untouched_module_with_a_stale_owner_is_not_refused(self, tmp_path):
+        repo = tmp_path
+        main = self._base_with(
+            repo,
+            {
+                "us/.axiom/encoding-manifests/regulations/other.json": _v1_owner(
+                    ["regulations/other.yaml"]
+                ),
+                "us/regulations/other.yaml": "format: rulespec/v1\nrules: []\n",
+            },
+        )
+        self._pair(repo, "new", generated_at=T1)
+        assert self._guard(repo, main, [RULE, MANIFEST]) == []
+
+    def test_deleting_the_stale_jurisdiction_owner_in_the_same_change_passes(
+        self, tmp_path
+    ):
+        repo = tmp_path
+        main = self._base_with(
+            repo, {JURISDICTION_OWNER: _v1_owner(["regulations/example.yaml"])}
+        )
+        self._pair(repo, "new", generated_at=T1)
+        (repo / JURISDICTION_OWNER).unlink()
+        assert self._guard(repo, main, [RULE, MANIFEST, JURISDICTION_OWNER]) == []
+
+    def test_deleting_the_stale_historical_root_owner_in_the_same_change_passes(
+        self, tmp_path
+    ):
+        repo = tmp_path
+        main = self._base_with(
+            repo,
+            {HISTORICAL_ROOT_MANIFEST: _v1_owner(["regulations/example.yaml"])},
+        )
+        self._pair(repo, "new", generated_at=T1)
+        (repo / HISTORICAL_ROOT_MANIFEST).unlink()
+        changed = [RULE, MANIFEST, HISTORICAL_ROOT_MANIFEST]
+        assert self._guard(repo, main, changed) == []
+
+    def test_cleanup_of_a_stale_historical_root_owner_alone_passes(self, tmp_path):
+        """The cleanup path for a module already on main with two owners."""
+
+        repo = tmp_path
+        self._pair(repo, "A", generated_at=T1)
+        stale = repo / HISTORICAL_ROOT_MANIFEST
+        stale.parent.mkdir(parents=True, exist_ok=True)
+        stale.write_text(_v1_owner(["regulations/example.yaml"]))
+        main = self._commit(repo, "main with two owner records")
+        stale.unlink()
+        assert self._guard(repo, main, [HISTORICAL_ROOT_MANIFEST]) == []
+
+    def test_historical_root_deletion_without_canonical_coverage_is_refused(
+        self, tmp_path
+    ):
+        repo = tmp_path
+        rule = repo / RULE
+        self._source_backed_rule(rule)
+        stale = repo / HISTORICAL_ROOT_MANIFEST
+        stale.parent.mkdir(parents=True)
+        stale.write_text(_v1_owner(["regulations/example.yaml"]))
+        main = self._commit(repo, "main: the old owner is the only owner")
+        stale.unlink()
+        assert self._guard(repo, main, [HISTORICAL_ROOT_MANIFEST]) != []
+
+    def test_historical_root_deletion_naming_another_module_is_refused(self, tmp_path):
+        repo = tmp_path
+        self._pair(repo, "A", generated_at=T1)
+        other = repo / "us/regulations/other.yaml"
+        self._source_backed_rule(other)
+        stale = repo / HISTORICAL_ROOT_MANIFEST
+        stale.parent.mkdir(parents=True, exist_ok=True)
+        stale.write_text(
+            _v1_owner(["regulations/example.yaml", "regulations/other.yaml"])
+        )
+        main = self._commit(repo, "main: the old owner also names another module")
+        stale.unlink()
+        assert self._guard(repo, main, [HISTORICAL_ROOT_MANIFEST]) != []
+
+    def test_historical_root_deletion_with_a_stale_canonical_digest_is_refused(
+        self, tmp_path
+    ):
+        repo = tmp_path
+        self._pair(repo, "A", generated_at=T1)
+        stale = repo / HISTORICAL_ROOT_MANIFEST
+        stale.parent.mkdir(parents=True, exist_ok=True)
+        stale.write_text(_v1_owner(["regulations/example.yaml"]))
+        rule = repo / RULE
+        main = self._commit(repo, "main with two owner records")
+        stale.unlink()
+        # Changing the bytes without a new canonical signature: the canonical
+        # owner no longer covers the current bytes.
+        rule.write_text(rule.read_text() + "# drift\n")
+        assert self._guard(repo, main, [HISTORICAL_ROOT_MANIFEST]) != []
