@@ -5,6 +5,9 @@ can compute, so it takes the value the case asserts. RuleSpec writes a judgment
 as ``holds`` or ``not_holds``, and the formula operators evaluate neither string.
 """
 
+import hashlib
+import json
+
 import pytest
 
 from axiom_encode.harness import source_completeness as c
@@ -35,6 +38,47 @@ def rule(name, formula, dtype="Judgment", imports=()):
             }
         }
     return built
+
+
+def provider_input_reads(rules, *, exports=None, mismatch=False):
+    """Build resolver evidence for the toy provider named by the proof atoms."""
+
+    imports = [
+        atom["import"]
+        for candidate in rules.values()
+        for atom in candidate.get("metadata", {}).get("proof", {}).get("atoms", ())
+    ]
+    targets = {item["target"]: item["output"] for item in imports}
+    if exports is None:
+        exports = [rule(name, "provider_fact") for name in targets.values()]
+    content = json.dumps(
+        {
+            "format": "rulespec/v1",
+            "inputs": [{"name": name} for name in ("provider_fact", "days", "amount")],
+            "rules": exports,
+        }
+    )
+    digest = hashlib.sha256(content.encode()).hexdigest()
+    for item in imports:
+        item["hash"] = f"sha256:{digest}"
+    return c._resolved_imported_input_reads(
+        rules,
+        [
+            c.ResolvedImportedExport(
+                import_uri=target,
+                canonical_target=target,
+                export_name=name,
+                resolved_path="/provider.yaml",
+                jurisdiction_root=None,
+                content_sha256=digest,
+                content=content.replace("days >= 10", "provider_fact")
+                if mismatch
+                else content,
+                consumer_imports=tuple(targets),
+            )
+            for target, name in targets.items()
+        ],
+    )
 
 
 def rules_for(formula, *, bridge_dtype="Judgment", dtype="Judgment"):
@@ -212,7 +256,8 @@ def test_an_assertion_for_a_rule_of_no_interest_does_not_count():
 #
 # To see whether a boundary or a fractional amount matters, the checker changes
 # one input and replays the case without its assertions. The replay keeps a
-# bridged judgment, and shows nothing if it has to drop one.
+# bridged judgment while its reads stay fixed. An unresolved replay loses
+# credit when it reads a judgment the replay had to drop.
 
 
 def replayed(rules, outputs, inputs):
@@ -235,6 +280,7 @@ def replayed(rules, outputs, inputs):
 
 
 def boundary_matters(rules, outputs, *, controller=None, **inputs):
+    imported_input_reads = provider_input_reads(rules)
     case, dependencies, execution = replayed(rules, outputs, inputs)
     root = {}
     if controller is not None:
@@ -255,13 +301,15 @@ def boundary_matters(rules, outputs, *, controller=None, **inputs):
         principal_rules=rules,
         dependency_names=set(dependencies),
         formula_environment={},
+        imported_input_reads=imported_input_reads,
         source_interval=None,
         source_boolean_polarity=0,
         **root,
     )
 
 
-def fraction_matters(rules, outputs, **inputs):
+def fraction_matters(rules, outputs, *, provider_exports=None, **inputs):
+    imported_input_reads = provider_input_reads(rules, exports=provider_exports)
     case, dependencies, execution = replayed(rules, outputs, inputs)
     return c._fractional_input_materially_affects_operand(
         case,
@@ -273,6 +321,7 @@ def fraction_matters(rules, outputs, **inputs):
         principal_rules=rules,
         formula_environment={},
         dependency_names=set(dependencies),
+        imported_input_reads=imported_input_reads,
     )
 
 
@@ -459,7 +508,8 @@ def test_an_unrelated_dropped_judgment_leaves_main_credit_in_place():
     assert boundary_matters(rules, outputs, days=30)
 
 
-def test_a_selector_pair_does_not_swap_in_the_other_case_judgment():
+@pytest.mark.parametrize("as_row", [False, True], ids=["scalar", "singleton-row"])
+def test_a_selector_pair_does_not_swap_in_the_other_case_judgment(as_row):
     # The two cases assert the trigger opposite ways, and the duty reads it
     # only through an amount. In the first case's world the amount is 100, so
     # turning "showing" off there changes nothing. In the second case's world
@@ -468,11 +518,16 @@ def test_a_selector_pair_does_not_swap_in_the_other_case_judgment():
     rules["amount"] = rule("amount", "if trigger: 100 else: 0", "Decimal")
 
     def case(showing, trigger, amount, duty):
+        inputs = {"local_fact": True, "showing": showing}
+        outputs = {"trigger": trigger, "amount": amount, "duty": duty}
         return {
             "name": f"showing {showing}",
             "period": "2027-01",
-            "input": {"local_fact": True, "showing": showing},
-            "output": {"trigger": trigger, "amount": amount, "duty": duty},
+            "input": inputs,
+            "output": {key: [value] for key, value in outputs.items()}
+            if as_row
+            else outputs,
+            **({"tables": {"Case": [inputs]}} if as_row else {}),
         }
 
     cases = [
@@ -480,13 +535,176 @@ def test_a_selector_pair_does_not_swap_in_the_other_case_judgment():
         case(False, "not_holds", 0, "not_holds"),
     ]
     found = {
-        (witness.rule_name, witness.active_value)
+        witness.active_value
         for witness in c._toggled_formula_boolean_selectors(
             rules,
             asserted_by_rule={name: cases for name in rules},
             formula_environment={},
         )
-        if witness.selector_name == "showing"
+        if witness.rule_name == "duty" and witness.selector_name == "showing"
     }
-    assert ("duty", True) in found
-    assert ("duty", False) not in found
+    assert found == {True}
+
+
+def test_numeric_selector_does_not_inherit_a_change_from_the_judgment():
+    # At both day counts the comparison is false. The opposite assertions
+    # follow entirely from the bridged trigger, so neither direction proves
+    # a threshold on days.
+    rules = rules_for("days < 0 or trigger")
+
+    def case(days, value):
+        return {
+            "name": f"{days} days",
+            "period": "2027-01",
+            "input": {"local_fact": True, "days": days},
+            "output": {"trigger": value, "duty": value},
+        }
+
+    cases = [case(9, "not_holds"), case(10, "holds")]
+    found = c._toggled_formula_numeric_selectors(
+        rules,
+        asserted_by_rule={name: cases for name in rules},
+        formula_environment={},
+    )
+    assert {
+        witness.numeric_transition
+        for witness in found
+        if witness.rule_name == "duty" and witness.selector_name == "days"
+    } == set()
+
+
+def test_numeric_selector_can_change_with_the_same_bridged_judgment():
+    rules = rules_for("days < 10 or trigger")
+    cases = [
+        {
+            "name": f"{days} days",
+            "period": "2027-01",
+            "input": {"local_fact": True, "days": days},
+            "output": {"trigger": "not_holds", "duty": duty},
+        }
+        for days, duty in [(9, "holds"), (10, "not_holds")]
+    ]
+    found = c._toggled_formula_numeric_selectors(
+        rules,
+        asserted_by_rule={name: cases for name in rules},
+        formula_environment={},
+    )
+    assert {
+        witness.numeric_transition
+        for witness in found
+        if witness.rule_name == "duty" and witness.selector_name == "days"
+    } == {(9.0, 10.0), (10.0, 9.0)}
+
+
+@pytest.mark.parametrize("provider", ["resolved", "missing", "digest-mismatch"])
+def test_a_judgment_cannot_hold_an_import_whose_provider_input_changes(
+    provider,
+):
+    # A provider that computes imported_status = days >= 10 fits the assertion.
+    # The duty would then be false at all three days, so the claim has no witness.
+    key = "us:statutes/1/1#input.days"
+    rules = rules_for("trigger and days < 10")
+    rules["trigger"] = rule("trigger", IMPORTED, imports=[IMPORTED])
+    imported_input_reads = (
+        provider_input_reads(
+            rules,
+            exports=[rule(IMPORTED, "screen"), rule("screen", "days >= 10")],
+            mismatch=provider == "digest-mismatch",
+        )
+        if provider != "missing"
+        else {}
+    )
+    if provider == "resolved":
+        assert list(imported_input_reads.values()) == [frozenset({"days"})]
+    else:
+        assert imported_input_reads == {}
+    outputs = {"trigger": "holds", "duty": "not_holds"}
+    case, dependencies, execution = replayed(rules, outputs, {key: 10})
+    assert dependencies == {"trigger": True, "duty": False}
+    assert not c._boundary_case_changes_formula_effect(
+        rules["duty"],
+        case,
+        input_key=key,
+        selector_names={"days"},
+        boundary_value=10.0,
+        execution=execution,
+        principal_rules=rules,
+        dependency_names=set(dependencies),
+        formula_environment={},
+        imported_input_reads=imported_input_reads,
+        source_interval=None,
+        source_boolean_polarity=0,
+    )
+
+
+def test_a_fraction_does_not_hold_a_judgment_affected_by_the_provider_input():
+    rules = rules_for("trigger and amount < 30.5")
+    rules["trigger"] = rule("trigger", IMPORTED, imports=[IMPORTED])
+    assert not fraction_matters(
+        rules,
+        {"trigger": "holds", "duty": "not_holds"},
+        provider_exports=[rule(IMPORTED, "amount >= 30.5")],
+        **{"us:statutes/1/1#input.amount": 30.5},
+    )
+
+
+def test_a_judgment_cannot_be_held_after_selecting_a_different_match_arm():
+    # As the input changes, the match uses the same import in a different arm.
+    # The duty is false at 9, 10 and 11 if the import is true.
+    rules = rules_for("trigger and days < 10")
+    rules["trigger"] = rule(
+        "trigger",
+        f"match 10: days => {IMPORTED} _ => not {IMPORTED}",
+        imports=[IMPORTED],
+    )
+    outputs = {"trigger": "holds", "duty": "not_holds"}
+    _, dependencies, _ = replayed(rules, outputs, {"days": 10})
+    assert dependencies == {"trigger": True, "duty": False}
+    assert not boundary_matters(rules, outputs, days=10)
+
+
+@pytest.mark.parametrize("local_fact", [True, False])
+def test_only_the_replayed_branch_can_read_a_dropped_judgment(local_fact):
+    rules = rules_for("if days <= 30: 5 else: middle", dtype="Decimal")
+    rules["trigger"] = rule(
+        "trigger", "imported_days >= days", imports=["imported_days"]
+    )
+    rules["middle"] = rule(
+        "middle",
+        "if local_fact: imported_high else: if trigger: 7 else: 8",
+        "Decimal",
+        ["imported_high"],
+    )
+    outputs = {"trigger": "holds", "middle": 7, "duty": 5}
+    assert (
+        boundary_matters(rules, outputs, days=30, local_fact=local_fact) is local_fact
+    )
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        f"{IMPORTED} and true",
+        f"{IMPORTED} or false",
+        f"true and {IMPORTED}",
+        f"false or {IMPORTED}",
+    ],
+)
+def test_rulespec_boolean_literals_do_not_add_replay_reads(expression):
+    rules = rules_for("trigger and days <= 30")
+    rules["trigger"] = rule("trigger", expression, imports=[IMPORTED])
+    outputs = {"trigger": "holds", "duty": "holds"}
+    assert boundary_matters(rules, outputs, days=30)
+
+
+def test_the_final_settlement_pass_bridges_the_original_assertion():
+    # The import blocks the formula before it can reach the unvalued local rule.
+    # The case can bridge its assertion on the last pass, but replay cannot hold it.
+    rules = rules_for("trigger and days <= 30")
+    rules["trigger"] = rule("trigger", f"{IMPORTED} and missing", imports=[IMPORTED])
+    rules["missing"] = rule("missing", "absent_fact")
+    outputs = {"trigger": "holds", "duty": "holds"}
+    _, dependencies, execution = replayed(rules, outputs, {"days": 30})
+    assert dependencies == {"trigger": True, "duty": True}
+    assert c._formula_execution_boolean_value(execution) is True
+    assert not boundary_matters(rules, outputs, days=30)
