@@ -662,11 +662,10 @@ def owner_evidence(
       reader accepts;
     - ``other``: any other JSON object, with the reasons;
     - ``unparseable``: not strict UTF-8 JSON (a duplicate key, a non-finite
-      number, invalid UTF-8) or not an object. It is recorded, not refused:
-      the receipt binds the digest of the bytes and supersedes them, and no
-      decision reads their content, so a reader that parses them differently
-      cannot change what is decided. Refusing would leave a malformed owner
-      that no replacement could ever supersede.
+      number, invalid UTF-8) or not an object. The label itself never
+      refuses, but the verifier refuses such an owner first: its coverage
+      is ``unreadable`` (``owner_coverage``), so what a whole-manifest
+      supersession would retire cannot be known.
     """
     _require_enabled()
     if layout not in LAYOUTS:
@@ -745,8 +744,11 @@ def owner_coverage(
       historical-root position of another jurisdiction's module, or a stale
       pre-monorepo manifest whose paths no longer name this module);
     - ``unreadable``: not strict UTF-8 JSON, not an object, no
-      ``applied_files`` list, or an entry without a string ``path``.
+      ``applied_files`` list, or an entry without a string ``path``. Refused
+      in every layout: a manifest whose coverage cannot be read may also claim
+      other files, so superseding it whole could retire an unrelated claim.
     """
+    _require_enabled()
     if layout not in LAYOUTS:
         raise AdmissionError("unknown owner manifest layout")
     try:
@@ -811,8 +813,7 @@ def replacement_admission_record(
 
     ``predecessor`` is the authority the receipt binds: the base commit and
     the old primary and companion digests read from it, plus the owners to
-    supersede (``owners``: coverage ``exact``, or ``unreadable`` at a
-    position that names exactly this module; evidence only) and the manifests
+    supersede (``owners``: coverage ``exact`` only; evidence only) and the manifests
     that stand at an owner position but cover none of the pair
     (``ignored_at_position``: coverage ``unrelated``; never touched, bound by
     digest so the receipt and guard can require them unchanged). The old
@@ -847,11 +848,7 @@ def replacement_admission_record(
             or not isinstance(item["reasons"], list)
             or item["signature_verified"] is not False
             or item["binds_current_bytes"] not in (True, False, None)
-            or item["coverage"] not in (COVERAGE_EXACT, COVERAGE_UNREADABLE)
-            or (
-                item["coverage"] == COVERAGE_UNREADABLE
-                and item["layout"] == LAYOUT_HISTORICAL_ROOT
-            )
+            or item["coverage"] != COVERAGE_EXACT
         ):
             raise AdmissionError("record owner census entry is malformed")
         census.append(item)
@@ -1021,13 +1018,12 @@ def verify_replacement_candidate(
                 | {"coverage": coverage}
             )
             continue
-        if coverage == COVERAGE_UNREADABLE and owner["layout"] == (
-            LAYOUT_HISTORICAL_ROOT
-        ):
+        if coverage != COVERAGE_EXACT:
+            # Unreadable (or any unknown class): its coverage, and so what a
+            # whole-manifest supersession would retire, cannot be known.
             raise AdmissionError(
-                f"owner manifest {owner['path']} cannot be read for coverage, and "
-                "its historical-root position does not name the jurisdiction, so "
-                "it may belong to another module"
+                f"owner manifest {owner['path']} cannot be read for coverage "
+                f"({coverage}); a replacement cannot supersede it whole"
             )
         evidence = owner_evidence(
             owner["raw"],

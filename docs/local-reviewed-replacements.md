@@ -186,12 +186,11 @@ JSON `fetch` as `verify_reviewed_pr`):
     manifest whose paths no longer name this module): never touched; listed in
     `ignored_at_position` with its digest so the receipt and the guard can
     require it unchanged;
-  - `unreadable` (not strict JSON, no `applied_files` list, or an entry
-    without a string `path`): superseded at the canonical or jurisdiction
-    position, which names exactly this module's jurisdiction and path, so it
-    can belong to no other module; refused at the historical-root position,
-    which omits the jurisdiction and could belong to another jurisdiction's
-    module.
+  - `unreadable` (not strict JSON, for example a duplicate key or a
+    non-finite number, no `applied_files` list, or an entry without a string
+    `path`): refused in every layout. A manifest whose coverage cannot be read
+    may also claim other files, so superseding it whole could retire an
+    unrelated claim.
 - Evidence label per owner, which never refuses: `v5-signed-shape` (v5 label
   and a well-formed ed25519 signature object; the signature is **not**
   verified), `v1-manual` / `v1-generated` (`legacy_v1_manifest_issues`, called
@@ -202,10 +201,8 @@ JSON `fetch` as `verify_reviewed_pr`):
   them (root `.axiom` entries are repository paths; `<jurisdiction>/.axiom`
   entries are relative to the jurisdiction), names exactly the base bytes.
   Owner bytes that are not strict JSON (a duplicate key, a non-finite number,
-  invalid UTF-8) are labelled `unparseable` and recorded by digest, not
-  refused: the receipt binds and supersedes the bytes and no decision reads
-  their content, so a reader that parses them differently cannot change what
-  is decided, and refusing would leave such an owner unsupersedable.
+  invalid UTF-8) get the label `unparseable`; the verifier refuses such an
+  owner before labelling, because its coverage is `unreadable`.
 - Record: schema `axiom-encode/reviewed-rulespec-replacement-admission/v2`,
   sorted keys, owners in path order, no timestamp, binding repository, PR,
   base and candidate commits, citation, path, old and new primary and
