@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import ast
 import copy
+import dataclasses
 import json
 import re
 import unicodedata
@@ -408,6 +409,11 @@ class Construct:
     bound: float | None = None
     #: Words of the operands (for the relevance of a default's condition).
     condition_text: str = ""
+    #: Where the construct occurs: the index of its leaf expression in
+    #: ``FormulaParts.expressions`` and its position in ``ast.walk`` order
+    #: of that expression (``None`` for a conditional bound). Two identical
+    #: calls at different places are different occurrences.
+    occurrence: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -613,7 +619,7 @@ def floor_constructs(
     """
     values = _constant_values(constants)
     found: list[Construct] = []
-    for expression in parts.expressions:
+    for expression_index, expression in enumerate(parts.expressions):
         index_calls: set[int] = set()
         for node in ast.walk(expression):
             if not isinstance(node, ast.Subscript):
@@ -635,14 +641,19 @@ def floor_constructs(
                     else CONSTRUCT_INDEX_LOWER
                 )
                 found.append(Construct(kind, bound.text, effective))
-        for node in ast.walk(expression):
+        for position, node in enumerate(ast.walk(expression)):
             if _halved_absolute_floor(node):
                 found.append(Construct(CONSTRUCT_ZERO_FLOOR, ast.unparse(node)))
                 continue
             bound = _clamp_call(node)
             if bound is None or id(node) in index_calls or _is_absolute_value(bound):
                 continue
-            found.append(_classify(bound, values))
+            found.append(
+                dataclasses.replace(
+                    _classify(bound, values),
+                    occurrence=(expression_index, position),
+                )
+            )
     for node in parts.branches:
         bound = _conditional_bound(node)
         if bound is not None:
@@ -1393,13 +1404,18 @@ def _expression_is_refused_by_floor_validator(
     return vp._nonnegative_income_base_missing_zero_floor(expression)
 
 
-def demanded_floors(rule: Mapping[str, Any], formula: str) -> frozenset[str]:
-    """The zero-floor calls (as ``ast.unparse`` text) the validator demands.
+def demanded_floor_occurrences(
+    rule: Mapping[str, Any], parts: FormulaParts, formula: str
+) -> frozenset[tuple[int, int]]:
+    """The zero-floor occurrences the validator demands, by position.
 
-    A floor is demanded when ``find_nonnegative_amount_reduction_issues``
-    accepts its result expression as written and refuses the same
-    expression with that one floor removed. The validator's own predicates
-    decide, so its exclusions apply; any other floor is not demanded.
+    A floor occurrence is demanded when its leaf expression is one of the
+    result expressions ``find_nonnegative_amount_reduction_issues`` examines,
+    the validator accepts that expression as written, and it refuses the
+    same expression with exactly this occurrence removed. The validator's
+    own predicates decide, so its exclusions apply. Positions keep identical
+    calls apart: in ``min(max(0, x), cap) + max(0, x)`` only the first floor
+    is demanded.
     """
     if not floor_is_demanded(rule):
         return frozenset()
@@ -1407,12 +1423,16 @@ def demanded_floors(rule: Mapping[str, Any], formula: str) -> frozenset[str]:
 
     name = str(rule.get("name") or "").strip()
     taxable = bool(vp._NONNEGATIVE_TAXABLE_INCOME_NAME_PATTERN.fullmatch(name))
-    demanded: set[str] = set()
-    for text in vp._formula_result_expressions(formula):
-        expression = sc._parse_formula_expression(text)
-        if expression is None:
-            continue
+    results = {
+        ast.unparse(parsed)
+        for text in vp._formula_result_expressions(formula)
+        if (parsed := sc._parse_formula_expression(text)) is not None
+    }
+    demanded: set[tuple[int, int]] = set()
+    for index, expression in enumerate(parts.expressions):
         written = ast.unparse(expression)
+        if written not in results:
+            continue
         if _expression_is_refused_by_floor_validator(written, taxable=taxable):
             continue
         for position, node in enumerate(ast.walk(expression)):
@@ -1428,8 +1448,18 @@ def demanded_floors(rule: Mapping[str, Any], formula: str) -> frozenset[str]:
             if _expression_is_refused_by_floor_validator(
                 ast.unparse(removed), taxable=taxable
             ):
-                demanded.add(bound.text)
+                demanded.add((index, position))
     return frozenset(demanded)
+
+
+def demanded_floors(rule: Mapping[str, Any], formula: str) -> tuple[str, ...]:
+    """The demanded floor occurrences as text, one entry per occurrence."""
+    parts = formula_parts(formula)
+    occurrences = demanded_floor_occurrences(rule, parts, formula)
+    return tuple(
+        ast.unparse(list(ast.walk(parts.expressions[index]))[position])
+        for index, position in sorted(occurrences)
+    )
 
 
 # --------------------------------------------------------------------------
@@ -1617,7 +1647,6 @@ def _rule_issues(
     # Every construct of every version is examined on its own: no
     # deduplication across versions or across branches of one formula.
     for version, formula in formulas:
-        demanded = demanded_floors(rule, formula)
         admissible = [
             item
             for item in excerpts
@@ -1627,11 +1656,13 @@ def _rule_issues(
         ]
         stating = [item.text for item in admissible]
         parts = formula_parts(formula)
+        demanded = demanded_floor_occurrences(rule, parts, formula)
         for construct in floor_constructs(parts, constants):
             if stating_phrase(construct.kind, stating, bound=construct.bound):
                 continue
             is_demanded = (
-                construct.kind == CONSTRUCT_ZERO_FLOOR and construct.text in demanded
+                construct.kind == CONSTRUCT_ZERO_FLOOR
+                and construct.occurrence in demanded
             )
             yield ValidationIssue(
                 f"[proof:operator-support/floor-unstated] Rule `{name}` "

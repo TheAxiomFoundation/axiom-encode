@@ -1234,3 +1234,58 @@ def test_an_unresolved_unit_is_reported_as_unavailable_not_as_a_mismatch():
     )
     assert "not verbatim" in findings[0].found
     assert "source unavailable" not in findings[0].found
+
+
+def _demanded_fields(name, formula):
+    payload = _module(formula, [_atom(STATED)], name=name)
+    return [
+        (i.found, i.subject.field == S.DEMANDED_FLOOR_FIELD)
+        for i in S.find_source_statement_issues(payload, source_texts=TEXTS)
+        if i.check == FLOOR
+    ]
+
+
+def test_identical_floors_at_different_places_are_different_occurrences():
+    # Review r4: only the floor inside `min` is demanded.
+    findings = _demanded_fields(
+        "allowance", "min(max(0, earned_income), cap) + max(0, earned_income)"
+    )
+    assert sorted(findings) == [
+        ("max(0, earned_income)", False),
+        ("max(0, earned_income)", True),
+        ("min(max(0, earned_income), cap)", False),
+    ]
+    rule = {"name": "allowance", "kind": "derived", "dtype": "Money"}
+    assert S.demanded_floors(
+        rule, "min(max(0, earned_income), cap) + max(0, earned_income)"
+    ) == ("max(0, earned_income)",)
+
+
+def test_indiana_6_3_2_4_repeated_floor_is_demanded_once():
+    # origin/main us-in/statutes/6-3-2-4.yaml, retirement_or_survivor_benefits_deduction
+    income = (
+        "retirement_or_survivor_benefits_in_adjusted_gross_income_for_covered_service"
+    )
+    same = "same_retirement_or_survivor_benefits_subtracted_under_ic_6_3_1_3_5_a_18"
+    base = "retirement_or_survivor_benefits_base_deduction_amount"
+    rate = "retirement_or_survivor_benefits_excess_phase_in_rate"
+    formula = (
+        f"min(\n  max(\n    0,\n    {income} - {same}\n  ),\n"
+        f"  {base} + {rate} * max(\n    0,\n    max(\n      0,\n"
+        f"      {income} - {same}\n    ) - {base}\n  )\n)"
+    )
+    labels = [
+        demanded
+        for found, demanded in _demanded_fields(
+            "retirement_or_survivor_benefits_deduction", formula
+        )
+        if found == f"max(0, {income} - {same})"
+    ]
+    assert sorted(labels) == [False, True]
+
+
+def test_a_floor_in_a_condition_is_not_demanded():
+    # The validator examines result expressions, not conditions.
+    rule = {"name": "snap_benefit", "kind": "derived", "dtype": "Money"}
+    formula = "if min(max(0, earned_income), cap) > 0: maximum_allotment else: 0"
+    assert S.demanded_floors(rule, formula) == ()
