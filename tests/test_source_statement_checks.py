@@ -1450,6 +1450,8 @@ class _G:
             return f"{p[0].text()} {k} {p[1].text()}"
         if k == "if":
             return f"(if {p[0].text()}: {p[1].text()} else: {p[2].text()})"
+        if k == "match":
+            return f"(match {p[0].text()}:\n  {p[1]} => {p[2].text()}\n  _ => {p[3].text()})"
         if k == "call":
             return f"{p[0]}({', '.join(arg.text() for arg in p[1:])})"
         if k == "sub":
@@ -1482,11 +1484,11 @@ def _g_expected(tree):
     for node in tree.walk():
         if node.kind == "call":
             count += 1
-        elif node.kind == "if":
+        elif node.kind in ("if", "match"):
+            # Any arm, a conditional included, equal as a whole to a side.
+            arms = node.parts[1:] if node.kind == "if" else node.parts[2:]
             sides = _g_sides(node.parts[0])
-            count += any(
-                arm.kind != "if" and arm.text() in sides for arm in node.parts[1:]
-            )
+            count += any(arm.text() in sides for arm in arms)
     return count
 
 
@@ -1494,7 +1496,12 @@ _X, _E, _Y = _G("leaf", "x"), _G("leaf", "e"), _G("leaf", "y")
 _C = _G("leaf", "0.123456789012345678")
 _C2 = _G("leaf", "0.123456789012345679")
 _FIVE = _G("leaf", "500")
-_G_ARMS = (_X, _FIVE, _C, _C2, _G("leaf", "x + 1"), _Y)
+# Conditional- and match-valued operands; matches that differ only in their
+# patterns (review r11).
+_COND = _G("if", _E, _X, _Y)
+_M1 = _G("match", _G("leaf", "s"), "1", _X, _Y)
+_M2 = _G("match", _G("leaf", "s"), "2", _X, _Y)
+_G_ARMS = (_X, _FIVE, _C, _C2, _G("leaf", "x + 1"), _Y, _COND, _M1, _M2)
 _G_SELECTORS = (
     _G("cmp", _X, ">", _FIVE),
     _G("cmp", _X, "<", _C),
@@ -1504,6 +1511,8 @@ _G_SELECTORS = (
     _G("or", _E, _G("cmp", _X, ">=", _C)),
     # A nested conditional in selector position (review r10 item 1).
     _G("if", _G("cmp", _X, ">", _FIVE), _G("leaf", "true"), _E),
+    _G("cmp", _COND, "<", _FIVE),
+    _G("cmp", _M1, ">", _FIVE),
     _E,
 )
 _G_WRAPPERS = (
@@ -1615,3 +1624,117 @@ def test_review_r9_inputs(formula, expected):
         if i.check == FLOOR
     ]
     assert len(findings) == 1 and "FORM NOT RECOGNIZED" in str(findings[0])
+
+
+def test_review_r11_inputs():
+    # Matches that differ only in patterns are different operands.
+    text = (
+        "if (match status:\n  1 => income\n  _ => deduction) + 1 < 500: "
+        "(match status:\n  2 => income\n  _ => deduction) + 1 else: 500"
+    )
+    assert [c.kind for c in S.floor_constructs(S.formula_parts(text), {})] == [_FNR]
+    quote = "The allowance shall not exceed $500."
+    assert FLOOR in _checks(_module(text, [_atom(quote)]), _texts_with(quote))
+    # Conditional-valued operands are discovered (and here elementary).
+    text = (
+        "if (if married: joint else: single) < (if rural: rural_cap else: urban_cap): "
+        "(if married: joint else: single) else: (if rural: rural_cap else: urban_cap)"
+    )
+    assert [c.kind for c in S.floor_constructs(S.formula_parts(text), {})] == [
+        "lesser-of"
+    ]
+    assert FLOOR in _checks(
+        _module(text, [_atom(NEUTRAL_QUOTE)]), _texts_with(NEUTRAL_QUOTE)
+    )
+
+
+_D29 = "1.2345678901234567890123456789"
+
+
+@pytest.mark.parametrize("precision", [None, 5])
+def test_29_digit_decimals_are_exact_in_any_decimal_context(precision):
+    import decimal
+
+    context = decimal.localcontext()
+    with context as ctx:
+        if precision:
+            ctx.prec = precision
+        exact = f"The factor shall not exceed {_D29}."
+        rounded = "The factor shall not exceed 1.234567890123456789012345679."
+        formula = f"min(factor, {_D29})"
+        assert FLOOR not in _checks(
+            _module(formula, [_atom(exact)]), _texts_with(exact)
+        )
+        assert FLOOR in _checks(
+            _module(formula, [_atom(rounded)]), _texts_with(rounded)
+        )
+        kinds = [
+            c.kind
+            for c in S.floor_constructs(
+                S.formula_parts(
+                    "if factor > 1.2345678901234567890123456789: "
+                    "1.2345678901234567890123456788 else: factor"
+                ),
+                {},
+            )
+        ]
+        assert kinds == [_FNR]
+
+
+def _sample(field_type, variant):
+    from fractions import Fraction
+
+    from axiom_encode.harness import formula_nodes as fn
+
+    text = str(field_type)
+    if "Fraction" in text:
+        return Fraction(1 + variant)
+    if "tuple[tuple" in text:
+        return (("k", fn.Name(f"v{variant}")),)
+    if "tuple[str" in text:
+        return (f"p{variant}",)
+    if "tuple" in text:
+        return (fn.Name(f"t{variant}"),)
+    if "Node" in text:
+        return fn.Name(f"n{variant}")
+    return f"s{variant}"
+
+
+def test_every_semantic_field_of_every_node_type_decides_equality():
+    # Reflection over the dataclass fields: a new field cannot be forgotten.
+    import dataclasses
+
+    from axiom_encode.harness import formula_nodes as fn
+
+    for node_type in fn.NODE_TYPES:
+        fields = dataclasses.fields(node_type)
+        base = node_type(**{f.name: _sample(f.type, 0) for f in fields})
+        assert base == node_type(**{f.name: _sample(f.type, 0) for f in fields})
+        for changed in fields:
+            other = node_type(
+                **{f.name: _sample(f.type, 1 if f is changed else 0) for f in fields}
+            )
+            if changed.compare:
+                assert base != other, (node_type.__name__, changed.name)
+            else:
+                assert changed.name == "lexeme" and base == other
+
+
+def test_comparison_never_uses_ast_dump():
+    import inspect as _inspect
+
+    from axiom_encode.harness import formula_nodes as fn
+
+    for module in (S, fn):
+        assert "ast.dump" not in _inspect.getsource(module)
+        assert "Decimal" not in _inspect.getsource(module)  # exact Fractions only
+
+
+def test_exact_text_is_exact_or_none():
+    from fractions import Fraction
+
+    from axiom_encode.harness import formula_nodes as fn
+
+    assert fn.exact_text(Fraction(1, 3)) is None
+    assert fn.exact_text(Fraction(3, 40)) == "0.075"
+    assert fn.exact_text(Fraction(_D29)) == _D29
