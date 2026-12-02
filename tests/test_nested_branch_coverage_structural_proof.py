@@ -1,5 +1,7 @@
 """Adversarial labels retain baseline demands; repeal waivers only narrow."""
 
+import re
+
 import pytest
 import yaml
 from hypothesis import assume, example, given, settings
@@ -263,17 +265,59 @@ def structural_label_presentations(draw):
 
 
 # (label, line_leading, whether the validator reads the label as high-signal)
+# One positive case per alternative of the validator's high-signal pattern,
+# keyed by the alternative's source text. Each label spells only its own
+# alternative, so removing that alternative from the pattern flips its case.
+# ``test_every_high_signal_alternative_has_a_case`` fails when the pattern's
+# alternatives change and this table does not.
+ALTERNATIVE_CASES = {
+    "means": "Aa Means",  # drawn by CI run 46890042687
+    r"shall\s+be\s+considered": "Shall Be Considered",
+    r"is\s+defined\s+as": "Is Defined As",
+    r"shall\s+be\s+deemed": "Shall Be Deemed",
+    "eligible": "Eligible:",
+    "ineligible": "**Ineligible**",
+}
+
 SUBSTANTIVE_CASES = [
-    ("Aa Means", True, True),  # drawn by CI run 46890042687
+    *((label, True, True) for label in ALTERNATIVE_CASES.values()),
     ("_\u200bMeans:_", True, True),  # zero-width space: a word boundary
-    ("**Ineligible**", True, True),
-    ("Shall Be Deemed", True, True),
     ("Means", False, True),
     ("\uff2d\uff45\uff41\uff4e\uff53\uff1a", True, False),  # fullwidth
     ("_Means:_", True, False),  # underscore joins the word
     ("Meanses", True, False),
     ("Aa Mean", True, False),
 ]
+
+
+def _high_signal_alternatives() -> list[str]:
+    """The top-level alternatives of the validator's pattern, in source order."""
+    source = vp._HIGH_SIGNAL_SUBPARAGRAPH_PATTERN.pattern
+    assert source.startswith(r"\b(?:") and source.endswith(r")\b"), (
+        "the high-signal pattern is no longer one word-bounded alternation; "
+        "update ALTERNATIVE_CASES and this parser together"
+    )
+    inner = source.removeprefix(r"\b(?:").removesuffix(r")\b")
+    assert "(" not in inner and ")" not in inner, inner
+    return inner.split("|")
+
+
+def test_every_high_signal_alternative_has_a_case():
+    """A changed alternative set needs changed cases (each checked both ways)."""
+    alternatives = _high_signal_alternatives()
+    assert sorted(alternatives) == sorted(ALTERNATIVE_CASES), (
+        "vp._HIGH_SIGNAL_SUBPARAGRAPH_PATTERN changed its alternatives: give "
+        "every alternative one label in ALTERNATIVE_CASES that spells only it"
+    )
+    assert vp._HIGH_SIGNAL_SUBPARAGRAPH_PATTERN.flags & re.IGNORECASE
+
+
+@pytest.mark.parametrize("alternative", sorted(ALTERNATIVE_CASES))
+def test_each_alternative_case_spells_only_its_alternative(alternative):
+    label = ALTERNATIVE_CASES[alternative]
+    for other in _high_signal_alternatives():
+        hit = re.search(rf"\b(?:{other})\b", label, flags=re.IGNORECASE)
+        assert (hit is not None) is (other == alternative), (label, other)
 
 
 @pytest.mark.parametrize("label,line_leading,substantive", SUBSTANTIVE_CASES)
