@@ -1257,6 +1257,99 @@ def test_imports_resolve_from_context_and_can_be_disabled(tmp_path):
     )
 
 
+def _withhold_provider(bundle: Path, action: str, *, keep_bytes: bool = True) -> None:
+    """Move the imported provider out of the visible context, as the budget does."""
+
+    slug = bundle / "generated/target/_eval_workspaces/runner-a/us-statute-26-2"
+    workspace = slug / "workspace"
+    visible = workspace / "context/statutes/26/1.yaml"
+    withheld = slug / "withheld-context/context/statutes/26/1.yaml"
+    if keep_bytes:
+        withheld.parent.mkdir(parents=True)
+        withheld.write_bytes(visible.read_bytes())
+    visible.unlink()
+    manifest_path = workspace / "context-manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["context_files"] = [
+        item
+        for item in manifest["context_files"]
+        if item["workspace_path"] != "context/statutes/26/1.yaml"
+    ]
+    record = {
+        "import_path": "us:statutes/26/1",
+        "workspace_path": "context/statutes/26/1.yaml",
+        "action": action,
+    }
+    if action == "interface":
+        view = "context/statutes/26/1.interface.txt"
+        (workspace / view).write_text("interface view, not the module\n")
+        manifest["context_files"].append(
+            {"import_path": "us:statutes/26/1", "workspace_path": view}
+        )
+        record["interface_path"] = view
+    manifest["context_budget"] = {"withheld": [record]}
+    manifest_path.write_text(json.dumps(manifest))
+
+
+@pytest.mark.parametrize("action", ["interface", "dropped"])
+def test_withheld_providers_resolve_from_the_bundle_copy(tmp_path, action):
+    bundle = _synthetic_bundle(tmp_path)
+    _withhold_provider(bundle, action)
+    (module,) = discover_bundle_modules(bundle.parent)
+
+    case = load_fixture(extract_fixture(module, tmp_path / "fixtures"))
+    report = build_report([case])
+
+    assert case.context == {"us:statutes/26/1": CONTEXT_MODULE}
+    assert report["cases"][0]["imports_resolved"] == 1
+    assert not any(RECALL_15_PERCENT in issue for issue in report["cases"][0]["issues"])
+
+
+def test_a_bundle_without_the_withheld_bytes_is_refused(tmp_path):
+    bundle = _synthetic_bundle(tmp_path)
+    _withhold_provider(bundle, "dropped", keep_bytes=False)
+
+    cases, errors = load_bundle_cases(bundle.parent)
+
+    assert cases == []
+    assert len(errors) == 1
+    assert "lacks the real bytes" in str(errors[0])
+
+
+def test_a_symlinked_withheld_copy_is_refused(tmp_path):
+    bundle = _synthetic_bundle(tmp_path)
+    _withhold_provider(bundle, "dropped", keep_bytes=False)
+    slug = bundle / "generated/target/_eval_workspaces/runner-a/us-statute-26-2"
+    target = slug / "withheld-context/context/statutes/26/1.yaml"
+    target.parent.mkdir(parents=True)
+    outside = tmp_path / "outside.yaml"
+    outside.write_text(CONTEXT_MODULE)
+    target.symlink_to(outside)
+
+    cases, errors = load_bundle_cases(bundle.parent)
+
+    assert cases == []
+    assert "lacks the real bytes" in str(errors[0])
+
+
+@pytest.mark.parametrize("withheld", [{"a": 1}, ["not-an-object"]])
+def test_a_malformed_withheld_list_is_refused(tmp_path, withheld):
+    bundle = _synthetic_bundle(tmp_path)
+    manifest_path = (
+        bundle
+        / "generated/target/_eval_workspaces/runner-a/us-statute-26-2/workspace"
+        / "context-manifest.json"
+    )
+    manifest = json.loads(manifest_path.read_text())
+    manifest["context_budget"] = {"withheld": withheld}
+    manifest_path.write_text(json.dumps(manifest))
+
+    cases, errors = load_bundle_cases(bundle.parent)
+
+    assert cases == []
+    assert "context_budget.withheld" in str(errors[0])
+
+
 def test_imported_value_must_match_to_satisfy_recall(tmp_path):
     bundle = _synthetic_bundle(tmp_path, CONTEXT_MODULE.replace("'0.15'", "'0.2'"))
     (module,) = discover_bundle_modules(bundle.parent)
