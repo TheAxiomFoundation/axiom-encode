@@ -459,3 +459,29 @@ def test_the_findings_path_is_where_axiom_mappings_keeps_it():
 @pytest.mark.parametrize("path", ["us-vtx/a.yaml", "usa/a.yaml", "us-v/a.yaml"])
 def test_only_us_jurisdiction_directories_are_modules(path):
     assert opr.module_id_of(path) is None
+
+
+def test_an_output_whose_intervals_are_all_projected_is_not_evaluable():
+    """A new year on an uprated cell: never shown as agree, never given another output's status."""
+    report = homeless_report()
+    report["results"][0]["segments"][3]["projected"] = (
+        True  # VT's only current interval
+    )
+    targets, outputs = opr.classify(report, {VT})
+    assert targets[0]["status"] == "not-evaluable" and targets[0]["differences"] == []
+    assert outputs[VT]["status"] == "not-evaluable"
+    assert outputs[VT]["reason_class"] == "projected-or-uprated"
+
+
+def test_a_shadowed_output_carries_the_cells_differences():
+    """Same dates as another output: verify attributes the interval to that one; the landing still sees it."""
+    report = homeless_report()
+    report["results"][0]["axiom_ids"].append("us-xx:shadow#homeless")
+    targets, outputs = opr.classify(report, {"us-xx:shadow#homeless"})
+    assert outputs["us-xx:shadow#homeless"]["status"] == "stale"
+    assert [s["axiom_id"] for s in targets[0]["differences"]] == [
+        "us-xx:shadow#homeless"
+    ]
+    report["results"][0]["conflicts"] = ["2023-10-01: a vs b"]
+    _, outputs = opr.classify(report, {"us-xx:shadow#homeless"})
+    assert outputs["us-xx:shadow#homeless"]["status"] == "not-evaluable"

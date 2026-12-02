@@ -247,21 +247,26 @@ def classify(
         # status here is that of the intervals that in-scope outputs hold, so a landing is shown only its
         # own differences; with every output in scope it is verify's verdict.
         mine = [s for s in current if s.get("axiom_id") in scope]
-        if mine:
-            status = _worst(
-                VERDICT_STATUS.get(s["verdict"], "not-evaluable") for s in mine
-            )
-        elif (
-            current
-        ):  # in-scope outputs compared through another output with the same dates
-            status = _worst(
-                VERDICT_STATUS.get(s["verdict"], "not-evaluable") for s in current
-            )
-        else:
-            status = "not-evaluable"
+        # An in-scope output with no interval of its own at all is shadowed: another output mapped to the
+        # same cell holds the same dates (verify attributes an interval to one id). With no conflict
+        # between them its values are the ones compared, so the cell's current intervals count for it,
+        # differences included. An output whose own intervals are all projected is not shadowed: it is
+        # not evaluable (dated after as_of, or after an uprated cell's last explicit PolicyEngine value).
+        segment_ids = {s.get("axiom_id") for s in r.get("segments") or []}
+        shadowed = [
+            i for i in ids if i not in segment_ids and not (r.get("conflicts") or [])
+        ]
+        judged = mine + (
+            [dict(s, axiom_id=i) for i in shadowed for s in current] if current else []
+        )
+        status = (
+            _worst(VERDICT_STATUS.get(s["verdict"], "not-evaluable") for s in judged)
+            if judged
+            else "not-evaluable"
+        )
         first = next(
-            (s for s in mine if VERDICT_STATUS.get(s["verdict"]) == status),
-            mine[0] if mine else None,
+            (s for s in judged if VERDICT_STATUS.get(s["verdict"]) == status),
+            judged[0] if judged else None,
         )
         entry = {
             "target": r["target"],
@@ -274,22 +279,20 @@ def classify(
             "first": first,
             "differences": [
                 s
-                for s in mine
+                for s in judged
                 if VERDICT_STATUS.get(s["verdict"]) in ("differ", "stale")
             ],
             "projected": r.get("projected") or {},
         }
         if status == "not-evaluable":
             entry["reason"] = (
-                f"{r['verdict']}: no current interval where both sides have a value"
-                if not mine
-                else "a gap: one side has no value in a current interval"
+                "no current interval of an in-scope output where both sides have a value"
             )
         targets.append(entry)
         for axiom_id in ids:
             own = [
                 VERDICT_STATUS.get(s["verdict"], "not-evaluable")
-                for s in current
+                for s in judged
                 if s.get("axiom_id") == axiom_id
             ]
             o = outputs.setdefault(
@@ -298,21 +301,21 @@ def classify(
             o["targets"].append(r["target"])
             if own:
                 o["statuses"].append(_worst(own))
-            elif current and not entry["conflicts"]:
-                # Another output mapped to the same cell holds the same dates (verify attributes an interval
-                # to one id); with no conflict between them, this output's values are the ones compared. Its
-                # status is the worst over the cell's current intervals (conservative).
-                o["statuses"].append(
-                    _worst(
-                        VERDICT_STATUS.get(s["verdict"], "not-evaluable")
-                        for s in current
+                if axiom_id in shadowed:
+                    o.setdefault("notes", []).append(
+                        f"{r['target']}: compared through another output with the same dates"
                     )
-                )
-                o.setdefault("notes", []).append(
-                    f"{r['target']}: compared through another output with the same dates"
+                continue
+            o["statuses"].append("not-evaluable")
+            if any(
+                s.get("axiom_id") == axiom_id and s["projected"]
+                for s in r.get("segments") or []
+            ):
+                o.setdefault("reasons", []).append(
+                    f"{r['target']}: projected: every interval of this output is dated after as_of "
+                    "or after the cell's last explicit PolicyEngine value (uprated at run time)"
                 )
             else:
-                o["statuses"].append("not-evaluable")
                 o.setdefault("reasons", []).append(
                     f"{r['target']}: no current interval holds this output's value"
                 )
@@ -352,6 +355,8 @@ def reason_class(reasons: Sequence[str]) -> str:
         return "policyengine-path-missing"
     if "not arithmetic on literals" in text:
         return "formula-not-literal"
+    if "projected:" in text:
+        return "projected-or-uprated"
     if "no current interval" in text or "uncovered" in text or "no-overlap" in text:
         return "no-overlapping-period"
     return "other"
@@ -379,13 +384,20 @@ def _base_value(
     for r in base_report.get("results") or []:
         if r["target"] != target or axiom_id not in (r.get("axiom_ids") or []):
             continue
-        for s in r.get("segments") or []:
-            if (
-                s["from"] <= date
-                and (s["to"] is None or date < s["to"])
-                and s["axiom"] is not None
-            ):
-                return True, s["axiom"]
+        covering = [
+            s
+            for s in r.get("segments") or []
+            if s["from"] <= date
+            and (s["to"] is None or date < s["to"])
+            and s["axiom"] is not None
+        ]
+        # The output's own value on the base; another output's value for the cell only when this one
+        # holds no interval there (shadowed, same dates).
+        own = [s for s in covering if s.get("axiom_id") == axiom_id]
+        if own:
+            return True, own[0]["axiom"]
+        if covering and axiom_id not in {s.get("axiom_id") for s in r["segments"]}:
+            return True, covering[0]["axiom"]
         return True, None
     return False, None
 
