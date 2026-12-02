@@ -511,3 +511,194 @@ def test_a_non_deterministic_compile_refuses(tools, tmp_path, monkeypatch):
     report = universe.recheck_determinism(tools, b, c, report)
     assert not report["passed"]
     assert any("second compile" in issue for issue in report["issues"])
+
+
+# --- Decision rules on exact inputs (from real compiles where possible) -----------
+
+BROKEN_PRIMARY = """\
+format: rulespec/v1
+module:
+  summary: Demo rate, broken.
+rules:
+  - name: demo_rate
+    kind: not-a-kind
+    versions:
+      - effective_from: '2020-01-01'
+        formula: '0.3'
+"""
+
+
+def test_a_primary_that_no_longer_compiles_refuses_with_its_importers(tools, tmp_path):
+    b, c = _trees(tmp_path, _base_files(), {PRIMARY: BROKEN_PRIMARY})
+    report = _validate(tools, b, c, {"demo_rate"})
+    assert not report["passed"]
+    assert f"{PRIMARY} does not compile" in report["issues"]
+    assert any(
+        issue.startswith("us/statutes/1/amount.yaml compiled on the base and fails")
+        for issue in report["issues"]
+    )
+    assert _unit(report, "us/statutes/1/amount.yaml")["status"] == "regression"
+
+
+def _artifact(entries, **rest):
+    program = {
+        "module": {},
+        "units": [],
+        "relations": [],
+        "parameters": [],
+        "derived": entries,
+    }
+    program.update(rest)
+    return {
+        "artifact_format_version": 2,
+        "program": program,
+        "metadata": {"evaluation_order": []},
+    }
+
+
+def _result(artifact=None, error=None, digest=None):
+    return universe.UnitResult(
+        artifact is not None, error, digest if artifact is not None else None, artifact
+    )
+
+
+def test_two_different_failures_refuse():
+    outcome = universe.compare_unit(
+        "us-tn/x.yaml",
+        "module",
+        _result(error="failed to load `<tree>/a`"),
+        _result(error="failed to load `<tree>/b`"),
+        primary_target="us:statutes/1/rate",
+        declared=set(),
+    )
+    assert outcome.status == "regression"
+    assert outcome.issues and "fails differently" in outcome.issues[0]
+
+
+def test_the_same_failure_of_a_program_refuses_and_of_a_module_does_not():
+    same = dict(primary_target="us:statutes/1/rate", declared=set())
+    program = universe.compare_unit(
+        "programs/p.yaml", "program", _result(error="e"), _result(error="e"), **same
+    )
+    module = universe.compare_unit(
+        "us/x.yaml", "module", _result(error="e"), _result(error="e"), **same
+    )
+    assert program.status == module.status == "pre-existing-failure"
+    assert program.issues and module.issues == []
+
+
+def test_a_change_outside_the_entries_refuses():
+    entry = {"id": "us:other#x", "name": "x", "expr": {"kind": "literal"}}
+    base = _artifact([entry])
+    candidate = _artifact([entry], relations=[{"name": "new_relation", "arity": 2}])
+    outcome = universe.compare_unit(
+        "programs/p.yaml",
+        "program",
+        _result(base, digest="a" * 64),
+        _result(candidate, digest="b" * 64),
+        primary_target="us:statutes/1/rate",
+        declared=set(),
+    )
+    assert "programs/p.yaml: the artifact outside its entries changed" in outcome.issues
+
+
+def test_a_duplicated_entry_id_refuses():
+    entry = {"id": "us:other#x", "name": "x"}
+    with pytest.raises(universe.UniverseError, match="appears twice"):
+        universe.split_entries(_artifact([entry, dict(entry)]), "us:statutes/1/rate")
+
+
+def test_a_jurisdiction_axiom_directory_holds_no_unit(tmp_path):
+    files = _base_files(**{"us/.axiom/encoding-manifests/statutes/1/x.yaml": "a: 1"})
+    b, _c = _trees(tmp_path, files, {})
+    assert not any(".axiom" in path for path in universe.enumerate_units(b).modules)
+
+
+def _report(status):
+    return {
+        "issues": [],
+        "passed": True,
+        "units": [
+            {"path": "us/statutes/1/amount.yaml", "kind": "module", "status": status}
+        ],
+    }
+
+
+def _fake_tests(monkeypatch, outcomes):
+    calls = []
+
+    def fake(checkout, tree, module):
+        label = "base" if "base" in str(tree) else "candidate"
+        calls.append(label)
+        return outcomes[label]
+
+    monkeypatch.setattr(universe, "run_companion_tests", fake)
+    return calls
+
+
+@pytest.fixture
+def companion_trees(tmp_path):
+    for label in ("base", "candidate"):
+        path = tmp_path / label / "us" / "statutes" / "1" / "amount.test.yaml"
+        path.parent.mkdir(parents=True)
+        path.write_text("[]")
+    return tmp_path / "base", tmp_path / "candidate"
+
+
+def test_stage_refuses_a_test_that_runs_on_b_and_errors_on_c(
+    monkeypatch, companion_trees
+):
+    b, c = companion_trees
+    _fake_tests(
+        monkeypatch,
+        {
+            "base": {"file_error": None, "cases": {"x": "pass"}},
+            "candidate": {"file_error": "boom", "cases": {}},
+        },
+    )
+    report = universe.check_companion_tests(Path("/engine"), b, c, _report("changed"))
+    assert report["issues"] == [
+        "us/statutes/1/amount.yaml: companion test errors: boom"
+    ]
+
+
+def test_stage_refuses_pass_to_fail_and_accepts_fail_to_fail(
+    monkeypatch, companion_trees
+):
+    b, c = companion_trees
+    _fake_tests(
+        monkeypatch,
+        {
+            "base": {"file_error": None, "cases": {"x": "pass", "y": "fail"}},
+            "candidate": {"file_error": None, "cases": {"x": "fail", "y": "fail"}},
+        },
+    )
+    report = universe.check_companion_tests(Path("/engine"), b, c, _report("changed"))
+    assert report["issues"] == [
+        "us/statutes/1/amount.yaml: companion case x fails on C"
+    ]
+
+
+def test_stage_requires_every_case_of_a_newly_compiling_module(
+    monkeypatch, companion_trees
+):
+    b, c = companion_trees
+    calls = _fake_tests(
+        monkeypatch,
+        {"candidate": {"file_error": None, "cases": {"x": "fail"}}},
+    )
+    report = universe.check_companion_tests(
+        Path("/engine"), b, c, _report("newly-compiles")
+    )
+    assert report["issues"] == [
+        "us/statutes/1/amount.yaml: companion case x fails on C"
+    ]
+    assert calls == ["candidate"]
+
+
+@pytest.mark.parametrize("status", ["identical", "pre-existing-failure", "regression"])
+def test_stage_runs_no_test_for_other_statuses(monkeypatch, companion_trees, status):
+    b, c = companion_trees
+    calls = _fake_tests(monkeypatch, {})
+    universe.check_companion_tests(Path("/engine"), b, c, _report(status))
+    assert calls == []
