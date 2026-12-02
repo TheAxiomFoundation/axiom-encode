@@ -48,6 +48,8 @@ import re
 from pathlib import PurePosixPath
 from typing import Callable, Final, Iterable, Mapping
 
+from .checks import ValidationIssue, declare_check
+
 # --- The switch. OFF. ---------------------------------------------------------
 #
 # A constant on encoder main, read at call time. Turning it on is a reviewed
@@ -156,6 +158,76 @@ _DEPENDENT_STATUSES: Final = frozenset({"identical", "changed", "newly-compiles"
 _IGNORED_KEYS: Final = frozenset({"path", "sha256"})
 _GENERATOR_KEYS: Final = frozenset({"identity", "evidence_sha256"})
 _VALIDATOR_KEYS: Final = frozenset({"axiom_encode_version", "axiom_encode_commit"})
+
+
+_CHECK_WHY: Final = (
+    "A replacement receipt is the only authority that lets signed bytes of a "
+    "module already on main be replaced; any field that does not hold could "
+    "replace, revert or leave behind bytes that no validation covered."
+)
+_CHECK_FIX: Final = (
+    "Do not edit the receipt or the files it binds by hand: sign the "
+    "replacement again through promote-reviewed-candidate --replace on the "
+    "current main, so that admission, whole-tree validation and the receipt "
+    "describe the same trees."
+)
+_CHECK_SITE: Final = "axiom_encode/reviewed_replacement_receipt.py"
+CHECK_RECEIPT_SHAPE = declare_check(
+    "manifest:reviewed-replacement/shape",
+    title="Reviewed replacement receipt is malformed or disagrees with its manifest",
+    requires=(
+        "The reviewed_replacement field has the exact fields and values of its "
+        "schema, and the signed manifest around it names the same candidate "
+        "commit, applied files, owner path and validator."
+    ),
+    why=_CHECK_WHY,
+    fix=_CHECK_FIX,
+    cause="encoder_output",
+    gate="manifest",
+    site=f"{_CHECK_SITE}:binding_issues",
+)
+CHECK_RECEIPT_BASE = declare_check(
+    "manifest:reviewed-replacement/base",
+    title="Reviewed replacement receipt does not match the protected base",
+    requires=(
+        "At the guard's base, the predecessor bytes, the owner census and the "
+        "recorded base commit's read set are the ones the receipt binds, and "
+        "the recorded base is an ancestor of the guard's base."
+    ),
+    why=_CHECK_WHY,
+    fix=_CHECK_FIX,
+    cause="encoder_output",
+    gate="manifest",
+    site=f"{_CHECK_SITE}:base_issues",
+)
+CHECK_RECEIPT_INSTALLATION = declare_check(
+    "manifest:reviewed-replacement/installation",
+    title="The installing change differs from the validated candidate tree",
+    requires=(
+        "Every tree entry outside the owner manifest directories is, in the "
+        "installing head, exactly the entry of the candidate tree that "
+        "whole-tree validation read, and ignored owner-position manifests are "
+        "unchanged."
+    ),
+    why=_CHECK_WHY,
+    fix=_CHECK_FIX,
+    cause="encoder_output",
+    gate="manifest",
+    site=f"{_CHECK_SITE}:installation_issues",
+)
+CHECK_RECEIPT_PERSISTENT = declare_check(
+    "manifest:reviewed-replacement/persistent",
+    title="An installed reviewed replacement no longer holds",
+    requires=(
+        "No owner manifest layout other than the receipt's names the replaced "
+        "module, and the module and its companion keep their signed digests."
+    ),
+    why=_CHECK_WHY,
+    fix=_CHECK_FIX,
+    cause="encoder_output",
+    gate="manifest",
+    site=f"{_CHECK_SITE}:persistent_issues",
+)
 
 
 class ReceiptError(ValueError):
@@ -340,83 +412,159 @@ def _shape_issues(binding: object) -> list[str]:
         return ["reviewed_replacement does not have the exact v1 fields"]
     issues: list[str] = []
     if binding["schema"] != BINDING_SCHEMA:
-        issues.append(f"reviewed_replacement schema is not {BINDING_SCHEMA}")
+        issues.append(
+            ValidationIssue(
+                f"reviewed_replacement schema is not {BINDING_SCHEMA}",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
     if not isinstance(binding["repository"], str) or not _REPOSITORY.fullmatch(
         binding["repository"]
     ):
-        issues.append("reviewed_replacement repository is not a RuleSpec repository")
+        issues.append(
+            ValidationIssue(
+                "reviewed_replacement repository is not a RuleSpec repository",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
     if type(binding["pr"]) is not int or binding["pr"] <= 0:
-        issues.append("reviewed_replacement pr is not a positive number")
+        issues.append(
+            ValidationIssue(
+                "reviewed_replacement pr is not a positive number",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
     for key in ("base_commit", "candidate_commit"):
         if not _is_sha1(binding[key]):
-            issues.append(f"reviewed_replacement {key} is not an exact commit")
+            issues.append(
+                ValidationIssue(
+                    f"reviewed_replacement {key} is not an exact commit",
+                    check=CHECK_RECEIPT_SHAPE,
+                )
+            )
     if binding["base_commit"] == binding["candidate_commit"]:
-        issues.append("reviewed_replacement candidate equals its base")
+        issues.append(
+            ValidationIssue(
+                "reviewed_replacement candidate equals its base",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
     primary = binding["rulespec_path"]
     try:
         layouts = owner_layout_paths(primary)
     except ValueError:
-        issues.append("reviewed_replacement rulespec_path is not a primary path")
+        issues.append(
+            ValidationIssue(
+                "reviewed_replacement rulespec_path is not a primary path",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
         layouts = ()
     if not _safe_repo_path(primary):
-        issues.append("reviewed_replacement rulespec_path is not a safe path")
+        issues.append(
+            ValidationIssue(
+                "reviewed_replacement rulespec_path is not a safe path",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
 
     predecessor = binding["predecessor"]
     if not isinstance(predecessor, dict) or set(predecessor) != _PREDECESSOR_KEYS:
-        issues.append("reviewed_replacement predecessor does not have exact fields")
+        issues.append(
+            ValidationIssue(
+                "reviewed_replacement predecessor does not have exact fields",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
     else:
         if not _is_sha256(predecessor["primary_sha256"]):
-            issues.append("reviewed_replacement predecessor primary digest is invalid")
+            issues.append(
+                ValidationIssue(
+                    "reviewed_replacement predecessor primary digest is invalid",
+                    check=CHECK_RECEIPT_SHAPE,
+                )
+            )
         if predecessor["companion_sha256"] is not None and not _is_sha256(
             predecessor["companion_sha256"]
         ):
             issues.append(
-                "reviewed_replacement predecessor companion digest is invalid"
+                ValidationIssue(
+                    "reviewed_replacement predecessor companion digest is invalid",
+                    check=CHECK_RECEIPT_SHAPE,
+                )
             )
         owners = predecessor["superseded_manifests"]
         if not isinstance(owners, list):
-            issues.append("reviewed_replacement superseded_manifests is not a list")
+            issues.append(
+                ValidationIssue(
+                    "reviewed_replacement superseded_manifests is not a list",
+                    check=CHECK_RECEIPT_SHAPE,
+                )
+            )
         else:
             paths = []
             for index, owner in enumerate(owners):
                 if not isinstance(owner, dict) or set(owner) != _SUPERSEDED_KEYS:
                     issues.append(
-                        f"reviewed_replacement superseded_manifests[{index}] "
-                        "does not have exact fields"
+                        ValidationIssue(
+                            f"reviewed_replacement superseded_manifests[{index}] "
+                            "does not have exact fields",
+                            check=CHECK_RECEIPT_SHAPE,
+                        )
                     )
                     continue
                 paths.append(owner["path"])
                 if owner["path"] not in layouts:
                     issues.append(
-                        f"reviewed_replacement superseded owner {owner['path']!r} "
-                        "is not an owner layout of the path"
+                        ValidationIssue(
+                            f"reviewed_replacement superseded owner {owner['path']!r} "
+                            "is not an owner layout of the path",
+                            check=CHECK_RECEIPT_SHAPE,
+                        )
                     )
                 elif owner["layout"] != LAYOUTS[layouts.index(owner["path"])]:
                     issues.append(
-                        f"reviewed_replacement superseded owner {owner['path']} "
-                        "names the wrong layout"
+                        ValidationIssue(
+                            f"reviewed_replacement superseded owner {owner['path']} "
+                            "names the wrong layout",
+                            check=CHECK_RECEIPT_SHAPE,
+                        )
                     )
                 if not _is_sha256(owner["sha256"]):
                     issues.append(
-                        f"reviewed_replacement superseded owner digest is invalid "
-                        f"at index {index}"
+                        ValidationIssue(
+                            f"reviewed_replacement superseded owner digest is invalid "
+                            f"at index {index}",
+                            check=CHECK_RECEIPT_SHAPE,
+                        )
                     )
                 if not isinstance(owner["evidence"], str) or not (
                     0 < len(owner["evidence"]) <= 1000
                 ):
                     issues.append(
-                        f"reviewed_replacement superseded owner evidence is invalid "
-                        f"at index {index}"
+                        ValidationIssue(
+                            f"reviewed_replacement superseded owner evidence is invalid "
+                            f"at index {index}",
+                            check=CHECK_RECEIPT_SHAPE,
+                        )
                     )
             if paths != sorted(set(paths)):
                 issues.append(
-                    "reviewed_replacement superseded_manifests are not sorted "
-                    "and distinct"
+                    ValidationIssue(
+                        "reviewed_replacement superseded_manifests are not sorted "
+                        "and distinct",
+                        check=CHECK_RECEIPT_SHAPE,
+                    )
                 )
             ignored = predecessor["ignored_at_position"]
             ignored_paths = []
             if not isinstance(ignored, list):
-                issues.append("reviewed_replacement ignored_at_position is not a list")
+                issues.append(
+                    ValidationIssue(
+                        "reviewed_replacement ignored_at_position is not a list",
+                        check=CHECK_RECEIPT_SHAPE,
+                    )
+                )
             else:
                 for index, item in enumerate(ignored):
                     if (
@@ -426,8 +574,11 @@ def _shape_issues(binding: object) -> list[str]:
                         or not _is_sha256(item["sha256"])
                     ):
                         issues.append(
-                            "reviewed_replacement ignored_at_position"
-                            f"[{index}] is invalid"
+                            ValidationIssue(
+                                "reviewed_replacement ignored_at_position"
+                                f"[{index}] is invalid",
+                                check=CHECK_RECEIPT_SHAPE,
+                            )
                         )
                         continue
                     ignored_paths.append(item["path"])
@@ -435,36 +586,72 @@ def _shape_issues(binding: object) -> list[str]:
                     ignored_paths
                 ) & set(paths):
                     issues.append(
-                        "reviewed_replacement ignored_at_position is not sorted, "
-                        "distinct and disjoint from the superseded owners"
+                        ValidationIssue(
+                            "reviewed_replacement ignored_at_position is not sorted, "
+                            "distinct and disjoint from the superseded owners",
+                            check=CHECK_RECEIPT_SHAPE,
+                        )
                     )
 
     candidate = binding["candidate"]
     if not isinstance(candidate, dict) or set(candidate) != _CANDIDATE_KEYS:
-        issues.append("reviewed_replacement candidate does not have exact fields")
+        issues.append(
+            ValidationIssue(
+                "reviewed_replacement candidate does not have exact fields",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
     else:
         for key in _CANDIDATE_KEYS:
             if not _is_sha256(candidate[key]):
-                issues.append(f"reviewed_replacement candidate {key} is invalid")
+                issues.append(
+                    ValidationIssue(
+                        f"reviewed_replacement candidate {key} is invalid",
+                        check=CHECK_RECEIPT_SHAPE,
+                    )
+                )
         if (
             isinstance(predecessor, dict)
             and predecessor.get("primary_sha256") == candidate["primary_sha256"]
         ):
-            issues.append("reviewed_replacement does not change the primary bytes")
+            issues.append(
+                ValidationIssue(
+                    "reviewed_replacement does not change the primary bytes",
+                    check=CHECK_RECEIPT_SHAPE,
+                )
+            )
 
     if not _is_sha256(binding["admission_record_sha256"]):
-        issues.append("reviewed_replacement admission_record_sha256 is invalid")
+        issues.append(
+            ValidationIssue(
+                "reviewed_replacement admission_record_sha256 is invalid",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
     check = binding["replacement_check"]
     if not isinstance(check, dict) or set(check) != _CHECK_KEYS:
-        issues.append("reviewed_replacement replacement_check is not exact")
+        issues.append(
+            ValidationIssue(
+                "reviewed_replacement replacement_check is not exact",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
     else:
         if not _is_sha256(check["report_sha256"]):
-            issues.append("reviewed_replacement replacement_check report is invalid")
+            issues.append(
+                ValidationIssue(
+                    "reviewed_replacement replacement_check report is invalid",
+                    check=CHECK_RECEIPT_SHAPE,
+                )
+            )
         if check["declared_changes_sha256"] is not None and not _is_sha256(
             check["declared_changes_sha256"]
         ):
             issues.append(
-                "reviewed_replacement replacement_check declared changes is invalid"
+                ValidationIssue(
+                    "reviewed_replacement replacement_check declared changes is invalid",
+                    check=CHECK_RECEIPT_SHAPE,
+                )
             )
         for key in ("removed_exports", "added_exports"):
             names = check[key]
@@ -477,11 +664,17 @@ def _shape_issues(binding: object) -> list[str]:
                 )
             ):
                 issues.append(
-                    f"reviewed_replacement replacement_check {key} is invalid"
+                    ValidationIssue(
+                        f"reviewed_replacement replacement_check {key} is invalid",
+                        check=CHECK_RECEIPT_SHAPE,
+                    )
                 )
         if check["form"] != FORM_SAME_PATH:
             issues.append(
-                "reviewed_replacement replacement_check form is not same_path"
+                ValidationIssue(
+                    "reviewed_replacement replacement_check form is not same_path",
+                    check=CHECK_RECEIPT_SHAPE,
+                )
             )
 
     issues.extend(_whole_tree_issues(binding["cross_jurisdiction"]))
@@ -494,7 +687,11 @@ def _shape_issues(binding: object) -> list[str]:
         or not _EVIDENCE.fullmatch(generator["identity"])
         or not _is_sha256(generator["evidence_sha256"])
     ):
-        issues.append("reviewed_replacement generator is invalid")
+        issues.append(
+            ValidationIssue(
+                "reviewed_replacement generator is invalid", check=CHECK_RECEIPT_SHAPE
+            )
+        )
     validator = binding["validator"]
     if (
         not isinstance(validator, dict)
@@ -503,14 +700,23 @@ def _shape_issues(binding: object) -> list[str]:
         or not validator["axiom_encode_version"]
         or not _is_sha1(validator["axiom_encode_commit"])
     ):
-        issues.append("reviewed_replacement validator is invalid")
+        issues.append(
+            ValidationIssue(
+                "reviewed_replacement validator is invalid", check=CHECK_RECEIPT_SHAPE
+            )
+        )
     elif isinstance(generator, dict) and generator.get("identity") in {
         "axiom-encode",
         TOOL,
     }:
         # The generator made the bytes; the central encoder validated and
         # signed them. One identity cannot stand for both.
-        issues.append("reviewed_replacement generator names the central validator")
+        issues.append(
+            ValidationIssue(
+                "reviewed_replacement generator names the central validator",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
     return issues
 
 
@@ -521,7 +727,11 @@ def _whole_tree_issues(value: object) -> list[str]:
         return [f"{label} does not have the exact fields"]
     issues: list[str] = []
     if value["schema"] != WHOLE_TREE_SCHEMA:
-        issues.append(f"{label} schema is not {WHOLE_TREE_SCHEMA}")
+        issues.append(
+            ValidationIssue(
+                f"{label} schema is not {WHOLE_TREE_SCHEMA}", check=CHECK_RECEIPT_SHAPE
+            )
+        )
     for key in ("base_read_set", "candidate_read_set"):
         item = value[key]
         if (
@@ -531,10 +741,16 @@ def _whole_tree_issues(value: object) -> list[str]:
             or type(item["count"]) is not int
             or item["count"] <= 0
         ):
-            issues.append(f"{label} {key} is invalid")
+            issues.append(
+                ValidationIssue(f"{label} {key} is invalid", check=CHECK_RECEIPT_SHAPE)
+            )
     tools = value["tools"]
     if not isinstance(tools, dict) or set(tools) != set(_TOOL_KEYS):
-        issues.append(f"{label} tools do not have the exact fields")
+        issues.append(
+            ValidationIssue(
+                f"{label} tools do not have the exact fields", check=CHECK_RECEIPT_SHAPE
+            )
+        )
     else:
         for name, keys in _TOOL_KEYS.items():
             tool = tools[name]
@@ -544,21 +760,39 @@ def _whole_tree_issues(value: object) -> list[str]:
                 or not _is_sha1(tool["commit"])
                 or not all(_is_sha256(tool[key]) for key in keys - {"commit"})
             ):
-                issues.append(f"{label} tool {name} is invalid")
+                issues.append(
+                    ValidationIssue(
+                        f"{label} tool {name} is invalid", check=CHECK_RECEIPT_SHAPE
+                    )
+                )
     if not _is_sha256(value["report_sha256"]):
-        issues.append(f"{label} report_sha256 is invalid")
+        issues.append(
+            ValidationIssue(
+                f"{label} report_sha256 is invalid", check=CHECK_RECEIPT_SHAPE
+            )
+        )
     if type(value["units"]) is not int or value["units"] <= 0:
-        issues.append(f"{label} units is invalid")
+        issues.append(
+            ValidationIssue(f"{label} units is invalid", check=CHECK_RECEIPT_SHAPE)
+        )
     names = value["declared_names"]
     if (
         not isinstance(names, list)
         or names != sorted(set(names))
         or not all(isinstance(n, str) and _IDENTIFIER.fullmatch(n) for n in names)
     ):
-        issues.append(f"{label} declared_names is invalid")
+        issues.append(
+            ValidationIssue(
+                f"{label} declared_names is invalid", check=CHECK_RECEIPT_SHAPE
+            )
+        )
     dependents = value["dependents"]
     if not isinstance(dependents, list):
-        issues.append(f"{label} dependents is not a list")
+        issues.append(
+            ValidationIssue(
+                f"{label} dependents is not a list", check=CHECK_RECEIPT_SHAPE
+            )
+        )
     else:
         paths = []
         for index, item in enumerate(dependents):
@@ -577,11 +811,21 @@ def _whole_tree_issues(value: object) -> list[str]:
                     )
                 )
             ):
-                issues.append(f"{label} dependents[{index}] is invalid")
+                issues.append(
+                    ValidationIssue(
+                        f"{label} dependents[{index}] is invalid",
+                        check=CHECK_RECEIPT_SHAPE,
+                    )
+                )
                 continue
             paths.append(item["path"])
         if paths != sorted(set(paths)):
-            issues.append(f"{label} dependents are not sorted and distinct")
+            issues.append(
+                ValidationIssue(
+                    f"{label} dependents are not sorted and distinct",
+                    check=CHECK_RECEIPT_SHAPE,
+                )
+            )
     failures = value["preexisting_failures"]
     if (
         not isinstance(failures, dict)
@@ -590,7 +834,11 @@ def _whole_tree_issues(value: object) -> list[str]:
         or type(failures["count"]) is not int
         or failures["count"] < 0
     ):
-        issues.append(f"{label} preexisting_failures is invalid")
+        issues.append(
+            ValidationIssue(
+                f"{label} preexisting_failures is invalid", check=CHECK_RECEIPT_SHAPE
+            )
+        )
     return issues
 
 
@@ -613,16 +861,27 @@ def binding_issues(
     primary = binding["rulespec_path"]
     companion = companion_path(primary)
     if payload.get("tool") != TOOL:
-        issues.append(f"{manifest_label} reviewed_replacement is on another tool")
+        issues.append(
+            ValidationIssue(
+                f"{manifest_label} reviewed_replacement is on another tool",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
     if manifest_path != owner_layout_paths(primary)[0]:
         issues.append(
-            f"{manifest_label} reviewed_replacement is not at the canonical "
-            f"owner path of {primary}"
+            ValidationIssue(
+                f"{manifest_label} reviewed_replacement is not at the canonical "
+                f"owner path of {primary}",
+                check=CHECK_RECEIPT_SHAPE,
+            )
         )
     if payload.get("reviewed_rulespec_ref") != binding["candidate_commit"]:
         issues.append(
-            f"{manifest_label} reviewed_replacement candidate commit differs "
-            "from reviewed_rulespec_ref"
+            ValidationIssue(
+                f"{manifest_label} reviewed_replacement candidate commit differs "
+                "from reviewed_rulespec_ref",
+                check=CHECK_RECEIPT_SHAPE,
+            )
         )
     applied = payload.get("applied_files")
     expected = {
@@ -631,8 +890,11 @@ def binding_issues(
     }
     if not isinstance(applied, list) or len(applied) != 2:
         issues.append(
-            f"{manifest_label} reviewed_replacement needs exactly the primary "
-            "and its companion as applied files"
+            ValidationIssue(
+                f"{manifest_label} reviewed_replacement needs exactly the primary "
+                "and its companion as applied files",
+                check=CHECK_RECEIPT_SHAPE,
+            )
         )
     else:
         found = {
@@ -642,8 +904,11 @@ def binding_issues(
         }
         if found != expected:
             issues.append(
-                f"{manifest_label} reviewed_replacement candidate digests differ "
-                "from its applied files"
+                ValidationIssue(
+                    f"{manifest_label} reviewed_replacement candidate digests differ "
+                    "from its applied files",
+                    check=CHECK_RECEIPT_SHAPE,
+                )
             )
     git = payload.get("axiom_encode_git")
     validator = binding["validator"]
@@ -653,8 +918,11 @@ def binding_issues(
         or git.get("commit") != validator["axiom_encode_commit"]
     ):
         issues.append(
-            f"{manifest_label} reviewed_replacement validator identity differs "
-            "from the signing encoder"
+            ValidationIssue(
+                f"{manifest_label} reviewed_replacement validator identity differs "
+                "from the signing encoder",
+                check=CHECK_RECEIPT_SHAPE,
+            )
         )
     return issues
 
@@ -737,8 +1005,11 @@ def base_issues(
     issues: list[str] = []
     if not recorded_base_is_ancestor:
         issues.append(
-            f"{manifest_label} reviewed_replacement base is stale: the recorded "
-            "base is not an ancestor of this change's base"
+            ValidationIssue(
+                f"{manifest_label} reviewed_replacement base is stale: the recorded "
+                "base is not an ancestor of this change's base",
+                check=CHECK_RECEIPT_BASE,
+            )
         )
     primary = str(binding["rulespec_path"])
     predecessor = binding["predecessor"]
@@ -752,8 +1023,11 @@ def base_issues(
         actual = None if raw is None else _digest(raw)
         if not faults and actual != expected:
             issues.append(
-                f"{manifest_label} reviewed_replacement predecessor {label} "
-                f"digest differs from the bytes of {path} at the base"
+                ValidationIssue(
+                    f"{manifest_label} reviewed_replacement predecessor {label} "
+                    f"digest differs from the bytes of {path} at the base",
+                    check=CHECK_RECEIPT_BASE,
+                )
             )
     recorded = {
         owner["path"]: owner["sha256"]
@@ -777,11 +1051,14 @@ def base_issues(
             if census[path] != recorded[path]
         )
         issues.append(
-            f"{manifest_label} reviewed_replacement superseded owners differ from "
-            "the base census"
-            + (f"; unrecorded {', '.join(missing)}" if missing else "")
-            + (f"; absent {', '.join(extra)}" if extra else "")
-            + (f"; changed {', '.join(changed)}" if changed else "")
+            ValidationIssue(
+                f"{manifest_label} reviewed_replacement superseded owners differ from "
+                "the base census"
+                + (f"; unrecorded {', '.join(missing)}" if missing else "")
+                + (f"; absent {', '.join(extra)}" if extra else "")
+                + (f"; changed {', '.join(changed)}" if changed else ""),
+                check=CHECK_RECEIPT_BASE,
+            )
         )
     whole = binding["cross_jurisdiction"]
     assert isinstance(whole, dict)
@@ -789,14 +1066,20 @@ def base_issues(
         actual_set = recorded_base_read_set()
     except (ValueError, OSError) as exc:
         issues.append(
-            f"{manifest_label} reviewed_replacement cannot read the recorded "
-            f"base tree: {exc}"
+            ValidationIssue(
+                f"{manifest_label} reviewed_replacement cannot read the recorded "
+                f"base tree: {exc}",
+                check=CHECK_RECEIPT_BASE,
+            )
         )
     else:
         if actual_set != whole["base_read_set"]:
             issues.append(
-                f"{manifest_label} reviewed_replacement base read set differs "
-                "from the recorded base commit"
+                ValidationIssue(
+                    f"{manifest_label} reviewed_replacement base read set differs "
+                    "from the recorded base commit",
+                    check=CHECK_RECEIPT_BASE,
+                )
             )
     return issues
 
@@ -833,15 +1116,21 @@ def persistent_issues(
             continue
         if path not in ignored:
             issues.append(
-                f"{manifest_label} reviewed_replacement leaves superseded owner "
-                f"{path} in the head"
+                ValidationIssue(
+                    f"{manifest_label} reviewed_replacement leaves superseded owner "
+                    f"{path} in the head",
+                    check=CHECK_RECEIPT_PERSISTENT,
+                )
             )
         elif covers_pair(raw, path=path, primary=primary) is not False:
             # A manifest of another module may stand at this position, but
             # it must never name this module (or become unreadable).
             issues.append(
-                f"{manifest_label} reviewed_replacement manifest {path} at an "
-                "owner position now names this module or cannot be read"
+                ValidationIssue(
+                    f"{manifest_label} reviewed_replacement manifest {path} at an "
+                    "owner position now names this module or cannot be read",
+                    check=CHECK_RECEIPT_PERSISTENT,
+                )
             )
     candidate = binding["candidate"]
     assert isinstance(candidate, dict)
@@ -853,8 +1142,11 @@ def persistent_issues(
         issues.extend(f"{manifest_label} {fault}" for fault in faults)
         if not faults and (raw is None or _digest(raw) != expected):
             issues.append(
-                f"{manifest_label} reviewed_replacement {path} differs from its "
-                "signed digest"
+                ValidationIssue(
+                    f"{manifest_label} reviewed_replacement {path} differs from its "
+                    "signed digest",
+                    check=CHECK_RECEIPT_PERSISTENT,
+                )
             )
     return issues
 
@@ -883,13 +1175,15 @@ def installation_issues(
         actual_set = head_read_set()
     except (ValueError, OSError) as exc:
         return [
-            f"{manifest_label} reviewed_replacement cannot read the head tree: "
-            f"{exc}"
+            f"{manifest_label} reviewed_replacement cannot read the head tree: {exc}"
         ]
     if actual_set != whole["candidate_read_set"]:
         issues.append(
-            f"{manifest_label} reviewed_replacement head differs from the "
-            "validated candidate tree outside the owner manifests"
+            ValidationIssue(
+                f"{manifest_label} reviewed_replacement head differs from the "
+                "validated candidate tree outside the owner manifests",
+                check=CHECK_RECEIPT_INSTALLATION,
+            )
         )
     predecessor = binding["predecessor"]
     assert isinstance(predecessor, dict)
@@ -898,8 +1192,11 @@ def installation_issues(
         issues.extend(f"{manifest_label} {fault}" for fault in faults)
         if not faults and (raw is None or _digest(raw) != item["sha256"]):
             issues.append(
-                f"{manifest_label} reviewed_replacement ignored manifest "
-                f"{item['path']} changed in the installing change"
+                ValidationIssue(
+                    f"{manifest_label} reviewed_replacement ignored manifest "
+                    f"{item['path']} changed in the installing change",
+                    check=CHECK_RECEIPT_INSTALLATION,
+                )
             )
     return issues
 

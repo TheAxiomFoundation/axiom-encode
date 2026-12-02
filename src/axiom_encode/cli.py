@@ -28408,12 +28408,20 @@ def _guard_reviewed_replacement_issues(
         try:
             payload = _replacement_receipt.strict_loads(raw)
         except (UnicodeError, ValueError, RecursionError) as exc:
-            issues.append(f"{manifest_path} is not strict JSON: {exc}")
+            issues.append(
+                ValidationIssue(
+                    f"{manifest_path} is not strict JSON: {exc}",
+                    check=_replacement_receipt.CHECK_RECEIPT_SHAPE,
+                )
+            )
             continue
         if payload.get("tool") != APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL:
             issues.append(
-                f"{manifest_path} carries a reviewed_replacement receipt on "
-                "another tool"
+                ValidationIssue(
+                    f"{manifest_path} carries a reviewed_replacement receipt on "
+                    "another tool",
+                    check=_replacement_receipt.CHECK_RECEIPT_SHAPE,
+                )
             )
             continue
         shape = _replacement_receipt.binding_issues(
@@ -35821,7 +35829,12 @@ def _load_verified_applied_encoding_manifest_payload(
             # (last-key-wins could hide one) and no non-finite number.
             _replacement_receipt.strict_loads(manifest_bytes)
         except (UnicodeError, ValueError, RecursionError) as exc:
-            issues.append(f"{manifest_label} is not strict JSON: {exc}")
+            issues.append(
+                ValidationIssue(
+                    f"{manifest_label} is not strict JSON: {exc}",
+                    check=_replacement_receipt.CHECK_RECEIPT_SHAPE,
+                )
+            )
     if expected_encoder_identity is None:
         try:
             expected_encoder_identity = _current_guard_encoder_execution_identity()
