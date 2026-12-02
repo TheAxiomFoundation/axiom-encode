@@ -652,6 +652,8 @@ def test_validator_identity_must_be_the_signer(tmp_path, switch_on):
         lambda b: b["cross_jurisdiction"]["tools"]["composer"].pop("launcher_sha256"),
         lambda b: b["cross_jurisdiction"]["tools"]["program_engine"].update(commit="x"),
         lambda b: b["cross_jurisdiction"]["base_read_set"].update(count=0),
+        lambda b: b["cross_jurisdiction"]["base_read_set"].update(extra=1),
+        lambda b: b["cross_jurisdiction"]["candidate_read_set"].pop("count"),
         lambda b: b["cross_jurisdiction"]["candidate_read_set"].update(sha256="x"),
         lambda b: b["cross_jurisdiction"].update(units=0),
         lambda b: b["cross_jurisdiction"].update(units=True),

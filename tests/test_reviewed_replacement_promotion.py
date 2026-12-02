@@ -1155,7 +1155,9 @@ LIMIT_CHANGE = {
     "schema": "axiom-encode/replacement-behavior-change/v1",
     "replaced": PRIMARY,
     "source_change": {"citation": CITATION},
-    "changes": [{"output": "limit", "effective_from": "0001-01-01", "reason": "amended"}],
+    "changes": [
+        {"output": "limit", "effective_from": "0001-01-01", "reason": "amended"}
+    ],
 }
 
 
@@ -1234,5 +1236,38 @@ def test_an_undeclared_foreign_program_change_refuses_the_writer(
 def test_whole_tree_validation_without_tools_refuses_the_writer(tmp_path, monkeypatch):
     run = Writer(tmp_path, "v1-manual")
     with pytest.raises(ValueError, match="supplies no whole-tree validation tools"):
+        run.run(monkeypatch)
+    run.assert_untouched()
+
+
+def test_both_trees_are_materialized_in_full(tmp_path, monkeypatch, tools):
+    run = Writer(tmp_path, "v1-manual")
+    run.tools = tools
+    real = cli._materialize_reviewed_replacement_base
+    calls = []
+
+    def spy(repo_path, commit, destination, **kwargs):
+        calls.append((commit, kwargs))
+        return real(repo_path, commit, destination, **kwargs)
+
+    monkeypatch.setattr(cli, "_materialize_reviewed_replacement_base", spy)
+    run.run(monkeypatch)
+    assert calls == [(run.base, {"full_tree": True}), (run.head, {"full_tree": True})]
+
+
+def test_a_materialized_candidate_other_than_the_reviewed_bytes_refuses(
+    tmp_path, monkeypatch, tools
+):
+    run = Writer(tmp_path, "v1-manual")
+    run.tools = tools
+    real = cli._materialize_reviewed_replacement_base
+
+    def tampered(repo_path, commit, destination, **kwargs):
+        real(repo_path, commit, destination, **kwargs)
+        if commit == run.head:
+            (destination / PRIMARY).write_bytes(b"format: rulespec/v1\nrules: []\n")
+
+    monkeypatch.setattr(cli, "_materialize_reviewed_replacement_base", tampered)
+    with pytest.raises(ValueError, match="materialized candidate differs"):
         run.run(monkeypatch)
     run.assert_untouched()

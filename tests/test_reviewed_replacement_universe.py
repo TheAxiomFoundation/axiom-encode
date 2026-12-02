@@ -972,3 +972,63 @@ def test_a_refused_report_cannot_be_bound():
             tools=universe.Tools(Path("/v"), Path("/p"), Path("/c")),
             declared=set(),
         )
+
+
+def _wired(monkeypatch, calls):
+    monkeypatch.setattr(
+        universe,
+        "run_tree",
+        lambda tools, tree, units, workers: calls.append(("run", tree)) or {},
+    )
+    monkeypatch.setattr(
+        universe,
+        "compare_trees",
+        lambda *a, **k: {"passed": True, "refusals": [], "units": []},
+    )
+    monkeypatch.setattr(
+        universe, "check_companion_tests", lambda *a: calls.append("tests") or a[-1]
+    )
+    monkeypatch.setattr(
+        universe,
+        "recheck_determinism",
+        lambda *a: calls.append("recheck") or {"rechecked": True},
+    )
+
+
+def test_validation_runs_every_stage_in_order(tmp_path, monkeypatch):
+    b, c = _trees(tmp_path, _base_files(), {PRIMARY: RATE.format(value="0.3")})
+    calls = []
+    _wired(monkeypatch, calls)
+    tools = universe.Tools(
+        Path("/v"), Path("/p"), Path("/c"), validation_engine_checkout=Path("/e")
+    )
+    report = universe.validate_replacement(
+        tools, b, c, primary=PRIMARY, declared=set(), workers=1
+    )
+    assert report == {"rechecked": True}
+    assert calls == [("run", b), ("run", c), "tests", "recheck"]
+
+
+def test_validation_refuses_trees_with_other_units(tmp_path, monkeypatch):
+    b, c = _trees(
+        tmp_path, _base_files(), {"us-tn/statutes/9/extra.yaml": "rules: []\n"}
+    )
+    calls = []
+    _wired(monkeypatch, calls)
+    tools = universe.Tools(
+        Path("/v"), Path("/p"), Path("/c"), validation_engine_checkout=Path("/e")
+    )
+    with pytest.raises(universe.UniverseError, match="other units"):
+        universe.validate_replacement(
+            tools, b, c, primary=PRIMARY, declared=set(), workers=1
+        )
+    assert calls == []
+
+
+def test_validation_needs_the_engine_checkout(tmp_path):
+    b, c = _trees(tmp_path, _base_files(), {})
+    tools = universe.Tools(Path("/v"), Path("/p"), Path("/c"))
+    with pytest.raises(universe.UniverseError, match="checkout is not bound"):
+        universe.validate_replacement(
+            tools, b, c, primary=PRIMARY, declared=set(), workers=1
+        )
