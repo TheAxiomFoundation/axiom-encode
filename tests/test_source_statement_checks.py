@@ -7,6 +7,7 @@ unstated`` and ``proof:operator-support/default-unstated`` with their modes.
 from __future__ import annotations
 
 import inspect
+import json
 import subprocess
 import textwrap
 import typing
@@ -74,10 +75,34 @@ def _module(formula, atoms, *, kind="derived", extra_rules=(), name="rule_a"):
     }
 
 
+def assert_no_placeholder(issues):
+    """No reported field anywhere names an internal branch placeholder."""
+    records, _ = S.bounded_report(issues)
+    serialized = json.dumps(
+        [records, [str(i) for i in issues], [repr(i) for i in issues]],
+        default=str,
+    )
+    serialized += "".join(
+        str(getattr(i, field, "") or "")
+        for i in issues
+        for field in ("found", "expected", "evidence")
+    )
+    assert "__axiom_branch" not in serialized
+
+
+def _issues(payload, source_texts=TEXTS, **kwargs):
+    """The finder, with every report checked for placeholders."""
+    issues = S.find_source_statement_issues(
+        payload, source_texts=source_texts, **kwargs
+    )
+    assert_no_placeholder(issues)
+    return issues
+
+
 def _findings(payload, texts=TEXTS):
     return [
         (issue.check, issue.subject.rule)
-        for issue in S.find_source_statement_issues(payload, source_texts=texts)
+        for issue in _issues(payload, source_texts=texts)
     ]
 
 
@@ -123,7 +148,7 @@ def test_an_unknown_mode_raises(monkeypatch, value):
 )
 def test_partition_follows_each_mode_at_call_time(monkeypatch, mode, refused, reported):
     payload = _module("max(0, a - b)", [_atom(STATED)])
-    issues = S.find_source_statement_issues(payload, source_texts=TEXTS)
+    issues = _issues(payload, source_texts=TEXTS)
     assert [issue.check for issue in issues] == [FLOOR]
     monkeypatch.setattr(S, "FLOOR_UNSTATED_MODE", mode)
     got = S.partition_source_statement_issues(issues)
@@ -132,7 +157,7 @@ def test_partition_follows_each_mode_at_call_time(monkeypatch, mode, refused, re
 
 def test_modes_are_independent(monkeypatch):
     payload = _module("max(0, a - b)", [])
-    issues = S.find_source_statement_issues(payload, source_texts=TEXTS)
+    issues = _issues(payload, source_texts=TEXTS)
     assert sorted(issue.check for issue in issues) == [FLOOR, EXCERPT]
     monkeypatch.setattr(S, "EXCERPT_REQUIRED_MODE", "refuse")
     monkeypatch.setattr(S, "FLOOR_UNSTATED_MODE", "off")
@@ -236,9 +261,7 @@ def test_without_a_bound_corpus_a_nonempty_excerpt_counts():
 
 
 def test_an_alias_needs_an_excerpt_stating_the_equivalence():
-    findings = S.find_source_statement_issues(
-        _module("imported_value", [IMPORT_ATOM]), source_texts=TEXTS
-    )
+    findings = _issues(_module("imported_value", [IMPORT_ATOM]), source_texts=TEXTS)
     assert [issue.check for issue in findings] == [EXCERPT]
     assert "alias of one name" in str(findings[0])
     assert "equivalence" in str(findings[0])
@@ -276,12 +299,12 @@ def test_composition_and_other_formats_are_out_of_scope():
     payload = _module("max(0, a)", [])
     payload["module"]["kind"] = "composition"
     assert _checks(payload) == []
-    assert S.find_source_statement_issues("format: other\n", source_texts=TEXTS) == []
-    assert S.find_source_statement_issues("::: not yaml", source_texts=TEXTS) == []
+    assert _issues("format: other\n", source_texts=TEXTS) == []
+    assert _issues("::: not yaml", source_texts=TEXTS) == []
 
 
 def test_issue_names_rule_construct_and_examined_excerpts():
-    (issue,) = S.find_source_statement_issues(
+    (issue,) = _issues(
         _module("a + b", [_atom("Add the net income of all members.")]),
         source_texts=TEXTS,
     )
@@ -295,9 +318,7 @@ def test_issue_names_rule_construct_and_examined_excerpts():
 
 def test_string_content_is_read_like_a_payload():
     content = yaml.safe_dump(_module("a + b", [_atom()]))
-    assert [
-        i.check for i in S.find_source_statement_issues(content, source_texts=TEXTS)
-    ] == [EXCERPT]
+    assert [i.check for i in _issues(content, source_texts=TEXTS)] == [EXCERPT]
 
 
 # --------------------------------------------------------------------------
@@ -348,7 +369,7 @@ def test_floor_constructs_table(formula, excerpt, construct, flagged):
     payload = _module(formula, [_atom(excerpt)], extra_rules=[PARAM])
     issues = [
         issue
-        for issue in S.find_source_statement_issues(payload, source_texts=TEXTS)
+        for issue in _issues(payload, source_texts=TEXTS)
         if issue.check == FLOOR and issue.subject.rule == "rule_a"
     ]
     assert bool(issues) is flagged
@@ -486,7 +507,7 @@ def test_default_constructs_table(formula, excerpt, flagged):
 def test_default_issue_tells_what_to_do_when_the_text_is_silent():
     (issue,) = [
         i
-        for i in S.find_source_statement_issues(
+        for i in _issues(
             _module("if c: a else: 0", [_atom(STATED)]), source_texts=TEXTS
         )
         if i.check == DEFAULT
@@ -497,12 +518,8 @@ def test_default_issue_tells_what_to_do_when_the_text_is_silent():
 
 def test_rule_level_findings_are_deterministic():
     payload = _module("if c: max(0, a - b) else: 0", [_atom()])
-    first = [
-        str(i) for i in S.find_source_statement_issues(payload, source_texts=TEXTS)
-    ]
-    second = [
-        str(i) for i in S.find_source_statement_issues(payload, source_texts=TEXTS)
-    ]
+    first = [str(i) for i in _issues(payload, source_texts=TEXTS)]
+    second = [str(i) for i in _issues(payload, source_texts=TEXTS)]
     assert first == second
     assert len(first) == 3
 
@@ -708,11 +725,7 @@ def test_support_is_bound_to_its_own_version():
     payload["rules"][0]["versions"].append(
         {"effective_from": "2026-10-01", "formula": "max(0, a - b)"}
     )
-    findings = [
-        i
-        for i in S.find_source_statement_issues(payload, source_texts=TEXTS)
-        if i.check == FLOOR
-    ]
+    findings = [i for i in _issues(payload, source_texts=TEXTS) if i.check == FLOOR]
     assert [str(i).split("versions[")[1][:1] for i in findings] == ["0"]
 
 
@@ -844,11 +857,7 @@ def test_a_parameter_equal_to_zero_is_a_zero_floor():
     payload = _module("max(zero_amount, a - b)", [_atom(sentence)], extra_rules=[zero])
     assert FLOOR not in _checks(payload, _texts_with(sentence))
     payload = _module("max(zero_amount, a - b)", [_atom(STATED)], extra_rules=[zero])
-    found = [
-        str(i)
-        for i in S.find_source_statement_issues(payload, source_texts=TEXTS)
-        if i.check == FLOOR
-    ]
+    found = [str(i) for i in _issues(payload, source_texts=TEXTS) if i.check == FLOOR]
     assert found and "zero-floor" in found[0]
 
 
@@ -882,7 +891,7 @@ def test_the_report_is_bounded_by_count_and_bytes():
         )
     payload = _module("a", [_atom(STATED)])
     payload["rules"] = rules
-    issues = S.find_source_statement_issues(payload, source_texts=TEXTS)
+    issues = _issues(payload, source_texts=TEXTS)
     assert len(issues) == 30_000
     records, truncated = S.bounded_report(issues)
     import json as _json
@@ -953,7 +962,7 @@ def test_every_branch_default_is_examined():
     ):
         findings = [
             i
-            for i in S.find_source_statement_issues(
+            for i in _issues(
                 _module(formula, [_atom(sentence)]), source_texts=_texts_with(sentence)
             )
             if i.check == DEFAULT
@@ -966,11 +975,7 @@ def test_every_version_is_examined():
     payload["rules"][0]["versions"].append(
         {"effective_from": "2026-10-01", "formula": "min(amount, 500)"}
     )
-    findings = [
-        i
-        for i in S.find_source_statement_issues(payload, source_texts=TEXTS)
-        if i.check == FLOOR
-    ]
+    findings = [i for i in _issues(payload, source_texts=TEXTS) if i.check == FLOOR]
     assert [str(i).split("versions[")[1][:1] for i in findings] == ["1"]
 
 
@@ -1130,7 +1135,7 @@ def test_numbering_is_not_a_number(excerpt, ok):
 
 def test_reports_carry_a_reviewer_question():
     payload = _module("max(0, a - b)", [_atom(STATED)])
-    issues = S.find_source_statement_issues(payload, source_texts=TEXTS)
+    issues = _issues(payload, source_texts=TEXTS)
     records, _ = S.bounded_report(issues)
     by_check = {record["check"]: record for record in records}
     question = by_check[FLOOR]["reviewer_question"]
@@ -1148,13 +1153,11 @@ def test_a_zero_numerator_folds_inside_a_conditional_bound():
 def test_an_unresolved_unit_is_reported_as_unavailable_not_as_a_mismatch():
     # Review r3: CA 63-301/92 quotes its row exactly, but the row cannot be
     # resolved; that is not a nonverbatim quotation.
-    findings = S.find_source_statement_issues(
-        _module("a + b", [_atom(STATED)]), source_texts={UNIT: None}
-    )
+    findings = _issues(_module("a + b", [_atom(STATED)]), source_texts={UNIT: None})
     (issue,) = findings
     assert "source unavailable" in issue.found
     assert "not verbatim" not in issue.found
-    findings = S.find_source_statement_issues(
+    findings = _issues(
         _module("a + b", [_atom("Add the net income of all members.")]),
         source_texts=TEXTS,
     )
@@ -1177,11 +1180,7 @@ def test_no_floor_is_exempt_and_scope_adds_only_a_sentence(
 ):
     payload = _module("max(0, a - b)", [_atom(STATED)], name=name)
     payload["rules"][0]["dtype"] = dtype
-    (finding,) = [
-        i
-        for i in S.find_source_statement_issues(payload, source_texts=TEXTS)
-        if i.check == FLOOR
-    ]
+    (finding,) = [i for i in _issues(payload, source_texts=TEXTS) if i.check == FLOOR]
     assert finding.subject.field is None
     assert ("convention:nonnegative-floor/*" in str(finding)) is in_scope
     assert "validator demands" not in str(finding)
@@ -1206,10 +1205,42 @@ def test_no_floor_is_exempt_and_scope_adds_only_a_sentence(
 )
 def test_reported_constructs_never_show_the_branch_placeholder(formula, expected):
     payload = _module(formula, [_atom(STATED)], name="taxable_income")
-    found = [
-        i.found
-        for i in S.find_source_statement_issues(payload, source_texts=TEXTS)
-        if i.check == FLOOR
-    ]
+    found = [i.found for i in _issues(payload, source_texts=TEXTS) if i.check == FLOOR]
     assert expected in found
     assert not any("__axiom_branch" in text for text in found)
+
+
+NESTED_FORMULAS = [
+    "if (if household_income < income_limit: 1 else: 0) == 1: allowance else: 0",
+    "max(0, earned_income + (if eligible: bonus else: 0))",
+    "min(max(0, earned_income), (if eligible: cap else: 0))",
+    "table[min((if large: n else: 8), 8)] + (if eligible: max(0, a - b) else: 0)",
+    "if (if a > 0: a else: 0) > 5: (if b: max(0, c) else: 0) else: 0",
+    "match (if eligible: n else: 0):\n  1 => amount\n  _ => 0",
+]
+
+
+@pytest.mark.parametrize("formula", NESTED_FORMULAS)
+@pytest.mark.parametrize("excerpts", [[], [STATED]])
+def test_no_report_of_any_check_shows_a_branch_placeholder(formula, excerpts):
+    # Review r6: every field of every serialized report, all three checks.
+    payload = _module(
+        formula, [_atom(text) for text in excerpts], name="taxable_income"
+    )
+    issues = _issues(payload)
+    assert issues  # each formula produces at least one finding
+
+
+def test_a_nested_condition_keeps_its_words_for_the_default():
+    sentence = (
+        "Only households whose income is below the income limit shall receive "
+        "the allowance."
+    )
+    for formula in (
+        "if household_income < income_limit: allowance else: 0",
+        "if (if household_income < income_limit: 1 else: 0) == 1:\n"
+        "  allowance\nelse:\n  0",
+    ):
+        assert DEFAULT not in _checks(
+            _module(formula, [_atom(sentence)]), _texts_with(sentence)
+        ), formula

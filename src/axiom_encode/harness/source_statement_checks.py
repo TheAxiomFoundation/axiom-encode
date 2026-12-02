@@ -721,8 +721,10 @@ def default_constructs(
             found.append(
                 Construct(
                     kind,
-                    f"{label} {fallback.strip()}",
-                    condition_text=" ".join(node.selectors),
+                    parts.original(f"{label} {fallback.strip()}"),
+                    # The condition's own words: an embedded conditional
+                    # shows (and matches) as written, not as a placeholder.
+                    condition_text=parts.original(" ".join(node.selectors)),
                 )
             )
     return tuple(found)
