@@ -9,8 +9,9 @@ every published program (see ``docs/reviewed-replacement-cross-jurisdiction.md``
 engine as well.
 
 The signing workflow can build and bind that engine and the provisioner
-installs it root-owned beside the runtime and records it in the runtime
-attestation (member ``program_rules_engine``). This module reads it back.
+installs it root-owned inside the runtime prefix (the tree the signing
+supervisor validates) and records it in the runtime attestation (member
+``program_rules_engine``). This module reads it back.
 
 NOTHING CALLS THIS MODULE YET. It changes no existing lane.
 """
@@ -46,9 +47,8 @@ class ProgramEngineError(ValueError):
 def _read_regular(
     path: Path, *, max_bytes: int, label: str
 ) -> tuple[bytes, os.stat_result]:
-    flags = os.O_RDONLY
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
+    """Bytes of one regular file, bounded, without blocking or following a link."""
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
         descriptor = os.open(path, flags)
     except OSError as exc:
@@ -62,6 +62,27 @@ def _read_regular(
     if len(raw) > max_bytes:
         raise ProgramEngineError(f"{label} {path} exceeds its byte bound")
     return raw, status
+
+
+def _require_protected(path: Path, owner: int) -> None:
+    """The supervisor's rules for one entry, rechecked on the returned path.
+
+    The runtime prefix and everything in it are validated by the signing
+    supervisor before the encoder starts (``validateTrustedTree``). This
+    rechecks the two entries below the prefix that the reader returns, so a
+    layout that the supervisor did not see (a run outside it) still refuses:
+    no symlink, the prefix's owner, no group or other write, no setuid,
+    setgid or sticky bit.
+    """
+    status = os.lstat(path)
+    if stat.S_ISLNK(status.st_mode):
+        raise ProgramEngineError(f"{path} is a symlink")
+    if status.st_uid != owner:
+        raise ProgramEngineError(f"{path} is not owned by the runtime's owner")
+    if status.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        raise ProgramEngineError(f"{path} is writable by group or others")
+    if status.st_mode & (stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX):
+        raise ProgramEngineError(f"{path} carries a setuid, setgid or sticky bit")
 
 
 def declared_program_engine_ref(rulespec_checkout: Path) -> str:
@@ -131,17 +152,27 @@ def trusted_program_rules_engine(expected_commit: str) -> Path:
         or _SHA256.fullmatch(member["sha256"]) is None
     ):
         raise ProgramEngineError("the attested program engine digest is malformed")
-    # The attestation lives in <destination>/python; the engine beside it.
-    expected_path = Path(sys.base_prefix).parent / DIRECTORY / BINARY
+    # Inside the runtime prefix, the tree the supervisor validates.
+    prefix = Path(sys.base_prefix)
+    expected_path = prefix / DIRECTORY / BINARY
     if member["path"] != str(expected_path):
         raise ProgramEngineError(
             "the attested program engine is not at its fixed install path"
         )
-    engine, status = _read_regular(
+    try:
+        owner = os.lstat(prefix).st_uid
+        _require_protected(expected_path.parent, owner)
+        _require_protected(expected_path, owner)
+    except OSError as exc:
+        raise ProgramEngineError(f"cannot inspect the program engine: {exc}") from exc
+    engine, _status = _read_regular(
         expected_path, max_bytes=_MAX_ENGINE_BYTES, label="program engine"
     )
-    if status.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
-        raise ProgramEngineError("the program engine is writable by group or others")
     if hashlib.sha256(engine).hexdigest() != member["sha256"]:
         raise ProgramEngineError("the program engine differs from its attested digest")
+    # A path, not a copy or a descriptor: the engine and its directory are
+    # owned by the runtime's owner (root in production) and not writable by
+    # anyone else, so the unprivileged encoder that execs it cannot change it
+    # between this check and the exec; a private copy would be writable by
+    # that same process.
     return expected_path

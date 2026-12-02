@@ -270,6 +270,11 @@ def _program_engine_commands(script: str, commands: list[Command]) -> list[Comma
         or script.count(expansion) != 1
     ):
         return commands
+    # Defined before it is used: an expansion before the definition passes
+    # an empty array, so the command would carry no engine options.
+    uses = [index for index, line in enumerate(lines) if expansion in line]
+    if len(uses) != 1 or uses[0] < definitions[0] + size:
+        return commands
     for index, command in enumerate(commands):
         # Directly before the reviewed array, or last when that is absent.
         if command.words[-2:] == (
@@ -2201,5 +2206,29 @@ def test_unrecognized_program_engine_array_still_fails_closed(old, new):
     step = _provision_step("targeted-signed-reencode.yml", workflows)
     assert old in step["run"]
     step["run"] = step["run"].replace(old, new, 1)
+    violations, _ = _provision_violations(workflows)
+    assert any("provisioner refuses its arguments" in item for item in violations)
+
+
+def test_program_engine_array_defined_after_its_use_fails_closed():
+    workflows = _load_workflows()
+    step = _provision_step("targeted-signed-reencode.yml", workflows)
+    script = step["run"]
+    lines = script.splitlines()
+    start = next(
+        index
+        for index, line in enumerate(lines)
+        if line.strip() == PROGRAM_ENGINE_ARGS_DEFINITION[0]
+    )
+    block = lines[start : start + len(PROGRAM_ENGINE_ARGS_DEFINITION)]
+    assert [line.strip() for line in block] == list(PROGRAM_ENGINE_ARGS_DEFINITION)
+    del lines[start : start + len(PROGRAM_ENGINE_ARGS_DEFINITION)]
+    end = next(
+        index
+        for index, line in enumerate(lines)
+        if line.strip() == '"${reviewed_pr_args[@]}"'
+    )
+    lines[end + 1 : end + 1] = block
+    step["run"] = "\n".join(lines) + "\n"
     violations, _ = _provision_violations(workflows)
     assert any("provisioner refuses its arguments" in item for item in violations)

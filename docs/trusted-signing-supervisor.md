@@ -641,17 +641,26 @@ what is served needs the program engine too
 
 The provisioner takes `--program-rules-engine-binary` and
 `--program-rules-engine-commit`, together or not at all, and only with an
-attested encoder snapshot. The binary must carry the `engine-bind` receipt for
-that commit and its exact bytes. The provisioner copies the bytes to
-`<destination>/program-rules-engine/axiom-rules-engine` (mode 0555), hashes
-the copy again, and records `program_rules_engine: {commit, sha256, path}` in
-`runtime-attestation.json`. Without the arguments, the attestation has no new
-member.
+attested encoder snapshot. Before anything is staged, it reads the binary and
+its `engine-bind` receipt (non-blocking, no symlink, regular files only,
+bounded) and requires the receipt to name that commit and the binary's exact
+bytes. After staging, it writes those verified bytes to
+`<destination>/python/program-rules-engine/axiom-rules-engine` (mode 0555),
+inside the runtime prefix that the supervisor validates at every start
+(`validateTrustedTree`: root ownership, no group or other write, no setuid,
+setgid or sticky bit, no writable ACL, no symlink, no special file, trusted
+ancestors). It hashes the copy again; a failure removes the new directory.
+It records `program_rules_engine: {commit, sha256, path}` in
+`runtime-attestation.json`. Without the arguments, the attestation has no
+new member.
 
 `axiom_encode.program_engine` reads the member back. It requires the trusted
-runtime, the commit equal to the RuleSpec pin, the fixed install path, the
-recorded digest of the bytes there now, and no group or other write bit.
-Nothing calls it yet.
+runtime, the commit equal to the RuleSpec pin, the fixed path inside the
+runtime prefix, and the recorded digest of the bytes there now. It rechecks
+the supervisor's rules on the engine and its directory (owner, no group or
+other write, no setuid, setgid or sticky bit, no symlink). It returns the
+path: the unprivileged encoder cannot change a root-owned file between the
+check and the exec. Nothing calls it yet.
 
 `targeted-signed-reencode.yml` has the steps that read the pin, check out the
 engine (reachable from engine `main` or `release/v0.1` only, because the
