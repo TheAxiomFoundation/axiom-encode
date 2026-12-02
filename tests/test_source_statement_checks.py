@@ -1736,7 +1736,7 @@ def test_every_semantic_field_of_every_node_type_decides_equality():
             if changed.compare:
                 assert base != other, (node_type.__name__, changed.name)
             else:
-                assert changed.name == "lexeme" and base == other
+                assert changed.name in {"lexeme", "children"} and base == other
 
 
 def test_comparison_never_uses_ast_dump():
@@ -1861,3 +1861,191 @@ def test_a_literal_with_a_huge_exponent_is_bounded_by_its_text():
 
     assert isinstance(fn.number("1e" + "0" * 5000 + "1"), fn.Other)
     assert fn.number("1e" + "0" * 5000 + "1").reason == "number-out-of-range"
+
+
+def test_a_formula_beyond_the_input_limits_is_one_too_large_finding():
+    import time as _time
+
+    for formula in (
+        "min(" + ", ".join(f"x{i}" for i in range(6000)) + ")",
+        "y + " + " + ".join(f"x{i}" for i in range(5000)),
+    ):
+        started = _time.monotonic()
+        constructs = S.floor_constructs(S.formula_parts(formula), {})
+        assert _time.monotonic() - started < 0.1
+        assert [c.kind for c in constructs] == [_FNR]
+        assert "formula too large" in constructs[0].text
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "min(" + ", ".join(f"x{i}" for i in range(32)) + ")",
+        "max("
+        + ", ".join(f"x{i}" for i in range(16))
+        + ", "
+        + ", ".join(f"-x{i}" for i in range(16))
+        + ")",
+        "y + " + " + ".join(f"max(0, x{i})" for i in range(150)),
+        "(if a < b: a else: b)" + " + (if a < b: a else: b)" * 60,
+    ],
+)
+def test_adversarial_formulas_under_the_limits_are_fast(formula):
+    import time as _time
+
+    assert len(formula) <= S.MAX_FORMULA_CHARS
+    started = _time.monotonic()
+    S.floor_constructs(S.formula_parts(formula), {})
+    _issues(_module(formula, [_atom(STATED)]))
+    assert _time.monotonic() - started < 0.1 * 3  # floor pass + whole module
+
+
+def test_the_deadline_also_covers_parameter_preprocessing(monkeypatch):
+    monkeypatch.setattr(S, "MAX_CHECK_SECONDS", -1.0)
+    zero = {"name": "z", "kind": "parameter", "versions": [{"formula": "0"}]}
+    with pytest.raises(S.SourceStatementTimeout):
+        S.find_source_statement_issues(
+            _module("max(0, a)", [_atom(STATED)], extra_rules=[zero]),
+            source_texts=TEXTS,
+        )
+
+
+def test_a_conditional_callee_never_leaks_a_placeholder():
+    formula = "max(0, (if c: f else: g)(x))"
+    constructs = S.floor_constructs(S.formula_parts(formula), {})
+    # The conditional callee is an opaque part: one FNR with the original text.
+    assert [(c.kind, c.text) for c in constructs] == [(_FNR, formula)]
+    _issues(_module(formula, [_atom(STATED)]))
+
+
+@pytest.mark.parametrize(
+    ("variant", "literal", "quote"),
+    [
+        (
+            "max(income - costs, -z)",
+            "max(income - costs, 0)",
+            STATING_QUOTES["zero-floor"],
+        ),
+        (
+            "max(income - costs, 0 - z)",
+            "max(income - costs, 0)",
+            STATING_QUOTES["zero-floor"],
+        ),
+        ("min(x, -cap)", "min(x, -500)", "The adjustment shall not exceed -500."),
+        ("min(x, 0 - cap)", "min(x, -500)", "The adjustment shall not exceed -500."),
+        ("max(x, cap)", "max(x, 500)", STATING_QUOTES["constant-floor"]),
+        ("min(x, cap - z)", "min(x, 500)", "The adjustment shall not exceed 500."),
+        (
+            "max(x, z - cap)",
+            "max(x, -500)",
+            "The adjustment shall not be less than -500.",
+        ),
+    ],
+)
+def test_signed_parameter_bounds_equal_their_literal_form(variant, literal, quote):
+    # Review r13 item 3.
+    extra = [
+        {"name": "z", "kind": "parameter", "versions": [{"formula": "0"}]},
+        {"name": "cap", "kind": "parameter", "versions": [{"formula": "500"}]},
+    ]
+    constants = {
+        "z": __import__("fractions").Fraction(0),
+        "cap": __import__("fractions").Fraction(500),
+    }
+    kinds = lambda f: [  # noqa: E731
+        (c.kind, c.bound) for c in S.floor_constructs(S.formula_parts(f), constants)
+    ]
+    assert kinds(variant) == kinds(literal)
+    for text in (variant, literal):
+        for q in (quote, NEUTRAL_QUOTE):
+            assert (
+                FLOOR
+                in _checks(_module(text, [_atom(q)], extra_rules=extra), _texts_with(q))
+            ) is (q == NEUTRAL_QUOTE), (text, q)
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "if household_eligible: amount else: 0 * (if status: x else: y)",
+        "if household_eligible: amount else: false and (if status: x else: y)",
+        "if household_eligible: amount else: 0 / (if status: x else: y)",
+        "if not household_eligible: 0 * (if status: x else: y) else: amount",
+    ],
+)
+def test_a_fallback_holding_a_conditional_is_still_folded(formula):
+    # Review r13 item 4.
+    assert DEFAULT in _checks(_module(formula, [_atom(STATED)]))
+
+
+@pytest.mark.parametrize(
+    ("formula", "kinds"),
+    [
+        ("[max(0, x)]", ["zero-floor"]),
+        ("table[(max(0, x), 2)]", [_FNR]),
+    ],
+)
+def test_bounds_inside_opaque_parts_are_discovered(formula, kinds):
+    # Review r13 item 5.
+    assert [c.kind for c in S.floor_constructs(S.formula_parts(formula), {})] == kinds
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "max(0, f("
+        + ", ".join("a" for _ in range(2_100))
+        + "))",  # > MAX_FORMULA_NODES
+        "min(" + ", ".join(f"x{i}" for i in range(33)) + ")",  # > MAX_BOUND_ARGUMENTS
+    ],
+)
+def test_node_and_argument_limits_give_one_too_large_finding(formula):
+    assert len(formula) <= S.MAX_FORMULA_CHARS
+    constructs = S.floor_constructs(S.formula_parts(formula), {})
+    assert [(c.kind, c.origin) for c in constructs] == [(_FNR, "too-large")]
+
+
+def test_the_deadline_is_checked_inside_the_walk():
+    import time as _time
+
+    with pytest.raises(S._OverBudget):
+        S.floor_constructs(
+            S.formula_parts("max(0, a)"), {}, deadline=_time.monotonic() - 1
+        )
+
+
+def test_the_deadline_is_checked_before_each_rule(monkeypatch):
+    def over(deadline):
+        raise S._OverBudget
+
+    monkeypatch.setattr(S, "_check_deadline", over)
+    # No bound-like node, so only the per-rule check can fire.
+    with pytest.raises(S.SourceStatementTimeout):
+        S.find_source_statement_issues(
+            _module("a + b", [_atom(STATED)]), source_texts=TEXTS
+        )
+
+
+def test_an_abs_pair_after_the_first_operand_is_found():
+    constructs = S.floor_constructs(S.formula_parts("max(0, x, -x)"), {})
+    assert [c.kind for c in constructs] == [_FNR]
+
+
+def test_a_fallback_folds_structurally_before_the_literal_checks():
+    formula = "if household_eligible: amount else: (false and (if s: x else: y)) + 0"
+    assert DEFAULT in _checks(_module(formula, [_atom(STATED)]))
+
+
+def test_nesting_beyond_the_recursion_limit_is_too_large_not_silent():
+    # A left-deep sum under the node limit used to drop the bound at its
+    # bottom when conversion hit the recursion limit.
+    formula = "max(0, x) + " + " + ".join("a" for _ in range(990))
+    assert len(formula) <= S.MAX_FORMULA_CHARS
+    constructs = S.floor_constructs(S.formula_parts(formula), {})
+    assert [(c.kind, c.origin) for c in constructs] == [(_FNR, "too-large")]
+
+
+def test_the_character_limit_applies_to_a_formula_with_few_nodes():
+    formula = "max(0, " + "a" * (S.MAX_FORMULA_CHARS + 1) + ")"
+    constructs = S.floor_constructs(S.formula_parts(formula), {})
+    assert [(c.kind, c.origin) for c in constructs] == [(_FNR, "too-large")]

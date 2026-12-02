@@ -95,17 +95,26 @@ class Match:
     arms: tuple["Node", ...]
 
 
+TOO_DEEP = "too-deep"
+
+
 @dataclass(frozen=True)
 class Other:
     """Any other expression, compared by its exact source text.
 
     ``reason`` says why it is opaque: ``"unsupported"`` (syntax or an
-    operator this tree does not model) or ``"number-out-of-range"`` (a
-    literal beyond :data:`MAX_LITERAL_DIGITS` / :data:`MAX_EXPONENT`).
+    operator this tree does not model), ``"number-out-of-range"`` (a
+    literal beyond :data:`MAX_LITERAL_DIGITS` / :data:`MAX_EXPONENT`) or
+    :data:`TOO_DEEP` (nesting beyond the interpreter's recursion limit; the
+    subtree is not converted).
     """
 
     text: str
     reason: str = "unsupported"
+    #: The expressions inside the opaque part, converted, so that a bound
+    #: inside it (``[max(0, x)]``) is still discovered. Outside equality:
+    #: the text decides.
+    children: tuple["Node", ...] = field(default=(), compare=False)
 
 
 Node = Union[
@@ -228,12 +237,25 @@ def from_ast(node: ast.AST, source: str | None = None) -> Node:
     )
 
     def opaque(item: ast.AST) -> Node:
-        return Other(_text_of(item, source))
+        inner: list[Node] = []
+        try:
+            for child in ast.iter_child_nodes(item):
+                if isinstance(child, ast.expr):
+                    inner.append(convert(child))
+        except RecursionError:
+            return Other(_text_of(item, source), TOO_DEEP)
+        except (AttributeError, TypeError, ValueError):
+            inner = []
+        return Other(_text_of(item, source), "unsupported", tuple(inner))
 
     def convert(item: Any) -> Node:
         try:
             return _convert(item)
-        except (AttributeError, TypeError, ValueError, KeyError, RecursionError):
+        except RecursionError:
+            # Nesting deeper than the interpreter allows: the subtree is not
+            # converted, and the caller treats the formula as too large.
+            return Other(_text_of(item, source), TOO_DEEP)
+        except (AttributeError, TypeError, ValueError, KeyError):
             return opaque(item)
 
     def _convert(item: Any) -> Node:

@@ -205,6 +205,24 @@ _CHECK_MODE_NAMES: Final = {
 MAX_CHECK_SECONDS: Final = 10.0
 
 
+class _OverBudget(Exception):
+    """Raised inside the analysis when the module's deadline has passed."""
+
+
+def _check_deadline(deadline: float | None) -> None:
+    if deadline is not None and time.monotonic() > deadline:
+        raise _OverBudget
+
+
+#: Input limits: a formula beyond any of them is not analysed (one FORM NOT
+#: RECOGNIZED finding, "formula too large"). On rulespec-us main 1aaae575 the
+#: largest formula has 6,788 characters and 364 tree nodes, and no
+#: ``min``/``max`` call has more than 5 arguments.
+MAX_FORMULA_CHARS: Final = 20_000
+MAX_FORMULA_NODES: Final = 2_000
+MAX_BOUND_ARGUMENTS: Final = 32
+
+
 class SourceStatementTimeout(Exception):
     """The checks exceeded :data:`MAX_CHECK_SECONDS` on a module; carries the
     findings of the rules checked so far (report only, never a hang)."""
@@ -397,18 +415,30 @@ def _leaf(text: str) -> fn.Node | None:
 
 
 def _number(node: Any, constants: Mapping[str, Any]) -> Any:
-    """The exact value (a ``Fraction``) of a number or a same-module
-    parameter, :data:`UNKNOWN_VALUE` for a parameter whose value is not one
-    literal, or ``None``."""
+    """The exact value (a ``Fraction``) of a number or of an expression of
+    same-module parameters that folds to one (``-z``, ``0 - cap``),
+    :data:`UNKNOWN_VALUE` for such a parameter whose value is not one
+    literal (also under a sign), or ``None``."""
     node = _node(node)
     if node is None:
         return None
-    node = fn.fold(node)
+    node = fn.fold(node, _fractions(constants))
     if isinstance(node, fn.Num):
         return node.value
     if isinstance(node, fn.Name) and node.id in constants:
         return constants[node.id]
+    if isinstance(node, fn.Unary) and node.op in ("-", "+"):
+        inner = _number(node.operand, constants)
+        if isinstance(inner, Fraction):
+            return -inner if node.op == "-" else inner
+        return inner
     return None
+
+
+def _fractions(constants: Mapping[str, Any]) -> dict[str, Fraction]:
+    return {
+        name: value for name, value in constants.items() if isinstance(value, Fraction)
+    }
 
 
 def _literal_number(node: Any) -> Fraction | None:
@@ -425,7 +455,7 @@ def _folds_to_empty_or_false(item: Any, constants: Mapping[str, Any]) -> bool:
         return False
     # Same-module parameters fold as their values: with `z = 0`, `z * x`
     # and `z / x` are zero.
-    node = fn.fold(node, constants)
+    node = fn.fold(node, _fractions(constants))
     if _number(node, constants) == 0:
         return True
     if isinstance(node, fn.Lit):
@@ -579,14 +609,22 @@ def _tree(formula: str, prefix: str, counter: list[int], depth: int) -> fn.Node 
     if outer is None:
         return None
     outer = fn.substitute(outer, placeholder, branch)
-    return fn.transform(
-        outer,
-        lambda n: (
-            fn.Other(n.text.replace(placeholder, f"({original})"), n.reason)
-            if isinstance(n, fn.Other) and placeholder in n.text
-            else n
-        ),
-    )
+
+    def restore(node: fn.Node) -> fn.Node:
+        if isinstance(node, fn.Other) and placeholder in node.text:
+            return dataclasses.replace(
+                node, text=node.text.replace(placeholder, f"({original})")
+            )
+        if isinstance(node, fn.Call) and node.func == placeholder:
+            # A conditional used as the callee: an opaque part, original text,
+            # with the conditional and the arguments kept discoverable.
+            arguments = ", ".join(fn.render(arg) for arg in node.args)
+            return fn.Other(
+                f"({original})({arguments})", "unsupported", (branch, *node.args)
+            )
+        return node
+
+    return fn.transform(outer, restore)
 
 
 def _branch_tree(
@@ -701,14 +739,17 @@ def bound_like_nodes(tree: fn.Node) -> list[fn.Node]:
 
 
 def _is_abs_form(bound: _Bound) -> bool:
-    """``max``/``min`` of an operand and its negation (an absolute value)."""
-    operands = bound.operands
-    return any(
-        fn.same(_negated(first), second)
-        for i, first in enumerate(operands)
-        for j, second in enumerate(operands)
-        if i != j
-    )
+    """``max``/``min`` of an operand and its negation (an absolute value).
+
+    Linear: each folded operand is hashed once and its negation looked up.
+    """
+    folded = [fn.fold(operand) for operand in bound.operands]
+    seen = set(folded)
+    for operand in folded:
+        negation = _negated(operand)
+        if negation is not None and fn.fold(negation) in seen:
+            return True
+    return False
 
 
 def _index_construct(bound: _Bound, values: Mapping[str, Any]) -> Construct:
@@ -721,7 +762,10 @@ _BOUND_WORDS = re.compile(r"\b(?:min|max)\s*\(|\bif\b|\bmatch\b")
 
 
 def floor_constructs(
-    parts: Any, constants: Mapping[str, Any] | Iterable[str]
+    parts: Any,
+    constants: Mapping[str, Any] | Iterable[str],
+    *,
+    deadline: float | None = None,
 ) -> tuple[Construct, ...]:
     """Exactly one construct for each bound-like node of the formula tree.
 
@@ -744,6 +788,8 @@ def floor_constructs(
     """
     values = _constant_values(constants)
     source = parts.source if isinstance(parts, FormulaParts) else str(parts)
+    if len(source) > MAX_FORMULA_CHARS:
+        return (_too_large(source),)
     tree = formula_tree(source)
     if tree is None:
         if _BOUND_WORDS.search(source):
@@ -756,6 +802,17 @@ def floor_constructs(
             )
         return ()
     nodes = list(fn.walk(tree))
+    if (
+        len(nodes) > MAX_FORMULA_NODES
+        or any(
+            isinstance(node, fn.Other) and node.reason == fn.TOO_DEEP for node in nodes
+        )
+        or any(
+            _tree_call(node) and len(node.args) > MAX_BOUND_ARGUMENTS  # type: ignore[union-attr]
+            for node in nodes
+        )
+    ):
+        return (_too_large(source),)
     parent: dict[int, Any] = {}
     for node in nodes:
         for child in fn.children(node):
@@ -763,6 +820,7 @@ def floor_constructs(
     position = {id(node): index for index, node in enumerate(nodes)}
     found: list[Construct] = []
     for node in bound_like_nodes(tree):
+        _check_deadline(deadline)
         depth = 0
         direct = False
         child: Any = node
@@ -801,6 +859,14 @@ def floor_constructs(
     return tuple(found)
 
 
+def _too_large(source: str) -> Construct:
+    return Construct(
+        CONSTRUCT_FORM_NOT_RECOGNIZED,
+        f"formula too large: {_quote(source, 160)}",
+        origin="too-large",
+    )
+
+
 def _constant_values(constants: Mapping[str, Any] | Iterable[str]) -> Mapping[str, Any]:
     if isinstance(constants, Mapping):
         return constants
@@ -831,8 +897,7 @@ def default_constructs(
                 len(node.selectors) == 1
                 and isinstance(test, ast.UnaryOp)
                 and isinstance(test.op, ast.Not)
-                and sc._first_formula_branch_node(node.choices[0].strip()) is None
-                and _folds_to_empty_or_false(_leaf(node.choices[0]), values)
+                and _folds_to_empty_or_false(formula_tree(node.choices[0]), values)
             ):
                 found.append(
                     Construct(
@@ -856,9 +921,10 @@ def default_constructs(
         else:
             continue
         fallback = node.choices[-1]
-        if sc._first_formula_branch_node(fallback.strip()) is not None:
-            continue
-        if _folds_to_empty_or_false(_leaf(fallback), values):
+        # The whole fallback is folded, also when it holds a conditional
+        # (`0 * (if s: x else: y)`); its inner conditionals are examined as
+        # branches of their own.
+        if _folds_to_empty_or_false(formula_tree(fallback), values):
             label = "else:" if kind == CONSTRUCT_ELSE_DEFAULT else "_ =>"
             found.append(
                 Construct(
@@ -1576,15 +1642,23 @@ def find_source_statement_issues(
         imports=[str(item) for item in imports] if isinstance(imports, list) else (),
         unit_text=(source_texts or {}).get(unit) if unit else None,
     )
+    deadline = time.monotonic() + MAX_CHECK_SECONDS
     constants: dict[str, Any] = {}
     for rule in rules:
+        if time.monotonic() > deadline:  # preprocessing is under the budget too
+            raise SourceStatementTimeout([], 0, len(rules))
         if (
             isinstance(rule, Mapping)
             and str(rule.get("kind") or "").strip() == "parameter"
             and rule.get("name")
         ):
             formulas = _rule_formulas(rule)
-            values = {_literal_number(formula_tree(formula)) for _, formula in formulas}
+            values = {
+                _literal_number(formula_tree(formula))
+                if len(formula) <= MAX_FORMULA_CHARS
+                else None
+                for _, formula in formulas
+            }
             constants[str(rule["name"])] = (
                 values.pop()
                 if len(values) == 1 and None not in values
@@ -1596,23 +1670,25 @@ def find_source_statement_issues(
         if isinstance(rule, Mapping) and rule.get("name")
     }
     issues: list[ValidationIssue] = []
-    started = time.monotonic()
     for index, rule in enumerate(rules):
         if not isinstance(rule, Mapping):
             continue
-        if time.monotonic() - started > MAX_CHECK_SECONDS:
-            raise SourceStatementTimeout(issues, index, len(rules))
-        issues.extend(
-            _rule_issues(
-                rule,
-                name=str(rule.get("name") or f"rules[{index}]"),
-                unit=unit,
-                units=units,
-                source_texts=source_texts,
-                constants=constants,
-                formulas_by_name=formulas_by_name,
+        try:
+            _check_deadline(deadline)
+            issues.extend(
+                _rule_issues(
+                    rule,
+                    name=str(rule.get("name") or f"rules[{index}]"),
+                    unit=unit,
+                    units=units,
+                    source_texts=source_texts,
+                    constants=constants,
+                    formulas_by_name=formulas_by_name,
+                    deadline=deadline,
+                )
             )
-        )
+        except _OverBudget:
+            raise SourceStatementTimeout(issues, index, len(rules)) from None
     return issues
 
 
@@ -1625,6 +1701,7 @@ def _rule_issues(
     source_texts: Mapping[str, str | None] | None,
     constants: Mapping[str, float],
     formulas_by_name: Mapping[str, str] | None = None,
+    deadline: float | None = None,
 ) -> Iterator[ValidationIssue]:
     formulas_by_name = formulas_by_name or {}
     excerpts, path_only, imports = _rule_excerpts(rule, source_texts=source_texts)
@@ -1721,8 +1798,10 @@ def _rule_issues(
             and _admissible(item.citation_path, units, unit)
         ]
         stating = [item.text for item in admissible]
-        parts = formula_parts(formula)
-        for construct in floor_constructs(parts, constants):
+        too_large = len(formula) > MAX_FORMULA_CHARS
+        parts = formula_parts("" if too_large else formula)
+        parts = dataclasses.replace(parts, source=formula)
+        for construct in floor_constructs(parts, constants, deadline=deadline):
             if stating_phrase(construct.kind, stating, bound=construct.bound):
                 continue
             in_scope = construct.kind == CONSTRUCT_ZERO_FLOOR and (
