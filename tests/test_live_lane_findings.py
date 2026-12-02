@@ -31,6 +31,9 @@ from tests.test_cli import (
     _signed_manifest_payload,
     guard_generated_change_issues,
 )
+from tests.test_cli import (
+    TEST_PINNED_ENCODER_IDENTITY as _PINNED,
+)
 
 RULE = "us/regulations/example.yaml"
 MANIFEST = ".axiom/encoding-manifests/us/regulations/example.json"
@@ -515,3 +518,181 @@ class TestOldLayoutDuplicateKeys(_GuardFixtures):
         main = self._commit(repo, "main with a duplicate-key stale owner")
         stale.unlink()
         assert self._guard(repo, main, [HISTORICAL_ROOT_MANIFEST]) != []
+
+
+SUPERSEDE = (
+    "does not supersede the verified base owner {owner}: its signed "
+    "generated_at is not later than the owner's; restoring an older signed "
+    "owner needs a fresh signature"
+)
+
+
+class TestOwnerIndexAndSingleOwner(_GuardFixtures):
+    """Review of #2413: owners at any manifest path, one signed owner per file."""
+
+    _history = TestRollbackReplay._history
+
+    def test_pure_move_then_restore_in_a_second_change_is_refused(self, tmp_path):
+        repo = tmp_path
+        main, old_rule, old_manifest = self._history(repo, t1=T1, t2=T2)
+        current = (repo / MANIFEST).read_bytes()
+        (repo / MANIFEST).unlink()
+        (repo / OTHER_MANIFEST).write_bytes(current)
+        assert self._guard(repo, main, [MANIFEST, OTHER_MANIFEST]) == []
+        moved = self._commit(repo, "owner moved, same signed bytes")
+        (repo / RULE).write_bytes(old_rule)
+        (repo / MANIFEST).write_bytes(old_manifest)
+        issues = self._guard(repo, moved, [RULE, MANIFEST])
+        assert f"{MANIFEST} " + SUPERSEDE.format(owner=OTHER_MANIFEST) in issues
+
+    def test_move_and_restore_in_one_change_is_refused(self, tmp_path):
+        repo = tmp_path
+        main, old_rule, old_manifest = self._history(repo, t1=T1, t2=T2)
+        (repo / OTHER_MANIFEST).write_bytes((repo / MANIFEST).read_bytes())
+        (repo / RULE).write_bytes(old_rule)
+        (repo / MANIFEST).write_bytes(old_manifest)
+        assert self._guard(repo, main, [RULE, MANIFEST, OTHER_MANIFEST]) != []
+
+    def test_restore_over_an_owner_at_a_noncanonical_path_is_refused(self, tmp_path):
+        repo = tmp_path
+        old_manifest = self._pair(repo, "A", generated_at=T1)
+        old_rule = (repo / RULE).read_bytes()
+        self._commit(repo, "A at the canonical path")
+        (repo / MANIFEST).unlink()
+        self._pair(repo, "B", generated_at=T2, manifest=OTHER_MANIFEST)
+        main = self._commit(repo, "B owned at another path")
+        (repo / RULE).write_bytes(old_rule)
+        (repo / MANIFEST).write_bytes(old_manifest)
+        issues = self._guard(repo, main, [RULE, MANIFEST])
+        assert f"{MANIFEST} " + SUPERSEDE.format(owner=OTHER_MANIFEST) in issues
+
+    def test_newer_second_owner_beside_the_canonical_owner_is_refused(self, tmp_path):
+        repo = tmp_path
+        self._pair(repo, "B", generated_at=T2)
+        main = self._commit(repo, "main")
+        canonical = (repo / MANIFEST).read_bytes()
+        self._pair(repo, "C", generated_at=T3, manifest=OTHER_MANIFEST)
+        (repo / MANIFEST).write_bytes(canonical)
+        issues = self._guard(repo, main, [RULE, OTHER_MANIFEST])
+        assert (
+            f"{RULE} is claimed by more than one signed owner manifest "
+            f"({OTHER_MANIFEST}, {MANIFEST}); keep exactly one"
+        ) in issues
+
+    def test_copy_of_the_current_owner_beside_it_is_refused(self, tmp_path):
+        repo = tmp_path
+        self._pair(repo, "B", generated_at=T2)
+        main = self._commit(repo, "main")
+        (repo / OTHER_MANIFEST).write_bytes((repo / MANIFEST).read_bytes())
+        issues = self._guard(repo, main, [OTHER_MANIFEST])
+        assert any("more than one signed owner manifest" in i for i in issues)
+
+    def test_fresh_owner_at_another_path_in_the_same_second_is_accepted(self, tmp_path):
+        repo = tmp_path
+        self._pair(repo, "A", generated_at=T2)
+        main = self._commit(repo, "owner at t2")
+        (repo / MANIFEST).unlink()
+        self._pair(repo, "C", generated_at=T2, manifest=OTHER_MANIFEST)
+        issues = self._guard(repo, main, [RULE, MANIFEST, OTHER_MANIFEST])
+        assert not any("does not supersede" in i for i in issues)
+
+
+class TestSigningTimeBounds(_GuardFixtures):
+    _history = TestRollbackReplay._history
+
+    def test_microsecond_owner_then_whole_second_claimant_is_a_tie(self, tmp_path):
+        repo = tmp_path
+        self._pair(repo, "A", generated_at="2026-11-02T00:00:00.700000+00:00")
+        main = self._commit(repo, "owner")
+        self._pair(repo, "B", generated_at="2026-11-02T00:00:00+00:00")
+        assert self._guard(repo, main, [RULE, MANIFEST]) == []
+
+    def test_whole_second_owner_then_microsecond_claimant_is_a_tie(self, tmp_path):
+        repo = tmp_path
+        self._pair(repo, "A", generated_at="2026-11-02T00:00:00+00:00")
+        main = self._commit(repo, "owner")
+        self._pair(repo, "B", generated_at="2026-11-02T00:00:00.400000+00:00")
+        assert self._guard(repo, main, [RULE, MANIFEST]) == []
+
+    def test_replay_within_the_same_second_is_refused(self, tmp_path):
+        repo = tmp_path
+        main, old_rule, old_manifest = self._history(
+            repo,
+            t1="2026-11-02T00:00:00.900000+00:00",
+            t2="2026-11-02T00:00:00.100000+00:00",
+        )
+        (repo / RULE).write_bytes(old_rule)
+        (repo / MANIFEST).write_bytes(old_manifest)
+        issues = self._guard(repo, main, [RULE, MANIFEST])
+        assert f"{MANIFEST} " + SUPERSEDE.format(owner=MANIFEST) in issues
+
+    def test_claimant_in_the_next_second_is_compared_strictly(self, tmp_path):
+        repo = tmp_path
+        main, old_rule, old_manifest = self._history(
+            repo,
+            t1="2026-11-02T00:00:00.900000+00:00",
+            t2="2026-11-02T00:00:01+00:00",
+        )
+        (repo / RULE).write_bytes(old_rule)
+        (repo / MANIFEST).write_bytes(old_manifest)
+        assert self._guard(repo, main, [RULE, MANIFEST]) != []
+
+    def test_new_owner_signed_in_the_future_is_refused(self, tmp_path):
+        repo = tmp_path
+        self._pair(repo, "A", generated_at="2099-01-01T00:00:00+00:00")
+        issues = self._guard(
+            repo,
+            _git(repo, "rev-parse", "HEAD").stdout.strip(),
+            [
+                RULE,
+                MANIFEST,
+            ],
+        )
+        assert issues == [
+            f"{MANIFEST} is signed in the future (generated_at "
+            "2099-01-01T00:00:00+00:00); a new owner may not be dated more than "
+            "one hour after the guard's clock"
+        ]
+
+
+class TestCleanupAfterPinMoves(_GuardFixtures):
+    """Rollout: the canonical owner was signed by an encoder before the pin."""
+
+    def _two_owner_main(self, repo: Path) -> str:
+        self._pair(repo, "A", generated_at=T1)
+        stale = repo / HISTORICAL_ROOT_MANIFEST
+        stale.parent.mkdir(parents=True, exist_ok=True)
+        stale.write_text(_v1_owner(["regulations/example.yaml"]))
+        return self._commit(repo, "main with two owner records")
+
+    def _guard_moved_pin(self, repo: Path, base: str, changed: list[str]):
+        moved = dict(_PINNED, commit="c" * 40)
+        with patch("tests.test_live_lane_findings.TEST_PINNED_ENCODER_IDENTITY", moved):
+            return self._guard(repo, base, changed)
+
+    def test_cleanup_passes_after_the_pin_moved(self, tmp_path):
+        repo = tmp_path
+        main = self._two_owner_main(repo)
+        (repo / HISTORICAL_ROOT_MANIFEST).unlink()
+        assert self._guard_moved_pin(repo, main, [HISTORICAL_ROOT_MANIFEST]) == []
+
+    def test_cleanup_with_drifted_bytes_is_refused_after_the_pin_moved(self, tmp_path):
+        repo = tmp_path
+        main = self._two_owner_main(repo)
+        (repo / HISTORICAL_ROOT_MANIFEST).unlink()
+        rule = repo / RULE
+        rule.write_text(rule.read_text() + "# drift\n")
+        assert self._guard_moved_pin(repo, main, [HISTORICAL_ROOT_MANIFEST]) != []
+
+    def test_cleanup_with_a_tampered_canonical_owner_is_refused(self, tmp_path):
+        repo = tmp_path
+        self._pair(repo, "A", generated_at=T1)
+        payload = json.loads((repo / MANIFEST).read_text())
+        payload["model"] = "changed after signing"
+        (repo / MANIFEST).write_text(json.dumps(payload) + "\n")
+        stale = repo / HISTORICAL_ROOT_MANIFEST
+        stale.parent.mkdir(parents=True, exist_ok=True)
+        stale.write_text(_v1_owner(["regulations/example.yaml"]))
+        main = self._commit(repo, "main: canonical owner does not verify")
+        stale.unlink()
+        assert self._guard_moved_pin(repo, main, [HISTORICAL_ROOT_MANIFEST]) != []
