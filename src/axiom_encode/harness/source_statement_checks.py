@@ -294,6 +294,8 @@ class FormulaParts:
     #: For each branch, its own placeholder when it is embedded in a larger
     #: expression, else ``None``.
     own_placeholder: tuple[str | None, ...] = ()
+    #: The formula text these parts were read from.
+    source: str = ""
 
     def _subscript_names(self) -> set[str]:
         return {
@@ -393,6 +395,7 @@ def formula_parts(formula: str) -> FormulaParts:
         tuple(ancestry),
         tuple(expression_ancestry),
         tuple(own_placeholder),
+        formula,
     )
 
 
@@ -466,21 +469,29 @@ def _collect_formula_parts(
     return ok
 
 
-def _number(node: ast.AST | None, constants: Mapping[str, float]) -> float | None:
-    """The numeric value of a literal, a signed literal or a literal parameter."""
+def _number(node: ast.AST | None, constants: Mapping[str, Any]) -> Decimal | None:
+    """The exact value of a literal, a signed literal or a literal parameter.
+
+    Values are ``Decimal`` (as the rules engine evaluates them): a literal
+    parsed by :func:`formula_tree` carries its exact lexeme; a float from a
+    plain ``ast`` parse is read through its shortest ``repr``.
+    """
+    if isinstance(node, ast.Constant) and isinstance(node.value, Decimal):
+        return node.value
     if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
-        return None if isinstance(node.value, bool) else float(node.value)
+        return None if isinstance(node.value, bool) else Decimal(repr(node.value))
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
         value = _number(node.operand, constants)
         if value is None:
             return None
         return -value if isinstance(node.op, ast.USub) else value
     if isinstance(node, ast.Name) and node.id in constants:
-        return constants[node.id]
+        value = constants[node.id]
+        return value if isinstance(value, Decimal) else Decimal(repr(value))
     return None
 
 
-def _literal_number(node: ast.AST | None) -> float | None:
+def _literal_number(node: ast.AST | None) -> Decimal | None:
     return _number(node, {})
 
 
@@ -586,14 +597,15 @@ class _Fold(ast.NodeTransformer):
     floats, so ``0`` and ``0.0`` compare equal."""
 
     def visit_Constant(self, node: ast.Constant) -> ast.AST:
-        if isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
-            return ast.copy_location(ast.Constant(float(node.value)), node)
+        value = _literal_number(node)
+        if value is not None:
+            return ast.copy_location(ast.Constant(value.normalize()), node)
         return node
 
     def visit_BinOp(self, node: ast.BinOp) -> ast.AST:
         self.generic_visit(node)
         left, right = _literal_number(node.left), _literal_number(node.right)
-        zero = ast.copy_location(ast.Constant(0.0), node)
+        zero = ast.copy_location(ast.Constant(Decimal(0)), node)
         if isinstance(node.op, ast.Mult):
             if left == 0 or right == 0:
                 return zero
@@ -719,52 +731,216 @@ def _elementary_bound(node: Any) -> _Bound | None:
     )
 
 
-def _branch_text(node: Any) -> str:
+# --------------------------------------------------------------------------
+# The formula tree: the whole DSL formula as one tree, read from the original
+# text. Conditionals are ``ast.IfExp`` (an ``elif`` chain nests in
+# ``orelse``), a ``match`` is :class:`MatchExpr`, and every numeric literal
+# is a ``Decimal`` taken from its own lexeme. Bound discovery (check 2) runs
+# on this tree only.
+# --------------------------------------------------------------------------
+
+
+class MatchExpr(ast.expr):
+    """``match subject: pattern => arm ...`` as one tree node."""
+
+    _fields = ("subject", "arms")
+    _attributes = ("patterns",)
+
+    def __init__(
+        self,
+        subject: ast.expr | None = None,
+        arms: list[ast.expr] | None = None,
+        patterns: list[str] | None = None,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(**kwargs)
+        self.subject = subject
+        self.arms = arms or []
+        self.patterns = patterns or []
+
+
+_TREE_PLACEHOLDER: Final = "__axiom_tree_{}__"
+
+
+def _decimal_literals(expression: ast.expr) -> ast.expr:
+    """Replace each numeric literal by ``Decimal`` of its own lexeme."""
+    source = getattr(expression, "_rulespec_source_text", None)
+
+    class _Exact(ast.NodeTransformer):
+        def visit_Constant(self, node: ast.Constant) -> ast.AST:
+            if not isinstance(node.value, (int, float)) or isinstance(node.value, bool):
+                return node
+            lexeme = ast.get_source_segment(source, node) if source else None
+            try:
+                value = Decimal(lexeme.replace("_", "")) if lexeme else None
+            except (ArithmeticError, ValueError):
+                value = None
+            if value is None:
+                value = Decimal(repr(node.value))
+            return ast.copy_location(ast.Constant(value), node)
+
+    return _Exact().visit(expression)
+
+
+def formula_tree(formula: str, _depth: int = 0) -> ast.expr | None:
+    """The whole formula as one tree, or ``None`` when a part does not parse."""
+    if _depth > _MAX_FORMULA_DEPTH:
+        return None
+    text = formula.strip()
+    if not text:
+        return None
+    node = sc._first_formula_branch_node(text)
+    if node is None:
+        expression = sc._parse_formula_expression(text)
+        return None if expression is None else _decimal_literals(expression)
+    branch = _branch_tree(node, _depth)
+    if branch is None or sc._formula_branch_spans_expression(text, node):
+        return branch
+    placeholder = _TREE_PLACEHOLDER.format(_depth)
+    outer = formula_tree(
+        text[: node.start] + placeholder + text[node.end :], _depth + 1
+    )
+    if outer is None:
+        return None
+
+    class _Put(ast.NodeTransformer):
+        def visit_Name(self, name: ast.Name) -> ast.AST:
+            return branch if name.id == placeholder else name  # type: ignore[return-value]
+
+    return _Put().visit(outer)
+
+
+def _branch_tree(node: Any, depth: int) -> ast.expr | None:
+    parts = [formula_tree(part, depth + 1) for part in (*node.selectors, *node.choices)]
+    if any(part is None for part in parts):
+        return None
+    selectors = parts[: len(node.selectors)]
+    choices = parts[len(node.selectors) :]
     if node.kind == "match":
-        arms = "; ".join(
-            f"{pattern.strip()} => {choice.strip()}"
-            for pattern, choice in zip(node.patterns, node.choices)
-        )
-        return f"match {node.selectors[0].strip()}: {arms}"
-    text = ""
-    for index, (selector, choice) in enumerate(zip(node.selectors, node.choices)):
-        text += (
-            f"{'if' if index == 0 else ' elif'} {selector.strip()}: {choice.strip()}"
-        )
-    if len(node.choices) > len(node.selectors):
-        text += f" else: {node.choices[-1].strip()}"
+        return MatchExpr(selectors[0], choices, [p.strip() for p in node.patterns])  # type: ignore[arg-type]
+    if len(choices) == len(selectors) + 1:
+        tree = choices[-1]
+    elif len(choices) == len(selectors):
+        tree = ast.Constant(None)
+    else:
+        return None
+    for selector, choice in reversed(list(zip(selectors, choices))):
+        tree = ast.IfExp(test=selector, body=choice, orelse=tree)
+    return tree  # type: ignore[return-value]
+
+
+def tree_text(node: ast.AST) -> str:
+    """The node in formula syntax, with exact numbers."""
+
+    class _Show(ast.NodeTransformer):
+        def visit_Constant(self, constant: ast.Constant) -> ast.AST:
+            if isinstance(constant.value, Decimal):
+                return ast.Name(id=format(constant.value, "f"))
+            return constant
+
+        def visit_IfExp(self, conditional: ast.IfExp) -> ast.AST:
+            return ast.Name(
+                id=f"(if {tree_text(conditional.test)}: {tree_text(conditional.body)}"
+                f" else: {tree_text(conditional.orelse)})"
+            )
+
+        def visit_MatchExpr(self, match: MatchExpr) -> ast.AST:
+            arms = "; ".join(
+                f"{pattern} => {tree_text(arm)}"
+                for pattern, arm in zip(match.patterns, match.arms)
+            )
+            return ast.Name(id=f"(match {tree_text(match.subject)}: {arms})")
+
+    shown = _Show().visit(copy.deepcopy(node))
+    text = ast.unparse(shown)
+    if (
+        text.startswith("(")
+        and text.endswith(")")
+        and isinstance(node, (ast.IfExp, MatchExpr))
+    ):
+        text = text[1:-1]
     return text
 
 
-def _comparison_sides(selector: str) -> list[ast.AST]:
-    """Both sides of every comparison anywhere in a selector, including under
-    ``not``, ``and``, ``or`` and parentheses (and of chained comparisons)."""
-    test = sc._parse_formula_expression(selector)
-    sides: list[ast.AST] = []
-    if test is None:
-        return sides
-    for node in ast.walk(test):
-        if isinstance(node, ast.Compare):
-            sides += [node.left, *node.comparators]
-    return sides
+def _is_conditional(node: ast.AST) -> bool:
+    return isinstance(node, (ast.IfExp, MatchExpr))
 
 
-def _bound_like(node: Any) -> bool:
-    """The trigger for a conditional: some arm returns an operand or constant
-    that also appears as a side of a comparison anywhere in its selectors
-    (for a ``match``, in its subject)."""
-    sides = [
-        side for selector in node.selectors for side in _comparison_sides(selector)
-    ]
-    if not sides:
+def _tree_bound_like(node: ast.AST) -> bool:
+    """A conditional one of whose (non-conditional) arms is a side of a
+    comparison anywhere in its selector subtree (also under ``not``,
+    ``and``, ``or`` and nested conditionals)."""
+    if isinstance(node, ast.IfExp):
+        selector, arms = node.test, [node.body, node.orelse]
+    elif isinstance(node, MatchExpr):
+        selector, arms = node.subject, list(node.arms)
+    else:
         return False
-    for choice in node.choices:
-        if sc._first_formula_branch_node(choice.strip()) is not None:
-            continue
-        value = sc._parse_formula_expression(choice)
-        if value is not None and any(_same(value, side) for side in sides):
-            return True
-    return False
+    sides = [
+        side
+        for inner in ast.walk(selector)
+        if isinstance(inner, ast.Compare)
+        for side in (inner.left, *inner.comparators)
+    ]
+    return any(
+        _same(arm, side) for arm in arms if not _is_conditional(arm) for side in sides
+    )
+
+
+def _tree_elementary_bound(node: ast.AST) -> _Bound | None:
+    """``if a OP b: x else: y`` with one comparison and arms that are exactly
+    its two operands (after elementary folds)."""
+    if (
+        not isinstance(node, ast.IfExp)
+        or _is_conditional(node.body)
+        or _is_conditional(node.orelse)
+    ):
+        return None
+    test = node.test
+    if (
+        not isinstance(test, ast.Compare)
+        or len(test.ops) != 1
+        or type(test.ops[0]) not in _COMPARISONS
+    ):
+        return None
+    left, right = test.left, test.comparators[0]
+    if _same(left, right):
+        return None
+    if _same(node.body, left) and _same(node.orelse, right):
+        takes_left = True
+    elif _same(node.body, right) and _same(node.orelse, left):
+        takes_left = False
+    else:
+        return None
+    smaller = (_COMPARISONS[type(test.ops[0])] == "lt") == takes_left
+    return _Bound(
+        "min" if smaller else "max",
+        (_normalize(left), _normalize(right)),  # type: ignore[arg-type]
+        tree_text(node),
+    )
+
+
+def _tree_call(node: ast.AST) -> bool:
+    """Every ``min``/``max`` call, of any arity."""
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in {"min", "max"}
+    )
+
+
+def bound_like_nodes(tree: ast.AST) -> list[ast.AST]:
+    """Discovery: every ``min``/``max`` call and every bound-like or
+    elementary conditional of the formula tree, in ``ast.walk`` order."""
+    return [
+        node
+        for node in ast.walk(tree)
+        if _tree_call(node)
+        or (
+            _is_conditional(node)
+            and (_tree_bound_like(node) or _tree_elementary_bound(node))
+        )
+    ]
 
 
 def _is_abs_form(bound: _Bound) -> bool:
@@ -778,7 +954,7 @@ def _is_abs_form(bound: _Bound) -> bool:
     )
 
 
-def _index_construct(bound: _Bound, values: Mapping[str, float]) -> Construct:
+def _index_construct(bound: _Bound, values: Mapping[str, Any]) -> Construct:
     numbers, _ = _numeric_operands(bound, values)
     effective = (
         (min(numbers) if bound.function == "min" else max(numbers)) if numbers else None
@@ -787,91 +963,82 @@ def _index_construct(bound: _Bound, values: Mapping[str, float]) -> Construct:
     return Construct(kind, bound.text, effective)
 
 
+_BOUND_WORDS = re.compile(r"\b(?:min|max)\s*\(|\bif\b|\bmatch\b")
+
+
 def floor_constructs(
-    parts: FormulaParts, constants: Mapping[str, float] | Iterable[str]
+    parts: Any, constants: Mapping[str, Any] | Iterable[str]
 ) -> tuple[Construct, ...]:
-    """Exactly one construct for each bound-like node, and none otherwise.
+    """Exactly one construct for each bound-like node of the formula tree.
 
-    The bound-like nodes (the units) are: every ``min``/``max`` call in a
-    leaf expression, and every conditional for which :func:`_bound_like`
-    holds or which is an elementary bound. Each unit is visited once and
-    gets exactly one of a recognized class or FORM NOT RECOGNIZED:
+    Discovery (:func:`bound_like_nodes`) runs on the original formula tree;
+    each discovered node is then mapped to one of a recognized class or
+    FORM NOT RECOGNIZED:
 
-    - a unit in index context (inside the index of a table lookup, in its own
-      expression or through an enclosing conditional) is an index clamp only
-      when it is a ``min``/``max`` call or an elementary conditional that is
-      the whole index of a lookup with no index context above it; otherwise
-      it is FORM NOT RECOGNIZED;
-    - outside an index, a ``max``/``min`` of an operand and its negation is
-      FORM NOT RECOGNIZED, another call is classified by its operands, an
-      elementary conditional is classified as its ``min``/``max``, and any
-      other bound-like conditional is FORM NOT RECOGNIZED.
+    - a ``min``/``max`` call with fewer than two arguments, or of an operand
+      and its negation: FORM NOT RECOGNIZED;
+    - a call or an elementary conditional inside a table index: an index
+      clamp only when it is the whole index of a lookup that is not itself
+      inside another index, else FORM NOT RECOGNIZED;
+    - outside an index, a call is classified by its operands and an
+      elementary conditional as its ``min``/``max``;
+    - any other bound-like conditional (and every ``match``): FORM NOT
+      RECOGNIZED.
+
+    A formula whose text does not parse and holds ``min(``, ``max(``, ``if``
+    or ``match`` gets one FORM NOT RECOGNIZED finding.
     """
     values = _constant_values(constants)
+    source = parts.source if isinstance(parts, FormulaParts) else str(parts)
+    tree = formula_tree(source)
+    if tree is None:
+        if _BOUND_WORDS.search(source):
+            return (
+                Construct(
+                    CONSTRUCT_FORM_NOT_RECOGNIZED,
+                    _quote(source, 200),
+                    origin="unparsed",
+                ),
+            )
+        return ()
+    parent: dict[int, ast.AST] = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parent[id(child)] = node
+    position = {id(node): index for index, node in enumerate(ast.walk(tree))}
     found: list[Construct] = []
-    subscript_names = parts._subscript_names()
-    direct_names = parts.direct_index_names()
-    for expression_index, expression in enumerate(parts.expressions):
-        inherited_index = parts.expression_in_subscript(expression_index)
-        parent: dict[int, ast.AST] = {}
-        for node in ast.walk(expression):
-            for child in ast.iter_child_nodes(node):
-                parent[id(child)] = node
-        for position, node in enumerate(ast.walk(expression)):
-            bound = _clamp_call(node)
-            if bound is None:
-                continue
-            # Index context of this call inside its own expression.
-            subscripts = 0
-            direct = False
-            child: ast.AST = node
-            while id(child) in parent:
-                up = parent[id(child)]
-                if isinstance(up, ast.Subscript) and child is up.slice:
-                    subscripts += 1
-                    if subscripts == 1:
-                        direct = child is node
-                child = up
-            origin = f"e{expression_index}:{position}"
-            if subscripts or inherited_index:
-                if (
-                    direct
-                    and subscripts == 1
-                    and not inherited_index
-                    and not (_is_abs_form(bound))
-                ):
-                    construct = _index_construct(bound, values)
-                else:
-                    construct = Construct(CONSTRUCT_FORM_NOT_RECOGNIZED, bound.text)
-            elif _is_abs_form(bound):
-                construct = Construct(CONSTRUCT_FORM_NOT_RECOGNIZED, bound.text)
+    for node in bound_like_nodes(tree):
+        depth = 0
+        direct = False
+        child: ast.AST = node
+        while id(child) in parent:
+            up = parent[id(child)]
+            if isinstance(up, ast.Subscript) and child is up.slice:
+                depth += 1
+                if depth == 1:
+                    direct = child is node
+            child = up
+        if _tree_call(node):
+            if len(node.args) < 2 or node.keywords:  # type: ignore[attr-defined]
+                bound = None
             else:
-                construct = _classify(bound, values)
-            found.append(dataclasses.replace(construct, origin=origin))
-    for index, node in enumerate(parts.branches):
-        bound = _elementary_bound(node)
-        if bound is None and not _bound_like(node):
-            continue
-        mine = parts.own_placeholder[index] if parts.own_placeholder else None
-        above = parts.in_subscript_above(index)
-        in_index = (
-            bool(set(parts.ancestry[index]) & subscript_names)
-            if parts.ancestry
-            else False
-        )
-        if bound is not None and mine in direct_names and not above:
-            construct = _index_construct(bound, values)
-        elif bound is not None and not in_index:
-            construct = _classify(bound, values)
+                bound = _Bound(node.func.id, tuple(node.args), tree_text(node))  # type: ignore[attr-defined]
+                if _is_abs_form(bound):
+                    bound = None
         else:
-            construct = Construct(CONSTRUCT_FORM_NOT_RECOGNIZED, _branch_text(node))
-        found.append(dataclasses.replace(construct, origin=f"b{index}"))
-    # Report the formula's own text, never a placeholder of an embedded
-    # conditional.
-    return tuple(
-        dataclasses.replace(construct, text=parts.original(construct.text))
-        for construct in found
-    )
+            bound = _tree_elementary_bound(node)
+        if bound is None:
+            construct = Construct(CONSTRUCT_FORM_NOT_RECOGNIZED, tree_text(node))
+        elif depth:
+            construct = (
+                _index_construct(bound, values)
+                if direct and depth == 1
+                else Construct(CONSTRUCT_FORM_NOT_RECOGNIZED, tree_text(node))
+            )
+        else:
+            construct = _classify(bound, values)
+        found.append(dataclasses.replace(construct, origin=f"t{position[id(node)]}"))
+    return tuple(found)
 
 
 def _constant_values(
@@ -879,7 +1046,7 @@ def _constant_values(
 ) -> Mapping[str, float]:
     if isinstance(constants, Mapping):
         return constants
-    return {name: float("nan") for name in constants}
+    return {name: Decimal("NaN") for name in constants}
 
 
 CONSTRUCT_ELSE_DEFAULT: Final = "else-default"
@@ -1241,9 +1408,9 @@ def _clauses(text: str) -> list[str]:
     return [part.strip() for part in _CLAUSE_SPLIT.split(text) if part.strip()]
 
 
-def _number_forms(value: float) -> set[str]:
+def _number_forms(value: Any) -> set[str]:
     """Exact printed forms of ``value``: no rounding."""
-    exact = Decimal(repr(value)).normalize()
+    exact = (value if isinstance(value, Decimal) else Decimal(repr(value))).normalize()
     forms: set[str] = set()
     if exact == exact.to_integral_value():
         whole = int(exact)
@@ -1258,7 +1425,7 @@ def _number_forms(value: float) -> set[str]:
     return forms
 
 
-def _prints_number(clause: str, value: float) -> bool:
+def _prints_number(clause: str, value: Any) -> bool:
     if value != value:  # NaN: a parameter of unknown value
         return True
     figure = r"(?<![\w.,])\$?{}(?![\w]|[.,]\d)"
@@ -1268,8 +1435,8 @@ def _prints_number(clause: str, value: float) -> bool:
     ):
         return True
     if 0 < value < 1:  # a rate may be printed as a percentage
-        percent = Decimal(repr(value)) * 100
-        for form in _number_forms(float(percent)):
+        percent = (value if isinstance(value, Decimal) else Decimal(repr(value))) * 100
+        for form in _number_forms(percent):
             if re.search(
                 r"(?<![\w.,])"
                 + re.escape(form)
@@ -1656,7 +1823,7 @@ def find_source_statement_issues(
         imports=[str(item) for item in imports] if isinstance(imports, list) else (),
         unit_text=(source_texts or {}).get(unit) if unit else None,
     )
-    constants: dict[str, float] = {}
+    constants: dict[str, Decimal] = {}
     for rule in rules:
         if (
             isinstance(rule, Mapping)
@@ -1664,14 +1831,11 @@ def find_source_statement_issues(
             and rule.get("name")
         ):
             formulas = _rule_formulas(rule)
-            values = {
-                _literal_number(sc._parse_formula_expression(formula))
-                for _, formula in formulas
-            }
+            values = {_literal_number(formula_tree(formula)) for _, formula in formulas}
             constants[str(rule["name"])] = (
                 values.pop()
                 if len(values) == 1 and None not in values
-                else float("nan")
+                else Decimal("NaN")
             )
     formulas_by_name = {
         str(rule.get("name")): " ".join(formula for _, formula in _rule_formulas(rule))

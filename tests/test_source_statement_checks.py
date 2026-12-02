@@ -6,7 +6,6 @@ unstated`` and ``proof:operator-support/default-unstated`` with their modes.
 
 from __future__ import annotations
 
-import ast
 import inspect
 import json
 import subprocess
@@ -384,7 +383,6 @@ def test_floor_constructs_table(formula, excerpt, construct, flagged):
     [
         "a + b",
         "floor(a * 0.2)",
-        "max(a)",
         "if c: a else: b",
     ],
 )
@@ -1312,6 +1310,9 @@ NOT_RECOGNIZED_FORMS = [
     "table[(x + max(x, -x)) / 2]",
     "max(x, -x)",
     "max(x, 0 - x)",
+    # Review r10: a call of another arity is discovered and marked.
+    "max(x)",
+    "min(x)",
     "table[max(x, -x)]",
     # Chains, matches on comparisons, other one-sided returns.
     "if n > 8:\n  8\nelif n < 1:\n  1\nelse:\n  n",
@@ -1423,32 +1424,129 @@ def test_a_conditional_table_clamp_is_an_index_clamp():
 
 
 # --------------------------------------------------------------------------
-# Completeness: an exhaustive small grammar. For every generated formula:
-# no crash, no node with two findings, and every bound-like node has exactly
-# one finding (a recognized class or FORM NOT RECOGNIZED). The trigger is
-# re-implemented here as an independent oracle. No Hypothesis: the
-# enumeration is fixed and samples nothing from module constants.
+# Completeness: an exhaustive small grammar with its own tiny syntax tree.
+# The oracle counts bound-like nodes on that tree; it shares no helper with
+# the implementation (no formula_parts, no formula_tree, no _bound_like).
+# For every generated formula: no error, no node with two findings, and as
+# many findings as bound-like nodes. No Hypothesis: a fixed enumeration.
 # --------------------------------------------------------------------------
 
+
+class _G:
+    """A node of the test grammar: ``kind`` and ``parts``."""
+
+    def __init__(self, kind, *parts):
+        self.kind, self.parts = kind, parts
+
+    def text(self):
+        k, p = self.kind, self.parts
+        if k == "leaf":
+            return p[0]
+        if k == "cmp":
+            return f"{p[0].text()} {p[1]} {p[2].text()}"
+        if k == "not":
+            return f"not ({p[0].text()})"
+        if k in ("and", "or"):
+            return f"{p[0].text()} {k} {p[1].text()}"
+        if k == "if":
+            return f"(if {p[0].text()}: {p[1].text()} else: {p[2].text()})"
+        if k == "call":
+            return f"{p[0]}({', '.join(arg.text() for arg in p[1:])})"
+        if k == "sub":
+            return f"{p[0]}[{p[1].text()}]"
+        if k == "add":
+            return f"y + {p[0].text()}"
+        raise AssertionError(k)
+
+    def walk(self):
+        yield self
+        for part in self.parts:
+            if isinstance(part, _G):
+                yield from part.walk()
+
+
+def _g_sides(selector):
+    return {
+        side.text()
+        for node in selector.walk()
+        if node.kind == "cmp"
+        for side in (node.parts[0], node.parts[2])
+    }
+
+
+def _g_expected(tree):
+    """Bound-like nodes: every min/max call; every conditional with an arm
+    (that is not itself a conditional) equal to a comparison side anywhere
+    in its selector."""
+    count = 0
+    for node in tree.walk():
+        if node.kind == "call":
+            count += 1
+        elif node.kind == "if":
+            sides = _g_sides(node.parts[0])
+            count += any(
+                arm.kind != "if" and arm.text() in sides for arm in node.parts[1:]
+            )
+    return count
+
+
+_X, _E, _Y = _G("leaf", "x"), _G("leaf", "e"), _G("leaf", "y")
+_C = _G("leaf", "0.123456789012345678")
+_C2 = _G("leaf", "0.123456789012345679")
+_FIVE = _G("leaf", "500")
+_G_ARMS = (_X, _FIVE, _C, _C2, _G("leaf", "x + 1"), _Y)
 _G_SELECTORS = (
-    "x > 500",
-    "x < 500",
-    "x >= 500",
-    "500 > x",
-    "not (x > 500)",
-    "x < 500 and e",
-    "e or x >= 500",
-    "(x <= 500)",
-    "e",
+    _G("cmp", _X, ">", _FIVE),
+    _G("cmp", _X, "<", _C),
+    _G("cmp", _FIVE, ">=", _X),
+    _G("not", _G("cmp", _X, ">", _FIVE)),
+    _G("and", _G("cmp", _X, "<", _FIVE), _E),
+    _G("or", _E, _G("cmp", _X, ">=", _C)),
+    # A nested conditional in selector position (review r10 item 1).
+    _G("if", _G("cmp", _X, ">", _FIVE), _G("leaf", "true"), _E),
+    _E,
 )
-_G_MATCH_SELECTORS = ("x > 500", "x < 500", "not (x > 500)", "e")
-_G_ARMS = ("x", "500", "x + 1", "y", "0")
 _G_WRAPPERS = (
-    "T[({})]",
-    "y + ({})",
-    "(if e: ({}) else: m)",
-    "U[T[({})]]",
+    lambda f: _G("sub", "T", f),
+    lambda f: _G("add", f),
+    lambda f: _G("if", _E, f, _G("leaf", "m")),
+    lambda f: _G("sub", "U", _G("sub", "T", f)),
 )
+
+
+def _g_bases():
+    for selector in _G_SELECTORS:
+        for a in _G_ARMS:
+            for b in _G_ARMS:
+                yield _G("if", selector, a, b)
+    for function in ("min", "max"):
+        for a in _G_ARMS:
+            yield _G("call", function, a)  # one argument (review r10 item 2)
+            for b in _G_ARMS:
+                yield _G("call", function, a, b)
+        yield _G("call", function, _X, _FIVE, _C)  # three arguments
+
+
+def _g_formulas(depth):
+    layer = list(_g_bases())
+    formulas = list(layer)
+    for _ in range(depth):
+        layer = [wrap(tree) for tree in layer for wrap in _G_WRAPPERS]
+        formulas += layer
+    return formulas
+
+
+def _assert_findings(text, expected):
+    constructs = S.floor_constructs(S.formula_parts(text), {})
+    origins = [c.origin for c in constructs]
+    assert len(origins) == len(set(origins)), text
+    assert len(constructs) == expected, (text, [c.kind for c in constructs])
+    for construct in constructs:
+        assert construct.kind in _RECOGNIZED_CLASSES | {_FNR}, text
+        assert "__axiom" not in construct.text, text
+    S.default_constructs(S.formula_parts(text))  # no error
+
+
 _RECOGNIZED_CLASSES = {
     "zero-floor",
     "constant-cap",
@@ -1461,82 +1559,37 @@ _RECOGNIZED_CLASSES = {
 _FNR = "bound-form-not-recognized"
 
 
-def _grammar_bases():
-    for selector in _G_SELECTORS:
-        for a in _G_ARMS:
-            for b in _G_ARMS:
-                yield f"if {selector}: {a} else: {b}"
-    for selector in _G_MATCH_SELECTORS:
-        for a in _G_ARMS:
-            for b in _G_ARMS:
-                yield f"match {selector}:\n  true => {a}\n  _ => {b}"
-    for function in ("min", "max"):
-        for a in _G_ARMS:
-            for b in _G_ARMS:
-                yield f"{function}({a}, {b})"
-
-
-def _grammar(depth):
-    bases = list(_grammar_bases())
-    formulas = list(bases)
-    layer = bases
-    for _ in range(depth):
-        layer = [w.format(f) for f in layer for w in _G_WRAPPERS if "\n" not in f]
-        formulas += layer
-    return formulas
-
-
-def _oracle_units(parts):
-    """Bound-like units, computed without the module's classifier."""
-    units = set()
-    for i, expression in enumerate(parts.expressions):
-        for position, node in enumerate(ast.walk(expression)):
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Name)
-                and node.func.id in {"min", "max"}
-                and len(node.args) >= 2
-            ):
-                units.add(f"e{i}:{position}")
-    for i, node in enumerate(parts.branches):
-        sides = set()
-        for selector in node.selectors:
-            try:
-                tree = ast.parse(selector.strip(), mode="eval")
-            except SyntaxError:
-                continue
-            for inner in ast.walk(tree):
-                if isinstance(inner, ast.Compare):
-                    sides.update(
-                        ast.dump(side) for side in [inner.left, *inner.comparators]
-                    )
-        for choice in node.choices:
-            try:
-                value = ast.parse(choice.strip(), mode="eval").body
-            except SyntaxError:
-                continue
-            if ast.dump(value) in sides:
-                units.add(f"b{i}")
-    return units
-
-
-def _assert_complete(formula):
-    parts = S.formula_parts(formula)
-    constructs = S.floor_constructs(parts, {})
-    origins = [c.origin for c in constructs]
-    assert len(origins) == len(set(origins)), formula
-    assert set(origins) == _oracle_units(parts), (formula, origins)
-    for construct in constructs:
-        assert construct.kind in _RECOGNIZED_CLASSES | {_FNR}, formula
-        assert "__axiom_branch" not in construct.text, formula
-    S.default_constructs(parts)  # no crash
-
-
 def test_every_bound_like_node_of_a_small_grammar_gets_exactly_one_finding():
-    formulas = _grammar(depth=2)
-    assert len(formulas) > 5000
-    for formula in formulas:
-        _assert_complete(formula)
+    trees = _g_formulas(depth=2)
+    assert len(trees) > 5000
+    for tree in trees:
+        _assert_findings(tree.text(), _g_expected(tree))
+
+
+def test_decimal_bounds_are_exact():
+    # Review r10 item 3.
+    exact = "The amount shall not exceed 0.123456789012345678."
+    rounded = "The amount shall not exceed 0.12345678901234568."
+    formula = "min(amount, 0.123456789012345678)"
+    assert FLOOR not in _checks(_module(formula, [_atom(exact)]), _texts_with(exact))
+    assert FLOOR in _checks(_module(formula, [_atom(rounded)]), _texts_with(rounded))
+    # Arms that differ in the 18th digit are not the comparison's operands.
+    kinds = [
+        c.kind
+        for c in S.floor_constructs(
+            S.formula_parts(
+                "if amount > 0.123456789012345678: 0.123456789012345679 else: amount"
+            ),
+            {},
+        )
+    ]
+    assert kinds == [_FNR]
+
+
+def test_a_nested_conditional_in_a_selector_is_found():
+    # Review r10 item 1.
+    text = "if (if income > 500: true else: eligible): 500 else: income"
+    assert [c.kind for c in S.floor_constructs(S.formula_parts(text), {})] == [_FNR]
 
 
 @pytest.mark.parametrize(
@@ -1551,7 +1604,7 @@ def test_every_bound_like_node_of_a_small_grammar_gets_exactly_one_finding():
     ],
 )
 def test_review_r9_inputs(formula, expected):
-    _assert_complete(formula)
+    _assert_findings(formula, len(expected))
     assert [
         c.kind for c in S.floor_constructs(S.formula_parts(formula), {})
     ] == expected
