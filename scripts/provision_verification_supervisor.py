@@ -2194,11 +2194,14 @@ _MAX_ENGINE_RECEIPT_BYTES = 64 * 1024
 
 
 def _read_regular_file(path: Path, *, max_bytes: int, label: str) -> bytes:
-    """Bytes of one regular file opened without following a symlink, bounded."""
+    """Bytes of one regular file, bounded, without blocking or following a link.
 
-    flags = os.O_RDONLY
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
+    Opened ``O_NONBLOCK | O_NOFOLLOW``, so a FIFO or a device cannot block
+    the provision before the descriptor is checked; anything but a regular
+    file refuses before a byte is read.
+    """
+
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
         descriptor = os.open(path, flags)
     except OSError as exc:
@@ -2215,18 +2218,15 @@ def _read_regular_file(path: Path, *, max_bytes: int, label: str) -> bytes:
     return raw
 
 
-def _install_program_rules_engine(
-    destination: Path, binary: Path, commit: str
-) -> dict[str, str]:
-    """Install the program engine (``axiom_artifact_rules_engine_ref``) root-owned.
+def _verify_program_rules_engine(binary: Path, commit: str) -> tuple[bytes, str]:
+    """The program engine's bytes and sha256, verified before anything is staged.
 
-    The program engine compiles the composed programs that rulespec-us
-    publishes; the validation engine cannot compile all of them (see
-    ``docs/reviewed-replacement-cross-jurisdiction.md``, "Engines"). The
-    binary must carry the ``engine-bind`` receipt that names ``commit`` and
-    the binary's exact sha256. Its bytes are copied (never linked) into
-    ``<destination>/program-rules-engine/`` and the copy is hashed again, so
-    the attestation names exactly the bytes that will execute.
+    The program engine (``axiom_artifact_rules_engine_ref``) compiles the
+    composed programs that rulespec-us publishes; the validation engine cannot
+    compile all of them (see ``docs/reviewed-replacement-cross-jurisdiction.md``,
+    "Engines"). The binary must carry the ``engine-bind`` receipt that names
+    ``commit`` and the binary's exact sha256. The bytes read here are the bytes
+    installed later: the source path is not read again.
     """
 
     if re.fullmatch(r"[0-9a-f]{40}", commit) is None:
@@ -2258,27 +2258,47 @@ def _install_program_rules_engine(
             "refusing to provision: the program engine receipt does not bind "
             "this commit and these binary bytes"
         )
-    directory = destination / PROGRAM_RULES_ENGINE_DIRECTORY
+    return raw, digest
+
+
+def _install_program_rules_engine(
+    runtime: Path, raw: bytes, digest: str, commit: str
+) -> dict[str, str]:
+    """Install verified engine bytes inside the protected runtime tree.
+
+    ``<runtime>/program-rules-engine/axiom-rules-engine``: the runtime prefix
+    is the tree the signing supervisor validates at every start
+    (``validateTrustedTree``: root ownership of every entry and ancestor, no
+    group or other write, no setuid, setgid or sticky bit, no writable ACL,
+    no symlink, no special file), so the engine needs no second trust policy.
+    The copy is hashed again; any failure removes the new directory.
+    """
+
+    directory = runtime / PROGRAM_RULES_ENGINE_DIRECTORY
     if directory.exists() or directory.is_symlink():
         raise SystemExit(f"refusing to provision: {directory} already exists")
     directory.mkdir(mode=0o755)
-    installed = directory / PROGRAM_RULES_ENGINE_BINARY
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    descriptor = os.open(installed, flags, 0o555)
-    with os.fdopen(descriptor, "wb") as stream:
-        stream.write(raw)
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.chmod(installed, 0o555)
-    copied = _read_regular_file(
-        installed,
-        max_bytes=_MAX_PROGRAM_ENGINE_BYTES,
-        label="installed program engine",
-    )
-    if hashlib.sha256(copied).hexdigest() != digest:
-        raise SystemExit("refusing to provision: the installed program engine differs")
+    try:
+        installed = directory / PROGRAM_RULES_ENGINE_BINARY
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(installed, flags, 0o555)
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(installed, 0o555)
+        copied = _read_regular_file(
+            installed,
+            max_bytes=_MAX_PROGRAM_ENGINE_BYTES,
+            label="installed program engine",
+        )
+        if hashlib.sha256(copied).hexdigest() != digest:
+            raise SystemExit(
+                "refusing to provision: the installed program engine differs"
+            )
+    except BaseException:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise
     return {"commit": commit, "sha256": digest, "path": str(installed)}
 
 
@@ -2617,6 +2637,15 @@ def provision(
             "refusing to provision: a program engine is recorded only in the "
             "runtime attestation, which requires an attested encoder snapshot"
         )
+    # Every new input is verified before anything is staged, so a refused
+    # engine leaves no partial destination behind.
+    verified_program_engine = (
+        _verify_program_rules_engine(
+            program_rules_engine_binary, str(program_rules_engine_commit)
+        )
+        if program_rules_engine_binary is not None
+        else None
+    )
     if (
         any(arg is not None for arg in encoder_attestation_args)
         and not provision_encoder
@@ -2722,8 +2751,11 @@ def provision(
         program_rules_engine = None
         if program_rules_engine_binary is not None:
             assert program_rules_engine_commit is not None
+            assert verified_program_engine is not None
             program_rules_engine = _install_program_rules_engine(
-                destination, program_rules_engine_binary, program_rules_engine_commit
+                runtime,
+                *verified_program_engine,
+                str(program_rules_engine_commit),
             )
         trust = destination / "signing-trust-roots.json"
         trust.write_text(json.dumps(trust_payload, sort_keys=True) + "\n")
