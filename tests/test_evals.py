@@ -9385,6 +9385,8 @@ def test_wait_for_codex_process_rejects_completion_after_wall_timeout(
 
     assert exc_info.value.timeout == 5
     assert exc_info.value.timeout_reason == "wall"
+    # Activity was last seen at the start (t=100); the wall stop is at t=106.
+    assert exc_info.value.last_activity_age_seconds == 6
 
 
 def test_run_source_eval_does_not_retry_when_first_response_writes_rulespec(tmp_path):

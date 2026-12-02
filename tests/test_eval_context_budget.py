@@ -394,7 +394,8 @@ class TestWorkspaceBudget:
             by_kind.setdefault(item.kind, []).append(item)
         (interface,) = by_kind[cb.CONTEXT_INTERFACE_KIND]
         assert (
-            interface.workspace_path == "context/regulations/7-cfr/273/4.interface.txt"
+            interface.workspace_path
+            == "context-views/regulations/7-cfr/273/4.yaml/interface.txt"
         )
         assert interface.source_path == str(files["4"])
         assert interface.import_path == "us:regulations/7-cfr/273/4"
@@ -459,7 +460,7 @@ class TestWorkspaceBudget:
             "sha256:" + hashlib.sha256(files["4"].read_bytes()).hexdigest()
         )
         assert module["interface_path"] == (
-            "context/regulations/7-cfr/273/4.interface.txt"
+            "context-views/regulations/7-cfr/273/4.yaml/interface.txt"
         )
         test = withheld["context/regulations/7-cfr/273/4.test.yaml"]
         assert test["action"] == "dropped"
@@ -480,7 +481,7 @@ class TestWorkspaceBudget:
         assert (eval_root / "regulations/7-cfr/273/4.test.yaml").read_bytes() == (
             files["4.test"].read_bytes()
         )
-        assert not list(eval_root.rglob("*.interface.txt"))
+        assert not list(eval_root.rglob("interface.txt"))
         # The withheld store is outside the model's workspace.
         assert workspace.withheld_context_root is not None
         assert workspace.root not in workspace.withheld_context_root.parents
@@ -733,7 +734,7 @@ class TestReviewRoundOne:
         )
         (view,) = [i for i in visible if i.kind == cb.CONTEXT_INTERFACE_KIND]
         assert view.workspace_path == (
-            "context/regulations/7-cfr/273/4.interface-2.txt"
+            "context-views/regulations/7-cfr/273/4.yaml/interface.txt"
         )
         assert (root / other_rel).read_text() == "real file\n"
         assert record["withheld"][0]["interface_path"] == view.workspace_path
@@ -965,7 +966,7 @@ class TestReviewRoundTwo:
             source_text=SOURCE,
         )
         (view,) = [i for i in visible if i.kind == cb.CONTEXT_INTERFACE_KIND]
-        assert view.workspace_path == "context/statutes/1/foo.interface-2.txt"
+        assert view.workspace_path == "context-views/statutes/1/foo.yaml/interface.txt"
         assert (root / view.workspace_path).is_file()
         assert (root / child_rel).read_text() == child_source.read_text()
 
@@ -1052,3 +1053,112 @@ class TestReviewRoundThree:
         assert record["fixed_over_budget"] is True
         assert record["withheld"] == []
         assert (root / rel).read_text() == source.read_text()
+
+
+class TestReviewRoundFour:
+    def test_view_cannot_collide_with_a_case_variant_of_a_real_file(
+        self, part_tree, tmp_path
+    ):
+        """Oversized 4.yaml with an explicit 4.INTERFACE.txt (review case)."""
+        root, files = part_tree
+        part = root / "regulations" / "7-cfr" / "273"
+        other = _write(part / "4.INTERFACE.txt", "real file\n")
+        workspace = evals.prepare_eval_workspace(
+            citation=UNIT,
+            runner=evals.parse_runner_spec("codex:gpt-5.5"),
+            output_root=tmp_path / "out",
+            source_text=SOURCE,
+            axiom_rules_path=root,
+            mode="repo-augmented",
+            extra_context_paths=[other],
+        )
+        (view,) = [
+            i for i in workspace.context_files if i.kind == cb.CONTEXT_INTERFACE_KIND
+        ]
+        assert view.workspace_path.startswith("context-views/")
+        explicit = [i for i in workspace.context_files if i.source_path == str(other)]
+        assert explicit and all(
+            (workspace.root / i.workspace_path).read_text() == "real file\n"
+            for i in explicit
+        )
+        eval_root = tmp_path / "eval-root"
+        eval_root.mkdir()
+        evals._hydrate_eval_root(eval_root, workspace)
+        hydrated = {
+            path.relative_to(eval_root).as_posix(): path.read_bytes()
+            for path in eval_root.rglob("*")
+            if path.is_file()
+        }
+        assert hydrated["regulations/7-cfr/273/4.yaml"] == files["4"].read_bytes()
+        assert not any(b"ABRIDGED INTERFACE VIEW" in data for data in hydrated.values())
+
+    def test_no_context_file_is_ever_written_under_the_view_root(self, part_tree):
+        root, _files = part_tree
+        assert not (root / evals._CONTEXT_VIEW_ROOT).exists()
+        assert evals._context_interface_view_path("context/a/b.yaml").parts[0] == (
+            evals._CONTEXT_VIEW_ROOT
+        )
+
+    @pytest.mark.parametrize(
+        "case", ["cold", "augmented", "findings", "provision", "amendment-free"]
+    )
+    def test_every_workspace_input_is_accounted(self, part_tree, tmp_path, case):
+        """A new workspace input that is not listed makes this test fail."""
+        root, _files = part_tree
+        findings = _write(root / "findings.txt", "f" * 1_000 + "\n")
+        workspace = evals.prepare_eval_workspace(
+            citation=UNIT,
+            runner=evals.parse_runner_spec("codex:gpt-5.5"),
+            output_root=tmp_path / "out",
+            source_text=SOURCE + " An amount of $25 applies.",
+            axiom_rules_path=root,
+            mode="cold" if case == "cold" else "repo-augmented",
+            source_metadata_payload={
+                "source_attestation": {"requested_corpus_citation_path": UNIT}
+            },
+            provision_metadata=(
+                {"note": "x" * 600} if case in {"provision", "findings"} else None
+            ),
+            extra_context_paths=[],
+            review_findings_paths=[findings] if case == "findings" else None,
+        )
+        on_disk = {
+            path.relative_to(workspace.root).as_posix(): len(
+                path.read_bytes().decode("utf-8")
+            )
+            for path in workspace.root.rglob("*")
+            if path.is_file() and path.name != "context-manifest.json"
+        }
+        accounted = {path: chars for path, chars, _role in workspace.input_accounting}
+        # Exact: no tolerance.
+        assert accounted == on_disk
+        assert sum(accounted.values()) == sum(on_disk.values())
+
+    def test_provision_metadata_takes_its_share_first(self, part_tree, tmp_path):
+        """Review case: 239,000 findings + 6,001 provision metadata + a sibling."""
+        root, files = part_tree
+        files["4"].unlink()
+        files["4.test"].unlink()
+        findings = _write(root / "findings.txt", "f" * 238_999 + "\n")
+        workspace = evals.prepare_eval_workspace(
+            citation=UNIT,
+            runner=evals.parse_runner_spec("codex:gpt-5.5"),
+            output_root=tmp_path / "out",
+            source_text="Nothing cited.",
+            axiom_rules_path=root,
+            mode="repo-augmented",
+            provision_metadata={"note": "x" * 6000},
+            extra_context_paths=[],
+            review_findings_paths=[findings],
+        )
+        record = json.loads(workspace.manifest_file.read_text())["context_budget"]
+        provision = (workspace.root / "provision-metadata.txt").read_text()
+        assert record["required_input_chars"] == 239_000 + len(provision)
+        assert record["required_input_files"] == 2
+        assert record["required_inputs_over_budget"] is True
+        assert record["kept_files"] == 0
+        assert all(
+            i.kind != "implementation_precedent" for i in workspace.context_files
+        )
+        roles = {path: role for path, _chars, role in workspace.input_accounting}
+        assert roles["provision-metadata.txt"] == "required"

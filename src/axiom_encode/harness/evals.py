@@ -24,7 +24,7 @@ from collections import Counter, defaultdict
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from statistics import mean
 from typing import Any, Callable, Iterable, Iterator, Literal, Mapping, Sequence
 
@@ -1246,6 +1246,10 @@ class EvalWorkspace:
     # every import the selectors chose.
     withheld_context_root: Path | None = None
     withheld_context_files: list[EvalContextFile] = field(default_factory=list)
+    # Every input file written into the workspace for the model, measured:
+    # (workspace path, characters, role); see
+    # `_eval_workspace_input_accounting`.
+    input_accounting: tuple[tuple[str, int, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -7236,6 +7240,12 @@ def prepare_eval_workspace(
     source_text_file = workspace_root / "source.txt"
     generation_input = source_text.replace("\r\n", "\n").replace("\r", "\n")
     source_text_file.write_text(generation_input)
+    # Every file this function writes for the model, with its role: one list
+    # that the context budget and `EvalWorkspace.input_accounting` both read
+    # (`_eval_workspace_input_accounting`). Context files are added after
+    # the budget; `context-manifest.json` is bookkeeping (it repeats inputs
+    # listed here) and is written last.
+    workspace_inputs: list[tuple[str, str]] = [("source.txt", "source")]
     generation_input_bytes = source_text_file.read_bytes()
     source_metadata = dict(source_metadata_payload or {})
     forbidden_identity_fields = {
@@ -7263,6 +7273,7 @@ def prepare_eval_workspace(
         source_metadata_file.write_text(
             json.dumps(source_metadata, indent=2, sort_keys=True) + "\n"
         )
+        workspace_inputs.append(("source-metadata.json", "required"))
 
     provision_metadata_file: Path | None = None
     rendered_context = _render_injected_context(
@@ -7272,6 +7283,7 @@ def prepare_eval_workspace(
     if provision_metadata_text:
         provision_metadata_file = workspace_root / "provision-metadata.txt"
         provision_metadata_file.write_text(provision_metadata_text + "\n")
+        workspace_inputs.append(("provision-metadata.txt", "required"))
 
     review_findings_files: list[EvalContextFile] = []
     review_findings_evidence: list[dict[str, object]] = []
@@ -7518,6 +7530,9 @@ def prepare_eval_workspace(
                     len(context_files) - 1
                 )
 
+    workspace_inputs.extend(
+        (item.workspace_path, "required") for item in review_findings_files
+    )
     withheld_context_root = workspace_root.parent / "withheld-context"
     context_files, withheld_context_files, context_budget_record = (
         _enforce_eval_context_budget(
@@ -7530,9 +7545,15 @@ def prepare_eval_workspace(
             # Review findings and producer guidance are required inputs: the
             # model must read them, so they take their share first.
             required_input_chars=sum(
-                len(str(item["content"])) for item in review_findings_evidence
+                chars
+                for _path, chars, role in _eval_workspace_input_accounting(
+                    workspace_root, workspace_inputs
+                )
+                if role == "required"
             ),
-            required_input_files=len(review_findings_evidence),
+            required_input_files=sum(
+                1 for _path, role in workspace_inputs if role == "required"
+            ),
         )
     )
 
@@ -7578,6 +7599,11 @@ def prepare_eval_workspace(
     if context_budget_record is not None:
         manifest_payload["context_budget"] = context_budget_record
     manifest_file.write_text(json.dumps(manifest_payload, indent=2, sort_keys=True))
+    seen_context_paths: set[str] = set()
+    for item in context_files:
+        if item.workspace_path not in seen_context_paths:
+            seen_context_paths.add(item.workspace_path)
+            workspace_inputs.append((item.workspace_path, "context"))
 
     return EvalWorkspace(
         root=workspace_root,
@@ -7597,6 +7623,29 @@ def prepare_eval_workspace(
             withheld_context_root if withheld_context_files else None
         ),
         withheld_context_files=withheld_context_files,
+        input_accounting=_eval_workspace_input_accounting(
+            workspace_root, workspace_inputs
+        ),
+    )
+
+
+def _eval_workspace_input_accounting(
+    workspace_root: Path, workspace_inputs: Sequence[tuple[str, str]]
+) -> tuple[tuple[str, int, str], ...]:
+    """Measure each listed workspace input: (path, characters, role).
+
+    Roles: `source` (the unit's text; not part of the context budget, which
+    bounds what is added to it), `required` (source metadata, provision
+    metadata, review findings, producer guidance: never withheld, taken from
+    the budget first) and `context` (files the budget planned).
+    """
+    return tuple(
+        (
+            path,
+            len((workspace_root / path).read_bytes().decode("utf-8", errors="replace")),
+            role,
+        )
+        for path, role in workspace_inputs
     )
 
 
@@ -8400,6 +8449,24 @@ def _expanded_context_priority(
     return selector_priorities.get(resolved, ContextPriority.OTHER), None
 
 
+# Interface views live in their own tree, which only the budget writes: the
+# view of `context/<path>.yaml` is `context-views/<path>.yaml/interface.txt`.
+# No other workspace input is written under `context-views/`, and the view
+# tree mirrors the context tree with each module file turned into a
+# directory, so a view path cannot equal, or be equivalent on a case- or
+# Unicode-insensitive filesystem to, any file or directory of the workspace
+# or any other view: two views collide only if their modules' paths do,
+# and the filesystem already holds those modules apart.
+_CONTEXT_VIEW_ROOT = "context-views"
+_CONTEXT_VIEW_FILE_NAME = "interface.txt"
+
+
+def _context_interface_view_path(workspace_path: str) -> Path:
+    """Return the workspace path of the interface view of one context module."""
+    relative = PurePosixPath(workspace_path).relative_to("context")
+    return Path(_CONTEXT_VIEW_ROOT, *relative.parts, _CONTEXT_VIEW_FILE_NAME)
+
+
 def _cited_paragraph_paths_by_section(
     citation: str, source_text: str
 ) -> dict[tuple[str, str, str], tuple[tuple[str, ...], ...]]:
@@ -8449,9 +8516,9 @@ def _enforce_eval_context_budget(
     A withheld file is moved out of the model's workspace to the same
     relative path under ``withheld_root``; `_hydrate_eval_root` still copies
     its real bytes into the eval root, so imports and proof hashes resolve to
-    the real module. An interface view is written where the module was, as
-    `<module>.interface.txt` (or `<module>.interface-N.txt` when that path is
-    taken by another file), with kind `implementation_interface`, the real
+    the real module. An interface view is written to its own tree
+    (`_context_interface_view_path`), with kind `implementation_interface`,
+    the real
     `source_path` and the real import path, so the prompt lists the hash of
     the real module.
 
@@ -8502,6 +8569,7 @@ def _enforce_eval_context_budget(
         if (
             item.import_path is not None
             and full_hash is not None
+            and item.workspace_path.startswith("context/")
             and item.workspace_path.endswith(RULESPEC_FILE_SUFFIX)
             and not item.workspace_path.endswith(RULESPEC_TEST_FILE_SUFFIX)
         ):
@@ -8557,24 +8625,6 @@ def _enforce_eval_context_budget(
     ):
         return context_files, [], None
 
-    taken_paths = {item.workspace_path for item in context_files}
-    # Files and directories: a view must not land on either.
-    taken_paths.update(
-        path.relative_to(workspace_root).as_posix()
-        for path in workspace_root.rglob("*")
-    )
-
-    def interface_path_for(workspace_path: str) -> Path:
-        stem = Path(workspace_path).with_suffix("")
-        counter = 1
-        while True:
-            suffix = ".interface.txt" if counter == 1 else f".interface-{counter}.txt"
-            candidate = stem.with_name(stem.name + suffix)
-            if candidate.as_posix() not in taken_paths:
-                taken_paths.add(candidate.as_posix())
-                return candidate
-            counter += 1
-
     visible: list[EvalContextFile] = []
     withheld: list[EvalContextFile] = []
     withheld_records: list[dict[str, object]] = []
@@ -8608,7 +8658,7 @@ def _enforce_eval_context_budget(
         if decision.action == "interface":
             rendered = interfaces[entry_index]
             assert rendered is not None
-            interface_relative = interface_path_for(item.workspace_path)
+            interface_relative = _context_interface_view_path(item.workspace_path)
             interface_writes.append((workspace_root / interface_relative, rendered))
             record["interface_path"] = str(interface_relative)
             record["interface_chars"] = len(rendered)
