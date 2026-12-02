@@ -865,60 +865,6 @@ def test_negation_window_is_bounded_to_its_clause():
     )
 
 
-@pytest.mark.parametrize(
-    ("name", "dtype", "formula", "demanded"),
-    [
-        ("taxable_income", "Money", "max(0, a - b)", True),
-        ("state_taxable_income", "Money", "max(0, a - b)", True),
-        (
-            "snap_benefit_amount",
-            "Money",
-            "max(0, maximum_allotment - net_income * 0.3)",
-            True,
-        ),
-        # Review r2 item 2: the validator accepts `allowance = balance`.
-        ("allowance", "Money", "max(0, balance)", False),
-        ("household_size", "Integer", "max(0, a - b)", False),
-        ("snap_benefit_flag", "Judgment", "max(0, a - b)", False),
-    ],
-)
-@pytest.mark.parametrize("convention_mode", ["refuse", "report", "off"])
-def test_floors_a_validator_demands_are_reported_never_refused(
-    monkeypatch, name, dtype, formula, demanded, convention_mode
-):
-    # A floor is demanded only while the convention floor check that asks for
-    # it refuses; those checks ship in "report" (owner decision 2026-12-01),
-    # so by default no floor is demanded.
-    for mode_name in (
-        "NONNEGATIVE_FLOOR_TAXABLE_INCOME_MODE",
-        "NONNEGATIVE_FLOOR_AMOUNT_REDUCTION_MODE",
-        "NONNEGATIVE_FLOOR_INCOME_BASE_MODE",
-    ):
-        monkeypatch.setattr(validator_pipeline, mode_name, convention_mode)
-    demanded = demanded and convention_mode == "refuse"
-    payload = _module(formula, [_atom(STATED)], name=name)
-    payload["rules"][0]["dtype"] = dtype
-    findings = [
-        i
-        for i in S.find_source_statement_issues(payload, source_texts=TEXTS)
-        if i.check == FLOOR
-    ]
-    assert len(findings) == 1
-    assert (findings[0].subject.field == S.DEMANDED_FLOOR_FIELD) is demanded
-    monkeypatch.setattr(S, "FLOOR_UNSTATED_MODE", "refuse")
-    refused, reported = S.partition_source_statement_issues(findings)
-    assert (len(refused), len(reported)) == ((0, 1) if demanded else (1, 0))
-
-
-def test_no_floor_is_demanded_while_the_convention_checks_only_report():
-    assert validator_pipeline.NONNEGATIVE_FLOOR_TAXABLE_INCOME_MODE == "report"
-    rule = {"name": "taxable_income", "kind": "derived", "dtype": "Money"}
-    assert S.demanded_floors(rule, "max(0, a - b)") == frozenset()
-    rule = {"name": "snap_benefit_amount", "kind": "derived", "dtype": "Money"}
-    formula = "max(0, maximum_allotment - net_income * 0.3)"
-    assert S.demanded_floors(rule, formula) == frozenset()
-
-
 def test_the_report_is_bounded_by_count_and_bytes():
     # Review r1 item 1: 300 rules x 100 floors produced 30,000 reports
     # (34,989,090 bytes) and broke the 32 MiB verdict limit.
@@ -993,21 +939,6 @@ def test_each_joined_fragment_needs_four_words_or_a_number():
     )
     assert S.excerpt_is_long_enough("The allowance is $50; payable monthly.")
     assert S.excerpt_is_long_enough("one $209 ... two $223")
-
-
-def test_only_the_outer_taxable_income_floor_is_demanded(monkeypatch):
-    monkeypatch.setattr(
-        validator_pipeline, "NONNEGATIVE_FLOOR_TAXABLE_INCOME_MODE", "refuse"
-    )
-    payload = _module(
-        "max(0, income + max(0, deduction))", [_atom(STATED)], name="taxable_income"
-    )
-    fields = sorted(
-        str(i.subject.field)
-        for i in S.find_source_statement_issues(payload, source_texts=TEXTS)
-        if i.check == FLOOR
-    )
-    assert fields == ["None", S.DEMANDED_FLOOR_FIELD]
 
 
 def test_every_branch_default_is_examined():
@@ -1212,3 +1143,105 @@ def test_reports_carry_a_reviewer_question():
 def test_a_zero_numerator_folds_inside_a_conditional_bound():
     parts = S.formula_parts("if x < 0: 0 / x else: x")
     assert [c.kind for c in S.floor_constructs(parts, {})] == ["zero-floor"]
+
+
+def test_an_unresolved_unit_is_reported_as_unavailable_not_as_a_mismatch():
+    # Review r3: CA 63-301/92 quotes its row exactly, but the row cannot be
+    # resolved; that is not a nonverbatim quotation.
+    findings = S.find_source_statement_issues(
+        _module("a + b", [_atom(STATED)]), source_texts={UNIT: None}
+    )
+    (issue,) = findings
+    assert "source unavailable" in issue.found
+    assert "not verbatim" not in issue.found
+    findings = S.find_source_statement_issues(
+        _module("a + b", [_atom("Add the net income of all members.")]),
+        source_texts=TEXTS,
+    )
+    assert "not verbatim" in findings[0].found
+    assert "source unavailable" not in findings[0].found
+
+
+@pytest.mark.parametrize(
+    ("name", "dtype", "in_scope"),
+    [
+        ("taxable_income", "Money", True),
+        ("snap_benefit_amount", "Money", True),
+        ("allowance", "Money", True),
+        ("household_size", "Integer", False),
+        ("snap_benefit_flag", "Judgment", False),
+    ],
+)
+def test_no_floor_is_exempt_and_scope_adds_only_a_sentence(
+    monkeypatch, name, dtype, in_scope
+):
+    payload = _module("max(0, a - b)", [_atom(STATED)], name=name)
+    payload["rules"][0]["dtype"] = dtype
+    (finding,) = [
+        i
+        for i in S.find_source_statement_issues(payload, source_texts=TEXTS)
+        if i.check == FLOOR
+    ]
+    assert finding.subject.field is None
+    assert ("convention:nonnegative-floor/*" in str(finding)) is in_scope
+    assert "validator demands" not in str(finding)
+    monkeypatch.setattr(S, "FLOOR_UNSTATED_MODE", "refuse")
+    refused, reported = S.partition_source_statement_issues([finding])
+    assert (len(refused), len(reported)) == (1, 0)
+
+
+@pytest.mark.parametrize(
+    ("formula", "expected"),
+    [
+        # Review r5: report the formula's own text, never a placeholder.
+        (
+            "max(0, earned_income + (if eligible: bonus else: 0))",
+            "max(0, earned_income + (if eligible: bonus else: 0))",
+        ),
+        (
+            "min(max(0, earned_income), (if eligible: cap else: 0))",
+            "min(max(0, earned_income), (if eligible: cap else: 0))",
+        ),
+    ],
+)
+def test_reported_constructs_never_show_the_branch_placeholder(formula, expected):
+    payload = _module(formula, [_atom(STATED)], name="taxable_income")
+    found = [
+        i.found
+        for i in S.find_source_statement_issues(payload, source_texts=TEXTS)
+        if i.check == FLOOR
+    ]
+    assert expected in found
+    assert not any("__axiom_branch" in text for text in found)
+
+
+@pytest.mark.parametrize("convention_mode", ["report", "off", "refuse"])
+def test_the_scope_sentence_follows_the_convention_floor_modes(
+    monkeypatch, convention_mode
+):
+    # The convention floor checks ship in "report": they do not ask for the
+    # floor, so the sentence must not say they may.
+    for mode_name in (
+        "NONNEGATIVE_FLOOR_TAXABLE_INCOME_MODE",
+        "NONNEGATIVE_FLOOR_AMOUNT_REDUCTION_MODE",
+        "NONNEGATIVE_FLOOR_INCOME_BASE_MODE",
+    ):
+        monkeypatch.setattr(validator_pipeline, mode_name, convention_mode)
+    payload = _module("max(0, a - b)", [_atom(STATED)], name="taxable_income")
+    (finding,) = [
+        i
+        for i in S.find_source_statement_issues(payload, source_texts=TEXTS)
+        if i.check == FLOOR
+    ]
+    asks = "may currently ask for this floor" in str(finding)
+    assert asks is (convention_mode == "refuse")
+    assert ("it reports and does not support the floor" in str(finding)) is not asks
+
+
+def test_the_convention_floor_checks_ship_in_report():
+    for mode_name in (
+        "NONNEGATIVE_FLOOR_TAXABLE_INCOME_MODE",
+        "NONNEGATIVE_FLOOR_AMOUNT_REDUCTION_MODE",
+        "NONNEGATIVE_FLOOR_INCOME_BASE_MODE",
+    ):
+        assert getattr(validator_pipeline, mode_name) == "report"
