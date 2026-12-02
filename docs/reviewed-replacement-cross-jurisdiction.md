@@ -1,15 +1,18 @@
 # Reviewed replacement across jurisdictions (design and measurement)
 
-Status: **design only. Not built.** The measurement below shows that the
-signing runtime cannot execute the programs that read the federal SNAP
-sections today. Section 12 names what is missing and the smallest change
+Status: **built and switched off** (`reviewed_replacement_universe`, the
+writer, the receipt field and the guard; the section split of section 11 is
+design only). No replacement can be admitted until the program engine is
+bound in the signing runtime (section 13.6). The measurement below shows
+that the signing runtime cannot execute the programs that read the federal
+SNAP sections today. Section 12 names what is missing and the smallest change
 that supplies it. Section 13 explains why the served programs execute on
 the validation engine although it cannot compile them, and recommends an
 engine plan. Nothing in this document turns anything on.
 
 This document extends "Slices 3–4" of
-[local-reviewed-replacements.md](local-reviewed-replacements.md). Read the
-seven rules of "Admissible shape (first version, fail closed)" there first.
+[local-reviewed-replacements.md](local-reviewed-replacements.md), whose
+first-version resolver this design replaced.
 
 ## 1. The decision and the problem
 
@@ -153,33 +156,41 @@ a safety input: every unit is validated whether it is listed or not.
 
 ## 5. What the receipt binds
 
-One new signed field of the `reviewed_replacement` binding,
-`cross_jurisdiction` (only when the new switch is on):
+The `reviewed_replacement` binding (schema v2) has a `cross_jurisdiction`
+field in place of the resolver-derived dependents of v1:
 
-- B and C commit ids and their tree ids;
-- the three tool identities (engine commits and binary sha256, composer
-  commit and package tree sha256);
-- the digest of the complete differential report (every unit: path, sha256,
-  status and normalized error on B and C, artifact digests, test results);
-- the dependents (section 4.5), each with path, sha256, kind, companion
-  sha256, and B and C artifact digests;
-- every pre-existing failure among the dependents (section 7), by path,
-  sha256 and normalized error;
-- the `replacement_check` report and declared-change digests (already bound).
+- the read sets of B and C: the sha256 and count of every `git ls-tree`
+  entry of the commit (mode, type, object id, size and path) except the
+  owner manifest directories (`.axiom/encoding-manifests/` and
+  `<jurisdiction>/.axiom/encoding-manifests/`), the only paths the install
+  writes;
+- the three tool identities: the validation engine (commit from its
+  binding receipt, binary sha256), the program engine (commit and sha256 as
+  the runtime attestation records them), the composer (commit and package
+  tree sha256 from its runtime attestation, launcher sha256);
+- the digest of the complete report (every unit: path, kind, status,
+  normalized errors and artifact digests on B and C, test results);
+- the number of units;
+- the dependents read from the artifacts (section 4.5): path, kind, status
+  and the B and C artifact digests;
+- the pre-existing failures (section 7), by count and the digest of their
+  exact list (the list is in the report);
+- the declared names that the comparison accepted.
+
+The `replacement_check` report and declared-change digests stay bound as in
+v1.
 
 ## 6. What the guard checks
 
-- **At installation** (a change that adds the receipt): every path that the
-  validation read must have the same blob in the installing head as in C.
-  These are all paths under a recognized jurisdiction directory and under
-  `programs/`, except `.axiom` directories, plus
-  `.axiom/workflow-toolchain.toml`. This replaces the recomputed closure of
-  the first version. It needs no resolver: any change refuses. If main moved
-  in the meantime, the replacement is signed again.
-- **Persistently:** unchanged from slices 3–4 (owner layouts, primary and
-  companion digests, removed-export readers, added-name collisions). Later
-  changes of dependents go through rulespec-us CI, which compiles every
-  module (`engine-root-load`) and every program (`program-artifacts`).
+- **At installation** (a change that adds the receipt): the read set of the
+  installing head commit must equal the bound candidate read set, and the
+  read set of the recorded base commit must equal the bound base read set.
+  No resolver, no closure: any change of any read path refuses, and the
+  replacement is signed again. If main moved in the meantime, the
+  replacement is signed again too.
+- **Persistently:** no other owner layout names the module, and the primary
+  and companion keep their signed digests. Nothing else is persistent:
+  later changes of any other file go through rulespec-us CI.
 
 ## 7. Pre-existing failures
 
@@ -315,24 +326,79 @@ Also refused: an interface change that a non-primary entry reads, any
 dependent test that goes from pass to fail, any program that fails on B or C,
 composition files (#1723), and the generalist review (not run yet).
 
-## 11. Splitting a section file
+## 11. Splitting a section file (design only, not built)
 
-Replacing one glued section file by paragraph files at child paths (plus
-possibly a thin parent) is a **separate slice**. It reuses this validator
-unchanged, but needs four things this slice does not have:
+A federal section is often encoded in one file (`us/regulations/7-cfr/273/10.yaml`)
+that should become paragraph modules (`.../273/10/a.yaml`, `.../273/10/c.yaml`,
+and so on), possibly with a thin parent at the old path. This is a separate
+slice. It reuses whole-tree validation unchanged and adds four things.
 
-1. admission of added paths and a deleted or rewritten parent;
-2. an owner census and a receipt for N new paths;
-3. a declared move map (`old id → new id`), because entry ids change from
-   `…/273/10#x` to `…/273/10/a#x`;
-4. comparison modulo the move map: an entry that moved must be
-   byte-identical apart from its id.
+### 11.1 Admission of added paths
 
-Importers that read names from the old file are validated the same way:
-their artifacts must be identical modulo the move map. An importer that
-imports the old path by name compiles only if the thin parent still exposes
-the name; otherwise it fails on C and the split refuses until that importer
-is a second unit.
+The admission record of #2403 admits exactly one modified primary and its
+companion. A split admits one transaction:
+
+- the old primary `P`: modified (thin parent) or deleted, with its companion
+  modified or deleted the same way;
+- N new modules `P/x.yaml` at child paths of `P`, each `added` with its
+  companion, each absent on the base and in every owner layout;
+- nothing else. Every rule of #2403 about paths, trees, case folding and
+  `.axiom` holds for each path.
+
+Each new module must be the canonical path of its own corpus citation
+(`citation_rulespec_path`), so the split cannot place a module at a path that
+another citation owns.
+
+### 11.2 Census and receipt for N paths
+
+- The predecessor census of #2403 runs for `P` as today (zero or more owners,
+  all superseded).
+- For each new path, the census over the three layouts must be empty on the
+  base: a child path with an existing owner is not a new module.
+- One manifest per new module, at its canonical owner path. Each carries the
+  same `reviewed_replacement` binding, with a `split` member: the old path,
+  the sorted list of new paths with their digests, and the move map. One
+  binding for all N manifests, so no subset can be installed alone: the
+  guard requires all N manifests, and the parent's manifest when the parent
+  stays, to carry byte-identical bindings.
+
+### 11.3 The declared move map
+
+The receipt binds a map `old id → new id`, for example
+`us:regulations/7-cfr/273/10#snap_monthly_allotment →
+us:regulations/7-cfr/273/10/a#snap_monthly_allotment`. Rules:
+
+- every rule of the old `P` is moved, kept in the thin parent, or declared
+  removed;
+- every rule of the new files is moved in, kept, or declared added;
+- a move keeps the rule name (a rename is a removal plus an addition, with
+  their own declarations);
+- the map is part of the reviewed behaviour-change record, so the reviewer
+  and `replacement_check` see it.
+
+### 11.4 Comparison modulo the move map
+
+Whole-tree validation compares the base and candidate artifacts after
+replacing every old id by its new id in the base artifact (in entry ids and
+in every reference inside expressions). Then section 4.4 applies unchanged:
+
+- an entry whose id is mapped must be byte-identical apart from its id, or be
+  declared changed;
+- entries outside `P` and its children must be byte-identical;
+- importers of `P`: if `P` stays as a thin parent that imports its children,
+  an importer that reads `P#x` compiles only if the engine resolves `x`
+  through the parent's imports. Whether it does is decided by the engine,
+  not by the lane. If it does not, the importer fails on C and the split
+  refuses until that importer is a second unit. If `P` is deleted, every
+  importer of `P` fails on C and refuses the same way.
+
+### 11.5 Guard
+
+Installation is the same read-set equality (section 6): the candidate tree
+holds the deletions and the new files, so no new rule is needed. The
+persistent check covers every new path's digests and the absence (or the
+signed digest) of the old path. A split cannot start before the program
+engine is bound, like every replacement (section 13.6).
 
 ## 12. What is missing today, and the smallest change
 
@@ -478,13 +544,13 @@ engine (option 2).
 
 ## 14. Remaining work after the program engine is provisioned
 
-1. Universe validator module behind a new switch (`Final`, exact `True`
-   only), with the differential report: about 3 days.
-2. Writer, receipt field and guard installation check, with the resolver of
-   slices 3–4 removed from the writer, the receipt and the guard: about 3
-   days.
-3. Real-tool tests (both engines and the composer in CI), every review case
-   above as a test, mutation testing: about 4 days.
-4. Section split slice: about 4 days after that.
+Done on this branch, switched off: the validator, the writer, the receipt
+field, the guard's read-set checks, the removal of the resolver, real-tool
+tests and mutation testing. Remaining:
+
+1. The workflow slice: turn on the program-engine provisioning, select the
+   replacement mode, and package the whole-tree report as retained output.
+2. The section split of section 11: about 4 days.
+3. The review cycle of `CLAUDE.md` for every step.
 
 Each step goes through the review cycle of `CLAUDE.md`.
