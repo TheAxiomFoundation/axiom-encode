@@ -155,6 +155,25 @@ _TEST_POLICYENGINE_RUNTIME_IDENTITY_SHA256 = hashlib.sha256(
 ).hexdigest()
 
 
+class _EveryBody:
+    def __contains__(self, item: object) -> bool:
+        return True
+
+
+@pytest.fixture
+def old_walk_for_unread_bodies(monkeypatch):
+    """Route section bodies the block walk cannot read to the old walk.
+
+    These tests pin the old walk on synthetic section fragments (for example
+    a body that starts at "(d)"). Outside tests such a body is refused unless
+    its digest is on the confirmed list.
+    """
+
+    monkeypatch.setattr(
+        corpus_resolver, "_OLD_WALK_CONFIRMED_CFR_SECTION_SHA256", _EveryBody()
+    )
+
+
 def _test_policyengine_runtime(country: str = "us") -> PolicyEngineRuntime:
     root = Path(f"/tmp/policyengine-{country}")
     identity = {
@@ -4551,6 +4570,7 @@ def test_resolve_corpus_source_unit_parses_bare_cfr_citation(tmp_path):
     )
 
 
+@pytest.mark.usefixtures("old_walk_for_unread_bodies")
 def test_resolve_corpus_source_unit_ignores_cfr_through_references(tmp_path):
     citation = "us/regulation/42/435/601"
     corpus_release = _write_test_corpus_release(
@@ -5236,6 +5256,7 @@ class TestCorpusSourceResolution:
         assert source.citation_path == "us/statute/7/2015"
         assert source.body == "(C) Student exemption states 20 hours."
 
+    @pytest.mark.usefixtures("old_walk_for_unread_bodies")
     def test_resolves_nested_cfr_child_path_to_sliced_section_provision(self, tmp_path):
         corpus_release = _write_test_corpus_release(
             tmp_path,
