@@ -348,3 +348,72 @@ def test_spaced_designation_chain_opens_nested_paragraphs():
 
     assert _slice(body, "a/1/i/A") == "(A) First."
     assert _slice(body, "a/1/i") == "(i) (A) First.\n\n(B) Second."
+
+
+def test_walk_bound_is_a_refusal_not_a_legacy_guess():
+    note = "\n\nFor Federal Register citations affecting § 273.1, see the List."
+    body = (
+        "\n\n".join(
+            f"({letter}) Rule {letter}. It covers: (1) cash; and (2) checks."
+            for letter in "abcdefgh"
+        )
+        + note
+    )
+
+    with pytest.raises(CorpusSourceSliceError, match="too many block readings"):
+        _slice(body, "h")
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        "(1) One text. (2)(i) Two text.",
+        "(1) One “quoted.” (2) Two text.",
+        "(1) One (see x). (2) Two text.",
+    ],
+)
+def test_inline_sibling_after_quote_or_before_chain_refuses(first):
+    body = f"(a) A.\n\n{first}\n\n(b) B."
+
+    with pytest.raises(CorpusSourceSliceError, match="end is not proven"):
+        _slice(body, "a/1")
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "Editorial Notes: x.",
+        "Note to § 273.1: x.",
+        "Authority: 7 U.S.C. 2011.",
+        "For Federal Register citations affecting § 273.1, see the List.",
+    ],
+)
+def test_more_section_note_forms_stay_outside(note):
+    assert _slice(f"(a) A.\n\n(b) B.\n\n{note}", "b") == "(b) B."
+
+
+@pytest.mark.parametrize(
+    "trailer",
+    [
+        "Flush text that applies to all of paragraph (a).\n\n(b) B.",
+        "[Amdt. 132, 43 FR 47889, Oct. 17, 1978]",
+    ],
+)
+def test_unlabeled_text_after_a_last_child_is_refused(trailer):
+    body = f"(a) A.\n\n(1) one.\n\n(2) two.\n\n{trailer}"
+
+    with pytest.raises(CorpusSourceSliceError, match="may belong to an ancestor"):
+        _slice(body, "a/2")
+    assert _slice(body, "a/1") == "(1) one."
+
+
+def test_unlabeled_text_before_a_sibling_stays_with_the_paragraph():
+    body = "(a) A.\n\n(1) one.\n\nMore of one.\n\n(2) two.\n\n(b) B."
+
+    assert _slice(body, "a/1") == "(1) one.\n\nMore of one."
+
+
+def test_table_after_a_lead_in_stays_with_the_paragraph():
+    body = "(a) A.\n\n(1) The policy:\n\nIf . . . | Then . . .\n(A) x | y\n\n(b) B."
+
+    assert _slice(body, "a/1").endswith("(A) x | y")

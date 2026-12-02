@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 
 __all__ = [
     "CfrBlockOutline",
@@ -44,10 +45,12 @@ _FIRST_TOKEN = {"alpha": "a", "arabic": "1", "roman": "i", "upper": "A"}
 _MAX_DEPTH = len(_LEVEL_KINDS)
 
 _SECTION_NOTE = re.compile(
-    r"\n\n(?=Editorial Note:|Effective Date Notes?:|"
-    r"For Federal Register citations affecting § )"
+    r"\n\n(?=Editorial Notes?:|Effective Date Notes?:|Note to §|Authority:|"
+    r"For Federal Register citations affecting §[ \u00a0])"
 )
-_BLOCK_START = re.compile(r"(?:\A|(?<=\n\n))(?=\[?\()")
+# Blocks are split on blank lines; a block opens with a designation when it
+# starts with "(" or an editorial "[(".
+_BLOCK_START = re.compile(r"\[?\(")
 _MARKER = re.compile(r"\[?\((?P<token>[A-Za-z0-9]{1,8})\)")
 # A run-in child follows its parent's heading on the same line: an em dash,
 # or a period or colon and spaces.  A newline after a colon starts a table
@@ -56,7 +59,8 @@ _RUN_IN_LEAD = re.compile(r"(?:—|[.:] +)")
 # An inline designation after a sentence or list boundary could be a
 # flattened sibling (``... text. (b) Heading.`` or ``...; (ii) Funds``).
 _INLINE_SIBLING = re.compile(
-    r"(?:[.;:] +|— ?)(?:and +|or +)?(?P<marker>\[?\((?P<token>[A-Za-z0-9]{1,8})\)) "
+    r"(?:[.;:][”\"’)\]]? +|— ?)(?:and +|or +)?"
+    r"(?P<marker>\[?\((?P<token>[A-Za-z0-9]{1,8})\))(?=[ (\[—])"
 )
 _ROMAN = re.compile(
     r"(?=[ivxlcdm]+\Z)m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})\Z"
@@ -91,6 +95,9 @@ class CfrBlockOutline:
     # could end every open paragraph at that level or deeper, so their ends
     # are not proven.
     inline_siblings: tuple[tuple[tuple[int, int], ...], ...]
+    # Starts of blocks without a designation (flush text) after the first
+    # designated block.
+    flush_starts: tuple[int, ...]
     limit: int
 
 
@@ -334,27 +341,40 @@ def _walk(
     return readings
 
 
+@lru_cache(maxsize=16)
 def cfr_block_outline(text: str) -> CfrBlockOutline | None:
     """Return the complete block readings of ``text``, or ``None``.
 
     Readings that need no printed defect win. Only when there is none does the
     walk admit up to :data:`_MAX_DEFECTS` defects, keeping the readings that
-    need the fewest.
+    need the fewest. ``None`` means the body is not in the block layout (no
+    complete reading, or fewer than two designated blocks). A body that
+    exceeds the walk's bounds raises :class:`CfrBlockSliceRefusal`: it is in
+    the block layout, so no older walk may guess instead.
     """
 
     note = _SECTION_NOTE.search(text)
     limit = note.start() if note is not None else len(text)
     blocks: list[tuple[tuple[tuple[int, str], ...], int]] = []
-    for match in _BLOCK_START.finditer(text, 0, limit):
-        start = match.start()
-        chain = _chain_at(text, start)
-        if not chain:
-            continue
-        next_break = text.find("\n\n", start)
+    flush_starts: list[int] = []
+    position = 0
+    while position < limit:
+        next_break = text.find("\n\n", position)
         end = limit if next_break < 0 or next_break > limit else next_break
-        blocks.append((chain, end))
-        if len(blocks) > _MAX_EVENTS:
-            return None
+        chain = _chain_at(text, position) if _BLOCK_START.match(text, position) else ()
+        if chain:
+            blocks.append((chain, end))
+            if len(blocks) > _MAX_EVENTS:
+                raise CfrBlockSliceRefusal(
+                    f"section body has more than {_MAX_EVENTS} designated blocks"
+                )
+        elif blocks and text[position:end].strip():
+            first_line = text[position:end].split("\n", 1)[0]
+            if " | " not in first_line:
+                # A table (cells joined by " | ") belongs to the paragraph
+                # that introduces it; other unlabeled text is flush text.
+                flush_starts.append(position)
+        position = end + 2
     if len(blocks) < 2:
         # One designated block is a flattened body, not the block layout.
         return None
@@ -362,22 +382,35 @@ def cfr_block_outline(text: str) -> CfrBlockOutline | None:
         try:
             readings = _walk(text, blocks, defect_budget=budget)
         except _WalkLimitError:
-            return None
+            raise CfrBlockSliceRefusal(
+                "section body has too many block readings to prove a span"
+            ) from None
         if readings:
             return CfrBlockOutline(
                 readings=tuple(nodes for nodes, _ in readings),
                 inline_siblings=tuple(inline for _, inline in readings),
+                flush_starts=tuple(flush_starts),
                 limit=limit,
             )
     return None
 
 
-def _span(nodes: tuple[_Node, ...], index: int, limit: int) -> tuple[int, int]:
+def _span(
+    nodes: tuple[_Node, ...], index: int, limit: int
+) -> tuple[int, int, int, int]:
+    """Return ``(start, end, last_inner_start, boundary_level)``.
+
+    ``boundary_level`` is the level of the block that ends the span, or -1
+    at the end of the section.
+    """
+
     node = nodes[index]
+    last_inner = node.start
     for later in nodes[index + 1 :]:
         if later.level <= node.level:
-            return node.start, later.start
-    return node.start, limit
+            return node.start, later.start, last_inner, later.level
+        last_inner = later.start
+    return node.start, limit, last_inner, -1
 
 
 def slice_cfr_block_path(
@@ -398,7 +431,17 @@ def slice_cfr_block_path(
             missing += 1
             continue
         node = nodes[matches[0]]
-        start, end = _span(nodes, matches[0], outline.limit)
+        start, end, last_inner, boundary_level = _span(nodes, matches[0], outline.limit)
+        if boundary_level < node.level and any(
+            last_inner < flush < end for flush in outline.flush_starts
+        ):
+            # Unlabeled text after the last subparagraph of a list can belong
+            # to an ancestor (or to the section) as much as to this paragraph.
+            raise CfrBlockSliceRefusal(
+                f"unlabeled text closes structural marker path "
+                f"{'/'.join(fragments)!r} before a higher-level boundary; "
+                "it may belong to an ancestor"
+            )
         for offset, level in inline:
             if start < offset < end and level <= node.level:
                 raise CfrBlockSliceRefusal(

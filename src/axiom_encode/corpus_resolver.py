@@ -2451,7 +2451,13 @@ def _slice_parent_body(text: str, *, requested_path: str, resolved_path: str) ->
                 f"Cannot establish legal hierarchy depth for parent {resolved_path!r}"
             )
         if not ancestor_fragments and resolved_parts[1] == "regulation":
-            block_outline = cfr_block_outline(text)
+            try:
+                block_outline = cfr_block_outline(text)
+            except CfrBlockSliceRefusal as exc:
+                raise CorpusSourceSliceError(
+                    f"Could not isolate {requested_path!r} from active "
+                    f"parent {resolved_path!r}; {exc}"
+                ) from exc
             if block_outline is not None:
                 # A section body in the eCFR block layout has a complete
                 # reading; its verdict is final, never a fallback guess.
