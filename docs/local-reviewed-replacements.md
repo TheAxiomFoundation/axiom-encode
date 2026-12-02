@@ -280,10 +280,16 @@ inventory, so `guard-generated --all` checks them too, and separates:
   predecessor bytes and the owner census at the base (missing, extra or
   changed owners refuse; the recorded base must be an ancestor of the
   guard's base), the dependent closure recomputed from the head (every
-  transitive importer in every jurisdiction, every scoping program, and
-  every module that shares a program scope with the primary) equal to the
-  recorded one, the recorded dependents' bytes, and the bytes of every
-  manifest in `ignored_at_position`.
+  transitive importer in every jurisdiction, every program whose resolved
+  scope holds the primary, and every other module of those resolved
+  scopes) equal to the recorded one, the recorded dependents' bytes and
+  their companion tests (presence and digest), and the bytes of every
+  manifest in `ignored_at_position`. A resolved scope is the program's
+  scope entries plus their recursive imports; one resolver
+  (`resolved_program_scopes`) serves the closure, the added-name collision
+  check and the removed-export reader census, in the writer and the guard.
+  The encoder has no composer scope resolver of its own (axiom-compose is
+  external), so it follows `replacement_check`'s scope and import parsing.
 
 **Writer.** `promote-reviewed-candidate --replace` exists only when both
 switches are on (switched off, the parser, its help and its errors are

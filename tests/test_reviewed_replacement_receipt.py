@@ -177,6 +177,7 @@ class Replacement:
                     "path": DEPENDENT,
                     "sha256": sha(self.read(DEPENDENT)),
                     "kind": "importer",
+                    "companion_sha256": None,
                 }
             ],
             generator={"identity": "codex:gpt-5", "evidence_sha256": "3" * 64},
@@ -910,6 +911,7 @@ def test_co_scoped_module_is_bound_and_its_change_refuses(tmp_path, switch_on):
                 "path": item["path"],
                 "sha256": sha(case.read(item["path"])),
                 "kind": item["kind"],
+                "companion_sha256": None,
             }
             for item in closure
         ],
@@ -1029,3 +1031,125 @@ def test_program_transformation_names_are_taken(tmp_path):
         },
     )
     assert receipt.co_scope_names(case.repo, PRIMARY) == {"x": {PROGRAM}}
+
+
+# --- Review round 3 ------------------------------------------------------------
+
+
+Q_PATH = "us-az/policies/des/faa5/q.yaml"
+R_PATH = "us-az/policies/des/faa5/r.yaml"
+
+
+def module_text(*, imports: tuple[str, ...] = (), rules: str = "rules: []\n") -> bytes:
+    return (
+        "format: rulespec/v1\n"
+        + (
+            "imports:\n" + "".join(f"  - {item}\n" for item in imports)
+            if imports
+            else ""
+        )
+        + rules
+    ).encode()
+
+
+def bound(case: Replacement, **overrides) -> dict:
+    """A binding whose dependents are the closure the base tree resolves."""
+    closure = receipt.dependent_closure(case.repo, PRIMARY)
+    dependents = []
+    for item in closure:
+        companion = case.repo / receipt.companion_path(item["path"])
+        dependents.append(
+            {
+                "path": item["path"],
+                "sha256": sha(case.read(item["path"])),
+                "kind": item["kind"],
+                "companion_sha256": None
+                if item["kind"] == "program" or not companion.exists()
+                else sha(companion.read_bytes()),
+            }
+        )
+    return case.binding(dependents=dependents, **overrides)
+
+
+@pytest.mark.parametrize("variant", ["scoped-module-imports-r", "importer-is-scoped"])
+def test_module_reached_through_a_program_scope_is_bound(tmp_path, switch_on, variant):
+    program = "programs/us-az/s.yaml"
+    if variant == "scoped-module-imports-r":
+        # Program scopes P and Q; Q imports R.
+        files = {
+            Q_PATH: module_text(imports=("us-az:policies/des/faa5/r",)),
+            R_PATH: module_text(),
+            program: b"program: us-az/s\nscope:\n  state:\n"
+            b"    - policies/des/faa5/expanded\n    - policies/des/faa5/q\n",
+        }
+    else:
+        # Program scopes Q and R; Q imports P.
+        files = {
+            Q_PATH: module_text(imports=("us-az:policies/des/faa5/expanded",)),
+            R_PATH: module_text(),
+            program: b"program: us-az/s\nscope:\n  state:\n"
+            b"    - policies/des/faa5/q\n    - policies/des/faa5/r\n",
+        }
+    case = Replacement(tmp_path, "v1-manual", files)
+    closure = {
+        item["path"]: item["kind"]
+        for item in receipt.dependent_closure(case.repo, PRIMARY)
+    }
+    assert closure[R_PATH] == "co-scoped" and closure[program] == "program"
+    case.install(case.payload(bound(case, added_exports=["x"])))
+    assert case.guard() == []
+    # Main gives R an x: the composer would refuse P' and R in one program.
+    case.write(R_PATH, module_text(rules=RULE_X))
+    issues = case.guard()
+    assert any(f"dependent {R_PATH} changed" in i for i in issues), issues
+    assert any("added export x" in i and R_PATH in i for i in issues), issues
+    case.commit("merged anyway")
+    assert any("added export x" in i for i in full_tree(case))
+
+
+def test_reader_reached_through_a_program_scope_is_a_reader(tmp_path, switch_on):
+    program = "programs/us-az/s.yaml"
+    case = Replacement(
+        tmp_path,
+        "v1-manual",
+        {
+            Q_PATH: module_text(imports=("us-az:policies/des/faa5/r",)),
+            R_PATH: module_text(),
+            program: b"program: us-az/s\nscope:\n  state:\n"
+            b"    - policies/des/faa5/expanded\n    - policies/des/faa5/q\n",
+        },
+    )
+    case.install(case.payload(bound(case, removed_exports=["limit"])))
+    case.commit("replacement merged")
+    case.write(
+        R_PATH,
+        module_text(
+            rules=(
+                "rules:\n  - name: y\n    kind: derived\n    dtype: Rate\n"
+                "    versions:\n      - effective_from: '0001-01-01'\n"
+                "        formula: limit * 2\n"
+            )
+        ),
+    )
+    assert any("removed export limit" in i and R_PATH in i for i in full_tree(case))
+
+
+def test_dependent_companion_is_bound_at_installation_only(tmp_path, switch_on):
+    companion = receipt.companion_path(DEPENDENT)
+    case = Replacement(tmp_path, "v1-manual", {companion: b"[]  # q tests\n"})
+    binding = bound(case)
+    assert {
+        item["path"]: item["companion_sha256"] for item in binding["dependents"]
+    } == {DEPENDENT: sha(b"[]  # q tests\n")}
+    case.install(case.payload(binding))
+    assert case.guard() == []
+    # Main adds a Q test case after signing: it never ran against P'.
+    case.write(companion, b"[]  # q tests\n# a 2027 case\n")
+    assert any(f"dependent companion {companion} changed" in i for i in case.guard())
+    (case.repo / companion).unlink()
+    assert any(f"dependent companion {companion} changed" in i for i in case.guard())
+    case.write(companion, b"[]  # q tests\n")
+    case.commit("replacement merged")
+    # A later reviewed change of the companion is legitimate.
+    case.write(companion, b"[]  # q tests\n# later\n")
+    assert full_tree(case) == []

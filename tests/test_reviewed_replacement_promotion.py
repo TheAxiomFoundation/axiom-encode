@@ -537,6 +537,7 @@ def test_importer_is_bound_as_a_dependent(tmp_path, monkeypatch):
             "path": IMPORTER,
             "sha256": sha((run.repo / IMPORTER).read_bytes()),
             "kind": "importer",
+            "companion_sha256": None,
         }
     ]
 
@@ -837,6 +838,7 @@ def test_program_scoping_the_module_is_a_local_dependent(tmp_path, monkeypatch):
             "path": "programs/us/p.yaml",
             "sha256": sha((run.repo / "programs/us/p.yaml").read_bytes()),
             "kind": "program",
+            "companion_sha256": None,
         }
     ]
 
@@ -1025,3 +1027,48 @@ def test_canonical_position_holding_another_module_refuses(tmp_path, monkeypatch
     with pytest.raises(ValueError, match="canonical owner position holds"):
         run.run(monkeypatch)
     run.assert_untouched()
+
+
+def _rebase(run: Writer, files: dict, candidate_rules: str = "rules: []\n") -> None:
+    """Rebuild main with ``files`` and the candidate on top; re-admit it."""
+    git(run.repo, "checkout", "-q", run.base)
+    git(run.repo, "checkout", "-q", "-B", "main")
+    for path, raw in files.items():
+        run.write(path, raw)
+    run.base = run.commit("base")
+    run.write(PRIMARY, module("new", rules=candidate_rules))
+    run.write(COMPANION, b"[]  # new\n")
+    run.head = run.commit("candidate")
+    run.args.reviewed_rulespec_ref = run.head
+    run.record = run.admitted = run.live_record = run.admission_record()
+
+
+def test_added_name_taken_through_a_program_scope_import_refuses(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "v1-manual")
+    _rebase(
+        run,
+        {
+            "us/statutes/7/2015/q.yaml": b"format: rulespec/v1\nimports:\n"
+            b"  - us:statutes/7/2015/r\nrules: []\n",
+            "us/statutes/7/2015/r.yaml": b"format: rulespec/v1\nrules:\n"
+            b"  - name: x\n    kind: parameter\n    dtype: Rate\n    versions:\n"
+            b"      - effective_from: '0001-01-01'\n        formula: '1'\n",
+            "programs/us/s.yaml": b"program: us/s\nscope:\n  federal:\n"
+            b"    - statutes/7/2015/f\n    - statutes/7/2015/q\n",
+        },
+        candidate_rules=(
+            "rules:\n  - name: x\n    kind: parameter\n    dtype: Rate\n"
+            "    versions:\n      - effective_from: '0001-01-01'\n        formula: '2'\n"
+        ),
+    )
+    with pytest.raises(ValueError, match=r"shared program scope already defines: x"):
+        run.run(monkeypatch)
+    run.assert_untouched()
+
+
+def test_dependent_companion_is_bound(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "v1-manual", importer=True)
+    _rebase(run, {IMPORTER.removesuffix(".yaml") + ".test.yaml": b"[]  # g tests\n"})
+    run.run(monkeypatch)
+    binding = json.loads((run.repo / CANONICAL).read_text())[receipt.BINDING_FIELD]
+    assert binding["dependents"][0]["companion_sha256"] == sha(b"[]  # g tests\n")

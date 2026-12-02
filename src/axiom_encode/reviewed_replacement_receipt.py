@@ -108,7 +108,7 @@ _CHECK_KEYS: Final = frozenset(
         "added_exports",
     }
 )
-_DEPENDENT_KEYS: Final = frozenset({"path", "sha256", "kind"})
+_DEPENDENT_KEYS: Final = frozenset({"path", "sha256", "kind", "companion_sha256"})
 _DEPENDENT_KINDS: Final = frozenset({"importer", "program", "co-scoped"})
 _IGNORED_KEYS: Final = frozenset({"path", "sha256"})
 _GENERATOR_KEYS: Final = frozenset({"identity", "evidence_sha256"})
@@ -456,6 +456,11 @@ def _shape_issues(binding: object) -> list[str]:
                 or not _is_sha256(item["sha256"])
                 or item["kind"] not in _DEPENDENT_KINDS
                 or item["path"] == primary
+                or not (
+                    item["companion_sha256"] is None
+                    or _is_sha256(item["companion_sha256"])
+                )
+                or (item["kind"] == "program" and item["companion_sha256"] is not None)
             ):
                 issues.append(f"reviewed_replacement dependents[{index}] is invalid")
                 continue
@@ -766,6 +771,21 @@ def installation_issues(
                 f"{manifest_label} reviewed_replacement dependent {item['path']} "
                 "changed after validation"
             )
+        if item["kind"] == "program":
+            continue
+        # Validation ran the dependent's companion tests too: a test added
+        # or changed after signing was never run against the new bytes.
+        companion = companion_path(item["path"])
+        raw, faults = read_head(companion)
+        issues.extend(f"{manifest_label} {fault}" for fault in faults)
+        if (
+            not faults
+            and (None if raw is None else _digest(raw)) != item["companion_sha256"]
+        ):
+            issues.append(
+                f"{manifest_label} reviewed_replacement dependent companion "
+                f"{companion} changed after validation"
+            )
     predecessor = binding["predecessor"]
     assert isinstance(predecessor, dict)
     for item in predecessor["ignored_at_position"]:
@@ -815,19 +835,10 @@ def _program_jurisdiction(program: object, spec_relative: PurePosixPath) -> str:
     return spec_relative.parts[1] if len(spec_relative.parts) > 2 else ""
 
 
-def dependent_closure(repo: Path, primary: str) -> list[dict]:
-    """Every module and program that depends on ``primary`` in a tree.
-
-    Modules: the transitive importer closure over every jurisdiction
-    directory. Programs: every spec under ``programs/`` whose scope names
-    ``primary`` or a module of that closure. Each entry has ``path``,
-    ``kind`` (``importer`` or ``program``) and ``jurisdiction`` (a module's
-    first path part; a program's ``program:`` id prefix). Raises
-    ``ValueError`` for anything it cannot parse or resolve.
-    """
+def _module_imports(repo: Path) -> dict[str, set[str]]:
+    """{module path: the module paths it imports} for every module of a tree."""
     from . import replacement_check as rc
 
-    repo = Path(repo)
     imports: dict[str, set[str]] = {}
     for file in rc._rulespec_files(repo):
         relative = file.relative_to(repo).as_posix()
@@ -838,6 +849,64 @@ def dependent_closure(repo: Path, primary: str) -> list[dict]:
                 payload, relative.split("/", 1)[0], relative
             )
         }
+    return imports
+
+
+def resolved_program_scopes(
+    repo: Path, primary: str, imports: Mapping[str, set[str]] | None = None
+) -> list[tuple[str, dict, set[str]]]:
+    """Every program whose resolved scope holds ``primary``.
+
+    The resolved scope of a program is its scope entries plus every module
+    they import, recursively: the modules the composer loads and binds by
+    name in one program. Returns (program path, spec, resolved modules).
+    This is the ONE scope resolution that the dependent closure, the
+    added-name collision check and the removed-export reader census use.
+    The encoder has no composer scope resolver of its own (axiom-compose is
+    external; ``program_scope`` only edits scope text), so this follows
+    ``replacement_check``'s scope paths and import parsing.
+    """
+    from . import replacement_check as rc
+
+    repo = Path(repo)
+    if imports is None:
+        imports = _module_imports(repo)
+    programs_root = repo / "programs"
+    specs = sorted(programs_root.rglob("*.yaml")) if programs_root.is_dir() else []
+    result = []
+    for spec in specs:
+        program = rc._load_yaml(spec, "program spec")
+        relative = spec.relative_to(repo).as_posix()
+        if not isinstance(program, dict):
+            raise rc.ReplacementCheckError(f"program spec is not a mapping: {relative}")
+        rc._check_program_shape(program, relative)
+        resolved: set[str] = set()
+        frontier = list(rc._program_scope_paths(program, spec, repo))
+        while frontier:
+            module = frontier.pop()
+            if module in resolved:
+                continue
+            resolved.add(module)
+            frontier.extend(imports.get(module, ()))
+        if primary in resolved:
+            result.append((relative, program, resolved))
+    return result
+
+
+def dependent_closure(repo: Path, primary: str) -> list[dict]:
+    """Every module and program that depends on ``primary`` in a tree.
+
+    Importers: the transitive importer closure over every jurisdiction
+    directory. Programs: every spec whose resolved scope
+    (``resolved_program_scopes``) holds ``primary``. Co-scoped: every other
+    module of those resolved scopes; the composer binds their names with
+    the primary's. Each entry has ``path``, ``kind`` (``importer``,
+    ``program`` or ``co-scoped``) and ``jurisdiction`` (a module's first
+    path part; a program's ``program:`` id prefix). Raises ``ValueError``
+    for anything it cannot parse or resolve.
+    """
+    repo = Path(repo)
+    imports = _module_imports(repo)
     closure = {primary}
     frontier = [primary]
     while frontier:
@@ -850,30 +919,17 @@ def dependent_closure(repo: Path, primary: str) -> list[dict]:
         {"path": path, "kind": "importer", "jurisdiction": path.split("/", 1)[0]}
         for path in sorted(closure - {primary})
     ]
-    programs_root = repo / "programs"
-    specs = sorted(programs_root.rglob("*.yaml")) if programs_root.is_dir() else []
     co_scoped: set[str] = set()
-    for spec in specs:
-        program = rc._load_yaml(spec, "program spec")
-        relative = PurePosixPath(spec.relative_to(repo).as_posix())
-        if not isinstance(program, dict):
-            raise rc.ReplacementCheckError(f"program spec is not a mapping: {relative}")
-        rc._check_program_shape(program, relative.as_posix())
-        scope = rc._program_scope_paths(program, spec, repo)
-        if set(scope) & closure:
-            entries.append(
-                {
-                    "path": relative.as_posix(),
-                    "kind": "program",
-                    "jurisdiction": _program_jurisdiction(program, relative),
-                }
-            )
-        if primary in scope:
-            # The composer binds names across one program scope, so every
-            # module that shares a scope with the primary is bound too.
-            co_scoped.update(scope)
-    known = {entry["path"] for entry in entries} | {primary}
-    for path in sorted(co_scoped - known):
+    for relative, program, resolved in resolved_program_scopes(repo, primary, imports):
+        entries.append(
+            {
+                "path": relative,
+                "kind": "program",
+                "jurisdiction": _program_jurisdiction(program, PurePosixPath(relative)),
+            }
+        )
+        co_scoped.update(resolved)
+    for path in sorted(co_scoped - closure):
         entries.append(
             {"path": path, "kind": "co-scoped", "jurisdiction": path.split("/", 1)[0]}
         )
@@ -934,21 +990,13 @@ def export_readers(repo: Path, primary: str) -> dict[str, set[str]]:
             names |= rc._formula_identifiers(rules) - set(rules)
         for name in names:
             readers.setdefault(name, set()).add(relative)
-    programs_root = repo / "programs"
-    specs = sorted(programs_root.rglob("*.yaml")) if programs_root.is_dir() else []
-    for spec in specs:
-        program = rc._load_yaml(spec, "program spec")
-        if not isinstance(program, dict):
-            continue
-        relative = spec.relative_to(repo).as_posix()
-        scope = rc._program_scope_paths(program, spec, repo)
-        if primary not in scope:
-            continue
+    for relative, program, resolved in resolved_program_scopes(repo, primary):
         for name in rc._program_read_names(program):
             readers.setdefault(name, set()).add(relative)
-        # A co-scoped module reads by bare name what the composer binds.
-        for member in scope:
-            if member == primary or not (repo / member).is_file():
+        # A module of the resolved scope reads by bare name what the
+        # composer binds.
+        for member in sorted(resolved - {primary}):
+            if not (repo / member).is_file():
                 continue
             rules = rc._module_rules(
                 rc._load_yaml(repo / member, "scoped module"), member
@@ -969,20 +1017,11 @@ def co_scope_names(repo: Path, primary: str) -> dict[str, set[str]]:
 
     repo = Path(repo)
     taken: dict[str, set[str]] = {}
-    programs_root = repo / "programs"
-    specs = sorted(programs_root.rglob("*.yaml")) if programs_root.is_dir() else []
-    for spec in specs:
-        program = rc._load_yaml(spec, "program spec")
-        if not isinstance(program, dict):
-            continue
-        relative = spec.relative_to(repo).as_posix()
-        scope = rc._program_scope_paths(program, spec, repo)
-        if primary not in scope:
-            continue
+    for relative, program, resolved in resolved_program_scopes(repo, primary):
         for name in rc._program_defined_names(program):
             taken.setdefault(name, set()).add(relative)
-        for member in scope:
-            if member == primary or not (repo / member).is_file():
+        for member in sorted(resolved - {primary}):
+            if not (repo / member).is_file():
                 continue
             rules = rc._module_rules(
                 rc._load_yaml(repo / member, "scoped module"), member

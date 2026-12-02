@@ -12304,8 +12304,35 @@ def _cmd_promote_reviewed_replacement(args) -> None:
             raw = head_bytes(Path(path), label=f"replacement dependent {path}")
             if blob(base, path) != raw:
                 raise ValueError(f"candidate changes dependent {path}")
+            companion_sha256 = None
+            if item["kind"] != "program":
+                companion_relative = _rulespec_test_path(Path(path)).as_posix()
+                companion_raw = blob("HEAD", companion_relative)
+                if blob(base, companion_relative) != companion_raw:
+                    raise ValueError(
+                        f"candidate changes dependent companion {companion_relative}"
+                    )
+                companion_sha256 = digest(companion_raw)
             dependents.append(
-                {"path": path, "sha256": digest(raw), "kind": item["kind"]}
+                {
+                    "path": path,
+                    "sha256": digest(raw),
+                    "kind": item["kind"],
+                    "companion_sha256": companion_sha256,
+                }
+            )
+        # The same resolved program scopes as the guard: an added rule must
+        # not take a name that any module of a scope holding the primary
+        # (scope entries and their recursive imports) or the program defines.
+        taken = _replacement_receipt.co_scope_names(base_tree, primary.as_posix())
+        collisions = sorted(set(report["exports"]["added"]) & set(taken))
+        if collisions:
+            raise ValueError(
+                "reviewed replacement adds names that a shared program scope "
+                "already defines: "
+                + "; ".join(
+                    f"{name} ({', '.join(sorted(taken[name]))})" for name in collisions
+                )
             )
 
         _recover_apply_transaction(repo_path)
