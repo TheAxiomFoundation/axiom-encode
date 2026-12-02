@@ -1,3 +1,9 @@
+## 0.2.2411
+
+- Reviewed replacement lane, slices 1-2: inactive admission verifier and predecessor classes (#2403)
+- Taiwan paragraph reader: 項 by position, 款 and 目 by label, Chinese-form citations, first-prompt checklist (#2404)
+- Keep substantive labels out of the generated structural-label test (#2415)
+
 ## 0.2.2410
 
 - State two refusal causes in the first prompt: flow-style proof atoms, deferrals without branch labels (#2402)
