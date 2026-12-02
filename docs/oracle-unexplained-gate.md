@@ -249,3 +249,31 @@ Line numbers are on `claude/oracle-class-at-encode` (c6367d7e3).
 7. **Mode.** Call `gate_outcome`, not `gate_issues`, and add only
    `outcome.blocking` to the issues; put `outcome.report` in the CI result and the
    PR or train body.
+
+## First caller: the parameter comparison on a landing
+
+`python -m axiom_encode.oracle_parameter_report` is the first code that calls this
+module. It runs in the rules repository's CI on every pull request (the changed
+modules) and on a schedule (every mapped output), in report mode.
+
+- **What it compares.** Each RuleSpec `kind: parameter` output that a
+  `parameter_value` mapping ties to a PolicyEngine-US parameter cell, over its
+  whole dated history. The comparison is axiom-mappings `verify parameters`;
+  PolicyEngine's side is read from the parameter YAML of the commit that
+  `.axiom/policyengine-runtime.toml` pins (`axiom_mappings.verify.offline`), so the
+  step installs no PolicyEngine and needs no model and no secret.
+- **Rows.** The axiom-mappings rows at the checked-out commit, plus the
+  axiom-oracles `parameter_value` rows for outputs axiom-mappings does not map yet
+  (axiom-oracles is the map `oracle-coverage` reads, so a landing's new outputs are
+  there first).
+- **Differences.** Each current `disagree`/`stale-*` interval of an output in scope
+  is one `ObservedDifference` (variable: the cell as verify names it; period: the
+  interval's first day; tolerance: to the cent for money, 1e-9 otherwise; base
+  value: the same interval read at the base revision). Hooks 4 and 5 are used as
+  specified: findings at `findings_pin_at(rules, base)`, candidate from
+  `base..head`. A run over every output has no candidate; it checks provenance
+  against an identity that wrote no finding.
+- **Not covered.** Derived outputs (they need the rules engine), variable-level
+  household comparisons (hooks 1 to 3), values PolicyEngine uprates at run time
+  after a cell's last explicit value (read as projections offline), and issue
+  states (`issue_states` is not passed; links are checked for form only).

@@ -595,7 +595,9 @@ def licence_problem(difference: ObservedDifference) -> Unexplained | None:
 #: The rules-repository file that pins the axiom-mappings commit a signing
 #: run reads findings from (proposed; see docs/oracle-unexplained-gate.md).
 FINDINGS_PIN_FILE: Final = ".axiom/oracle-findings.toml"
-FINDINGS_PATH: Final = "data/us/findings.yaml"
+#: Where axiom-mappings keeps the US findings: its data ships inside the package
+#: (``axiom_mappings/data/<country>/``), not at the repository root.
+FINDINGS_PATH: Final = "axiom_mappings/data/us/findings.yaml"
 PROTECTED_MAIN_REF: Final = "origin/main"
 
 #: Committer identities that a hosting platform writes on merges made in its
