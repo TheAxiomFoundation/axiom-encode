@@ -824,16 +824,14 @@ jobs:
             "https://github.com/TheAxiomFoundation/axiom-rules-engine.git"
           # The published programs are compiled by the release/v0.1 line,
           # which is not on main. Only these two engine branches may hold it.
-          reachable=false
-          for branch in main release/v0.1; do
-            git -C axiom-program-rules-engine fetch --no-tags origin \
-              "+refs/heads/$branch:refs/remotes/origin/$branch"
-            if git -C axiom-program-rules-engine merge-base --is-ancestor \
-                "$PROGRAM_ENGINE_REF" "refs/remotes/origin/$branch"; then
-              reachable=true
-            fi
-          done
-          test "$reachable" = true
+          git -C axiom-program-rules-engine fetch --no-tags origin \
+            "+refs/heads/main:refs/remotes/origin/main" \
+            "+refs/heads/release/v0.1:refs/remotes/origin/release/v0.1"
+          # Under set -e the list fails the step when neither branch holds it.
+          git -C axiom-program-rules-engine merge-base --is-ancestor \
+              "$PROGRAM_ENGINE_REF" refs/remotes/origin/main \
+            || git -C axiom-program-rules-engine merge-base --is-ancestor \
+              "$PROGRAM_ENGINE_REF" refs/remotes/origin/release/v0.1
           echo "ref=$PROGRAM_ENGINE_REF" >> "$GITHUB_OUTPUT"
 
       - name: Set up Go 1.26.1
@@ -1965,11 +1963,7 @@ jobs:
           fi
           program_engine_args=()
           if [ "$AXIOM_PROGRAM_ENGINE_PROVISIONING" = "on" ]; then
-            program_engine_args+=(
-              --program-rules-engine-binary
-              "$GITHUB_WORKSPACE/axiom-program-rules-engine/target/release/axiom-rules-engine"
-              --program-rules-engine-commit "$PROGRAM_ENGINE_REF"
-            )
+            program_engine_args+=(--program-rules-engine-binary "$GITHUB_WORKSPACE/axiom-program-rules-engine/target/release/axiom-rules-engine" --program-rules-engine-commit "$PROGRAM_ENGINE_REF")
           fi
           sudo .venv/bin/python scripts/provision_verification_supervisor.py \
             --destination /opt/axiom-verification \
@@ -1984,8 +1978,8 @@ jobs:
             --encoder-commit "$AXIOM_ENCODER_COMMIT" \
             --workflow-commit "$GITHUB_SHA" \
             --encoder-origin-repository github.com/TheAxiomFoundation/axiom-encode \
-            "${reviewed_pr_args[@]}" \
-            ${program_engine_args[@]+"${program_engine_args[@]}"}
+            "${program_engine_args[@]}" \
+            "${reviewed_pr_args[@]}"
           sudo install -o root -g root -m 0755 \
             "$RUNNER_TEMP/axiom-encode-apply-signer" \
             /opt/axiom-verification/axiom-encode-apply-signer

@@ -185,8 +185,8 @@ jobs:
         with:
           version: "0.11.7"
 
-      - name: Set up Python 3.13 and 3.14
-        run: uv python install 3.13 3.14
+      - name: Set up Python 3.13
+        run: uv python install 3.13
 
       - name: Install locked dependencies
         run: uv sync --locked --python 3.13 --extra dev
@@ -251,26 +251,19 @@ jobs:
           --axiom-rules-engine-path "$RUNNER_TEMP/axiom-program-rules-engine"
           --pin "$AXIOM_PROGRAM_RULES_ENGINE_REF"
 
-      # As the signing workflow provisions it: exactly the hash-locked
-      # dependency set of the pinned checkout, no package build, and a
-      # launcher that imports the package from that checkout.
-      - name: Install the pinned composer
+      # No install: this job's Python environment is exactly the locked dev
+      # set. The pinned composer's only dependency is PyYAML, which that set
+      # holds at the composer lock's version (6.0.3); the launcher imports the
+      # package from the pinned checkout. The signing runtime provisions the
+      # composer separately, on its own locked runtime.
+      - name: Create the pinned composer launcher
         run: |
           set -euo pipefail
-          compose="$RUNNER_TEMP/axiom-compose"
-          venv="$RUNNER_TEMP/axiom-compose-venv"
-          uv venv --no-config --python 3.14 "$venv"
-          uv export --no-config --project "$compose" --locked --no-dev \
-            --no-emit-project --format requirements.txt \
-            --output-file "$RUNNER_TEMP/axiom-compose-requirements.txt"
-          uv pip install --no-config --python "$venv/bin/python" \
-            --require-hashes --no-deps --no-build \
-            --requirement "$RUNNER_TEMP/axiom-compose-requirements.txt"
           launcher="$RUNNER_TEMP/axiom-compose-launcher"
           {
-            echo "#!$venv/bin/python -I"
+            echo "#!$GITHUB_WORKSPACE/.venv/bin/python -I"
             echo "import sys"
-            echo "sys.path.insert(0, '$compose/src')"
+            echo "sys.path.insert(0, '$RUNNER_TEMP/axiom-compose/src')"
             echo "from axiom_compose.cli import main"
             echo "raise SystemExit(main())"
           } > "$launcher"

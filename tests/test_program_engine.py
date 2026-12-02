@@ -468,14 +468,21 @@ def test_the_provisioner_gets_the_program_engine_only_when_on():
     guard = 'if [ "$AXIOM_PROGRAM_ENGINE_PROVISIONING" = "on" ]; then'
     assert guard in script
     assert script.index("--program-rules-engine-binary") > script.index(guard)
-    assert '${program_engine_args[@]+"${program_engine_args[@]}"}' in script
+    words = script.split()
+    assert words.count('"${program_engine_args[@]}"') == 1
+    position = words.index('"${program_engine_args[@]}"')
+    assert words[position + 1 : position + 3] == ["\\", '"${reviewed_pr_args[@]}"']
 
 
 def test_program_engine_checkout_is_pinned_and_branch_bounded():
     steps = {step.get("name"): step for step in _encode_job()["steps"]}
     script = steps["Checkout RuleSpec-pinned program engine"]["run"]
-    assert "for branch in main release/v0.1; do" in script
-    assert 'test "$reachable" = true' in script
+    assert '"+refs/heads/main:refs/remotes/origin/main"' in script
+    assert '"+refs/heads/release/v0.1:refs/remotes/origin/release/v0.1"' in script
+    assert script.count("merge-base --is-ancestor") == 2
+    assert "refs/remotes/origin/main \\\n" in script
+    assert "|| git -C axiom-program-rules-engine merge-base --is-ancestor" in script
+    assert script.lstrip().startswith("set -euo pipefail")
     assert (
         'test "$(git -C axiom-program-rules-engine rev-parse HEAD)" = '
         '"$PROGRAM_ENGINE_REF"' in script
