@@ -330,6 +330,10 @@ _U128 = (0, 2**128 - 1)
 _I128 = (-(2**127), 2**127 - 1)
 
 
+# Most digits a 128-bit integer has in each radix serde_yaml reads.
+_MAX_SIGNIFICANT_DIGITS = {2: 128, 8: 43, 10: 39, 16: 32}
+
+
 def _rust_from_str_radix(text: str, radix: int, bounds: tuple[int, int]) -> int | None:
     """Rust `from_str_radix` for one integer type: sign, digits, range."""
     negative = False
@@ -345,7 +349,15 @@ def _rust_from_str_radix(text: str, radix: int, bounds: tuple[int, int]) -> int 
         for char in text
     ):
         return None
-    value = -int(text, radix) if negative else int(text, radix)
+    # No integer type the engine reads holds more significant digits than
+    # 128 bits do; a longer lexeme is out of range, and is never handed to
+    # `int()` (whose digit limit would raise on a long decimal).
+    significant = text.lstrip("0")
+    if len(significant) > _MAX_SIGNIFICANT_DIGITS[radix]:
+        return None
+    value = (
+        -int(significant or "0", radix) if negative else int(significant or "0", radix)
+    )
     return value if bounds[0] <= value <= bounds[1] else None
 
 
@@ -547,6 +559,22 @@ def _excerpt(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     return f"{text[:limit]} ...[{len(text) - limit} more characters]"
+
+
+def render_context_module_interface_checked(
+    text: str,
+    **kwargs: object,
+) -> tuple[str | None, str | None]:
+    """Render a view without ever raising: (view or None, error or None).
+
+    The error is the exception class name when rendering failed for an
+    unexpected reason (deep nesting, a constructor error, a bug); a module
+    that is not a RuleSpec mapping gives (None, None).
+    """
+    try:
+        return render_context_module_interface(text, **kwargs), None  # type: ignore[arg-type]
+    except Exception as exc:  # noqa: BLE001 - the view is advice; never abort
+        return None, type(exc).__name__
 
 
 def render_context_module_interface(

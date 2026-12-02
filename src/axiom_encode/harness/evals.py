@@ -173,7 +173,7 @@ from .context_budget import (
     ContextBudgetEntry,
     ContextPriority,
     plan_context_budget,
-    render_context_module_interface,
+    render_context_module_interface_checked,
 )
 from .coverage_index import format_coverage_index
 from .dependency_stubs import (
@@ -8577,6 +8577,8 @@ def _enforce_eval_context_budget(
     referenced_loaded = False
     interfaces: dict[int, str | None] = {}
 
+    render_errors: dict[int, str] = {}
+
     def interface_text(entry_index: int) -> str | None:
         nonlocal referenced, referenced_loaded
         if entry_index in interfaces:
@@ -8591,24 +8593,34 @@ def _enforce_eval_context_budget(
             and item.workspace_path.endswith(RULESPEC_FILE_SUFFIX)
             and not item.workspace_path.endswith(RULESPEC_TEST_FILE_SUFFIX)
         ):
-            if not referenced_loaded:
-                referenced = _cited_paragraph_paths_by_section(citation, source_text)
-                referenced_loaded = True
-            match = _CFR_CONTEXT_IMPORT_PATH_RE.match(item.import_path)
-            section_key = (
-                (match.group("title"), match.group("part"), match.group("section"))
-                if match is not None
-                else None
-            )
-            rendered = render_context_module_interface(
-                (workspace_root / item.workspace_path).read_text(encoding="utf-8"),
-                import_path=item.import_path,
-                full_sha256=full_hash,
-                section_key=section_key[1:] if section_key is not None else None,
-                referenced_fragment_paths=(
-                    referenced.get(section_key, ()) if section_key else ()
-                ),
-            )
+            # Rendering is advice: any failure of one module's view (a read
+            # or decoding error included) drops that module, recorded as
+            # `view-render-error`, and the plan goes on.
+            try:
+                if not referenced_loaded:
+                    referenced = _cited_paragraph_paths_by_section(
+                        citation, source_text
+                    )
+                    referenced_loaded = True
+                match = _CFR_CONTEXT_IMPORT_PATH_RE.match(item.import_path)
+                section_key = (
+                    (match.group("title"), match.group("part"), match.group("section"))
+                    if match is not None
+                    else None
+                )
+                rendered, error = render_context_module_interface_checked(
+                    (workspace_root / item.workspace_path).read_text(encoding="utf-8"),
+                    import_path=item.import_path,
+                    full_sha256=full_hash,
+                    section_key=section_key[1:] if section_key is not None else None,
+                    referenced_fragment_paths=(
+                        referenced.get(section_key, ()) if section_key else ()
+                    ),
+                )
+            except Exception as exc:  # noqa: BLE001 - never abort the plan
+                rendered, error = None, type(exc).__name__
+            if error is not None:
+                render_errors[entry_index] = error
         interfaces[entry_index] = rendered
         return rendered
 
@@ -8761,6 +8773,8 @@ def _enforce_eval_context_budget(
             }
             if item.import_path is not None:
                 record["import_path"] = item.import_path
+            if decision.action == "dropped" and entry_index in render_errors:
+                record["reason"] = "view-render-error"
             if decision.action == "interface":
                 rendered = interfaces[entry_index]
                 assert rendered is not None

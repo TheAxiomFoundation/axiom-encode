@@ -1567,3 +1567,165 @@ def test_budget_properties_on_random_workspaces(tmp_path, seed):
         extra_context_paths=extra,
     )
     _check_budget_invariants(workspace)
+
+
+_PAD = "# padding\n" * 7_000  # over the full-module cap: forces a view
+
+
+def _adversarial_modules() -> list[tuple[str, bytes]]:
+    digits = "1" * 4_301
+    head = "format: rulespec/v1\nrules:\n"
+    rule = (
+        "  - name: {name}\n    kind: derived\n    source: {source}\n"
+        "    versions:\n      - effective_from: 2025-01-01\n        formula: {formula}\n"
+    )
+
+    def module(name="r", source="7 CFR 273.4(a)", formula="x", extra=""):
+        return (
+            head + rule.format(name=name, source=source, formula=formula) + extra + _PAD
+        )
+
+    return [
+        ("long-source-digits", module(source=digits).encode()),
+        ("long-formula-digits", module(formula="9" * 10_000).encode()),
+        ("leading-zero-run", module(formula="0" * 5_000 + "1").encode()),
+        ("negative-run", module(formula="-" + "9" * 5_000).encode()),
+        ("hex-run", module(formula="0x" + "F" * 5_000).encode()),
+        ("tagged-int-run", module(formula="!!int " + "7" * 5_000).encode()),
+        ("tagged-float-run", module(formula="!!float " + "7" * 5_000).encode()),
+        ("huge-exponent", module(formula="1e99999").encode()),
+        (
+            "deep-nesting",
+            (
+                head
+                + "  - name: r\n    kind: derived\n    source: "
+                + "[" * 3_000
+                + "]" * 3_000
+                + "\n"
+                + _PAD
+            ).encode(),
+        ),
+        (
+            "anchors-aliases",
+            (
+                head + "  - &base\n    name: a\n    kind: derived\n    versions: &v\n"
+                "      - effective_from: 2025-01-01\n        formula: x\n"
+                + "".join(f"  - name: n{i}\n    versions: *v\n" for i in range(50))
+                + _PAD
+            ).encode(),
+        ),
+        (
+            "merge-key",
+            (
+                "base: &base\n  kind: derived\n" + head + "  - <<: *base\n    name: m\n"
+                "    versions:\n      - effective_from: 2025-01-01\n        formula: x\n"
+                + _PAD
+            ).encode(),
+        ),
+        ("binary-tag", module(formula="!!binary aGVsbG8=").encode()),
+        ("timestamp-tag", module(formula="!!timestamp 2025-01-01").encode()),
+        (
+            "set-and-omap",
+            (head + "  - !!set {a, b}\n  - !!omap [a: 1]\n" + _PAD).encode(),
+        ),
+        ("invalid-utf8", module().encode() + b"\xff\xfe broken\n"),
+        ("nul", (module(formula="x\x00y")).encode()),
+        ("not-a-mapping", ("- just\n- a list\n" + _PAD).encode()),
+        ("empty-rules", (head.replace("rules:\n", "rules: []\n") + _PAD).encode()),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("case", "data"), _adversarial_modules(), ids=[c for c, _ in _adversarial_modules()]
+)
+def test_rendering_and_planning_never_raise(tmp_path, case, data):
+    view, error = cb.render_context_module_interface_checked(
+        data.decode("utf-8", errors="replace"),
+        import_path="us:regulations/7-cfr/273/4",
+        full_sha256="sha256:x",
+    )
+    assert view is None or isinstance(view, str)
+    root = tmp_path / "ws"
+    rel = "context/regulations/7-cfr/273/4.yaml"
+    source = tmp_path / "rules" / "4.yaml"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(data)
+    (root / rel).parent.mkdir(parents=True)
+    (root / rel).write_bytes(data)
+    small = _write(tmp_path / "rules" / "5.yaml", _small("student_rule"))
+    _write(root / "context/regulations/7-cfr/273/5.yaml", small.read_text())
+    items = [
+        evals.EvalContextFile(
+            str(source), rel, "us:regulations/7-cfr/273/4", "implementation_precedent"
+        ),
+        evals.EvalContextFile(
+            str(small),
+            "context/regulations/7-cfr/273/5.yaml",
+            "us:regulations/7-cfr/273/5",
+            "implementation_precedent",
+        ),
+    ]
+    visible, withheld, record = evals._enforce_eval_context_budget(
+        workspace_root=root,
+        withheld_root=tmp_path / "withheld-context",
+        context_files=items,
+        context_priorities=[(P.CITED, None), (P.CITED, None)],
+        citation=UNIT,
+        source_text=SOURCE,
+        manifest_size=lambda v, r: 1_000 + len(json.dumps(r or {})),
+    )
+    # The oversized module never stays in full; its real bytes are kept.
+    (entry,) = [w for w in record["withheld"] if w["workspace_path"] == rel]
+    assert entry["action"] in {"interface", "dropped"}
+    assert (tmp_path / "withheld-context" / rel).read_bytes() == data
+    if entry["action"] == "interface":
+        assert (root / entry["interface_path"]).is_file()
+    if case == "invalid-utf8":
+        assert entry == {**entry, "action": "dropped", "reason": "view-render-error"}
+    assert [i.workspace_path for i in visible][-1] == (
+        "context/regulations/7-cfr/273/5.yaml"
+    )
+    assert len(withheld) == 1
+
+
+# Selection code that runs before the budget (and on main) reads these
+# modules as text or YAML first and fails there: an invalid UTF-8 file in
+# `_expand_context_files`, a 3,000-deep nesting in the canonical-concept
+# resolver (`dependency_stubs._extract_embedded_source_text`). The budget
+# and the view handle both (`test_rendering_and_planning_never_raise`).
+_SELECTION_FAILS = {"invalid-utf8", "deep-nesting"}
+
+
+def test_long_digit_source_is_a_string_like_the_engine_reads():
+    """Review case: a 4,301-digit `source:`; serde_yaml reads it as text
+    (beyond u128, and infinite as a float)."""
+    digits = "1" * 4_301
+    view = cb.render_context_module_interface(
+        "format: rulespec/v1\nrules:\n  - name: r\n    kind: derived\n"
+        f"    source: {digits}\n" + _PAD,
+        import_path="us:x",
+        full_sha256="sha256:x",
+    )
+    assert yaml.safe_load(view)["rules"][0]["source"] == digits
+    # 309 digits are a finite float, which ryu writes in exponent form.
+    text, exact = cb._engine_string_like(cb._PlainScalar("1" * 309))
+    assert (text, exact) == ("1" * 309, False)
+    # Leading zeros do not count against the 128-bit bound (`0x00..1F` is 31).
+    assert cb._engine_string_like(cb._PlainScalar("0x" + "0" * 100 + "1F")) == (
+        "31",
+        True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("case", "data"),
+    [c for c in _adversarial_modules() if c[0] not in _SELECTION_FAILS],
+    ids=[c for c, _ in _adversarial_modules() if c not in _SELECTION_FAILS],
+)
+def test_workspace_with_adversarial_cited_module_accounts_exactly(
+    part_tree, tmp_path, case, data
+):
+    root, files = part_tree
+    files["4"].write_bytes(data)
+    workspace = _prepare(root, tmp_path / "out")
+    _check_budget_invariants(workspace)
