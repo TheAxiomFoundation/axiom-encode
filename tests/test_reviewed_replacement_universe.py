@@ -10,6 +10,8 @@ own scope resolver, which this design does not have.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import shutil
 from pathlib import Path
 
@@ -787,4 +789,186 @@ def test_validation_refuses_a_pinned_primary_before_compiling(
     with pytest.raises(universe.UniverseError, match="pins a proof import"):
         universe.validate_replacement(
             checkout_tools, b, c, primary=PRIMARY, declared=set(), workers=1
+        )
+
+
+# --- Tool identities -------------------------------------------------------------
+
+COMPOSE_COMMIT = "c" * 40
+
+
+def _composer(tmp_path, **attestation):
+    launcher = tmp_path / "axiom-compose"
+    launcher.write_text("#!/bin/sh\n")
+    payload = {
+        "schema": universe.COMPOSER_ATTESTATION_SCHEMA,
+        "commit": COMPOSE_COMMIT,
+        "package_tree_sha256": "d" * 64,
+    }
+    payload.update(attestation)
+    (tmp_path / universe.COMPOSER_ATTESTATION).write_text(json.dumps(payload))
+    return launcher
+
+
+def test_composer_identity_reads_its_runtime_attestation(tmp_path):
+    launcher = _composer(tmp_path)
+    assert universe.composer_identity(launcher, COMPOSE_COMMIT) == {
+        "commit": COMPOSE_COMMIT,
+        "package_tree_sha256": "d" * 64,
+        "launcher_sha256": hashlib.sha256(b"#!/bin/sh\n").hexdigest(),
+    }
+
+
+@pytest.mark.parametrize(
+    "attestation",
+    [
+        {"schema": "other"},
+        {"commit": "e" * 40},
+        {"package_tree_sha256": "x"},
+        {"package_tree_sha256": None},
+    ],
+)
+def test_composer_identity_refuses_another_composer(tmp_path, attestation):
+    launcher = _composer(tmp_path, **attestation)
+    with pytest.raises(universe.UniverseError, match="pinned composer"):
+        universe.composer_identity(launcher, COMPOSE_COMMIT)
+
+
+def test_composer_identity_needs_an_attestation(tmp_path):
+    launcher = _composer(tmp_path)
+    (tmp_path / universe.COMPOSER_ATTESTATION).unlink()
+    with pytest.raises(universe.UniverseError, match="no runtime attestation"):
+        universe.composer_identity(launcher, COMPOSE_COMMIT)
+
+
+def test_composer_identity_refuses_a_symlinked_attestation(tmp_path):
+    launcher = _composer(tmp_path)
+    real = tmp_path / "real.json"
+    (tmp_path / universe.COMPOSER_ATTESTATION).rename(real)
+    (tmp_path / universe.COMPOSER_ATTESTATION).symlink_to(real)
+    with pytest.raises(universe.UniverseError, match="no runtime attestation"):
+        universe.composer_identity(launcher, COMPOSE_COMMIT)
+
+
+def test_validation_engine_identity_needs_a_matching_receipt(tmp_path):
+    binary = tmp_path / "axiom-rules-engine"
+    binary.write_bytes(b"engine")
+    with pytest.raises(universe.UniverseError, match="binding receipt"):
+        universe.validation_engine_identity(binary)
+    receipt_path = tmp_path / "axiom-rules-engine.provenance.json"
+    receipt_path.write_text(
+        json.dumps(
+            {
+                "engine_commit": "1" * 40,
+                "binary_sha256": hashlib.sha256(b"x").hexdigest(),
+            }
+        )
+    )
+    with pytest.raises(universe.UniverseError, match="binding receipt"):
+        universe.validation_engine_identity(binary)
+    receipt_path.write_text(
+        json.dumps(
+            {
+                "engine_commit": "1" * 40,
+                "binary_sha256": hashlib.sha256(b"engine").hexdigest(),
+            }
+        )
+    )
+    assert universe.validation_engine_identity(binary) == {
+        "commit": "1" * 40,
+        "sha256": hashlib.sha256(b"engine").hexdigest(),
+    }
+
+
+def test_program_engine_identity_needs_a_full_commit(tmp_path):
+    binary = tmp_path / "engine"
+    binary.write_bytes(b"x")
+    with pytest.raises(universe.UniverseError, match="full SHA"):
+        universe.program_engine_identity(binary, "main")
+    assert universe.program_engine_identity(binary, "2" * 40)["sha256"] == (
+        hashlib.sha256(b"x").hexdigest()
+    )
+
+
+def _passed_report():
+    return {
+        "schema": universe.REPORT_SCHEMA,
+        "primary": PRIMARY,
+        "passed": True,
+        "refusals": [],
+        "units": [
+            {
+                "path": PRIMARY,
+                "kind": "module",
+                "status": "changed",
+                "base_sha256": "1" * 64,
+                "candidate_sha256": "2" * 64,
+                "base_error": None,
+                "candidate_error": None,
+                "holds_primary": True,
+                "changed_primary_entries": [],
+            },
+            {
+                "path": "us/x.yaml",
+                "kind": "module",
+                "status": "identical",
+                "base_sha256": "3" * 64,
+                "candidate_sha256": "3" * 64,
+                "base_error": None,
+                "candidate_error": None,
+                "holds_primary": False,
+                "changed_primary_entries": [],
+            },
+            {
+                "path": "us/y.yaml",
+                "kind": "module",
+                "status": "identical",
+                "base_sha256": "4" * 64,
+                "candidate_sha256": "4" * 64,
+                "base_error": None,
+                "candidate_error": None,
+                "holds_primary": True,
+                "changed_primary_entries": [],
+            },
+            {
+                "path": "us/z.yaml",
+                "kind": "module",
+                "status": "pre-existing-failure",
+                "base_sha256": None,
+                "candidate_sha256": None,
+                "base_error": "e",
+                "candidate_error": "e",
+                "holds_primary": False,
+                "changed_primary_entries": [],
+            },
+        ],
+    }
+
+
+def test_binding_field_lists_holders_and_changes_but_not_the_primary():
+    tools = universe.Tools(
+        Path("/v"), Path("/p"), Path("/c"), identities={"a": {"b": "c"}}
+    )
+    field = universe.binding_field(
+        _passed_report(),
+        base_read_set={"sha256": "5" * 64, "count": 4},
+        candidate_read_set={"sha256": "6" * 64, "count": 4},
+        tools=tools,
+        declared={"b", "a"},
+    )
+    assert [item["path"] for item in field["dependents"]] == ["us/y.yaml"]
+    assert field["preexisting_failures"]["count"] == 1
+    assert field["declared_names"] == ["a", "b"]
+    assert field["units"] == 4
+
+
+def test_a_refused_report_cannot_be_bound():
+    report = dict(_passed_report(), passed=False)
+    with pytest.raises(universe.UniverseError, match="refused report"):
+        universe.binding_field(
+            report,
+            base_read_set={},
+            candidate_read_set={},
+            tools=universe.Tools(Path("/v"), Path("/p"), Path("/c")),
+            declared=set(),
         )
