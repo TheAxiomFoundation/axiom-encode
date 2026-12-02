@@ -1237,3 +1237,51 @@ def test_program_transformation_through_a_co_scoped_importer_refuses(tmp_path):
         "programs/us-az/s.yaml reads p"
     ]
     assert receipt.unsupported_program_dependencies(case.repo, PRIMARY, {"z"}) == []
+
+
+def test_co_scoped_bare_name_reader_is_unsupported(tmp_path):
+    case = Replacement(
+        tmp_path,
+        "v1-manual",
+        {
+            Q_PATH: module_text(
+                rules=(
+                    "rules:\n  - name: q\n    kind: derived\n    dtype: Rate\n"
+                    "    versions:\n      - effective_from: '0001-01-01'\n"
+                    "        formula: p * 2\n"
+                )
+            ),
+            "programs/us-az/s.yaml": b"program: us-az/s\nscope:\n  state:\n"
+            b"    - policies/des/faa5/expanded\n    - policies/des/faa5/q\n",
+        },
+    )
+    assert receipt.unsupported_program_dependencies(case.repo, PRIMARY, {"p"}) == [
+        f"{Q_PATH} (via programs/us-az/s.yaml) reads p by bare name"
+    ]
+
+
+def test_importer_in_a_short_jurisdiction_is_in_the_closure(tmp_path):
+    case = Replacement(
+        tmp_path,
+        "v1-manual",
+        {
+            "us-x/statutes/1/a.yaml": module_text(
+                imports=("us-az:policies/des/faa5/expanded",)
+            )
+        },
+    )
+    assert {
+        "path": "us-x/statutes/1/a.yaml",
+        "kind": "importer",
+        "jurisdiction": "us-x",
+    } in receipt.dependent_closure(case.repo, PRIMARY)
+
+
+def test_unrecognized_import_anywhere_in_the_inventory_refuses(tmp_path):
+    """An import with an unrecognized jurisdiction cannot be ruled out as an
+    import of the primary, so it refuses even outside every program scope."""
+    case = Replacement(
+        tmp_path, "v1-manual", {Q_PATH: module_text(imports=("u_s:statutes/1/a",))}
+    )
+    with pytest.raises(ValueError, match="not recognized"):
+        receipt.dependent_closure(case.repo, PRIMARY)

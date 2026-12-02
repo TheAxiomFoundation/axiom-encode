@@ -1103,3 +1103,42 @@ def test_implicit_program_scope_refuses_the_writer(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="has no explicit scope"):
         run.run(monkeypatch)
     run.assert_untouched()
+
+
+def test_base_with_an_undecodable_name_is_not_materialized(tmp_path):
+    run = Writer(tmp_path, "no-owner")
+    blob = (
+        subprocess.run(
+            [GIT, "-C", str(run.repo), "hash-object", "-w", "--stdin"],
+            input=b"x\n",
+            capture_output=True,
+            check=True,
+        )
+        .stdout.decode()
+        .strip()
+    )
+    subprocess.run(
+        [
+            GIT,
+            "-C",
+            str(run.repo),
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            f"100644,{blob},".encode() + b"us/\xff.yaml",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    git(run.repo, "commit", "-q", "-m", "undecodable name")
+    with pytest.raises(ValueError, match="unsafe"):
+        cli._materialize_reviewed_replacement_base(
+            run.repo, git(run.repo, "rev-parse", "HEAD"), tmp_path / "out"
+        )
+    # Valid UTF-8 names (main has an en dash) are materialized.
+    run.write("us/.axiom/encoding-manifests/statutes/42/1437c–1.json", b"{}\n")
+    commit = run.commit("en dash")
+    cli._materialize_reviewed_replacement_base(run.repo, commit, tmp_path / "ok")
+    assert (
+        tmp_path / "ok/us/.axiom/encoding-manifests/statutes/42/1437c–1.json"
+    ).read_bytes() == b"{}\n"
