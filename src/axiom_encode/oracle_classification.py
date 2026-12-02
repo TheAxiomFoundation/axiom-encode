@@ -51,8 +51,8 @@ The report also records, for a person checking the proposals, two diagnostics
 per constant parameter: how many in-scope leaves hold the value at any date
 (date skew) and how many hold it in effect on the version date without an
 entry on that exact date; and, for each proposal, whether the PolicyEngine
-leaf changes value after the last encoded version or is uprated (indexing
-skew).
+leaf changes value after the last encoded version and on or before that
+version's ``effective_to`` (when stated), or is uprated (indexing skew).
 
 Usage::
 
@@ -571,21 +571,54 @@ def match_parameter(
     )
 
 
+def encoded_until(rule: Mapping[str, Any]) -> str | None:
+    """Return the last day the rule's latest version covers, ``None`` if open.
+
+    The latest version (by ``effective_from``) ends at its ``effective_to``
+    when it states one. A rule that ends on 2026-12-31 says nothing about
+    2027, so a counterpart change after that day is not a skew.
+    """
+
+    versions = rule.get("versions")
+    if not isinstance(versions, list):
+        return None
+    dated = [
+        (date, version)
+        for version in versions
+        if isinstance(version, dict)
+        and (date := _iso_date(version.get("effective_from"))) is not None
+    ]
+    if not dated:
+        return None
+    _date, last = max(dated, key=lambda pair: pair[0])
+    return _iso_date(last.get("effective_to"))
+
+
 def indexing_skew(output: ModuleOutput, leaf: ParameterLeaf) -> dict[str, Any]:
-    """Flags a person needs to judge a proposal: later PE changes, uprating."""
+    """Flags a person needs to judge a proposal: later PE changes, uprating.
+
+    Only PolicyEngine changes after the last encoded ``effective_from`` and
+    on or before the last version's ``effective_to`` (when stated) count:
+    outside the encoded period there is nothing to disagree with.
+    """
 
     versions = constant_versions(output.rule) or ()
     last_date = versions[-1][0] if versions else ""
+    until = encoded_until(output.rule)
     last_value = leaf.value_on(last_date) if last_date else None
     later = [
         (date, value)
         for date, value in leaf.values
-        if date > last_date and last_value is not None and not _close(value, last_value)
+        if date > last_date
+        and (until is None or date <= until)
+        and last_value is not None
+        and not _close(value, last_value)
     ]
     return {
         "pe_changes_after_last_version": bool(later),
         "pe_first_later_change": list(later[0]) if later else None,
         "pe_uprated": leaf.uprated,
+        "encoded_until": until,
     }
 
 

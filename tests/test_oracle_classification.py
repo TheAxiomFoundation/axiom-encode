@@ -158,6 +158,62 @@ def test_unique_exact_match_is_proposed_with_skew_flags(index) -> None:
     assert row["detail"]["pe_first_later_change"] == ["2027-01-01", 35.0]
 
 
+def _ending(rule: dict, effective_to: str) -> dict:
+    rule["versions"][-1]["effective_to"] = effective_to
+    return rule
+
+
+@pytest.mark.parametrize(
+    ("effective_to", "skew", "first"),
+    [
+        # The rule ends before PolicyEngine changes: nothing to disagree with.
+        ("2026-12-31", False, None),
+        # The change falls on the last covered day: it counts.
+        ("2027-01-01", True, ["2027-01-01", 35.0]),
+        ("2027-06-30", True, ["2027-01-01", 35.0]),
+    ],
+)
+def test_skew_flag_respects_effective_to(index, effective_to, skew, first) -> None:
+    rule = _ending(
+        _param("floor", [("2015-01-01", 30)], dtype="Money", unit="USD"),
+        effective_to,
+    )
+    row = _classify(DC, _module(rule), index)["floor"]
+    assert row["class"] == "proposed:parameter_value"
+    assert row["detail"]["pe_changes_after_last_version"] is skew
+    assert row["detail"]["pe_first_later_change"] == first
+    assert row["detail"]["encoded_until"] == effective_to
+
+
+def test_skew_flag_uses_the_latest_version_end_and_unquoted_dates(index) -> None:
+    # Unquoted YAML dates and versions out of order: the latest
+    # effective_from decides, and an earlier version's end does not.
+    text = (
+        "format: rulespec/v1\n"
+        "rules:\n"
+        "- name: floor\n"
+        "  kind: parameter\n"
+        "  dtype: Money\n"
+        "  versions:\n"
+        "  - effective_from: 2027-01-01\n"
+        "    formula: '35'\n"
+        "    effective_to: 2027-12-31\n"
+        "  - effective_from: 2015-01-01\n"
+        "    effective_to: 2026-12-31\n"
+        "    formula: '30'\n"
+    ).encode()
+    row = _classify(DC, text, index)["floor"]
+    assert row["class"] == "proposed:parameter_value"
+    assert row["detail"]["encoded_until"] == "2027-12-31"
+    assert row["detail"]["pe_changes_after_last_version"] is False
+
+
+def test_encoded_until_without_dates() -> None:
+    assert oc.encoded_until({}) is None
+    assert oc.encoded_until({"versions": [{"formula": "1"}]}) is None
+    assert oc.encoded_until({"versions": [{"effective_from": "2020-01-01"}]}) is None
+
+
 def test_date_skew_is_not_proposed(index) -> None:
     rows = _classify(
         DC,
