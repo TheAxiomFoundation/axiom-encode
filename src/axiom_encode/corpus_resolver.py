@@ -31,6 +31,7 @@ from axiom_encode.cfr_block_outline import (
     CfrNoBlockReading,
     cfr_block_outline,
     cfr_section_note_start,
+    check_old_walk_slice,
     slice_cfr_block_path,
 )
 from axiom_encode.corpus_materialize import (
@@ -2452,6 +2453,7 @@ def _slice_parent_body(text: str, *, requested_path: str, resolved_path: str) ->
             raise CorpusSourceSliceError(
                 f"Cannot establish legal hierarchy depth for parent {resolved_path!r}"
             )
+        old_walk_section_body: str | None = None
         if not ancestor_fragments and resolved_parts[1] == "regulation":
             try:
                 block_outline = cfr_block_outline(text)
@@ -2462,12 +2464,20 @@ def _slice_parent_body(text: str, *, requested_path: str, resolved_path: str) ->
                         f"parent {resolved_path!r}; {exc}"
                     ) from exc
                 block_outline = None
+                old_walk_section_body = text
             except CfrBlockSliceRefusal as exc:
                 raise CorpusSourceSliceError(
                     f"Could not isolate {requested_path!r} from active "
                     f"parent {resolved_path!r}; {exc}"
                 ) from exc
-            if block_outline is not None:
+            if block_outline is None:
+                # The older walk runs only on the bodies listed below, never
+                # sees the trailing section notes, and its span must pass the
+                # block rules (check_old_walk_slice) before it is returned.
+                note_start = cfr_section_note_start(text)
+                if note_start is not None:
+                    text = text[:note_start]
+            else:
                 # A section body in the eCFR block layout has a complete
                 # reading; its verdict is final, never a fallback guess.
                 try:
@@ -2479,11 +2489,6 @@ def _slice_parent_body(text: str, *, requested_path: str, resolved_path: str) ->
                         f"Could not isolate {requested_path!r} from active "
                         f"parent {resolved_path!r}; {exc}"
                     ) from exc
-            # The older walk runs only on flattened bodies and on the bodies
-            # listed below, and never sees the trailing section notes.
-            note_start = cfr_section_note_start(text)
-            if note_start is not None:
-                text = text[:note_start]
         parser_ancestor_options = _legal_ancestor_parse_options(
             text,
             ancestor_fragments,
@@ -2523,6 +2528,14 @@ def _slice_parent_body(text: str, *, requested_path: str, resolved_path: str) ->
                     f"Ambiguous retained parent-marker representation for "
                     f"{requested_path!r}"
                 )
+            if old_walk_section_body is not None:
+                try:
+                    check_old_walk_slice(old_walk_section_body, successful_slice)
+                except CfrBlockSliceRefusal as exc:
+                    raise CorpusSourceSliceError(
+                        f"Could not isolate {requested_path!r} from active "
+                        f"parent {resolved_path!r}; {exc}"
+                    ) from exc
             return successful_slice
         if errors:
             raise errors[0]

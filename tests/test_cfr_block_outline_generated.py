@@ -74,8 +74,24 @@ STRATEGIES = [
     Strategy("trailing-note", (2, 9), (0, 1, 2), 3, "note"),
     Strategy("flush", (2, 3), (1, 2), 3, "flush"),
     Strategy("mixed", (2, 9, 10), (0, 1, 2, 3), 4, "mixed"),
+    # Review round 2 input classes.
+    Strategy("missing-eight", (8,), (1,), 3, "missing"),
+    Strategy("open-quotation", (2, 3, 9), (0, 1, 2), 3, "multiquote"),
+    Strategy("conjunction-wrap", (2, 3, 9), (0, 1, 2), 3, "andwrap"),
+    Strategy("single-block-flush", (1,), (1, 2), 2, "flush"),
+    Strategy("quoted-note", (2, 3), (0, 1, 2), 3, "quotednote"),
 ]
-MIXED = ("quoted", "inline", "continuation", "table", "flush", "unicode")
+MIXED = (
+    "quoted",
+    "inline",
+    "continuation",
+    "table",
+    "flush",
+    "unicode",
+    "multiquote",
+    "andwrap",
+    "quotednote",
+)
 SEEDS = range(60)
 
 
@@ -107,6 +123,9 @@ class Renderer:
         self.counter = 0
         self.nodes: list[Node] = []
         self.decorated = False
+        # (offset, owner) of unlabeled text that belongs to ``owner`` itself,
+        # not to its last subparagraph.
+        self.flushes: list[tuple[int, Node]] = []
 
     def uses(self, decoration: str) -> bool:
         if self.strategy.decoration == "mixed":
@@ -166,7 +185,33 @@ class Renderer:
         if self.uses("inline") and self.rng.random() < 0.4:
             text += f"{sp}One;{sp}(2){sp}two;{sp}or{sp}(3){sp}three."
             self.decorated = True
+        sibling = designation(KINDS[node.level], self.ordinal(node) + 1)
+        if self.uses("multiquote") and self.rng.random() < 0.4:
+            text += (
+                f"{sp}The{sp}amendment{sp}reads:{sp}“\n\nIntroductory{sp}quoted{sp}text."
+                f"\n\n({sibling}){sp}Quoted{sp}paragraph.”"
+            )
+            self.decorated = True
+        if self.uses("andwrap") and self.rng.random() < 0.4:
+            text += f"{sp}Paragraphs{sp}(a){sp}and\n\n({sibling}){sp}apply{sp}here."
+            self.decorated = True
+        if self.uses("quotednote") and self.rng.random() < 0.4:
+            text += (
+                f"{sp}The{sp}notice{sp}reads:{sp}“Heading.\n\nEditorial{sp}Note:"
+                f"{sp}Sample{sp}notice.”"
+            )
+            self.decorated = True
         return text
+
+    @staticmethod
+    def ordinal(node: Node) -> int:
+        token = node.path[-1]
+        kind = KINDS[node.level]
+        if kind == "roman":
+            return ROMAN.index(token) + 1
+        if kind == "arabic":
+            return int(token)
+        return ord(token.lower()) - 96
 
     def rest(self, node: Node, *, skip_first: bool) -> None:
         if self.uses("continuation") and self.rng.random() < 0.3:
@@ -179,7 +224,9 @@ class Renderer:
         for child in children:
             self.block(child, first=False)
         if self.uses("flush") and node.children and self.rng.random() < 0.5:
-            self.emit("\n\nUnlabeled text after the list.")
+            self.emit("\n\n")
+            self.flushes.append((self.length, node))
+            self.emit("Unlabeled text after the list.")
             self.decorated = True
 
 
@@ -198,6 +245,13 @@ def render(seed: int, strategy: Strategy):
             if later.level <= node.level:
                 end = later.start
                 break
+        for offset, owner in renderer.flushes:
+            # Flush text after a list belongs to the list's parent.
+            proper_ancestor = node.path[: len(owner.path)] == owner.path and (
+                len(owner.path) < len(node.path)
+            )
+            if proper_ancestor and node.start < offset < end:
+                end = offset
         node.end = end
     if strategy.decoration == "note":
         body += "\n\nFor Federal Register citations affecting § 273.1, see the List."
@@ -252,14 +306,45 @@ def test_every_generated_path_is_the_true_span_or_refused(strategy, seed):
     body, nodes = render(seed, strategy)
     truth = {node.path: body[node.start : node.end].strip() for node in nodes}
     probes = set(truth) | {path[:-1] + ("zz",) for path in truth}
+    asserted = 0
     for path in sorted(probes):
         try:
             got = slice_corpus_source_text(
                 body, target_identifier=f"{PARENT}/{'/'.join(path)}"
             )
         except CorpusSourceSliceError:
+            asserted += 1
             continue
         assert got == truth.get(path), (strategy.name, seed, path, body)
+        asserted += 1
+    # Every generated path, and an absent sibling of each, was asserted on.
+    assert asserted == len(probes) >= len(nodes)
+    assert len(truth) == len(nodes)
+
+
+def test_ci_seeds_cover_every_strategy_and_the_round_2_repro():
+    names = {strategy.name for strategy in STRATEGIES}
+    for required in (
+        "quoted",
+        "reference-continuation",
+        "table-rows",
+        "unicode-spaces",
+        "repeated",
+        "missing",
+        "trailing-note",
+        "flush",
+        "missing-eight",
+        "open-quotation",
+        "conjunction-wrap",
+        "single-block-flush",
+        "quoted-note",
+    ):
+        assert required in names
+    assert 24 in SEEDS
+    missing_eight = next(s for s in STRATEGIES if s.name == "missing-eight")
+    body, nodes = render(24, missing_eight)
+    h = next(node for node in nodes if node.path == ("h",))
+    assert "(i)" in body[h.start : h.end]
 
 
 def test_generator_exercises_slices_and_refusals():

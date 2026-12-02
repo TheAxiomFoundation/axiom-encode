@@ -21,6 +21,7 @@ from axiom_encode.cfr_block_outline import (
     CfrBlockSliceRefusal,
     CfrNoBlockReading,
     cfr_block_outline,
+    cfr_section_note_start,
     slice_cfr_block_path,
 )
 from axiom_encode.corpus_resolver import (
@@ -301,11 +302,16 @@ def test_outline_api_refuses_directly():
 # --------------------------------------------------------------------------- #
 
 
-def test_flattened_single_block_body_keeps_legacy_slice():
+def test_single_block_body_follows_the_block_rules():
     body = "(a) First (1) one (2) two. (b) Second."
 
-    assert cfr_block_outline(body) is None
-    assert _slice(body, "a") == body
+    with pytest.raises(CorpusSourceSliceError, match="end is not proven"):
+        _slice(body, "a")
+
+
+def test_body_without_a_designated_block_is_refused():
+    with pytest.raises(CorpusSourceSliceError, match="no designated block"):
+        _slice("Intro text only.\n\nMore text.", "a")
 
 
 def test_body_without_a_complete_reading_is_refused():
@@ -338,7 +344,6 @@ def test_old_walk_confirmed_list_holds_only_part_273_8():
 def test_flattened_body_never_sees_the_section_note():
     body = "(a) Alpha.\n\nEditorial Note: This is not paragraph (a)."
 
-    assert cfr_block_outline(body) is None
     assert _slice(body, "a") == "(a) Alpha."
 
 
@@ -471,10 +476,10 @@ def test_statute_and_retained_parent_bodies_do_not_use_the_block_walk(monkeypatc
 
 
 def test_parenthesized_word_after_a_designation_is_text():
-    body = "(a) First.\n\n(b) (Reserved)\n\n(c) (SSI) Third."
+    body = "(a) First.\n\n(b) (Reserved).\n\n(c) (SSI) Third."
     assert cfr_block_outline(body) is not None
 
-    assert _slice(body, "b") == "(b) (Reserved)"
+    assert _slice(body, "b") == "(b) (Reserved)."
     assert _slice(body, "c") == "(c) (SSI) Third."
 
 
@@ -581,3 +586,107 @@ def test_block_after_a_reference_lead_in_is_uncertain():
     for path in ("a", "b"):
         with pytest.raises(CorpusSourceSliceError):
             _slice(body, path)
+
+
+# --------------------------------------------------------------------------- #
+# Review round 2 inputs                                                         #
+# --------------------------------------------------------------------------- #
+
+
+def test_omitted_designation_reading_is_always_enumerated():
+    body = "\n\n".join(
+        [f"({c}) Paragraph {c}." for c in "abcdefgh"]
+        + ["First numbered child; designation omitted.", "(i) Its first Roman child."]
+    )
+
+    for path in ("h", "i"):
+        with pytest.raises(CorpusSourceSliceError, match="ambiguous structural"):
+            _slice(body, path)
+    assert _slice(body, "g") == "(g) Paragraph g."
+
+
+def test_quotation_stays_open_across_blocks():
+    body = (
+        "(a) The required amendment reads: “\n\nIntroductory quoted text.\n\n"
+        "(b) This paragraph belongs to the quotation.”\n\n(b) Actual second."
+    )
+
+    assert _slice(body, "a").endswith("(b) This paragraph belongs to the quotation.”")
+    assert _slice(body, "b") == "(b) Actual second."
+
+
+def test_cross_reference_wrapped_after_a_conjunction_stays_text():
+    body = (
+        "(a) First.\n\n(b) Paragraphs (a) and\n\n(c) apply here.\n\n"
+        "(c) Actual third.\n\n(d) Fourth."
+    )
+
+    assert _slice(body, "b") == "(b) Paragraphs (a) and\n\n(c) apply here."
+    assert _slice(body, "c") == "(c) Actual third."
+
+
+def test_designation_after_an_unfinished_sentence_needs_structural_proof():
+    # "(c) Third." follows a block with no sentence end; read as text, the
+    # section is still complete, so both readings stand and (b) is refused.
+    body = "(a) First.\n\n(b) Second, see www.example.gov\n\n(c) Third."
+
+    for path in ("b", "c"):
+        with pytest.raises(CorpusSourceSliceError):
+            _slice(body, path)
+    # Read as text, "(2)" would leave "(3)" without a preceding "(2)", so no
+    # text reading is complete and the designation is proven by structure.
+    proven = (
+        "(a) First.\n\n(1) One, see www.example.gov\n\n(2) Two.\n\n(3) Three.\n\n(b) B."
+    )
+    assert _slice(proven, "a/2") == "(2) Two."
+
+
+def test_single_designated_block_with_flush_text_is_refused():
+    body = "(a)(1) First child.\n\nFlush text belonging to (a)."
+
+    for path in ("a/1", "a"):
+        with pytest.raises(CorpusSourceSliceError, match="may belong to an ancestor"):
+            _slice(body, path)
+
+
+def test_note_like_text_inside_a_quotation_is_not_cut():
+    body = (
+        "(a) First.\n\n(b) The required notice reads: “Heading.\n\n"
+        "Editorial Note: Sample notice.”\n\n(c) Real third."
+    )
+
+    assert _slice(body, "b").endswith("Editorial Note: Sample notice.”")
+    assert _slice(body, "c") == "(c) Real third."
+
+
+def test_note_before_a_later_paragraph_is_not_cut():
+    body = "(a) First.\n\nEditorial Note: not trailing.\n\n(b) Second."
+
+    assert _slice(body, "b") == "(b) Second."
+    assert cfr_section_note_start(body) is None
+
+
+def test_old_walk_span_must_pass_the_block_rules(monkeypatch):
+    # The older walk reads an inline "(2)" here; the block rules refuse it.
+    body = "(a) Alpha.\n\n(c) Charlie (1) one. (2) two.\n\nEditorial Note: x."
+    monkeypatch.setattr(
+        corpus_resolver,
+        "_OLD_WALK_CONFIRMED_CFR_SECTION_SHA256",
+        frozenset({_sha(body)}),
+    )
+
+    with pytest.raises(CorpusSourceSliceError, match="older-walk span"):
+        _slice(body, "c")
+
+
+def test_designation_after_a_reference_word_is_suspect_even_when_proven():
+    # Read as text, "(2)" would leave "(3)" unexplained, so the structure
+    # proves it; but "See paragraph" may continue into it, so (1) is refused.
+    body = (
+        "(a) First.\n\n(1) One. See paragraph\n\n(2) Second item.\n\n"
+        "(3) Third.\n\n(b) B."
+    )
+
+    with pytest.raises(CorpusSourceSliceError, match="may be quoted"):
+        _slice(body, "a/1")
+    assert _slice(body, "a/3") == "(3) Third."

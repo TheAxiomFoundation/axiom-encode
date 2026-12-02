@@ -42,6 +42,7 @@ __all__ = [
     "CfrNoBlockReading",
     "cfr_block_outline",
     "cfr_section_note_start",
+    "check_old_walk_slice",
     "slice_cfr_block_path",
 ]
 
@@ -54,7 +55,7 @@ _MAX_DEPTH = len(_LEVEL_KINDS)
 # Any whitespace except a newline (covers U+00A0, U+2009, U+202F, U+3000).
 _SP = r"[^\S\n]"
 _SECTION_NOTE = re.compile(
-    r"\n\n(?=Editorial"
+    r"(?:Editorial"
     + _SP
     + r"+Notes?:|Effective"
     + _SP
@@ -76,6 +77,13 @@ _SECTION_NOTE = re.compile(
     + _SP
     + r"*§)"
 )
+# A block ends a sentence: terminal punctuation, or a list separator with an
+# optional conjunction (``...; and``, ``...,``), then optional closing quotes or
+# brackets; or it is a reserved heading (``(c) [Reserved]``).
+_ENDS_SENTENCE = re.compile(
+    r"(?:[.:;?!—]|[;,](?:" + _SP + r"*(?:and|or|and/or))?|\[Reserved\])"
+    r"[”’\")\]]*\s*\Z"
+)
 _MARKER = re.compile(r"\[?\((?P<token>[A-Za-z0-9]{1,8})\)")
 # A run-in child follows its parent's heading on the same line: an em dash,
 # or a period or colon and spaces.  A newline after a colon starts a table
@@ -92,12 +100,11 @@ _TABLE_CELL = re.compile(r"\s\|\s")
 _REFERENCE_CONTINUATION = re.compile(
     r"\s*(?:[,;)\]]|(?:of|through|and|or|to|in|under|and/or)\b)"
 )
-_CLOSES_QUOTATION = re.compile(r"[”\"][.;,]?(?:\s+(?:and|or))?\s*\Z")
-# A block that ends mid-reference (``... in paragraph``) may continue in the
-# next block. A bare conjunction (``... and``) counts only when the next block
-# reads as a continuation (``(c) of this section``).
+# A block that stops on a reference word or a bare conjunction
+# (``... in paragraph``, ``Paragraphs (a) and``) may continue in the next one.
 _REFERENCE_LEAD_IN = re.compile(
-    r"(?:\b(?:paragraphs?|sections?|through|of|in|under|to|and/or)|§§?)\Z",
+    r"(?:(?<![;,])" + _SP + r"(?:and|or|and/or)|\b(?:paragraphs?|sections?|through|"
+    r"of|in|under|to)|§§?)\Z",
     re.IGNORECASE,
 )
 _ROMAN = re.compile(
@@ -138,8 +145,14 @@ class _Node:
 class _Block:
     start: int
     end: int
+    # Empty for an unlabeled (flush) block.
     chain: tuple[tuple[int, str], ...]
+    # Not proven a designation by the layout (invariant I1): the walk also
+    # reads it as text.
     uncertain: bool
+    # Evidence that it is text: a span that rests on it or ends at it is
+    # refused even when every text reading fails.
+    suspect: bool = False
 
 
 @dataclass(frozen=True)
@@ -218,86 +231,127 @@ def _chain_at(text: str, offset: int) -> tuple[tuple[int, str], ...]:
     return tuple(chain)
 
 
+class _QuoteState:
+    """Whether an offset lies inside a quotation, across the whole body.
+
+    ``“`` opens and ``”`` closes (printed text repeats ``“`` at each quoted
+    paragraph, so an opening mark does not nest); ``"`` toggles.
+    """
+
+    def __init__(self, text: str) -> None:
+        self._offsets: list[int] = []
+        self._open: list[bool] = []
+        curly = False
+        ascii_open = False
+        for index, char in enumerate(text):
+            if char == "“":
+                curly = True
+            elif char == "”":
+                curly = False
+            elif char == '"':
+                ascii_open = not ascii_open
+            else:
+                continue
+            self._offsets.append(index)
+            self._open.append(curly or ascii_open)
+
+    def inside(self, offset: int) -> bool:
+        index = bisect_left(self._offsets, offset)
+        return bool(index) and self._open[index - 1]
+
+
+@dataclass(frozen=True)
+class _Layout:
+    blocks: tuple[_Block, ...]
+    limit: int
+    quotes: _QuoteState
+
+
+def _raw_blocks(text: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    position = 0
+    while position < len(text):
+        next_break = text.find("\n\n", position)
+        end = len(text) if next_break < 0 else next_break
+        if text[position:end].strip():
+            spans.append((position, end))
+        position = end + 2
+    return spans
+
+
+def _layout(text: str) -> _Layout:
+    """Blocks before the trailing section notes, with their certainty.
+
+    Invariant I1: a block-start designation is certain only outside an open
+    quotation (tracked across the whole body), when it is not a table row
+    or a cross-reference continuation, and when the previous block ends a
+    sentence.  Invariant I4: a note block is cut only as trailing material,
+    after the last designated block and outside any quotation.
+    """
+
+    quotes = _QuoteState(text)
+    raw = _raw_blocks(text)
+    chains = [
+        _chain_at(text, start) if text.startswith(("(", "[("), start) else ()
+        for start, _ in raw
+    ]
+    last_designated = max(
+        (index for index, chain in enumerate(chains) if chain), default=-1
+    )
+    limit = len(text)
+    cut = len(raw)
+    for index in range(last_designated + 1, len(raw)):
+        start = raw[index][0]
+        if _SECTION_NOTE.match(text, start) and not quotes.inside(start):
+            limit = start
+            cut = index
+            break
+    blocks: list[_Block] = []
+    previous = ""
+    for index in range(cut):
+        start, end = raw[index]
+        body = text[start:end]
+        chain = chains[index]
+        first_line = body.split("\n", 1)[0]
+        if chain:
+            marker = _MARKER.match(text, chain[-1][0])
+            chain_end = marker.end() if marker is not None else start
+            previous_last_line = previous.rstrip().rsplit("\n", 1)[-1]
+            # No sentence end before it: not proven by the layout alone.
+            unproven = bool(
+                previous
+                and not _ENDS_SENTENCE.search(previous)
+                and not _TABLE_CELL.search(previous_last_line)
+            )
+            # Evidence that the designation is text: inside a quotation, a
+            # table row, after a block that stops on a reference word or a
+            # bare conjunction, or an unproven one that reads as a
+            # cross-reference continuation (``(c) of this section``).
+            suspect = bool(
+                quotes.inside(start)
+                or _TABLE_CELL.search(first_line)
+                or _REFERENCE_LEAD_IN.search(previous.rstrip())
+                or (unproven and _REFERENCE_CONTINUATION.match(text, chain_end, end))
+            )
+            blocks.append(_Block(start, end, chain, suspect or unproven, suspect))
+        elif blocks and not _TABLE_CELL.search(first_line):
+            # A table (cells joined by " | ") belongs to the paragraph that
+            # introduces it; other unlabeled text after the first designation
+            # is flush text.
+            blocks.append(_Block(start, end, (), False))
+        if len(blocks) > _MAX_EVENTS:
+            raise CfrBlockSliceRefusal(
+                f"section body has more than {_MAX_EVENTS} blocks"
+            )
+        previous = body
+    return _Layout(tuple(blocks), limit, quotes)
+
+
 def cfr_section_note_start(text: str) -> int | None:
     """Offset of the trailing section notes, which no paragraph contains."""
 
-    note = _SECTION_NOTE.search(text)
-    return note.start() if note is not None else None
-
-
-class _QuoteState:
-    """Quotation marks of a body, to tell whether an offset is quoted."""
-
-    def __init__(self, text: str) -> None:
-        self._text = text
-        self._offsets = [index for index, char in enumerate(text) if char in '“”"']
-
-    def inside(self, offset: int, block_start: int) -> bool:
-        """Whether ``offset`` lies in a quotation opened in its own block."""
-
-        index = bisect_left(self._offsets, offset)
-        first = bisect_left(self._offsets, block_start)
-        curly = 0
-        ascii_open = False
-        for char_offset in self._offsets[first:index]:
-            char = self._text[char_offset]
-            if char == "“":
-                curly += 1
-            elif char == "”":
-                curly = max(0, curly - 1)
-            else:
-                ascii_open = not ascii_open
-        return curly > 0 or ascii_open
-
-
-def _opens_quotation(text: str) -> bool:
-    """Whether a block leaves a quotation open for the next block."""
-
-    if _CLOSES_QUOTATION.search(text):
-        # A block that ends with a closing quotation mark (``...”; and``)
-        # closes its quotation whatever it printed before.
-        return False
-    return text.count("“") > text.count("”") or text.count('"') % 2 == 1
-
-
-def _blocks(text: str, limit: int) -> tuple[list[_Block], list[int]]:
-    blocks: list[_Block] = []
-    unlabeled: list[int] = []
-    previous_text = ""
-    position = 0
-    while position < limit:
-        next_break = text.find("\n\n", position)
-        end = limit if next_break < 0 or next_break > limit else next_break
-        body = text[position:end]
-        chain = _chain_at(text, position) if body.startswith(("(", "[(")) else ()
-        if chain:
-            marker = _MARKER.match(text, chain[-1][0])
-            chain_end = marker.end() if marker is not None else position
-            previous_tail = previous_text.rstrip()
-            uncertain = (
-                _opens_quotation(previous_text)
-                or bool(_TABLE_CELL.search(body.split("\n", 1)[0]))
-                or _REFERENCE_LEAD_IN.search(previous_tail) is not None
-                or (
-                    _REFERENCE_CONTINUATION.match(text, chain_end, end) is not None
-                    and not previous_tail.endswith(tuple(".;:—)]”"))
-                )
-            )
-            blocks.append(_Block(position, end, chain, uncertain))
-            if len(blocks) > _MAX_EVENTS:
-                raise CfrBlockSliceRefusal(
-                    f"section body has more than {_MAX_EVENTS} designated blocks"
-                )
-        elif blocks and body.strip():
-            first_line = body.split("\n", 1)[0]
-            if not _TABLE_CELL.search(first_line):
-                # A table (cells joined by " | ") belongs to the paragraph
-                # that introduces it; other unlabeled text is flush text.
-                unlabeled.append(position)
-        if body.strip():
-            previous_text = body
-        position = end + 2
-    return blocks, unlabeled
+    layout = _layout(text)
+    return layout.limit if layout.limit < len(text) else None
 
 
 _Variant = tuple[
@@ -311,7 +365,6 @@ _Variant = tuple[
 def _run_in_variants(
     text: str,
     quotes: _QuoteState,
-    block_start: int,
     start: int,
     end: int,
     stack: tuple[tuple[int, str, bool], ...],
@@ -347,7 +400,7 @@ def _run_in_variants(
                 level = len(new_stack)
                 if level >= _MAX_DEPTH or token != _FIRST_TOKEN[_LEVEL_KINDS[level]]:
                     break
-                quoted = quotes.inside(offset, block_start)
+                quoted = quotes.inside(offset)
                 inherited = quoted or (new_stack[-1][2] if new_stack else False)
                 new_stack = new_stack + ((1, token, inherited),)
                 new_nodes = new_nodes + (
@@ -387,10 +440,15 @@ def _options(
     """``(level, ordinal, defect)`` readings of a block-start ``token``.
 
     Ordinary readings: the first child of the deepest open paragraph or the
-    next sibling of an open paragraph.  Defect readings (cost 1): a missing
-    first child (``(ii)`` with no ``(i)``), a repeated designation, or a
-    missing intermediate paragraph (``(h)`` followed by ``(i)`` read as the
-    Roman child of an unprinted ``(h)(1)``; level ``depth + 1``).
+    next sibling of an open paragraph.  Printed defects cost 1 and are
+    considered only when no cheaper complete reading exists: a missing first
+    child (``(ii)`` with no ``(i)``), a repeated designation, and an
+    unprinted intermediate paragraph (level ``depth + 1``).  An unprinted
+    intermediate paragraph costs nothing when the token also has an ordinary
+    reading at another level: ``(h)`` then ``(i)`` is the letter (i) or the
+    Roman child of an omitted ``(h)(1)`` that printed no text of its own, and
+    the stored text cannot tell them apart, so both readings are always
+    enumerated (invariant I2).
     """
 
     options: list[tuple[int, int, int]] = []
@@ -401,6 +459,8 @@ def _options(
         ordinal = _ordinal(token, _LEVEL_KINDS[level])
         if ordinal is not None and ordinal == stack[level][0] + 1:
             options.append((level, ordinal, 0))
+    if depth + 1 < _MAX_DEPTH and token == _FIRST_TOKEN[_LEVEL_KINDS[depth + 1]]:
+        options.append((depth + 1, 1, 0 if options else 1))
     if allow_defects:
         if depth < _MAX_DEPTH and _ordinal(token, _LEVEL_KINDS[depth]) == 2:
             options.append((depth, 2, 1))
@@ -408,9 +468,7 @@ def _options(
             ordinal = _ordinal(token, _LEVEL_KINDS[level])
             if ordinal is not None and ordinal == stack[level][0]:
                 options.append((level, ordinal, 1))
-        if depth + 1 < _MAX_DEPTH and token == _FIRST_TOKEN[_LEVEL_KINDS[depth + 1]]:
-            options.append((depth + 1, 1, 1))
-    return options
+    return [option for option in options if option[2] == 0 or allow_defects]
 
 
 def _inline_siblings(
@@ -442,8 +500,9 @@ _Reading = tuple[
 ]
 
 
-def _walk(text: str, blocks: list[_Block], *, defect_budget: int) -> list[_Reading]:
-    quotes = _QuoteState(text)
+def _walk(layout: _Layout, text: str, *, defect_budget: int) -> list[_Reading]:
+    blocks = layout.blocks
+    quotes = layout.quotes
     readings: list[_Reading] = []
     steps = 0
     work: list[
@@ -469,6 +528,23 @@ def _walk(text: str, blocks: list[_Block], *, defect_budget: int) -> list[_Readi
             continue
         block = blocks[index]
         chain = block.chain
+        if not chain:
+            # Unlabeled text continues the open paragraph.  A first child whose
+            # designation was omitted needs no reading of its own: a later
+            # designation that would sit under it reads as a missing first
+            # child or below an unprinted intermediate paragraph.
+            work.append(
+                (
+                    index + 1,
+                    stack,
+                    nodes,
+                    defects,
+                    inline,
+                    flush + (block.start,),
+                    shadows,
+                )
+            )
+            continue
         if block.uncertain:
             # The designation may be text that continues the open paragraph.
             work.append(
@@ -490,9 +566,13 @@ def _walk(text: str, blocks: list[_Block], *, defect_budget: int) -> list[_Readi
                 # An unprinted intermediate paragraph: everything below it is
                 # uncertain.
                 base = stack + ((1, _FIRST_TOKEN[_LEVEL_KINDS[len(stack)]], True),)
+                if tuple(entry[1] for entry in base) in shadows:
+                    # The parent's block prints that designation as a run-in
+                    # candidate; the run-in readings already cover it.
+                    continue
             else:
                 base = stack[:level]
-            inherited = block.uncertain or (base[level - 1][2] if level else False)
+            inherited = block.suspect or (base[level - 1][2] if level else False)
             new_stack = base + ((ordinal, first_token, inherited),)
             new_nodes = nodes + (
                 _Node(
@@ -500,7 +580,7 @@ def _walk(text: str, blocks: list[_Block], *, defect_budget: int) -> list[_Readi
                     start=first_offset,
                     level=level,
                     uncertain=inherited,
-                    self_uncertain=block.uncertain,
+                    self_uncertain=block.suspect,
                 ),
             )
             valid = True
@@ -521,7 +601,7 @@ def _walk(text: str, blocks: list[_Block], *, defect_budget: int) -> list[_Readi
             if not valid:
                 continue
             for variant_stack, run_nodes, skip, run_shadows in _run_in_variants(
-                text, quotes, block.start, chain[-1][0] + 1, block.end, new_stack
+                text, quotes, chain[-1][0] + 1, block.end, new_stack
             ):
                 found = _inline_siblings(
                     text, chain[-1][0] + 1, block.end, variant_stack, skip
@@ -541,23 +621,22 @@ def _walk(text: str, blocks: list[_Block], *, defect_budget: int) -> list[_Readi
 
 
 @lru_cache(maxsize=16)
-def cfr_block_outline(text: str) -> CfrBlockOutline | None:
+def cfr_block_outline(text: str) -> CfrBlockOutline:
     """Return the minimum-defect complete block readings of ``text``.
 
-    ``None`` means the body has fewer than two designated blocks: flattened
-    text, not the block layout.  A body in the block layout with no complete
-    reading raises :class:`CfrNoBlockReading`; one that exceeds the walk's
-    bounds raises :class:`CfrBlockSliceRefusal`.
+    A body with no designated block, or with no complete reading, raises
+    :class:`CfrNoBlockReading`; one that exceeds the walk's bounds raises
+    :class:`CfrBlockSliceRefusal`.  Every reading is enumerated for the
+    smallest defect count that has any (invariant I2); omitted designations
+    cost nothing, so their readings are always among them.
     """
 
-    note = cfr_section_note_start(text)
-    limit = note if note is not None else len(text)
-    blocks, unlabeled = _blocks(text, limit)
-    if len(blocks) < 2:
-        return None
+    layout = _layout(text)
+    if not any(block.chain for block in layout.blocks):
+        raise CfrNoBlockReading("section body has no designated block")
     for budget in range(_MAX_DEFECTS + 1):
         try:
-            readings = _walk(text, blocks, defect_budget=budget)
+            readings = _walk(layout, text, defect_budget=budget)
         except _WalkLimitError:
             raise CfrBlockSliceRefusal(
                 "section body has too many block readings to prove a span"
@@ -566,16 +645,56 @@ def cfr_block_outline(text: str) -> CfrBlockOutline | None:
             return CfrBlockOutline(
                 readings=tuple(reading[0] for reading in readings),
                 inline_siblings=tuple(reading[1] for reading in readings),
-                flush_starts=tuple(
-                    tuple(sorted(set(unlabeled) | set(reading[2])))
-                    for reading in readings
-                ),
+                flush_starts=tuple(tuple(sorted(reading[2])) for reading in readings),
                 shadows=tuple(reading[3] for reading in readings),
-                limit=limit,
+                limit=layout.limit,
             )
     raise CfrNoBlockReading(
         f"no complete block reading with at most {_MAX_DEFECTS} printed defects"
     )
+
+
+def check_old_walk_slice(text: str, sliced: str) -> None:
+    """Apply the block rules to a span that the older walk returned.
+
+    Invariant I3: the span must occur once before the trailing notes, start
+    at a certain block-start designation, end at a certain block-start
+    designation or at the trailing notes, not end in unlabeled text, and
+    hold no inline designation after a sentence boundary.  Otherwise raise
+    :class:`CfrBlockSliceRefusal`.
+    """
+
+    layout = _layout(text)
+    body = text[: layout.limit]
+    if not sliced or body.count(sliced) != 1:
+        raise CfrBlockSliceRefusal("older-walk span is not unique in the body")
+    start = body.index(sliced)
+    end = start + len(sliced)
+    by_start = {block.start: block for block in layout.blocks}
+    opening = by_start.get(start)
+    if opening is None or not opening.chain or opening.uncertain:
+        raise CfrBlockSliceRefusal(
+            "older-walk span does not start at a certain block designation"
+        )
+    rest = body[end:]
+    following_start = end + (len(rest) - len(rest.lstrip()))
+    if following_start < len(body):
+        closing = by_start.get(following_start)
+        if closing is None or not closing.chain or closing.uncertain:
+            raise CfrBlockSliceRefusal(
+                "older-walk span does not end at a certain block designation"
+            )
+    inner = [block for block in layout.blocks if start <= block.start < end]
+    if inner and not inner[-1].chain:
+        raise CfrBlockSliceRefusal("older-walk span ends in unlabeled text")
+    if any(block.chain and block.uncertain for block in inner):
+        raise CfrBlockSliceRefusal(
+            "older-walk span contains an uncertain block designation"
+        )
+    if _INLINE_SIBLING.search(body, start, end):
+        raise CfrBlockSliceRefusal(
+            "older-walk span holds an inline designation after a sentence boundary"
+        )
 
 
 def _span(
