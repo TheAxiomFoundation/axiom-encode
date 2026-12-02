@@ -20,6 +20,8 @@ A finding explains a difference only when ALL of the following hold
 (``disposition`` checks them in this order and names the first that fails):
 
 * identity -- see ``finding_identity_matches``;
+* provenance -- the finding was merged before the candidate, by a different
+  author (``provenance_problem``; owner decision B1, 2026-12-02);
 * cause -- a cause of the pinned taxonomy, never ``unclassified`` or empty,
   with an evidence rule in ``EVIDENCE_RULES``;
 * evidence -- a link that fits the cause (``evidence_problem``);
@@ -51,13 +53,18 @@ axiom-mappings findings schema allows no new top-level keys::
 from __future__ import annotations
 
 import datetime as _dt
+import hashlib
 import json
 import math
 import re
+import subprocess
+import tomllib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Final, Literal
+
+import yaml
 
 SCHEMA = "axiom-encode/oracle-findings/v1"
 COUNTERPARTS_PATH = (
@@ -92,6 +99,11 @@ REASONS = (
     "counterpart-unknown",
     "no-finding",
     "identity-ambiguous",
+    "finding-not-merged-before-candidate",
+    "finding-not-on-protected-main",
+    "finding-provenance-unknown",
+    "candidate-author-unknown",
+    "finding-same-author",
     "cause-unclassified",
     "cause-unknown",
     "cause-without-evidence-rule",
@@ -577,6 +589,274 @@ def licence_problem(difference: ObservedDifference) -> Unexplained | None:
 
 
 # --------------------------------------------------------------------------
+# Provenance: merged before the candidate, by a different author
+# --------------------------------------------------------------------------
+
+#: The rules-repository file that pins the axiom-mappings commit a signing
+#: run reads findings from (proposed; see docs/oracle-unexplained-gate.md).
+FINDINGS_PIN_FILE: Final = ".axiom/oracle-findings.toml"
+FINDINGS_PATH: Final = "data/us/findings.yaml"
+PROTECTED_MAIN_REF: Final = "origin/main"
+
+#: Committer identities that a hosting platform writes on merges made in its
+#: web interface. They name no author, so they never count as one.
+PLATFORM_IDENTITIES: Final = frozenset({"noreply@github.com"})
+
+_NOREPLY = re.compile(r"[0-9]+\+(?P<login>[^@]+)@users\.noreply\.github\.com")
+
+
+def normalize_identity(email: str) -> str | None:
+    """A git e-mail as an author identity: lower case, GitHub's numbered
+    no-reply form folded to the login form; ``None`` for a platform identity
+    or an empty value."""
+
+    text = str(email or "").strip().lower()
+    match = _NOREPLY.fullmatch(text)
+    if match:
+        text = f"{match['login']}@users.noreply.github.com"
+    if not text or text in PLATFORM_IDENTITIES:
+        return None
+    return text
+
+
+def _canonical(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {str(key): _canonical(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_canonical(item) for item in value]
+    if isinstance(value, (_dt.date, _dt.datetime)):
+        return value.isoformat()
+    return value
+
+
+def finding_key(finding: Mapping[str, Any]) -> str:
+    """The identity of one finding entry *in its exact form*: the SHA-256 of
+    its canonical JSON. Editing an entry (wider bounds, another issue) makes
+    a new key, so the edit counts as a new finding by the editor."""
+
+    text = json.dumps(_canonical(finding), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class FindingOrigin:
+    """The axiom-mappings commit that introduced one finding in its exact form.
+
+    ``commit`` is on the first-parent history of the pinned commit.
+    ``identities`` are the normalized author and committer e-mails of that
+    commit and, when it is a merge, of every commit it brought in that
+    touched the findings file.
+    """
+
+    commit: str
+    identities: frozenset[str]
+
+
+@dataclass(frozen=True)
+class FindingsProvenance:
+    """Where the findings a run reads came from.
+
+    ``pin`` is the axiom-mappings commit the findings were read at;
+    ``pin_on_protected_main`` is ``True`` when it is an ancestor of the
+    protected main ref of the local clone, ``False`` when it is not and
+    ``None`` when that could not be decided; ``origins`` maps
+    ``finding_key`` to its ``FindingOrigin``.
+    """
+
+    pin: str
+    pin_on_protected_main: bool | None
+    origins: Mapping[str, FindingOrigin]
+
+
+@dataclass(frozen=True)
+class CandidateIdentity:
+    """The candidate side of the provenance rule.
+
+    ``base_findings_pin`` is the axiom-mappings commit that the rules
+    repository pins at the candidate's *base* revision (``None``: no pin).
+    ``identities`` are the normalized author and committer e-mails of the
+    candidate's commits (base..head) plus any actor the caller adds (for
+    example the encode run's git identity).
+    """
+
+    base_findings_pin: str | None
+    identities: frozenset[str]
+
+
+def provenance_problem(
+    finding: Mapping[str, Any],
+    provenance: FindingsProvenance,
+    candidate: CandidateIdentity,
+) -> Unexplained | None:
+    """Owner decision B1: a finding explains a difference only if it was
+    merged BEFORE the candidate and by a DIFFERENT author.
+
+    * merged before: the findings were read at the axiom-mappings commit that
+      the rules repository pins at the candidate's base revision, and that
+      commit is on axiom-mappings' protected main. A finding that only the
+      candidate's own pin bump brings in, or that sits on a branch, does not
+      count.
+    * different author: no identity of the commit that introduced the finding
+      in its exact form is an identity of the candidate.
+
+    Every unknown fails closed.
+    """
+
+    if candidate.base_findings_pin is None or provenance.pin != (
+        candidate.base_findings_pin
+    ):
+        return Unexplained(
+            "finding-not-merged-before-candidate",
+            f"findings read at {provenance.pin[:12] or '-'}; the candidate's base "
+            f"pins {(candidate.base_findings_pin or 'nothing')[:12]}",
+        )
+    if provenance.pin_on_protected_main is not True:
+        state = "unknown" if provenance.pin_on_protected_main is None else "no"
+        return Unexplained(
+            "finding-not-on-protected-main",
+            f"pinned commit {provenance.pin[:12]} on protected main: {state}",
+        )
+    origin = provenance.origins.get(finding_key(finding))
+    finding_authors = {
+        normalized
+        for identity in (origin.identities if origin is not None else ())
+        if (normalized := normalize_identity(identity))
+    }
+    if origin is None or not finding_authors:
+        return Unexplained(
+            "finding-provenance-unknown",
+            "no introducing commit with an author identity for this exact entry",
+        )
+    candidate_authors = {
+        normalized
+        for identity in candidate.identities
+        if (normalized := normalize_identity(identity))
+    }
+    if not candidate_authors:
+        return Unexplained(
+            "candidate-author-unknown", "the candidate has no author identity"
+        )
+    shared = finding_authors & candidate_authors
+    if shared:
+        return Unexplained(
+            "finding-same-author",
+            f"finding introduced in {origin.commit[:12]} by an author of the "
+            f"candidate ({', '.join(sorted(shared))})",
+        )
+    return None
+
+
+def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], capture_output=True, check=False
+    )
+
+
+def _commit_identities(repo: Path, rev_range: str, path: str | None) -> set[str]:
+    args = ["log", "--format=%ae%x00%ce", rev_range]
+    if path is not None:
+        args += ["--", path]
+    result = _git(repo, *args)
+    if result.returncode != 0:
+        raise ValueError(f"git log {rev_range} failed")
+    identities: set[str] = set()
+    for line in result.stdout.decode("utf-8", "replace").splitlines():
+        for email in line.split("\0"):
+            normalized = normalize_identity(email)
+            if normalized:
+                identities.add(normalized)
+    return identities
+
+
+def _findings_at(repo: Path, commit: str, path: str) -> list[Mapping[str, Any]]:
+    shown = _git(repo, "show", f"{commit}:{path}")
+    if shown.returncode != 0:
+        return []
+    payload = yaml.safe_load(shown.stdout) or {}
+    entries = payload.get("findings") if isinstance(payload, Mapping) else None
+    return [entry for entry in entries or [] if isinstance(entry, Mapping)]
+
+
+def read_findings_provenance(
+    mappings_repo: Path,
+    pin: str,
+    *,
+    path: str = FINDINGS_PATH,
+    protected_ref: str = PROTECTED_MAIN_REF,
+) -> tuple[list[Mapping[str, Any]], FindingsProvenance]:
+    """Read the findings at ``pin`` and where each came from, from a local
+    axiom-mappings clone only (no network).
+
+    The first-parent history of ``pin`` that touched ``path`` is replayed from
+    the oldest commit: an entry's origin is the commit since which its exact
+    form has been in the file without a break. For a merge commit, the
+    identities of the merged commits that touched the file are added, so a
+    merger does not hide the author.
+    """
+
+    resolved = _git(mappings_repo, "rev-parse", "--verify", f"{pin}^{{commit}}")
+    if resolved.returncode != 0:
+        raise ValueError(f"unknown axiom-mappings commit {pin!r}")
+    pin = resolved.stdout.decode().strip()
+    ancestor = _git(mappings_repo, "merge-base", "--is-ancestor", pin, protected_ref)
+    on_main = {0: True, 1: False}.get(ancestor.returncode)
+    listed = _git(
+        mappings_repo, "rev-list", "--first-parent", "--reverse", pin, "--", path
+    )
+    if listed.returncode != 0:
+        raise ValueError(f"git rev-list {pin} failed")
+    origins: dict[str, FindingOrigin] = {}
+    for commit in listed.stdout.decode().split():
+        parents = _git(mappings_repo, "rev-list", "--parents", "-n", "1", commit)
+        parent_ids = parents.stdout.decode().split()[1:]
+        identities = _commit_identities(mappings_repo, f"{commit}^!", None)
+        if len(parent_ids) > 1:
+            identities |= _commit_identities(
+                mappings_repo, f"{parent_ids[0]}..{commit}", path
+            )
+        current: dict[str, FindingOrigin] = {}
+        for entry in _findings_at(mappings_repo, commit, path):
+            key = finding_key(entry)
+            current[key] = origins.get(key) or FindingOrigin(
+                commit, frozenset(identities)
+            )
+        origins = current
+    findings = _findings_at(mappings_repo, pin, path)
+    return findings, FindingsProvenance(pin, on_main, origins)
+
+
+def findings_pin_at(rules_repo: Path, rev: str) -> str | None:
+    """The ``axiom_mappings_commit`` that ``FINDINGS_PIN_FILE`` names at ``rev``
+    of the rules repository (read as a git object); ``None`` without one."""
+
+    shown = _git(rules_repo, "show", f"{rev}:{FINDINGS_PIN_FILE}")
+    if shown.returncode != 0:
+        return None
+    try:
+        document = tomllib.loads(shown.stdout.decode("utf-8"))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+        return None
+    commit = document.get("axiom_mappings_commit")
+    if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        return None
+    return commit
+
+
+def candidate_identity(
+    rules_repo: Path, base: str, head: str, *, actors: Iterable[str] = ()
+) -> CandidateIdentity:
+    """The candidate's identities from a local rules-repository clone: the
+    findings pin at ``base`` and the author and committer e-mails of
+    ``base..head``, plus ``actors``."""
+
+    identities = _commit_identities(rules_repo, f"{base}..{head}", None)
+    identities |= {
+        normalized for actor in actors if (normalized := normalize_identity(actor))
+    }
+    return CandidateIdentity(findings_pin_at(rules_repo, base), frozenset(identities))
+
+
+# --------------------------------------------------------------------------
 # Decision
 # --------------------------------------------------------------------------
 
@@ -586,10 +866,16 @@ def disposition(
     findings: Iterable[Mapping[str, Any]],
     *,
     counterpart_registry: Mapping[str, Counterpart],
+    provenance: FindingsProvenance,
+    candidate: CandidateIdentity,
     taxonomy_causes: Iterable[str] = KNOWN_CAUSES,
     issue_states: Mapping[str, str] | None = None,
 ) -> Decision:
-    """``Explained(finding)`` or ``Unexplained(reason)`` for one difference."""
+    """``Explained(finding)`` or ``Unexplained(reason)`` for one difference.
+
+    ``provenance`` and ``candidate`` are required: without them no finding
+    can be shown to be merged before the candidate by another author.
+    """
 
     counterpart = counterpart_registry.get(difference.counterpart)
     if counterpart is None:
@@ -609,6 +895,9 @@ def disposition(
     if len(matching) > 1:
         return Unexplained("identity-ambiguous", f"{len(matching)} findings match")
     finding = matching[0]
+    problem = provenance_problem(finding, provenance, candidate)
+    if problem is not None:
+        return problem
     cause = str(finding.get("cause") or "").strip()
     causes = frozenset(taxonomy_causes)
     if not cause or cause == UNCLASSIFIED:
@@ -852,6 +1141,102 @@ def gate_issues(
             )
         )
     return issues
+
+
+# --------------------------------------------------------------------------
+# Mode (owner decision B2, 2026-12-02): report-only for one train first
+# --------------------------------------------------------------------------
+
+MODE_OFF: Final = "off"
+MODE_REPORT: Final = "report"
+MODE_REFUSE: Final = "refuse"
+MODES: Final = (MODE_OFF, MODE_REPORT, MODE_REFUSE)
+
+#: The gate's mode, read when the gate runs. Shipped as ``report``: the gate
+#: computes every decision and records it, and refuses nothing. There is no
+#: environment variable and no flag: moving to ``refuse`` after one train is a
+#: reviewed one-line change here (same pattern as the stating-text checks).
+ORACLE_GATE_MODE: Final[str] = MODE_REPORT
+
+#: Bounds for the report-mode record (it goes to the CI result and the PR or
+#: train body, never into an issue list).
+MAX_REPORT_RECORDS: Final = 200
+MAX_REPORT_BYTES: Final = 256 * 1024
+MAX_REPORT_MESSAGE_CHARS: Final = 2000
+
+
+def gate_mode() -> str:
+    """The current mode; a value outside ``MODES`` raises, so a typo never
+    silently changes a verdict."""
+
+    mode = globals()["ORACLE_GATE_MODE"]
+    if not isinstance(mode, str) or mode not in MODES:
+        raise ValueError(f"ORACLE_GATE_MODE must be one of {MODES}, not {mode!r}")
+    return mode
+
+
+@dataclass(frozen=True)
+class GateOutcome:
+    """What the gate hands its caller.
+
+    ``blocking`` is the only part a caller may add to an issue list, a retry
+    feedback or a reviewer input; it is empty unless the mode is ``refuse``.
+    ``report`` holds bounded ``validation-issue/v2`` records for the CI result
+    and the PR or train body; ``truncated`` counts, per check, the records
+    left out.
+    """
+
+    mode: str
+    blocking: tuple[Any, ...]
+    report: tuple[dict[str, Any], ...]
+    truncated: Mapping[str, int]
+
+
+def bounded_report(
+    issues: Iterable[Any],
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """At most ``MAX_REPORT_RECORDS`` records and ``MAX_REPORT_BYTES`` of
+    JSON, each message cut at ``MAX_REPORT_MESSAGE_CHARS``."""
+
+    from axiom_encode.checks import issue_record
+
+    records: list[dict[str, Any]] = []
+    truncated: dict[str, int] = {}
+    size = 2
+    for issue in issues:
+        record = issue_record(
+            issue, gate="oracle", message_limit=MAX_REPORT_MESSAGE_CHARS
+        )
+        record_size = len(json.dumps(record, sort_keys=True).encode("utf-8")) + 2
+        if len(records) >= MAX_REPORT_RECORDS or size + record_size > MAX_REPORT_BYTES:
+            check = str(getattr(issue, "check", "") or "")
+            truncated[check] = truncated.get(check, 0) + 1
+            continue
+        records.append(record)
+        size += record_size
+    return records, truncated
+
+
+def gate_outcome(
+    decisions: Sequence[tuple[ObservedDifference, Decision]],
+    *,
+    unavailable: Sequence[tuple[str, str, str]] = (),
+) -> GateOutcome:
+    """Route ``gate_issues`` by ``gate_mode()``.
+
+    ``off``: nothing. ``report``: no blocking issue, every issue in the bounded
+    report. ``refuse``: every issue blocking, nothing in the report. The
+    decisions themselves do not depend on the mode.
+    """
+
+    mode = gate_mode()
+    if mode == MODE_OFF:
+        return GateOutcome(mode, (), (), {})
+    issues = gate_issues(decisions, unavailable=unavailable)
+    if mode == MODE_REFUSE:
+        return GateOutcome(mode, tuple(issues), (), {})
+    records, truncated = bounded_report(issues)
+    return GateOutcome(mode, (), tuple(records), truncated)
 
 
 def stale_report_lines(

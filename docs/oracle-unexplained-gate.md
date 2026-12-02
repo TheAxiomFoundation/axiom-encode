@@ -27,8 +27,8 @@ without a row in `EVIDENCE_RULES` explain nothing.
 
 ## When a finding explains a difference
 
-`disposition(difference, findings, *, counterpart_registry, taxonomy_causes,
-issue_states)` returns `Explained(finding)` only when all of these hold. It checks
+`disposition(difference, findings, *, counterpart_registry, provenance, candidate,
+taxonomy_causes, issue_states)` returns `Explained(finding)` only when all of these hold. It checks
 them in this order and returns the first failure as `Unexplained(reason)`; the
 reasons form the closed list `REASONS`.
 
@@ -47,13 +47,18 @@ reasons form the closed list `REASONS`.
      carry an axiom-mappings `program` equal to the finding's. A legal id alone never
      matches a finding without legal ids. Recommendation: every new finding names
      its legal ids; `verify parameters --file-findings` already writes them.
-3. **Cause** (`cause-unclassified`, `cause-unknown`, `cause-without-evidence-rule`).
-4. **Evidence** fits the cause, per the table above (`evidence-missing`,
+3. **Provenance** (owner, 2026-12-02): the finding was merged before the
+   candidate, by a different author. See "Who may explain" below
+   (`finding-not-merged-before-candidate`, `finding-not-on-protected-main`,
+   `finding-provenance-unknown`, `candidate-author-unknown`,
+   `finding-same-author`).
+4. **Cause** (`cause-unclassified`, `cause-unknown`, `cause-without-evidence-rule`).
+5. **Evidence** fits the cause, per the table above (`evidence-missing`,
    `evidence-wrong-repository`, `evidence-dashboard-not-allowed` when the
    counterpart has a repository, `evidence-dashboard-unknown-ledger`,
    `evidence-unresolvable`). With `issue_states` from the hook, `missing` is
    unresolvable and `closed` is `finding-stale`.
-5. **Bounds.** The finding states both values (`evidence.observed.axiom`,
+6. **Bounds.** The finding states both values (`evidence.observed.axiom`,
    `.counterpart`) or `evidence.max_abs_diff`, else `finding-unbounded`. Every value
    it states must match with the comparison's own tolerance (`outside-values`): a
    finding about 15% against 20% does not explain 15% against 25%. A series that the
@@ -64,7 +69,7 @@ reasons form the closed list `REASONS`.
    (`outside-version-window`); `observed.fixed_in` makes the finding stale once the
    pinned version reaches it (`finding-stale`). An unparseable version with a
    window is `counterpart-version-unknown`.
-6. **Licence** (`axiom-encoding-wrong` only). A known-wrong encoding is not a licence
+7. **Licence** (`axiom-encoding-wrong` only). A known-wrong encoding is not a licence
    to land more wrong values. The landing passes only when main already serves the
    same output with the same value for that period: the wrong value is
    pre-existing and tracked, and the candidate does not touch it. It is refused
@@ -75,6 +80,69 @@ reasons form the closed list `REASONS`.
 
 All bounds sit in the finding's free `evidence` object, because the findings file
 schema allows no new top-level keys.
+
+## Who may explain (B1)
+
+Owner, 2026-12-02: an encode cannot explain its own difference in the same
+change. A finding explains a difference only if it was merged **before** the
+candidate and by a **different author**. With the data a gate has offline (a
+local axiom-mappings clone and a local rules-repository clone, no GitHub API):
+
+- **Merged before.** The findings are read at the axiom-mappings commit that the
+  rules repository pins (`.axiom/oracle-findings.toml`, `axiom_mappings_commit`)
+  at the candidate's **base** revision, never at its head
+  (`findings_pin_at(rules_repo, base)`). A finding that only the candidate's own
+  pin bump brings in does not count (`finding-not-merged-before-candidate`; also
+  when the base has no pin). That pinned commit must be an ancestor of the
+  protected main ref of the local clone (`origin/main`;
+  `git merge-base --is-ancestor`); no or unknown is
+  `finding-not-on-protected-main`.
+- **Author.** The finding's author is every normalized identity (author and
+  committer e-mail; GitHub's numbered no-reply form folded to the login form;
+  GitHub's web-flow committer `noreply@github.com` dropped) of the commit that
+  introduced the entry **in its exact form** on the first-parent history of the
+  pin, plus, when that commit is a merge, of every merged commit that touched the
+  findings file (`read_findings_provenance`). Editing an entry (wider bounds,
+  another link) makes a new entry by the editor (`finding_key` is the SHA-256 of
+  the canonical entry). An entry removed and added again starts over. No origin
+  or no identity is `finding-provenance-unknown`.
+- **Candidate author.** The identities of the candidate's commits `base..head` in
+  the rules repository, plus the actors the caller adds (for example the encode
+  run's git identity) (`candidate_identity`). None is `candidate-author-unknown`.
+  Any shared identity is `finding-same-author`.
+
+Not enforceable without GitHub data (each is listed so nobody assumes it holds):
+
+- **PR author and approver.** Who opened and who approved the axiom-mappings pull
+  request is not in git. "A different person approved" (proposed 2026-12-01) is
+  not checked.
+- **Merged by pull request.** Whether the commit reached main through a reviewed
+  pull request or a direct push, and whether main was protected at the time, is
+  not in git.
+- **Person, not account.** Git identities are self-asserted and unsigned here. When
+  several agents and a person commit under one account (the case today), "different
+  author" cannot tell them apart: such findings refuse that account's candidates,
+  and two accounts of one person pass.
+- **Co-author trailers** are not read; one identity written two ways (a real e-mail
+  and a no-reply e-mail) is two identities.
+- **Freshness of the local clone.** `origin/main` is what the clone last fetched.
+  An ancestor of an older protected main is still on main (no force pushes on a
+  protected branch); a pin made after the last fetch reads as not on main and
+  refuses, which fails closed.
+
+## Mode (B2): report-only for one train
+
+`ORACLE_GATE_MODE` in `oracle_findings.py` is a typed constant, `off`, `report` or
+`refuse`, shipped as `report`. There is no environment variable and no flag; the
+change to `refuse` after one train is a reviewed one-line change (the same pattern
+as the stating-text checks). `gate_outcome(decisions, unavailable=...)` routes by
+mode: `off` returns nothing; `report` returns no blocking issue and every issue as
+a bounded `validation-issue/v2` record (`MAX_REPORT_RECORDS` 200,
+`MAX_REPORT_BYTES` 256 KiB, `MAX_REPORT_MESSAGE_CHARS` 2,000, with a per-check
+count of left-out records); `refuse` returns them all as blocking. A caller adds
+only `blocking` to an issue list, a retry feedback or a reviewer input, so in
+report mode the gate changes no verdict, no issue list, no retry feedback and no
+reviewer input. The decisions do not depend on the mode.
 
 ## Staleness: a ratchet both ways
 
@@ -161,7 +229,7 @@ Line numbers are on `claude/oracle-class-at-encode` (c6367d7e3).
    `cli.py:68983`, `:69031`, `:69041`
    (`_validate_generated_encoding_candidate_in_policy_overlay_with_release`,
    `enable_oracles=False`). Both need the PolicyEngine runtime pin (a separate
-   task) and are code-owner paths. Start report-only on one train, then blocking.
+   task) and are code-owner paths. The mode constant starts in `report` (B2).
 4. **Pin the findings.** The signing run reads `findings.yaml` and `taxonomy.yaml`
    from `TheAxiomFoundation/axiom-mappings` at a commit named in the rules
    repository (proposal: `.axiom/oracle-findings.toml` in rulespec-us with
@@ -169,13 +237,15 @@ Line numbers are on `claude/oracle-class-at-encode` (c6367d7e3).
    no install and no new dependency. axiom-encode does not depend on axiom-mappings
    today. The run records the commit and digests in its evidence; the issue states
    it read (`gh api`, read-only) go into `issue_states` and the evidence.
-5. **Who may explain.** A finding that explains a candidate's difference must be
-   merged in axiom-mappings, at the pinned commit, before the candidate's
-   validation runs, by a pull request whose author is not the candidate's author
-   or run and that a different person approved. A finding added in the same train,
-   or written by the same agent session, does not count. `axiom-encoding-wrong`
+5. **Who may explain.** Implemented offline as "Who may explain (B1)" above:
+   the hook calls `read_findings_provenance(mappings_clone, findings_pin_at(rules,
+   base))` and `candidate_identity(rules, base, head, actors=[run identity])`. The
+   approval part needs GitHub data and is not implemented. `axiom-encoding-wrong`
    cannot be self-serving in any case (the licence rule).
 6. **PR and train body.** One table per counterpart: legal id, counterpart
    variable, period, ours, theirs, disposition (`agrees`; `explained by <finding>`
    with cause and link; `REFUSED <reason>`), then the stale findings to remove, the
    counterpart version, and the axiom-mappings commit and digests.
+7. **Mode.** Call `gate_outcome`, not `gate_issues`, and add only
+   `outcome.blocking` to the issues; put `outcome.report` in the CI result and the
+   PR or train body.

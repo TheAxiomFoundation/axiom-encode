@@ -12,8 +12,11 @@ import yaml
 from axiom_encode import checks
 from axiom_encode import oracle_findings as of
 from axiom_encode.oracle_findings import (
+    CandidateIdentity,
     Comparison,
     Explained,
+    FindingOrigin,
+    FindingsProvenance,
     ObservedDifference,
     PrivateDataError,
     Tolerance,
@@ -86,10 +89,30 @@ def observed(**changes) -> dict:
     return {"report": "r", "axiom_ids": [VA], "observed": base}
 
 
+PIN = "a" * 40
+
+
+def provenance_for(findings, *, author="finding-author", pin=PIN, on_main=True):
+    return FindingsProvenance(
+        pin=pin,
+        pin_on_protected_main=on_main,
+        origins={
+            of.finding_key(entry): FindingOrigin("c" * 40, frozenset({author}))
+            for entry in findings
+        },
+    )
+
+
+CANDIDATE = CandidateIdentity(PIN, frozenset({"candidate-author"}))
+
+
 def decide(difference=None, findings=None, **kwargs):
+    findings = [finding()] if findings is None else findings
+    kwargs.setdefault("provenance", provenance_for(findings))
+    kwargs.setdefault("candidate", CANDIDATE)
     return disposition(
         difference or diff(),
-        [finding()] if findings is None else findings,
+        findings,
         counterpart_registry=REGISTRY,
         **kwargs,
     )
@@ -569,7 +592,12 @@ def test_draft_finding_validates_and_explains_its_difference(
     assert causes == set(of.KNOWN_CAUSES)
     assert isinstance(
         disposition(
-            difference, [entry], counterpart_registry=REGISTRY, taxonomy_causes=causes
+            difference,
+            [entry],
+            counterpart_registry=REGISTRY,
+            provenance=provenance_for([entry]),
+            candidate=CANDIDATE,
+            taxonomy_causes=causes,
         ),
         Explained,
     )
@@ -685,3 +713,279 @@ def test_one_stated_value_is_checked_together_with_max_abs_diff():
     )
     assert isinstance(decide(findings=[indexed]), Explained)
     assert decide(diff(ours=0.12, base_ours=0.12), [indexed]).reason == "outside-values"
+
+
+# ---------------------------------------------------------------- B1: provenance
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "reason"),
+    [
+        # The candidate's own pin bump brings the finding in.
+        (
+            {"candidate": CandidateIdentity("b" * 40, frozenset({"candidate-author"}))},
+            "finding-not-merged-before-candidate",
+        ),
+        (
+            {"candidate": CandidateIdentity(None, frozenset({"candidate-author"}))},
+            "finding-not-merged-before-candidate",
+        ),
+        (
+            {"provenance": provenance_for([finding()], on_main=False)},
+            "finding-not-on-protected-main",
+        ),
+        (
+            {"provenance": provenance_for([finding()], on_main=None)},
+            "finding-not-on-protected-main",
+        ),
+        (
+            {"provenance": FindingsProvenance(PIN, True, {})},
+            "finding-provenance-unknown",
+        ),
+        (
+            {"provenance": provenance_for([finding()], author="")},
+            "finding-provenance-unknown",
+        ),
+        (
+            {"candidate": CandidateIdentity(PIN, frozenset())},
+            "candidate-author-unknown",
+        ),
+        (
+            {"provenance": provenance_for([finding()], author="candidate-author")},
+            "finding-same-author",
+        ),
+    ],
+)
+def test_finding_must_be_merged_before_and_by_another_author(kwargs, reason):
+    decision = decide(**kwargs)
+    assert isinstance(decision, Unexplained), decision
+    assert decision.reason == reason, decision
+
+
+def test_an_edited_finding_is_a_new_finding_of_its_editor():
+    original = finding()
+    widened = finding(evidence=observed(counterpart=0.25))
+    provenance = provenance_for([original])
+    assert of.finding_key(original) != of.finding_key(widened)
+    decision = decide(
+        diff(theirs=0.25), [widened], provenance=provenance, candidate=CANDIDATE
+    )
+    assert isinstance(decision, Unexplained)
+    assert decision.reason == "finding-provenance-unknown"
+
+
+def test_provenance_is_checked_before_the_cause():
+    # An unclassified finding by the candidate's author is refused for the
+    # author first; both refuse.
+    entry = finding(cause="unclassified")
+    decision = decide(
+        findings=[entry],
+        provenance=provenance_for([entry], author="candidate-author"),
+    )
+    assert decision.reason == "finding-same-author"
+
+
+def test_disposition_requires_provenance_and_candidate():
+    with pytest.raises(TypeError):
+        disposition(diff(), [finding()], counterpart_registry=REGISTRY)
+
+
+@pytest.mark.parametrize(
+    ("raw", "normalized"),
+    [
+        (" Someone@Example.Invalid ", "someone@example.invalid"),
+        ("123+someone@users.noreply.github.com", "someone@users.noreply.github.com"),
+        ("noreply@github.com", None),
+        ("", None),
+    ],
+)
+def test_identity_normalization(raw, normalized):
+    assert of.normalize_identity(raw) == normalized
+
+
+def test_finding_key_is_stable_across_date_parsing():
+    as_text = finding(evidence=observed(**{"from": "2025-01-01"}))
+    import datetime
+
+    as_date = finding(evidence=observed(**{"from": datetime.date(2025, 1, 1)}))
+    assert of.finding_key(as_text) == of.finding_key(as_date)
+
+
+def _run_git(repo: Path, *args: str, author: str = "x") -> str:
+    import subprocess
+
+    env = {
+        **os.environ,
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": author,
+        "GIT_AUTHOR_EMAIL": author,
+        "GIT_COMMITTER_NAME": author,
+        "GIT_COMMITTER_EMAIL": author,
+    }
+    result = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        check=True,
+        env=env,
+        text=True,
+    )
+    return result.stdout.strip()
+
+
+def _commit_findings(repo: Path, entries: list, author: str, message: str) -> str:
+    path = repo / "data" / "us" / "findings.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump({"findings": entries}, sort_keys=False))
+    _run_git(repo, "add", "-A", author=author)
+    _run_git(repo, "commit", "-q", "-m", message, author=author)
+    return _run_git(repo, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def git_env(monkeypatch):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+
+def test_read_findings_provenance_from_a_local_clone(tmp_path, git_env):
+    repo = tmp_path / "mappings"
+    repo.mkdir()
+    _run_git(repo, "init", "-q", "-b", "main")
+    first = finding()
+    second = finding(variable="gov.second", note="second")
+    _commit_findings(repo, [first], "alice", "add first")
+    # A branch by bob, merged by carol with a merge commit.
+    _run_git(repo, "checkout", "-q", "-b", "topic")
+    _commit_findings(repo, [first, second], "bob", "add second")
+    _run_git(repo, "checkout", "-q", "main")
+    _run_git(
+        repo, "merge", "-q", "--no-ff", "-m", "merge topic", "topic", author="carol"
+    )
+    pin = _run_git(repo, "rev-parse", "HEAD")
+    _run_git(repo, "update-ref", "refs/remotes/origin/main", pin)
+
+    findings, provenance = of.read_findings_provenance(repo, pin)
+    assert [f["variable"] for f in findings] == [VA_PATH, "gov.second"]
+    assert provenance.pin == pin and provenance.pin_on_protected_main is True
+    origin_first = provenance.origins[of.finding_key(first)]
+    origin_second = provenance.origins[of.finding_key(second)]
+    assert origin_first.identities == frozenset({"alice"})
+    # The merger does not hide the author of the merged commit.
+    assert origin_second.identities == frozenset({"bob", "carol"})
+    assert origin_second.commit == pin
+
+    # A finding on an unmerged branch is not on protected main.
+    _run_git(repo, "checkout", "-q", "-b", "later")
+    side = _commit_findings(repo, [first], "dave", "drop second")
+    _, side_provenance = of.read_findings_provenance(repo, side)
+    assert side_provenance.pin_on_protected_main is False
+    # Removing and re-adding an entry restarts its origin.
+    readded = _commit_findings(repo, [first, second], "erin", "re-add second")
+    _, readded_provenance = of.read_findings_provenance(repo, readded)
+    assert readded_provenance.origins[of.finding_key(second)].identities == (
+        frozenset({"erin"})
+    )
+    with pytest.raises(ValueError):
+        of.read_findings_provenance(repo, "f" * 40)
+
+
+def test_candidate_identity_reads_the_base_pin_and_commit_authors(tmp_path, git_env):
+    repo = tmp_path / "rules"
+    repo.mkdir()
+    _run_git(repo, "init", "-q", "-b", "main")
+    pin_file = repo / ".axiom" / "oracle-findings.toml"
+    pin_file.parent.mkdir()
+    pin_file.write_text(f'axiom_mappings_commit = "{PIN}"\n')
+    _run_git(repo, "add", "-A", author="maintainer")
+    _run_git(repo, "commit", "-q", "-m", "pin", author="maintainer")
+    base = _run_git(repo, "rev-parse", "HEAD")
+    pin_file.write_text(f'axiom_mappings_commit = "{"b" * 40}"\n')
+    (repo / "rule.yaml").write_text("x: 1\n")
+    _run_git(repo, "add", "-A", author="encoder")
+    _run_git(repo, "commit", "-q", "-m", "encode", author="encoder")
+    head = _run_git(repo, "rev-parse", "HEAD")
+
+    candidate = of.candidate_identity(repo, base, head, actors=["Run-Actor"])
+    # The base pin, not the candidate's own bump.
+    assert candidate.base_findings_pin == PIN
+    assert candidate.identities == frozenset({"encoder", "run-actor"})
+    assert of.findings_pin_at(repo, head) == "b" * 40
+    pin_file.write_text("axiom_mappings_commit = 'short'\n")
+    _run_git(repo, "commit", "-qam", "bad pin", author="encoder")
+    assert of.findings_pin_at(repo, "HEAD") is None
+    assert of.findings_pin_at(repo, f"{base}~0:missing") is None
+
+
+# ---------------------------------------------------------------- B2: mode
+
+
+def test_gate_ships_report_only_with_no_override():
+    assert of.ORACLE_GATE_MODE == of.MODE_REPORT
+    assert of.gate_mode() == "report"
+    source = Path(of.__file__).read_text(encoding="utf-8")
+    for forbidden in ("os.environ", "getenv", "argparse", "sys.argv"):
+        assert forbidden not in source, forbidden
+
+
+def _decisions():
+    return [
+        (diff(theirs=0.25), decide(diff(theirs=0.25))),
+        (diff(), decide()),
+    ]
+
+
+def test_report_mode_blocks_nothing_and_reports_everything():
+    unavailable = [("policyengine-us", VA, "runtime missing")]
+    outcome = of.gate_outcome(_decisions(), unavailable=unavailable)
+    assert outcome.mode == "report"
+    assert outcome.blocking == ()
+    assert [r["check"] for r in outcome.report] == [
+        "oracle:policyengine-us/unexplained-difference",
+        "oracle:policyengine-us/runtime-unavailable",
+    ]
+    assert outcome.truncated == {}
+    # The decisions are the same in every mode.
+    assert [i.check for i in gate_issues(_decisions(), unavailable=unavailable)] == [
+        r["check"] for r in outcome.report
+    ]
+
+
+def test_refuse_and_off_modes(monkeypatch):
+    monkeypatch.setattr(of, "ORACLE_GATE_MODE", of.MODE_REFUSE)
+    outcome = of.gate_outcome(_decisions())
+    assert [i.check for i in outcome.blocking] == [
+        "oracle:policyengine-us/unexplained-difference"
+    ]
+    assert outcome.report == ()
+    monkeypatch.setattr(of, "ORACLE_GATE_MODE", of.MODE_OFF)
+    assert of.gate_outcome(_decisions()) == of.GateOutcome("off", (), (), {})
+    monkeypatch.setattr(of, "ORACLE_GATE_MODE", "REPORT")
+    with pytest.raises(ValueError):
+        of.gate_outcome(_decisions())
+
+
+def test_report_is_bounded(monkeypatch):
+    many = [(diff(theirs=0.25), decide(diff(theirs=0.25)))] * (
+        of.MAX_REPORT_RECORDS + 7
+    )
+    outcome = of.gate_outcome(many)
+    assert len(outcome.report) == of.MAX_REPORT_RECORDS
+    assert outcome.truncated == {"oracle:policyengine-us/unexplained-difference": 7}
+    monkeypatch.setattr(of, "MAX_REPORT_BYTES", 600)
+    outcome = of.gate_outcome(many)
+    size = len(json.dumps(list(outcome.report), sort_keys=True).encode())
+    assert size <= 600 and len(outcome.report) < 3
+    monkeypatch.setattr(of, "MAX_REPORT_MESSAGE_CHARS", 40)
+    monkeypatch.setattr(of, "MAX_REPORT_BYTES", 256 * 1024)
+    outcome = of.gate_outcome(many[:1])
+    assert len(outcome.report[0]["message"]) == 40
+
+
+@pytest.mark.parametrize(
+    "name", ["ORACLE_GATE_MODE", "AXIOM_ORACLE_GATE_MODE", "AXIOM_ENCODE_ORACLE_GATE"]
+)
+def test_environment_does_not_change_the_mode(monkeypatch, name):
+    monkeypatch.setenv(name, "refuse")
+    assert of.gate_mode() == "report"
+    assert of.gate_outcome(_decisions()).blocking == ()
