@@ -95,3 +95,117 @@ def test_compare_refuses_an_unknown_expected_target():
 def test_bad_base_ref_exits_2(capsys):
     assert pd.main(["compare", "--base-ref", "no-such-ref-for-this-test"]) == 2
     assert "cannot resolve" in capsys.readouterr().err
+
+
+# --- the base and the head must render with their own code -----------------
+
+
+def _fake_tree(root: Path, value: int) -> Path:
+    package = root / "axiom_encode"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("from .m import VALUE\n")
+    (package / "m.py").write_text(f"VALUE = {value}\n")
+    return root
+
+
+_PRINT_VALUE = "import axiom_encode\nprint(axiom_encode.VALUE)\n"
+
+
+def test_isolated_run_uses_the_tree_it_is_given(tmp_path):
+    base = _fake_tree(tmp_path / "base", 1)
+    head = _fake_tree(tmp_path / "head", 2)
+    assert pd._run_isolated(base, _PRINT_VALUE).strip() == "1"
+    assert pd._run_isolated(head, _PRINT_VALUE).strip() == "2"
+
+
+def test_isolated_run_refuses_the_installed_package(tmp_path):
+    # No package under the root: the import would fall back to the installed
+    # (editable) axiom_encode and both sides would render the same code.
+    (tmp_path / "empty").mkdir()
+    with pytest.raises(RuntimeError, match="wrong axiom_encode"):
+        pd._run_isolated(tmp_path / "empty", _PRINT_VALUE)
+
+
+def test_isolated_run_refuses_also_under_optimization(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYTHONOPTIMIZE", "1")
+    (tmp_path / "empty").mkdir()
+    with pytest.raises(RuntimeError, match="wrong axiom_encode"):
+        pd._run_isolated(tmp_path / "empty", _PRINT_VALUE)
+
+
+def test_isolated_run_ignores_pythonpath(tmp_path, monkeypatch):
+    other = _fake_tree(tmp_path / "other", 7)
+    tree = _fake_tree(tmp_path / "tree", 3)
+    monkeypatch.setenv("PYTHONPATH", str(other))
+    assert pd._run_isolated(tree, _PRINT_VALUE).strip() == "3"
+
+
+def test_isolated_run_does_not_read_stale_bytecode(tmp_path):
+    import os
+    import py_compile
+
+    tree = _fake_tree(tmp_path / "tree", 1)
+    module = tree / "axiom_encode" / "m.py"
+    stat = module.stat()
+    py_compile.compile(str(module))  # bytecode for VALUE = 1 in __pycache__
+    module.write_text("VALUE = 2\n")  # same size
+    os.utime(module, ns=(stat.st_atime_ns, stat.st_mtime_ns))  # same time
+    assert pd._run_isolated(tree, _PRINT_VALUE).strip() == "2"
+    assert not list(tree.rglob("*.pyc")) or all(
+        path.parent.name == "__pycache__" and path.stem.startswith("m.")
+        for path in tree.rglob("*.pyc")
+    )
+
+
+# --- targets reach the branch they were added for ---------------------------
+
+
+def test_every_target_renders_and_has_its_expected_text():
+    rendered = pd.render_all()
+    assert {name: value.get("error") for name, value in rendered.items()} == {
+        target.name: None for target in pd.TARGETS
+    }
+    assert [
+        name for name, value in rendered.items() if value["missing_expected_text"]
+    ] == []
+
+
+def test_expected_text_is_specific_to_its_target():
+    plain = pd.render_target(next(t for t in pd.TARGETS if t.name == "us-state-manual"))
+    for target in pd.TARGETS:
+        for marker in target.expects:
+            assert marker not in plain, (target.name, marker)
+
+
+def test_request_carries_the_canonical_reference_prefix():
+    target = next(t for t in pd.TARGETS if t.name == "us-cfr-snap")
+    assert "us:regulations/7-cfr/273/999" in pd.render_target(target)
+
+
+def test_compare_reports_a_target_that_lost_its_expected_text():
+    base = {"a": _entry("1")}
+    head = {"a": {**_entry("1"), "missing_expected_text": ["marker"]}}
+    _changed, problems = pd.compare(base, head, set())
+    assert problems == [
+        "a: the prompt no longer has the text this target was added for: ['marker']"
+    ]
+
+
+def test_a_failed_base_render_is_not_printed_as_identical(
+    monkeypatch, capsys, tmp_path
+):
+    def fake_extract(ref, into):
+        return into / "src"
+
+    def fake_render(src_root, out_dir):
+        if src_root.parent.name == "base":
+            return {"a": {"error": "TypeError: old signature"}, "b": _entry("1")}
+        return {"a": _entry("1"), "b": _entry("1")}
+
+    monkeypatch.setattr(pd, "_extract_ref", fake_extract)
+    monkeypatch.setattr(pd, "_render_tree", fake_render)
+    assert pd.main(["compare", "--base-ref", "x"]) == 1
+    captured = capsys.readouterr()
+    assert "identical  b" in captured.out
+    assert "identical  a" not in captured.out
+    assert "a: render error" in captured.err

@@ -5,7 +5,9 @@ The encoder prompt is built by one large function. A change that is meant to
 be neutral for some targets (moving text, adding guidance for one
 jurisdiction, a refactor) needs a proof that the rendered prompt of every
 other target is byte-identical. This script renders the prompt for a fixed
-set of synthetic targets and compares two renders.
+set of synthetic requests and compares two renders. It shows equality for
+the listed requests only, and it adds to the stored prompt snapshot
+(``tests/fixtures/openai-prompt-b314efc8.txt``); it does not replace it.
 
     # hashes of the working tree
     python scripts/prompt_differential.py render
@@ -23,8 +25,7 @@ number of added and removed lines; ``--diff-dir`` also writes unified diffs.
 
 The base is rendered from ``git archive`` of the ref in a temporary folder,
 by this file of the working tree, so the base commit does not need to
-contain this script. Nothing is committed: there is no stored golden prompt
-to refresh, and two open pull requests never conflict on one.
+contain this script. The script itself stores no prompt.
 
 The sources are synthetic sentences written for this script. They are not
 law text. They carry only the structure that selects prompt branches (a
@@ -56,6 +57,11 @@ class Target:
     target_file: str
     source: str
     complete_source_unit: bool = True
+    # Extra keys of the source attestation (for example the corpus dates).
+    attestation: tuple[tuple[str, object], ...] = ()
+    # Text that the prompt must contain: the proof that this target still
+    # reaches the prompt branch it was added for.
+    expects: tuple[str, ...] = ()
 
 
 _EN_PARAGRAPHS = (
@@ -120,9 +126,60 @@ TARGETS: tuple[Target, ...] = (
     ),
     Target(
         "us-rate-only",
-        "us-me/guidance/example/rate-schedule",
-        "policies/example/rate-schedule.yaml",
+        "us-me/guidance/example/schedule/rate",
+        "policies/example/schedule/rate.yaml",
         "The example rate is 5 percent.\n",
+        expects=("Rate-only source boundary:",),
+    ),
+    Target(
+        "us-manual-dated-floor",
+        "us-me/manual/example/program-manual/section-2/block-1",
+        "policies/example/program-manual/section-2/block-1.yaml",
+        "A household that reports a change keeps its benefit for the month.\n",
+        attestation=(("row", {"source_as_of": "2024-03-15"}),),
+        expects=("Without one, use the evidence floor",),
+    ),
+    Target(
+        "us-manual-dated-expression-later",
+        "us-me/manual/example/program-manual/section-2/block-2",
+        "policies/example/program-manual/section-2/block-2.yaml",
+        "A household that reports a change keeps its benefit for the month.\n",
+        attestation=(
+            ("row", {"source_as_of": "2024-03-15", "expression_date": "2024-09-01"}),
+        ),
+        expects=("it is later than the evidence floor",),
+    ),
+    Target(
+        "us-manual-dated-expression-only",
+        "us-me/manual/example/program-manual/section-2/block-3",
+        "policies/example/program-manual/section-2/block-3.yaml",
+        "A household that reports a change keeps its benefit for the month.\n",
+        attestation=(("row", {"expression_date": "2024-09-01"}),),
+        expects=("without a printed date, use the corpus `expression_date`",),
+    ),
+    Target(
+        "us-manual-printed-date",
+        "us-me/manual/example/program-manual/section-2/block-4",
+        "policies/example/program-manual/section-2/block-4.yaml",
+        "Effective 2025-01-01, a household that reports a change keeps its "
+        "benefit for the month.\n",
+    ),
+    Target(
+        "us-statute-missing-dependency",
+        "us/statute/26/9999",
+        "statutes/26/9999.yaml",
+        "(a) Except as provided in section 9998, the example credit is $500.\n"
+        "(b) The credit shall not apply to a taxpayer described in section 9997.\n",
+        expects=("no copied context provides",),
+    ),
+    Target(
+        "us-statute-proration",
+        "us/statute/26/9996",
+        "statutes/26/9996.yaml",
+        "(a) The example credit is $600 multiplied by a fraction, the numerator "
+        "of which is the number of months of residence and the denominator of "
+        "which is 12.\n",
+        expects=("Source-specific proration test guidance:",),
     ),
     Target(
         "de-statute",
@@ -186,15 +243,25 @@ def render_target(target: Target) -> str:
                     "resolved_text_sha256": hashlib.sha256(
                         target.source.encode("utf-8")
                     ).hexdigest(),
+                    **dict(target.attestation),
                 }
             },
         )
+        # As the encode path builds its request: the file name of the target
+        # and the canonical reference prefix of its repository path.
+        relative_output = Path(target.target_file)
+        prefix_helper = getattr(evals, "_canonical_target_ref_prefix", None)
         prompt = evals._build_eval_prompt(
             citation=target.citation,
             mode="cold",
             workspace=workspace,
             context_files=[],
-            target_file_name=target.target_file,
+            target_file_name=relative_output.name,
+            target_ref_prefix=(
+                prefix_helper(target.citation, relative_output)
+                if prefix_helper is not None
+                else None
+            ),
             include_tests=True,
             runner_backend="codex",
             require_complete_source_unit=target.complete_source_unit,
@@ -219,6 +286,9 @@ def render_all(out_dir: Path | None = None) -> dict[str, dict[str, object]]:
         rendered[target.name] = {
             "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
             "chars": len(text),
+            "missing_expected_text": [
+                marker for marker in target.expects if marker not in text
+            ],
         }
         if out_dir is not None:
             out_dir.mkdir(parents=True, exist_ok=True)
@@ -226,25 +296,52 @@ def render_all(out_dir: Path | None = None) -> dict[str, dict[str, object]]:
     return rendered
 
 
+def _run_isolated(src_root: Path, body: str) -> str:
+    """Run ``body`` in a child Python whose ``axiom_encode`` is ``src_root``'s.
+
+    The child must not see another copy of the package. It reads no stored
+    bytecode (a fresh, empty bytecode folder), writes none, ignores
+    ``PYTHON*`` environment variables, and fails with an error (not an
+    ``assert``, which optimization removes) when the imported package is
+    not under ``src_root``.
+    """
+
+    code = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        f"_root = Path({str(src_root)!r}).resolve()\n"
+        "sys.path.insert(0, str(_root))\n"
+        f"sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})\n"
+        "import axiom_encode\n"
+        "_origin = Path(axiom_encode.__file__).resolve()\n"
+        "if not _origin.is_relative_to(_root):\n"
+        "    raise SystemExit(f'wrong axiom_encode: {_origin} is not under {_root}')\n"
+        + body
+    )
+    with tempfile.TemporaryDirectory() as cache:
+        done = subprocess.run(
+            [sys.executable, "-E", "-B", "-X", f"pycache_prefix={cache}", "-c", code],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    if done.returncode != 0:
+        raise RuntimeError(
+            f"isolated run failed for {src_root}:\n{(done.stderr or done.stdout)[-2000:]}"
+        )
+    return done.stdout
+
+
 def _render_tree(src_root: Path, out_dir: Path) -> dict[str, dict[str, object]]:
     """Render with the ``axiom_encode`` package found under ``src_root``."""
 
-    code = (
-        "import json, sys\n"
-        "from pathlib import Path\n"
-        f"sys.path.insert(0, {str(src_root)!r})\n"
-        f"sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})\n"
-        "import axiom_encode\n"
-        f"assert Path(axiom_encode.__file__).resolve().is_relative_to(Path({str(src_root)!r}).resolve()), axiom_encode.__file__\n"
+    stdout = _run_isolated(
+        src_root,
+        "import json\n"
         "import prompt_differential as pd\n"
-        f"print(json.dumps(pd.render_all(Path({str(out_dir)!r}))))\n"
+        f"print(json.dumps(pd.render_all(Path({str(out_dir)!r}))))\n",
     )
-    done = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, check=False
-    )
-    if done.returncode != 0:
-        raise RuntimeError(f"render failed for {src_root}:\n{done.stderr[-2000:]}")
-    return json.loads(done.stdout.strip().splitlines()[-1])
+    return json.loads(stdout.strip().splitlines()[-1])
 
 
 def _extract_ref(ref: str, into: Path) -> Path:
@@ -297,6 +394,12 @@ def compare(
         if "error" in b or "error" in h:
             problems.append(f"{name}: render error: {b.get('error') or h.get('error')}")
             continue
+        missing = h.get("missing_expected_text") or []
+        if missing:
+            problems.append(
+                f"{name}: the prompt no longer has the text this target was "
+                f"added for: {missing}"
+            )
         if b["sha256"] != h["sha256"]:
             changed.append(name)
     for name in changed:
@@ -343,11 +446,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{target.name}\t{target.citation}")
         return 0
     if args.command == "render":
-        rendered = _render_tree(
-            REPO_ROOT / "src", args.out_dir or Path(tempfile.mkdtemp())
-        )
+        with tempfile.TemporaryDirectory() as scratch:
+            rendered = _render_tree(REPO_ROOT / "src", args.out_dir or Path(scratch))
         print(json.dumps(rendered, indent=2, sort_keys=True))
-        return 1 if any("error" in value for value in rendered.values()) else 0
+        failed = any(
+            "error" in value or value.get("missing_expected_text")
+            for value in rendered.values()
+        )
+        return 1 if failed else 0
 
     expect = {name.strip() for name in args.expect_changed.split(",") if name.strip()}
     with tempfile.TemporaryDirectory() as tmp:
@@ -388,7 +494,12 @@ def main(argv: list[str] | None = None) -> int:
                         + "\n",
                         encoding="utf-8",
                     )
-            elif "error" not in head[name]:
+            elif (
+                name in base
+                and "error" not in base[name]
+                and "error" not in head[name]
+                and base[name]["sha256"] == head[name]["sha256"]
+            ):
                 print(f"identical  {name}: {head[name]['chars']} chars")
     for problem in problems:
         print(f"PROBLEM    {problem}", file=sys.stderr)

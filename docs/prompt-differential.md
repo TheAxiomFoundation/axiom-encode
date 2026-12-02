@@ -8,13 +8,15 @@ between a base commit and the working tree. It makes no model call.
 One function builds the encoder prompt for every target. A change that is
 meant for one jurisdiction, program or document form (new guidance, moved
 text, a refactor of the builder) must not change the prompt of the other
-targets. The differential is the proof: every target that the change does
-not name is byte-identical.
+targets. The differential is evidence for that: each listed request that the
+change does not name is byte-identical. It is evidence for the listed
+requests only (see Limits).
 
-The repository has one stored prompt (`tests/fixtures/openai-prompt-b314efc8.txt`).
-Every prompt change must refresh it, and two open pull requests that change
-the prompt conflict on it. The differential stores nothing. It renders both
-sides when it runs.
+The differential adds to the one stored prompt
+(`tests/fixtures/openai-prompt-b314efc8.txt`, one UK request on one backend,
+checked by `tests/test_claude_api_context.py`). It does not replace it. The
+differential stores no prompt: it renders both sides when it runs, so it can
+cover many requests without a stored file for each.
 
 ## Use
 
@@ -53,11 +55,22 @@ Chinese and Hebrew.
 |---|---|
 | `uk-statute`, `uk-regulation` | UK legislation paths |
 | `us-statute-tax` | U.S. Code title 26 |
+| `us-statute-missing-dependency` | an exception that cites a section with no copied context |
+| `us-statute-proration` | a fraction with a stated denominator |
 | `us-cfr-snap` | a CFR section of the SNAP regulations, complete-source-unit mode |
 | `us-cfr-snap-not-complete` | the same request without complete-source-unit mode |
-| `us-state-manual`, `us-state-table`, `us-rate-only` | a State manual block, a table page, a single-rate source |
+| `us-state-manual`, `us-state-table` | a State manual block, a table page |
+| `us-rate-only` | a path whose last segment is `rate`, with a percentage |
+| `us-manual-dated-floor`, `us-manual-dated-expression-later`, `us-manual-dated-expression-only` | the three start-date cases of a date-silent manual unit (corpus dates in the source attestation) |
+| `us-manual-printed-date` | a manual unit that prints an ISO date |
 | `de-statute`, `tw-statute`, `il-statute` | German, Taiwanese and Israeli statute paths and scripts |
-| `ca-policy` | a form with numbered lines |
+| `ca-policy` | a form with numbered lines; a single-amount source |
+
+Each request is built as the encode path builds it: the file name of the
+target and the canonical reference prefix of its repository path. A target
+can name text that its prompt must contain (`expects`). When that text is
+gone, `render` and `compare` fail: the target no longer reaches the branch it
+was added for, and its marker or its source must be updated.
 
 Add a target when a change selects on something that no target has (a new
 jurisdiction prefix, a new document form). Adding a target changes no
@@ -65,8 +78,11 @@ existing target.
 
 ## Limits
 
-- It proves equality for the targets listed, not for every source. A branch
-  of the builder that no target reaches is not covered.
+- It proves equality for the listed requests, not for every source. A branch
+  of the builder that no target reaches is not covered. Not covered today:
+  canonical-concept matches, provision-metadata injection, a request with no
+  source metadata, amendment documents, and every branch that needs a policy
+  repository or context files.
 - It renders the cold first prompt with no context files. It does not
   render retry prompts, repair prompts, repo-augmented context or reviewer
   prompts.
