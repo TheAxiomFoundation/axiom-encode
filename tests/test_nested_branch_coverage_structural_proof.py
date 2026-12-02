@@ -1,8 +1,11 @@
 """Adversarial labels retain baseline demands; repeal waivers only narrow."""
 
+import re
+import unicodedata
+
 import pytest
 import yaml
-from hypothesis import example, given, settings
+from hypothesis import assume, example, given, settings
 from hypothesis import strategies as st
 
 from axiom_encode.harness import validator_pipeline as vp
@@ -133,6 +136,34 @@ LABEL_TOKENS = st.one_of(
     NUMERIC_LABELS, ROMAN_LABELS, ROMAN_LABELS.map(str.lower), LETTER_LABELS
 )
 PRESENTATION_GAPS = st.text(alphabet=" \t\u00a0\u200b\u2060", max_size=4)
+# Substantive vocabulary: a label that says one of these is not a structural
+# label but a sentence that makes its paragraph high-signal, so the property
+# below would not hold for it. Generated words ("word", "title", "closing")
+# can spell them, and which words Hypothesis draws depends on the string
+# constants of every loaded module (its local-constants pool), so a new module
+# anywhere could bring such a label in. ``test_substantive_vocabulary_matches``
+# keeps this list equal to the validator's high-signal pattern.
+SUBSTANTIVE_TERMS = (
+    "means",
+    "shall be considered",
+    "is defined as",
+    "shall be deemed",
+    "eligible",
+    "ineligible",
+)
+_SUBSTANTIVE = re.compile(
+    r"\b(?:"
+    + "|".join(term.replace(" ", r"\s+") for term in SUBSTANTIVE_TERMS)
+    + r")\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _is_substantive(label: str) -> bool:
+    """Whether a label, read as a reader of any presentation would, says a term."""
+    plain = unicodedata.normalize("NFKC", label)
+    plain = plain.replace("\u200b", "").replace("\u2060", "")
+    return _SUBSTANTIVE.search(plain) is not None
 
 
 @st.composite
@@ -240,7 +271,25 @@ def structural_label_presentations(draw):
         label = prefix + label + suffix
     if family in {"bare", "symbol", "word", "title"}:
         label = draw(PRESENTATION_GAPS) + label
+    assume(not _is_substantive(label))
     return label, family in {"bare", "symbol", "word", "title"}
+
+
+def test_substantive_vocabulary_matches_the_validator():
+    """The generator's exclusion list is the validator's high-signal vocabulary."""
+    pattern = vp._HIGH_SIGNAL_SUBPARAGRAPH_PATTERN
+    inner = pattern.pattern.removeprefix(r"\b(?:").removesuffix(r")\b")
+    production = {term.replace(r"\s+", " ") for term in inner.split("|")}
+    assert production == set(SUBSTANTIVE_TERMS)
+    assert pattern.flags & re.IGNORECASE
+
+
+@pytest.mark.parametrize(
+    "label", ["Aa Means", "Ｍｅａｎｓ:", "**Ineligible**", "Shall\u200b Be Deemed"]
+)
+def test_substantive_labels_are_not_structural_presentations(label):
+    """CI run 46890042687 drew ("Aa Means", True): its paragraph says "means"."""
+    assert _is_substantive(label)
 
 
 def _inserted_heading(label, line_leading):
