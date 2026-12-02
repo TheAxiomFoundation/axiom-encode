@@ -3074,11 +3074,14 @@ def test_us_cfr_hierarchy_ignores_reused_nested_numeric_markers(tmp_path: Path):
     assert "(2) Verification of questionable information." not in resolved.body
 
 
-def test_pinned_cfr_273_11_c_slice_requires_exact_source_bytes(monkeypatch):
+def test_cfr_273_11_c_slice_needs_no_pinned_source_digest():
+    # The former digest-pinned recovery for 273.11(c) is now the general
+    # block walk: any body in the eCFR block layout slices (c) to (d).
     parent = "us/regulation/7/273/11"
     body = (
         "(a) First subsection.\n\n"
         "(b) Second subsection.\n\n"
+        "(1) First condition.\n\n"
         "(2) Nested condition.\n\n"
         "(i) First Roman item.\n\n"
         "(ii) Second Roman item.\n\n"
@@ -3087,25 +3090,23 @@ def test_pinned_cfr_273_11_c_slice_requires_exact_source_bytes(monkeypatch):
         "(2) Second target condition.\n\n"
         "(d) Treatment of income and resources of other nonhousehold members."
     )
-    monkeypatch.setattr(
-        corpus_resolver,
-        "_PINNED_CFR_273_11_PARENT_SHA256",
-        hashlib.sha256(body.encode()).hexdigest(),
-    )
-
-    assert corpus_resolver._slice_parent_body(
-        body, requested_path=f"{parent}/c", resolved_path=parent
-    ) == (
+    expected = (
         "(c) Treatment of income and resources of certain nonhousehold members.\n\n"
         "(1) Target condition.\n\n"
         "(2) Second target condition."
     )
-    with pytest.raises(CorpusSourceSliceError, match="missing structural marker"):
+
+    assert not hasattr(corpus_resolver, "_PINNED_CFR_273_11_PARENT_SHA256")
+    assert (
         corpus_resolver._slice_parent_body(
-            body.replace("Second target condition", "Changed target condition"),
-            requested_path=f"{parent}/c",
-            resolved_path=parent,
+            body, requested_path=f"{parent}/c", resolved_path=parent
         )
+        == expected
+    )
+    changed = body.replace("Second target condition", "Changed target condition")
+    assert corpus_resolver._slice_parent_body(
+        changed, requested_path=f"{parent}/c", resolved_path=parent
+    ) == expected.replace("Second target condition", "Changed target condition")
 
 
 def test_us_cfr_hierarchy_keeps_contiguous_roman_c_nested():

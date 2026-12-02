@@ -1,0 +1,350 @@
+"""Block-anchored paragraph slicing for eCFR section bodies.
+
+The fixture ``cfr_block_slicer/part_273_skeleton.json`` keeps the block and
+designation structure of seven pinned 7 CFR part 273 section bodies (release
+``us-rulespec-2026-10-29-ecfr-section-text``) with prose replaced by numbered
+placeholders. Its expected span digests come from the publisher-confirmed
+eCFR paragraph splitter, transported onto the skeleton, not from this slicer.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from axiom_encode import corpus_resolver
+from axiom_encode.cfr_block_outline import (
+    CfrBlockSliceRefusal,
+    cfr_block_outline,
+    slice_cfr_block_path,
+)
+from axiom_encode.corpus_resolver import (
+    CorpusSourceSliceError,
+    slice_corpus_source_text,
+)
+
+FIXTURE = (
+    Path(__file__).parent / "fixtures" / "cfr_block_slicer" / "part_273_skeleton.json"
+)
+PART = "us/regulation/7/273"
+SECTION = f"{PART}/1"
+
+
+def _skeleton() -> dict:
+    return json.loads(FIXTURE.read_text(encoding="utf-8"))["sections"]
+
+
+def _slice(body: str, path: str, parent: str = SECTION) -> str:
+    return slice_corpus_source_text(body, target_identifier=f"{parent}/{path}")
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+# --------------------------------------------------------------------------- #
+# Publisher parity on the pinned part 273 structure                            #
+# --------------------------------------------------------------------------- #
+
+
+def _parity_cases() -> list[tuple[str, str, str]]:
+    return [
+        (section, rel, digest)
+        for section, data in _skeleton().items()
+        for rel, digest in data["skeleton_span_sha256"].items()
+    ]
+
+
+@pytest.mark.parametrize(("section", "rel", "digest"), _parity_cases())
+def test_part_273_skeleton_matches_publisher_confirmed_spans(section, rel, digest):
+    body = _skeleton()[section]["skeleton_body"]
+
+    assert _sha(_slice(body, rel, parent=section)) == digest
+
+
+# Arizona SNAP clean-form targets: exact first and last blocks of each slice.
+ARIZONA_TARGETS = [
+    ("1/a", "(a) Text 1.", "(3) Text 4."),
+    ("1/b", "(b) Special household requirements—(1) Text 5.", "(xii) Text 35."),
+    ("2/j", "(j) Text 190.", "(5) Text 262."),
+    ("9/a", "(a) Text 1.", "(4) Text 13."),
+    ("9/b", "(b) Text 14.", "(ii) Text 32."),
+    ("9/c", "(c) Text 33.", "(iii) Text 130."),
+    ("9/d", "(d) Text 131.", "(H) Text 188."),
+    ("9/d/6/iii", "(iii) Standard utility allowances. (A) Text 161.", "(H) Text 188."),
+    (
+        "10/e",
+        "(e) Calculating net income and benefit levels—(1) Net monthly income. "
+        "(i) Text 31.",
+        "(ii) Text 86.",
+    ),
+    ("10/e/2/ii", "(ii)(A) Text 49.", "(C) Text 53."),
+    ("11/c", "(c) Text 25.", "(ii) Text 59."),
+    ("11/c/1", "(1) Text 26.", "(D) Text 32."),
+    ("11/c/1/ii/D", "(D) Text 32.", "(D) Text 32."),
+    ("11/c/2", "(2) Text 33.", "(D) Text 41."),
+    ("11/c/3", "(3) Text 42.", "(v) Text 56."),
+    ("11/c/4", "(4) Text 57.", "(ii) Text 59."),
+    ("11/c/4/ii", "(ii) Text 59.", "(ii) Text 59."),
+]
+
+
+@pytest.mark.parametrize(("target", "first", "last"), ARIZONA_TARGETS)
+def test_arizona_part_273_targets_slice_exact_blocks(target, first, last):
+    section = f"{PART}/{target.split('/')[0]}"
+    rel = target.split("/", 1)[1]
+    body = _skeleton()[section]["skeleton_body"]
+
+    sliced = _slice(body, rel, parent=section)
+
+    assert sliced.split("\n\n")[0] == first
+    assert sliced.split("\n\n")[-1] == last
+
+
+@pytest.mark.parametrize(
+    ("target", "next_block"),
+    [
+        # Former refusal: "(c)" after "(b)(3)(v)" was read as Roman 100.
+        ("11/c", "(d) Treatment of income and resources of other nonhousehold"),
+        # Former refusal: "(c)" after "(b)(5)(ii)" was read as Roman 100 and a
+        # run-in "(i)" as a letter, so "(d)" was never assigned.
+        ("9/c", "(d) Text 131."),
+        # Former refusal: "(d)" after "(c)(3)(iii)" was read as Roman 500.
+        ("10/e", "(f) Text 87."),
+        # Former overrun: "(b)" ran into "(c) Income exclusions".
+        ("9/b", "(c) Text 33."),
+    ],
+)
+def test_former_refusals_and_overruns_stop_at_the_next_sibling(target, next_block):
+    section = f"{PART}/{target.split('/')[0]}"
+    body = _skeleton()[section]["skeleton_body"]
+
+    sliced = _slice(body, target.split("/", 1)[1], parent=section)
+
+    following = body[body.index(sliced) + len(sliced) :].lstrip("\n")
+    assert following.startswith(next_block)
+    assert next_block.split(" ")[0] not in sliced.split("\n\n")[-1]
+
+
+def test_last_part_273_9_paragraph_runs_to_the_end_of_the_section():
+    body = _skeleton()[f"{PART}/9"]["skeleton_body"]
+
+    assert body.endswith(_slice(body, "d", parent=f"{PART}/9"))
+
+
+def test_part_273_run_in_label_without_punctuation_is_refused():
+    # 273.2(f)(8)(i)(A) is printed run-in after "Recertification" with no
+    # heading punctuation; eCFR publishes it, but the stored text cannot
+    # prove where it starts.
+    body = _skeleton()[f"{PART}/2"]["skeleton_body"]
+
+    with pytest.raises(CorpusSourceSliceError, match="missing structural marker"):
+        _slice(body, "f/8/i/A", parent=f"{PART}/2")
+    assert _slice(body, "f/8/i/B", parent=f"{PART}/2").startswith("(B) ")
+
+
+def test_part_273_section_note_stays_outside_the_last_paragraph():
+    body = _skeleton()[f"{PART}/11"]["skeleton_body"]
+
+    sliced = _slice(body, "s/3", parent=f"{PART}/11")
+
+    assert sliced == "(3) Text 202."
+    assert "For Federal Register citations" not in _slice(
+        body, "s", parent=f"{PART}/11"
+    )
+
+
+def test_part_273_table_rows_are_not_paragraph_markers():
+    body = _skeleton()[f"{PART}/18"]["skeleton_body"]
+
+    sliced = _slice(body, "c/1/i", parent=f"{PART}/18")
+
+    # "(ii)" and "(A)" to "(D)" open single-newline table rows inside (i).
+    assert sliced.endswith(
+        "\n(ii) Row 16.\n(A) Row 17.\n(B) Row 18.\n(C) Row 19.\n(D) Row 20."
+    )
+    for path in ("c/1/ii", "c/1/ii/A", "c/1/i/A"):
+        with pytest.raises(CorpusSourceSliceError, match="missing structural marker"):
+            _slice(body, path, parent=f"{PART}/18")
+
+
+ENV_BODIES = "AXIOM_ENCODE_CFR_273_SECTION_BODIES"
+
+
+@pytest.mark.skipif(
+    not os.environ.get(ENV_BODIES),
+    reason=f"{ENV_BODIES} names a JSON file of pinned part 273 section bodies",
+)
+def test_pinned_part_273_section_bodies_match_publisher_spans():
+    bodies = json.loads(Path(os.environ[ENV_BODIES]).read_text(encoding="utf-8"))
+    checked = 0
+    for section, data in _skeleton().items():
+        body = bodies[section]
+        assert _sha(body) == data["source_body_sha256"]
+        for rel, digest in data["source_span_sha256"].items():
+            assert _sha(_slice(body, rel, parent=section)) == digest, rel
+            checked += 1
+    assert checked >= 40
+
+
+# --------------------------------------------------------------------------- #
+# Refuse rather than guess                                                      #
+# --------------------------------------------------------------------------- #
+
+
+def test_cross_reference_is_not_a_marker():
+    body = (
+        "(a) Heading. As provided in paragraph (c) of this section, see "
+        "paragraphs (b)(1) and (d).\n\n(b) Second.\n\n(1) One.\n\n(c) Third."
+    )
+
+    assert _slice(body, "a").endswith("paragraphs (b)(1) and (d).")
+    assert _slice(body, "b") == "(b) Second.\n\n(1) One."
+
+
+LETTERS_A_TO_G = "".join(f"({letter}) Letter.\n\n" for letter in "abcdefg")
+
+
+def test_trailing_letter_or_roman_designation_is_ambiguous():
+    body = LETTERS_A_TO_G + "(h) Eighth.\n\n(1) One.\n\n(i) Ninth or first item."
+    assert cfr_block_outline(body) is not None
+
+    for path in ("h", "h/1", "i", "h/1/i"):
+        with pytest.raises(CorpusSourceSliceError, match="ambiguous structural"):
+            _slice(body, path)
+    assert _slice(body, "g") == "(g) Letter."
+
+
+def test_following_designation_resolves_letter_or_roman():
+    roman = LETTERS_A_TO_G + (
+        "(h) Eighth.\n\n(1) One.\n\n(i) First.\n\n(ii) Second.\n\n(i) Ninth."
+    )
+    letter = LETTERS_A_TO_G + "(h) Eighth.\n\n(1) One.\n\n(i) Ninth.\n\n(j) Tenth."
+    assert cfr_block_outline(roman) is not None
+    assert cfr_block_outline(letter) is not None
+
+    assert _slice(roman, "h").endswith("(ii) Second.")
+    assert _slice(roman, "h/1/ii") == "(ii) Second."
+    assert _slice(roman, "i") == "(i) Ninth."
+    assert _slice(letter, "h") == "(h) Eighth.\n\n(1) One."
+    assert _slice(letter, "i") == "(i) Ninth."
+
+
+def test_unconfirmed_run_in_child_is_refused_but_parent_is_kept():
+    body = "(a) Heading. (1) Inline text.\n\n(b) Second."
+
+    assert _slice(body, "a") == "(a) Heading. (1) Inline text."
+    with pytest.raises(CorpusSourceSliceError, match="ambiguous structural"):
+        _slice(body, "a/1")
+
+
+def test_confirmed_run_in_child_is_sliced():
+    body = "(a) Heading—(1) First.\n\n(2) Second.\n\n(b) Next."
+
+    assert _slice(body, "a/1") == "(1) First."
+    assert _slice(body, "a/2") == "(2) Second."
+
+
+def test_inline_sibling_designation_refuses_the_paragraph_it_could_end():
+    body = "(a) First.\n\n(1) One; (2) two; or (3) three.\n\n(b) Second."
+
+    with pytest.raises(CorpusSourceSliceError, match="end is not proven"):
+        _slice(body, "a/1")
+    assert _slice(body, "b") == "(b) Second."
+
+
+def test_repeated_designation_is_refused():
+    body = "(a) First.\n\n(1) One.\n\n(2) Two.\n\n(2) Two again.\n\n(3) Three."
+
+    with pytest.raises(CorpusSourceSliceError, match="occurs 2 times"):
+        _slice(body, "a/2")
+    assert _slice(body, "a/3") == "(3) Three."
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "Editorial Note: Text of the note.",
+        "Effective Date Note: At 1 FR 1, (b) was revised.",
+        "For Federal Register citations affecting § 273.1, see the List.",
+    ],
+)
+def test_section_notes_are_outside_every_paragraph(note):
+    body = f"(a) First.\n\n(b) Second.\n\n{note}"
+
+    assert _slice(body, "b") == "(b) Second."
+
+
+def test_absent_path_is_refused_without_legacy_guess():
+    body = "(a) First.\n\n(1) One.\n\n(b) Second."
+
+    with pytest.raises(CorpusSourceSliceError, match="in every block reading"):
+        _slice(body, "c")
+
+
+def test_outline_api_refuses_directly():
+    body = "(a) First.\n\n(b) Second."
+    outline = cfr_block_outline(body)
+
+    assert outline is not None
+    with pytest.raises(CfrBlockSliceRefusal):
+        slice_cfr_block_path(body, ("c",), outline=outline)
+
+
+# --------------------------------------------------------------------------- #
+# Layouts the block walk does not own keep the older slicer                     #
+# --------------------------------------------------------------------------- #
+
+
+def test_flattened_single_block_body_keeps_legacy_slice():
+    body = "(a) First (1) one (2) two. (b) Second."
+
+    assert cfr_block_outline(body) is None
+    assert _slice(body, "a") == body
+
+
+def test_body_without_a_complete_reading_keeps_legacy_slice():
+    body = "(a) First.\n\n(c) Third.\n\n(d) Fourth."
+
+    assert cfr_block_outline(body) is None
+    assert _slice(body, "c") == "(c) Third."
+
+
+def test_statute_and_retained_parent_bodies_do_not_use_the_block_walk(monkeypatch):
+    def fail(text):  # pragma: no cover - must not be called
+        raise AssertionError("block walk used outside a CFR section parent")
+
+    monkeypatch.setattr(corpus_resolver, "cfr_block_outline", fail)
+    statute = "(a) First.\n\n(1) One.\n\n(b) Second."
+
+    assert (
+        slice_corpus_source_text(statute, target_identifier="us/statute/7/2014/a")
+        == "(a) First.\n\n(1) One."
+    )
+    assert (
+        corpus_resolver._slice_parent_body(
+            "(1) One.\n\n(2) Two.",
+            requested_path=f"{SECTION}/a/1",
+            resolved_path=f"{SECTION}/a",
+        )
+        == "(1) One."
+    )
+
+
+def test_parenthesized_word_after_a_designation_is_text():
+    body = "(a) First.\n\n(b) (Reserved)\n\n(c) (SSI) Third."
+    assert cfr_block_outline(body) is not None
+
+    assert _slice(body, "b") == "(b) (Reserved)"
+    assert _slice(body, "c") == "(c) (SSI) Third."
+
+
+def test_spaced_designation_chain_opens_nested_paragraphs():
+    body = "(a) X.\n\n(1) Y.\n\n(i) (A) First.\n\n(B) Second.\n\n(ii) Z."
+
+    assert _slice(body, "a/1/i/A") == "(A) First."
+    assert _slice(body, "a/1/i") == "(i) (A) First.\n\n(B) Second."
