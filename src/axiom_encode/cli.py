@@ -28639,6 +28639,23 @@ def _guard_changed_manifest_coverage_issues(
     return issues
 
 
+def _signed_manifest_identity(payload: object) -> str | None:
+    """Digest of what a manifest signature binds: the canonical unsigned payload.
+
+    Re-serializing a manifest (whitespace, key order, escapes, a duplicate key
+    that parses to the same value) keeps this identity and its signature.
+    """
+
+    if not isinstance(payload, dict):
+        return None
+    try:
+        return hashlib.sha256(
+            _unsigned_applied_encoding_manifest_bytes(payload)
+        ).hexdigest()
+    except (TypeError, ValueError, RecursionError):
+        return None
+
+
 def _signed_manifest_generated_at(payload: object) -> datetime | None:
     """Return the signed, timezone-aware generated_at of a manifest, or None."""
 
@@ -28709,9 +28726,11 @@ def _guard_owner_rollback_issues(
         return fields[2].decode("ascii") if len(fields) >= 3 else ""
 
     signing_broker: SigningBroker | Ed25519PublicKey | None = None
-    owners: dict[str, tuple[bytes, datetime | None, set[str]] | None] = {}
+    owners: dict[str, tuple[str | None, datetime | None, set[str]] | None] = {}
 
-    def verified_owner(path: str) -> tuple[bytes, datetime | None, set[str]] | None:
+    def verified_owner(
+        path: str,
+    ) -> tuple[str | None, datetime | None, set[str]] | None:
         nonlocal signing_broker
         if path in owners:
             return owners[path]
@@ -28741,13 +28760,22 @@ def _guard_owner_rollback_issues(
             # An unverified predecessor is an obligation for the replacement
             # readers, never an ordering authority.
             return None
-        owners[path] = (raw, _signed_manifest_generated_at(json.loads(raw)), claims)
+        owners[path] = (
+            _signed_manifest_identity(json.loads(raw)),
+            _signed_manifest_generated_at(json.loads(raw)),
+            claims,
+        )
         return owners[path]
 
-    def earlier_blobs(*paths: str) -> tuple[set[str], str | None]:
-        """Blob ids the paths held in any commit reachable from the base.
+    identities: dict[str, str | None] = {}
 
-        Uses only Git query shapes the trusted Git wrapper admits.
+    def earlier_blobs(*paths: str) -> tuple[set[str], str | None]:
+        """Signed identities the paths held in any commit reachable from the base.
+
+        The identity is what the signature binds (the canonical unsigned
+        payload), so a re-serialized copy of an earlier manifest (whitespace,
+        key order, escapes, duplicate keys) is still recognized. Uses only Git
+        query shapes the trusted Git wrapper admits.
         """
 
         try:
@@ -28790,8 +28818,22 @@ def _guard_owner_rollback_issues(
                     )
                     for record in listing.split(b"\0"):
                         fields = record.split(b"\t", 1)[0].split()
-                        if len(fields) == 3:
-                            seen.add(fields[2].decode("ascii"))
+                        if len(fields) != 3 or fields[1] != b"blob":
+                            continue
+                        blob_id = fields[2].decode("ascii")
+                        if blob_id not in identities:
+                            try:
+                                identities[blob_id] = _signed_manifest_identity(
+                                    json.loads(
+                                        _rulespec_migration_git_bytes(
+                                            repo_path, "cat-file", "blob", blob_id
+                                        )
+                                    )
+                                )
+                            except (ValueError, RecursionError):
+                                identities[blob_id] = None
+                        if identities[blob_id] is not None:
+                            seen.add(identities[blob_id])
         except (OSError, RuntimeError, UnicodeError):
             return set(), (
                 "cannot prove from complete Git history that it is not an "
@@ -28836,15 +28878,19 @@ def _guard_owner_rollback_issues(
                     relative = Path(path[: -len(RULESPEC_TEST_FILE_SUFFIX)] + ".yaml")
                 candidates.add(_applied_encoding_manifest_path(relative).as_posix())
         claimant_time = _signed_manifest_generated_at(payload)
+        claimant_identity = _signed_manifest_identity(payload)
         try:
             for owner in sorted(candidates):
                 verified = verified_owner(owner)
                 if verified is None:
                     continue
-                owner_raw, owner_time, owner_claims = verified
+                owner_identity, owner_time, owner_claims = verified
                 if owner != claimant and not owner_claims & covered:
                     continue
-                if raw == owner_raw:
+                if (
+                    claimant_identity is not None
+                    and claimant_identity == owner_identity
+                ):
                     # The same signed owner, kept or moved: no new authority.
                     continue
                 if (
@@ -28859,7 +28905,7 @@ def _guard_owner_rollback_issues(
                     if history_issue:
                         issues.append(f"{claimant} {history_issue}")
                         continue
-                    if object_id not in seen:
+                    if claimant_identity is not None and claimant_identity not in seen:
                         continue
                 if (
                     owner_time is None
@@ -28889,6 +28935,20 @@ def _old_layout_primary(path: Path) -> Path:
     return path
 
 
+def _strict_owner_json(raw: bytes) -> object:
+    """Parse owner JSON, refusing a duplicate key (``ValueError``)."""
+
+    def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        result: dict[str, object] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate owner manifest key")
+            result[key] = value
+        return result
+
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+
+
 def _old_layout_owner_coverage(
     repo_path: Path, owner: Path, *, layout: str, jurisdiction: str
 ) -> set[str] | None:
@@ -28899,7 +28959,8 @@ def _old_layout_owner_coverage(
     repository path counts as written, and a jurisdiction-relative path
     counts for ``jurisdiction`` only when no other jurisdiction holds a file
     at that relative path (then it is that module's record, not this one's).
-    Entries marked ``deleted`` cover nothing.
+    Entries marked ``deleted`` cover nothing. A duplicate JSON key makes the
+    owner unreadable, so no parser can read a different coverage.
     """
 
     try:
@@ -28909,12 +28970,12 @@ def _old_layout_owner_coverage(
             label="old-layout owner manifest",
             max_bytes=16 * 1024 * 1024,
         )
-        payload = json.loads(raw.decode("utf-8"))
+        payload = _strict_owner_json(raw)
     except (
         OSError,
         UnsafeCorpusPathError,
         UnicodeError,
-        json.JSONDecodeError,
+        ValueError,
         RecursionError,
     ):
         return None
@@ -29183,8 +29244,8 @@ def _stale_historical_root_owner_coverage(
     ):
         return set()
     try:
-        payload = json.loads(raw.decode("utf-8"))
-    except (UnicodeError, json.JSONDecodeError, RecursionError):
+        payload = _strict_owner_json(raw)
+    except (UnicodeError, ValueError, RecursionError):
         return set()
     entries = payload.get("applied_files") if isinstance(payload, dict) else None
     if not isinstance(entries, list) or not entries:

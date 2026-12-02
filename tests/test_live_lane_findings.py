@@ -17,6 +17,8 @@ import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from tests import test_cli as _cli_tests
 from tests.test_cli import (
     APPLIED_ENCODING_MANIFEST_SCHEMA,
@@ -418,4 +420,98 @@ class TestOldLayoutOwner(_GuardFixtures):
         # Changing the bytes without a new canonical signature: the canonical
         # owner no longer covers the current bytes.
         rule.write_text(rule.read_text() + "# drift\n")
+        assert self._guard(repo, main, [HISTORICAL_ROOT_MANIFEST]) != []
+
+
+def _reserialized(raw: bytes, variant: str) -> bytes:
+    """The same signed manifest in another byte form (signature still valid)."""
+
+    payload = json.loads(raw)
+    if variant == "whitespace":
+        return (json.dumps(payload, indent=4) + "\n").encode()
+    if variant == "key-order":
+        reordered = dict(reversed(list(payload.items())))
+        return (json.dumps(reordered, separators=(",", ":")) + "\n").encode()
+    if variant == "duplicate-key":
+        # A parser keeps the last value: the earlier, later-looking time is
+        # not what the signature binds.
+        return b'{"generated_at": "2099-01-01T00:00:00+00:00", ' + raw.lstrip()[1:]
+    if variant == "unicode-escape":
+        return raw.replace(b"/", b"\\/").replace(b"codex", b"\\u0063odex")
+    raise AssertionError(variant)
+
+
+VARIANTS = ["whitespace", "key-order", "duplicate-key", "unicode-escape"]
+
+
+class TestReserializedReplay(_GuardFixtures):
+    """A re-serialized old owner keeps its signature; it must still be refused."""
+
+    _history = TestRollbackReplay._history
+
+    @pytest.mark.parametrize("variant", VARIANTS)
+    @pytest.mark.parametrize("times", ["older", "equal"])
+    def test_reserialized_old_owner_is_refused(self, tmp_path, variant, times):
+        repo = tmp_path
+        t1 = T1 if times == "older" else T2
+        main, old_rule, old_manifest = self._history(repo, t1=t1, t2=T2)
+        variant_bytes = _reserialized(old_manifest, variant)
+        assert variant_bytes != old_manifest
+        assert json.loads(variant_bytes) == json.loads(old_manifest)
+        (repo / RULE).write_bytes(old_rule)
+        (repo / MANIFEST).write_bytes(variant_bytes)
+        issues = self._guard(repo, main, [RULE, MANIFEST])
+        assert (
+            f"{MANIFEST} does not supersede the verified base owner {MANIFEST}: "
+            "its signed generated_at is not later than the owner's; restoring "
+            "an older signed owner needs a fresh signature"
+        ) in issues
+
+    @pytest.mark.parametrize("variant", VARIANTS)
+    def test_reserialized_old_owner_at_another_path_is_refused(self, tmp_path, variant):
+        repo = tmp_path
+        main, old_rule, old_manifest = self._history(repo, t1=T2, t2=T2)
+        (repo / RULE).write_bytes(old_rule)
+        copy = repo / OTHER_MANIFEST
+        copy.write_bytes(_reserialized(old_manifest, variant))
+        issues = self._guard(repo, main, [RULE, OTHER_MANIFEST])
+        assert any(
+            i.startswith(f"{OTHER_MANIFEST} does not supersede the verified base owner")
+            for i in issues
+        )
+
+    @pytest.mark.parametrize("variant", ["whitespace", "key-order"])
+    def test_reserialized_current_owner_is_accepted(self, tmp_path, variant):
+        """The same signed owner in another byte form gains no authority."""
+
+        repo = tmp_path
+        main, _, _ = self._history(repo, t1=T1, t2=T2)
+        current = (repo / MANIFEST).read_bytes()
+        (repo / MANIFEST).write_bytes(_reserialized(current, variant))
+        assert self._guard(repo, main, [MANIFEST]) == []
+
+
+class TestOldLayoutDuplicateKeys(_GuardFixtures):
+    _base_with = TestOldLayoutOwner._base_with
+
+    def test_duplicate_key_owner_fails_closed(self, tmp_path):
+        repo = tmp_path
+        covering = json.loads(_v1_owner(["regulations/example.yaml"]))
+        text = json.dumps(covering)[:-1] + ', "applied_files": []}\n'
+        main = self._base_with(repo, {JURISDICTION_OWNER: text})
+        self._pair(repo, "new", generated_at=T1)
+        assert self._guard(repo, main, [RULE, MANIFEST]) == [
+            f"{RULE} has an owner manifest {JURISDICTION_OWNER} in the "
+            "jurisdiction layout that cannot be read for coverage"
+        ]
+
+    def test_duplicate_key_historical_root_owner_is_not_deletable(self, tmp_path):
+        repo = tmp_path
+        self._pair(repo, "A", generated_at=T1)
+        stale = repo / HISTORICAL_ROOT_MANIFEST
+        stale.parent.mkdir(parents=True, exist_ok=True)
+        text = _v1_owner(["regulations/example.yaml"]).rstrip()
+        stale.write_text(text[:-1] + ', "applied_files": []}\n')
+        main = self._commit(repo, "main with a duplicate-key stale owner")
+        stale.unlink()
         assert self._guard(repo, main, [HISTORICAL_ROOT_MANIFEST]) != []
