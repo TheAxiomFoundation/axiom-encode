@@ -180,7 +180,7 @@ class TestPlan:
         assert decisions[2].reason == "file_count_budget"
 
     def test_budget_constants_are_the_documented_values(self):
-        assert cb.MAX_EVAL_CONTEXT_TOTAL_CHARS == 240_000
+        assert cb.MAX_EVAL_CONTEXT_TOTAL_CHARS == 260_000
         assert cb.MAX_EVAL_CONTEXT_FILES == 48
         assert cb.MAX_EVAL_CONTEXT_FULL_MODULE_CHARS == 64_000
         assert cb.CONTEXT_INTERFACE_FORMULA_CHARS == 300
@@ -273,7 +273,7 @@ class TestInterfaceRendering:
         parameter = parsed["rules"][-1]
         assert parameter["unit"] == "USD"
         # Plain scalars stay text, as the engine reads them.
-        assert parameter["value"] == "value: '42'\n"
+        assert parameter["value_source_text"] == "value: '42'\n"
 
     def test_rules_cited_by_paragraph_come_first_with_full_formula(self):
         text = _big_module(rule_count=8)
@@ -545,8 +545,9 @@ class TestWorkspaceBudget:
         monkeypatch.setattr(
             evals,
             "plan_context_budget",
+            # The manifest's share is reserved on top of the two modules.
             lambda entries, **kwargs: cb.plan_context_budget(
-                entries, max_total_chars=budget, **kwargs
+                entries, max_total_chars=budget + kwargs["reserved_chars"], **kwargs
             ),
         )
         workspace = _prepare(root, tmp_path / "out")
@@ -799,7 +800,8 @@ class TestReviewRoundOne:
 
     def test_required_inputs_take_their_share_first(self, part_tree, tmp_path):
         root, files = part_tree
-        findings = _write(root / "findings.txt", "f" * 239_900 + "\n")
+        # The manifest repeats the findings, so they take their share twice.
+        findings = _write(root / "findings.txt", "f" * 125_000 + "\n")
         workspace = evals.prepare_eval_workspace(
             citation=UNIT,
             runner=evals.parse_runner_spec("codex:gpt-5.5"),
@@ -811,12 +813,18 @@ class TestReviewRoundOne:
             review_findings_paths=[findings],
         )
         record = json.loads(workspace.manifest_file.read_text())["context_budget"]
-        assert record["required_input_chars"] == 239_901
+        assert record["required_input_chars"] == 125_001
         assert record["required_input_files"] == 1
         assert record["required_inputs_over_budget"] is False
-        withheld = {item["workspace_path"] for item in record["withheld"]}
-        assert "context/regulations/7-cfr/273/5.yaml" in withheld
+        assert record["manifest_chars"] >= len(workspace.manifest_file.read_text())
+        withheld = {item["workspace_path"]: item for item in record["withheld"]}
+        # About 7,500 characters remain: the 273.4 view does not fit.
+        assert withheld["context/regulations/7-cfr/273/4.yaml"]["action"] == "dropped"
         assert len(workspace.review_findings_files) == 1
+        non_source = sum(
+            chars for _p, chars, role in workspace.input_accounting if role != "source"
+        )
+        assert non_source <= cb.MAX_EVAL_CONTEXT_TOTAL_CHARS
 
     def test_required_input_overflow_is_recorded(self, tmp_path):
         root = _canonical_rulespec_content_root(tmp_path / "repos", "us")
@@ -972,25 +980,6 @@ class TestReviewRoundTwo:
 
 
 class TestReviewRoundThree:
-    @pytest.mark.parametrize("formula", ["012", "09", "1_000", "0x1F", "1e3"])
-    def test_plain_scalars_render_as_the_engine_reads_them(self, formula):
-        text = (
-            "format: rulespec/v1\n"
-            "rules:\n"
-            "  - name: amount\n"
-            "    kind: parameter\n"
-            "    versions:\n"
-            "      - effective_from: 2025-01-01\n"
-            f"        formula: {formula}\n"
-        )
-        view = cb.render_context_module_interface(
-            text + "# pad\n" * 20_000, import_path="us:x", full_sha256="sha256:x"
-        )
-        assert view is not None
-        rule = yaml.load(view, Loader=cb._EngineScalarLoader)["rules"][0]
-        assert rule["formula"] == formula
-        assert yaml.safe_load(view)["rules"][0]["formula"] == formula
-
     def test_usc_guidance_follows_withheld_modules(self, tmp_path):
         rules = tmp_path / "rules"
         target = "us:statutes/26/21"
@@ -1036,7 +1025,7 @@ class TestReviewRoundThree:
     def test_fixed_overflow_is_recorded(self, tmp_path):
         root = tmp_path / "ws"
         rel = "context/regulations/7-cfr/273/1.yaml"
-        source = _write(tmp_path / "rules" / "1.yaml", "#" * 240_001 + "\n")
+        source = _write(tmp_path / "rules" / "1.yaml", "#" * 260_001 + "\n")
         _write(root / rel, source.read_text())
         item = evals.EvalContextFile(
             str(source), rel, "us:regulations/7-cfr/273/1", "existing_target"
@@ -1127,7 +1116,7 @@ class TestReviewRoundFour:
                 path.read_bytes().decode("utf-8")
             )
             for path in workspace.root.rglob("*")
-            if path.is_file() and path.name != "context-manifest.json"
+            if path.is_file()
         }
         accounted = {path: chars for path, chars, _role in workspace.input_accounting}
         # Exact: no tolerance.
@@ -1162,3 +1151,140 @@ class TestReviewRoundFour:
         )
         roles = {path: role for path, _chars, role in workspace.input_accounting}
         assert roles["provision-metadata.txt"] == "required"
+
+
+# Observed with serde_yaml 0.9.34 (the engine's pin) and the engine's
+# `deserialize_optional_string_like` (axiom-rules-engine 89571cc,
+# src/rulespec.rs:4101-4117) and `name: String` (src/rulespec.rs:669), by a
+# Rust program that runs exactly that conversion. Columns: plain scalar, the
+# formula text the engine reads (None: no formula), whether the view can
+# reproduce it (False: the view shows the source text and marks it raw),
+# the name text the engine reads.
+_ENGINE_SCALAR_PARITY = [
+    ("012", "012", True, "012"),
+    ("09", "09", True, "09"),
+    ("0x1F", "31", True, "0x1F"),
+    ("+0x1F", "31", True, "+0x1F"),
+    ("-0x1F", "-31", True, "-0x1F"),
+    ("0o17", "15", True, "0o17"),
+    ("-0o17", "-15", True, "-0o17"),
+    ("0b101", "5", True, "0b101"),
+    ("-0b11", "-3", True, "-0b11"),
+    ("0o8", "0o8", True, "0o8"),
+    ("0x", "0x", True, "0x"),
+    ("1_000", "1_000", True, "1_000"),
+    ("1_000.5", "1_000.5", True, "1_000.5"),
+    ("1e3", "1000.0", True, "1e3"),
+    ("1E3", "1000.0", True, "1E3"),
+    ("0.5e1", "5.0", True, "0.5e1"),
+    ("1e15", "1000000000000000.0", True, "1e15"),
+    ("1.5e-4", "0.00015", True, "1.5e-4"),
+    ("0.0001", "0.0001", True, "0.0001"),
+    ("2.50", "2.5", True, "2.50"),
+    ("1.", "1.0", True, "1."),
+    (".5", "0.5", True, ".5"),
+    ("007.5", "7.5", True, "007.5"),
+    ("-0.0", "-0.0", True, "-0.0"),
+    ("+1.5", "1.5", True, "+1.5"),
+    ("+5", "5", True, "+5"),
+    ("-0", "0", True, "-0"),
+    ("+012", "+012", True, "+012"),
+    ("-012", "-012", True, "-012"),
+    ("+-1", "+-1", True, "+-1"),
+    ("+-1.5", "+-1.5", True, "+-1.5"),
+    ("TRUE", "true", True, "TRUE"),
+    ("True", "true", True, "True"),
+    ("false", "false", True, "false"),
+    ("yes", "yes", True, "yes"),
+    ("off", "off", True, "off"),
+    ("~", None, True, "~"),
+    ("null", None, True, "null"),
+    (".inf", ".inf", True, ".inf"),
+    ("+.inf", ".inf", True, "+.inf"),
+    ("-.inf", "-.inf", True, "-.inf"),
+    (".NaN", ".nan", True, ".NaN"),
+    ("1e999", "1e999", True, "1e999"),
+    ("18446744073709551615", "18446744073709551615", True, "18446744073709551615"),
+    ("income * tax_rate", "income * tax_rate", True, "income * tax_rate"),
+    # ryu writes these as 0.00001, 1e16 and 1e22; the view shows them raw.
+    ("1e-5", "0.00001", False, "1e-5"),
+    ("1e16", "1e16", False, "1e16"),
+    ("1e22", "1e22", False, "1e22"),
+    # The engine rejects integers only u128/i128 hold; shown raw.
+    ("18446744073709551616", None, False, "18446744073709551616"),
+]
+
+
+@pytest.mark.parametrize(("plain", "formula", "exact", "name"), _ENGINE_SCALAR_PARITY)
+def test_formula_and_name_scalars_match_the_engine(plain, formula, exact, name):
+    text, reproduced = cb._engine_string_like(cb._PlainScalar(plain))
+    assert reproduced is exact
+    if exact:
+        assert text == formula
+    else:
+        assert text == plain
+    view = cb.render_context_module_interface(
+        "format: rulespec/v1\n"
+        "rules:\n"
+        f"  - name: {plain}\n"
+        "    kind: parameter\n"
+        "    versions:\n"
+        "      - effective_from: 2025-01-01\n"
+        f"        formula: {plain}\n" + "# pad\n" * 20_000,
+        import_path="us:x",
+        full_sha256="sha256:x",
+    )
+    assert view is not None
+    (rule,) = yaml.safe_load(view)["rules"]
+    assert rule["name"] == name
+    if formula is None and exact:
+        assert "formula" not in rule and "formula_source_text" not in rule
+    elif exact:
+        assert rule["formula"] == formula
+        assert "formula_source_text" not in rule
+    else:
+        assert rule["formula_source_text"] == plain
+        assert "formula" not in rule
+
+
+@pytest.mark.parametrize("quoted", ["'0x1F'", '"TRUE"', "'012'", "'off'"])
+def test_quoted_formula_scalars_keep_their_text(quoted):
+    view = cb.render_context_module_interface(
+        "format: rulespec/v1\nrules:\n  - name: r\n    kind: derived\n"
+        f"    versions:\n      - effective_from: 2025-01-01\n        formula: {quoted}\n",
+        import_path="us:x",
+        full_sha256="sha256:x",
+    )
+    assert yaml.safe_load(view)["rules"][0]["formula"] == quoted[1:-1]
+
+
+def test_manifest_takes_its_share_first(part_tree, tmp_path):
+    """Review case: 121,000 characters of metadata, repeated in the manifest."""
+    root, files = part_tree
+    files["4"].unlink()
+    files["4.test"].unlink()
+    _write(
+        root / "regulations/7-cfr/273/3.yaml",
+        _small("sibling_rule") + "# pad\n" * 8_400,
+    )
+    workspace = evals.prepare_eval_workspace(
+        citation=UNIT,
+        runner=evals.parse_runner_spec("codex:gpt-5.5"),
+        output_root=tmp_path / "out",
+        source_text="Nothing cited.",
+        axiom_rules_path=root,
+        mode="repo-augmented",
+        source_metadata_payload={"note": "x" * 121_000},
+        extra_context_paths=[],
+    )
+    manifest = workspace.manifest_file.read_text()
+    record = json.loads(manifest)["context_budget"]
+    assert record["manifest_chars"] >= len(manifest) > 121_000
+    withheld = {item["workspace_path"] for item in record["withheld"]}
+    assert "context/regulations/7-cfr/273/3.yaml" in withheld
+    roles = {path: role for path, _chars, role in workspace.input_accounting}
+    assert roles["context-manifest.json"] == "manifest"
+    non_source = sum(
+        chars for _p, chars, role in workspace.input_accounting if role != "source"
+    )
+    assert non_source <= cb.MAX_EVAL_CONTEXT_TOTAL_CHARS

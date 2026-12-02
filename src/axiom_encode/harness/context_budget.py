@@ -24,14 +24,17 @@ from typing import Literal
 
 import yaml
 
-# Total characters of context files in one eval workspace. Evidence: over the
-# 2,066 recorded encodes under ~/axiom-encode-bulk/runs (2026-11, encoders
-# 0.2.2387-0.2.2409) the largest context of a unit that produced a clean
-# candidate was 226,673 bytes (us-az FAA5 eligibility block-4, 24 files); the
-# 99th percentile of clean candidates was 97,331. Two encodes timed out; one
-# had 602,182 bytes of context. 240,000 is the largest clean context plus 6%,
+# Total characters of every workspace file except `source.txt`: context
+# files, source and provision metadata, review findings, producer guidance
+# and `context-manifest.json` (which repeats metadata and findings).
+# Evidence: over the recorded encodes under ~/axiom-encode-bulk/runs
+# (2026-11, encoders 0.2.2387-0.2.2409) the largest such total of a unit
+# that produced a clean candidate was 246,258 characters (us-az FAA5
+# eligibility block-4: 226,529 of context, a 15,690-character manifest);
+# the context alone was at most 226,673. Two encodes timed out; one had
+# 602,182 bytes of context. 260,000 is the largest clean total plus 5.6%,
 # so no recorded clean encode would have lost a file.
-MAX_EVAL_CONTEXT_TOTAL_CHARS = 240_000
+MAX_EVAL_CONTEXT_TOTAL_CHARS = 260_000
 # Files in one workspace context. The largest recorded context of any unit,
 # clean or not, had 24 files; on rulespec-us main 1aaae575 the whole sections
 # 7 CFR 273.2, 273.9 and 273.11 select 31-34. 48 is twice the recorded
@@ -254,23 +257,172 @@ def _represent_interface_str(dumper: yaml.SafeDumper, value: str) -> yaml.Node:
 _InterfaceDumper.add_representer(str, _represent_interface_str)
 
 
-class _EngineScalarLoader(yaml.SafeLoader):
-    """SafeLoader that keeps every plain scalar as its source text.
+class _PlainScalar(str):
+    """The lexical text of an unquoted (plain) YAML scalar."""
 
-    The interface view shows names, formulas, dates and values as text, so
-    it must show them as the engine reads them. The engine keeps a rule name
-    `off` and a formula `012` as strings (and evaluates `012` as decimal 12);
-    PyYAML's resolvers would turn them into `False` and octal 10, and fail on
-    `09`. With no implicit resolvers, every plain scalar stays a string;
-    quoted scalars and explicit tags are unchanged.
+
+class _EngineScalarLoader(yaml.SafeLoader):
+    """SafeLoader that keeps every scalar as its source text.
+
+    Plain scalars load as `_PlainScalar`, quoted ones as `str`, so the view
+    can show each field as the engine reads it: a rule name lexically (the
+    engine's `name: String`), a formula decoded (`_engine_string_like`).
+    PyYAML's own resolvers would read `off` as False and `012` as octal 10,
+    and fail on `09`; with no implicit resolvers none of that happens.
     """
 
 
 _EngineScalarLoader.yaml_implicit_resolvers = {}
 
 
+def _construct_lexical_str(loader: yaml.SafeLoader, node: yaml.Node) -> str:
+    value = loader.construct_scalar(node)
+    return _PlainScalar(value) if node.style is None else str(value)
+
+
+_EngineScalarLoader.add_constructor("tag:yaml.org,2002:str", _construct_lexical_str)
+
+
 def _load_like_engine(text: str) -> object:
     return yaml.load(text, Loader=_EngineScalarLoader)  # noqa: S506 - SafeLoader
+
+
+# The rules engine (axiom-rules-engine 89571cc, pinned by this encoder's
+# runs) reads a rule's `formula` and other string-like fields with
+# `deserialize_optional_string_like` (src/rulespec.rs:4101-4117): it parses
+# the scalar as a `serde_yaml::Value` (serde_yaml 0.9.34) and turns a bool
+# into `true`/`false` and a number into `Number::to_string`. serde_yaml
+# resolves an untagged plain scalar in `de::visit_untagged_scalar`
+# (de.rs:1118-1146): empty, `~`, `null`/`Null`/`NULL` -> null;
+# `true`/`True`/`TRUE`/`false`/`False`/`FALSE` -> bool; `visit_int` (u64,
+# negative i64, u128, negative i128; prefixes `0x`, `0o`, `0b`; one leading
+# `+`; a leading zero before digits is a string, de.rs:1092-1097); then
+# `parse_f64` (Rust `f64` syntax, finite only, plus `.inf`/`.nan` forms,
+# de.rs:1066-1090); otherwise a string. `Number::to_string` writes integers
+# in decimal and floats with ryu (number.rs:295-311). A rule's `name` is a
+# plain `String` field (rulespec.rs:669): lexical text.
+_RUST_FLOAT_RE = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+_U64 = (0, 2**64 - 1)
+_I64 = (-(2**63), 2**63 - 1)
+_U128 = (0, 2**128 - 1)
+_I128 = (-(2**127), 2**127 - 1)
+
+
+def _rust_from_str_radix(text: str, radix: int, bounds: tuple[int, int]) -> int | None:
+    """Rust `from_str_radix` for one integer type: sign, digits, range."""
+    negative = False
+    if text.startswith("+"):
+        text = text[1:]
+    elif text.startswith("-"):
+        if bounds[0] == 0:
+            return None
+        negative = True
+        text = text[1:]
+    if not text or any(
+        not char.isascii() or not char.isalnum() or int(char, 36) >= radix
+        for char in text
+    ):
+        return None
+    value = -int(text, radix) if negative else int(text, radix)
+    return value if bounds[0] <= value <= bounds[1] else None
+
+
+def _digits_but_not_number(scalar: str) -> bool:
+    if scalar[:1] in {"-", "+"}:
+        scalar = scalar[1:]
+    return (
+        len(scalar) > 1
+        and scalar[0] == "0"
+        and scalar[1:].isascii()
+        and (scalar[1:].isdigit())
+    )
+
+
+def _parse_unsigned_int(scalar: str, bounds: tuple[int, int]) -> int | None:
+    unpositive = scalar[1:] if scalar.startswith("+") else scalar
+    for prefix, radix in (("0x", 16), ("0o", 8), ("0b", 2)):
+        if unpositive.startswith(prefix):
+            rest = unpositive[len(prefix) :]
+            if rest[:1] in {"+", "-"}:
+                return None
+            value = _rust_from_str_radix(rest, radix, bounds)
+            if value is not None:
+                return value
+    if unpositive[:1] in {"+", "-"} or _digits_but_not_number(scalar):
+        return None
+    return _rust_from_str_radix(unpositive, 10, bounds)
+
+
+def _parse_negative_int(scalar: str, bounds: tuple[int, int]) -> int | None:
+    for prefix, radix in (("-0x", 16), ("-0o", 8), ("-0b", 2)):
+        if scalar.startswith(prefix):
+            value = _rust_from_str_radix("-" + scalar[len(prefix) :], radix, bounds)
+            if value is not None:
+                return value
+    if _digits_but_not_number(scalar):
+        return None
+    return _rust_from_str_radix(scalar, 10, bounds)
+
+
+def _engine_string_like(value: object) -> tuple[str | None, bool]:
+    """Return (text the engine reads, whether that text is reproduced exactly).
+
+    A quoted scalar is its text. A plain scalar is decoded as serde_yaml and
+    `deserialize_optional_string_like` decode it (see above). Cases this
+    function cannot reproduce exactly (a float that ryu writes in exponent
+    form, an integer only `u128`/`i128` hold, which the engine rejects, or an
+    explicitly tagged scalar) return the source text with `False`.
+    """
+    if not isinstance(value, _PlainScalar):
+        if isinstance(value, str):
+            return value, True
+        return (None, True) if value is None else (str(value), False)
+    scalar = str(value)
+    if scalar in {"", "~", "null", "Null", "NULL"}:
+        return None, True
+    if scalar in {"true", "True", "TRUE"}:
+        return "true", True
+    if scalar in {"false", "False", "FALSE"}:
+        return "false", True
+    integer = _parse_unsigned_int(scalar, _U64)
+    if integer is None:
+        integer = _parse_negative_int(scalar, _I64)
+    if integer is not None:
+        return str(integer), True
+    if (
+        _parse_unsigned_int(scalar, _U128) is not None
+        or _parse_negative_int(scalar, _I128) is not None
+    ):
+        return scalar, False
+    if not _digits_but_not_number(scalar):
+        unpositive = scalar[1:] if scalar.startswith("+") else scalar
+        if unpositive in {".inf", ".Inf", ".INF"}:
+            return ".inf", True
+        if scalar in {"-.inf", "-.Inf", "-.INF"}:
+            return "-.inf", True
+        if scalar in {".nan", ".NaN", ".NAN"}:
+            return ".nan", True
+        # `+` may lead only once (de.rs parse_f64); `-` leads a negative.
+        if not (scalar.startswith("+") and unpositive[:1] in {"+", "-"}):
+            if _RUST_FLOAT_RE.fullmatch(unpositive):
+                number = float(unpositive)
+                if number == number and abs(number) != float("inf"):
+                    text = repr(number)
+                    if "e" in text or "E" in text:
+                        return scalar, False
+                    return text, True
+    return scalar, True
+
+
+def _lexical(value: object) -> object:
+    """Plain Python values for dumping (lexical text of every scalar)."""
+    if isinstance(value, _PlainScalar):
+        return str(value)
+    if isinstance(value, dict):
+        return {_lexical(k): _lexical(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_lexical(item) for item in value]
+    return value
 
 
 _DATE_RE = re.compile(r"(\d{4})-(\d{1,2})-(\d{1,2})")
@@ -357,18 +509,17 @@ def render_context_module_interface(
         is_referenced = _rule_cites_referenced_paragraph(
             rule.get("source"), section_key, referenced_fragment_paths
         )
+        # The engine reads a name lexically (`name: String`).
         view: dict[str, object] = {"name": str(rule["name"]).strip()}
-        for key in (
-            "kind",
-            "entity",
-            "dtype",
-            "period",
-            "unit",
-            "visibility",
-            "source",
-        ):
+        for key in ("kind", "visibility"):
             if rule.get(key) is not None:
-                view[key] = rule[key]
+                view[key] = _lexical(rule[key])
+        for key in ("entity", "dtype", "period", "unit", "source"):
+            if rule.get(key) is None:
+                continue
+            field_text, exact = _engine_string_like(rule[key])
+            if field_text is not None:
+                view[key if exact else f"{key}_source_text"] = field_text
         versions = rule.get("versions")
         if isinstance(versions, list) and versions:
             latest = _latest_version(versions)
@@ -377,22 +528,27 @@ def render_context_module_interface(
                 start = _version_start(latest)
                 if start is not None:
                     view["latest_effective_from"] = str(start)
-                formula = latest.get("formula")
-                if isinstance(formula, str):
-                    body = formula
-                    key = "formula"
+                body: str | None = None
+                if latest.get("formula") is not None:
+                    # The formula as the engine reads it; source text when
+                    # that conversion is not reproduced (`formula_source_text`).
+                    body, exact = _engine_string_like(latest["formula"])
+                    key = "formula" if exact else "formula_source_text"
                 else:
                     rest = {
                         k: v
                         for k, v in latest.items()
                         if k not in {"effective_from", "effective_to", "from", "to"}
                     }
+                    # Values are shown as source text, not decoded.
                     body = (
-                        yaml.safe_dump(rest, sort_keys=True, allow_unicode=True)
+                        yaml.safe_dump(
+                            _lexical(rest), sort_keys=True, allow_unicode=True
+                        )
                         if rest
-                        else ""
+                        else None
                     )
-                    key = "value"
+                    key = "value_source_text"
                 if body:
                     view[key] = body if is_referenced else _excerpt(body, formula_chars)
         if is_referenced:
@@ -408,7 +564,7 @@ def render_context_module_interface(
     module_view: dict[str, object] = {}
     for key in ("summary", "status", "source_verification"):
         if module.get(key) is not None:
-            module_view[key] = module[key]
+            module_view[key] = _lexical(module[key])
     deferred = module.get("deferred_outputs")
     if isinstance(deferred, list):
         outputs = [
@@ -421,7 +577,7 @@ def render_context_module_interface(
     if module_view:
         header["module"] = module_view
     if isinstance(payload.get("imports"), list) and payload["imports"]:
-        header["imports"] = payload["imports"]
+        header["imports"] = _lexical(payload["imports"])
     header["rules"] = [*referenced, *others]
     comment = (
         "# ABRIDGED INTERFACE VIEW, not the RuleSpec module and not its bytes.\n"
@@ -430,7 +586,9 @@ def render_context_module_interface(
         f"# below (`{import_path}#<name>`). An import proof atom cites\n"
         f"# `hash: {full_sha256}`, the hash of the full module.\n"
         "# Formulas are cut after formula_excerpt_chars characters, except for\n"
-        "# rules marked cited_by_this_unit.\n"
+        "# rules marked cited_by_this_unit. A formula is shown as the engine\n"
+        "# reads it; a `*_source_text` field is the raw source text, shown\n"
+        "# where that reading is not reproduced here.\n"
     )
     return comment + yaml.dump(
         header, Dumper=_InterfaceDumper, sort_keys=False, allow_unicode=True, width=88

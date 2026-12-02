@@ -169,6 +169,7 @@ from .context_budget import (
     MAX_EVAL_CONTEXT_FILES,
     MAX_EVAL_CONTEXT_FULL_MODULE_CHARS,
     MAX_EVAL_CONTEXT_TOTAL_CHARS,
+    ContextBudgetDecision,
     ContextBudgetEntry,
     ContextPriority,
     plan_context_budget,
@@ -7533,6 +7534,53 @@ def prepare_eval_workspace(
     workspace_inputs.extend(
         (item.workspace_path, "required") for item in review_findings_files
     )
+
+    def manifest_text(
+        manifest_context: list[EvalContextFile],
+        manifest_budget_record: dict[str, object] | None,
+    ) -> str:
+        manifest_payload: dict[str, object] = {
+            "citation": citation,
+            "mode": mode,
+            "policy_prefix": jurisdiction_prefix(context_corpus_root),
+            "source_text_file": str(source_text_file.relative_to(workspace_root)),
+            "source_metadata_file": (
+                str(source_metadata_file.relative_to(workspace_root))
+                if source_metadata_file is not None
+                else None
+            ),
+            "source_metadata": source_metadata,
+            "provision_metadata_file": (
+                str(provision_metadata_file.relative_to(workspace_root))
+                if provision_metadata_file is not None
+                else None
+            ),
+            "context_files": [
+                _eval_context_file_manifest_payload(item) for item in manifest_context
+            ],
+            "review_findings_files": review_findings_evidence,
+        }
+        if producer_review_guidance is not None:
+            guidance = producer_review_guidance
+            manifest_payload["producer_review_guidance"] = {
+                "producer_commit": guidance.producer_commit,
+                "path": guidance.path,
+                "blob_sha256": guidance.blob_sha256,
+                "size_bytes": guidance.size_bytes,
+                "citation": guidance.citation,
+                "source_sha256": guidance.source_sha256,
+                "content_sha256": guidance.content_sha256,
+            }
+        if review_contract is not None:
+            manifest_payload["review_contract"] = dict(review_contract)
+        if rendered_context.dropped_amendment_documents:
+            manifest_payload["dropped_amendment_documents"] = list(
+                rendered_context.dropped_amendment_documents
+            )
+        if manifest_budget_record is not None:
+            manifest_payload["context_budget"] = manifest_budget_record
+        return json.dumps(manifest_payload, indent=2, sort_keys=True)
+
     withheld_context_root = workspace_root.parent / "withheld-context"
     context_files, withheld_context_files, context_budget_record = (
         _enforce_eval_context_budget(
@@ -7554,51 +7602,13 @@ def prepare_eval_workspace(
             required_input_files=sum(
                 1 for _path, role in workspace_inputs if role == "required"
             ),
+            manifest_size=lambda visible, record: len(manifest_text(visible, record)),
         )
     )
 
     manifest_file = workspace_root / "context-manifest.json"
-    manifest_payload: dict[str, object] = {
-        "citation": citation,
-        "mode": mode,
-        "policy_prefix": jurisdiction_prefix(context_corpus_root),
-        "source_text_file": str(source_text_file.relative_to(workspace_root)),
-        "source_metadata_file": (
-            str(source_metadata_file.relative_to(workspace_root))
-            if source_metadata_file is not None
-            else None
-        ),
-        "source_metadata": source_metadata,
-        "provision_metadata_file": (
-            str(provision_metadata_file.relative_to(workspace_root))
-            if provision_metadata_file is not None
-            else None
-        ),
-        "context_files": [
-            _eval_context_file_manifest_payload(item) for item in context_files
-        ],
-        "review_findings_files": review_findings_evidence,
-    }
-    if producer_review_guidance is not None:
-        guidance = producer_review_guidance
-        manifest_payload["producer_review_guidance"] = {
-            "producer_commit": guidance.producer_commit,
-            "path": guidance.path,
-            "blob_sha256": guidance.blob_sha256,
-            "size_bytes": guidance.size_bytes,
-            "citation": guidance.citation,
-            "source_sha256": guidance.source_sha256,
-            "content_sha256": guidance.content_sha256,
-        }
-    if review_contract is not None:
-        manifest_payload["review_contract"] = dict(review_contract)
-    if rendered_context.dropped_amendment_documents:
-        manifest_payload["dropped_amendment_documents"] = list(
-            rendered_context.dropped_amendment_documents
-        )
-    if context_budget_record is not None:
-        manifest_payload["context_budget"] = context_budget_record
-    manifest_file.write_text(json.dumps(manifest_payload, indent=2, sort_keys=True))
+    manifest_file.write_text(manifest_text(context_files, context_budget_record))
+    workspace_inputs.append(("context-manifest.json", "manifest"))
     seen_context_paths: set[str] = set()
     for item in context_files:
         if item.workspace_path not in seen_context_paths:
@@ -8494,8 +8504,16 @@ def _enforce_eval_context_budget(
     source_text: str,
     required_input_chars: int = 0,
     required_input_files: int = 0,
+    manifest_size: (
+        Callable[[list[EvalContextFile], dict[str, object] | None], int] | None
+    ) = None,
 ) -> tuple[list[EvalContextFile], list[EvalContextFile], dict[str, object] | None]:
     """Own the final context set: enforce the total context budget.
+
+    ``manifest_size(visible_context, budget_record)`` returns the size of the
+    `context-manifest.json` a plan would write; when given, the manifest's
+    characters and file slot are reserved like a required input, and the
+    record says ``manifest_chars``.
 
     Required inputs outside the context list (review findings, producer
     guidance; ``required_input_chars`` and ``required_input_files``) take
@@ -8598,81 +8616,142 @@ def _enforce_eval_context_budget(
         rendered = interface_text(entry_index)
         return len(rendered) if rendered is not None else None
 
-    decisions = plan_context_budget(
-        entries,
-        interface_chars=interface_chars,
-        reserved_chars=required_input_chars,
-        reserved_files=required_input_files,
-    )
-    required_over_budget = (
-        required_input_chars > MAX_EVAL_CONTEXT_TOTAL_CHARS
-        or required_input_files > MAX_EVAL_CONTEXT_FILES
-    )
-    # FIXED files are always kept; when they (with the required inputs) go
-    # over the budget, the manifest says so even though nothing is withheld.
-    fixed_over_budget = (
-        required_input_chars
-        + sum(e.chars for e in entries if e.priority == ContextPriority.FIXED)
-        > MAX_EVAL_CONTEXT_TOTAL_CHARS
-        or required_input_files
-        + sum(1 for e in entries if e.priority == ContextPriority.FIXED)
-        > MAX_EVAL_CONTEXT_FILES
-    )
-    if (
-        all(decision.action == "full" for decision in decisions)
-        and not required_over_budget
-        and not fixed_over_budget
-    ):
+    def outcome(
+        manifest_chars: int,
+    ) -> tuple[
+        list[ContextBudgetDecision],
+        list[EvalContextFile],
+        list[EvalContextFile],
+        dict[str, object] | None,
+    ]:
+        """Plan with the manifest's share reserved; touch no file."""
+        reserved_chars = required_input_chars + manifest_chars
+        reserved_files = required_input_files + (1 if manifest_size else 0)
+        decisions = plan_context_budget(
+            entries,
+            interface_chars=interface_chars,
+            reserved_chars=reserved_chars,
+            reserved_files=reserved_files,
+        )
+        required_over_budget = (
+            reserved_chars > MAX_EVAL_CONTEXT_TOTAL_CHARS
+            or reserved_files > MAX_EVAL_CONTEXT_FILES
+        )
+        # FIXED files are always kept; when they (with the required inputs)
+        # go over the budget, the manifest says so though nothing is withheld.
+        fixed_over_budget = (
+            reserved_chars
+            + sum(e.chars for e in entries if e.priority == ContextPriority.FIXED)
+            > MAX_EVAL_CONTEXT_TOTAL_CHARS
+            or reserved_files
+            + sum(1 for e in entries if e.priority == ContextPriority.FIXED)
+            > MAX_EVAL_CONTEXT_FILES
+        )
+        if (
+            all(decision.action == "full" for decision in decisions)
+            and not required_over_budget
+            and not fixed_over_budget
+        ):
+            return decisions, context_files, [], None
+        visible: list[EvalContextFile] = []
+        withheld: list[EvalContextFile] = []
+        withheld_records: list[dict[str, object]] = []
+        for index, item in enumerate(context_files):
+            entry_index = entry_of_item[index]
+            decision = decisions[entry_index]
+            if decision.action == "full":
+                visible.append(item)
+                continue
+            withheld.append(item)
+            if first_item_by_path[item.workspace_path] != index:
+                continue
+            record: dict[str, object] = {
+                "workspace_path": item.workspace_path,
+                "kind": item.kind,
+                "priority": entries[entry_index].priority.name.lower(),
+                "chars": entries[entry_index].chars,
+                "sha256": _context_file_hash(str(workspace_root / item.workspace_path)),
+                "action": decision.action,
+                "reason": decision.reason,
+            }
+            if item.import_path is not None:
+                record["import_path"] = item.import_path
+            if decision.action == "interface":
+                rendered = interfaces[entry_index]
+                assert rendered is not None
+                interface_relative = _context_interface_view_path(item.workspace_path)
+                record["interface_path"] = str(interface_relative)
+                record["interface_chars"] = len(rendered)
+                visible.append(
+                    EvalContextFile(
+                        source_path=item.source_path,
+                        workspace_path=str(interface_relative),
+                        import_path=item.import_path,
+                        kind=CONTEXT_INTERFACE_KIND,
+                        label=item.label,
+                        citation_path=item.citation_path,
+                    )
+                )
+            withheld_records.append(record)
+        kept_chars = 0
+        for entry, decision in zip(entries, decisions, strict=True):
+            if decision.action == "full":
+                kept_chars += entry.chars
+            elif decision.action == "interface":
+                kept_chars += decision.interface_chars or 0
+        record_payload: dict[str, object] = {
+            "max_total_chars": MAX_EVAL_CONTEXT_TOTAL_CHARS,
+            "max_files": MAX_EVAL_CONTEXT_FILES,
+            "max_full_module_chars": MAX_EVAL_CONTEXT_FULL_MODULE_CHARS,
+            "candidate_files": len(entries),
+            "candidate_chars": sum(entry.chars for entry in entries),
+            "kept_files": sum(1 for d in decisions if d.action != "dropped"),
+            "kept_chars": kept_chars,
+            "withheld": withheld_records,
+        }
+        if fixed_over_budget:
+            record_payload["fixed_over_budget"] = True
+        if required_input_chars or required_input_files or manifest_size:
+            record_payload["required_input_chars"] = required_input_chars
+            record_payload["required_input_files"] = required_input_files
+            record_payload["required_inputs_over_budget"] = required_over_budget
+        if manifest_size:
+            record_payload["manifest_chars"] = manifest_chars
+        return decisions, visible, withheld, record_payload
+
+    # The manifest repeats the inputs (metadata, findings) and lists the
+    # context it holds, so its size depends on the plan. Plan, measure the
+    # manifest that plan would write, and plan again with that share reserved
+    # until the measured manifest fits its share. More reserve only withholds
+    # more, so the share grows monotonically; 32 rounds is far more than a
+    # real plan needs (two when nothing is withheld).
+    manifest_chars = 0
+    decisions, visible, withheld, record_payload = outcome(manifest_chars)
+    if manifest_size is not None:
+        for _round in range(32):
+            measured = manifest_size(visible, record_payload)
+            if measured <= manifest_chars:
+                break
+            manifest_chars = measured
+            decisions, visible, withheld, record_payload = outcome(manifest_chars)
+        else:  # pragma: no cover - the share grows monotonically
+            raise RuntimeError("context manifest share did not converge")
+    if record_payload is None:
         return context_files, [], None
 
-    visible: list[EvalContextFile] = []
-    withheld: list[EvalContextFile] = []
-    withheld_records: list[dict[str, object]] = []
     moved_parents: set[Path] = set()
-    interface_writes: list[tuple[Path, str]] = []
     for index, item in enumerate(context_files):
-        entry_index = entry_of_item[index]
-        decision = decisions[entry_index]
-        if decision.action == "full":
-            visible.append(item)
-            continue
-        withheld.append(item)
-        if first_item_by_path[item.workspace_path] != index:
+        decision = decisions[entry_of_item[index]]
+        if (
+            decision.action == "full"
+            or first_item_by_path[item.workspace_path] != index
+        ):
             continue
         workspace_file = workspace_root / item.workspace_path
-        record: dict[str, object] = {
-            "workspace_path": item.workspace_path,
-            "kind": item.kind,
-            "priority": entries[entry_index].priority.name.lower(),
-            "chars": entries[entry_index].chars,
-            "sha256": _context_file_hash(str(workspace_file)),
-            "action": decision.action,
-            "reason": decision.reason,
-        }
-        if item.import_path is not None:
-            record["import_path"] = item.import_path
         withheld_file = withheld_root / item.workspace_path
         withheld_file.parent.mkdir(parents=True, exist_ok=True)
         os.replace(workspace_file, withheld_file)
         moved_parents.add(workspace_file.parent)
-        if decision.action == "interface":
-            rendered = interfaces[entry_index]
-            assert rendered is not None
-            interface_relative = _context_interface_view_path(item.workspace_path)
-            interface_writes.append((workspace_root / interface_relative, rendered))
-            record["interface_path"] = str(interface_relative)
-            record["interface_chars"] = len(rendered)
-            visible.append(
-                EvalContextFile(
-                    source_path=item.source_path,
-                    workspace_path=str(interface_relative),
-                    import_path=item.import_path,
-                    kind=CONTEXT_INTERFACE_KIND,
-                    label=item.label,
-                    citation_path=item.citation_path,
-                )
-            )
-        withheld_records.append(record)
     context_dir = (workspace_root / "context").resolve()
     for parent in sorted(moved_parents, key=lambda p: len(p.parts), reverse=True):
         current = parent.resolve()
@@ -8681,32 +8760,15 @@ def _enforce_eval_context_budget(
                 break
             current.rmdir()
             current = current.parent
-    for path, rendered in interface_writes:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(rendered, encoding="utf-8")
-
-    kept_chars = 0
-    for entry, decision in zip(entries, decisions, strict=True):
-        if decision.action == "full":
-            kept_chars += entry.chars
-        elif decision.action == "interface":
-            kept_chars += decision.interface_chars or 0
-    record_payload: dict[str, object] = {
-        "max_total_chars": MAX_EVAL_CONTEXT_TOTAL_CHARS,
-        "max_files": MAX_EVAL_CONTEXT_FILES,
-        "max_full_module_chars": MAX_EVAL_CONTEXT_FULL_MODULE_CHARS,
-        "candidate_files": len(entries),
-        "candidate_chars": sum(entry.chars for entry in entries),
-        "kept_files": sum(1 for d in decisions if d.action != "dropped"),
-        "kept_chars": kept_chars,
-        "withheld": withheld_records,
-    }
-    if fixed_over_budget:
-        record_payload["fixed_over_budget"] = True
-    if required_input_chars or required_input_files:
-        record_payload["required_input_chars"] = required_input_chars
-        record_payload["required_input_files"] = required_input_files
-        record_payload["required_inputs_over_budget"] = required_over_budget
+    for index, item in enumerate(context_files):
+        entry_index = entry_of_item[index]
+        if (
+            decisions[entry_index].action == "interface"
+            and first_item_by_path[item.workspace_path] == index
+        ):
+            path = workspace_root / _context_interface_view_path(item.workspace_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(interfaces[entry_index] or "", encoding="utf-8")
     return visible, withheld, record_payload
 
 
