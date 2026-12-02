@@ -833,3 +833,137 @@ class TestReviewRoundOne:
         assert record["required_input_chars"] == 300_001
         assert record["required_inputs_over_budget"] is True
         assert record["withheld"] == []
+
+
+class TestReviewRoundTwo:
+    def test_reserved_file_slots_are_taken_first(self):
+        entries = _entries((1, P.FIXED), (1, P.PRECEDENT))
+        decisions = cb.plan_context_budget(
+            entries,
+            interface_chars=_no_interface,
+            max_total_chars=1000,
+            max_files=2,
+            max_full_module_chars=100,
+            reserved_files=1,
+        )
+        assert decisions[1] == cb.ContextBudgetDecision("dropped", "file_count_budget")
+
+    def test_an_interface_view_takes_a_file_slot(self):
+        entries = _entries((500, P.CITED), (1, P.PRECEDENT))
+        decisions = cb.plan_context_budget(
+            entries,
+            interface_chars=lambda index: 10,
+            max_total_chars=1000,
+            max_files=1,
+            max_full_module_chars=100,
+        )
+        assert decisions[0].action == "interface"
+        assert decisions[1] == cb.ContextBudgetDecision("dropped", "file_count_budget")
+
+    def test_an_interface_view_takes_its_characters(self):
+        entries = _entries((500, P.CITED), (95, P.PRECEDENT))
+        decisions = cb.plan_context_budget(
+            entries,
+            interface_chars=lambda index: 10,
+            max_total_chars=100,
+            max_files=10,
+            max_full_module_chars=100,
+        )
+        assert decisions[1] == cb.ContextBudgetDecision("dropped", "total_chars_budget")
+
+    @pytest.mark.parametrize(
+        ("versions", "expected"),
+        [
+            (
+                [
+                    {"from": "2026-01-01", "formula": "false"},
+                    {"from": "2020-01-01", "to": "2025-12-31", "formula": "true"},
+                ],
+                ("2026-01-01", "false"),
+            ),
+            (
+                [
+                    {"effective_from": "2025-10-10", "formula": "later"},
+                    {"effective_from": "2025-10-2", "formula": "earlier"},
+                ],
+                ("2025-10-10", "later"),
+            ),
+        ],
+    )
+    def test_latest_version_uses_engine_aliases_and_calendar_dates(
+        self, versions, expected
+    ):
+        text = yaml.safe_dump(
+            {
+                "format": "rulespec/v1",
+                "rules": [{"name": "r", "kind": "derived", "versions": versions}],
+            },
+            sort_keys=False,
+        )
+        rule = yaml.safe_load(
+            cb.render_context_module_interface(
+                text, import_path="us:x", full_sha256="sha256:x"
+            )
+        )["rules"][0]
+        assert (rule["latest_effective_from"], rule["formula"]) == expected
+        assert "to" not in rule.get("value", "")
+
+    def test_rule_names_keep_yaml_1_2_string_types(self):
+        text = (
+            "format: rulespec/v1\n"
+            "rules:\n"
+            "  - name: off\n"
+            "    kind: derived\n"
+            "    versions:\n"
+            "      - effective_from: 2025-01-01\n"
+            "        formula: yes\n"
+            "  - name: yes\n"
+            "    kind: parameter\n"
+            "    versions:\n"
+            "      - effective_from: 2025-01-01\n"
+            "        value: 1\n"
+        )
+        view = cb.render_context_module_interface(
+            text + "# pad\n" * 20_000, import_path="us:x", full_sha256="sha256:x"
+        )
+        rules = yaml.load(view, Loader=cb._EngineScalarLoader)["rules"]
+        assert [rule["name"] for rule in rules] == ["off", "yes"]
+        assert rules[0]["formula"] == "yes"
+        assert rules[0]["latest_effective_from"] == "2025-01-01"
+        assert "'off'" in view and "'yes'" in view
+
+    def test_interface_path_skips_a_directory_of_the_same_name(self, tmp_path):
+        root = tmp_path / "ws"
+        rules = tmp_path / "rules"
+        module_rel = "context/statutes/1/foo.yaml"
+        child_rel = "context/statutes/1/foo.interface.txt/child.yaml"
+        module_source = _write(rules / "foo.yaml", _big_module(rule_count=110))
+        child_source = _write(rules / "child.yaml", _small("child_rule"))
+        _write(root / module_rel, module_source.read_text())
+        _write(root / child_rel, child_source.read_text())
+        context_files = [
+            evals.EvalContextFile(
+                str(child_source),
+                child_rel,
+                "us:statutes/1/foo.interface.txt/child",
+                "implementation_precedent",
+            ),
+            evals.EvalContextFile(
+                str(module_source),
+                module_rel,
+                "us:statutes/1/foo",
+                "implementation_precedent",
+            ),
+        ]
+        visible, _withheld, _record = evals._enforce_eval_context_budget(
+            workspace_root=root,
+            withheld_root=tmp_path / "withheld-context",
+            context_files=context_files,
+            context_priorities=[(P.CITED, None), (P.CITED, None)],
+            citation=UNIT,
+            source_text=SOURCE,
+        )
+        (view,) = [i for i in visible if i.kind == cb.CONTEXT_INTERFACE_KIND]
+        assert view.workspace_path == "context/statutes/1/foo.interface-2.txt"
+        assert (root / view.workspace_path).is_file()
+        assert (root / child_rel).read_text() == child_source.read_text()

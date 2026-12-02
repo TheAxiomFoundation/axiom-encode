@@ -15,6 +15,7 @@ module that must be present but is too large to give in full.
 
 from __future__ import annotations
 
+import datetime
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -145,7 +146,7 @@ def plan_context_budget(
     """
 
     decisions: list[ContextBudgetDecision | None] = [None] * len(entries)
-    used_chars = 0
+    used_chars = reserved_chars
     used_files = reserved_files
 
     def fits(chars: int) -> str | None:
@@ -253,18 +254,71 @@ def _represent_interface_str(dumper: yaml.SafeDumper, value: str) -> yaml.Node:
 _InterfaceDumper.add_representer(str, _represent_interface_str)
 
 
-def _latest_version(versions: list[object]) -> object:
-    """Return the version with the latest `effective_from`.
+class _EngineScalarLoader(yaml.SafeLoader):
+    """SafeLoader that resolves plain scalars like the rules engine.
 
-    The engine selects a version by effective date, not by list position, so
-    the view must too. A version without a date sorts first; among equal
-    dates the later-listed version wins.
+    The engine reads RuleSpec as YAML 1.2 (core schema): `yes`, `no`, `on`
+    and `off` are strings, and dates stay strings. PyYAML's YAML 1.1
+    resolvers would turn a rule named `off` into a boolean.
     """
 
-    def key(item: tuple[int, object]) -> tuple[str, int]:
+
+_EngineScalarLoader.yaml_implicit_resolvers = {}
+for _tag, _pattern, _first in (
+    ("tag:yaml.org,2002:null", r"^(?:~|null|Null|NULL|)$", ["~", "n", "N", ""]),
+    ("tag:yaml.org,2002:bool", r"^(?:true|True|TRUE|false|False|FALSE)$", list("tTfF")),
+    ("tag:yaml.org,2002:int", r"^[-+]?[0-9]+$", list("-+0123456789")),
+    (
+        "tag:yaml.org,2002:float",
+        r"^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?$"
+        r"|^[-+]?\.(?:inf|Inf|INF)$|^\.(?:nan|NaN|NAN)$",
+        list("-+.0123456789"),
+    ),
+):
+    _EngineScalarLoader.add_implicit_resolver(_tag, re.compile(_pattern), _first)
+
+
+def _load_like_engine(text: str) -> object:
+    return yaml.load(text, Loader=_EngineScalarLoader)  # noqa: S506 - SafeLoader
+
+
+_DATE_RE = re.compile(r"(\d{4})-(\d{1,2})-(\d{1,2})")
+
+
+def _version_start(version: object) -> object:
+    """The version's start: `effective_from`, or the engine's alias `from`."""
+    if not isinstance(version, dict):
+        return None
+    start = version.get("effective_from")
+    return start if start is not None else version.get("from")
+
+
+def _calendar_date(value: object) -> datetime.date | None:
+    """Parse a date as the engine does (`%Y-%m-%d`, unpadded month/day allowed)."""
+    if isinstance(value, datetime.date):
+        return value
+    match = _DATE_RE.fullmatch(str(value).strip()) if value is not None else None
+    if match is None:
+        return None
+    try:
+        return datetime.date(*(int(part) for part in match.groups()))
+    except ValueError:
+        return None
+
+
+def _latest_version(versions: list[object]) -> object:
+    """Return the version whose start date is the latest calendar date.
+
+    The engine selects a version by effective date, not by list position, so
+    the view must too. `from` is read as `effective_from`; `2025-10-2`
+    is a date before `2025-10-10`. A version without a readable date sorts
+    first; among equal dates the later-listed version wins.
+    """
+
+    def key(item: tuple[int, object]) -> tuple[datetime.date, int]:
         index, version = item
-        start = version.get("effective_from") if isinstance(version, dict) else None
-        return (str(start) if start is not None else "", index)
+        start = _calendar_date(_version_start(version))
+        return (start or datetime.date.min, index)
 
     return max(enumerate(versions), key=key)[1]
 
@@ -297,7 +351,7 @@ def render_context_module_interface(
     output is deterministic. None when the module is not a RuleSpec mapping.
     """
     try:
-        payload = yaml.safe_load(text)
+        payload = _load_like_engine(text)
     except (yaml.YAMLError, TypeError, ValueError):
         return None
     if not isinstance(payload, dict) or not isinstance(payload.get("rules"), list):
@@ -329,8 +383,9 @@ def render_context_module_interface(
             latest = _latest_version(versions)
             view["versions"] = len(versions)
             if isinstance(latest, dict):
-                if latest.get("effective_from") is not None:
-                    view["latest_effective_from"] = str(latest["effective_from"])
+                start = _version_start(latest)
+                if start is not None:
+                    view["latest_effective_from"] = str(start)
                 formula = latest.get("formula")
                 if isinstance(formula, str):
                     body = formula
@@ -339,7 +394,7 @@ def render_context_module_interface(
                     rest = {
                         k: v
                         for k, v in latest.items()
-                        if k not in {"effective_from", "effective_to"}
+                        if k not in {"effective_from", "effective_to", "from", "to"}
                     }
                     body = (
                         yaml.safe_dump(rest, sort_keys=True, allow_unicode=True)

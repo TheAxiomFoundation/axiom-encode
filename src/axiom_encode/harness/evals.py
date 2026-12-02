@@ -8547,10 +8547,10 @@ def _enforce_eval_context_budget(
         return context_files, [], None
 
     taken_paths = {item.workspace_path for item in context_files}
+    # Files and directories: a view must not land on either.
     taken_paths.update(
         path.relative_to(workspace_root).as_posix()
         for path in workspace_root.rglob("*")
-        if path.is_file()
     )
 
     def interface_path_for(workspace_path: str) -> Path:
