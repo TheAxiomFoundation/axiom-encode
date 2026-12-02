@@ -13783,11 +13783,18 @@ Preferred principal output:
         corpus_citation_path,
         complete_source_unit=require_complete_source_unit,
     )
+    taiwan_paragraph_checklist = _format_taiwan_paragraph_checklist(
+        source_text,
+        corpus_citation_path,
+        complete_source_unit=require_complete_source_unit,
+        attested_resolved_text_sha256=_taiwan_checklist_attested_sha256(workspace),
+        attested_corpus_citation_path=_taiwan_checklist_attested_path(workspace),
+    )
     inline_source = f"""
 === BEGIN SOURCE.TXT ===
 {source_text}
 === END SOURCE.TXT ===
-{subparagraph_coverage_checklist}"""
+{subparagraph_coverage_checklist}{taiwan_paragraph_checklist}"""
     corpus_source_section = ""
     corpus_rulespec_requirement = ""
     if corpus_citation_path:
@@ -15120,6 +15127,175 @@ Subparagraphs requiring action:
 
 {preference_text}
 === END SUBPARAGRAPH COVERAGE CHECKLIST ===
+"""
+
+
+def _taiwan_checklist_attested_sha256(workspace: EvalWorkspace) -> str | None:
+    """The attested digest of the resolved unit text, if any.
+
+    `resolved_text_sha256` is the digest of the unit slice that the prompt and
+    the completeness check read. `source_sha256` is the stored parent body; for
+    a unit sliced out of a larger body the two differ.
+    """
+
+    source_metadata = workspace.source_metadata
+    if not isinstance(source_metadata, dict):
+        return None
+    attestation = source_metadata.get("source_attestation")
+    if not isinstance(attestation, dict):
+        return None
+    value = attestation.get("resolved_text_sha256")
+    return value if isinstance(value, str) and value else None
+
+
+def _taiwan_checklist_attested_path(workspace: EvalWorkspace) -> str | None:
+    """The requested citation path exactly as attested, not stripped.
+
+    `_workspace_corpus_citation_path` strips it; the Taiwan checklist gates on
+    the raw value so that `" tw/..."` (not a Taiwanese path) gets nothing.
+    """
+
+    source_metadata = workspace.source_metadata
+    if not isinstance(source_metadata, dict):
+        return None
+    attestation = source_metadata.get("source_attestation")
+    if not isinstance(attestation, dict):
+        return None
+    value = attestation.get("requested_corpus_citation_path")
+    return value if isinstance(value, str) else None
+
+
+def _format_taiwan_paragraph_checklist(
+    source_text: str,
+    corpus_citation_path: str | None,
+    *,
+    complete_source_unit: bool,
+    attested_resolved_text_sha256: str | None,
+    attested_corpus_citation_path: str | None,
+) -> str:
+    """List a Taiwanese article's 項 (with their 款 and 目) for the first prompt.
+
+    The complete-source check requires every branch that
+    `recognize_source_structure` reads to be cited by a rule or precisely
+    deferred. For a `tw/...` unit the reader numbers the unlabelled 項 by
+    position, so the model cannot see the branches in the text. This states
+    them, with the exact citation string that `_paths_from_source_reference`
+    reads, before the first attempt. It changes no verdict.
+
+    The text is read only when it is byte-equal to the attested resolved unit
+    text (`resolved_text_sha256`), and it is
+    stripped first, as `analyze_complete_source_unit` does, so this reader and
+    the check see the same branches.
+    """
+
+    from axiom_encode.taiwan_article_structure import is_taiwan_article_path
+
+    if (
+        not complete_source_unit
+        or not corpus_citation_path
+        or not is_taiwan_article_path(corpus_citation_path)
+        or attested_corpus_citation_path != corpus_citation_path
+        or not attested_resolved_text_sha256
+        or hashlib.sha256(source_text.encode("utf-8")).hexdigest()
+        != attested_resolved_text_sha256
+    ):
+        return ""
+    from axiom_encode.taiwan_article_structure import (
+        TAIWAN_LEVEL_KINDS,
+        TAIWAN_LEVEL_NAMES,
+        taiwan_chinese_citation,
+    )
+
+    from .source_completeness import (
+        _branch_reason_citation_form,
+        _taiwan_branch_citation,
+        recognize_source_structure,
+    )
+    from .validator_pipeline import _compact_source_excerpt
+
+    unit = corpus_citation_path.strip().rstrip("/")
+    branches = [
+        branch
+        for branch in recognize_source_structure(
+            source_text.strip(), corpus_citation_path=unit
+        )
+        if branch.path
+    ]
+    if not branches:
+        return ""
+    rows = []
+    for index, branch in enumerate(branches):
+        citation = _branch_reason_citation_form(unit, branch)
+        if citation is None:
+            return ""
+        level = _taiwan_branch_citation(unit, branch).partition(" [")[2].rstrip("]")
+        indent = "  " * len(branch.path)
+        # A branch's own text, up to its first listed child.
+        own_text = branch.text
+        if index + 1 < len(branches) and len(branches[index + 1].path) > len(
+            branch.path
+        ):
+            own_text = branch.text[: branches[index + 1].start - branch.start]
+        excerpt = _compact_source_excerpt(own_text, limit=60)
+        chinese = taiwan_chinese_citation(unit, branch.path, branch.kind)
+        forms = f"`{citation}` or `{chinese}`" if chinese else f"`{citation}`"
+        rows.append(f"{indent}- {forms} ({level}): {excerpt}")
+    top_level = [branch for branch in branches if len(branch.path) == 1]
+    # Level names come from the branch kinds: in an article with one 項 the
+    # 款 are the top level, so `(1)(3)` is 第1款第3目 there, 第1項第3款 elsewhere.
+    top_name = TAIWAN_LEVEL_NAMES[TAIWAN_LEVEL_KINDS.index(top_level[0].kind)]
+    if top_name == "項":
+        structure_text = (
+            f"The source reader numbers this article's {len(top_level)} unlabelled\n"
+            "paragraphs (項) by position and reads their 款 and 目."
+        )
+    else:
+        structure_text = (
+            "This article has one paragraph (項), so its "
+            f"{len(top_level)} {top_name} are the top\n"
+            f"level and are cited without the 項 (第N條第K{top_name})."
+        )
+    first = _branch_reason_citation_form(unit, top_level[0])
+    second = _branch_reason_citation_form(unit, top_level[-1])
+    nested = next((branch for branch in branches if len(branch.path) >= 2), None)
+    nested_text = ""
+    if nested is not None:
+        nested_form = _branch_reason_citation_form(unit, nested)
+        nested_level = _taiwan_branch_citation(unit, nested).partition(" [")[2]
+        nested_text = (
+            f" A nested path names one branch: `{nested_form}` is "
+            f"{nested_level.rstrip(']')}."
+        )
+    rows_text = "\n".join(rows)
+    return f"""
+=== BEGIN TAIWAN PARAGRAPH COVERAGE CHECKLIST ===
+{structure_text} Each 款 and 目 is listed under the branch
+that contains it. As for every
+jurisdiction, each branch below must be covered by EITHER
+  (a) a rule that cites it: copy one of its exact citation strings (the path
+      form or the Chinese form) into that rule's `source:` field (a proof atom
+      whose `source.excerpt` is verbatim text of that branch also covers it), OR
+  (b) a `module.deferred_outputs` entry whose `reason` names an exact missing
+      dependency that the text of that branch itself cites. In a `reason`,
+      cite the paragraph in the path form; the Chinese form is read in
+      `source:` only.
+Prefer (a). A rule that relies on several branches lists every full citation
+string in its one `source:` field, separated by commas, for example
+`source: {first}, {second}`. Write each citation in full: a bare `(3)` after a
+comma cites nothing, and a Chinese citation must name this article (`第1項` or
+`前項` alone is not read, nor one after another law's name).{nested_text}
+`corpus_citation_path` stays `{unit}` in every field that has it.
+
+A definition paragraph (…所稱…，指…) and a delegation paragraph (…由…定之。 or
+…另定之。) state no executable rule of their own. Cover each one by citing it in
+the `source:` of the rule that uses the defined term or the delegated detail.
+Do not write a `module.deferred_outputs` entry for them: such a paragraph
+names no missing dependency, so no `reason` wording is accepted for it, the
+entry is refused, and the paragraph stays uncovered.
+
+Branches requiring coverage:
+{rows_text}
+=== END TAIWAN PARAGRAPH COVERAGE CHECKLIST ===
 """
 
 
