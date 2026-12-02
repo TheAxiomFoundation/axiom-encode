@@ -865,40 +865,6 @@ def test_negation_window_is_bounded_to_its_clause():
     )
 
 
-@pytest.mark.parametrize(
-    ("name", "dtype", "formula", "demanded"),
-    [
-        ("taxable_income", "Money", "max(0, a - b)", True),
-        ("state_taxable_income", "Money", "max(0, a - b)", True),
-        (
-            "snap_benefit_amount",
-            "Money",
-            "max(0, maximum_allotment - net_income * 0.3)",
-            True,
-        ),
-        # Review r2 item 2: the validator accepts `allowance = balance`.
-        ("allowance", "Money", "max(0, balance)", False),
-        ("household_size", "Integer", "max(0, a - b)", False),
-        ("snap_benefit_flag", "Judgment", "max(0, a - b)", False),
-    ],
-)
-def test_floors_a_validator_demands_are_reported_never_refused(
-    monkeypatch, name, dtype, formula, demanded
-):
-    payload = _module(formula, [_atom(STATED)], name=name)
-    payload["rules"][0]["dtype"] = dtype
-    findings = [
-        i
-        for i in S.find_source_statement_issues(payload, source_texts=TEXTS)
-        if i.check == FLOOR
-    ]
-    assert len(findings) == 1
-    assert (findings[0].subject.field == S.DEMANDED_FLOOR_FIELD) is demanded
-    monkeypatch.setattr(S, "FLOOR_UNSTATED_MODE", "refuse")
-    refused, reported = S.partition_source_statement_issues(findings)
-    assert (len(refused), len(reported)) == ((0, 1) if demanded else (1, 0))
-
-
 def test_the_report_is_bounded_by_count_and_bytes():
     # Review r1 item 1: 300 rules x 100 floors produced 30,000 reports
     # (34,989,090 bytes) and broke the 32 MiB verdict limit.
@@ -973,18 +939,6 @@ def test_each_joined_fragment_needs_four_words_or_a_number():
     )
     assert S.excerpt_is_long_enough("The allowance is $50; payable monthly.")
     assert S.excerpt_is_long_enough("one $209 ... two $223")
-
-
-def test_only_the_outer_taxable_income_floor_is_demanded():
-    payload = _module(
-        "max(0, income + max(0, deduction))", [_atom(STATED)], name="taxable_income"
-    )
-    fields = sorted(
-        str(i.subject.field)
-        for i in S.find_source_statement_issues(payload, source_texts=TEXTS)
-        if i.check == FLOOR
-    )
-    assert fields == ["None", S.DEMANDED_FLOOR_FIELD]
 
 
 def test_every_branch_default_is_examined():
@@ -1191,34 +1145,6 @@ def test_a_zero_numerator_folds_inside_a_conditional_bound():
     assert [c.kind for c in S.floor_constructs(parts, {})] == ["zero-floor"]
 
 
-@pytest.mark.parametrize(
-    ("name", "formula", "demanded"),
-    [
-        # Review r3: the validator exempts an income base named `*_amount`.
-        ("allowance", "min(max(0, earned_income_amount), cap)", []),
-        ("snap_benefit", "min(max(0, earned_income), cap)", ["max(0, earned_income)"]),
-        # NC fns-820 page 6 (main): only the `actual_earned_income_received`
-        # floor is demanded; `reported_earned_income_amount` is a cap.
-        (
-            "earned_income_deduction_base_for_overissuance",
-            "min(max(0, actual_earned_income_received), "
-            "max(0, reported_earned_income_amount))",
-            ["max(0, actual_earned_income_received)"],
-        ),
-        # An expression the validator refuses as written demands nothing
-        # of a floor in it: removing the floor changes no verdict.
-        (
-            "snap_benefit",
-            "min(earned_income, cap) + max(0, maximum_allotment - net_income)",
-            [],
-        ),
-    ],
-)
-def test_demanded_floors_follow_the_validators_own_exclusions(name, formula, demanded):
-    rule = {"name": name, "kind": "derived", "dtype": "Money"}
-    assert sorted(S.demanded_floors(rule, formula)) == demanded
-
-
 def test_an_unresolved_unit_is_reported_as_unavailable_not_as_a_mismatch():
     # Review r3: CA 63-301/92 quotes its row exactly, but the row cannot be
     # resolved; that is not a nonverbatim quotation.
@@ -1236,56 +1162,54 @@ def test_an_unresolved_unit_is_reported_as_unavailable_not_as_a_mismatch():
     assert "source unavailable" not in findings[0].found
 
 
-def _demanded_fields(name, formula):
-    payload = _module(formula, [_atom(STATED)], name=name)
-    return [
-        (i.found, i.subject.field == S.DEMANDED_FLOOR_FIELD)
+@pytest.mark.parametrize(
+    ("name", "dtype", "in_scope"),
+    [
+        ("taxable_income", "Money", True),
+        ("snap_benefit_amount", "Money", True),
+        ("allowance", "Money", True),
+        ("household_size", "Integer", False),
+        ("snap_benefit_flag", "Judgment", False),
+    ],
+)
+def test_no_floor_is_exempt_and_scope_adds_only_a_sentence(
+    monkeypatch, name, dtype, in_scope
+):
+    payload = _module("max(0, a - b)", [_atom(STATED)], name=name)
+    payload["rules"][0]["dtype"] = dtype
+    (finding,) = [
+        i
         for i in S.find_source_statement_issues(payload, source_texts=TEXTS)
         if i.check == FLOOR
     ]
+    assert finding.subject.field is None
+    assert ("convention:nonnegative-floor/*" in str(finding)) is in_scope
+    assert "validator demands" not in str(finding)
+    monkeypatch.setattr(S, "FLOOR_UNSTATED_MODE", "refuse")
+    refused, reported = S.partition_source_statement_issues([finding])
+    assert (len(refused), len(reported)) == (1, 0)
 
 
-def test_identical_floors_at_different_places_are_different_occurrences():
-    # Review r4: only the floor inside `min` is demanded.
-    findings = _demanded_fields(
-        "allowance", "min(max(0, earned_income), cap) + max(0, earned_income)"
-    )
-    assert sorted(findings) == [
-        ("max(0, earned_income)", False),
-        ("max(0, earned_income)", True),
-        ("min(max(0, earned_income), cap)", False),
+@pytest.mark.parametrize(
+    ("formula", "expected"),
+    [
+        # Review r5: report the formula's own text, never a placeholder.
+        (
+            "max(0, earned_income + (if eligible: bonus else: 0))",
+            "max(0, earned_income + (if eligible: bonus else: 0))",
+        ),
+        (
+            "min(max(0, earned_income), (if eligible: cap else: 0))",
+            "min(max(0, earned_income), (if eligible: cap else: 0))",
+        ),
+    ],
+)
+def test_reported_constructs_never_show_the_branch_placeholder(formula, expected):
+    payload = _module(formula, [_atom(STATED)], name="taxable_income")
+    found = [
+        i.found
+        for i in S.find_source_statement_issues(payload, source_texts=TEXTS)
+        if i.check == FLOOR
     ]
-    rule = {"name": "allowance", "kind": "derived", "dtype": "Money"}
-    assert S.demanded_floors(
-        rule, "min(max(0, earned_income), cap) + max(0, earned_income)"
-    ) == ("max(0, earned_income)",)
-
-
-def test_indiana_6_3_2_4_repeated_floor_is_demanded_once():
-    # origin/main us-in/statutes/6-3-2-4.yaml, retirement_or_survivor_benefits_deduction
-    income = (
-        "retirement_or_survivor_benefits_in_adjusted_gross_income_for_covered_service"
-    )
-    same = "same_retirement_or_survivor_benefits_subtracted_under_ic_6_3_1_3_5_a_18"
-    base = "retirement_or_survivor_benefits_base_deduction_amount"
-    rate = "retirement_or_survivor_benefits_excess_phase_in_rate"
-    formula = (
-        f"min(\n  max(\n    0,\n    {income} - {same}\n  ),\n"
-        f"  {base} + {rate} * max(\n    0,\n    max(\n      0,\n"
-        f"      {income} - {same}\n    ) - {base}\n  )\n)"
-    )
-    labels = [
-        demanded
-        for found, demanded in _demanded_fields(
-            "retirement_or_survivor_benefits_deduction", formula
-        )
-        if found == f"max(0, {income} - {same})"
-    ]
-    assert sorted(labels) == [False, True]
-
-
-def test_a_floor_in_a_condition_is_not_demanded():
-    # The validator examines result expressions, not conditions.
-    rule = {"name": "snap_benefit", "kind": "derived", "dtype": "Money"}
-    formula = "if min(max(0, earned_income), cap) > 0: maximum_allotment else: 0"
-    assert S.demanded_floors(rule, formula) == ()
+    assert expected in found
+    assert not any("__axiom_branch" in text for text in found)

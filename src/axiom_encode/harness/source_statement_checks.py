@@ -36,10 +36,11 @@ imports, or a unit the module's own text cites (see
 
 Each check has a mode, read at call time: ``"off"`` produces nothing,
 ``"report"`` produces findings that the CI step records apart from its issues
-(they change no verdict), and ``"refuse"`` makes them blocking CI issues. A
-floor that an existing validator demands (``find_nonnegative_amount_reduction
-_issues``) is never refused by check 2, whatever its mode: it is reported as
-``demanded-floor`` until the owner decides that demand.
+(they change no verdict), and ``"refuse"`` makes them blocking CI issues.
+``FLOOR_UNSTATED_MODE`` must not move to ``"refuse"`` while the
+name-scoped nonnegative-floor checks of the validator pipeline still demand
+a floor (PR #2412 makes them report-only): one check would refuse the
+floor and the other its absence.
 
 The constructs come from the formula parser the encoder already uses
 (``source_completeness._first_formula_branch_node`` for conditionals and
@@ -153,9 +154,7 @@ CHECK_FLOOR_UNSTATED = declare_check(
         "Quote, in a `source` atom on this version's formula, the sentence "
         "that states the bound (for example 'not to exceed $500', 'the lesser "
         "of', 'the excess, if any'). If the text does not state it, remove the "
-        "bound: write the computation the text states and nothing more. A "
-        "floor that a validator demands (taxable income, benefit reductions) "
-        "is reported, not refused, until the owner decides that demand."
+        "bound: write the computation the text states and nothing more."
     ),
     cause="encoder_output",
     gate="ci",
@@ -199,10 +198,6 @@ _CHECK_MODE_NAMES: Final = {
     CHECK_FLOOR_UNSTATED.id: "FLOOR_UNSTATED_MODE",
     CHECK_DEFAULT_UNSTATED.id: "DEFAULT_UNSTATED_MODE",
 }
-
-#: ``IssueSubject.field`` of a floor finding whose floor an existing validator
-#: demands; such a finding is reported in every mode except ``off``.
-DEMANDED_FLOOR_FIELD: Final = "demanded-floor"
 
 
 def check_mode(check_id: str) -> str:
@@ -276,7 +271,7 @@ def rule_is_derived(rule: Mapping[str, Any]) -> bool:
 # --------------------------------------------------------------------------
 
 _MAX_FORMULA_DEPTH: Final = 32
-_BRANCH_PLACEHOLDER: Final = "__axiom_branch__"
+_BRANCH_PLACEHOLDER: Final = "__axiom_branch_{}__"
 
 
 @dataclass(frozen=True)
@@ -286,17 +281,37 @@ class FormulaParts:
     expressions: tuple[ast.expr, ...]
     branches: tuple[Any, ...]  # source_completeness._FormulaBranchNode
     parsed: bool
+    #: Each placeholder that stands for an embedded conditional in an outer
+    #: expression, with that conditional's original text.
+    placeholders: Mapping[str, str] = dataclasses.field(default_factory=dict)
+
+    def original(self, text: str) -> str:
+        """``text`` with each placeholder replaced by its conditional."""
+        for _ in range(_MAX_FORMULA_DEPTH):
+            if "__axiom_branch_" not in text:
+                break
+            for placeholder, branch in self.placeholders.items():
+                text = text.replace(placeholder, f"({branch})")
+        return text
 
 
 def formula_parts(formula: str) -> FormulaParts:
     expressions: list[ast.expr] = []
     branches: list[Any] = []
-    parsed = _collect_formula_parts(formula, expressions, branches, depth=0)
-    return FormulaParts(tuple(expressions), tuple(branches), parsed)
+    placeholders: dict[str, str] = {}
+    parsed = _collect_formula_parts(
+        formula, expressions, branches, placeholders, depth=0
+    )
+    return FormulaParts(tuple(expressions), tuple(branches), parsed, placeholders)
 
 
 def _collect_formula_parts(
-    text: str, expressions: list[ast.expr], branches: list[Any], *, depth: int
+    text: str,
+    expressions: list[ast.expr],
+    branches: list[Any],
+    placeholders: dict[str, str],
+    *,
+    depth: int,
 ) -> bool:
     if depth > _MAX_FORMULA_DEPTH:
         return False
@@ -313,10 +328,19 @@ def _collect_formula_parts(
     branches.append(node)
     ok = True
     if not sc._formula_branch_spans_expression(stripped, node):
-        outer = stripped[: node.start] + _BRANCH_PLACEHOLDER + stripped[node.end :]
-        ok = _collect_formula_parts(outer, expressions, branches, depth=depth + 1)
+        placeholder = _BRANCH_PLACEHOLDER.format(len(placeholders))
+        placeholders[placeholder] = stripped[node.start : node.end].strip()
+        outer = stripped[: node.start] + placeholder + stripped[node.end :]
+        ok = _collect_formula_parts(
+            outer, expressions, branches, placeholders, depth=depth + 1
+        )
     for part in (*node.selectors, *node.choices):
-        ok = _collect_formula_parts(part, expressions, branches, depth=depth + 1) and ok
+        ok = (
+            _collect_formula_parts(
+                part, expressions, branches, placeholders, depth=depth + 1
+            )
+            and ok
+        )
     return ok
 
 
@@ -409,11 +433,6 @@ class Construct:
     bound: float | None = None
     #: Words of the operands (for the relevance of a default's condition).
     condition_text: str = ""
-    #: Where the construct occurs: the index of its leaf expression in
-    #: ``FormulaParts.expressions`` and its position in ``ast.walk`` order
-    #: of that expression (``None`` for a conditional bound). Two identical
-    #: calls at different places are different occurrences.
-    occurrence: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -619,7 +638,7 @@ def floor_constructs(
     """
     values = _constant_values(constants)
     found: list[Construct] = []
-    for expression_index, expression in enumerate(parts.expressions):
+    for expression in parts.expressions:
         index_calls: set[int] = set()
         for node in ast.walk(expression):
             if not isinstance(node, ast.Subscript):
@@ -641,24 +660,24 @@ def floor_constructs(
                     else CONSTRUCT_INDEX_LOWER
                 )
                 found.append(Construct(kind, bound.text, effective))
-        for position, node in enumerate(ast.walk(expression)):
+        for node in ast.walk(expression):
             if _halved_absolute_floor(node):
                 found.append(Construct(CONSTRUCT_ZERO_FLOOR, ast.unparse(node)))
                 continue
             bound = _clamp_call(node)
             if bound is None or id(node) in index_calls or _is_absolute_value(bound):
                 continue
-            found.append(
-                dataclasses.replace(
-                    _classify(bound, values),
-                    occurrence=(expression_index, position),
-                )
-            )
+            found.append(_classify(bound, values))
     for node in parts.branches:
         bound = _conditional_bound(node)
         if bound is not None:
             found.append(_classify(bound, values))
-    return tuple(found)
+    # Report the formula's own text, never a placeholder of an embedded
+    # conditional.
+    return tuple(
+        dataclasses.replace(construct, text=parts.original(construct.text))
+        for construct in found
+    )
 
 
 def _constant_values(
@@ -1339,126 +1358,30 @@ def _examined(excerpts: Iterable[_Excerpt]) -> str:
 
 
 # --------------------------------------------------------------------------
-# Floors an existing validator demands (find_nonnegative_amount_reduction_
-# issues in validator_pipeline): taxable income outputs and benefit-style
-# reductions. Check 2 reports, never refuses, a zero floor of such a rule.
+# The name scope of the validator's nonnegative-floor checks
+# (find_nonnegative_amount_reduction_issues): used only to add one sentence
+# to a zero-floor finding. No floor is exempt.
 # --------------------------------------------------------------------------
 
-_DEMANDED_DTYPES: Final = frozenset(
+_NONNEGATIVE_SCOPE_DTYPES: Final = frozenset(
     {"money", "currency", "decimal", "integer", "number"}
 )
 
 
-def floor_is_demanded(rule: Mapping[str, Any]) -> bool:
-    """Whether the nonnegative-floor validator applies to this rule at all."""
+def rule_in_nonnegative_floor_scope(rule: Mapping[str, Any]) -> bool:
+    """Whether the validator's name-scoped nonnegative-floor checks look at
+    this rule at all (rule level only: they may or may not ask for a given
+    floor)."""
     from . import validator_pipeline as vp  # imported late: vp imports this module
 
     if str(rule.get("kind") or "").strip().lower() != "derived":
         return False
-    if str(rule.get("dtype") or "").strip().lower() not in _DEMANDED_DTYPES:
+    if str(rule.get("dtype") or "").strip().lower() not in _NONNEGATIVE_SCOPE_DTYPES:
         return False
     name = str(rule.get("name") or "").strip()
     return bool(
         vp._NONNEGATIVE_TAXABLE_INCOME_NAME_PATTERN.fullmatch(name)
         or vp._NONNEGATIVE_REDUCTION_AMOUNT_NAME_PATTERN.search(name)
-    )
-
-
-class _ReplaceNode(ast.NodeTransformer):
-    """Replace the node at one position of ``ast.walk`` order."""
-
-    def __init__(self, position: int, replacement: ast.AST) -> None:
-        self.position = position
-        self.replacement = replacement
-
-    def run(self, tree: ast.AST) -> ast.AST:
-        target = list(ast.walk(tree))[self.position]
-        return _ReplaceByIdentity(target, self.replacement).visit(tree)
-
-
-class _ReplaceByIdentity(ast.NodeTransformer):
-    def __init__(self, target: ast.AST, replacement: ast.AST) -> None:
-        self.target = target
-        self.replacement = replacement
-
-    def visit(self, node: ast.AST) -> ast.AST:
-        if node is self.target:
-            return self.replacement
-        return super().visit(node)
-
-
-def _expression_is_refused_by_floor_validator(
-    expression: str, *, taxable: bool
-) -> bool:
-    """Whether ``find_nonnegative_amount_reduction_issues`` refuses one result
-    expression, by the validator's own predicates (with its exclusions, such
-    as an income base named ``*_amount`` being a parameter cap)."""
-    from . import validator_pipeline as vp
-
-    if taxable:
-        return not vp._taxable_income_expression_has_zero_floor(expression)
-    if vp._NONNEGATIVE_REDUCTION_FORMULA_PATTERN.search(
-        expression
-    ) and not vp._final_expression_has_zero_floor(expression):
-        return True
-    return vp._nonnegative_income_base_missing_zero_floor(expression)
-
-
-def demanded_floor_occurrences(
-    rule: Mapping[str, Any], parts: FormulaParts, formula: str
-) -> frozenset[tuple[int, int]]:
-    """The zero-floor occurrences the validator demands, by position.
-
-    A floor occurrence is demanded when its leaf expression is one of the
-    result expressions ``find_nonnegative_amount_reduction_issues`` examines,
-    the validator accepts that expression as written, and it refuses the
-    same expression with exactly this occurrence removed. The validator's
-    own predicates decide, so its exclusions apply. Positions keep identical
-    calls apart: in ``min(max(0, x), cap) + max(0, x)`` only the first floor
-    is demanded.
-    """
-    if not floor_is_demanded(rule):
-        return frozenset()
-    from . import validator_pipeline as vp
-
-    name = str(rule.get("name") or "").strip()
-    taxable = bool(vp._NONNEGATIVE_TAXABLE_INCOME_NAME_PATTERN.fullmatch(name))
-    results = {
-        ast.unparse(parsed)
-        for text in vp._formula_result_expressions(formula)
-        if (parsed := sc._parse_formula_expression(text)) is not None
-    }
-    demanded: set[tuple[int, int]] = set()
-    for index, expression in enumerate(parts.expressions):
-        written = ast.unparse(expression)
-        if written not in results:
-            continue
-        if _expression_is_refused_by_floor_validator(written, taxable=taxable):
-            continue
-        for position, node in enumerate(ast.walk(expression)):
-            bound = _clamp_call(node)
-            if bound is None or _classify(bound, {}).kind != CONSTRUCT_ZERO_FLOOR:
-                continue
-            operands = [o for o in bound.operands if _literal_number(o) != 0]
-            if len(operands) != 1:
-                continue
-            removed = _ReplaceNode(position, copy.deepcopy(operands[0])).run(
-                copy.deepcopy(expression)
-            )
-            if _expression_is_refused_by_floor_validator(
-                ast.unparse(removed), taxable=taxable
-            ):
-                demanded.add((index, position))
-    return frozenset(demanded)
-
-
-def demanded_floors(rule: Mapping[str, Any], formula: str) -> tuple[str, ...]:
-    """The demanded floor occurrences as text, one entry per occurrence."""
-    parts = formula_parts(formula)
-    occurrences = demanded_floor_occurrences(rule, parts, formula)
-    return tuple(
-        ast.unparse(list(ast.walk(parts.expressions[index]))[position])
-        for index, position in sorted(occurrences)
     )
 
 
@@ -1656,31 +1579,26 @@ def _rule_issues(
         ]
         stating = [item.text for item in admissible]
         parts = formula_parts(formula)
-        demanded = demanded_floor_occurrences(rule, parts, formula)
         for construct in floor_constructs(parts, constants):
             if stating_phrase(construct.kind, stating, bound=construct.bound):
                 continue
-            is_demanded = (
-                construct.kind == CONSTRUCT_ZERO_FLOOR
-                and construct.occurrence in demanded
+            in_scope = construct.kind == CONSTRUCT_ZERO_FLOOR and (
+                rule_in_nonnegative_floor_scope(rule)
             )
             yield ValidationIssue(
                 f"[proof:operator-support/floor-unstated] Rule `{name}` "
                 f"versions[{version}] has a {construct.kind} "
                 f"`{_quote(construct.text, 120)}` that no admissible excerpt on "
                 f"that formula states. Excerpts examined: {_examined(admissible)}. "
+                "Quote the sentence that states the bound, or remove it."
                 + (
-                    "An existing validator demands this floor; it is reported "
-                    "for the owner, not refused."
-                    if is_demanded
-                    else "Quote the sentence that states the bound, or remove it."
+                    " A convention check may currently ask for this floor; see "
+                    "convention:nonnegative-floor/*."
+                    if in_scope
+                    else ""
                 ),
                 check=CHECK_FLOOR_UNSTATED,
-                subject=IssueSubject(
-                    citation=citation,
-                    rule=name,
-                    field=DEMANDED_FLOOR_FIELD if is_demanded else None,
-                ),
+                subject=IssueSubject(citation=citation, rule=name),
                 expected=f"an excerpt stating the {construct.kind}",
                 found=construct.text[:400],
                 evidence=_examined(admissible),
@@ -1751,9 +1669,7 @@ def partition_source_statement_issues(
 ) -> tuple[list[ValidationIssue], list[ValidationIssue]]:
     """Split the findings into ``(refused, reported)`` by each check's mode.
 
-    A finding whose check is ``off`` is dropped. A demanded floor
-    (:data:`DEMANDED_FLOOR_FIELD`) is reported even in ``refuse``. Read at
-    call time.
+    A finding whose check is ``off`` is dropped. Read at call time.
     """
     refused: list[ValidationIssue] = []
     reported: list[ValidationIssue] = []
@@ -1762,12 +1678,9 @@ def partition_source_statement_issues(
         if check_id not in _CHECK_MODE_NAMES:
             continue
         mode = check_mode(check_id)
-        demanded = getattr(getattr(issue, "subject", None), "field", None) == (
-            DEMANDED_FLOOR_FIELD
-        )
-        if mode == MODE_REFUSE and not demanded:
+        if mode == MODE_REFUSE:
             refused.append(issue)
-        elif mode in (MODE_REPORT, MODE_REFUSE):
+        elif mode == MODE_REPORT:
             reported.append(issue)
     return refused, reported
 

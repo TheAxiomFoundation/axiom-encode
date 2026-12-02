@@ -1180,7 +1180,7 @@
     {
       "category": "proof:operator-support",
       "cause": "encoder_output",
-      "fix": "Quote, in a `source` atom on this version's formula, the sentence that states the bound (for example 'not to exceed $500', 'the lesser of', 'the excess, if any'). If the text does not state it, remove the bound: write the computation the text states and nothing more. A floor that a validator demands (taxable income, benefit reductions) is reported, not refused, until the owner decides that demand.",
+      "fix": "Quote, in a `source` atom on this version's formula, the sentence that states the bound (for example 'not to exceed $500', 'the lesser of', 'the excess, if any'). If the text does not state it, remove the bound: write the computation the text states and nothing more.",
       "gate": "ci",
       "id": "proof:operator-support/floor-unstated",
       "requires": "A formula with `max(0, X)`, a `min`/`max` with a literal or parameter bound, a `min`/`max` of two values, a bound inside a table index, or the same bound written as `if a < b: a else: b` has, in an admissible excerpt on the same version's formula, a phrase of that construct's class and direction that no negator precedes in its clause, in the same clause as a literal bound.",
@@ -1334,6 +1334,6 @@
       "why": "A verifier switch may restate observed failures, but it cannot grant new waiver authority or change the policy bytes covered by that authority."
     }
   ],
-  "registry_sha256": "74da2f54cde6a8b39c92379502c43ba9a1f1c855d63192ad606eda10c09cb9b8",
+  "registry_sha256": "435212a954e45d133327f6521d1c5da5b054062cd77479f334e2eb38736bf2ef",
   "schema": "axiom-encode/check-registry/v1"
 }
