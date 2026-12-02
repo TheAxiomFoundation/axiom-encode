@@ -213,16 +213,23 @@ def test_a_failed_base_render_is_not_printed_as_identical(
     assert "a: render error" in captured.err
 
 
-def test_isolated_run_refuses_another_copy_that_is_importable(tmp_path):
-    # A controlled fallback: another axiom_encode is on the path of the child
-    # (through the scripts folder slot), and the given root has none.
+def test_isolated_run_refuses_another_copy_that_is_importable(tmp_path, monkeypatch):
+    # A controlled fallback: the child puts the folder of this script on its
+    # path before the import. Point that slot at a folder that holds another
+    # axiom_encode, and give a root that has none: the import finds the other
+    # copy and the origin check must refuse it.
     other = _fake_tree(tmp_path / "other", 9)
     (tmp_path / "empty").mkdir()
-    body = f"import sys\nsys.path.insert(0, {str(other)!r})\n" + _PRINT_VALUE
-    # The origin check runs before the body, so a copy that only the body
-    # could reach is never imported in place of the root's package.
-    with pytest.raises(RuntimeError):
-        pd._run_isolated(tmp_path / "empty", body)
+    monkeypatch.setattr(pd, "__file__", str(other / "prompt_differential.py"))
+    with pytest.raises(RuntimeError, match="wrong axiom_encode"):
+        pd._run_isolated(tmp_path / "empty", _PRINT_VALUE)
+
+
+def test_rendered_prompts_are_read_with_their_line_endings(tmp_path):
+    path = tmp_path / "p.txt"
+    path.write_bytes(b"a\r\nb\n")
+    assert pd._read_exact(path) == "a\r\nb\n"
+    assert pd._line_delta(pd._read_exact(path), "a\nb\n") == (1, 1)
 
 
 def test_a_failed_render_is_not_reported_as_byte_identical():

@@ -292,7 +292,7 @@ def render_all(out_dir: Path | None = None) -> dict[str, dict[str, object]]:
         }
         if out_dir is not None:
             out_dir.mkdir(parents=True, exist_ok=True)
-            (out_dir / f"{target.name}.prompt.txt").write_text(text, encoding="utf-8")
+            (out_dir / f"{target.name}.prompt.txt").write_bytes(text.encode("utf-8"))
     return rendered
 
 
@@ -413,6 +413,12 @@ def compare(
     return changed, problems
 
 
+def _read_exact(path: Path) -> str:
+    """Read a rendered prompt with its line endings as written."""
+
+    return path.read_bytes().decode("utf-8")
+
+
 def _line_delta(base_text: str, head_text: str) -> tuple[int, int]:
     """Lines added and removed. Line endings count, so a change of only the
     final newline is one line removed and one added."""
@@ -494,12 +500,8 @@ def main(argv: list[str] | None = None) -> int:
         changed, problems = compare(base, head, expect)
         for name in sorted(head):
             if name in changed:
-                base_text = (tmp_path / "base-out" / f"{name}.prompt.txt").read_text(
-                    encoding="utf-8"
-                )
-                head_text = (tmp_path / "head-out" / f"{name}.prompt.txt").read_text(
-                    encoding="utf-8"
-                )
+                base_text = _read_exact(tmp_path / "base-out" / f"{name}.prompt.txt")
+                head_text = _read_exact(tmp_path / "head-out" / f"{name}.prompt.txt")
                 added, removed = _line_delta(base_text, head_text)
                 print(
                     f"CHANGED    {name}: +{added} -{removed} lines, {len(base_text)} -> {len(head_text)} chars"
