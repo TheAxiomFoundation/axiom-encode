@@ -6,6 +6,7 @@ unstated`` and ``proof:operator-support/default-unstated`` with their modes.
 
 from __future__ import annotations
 
+import ast
 import inspect
 import json
 import subprocess
@@ -1419,3 +1420,145 @@ def test_a_conditional_table_clamp_is_an_index_clamp():
         assert FLOOR not in _checks(
             _module(formula, [_atom(sentence)]), _texts_with(sentence)
         ), formula
+
+
+# --------------------------------------------------------------------------
+# Completeness: an exhaustive small grammar. For every generated formula:
+# no crash, no node with two findings, and every bound-like node has exactly
+# one finding (a recognized class or FORM NOT RECOGNIZED). The trigger is
+# re-implemented here as an independent oracle. No Hypothesis: the
+# enumeration is fixed and samples nothing from module constants.
+# --------------------------------------------------------------------------
+
+_G_SELECTORS = (
+    "x > 500",
+    "x < 500",
+    "x >= 500",
+    "500 > x",
+    "not (x > 500)",
+    "x < 500 and e",
+    "e or x >= 500",
+    "(x <= 500)",
+    "e",
+)
+_G_MATCH_SELECTORS = ("x > 500", "x < 500", "not (x > 500)", "e")
+_G_ARMS = ("x", "500", "x + 1", "y", "0")
+_G_WRAPPERS = (
+    "T[({})]",
+    "y + ({})",
+    "(if e: ({}) else: m)",
+    "U[T[({})]]",
+)
+_RECOGNIZED_CLASSES = {
+    "zero-floor",
+    "constant-cap",
+    "constant-floor",
+    "lesser-of",
+    "greater-of",
+    "index-upper-clamp",
+    "index-lower-clamp",
+}
+_FNR = "bound-form-not-recognized"
+
+
+def _grammar_bases():
+    for selector in _G_SELECTORS:
+        for a in _G_ARMS:
+            for b in _G_ARMS:
+                yield f"if {selector}: {a} else: {b}"
+    for selector in _G_MATCH_SELECTORS:
+        for a in _G_ARMS:
+            for b in _G_ARMS:
+                yield f"match {selector}:\n  true => {a}\n  _ => {b}"
+    for function in ("min", "max"):
+        for a in _G_ARMS:
+            for b in _G_ARMS:
+                yield f"{function}({a}, {b})"
+
+
+def _grammar(depth):
+    bases = list(_grammar_bases())
+    formulas = list(bases)
+    layer = bases
+    for _ in range(depth):
+        layer = [w.format(f) for f in layer for w in _G_WRAPPERS if "\n" not in f]
+        formulas += layer
+    return formulas
+
+
+def _oracle_units(parts):
+    """Bound-like units, computed without the module's classifier."""
+    units = set()
+    for i, expression in enumerate(parts.expressions):
+        for position, node in enumerate(ast.walk(expression)):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id in {"min", "max"}
+                and len(node.args) >= 2
+            ):
+                units.add(f"e{i}:{position}")
+    for i, node in enumerate(parts.branches):
+        sides = set()
+        for selector in node.selectors:
+            try:
+                tree = ast.parse(selector.strip(), mode="eval")
+            except SyntaxError:
+                continue
+            for inner in ast.walk(tree):
+                if isinstance(inner, ast.Compare):
+                    sides.update(
+                        ast.dump(side) for side in [inner.left, *inner.comparators]
+                    )
+        for choice in node.choices:
+            try:
+                value = ast.parse(choice.strip(), mode="eval").body
+            except SyntaxError:
+                continue
+            if ast.dump(value) in sides:
+                units.add(f"b{i}")
+    return units
+
+
+def _assert_complete(formula):
+    parts = S.formula_parts(formula)
+    constructs = S.floor_constructs(parts, {})
+    origins = [c.origin for c in constructs]
+    assert len(origins) == len(set(origins)), formula
+    assert set(origins) == _oracle_units(parts), (formula, origins)
+    for construct in constructs:
+        assert construct.kind in _RECOGNIZED_CLASSES | {_FNR}, formula
+        assert "__axiom_branch" not in construct.text, formula
+    S.default_constructs(parts)  # no crash
+
+
+def test_every_bound_like_node_of_a_small_grammar_gets_exactly_one_finding():
+    formulas = _grammar(depth=2)
+    assert len(formulas) > 5000
+    for formula in formulas:
+        _assert_complete(formula)
+
+
+@pytest.mark.parametrize(
+    ("formula", "expected"),
+    [
+        # Review r9, pinned.
+        ("outer[inner[min(n, 8)]]", [_FNR]),
+        ("outer[(if eligible: inner[min(n, 8)] else: m)]", [_FNR]),
+        ("if not (x > 500): x else: 500", [_FNR]),
+        ("if x < 500 and eligible: x else: 500", [_FNR]),
+        ("outer[inner[(if n > 8: 8 else: n)]]", [_FNR]),
+    ],
+)
+def test_review_r9_inputs(formula, expected):
+    _assert_complete(formula)
+    assert [
+        c.kind for c in S.floor_constructs(S.formula_parts(formula), {})
+    ] == expected
+    quote = "For households of 8 or more, use the row for 8; the amount shall not exceed $500."
+    findings = [
+        i
+        for i in _issues(_module(formula, [_atom(quote)]), _texts_with(quote))
+        if i.check == FLOOR
+    ]
+    assert len(findings) == 1 and "FORM NOT RECOGNIZED" in str(findings[0])

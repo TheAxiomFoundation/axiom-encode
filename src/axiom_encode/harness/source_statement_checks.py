@@ -306,15 +306,27 @@ class FormulaParts:
         }
 
     def direct_index_names(self) -> set[str]:
-        """Placeholders that are the whole index of a subscript."""
-        return {
-            node.slice.id
-            for expression in self.expressions
-            for node in ast.walk(expression)
-            if isinstance(node, ast.Subscript)
-            and isinstance(node.slice, ast.Name)
-            and node.slice.id.startswith("__axiom_branch_")
-        }
+        """Placeholders that are the whole index of a subscript that is not
+        itself inside the index of another subscript."""
+        names: set[str] = set()
+        for expression in self.expressions:
+            nested: set[int] = set()
+            for node in ast.walk(expression):
+                if isinstance(node, ast.Subscript):
+                    nested.update(
+                        id(inner)
+                        for inner in ast.walk(node.slice)
+                        if isinstance(inner, ast.Subscript)
+                    )
+            for node in ast.walk(expression):
+                if (
+                    isinstance(node, ast.Subscript)
+                    and id(node) not in nested
+                    and isinstance(node.slice, ast.Name)
+                    and node.slice.id.startswith("__axiom_branch_")
+                ):
+                    names.add(node.slice.id)
+        return names
 
     def in_subscript_above(self, branch_index: int) -> bool:
         """Whether a conditional enclosing branch ``branch_index`` sits in a
@@ -724,21 +736,31 @@ def _branch_text(node: Any) -> str:
     return text
 
 
-def _bound_like(node: Any) -> bool:
-    """A conditional that returns a side of one of its own comparisons (or a
-    match whose subject is a comparison): it may be a bound written in a
-    form this check does not classify."""
-    if node.kind == "match":
-        subject = sc._parse_formula_expression(node.selectors[0])
-        return isinstance(subject, ast.Compare)
+def _comparison_sides(selector: str) -> list[ast.AST]:
+    """Both sides of every comparison anywhere in a selector, including under
+    ``not``, ``and``, ``or`` and parentheses (and of chained comparisons)."""
+    test = sc._parse_formula_expression(selector)
     sides: list[ast.AST] = []
-    for selector in node.selectors:
-        test = sc._parse_formula_expression(selector)
-        if isinstance(test, ast.Compare) and len(test.ops) == 1:
-            sides += [test.left, test.comparators[0]]
+    if test is None:
+        return sides
+    for node in ast.walk(test):
+        if isinstance(node, ast.Compare):
+            sides += [node.left, *node.comparators]
+    return sides
+
+
+def _bound_like(node: Any) -> bool:
+    """The trigger for a conditional: some arm returns an operand or constant
+    that also appears as a side of a comparison anywhere in its selectors
+    (for a ``match``, in its subject)."""
+    sides = [
+        side for selector in node.selectors for side in _comparison_sides(selector)
+    ]
     if not sides:
         return False
     for choice in node.choices:
+        if sc._first_formula_branch_node(choice.strip()) is not None:
+            continue
         value = sc._parse_formula_expression(choice)
         if value is not None and any(_same(value, side) for side in sides):
             return True
@@ -768,77 +790,81 @@ def _index_construct(bound: _Bound, values: Mapping[str, float]) -> Construct:
 def floor_constructs(
     parts: FormulaParts, constants: Mapping[str, float] | Iterable[str]
 ) -> tuple[Construct, ...]:
-    """Each bound of the formula, classified; at most one per node.
+    """Exactly one construct for each bound-like node, and none otherwise.
 
-    Recognized: a ``min``/``max`` call; a conditional that is, as a whole,
-    an elementary two-arm bound; and, as an index clamp, a ``min``/``max``
-    call or an elementary conditional that is the whole table index.
-    Not recognized, reported once as FORM NOT RECOGNIZED: a bound-like call
-    or conditional anywhere else in a table index; any other conditional
-    that returns a side of its own comparison; a ``max``/``min`` of an
-    operand and its negation.
+    The bound-like nodes (the units) are: every ``min``/``max`` call in a
+    leaf expression, and every conditional for which :func:`_bound_like`
+    holds or which is an elementary bound. Each unit is visited once and
+    gets exactly one of a recognized class or FORM NOT RECOGNIZED:
+
+    - a unit in index context (inside the index of a table lookup, in its own
+      expression or through an enclosing conditional) is an index clamp only
+      when it is a ``min``/``max`` call or an elementary conditional that is
+      the whole index of a lookup with no index context above it; otherwise
+      it is FORM NOT RECOGNIZED;
+    - outside an index, a ``max``/``min`` of an operand and its negation is
+      FORM NOT RECOGNIZED, another call is classified by its operands, an
+      elementary conditional is classified as its ``min``/``max``, and any
+      other bound-like conditional is FORM NOT RECOGNIZED.
     """
     values = _constant_values(constants)
     found: list[Construct] = []
-    direct = parts.direct_index_names()
+    subscript_names = parts._subscript_names()
+    direct_names = parts.direct_index_names()
     for expression_index, expression in enumerate(parts.expressions):
-        in_index = parts.expression_in_subscript(expression_index)
-        handled: set[int] = set()
-        position = {id(n): i for i, n in enumerate(ast.walk(expression))}
-
-        def at(construct: Construct, node: ast.AST) -> Construct:
-            return dataclasses.replace(
-                construct, origin=f"e{expression_index}:{position[id(node)]}"
-            )
-
+        inherited_index = parts.expression_in_subscript(expression_index)
+        parent: dict[int, ast.AST] = {}
         for node in ast.walk(expression):
-            if not isinstance(node, ast.Subscript):
-                continue
-            direct_call = _clamp_call(node.slice)
-            if direct_call is not None and not _is_abs_form(direct_call):
-                # Only the whole index is an index clamp; any bound-like call
-                # deeper in it is reported below as not recognized.
-                found.append(at(_index_construct(direct_call, values), node.slice))
-                handled.add(id(node.slice))
-            for inner in ast.walk(node.slice):
-                if id(inner) in handled or _clamp_call(inner) is None:
-                    continue
-                found.append(
-                    at(
-                        Construct(CONSTRUCT_FORM_NOT_RECOGNIZED, ast.unparse(inner)),
-                        inner,
-                    )
-                )
-                handled.update(
-                    id(deeper) for deeper in ast.walk(inner) if _clamp_call(deeper)
-                )
-        for node in ast.walk(expression):
+            for child in ast.iter_child_nodes(node):
+                parent[id(child)] = node
+        for position, node in enumerate(ast.walk(expression)):
             bound = _clamp_call(node)
-            if bound is None or id(node) in handled:
+            if bound is None:
                 continue
-            if in_index or _is_abs_form(bound):
-                found.append(
-                    at(Construct(CONSTRUCT_FORM_NOT_RECOGNIZED, bound.text), node)
-                )
-                handled.update(
-                    id(inner) for inner in ast.walk(node) if _clamp_call(inner)
-                )
-                continue
-            found.append(at(_classify(bound, values), node))
+            # Index context of this call inside its own expression.
+            subscripts = 0
+            direct = False
+            child: ast.AST = node
+            while id(child) in parent:
+                up = parent[id(child)]
+                if isinstance(up, ast.Subscript) and child is up.slice:
+                    subscripts += 1
+                    if subscripts == 1:
+                        direct = child is node
+                child = up
+            origin = f"e{expression_index}:{position}"
+            if subscripts or inherited_index:
+                if (
+                    direct
+                    and subscripts == 1
+                    and not inherited_index
+                    and not (_is_abs_form(bound))
+                ):
+                    construct = _index_construct(bound, values)
+                else:
+                    construct = Construct(CONSTRUCT_FORM_NOT_RECOGNIZED, bound.text)
+            elif _is_abs_form(bound):
+                construct = Construct(CONSTRUCT_FORM_NOT_RECOGNIZED, bound.text)
+            else:
+                construct = _classify(bound, values)
+            found.append(dataclasses.replace(construct, origin=origin))
     for index, node in enumerate(parts.branches):
         bound = _elementary_bound(node)
-        mine = parts.own_placeholder[index] if parts.own_placeholder else None
-        is_direct_index = (
-            mine is not None and mine in direct and not parts.in_subscript_above(index)
-        )
-        if bound is not None and is_direct_index:
-            construct = _index_construct(bound, values)
-        elif bound is not None and not parts.in_subscript(index):
-            construct = _classify(bound, values)
-        elif bound is not None or _bound_like(node):
-            construct = Construct(CONSTRUCT_FORM_NOT_RECOGNIZED, _branch_text(node))
-        else:
+        if bound is None and not _bound_like(node):
             continue
+        mine = parts.own_placeholder[index] if parts.own_placeholder else None
+        above = parts.in_subscript_above(index)
+        in_index = (
+            bool(set(parts.ancestry[index]) & subscript_names)
+            if parts.ancestry
+            else False
+        )
+        if bound is not None and mine in direct_names and not above:
+            construct = _index_construct(bound, values)
+        elif bound is not None and not in_index:
+            construct = _classify(bound, values)
+        else:
+            construct = Construct(CONSTRUCT_FORM_NOT_RECOGNIZED, _branch_text(node))
         found.append(dataclasses.replace(construct, origin=f"b{index}"))
     # Report the formula's own text, never a placeholder of an embedded
     # conditional.
