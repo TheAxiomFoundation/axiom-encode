@@ -490,3 +490,24 @@ def test_a_changed_module_whose_test_cannot_run_refuses(tools, real_engine, tmp_
         issue.startswith("us/statutes/1/amount.yaml: companion")
         for issue in report["issues"]
     ), report["issues"]
+
+
+def test_determinism_recheck_passes_for_real_engines(tools, tmp_path):
+    b, c = _trees(tmp_path, _base_files(), {PRIMARY: RATE.format(value="0.3")})
+    report = _validate(tools, b, c, {"demo_rate"})
+    assert universe.recheck_determinism(tools, b, c, report)["passed"]
+
+
+def test_a_non_deterministic_compile_refuses(tools, tmp_path, monkeypatch):
+    b, c = _trees(tmp_path, _base_files(), {PRIMARY: RATE.format(value="0.3")})
+    report = _validate(tools, b, c, {"demo_rate"})
+    real = universe.compile_module
+
+    def drifting(*args, **kwargs):
+        result = real(*args, **kwargs)
+        return universe.UnitResult(result.ok, result.error, "0" * 64, result.artifact)
+
+    monkeypatch.setattr(universe, "compile_module", drifting)
+    report = universe.recheck_determinism(tools, b, c, report)
+    assert not report["passed"]
+    assert any("second compile" in issue for issue in report["issues"])

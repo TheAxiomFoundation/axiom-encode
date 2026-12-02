@@ -677,3 +677,43 @@ def check_companion_tests(
                 report["issues"].append(f"{path}: companion case {name} fails on C")
     report["passed"] = not report["issues"]
     return report
+
+
+def recheck_determinism(
+    tools: Tools, base_tree: Path, candidate_tree: Path, report: dict
+) -> dict:
+    """Compile every unit whose artifact changed once more on both trees.
+
+    The comparison trusts that equal inputs give equal artifacts. A unit
+    whose second compile gives another digest (on B or on C) refuses, so a
+    non-deterministic engine cannot make a change look like no change or
+    hide one behind another.
+    """
+    _require_enabled()
+    base_tree, candidate_tree = (
+        Path(base_tree).resolve(),
+        Path(candidate_tree).resolve(),
+    )
+    for unit in report["units"]:
+        if unit["status"] not in {"changed", "newly-compiles"}:
+            continue
+        for label, tree, expected in (
+            ("base", base_tree, unit["base_sha256"]),
+            ("candidate", candidate_tree, unit["candidate_sha256"]),
+        ):
+            if expected is None:
+                continue
+            with tempfile.TemporaryDirectory(prefix="xj-recheck-") as temporary:
+                work = Path(temporary).resolve()
+                again = (
+                    compile_program(tools, tree, unit["path"], work)
+                    if unit["kind"] == "program"
+                    else compile_module(tools, tree, unit["path"], work)
+                )
+            if again.artifact_sha256 != expected:
+                report["issues"].append(
+                    f"{unit['path']}: a second compile on the {label} tree gives "
+                    "another artifact"
+                )
+    report["passed"] = not report["issues"]
+    return report
