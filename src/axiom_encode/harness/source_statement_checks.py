@@ -1265,6 +1265,9 @@ class _Excerpt:
     verbatim: bool
     version: int | None  # index of the formula it anchors, else None
     clause: bool
+    #: The cited unit could not be resolved in the bound corpus, so the
+    #: quote could not be authenticated (not the same as a mismatch).
+    unresolved: bool = False
 
 
 def _rule_excerpts(
@@ -1308,6 +1311,7 @@ def _rule_excerpts(
                     verbatim,
                     int(anchor.group(1)) if anchor else None,
                     clause,
+                    unresolved=source_texts is not None and resolved is None,
                 )
             )
     return tuple(excerpts), path_only, imports
@@ -1349,14 +1353,53 @@ def floor_is_demanded(rule: Mapping[str, Any]) -> bool:
     )
 
 
+class _ReplaceNode(ast.NodeTransformer):
+    """Replace the node at one position of ``ast.walk`` order."""
+
+    def __init__(self, position: int, replacement: ast.AST) -> None:
+        self.position = position
+        self.replacement = replacement
+
+    def run(self, tree: ast.AST) -> ast.AST:
+        target = list(ast.walk(tree))[self.position]
+        return _ReplaceByIdentity(target, self.replacement).visit(tree)
+
+
+class _ReplaceByIdentity(ast.NodeTransformer):
+    def __init__(self, target: ast.AST, replacement: ast.AST) -> None:
+        self.target = target
+        self.replacement = replacement
+
+    def visit(self, node: ast.AST) -> ast.AST:
+        if node is self.target:
+            return self.replacement
+        return super().visit(node)
+
+
+def _expression_is_refused_by_floor_validator(
+    expression: str, *, taxable: bool
+) -> bool:
+    """Whether ``find_nonnegative_amount_reduction_issues`` refuses one result
+    expression, by the validator's own predicates (with its exclusions, such
+    as an income base named ``*_amount`` being a parameter cap)."""
+    from . import validator_pipeline as vp
+
+    if taxable:
+        return not vp._taxable_income_expression_has_zero_floor(expression)
+    if vp._NONNEGATIVE_REDUCTION_FORMULA_PATTERN.search(
+        expression
+    ) and not vp._final_expression_has_zero_floor(expression):
+        return True
+    return vp._nonnegative_income_base_missing_zero_floor(expression)
+
+
 def demanded_floors(rule: Mapping[str, Any], formula: str) -> frozenset[str]:
     """The zero-floor calls (as ``ast.unparse`` text) the validator demands.
 
-    Mirrors ``find_nonnegative_amount_reduction_issues``: for a taxable
-    income output, the floor that is a whole result expression; for a
-    benefit-style output, a floor whose argument subtracts an
-    income/contribution/reduction from a maximum, and a floor of an income
-    base inside ``min``. Any other floor of such a rule is not demanded.
+    A floor is demanded when ``find_nonnegative_amount_reduction_issues``
+    accepts its result expression as written and refuses the same
+    expression with that one floor removed. The validator's own predicates
+    decide, so its exclusions apply; any other floor is not demanded.
     """
     if not floor_is_demanded(rule):
         return frozenset()
@@ -1369,40 +1412,23 @@ def demanded_floors(rule: Mapping[str, Any], formula: str) -> frozenset[str]:
         expression = sc._parse_formula_expression(text)
         if expression is None:
             continue
-        if taxable:
-            bound = _clamp_call(expression)
-            if bound is not None and _classify(bound, {}).kind == CONSTRUCT_ZERO_FLOOR:
-                demanded.add(bound.text)
+        written = ast.unparse(expression)
+        if _expression_is_refused_by_floor_validator(written, taxable=taxable):
             continue
-        for node in ast.walk(expression):
+        for position, node in enumerate(ast.walk(expression)):
             bound = _clamp_call(node)
             if bound is None or _classify(bound, {}).kind != CONSTRUCT_ZERO_FLOOR:
                 continue
-            arguments = [
-                ast.unparse(operand)
-                for operand in bound.operands
-                if _literal_number(operand) != 0
-            ]
-            if any(
-                vp._NONNEGATIVE_REDUCTION_FORMULA_PATTERN.search(argument)
-                for argument in arguments
+            operands = [o for o in bound.operands if _literal_number(o) != 0]
+            if len(operands) != 1:
+                continue
+            removed = _ReplaceNode(position, copy.deepcopy(operands[0])).run(
+                copy.deepcopy(expression)
+            )
+            if _expression_is_refused_by_floor_validator(
+                ast.unparse(removed), taxable=taxable
             ):
                 demanded.add(bound.text)
-        for node in ast.walk(expression):
-            outer = _clamp_call(node)
-            if outer is None or outer.function != "min":
-                continue
-            for operand in outer.operands:
-                inner = _clamp_call(operand)
-                if (
-                    inner is not None
-                    and _classify(inner, {}).kind == CONSTRUCT_ZERO_FLOOR
-                    and any(
-                        vp._INCOME_BASE_IDENTIFIER_PATTERN.fullmatch(ast.unparse(item))
-                        for item in inner.operands
-                    )
-                ):
-                    demanded.add(inner.text)
     return frozenset(demanded)
 
 
@@ -1540,10 +1566,20 @@ def _rule_issues(
                     for item in excerpts
                     if not _citation_in_unit(item.citation_path, unit)
                 ]
-                not_verbatim = [item for item in excerpts if not item.verbatim]
+                unresolved = [item for item in excerpts if item.unresolved]
+                not_verbatim = [
+                    item
+                    for item in excerpts
+                    if not item.verbatim and not item.unresolved
+                ]
                 unanchored = [item for item in excerpts if item.version is None]
                 if outside:
                     reasons.append(f"{len(outside)} excerpt(s) cite another unit")
+                if unresolved:
+                    reasons.append(
+                        f"{len(unresolved)} excerpt(s) unauthenticated: source "
+                        "unavailable (the cited unit could not be resolved)"
+                    )
                 if not_verbatim:
                     reasons.append(f"{len(not_verbatim)} excerpt(s) not verbatim")
                 if unanchored:

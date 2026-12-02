@@ -1189,3 +1189,48 @@ def test_reports_carry_a_reviewer_question():
 def test_a_zero_numerator_folds_inside_a_conditional_bound():
     parts = S.formula_parts("if x < 0: 0 / x else: x")
     assert [c.kind for c in S.floor_constructs(parts, {})] == ["zero-floor"]
+
+
+@pytest.mark.parametrize(
+    ("name", "formula", "demanded"),
+    [
+        # Review r3: the validator exempts an income base named `*_amount`.
+        ("allowance", "min(max(0, earned_income_amount), cap)", []),
+        ("snap_benefit", "min(max(0, earned_income), cap)", ["max(0, earned_income)"]),
+        # NC fns-820 page 6 (main): only the `actual_earned_income_received`
+        # floor is demanded; `reported_earned_income_amount` is a cap.
+        (
+            "earned_income_deduction_base_for_overissuance",
+            "min(max(0, actual_earned_income_received), "
+            "max(0, reported_earned_income_amount))",
+            ["max(0, actual_earned_income_received)"],
+        ),
+        # An expression the validator refuses as written demands nothing
+        # of a floor in it: removing the floor changes no verdict.
+        (
+            "snap_benefit",
+            "min(earned_income, cap) + max(0, maximum_allotment - net_income)",
+            [],
+        ),
+    ],
+)
+def test_demanded_floors_follow_the_validators_own_exclusions(name, formula, demanded):
+    rule = {"name": name, "kind": "derived", "dtype": "Money"}
+    assert sorted(S.demanded_floors(rule, formula)) == demanded
+
+
+def test_an_unresolved_unit_is_reported_as_unavailable_not_as_a_mismatch():
+    # Review r3: CA 63-301/92 quotes its row exactly, but the row cannot be
+    # resolved; that is not a nonverbatim quotation.
+    findings = S.find_source_statement_issues(
+        _module("a + b", [_atom(STATED)]), source_texts={UNIT: None}
+    )
+    (issue,) = findings
+    assert "source unavailable" in issue.found
+    assert "not verbatim" not in issue.found
+    findings = S.find_source_statement_issues(
+        _module("a + b", [_atom("Add the net income of all members.")]),
+        source_texts=TEXTS,
+    )
+    assert "not verbatim" in findings[0].found
+    assert "source unavailable" not in findings[0].found
