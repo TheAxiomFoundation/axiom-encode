@@ -70,7 +70,22 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 _REPOSITORY = re.compile(r"TheAxiomFoundation/rulespec-[a-z]{2}")
 _EVIDENCE = re.compile(r"[A-Za-z0-9._:/@+ -]{1,200}")
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-_JURISDICTION = re.compile(r"[a-z]{2}(?:-[a-z0-9]+)*")
+
+
+def is_jurisdiction(name: str) -> bool:
+    """The encoder's jurisdiction recognizer (``repo_routing``), for one name.
+
+    ``us``, ``us-az``, ``us-x``: a two-letter country, then hyphenated
+    lowercase parts. The same rule that decides a canonical jurisdiction
+    content root, so this module never uses a stricter or looser one.
+    """
+    from .repo_routing import _is_jurisdiction_dir_name
+
+    country = name.split("-", 1)[0]
+    return re.fullmatch(r"[a-z]{2}", country) is not None and (
+        _is_jurisdiction_dir_name(name, country)
+    )
+
 
 _BINDING_KEYS: Final = frozenset(
     {
@@ -830,47 +845,106 @@ def covers_pair(raw: bytes, *, path: str, primary: str) -> bool | None:
 
 def _program_jurisdiction(program: object, spec_relative: PurePosixPath) -> str:
     name = program.get("program") if isinstance(program, dict) else None
-    if isinstance(name, str) and _JURISDICTION.fullmatch(name.split("/", 1)[0]):
+    if isinstance(name, str) and is_jurisdiction(name.split("/", 1)[0]):
         return name.split("/", 1)[0]
     return spec_relative.parts[1] if len(spec_relative.parts) > 2 else ""
 
 
-def _module_imports(repo: Path) -> dict[str, set[str]]:
-    """{module path: the module paths it imports} for every module of a tree."""
-    from . import replacement_check as rc
+# --- The admissible shape of a replacement (first version) -------------------
+#
+# FAIL CLOSED. A first-version replacement is admissible only when all hold:
+#
+# 1. One module is replaced at its own path, with its companion.
+# 2. Every module that the traversal reaches (importers at any depth, and
+#    every module of a program scope that holds the primary, with its
+#    recursive imports) is a module file in a recognized jurisdiction that
+#    loads and parses; anything unresolved refuses. An import never resolves
+#    to "no imports".
+# 3. No importer at any depth is outside the primary's jurisdiction (overlay
+#    validation covers that jurisdiction only).
+# 4. No program of the primary's country lacks an explicit scope: the
+#    composer discovers such a program's modules itself, and the encoder
+#    cannot call that discovery, so it could include the primary unseen.
+# 5. No program whose resolved scope holds the primary reads (outputs,
+#    transformations) a rule name that the old or the new primary defines,
+#    and no other module of that scope reads one by bare name: overlay
+#    validation executes importers only, not programs ("unsupported program
+#    dependency").
+# 6. No added rule takes a name that a resolved scope already defines; no
+#    removed rule has a reader.
+# 7. Not a composition file; no dependent pins a proof-import hash of the
+#    primary (refused as supplemental changes by validation).
 
-    imports: dict[str, set[str]] = {}
-    for file in rc._rulespec_files(repo):
-        relative = file.relative_to(repo).as_posix()
-        payload = rc._load_yaml(file, "module")
-        imports[relative] = {
-            f"{owner}/{module}.yaml"
-            for owner, module, _name in rc._import_targets(
-                payload, relative.split("/", 1)[0], relative
-            )
-        }
-    return imports
+
+def _load_module(repo: Path, path: str, rc) -> object:
+    """Load one reached module directly, or refuse."""
+    parts = path.split("/")
+    if (
+        len(parts) < 2
+        or not is_jurisdiction(parts[0])
+        or not path.endswith(".yaml")
+        or path.endswith(".test.yaml")
+    ):
+        raise rc.ReplacementCheckError(
+            f"reached module {path!r} is not in a recognized jurisdiction"
+        )
+    file = rc._Tree(repo).file(path)
+    if file is None:
+        raise rc.ReplacementCheckError(
+            f"reached module {path} is not a module file of the tree"
+        )
+    return rc._load_yaml(file, "module")
+
+
+def _imports_of(repo: Path, path: str, rc, cache: dict) -> set[str]:
+    """The module paths one module imports; every target must resolve."""
+    if path not in cache:
+        payload = _load_module(repo, path, rc)
+        targets = set()
+        for owner, module, _name in rc._import_targets(
+            payload, path.split("/", 1)[0], path
+        ):
+            if not is_jurisdiction(owner):
+                raise rc.ReplacementCheckError(
+                    f"{path} imports {owner}:{module}, whose jurisdiction is not "
+                    "recognized"
+                )
+            targets.add(f"{owner}/{module}.yaml")
+        cache[path] = targets
+    return cache[path]
+
+
+def _module_inventory(repo: Path) -> list[str]:
+    """Every module file under a recognized jurisdiction directory."""
+    paths = []
+    for top in sorted(repo.iterdir()):
+        if not top.is_dir() or top.is_symlink() or not is_jurisdiction(top.name):
+            continue
+        for file in sorted(top.rglob("*.yaml")):
+            if file.name.endswith(".test.yaml"):
+                continue
+            paths.append(file.relative_to(repo).as_posix())
+    return paths
 
 
 def resolved_program_scopes(
-    repo: Path, primary: str, imports: Mapping[str, set[str]] | None = None
+    repo: Path, primary: str, cache: dict | None = None
 ) -> list[tuple[str, dict, set[str]]]:
-    """Every program whose resolved scope holds ``primary``.
+    """Every program whose resolved scope holds ``primary``, or refuse.
 
-    The resolved scope of a program is its scope entries plus every module
-    they import, recursively: the modules the composer loads and binds by
-    name in one program. Returns (program path, spec, resolved modules).
-    This is the ONE scope resolution that the dependent closure, the
-    added-name collision check and the removed-export reader census use.
-    The encoder has no composer scope resolver of its own (axiom-compose is
-    external; ``program_scope`` only edits scope text), so this follows
-    ``replacement_check``'s scope paths and import parsing.
+    The resolved scope of a program is its explicit scope entries plus every
+    module they import, recursively, each loaded directly. A program of the
+    primary's country without an explicit scope refuses (rule 4). Returns
+    (program path, spec, resolved modules). The ONE resolution used by the
+    dependent closure, the collision check, the removed-export census and
+    the program-dependency refusal, in the writer and in the guard. The
+    encoder has no composer scope resolver (axiom-compose is external).
     """
     from . import replacement_check as rc
 
     repo = Path(repo)
-    if imports is None:
-        imports = _module_imports(repo)
+    cache = {} if cache is None else cache
+    country = primary.split("-", 1)[0].split("/", 1)[0]
     programs_root = repo / "programs"
     specs = sorted(programs_root.rglob("*.yaml")) if programs_root.is_dir() else []
     result = []
@@ -880,6 +954,14 @@ def resolved_program_scopes(
         if not isinstance(program, dict):
             raise rc.ReplacementCheckError(f"program spec is not a mapping: {relative}")
         rc._check_program_shape(program, relative)
+        jurisdiction = _program_jurisdiction(program, PurePosixPath(relative))
+        if not program.get("scope"):
+            if not jurisdiction or jurisdiction.split("-", 1)[0] == country:
+                raise rc.ReplacementCheckError(
+                    f"{relative} has no explicit scope; the composer discovers "
+                    "its modules, so it could include the replaced module"
+                )
+            continue
         resolved: set[str] = set()
         frontier = list(rc._program_scope_paths(program, spec, repo))
         while frontier:
@@ -887,26 +969,73 @@ def resolved_program_scopes(
             if module in resolved:
                 continue
             resolved.add(module)
-            frontier.extend(imports.get(module, ()))
+            frontier.extend(_imports_of(repo, module, rc, cache))
         if primary in resolved:
             result.append((relative, program, resolved))
     return result
 
 
+def unsupported_program_dependencies(
+    repo: Path, primary: str, names: Iterable[str]
+) -> list[str]:
+    """Rule 5: program-level readers of the primary's rule names.
+
+    ``names`` are the rule names of the old and the new primary. A program
+    whose resolved scope holds the primary and names one of them, or another
+    module of that scope (not an importer of the primary, which validation
+    executes) that reads one by bare name, is a dependency that overlay
+    validation does not execute.
+    """
+    from . import replacement_check as rc
+
+    repo = Path(repo)
+    names = set(names)
+    importers = {
+        item["path"]
+        for item in dependent_closure(repo, primary)
+        if item["kind"] == "importer"
+    }
+    refusals = []
+    for relative, program, resolved in resolved_program_scopes(repo, primary):
+        read = rc._program_read_names(program) & names
+        if read:
+            refusals.append(f"{relative} reads {', '.join(sorted(read))}")
+        for member in sorted(resolved - importers - {primary}):
+            payload = _load_module(repo, member, rc)
+            if not isinstance(payload, dict) or not isinstance(
+                payload.get("rules"), list
+            ):
+                continue
+            rules = rc._module_rules(payload, member)
+            read = (rc._formula_identifiers(rules) - set(rules)) & names
+            if read:
+                refusals.append(
+                    f"{member} (via {relative}) reads {', '.join(sorted(read))} "
+                    "by bare name"
+                )
+    return refusals
+
+
 def dependent_closure(repo: Path, primary: str) -> list[dict]:
     """Every module and program that depends on ``primary`` in a tree.
 
-    Importers: the transitive importer closure over every jurisdiction
-    directory. Programs: every spec whose resolved scope
-    (``resolved_program_scopes``) holds ``primary``. Co-scoped: every other
-    module of those resolved scopes; the composer binds their names with
-    the primary's. Each entry has ``path``, ``kind`` (``importer``,
-    ``program`` or ``co-scoped``) and ``jurisdiction`` (a module's first
-    path part; a program's ``program:`` id prefix). Raises ``ValueError``
-    for anything it cannot parse or resolve.
+    Importers: the transitive importer closure over every module of every
+    recognized jurisdiction, each loaded and resolved (rule 2). Programs:
+    every program whose resolved scope (``resolved_program_scopes``) holds
+    ``primary``. Co-scoped: every other module of those resolved scopes.
+    Each entry has ``path``, ``kind`` (``importer``, ``program`` or
+    ``co-scoped``) and ``jurisdiction``. Raises ``ValueError`` (a refusal)
+    for anything it cannot load, parse or resolve.
     """
+    from . import replacement_check as rc
+
     repo = Path(repo)
-    imports = _module_imports(repo)
+    cache: dict[str, set[str]] = {}
+    imports = {
+        path: _imports_of(repo, path, rc, cache) for path in _module_inventory(repo)
+    }
+    if primary not in imports:
+        raise rc.ReplacementCheckError(f"{primary} is not a module of the tree")
     closure = {primary}
     frontier = [primary]
     while frontier:
@@ -920,7 +1049,7 @@ def dependent_closure(repo: Path, primary: str) -> list[dict]:
         for path in sorted(closure - {primary})
     ]
     co_scoped: set[str] = set()
-    for relative, program, resolved in resolved_program_scopes(repo, primary, imports):
+    for relative, program, resolved in resolved_program_scopes(repo, primary, cache):
         entries.append(
             {
                 "path": relative,
@@ -970,11 +1099,10 @@ def export_readers(repo: Path, primary: str) -> dict[str, set[str]]:
         else set()
     )
     readers: dict[str, set[str]] = {}
-    for file in rc._rulespec_files(repo):
-        relative = file.relative_to(repo).as_posix()
+    for relative in _module_inventory(repo):
         if relative == primary:
             continue
-        payload = rc._load_yaml(file, "module")
+        payload = _load_module(repo, relative, rc)
         targets = [
             target
             for target in rc._import_targets(
@@ -996,11 +1124,12 @@ def export_readers(repo: Path, primary: str) -> dict[str, set[str]]:
         # A module of the resolved scope reads by bare name what the
         # composer binds.
         for member in sorted(resolved - {primary}):
-            if not (repo / member).is_file():
+            payload = _load_module(repo, member, rc)
+            if not isinstance(payload, dict) or not isinstance(
+                payload.get("rules"), list
+            ):
                 continue
-            rules = rc._module_rules(
-                rc._load_yaml(repo / member, "scoped module"), member
-            )
+            rules = rc._module_rules(payload, member)
             for name in rc._formula_identifiers(rules) - set(rules):
                 readers.setdefault(name, set()).add(f"{member} (via {relative})")
     return {name: found for name, found in readers.items() if name not in defined}
@@ -1021,11 +1150,12 @@ def co_scope_names(repo: Path, primary: str) -> dict[str, set[str]]:
         for name in rc._program_defined_names(program):
             taken.setdefault(name, set()).add(relative)
         for member in sorted(resolved - {primary}):
-            if not (repo / member).is_file():
+            payload = _load_module(repo, member, rc)
+            if not isinstance(payload, dict) or not isinstance(
+                payload.get("rules"), list
+            ):
                 continue
-            rules = rc._module_rules(
-                rc._load_yaml(repo / member, "scoped module"), member
-            )
+            rules = rc._module_rules(payload, member)
             for name in rules:
                 taken.setdefault(name, set()).add(f"{member} (via {relative})")
     return taken

@@ -11903,7 +11903,7 @@ def _materialize_reviewed_replacement_base(
         parts = path.split("/")
         top = parts[0]
         if not (
-            _replacement_receipt._JURISDICTION.fullmatch(top)
+            _replacement_receipt.is_jurisdiction(top)
             or top in {"programs", ".axiom"}
             or (len(parts) == 1 and _REPLACEMENT_BASE_TOP_FILES.fullmatch(top))
         ):
@@ -11914,7 +11914,10 @@ def _materialize_reviewed_replacement_base(
         if (
             mode not in {"100644", "100755"}
             or re.fullmatch(r"[0-9a-f]{40}", oid) is None
-            or not path.isascii()
+            # Raw UTF-8 names (main has one with an en dash) are fine;
+            # control characters and undecodable bytes are not.
+            or any(ord(char) < 0x20 or ord(char) == 0x7F for char in path)
+            or any(0xDC80 <= ord(char) <= 0xDCFF for char in path)
             or any(part in {"", ".", ".."} for part in parts)
         ):
             raise ValueError(f"base tree entry {path} is unsafe")
@@ -12297,6 +12300,25 @@ def _cmd_promote_reviewed_replacement(args) -> None:
             raise ValueError(
                 "reviewed replacement has dependents outside its jurisdiction, "
                 "which overlay validation does not cover: " + ", ".join(foreign)
+            )
+        # Rule 5 of the admissible shape: overlay validation executes the
+        # primary's importers, not programs. A program-level reader of a
+        # rule name of the old or the new primary refuses.
+        from .replacement_check import _load_yaml, _module_rules
+
+        try:
+            names = set(
+                _module_rules(_load_yaml(base_tree / primary, "old module"), "old")
+            ) | set(_module_rules(_load_yaml(repo_path / primary, "new module"), "new"))
+            unsupported = _replacement_receipt.unsupported_program_dependencies(
+                base_tree, primary.as_posix(), names
+            )
+        except (ValueError, OSError) as exc:
+            raise ValueError(f"reviewed replacement dependents: {exc}") from exc
+        if unsupported:
+            raise ValueError(
+                "unsupported program dependency (overlay validation does not "
+                "execute programs): " + "; ".join(unsupported)
             )
         dependents = []
         for item in closure:

@@ -1072,3 +1072,34 @@ def test_dependent_companion_is_bound(tmp_path, monkeypatch):
     run.run(monkeypatch)
     binding = json.loads((run.repo / CANONICAL).read_text())[receipt.BINDING_FIELD]
     assert binding["dependents"][0]["companion_sha256"] == sha(b"[]  # g tests\n")
+
+
+def test_program_reading_the_primary_through_an_importer_refuses(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "v1-manual")
+    rule = (
+        "rules:\n  - name: p\n    kind: parameter\n    dtype: Rate\n"
+        "    versions:\n      - effective_from: '0001-01-01'\n        formula: '1'\n"
+    )
+    _rebase(
+        run,
+        {
+            PRIMARY: module("old", rules=rule),
+            "us/statutes/7/2015/q.yaml": b"format: rulespec/v1\nimports:\n"
+            b"  - us:statutes/7/2015/f\nrules: []\n",
+            "programs/us/s.yaml": b"program: us/s\ntransformations:\n"
+            b"  - name: r\n    formula: p + 1\n"
+            b"scope:\n  federal:\n    - statutes/7/2015/q\n",
+        },
+        candidate_rules=rule,
+    )
+    with pytest.raises(ValueError, match="unsupported program dependency"):
+        run.run(monkeypatch)
+    run.assert_untouched()
+
+
+def test_implicit_program_scope_refuses_the_writer(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "v1-manual")
+    _rebase(run, {"programs/us/s.yaml": b"program: us/s\noutputs: [p]\n"})
+    with pytest.raises(ValueError, match="has no explicit scope"):
+        run.run(monkeypatch)
+    run.assert_untouched()

@@ -319,6 +319,26 @@ new-module promotion, with no replacement-specific exceptions: every check it
 runs or later switches to refuse (for example the planned `proof:` source
 evidence and operator-support checks) applies to replacements too.
 
+**Admissible shape (first version, fail closed).** The lane does not
+re-implement the composer; what it cannot see, it refuses
+(`reviewed_replacement_receipt`, "The admissible shape"):
+
+1. One module replaced at its own path, with its companion.
+2. Every module reached (importers at any depth; every module of a program
+   scope that holds the primary, with its recursive imports) is a module
+   file of a recognized jurisdiction (the encoder's `repo_routing`
+   recognizer) that loads and parses. An unresolved import refuses; it is
+   never read as "no imports".
+3. No importer at any depth outside the primary's jurisdiction.
+4. No program of the primary's country without an explicit scope (the
+   composer discovers such modules; the encoder cannot call that).
+5. No program whose resolved scope holds the primary reads a rule name of
+   the old or new primary, and no other module of that scope reads one by
+   bare name ("unsupported program dependency": validation executes
+   importers only).
+6. No added name collides in a resolved scope; no removed name has a reader.
+7. Not a composition file; no importer pins a proof-import hash of it.
+
 **Not covered yet.** The generalist review (`--require-review` refuses);
 execution of program specs (checked statically by `replacement_check` only);
 dependents in another jurisdiction (refused); dependents that pin a

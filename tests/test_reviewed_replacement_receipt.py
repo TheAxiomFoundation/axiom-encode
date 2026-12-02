@@ -1153,3 +1153,87 @@ def test_dependent_companion_is_bound_at_installation_only(tmp_path, switch_on):
     # A later reviewed change of the companion is legitimate.
     case.write(companion, b"[]  # q tests\n# later\n")
     assert full_tree(case) == []
+
+
+# --- Review round 4: fail closed ------------------------------------------------
+
+
+def test_program_without_explicit_scope_refuses(tmp_path, switch_on):
+    case = Replacement(
+        tmp_path,
+        "v1-manual",
+        {"programs/us-az/s.yaml": b"program: us-az/s\noutputs: [p, q]\n"},
+    )
+    with pytest.raises(ValueError, match="has no explicit scope"):
+        receipt.dependent_closure(case.repo, PRIMARY)
+    case.install(case.payload())
+    assert any("cannot recompute its dependents" in i for i in case.guard())
+    # A program of another country cannot include it.
+    (tmp_path / "other").mkdir()
+    other = Replacement(
+        tmp_path / "other",
+        "v1-manual",
+        {"programs/nz/s.yaml": b"program: nz/s\noutputs: [p]\n"},
+    )
+    assert receipt.dependent_closure(other.repo, PRIMARY) == [
+        {"path": DEPENDENT, "kind": "importer", "jurisdiction": "us-az"}
+    ]
+
+
+def test_short_jurisdiction_is_traversed(tmp_path, switch_on):
+    """Q imports us-x:statutes/1/a; A imports R. The composer loads all."""
+    case = Replacement(
+        tmp_path,
+        "v1-manual",
+        {
+            Q_PATH: module_text(imports=("us-x:statutes/1/a",)),
+            "us-x/statutes/1/a.yaml": module_text(
+                imports=("us-az:policies/des/faa5/r",)
+            ),
+            R_PATH: module_text(),
+            "programs/us-az/s.yaml": b"program: us-az/s\nscope:\n  state:\n"
+            b"    - policies/des/faa5/expanded\n    - policies/des/faa5/q\n",
+        },
+    )
+    closure = {
+        item["path"]: item["kind"]
+        for item in receipt.dependent_closure(case.repo, PRIMARY)
+    }
+    assert closure["us-x/statutes/1/a.yaml"] == "co-scoped"
+    assert closure[R_PATH] == "co-scoped"
+    assert receipt.is_jurisdiction("us-x") and not receipt.is_jurisdiction("u-x")
+
+
+@pytest.mark.parametrize(
+    "target", ["us-az:policies/des/faa5/missing", "u_s:statutes/1/a"]
+)
+def test_unresolved_import_refuses_instead_of_no_imports(tmp_path, switch_on, target):
+    case = Replacement(
+        tmp_path,
+        "v1-manual",
+        {
+            Q_PATH: module_text(imports=(target,)),
+            "programs/us-az/s.yaml": b"program: us-az/s\nscope:\n  state:\n"
+            b"    - policies/des/faa5/expanded\n    - policies/des/faa5/q\n",
+        },
+    )
+    with pytest.raises(ValueError):
+        receipt.dependent_closure(case.repo, PRIMARY)
+
+
+def test_program_transformation_through_a_co_scoped_importer_refuses(tmp_path):
+    """S scopes only Q (which imports P) and its transformation reads p."""
+    case = Replacement(
+        tmp_path,
+        "v1-manual",
+        {
+            Q_PATH: module_text(imports=("us-az:policies/des/faa5/expanded",)),
+            "programs/us-az/s.yaml": b"program: us-az/s\ntransformations:\n"
+            b"  - name: r\n    formula: p + 1\n"
+            b"scope:\n  state:\n    - policies/des/faa5/q\n",
+        },
+    )
+    assert receipt.unsupported_program_dependencies(case.repo, PRIMARY, {"p"}) == [
+        "programs/us-az/s.yaml reads p"
+    ]
+    assert receipt.unsupported_program_dependencies(case.repo, PRIMARY, {"z"}) == []
