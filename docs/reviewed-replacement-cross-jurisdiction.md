@@ -305,10 +305,11 @@ New attack surfaces and their closure:
 
 Of the seven rules of the first-version shape, only these stay, because
 they do not depend on a resolver: rule 1 (one module replaced at its own
-path, with its companion) and the composition-file part of rule 7. Rules 2
-to 6 and the proof-import-hash part of rule 7 are replaced by the comparison
-of section 4.4, which covers every reader the engine sees: an importer that
-pins a proof-import hash of the primary fails to compile on C and refuses.
+path, with its companion) and rule 7 (not a composition file; no module
+pins a proof-import hash of the primary). Rule 7's hash check scans every
+module of the tree for a pin that names the primary's path, so it needs no
+scope resolution. Rules 2 to 6 are replaced by the comparison of section
+4.4, which covers every reader that the engine sees.
 
 Also refused: an interface change that a non-primary entry reads, any
 dependent test that goes from pass to fail, any program that fails on B or C,
