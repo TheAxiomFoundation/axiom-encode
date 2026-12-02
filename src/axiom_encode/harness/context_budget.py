@@ -24,6 +24,12 @@ from typing import Literal
 
 import yaml
 
+from axiom_encode.yaml_serialization import (
+    Yaml12SafeDumper,
+    is_yaml12_core_non_string,
+    represent_yaml12_string,
+)
+
 # Total characters of every workspace file except `source.txt`: context
 # files, source and provision metadata, review findings, producer guidance
 # and `context-manifest.json` (which repeats metadata and findings).
@@ -244,17 +250,37 @@ def _rule_cites_referenced_paragraph(
     return False
 
 
-class _InterfaceDumper(yaml.SafeDumper):
-    """Safe YAML dumper that writes multi-line strings as literal blocks."""
+def _represent_text(dumper: yaml.SafeDumper, value: str) -> yaml.Node:
+    """Quote every string a YAML 1.2 reader could take for another type.
+
+    `represent_yaml12_string` double-quotes such strings; single quotes keep
+    the quoting PyYAML's safe dumper already gave the YAML 1.1 ones (`'42'`,
+    `''`), so a view only changes where a YAML 1.2 number was left plain
+    (`1e3` becomes `'1e3'`).
+    """
+    if "\x85" not in value and (not value or is_yaml12_core_non_string(value)):
+        return dumper.represent_scalar("tag:yaml.org,2002:str", value, style="'")
+    return represent_yaml12_string(dumper, value)
+
+
+class _InterfaceDumper(Yaml12SafeDumper):
+    """YAML 1.2-safe dumper that writes multi-line strings as literal blocks."""
 
 
 def _represent_interface_str(dumper: yaml.SafeDumper, value: str) -> yaml.Node:
-    if "\n" in value:
+    if "\n" in value and "\x85" not in value:
         return dumper.represent_scalar("tag:yaml.org,2002:str", value, style="|")
-    return dumper.represent_scalar("tag:yaml.org,2002:str", value)
+    return _represent_text(dumper, value)
 
 
 _InterfaceDumper.add_representer(str, _represent_interface_str)
+
+
+class _ValueTextDumper(Yaml12SafeDumper):
+    """YAML 1.2-safe dumper for the source text of a parameter version."""
+
+
+_ValueTextDumper.add_representer(str, _represent_text)
 
 
 class _Scalar(str):
@@ -647,8 +673,11 @@ def render_context_module_interface(
                     }
                     # Values are shown as source text, not decoded.
                     body = (
-                        yaml.safe_dump(
-                            _lexical(rest), sort_keys=True, allow_unicode=True
+                        yaml.dump(
+                            _lexical(rest),
+                            Dumper=_ValueTextDumper,
+                            sort_keys=True,
+                            allow_unicode=True,
                         )
                         if rest
                         else None
