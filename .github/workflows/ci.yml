@@ -168,6 +168,12 @@ jobs:
       # The tests require a clean checkout at this commit and a binding receipt
       # for the actual binary; downstream policy toolchain pins are independent.
       AXIOM_RULES_ENGINE_REF: 363c6a6c56f7ad130996b63f7a09cfd4c3d9b021
+      # The program tools (tests/real_engine.py, real_program_tools): the
+      # engine that compiles rulespec-us's published programs (its pin
+      # axiom_artifact_rules_engine_ref, on engine release/v0.1) and the
+      # composer (its pin axiom_compose_ref). Move them with rulespec-us.
+      AXIOM_PROGRAM_RULES_ENGINE_REF: 98af0dcec5a09e1dca12d1458e08ccb02516c1ef
+      AXIOM_COMPOSE_REF: fabe0b3b3fd6e90d3e8f075516f9b668f524f711
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -179,8 +185,8 @@ jobs:
         with:
           version: "0.11.7"
 
-      - name: Set up Python 3.13
-        run: uv python install 3.13
+      - name: Set up Python 3.13 and 3.14
+        run: uv python install 3.13 3.14
 
       - name: Install locked dependencies
         run: uv sync --locked --python 3.13 --extra dev
@@ -202,6 +208,21 @@ jobs:
           git -C "$engine" checkout -q --detach FETCH_HEAD
           test "$(git -C "$engine" rev-parse HEAD)" = "$AXIOM_RULES_ENGINE_REF"
 
+      - name: Check out the pinned program engine and composer
+        run: |
+          set -euo pipefail
+          checkout() {
+            local repository="$1" ref="$2" directory="$3"
+            git init -q "$directory"
+            git -C "$directory" fetch -q --depth=1 \
+              "https://github.com/TheAxiomFoundation/$repository.git" "$ref"
+            git -C "$directory" checkout -q --detach FETCH_HEAD
+            test "$(git -C "$directory" rev-parse HEAD)" = "$ref"
+          }
+          checkout axiom-rules-engine "$AXIOM_PROGRAM_RULES_ENGINE_REF" \
+            "$RUNNER_TEMP/axiom-program-rules-engine"
+          checkout axiom-compose "$AXIOM_COMPOSE_REF" "$RUNNER_TEMP/axiom-compose"
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
 
@@ -211,7 +232,9 @@ jobs:
       - name: Cache the engine's cargo dependencies
         uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
         with:
-          workspaces: ${{ runner.temp }}/axiom-rules-engine
+          workspaces: |
+            ${{ runner.temp }}/axiom-rules-engine
+            ${{ runner.temp }}/axiom-program-rules-engine
 
       # engine-bind builds with `cargo build --release --locked`, re-checks the
       # checkout is clean at the pin afterwards, and writes the receipt that
@@ -222,10 +245,45 @@ jobs:
           --axiom-rules-engine-path "$RUNNER_TEMP/axiom-rules-engine"
           --pin "$AXIOM_RULES_ENGINE_REF"
 
+      - name: Build and bind the pinned program engine
+        run: >-
+          .venv/bin/axiom-encode engine-bind
+          --axiom-rules-engine-path "$RUNNER_TEMP/axiom-program-rules-engine"
+          --pin "$AXIOM_PROGRAM_RULES_ENGINE_REF"
+
+      # As the signing workflow provisions it: exactly the hash-locked
+      # dependency set of the pinned checkout, no package build, and a
+      # launcher that imports the package from that checkout.
+      - name: Install the pinned composer
+        run: |
+          set -euo pipefail
+          compose="$RUNNER_TEMP/axiom-compose"
+          venv="$RUNNER_TEMP/axiom-compose-venv"
+          uv venv --no-config --python 3.14 "$venv"
+          uv export --no-config --project "$compose" --locked --no-dev \
+            --no-emit-project --format requirements.txt \
+            --output-file "$RUNNER_TEMP/axiom-compose-requirements.txt"
+          uv pip install --no-config --python "$venv/bin/python" \
+            --require-hashes --no-deps --no-build \
+            --requirement "$RUNNER_TEMP/axiom-compose-requirements.txt"
+          launcher="$RUNNER_TEMP/axiom-compose-launcher"
+          {
+            echo "#!$venv/bin/python -I"
+            echo "import sys"
+            echo "sys.path.insert(0, '$compose/src')"
+            echo "from axiom_compose.cli import main"
+            echo "raise SystemExit(main())"
+          } > "$launcher"
+          chmod 0755 "$launcher"
+          "$launcher" --help > /dev/null
+
       - name: Run real-engine tests
         env:
           AXIOM_REQUIRE_REAL_ENGINE: "1"
           AXIOM_RULES_ENGINE_ROOT: ${{ runner.temp }}/axiom-rules-engine
+          AXIOM_PROGRAM_RULES_ENGINE_ROOT: ${{ runner.temp }}/axiom-program-rules-engine
+          AXIOM_COMPOSE_EXECUTABLE: ${{ runner.temp }}/axiom-compose-launcher
+          AXIOM_COMPOSE_CHECKOUT: ${{ runner.temp }}/axiom-compose
         run: .venv/bin/pytest tests/ -m real_engine
 
   # The verification staging steps build the locked sdists that have no wheel

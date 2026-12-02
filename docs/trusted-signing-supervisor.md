@@ -630,6 +630,35 @@ The targeted workflow selects this mode with an exact
 repair, dependency, migration, and queue inputs must be empty. Pull-request
 publication remains limited to an allowlisted reviewed-head/base-branch pair.
 
+## Program engine (switched off)
+
+rulespec-us pins two engines in `.axiom/workflow-toolchain.toml`.
+`axiom_rules_engine_ref` validates modules. `axiom_artifact_rules_engine_ref`
+compiles the composed programs that rulespec-us publishes and the API serves.
+The validation engine cannot compile every published program, so a check of
+what is served needs the program engine too
+(`reviewed-replacement-cross-jurisdiction.md`, "Engines").
+
+The provisioner takes `--program-rules-engine-binary` and
+`--program-rules-engine-commit`, together or not at all, and only with an
+attested encoder snapshot. The binary must carry the `engine-bind` receipt for
+that commit and its exact bytes. The provisioner copies the bytes to
+`<destination>/program-rules-engine/axiom-rules-engine` (mode 0555), hashes
+the copy again, and records `program_rules_engine: {commit, sha256, path}` in
+`runtime-attestation.json`. Without the arguments, the attestation has no new
+member.
+
+`axiom_encode.program_engine` reads the member back. It requires the trusted
+runtime, the commit equal to the RuleSpec pin, the fixed install path, the
+recorded digest of the bytes there now, and no group or other write bit.
+Nothing calls it yet.
+
+`targeted-signed-reencode.yml` has the steps that read the pin, check out the
+engine (reachable from engine `main` or `release/v0.1` only, because the
+current pin is on `release/v0.1`), build and bind it, and pass it to the
+provisioner. The job variable `AXIOM_PROGRAM_ENGINE_PROVISIONING` is `off`, so
+none of these steps runs. Turning it on is a reviewed change of that line.
+
 ## Platform hardening
 
 Linux and macOS set the core limit to zero. Linux sets
