@@ -24,6 +24,18 @@ the jurisdiction) and rule 5 (a program reads a rule name of the primary).
 On rulespec-us main `1aaae575` it refuses all eight sections 7 CFR
 273.3–273.10.
 
+**Scope (coordinator decision, 2026-12-02, after review round 5 of #2408).**
+The whole-tree validation of this document is the dependent analysis of
+**every** replacement, also the narrow, same-jurisdiction one (for example
+the Arizona State files). The hand-made resolver of slices 3–4
+(`resolved_program_scopes`, `dependent_closure`, `export_readers`,
+`co_scope_names`, `unsupported_program_dependencies`) and the rules of the
+first-version shape that exist only because of it are **removed**, not kept
+beside this design. Kept from #2408: the receipt field and its binding, the
+writer mechanics (trusted admission, raw materialization, owner census,
+journaled install), the guard readers, the UTF-8 file-name fix, and the
+admission of #2403.
+
 ## 2. The property
 
 Let B be the protected base commit. Let C be B with the reviewed primary and
@@ -291,11 +303,16 @@ New attack surfaces and their closure:
 
 ## 10. What stays refused
 
-Rules 1, 2, 4, 6 and 7 of the first version stay in force. Only rules 3 and
-5 are lifted, and only when the cross-jurisdiction validation ran and is
-bound. Also refused: an interface change that a non-primary entry reads, any
+Of the seven rules of the first-version shape, only these stay, because
+they do not depend on a resolver: rule 1 (one module replaced at its own
+path, with its companion) and the composition-file part of rule 7. Rules 2
+to 6 and the proof-import-hash part of rule 7 are replaced by the comparison
+of section 4.4, which covers every reader the engine sees: an importer that
+pins a proof-import hash of the primary fails to compile on C and refuses.
+
+Also refused: an interface change that a non-primary entry reads, any
 dependent test that goes from pass to fail, any program that fails on B or C,
-composition files (#1723), the generalist review.
+composition files (#1723), and the generalist review (not run yet).
 
 ## 11. Splitting a section file
 
@@ -448,11 +465,23 @@ landing equal to what is served. Build (1) now:
 Clean re-encodes of the federal SNAP sections remove 9 of the 35 SNAP
 blockers, so this lane and option (2) move toward the same end state.
 
+### 13.6 Can any replacement ship before the program engine is bound?
+
+**No.** Whole-tree validation compiles every program on B and on C, and a
+program that fails on B refuses (section 7). With only the validation engine,
+114 of 134 programs fail on B, all 11 SNAP programs among them. So every
+replacement refuses, also a narrow one whose module no program reads. The
+encoder code can merge switched off. No replacement can be admitted until the
+program engine is bound in the signing runtime, or until rulespec-us uses one
+engine (option 2).
+
 ## 14. Remaining work after the program engine is provisioned
 
 1. Universe validator module behind a new switch (`Final`, exact `True`
    only), with the differential report: about 3 days.
-2. Writer, receipt field and guard installation check: about 2 days.
+2. Writer, receipt field and guard installation check, with the resolver of
+   slices 3–4 removed from the writer, the receipt and the guard: about 3
+   days.
 3. Real-tool tests (both engines and the composer in CI), every review case
    above as a test, mutation testing: about 4 days.
 4. Section split slice: about 4 days after that.
