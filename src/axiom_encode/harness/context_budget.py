@@ -255,27 +255,18 @@ _InterfaceDumper.add_representer(str, _represent_interface_str)
 
 
 class _EngineScalarLoader(yaml.SafeLoader):
-    """SafeLoader that resolves plain scalars like the rules engine.
+    """SafeLoader that keeps every plain scalar as its source text.
 
-    The engine reads RuleSpec as YAML 1.2 (core schema): `yes`, `no`, `on`
-    and `off` are strings, and dates stay strings. PyYAML's YAML 1.1
-    resolvers would turn a rule named `off` into a boolean.
+    The interface view shows names, formulas, dates and values as text, so
+    it must show them as the engine reads them. The engine keeps a rule name
+    `off` and a formula `012` as strings (and evaluates `012` as decimal 12);
+    PyYAML's resolvers would turn them into `False` and octal 10, and fail on
+    `09`. With no implicit resolvers, every plain scalar stays a string;
+    quoted scalars and explicit tags are unchanged.
     """
 
 
 _EngineScalarLoader.yaml_implicit_resolvers = {}
-for _tag, _pattern, _first in (
-    ("tag:yaml.org,2002:null", r"^(?:~|null|Null|NULL|)$", ["~", "n", "N", ""]),
-    ("tag:yaml.org,2002:bool", r"^(?:true|True|TRUE|false|False|FALSE)$", list("tTfF")),
-    ("tag:yaml.org,2002:int", r"^[-+]?[0-9]+$", list("-+0123456789")),
-    (
-        "tag:yaml.org,2002:float",
-        r"^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?$"
-        r"|^[-+]?\.(?:inf|Inf|INF)$|^\.(?:nan|NaN|NAN)$",
-        list("-+.0123456789"),
-    ),
-):
-    _EngineScalarLoader.add_implicit_resolver(_tag, re.compile(_pattern), _first)
 
 
 def _load_like_engine(text: str) -> object:

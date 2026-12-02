@@ -9205,6 +9205,51 @@ def test_codex_timeout_error_without_events():
     )
 
 
+def test_wait_for_codex_process_reports_activity_age_at_wall_timeout(tmp_path):
+    class NeverEnds:
+        args = ["codex"]
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            pass
+
+        def wait(self, timeout=None):
+            return 0
+
+        def kill(self):
+            pass
+
+    with pytest.raises(subprocess.TimeoutExpired) as caught:
+        evals_module._wait_for_codex_process(
+            NeverEnds(),
+            last_message_file=tmp_path / "last.txt",
+            timeout=0.3,
+            heartbeat_paths=[tmp_path / "stdout"],
+            max_idle_seconds=30,
+            poll_interval=0.01,
+        )
+    assert caught.value.timeout_reason == "wall"
+    assert caught.value.last_activity_age_seconds >= 0.2
+
+
+def test_codex_timeout_error_counts_only_completed_commands():
+    started = {"type": "item.started", "item": {"type": "command_execution"}}
+    completed = {"type": "item.completed", "item": {"type": "command_execution"}}
+    message = {"type": "item.completed", "item": {"type": "agent_message"}}
+    assert evals_module._codex_timeout_error(
+        timeout_reason="idle",
+        timeout_seconds=300.0,
+        last_activity_age_seconds=301.0,
+        events=[started, completed, started, message],
+    ) == (
+        "Codex eval timed out: idle limit 300 s; last event `item.completed` "
+        "(agent_message); last output activity 301 s before the stop; "
+        "4 events, 1 completed commands, no final answer"
+    )
+
+
 def test_wait_for_codex_process_reports_age_of_last_activity(tmp_path):
     class NeverEnds:
         args = ["codex"]

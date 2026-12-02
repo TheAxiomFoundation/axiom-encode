@@ -272,7 +272,8 @@ class TestInterfaceRendering:
         assert first["formula"].endswith("more characters]")
         parameter = parsed["rules"][-1]
         assert parameter["unit"] == "USD"
-        assert parameter["value"] == "value: 42\n"
+        # Plain scalars stay text, as the engine reads them.
+        assert parameter["value"] == "value: '42'\n"
 
     def test_rules_cited_by_paragraph_come_first_with_full_formula(self):
         text = _big_module(rule_count=8)
@@ -967,3 +968,87 @@ class TestReviewRoundTwo:
         assert view.workspace_path == "context/statutes/1/foo.interface-2.txt"
         assert (root / view.workspace_path).is_file()
         assert (root / child_rel).read_text() == child_source.read_text()
+
+
+class TestReviewRoundThree:
+    @pytest.mark.parametrize("formula", ["012", "09", "1_000", "0x1F", "1e3"])
+    def test_plain_scalars_render_as_the_engine_reads_them(self, formula):
+        text = (
+            "format: rulespec/v1\n"
+            "rules:\n"
+            "  - name: amount\n"
+            "    kind: parameter\n"
+            "    versions:\n"
+            "      - effective_from: 2025-01-01\n"
+            f"        formula: {formula}\n"
+        )
+        view = cb.render_context_module_interface(
+            text + "# pad\n" * 20_000, import_path="us:x", full_sha256="sha256:x"
+        )
+        assert view is not None
+        rule = yaml.load(view, Loader=cb._EngineScalarLoader)["rules"][0]
+        assert rule["formula"] == formula
+        assert yaml.safe_load(view)["rules"][0]["formula"] == formula
+
+    def test_usc_guidance_follows_withheld_modules(self, tmp_path):
+        rules = tmp_path / "rules"
+        target = "us:statutes/26/21"
+        cited = _write(rules / "152.yaml", _small("a", ("us:statutes/26/153#b",)))
+        hidden = _write(rules / "153.yaml", _small("b", (f"{target}#target",)))
+        visible = [
+            evals.EvalContextFile(
+                str(cited),
+                "context/statutes/26/152.yaml",
+                "us:statutes/26/152",
+                "implementation_precedent",
+            )
+        ]
+        withheld = [
+            evals.EvalContextFile(
+                str(hidden),
+                "context/statutes/26/153.yaml",
+                "us:statutes/26/153",
+                "implementation_dependency",
+            )
+        ]
+        source = "The amount determined under section 152 shall be added to income."
+        unaware = evals._format_cited_context_import_guidance(
+            source, visible, target_ref_prefix=target
+        )
+        aware = evals._format_cited_context_import_guidance(
+            source, visible, target_ref_prefix=target, withheld_context_files=withheld
+        )
+        assert "`us:statutes/26/152#a`" in unaware
+        assert aware == ""
+        cycles = evals._format_cycle_prone_context_import_guidance(
+            visible, target_ref_prefix=target, withheld_context_files=withheld
+        )
+        assert f"`us:statutes/26/153` already imports `{target}`" in cycles
+        assert f"`us:statutes/26/152` reaches `{target}`" in cycles
+        assert (
+            evals._format_cycle_prone_context_import_guidance(
+                visible, target_ref_prefix=target
+            )
+            == ""
+        )
+
+    def test_fixed_overflow_is_recorded(self, tmp_path):
+        root = tmp_path / "ws"
+        rel = "context/regulations/7-cfr/273/1.yaml"
+        source = _write(tmp_path / "rules" / "1.yaml", "#" * 240_001 + "\n")
+        _write(root / rel, source.read_text())
+        item = evals.EvalContextFile(
+            str(source), rel, "us:regulations/7-cfr/273/1", "existing_target"
+        )
+        visible, withheld, record = evals._enforce_eval_context_budget(
+            workspace_root=root,
+            withheld_root=tmp_path / "withheld-context",
+            context_files=[item],
+            context_priorities=[(P.FIXED, None)],
+            citation=UNIT,
+            source_text=SOURCE,
+        )
+        assert visible == [item] and withheld == []
+        assert record["fixed_over_budget"] is True
+        assert record["withheld"] == []
+        assert (root / rel).read_text() == source.read_text()

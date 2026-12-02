@@ -8540,9 +8540,20 @@ def _enforce_eval_context_budget(
         required_input_chars > MAX_EVAL_CONTEXT_TOTAL_CHARS
         or required_input_files > MAX_EVAL_CONTEXT_FILES
     )
+    # FIXED files are always kept; when they (with the required inputs) go
+    # over the budget, the manifest says so even though nothing is withheld.
+    fixed_over_budget = (
+        required_input_chars
+        + sum(e.chars for e in entries if e.priority == ContextPriority.FIXED)
+        > MAX_EVAL_CONTEXT_TOTAL_CHARS
+        or required_input_files
+        + sum(1 for e in entries if e.priority == ContextPriority.FIXED)
+        > MAX_EVAL_CONTEXT_FILES
+    )
     if (
         all(decision.action == "full" for decision in decisions)
         and not required_over_budget
+        and not fixed_over_budget
     ):
         return context_files, [], None
 
@@ -8640,6 +8651,8 @@ def _enforce_eval_context_budget(
         "kept_chars": kept_chars,
         "withheld": withheld_records,
     }
+    if fixed_over_budget:
+        record_payload["fixed_over_budget"] = True
     if required_input_chars or required_input_files:
         record_payload["required_input_chars"] = required_input_chars
         record_payload["required_input_files"] = required_input_files
@@ -13674,6 +13687,8 @@ import or re-export that exact canonical concept instead of duplicating it local
         cited_context_imports_section = _format_cited_context_import_guidance(
             source_text,
             rulespec_context_files,
+            target_ref_prefix=target_ref_prefix,
+            withheld_context_files=workspace.withheld_context_files,
         )
         cited_regulation_context_section = _format_cited_regulation_context_guidance(
             corpus_citation_path or citation,
@@ -13709,6 +13724,7 @@ import or re-export that exact canonical concept instead of duplicating it local
             _format_cycle_prone_context_import_guidance(
                 rulespec_context_files,
                 target_ref_prefix=target_ref_prefix,
+                withheld_context_files=workspace.withheld_context_files,
             )
         )
         existing_target_contract_section = _format_existing_target_contract_guidance(
@@ -16054,19 +16070,39 @@ def _format_cycle_prone_context_import_guidance(
     context_files: list[EvalContextFile],
     *,
     target_ref_prefix: str | None,
+    withheld_context_files: Sequence[EvalContextFile] = (),
 ) -> str:
-    """Return context imports that would cycle back into the current target."""
+    """Return context imports that would cycle back into the current target.
+
+    Withheld modules (the eval root holds them) are checked as well, and a
+    visible module whose imports reach the target only through a withheld
+    module is named too. Without withheld files the list is unchanged.
+    """
     if not target_ref_prefix:
         return ""
     blocked: list[str] = []
-    for item in context_files:
+    listed: set[str | None] = set()
+    for item in [*context_files, *withheld_context_files]:
         if item.kind == "existing_target":
             continue
+        if item in withheld_context_files and item.import_path in listed:
+            continue
         if _context_file_imports_target(item.source_path, target_ref_prefix):
+            listed.add(item.import_path)
             blocked.append(
                 f"- `{item.import_path}` already imports `{target_ref_prefix}`; "
                 "do not import it from this target"
             )
+    for import_path in sorted(
+        _context_import_paths_reaching_target_via_withheld(
+            context_files, withheld_context_files, target_ref_prefix
+        )
+        - listed
+    ):
+        blocked.append(
+            f"- `{import_path}` reaches `{target_ref_prefix}` through its imports; "
+            "do not import it from this target"
+        )
     if not blocked:
         return ""
     return """
@@ -16705,10 +16741,24 @@ Rule names that other modules in this target's directory already define:
 def _format_cited_context_import_guidance(
     source_text: str,
     context_files: list[EvalContextFile],
+    *,
+    target_ref_prefix: str | None = None,
+    withheld_context_files: Sequence[EvalContextFile] = (),
 ) -> str:
-    """Highlight copied context files directly cited by the source text."""
+    """Highlight copied context files directly cited by the source text.
+
+    When the context budget withheld files, a cited module whose imports
+    reach the target only through a withheld module is not listed: the eval
+    root holds the withheld module, so importing the cited one is a cycle.
+    Without withheld files the guidance is unchanged.
+    """
+    cycle_through_withheld = _context_import_paths_reaching_target_via_withheld(
+        context_files, withheld_context_files, target_ref_prefix
+    )
     lines: list[str] = []
     for item in context_files:
+        if item.import_path in cycle_through_withheld:
+            continue
         citation = _import_target_to_statute_citation(item.import_path)
         if citation is None:
             continue
@@ -18105,6 +18155,28 @@ def _context_import_paths_reaching_target(
                 reaching.add(path)
                 changed = True
     return reaching
+
+
+def _context_import_paths_reaching_target_via_withheld(
+    context_files: Sequence[EvalContextFile],
+    withheld_context_files: Sequence[EvalContextFile],
+    target_ref_prefix: str | None,
+) -> set[str]:
+    """Visible modules that reach the target only through withheld modules.
+
+    Empty when nothing was withheld, so guidance for a workspace within the
+    context budget does not change.
+    """
+    if not target_ref_prefix or not withheld_context_files:
+        return set()
+    visible = list(context_files)
+    visible_paths = {item.import_path for item in visible if item.import_path}
+    return (
+        _context_import_paths_reaching_target(
+            [*visible, *withheld_context_files], target_ref_prefix
+        )
+        & visible_paths
+    ) - _context_import_paths_reaching_target(visible, target_ref_prefix)
 
 
 def _context_file_imports_target(source_path: str, target_ref_prefix: str) -> bool:
