@@ -1288,3 +1288,282 @@ def test_manifest_takes_its_share_first(part_tree, tmp_path):
         chars for _p, chars, role in workspace.input_accounting if role != "source"
     )
     assert non_source <= cb.MAX_EVAL_CONTEXT_TOTAL_CHARS
+
+
+# Explicitly tagged scalars, observed with the same Rust program (serde_yaml
+# 0.9.34, the engine's `deserialize_optional_string_like` and
+# `name: String`). Both engine pins in use read them alike: 89571cc (the
+# encoder's local runs; src/rulespec.rs:4101-4117, name at :669) and
+# 363c6a6 (this repository's CI, `AXIOM_RULES_ENGINE_REF`;
+# src/rulespec.rs:4890-4906, name at :1119) have the same conversion and
+# lock serde_yaml 0.9.34. Columns as in `_ENGINE_SCALAR_PARITY`; a formula
+# the engine rejects is shown raw (False).
+_ENGINE_TAGGED_SCALAR_PARITY = [
+    ("!!str TRUE", "TRUE", True, "TRUE"),
+    ("!!str 0x1F", "0x1F", True, "0x1F"),
+    ("!!str ~", "~", True, "~"),
+    ("!!str 012", "012", True, "012"),
+    ("!!str '12'", "12", True, "12"),
+    ("!!bool TRUE", "true", True, "TRUE"),
+    ("!!bool FALSE", "false", True, "FALSE"),
+    ("!!bool true", "true", True, "true"),
+    ("!!bool 'TRUE'", "true", True, "TRUE"),
+    ("!!bool yes", None, False, "yes"),
+    ("!!int 0x1F", "31", True, "0x1F"),
+    ("!!int -0x1F", "-31", True, "-0x1F"),
+    ("!!int '12'", "12", True, "12"),
+    ("!!int 012", None, False, "012"),
+    ("!!int 09", None, False, "09"),
+    ("!!int 1_000", None, False, "1_000"),
+    ("!!int TRUE", None, False, "TRUE"),
+    ("!!float 1", "1.0", True, "1"),
+    ("!!float 1e3", "1000.0", True, "1e3"),
+    ("!!float 012", "12.0", True, "012"),
+    ("!!float .inf", ".inf", True, ".inf"),
+    ("!!float 1e-5", None, False, "1e-5"),
+    ("!!null ~", None, True, "~"),
+    ("!!null x", None, False, "x"),
+    ("!custom x", None, False, "x"),
+    ("!!binary aGk=", None, False, "aGk="),
+]
+
+
+@pytest.mark.parametrize(
+    ("tagged", "formula", "exact", "name"), _ENGINE_TAGGED_SCALAR_PARITY
+)
+def test_tagged_scalars_match_the_engine(tagged, formula, exact, name):
+    view = cb.render_context_module_interface(
+        "format: rulespec/v1\n"
+        "rules:\n"
+        f"  - name: {tagged}\n"
+        "    kind: parameter\n"
+        "    versions:\n"
+        "      - effective_from: 2025-01-01\n"
+        f"        formula: {tagged}\n" + "# pad\n" * 20_000,
+        import_path="us:x",
+        full_sha256="sha256:x",
+    )
+    assert view is not None
+    (rule,) = yaml.safe_load(view)["rules"]
+    assert rule["name"] == name
+    if exact and formula is None:
+        assert "formula" not in rule and "formula_source_text" not in rule
+    elif exact:
+        assert rule["formula"] == formula
+        assert "formula_source_text" not in rule
+    else:
+        assert "formula" not in rule
+        assert rule["formula_source_text"] == name
+
+
+def test_tagged_names_are_all_listed_lexically():
+    """Review case: names `!!bool TRUE`/`!!bool FALSE`, formula `!!str TRUE`."""
+    view = cb.render_context_module_interface(
+        "format: rulespec/v1\n"
+        "rules:\n"
+        "  - name: !!bool TRUE\n    kind: parameter\n    versions:\n"
+        "      - effective_from: 2025-01-01\n        formula: 7\n"
+        "  - name: !!bool FALSE\n    kind: parameter\n    versions:\n"
+        "      - effective_from: 2025-01-01\n        formula: 8\n"
+        "  - name: uses_true\n    kind: derived\n    versions:\n"
+        "      - effective_from: 2025-01-01\n        formula: !!str TRUE\n"
+        + "# padding\n"
+        * 7000,
+        import_path="us:x",
+        full_sha256="sha256:x",
+    )
+    rules = yaml.safe_load(view)["rules"]
+    assert [rule["name"] for rule in rules] == ["TRUE", "FALSE", "uses_true"]
+    assert rules[2]["formula"] == "TRUE"
+
+
+def _context_module(name: str, padding: int = 0) -> str:
+    return (
+        "format: rulespec/v1\n"
+        "rules:\n"
+        f"  - name: {name}\n"
+        "    kind: parameter\n"
+        "    versions:\n"
+        "      - effective_from: '2025-01-01'\n"
+        "        formula: 1\n" + "#" * padding + ("\n" if padding else "")
+    )
+
+
+def _check_budget_invariants(workspace) -> None:
+    on_disk = {
+        path.relative_to(workspace.root).as_posix(): len(
+            path.read_bytes().decode("utf-8")
+        )
+        for path in workspace.root.rglob("*")
+        if path.is_file()
+    }
+    accounted = {path: chars for path, chars, _role in workspace.input_accounting}
+    assert accounted == on_disk
+    record = json.loads(workspace.manifest_file.read_text()).get("context_budget")
+    non_source = sum(
+        chars for _p, chars, role in workspace.input_accounting if role != "source"
+    )
+    if record is None or not (
+        record.get("fixed_over_budget") or record.get("required_inputs_over_budget")
+    ):
+        assert non_source <= cb.MAX_EVAL_CONTEXT_TOTAL_CHARS
+
+
+def test_cascading_manifest_share_plans_without_iterating(tmp_path):
+    """Review case: a 240,417-character target and 46 cited 180-char modules."""
+    root = _canonical_rulespec_content_root(tmp_path / "repos", "us")
+    target = _write(
+        root / "statutes/26/1.yaml",
+        _context_module("target_rule", 240_416 - len(_context_module("target_rule"))),
+    )
+    assert len(target.read_text()) == 240_417
+    extra = []
+    for index in range(46):
+        body = _context_module(f"rule_{index:03d}")
+        body += "#" * (180 - len(body) - 1) + "\n"
+        assert len(body) == 180
+        extra.append(_write(root / f"statutes/99/{index:03d}.yaml", body))
+    workspace = evals.prepare_eval_workspace(
+        citation="us/statute/26/1",
+        runner=evals.parse_runner_spec("codex:gpt-5.5"),
+        output_root=tmp_path / "out",
+        source_text="Nothing cited.",
+        axiom_rules_path=root,
+        mode="repo-augmented",
+        extra_context_paths=extra,
+    )
+    _check_budget_invariants(workspace)
+    record = json.loads(workspace.manifest_file.read_text())["context_budget"]
+    assert record["withheld"]
+    assert any(item.kind == "existing_target" for item in workspace.context_files)
+    # Each withheld file adds a record of several hundred characters to the
+    # manifest, more than the 180 it frees, so the smallest workspace keeps
+    # only the target and still goes over by its manifest: recorded.
+    assert record["fixed_over_budget"] is True
+
+
+def test_unsettled_manifest_share_falls_back_without_raising(tmp_path):
+    root = tmp_path / "ws"
+    # One file over the full-module cap is dropped, so every plan has a
+    # budget record; the three small ones fit any of these shares.
+    items = _sized_items(root, tmp_path, [64_001, 300, 300, 300])
+    calls = iter(range(1, 10_000))
+
+    def growing_manifest(_visible, _record):
+        # Grows on every measurement: never settles, outgrows the bound too.
+        return 1_000 * next(calls)
+
+    visible, withheld, record = evals._enforce_eval_context_budget(
+        workspace_root=root,
+        withheld_root=tmp_path / "withheld-context",
+        context_files=items,
+        context_priorities=[(P.PRECEDENT, None)] * 4,
+        citation=UNIT,
+        source_text=SOURCE,
+        manifest_size=growing_manifest,
+    )
+    # Only the last fallback (every optional file withheld) keeps the budget.
+    assert record is not None
+    assert visible == [] and len(withheld) == 4
+    assert record["manifest_chars"] == cb.MAX_EVAL_CONTEXT_TOTAL_CHARS + 1
+
+
+def _sized_items(root: Path, tmp_path: Path, sizes: list[int]):
+    items = []
+    for index, size in enumerate(sizes):
+        rel = f"context/statutes/9/{index}.yaml"
+        source = _write(tmp_path / "rules" / f"{index}.yaml", "#" * (size - 1) + "\n")
+        _write(root / rel, source.read_text())
+        items.append(
+            evals.EvalContextFile(
+                str(source), rel, f"us:statutes/9/{index}", "implementation_precedent"
+            )
+        )
+    return items
+
+
+def test_settled_manifest_share_keeps_the_exact_plan(tmp_path):
+    """The measured share settles; the conservative bound is not used."""
+    root = tmp_path / "ws"
+    items = _sized_items(root, tmp_path, [61_000] * 5)
+
+    def manifest(_visible, record):
+        return 10_000 + 5_000 * len(record["withheld"] if record else [])
+
+    visible, withheld, record = evals._enforce_eval_context_budget(
+        workspace_root=root,
+        withheld_root=tmp_path / "withheld-context",
+        context_files=items,
+        context_priorities=[(P.PRECEDENT, None)] * 5,
+        citation=UNIT,
+        source_text=SOURCE,
+        manifest_size=manifest,
+    )
+    # Exact: 4 x 61,000 + a 15,000 manifest = 259,000. The bound (35,000)
+    # would keep only three.
+    assert len(visible) == 4 and len(withheld) == 1
+    assert record["manifest_chars"] == 15_000
+
+
+def test_unsettled_share_uses_the_bound_plan(tmp_path):
+    """The share oscillates; the bound plan keeps what fits under the bound."""
+    root = tmp_path / "ws"
+    items = _sized_items(root, tmp_path, [50_000] * 6)
+    measurements = iter([10_000] + [10_001 + n for n in range(100)])
+
+    def manifest(_visible, record):
+        if record is not None and record.get("kept_files") == 10**15:
+            return 40_000  # the bound's placeholder record
+        return next(measurements)
+
+    visible, withheld, record = evals._enforce_eval_context_budget(
+        workspace_root=root,
+        withheld_root=tmp_path / "withheld-context",
+        context_files=items,
+        context_priorities=[(P.PRECEDENT, None)] * 6,
+        citation=UNIT,
+        source_text=SOURCE,
+        manifest_size=manifest,
+    )
+    assert record["manifest_chars"] == 40_000
+    assert len(visible) == 4
+
+
+@pytest.mark.parametrize("seed", range(24))
+def test_budget_properties_on_random_workspaces(tmp_path, seed):
+    """Terminates; within the budget unless an overflow is recorded; exact
+    accounting."""
+    import random
+
+    rng = random.Random(seed)
+    root = _canonical_rulespec_content_root(tmp_path / "repos", "us")
+    if rng.random() < 0.5:
+        _write(
+            root / "statutes/26/1.yaml",
+            _context_module("target_rule", rng.choice([0, 1_000, 200_000, 255_000])),
+        )
+    extra = [
+        _write(
+            root / f"statutes/99/{index:03d}.yaml",
+            _context_module(
+                f"rule_{index:03d}",
+                rng.choice([0, 100, 5_000, 30_000, 70_000]),
+            ),
+        )
+        for index in range(rng.randint(0, 60))
+    ]
+    workspace = evals.prepare_eval_workspace(
+        citation="us/statute/26/1",
+        runner=evals.parse_runner_spec("codex:gpt-5.5"),
+        output_root=tmp_path / "out",
+        source_text="Nothing cited.",
+        axiom_rules_path=root,
+        mode="repo-augmented",
+        source_metadata_payload=(
+            {"note": "x" * rng.choice([10, 20_000, 140_000])}
+            if rng.random() < 0.5
+            else None
+        ),
+        extra_context_paths=extra,
+    )
+    _check_budget_invariants(workspace)

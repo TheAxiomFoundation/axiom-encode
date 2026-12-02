@@ -8616,6 +8616,91 @@ def _enforce_eval_context_budget(
         rendered = interface_text(entry_index)
         return len(rendered) if rendered is not None else None
 
+    def manifest_bound(
+        size: Callable[[list[EvalContextFile], dict[str, object] | None], int],
+    ) -> int:
+        """An upper bound of the manifest any plan of these candidates writes."""
+        longest_reason = max(
+            (
+                f"{reason}; interface {blocked}"
+                for reason in (
+                    "module_exceeds_full_text_cap",
+                    "total_chars_budget",
+                    "file_count_budget",
+                )
+                for blocked in (
+                    "total_chars_budget",
+                    "file_count_budget",
+                    "no_interface",
+                )
+            ),
+            key=len,
+        )
+        big = 10**15  # longer than any count or size a record holds
+        listed: list[EvalContextFile] = []
+        records: list[dict[str, object]] = []
+        for index, item in enumerate(context_files):
+            variants = [item]
+            view_path: Path | None = None
+            if item.workspace_path.startswith(
+                "context/"
+            ) and item.workspace_path.endswith(RULESPEC_FILE_SUFFIX):
+                view_path = _context_interface_view_path(item.workspace_path)
+                variants.append(
+                    EvalContextFile(
+                        source_path=item.source_path,
+                        workspace_path=str(view_path),
+                        import_path=item.import_path,
+                        kind=CONTEXT_INTERFACE_KIND,
+                        label=item.label,
+                        citation_path=item.citation_path,
+                    )
+                )
+            listed.append(
+                max(
+                    variants,
+                    key=lambda variant: len(
+                        json.dumps(
+                            _eval_context_file_manifest_payload(variant), indent=2
+                        )
+                    ),
+                )
+            )
+            if first_item_by_path[item.workspace_path] != index:
+                continue
+            entry = entries[entry_of_item[index]]
+            record: dict[str, object] = {
+                "workspace_path": item.workspace_path,
+                "kind": item.kind,
+                "priority": entry.priority.name.lower(),
+                "chars": big,
+                "sha256": _context_file_hash(str(workspace_root / item.workspace_path)),
+                "action": "interface",
+                "reason": longest_reason,
+            }
+            if item.import_path is not None:
+                record["import_path"] = item.import_path
+            if view_path is not None:
+                record["interface_path"] = str(view_path)
+                record["interface_chars"] = big
+            records.append(record)
+        bound_record: dict[str, object] = {
+            "max_total_chars": MAX_EVAL_CONTEXT_TOTAL_CHARS,
+            "max_files": MAX_EVAL_CONTEXT_FILES,
+            "max_full_module_chars": MAX_EVAL_CONTEXT_FULL_MODULE_CHARS,
+            "candidate_files": big,
+            "candidate_chars": big,
+            "kept_files": big,
+            "kept_chars": big,
+            "withheld": records,
+            "fixed_over_budget": True,
+            "required_input_chars": big,
+            "required_input_files": big,
+            "required_inputs_over_budget": False,
+            "manifest_chars": big,
+        }
+        return size(listed, bound_record)
+
     def outcome(
         manifest_chars: int,
     ) -> tuple[
@@ -8720,22 +8805,39 @@ def _enforce_eval_context_budget(
         return decisions, visible, withheld, record_payload
 
     # The manifest repeats the inputs (metadata, findings) and lists the
-    # context it holds, so its size depends on the plan. Plan, measure the
-    # manifest that plan would write, and plan again with that share reserved
-    # until the measured manifest fits its share. More reserve only withholds
-    # more, so the share grows monotonically; 32 rounds is far more than a
-    # real plan needs (two when nothing is withheld).
+    # context it holds, so its size depends on the plan:
+    # 1. Reserve the manifest that keeps every candidate (no budget record).
+    #    If that plan keeps every candidate, that is exactly the manifest
+    #    written, so a workspace within the budget is unchanged.
+    # 2. Otherwise measure the manifest each plan would write and plan again
+    #    with that share, while the share grows; at most one round per
+    #    candidate file plus two.
+    # 3. If that has not settled, reserve an upper bound of any manifest a
+    #    plan can write (`manifest_bound`) and plan once: every plan's
+    #    manifest fits that reserve, so this always ends within the budget
+    #    (or with the overflow recorded). Nothing here raises.
     manifest_chars = 0
-    decisions, visible, withheld, record_payload = outcome(manifest_chars)
-    if manifest_size is not None:
-        for _round in range(32):
+    if manifest_size is None:
+        decisions, visible, withheld, record_payload = outcome(manifest_chars)
+    else:
+        manifest_chars = manifest_size(context_files, None)
+        decisions, visible, withheld, record_payload = outcome(manifest_chars)
+        settled = record_payload is None
+        for _round in range(0 if settled else len(entries) + 2):
             measured = manifest_size(visible, record_payload)
             if measured <= manifest_chars:
+                settled = True
                 break
             manifest_chars = measured
             decisions, visible, withheld, record_payload = outcome(manifest_chars)
-        else:  # pragma: no cover - the share grows monotonically
-            raise RuntimeError("context manifest share did not converge")
+        if not settled:
+            manifest_chars = manifest_bound(manifest_size)
+            decisions, visible, withheld, record_payload = outcome(manifest_chars)
+            if manifest_size(visible, record_payload) > manifest_chars:
+                # Not reachable by the bound's construction; keep the budget
+                # by withholding every optional file rather than failing.
+                manifest_chars = MAX_EVAL_CONTEXT_TOTAL_CHARS + 1
+                decisions, visible, withheld, record_payload = outcome(manifest_chars)
     if record_payload is None:
         return context_files, [], None
 

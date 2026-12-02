@@ -257,30 +257,52 @@ def _represent_interface_str(dumper: yaml.SafeDumper, value: str) -> yaml.Node:
 _InterfaceDumper.add_representer(str, _represent_interface_str)
 
 
-class _PlainScalar(str):
-    """The lexical text of an unquoted (plain) YAML scalar."""
+class _Scalar(str):
+    """The lexical text of a YAML scalar, with its style and explicit tag.
+
+    ``plain`` is True for an unquoted scalar; ``tag`` is the explicit tag
+    (`tag:yaml.org,2002:bool` for `!!bool`), None when the scalar has none.
+    """
+
+    plain = False
+    tag: str | None = None
+
+
+class _PlainScalar(_Scalar):
+    """An untagged plain (unquoted) scalar."""
+
+    plain = True
 
 
 class _EngineScalarLoader(yaml.SafeLoader):
     """SafeLoader that keeps every scalar as its source text.
 
-    Plain scalars load as `_PlainScalar`, quoted ones as `str`, so the view
-    can show each field as the engine reads it: a rule name lexically (the
-    engine's `name: String`), a formula decoded (`_engine_string_like`).
-    PyYAML's own resolvers would read `off` as False and `012` as octal 10,
-    and fail on `09`; with no implicit resolvers none of that happens.
+    Every scalar loads as `_Scalar` (its lexical text, style and explicit
+    tag), so the view can show each field as the engine reads it: a rule
+    name lexically (the engine's `name: String`), a formula decoded
+    (`_engine_string_like`). PyYAML's own resolvers and constructors would
+    read `off` as False, `012` as octal 10 and `!!bool TRUE` as True, and
+    fail on `09`; this loader resolves and constructs nothing.
     """
+
+    def compose_scalar_node(self, anchor: str | None) -> yaml.ScalarNode:
+        event = self.peek_event()
+        explicit = event.tag is not None and event.tag != "!"
+        node = super().compose_scalar_node(anchor)
+        node.explicit_tag = explicit  # type: ignore[attr-defined]
+        return node
+
+    def construct_object(self, node: yaml.Node, deep: bool = False) -> object:
+        if isinstance(node, yaml.ScalarNode):
+            scalar = (_PlainScalar if node.style is None else _Scalar)(node.value)
+            if getattr(node, "explicit_tag", False):
+                scalar.tag = node.tag
+                scalar.plain = node.style is None
+            return scalar
+        return super().construct_object(node, deep=deep)
 
 
 _EngineScalarLoader.yaml_implicit_resolvers = {}
-
-
-def _construct_lexical_str(loader: yaml.SafeLoader, node: yaml.Node) -> str:
-    value = loader.construct_scalar(node)
-    return _PlainScalar(value) if node.style is None else str(value)
-
-
-_EngineScalarLoader.add_constructor("tag:yaml.org,2002:str", _construct_lexical_str)
 
 
 def _load_like_engine(text: str) -> object:
@@ -364,59 +386,114 @@ def _parse_negative_int(scalar: str, bounds: tuple[int, int]) -> int | None:
     return _rust_from_str_radix(scalar, 10, bounds)
 
 
+_YAML_TAG = "tag:yaml.org,2002:"
+
+
+def _engine_float_text(scalar: str) -> tuple[str | None, str]:
+    """serde_yaml `parse_f64` and ryu output.
+
+    Returns (text, "exact"), (None, "raw") for a float whose ryu text is
+    not reproduced here (exponent form), or (None, "none") when the scalar
+    is not a float.
+    """
+    unpositive = scalar[1:] if scalar.startswith("+") else scalar
+    if scalar.startswith("+") and unpositive[:1] in {"+", "-"}:
+        return None, "none"
+    if unpositive in {".inf", ".Inf", ".INF"}:
+        return ".inf", "exact"
+    if scalar in {"-.inf", "-.Inf", "-.INF"}:
+        return "-.inf", "exact"
+    if scalar in {".nan", ".NaN", ".NAN"}:
+        return ".nan", "exact"
+    if not _RUST_FLOAT_RE.fullmatch(unpositive):
+        return None, "none"
+    number = float(unpositive)
+    if number != number or abs(number) == float("inf"):
+        return None, "none"
+    text = repr(number)
+    if "e" in text or "E" in text:
+        return None, "raw"
+    return text, "exact"
+
+
+def _engine_int_text(scalar: str) -> str | None:
+    """serde_yaml `visit_int` for the types a `Value` holds (u64, i64)."""
+    integer = _parse_unsigned_int(scalar, _U64)
+    if integer is None:
+        integer = _parse_negative_int(scalar, _I64)
+    return None if integer is None else str(integer)
+
+
 def _engine_string_like(value: object) -> tuple[str | None, bool]:
     """Return (text the engine reads, whether that text is reproduced exactly).
 
-    A quoted scalar is its text. A plain scalar is decoded as serde_yaml and
-    `deserialize_optional_string_like` decode it (see above). Cases this
-    function cannot reproduce exactly (a float that ryu writes in exponent
-    form, an integer only `u128`/`i128` hold, which the engine rejects, or an
-    explicitly tagged scalar) return the source text with `False`.
+    An untagged quoted scalar is its text. An untagged plain scalar is
+    decoded as serde_yaml and `deserialize_optional_string_like` decode it
+    (see above). An explicit core tag is honoured as serde_yaml honours it:
+    `!!str` keeps the text, `!!bool` takes only true/false forms, `!!int`
+    takes integers (`012` and `1_000` are rejected), `!!float` takes floats
+    and integers (`!!float 012` is 12.0), `!!null` takes only null forms.
+    Where the engine rejects the scalar, or the conversion is not reproduced
+    here (a float that ryu writes in exponent form, an integer only
+    `u128`/`i128` holds, any other tag), the source text is returned with
+    `False`.
     """
-    if not isinstance(value, _PlainScalar):
+    if not isinstance(value, _Scalar):
         if isinstance(value, str):
             return value, True
         return (None, True) if value is None else (str(value), False)
     scalar = str(value)
+    tag = value.tag
+    if tag is not None:
+        if tag == _YAML_TAG + "str":
+            return scalar, True
+        if tag == _YAML_TAG + "bool":
+            if scalar in {"true", "True", "TRUE"}:
+                return "true", True
+            if scalar in {"false", "False", "FALSE"}:
+                return "false", True
+            return scalar, False
+        if tag == _YAML_TAG + "int":
+            integer_text = _engine_int_text(scalar)
+            return (scalar, False) if integer_text is None else (integer_text, True)
+        if tag == _YAML_TAG + "float":
+            float_text, status = _engine_float_text(scalar)
+            return (float_text, True) if status == "exact" else (scalar, False)
+        if tag == _YAML_TAG + "null":
+            if scalar in {"~", "null", "Null", "NULL"} or (
+                value.plain and scalar == ""
+            ):
+                return None, True
+            return scalar, False
+        return scalar, False
+    if not value.plain:
+        return scalar, True
     if scalar in {"", "~", "null", "Null", "NULL"}:
         return None, True
     if scalar in {"true", "True", "TRUE"}:
         return "true", True
     if scalar in {"false", "False", "FALSE"}:
         return "false", True
-    integer = _parse_unsigned_int(scalar, _U64)
-    if integer is None:
-        integer = _parse_negative_int(scalar, _I64)
-    if integer is not None:
-        return str(integer), True
+    integer_text = _engine_int_text(scalar)
+    if integer_text is not None:
+        return integer_text, True
     if (
         _parse_unsigned_int(scalar, _U128) is not None
         or _parse_negative_int(scalar, _I128) is not None
     ):
         return scalar, False
     if not _digits_but_not_number(scalar):
-        unpositive = scalar[1:] if scalar.startswith("+") else scalar
-        if unpositive in {".inf", ".Inf", ".INF"}:
-            return ".inf", True
-        if scalar in {"-.inf", "-.Inf", "-.INF"}:
-            return "-.inf", True
-        if scalar in {".nan", ".NaN", ".NAN"}:
-            return ".nan", True
-        # `+` may lead only once (de.rs parse_f64); `-` leads a negative.
-        if not (scalar.startswith("+") and unpositive[:1] in {"+", "-"}):
-            if _RUST_FLOAT_RE.fullmatch(unpositive):
-                number = float(unpositive)
-                if number == number and abs(number) != float("inf"):
-                    text = repr(number)
-                    if "e" in text or "E" in text:
-                        return scalar, False
-                    return text, True
+        float_text, status = _engine_float_text(scalar)
+        if status == "exact":
+            return float_text, True
+        if status == "raw":
+            return scalar, False
     return scalar, True
 
 
 def _lexical(value: object) -> object:
     """Plain Python values for dumping (lexical text of every scalar)."""
-    if isinstance(value, _PlainScalar):
+    if isinstance(value, _Scalar):
         return str(value)
     if isinstance(value, dict):
         return {_lexical(k): _lexical(v) for k, v in value.items()}
