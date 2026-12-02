@@ -834,7 +834,7 @@ def _run_git(repo: Path, *args: str, author: str = "x") -> str:
 
 
 def _commit_findings(repo: Path, entries: list, author: str, message: str) -> str:
-    path = repo / "data" / "us" / "findings.yaml"
+    path = repo / of.FINDINGS_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump({"findings": entries}, sort_keys=False))
     _run_git(repo, "add", "-A", author=author)
