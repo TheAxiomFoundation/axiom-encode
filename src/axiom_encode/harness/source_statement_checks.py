@@ -288,6 +288,48 @@ class FormulaParts:
     #: it sits in (its ancestry), so a conditional inside a table index is
     #: known to be one.
     ancestry: tuple[tuple[str, ...], ...] = ()
+    #: For each leaf expression, the placeholders of the conditionals it
+    #: sits in.
+    expression_ancestry: tuple[tuple[str, ...], ...] = ()
+    #: For each branch, its own placeholder when it is embedded in a larger
+    #: expression, else ``None``.
+    own_placeholder: tuple[str | None, ...] = ()
+
+    def _subscript_names(self) -> set[str]:
+        return {
+            inner.id
+            for expression in self.expressions
+            for node in ast.walk(expression)
+            if isinstance(node, ast.Subscript)
+            for inner in ast.walk(node.slice)
+            if isinstance(inner, ast.Name) and inner.id.startswith("__axiom_branch_")
+        }
+
+    def direct_index_names(self) -> set[str]:
+        """Placeholders that are the whole index of a subscript."""
+        return {
+            node.slice.id
+            for expression in self.expressions
+            for node in ast.walk(expression)
+            if isinstance(node, ast.Subscript)
+            and isinstance(node.slice, ast.Name)
+            and node.slice.id.startswith("__axiom_branch_")
+        }
+
+    def in_subscript_above(self, branch_index: int) -> bool:
+        """Whether a conditional enclosing branch ``branch_index`` sits in a
+        table index (so the branch is deeper than the index itself)."""
+        names = set(self.ancestry[branch_index][:-1]) if self.ancestry else set()
+        return bool(names & self._subscript_names())
+
+    def expression_in_subscript(self, expression_index: int) -> bool:
+        """Whether leaf expression ``expression_index`` sits in a table index."""
+        names = (
+            set(self.expression_ancestry[expression_index])
+            if self.expression_ancestry
+            else set()
+        )
+        return bool(names & self._subscript_names())
 
     def in_subscript(self, branch_index: int) -> bool:
         """Whether branch ``branch_index`` sits inside a subscript index."""
@@ -318,11 +360,27 @@ def formula_parts(formula: str) -> FormulaParts:
     branches: list[Any] = []
     placeholders: dict[str, str] = {}
     ancestry: list[tuple[str, ...]] = []
+    expression_ancestry: list[tuple[str, ...]] = []
+    own_placeholder: list[str | None] = []
     parsed = _collect_formula_parts(
-        formula, expressions, branches, placeholders, ancestry, (), depth=0
+        formula,
+        expressions,
+        branches,
+        placeholders,
+        ancestry,
+        (),
+        depth=0,
+        expression_ancestry=expression_ancestry,
+        own_placeholder=own_placeholder,
     )
     return FormulaParts(
-        tuple(expressions), tuple(branches), parsed, placeholders, tuple(ancestry)
+        tuple(expressions),
+        tuple(branches),
+        parsed,
+        placeholders,
+        tuple(ancestry),
+        tuple(expression_ancestry),
+        tuple(own_placeholder),
     )
 
 
@@ -335,6 +393,8 @@ def _collect_formula_parts(
     inherited: tuple[str, ...],
     *,
     depth: int,
+    expression_ancestry: list[tuple[str, ...]] | None = None,
+    own_placeholder: list[str | None] | None = None,
 ) -> bool:
     if depth > _MAX_FORMULA_DEPTH:
         return False
@@ -347,16 +407,23 @@ def _collect_formula_parts(
         if expression is None:
             return False
         expressions.append(expression)
+        if expression_ancestry is not None:
+            expression_ancestry.append(inherited)
         return True
     branches.append(node)
     own = inherited
     ancestry.append(own)
+    slot = len(branches) - 1
+    if own_placeholder is not None:
+        own_placeholder.append(None)
     ok = True
     if not sc._formula_branch_spans_expression(stripped, node):
         placeholder = _BRANCH_PLACEHOLDER.format(len(placeholders))
         placeholders[placeholder] = stripped[node.start : node.end].strip()
         own = (*inherited, placeholder)
-        ancestry[-1] = own
+        ancestry[slot] = own
+        if own_placeholder is not None:
+            own_placeholder[slot] = placeholder
         outer = stripped[: node.start] + placeholder + stripped[node.end :]
         ok = _collect_formula_parts(
             outer,
@@ -366,6 +433,8 @@ def _collect_formula_parts(
             ancestry,
             inherited,
             depth=depth + 1,
+            expression_ancestry=expression_ancestry,
+            own_placeholder=own_placeholder,
         )
     for part in (*node.selectors, *node.choices):
         ok = (
@@ -377,6 +446,8 @@ def _collect_formula_parts(
                 ancestry,
                 own,
                 depth=depth + 1,
+                expression_ancestry=expression_ancestry,
+                own_placeholder=own_placeholder,
             )
             and ok
         )
@@ -473,6 +544,9 @@ class Construct:
     bound: float | None = None
     #: Words of the operands (for the relevance of a default's condition).
     condition_text: str = ""
+    #: The node it comes from: ``e<expression>:<ast.walk position>`` or
+    #: ``b<branch>``. One node yields at most one construct.
+    origin: str = dataclasses.field(default="", compare=False)
 
 
 @dataclass(frozen=True)
@@ -557,42 +631,6 @@ def _negated(value: ast.AST) -> ast.AST | None:
     return None
 
 
-def _is_absolute_value(bound: _Bound) -> bool:
-    """``max(X, -X)`` / ``max(X, 0 - X)``: an absolute value, not a bound."""
-    return _absolute_value_operand(bound) is not None
-
-
-def _absolute_value_operand(bound: _Bound) -> ast.AST | None:
-    if bound.function != "max" or len(bound.operands) != 2:
-        return None
-    first, second = bound.operands
-    for inner, other in ((_negated(second), first), (_negated(first), second)):
-        if _same(inner, other):
-            return other
-    return None
-
-
-def _halved_absolute_floor(node: ast.AST) -> bool:
-    """``(X + max(X, -X)) / 2`` (or ``* 0.5``) is ``max(0, X)``."""
-    if not isinstance(node, ast.BinOp):
-        return False
-    if isinstance(node.op, ast.Div) and _literal_number(node.right) == 2:
-        total = node.left
-    elif isinstance(node.op, ast.Mult) and _literal_number(node.right) == 0.5:
-        total = node.left
-    elif isinstance(node.op, ast.Mult) and _literal_number(node.left) == 0.5:
-        total = node.right
-    else:
-        return False
-    if not (isinstance(total, ast.BinOp) and isinstance(total.op, ast.Add)):
-        return False
-    for call, other in ((total.left, total.right), (total.right, total.left)):
-        bound = _clamp_call(call)
-        if bound is not None and _same(_absolute_value_operand(bound), other):
-            return True
-    return False
-
-
 def _numeric_operands(
     bound: _Bound, constants: Mapping[str, float]
 ) -> tuple[list[float], bool]:
@@ -628,174 +666,180 @@ def _classify(bound: _Bound, constants: Mapping[str, float]) -> Construct:
 _COMPARISONS: Final = {ast.Lt: "lt", ast.LtE: "lt", ast.Gt: "gt", ast.GtE: "gt"}
 
 
-def _branch_pairs(node: Any) -> tuple[list[tuple[str, str]], str | None]:
-    """``(condition, value)`` pairs and the final value of a conditional.
-
-    An ``elif`` chain and a nested ``else: if ...`` are flattened, so the
-    final value is the one the chain falls through to. A ``match`` on a
-    comparison with ``true``/``false`` arms is read as the same ``if``. Other
-    matches have no pairs.
-    """
-    if node.kind == "if":
-        if len(node.choices) != len(node.selectors) + 1:
-            return [], None
-        pairs = list(zip(node.selectors, node.choices[:-1]))
-        final = node.choices[-1].strip()
-    elif node.kind == "match":
-        patterns = [pattern.strip() for pattern in node.patterns]
-        if (
-            len(patterns) != 2
-            or patterns[-1] != "_"
-            or patterns[0]
-            not in {
-                "true",
-                "false",
-            }
-        ):
-            return [], None
-        if patterns[0] == "true":
-            pairs = [(node.selectors[0], node.choices[0])]
-            final = node.choices[1].strip()
-        else:
-            pairs = [(node.selectors[0], node.choices[1])]
-            final = node.choices[0].strip()
-    else:
-        return [], None
-    for _ in range(_MAX_FORMULA_DEPTH):
-        inner = sc._first_formula_branch_node(final)
-        if inner is None or not sc._formula_branch_spans_expression(final, inner):
-            break
-        _inner_pairs, inner_final = _branch_pairs(inner)
-        if inner_final is None:
-            break
-        final = inner_final
-    return pairs, final
-
-
-#: Kind of a conditional that compares two values and returns one of them in
-#: a way no rule here classifies (``if x > 8: 8 else: x + 1``): reported as
-#: a form the check does not recognize, never as a wrong class.
+#: Kind of a bound-like expression this check does not classify: reported
+#: once with the marker FORM NOT RECOGNIZED, never with a class and never
+#: passed silently.
 CONSTRUCT_FORM_NOT_RECOGNIZED: Final = "bound-form-not-recognized"
 
 
-def _conditional_bounds(node: Any) -> tuple[list[_Bound], list[str]]:
-    """Bounds written as conditionals, and pairs whose form is unknown.
+def _elementary_bound(node: Any) -> _Bound | None:
+    """The bound of a conditional that is, as a whole, ``if a OP b: x else: y``
+    with one comparison and arms that are exactly its two operands (after
+    elementary folds). ``if a < b: a else: b`` is ``min(a, b)``. Nothing else
+    (no ``elif``, no nested ``else: if``, no ``match``) is a bound."""
+    if node.kind != "if" or len(node.selectors) != 1 or len(node.choices) != 2:
+        return None
+    test = sc._parse_formula_expression(node.selectors[0])
+    then, other = (sc._parse_formula_expression(choice) for choice in node.choices)
+    if (
+        not isinstance(test, ast.Compare)
+        or len(test.ops) != 1
+        or type(test.ops[0]) not in _COMPARISONS
+        or then is None
+        or other is None
+    ):
+        return None
+    left, right = test.left, test.comparators[0]
+    if _same(left, right):
+        return None
+    if _same(then, left) and _same(other, right):
+        takes_left = True
+    elif _same(then, right) and _same(other, left):
+        takes_left = False
+    else:
+        return None
+    smaller = (_COMPARISONS[type(test.ops[0])] == "lt") == takes_left
+    return _Bound(
+        "min" if smaller else "max",
+        (_normalize(left), _normalize(right)),  # type: ignore[arg-type]
+        f"if {node.selectors[0].strip()}: {node.choices[0].strip()} else: "
+        + node.choices[1].strip(),
+    )
 
-    ``if a < b: a else: b`` is ``min(a, b)``; ``if a > b: a else: b`` is
-    ``max(a, b)``; the same holds for each pair of an ``elif`` chain (or a
-    nested ``else: if``) against the value the chain falls through to, and
-    for a ``match`` on the comparison. Operands and values are compared
-    after elementary folds, so ``if x < 0: 0 * x else: x`` is
-    ``max(x, 0)``. A pair whose value is one side of its comparison while
-    the fall-through value is not the other side is returned as text, to be
-    reported as a form not recognized.
-    """
-    pairs, final = _branch_pairs(node)
-    bounds: list[_Bound] = []
-    unknown: list[str] = []
-    other = sc._parse_formula_expression(final) if final is not None else None
-    for selector, choice in pairs:
-        test = sc._parse_formula_expression(selector)
-        then = sc._parse_formula_expression(choice)
-        if (
-            not isinstance(test, ast.Compare)
-            or len(test.ops) != 1
-            or type(test.ops[0]) not in _COMPARISONS
-            or then is None
-            or other is None
-        ):
-            continue
-        left, right = test.left, test.comparators[0]
-        if _same(left, right):
-            continue
-        if _same(then, left) and _same(other, right):
-            takes_left = True
-        elif _same(then, right) and _same(other, left):
-            takes_left = False
-        else:
-            if _same(then, left) or _same(then, right):
-                unknown.append(f"if {selector.strip()}: {choice.strip()} else: {final}")
-            continue
-        smaller = (_COMPARISONS[type(test.ops[0])] == "lt") == takes_left
-        bounds.append(
-            _Bound(
-                "min" if smaller else "max",
-                (_normalize(left), _normalize(right)),  # type: ignore[arg-type]
-                f"if {selector.strip()}: {choice.strip()} else: {final}",
-            )
+
+def _branch_text(node: Any) -> str:
+    if node.kind == "match":
+        arms = "; ".join(
+            f"{pattern.strip()} => {choice.strip()}"
+            for pattern, choice in zip(node.patterns, node.choices)
         )
-    return bounds, unknown
+        return f"match {node.selectors[0].strip()}: {arms}"
+    text = ""
+    for index, (selector, choice) in enumerate(zip(node.selectors, node.choices)):
+        text += (
+            f"{'if' if index == 0 else ' elif'} {selector.strip()}: {choice.strip()}"
+        )
+    if len(node.choices) > len(node.selectors):
+        text += f" else: {node.choices[-1].strip()}"
+    return text
 
 
-def _conditional_bound(node: Any) -> _Bound | None:
-    """The single bound of a two-way conditional, if it is one."""
-    bounds, _ = _conditional_bounds(node)
-    return bounds[0] if len(bounds) == 1 else None
+def _bound_like(node: Any) -> bool:
+    """A conditional that returns a side of one of its own comparisons (or a
+    match whose subject is a comparison): it may be a bound written in a
+    form this check does not classify."""
+    if node.kind == "match":
+        subject = sc._parse_formula_expression(node.selectors[0])
+        return isinstance(subject, ast.Compare)
+    sides: list[ast.AST] = []
+    for selector in node.selectors:
+        test = sc._parse_formula_expression(selector)
+        if isinstance(test, ast.Compare) and len(test.ops) == 1:
+            sides += [test.left, test.comparators[0]]
+    if not sides:
+        return False
+    for choice in node.choices:
+        value = sc._parse_formula_expression(choice)
+        if value is not None and any(_same(value, side) for side in sides):
+            return True
+    return False
+
+
+def _is_abs_form(bound: _Bound) -> bool:
+    """``max``/``min`` of an operand and its negation (an absolute value)."""
+    operands = bound.operands
+    return any(
+        _same(_negated(first), second)
+        for first in operands
+        for second in operands
+        if first is not second
+    )
+
+
+def _index_construct(bound: _Bound, values: Mapping[str, float]) -> Construct:
+    numbers, _ = _numeric_operands(bound, values)
+    effective = (
+        (min(numbers) if bound.function == "min" else max(numbers)) if numbers else None
+    )
+    kind = CONSTRUCT_INDEX_UPPER if bound.function == "min" else CONSTRUCT_INDEX_LOWER
+    return Construct(kind, bound.text, effective)
 
 
 def floor_constructs(
     parts: FormulaParts, constants: Mapping[str, float] | Iterable[str]
 ) -> tuple[Construct, ...]:
-    """Each bound of the formula, classified, one per occurrence.
+    """Each bound of the formula, classified; at most one per node.
 
-    ``constants`` maps a same-module parameter to its literal value (NaN when
-    unknown; an iterable of names is read as parameters of unknown value).
-    Each ``min``/``max`` inside a subscript index is an index clamp of its
-    own direction; ``max(X, -X)`` alone is an absolute value and no
-    construct, but ``(X + max(X, -X)) / 2`` is a zero floor.
+    Recognized: a ``min``/``max`` call; a conditional that is, as a whole,
+    an elementary two-arm bound; and, as an index clamp, a ``min``/``max``
+    call or an elementary conditional that is the whole table index.
+    Not recognized, reported once as FORM NOT RECOGNIZED: a bound-like call
+    or conditional anywhere else in a table index; any other conditional
+    that returns a side of its own comparison; a ``max``/``min`` of an
+    operand and its negation.
     """
     values = _constant_values(constants)
     found: list[Construct] = []
-    for expression in parts.expressions:
-        index_calls: set[int] = set()
+    direct = parts.direct_index_names()
+    for expression_index, expression in enumerate(parts.expressions):
+        in_index = parts.expression_in_subscript(expression_index)
+        handled: set[int] = set()
+        position = {id(n): i for i, n in enumerate(ast.walk(expression))}
+
+        def at(construct: Construct, node: ast.AST) -> Construct:
+            return dataclasses.replace(
+                construct, origin=f"e{expression_index}:{position[id(node)]}"
+            )
+
         for node in ast.walk(expression):
             if not isinstance(node, ast.Subscript):
                 continue
+            direct_call = _clamp_call(node.slice)
+            if direct_call is not None and not _is_abs_form(direct_call):
+                # Only the whole index is an index clamp; any bound-like call
+                # deeper in it is reported below as not recognized.
+                found.append(at(_index_construct(direct_call, values), node.slice))
+                handled.add(id(node.slice))
             for inner in ast.walk(node.slice):
-                bound = _clamp_call(inner)
-                if bound is None or id(inner) in index_calls:
+                if id(inner) in handled or _clamp_call(inner) is None:
                     continue
-                index_calls.add(id(inner))
-                numbers, _ = _numeric_operands(bound, values)
-                effective = (
-                    (min(numbers) if bound.function == "min" else max(numbers))
-                    if numbers
-                    else None
+                found.append(
+                    at(
+                        Construct(CONSTRUCT_FORM_NOT_RECOGNIZED, ast.unparse(inner)),
+                        inner,
+                    )
                 )
-                kind = (
-                    CONSTRUCT_INDEX_UPPER
-                    if bound.function == "min"
-                    else CONSTRUCT_INDEX_LOWER
+                handled.update(
+                    id(deeper) for deeper in ast.walk(inner) if _clamp_call(deeper)
                 )
-                found.append(Construct(kind, bound.text, effective))
         for node in ast.walk(expression):
-            if _halved_absolute_floor(node):
-                found.append(Construct(CONSTRUCT_ZERO_FLOOR, ast.unparse(node)))
-                continue
             bound = _clamp_call(node)
-            if bound is None or id(node) in index_calls or _is_absolute_value(bound):
+            if bound is None or id(node) in handled:
                 continue
-            found.append(_classify(bound, values))
+            if in_index or _is_abs_form(bound):
+                found.append(
+                    at(Construct(CONSTRUCT_FORM_NOT_RECOGNIZED, bound.text), node)
+                )
+                handled.update(
+                    id(inner) for inner in ast.walk(node) if _clamp_call(inner)
+                )
+                continue
+            found.append(at(_classify(bound, values), node))
     for index, node in enumerate(parts.branches):
-        bounds, unknown = _conditional_bounds(node)
-        indexed = parts.in_subscript(index)
-        for bound in bounds:
-            if indexed:
-                numbers, _ = _numeric_operands(bound, values)
-                effective = (
-                    (min(numbers) if bound.function == "min" else max(numbers))
-                    if numbers
-                    else None
-                )
-                kind = (
-                    CONSTRUCT_INDEX_UPPER
-                    if bound.function == "min"
-                    else CONSTRUCT_INDEX_LOWER
-                )
-                found.append(Construct(kind, bound.text, effective))
-            else:
-                found.append(_classify(bound, values))
-        found.extend(Construct(CONSTRUCT_FORM_NOT_RECOGNIZED, text) for text in unknown)
+        bound = _elementary_bound(node)
+        mine = parts.own_placeholder[index] if parts.own_placeholder else None
+        is_direct_index = (
+            mine is not None and mine in direct and not parts.in_subscript_above(index)
+        )
+        if bound is not None and is_direct_index:
+            construct = _index_construct(bound, values)
+        elif bound is not None and not parts.in_subscript(index):
+            construct = _classify(bound, values)
+        elif bound is not None or _bound_like(node):
+            construct = Construct(CONSTRUCT_FORM_NOT_RECOGNIZED, _branch_text(node))
+        else:
+            continue
+        found.append(dataclasses.replace(construct, origin=f"b{index}"))
     # Report the formula's own text, never a placeholder of an embedded
     # conditional.
     return tuple(
@@ -823,8 +867,8 @@ def default_constructs(
     values = constants or {}
     found: list[Construct] = []
     for node in parts.branches:
-        if _conditional_bounds(node)[0]:
-            continue  # an elementary bound, read by check 2
+        if _elementary_bound(node) is not None:
+            continue  # a whole elementary bound, read by check 2
         if node.kind == "if":
             if len(node.choices) != len(node.selectors) + 1:
                 continue

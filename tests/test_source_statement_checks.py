@@ -356,7 +356,7 @@ PARAM = {
         ("min(a, b)", LESSER, "lesser-of", False),
         ("min(a, b)", NOT_EXCEED, "lesser-of", True),  # a cap of $500, not of b
         ("max(a, b)", LESSER, "greater-of", True),
-        ("table[max(min(n, 8), 1)]", NET, "index-upper-clamp", True),
+        ("table[max(min(n, 8), 1)]", NET, "bound-form-not-recognized", True),
         ("table[min(n, 8)]", OR_MORE, "index-upper-clamp", False),
         ("table[max(min(n, 8), 1)]", OR_MORE, "index-lower-clamp", True),
         ("if c: max(0, a - b) else: d", NET, "zero-floor", True),
@@ -383,8 +383,6 @@ def test_floor_constructs_table(formula, excerpt, construct, flagged):
     [
         "a + b",
         "floor(a * 0.2)",
-        "max(a, -a)",
-        "max(a, 0 - a)",
         "max(a)",
         "if c: a else: b",
     ],
@@ -393,10 +391,10 @@ def test_not_a_floor_construct(formula):
     assert FLOOR not in _checks(_module(formula, [_atom(STATED)]))
 
 
-def test_index_clamp_counts_once():
+def test_only_the_whole_index_is_an_index_clamp():
     parts = S.formula_parts("table[max(min(n, 8), 1)]")
-    kinds = sorted(c.kind for c in S.floor_constructs(parts, frozenset()))
-    assert kinds == ["index-lower-clamp", "index-upper-clamp"]
+    kinds = [c.kind for c in S.floor_constructs(parts, frozenset())]
+    assert kinds == ["index-lower-clamp", "bound-form-not-recognized"]
 
 
 def test_a_stating_phrase_in_a_non_verbatim_excerpt_does_not_count():
@@ -1247,11 +1245,13 @@ def test_a_nested_condition_keeps_its_words_for_the_default():
 
 
 # --------------------------------------------------------------------------
-# Equivalence matrix: every syntactic form of one construct gets the same
-# class and the same pass/flag result for the same quote.
+# Recognized and not-recognized forms. Every recognized form of one
+# construct gets the same class and the same verdict for the same quote;
+# every not-recognized form gets exactly one FORM NOT RECOGNIZED finding,
+# never a class and never a silent pass.
 # --------------------------------------------------------------------------
 
-EQUIVALENT_FORMS = {
+RECOGNIZED_FORMS = {
     "zero-floor": [
         "max(0, x)",
         "max(x, 0)",
@@ -1260,41 +1260,25 @@ EQUIVALENT_FORMS = {
         "if 0 > x: 0 else: x",
         "if x >= 0: x else: 0",
         "if x < 0:\n  0\nelse:\n  x",
-        "match x < 0:\n  true => 0\n  _ => x",
-        "match x >= 0:\n  false => 0\n  _ => x",
         "if x < 0: 0 * x else: x",
-        "(x + max(x, -x)) / 2",
     ],
     "constant-cap": [
         "min(x, 500)",
         "min(500, x)",
         "if x > 500: 500 else: x",
         "if x <= 500: x else: 500",
-        "match x > 500:\n  true => 500\n  _ => x",
     ],
     "constant-floor": [
         "max(x, 500)",
         "if x < 500: 500 else: x",
         "if x >= 500: x else: 500",
-        "match x < 500:\n  true => 500\n  _ => x",
     ],
-    "lesser-of": [
-        "min(a, b)",
-        "if a < b: a else: b",
-        "if a > b: b else: a",
-        "match a < b:\n  true => a\n  _ => b",
-    ],
-    "greater-of": [
-        "max(a, b)",
-        "if a > b: a else: b",
-        "if a < b: b else: a",
-        "match a > b:\n  true => a\n  _ => b",
-    ],
+    "lesser-of": ["min(a, b)", "if a < b: a else: b", "if a > b: b else: a"],
+    "greater-of": ["max(a, b)", "if a > b: a else: b", "if a < b: b else: a"],
     "index-upper-clamp": [
         "table[min(n, 8)]",
         "table[(if n > 8: 8 else: n)]",
         "table[(if n <= 8: n else: 8)]",
-        "table[(match n > 8:\n  true => 8\n  _ => n)]",
     ],
     "index-lower-clamp": [
         "table[max(n, 1)]",
@@ -1310,6 +1294,32 @@ EQUIVALENT_FORMS = {
         "match eligible:\n  true => amount\n  _ => 0",
     ],
 }
+#: Forms of a bound the check does not classify; each must yield exactly one
+#: FORM NOT RECOGNIZED finding (and the default check still runs).
+NOT_RECOGNIZED_FORMS = [
+    # Review r8 item 1: a bound arm in a mixed chain (its default is examined).
+    "if x > 0: x elif eligible: amount else: 0",
+    "if x > 0: x else: if eligible: amount else: 0",
+    # Review r8 item 2: a call or conditional deeper inside a table index.
+    "table[(if eligible: min(n, 8) else: n)]",
+    "table[(if eligible: (if n > 8: 8 else: n) else: n)]",
+    "table[min(n, 8) + 1]",
+    "table[(if n > 8: 8 else: n) + 1]",
+    "outer[(if eligible: inner[(if n > 8: 8 else: n)] else: m)]",
+    # Review r8 item 3: arithmetic identities with an absolute value.
+    "(x + max(x, -x)) / 2",
+    "table[(x + max(x, -x)) / 2]",
+    "max(x, -x)",
+    "max(x, 0 - x)",
+    "table[max(x, -x)]",
+    # Chains, matches on comparisons, other one-sided returns.
+    "if n > 8:\n  8\nelif n < 1:\n  1\nelse:\n  n",
+    "match x < 0:\n  true => 0\n  _ => x",
+    "if x > 8: 8 else: x + 1",
+    "if x < 0: 0 else: y",
+]
+#: Mixed chains whose default is still a default (review r8 item 1).
+_MIXED_CHAINS_WITH_DEFAULT = NOT_RECOGNIZED_FORMS[:2]
 STATING_QUOTES = {
     "zero-floor": "The allowance is the excess, if any, of the income over the costs.",
     "constant-cap": "The allowance shall not exceed $500.",
@@ -1326,7 +1336,10 @@ _DEFAULT_KINDS = {"else-default", "match-default"}
 
 def _kinds(formula):
     parts = S.formula_parts(formula)
-    kinds = [c.kind for c in S.floor_constructs(parts, {})]
+    floors = S.floor_constructs(parts, {})
+    origins = [c.origin for c in floors]
+    assert len(origins) == len(set(origins)), formula  # one node, one finding
+    kinds = [c.kind for c in floors]
     kinds += [
         "zero-default" if c.kind in _DEFAULT_KINDS else c.kind
         for c in S.default_constructs(parts)
@@ -1339,48 +1352,49 @@ def _flags(formula, quote):
     return sorted(set(_checks(payload, _texts_with(quote))) - {EXCERPT})
 
 
-@pytest.mark.parametrize("kind", sorted(EQUIVALENT_FORMS))
-def test_every_form_of_a_construct_gets_the_same_class(kind):
-    for formula in EQUIVALENT_FORMS[kind]:
+@pytest.mark.parametrize("kind", sorted(RECOGNIZED_FORMS))
+def test_every_recognized_form_gets_the_same_class(kind):
+    for formula in RECOGNIZED_FORMS[kind]:
         assert _kinds(formula) == [kind], formula
-        assert _kinds(f"y + ({formula})") == [kind], formula  # inside arithmetic
+        if not kind.startswith("index-"):
+            assert _kinds(f"y + ({formula})") == [kind], formula
 
 
-@pytest.mark.parametrize("kind", sorted(EQUIVALENT_FORMS))
-def test_every_form_of_a_construct_gets_the_same_verdict_for_one_quote(kind):
+@pytest.mark.parametrize("kind", sorted(RECOGNIZED_FORMS))
+def test_every_recognized_form_gets_the_same_verdict_for_one_quote(kind):
     check = DEFAULT if kind == "zero-default" else FLOOR
-    for formula in EQUIVALENT_FORMS[kind]:
+    for formula in RECOGNIZED_FORMS[kind]:
         assert _flags(formula, STATING_QUOTES[kind]) == [], formula
         assert _flags(formula, NEUTRAL_QUOTE) == [check], formula
 
 
-def test_a_clamp_chain_equals_nested_min_and_max():
-    expected = sorted(_kinds("max(min(n, 8), 1)"))
-    assert expected == ["constant-cap", "constant-floor"]
-    for formula in (
-        "if n > 8: 8 else: if n < 1: 1 else: n",
-        "if n > 8:\n  8\nelif n < 1:\n  1\nelse:\n  n",
-    ):
-        assert sorted(_kinds(formula)) == expected, formula
-    assert sorted(_kinds("table[max(min(n, 8), 1)]")) == sorted(
-        _kinds("table[(if n > 8: 8 else: if n < 1: 1 else: n)]")
-    )
+@pytest.mark.parametrize("formula", NOT_RECOGNIZED_FORMS)
+def test_every_not_recognized_form_is_marked_once_and_never_passes(formula):
+    floors = [kind for kind in _kinds(formula) if kind != "zero-default"]
+    marked = [kind for kind in floors if kind == "bound-form-not-recognized"]
+    assert len(marked) == 1, (formula, floors)
+    # The marker is reported even with a quote that would state a bound.
+    for quote in (NEUTRAL_QUOTE, STATING_QUOTES["zero-floor"]):
+        findings = [
+            str(i)
+            for i in _issues(_module(formula, [_atom(quote)]), _texts_with(quote))
+            if i.check == FLOOR and "FORM NOT RECOGNIZED" in str(i)
+        ]
+        assert len(findings) == 1, (formula, quote)
+
+
+@pytest.mark.parametrize("formula", _MIXED_CHAINS_WITH_DEFAULT)
+def test_a_mixed_chain_keeps_its_default(formula):
+    quote = STATING_QUOTES["zero-floor"]
+    assert DEFAULT in _checks(_module(formula, [_atom(quote)]), _texts_with(quote))
 
 
 @pytest.mark.parametrize(
     "formula",
-    [
-        "if x > 8: 8 else: x + 1",
-        "if x < 0: 0 else: y",
-        "match x > 8:\n  true => 8\n  _ => y",
-    ],
+    [f for forms in RECOGNIZED_FORMS.values() for f in forms] + NOT_RECOGNIZED_FORMS,
 )
-def test_an_unrecognized_bound_form_is_marked_not_misclassified(formula):
-    assert _kinds(formula) == ["bound-form-not-recognized"]
-    (finding,) = [
-        i for i in _issues(_module(formula, [_atom(STATED)])) if i.check == FLOOR
-    ]
-    assert "FORM NOT RECOGNIZED" in str(finding)
+def test_no_node_contributes_two_floor_findings(formula):
+    _kinds(formula)  # asserts unique origins
 
 
 def test_a_match_default_reads_its_patterns_like_an_if():
