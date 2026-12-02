@@ -57,6 +57,7 @@ import ast
 import dataclasses
 import json
 import re
+import time
 import unicodedata
 from dataclasses import dataclass
 from fractions import Fraction
@@ -200,6 +201,21 @@ _CHECK_MODE_NAMES: Final = {
 }
 
 
+#: Wall-time budget for the three checks on one module.
+MAX_CHECK_SECONDS: Final = 10.0
+
+
+class SourceStatementTimeout(Exception):
+    """The checks exceeded :data:`MAX_CHECK_SECONDS` on a module; carries the
+    findings of the rules checked so far (report only, never a hang)."""
+
+    def __init__(self, issues: list[Any], checked: int, total: int) -> None:
+        super().__init__(f"check-timeout after {checked} of {total} rules")
+        self.issues = issues
+        self.checked = checked
+        self.total = total
+
+
 def check_mode(check_id: str) -> str:
     """The current mode of one of the three checks.
 
@@ -271,98 +287,38 @@ def rule_is_derived(rule: Mapping[str, Any]) -> bool:
 # --------------------------------------------------------------------------
 
 _MAX_FORMULA_DEPTH: Final = 32
-_BRANCH_PLACEHOLDER: Final = "__axiom_branch_{}__"
+#: Placeholders stand for an embedded conditional while the text around it
+#: is parsed. Each formula gets a prefix proven absent from its own text,
+#: so a formula that itself uses such a name cannot collide with one.
+INTERNAL_PREFIX: Final = "__axiom_"
+
+
+def placeholder_prefix(formula: str, stem: str) -> str:
+    """``__axiom_<stem>_`` extended until it does not occur in ``formula``."""
+    prefix = f"{INTERNAL_PREFIX}{stem}_"
+    while prefix in formula:
+        prefix += "x_"
+    return prefix
 
 
 @dataclass(frozen=True)
 class FormulaParts:
-    """The leaf expressions and the conditionals of one formula."""
+    """The leaf expressions and the conditionals of one formula (used by the
+    default check; the bound check reads :func:`formula_tree`)."""
 
     expressions: tuple[ast.expr, ...]
     branches: tuple[Any, ...]  # source_completeness._FormulaBranchNode
     parsed: bool
-    #: Each placeholder that stands for an embedded conditional in an outer
-    #: expression, with that conditional's original text.
+    #: Each placeholder that stands for an embedded conditional, with that
+    #: conditional's original text.
     placeholders: Mapping[str, str] = dataclasses.field(default_factory=dict)
-    #: For each branch, the placeholders of itself and of the conditionals
-    #: it sits in (its ancestry), so a conditional inside a table index is
-    #: known to be one.
-    ancestry: tuple[tuple[str, ...], ...] = ()
-    #: For each leaf expression, the placeholders of the conditionals it
-    #: sits in.
-    expression_ancestry: tuple[tuple[str, ...], ...] = ()
-    #: For each branch, its own placeholder when it is embedded in a larger
-    #: expression, else ``None``.
-    own_placeholder: tuple[str | None, ...] = ()
     #: The formula text these parts were read from.
     source: str = ""
-
-    def _subscript_names(self) -> set[str]:
-        return {
-            inner.id
-            for expression in self.expressions
-            for node in ast.walk(expression)
-            if isinstance(node, ast.Subscript)
-            for inner in ast.walk(node.slice)
-            if isinstance(inner, ast.Name) and inner.id.startswith("__axiom_branch_")
-        }
-
-    def direct_index_names(self) -> set[str]:
-        """Placeholders that are the whole index of a subscript that is not
-        itself inside the index of another subscript."""
-        names: set[str] = set()
-        for expression in self.expressions:
-            nested: set[int] = set()
-            for node in ast.walk(expression):
-                if isinstance(node, ast.Subscript):
-                    nested.update(
-                        id(inner)
-                        for inner in ast.walk(node.slice)
-                        if isinstance(inner, ast.Subscript)
-                    )
-            for node in ast.walk(expression):
-                if (
-                    isinstance(node, ast.Subscript)
-                    and id(node) not in nested
-                    and isinstance(node.slice, ast.Name)
-                    and node.slice.id.startswith("__axiom_branch_")
-                ):
-                    names.add(node.slice.id)
-        return names
-
-    def in_subscript_above(self, branch_index: int) -> bool:
-        """Whether a conditional enclosing branch ``branch_index`` sits in a
-        table index (so the branch is deeper than the index itself)."""
-        names = set(self.ancestry[branch_index][:-1]) if self.ancestry else set()
-        return bool(names & self._subscript_names())
-
-    def expression_in_subscript(self, expression_index: int) -> bool:
-        """Whether leaf expression ``expression_index`` sits in a table index."""
-        names = (
-            set(self.expression_ancestry[expression_index])
-            if self.expression_ancestry
-            else set()
-        )
-        return bool(names & self._subscript_names())
-
-    def in_subscript(self, branch_index: int) -> bool:
-        """Whether branch ``branch_index`` sits inside a subscript index."""
-        names = set(self.ancestry[branch_index]) if self.ancestry else set()
-        if not names:
-            return False
-        for expression in self.expressions:
-            for node in ast.walk(expression):
-                if isinstance(node, ast.Subscript) and any(
-                    isinstance(inner, ast.Name) and inner.id in names
-                    for inner in ast.walk(node.slice)
-                ):
-                    return True
-        return False
 
     def original(self, text: str) -> str:
         """``text`` with each placeholder replaced by its conditional."""
         for _ in range(_MAX_FORMULA_DEPTH):
-            if "__axiom_branch_" not in text:
+            if not any(placeholder in text for placeholder in self.placeholders):
                 break
             for placeholder, branch in self.placeholders.items():
                 text = text.replace(placeholder, f"({branch})")
@@ -373,29 +329,12 @@ def formula_parts(formula: str) -> FormulaParts:
     expressions: list[ast.expr] = []
     branches: list[Any] = []
     placeholders: dict[str, str] = {}
-    ancestry: list[tuple[str, ...]] = []
-    expression_ancestry: list[tuple[str, ...]] = []
-    own_placeholder: list[str | None] = []
+    prefix = placeholder_prefix(formula, "branch")
     parsed = _collect_formula_parts(
-        formula,
-        expressions,
-        branches,
-        placeholders,
-        ancestry,
-        (),
-        depth=0,
-        expression_ancestry=expression_ancestry,
-        own_placeholder=own_placeholder,
+        formula, expressions, branches, placeholders, prefix, depth=0
     )
     return FormulaParts(
-        tuple(expressions),
-        tuple(branches),
-        parsed,
-        placeholders,
-        tuple(ancestry),
-        tuple(expression_ancestry),
-        tuple(own_placeholder),
-        formula,
+        tuple(expressions), tuple(branches), parsed, placeholders, formula
     )
 
 
@@ -404,12 +343,9 @@ def _collect_formula_parts(
     expressions: list[ast.expr],
     branches: list[Any],
     placeholders: dict[str, str],
-    ancestry: list[tuple[str, ...]],
-    inherited: tuple[str, ...],
+    prefix: str,
     *,
     depth: int,
-    expression_ancestry: list[tuple[str, ...]] | None = None,
-    own_placeholder: list[str | None] | None = None,
 ) -> bool:
     if depth > _MAX_FORMULA_DEPTH:
         return False
@@ -422,47 +358,20 @@ def _collect_formula_parts(
         if expression is None:
             return False
         expressions.append(expression)
-        if expression_ancestry is not None:
-            expression_ancestry.append(inherited)
         return True
     branches.append(node)
-    own = inherited
-    ancestry.append(own)
-    slot = len(branches) - 1
-    if own_placeholder is not None:
-        own_placeholder.append(None)
     ok = True
     if not sc._formula_branch_spans_expression(stripped, node):
-        placeholder = _BRANCH_PLACEHOLDER.format(len(placeholders))
+        placeholder = f"{prefix}{len(placeholders)}__"
         placeholders[placeholder] = stripped[node.start : node.end].strip()
-        own = (*inherited, placeholder)
-        ancestry[slot] = own
-        if own_placeholder is not None:
-            own_placeholder[slot] = placeholder
         outer = stripped[: node.start] + placeholder + stripped[node.end :]
         ok = _collect_formula_parts(
-            outer,
-            expressions,
-            branches,
-            placeholders,
-            ancestry,
-            inherited,
-            depth=depth + 1,
-            expression_ancestry=expression_ancestry,
-            own_placeholder=own_placeholder,
+            outer, expressions, branches, placeholders, prefix, depth=depth + 1
         )
     for part in (*node.selectors, *node.choices):
         ok = (
             _collect_formula_parts(
-                part,
-                expressions,
-                branches,
-                placeholders,
-                ancestry,
-                own,
-                depth=depth + 1,
-                expression_ancestry=expression_ancestry,
-                own_placeholder=own_placeholder,
+                part, expressions, branches, placeholders, prefix, depth=depth + 1
             )
             and ok
         )
@@ -514,7 +423,9 @@ def _folds_to_empty_or_false(item: Any, constants: Mapping[str, Any]) -> bool:
     node = _node(item)
     if node is None:
         return False
-    node = fn.fold(node)
+    # Same-module parameters fold as their values: with `z = 0`, `z * x`
+    # and `z / x` are zero.
+    node = fn.fold(node, constants)
     if _number(node, constants) == 0:
         return True
     if isinstance(node, fn.Lit):
@@ -633,12 +544,22 @@ _ORDER_OPS: Final = {"<": "lt", "<=": "lt", ">": "gt", ">=": "gt"}
 # Bound discovery (check 2) runs on this tree only.
 # --------------------------------------------------------------------------
 
-_TREE_PLACEHOLDER: Final = "__axiom_tree_{}__"
+
+def formula_tree(formula: str) -> fn.Node | None:
+    """The whole formula as one tree, or ``None`` when a part does not parse.
+
+    An embedded conditional is parsed on its own; while the text around it
+    is parsed, a placeholder whose prefix is proven absent from the formula
+    stands for it, and the exact placeholder node is then replaced by the
+    conditional's tree. An opaque part (``Other``) that holds a placeholder
+    gets the conditional's original text back.
+    """
+    prefix = placeholder_prefix(formula, "tree")
+    return _tree(formula, prefix, [0], 0)
 
 
-def formula_tree(formula: str, _depth: int = 0) -> fn.Node | None:
-    """The whole formula as one tree, or ``None`` when a part does not parse."""
-    if _depth > _MAX_FORMULA_DEPTH:
+def _tree(formula: str, prefix: str, counter: list[int], depth: int) -> fn.Node | None:
+    if depth > _MAX_FORMULA_DEPTH:
         return None
     text = formula.strip()
     if not text:
@@ -646,20 +567,35 @@ def formula_tree(formula: str, _depth: int = 0) -> fn.Node | None:
     node = sc._first_formula_branch_node(text)
     if node is None:
         return _leaf(text)
-    branch = _branch_tree(node, _depth)
+    branch = _branch_tree(node, prefix, counter, depth)
     if branch is None or sc._formula_branch_spans_expression(text, node):
         return branch
-    placeholder = _TREE_PLACEHOLDER.format(_depth)
-    outer = formula_tree(
-        text[: node.start] + placeholder + text[node.end :], _depth + 1
+    placeholder = f"{prefix}{counter[0]}__"
+    counter[0] += 1
+    original = text[node.start : node.end].strip()
+    outer = _tree(
+        text[: node.start] + placeholder + text[node.end :], prefix, counter, depth + 1
     )
     if outer is None:
         return None
-    return fn.substitute(outer, placeholder, branch)
+    outer = fn.substitute(outer, placeholder, branch)
+    return fn.transform(
+        outer,
+        lambda n: (
+            fn.Other(n.text.replace(placeholder, f"({original})"), n.reason)
+            if isinstance(n, fn.Other) and placeholder in n.text
+            else n
+        ),
+    )
 
 
-def _branch_tree(node: Any, depth: int) -> fn.Node | None:
-    parts = [formula_tree(part, depth + 1) for part in (*node.selectors, *node.choices)]
+def _branch_tree(
+    node: Any, prefix: str, counter: list[int], depth: int
+) -> fn.Node | None:
+    parts = [
+        _tree(part, prefix, counter, depth + 1)
+        for part in (*node.selectors, *node.choices)
+    ]
     if any(part is None for part in parts):
         return None
     selectors = parts[: len(node.selectors)]
@@ -847,6 +783,10 @@ def floor_constructs(
                 bound = None
         else:
             bound = _tree_elementary_bound(node)
+        if bound is not None and any(
+            isinstance(inner, fn.Other) for inner in fn.walk(node)
+        ):
+            bound = None  # an opaque part (unsupported syntax, huge literal)
         if bound is None:
             construct = Construct(CONSTRUCT_FORM_NOT_RECOGNIZED, tree_text(node))
         elif depth:
@@ -1656,9 +1596,12 @@ def find_source_statement_issues(
         if isinstance(rule, Mapping) and rule.get("name")
     }
     issues: list[ValidationIssue] = []
+    started = time.monotonic()
     for index, rule in enumerate(rules):
         if not isinstance(rule, Mapping):
             continue
+        if time.monotonic() - started > MAX_CHECK_SECONDS:
+            raise SourceStatementTimeout(issues, index, len(rules))
         issues.extend(
             _rule_issues(
                 rule,

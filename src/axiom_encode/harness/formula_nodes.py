@@ -97,9 +97,15 @@ class Match:
 
 @dataclass(frozen=True)
 class Other:
-    """Any other expression, compared by its exact source text."""
+    """Any other expression, compared by its exact source text.
+
+    ``reason`` says why it is opaque: ``"unsupported"`` (syntax or an
+    operator this tree does not model) or ``"number-out-of-range"`` (a
+    literal beyond :data:`MAX_LITERAL_DIGITS` / :data:`MAX_EXPONENT`).
+    """
 
     text: str
+    reason: str = "unsupported"
 
 
 Node = Union[
@@ -133,7 +139,44 @@ NODE_TYPES: tuple[type, ...] = (
     Other,
 )
 
-_OPS = {
+_LEXEME = re.compile(
+    r"^(?P<mantissa>[0-9][0-9_]*(?:\.[0-9_]*)?|\.[0-9_]+)"
+    r"(?:[eE](?P<exponent>[+-]?[0-9_]+))?$"
+)
+#: Bounds on a numeric literal, checked on its text before any number is
+#: built, so no literal can make the checks slow or raise.
+MAX_LITERAL_DIGITS = 64
+MAX_EXPONENT = 64
+
+
+def number(lexeme: str) -> Num | Other | None:
+    """An exact number from a numeric literal's text.
+
+    ``None`` when the text is not a literal; an ``Other`` marked
+    ``number-out-of-range`` when it has more than :data:`MAX_LITERAL_DIGITS`
+    digits or an exponent beyond :data:`MAX_EXPONENT`.
+    """
+    text = lexeme.strip()
+    match = _LEXEME.match(text)
+    if match is None:
+        return None
+    digits = sum(character.isdigit() for character in match.group("mantissa"))
+    exponent_text = (match.group("exponent") or "0").replace("_", "")
+    exponent_digits = exponent_text.lstrip("+-")
+    if (
+        digits > MAX_LITERAL_DIGITS
+        or len(exponent_digits) > 4
+        or abs(int(exponent_text)) > MAX_EXPONENT
+    ):
+        return Other(text, "number-out-of-range")
+    try:
+        return Num(Fraction(text.replace("_", "")), text)
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
+_UNARY = {ast.USub: "-", ast.UAdd: "+", ast.Not: "not"}  # ast.Invert: unsupported
+_BINARY = {
     ast.Add: "+",
     ast.Sub: "-",
     ast.Mult: "*",
@@ -141,11 +184,9 @@ _OPS = {
     ast.FloorDiv: "//",
     ast.Mod: "%",
     ast.Pow: "**",
-    ast.USub: "-",
-    ast.UAdd: "+",
-    ast.Not: "not",
-    ast.And: "and",
-    ast.Or: "or",
+}  # shifts, bit operators and matrix multiplication: unsupported
+_BOOLEAN = {ast.And: "and", ast.Or: "or"}
+_COMPARE = {
     ast.Lt: "<",
     ast.LtE: "<=",
     ast.Gt: ">",
@@ -157,56 +198,81 @@ _OPS = {
     ast.Is: "is",
     ast.IsNot: "is not",
 }
-_LEXEME = re.compile(r"^[0-9][0-9_]*(?:\.[0-9_]*)?(?:[eE][+-]?[0-9]+)?$|^\.[0-9_]+$")
 
 
-def number(lexeme: str) -> Num | None:
-    """An exact number from a numeric literal's text."""
-    text = lexeme.strip()
-    if not _LEXEME.match(text):
-        return None
+def _text_of(item: ast.AST, source: str | None) -> str:
+    """The original source text of a subtree (``unparse`` only without it)."""
+    if source:
+        try:
+            segment = ast.get_source_segment(source, item)
+        except (AttributeError, TypeError, ValueError):
+            segment = None
+        if segment:
+            return segment
     try:
-        return Num(Fraction(text.replace("_", "")), text)
-    except (ValueError, ZeroDivisionError):
-        return None
+        return ast.unparse(item)
+    except Exception:  # a malformed node: its type is the only text
+        return type(item).__name__
 
 
 def from_ast(node: ast.AST, source: str | None = None) -> Node:
-    """Convert a Python expression ``ast`` into a node tree.
+    """Convert a Python expression ``ast`` into a node tree; never raises.
 
+    Every supported node type and operator becomes its node; anything else
+    becomes ``Other`` with the original source text of that subtree.
     ``source`` is the text the expression was parsed from (default: the
-    ``_rulespec_source_text`` the formula parser attaches), used to read each
-    numeric literal's exact lexeme.
+    ``_rulespec_source_text`` the formula parser attaches).
     """
     source = (
         source if source is not None else getattr(node, "_rulespec_source_text", None)
     )
 
-    def convert(item: ast.AST) -> Node:
+    def opaque(item: ast.AST) -> Node:
+        return Other(_text_of(item, source))
+
+    def convert(item: Any) -> Node:
+        try:
+            return _convert(item)
+        except (AttributeError, TypeError, ValueError, KeyError, RecursionError):
+            return opaque(item)
+
+    def _convert(item: Any) -> Node:
         if isinstance(item, ast.Constant):
             value = item.value
-            if isinstance(value, (int, float)) and not isinstance(value, bool):
-                lexeme = ast.get_source_segment(source, item) if source else None
-                exact = number(lexeme) if lexeme else None
-                return exact or Num(Fraction(repr(value)), repr(value))
-            return Lit(value)
+            if isinstance(value, bool) or value is None or isinstance(value, str):
+                return Lit(value)
+            if isinstance(value, int | float):
+                lexeme = _text_of(item, source)
+                exact = number(lexeme)
+                if exact is not None:
+                    return exact
+                return number(repr(value)) or opaque(item)
+            return opaque(item)
         if isinstance(item, ast.Name):
             if item.id in ("true", "false"):
                 return Lit(item.id == "true")
             return Name(item.id)
-        if isinstance(item, ast.UnaryOp):
-            return Unary(_OPS[type(item.op)], convert(item.operand))
-        if isinstance(item, ast.BinOp):
-            return Bin(_OPS[type(item.op)], convert(item.left), convert(item.right))
-        if isinstance(item, ast.BoolOp):
-            return BoolOp(_OPS[type(item.op)], tuple(convert(v) for v in item.values))
-        if isinstance(item, ast.Compare):
+        if isinstance(item, ast.UnaryOp) and type(item.op) in _UNARY:
+            return Unary(_UNARY[type(item.op)], convert(item.operand))
+        if isinstance(item, ast.BinOp) and type(item.op) in _BINARY:
+            return Bin(_BINARY[type(item.op)], convert(item.left), convert(item.right))
+        if isinstance(item, ast.BoolOp) and type(item.op) in _BOOLEAN:
+            return BoolOp(
+                _BOOLEAN[type(item.op)], tuple(convert(v) for v in item.values)
+            )
+        if isinstance(item, ast.Compare) and all(
+            type(op) in _COMPARE for op in item.ops
+        ):
             return Compare(
                 convert(item.left),
-                tuple(_OPS[type(op)] for op in item.ops),
+                tuple(_COMPARE[type(op)] for op in item.ops),
                 tuple(convert(c) for c in item.comparators),
             )
-        if isinstance(item, ast.Call) and isinstance(item.func, ast.Name):
+        if (
+            isinstance(item, ast.Call)
+            and isinstance(item.func, ast.Name)
+            and not any(isinstance(a, ast.Starred) for a in item.args)
+        ):
             return Call(
                 item.func.id,
                 tuple(convert(a) for a in item.args),
@@ -218,8 +284,7 @@ def from_ast(node: ast.AST, source: str | None = None) -> Node:
             return Attribute(convert(item.value), item.attr)
         if isinstance(item, ast.IfExp):
             return If(convert(item.test), convert(item.body), convert(item.orelse))
-        segment = ast.get_source_segment(source, item) if source else None
-        return Other(segment or ast.unparse(item))
+        return opaque(item)
 
     return convert(node)
 
@@ -305,10 +370,21 @@ def _fold_one(node: Node) -> Node:
     return node
 
 
-def fold(node: Node) -> Node:
+def fold(node: Node, constants: Any = None) -> Node:
     """Elementary folds: ``0 * x`` and ``0 / x`` are ``0``; ``x + 0``,
     ``x - 0``, ``x * 1``, ``x / 1`` are ``x``; ``0 - x`` is ``-x``; a sign
-    on a number is part of the number."""
+    on a number is part of the number. ``constants`` maps a parameter name to
+    its exact value (a ``Fraction``); such a name folds as that number."""
+    if constants:
+
+        def resolve(item: Node) -> Node:
+            if isinstance(item, Name):
+                value = constants.get(item.id)
+                if isinstance(value, Fraction):
+                    return Num(value, item.id)
+            return _fold_one(item)
+
+        return transform(node, resolve)
     return transform(node, _fold_one)
 
 
@@ -376,23 +452,31 @@ def _wrap(node: Node) -> str:
     return text if simple else f"({text})"
 
 
+#: Longest decimal text :func:`exact_text` produces.
+MAX_TEXT_PLACES = 160
+
+
 def exact_text(value: Fraction) -> str | None:
     """The exact decimal text of ``value``, or ``None`` when it has none.
 
     Integer arithmetic only: no decimal context is involved.
     """
     numerator, denominator = value.numerator, value.denominator
+    twos = fives = 0
     reduced = denominator
-    for prime in (2, 5):
-        while reduced % prime == 0:
-            reduced //= prime
-    if reduced != 1:
+    while reduced % 2 == 0:
+        reduced //= 2
+        twos += 1
+    while reduced % 5 == 0:
+        reduced //= 5
+        fives += 1
+    places = max(twos, fives)
+    if reduced != 1 or places > MAX_TEXT_PLACES:
         return None
-    places = 0
-    while (10**places) % denominator:
-        places += 1
     scale = 10**places
     digits = abs(numerator) * (scale // denominator)
+    if len(str(digits)) > MAX_TEXT_PLACES * 2:
+        return None
     sign = "-" if numerator < 0 else ""
     if places == 0:
         return f"{sign}{digits}"

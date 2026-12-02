@@ -6,8 +6,10 @@ unstated`` and ``proof:operator-support/default-unstated`` with their modes.
 
 from __future__ import annotations
 
+import ast
 import inspect
 import json
+import re
 import subprocess
 import textwrap
 import typing
@@ -75,8 +77,9 @@ def _module(formula, atoms, *, kind="derived", extra_rules=(), name="rule_a"):
     }
 
 
-def assert_no_placeholder(issues):
-    """No reported field anywhere names an internal branch placeholder."""
+def assert_no_placeholder(issues, inputs=""):
+    """No reported field names an internal placeholder (any ``__axiom_``
+    token that the input formulas do not contain themselves)."""
     records, _ = S.bounded_report(issues)
     serialized = json.dumps(
         [records, [str(i) for i in issues], [repr(i) for i in issues]],
@@ -87,7 +90,10 @@ def assert_no_placeholder(issues):
         for i in issues
         for field in ("found", "expected", "evidence")
     )
-    assert "__axiom_branch" not in serialized
+    leaked = set(re.findall(r"__axiom_\w*", serialized)) - set(
+        re.findall(r"__axiom_\w*", inputs)
+    )
+    assert not leaked, leaked
 
 
 def _issues(payload, source_texts=TEXTS, **kwargs):
@@ -95,7 +101,14 @@ def _issues(payload, source_texts=TEXTS, **kwargs):
     issues = S.find_source_statement_issues(
         payload, source_texts=source_texts, **kwargs
     )
-    assert_no_placeholder(issues)
+    inputs = " ".join(
+        str(version.get("formula", ""))
+        for rule in (payload.get("rules") or [] if isinstance(payload, dict) else [])
+        if isinstance(rule, dict)
+        for version in rule.get("versions") or []
+        if isinstance(version, dict)
+    )
+    assert_no_placeholder(issues, inputs)
     return issues
 
 
@@ -1501,7 +1514,9 @@ _FIVE = _G("leaf", "500")
 _COND = _G("if", _E, _X, _Y)
 _M1 = _G("match", _G("leaf", "s"), "1", _X, _Y)
 _M2 = _G("match", _G("leaf", "s"), "2", _X, _Y)
-_G_ARMS = (_X, _FIVE, _C, _C2, _G("leaf", "x + 1"), _Y, _COND, _M1, _M2)
+# Identifiers that look like internal placeholders (review r12).
+_P1, _P2 = _G("leaf", "__axiom_tree_0__"), _G("leaf", "__axiom_branch_0__")
+_G_ARMS = (_X, _FIVE, _C, _C2, _G("leaf", "x + 1"), _Y, _COND, _M1, _M2, _P1, _P2)
 _G_SELECTORS = (
     _G("cmp", _X, ">", _FIVE),
     _G("cmp", _X, "<", _C),
@@ -1513,6 +1528,7 @@ _G_SELECTORS = (
     _G("if", _G("cmp", _X, ">", _FIVE), _G("leaf", "true"), _E),
     _G("cmp", _COND, "<", _FIVE),
     _G("cmp", _M1, ">", _FIVE),
+    _G("cmp", _P1, "<", _FIVE),
     _E,
 )
 _G_WRAPPERS = (
@@ -1552,7 +1568,10 @@ def _assert_findings(text, expected):
     assert len(constructs) == expected, (text, [c.kind for c in constructs])
     for construct in constructs:
         assert construct.kind in _RECOGNIZED_CLASSES | {_FNR}, text
-        assert "__axiom" not in construct.text, text
+        leaked = set(re.findall(r"__axiom_\w*", construct.text)) - set(
+            re.findall(r"__axiom_\w*", text)
+        )
+        assert not leaked, (text, leaked)
     S.default_constructs(S.formula_parts(text))  # no error
 
 
@@ -1738,3 +1757,107 @@ def test_exact_text_is_exact_or_none():
     assert fn.exact_text(Fraction(1, 3)) is None
     assert fn.exact_text(Fraction(3, 40)) == "0.075"
     assert fn.exact_text(Fraction(_D29)) == _D29
+
+
+@pytest.mark.parametrize(
+    "literal", ["1e-10000", "1e-100000", "1e10000000", "1e5000", "9" * 5000]
+)
+def test_huge_literals_are_fast_and_not_recognized(literal):
+    import time as _time
+
+    started = _time.monotonic()
+    constructs = S.floor_constructs(S.formula_parts(f"min(x, {literal})"), {})
+    assert _time.monotonic() - started < 0.05
+    assert [c.kind for c in constructs] == [_FNR]
+
+
+def test_a_module_over_its_time_budget_reports_a_timeout(monkeypatch, tmp_path):
+    monkeypatch.setattr(S, "MAX_CHECK_SECONDS", -1.0)
+    with pytest.raises(S.SourceStatementTimeout):
+        S.find_source_statement_issues(
+            _module("max(0, a - b)", [_atom(STATED)]), source_texts=TEXTS
+        )
+
+    def over_budget(content, source_texts):
+        raise S.SourceStatementTimeout([_finding(FLOOR)], 1, 3)
+
+    baseline = _ci(tmp_path / "a", monkeypatch, [])
+    result = _ci(tmp_path / "b", monkeypatch, over_budget)
+    assert (result.passed, result.issues) == (baseline.passed, baseline.issues)
+    assert result.details["source_statement_report_error"].startswith("check-timeout")
+    assert len(result.details["source_statement_report"]) == 1
+
+
+@pytest.mark.parametrize(
+    "fallback", ["z * x", "z / x", "-z * x", "x * z", "0 - z * x", "-0 * x"]
+)
+def test_a_zero_parameter_folds_in_a_fallback(fallback):
+    zero = {"name": "z", "kind": "parameter", "versions": [{"formula": "0"}]}
+    payload = _module(
+        f"if household_eligible: amount else: {fallback}",
+        [_atom(STATED)],
+        extra_rules=[zero],
+    )
+    assert DEFAULT in _checks(payload)
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "__axiom_tree_0__ + (if income < 500: income else: 500)",
+        "__axiom_branch_0__ + (if income < 500: income else: 500)",
+        "max(__axiom_tree_0__, (if a < b: a else: b))",
+    ],
+)
+def test_formulas_using_internal_looking_names_do_not_collide(formula):
+    constructs = S.floor_constructs(S.formula_parts(formula), {})
+    origins = [c.origin for c in constructs]
+    assert len(origins) == len(set(origins))
+    assert len(constructs) == (2 if formula.startswith("max") else 1)
+    _issues(_module(formula, [_atom(STATED)]))
+
+
+@pytest.mark.parametrize(
+    "formula", ["min([(if n > 8: 8 else: n)], 500)", "min(x << 1, 500)", "min(~x, 500)"]
+)
+def test_unsupported_syntax_is_reported_in_its_own_words(formula):
+    constructs = S.floor_constructs(S.formula_parts(formula), {})
+    assert [c.kind for c in constructs][:1] == [_FNR]
+    _issues(_module(formula, [_atom(STATED)]))
+
+
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+def test_conversion_never_raises_for_any_ast_class():
+    from axiom_encode.harness import formula_nodes as fn
+
+    def subclasses(base):
+        found, stack = [], [base]
+        while stack:
+            cls = stack.pop()
+            for sub in cls.__subclasses__():
+                found.append(sub)
+                stack.append(sub)
+        return found
+
+    a, b = ast.Name("a"), ast.Name("b")
+    for op in subclasses(ast.operator):
+        fn.from_ast(ast.BinOp(a, op(), b))
+    for op in subclasses(ast.unaryop):
+        fn.from_ast(ast.UnaryOp(op(), a))
+    for op in subclasses(ast.cmpop):
+        fn.from_ast(ast.Compare(a, [op()], [b]))
+    for op in subclasses(ast.boolop):
+        fn.from_ast(ast.BoolOp(op(), [a, b]))
+    for node_class in subclasses(ast.expr):
+        try:
+            node = node_class()
+        except TypeError:
+            continue
+        fn.from_ast(node)
+
+
+def test_a_literal_with_a_huge_exponent_is_bounded_by_its_text():
+    from axiom_encode.harness import formula_nodes as fn
+
+    assert isinstance(fn.number("1e" + "0" * 5000 + "1"), fn.Other)
+    assert fn.number("1e" + "0" * 5000 + "1").reason == "number-out-of-range"

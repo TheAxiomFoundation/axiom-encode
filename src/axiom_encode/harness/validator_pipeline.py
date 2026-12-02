@@ -240,6 +240,7 @@ from .source_completeness import (
     source_states_stated_conversion_result,
 )
 from .source_statement_checks import (
+    SourceStatementTimeout,
     bounded_report,
     find_source_statement_issues,
     partition_source_statement_issues,
@@ -41505,6 +41506,13 @@ class ValidatorPipeline:
             statement_report, statement_report_truncated = bounded_report(
                 reported_statement_issues
             )
+        except SourceStatementTimeout as exc:
+            # A time budget overrun is recorded, never a hang or a refusal.
+            refused_statement_issues = []
+            statement_report, statement_report_truncated = bounded_report(
+                partition_source_statement_issues(exc.issues)[1]
+            )
+            statement_report_error = f"check-timeout: {exc}"[:400]
         except Exception as exc:
             if source_statement_checks_refuse():
                 raise
