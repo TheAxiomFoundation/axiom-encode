@@ -1,8 +1,10 @@
 """Adversarial labels retain baseline demands; repeal waivers only narrow."""
 
+import re
+
 import pytest
 import yaml
-from hypothesis import example, given, settings
+from hypothesis import assume, example, given, settings
 from hypothesis import strategies as st
 
 from axiom_encode.harness import validator_pipeline as vp
@@ -135,6 +137,23 @@ LABEL_TOKENS = st.one_of(
 PRESENTATION_GAPS = st.text(alphabet=" \t\u00a0\u200b\u2060", max_size=4)
 
 
+def _is_substantive(label: str, line_leading: bool) -> bool:
+    """Whether the validator reads the inserted heading itself as high-signal.
+
+    Such a label is not a structural label but a sentence that makes its
+    paragraph high-signal ("Aa Means"), so the property below does not apply
+    to it. Generated words ("word", "title", "closing") can spell one, and
+    which words Hypothesis draws depends on the string constants of every
+    loaded module (its local-constants pool), so a new module anywhere could
+    bring one in (CI run 46890042687). The filter is the validator's own
+    predicate on the exact raw text the property inserts, with no
+    normalisation, so it can neither keep a label the validator reads as
+    high-signal nor drop one it does not.
+    """
+    inserted = _inserted_heading(label, line_leading)
+    return vp._HIGH_SIGNAL_SUBPARAGRAPH_PATTERN.search(inserted) is not None
+
+
 @st.composite
 def structural_label_presentations(draw):
     """Construct labels from independent token, delimiter and typography choices.
@@ -240,7 +259,95 @@ def structural_label_presentations(draw):
         label = prefix + label + suffix
     if family in {"bare", "symbol", "word", "title"}:
         label = draw(PRESENTATION_GAPS) + label
-    return label, family in {"bare", "symbol", "word", "title"}
+    line_leading = family in {"bare", "symbol", "word", "title"}
+    assume(not _is_substantive(label, line_leading))
+    return label, line_leading
+
+
+# (label, line_leading, whether the validator reads the label as high-signal)
+# One positive case per alternative of the validator's high-signal pattern,
+# keyed by the alternative's source text. Each label spells only its own
+# alternative, so removing that alternative from the pattern flips its case.
+# ``test_every_high_signal_alternative_has_a_case`` fails when the pattern's
+# alternatives change and this table does not.
+ALTERNATIVE_CASES = {
+    "means": "Aa Means",  # drawn by CI run 46890042687
+    r"shall\s+be\s+considered": "Shall Be Considered",
+    r"is\s+defined\s+as": "Is Defined As",
+    r"shall\s+be\s+deemed": "Shall Be Deemed",
+    "eligible": "Eligible:",
+    "ineligible": "**Ineligible**",
+}
+
+SUBSTANTIVE_CASES = [
+    *((label, True, True) for label in ALTERNATIVE_CASES.values()),
+    ("_\u200bMeans:_", True, True),  # zero-width space: a word boundary
+    ("Means", False, True),
+    ("\uff2d\uff45\uff41\uff4e\uff53\uff1a", True, False),  # fullwidth
+    ("_Means:_", True, False),  # underscore joins the word
+    ("Meanses", True, False),
+    ("Aa Mean", True, False),
+]
+
+
+def _high_signal_alternatives() -> list[str]:
+    """The top-level alternatives of the validator's pattern, in source order."""
+    source = vp._HIGH_SIGNAL_SUBPARAGRAPH_PATTERN.pattern
+    assert source.startswith(r"\b(?:") and source.endswith(r")\b"), (
+        "the high-signal pattern is no longer one word-bounded alternation; "
+        "update ALTERNATIVE_CASES and this parser together"
+    )
+    inner = source.removeprefix(r"\b(?:").removesuffix(r")\b")
+    assert "(" not in inner and ")" not in inner, inner
+    return inner.split("|")
+
+
+def test_every_high_signal_alternative_has_a_case():
+    """A changed alternative set needs changed cases (each checked both ways)."""
+    alternatives = _high_signal_alternatives()
+    assert sorted(alternatives) == sorted(ALTERNATIVE_CASES), (
+        "vp._HIGH_SIGNAL_SUBPARAGRAPH_PATTERN changed its alternatives: give "
+        "every alternative one label in ALTERNATIVE_CASES that spells only it"
+    )
+    assert vp._HIGH_SIGNAL_SUBPARAGRAPH_PATTERN.flags & re.IGNORECASE
+
+
+@pytest.mark.parametrize("alternative", sorted(ALTERNATIVE_CASES))
+def test_each_alternative_case_spells_only_its_alternative(alternative):
+    label = ALTERNATIVE_CASES[alternative]
+    for other in _high_signal_alternatives():
+        hit = re.search(rf"\b(?:{other})\b", label, flags=re.IGNORECASE)
+        assert (hit is not None) is (other == alternative), (label, other)
+
+
+@pytest.mark.parametrize("label,line_leading,substantive", SUBSTANTIVE_CASES)
+def test_filter_agrees_with_the_validator_outcome(label, line_leading, substantive):
+    """The filter rejects exactly the labels that add a demand of their own.
+
+    Checked on the validator's outcome, not on its pattern: a label it reads
+    as high-signal turns the direct case's (a) into a second demand.
+    """
+    assert _is_substantive(label, line_leading) is substantive
+    inserted = _inserted_heading(label, line_leading)
+    direct = "(5) Prior numbered material.\n(a) Details." + inserted + f"(c) {CUE}\n"
+    issues = _coverage_issues(direct, citation=CITATION + "/6")
+    assert any("26 USC 21(a)" in issue for issue in issues) is substantive
+    assert len(issues) == (2 if substantive else 1)
+
+
+@pytest.mark.parametrize(
+    "label,line_leading",
+    [
+        (label, lead)
+        for label, lead, substantive in SUBSTANTIVE_CASES
+        if not substantive
+    ],
+)
+def test_structural_cases_keep_the_property(label, line_leading):
+    """Labels the filter keeps satisfy the whole property (pinned cases)."""
+    test_generated_structural_uncertainty_keeps_demands_and_narrows_waiver.hypothesis.inner_test(
+        presentation=(label, line_leading)
+    )
 
 
 def _inserted_heading(label, line_leading):
