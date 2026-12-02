@@ -680,3 +680,65 @@ def test_reader_refuses_a_group_writable_engine_directory(provisioned):
 def test_the_engine_is_installed_inside_the_supervised_runtime_tree(provisioned):
     opt, attestation, member = provisioned
     assert Path(member["path"]).parent.parent == attestation.parent
+
+
+def test_provision_installs_the_engine_inside_the_runtime_prefix(tmp_path, monkeypatch):
+    """provision() hands the runtime prefix, not the destination, to the installer."""
+    destination = tmp_path / "destination"
+    destination.mkdir()
+    staging = tmp_path / "staging"
+    (staging / provisioner._REVIEWED_RULESPEC_REFS_EXPORT).mkdir(parents=True)
+    package = tmp_path / "package"
+    package.mkdir()
+    monkeypatch.setattr(provisioner, "_signing_trust_roots_payload", lambda *a: {})
+    monkeypatch.setattr(provisioner, "_resolve_trusted_git", lambda git: git)
+    monkeypatch.setattr(provisioner, "_assert_sane_source_prefix", lambda *a: None)
+    monkeypatch.setattr(
+        provisioner,
+        "_verify_and_export_encoder_snapshot",
+        lambda *a, **k: ("9.9.9", package),
+    )
+    monkeypatch.setattr(provisioner.tempfile, "mkdtemp", lambda prefix="": str(staging))
+    monkeypatch.setattr(
+        provisioner,
+        "_stage_runtime_tree",
+        lambda source, runtime, site: runtime.mkdir(),
+    )
+    for name in (
+        "_purge_interpreter_directory",
+        "_assert_self_contained",
+        "_install_trusted_git_wrapper",
+        "_relocate_elf_rpaths",
+    ):
+        monkeypatch.setattr(provisioner, name, lambda *a, **k: None)
+    monkeypatch.setattr(
+        provisioner, "_overlay_encoder_package", lambda runtime, pkg: pkg
+    )
+    monkeypatch.setattr(
+        provisioner, "_deterministic_package_tree_sha256", lambda p: "b" * 64
+    )
+    seen = []
+
+    def spy(runtime, raw, digest, commit):
+        seen.append(runtime)
+        raise SystemExit("stop after the engine installation")
+
+    monkeypatch.setattr(provisioner, "_install_program_rules_engine", spy)
+    binary = _bound_engine(tmp_path / "engine")
+    with pytest.raises(SystemExit, match="stop after the engine installation"):
+        provisioner.provision(
+            destination,
+            tmp_path / "supervisor",
+            tmp_path / "site",
+            "apply",
+            "eval",
+            "corpus",
+            Path("/usr/bin/git"),
+            patchelf="patchelf",
+            encoder_origin_repository=OFFICIAL,
+            encoder_commit="c" * 40,
+            encoder_git_root=tmp_path,
+            program_rules_engine_binary=binary,
+            program_rules_engine_commit=COMMIT,
+        )
+    assert seen == [destination / "python"]
