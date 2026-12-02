@@ -19,6 +19,7 @@ import pytest
 from axiom_encode import corpus_resolver
 from axiom_encode.cfr_block_outline import (
     CfrBlockSliceRefusal,
+    CfrNoBlockReading,
     cfr_block_outline,
     slice_cfr_block_path,
 )
@@ -307,11 +308,145 @@ def test_flattened_single_block_body_keeps_legacy_slice():
     assert _slice(body, "a") == body
 
 
-def test_body_without_a_complete_reading_keeps_legacy_slice():
-    body = "(a) First.\n\n(c) Third.\n\n(d) Fourth."
+def test_body_without_a_complete_reading_is_refused():
+    body = "(a) Alpha.\n\n(c) Charlie.\n\nEditorial Note: This is not paragraph (c)."
+
+    with pytest.raises(CfrNoBlockReading):
+        cfr_block_outline(body)
+    for path in ("a", "c"):
+        with pytest.raises(CorpusSourceSliceError, match="no complete block reading"):
+            _slice(body, path)
+
+
+def test_confirmed_old_walk_body_keeps_old_walk_without_its_notes(monkeypatch):
+    body = "(a) Alpha.\n\n(c) Charlie.\n\nEditorial Note: This is not paragraph (c)."
+    monkeypatch.setattr(
+        corpus_resolver,
+        "_OLD_WALK_CONFIRMED_CFR_SECTION_SHA256",
+        frozenset({_sha(body)}),
+    )
+
+    assert _slice(body, "c") == "(c) Charlie."
+
+
+def test_old_walk_confirmed_list_holds_only_part_273_8():
+    assert corpus_resolver._OLD_WALK_CONFIRMED_CFR_SECTION_SHA256 == frozenset(
+        {"c56b9dc05eb4a908259ef34f52313a71690d76e9b822519ef8e55beae9252c3e"}
+    )
+
+
+def test_flattened_body_never_sees_the_section_note():
+    body = "(a) Alpha.\n\nEditorial Note: This is not paragraph (a)."
 
     assert cfr_block_outline(body) is None
-    assert _slice(body, "c") == "(c) Third."
+    assert _slice(body, "a") == "(a) Alpha."
+
+
+# --------------------------------------------------------------------------- #
+# Review round 1 inputs                                                         #
+# --------------------------------------------------------------------------- #
+
+
+def test_quoted_run_in_designation_is_refused():
+    body = (
+        "(a) The required notice reads “Heading. (1) Sample notice text.” Actual "
+        "requirements. (1) Actual first requirement.\n\n(2) Actual second "
+        "requirement.\n\n(b) Next."
+    )
+
+    with pytest.raises(CorpusSourceSliceError):
+        _slice(body, "a/1")
+    assert _slice(body, "a/2") == "(2) Actual second requirement."
+
+
+def test_only_a_quoted_run_in_is_uncertain():
+    body = (
+        "(a) The notice reads “Heading. (1) Sample.” More.\n\n(2) Second.\n\n(b) Next."
+    )
+
+    with pytest.raises(CorpusSourceSliceError, match="quoted"):
+        _slice(body, "a/1")
+
+
+def test_run_in_and_block_claiming_one_path_is_refused():
+    body = "(a) Heading. (1) Run-in text.\n\n(1) Block text.\n\n(b) Next."
+
+    with pytest.raises(CorpusSourceSliceError):
+        _slice(body, "a/1")
+    assert _slice(body, "b") == "(b) Next."
+
+
+def test_equally_minimal_defect_readings_must_agree():
+    body = "\n\n".join(
+        [f"({c}) {c}." for c in "abcdefgh"]
+        + [
+            "(1) Outer.",
+            "(i) First Roman child.",
+            "(i) Repeated Roman child.",
+            "(i) Actual ninth paragraph.",
+            "(j) Actual tenth paragraph.",
+        ]
+    )
+
+    with pytest.raises(CorpusSourceSliceError, match="ambiguous structural"):
+        _slice(body, "h")
+    assert _slice(body, "j") == "(j) Actual tenth paragraph."
+
+
+def test_wrapped_cross_reference_block_stays_text():
+    body = (
+        "(a) First.\n\n(b) Second. Paragraph\n\n(c) of this section applies to "
+        "this paragraph.\n\n(c) Actual third.\n\n(d) Fourth."
+    )
+
+    assert _slice(body, "b") == (
+        "(b) Second. Paragraph\n\n(c) of this section applies to this paragraph."
+    )
+    assert _slice(body, "c") == "(c) Actual third."
+
+
+def test_wrapped_cross_reference_that_needs_a_defect_is_refused():
+    body = "(a) First. See paragraph\n\n(b) of this section.\n\n(c) Third."
+
+    for path in ("a", "b"):
+        with pytest.raises(CorpusSourceSliceError):
+            _slice(body, path)
+
+
+def test_designation_led_table_row_is_not_a_paragraph():
+    body = (
+        "(a) The following table applies:\n\n(1) Apples | permitted\n"
+        "(2) Pears | forbidden\n\n(b) Other rules."
+    )
+
+    with pytest.raises(CorpusSourceSliceError):
+        _slice(body, "a/1")
+    assert _slice(body, "a").endswith("(2) Pears | forbidden")
+    assert _slice(body, "b") == "(b) Other rules."
+
+
+UNICODE_SPACES = ["\u00a0", "\u2009", "\u202f", "\u3000"]
+
+
+@pytest.mark.parametrize("space", UNICODE_SPACES)
+def test_unicode_spaces_in_every_marker_pattern(space):
+    # Inline sibling.
+    inline = f"(a) Heading.\n\n(1) First.{space}(2) Second.\n\n(b) Next."
+    with pytest.raises(CorpusSourceSliceError, match="end is not proven"):
+        _slice(inline, "a/1")
+    # Run-in lead after a heading period.
+    run_in = f"(a) Heading.{space}(1) First.\n\n(2) Second.\n\n(b) Next."
+    assert _slice(run_in, "a/1") == "(1) First."
+    # Spaced designation chain.
+    chain = f"(a) X.\n\n(1) Y.\n\n(i){space}(A) First.\n\n(B) Second.\n\n(ii) Z."
+    assert _slice(chain, "a/1/i/A") == "(A) First."
+    # Section note.
+    note = f"(a) A.\n\n(b) B.\n\nFor{space}Federal Register citations affecting §{space}273.1."
+    assert _slice(note, "b") == "(b) B."
+    # Table cell separator.
+    table = f"(a) Rows:\n\n(1) Apples{space}|{space}permitted\n\n(b) Next."
+    with pytest.raises(CorpusSourceSliceError):
+        _slice(table, "a/1")
 
 
 def test_statute_and_retained_parent_bodies_do_not_use_the_block_walk(monkeypatch):
@@ -355,7 +490,7 @@ def test_walk_bound_is_a_refusal_not_a_legacy_guess():
     body = (
         "\n\n".join(
             f"({letter}) Rule {letter}. It covers: (1) cash; and (2) checks."
-            for letter in "abcdefgh"
+            for letter in "abcdefghijkl"
         )
         + note
     )
@@ -417,3 +552,32 @@ def test_table_after_a_lead_in_stays_with_the_paragraph():
     body = "(a) A.\n\n(1) The policy:\n\nIf . . . | Then . . .\n(A) x | y\n\n(b) B."
 
     assert _slice(body, "a/1").endswith("(A) x | y")
+
+
+def test_unprinted_intermediate_paragraph_makes_letter_or_roman_ambiguous():
+    body = LETTERS_A_TO_G + (
+        "(h) H.\n\n(i) Roman under an unprinted (1).\n\n(2) Second."
+        "\n\n(i) Roman under (2)."
+    )
+
+    with pytest.raises(CorpusSourceSliceError):
+        _slice(body, "h")
+
+
+def test_designation_inside_an_open_quotation_is_uncertain():
+    body = (
+        "(a) A.\n\n(1) The rule reads: “Sample\n\n(2) quoted item.”\n\n"
+        "(2) Real second.\n\n(b) B."
+    )
+
+    # The quoted "(2)" may be text; read as text it needs no printed defect.
+    assert _slice(body, "a/1") == "(1) The rule reads: “Sample\n\n(2) quoted item.”"
+    assert _slice(body, "a/2") == "(2) Real second."
+
+
+def test_block_after_a_reference_lead_in_is_uncertain():
+    body = "(a) First. See paragraph\n\n(b) Second."
+
+    for path in ("a", "b"):
+        with pytest.raises(CorpusSourceSliceError):
+            _slice(body, path)

@@ -28,7 +28,9 @@ from typing import AbstractSet, Any, Literal, TypeVar
 from axiom_encode.bare_structure import bare_outline, slice_bare_path
 from axiom_encode.cfr_block_outline import (
     CfrBlockSliceRefusal,
+    CfrNoBlockReading,
     cfr_block_outline,
+    cfr_section_note_start,
     slice_cfr_block_path,
 )
 from axiom_encode.corpus_materialize import (
@@ -2453,6 +2455,13 @@ def _slice_parent_body(text: str, *, requested_path: str, resolved_path: str) ->
         if not ancestor_fragments and resolved_parts[1] == "regulation":
             try:
                 block_outline = cfr_block_outline(text)
+            except CfrNoBlockReading as exc:
+                if _sha256_text(text) not in _OLD_WALK_CONFIRMED_CFR_SECTION_SHA256:
+                    raise CorpusSourceSliceError(
+                        f"Could not isolate {requested_path!r} from active "
+                        f"parent {resolved_path!r}; {exc}"
+                    ) from exc
+                block_outline = None
             except CfrBlockSliceRefusal as exc:
                 raise CorpusSourceSliceError(
                     f"Could not isolate {requested_path!r} from active "
@@ -2470,6 +2479,11 @@ def _slice_parent_body(text: str, *, requested_path: str, resolved_path: str) ->
                         f"Could not isolate {requested_path!r} from active "
                         f"parent {resolved_path!r}; {exc}"
                     ) from exc
+            # The older walk runs only on flattened bodies and on the bodies
+            # listed below, and never sees the trailing section notes.
+            note_start = cfr_section_note_start(text)
+            if note_start is not None:
+                text = text[:note_start]
         parser_ancestor_options = _legal_ancestor_parse_options(
             text,
             ancestor_fragments,
@@ -2536,6 +2550,17 @@ def _slice_parent_body(text: str, *, requested_path: str, resolved_path: str) ->
             f"{resolved_path!r}; missing structural marker path {missing!r}"
         )
     return sliced.strip()
+
+
+# eCFR section bodies in the block layout that have no complete block reading
+# (printed defects beyond what the block walk admits) but on which every slice
+# of the older walk was checked against the publisher-confirmed eCFR paragraph
+# spans: 7 CFR 273.8 in release us-rulespec-2026-10-29-ecfr-section-text (46
+# of its 98 eCFR paragraph ids slice and equal the publisher span; 52 refuse).
+# Any other such body refuses instead of falling back to the older walk.
+_OLD_WALK_CONFIRMED_CFR_SECTION_SHA256 = frozenset(
+    {"c56b9dc05eb4a908259ef34f52313a71690d76e9b822519ef8e55beae9252c3e"}
+)
 
 
 def _us_legal_hierarchy_fragments(
