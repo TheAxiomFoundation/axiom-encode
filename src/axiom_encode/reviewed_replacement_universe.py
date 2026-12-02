@@ -392,7 +392,7 @@ class Comparison:
     path: str
     kind: str
     status: str  # identical, changed, newly-compiles, pre-existing-failure
-    issues: list[str] = field(default_factory=list)
+    refusals: list[str] = field(default_factory=list)
     changed_primary_entries: list[str] = field(default_factory=list)
     holds_primary: bool = False
 
@@ -449,10 +449,10 @@ def compare_unit(
         return result
     result.status = "changed"
     if b_rest != c_rest:
-        result.issues.append(f"{path}: the artifact outside its entries changed")
+        result.refusals.append(f"{path}: the artifact outside its entries changed")
     for key in sorted(set(b_other) | set(c_other)):
         if _canonical(b_other.get(key)) != _canonical(c_other.get(key)):
-            result.issues.append(f"{path}: entry {key} outside the primary changed")
+            result.refusals.append(f"{path}: entry {key} outside the primary changed")
     readers = {
         text for entry in c_other.values() for text in _strings(entry.get("expr"))
     } | {text for entry in b_other.values() for text in _strings(entry.get("expr"))}
@@ -467,7 +467,7 @@ def compare_unit(
         name = ident.partition("#")[2]
         result.changed_primary_entries.append(ident)
         if name not in declared:
-            result.issues.append(f"{path}: primary entry {ident} changed undeclared")
+            result.refusals.append(f"{path}: primary entry {ident} changed undeclared")
         interface_changed = (
             before is None
             or after is None
@@ -477,7 +477,7 @@ def compare_unit(
             )
         )
         if interface_changed and (name in readers or ident in readers):
-            result.issues.append(
+            result.refusals.append(
                 f"{path}: the interface of {ident} changed and another entry reads it"
             )
     return result
@@ -534,7 +534,7 @@ def compare_trees(
                 declared=declared,
             )
         )
-    issues = [issue for item in comparisons for issue in item.issues]
+    refusals = [refusal for item in comparisons for refusal in item.refusals]
     units_report = [
         {
             "path": item.path,
@@ -552,8 +552,8 @@ def compare_trees(
     return {
         "schema": REPORT_SCHEMA,
         "primary": primary,
-        "passed": not issues,
-        "issues": issues,
+        "passed": not refusals,
+        "refusals": refusals,
         "units": units_report,
     }
 
@@ -631,7 +631,7 @@ def check_companion_tests(
     candidate_tree: Path,
     report: dict,
 ) -> dict:
-    """Run the companion tests the report needs and add their issues.
+    """Run the companion tests the report needs and add their refusals.
 
     Only modules whose artifact changed, or that compile on C only, and that
     have a companion test on C. A case that passes on B and fails on C
@@ -660,12 +660,12 @@ def check_companion_tests(
         if after["file_error"] is not None:
             # Fail closed: a module whose artifact changed and whose test
             # cannot run on C is not validated, whatever happened on B.
-            report["issues"].append(
+            report["refusals"].append(
                 f"{path}: companion test errors: {after['file_error']}"
             )
             continue
         if before is not None and before["file_error"] is not None:
-            report["issues"].append(
+            report["refusals"].append(
                 f"{path}: companion test errors on the base: {before['file_error']}"
             )
             continue
@@ -674,8 +674,8 @@ def check_companion_tests(
             if outcome == "fail" and (
                 was == "pass" or unit["status"] == "newly-compiles"
             ):
-                report["issues"].append(f"{path}: companion case {name} fails on C")
-    report["passed"] = not report["issues"]
+                report["refusals"].append(f"{path}: companion case {name} fails on C")
+    report["passed"] = not report["refusals"]
     return report
 
 
@@ -711,9 +711,9 @@ def recheck_determinism(
                     else compile_module(tools, tree, unit["path"], work)
                 )
             if again.artifact_sha256 != expected:
-                report["issues"].append(
+                report["refusals"].append(
                     f"{unit['path']}: a second compile on the {label} tree gives "
                     "another artifact"
                 )
-    report["passed"] = not report["issues"]
+    report["passed"] = not report["refusals"]
     return report

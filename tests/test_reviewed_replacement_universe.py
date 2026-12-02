@@ -215,7 +215,7 @@ def test_comment_only_replacement_leaves_every_artifact_identical(tools, tmp_pat
         tmp_path, _base_files(), {PRIMARY: "# reviewed\n" + RATE.format(value="0.25")}
     )
     report = _validate(tools, b, c, set())
-    assert report["passed"], report["issues"]
+    assert report["passed"], report["refusals"]
     assert {item["status"] for item in report["units"]} == {"identical"}
     # Holding is read from the engines' artifacts: the foreign importer two
     # imports away and the Tennessee program both hold the federal primary.
@@ -226,7 +226,7 @@ def test_comment_only_replacement_leaves_every_artifact_identical(tools, tmp_pat
 def test_declared_value_change_passes_and_names_every_holder(tools, tmp_path):
     b, c = _trees(tmp_path, _base_files(), {PRIMARY: RATE.format(value="0.3")})
     report = _validate(tools, b, c, {"demo_rate"})
-    assert report["passed"], report["issues"]
+    assert report["passed"], report["refusals"]
     changed = {item["path"] for item in report["units"] if item["status"] == "changed"}
     assert changed == {
         PRIMARY,
@@ -245,7 +245,7 @@ def test_undeclared_value_change_refuses_in_a_foreign_program(tools, tmp_path):
     assert any(
         "programs/us-tn/demo/fy-2026.yaml: primary entry us:statutes/1/rate#demo_rate "
         "changed undeclared" in issue
-        for issue in report["issues"]
+        for issue in report["refusals"]
     )
 
 
@@ -261,7 +261,7 @@ def test_interface_change_with_a_reader_refuses_even_when_declared(tools, tmp_pa
     assert any(
         "the interface of us:statutes/1/rate#demo_rate changed and another entry reads it"
         in issue
-        for issue in report["issues"]
+        for issue in report["refusals"]
     )
 
 
@@ -293,7 +293,7 @@ def test_removed_export_with_a_reader_refuses(tools, tmp_path):
             issue.startswith(
                 f"{holder}: entry derived:us:statutes/1/amount#demo_amount"
             )
-            for issue in report["issues"]
+            for issue in report["refusals"]
         ), holder
 
 
@@ -344,7 +344,8 @@ def test_r5_3_qualified_anchor_with_a_decoy_file(tools, tmp_path):
     report = _validate(tools, b, c, set())
     assert not report["passed"]
     assert any(
-        "fy-2026.yaml" in issue and "undeclared" in issue for issue in report["issues"]
+        "fy-2026.yaml" in issue and "undeclared" in issue
+        for issue in report["refusals"]
     ) or any(item["status"] == "regression" for item in report["units"])
 
 
@@ -385,7 +386,7 @@ def test_a_module_that_fails_identically_is_a_recorded_preexisting_failure(
     files = _base_files(**{"us-tn/statutes/2/broken.yaml": broken})
     b, c = _trees(tmp_path, files, {PRIMARY: "# comment\n" + RATE.format(value="0.25")})
     report = _validate(tools, b, c, set())
-    assert report["passed"], report["issues"]
+    assert report["passed"], report["refusals"]
     unit = _unit(report, "us-tn/statutes/2/broken.yaml")
     assert unit["status"] == "pre-existing-failure"
     assert unit["base_error"] == unit["candidate_error"]
@@ -449,7 +450,7 @@ def test_companion_case_that_passes_on_the_base_and_fails_refuses(
     assert not report["passed"]
     assert (
         "us/statutes/1/amount.yaml: companion case amount_of_1000 fails on C"
-        in (report["issues"])
+        in (report["refusals"])
     )
 
 
@@ -462,7 +463,7 @@ def test_companion_case_that_still_passes_is_accepted(tools, real_engine, tmp_pa
     files = _base_files(**{"us/statutes/1/amount.test.yaml": AMOUNT_TEST})
     b, c = _trees(tmp_path, files, {PRIMARY: later})
     report = _validate_with_tests(tools, real_engine.root, b, c, {"demo_rate"})
-    assert report["passed"], report["issues"]
+    assert report["passed"], report["refusals"]
     unit = _unit(report, "us/statutes/1/amount.yaml")
     assert unit["tests"]["candidate"]["cases"] == {"amount_of_1000": "pass"}
 
@@ -488,8 +489,8 @@ def test_a_changed_module_whose_test_cannot_run_refuses(tools, real_engine, tmp_
     assert not report["passed"]
     assert any(
         issue.startswith("us/statutes/1/amount.yaml: companion")
-        for issue in report["issues"]
-    ), report["issues"]
+        for issue in report["refusals"]
+    ), report["refusals"]
 
 
 def test_determinism_recheck_passes_for_real_engines(tools, tmp_path):
@@ -510,7 +511,7 @@ def test_a_non_deterministic_compile_refuses(tools, tmp_path, monkeypatch):
     monkeypatch.setattr(universe, "compile_module", drifting)
     report = universe.recheck_determinism(tools, b, c, report)
     assert not report["passed"]
-    assert any("second compile" in issue for issue in report["issues"])
+    assert any("second compile" in issue for issue in report["refusals"])
 
 
 # --- Decision rules on exact inputs (from real compiles where possible) -----------
@@ -532,10 +533,10 @@ def test_a_primary_that_no_longer_compiles_refuses_with_its_importers(tools, tmp
     b, c = _trees(tmp_path, _base_files(), {PRIMARY: BROKEN_PRIMARY})
     report = _validate(tools, b, c, {"demo_rate"})
     assert not report["passed"]
-    assert f"{PRIMARY} does not compile" in report["issues"]
+    assert f"{PRIMARY} does not compile" in report["refusals"]
     assert any(
         issue.startswith("us/statutes/1/amount.yaml compiled on the base and fails")
-        for issue in report["issues"]
+        for issue in report["refusals"]
     )
     assert _unit(report, "us/statutes/1/amount.yaml")["status"] == "regression"
 
@@ -572,7 +573,7 @@ def test_two_different_failures_refuse():
         declared=set(),
     )
     assert outcome.status == "regression"
-    assert outcome.issues and "fails differently" in outcome.issues[0]
+    assert outcome.refusals and "fails differently" in outcome.refusals[0]
 
 
 def test_the_same_failure_of_a_program_refuses_and_of_a_module_does_not():
@@ -584,7 +585,7 @@ def test_the_same_failure_of_a_program_refuses_and_of_a_module_does_not():
         "us/x.yaml", "module", _result(error="e"), _result(error="e"), **same
     )
     assert program.status == module.status == "pre-existing-failure"
-    assert program.issues and module.issues == []
+    assert program.refusals and module.refusals == []
 
 
 def test_a_change_outside_the_entries_refuses():
@@ -599,7 +600,9 @@ def test_a_change_outside_the_entries_refuses():
         primary_target="us:statutes/1/rate",
         declared=set(),
     )
-    assert "programs/p.yaml: the artifact outside its entries changed" in outcome.issues
+    assert (
+        "programs/p.yaml: the artifact outside its entries changed" in outcome.refusals
+    )
 
 
 def test_a_duplicated_entry_id_refuses():
@@ -616,7 +619,7 @@ def test_a_jurisdiction_axiom_directory_holds_no_unit(tmp_path):
 
 def _report(status):
     return {
-        "issues": [],
+        "refusals": [],
         "passed": True,
         "units": [
             {"path": "us/statutes/1/amount.yaml", "kind": "module", "status": status}
@@ -657,7 +660,7 @@ def test_stage_refuses_a_test_that_runs_on_b_and_errors_on_c(
         },
     )
     report = universe.check_companion_tests(Path("/engine"), b, c, _report("changed"))
-    assert report["issues"] == [
+    assert report["refusals"] == [
         "us/statutes/1/amount.yaml: companion test errors: boom"
     ]
 
@@ -674,7 +677,7 @@ def test_stage_refuses_pass_to_fail_and_accepts_fail_to_fail(
         },
     )
     report = universe.check_companion_tests(Path("/engine"), b, c, _report("changed"))
-    assert report["issues"] == [
+    assert report["refusals"] == [
         "us/statutes/1/amount.yaml: companion case x fails on C"
     ]
 
@@ -690,7 +693,7 @@ def test_stage_requires_every_case_of_a_newly_compiling_module(
     report = universe.check_companion_tests(
         Path("/engine"), b, c, _report("newly-compiles")
     )
-    assert report["issues"] == [
+    assert report["refusals"] == [
         "us/statutes/1/amount.yaml: companion case x fails on C"
     ]
     assert calls == ["candidate"]
