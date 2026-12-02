@@ -178,6 +178,7 @@ from .corpus_resolver import (
     split_proof_evidence_text,
     validate_corpus_release_name,
 )
+from .encode_apply_checks import review_finding_noop, unread_input_issue
 from .encode_timing import (
     PHASE_APPLY_REPAIR,
     PHASE_APPLY_WRITE,
@@ -7399,8 +7400,8 @@ def _execute_rulespec_test_file(
     return {"cases": len(cases), "compiled": compiled_count, "failures": failures}
 
 
-def _load_rulespec_test_cases(path: Path) -> list[dict]:
-    data = yaml.safe_load(path.read_text())
+def _load_rulespec_test_cases(path: Path, *, content: str | None = None) -> list[dict]:
+    data = yaml.safe_load(path.read_text() if content is None else content)
     if isinstance(data, list):
         cases = data
     elif isinstance(data, dict) and isinstance(data.get("cases"), list):
@@ -37793,6 +37794,7 @@ class _EncodeReplacementTarget(NamedTuple):
     legacy_replacement: "_LegacyReplacementContract | None" = None
     retired_source_admission: dict[str, Any] | None = None
     baseline: ValidationRetryCandidate | None = None
+    replaced_pair: tuple[bytes, bytes | None] | None = None
 
 
 _LEGACY_REPLACEMENT_ATTR = "_axiom_legacy_replacement_contract"
@@ -40719,10 +40721,15 @@ def _resolve_encode_replacement_target(
             for successor in contract.retained_successors
             for item in successor.legacy_files
         )
+        replaced = contract.destination_predecessor_files or contract.deleted_files
         return _EncodeReplacementTarget(
             relative_output=Path(*contract.destination.parts[1:]),
             context_paths=tuple(context_paths),
             legacy_replacement=contract,
+            replaced_pair=(
+                replaced[0].raw,
+                replaced[1].raw if len(replaced) > 1 else None,
+            ),
         )
 
     checkout_relative = Path(raw_path)
@@ -40811,8 +40818,9 @@ def _resolve_encode_replacement_target(
 
     context_paths = [target]
     companion = _rulespec_test_path(target)
+    companion_bytes = None
     if companion.exists() or companion.is_symlink():
-        read_bounded_regular_file(
+        companion_bytes = read_bounded_regular_file(
             policy_checkout_path,
             companion,
             label="replacement RuleSpec companion test",
@@ -40823,6 +40831,7 @@ def _resolve_encode_replacement_target(
         relative_output=relative_output,
         context_paths=tuple(context_paths),
         retired_source_admission=retired_source_admission,
+        replaced_pair=(target_bytes, companion_bytes),
         baseline=(
             _canonical_replacement_baseline(
                 policy_checkout_path, target, companion, source_unit=source_unit
@@ -41515,6 +41524,114 @@ def _record_pre_encode_gate_block(
     sys.exit(1)
 
 
+def _encode_apply_input_catalog(validation: object) -> list[dict[str, Any]] | None:
+    compile_result = getattr(validation, "results", {}).get("compile")
+    catalog = getattr(compile_result, "details", {}).get("input_catalog")
+    if not isinstance(catalog, list) or any(
+        not isinstance(entry, dict)
+        or not isinstance(entry.get("slot"), str)
+        or not isinstance(entry.get("request_names"), list)
+        or any(not isinstance(name, str) for name in entry["request_names"])
+        for entry in catalog
+    ):
+        return None
+    return catalog
+
+
+def _encode_apply_unread_input_record(
+    validations: Sequence[tuple[Path, object]],
+    *,
+    relative_output: Path,
+    policy_repo_path: Path,
+    rulespec_dependency_roots: Sequence[Path],
+) -> tuple[list[str] | None, ValidationIssue | None] | None:
+    target_file, validation = validations[0]
+    compile_result = getattr(validation, "results", {}).get("compile")
+    if "input_catalog" not in getattr(compile_result, "details", {}):
+        return None
+    payload = _safe_load_unique_keys(target_file.read_text(encoding="utf-8"))
+    inputs = payload.get("inputs", []) if isinstance(payload, dict) else []
+    declared = {
+        item["name"]
+        for item in (inputs if isinstance(inputs, list) else [])
+        if isinstance(item, dict) and isinstance(item.get("name"), str)
+    }
+    if not declared:
+        return [], None
+    catalog = _encode_apply_input_catalog(validation)
+    if catalog is None:
+        return None, unread_input_issue(None, module_path=relative_output.as_posix())
+
+    anchor = _relative_output_to_anchor(
+        relative_output, policy_repo_path=policy_repo_path
+    )
+    module = payload.get("module")
+    composed = isinstance(module, dict) and module.get("kind") == "composition"
+    bound = {
+        entry["slot"]
+        for entry in catalog
+        if f"{anchor}#input.{entry['slot']}" in entry["request_names"]
+        or (composed and entry["slot"] in entry["request_names"])
+    }
+    missing = declared - bound
+    if missing:
+        missing -= _encode_apply_externally_bound_inputs(
+            missing,
+            target_file=target_file,
+            target_anchor=anchor,
+            policy_repo_path=policy_repo_path,
+            validations=validations,
+            rulespec_dependency_roots=rulespec_dependency_roots,
+        )
+    names = sorted(missing)
+    return names, (
+        unread_input_issue(names, module_path=relative_output.as_posix())
+        if names
+        else None
+    )
+
+
+def _encode_apply_review_finding_noop(
+    replacement_target: _EncodeReplacementTarget,
+    *,
+    output_file: Path,
+    relative_output: Path,
+    supplemental_files: dict[Path, str],
+) -> tuple[dict[str, Any], ValidationIssue | None]:
+    baseline = replacement_target.baseline
+    replaced = (
+        (
+            baseline.rulespec.encode("utf-8"),
+            baseline.tests.encode("utf-8") if baseline.tests is not None else None,
+        )
+        if baseline is not None
+        else replacement_target.replaced_pair
+    )
+    legacy = replacement_target.legacy_replacement
+    # An omitted companion write leaves an existing destination companion in place.
+    retained_test = (
+        replaced[1]
+        if replaced is not None
+        and (legacy is None or legacy.destination_predecessor_files)
+        else None
+    )
+    candidate = None
+    try:
+        path = _canonical_apply_relative_path(relative_output)
+        planned, _ = _planned_apply_file_bytes(
+            output_file, relative_output=path, supplemental_files=supplemental_files
+        )
+        candidate = (
+            planned[path],
+            planned.get(_rulespec_test_path(path), retained_test),
+        )
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return review_finding_noop(
+        replaced, candidate, module_path=relative_output.as_posix()
+    )
+
+
 def _run_encode_attempt(
     args,
     *,
@@ -41646,6 +41763,7 @@ def _run_encode_attempt(
     deferred_output_review_contract = getattr(args, "review_contract_json", None)
     amendment_source_texts: dict[str, str] | None = None
     visible_amendment_documents: tuple[object, ...] = ()
+    unread_input_record: tuple[list[str] | None, ValidationIssue | None] | None = None
 
     @timed_phase(PHASE_OVERLAY_VALIDATION)
     def _validate_generated_encoding_in_policy_overlay(
@@ -41656,7 +41774,26 @@ def _run_encode_attempt(
         axiom_rules_path: Path,
         validate_dependents: bool = True,
     ) -> tuple[bool, list[str], dict[Path, str]]:
-        nonlocal amendment_source_texts, visible_amendment_documents
+        nonlocal \
+            amendment_source_texts, \
+            visible_amendment_documents, \
+            unread_input_record
+        unread_input_record = None
+
+        def observe_validation(validations: Sequence[tuple[Path, object]]) -> None:
+            nonlocal unread_input_record
+            if validations and all(
+                validation.all_passed for _, validation in validations
+            ):
+                unread_input_record = _encode_apply_unread_input_record(
+                    validations,
+                    relative_output=_relative_generated_output_path(
+                        result, output_root=output_root
+                    ),
+                    policy_repo_path=policy_repo_path,
+                    rulespec_dependency_roots=rulespec_dependency_roots,
+                )
+
         if amendment_source_texts is None:
             visible_amendment_documents = (
                 _amendment_documents_visible_in_context_manifest(
@@ -41697,6 +41834,7 @@ def _run_encode_attempt(
                 if replacement_target is not None
                 else None
             ),
+            validation_observer=observe_validation,
         )
 
     _validate_encode_producer_guidance_request(args)
@@ -44767,6 +44905,31 @@ def _run_encode_attempt(
                     if required_import_issues:
                         can_apply = False
                         apply_issues = required_import_issues
+                        outcome["overlay_validation_success"] = False
+                if can_apply:
+                    review_finding_issue = None
+                    unread_issue = None
+                    if review_findings_paths and replacement_target is not None:
+                        record, review_finding_issue = (
+                            _encode_apply_review_finding_noop(
+                                replacement_target,
+                                output_file=output_file,
+                                relative_output=relative_output,
+                                supplemental_files=supplemental_files,
+                            )
+                        )
+                        outcome["review_finding_noop"] = record
+                    if unread_input_record is not None:
+                        names, unread_issue = unread_input_record
+                        outcome["unread_inputs"] = names
+                    final_issues = [
+                        issue
+                        for issue in (review_finding_issue, unread_issue)
+                        if issue is not None
+                    ]
+                    if final_issues:
+                        can_apply = False
+                        apply_issues = final_issues
                         outcome["overlay_validation_success"] = False
                 if not can_apply:
                     full_validation_issues = _full_validation_issue_list(apply_issues)
@@ -69063,7 +69226,9 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
             dependents=dependents,
         )
         for _ in range(_APPLY_OVERLAY_VALIDATION_REPAIR_LIMIT):
-            if validation_observer is not None:
+            # The admission scorer observes intermediate failures. Signed
+            # apply only needs the final successful validation below.
+            if validation_observer is not None and not record_apply_snapshot:
                 validation_observer(validations)
             if all(validation.all_passed for _, validation in validations):
                 exact_relative_paths = {
@@ -69673,6 +69838,7 @@ def _run_generated_encoding_overlay_validation(
     amendment_source_texts: Mapping[str, str] | None = None,
     amendment_documents: Sequence[object] = (),
     retired_source_admission: dict[str, Any] | None = None,
+    validation_observer: Callable[[Sequence[tuple[Path, object]]], None] | None = None,
 ) -> tuple[bool, list[str], dict[Path, str]]:
     """Dispatch a release-bound overlay run through the patchable test seam."""
 
@@ -69696,6 +69862,7 @@ def _run_generated_encoding_overlay_validation(
         amendment_source_texts=amendment_source_texts,
         amendment_documents=amendment_documents,
         retired_source_admission=retired_source_admission,
+        **({"validation_observer": validation_observer} if validation_observer else {}),
     )
 
 
@@ -73473,6 +73640,164 @@ def _insert_false_input_default(content: str, input_ref: str) -> str:
 def _rulespec_test_path(path: Path) -> Path:
     """Return the companion RuleSpec test path."""
     return path.with_name(f"{path.stem}.test.yaml")
+
+
+def _encode_apply_externally_bound_inputs(
+    names: set[str],
+    *,
+    target_file: Path,
+    target_anchor: str,
+    policy_repo_path: Path,
+    validations: Sequence[tuple[Path, object]],
+    rulespec_dependency_roots: Sequence[Path],
+) -> set[str]:
+    """Find declarations used to bind scalar facts in other modules' tests."""
+    target_ref = _parse_rulespec_target(target_anchor)
+    if not names or target_ref is None:
+        return set()
+
+    bound: set[str] = set()
+
+    def read_companion(
+        companion: Path,
+        root: Path,
+        request_names: set[str] | None = None,
+    ) -> None:
+        primary = _rulespec_program_for_test_file(companion)
+        if not primary.is_file() or primary.is_symlink():
+            return
+
+        def resolve_import(imported: str, current: Path) -> Path | None:
+            imported_ref = _parse_rulespec_target(imported)
+            if (
+                imported_ref is not None
+                and imported_ref.prefix == target_ref.prefix
+                and imported_ref.relative_path == target_ref.relative_path
+            ):
+                # The candidate's final declaration is authoritative, even
+                # when its predecessor is absent or differs in the checkout.
+                return target_file
+            return _resolve_rulespec_import_file_static(
+                imported,
+                rules_file=current,
+                policy_repo_path=(
+                    root
+                    if _rulespec_import_prefix_static(imported)
+                    else find_policy_repo_root(current) or root
+                ),
+                rulespec_dependency_roots=rulespec_dependency_roots,
+            )
+
+        def resolve_reference(key: str) -> Path | None:
+            owner = _rulespec_file_for_absolute_module_ref(
+                key,
+                policy_repo_path=root,
+                rulespec_dependency_roots=rulespec_dependency_roots,
+            )
+            if owner is None or request_names is not None:
+                return owner
+            # A skipped companion may only supply its own facts or facts
+            # from its import closure. Ignore stale references elsewhere.
+            pending = [primary]
+            visited: set[Path] = set()
+            while pending:
+                current = pending.pop()
+                if current == owner:
+                    return owner
+                if current in visited:
+                    continue
+                visited.add(current)
+                payload = _safe_load_unique_keys(current.read_text(encoding="utf-8"))
+                imports = payload.get("imports") if isinstance(payload, dict) else None
+                if isinstance(imports, list):
+                    for imported in imports:
+                        if isinstance(imported, str):
+                            resolved = resolve_import(imported, current)
+                            if resolved is not None:
+                                pending.append(resolved)
+            return None
+
+        try:
+            content = read_bounded_regular_file(
+                root,
+                companion,
+                label="companion input declaration evidence",
+                max_bytes=VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES,
+            ).decode("utf-8")
+            if "\\" not in content and not any(
+                f"#input.{name}" in content for name in names - bound
+            ):
+                return
+            cases = _load_rulespec_test_cases(companion, content=content)
+        except (OSError, RecursionError, ValueError, yaml.YAMLError):
+            return
+        for case in cases:
+            inputs = case.get("input")
+            if not isinstance(inputs, dict):
+                continue
+            aliases: dict[str, str] = {}
+            for key, value in inputs.items():
+                if not isinstance(key, str) or isinstance(value, (dict, list)):
+                    continue
+                anchor, _, name = key.partition("#input.")
+                if (
+                    name in names - bound
+                    and anchor != target_anchor
+                    and (request_names is None or key in request_names)
+                ):
+                    aliases[key] = name
+            if not aliases:
+                continue
+            sources: dict[str, Path] = {}
+            try:
+                declared_input_entities(
+                    primary,
+                    aliases,
+                    resolve_reference=resolve_reference,
+                    resolve_import=resolve_import,
+                    declaration_sources=sources,
+                )
+            except (OSError, RecursionError, ValueError, yaml.YAMLError):
+                continue
+            bound.update(
+                aliases[key] for key, source in sources.items() if source == target_file
+            )
+
+    observed = {target_anchor}
+    for dependent, validation in validations[1:]:
+        root = find_policy_repo_root(dependent)
+        if root is None:
+            continue
+        observed.add(_rulespec_base_for_file(dependent, repo_path=root))
+        catalog = _encode_apply_input_catalog(validation)
+        requests = (
+            {alias for entry in catalog for alias in entry["request_names"]}
+            if catalog is not None
+            else None
+        )
+        read_companion(_rulespec_test_path(dependent), root, requests)
+        if bound == names:
+            return bound
+
+    # Target-only, scheduled, and isolated-jurisdiction validation may skip
+    # consumers. Their scalar companion facts still use declaration metadata.
+    checkout = _rulespec_apply_checkout_root(policy_repo_path)
+    for jurisdiction in sorted(
+        jurisdiction_subdir_names(checkout, allow_composition_specs=True)
+    ):
+        root = checkout / jurisdiction
+        for section in sorted(RULESPEC_ATOMIC_MODULE_ROOTS):
+            directory = root / section
+            if directory.is_symlink():
+                continue
+            for companion in directory.rglob(f"*{RULESPEC_TEST_FILE_SUFFIX}"):
+                module = _rulespec_program_for_test_file(companion).relative_to(root)
+                anchor = f"{jurisdiction}:{module.with_suffix('').as_posix()}"
+                if anchor not in observed:
+                    read_companion(companion, root)
+                if bound == names:
+                    return bound
+    return bound
 
 
 def _find_rulespec_dependents(

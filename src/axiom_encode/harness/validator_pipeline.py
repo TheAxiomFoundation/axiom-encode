@@ -39786,12 +39786,20 @@ class ValidatorPipeline:
                         error=issues[0],
                         raw_output=result.stdout + result.stderr,
                     )
+            metadata = payload.get("metadata") if isinstance(payload, dict) else None
             return ValidationResult(
                 validator_name="compile",
                 passed=True,
                 issues=[],
                 duration_ms=int((time.time() - start) * 1000),
                 raw_output=self._rulespec_compile_success_output(payload),
+                details={
+                    "input_catalog": (
+                        metadata.get("input_catalog")
+                        if isinstance(metadata, dict)
+                        else None
+                    )
+                },
             )
         except Exception as exc:
             issues.append(

@@ -1,0 +1,383 @@
+"""Mandatory review findings cannot be satisfied by an unchanged apply pair."""
+
+import hashlib
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+import yaml
+
+from axiom_encode import cli
+from axiom_encode.harness.encoding_db import EncodingDB
+from axiom_encode.harness.evals import (
+    EvalResult,
+    ValidationRetryCandidate,
+    _overlay_validation_retry_candidate,
+    parse_runner_spec,
+)
+from axiom_encode.signing_broker import SigningBroker
+from tests.test_cli import _bind_test_corpus_release
+
+CITATION_PATH = "us/statute/26/1/j/2"
+RELATIVE_OUTPUT = Path("statutes/26/1/j/2.yaml")
+PREFIX = "[review-finding:unaddressed]"
+BASE_RULESPEC = """\
+format: rulespec/v1
+module:
+  source_verification:
+    corpus_citation_path: us/statute/26/1/j/2
+    source_sha256: old-digest
+rules:
+  - name: sample_amount
+    kind: derived
+    entity: Person
+    dtype: Money
+    period: Year
+    versions:
+      - effective_from: '2026-01-01'
+        formula: '12'
+  - name: secondary_amount
+    kind: derived
+    entity: Person
+    dtype: Money
+    period: Year
+    versions:
+      - effective_from: '2026-01-01'
+        formula: '8'
+"""
+BASE_CASES = """\
+- name: sample
+  period: 2026
+  output:
+    sample_amount: 12
+- name: second_sample
+  period: 2025
+  output:
+    sample_amount: 12
+"""
+
+
+@pytest.fixture
+def run_encode_apply(tmp_path, monkeypatch):
+    """Use the actual overlay and retry loop with a synthetic generation."""
+
+    def run(
+        rulespec,
+        tests,
+        *,
+        replaced_rulespec=None,
+        replaced_tests=None,
+        canonical_baseline=True,
+        finding=True,
+        retry=False,
+        apply_target_only=False,
+        validate=None,
+        setup=None,
+    ):
+        checkout = tmp_path / "rulespec-us"
+        policy_root = checkout / "us"
+        policy_root.mkdir(parents=True)
+        corpus_path = tmp_path / "axiom-corpus"
+        engine = tmp_path / "axiom-rules-engine"
+        engine.mkdir()
+        release = _bind_test_corpus_release(
+            checkout, corpus_path, citation_path=CITATION_PATH
+        )
+        monkeypatch.setattr(
+            cli, "load_rulespec_local_corpus_release", Mock(return_value=release)
+        )
+        monkeypatch.setattr(cli, "codex_auth_error", Mock(return_value=None))
+        target = policy_root / RELATIVE_OUTPUT
+        if replaced_rulespec is not None:
+            target.parent.mkdir(parents=True)
+            target.write_text(replaced_rulespec, encoding="utf-8")
+            if replaced_tests is not None:
+                target.with_suffix(".test.yaml").write_text(
+                    replaced_tests, encoding="utf-8"
+                )
+            if canonical_baseline:
+                baseline = ValidationRetryCandidate(
+                    replaced_rulespec,
+                    replaced_tests,
+                    context_role="replacement_baseline",
+                )
+                monkeypatch.setattr(
+                    cli, "_canonical_replacement_baseline", Mock(return_value=baseline)
+                )
+        if setup is not None:
+            setup(policy_root)
+
+        findings = tmp_path / "finding.md"
+        content = "The sample formula must use the amended amount.\n"
+        findings.write_text(content, encoding="utf-8")
+        manifest = json.dumps(
+            {
+                "review_findings_files": [
+                    {
+                        "content": content,
+                        "sha256": hashlib.sha256(content.encode()).hexdigest(),
+                    }
+                ]
+                if finding
+                else []
+            }
+        )
+        args = SimpleNamespace(
+            apply=True,
+            apply_target_only=apply_target_only,
+            skip_reviewers=True,
+            sync=False,
+            backend="codex",
+            model="first-model",
+            escalation_model="escalated-model",
+            escalate_after=1,
+            escalation_enabled=retry,
+            citation=CITATION_PATH,
+            corpus_path=corpus_path,
+            policy_repo_path=checkout,
+            axiom_rules_path=engine,
+            replace_rulespec_path=target.relative_to(checkout)
+            if replaced_rulespec is not None
+            else None,
+            review_findings=[findings] if finding else [],
+            output=tmp_path / "out",
+            db=tmp_path / "encodings.db",
+            allow_context=[],
+            mode="repo-augmented",
+        )
+
+        def generate(**kwargs):
+            runner = parse_runner_spec(kwargs["runner_specs"][0])
+            artifact_root = args.output / runner.name
+            output = artifact_root / (
+                kwargs["target_relative_output"] or RELATIVE_OUTPUT
+            )
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(rulespec, encoding="utf-8")
+            if tests is not None:
+                output.with_suffix(".test.yaml").write_text(tests, encoding="utf-8")
+            candidate = kwargs["validation_retry_candidate"]
+            if candidate is not None:
+                _overlay_validation_retry_candidate(
+                    output, artifact_root=artifact_root, candidate=candidate
+                )
+            context = artifact_root / "context.json"
+            context.write_text(manifest, encoding="utf-8")
+            return [
+                EvalResult(
+                    citation=args.citation,
+                    runner=runner.name,
+                    backend=runner.backend,
+                    model=runner.model,
+                    mode=args.mode,
+                    output_file=str(output),
+                    trace_file="",
+                    context_manifest_file=str(context),
+                    generated_output_sha256=hashlib.sha256(
+                        output.read_bytes()
+                    ).hexdigest(),
+                    trace_sha256=None,
+                    context_manifest_sha256=hashlib.sha256(
+                        manifest.encode()
+                    ).hexdigest(),
+                    duration_ms=1,
+                    success=True,
+                    error=None,
+                    input_tokens=0,
+                    output_tokens=0,
+                    cache_read_tokens=0,
+                    cache_creation_tokens=0,
+                    reasoning_output_tokens=0,
+                    estimated_cost_usd=None,
+                    actual_cost_usd=None,
+                    retrieved_files=[],
+                    unexpected_accesses=[],
+                    metrics=None,
+                )
+            ]
+
+        def write(_result, *, signing_broker, **_kwargs):
+            signing_broker.apply_ed25519_sign(b"synthetic test payload")
+            return [target]
+
+        signer = Mock(spec=SigningBroker)
+        generation = Mock(side_effect=generate)
+        apply = Mock(side_effect=write)
+        monkeypatch.setattr(cli, "run_model_eval", generation)
+        monkeypatch.setattr(cli, "_apply_generated_encoding_result", apply)
+        monkeypatch.setattr(
+            cli,
+            "_validate_generated_encoding_in_policy_overlay",
+            validate if validate is not None else Mock(return_value=(True, [], {})),
+        )
+        with pytest.raises(SystemExit) as exc:
+            cli._cmd_encode_with_authoritative_rulespec_roots(
+                args, apply_signing_broker=signer
+            )
+        return SimpleNamespace(
+            exit_code=exc.value.code,
+            run=EncodingDB(args.db).get_recent_runs(limit=1)[0],
+            generate=generation,
+            apply=apply,
+            signer=signer,
+            target=target,
+            policy_root=policy_root,
+        )
+
+    return run
+
+
+@pytest.mark.parametrize("generated_pair", ["restored", "format-and-stamps"])
+def test_finding_blocks_a_noop_after_the_overlay(
+    run_encode_apply, capsys, generated_pair
+):
+    if generated_pair == "restored":
+        candidate = yaml.safe_load(BASE_RULESPEC)
+        candidate["rules"] = candidate["rules"][1:]
+        rulespec = yaml.safe_dump(candidate)
+        tests = None
+    else:
+        candidate = yaml.safe_load(BASE_RULESPEC)
+        candidate["module"]["source_verification"] = {
+            "corpus_citation_path": "us/statute/26/1/j",
+            "source_sha256": "new-digest",
+        }
+        rulespec = "# Same rules, different representation\n" + yaml.safe_dump(
+            candidate
+        )
+        tests = yaml.safe_dump(list(reversed(yaml.safe_load(BASE_CASES))))
+
+    attempt = run_encode_apply(
+        rulespec, tests, replaced_rulespec=BASE_RULESPEC, replaced_tests=BASE_CASES
+    )
+
+    assert attempt.exit_code == 1
+    outcome = attempt.run.outcome
+    assert outcome["status"] == "apply_blocked_validation"
+    assert outcome["final_success"] is False
+    detail = outcome["apply_error"]
+    assert detail.startswith(PREFIX)
+    assert "replaced module" in detail
+    assert "mandatory" in detail
+    assert "module.deferred_outputs" in detail
+    assert cli._encode_attempt_was_validator_rejected(None, outcome)
+    assert f"apply=blocked_validation:{detail}" in capsys.readouterr().out
+    comparison = outcome["review_finding_noop"]
+    assert comparison["baseline_sha256"] == comparison["candidate_sha256"]
+    assert len(comparison["baseline_sha256"]) == 64
+    assert comparison["added_deferred_output"] is False
+    attempt.apply.assert_not_called()
+    attempt.signer.apply_ed25519_sign.assert_not_called()
+    assert attempt.target.read_text(encoding="utf-8") == BASE_RULESPEC
+
+
+@pytest.mark.parametrize("change", ["formula", "deferred-output", "removed-case"])
+def test_finding_allows_a_changed_pair(run_encode_apply, change):
+    rulespec = BASE_RULESPEC
+    tests = BASE_CASES
+    if change == "formula":
+        rulespec = rulespec.replace("formula: '12'", "formula: '14'")
+    elif change == "deferred-output":
+        candidate = yaml.safe_load(rulespec)
+        candidate["module"]["deferred_outputs"] = [
+            {
+                "output": "us:statutes/26/1/j/2#unresolved_amount",
+                "reason": "The cited source does not define the amount.",
+            }
+        ]
+        rulespec = yaml.safe_dump(candidate)
+    else:
+        tests = "- name: sample\n  repair_remove: true\n"
+
+    attempt = run_encode_apply(
+        rulespec, tests, replaced_rulespec=BASE_RULESPEC, replaced_tests=BASE_CASES
+    )
+
+    assert attempt.exit_code == 0
+    assert attempt.run.outcome["status"] == "apply_applied"
+    comparison = attempt.run.outcome["review_finding_noop"]
+    assert comparison["baseline_sha256"] != comparison["candidate_sha256"]
+    assert comparison["added_deferred_output"] is (change == "deferred-output")
+    attempt.apply.assert_called_once()
+
+
+@pytest.mark.parametrize("replacement", [False, True], ids=["fresh", "no-finding"])
+def test_finding_check_requires_both_finding_and_replacement(
+    run_encode_apply, replacement
+):
+    attempt = run_encode_apply(
+        BASE_RULESPEC,
+        BASE_CASES,
+        replaced_rulespec=BASE_RULESPEC if replacement else None,
+        replaced_tests=BASE_CASES if replacement else None,
+        finding=not replacement,
+    )
+
+    assert attempt.exit_code == 0
+    assert "review_finding_noop" not in attempt.run.outcome
+    attempt.apply.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("replaced_tests", "generated_tests"),
+    [(None, "[]\n"), (BASE_CASES, BASE_CASES), (BASE_CASES, None)],
+    ids=["missing-tests", "existing-tests", "retained-tests"],
+)
+def test_finding_compares_the_captured_unmanifested_replacement(
+    run_encode_apply, replaced_tests, generated_tests
+):
+    def validate(_result, *, policy_repo_path, **_kwargs):
+        # A later change to the live module cannot replace the initial comparison pair.
+        (policy_repo_path / RELATIVE_OUTPUT).write_text(
+            BASE_RULESPEC.replace("formula: '12'", "formula: '14'"), encoding="utf-8"
+        )
+        return True, [], {}
+
+    attempt = run_encode_apply(
+        BASE_RULESPEC,
+        generated_tests,
+        replaced_rulespec=BASE_RULESPEC,
+        replaced_tests=replaced_tests,
+        canonical_baseline=False,
+        validate=validate,
+    )
+
+    assert attempt.generate.call_args.kwargs["validation_retry_candidate"] is None
+    assert attempt.exit_code == 1
+    assert attempt.run.outcome["apply_error"].startswith(PREFIX)
+    attempt.apply.assert_not_called()
+
+
+def test_finding_noop_feedback_survives_retries_until_exhaustion(run_encode_apply):
+    attempt = run_encode_apply(
+        BASE_RULESPEC,
+        BASE_CASES,
+        replaced_rulespec=BASE_RULESPEC,
+        replaced_tests=BASE_CASES,
+        retry=True,
+    )
+
+    assert attempt.exit_code == 1
+    outcome = attempt.run.outcome
+    assert outcome["status"] == "apply_blocked_validation"
+    assert outcome["final_success"] is False
+    detail = outcome["apply_error"]
+    calls = [call.kwargs for call in attempt.generate.call_args_list]
+    assert [call["runner_specs"][0] for call in calls] == [
+        "codex:first-model",
+        "codex:escalated-model",
+        "codex:escalated-model",
+    ]
+    assert calls[0]["validation_retry_candidate"].context_role == "replacement_baseline"
+    for call in calls[1:]:
+        assert call["validation_retry_candidate"].context_role == "rejected"
+        assert detail in call["validation_retry_feedback"]
+    assert [iteration.success for iteration in attempt.run.iterations] == [
+        False,
+        False,
+        False,
+    ]
+    attempt.apply.assert_not_called()
+    attempt.signer.apply_ed25519_sign.assert_not_called()
