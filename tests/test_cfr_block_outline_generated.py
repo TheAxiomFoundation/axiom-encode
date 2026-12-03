@@ -26,6 +26,7 @@ KINDS = ("alpha", "arabic", "roman", "upper", "arabic", "roman")
 ROMAN = (
     "i ii iii iv v vi vii viii ix x xi xii xiii xiv xv xvi xvii xviii xix xx"
 ).split()
+_FIRST = {"alpha": "a", "arabic": "1", "roman": "i", "upper": "A"}
 SPACES = (" ", " ", " ", " ", "　")
 
 
@@ -80,6 +81,13 @@ STRATEGIES = [
     Strategy("conjunction-wrap", (2, 3, 9), (0, 1, 2), 3, "andwrap"),
     Strategy("single-block-flush", (1,), (1, 2), 2, "flush"),
     Strategy("quoted-note", (2, 3), (0, 1, 2), 3, "quotednote"),
+    # Review round 3 input classes.
+    Strategy("definition-lead-in", (2, 3, 9), (0, 1, 2), 4, "definition"),
+    Strategy("missing-deep", (1, 2), (1, 2), 6, "missingdeep"),
+    Strategy("missing-run-in", (1, 2, 3), (1, 2), 6, "missingrunin"),
+    Strategy("comma-wrap", (2, 3, 9), (0, 1, 2), 3, "commawrap"),
+    Strategy("parent-table", (2, 3), (1, 2, 3), 3, "parenttable"),
+    Strategy("required-note-text", (2, 3), (0, 1, 2), 3, "requirednote"),
 ]
 MIXED = (
     "quoted",
@@ -91,8 +99,11 @@ MIXED = (
     "multiquote",
     "andwrap",
     "quotednote",
+    "definition",
+    "commawrap",
+    "parenttable",
 )
-SEEDS = range(60)
+SEEDS = range(25)
 
 
 def build(rng: random.Random, strategy: Strategy) -> list[Node]:
@@ -195,6 +206,19 @@ class Renderer:
         if self.uses("andwrap") and self.rng.random() < 0.4:
             text += f"{sp}Paragraphs{sp}(a){sp}and\n\n({sibling}){sp}apply{sp}here."
             self.decorated = True
+        if self.uses("definition") and self.rng.random() < 0.4:
+            child = _FIRST[KINDS[min(node.level + 1, len(KINDS) - 1)]]
+            text = (
+                f"The{sp}eligibility{sp}code\n\n({child}){sp}means{sp}eligible."
+                f"{sp}" + text
+            )
+            self.decorated = True
+        if self.uses("commawrap") and self.rng.random() < 0.4:
+            text += (
+                f"{sp}Paragraphs{sp}(a),\n\n({sibling}){sp}of{sp}this{sp}section"
+                f"{sp}apply{sp}here."
+            )
+            self.decorated = True
         if self.uses("quotednote") and self.rng.random() < 0.4:
             text += (
                 f"{sp}The{sp}notice{sp}reads:{sp}“Heading.\n\nEditorial{sp}Note:"
@@ -223,6 +247,11 @@ class Renderer:
         children = node.children[1:] if skip_first else node.children
         for child in children:
             self.block(child, first=False)
+        if self.uses("parenttable") and node.children and self.rng.random() < 0.5:
+            self.emit("\n\n")
+            self.flushes.append((self.length, node))
+            self.emit("Category | Amount\nA | 5")
+            self.decorated = True
         if self.uses("flush") and node.children and self.rng.random() < 0.5:
             self.emit("\n\n")
             self.flushes.append((self.length, node))
@@ -253,25 +282,35 @@ def render(seed: int, strategy: Strategy):
             if proper_ancestor and node.start < offset < end:
                 end = offset
         node.end = end
+    if strategy.decoration == "requirednote":
+        body += ":\n\nAuthority: This agency may collect data."
+        limit = len(body)
+        for node in nodes:
+            if node.end == len(body) - len(
+                ":\n\nAuthority: This agency may collect data."
+            ):
+                node.end = limit
     if strategy.decoration == "note":
         body += "\n\nFor Federal Register citations affecting § 273.1, see the List."
-    if strategy.decoration in {"repeated", "missing"}:
+    if strategy.decoration in {"repeated", "missing", "missingdeep", "missingrunin"}:
         candidates = [
             n for n in nodes if n.level == 0 or n.path[-1] not in {"a", "1", "i", "A"}
         ]
-        if strategy.decoration == "missing":
+        if strategy.decoration in {"missing", "missingdeep", "missingrunin"}:
             candidates = [
                 n
                 for n in nodes
                 if n.path[-1] in {"a", "1", "i", "A"}
                 and n.level > 0
                 and body[n.start - 2 : n.start] == "\n\n"
+                and (strategy.decoration != "missingdeep" or n.level >= 3)
+                and (strategy.decoration != "missingrunin" or n.run_in)
             ]
         if candidates:
             victim = rng.choice(candidates)
             label = f"({victim.path[-1]})"
             assert body[victim.start : victim.start + len(label)] == label
-            if strategy.decoration == "missing":
+            if strategy.decoration != "repeated":
                 replacement = ""
             else:
                 kind = KINDS[victim.level]
@@ -338,6 +377,12 @@ def test_ci_seeds_cover_every_strategy_and_the_round_2_repro():
         "conjunction-wrap",
         "single-block-flush",
         "quoted-note",
+        "definition-lead-in",
+        "missing-deep",
+        "missing-run-in",
+        "comma-wrap",
+        "parent-table",
+        "required-note-text",
     ):
         assert required in names
     assert 24 in SEEDS

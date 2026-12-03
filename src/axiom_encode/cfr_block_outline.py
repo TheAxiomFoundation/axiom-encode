@@ -153,6 +153,9 @@ class _Block:
     # Evidence that it is text: a span that rests on it or ends at it is
     # refused even when every text reading fails.
     suspect: bool = False
+    # An unlabeled block that prints run-in designations: an omitted
+    # paragraph with children of its own.
+    structured: bool = False
 
 
 @dataclass(frozen=True)
@@ -302,7 +305,12 @@ def _layout(text: str) -> _Layout:
     cut = len(raw)
     for index in range(last_designated + 1, len(raw)):
         start = raw[index][0]
-        if _SECTION_NOTE.match(text, start) and not quotes.inside(start):
+        introduced = text[raw[index - 1][0] : raw[index - 1][1]].rstrip().endswith(":")
+        if (
+            _SECTION_NOTE.match(text, start)
+            and not quotes.inside(start)
+            and not introduced
+        ):
             limit = start
             cut = index
             break
@@ -331,14 +339,21 @@ def _layout(text: str) -> _Layout:
                 quotes.inside(start)
                 or _TABLE_CELL.search(first_line)
                 or _REFERENCE_LEAD_IN.search(previous.rstrip())
-                or (unproven and _REFERENCE_CONTINUATION.match(text, chain_end, end))
+                or (
+                    _REFERENCE_CONTINUATION.match(text, chain_end, end)
+                    and not previous.rstrip().endswith((".", ";", ":"))
+                )
             )
             blocks.append(_Block(start, end, chain, suspect or unproven, suspect))
-        elif blocks and not _TABLE_CELL.search(first_line):
-            # A table (cells joined by " | ") belongs to the paragraph that
-            # introduces it; other unlabeled text after the first designation
-            # is flush text.
-            blocks.append(_Block(start, end, (), False))
+        elif blocks:
+            # Unlabeled text after the first designation, tables included:
+            # it may continue the open paragraph, belong to an ancestor, or be
+            # a paragraph whose designation was omitted.
+            structured = any(
+                _chain_at(text, lead.end())
+                for lead in _RUN_IN_LEAD.finditer(text, start, end)
+            )
+            blocks.append(_Block(start, end, (), False, structured=structured))
         if len(blocks) > _MAX_EVENTS:
             raise CfrBlockSliceRefusal(
                 f"section body has more than {_MAX_EVENTS} blocks"
@@ -529,10 +544,16 @@ def _walk(layout: _Layout, text: str, *, defect_budget: int) -> list[_Reading]:
         block = blocks[index]
         chain = block.chain
         if not chain:
-            # Unlabeled text continues the open paragraph.  A first child whose
-            # designation was omitted needs no reading of its own: a later
-            # designation that would sit under it reads as a missing first
-            # child or below an unprinted intermediate paragraph.
+            # Unlabeled text (flush text, a table, or a paragraph whose
+            # designation was omitted) may belong to the open paragraph, to an
+            # ancestor, or open a child.  The open paragraph and everything
+            # below it are therefore unproven: their paths are shadowed.
+            open_path = tuple(entry[1] for entry in stack)
+            if block.structured:
+                # An omitted paragraph with run-in children can shift how
+                # every later designation reads, up to the next top-level
+                # paragraph: the whole open top-level paragraph is unproven.
+                open_path = open_path[:1]
             work.append(
                 (
                     index + 1,
@@ -541,7 +562,7 @@ def _walk(layout: _Layout, text: str, *, defect_budget: int) -> list[_Reading]:
                     defects,
                     inline,
                     flush + (block.start,),
-                    shadows,
+                    shadows | ({open_path} if open_path else frozenset()),
                 )
             )
             continue
@@ -637,6 +658,11 @@ def cfr_block_outline(text: str) -> CfrBlockOutline:
     for budget in range(_MAX_DEFECTS + 1):
         try:
             readings = _walk(layout, text, defect_budget=budget)
+            if readings:
+                # Every complete reading within one defect of the minimum is
+                # a candidate (invariant I2): a correct reading that needs
+                # one more printed defect is not discarded.
+                readings = _walk(layout, text, defect_budget=budget + 1)
         except _WalkLimitError:
             raise CfrBlockSliceRefusal(
                 "section body has too many block readings to prove a span"
@@ -743,8 +769,8 @@ def slice_cfr_block_path(
             )
         if any(fragments[:depth] in shadows for depth in range(1, len(fragments) + 1)):
             raise CfrBlockSliceRefusal(
-                f"structural marker path {label!r} is also claimed by a run-in "
-                "designation in its parent's opening block"
+                f"structural marker path {label!r} is unproven: unlabeled text "
+                "inside it, or an untaken run-in in its parent, may change it"
             )
         start, end, last_inner, boundary = _span(nodes, matches[0], outline.limit)
         if boundary is not None and boundary.self_uncertain:
