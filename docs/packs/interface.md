@@ -6,7 +6,7 @@ for a jurisdiction, a program, a document form or a language adds a pack,
 and the registry activates the pack only for the citation paths that it
 names.
 
-Status: the registry (`src/axiom_encode/packs/registry.py`) is in place. No
+Status: the registry (`src/axiom_encode/pack_registry.py`) is in place. No
 pack exists, and no encoder code calls the registry. Every selection is
 empty, so no prompt, check or verdict changes. The first pack connects the
 registry to the prompt builder and to the completeness reader, and records
@@ -26,7 +26,15 @@ src/axiom_encode/packs/<directory>/
 The directory name is the pack id with `-` written as `_` (`lang-zh-hant`
 lives in `lang_zh_hant/`). Every directory under `packs/` is a pack. A
 directory without a valid `pack.yaml` refuses the whole registry; nothing
-is skipped. Symbolic links are refused.
+is skipped. The only file in `packs/` itself is `__init__.py`. The registry
+code is outside `packs/`, so no pack directory can take its place on the
+import path.
+
+The registry reads each file of a pack once, without following a symbolic
+link, and uses those bytes for validation, for the prompt text and for the
+hash. A symbolic link, a named pipe or another special file refuses the
+pack. Limits: 64 KiB for `pack.yaml`, 4 MiB for each other file, 2,000
+files, 8 directory levels.
 
 ## `pack.yaml`
 
@@ -56,7 +64,7 @@ owners: ["account-handle"]
 | `type` | yes | `language`, `jurisdiction`, `document-form` or `program`. |
 | `version` | yes | A positive integer. Raise it with each change of behaviour. |
 | `selectors.citation_prefixes` | yes | One or more corpus citation path prefixes. No other selector exists. |
-| `depends_on` | no | Pack ids. Each must exist, must not load after this pack's type, and must not form a cycle. |
+| `depends_on` | no | Pack ids. Each must exist, must not load after this pack's type, must not form a cycle, and must cover every prefix of this pack with one of its own prefixes. |
 | `prompt.file` | with `prompt` | A `.md` file name in the pack directory. LF line endings. |
 | `prompt.max_chars` | with `prompt` | 1 to 6,000. The file must not be longer. |
 | `reader.module` | with `reader` | A module name; `<module>.py` must be in the pack directory. |
@@ -72,13 +80,23 @@ disable or make advisory. A duplicate YAML key is a load error.
 ## Selection
 
 1. The registry splits the target's corpus citation path into segments.
-   An empty segment, `.`, `..`, a backslash or a space refuses the path.
+   It refuses an empty segment, `.`, `..`, a backslash, a character that
+   is not printable, and space at the start or end of a segment. Every
+   other segment of a canonical path is accepted (`47:295`,
+   `10 CCR 2506-1`). The corpus resolver, not the registry, decides which
+   paths exist.
 2. A pack matches when one of its prefixes equals the first segments of the
-   path. The match is on whole segments: `us` does not match `us-me/...`.
-3. The registry adds the `depends_on` packs of each match, and theirs.
+   path. The match is exact and on whole segments: `us` does not match
+   `us-me/...`, and `US` does not match `us`.
+3. A pack is selected only by its own prefixes. `depends_on` does not
+   select a pack: it states that the dependency must be there, and the
+   load check proves that it is, because the dependency covers every
+   prefix of its dependent.
 4. Load order: type (`language`, `jurisdiction`, `document-form`,
    `program`), then the length of the matched prefix (a parent before a
-   child), then the id. A dependency always comes before its dependent.
+   child), then the id. Among packs of equal type and prefix length, a
+   dependency comes before its dependent. A dependency that would put a
+   child before its parent refuses the selection.
 5. If the prompt text of the selection is longer than 15,000 characters,
    the selection fails. The encoder must not call a model in that case.
 
@@ -149,8 +167,10 @@ no state other than blocking.
 
 `PackSelection.identity()` lists, in load order, the id, the version and the
 SHA-256 of each selected pack. The hash covers every file of the pack
-directory (each relative path and its content, length-prefixed), except
-`__pycache__`. A change to any file of a pack changes its hash.
+directory (each relative path and its content, length-prefixed). The only
+content left out is bytecode (`__pycache__/*.pyc`); any other entry in a
+`__pycache__` directory refuses the pack. A change to any file of a pack
+changes its hash.
 
 ## What a pack cannot do
 
@@ -159,7 +179,7 @@ directory (each relative path and its content, length-prefixed), except
 | Write or rewrite rule content or tests | No field or hook exists. A defect becomes a finding that goes back to the model. |
 | Decide a verdict | Readers return data; core checks decide. |
 | Remove, disable or soften a core check | No field exists; check ids are namespaced. |
-| Act outside its targets | Selection is by citation prefix only. |
+| Act outside its targets | A pack is selected by its own citation prefixes only, also when another pack depends on it. |
 | Change models, budgets, timeouts or backends | No field exists. |
 | Load from another repository or a URL | Packs ship inside the pinned encoder wheel. |
 

@@ -13,9 +13,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from axiom_encode import packs
-from axiom_encode.packs import registry as registry_module
-from axiom_encode.packs.registry import (
+import axiom_encode.pack_registry as registry_module
+from axiom_encode.pack_registry import (
     MAX_PACK_PROMPT_CHARS,
     PACK_GUIDANCE_HEADER,
     PackError,
@@ -52,7 +51,7 @@ def _write_pack(
         data["depends_on"] = list(depends_on)
     if prompt is not None:
         data["prompt"] = {"file": "prompt.md", "max_chars": MAX_PACK_PROMPT_CHARS}
-        (directory / "prompt.md").write_text(prompt, encoding="utf-8")
+        (directory / "prompt.md").write_bytes(prompt.encode("utf-8"))
     if provides:
         data["reader"] = {"module": "reader", "provides": list(provides)}
         (directory / "reader.py").write_text("", encoding="utf-8")
@@ -66,7 +65,14 @@ def _write_pack(
 def test_shipped_registry_has_no_packs_and_selects_nothing():
     shipped = load_registry()
     assert shipped.packs == ()
-    for path in ("us/statute/26/32", "tw/statute/example/10", "uk/ukpga/2020/1"):
+    for path in (
+        "us/statute/26/32",
+        "tw/statute/example/10",
+        "uk/ukpga/2020/1",
+        "us-la/statute/47:295",
+        "us-co/regulation/10 CCR 2506-1/4.207.3",
+        "us/statute/42/1437c\u20131",
+    ):
         selection = shipped.select(path)
         assert selection.selected == ()
         assert selection.prompt_section() == ""
@@ -85,16 +91,16 @@ def test_prefix_matches_whole_segments_only(tmp_path):
     assert registry.select("uk/us/1").pack_ids == ()
 
 
-def test_load_order_is_type_then_parent_before_child_then_dependencies(tmp_path):
+def test_load_order_is_type_then_parent_before_child_then_id(tmp_path):
     _write_pack(tmp_path, "snap", pack_type="program", prefixes=("us/regulation/7",))
     _write_pack(tmp_path, "us-cfr", prefixes=("us/regulation",), depends_on=("us",))
     _write_pack(tmp_path, "us", prefixes=("us",), depends_on=("lang-en",))
-    _write_pack(tmp_path, "lang-en", pack_type="language", prefixes=("zz",))
+    _write_pack(tmp_path, "lang-en", pack_type="language", prefixes=("us", "uk"))
     _write_pack(tmp_path, "form", pack_type="document-form", prefixes=("us",))
     selection = load_registry(tmp_path).select("us/regulation/7/273/9")
     assert selection.pack_ids == ("lang-en", "us", "us-cfr", "form", "snap")
     assert [item.matched_prefix_length for item in selection.selected] == [
-        0,
+        1,
         1,
         2,
         1,
@@ -102,12 +108,41 @@ def test_load_order_is_type_then_parent_before_child_then_dependencies(tmp_path)
     ]
 
 
-def test_dependency_is_selected_without_a_prefix_match(tmp_path):
-    _write_pack(tmp_path, "tw", prefixes=("tw",), depends_on=("lang-zh-hant",))
-    _write_pack(tmp_path, "lang-zh-hant", pack_type="language", prefixes=("zz",))
+def test_a_dependency_comes_first_among_equal_ranks(tmp_path):
+    _write_pack(tmp_path, "a", prefixes=("xx",), depends_on=("b",))
+    _write_pack(tmp_path, "b", prefixes=("xx",))
+    _write_pack(tmp_path, "c", prefixes=("xx",))
+    assert load_registry(tmp_path).select("xx/1").pack_ids == ("b", "a", "c")
+
+
+def test_a_dependency_that_reverses_parent_before_child_is_refused(tmp_path):
+    _write_pack(tmp_path, "parent", prefixes=("us",), depends_on=("child",))
+    _write_pack(tmp_path, "child", prefixes=("us", "us/statute"))
     registry = load_registry(tmp_path)
-    assert registry.select("tw/statute/a/10").pack_ids == ("lang-zh-hant", "tw")
-    assert registry.select("jp/statute/a/10").pack_ids == ()
+    assert registry.select("us/regulation/1").pack_ids == ("child", "parent")
+    with pytest.raises(PackError, match="contradict the load order"):
+        registry.select("us/statute/26")
+
+
+def test_a_dependency_cannot_bring_a_pack_outside_its_own_prefixes(tmp_path):
+    """A pack acts only where its own prefixes match, also as a dependency."""
+    _write_pack(tmp_path, "tw", prefixes=("tw",), depends_on=("jp",))
+    _write_pack(tmp_path, "jp", prefixes=("jp",), prompt="Japan.\n")
+    with pytest.raises(PackError, match="covers tw, which its dependency jp does not"):
+        load_registry(tmp_path)
+
+
+def test_a_dependency_must_cover_every_prefix_of_its_dependent(tmp_path):
+    _write_pack(tmp_path / "ok", "tw", prefixes=("tw/statute",), depends_on=("zh",))
+    _write_pack(tmp_path / "ok", "zh", pack_type="language", prefixes=("tw", "hk"))
+    registry = load_registry(tmp_path / "ok")
+    assert registry.select("tw/statute/a/10").pack_ids == ("zh", "tw")
+    assert registry.select("tw/regulation/a/10").pack_ids == ("zh",)
+
+    _write_pack(tmp_path / "bad", "tw", prefixes=("tw", "mo"), depends_on=("zh",))
+    _write_pack(tmp_path / "bad", "zh", pack_type="language", prefixes=("tw",))
+    with pytest.raises(PackError, match="covers mo"):
+        load_registry(tmp_path / "bad")
 
 
 @pytest.mark.parametrize(
@@ -290,12 +325,12 @@ def test_symbolic_links_are_refused(tmp_path):
     outside.write_text("outside\n")
     (directory / "prompt.md").unlink()
     (directory / "prompt.md").symlink_to(outside)
-    with pytest.raises(PackError, match="not a regular file"):
+    with pytest.raises(PackError, match="prompt.md is a symbolic link"):
         load_pack(directory)
     (directory / "prompt.md").unlink()
-    (directory / "prompt.md").write_text("text\n")
+    (directory / "prompt.md").write_bytes(b"text\n")
     (directory / "notes.md").symlink_to(outside)
-    with pytest.raises(PackError, match="symbolic link"):
+    with pytest.raises(PackError, match="notes.md is a symbolic link"):
         load_pack(directory)
     (tmp_path / "packs" / "linked").symlink_to(directory)
     (directory / "notes.md").unlink()
@@ -311,7 +346,7 @@ def test_identity_covers_every_file_of_the_pack(tmp_path):
     assert load_registry(tmp_path).select("xx/1").identity() == before
 
     (directory / "__pycache__").mkdir()
-    (directory / "__pycache__" / "reader.pyc").write_bytes(b"cache")
+    (directory / "__pycache__" / "reader.cpython-313.pyc").write_bytes(b"cache")
     assert load_registry(tmp_path).select("xx/1").identity() == before
 
     (directory / "reader.py").write_text("# changed\n")
@@ -323,16 +358,114 @@ def test_identity_covers_every_file_of_the_pack(tmp_path):
     assert load_registry(tmp_path).select("xx/1").identity() != changed
 
 
-def test_identity_separates_a_file_name_from_its_content(tmp_path):
-    one = _write_pack(tmp_path / "one", "a")
-    two = _write_pack(tmp_path / "two", "a")
-    (one / "ab.md").write_text("c")
-    (two / "a.md").write_text("bc")
-    assert load_pack(one).sha256 != load_pack(two).sha256
+def test_only_bytecode_is_left_out_of_the_identity(tmp_path):
+    directory = _write_pack(tmp_path, "a")
+    (directory / "cases" / "__pycache__").mkdir(parents=True)
+    (directory / "cases" / "__pycache__" / "expected.yaml").write_text("x")
+    with pytest.raises(PackError, match="expected.yaml is not bytecode"):
+        load_pack(directory)
+
+
+def test_identity_frames_each_file_name_and_content():
+    """Without the length prefixes these two snapshots hash the same bytes."""
+    one = {"a.md": b"", "b.mdX": b""}
+    two = {"a.mdb.md": b"X"}
+    assert b"".join(k.encode() + v for k, v in one.items()) == b"".join(
+        k.encode() + v for k, v in two.items()
+    )
+    assert registry_module._snapshot_sha256(one) != registry_module._snapshot_sha256(
+        two
+    )
+
+
+def test_the_prompt_text_and_the_identity_come_from_one_read(tmp_path, monkeypatch):
+    directory = _write_pack(tmp_path, "a", prompt="old\n")
+    expected = load_pack(directory)
+    real_read = registry_module._read_snapshot
+    calls = []
+
+    def read_then_change(path):
+        files = real_read(path)
+        calls.append(path)
+        (directory / "prompt.md").write_bytes(b"new\n")
+        return files
+
+    monkeypatch.setattr(registry_module, "_read_snapshot", read_then_change)
+    pack = load_pack(directory)
+    assert calls == [directory]
+    assert (pack.prompt_text, pack.sha256) == ("old\n", expected.sha256)
+    monkeypatch.undo()
+    changed = load_pack(directory)
+    assert changed.prompt_text == "new\n" and changed.sha256 != expected.sha256
+
+
+def test_an_oversized_file_is_refused_without_reading_all_of_it(tmp_path, monkeypatch):
+    directory = _write_pack(tmp_path, "a")
+    monkeypatch.setattr(registry_module, "_MAX_PACK_FILE_BYTES", 16)
+    (directory / "big.md").write_bytes(b"x" * 1000)
+    requested = []
+    real_read = os.read
+
+    def counting_read(descriptor, size):
+        requested.append(size)
+        return real_read(descriptor, size)
+
+    monkeypatch.setattr(registry_module.os, "read", counting_read)
+    with pytest.raises(PackError, match="big.md is larger than 16 bytes"):
+        load_pack(directory)
+    assert max(requested) <= registry_module._MAX_PACK_YAML_BYTES + 1
+    assert 17 in requested
 
 
 @pytest.mark.parametrize(
-    "path", ["", "/", "us//x", "us/../x", "us/./x", "us\\x", "us/x y", None, 3]
+    "text",
+    ["a: " + "[" * 700 + "1" + "]" * 700, "version: " + "9" * 5000, "a: [", "\x00"],
+)
+def test_a_manifest_that_cannot_be_parsed_is_a_pack_error(tmp_path, text):
+    directory = _write_pack(tmp_path, "a")
+    (directory / "pack.yaml").write_bytes(text.encode("utf-8"))
+    with pytest.raises(PackError):
+        load_pack(directory)
+
+
+def test_a_manifest_that_is_not_utf8_is_a_pack_error(tmp_path):
+    directory = _write_pack(tmp_path, "a")
+    (directory / "pack.yaml").write_bytes(b"\xff\xfe")
+    with pytest.raises(PackError, match="pack.yaml cannot be parsed"):
+        load_pack(directory)
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_a_named_pipe_in_a_pack_is_refused_and_does_not_block(tmp_path):
+    directory = _write_pack(tmp_path, "a")
+    os.mkfifo(directory / "pipe.md")
+    with pytest.raises(PackError, match="pipe.md is not a regular file"):
+        load_pack(directory)
+
+
+def test_a_file_in_the_packs_root_is_refused(tmp_path):
+    _write_pack(tmp_path, "a")
+    (tmp_path / "__init__.py").write_text("")
+    (tmp_path / "__pycache__").mkdir()
+    assert [pack.id for pack in load_registry(tmp_path).packs] == ["a"]
+    (tmp_path / "registry.py").write_text("")
+    with pytest.raises(PackError, match="registry.py does not belong"):
+        load_registry(tmp_path)
+
+
+def test_no_pack_directory_can_shadow_the_registry_module():
+    """The registry is not inside the directory that holds contributor packs."""
+    root = registry_module.builtin_packs_root()
+    assert root.name == "packs"
+    assert Path(registry_module.__file__).resolve().parent == root.parent
+    assert sorted(
+        child.name for child in root.iterdir() if child.name != "__pycache__"
+    ) == ["__init__.py"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["", "/", "us//x", "us/../x", "us/./x", "us\\x", "us/ x", "us/x\ty", None, 3],
 )
 def test_invalid_citation_paths_are_refused(path):
     with pytest.raises(PackError):
@@ -366,6 +499,8 @@ def test_the_registry_imports_no_writer_repair_or_harness_module():
         "__future__",
         "hashlib",
         "re",
+        "os",
+        "stat",
         "collections.abc",
         "dataclasses",
         "pathlib",
@@ -374,6 +509,10 @@ def test_the_registry_imports_no_writer_repair_or_harness_module():
     assert "importlib" not in source and "exec(" not in source
 
 
-def test_public_names():
-    for name in packs.__all__:
-        assert getattr(packs, name) is getattr(registry_module, name)
+def test_prefix_comparison_is_exact(tmp_path):
+    _write_pack(tmp_path, "a", prefixes=("us/statute/47:295", "us-co/10 CCR"))
+    registry = load_registry(tmp_path)
+    assert registry.select("us/statute/47:295/a").pack_ids == ("a",)
+    assert registry.select("us-co/10 CCR/4.207").pack_ids == ("a",)
+    assert registry.select("US/statute/47:295").pack_ids == ()
+    assert registry.select("us/statute/47:2950").pack_ids == ()

@@ -1,6 +1,6 @@
 """The pack registry: reviewed, target-scoped additions to the closed core.
 
-A pack is a directory beside this module that holds a ``pack.yaml`` (schema
+A pack is a directory under ``axiom_encode/packs/`` that holds a ``pack.yaml`` (schema
 ``axiom-encode/pack/v1``) and the files that it names. A pack can add prompt
 text for its targets, declare a reader for the versioned capabilities, and
 declare blocking checks. A pack cannot write rule content, decide a verdict,
@@ -21,10 +21,12 @@ refuses the whole registry.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
+import stat
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import yaml
 
@@ -68,11 +70,15 @@ PACK_GUIDANCE_HEADER = (
 )
 
 _ID_RE = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
-_SEGMENT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_MAX_CITATION_PATH_CHARS = 1_024
+_MAX_CITATION_PATH_SEGMENTS = 64
+_MAX_PACK_FILES = 2_000
+_MAX_PACK_DEPTH = 8
 _FILE_NAME_RE = re.compile(r"[a-z][a-z0-9_]*\.md")
 _MODULE_RE = re.compile(r"[a-z][a-z0-9_]*")
 _OWNER_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?")
-_IGNORED_DIR_NAMES = frozenset({"__pycache__"})
+_BYTECODE_DIR_NAME = "__pycache__"
+_ROOT_FILE_NAMES = frozenset({"__init__.py"})
 
 _TOP_KEYS = frozenset(
     {
@@ -173,7 +179,6 @@ class Pack:
 @dataclass(frozen=True)
 class SelectedPack:
     pack: Pack
-    # 0 for a pack that is selected only as a dependency.
     matched_prefix_length: int
 
 
@@ -217,15 +222,33 @@ class PackSelection:
 
 
 def normalize_citation_path(citation_path: object) -> tuple[str, ...]:
-    """Split a corpus citation path into segments, or refuse it."""
+    """Split a corpus citation path into segments, or refuse it.
+
+    The registry is not the authority on which paths exist; the corpus
+    resolver is. This accepts every segment that a canonical path can hold
+    (a colon, an inner space, an en dash) and refuses only what makes a
+    prefix match ambiguous: an empty segment, ``.`` or ``..``, a backslash, a
+    character that is not printable, or space at the start or end of a
+    segment. Comparison is exact: no case folding, no Unicode normalization.
+    """
     if not isinstance(citation_path, str):
         raise PackError("a citation path must be a string")
+    if len(citation_path) > _MAX_CITATION_PATH_CHARS:
+        raise PackError("a citation path is too long")
     text = citation_path.strip().strip("/")
     if not text:
         raise PackError("a citation path must not be empty")
     segments = tuple(text.split("/"))
+    if len(segments) > _MAX_CITATION_PATH_SEGMENTS:
+        raise PackError("a citation path has too many segments")
     for segment in segments:
-        if segment in {".", ".."} or not _SEGMENT_RE.fullmatch(segment):
+        if (
+            not segment
+            or segment in {".", ".."}
+            or segment != segment.strip()
+            or chr(92) in segment
+            or not segment.isprintable()
+        ):
             raise PackError(f"invalid citation path segment: {segment!r}")
     return segments
 
@@ -265,6 +288,12 @@ class PackRegistry:
                         f"pack {pack.id} ({pack.type}) depends on {dependency_id} "
                         f"({dependency.type}), which loads after it"
                     )
+                for prefix in pack.citation_prefixes:
+                    if not dependency.matched_prefix_length(prefix):
+                        raise PackError(
+                            f"pack {pack.id} covers {'/'.join(prefix)}, which its "
+                            f"dependency {dependency_id} does not cover"
+                        )
         state: dict[str, int] = {}
 
         def visit(pack_id: str, trail: tuple[str, ...]) -> None:
@@ -300,18 +329,9 @@ class PackRegistry:
             length = pack.matched_prefix_length(segments)
             if length:
                 matched[pack.id] = length
-        chosen = set(matched)
-        pending = list(matched)
-        while pending:
-            for dependency_id in self._packs[pending.pop()].depends_on:
-                if dependency_id not in chosen:
-                    chosen.add(dependency_id)
-                    pending.append(dependency_id)
-
-        ordered = self._load_order(chosen, matched)
+        ordered = self._load_order(matched)
         selected = tuple(
-            SelectedPack(self._packs[pack_id], matched.get(pack_id, 0))
-            for pack_id in ordered
+            SelectedPack(self._packs[pack_id], matched[pack_id]) for pack_id in ordered
         )
         total = sum(len(item.pack.prompt_text) for item in selected)
         if total > MAX_SELECTION_PROMPT_CHARS:
@@ -325,26 +345,38 @@ class PackRegistry:
             readers=_resolve_readers(selected),
         )
 
-    def _load_order(self, chosen: set[str], matched: Mapping[str, int]) -> list[str]:
-        """Type order, parent before child, id; a dependency always first."""
+    def _load_order(self, matched: Mapping[str, int]) -> list[str]:
+        """Type order, then parent before child, then id.
+
+        A dependency always matches where its dependent matches (checked at
+        load), so it is in ``matched``. It must also come first. When the
+        fixed order puts a dependent before its dependency, the two rules
+        contradict each other for this target and the selection is refused.
+        """
 
         def key(pack_id: str) -> tuple[int, int, str]:
             pack = self._packs[pack_id]
-            return (PACK_TYPES.index(pack.type), matched.get(pack_id, 0), pack_id)
+            return (PACK_TYPES.index(pack.type), matched[pack_id], pack_id)
 
         ordered: list[str] = []
-        placed: set[str] = set()
-
-        def place(pack_id: str) -> None:
-            if pack_id in placed:
-                return
-            placed.add(pack_id)
-            for dependency_id in sorted(self._packs[pack_id].depends_on, key=key):
-                place(dependency_id)
+        remaining = sorted(matched, key=key)
+        while remaining:
+            pack_id = next(
+                candidate
+                for candidate in remaining
+                if all(
+                    dependency_id in ordered
+                    for dependency_id in self._packs[candidate].depends_on
+                )
+            )
             ordered.append(pack_id)
-
-        for pack_id in sorted(chosen, key=key):
-            place(pack_id)
+            remaining.remove(pack_id)
+        ranks = [key(pack_id)[:2] for pack_id in ordered]
+        if ranks != sorted(ranks):
+            raise PackError(
+                "the dependencies of the selected packs contradict the load "
+                f"order (parent before child): {', '.join(ordered)}"
+            )
         return ordered
 
 
@@ -393,38 +425,105 @@ def _string_list(value: object, where: str, *, allow_empty: bool) -> tuple[str, 
     return tuple(value)
 
 
-def _read_regular_file(path: Path, limit: int) -> bytes:
-    if path.is_symlink() or not path.is_file():
-        raise PackError(f"{path.name} is not a regular file")
-    data = path.read_bytes()
-    if len(data) > limit:
-        raise PackError(f"{path.name} is larger than {limit} bytes")
-    return data
+def _open_flags(*, directory: bool) -> int:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    if directory:
+        flags |= getattr(os, "O_DIRECTORY", 0)
+    return flags
 
 
-def _pack_sha256(directory: Path) -> str:
-    """Hash of every file of the pack: sorted relative path, then content."""
+def _read_limited(descriptor: int, limit: int, name: str) -> bytes:
+    chunks: list[bytes] = []
+    size = 0
+    while size <= limit:
+        chunk = os.read(descriptor, limit + 1 - size)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        size += len(chunk)
+    if size > limit:
+        raise PackError(f"{name} is larger than {limit} bytes")
+    return b"".join(chunks)
+
+
+def _read_snapshot(directory: Path) -> dict[str, bytes]:
+    """Read every file of a pack once: relative POSIX path to content.
+
+    Validation, the prompt text and the hash all use this one snapshot, so
+    the recorded identity is the identity of the bytes that were used. Each
+    entry is opened without following a link, relative to its already open
+    directory, and its type is checked on the open descriptor. Bytecode
+    (``__pycache__/*.pyc``) is the only content that is left out; any other
+    entry in a ``__pycache__`` directory refuses the pack.
+    """
+    files: dict[str, bytes] = {}
+
+    def walk(directory_fd: int, relative: PurePosixPath, depth: int) -> None:
+        if depth > _MAX_PACK_DEPTH:
+            raise PackError("the pack directory is nested too deeply")
+        bytecode = relative.name == _BYTECODE_DIR_NAME
+        for name in sorted(os.listdir(directory_fd)):
+            path = relative / name
+            try:
+                child_fd = os.open(
+                    name,
+                    _open_flags(directory=False) | getattr(os, "O_NONBLOCK", 0),
+                    dir_fd=directory_fd,
+                )
+            except OSError as error:
+                raise PackError(
+                    f"{path} is a symbolic link or cannot be opened"
+                ) from error
+            try:
+                mode = os.fstat(child_fd).st_mode
+                if stat.S_ISDIR(mode):
+                    if bytecode:
+                        raise PackError(f"{path} is not bytecode")
+                    walk(child_fd, path, depth + 1)
+                elif not stat.S_ISREG(mode):
+                    raise PackError(f"{path} is not a regular file")
+                elif bytecode:
+                    if not name.endswith(".pyc"):
+                        raise PackError(f"{path} is not bytecode")
+                else:
+                    if len(files) >= _MAX_PACK_FILES:
+                        raise PackError("the pack has too many files")
+                    limit = (
+                        _MAX_PACK_YAML_BYTES
+                        if str(path) == "pack.yaml"
+                        else _MAX_PACK_FILE_BYTES
+                    )
+                    files[str(path)] = _read_limited(child_fd, limit, str(path))
+            finally:
+                os.close(child_fd)
+
+    try:
+        root_fd = os.open(directory, _open_flags(directory=True))
+    except OSError as error:
+        raise PackError("not a directory, or a symbolic link") from error
+    try:
+        if not stat.S_ISDIR(os.fstat(root_fd).st_mode):
+            raise PackError("not a directory")
+        walk(root_fd, PurePosixPath(), 0)
+    finally:
+        os.close(root_fd)
+    return files
+
+
+def _snapshot_sha256(files: Mapping[str, bytes]) -> str:
+    """Hash of a snapshot: each sorted relative path, then its content."""
     digest = hashlib.sha256()
-    entries: list[tuple[str, Path]] = []
-    stack = [directory]
-    while stack:
-        current = stack.pop()
-        for child in sorted(current.iterdir()):
-            if child.is_symlink():
-                raise PackError(f"{child.name} is a symbolic link")
-            if child.is_dir():
-                if child.name not in _IGNORED_DIR_NAMES:
-                    stack.append(child)
-            elif child.is_file():
-                entries.append((child.relative_to(directory).as_posix(), child))
-            else:
-                raise PackError(f"{child.name} is not a regular file")
-    for relative, path in sorted(entries):
-        content = _read_regular_file(path, _MAX_PACK_FILE_BYTES)
-        for part in (relative.encode("utf-8"), content):
+    for relative in sorted(files):
+        for part in (relative.encode("utf-8"), files[relative]):
             digest.update(len(part).to_bytes(8, "big"))
             digest.update(part)
     return digest.hexdigest()
+
+
+def _snapshot_text(files: Mapping[str, bytes], name: str) -> str:
+    if name not in files:
+        raise PackError(f"{name} is not in the pack")
+    return files[name].decode("utf-8")
 
 
 def load_pack(directory: Path) -> Pack:
@@ -434,19 +533,19 @@ def load_pack(directory: Path) -> Pack:
         return _load_pack(directory)
     except PackError as error:
         raise PackError(f"pack {name}: {error}") from error
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as error:
+    except (OSError, UnicodeError, yaml.YAMLError) as error:
         raise PackError(f"pack {name}: cannot read: {error}") from error
 
 
 def _load_pack(directory: Path) -> Pack:
-    if directory.is_symlink() or not directory.is_dir():
-        raise PackError("not a directory")
-    raw = _read_regular_file(directory / "pack.yaml", _MAX_PACK_YAML_BYTES)
-    data = _require_mapping(
-        yaml.load(raw.decode("utf-8"), Loader=_UniqueKeyLoader),  # noqa: S506
-        "pack.yaml",
-        _TOP_KEYS,
-    )
+    files = _read_snapshot(directory)
+    try:
+        document = yaml.load(  # noqa: S506 - a SafeLoader subclass
+            _snapshot_text(files, "pack.yaml"), Loader=_UniqueKeyLoader
+        )
+    except (RecursionError, ValueError) as error:
+        raise PackError(f"pack.yaml cannot be parsed: {error}") from error
+    data = _require_mapping(document, "pack.yaml", _TOP_KEYS)
     missing = sorted(_REQUIRED_TOP_KEYS - data.keys())
     if missing:
         raise PackError(f"pack.yaml lacks required fields: {', '.join(missing)}")
@@ -508,9 +607,7 @@ def _load_pack(directory: Path) -> Pack:
             raise PackError(
                 f"prompt.max_chars must be from 1 to {MAX_PACK_PROMPT_CHARS}"
             )
-        prompt_text = _read_regular_file(
-            directory / file_name, _MAX_PACK_FILE_BYTES
-        ).decode("utf-8")
+        prompt_text = _snapshot_text(files, file_name)
         if "\r" in prompt_text:
             raise PackError(f"{file_name} must use LF line endings")
         if not prompt_text.strip():
@@ -530,10 +627,7 @@ def _load_pack(directory: Path) -> Pack:
         module = reader.get("module")
         if not isinstance(module, str) or not _MODULE_RE.fullmatch(module):
             raise PackError("reader.module must be a module name in the pack")
-        if (
-            not (directory / f"{module}.py").is_file()
-            or (directory / f"{module}.py").is_symlink()
-        ):
+        if f"{module}.py" not in files:
             raise PackError(f"reader module {module}.py is not in the pack")
         reader_module = module
         reader_provides = _string_list(
@@ -556,9 +650,7 @@ def _load_pack(directory: Path) -> Pack:
         if (
             not isinstance(suite, str)
             or not re.fullmatch(r"cases/[a-z][a-z0-9_-]*\.yaml", suite)
-            or not (directory / suite).is_file()
-            or (directory / suite).is_symlink()
-            or (directory / "cases").is_symlink()
+            or suite not in files
         ):
             raise PackError("suite must be an existing cases/<name>.yaml file")
 
@@ -574,30 +666,33 @@ def _load_pack(directory: Path) -> Pack:
         checks=checks,
         suite=suite,
         owners=owners,
-        sha256=_pack_sha256(directory),
+        sha256=_snapshot_sha256(files),
     )
 
 
 def builtin_packs_root() -> Path:
-    """Where the shipped packs live: beside this module, in the same wheel."""
-    return Path(__file__).resolve().parent
+    """Where the shipped packs live: ``axiom_encode/packs`` in the same wheel."""
+    return Path(__file__).resolve().parent / "packs"
 
 
 def load_registry(root: Path | None = None) -> PackRegistry:
     """Load every pack under ``root`` (default: the shipped packs).
 
-    Every directory under the root is a pack. A directory without a valid
-    ``pack.yaml`` refuses the registry; nothing is skipped.
+    Every directory under the root is a pack, except the root's own
+    ``__pycache__``. The only file allowed in the root is ``__init__.py``.
+    A directory without a valid ``pack.yaml`` refuses the registry; nothing
+    is skipped.
     """
     base = builtin_packs_root() if root is None else root
-    if not base.is_dir():
+    if base.is_symlink() or not base.is_dir():
         raise PackError("the packs root is not a directory")
     packs: list[Pack] = []
     for child in sorted(base.iterdir()):
-        if child.name in _IGNORED_DIR_NAMES:
-            continue
         if child.is_symlink():
             raise PackError(f"{child.name} is a symbolic link")
         if child.is_dir():
-            packs.append(load_pack(child))
+            if child.name != _BYTECODE_DIR_NAME:
+                packs.append(load_pack(child))
+        elif child.name not in _ROOT_FILE_NAMES:
+            raise PackError(f"{child.name} does not belong in the packs root")
     return PackRegistry(tuple(packs))
