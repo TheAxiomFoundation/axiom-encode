@@ -551,3 +551,85 @@ def test_repeated_headings_scale_linearly(unit):
     small, large = elapsed(20_000), elapsed(80_000)
     assert large < 5.0
     assert large < 12 * max(small, 0.01)
+
+
+# --- Review round 2, findings 8 and 9 ---------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("citation", "source", "value"),
+    [
+        pytest.param(
+            R,
+            "The household may claim Form Q12-33" + " " * 65 + "dollars a year.",
+            33.0,
+            id="r2-unit-word-beyond-the-window",
+        ),
+        pytest.param(
+            TN_OTHER,
+            "The allowance in dollars is $" + " " * 65 + "1200-10-20-.50.",
+            -0.5,
+            id="r2-currency-sign-beyond-the-window",
+        ),
+    ],
+)
+def test_guard_fails_closed_when_white_space_fills_the_window(
+    citation, source, value, monkeypatch
+):
+    """White space that fills the inspection window keeps the number."""
+
+    assert _shapes(source, citation) == {}
+    before_occurrences, before_typed = _main_reading(monkeypatch, source, citation)
+    assert _occurrences(source, citation) == before_occurrences
+    assert _typed_recall(source, citation) == before_typed
+
+
+def _scales_linearly(build, citation: str) -> None:
+    def elapsed(count: int) -> float:
+        text = build(count)
+        started = time.perf_counter()
+        sc._us_numeric_locator_spans(text, corpus_citation_path=citation)
+        return time.perf_counter() - started
+
+    small, large = elapsed(10_000), elapsed(40_000)
+    assert large < 5.0
+    assert large < 12 * max(small, 0.01)
+
+
+@pytest.mark.parametrize(
+    ("build", "citation"),
+    [
+        pytest.param(
+            lambda count: "see Code of Ala. 1975 , § 12-3-4. " * count,
+            AL,
+            id="r2-alabama-line-search",
+        ),
+        pytest.param(
+            lambda count: "20 CAR § 101-202. Heading. " * count,
+            AR,
+            id="r2-arkansas-line-search",
+        ),
+        pytest.param(
+            lambda count: "20 CAR § 101-202. Heading.\n" * count,
+            AR,
+            id="arkansas-rule-headings-on-lines",
+        ),
+        pytest.param(
+            lambda count: (
+                "41B2730 Wrong Cars\n" * count
+                + "2730 Rented Cars ABC Manual 03/01/05\n" * count
+            ),
+            "us-nc/manual/foo",
+            id="r2-repeated-bookmark-entries",
+        ),
+        pytest.param(
+            lambda count: "Code of Ala. 1975" + " " * (8 * count) + "x",
+            AL,
+            id="r2-white-space-after-the-edition-year",
+        ),
+    ],
+)
+def test_shapes_scale_linearly(build, citation):
+    """Review round 2, finding 9: no growing-prefix search or backtracking."""
+
+    _scales_linearly(build, citation)

@@ -20149,7 +20149,7 @@ def _us_manual_page_role_spans(
 _US_LOCATOR_WINDOW = 64
 _US_LOCATOR_BINDING_SIGNS = frozenset("$¢£¥€₹₩+=×÷*/<>≤≥±~≈#")
 _US_LOCATOR_UNIT_AFTER = re.compile(
-    rf"\s{{0,{_US_LOCATOR_WINDOW}}}(?:%|(?i:per\s+cent)\b|-?{_RECALL_UNIT_WORD}\b"
+    rf"(?:%|(?i:per[ \t\u00a0]++cent)\b|-?{_RECALL_UNIT_WORD}\b"
     rf"|{_US_MANUAL_QUANTITY_WORD})"
 )
 _US_LOCATOR_QUANTITY_WORD = re.compile(
@@ -20173,7 +20173,8 @@ def _us_locator_is_bound(text: str, start: int, end: int) -> bool:
     sign, operator or dash across white space. After the number: a touching
     digit, a decimal or digit group, a dash, slash or operator before a digit,
     or `%`, `per cent` or a unit word across white space and line breaks.
-    Inspection is bounded; no prefix of the text is copied.
+    Inspection is bounded; no prefix of the text is copied. It fails closed:
+    white space that fills the whole window on either side keeps the number.
     """
 
     if start > 0 and (text[start - 1].isdigit() or text[start - 1] in ".,"):
@@ -20182,7 +20183,7 @@ def _us_locator_is_bound(text: str, start: int, end: int) -> bool:
     lowest = max(0, start - _US_LOCATOR_WINDOW)
     while index >= lowest and text[index].isspace():
         index -= 1
-    if index >= 0 and _us_locator_binding_character(text[index]):
+    if index >= 0 and (index < lowest or _us_locator_binding_character(text[index])):
         return True
     if end < len(text):
         after = text[end]
@@ -20194,7 +20195,13 @@ def _us_locator_is_bound(text: str, start: int, end: int) -> bool:
             and text[end + 1].isdigit()
         ):
             return True
-    return _US_LOCATOR_UNIT_AFTER.match(text, end) is not None
+    after_end = end
+    highest = min(len(text), end + _US_LOCATOR_WINDOW)
+    while after_end < highest and text[after_end].isspace():
+        after_end += 1
+    if after_end == highest and highest < len(text) and text[highest].isspace():
+        return True
+    return _US_LOCATOR_UNIT_AFTER.match(text, after_end) is not None
 
 
 def _us_locator_opens_line_or_sentence(text: str, start: int) -> bool:
@@ -20214,8 +20221,32 @@ def _us_locator_opens_line_or_sentence(text: str, start: int) -> bool:
     )
 
 
-def _us_locator_line_start(text: str, start: int) -> int:
-    return max(text.rfind("\n", 0, start), text.rfind("\r", 0, start)) + 1
+_US_LOCATOR_LINE_WINDOW = 256
+
+
+def _us_locator_line_start(text: str, start: int) -> int | None:
+    """The start of the line of `start`, found within a bounded window.
+
+    None when no line break or text start lies within the window.
+    """
+
+    lowest = max(0, start - _US_LOCATOR_LINE_WINDOW)
+    found = max(text.rfind("\n", lowest, start), text.rfind("\r", lowest, start))
+    if found >= 0:
+        return found + 1
+    return 0 if lowest == 0 else None
+
+
+def _us_locator_opens_line(text: str, start: int) -> bool:
+    """Whether only blanks stand between a line start and `start` (bounded)."""
+
+    index = start - 1
+    lowest = max(0, start - _US_LOCATOR_WINDOW)
+    while index >= lowest and text[index] in " \t":
+        index -= 1
+    if index < 0:
+        return True
+    return index >= lowest and text[index] in "\n\r"
 
 
 _US_LOCATOR_TITLE = r"[A-Z][A-Za-z'’&/(),-]*(?:[ \t]+[A-Za-z&(][A-Za-z'’&/(),-]*){0,14}"
@@ -20231,10 +20262,10 @@ _US_MANUAL_BOOKMARK_ENTRY = re.compile(
     r"[ \t]+(?P<title>[A-Z][A-Za-z'’&/(),-]*(?:[ \t]+[A-Za-z&(][A-Za-z'’&/(),-]*)*)"
 )
 _US_MANUAL_SECTION_RUNNING_HEADER = re.compile(
-    r"[ \t]*[A-Z][A-Z]+(?:[ \t]+[A-Z][A-Z]+)*[ \t]+MANUAL[ \t]+[–—-][ \t]+"
-    r"SECTION[ \t]+(?P<section>[1-9][0-9]{3,4})"
-    r"(?P<entries>(?:[ \t]+(?:[1-9][0-9]{0,2}B)?[1-9][0-9]{3,4}"
-    r"(?:[ \t]+[A-Za-z&(][A-Za-z'’&/(),-]*)+)+)[ \t]*(?:\r?\n|\Z)"
+    r"[ \t]*+[A-Z][A-Z]+(?:[ \t]++[A-Z][A-Z]+)*[ \t]++MANUAL[ \t]++[–—-][ \t]++"
+    r"SECTION[ \t]++(?P<section>[1-9][0-9]{3,4})"
+    r"(?P<entries>(?:[ \t]++(?:[1-9][0-9]{0,2}B)?+[1-9][0-9]{3,4}+"
+    r"(?:[ \t]++[A-Za-z&(][A-Za-z'’&/(),-]*+)++)++)[ \t]*+(?:\r?\n|\Z)"
 )
 _US_MANUAL_SECTION_HEADER_ENTRY = re.compile(
     r"(?<=[ \t])(?:[1-9][0-9]{0,2}B)?(?P<number>[1-9][0-9]{3,4})"
@@ -20250,15 +20281,15 @@ _US_FORM_IDENTIFIER = re.compile(
 )
 _US_ALABAMA_CODE_EDITION = re.compile(
     r"(?<![\w])(?P<lead>\(?)Code[ \t]+of[ \t]+Ala(?:\.|bama)[ \t]+(?P<number>1975)"
-    r"(?=[ \t]*,?[ \t]*§)"
+    r"(?=[ \t]*+,?+[ \t]*+§)"
 )
 _US_LOCATOR_REFERENCE_CUE = re.compile(
     r"(?:(?<![A-Za-z])(?:[Ss]ee|[Uu]nder|[Pp]ursuant[ \t]+to|[Pp]er|"
     r"[Ii]n[ \t]+accordance[ \t]+with)[ \t]+)\Z"
 )
-_US_ALABAMA_AUTHORITY_LINE = re.compile(r"[ \t]*Statutory[ \t]+Authority[ \t]*:")
+_US_ALABAMA_AUTHORITY_LINE = re.compile(r"[ \t]*+Statutory[ \t]++Authority[ \t]*+:")
 _US_ARKANSAS_RULE_HEADING = re.compile(
-    r"(?P<number>[1-9][0-9]{0,2})[ \t]+CAR[ \t]*§[ \t]*[0-9]{3}-[0-9]{3}\.[ \t]+[A-Z]"
+    r"(?P<number>[1-9][0-9]{0,2})[ \t]++CAR[ \t]*+§[ \t]*+[0-9]{3}-[0-9]{3}\.[ \t]++[A-Z]"
 )
 _US_TENNESSEE_RULE_NUMBER = re.compile(
     r"(?<![\w.])(?P<number>(?P<chapter>[0-9]{4}-[0-9]{2}-[0-9]{2})-\.[0-9]{2})"
@@ -20270,7 +20301,7 @@ _US_OWN_SECTION_PATH_ITEM = re.compile(
     r"(?<![A-Za-z])(?:in|[Ss]ee|[Uu]nder|[Pp]ursuant[ \t]+to|[Pp]er|"
     r"[Ii]n[ \t]+accordance[ \t]+with)[ \t]+[Ss]ection[ \t]+"
     r"(?P<section>[0-9]{3,4})\.[0-9]{2},[ \t]*[A-Z],[ \t]*"
-    r"(?P<number>[1-9][0-9]?)(?=\.(?:[ \t]+[A-Z]|\s*\Z))"
+    r"(?P<number>[1-9][0-9]?)(?=\.(?:[ \t]++[A-Z]|\s*+\Z))"
 )
 
 
@@ -20324,24 +20355,27 @@ def _us_locator_title_words(title: str, *, truncated: bool) -> tuple[str, ...]:
 def _us_manual_section_heading_spans(text: str) -> list[tuple[int, int]]:
     """Heading numbers that the page also names as its own outline entries."""
 
-    outline: dict[str, list[tuple[str, ...]]] = {}
+    # Indexed once: each heading then looks up its own title prefixes (at
+    # most fifteen), never a list of every outline entry.
+    outline: set[tuple[str, tuple[str, ...]]] = set()
     text_end = len(text.rstrip())
     for bookmark in _US_MANUAL_BOOKMARK_ENTRY.finditer(text):
-        outline.setdefault(bookmark["number"], []).append(
-            _us_locator_title_words(
-                bookmark["title"], truncated=bookmark.end() == text_end
-            )
+        known = _us_locator_title_words(
+            bookmark["title"], truncated=bookmark.end() == text_end
         )
+        if known:
+            outline.add((bookmark["number"], known))
     for entry in _us_manual_running_header_entries(text):
-        outline.setdefault(entry["number"], []).append(tuple(entry["title"].split()))
+        outline.add((entry["number"], tuple(entry["title"].split())))
     spans = []
     for heading in _US_MANUAL_SECTION_HEADING.finditer(text):
-        titles = outline.get(heading["number"])
         title = tuple(heading["title"].split())
         if (
-            not titles
+            not any(
+                (heading["number"], title[:length]) in outline
+                for length in range(1, len(title) + 1)
+            )
             or not _us_locator_title_is_name(heading["title"])
-            or not any(known and title[: len(known)] == known for known in titles)
             or not _us_locator_opens_line_or_sentence(text, heading.start())
             or _us_locator_is_bound(text, heading.start(), heading.end("number"))
         ):
@@ -20372,8 +20406,10 @@ def _us_numeric_locator_shape_spans(
             if not _us_locator_is_bound(text, match.start("number"), match.end())
             and (
                 match["lead"]
-                or _US_ALABAMA_AUTHORITY_LINE.match(
-                    text, _us_locator_line_start(text, match.start())
+                or (
+                    (line_start := _us_locator_line_start(text, match.start()))
+                    is not None
+                    and _US_ALABAMA_AUTHORITY_LINE.match(text, line_start)
                 )
                 or _US_LOCATOR_REFERENCE_CUE.search(
                     text, max(0, match.start() - _US_LOCATOR_WINDOW), match.start()
@@ -20384,9 +20420,7 @@ def _us_numeric_locator_shape_spans(
         shapes["arkansas-code-of-rules-title"] = [
             match.span("number")
             for match in _US_ARKANSAS_RULE_HEADING.finditer(text)
-            if not text[
-                _us_locator_line_start(text, match.start()) : match.start()
-            ].strip()
+            if _us_locator_opens_line(text, match.start())
             and not _us_locator_is_bound(text, match.start(), match.end("number"))
         ]
     tennessee = _US_TENNESSEE_REGULATION_PATH.match(corpus_citation_path)
