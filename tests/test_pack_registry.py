@@ -334,7 +334,9 @@ def test_symbolic_links_are_refused(tmp_path):
         load_pack(directory)
     (tmp_path / "packs" / "linked").symlink_to(directory)
     (directory / "notes.md").unlink()
-    with pytest.raises(PackError, match="linked is a symbolic link"):
+    with pytest.raises(
+        PackError, match="linked is a symbolic link or cannot be opened"
+    ):
         load_registry(tmp_path / "packs")
 
 
@@ -382,17 +384,18 @@ def test_the_prompt_text_and_the_identity_come_from_one_read(tmp_path, monkeypat
     directory = _write_pack(tmp_path, "a", prompt="old\n")
     expected = load_pack(directory)
     real_read = registry_module._read_snapshot
+    assert callable(real_read)
     calls = []
 
-    def read_then_change(path):
-        files = real_read(path)
-        calls.append(path)
+    def read_then_change(pack_fd):
+        files = real_read(pack_fd)
+        calls.append(pack_fd)
         (directory / "prompt.md").write_bytes(b"new\n")
         return files
 
     monkeypatch.setattr(registry_module, "_read_snapshot", read_then_change)
     pack = load_pack(directory)
-    assert calls == [directory]
+    assert len(calls) == 1
     assert (pack.prompt_text, pack.sha256) == ("old\n", expected.sha256)
     monkeypatch.undo()
     changed = load_pack(directory)
@@ -426,6 +429,91 @@ def test_a_manifest_that_cannot_be_parsed_is_a_pack_error(tmp_path, text):
     (directory / "pack.yaml").write_bytes(text.encode("utf-8"))
     with pytest.raises(PackError):
         load_pack(directory)
+
+
+@pytest.mark.parametrize(
+    "raised", [RecursionError("deep"), ValueError("digits"), yaml.YAMLError("bad")]
+)
+def test_a_parser_exception_is_translated(tmp_path, monkeypatch, raised):
+    directory = _write_pack(tmp_path, "a")
+
+    def fail(*arguments, **keywords):
+        raise raised
+
+    monkeypatch.setattr(registry_module.yaml, "load", fail)
+    with pytest.raises(PackError, match="pack a: ") as caught:
+        load_pack(directory)
+    assert caught.value.__cause__ is raised or (
+        caught.value.__cause__.__cause__ is raised
+    )
+
+
+def test_a_long_dependency_chain_is_not_a_recursion_error(tmp_path):
+    ids = [f"p{number:04d}" for number in range(1100)]
+    chain = tuple(
+        registry_module.Pack(
+            id=pack_id,
+            type="jurisdiction",
+            version=1,
+            citation_prefixes=(("xx",),),
+            depends_on=(ids[index + 1],) if index + 1 < len(ids) else (),
+            prompt_text="",
+            reader_module=None,
+            reader_provides=(),
+            checks=(),
+            suite=None,
+            owners=("example-owner",),
+            sha256="0" * 64,
+        )
+        for index, pack_id in enumerate(ids)
+    )
+    registry = registry_module.PackRegistry(chain)
+    assert registry.select("xx/1").pack_ids == tuple(reversed(ids))
+    looped = (
+        *chain[:-1],
+        registry_module.Pack(**{**vars(chain[-1]), "depends_on": (ids[0],)}),
+    )
+    with pytest.raises(PackError, match="pack dependency cycle: p0000 -> "):
+        registry_module.PackRegistry(looped)
+
+
+def test_entry_and_byte_limits_count_everything(tmp_path, monkeypatch):
+    directory = _write_pack(tmp_path, "a")
+    (directory / "__pycache__").mkdir()
+    for number in range(5):
+        (directory / "__pycache__" / f"x{number}.pyc").write_bytes(b"")
+    monkeypatch.setattr(registry_module, "_MAX_PACK_ENTRIES", 6)
+    with pytest.raises(PackError, match="the pack has more than 6 entries"):
+        load_pack(directory)
+    monkeypatch.setattr(registry_module, "_MAX_PACK_ENTRIES", 7)
+    load_pack(directory)
+
+    monkeypatch.setattr(registry_module, "_MAX_PACK_ENTRIES", 100)
+    monkeypatch.setattr(registry_module, "_MAX_PACK_BYTES", 300)
+    (directory / "one.md").write_bytes(b"x" * 150)
+    (directory / "two.md").write_bytes(b"x" * 150)
+    with pytest.raises(PackError, match="the pack is larger than 300 bytes"):
+        load_pack(directory)
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="needs symbolic links")
+def test_a_root_that_changes_after_it_is_opened_changes_nothing(tmp_path, monkeypatch):
+    """Packs are opened relative to the open root, not by path."""
+    _write_pack(tmp_path / "packs", "a")
+    _write_pack(tmp_path / "outside", "b")
+    real_names = registry_module._entry_names
+
+    def swap_then_list(directory_fd, remaining, where, limit):
+        if where == "the packs root":
+            (tmp_path / "packs").rename(tmp_path / "moved")
+            (tmp_path / "packs").symlink_to(tmp_path / "outside")
+        return real_names(directory_fd, remaining, where, limit)
+
+    monkeypatch.setattr(registry_module, "_entry_names", swap_then_list)
+    assert [pack.id for pack in load_registry(tmp_path / "packs").packs] == ["a"]
+    monkeypatch.undo()
+    with pytest.raises(PackError, match="the packs root is not a directory"):
+        load_registry(tmp_path / "packs")
 
 
 def test_a_manifest_that_is_not_utf8_is_a_pack_error(tmp_path):
@@ -465,11 +553,41 @@ def test_no_pack_directory_can_shadow_the_registry_module():
 
 @pytest.mark.parametrize(
     "path",
-    ["", "/", "us//x", "us/../x", "us/./x", "us\\x", "us/ x", "us/x\ty", None, 3],
+    [
+        "",
+        "/",
+        "us//x",
+        "us/../x",
+        "us/./x",
+        "us\\x",
+        "us/ x",
+        "us/x\ty",
+        "us/x\u200by",
+        "a/" * 64 + "a",
+        "us/" + "a" * 4094,
+        None,
+        3,
+    ],
 )
 def test_invalid_citation_paths_are_refused(path):
     with pytest.raises(PackError):
         normalize_citation_path(path)
+
+
+def test_citation_path_limits_match_the_corpus_resolver():
+    from axiom_encode import corpus_resolver
+
+    assert (
+        registry_module._MAX_CITATION_PATH_CHARS
+        == corpus_resolver.MAX_CORPUS_CITATION_LENGTH
+    )
+    assert (
+        registry_module._MAX_CITATION_PATH_SEGMENTS
+        == corpus_resolver.MAX_CORPUS_CITATION_SEGMENTS
+    )
+    long_path = "us/statute/" + "a" * 512 + "/" + "b" * 512
+    assert load_registry().select(long_path).selected == ()
+    assert normalize_citation_path("\n/us/x/\t") == ("us", "x")
 
 
 def test_reader_result_states():
@@ -481,6 +599,9 @@ def test_reader_result_states():
         ("no-branches", ("a",)),
         ("branches",),
         ("unsupported",),
+        ("no-branches", []),
+        ("branches", ["a"]),
+        ("unsupported", (), None),
     ):
         with pytest.raises(PackError):
             ReaderResult(*arguments)

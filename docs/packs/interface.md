@@ -33,8 +33,10 @@ import path.
 The registry reads each file of a pack once, without following a symbolic
 link, and uses those bytes for validation, for the prompt text and for the
 hash. A symbolic link, a named pipe or another special file refuses the
-pack. Limits: 64 KiB for `pack.yaml`, 4 MiB for each other file, 2,000
-files, 8 directory levels.
+pack. Limits: 64 KiB for `pack.yaml`, 4 MiB for each other file, 16 MiB
+for all kept files of a pack, 2,000 directory entries (bytecode and
+directories count), 8 directory levels. A citation path has the limits of
+the corpus resolver: 4,096 characters and 64 segments.
 
 ## `pack.yaml`
 
@@ -79,8 +81,8 @@ disable or make advisory. A duplicate YAML key is a load error.
 
 ## Selection
 
-1. The registry splits the target's corpus citation path into segments.
-   It refuses an empty segment, `.`, `..`, a backslash, a character that
+1. The registry removes space and `/` from the two ends of the target's
+   corpus citation path and splits it into segments. Then it refuses an empty segment, `.`, `..`, a backslash, a character that
    is not printable, and space at the start or end of a segment. Every
    other segment of a canonical path is accepted (`47:295`,
    `10 CCR 2506-1`). The corpus resolver, not the registry, decides which

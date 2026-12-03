@@ -70,9 +70,13 @@ PACK_GUIDANCE_HEADER = (
 )
 
 _ID_RE = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
-_MAX_CITATION_PATH_CHARS = 1_024
+# The limits of the corpus resolver, so that the registry never refuses a
+# path that the resolver accepts for its length.
+_MAX_CITATION_PATH_CHARS = 4_096
 _MAX_CITATION_PATH_SEGMENTS = 64
-_MAX_PACK_FILES = 2_000
+_MAX_PACK_ENTRIES = 2_000
+_MAX_PACK_BYTES = 16 * 1024 * 1024
+_MAX_ROOT_ENTRIES = 2_000
 _MAX_PACK_DEPTH = 8
 _FILE_NAME_RE = re.compile(r"[a-z][a-z0-9_]*\.md")
 _MODULE_RE = re.compile(r"[a-z][a-z0-9_]*")
@@ -140,6 +144,8 @@ class ReaderResult:
     reason: str = ""
 
     def __post_init__(self) -> None:
+        if not isinstance(self.value, tuple) or not isinstance(self.reason, str):
+            raise PackError("a reader result needs a tuple value and a text reason")
         if self.state not in READER_STATES:
             raise PackError(f"unknown reader state: {self.state!r}")
         if self.state != "branches" and self.value:
@@ -294,21 +300,27 @@ class PackRegistry:
                             f"pack {pack.id} covers {'/'.join(prefix)}, which its "
                             f"dependency {dependency_id} does not cover"
                         )
-        state: dict[str, int] = {}
-
-        def visit(pack_id: str, trail: tuple[str, ...]) -> None:
-            if state.get(pack_id) == 2:
-                return
-            if state.get(pack_id) == 1:
-                cycle = " -> ".join((*trail[trail.index(pack_id) :], pack_id))
-                raise PackError(f"pack dependency cycle: {cycle}")
-            state[pack_id] = 1
-            for dependency_id in self._packs[pack_id].depends_on:
-                visit(dependency_id, (*trail, pack_id))
-            state[pack_id] = 2
-
-        for pack_id in self._packs:
-            visit(pack_id, ())
+        # Depth-first, with an explicit stack: a long chain is not a reason
+        # to fail with anything other than a PackError.
+        done: set[str] = set()
+        for start in self._packs:
+            trail: list[str] = []
+            stack: list[tuple[str, bool]] = [(start, False)]
+            while stack:
+                pack_id, leaving = stack.pop()
+                if leaving:
+                    trail.pop()
+                    done.add(pack_id)
+                elif pack_id in trail:
+                    cycle = " -> ".join((*trail[trail.index(pack_id) :], pack_id))
+                    raise PackError(f"pack dependency cycle: {cycle}")
+                elif pack_id not in done:
+                    trail.append(pack_id)
+                    stack.append((pack_id, True))
+                    stack.extend(
+                        (dependency_id, False)
+                        for dependency_id in reversed(self._packs[pack_id].depends_on)
+                    )
 
     def _validate_checks(self) -> None:
         owner_of: dict[str, str] = {}
@@ -446,34 +458,61 @@ def _read_limited(descriptor: int, limit: int, name: str) -> bytes:
     return b"".join(chunks)
 
 
-def _read_snapshot(directory: Path) -> dict[str, bytes]:
-    """Read every file of a pack once: relative POSIX path to content.
+def _entry_names(
+    directory_fd: int, remaining: int, where: str, limit: int
+) -> list[str]:
+    """The sorted entry names of an open directory, or refuse over the limit."""
+    names: list[str] = []
+    with os.scandir(directory_fd) as entries:
+        for entry in entries:
+            if len(names) >= remaining:
+                raise PackError(f"{where} has more than {limit} entries")
+            names.append(entry.name)
+    return sorted(names)
+
+
+def _open_child(name: str, directory_fd: int) -> int:
+    """Open one entry of an open directory without following a link.
+
+    O_NONBLOCK keeps the open of a named pipe from waiting for a writer; the
+    type check on the descriptor then refuses the pipe. It does not change
+    the read of a regular file.
+    """
+    try:
+        return os.open(
+            name,
+            _open_flags(directory=False) | getattr(os, "O_NONBLOCK", 0),
+            dir_fd=directory_fd,
+        )
+    except OSError as error:
+        raise PackError(f"{name} is a symbolic link or cannot be opened") from error
+
+
+def _read_snapshot(pack_fd: int) -> dict[str, bytes]:
+    """Read every file of an open pack directory once: path to content.
 
     Validation, the prompt text and the hash all use this one snapshot, so
     the recorded identity is the identity of the bytes that were used. Each
     entry is opened without following a link, relative to its already open
     directory, and its type is checked on the open descriptor. Bytecode
     (``__pycache__/*.pyc``) is the only content that is left out; any other
-    entry in a ``__pycache__`` directory refuses the pack.
+    entry in a ``__pycache__`` directory refuses the pack. Every entry
+    counts toward the entry limit, and the kept bytes toward the byte limit.
     """
     files: dict[str, bytes] = {}
+    budget = {"entries": _MAX_PACK_ENTRIES, "bytes": _MAX_PACK_BYTES}
 
     def walk(directory_fd: int, relative: PurePosixPath, depth: int) -> None:
         if depth > _MAX_PACK_DEPTH:
             raise PackError("the pack directory is nested too deeply")
         bytecode = relative.name == _BYTECODE_DIR_NAME
-        for name in sorted(os.listdir(directory_fd)):
+        names = _entry_names(
+            directory_fd, budget["entries"], "the pack", _MAX_PACK_ENTRIES
+        )
+        budget["entries"] -= len(names)
+        for name in names:
             path = relative / name
-            try:
-                child_fd = os.open(
-                    name,
-                    _open_flags(directory=False) | getattr(os, "O_NONBLOCK", 0),
-                    dir_fd=directory_fd,
-                )
-            except OSError as error:
-                raise PackError(
-                    f"{path} is a symbolic link or cannot be opened"
-                ) from error
+            child_fd = _open_child(name, directory_fd)
             try:
                 mode = os.fstat(child_fd).st_mode
                 if stat.S_ISDIR(mode):
@@ -486,27 +525,22 @@ def _read_snapshot(directory: Path) -> dict[str, bytes]:
                     if not name.endswith(".pyc"):
                         raise PackError(f"{path} is not bytecode")
                 else:
-                    if len(files) >= _MAX_PACK_FILES:
-                        raise PackError("the pack has too many files")
                     limit = (
                         _MAX_PACK_YAML_BYTES
                         if str(path) == "pack.yaml"
                         else _MAX_PACK_FILE_BYTES
                     )
-                    files[str(path)] = _read_limited(child_fd, limit, str(path))
+                    content = _read_limited(child_fd, limit, str(path))
+                    budget["bytes"] -= len(content)
+                    if budget["bytes"] < 0:
+                        raise PackError(
+                            f"the pack is larger than {_MAX_PACK_BYTES} bytes"
+                        )
+                    files[str(path)] = content
             finally:
                 os.close(child_fd)
 
-    try:
-        root_fd = os.open(directory, _open_flags(directory=True))
-    except OSError as error:
-        raise PackError("not a directory, or a symbolic link") from error
-    try:
-        if not stat.S_ISDIR(os.fstat(root_fd).st_mode):
-            raise PackError("not a directory")
-        walk(root_fd, PurePosixPath(), 0)
-    finally:
-        os.close(root_fd)
+    walk(pack_fd, PurePosixPath(), 0)
     return files
 
 
@@ -527,18 +561,38 @@ def _snapshot_text(files: Mapping[str, bytes], name: str) -> str:
 
 
 def load_pack(directory: Path) -> Pack:
-    """Load and validate one pack directory."""
-    name = directory.name
+    """Load and validate one pack directory.
+
+    The parent of ``directory`` is the caller's trusted location. The pack
+    directory itself, and everything in it, is opened without following a
+    link.
+    """
     try:
-        return _load_pack(directory)
+        parent_fd = os.open(directory.parent, _open_flags(directory=True))
+    except OSError as error:
+        raise PackError(f"pack {directory.name}: cannot open its parent") from error
+    try:
+        return _load_pack_at(directory.name, parent_fd)
+    finally:
+        os.close(parent_fd)
+
+
+def _load_pack_at(name: str, root_fd: int) -> Pack:
+    try:
+        pack_fd = _open_child(name, root_fd)
+        try:
+            if not stat.S_ISDIR(os.fstat(pack_fd).st_mode):
+                raise PackError("not a directory")
+            return _load_pack(name, _read_snapshot(pack_fd))
+        finally:
+            os.close(pack_fd)
     except PackError as error:
         raise PackError(f"pack {name}: {error}") from error
     except (OSError, UnicodeError, yaml.YAMLError) as error:
         raise PackError(f"pack {name}: cannot read: {error}") from error
 
 
-def _load_pack(directory: Path) -> Pack:
-    files = _read_snapshot(directory)
+def _load_pack(directory_name: str, files: Mapping[str, bytes]) -> Pack:
     try:
         document = yaml.load(  # noqa: S506 - a SafeLoader subclass
             _snapshot_text(files, "pack.yaml"), Loader=_UniqueKeyLoader
@@ -555,7 +609,7 @@ def _load_pack(directory: Path) -> Pack:
     pack_id = data["id"]
     if not isinstance(pack_id, str) or not _ID_RE.fullmatch(pack_id):
         raise PackError("id must be lower-case words joined by '-'")
-    if pack_directory_name(pack_id) != directory.name:
+    if pack_directory_name(pack_id) != directory_name:
         raise PackError(
             f"id {pack_id} belongs in directory {pack_directory_name(pack_id)}"
         )
@@ -681,18 +735,31 @@ def load_registry(root: Path | None = None) -> PackRegistry:
     Every directory under the root is a pack, except the root's own
     ``__pycache__``. The only file allowed in the root is ``__init__.py``.
     A directory without a valid ``pack.yaml`` refuses the registry; nothing
-    is skipped.
+    is skipped. The root is opened once, and every pack is opened relative
+    to that descriptor, so a later change of the root path changes nothing.
     """
     base = builtin_packs_root() if root is None else root
-    if base.is_symlink() or not base.is_dir():
-        raise PackError("the packs root is not a directory")
-    packs: list[Pack] = []
-    for child in sorted(base.iterdir()):
-        if child.is_symlink():
-            raise PackError(f"{child.name} is a symbolic link")
-        if child.is_dir():
-            if child.name != _BYTECODE_DIR_NAME:
-                packs.append(load_pack(child))
-        elif child.name not in _ROOT_FILE_NAMES:
-            raise PackError(f"{child.name} does not belong in the packs root")
+    try:
+        root_fd = os.open(base, _open_flags(directory=True))
+    except OSError as error:
+        raise PackError("the packs root is not a directory") from error
+    try:
+        if not stat.S_ISDIR(os.fstat(root_fd).st_mode):
+            raise PackError("the packs root is not a directory")
+        packs: list[Pack] = []
+        for name in _entry_names(
+            root_fd, _MAX_ROOT_ENTRIES, "the packs root", _MAX_ROOT_ENTRIES
+        ):
+            child_fd = _open_child(name, root_fd)
+            try:
+                mode = os.fstat(child_fd).st_mode
+            finally:
+                os.close(child_fd)
+            if stat.S_ISDIR(mode):
+                if name != _BYTECODE_DIR_NAME:
+                    packs.append(_load_pack_at(name, root_fd))
+            elif not stat.S_ISREG(mode) or name not in _ROOT_FILE_NAMES:
+                raise PackError(f"{name} does not belong in the packs root")
+    finally:
+        os.close(root_fd)
     return PackRegistry(tuple(packs))
