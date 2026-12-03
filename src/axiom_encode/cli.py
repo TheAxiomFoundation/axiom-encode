@@ -28715,10 +28715,14 @@ def _guard_owner_rollback_issues(
     manifest restored byte for byte, re-serialized, or copied to another
     manifest path, does not.
 
-    Writers stamp either microseconds or whole seconds, so two times in the
-    same whole second are a tie: a tie is admitted only when complete Git
-    history shows the claimant's signed payload never stood at its path or
-    the owner's path (a shallow clone fails closed). The owner's own signed
+    Writers stamp either microseconds or whole seconds. Two times are a tie
+    only when they fall in the same whole second and one of them has zero
+    microseconds (a whole-second record); otherwise they compare strictly. A
+    tie is admitted only when complete Git history shows the claimant's
+    signed payload never stood at its path or the owner's path (a shallow
+    clone fails closed). A displaced base owner that carries a signed-manifest
+    schema label but cannot be verified cannot be ordered, so the claimant
+    is refused. The owner's own signed
     payload at another path carries no new authority and is not compared. A
     new claimant signed more than an hour after the guard's own clock is
     refused, so a skewed signer cannot lock a module. A deliberate revert to
@@ -28760,6 +28764,7 @@ def _guard_owner_rollback_issues(
 
     signing_broker: SigningBroker | Ed25519PublicKey | None = None
     owners: dict[str, tuple[str | None, datetime | None, set[str]] | None] = {}
+    unverifiable: set[str] = set()
 
     def verified_owner(
         path: str,
@@ -28791,7 +28796,15 @@ def _guard_owner_rollback_issues(
         )
         if claim_issues:
             # An unverified predecessor is an obligation for the replacement
-            # readers, never an ordering authority.
+            # readers, never an ordering authority. A record that carries a
+            # signed-manifest schema label but fails verification is noted:
+            # a claimant that displaces it is refused (fail closed).
+            try:
+                labelled = json.loads(raw)
+            except (ValueError, RecursionError):
+                labelled = None
+            if isinstance(labelled, dict) and _apply_manifest_schema_admitted(labelled):
+                unverifiable.add(path)
             return None
         owners[path] = (
             _signed_manifest_identity(json.loads(raw)),
@@ -28904,7 +28917,9 @@ def _guard_owner_rollback_issues(
             else set()
         )
         candidates = {claimant} | changed_manifests
+        indexed_owners: set[str] = set()
         for path in covered:
+            indexed_owners.update(claim_index.get(path, ()))
             candidates.update(claim_index.get(path, ()))
             relative = Path(path)
             if _is_protected_rulespec_yaml_path(relative, roots=roots):
@@ -28924,6 +28939,14 @@ def _guard_owner_rollback_issues(
             for owner in sorted(candidates):
                 verified = verified_owner(owner)
                 if verified is None:
+                    if owner in unverifiable and (
+                        owner == claimant or owner in indexed_owners
+                    ):
+                        issues.append(
+                            f"{claimant} displaces the base owner {owner}, whose "
+                            "signature or contract cannot be verified; it cannot "
+                            "be ordered, so the change is refused"
+                        )
                     continue
                 owner_identity, owner_time, owner_claims = verified
                 if owner != claimant and not owner_claims & covered:
@@ -28939,6 +28962,7 @@ def _guard_owner_rollback_issues(
                     and claimant_time is not None
                     and claimant_time.replace(microsecond=0)
                     == owner_time.replace(microsecond=0)
+                    and (claimant_time.microsecond == 0 or owner_time.microsecond == 0)
                 ):
                     # Second-precision writers can tie: decide a tie by
                     # history, so a manifest already used at either path
@@ -29042,8 +29066,10 @@ def _guard_single_signed_owner_issues(
 ) -> list[str]:
     """At most one signed owner manifest may claim a file the change touches.
 
-    Touched files are the changed protected files that exist and the live
-    files the changed manifests list. Every head manifest under the manifest
+    Touched files are the protected RuleSpec files that the change modifies
+    or that a changed manifest lists as live and that exist. Shared metadata
+    a manifest may list (such as ``known-validation-gaps.yaml`` or
+    ``.axiom/toolchain.toml`` in a legacy replacement) is not owned this way. Every head manifest under the manifest
     root (any path) that lists a touched file as live counts when its schema
     is admitted and its signature verifies against the current apply key.
     Unsigned or obsolete records (v1) are not owners and do not count.
@@ -29109,7 +29135,8 @@ def _guard_single_signed_owner_issues(
             touched.update(
                 item
                 for item in live_entries(payloads[path])
-                if not _is_unambiguously_absent_repo_path(repo_path, Path(item))
+                if _is_protected_rulespec_yaml_path(Path(item), roots=roots)
+                and not _is_unambiguously_absent_repo_path(repo_path, Path(item))
             )
     claimants: dict[str, list[str]] = defaultdict(list)
     for path, payload in payloads.items():

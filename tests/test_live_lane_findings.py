@@ -11,6 +11,7 @@ tests.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import subprocess
@@ -19,6 +20,7 @@ from unittest.mock import patch
 
 import pytest
 
+from axiom_encode import cli as _encode_cli
 from tests import test_cli as _cli_tests
 from tests.test_cli import (
     APPLIED_ENCODING_MANIFEST_SCHEMA,
@@ -28,6 +30,7 @@ from tests.test_cli import (
     TEST_PINNED_ENCODER_IDENTITY,
     _git,
     _sha256_file,
+    _sign_applied_encoding_manifest,
     _signed_manifest_payload,
     guard_generated_change_issues,
 )
@@ -42,6 +45,7 @@ HISTORICAL_ROOT_MANIFEST = ".axiom/encoding-manifests/regulations/example.json"
 T1 = "2026-11-01T00:00:00+00:00"
 T2 = "2026-11-02T00:00:00+00:00"
 T3 = "2026-11-03T00:00:00+00:00"
+ROOTS = tuple(sorted(_encode_cli.RULESPEC_ATOMIC_MODULE_ROOTS))
 
 
 class _GuardFixtures:
@@ -551,7 +555,8 @@ class TestOwnerIndexAndSingleOwner(_GuardFixtures):
         (repo / OTHER_MANIFEST).write_bytes((repo / MANIFEST).read_bytes())
         (repo / RULE).write_bytes(old_rule)
         (repo / MANIFEST).write_bytes(old_manifest)
-        assert self._guard(repo, main, [RULE, MANIFEST, OTHER_MANIFEST]) != []
+        issues = self._guard(repo, main, [RULE, MANIFEST, OTHER_MANIFEST])
+        assert f"{MANIFEST} " + SUPERSEDE.format(owner=MANIFEST) in issues
 
     def test_restore_over_an_owner_at_a_noncanonical_path_is_refused(self, tmp_path):
         repo = tmp_path
@@ -616,9 +621,11 @@ class TestSigningTimeBounds(_GuardFixtures):
 
     def test_replay_within_the_same_second_is_refused(self, tmp_path):
         repo = tmp_path
+        # A whole-second record and a microsecond record in the same second
+        # tie; history shows the claimant stood at the path before.
         main, old_rule, old_manifest = self._history(
             repo,
-            t1="2026-11-02T00:00:00.900000+00:00",
+            t1="2026-11-02T00:00:00+00:00",
             t2="2026-11-02T00:00:00.100000+00:00",
         )
         (repo / RULE).write_bytes(old_rule)
@@ -635,7 +642,8 @@ class TestSigningTimeBounds(_GuardFixtures):
         )
         (repo / RULE).write_bytes(old_rule)
         (repo / MANIFEST).write_bytes(old_manifest)
-        assert self._guard(repo, main, [RULE, MANIFEST]) != []
+        issues = self._guard(repo, main, [RULE, MANIFEST])
+        assert f"{MANIFEST} " + SUPERSEDE.format(owner=MANIFEST) in issues
 
     def test_new_owner_signed_in_the_future_is_refused(self, tmp_path):
         repo = tmp_path
@@ -682,7 +690,10 @@ class TestCleanupAfterPinMoves(_GuardFixtures):
         (repo / HISTORICAL_ROOT_MANIFEST).unlink()
         rule = repo / RULE
         rule.write_text(rule.read_text() + "# drift\n")
-        assert self._guard_moved_pin(repo, main, [HISTORICAL_ROOT_MANIFEST]) != []
+        assert self._guard_moved_pin(repo, main, [HISTORICAL_ROOT_MANIFEST]) == [
+            f"{HISTORICAL_ROOT_MANIFEST} at the immutable base is not an "
+            "encoder apply manifest"
+        ]
 
     def test_cleanup_with_a_tampered_canonical_owner_is_refused(self, tmp_path):
         repo = tmp_path
@@ -696,3 +707,212 @@ class TestCleanupAfterPinMoves(_GuardFixtures):
         main = self._commit(repo, "main: canonical owner does not verify")
         stale.unlink()
         assert self._guard_moved_pin(repo, main, [HISTORICAL_ROOT_MANIFEST]) != []
+
+
+class TestReviewRound2(_GuardFixtures):
+    """Review round 2 of #2413."""
+
+    _history = TestRollbackReplay._history
+    _base_with = TestOldLayoutOwner._base_with
+
+    def test_rule2_ignores_shared_metadata_listed_by_two_replacements(self, tmp_path):
+        """Rule level: two signed replacement manifests list the waiver file.
+
+        A complete legacy-replacement fixture is not built here; the rule is
+        called as the guard calls it once nothing else refused.
+        """
+
+        repo = tmp_path
+        waivers = repo / "known-validation-gaps.yaml"
+        waivers.write_text("gaps: []\n")
+
+        def replacement(manifest: str, rule: str, generated_at: str) -> None:
+            target = repo / rule
+            self._source_backed_rule(target)
+            out = repo / manifest
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(
+                json.dumps(
+                    _signed_manifest_payload(
+                        {
+                            "schema_version": APPLIED_ENCODING_MANIFEST_SCHEMA,
+                            "tool": (
+                                "axiom-encode encode --apply "
+                                "--replace-legacy-rulespec-path"
+                            ),
+                            "generated_at": generated_at,
+                            "applied_files": [
+                                {"path": rule, "sha256": _sha256_file(target)},
+                                {
+                                    "path": "known-validation-gaps.yaml",
+                                    "sha256": _sha256_file(waivers),
+                                },
+                            ],
+                        }
+                    )
+                )
+                + "\n"
+            )
+
+        replacement(
+            ".axiom/encoding-manifests/us/regulations/a.json",
+            "us/regulations/a.yaml",
+            T1,
+        )
+        waivers.write_text("gaps: [x]\n")
+        replacement(
+            ".axiom/encoding-manifests/us/regulations/b.json",
+            "us/regulations/b.yaml",
+            T2,
+        )
+        changed = [
+            "us/regulations/b.yaml",
+            ".axiom/encoding-manifests/us/regulations/b.json",
+            "known-validation-gaps.yaml",
+        ]
+        with patch(
+            "axiom_encode.cli._applied_encoding_manifest_verifier",
+            return_value=TEST_APPLY_SIGNING_BROKER,
+        ):
+            assert (
+                _encode_cli._guard_single_signed_owner_issues(
+                    repo, changed=changed, roots=ROOTS
+                )
+                == []
+            )
+
+    def test_rule2_ignores_a_v1_record_of_the_same_file(self, tmp_path):
+        repo = tmp_path
+        self._pair(repo, "C", generated_at=T3)
+        (repo / OTHER_MANIFEST).write_text(_v1_owner([RULE]))
+        with patch(
+            "axiom_encode.cli._applied_encoding_manifest_verifier",
+            return_value=TEST_APPLY_SIGNING_BROKER,
+        ):
+            assert (
+                _encode_cli._guard_single_signed_owner_issues(
+                    repo, changed=[RULE, MANIFEST, OTHER_MANIFEST], roots=ROOTS
+                )
+                == []
+            )
+
+    def test_rule2_ignores_a_record_signed_with_another_key(self, tmp_path):
+        """No retired-key fixture exists; a record signed with an unknown
+        Ed25519 key fails the current key in exactly the same way."""
+
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+            Ed25519PrivateKey,
+        )
+
+        repo = tmp_path
+        self._pair(repo, "B", generated_at=T2)
+        main = self._commit(repo, "main")
+        other = json.loads((repo / MANIFEST).read_text())
+        unsigned = dict(other)
+        unsigned.pop("signature")
+        key = Ed25519PrivateKey.generate()
+        value = key.sign(
+            _encode_cli._unsigned_applied_encoding_manifest_bytes(unsigned)
+        )
+        other["signature"] = dict(
+            other["signature"],
+            value=base64.b64encode(value).decode("ascii"),
+        )
+        (repo / OTHER_MANIFEST).write_text(json.dumps(other) + "\n")
+        with patch(
+            "axiom_encode.cli._applied_encoding_manifest_verifier",
+            return_value=TEST_APPLY_SIGNING_BROKER,
+        ):
+            assert (
+                _encode_cli._guard_single_signed_owner_issues(
+                    repo, changed=[OTHER_MANIFEST], roots=ROOTS
+                )
+                == []
+            )
+        del main
+
+    def test_rule2_refuses_two_signed_owners_with_the_rule_message(self, tmp_path):
+        repo = tmp_path
+        self._pair(repo, "B", generated_at=T2)
+        main = self._commit(repo, "main")
+        (repo / OTHER_MANIFEST).write_bytes((repo / MANIFEST).read_bytes())
+        assert self._guard(repo, main, [OTHER_MANIFEST]) == [
+            f"{RULE} is claimed by more than one signed owner manifest "
+            f"({OTHER_MANIFEST}, {MANIFEST}); keep exactly one"
+        ]
+
+    def test_tie_needs_a_whole_second_record(self, tmp_path):
+        """Both records carry fractions: compared strictly (the third-path case).
+
+        M1 stood only at another path, so history at the two compared paths
+        would not have caught it.
+        """
+
+        repo = tmp_path
+        old_manifest = self._pair(
+            repo,
+            "A",
+            generated_at="2026-11-02T00:00:00.100000+00:00",
+            manifest=OTHER_MANIFEST,
+        )
+        old_rule = (repo / RULE).read_bytes()
+        self._commit(repo, "M1 at another path")
+        (repo / OTHER_MANIFEST).unlink()
+        self._pair(repo, "B", generated_at="2026-11-02T00:00:00.900000+00:00")
+        main = self._commit(repo, "M2 at the canonical path")
+        (repo / RULE).write_bytes(old_rule)
+        (repo / MANIFEST).write_bytes(old_manifest)
+        issues = self._guard(repo, main, [RULE, MANIFEST])
+        assert f"{MANIFEST} " + SUPERSEDE.format(owner=MANIFEST) in issues
+
+    def test_unverifiable_signed_label_owner_is_refused_by_rule_1(self, tmp_path):
+        repo = tmp_path
+        main0, old_rule, old_manifest = self._history(repo, t1=T1, t2=T2)
+        current = json.loads((repo / MANIFEST).read_text())
+        current.pop("backend", None)
+        current["tool"] = _encode_cli.RETIRED_SOURCE_METADATA_TOOL
+        current["generated_at"] = T3
+        _sign_applied_encoding_manifest(current, TEST_APPLY_SIGNING_BROKER)
+        (repo / MANIFEST).write_text(json.dumps(current) + "\n")
+        main = self._commit(repo, "owner with a contract the base reader refuses")
+        (repo / RULE).write_bytes(old_rule)
+        (repo / MANIFEST).write_bytes(old_manifest)
+        with patch(
+            "axiom_encode.cli._applied_encoding_manifest_verifier",
+            return_value=TEST_APPLY_SIGNING_BROKER,
+        ):
+            issues = _encode_cli._guard_owner_rollback_issues(
+                repo,
+                changed=[RULE, MANIFEST],
+                base_ref=main,
+                head_ref="HEAD",
+                historical_head_ref="HEAD",
+                retrospective=False,
+                base_tree_cache={},
+                roots=ROOTS,
+            )
+        assert issues == [
+            f"{MANIFEST} displaces the base owner {MANIFEST}, whose signature or "
+            "contract cannot be verified; it cannot be ordered, so the change "
+            "is refused"
+        ]
+        del main0
+
+
+class TestFutureBound(_GuardFixtures):
+    def _at(self, repo: Path, minutes: int) -> list[str]:
+        from datetime import datetime, timedelta, timezone
+
+        when = (datetime.now(timezone.utc) + timedelta(minutes=minutes)).isoformat()
+        self._pair(repo, "A", generated_at=when)
+        head = _git(repo, "rev-parse", "HEAD").stdout.strip()
+        return self._guard(repo, head, [RULE, MANIFEST])
+
+    def test_owner_dated_59_minutes_ahead_is_accepted(self, tmp_path):
+        assert self._at(tmp_path, 59) == []
+
+    def test_owner_dated_61_minutes_ahead_is_refused(self, tmp_path):
+        issues = self._at(tmp_path, 61)
+        assert len(issues) == 1 and issues[0].startswith(
+            f"{MANIFEST} is signed in the future"
+        )
