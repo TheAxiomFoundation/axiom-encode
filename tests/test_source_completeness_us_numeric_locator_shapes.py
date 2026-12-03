@@ -52,17 +52,41 @@ def _extractor():
     )
 
 
-def _occurrences(source: str, citation: str) -> Counter[float]:
-    """The occurrence count the encode eval demands, by value."""
+def _occurrences(source: str, citation: str) -> Counter[tuple[int, int, float]]:
+    """The occurrences the encode eval demands: source span and value.
+
+    Positions count, not only values: a mask on the policy occurrence instead
+    of the locator changes this view even when the value and count agree.
+    """
 
     return Counter(
-        occurrence.value
+        (occurrence.start, occurrence.end, occurrence.value)
         for occurrence in sc.complete_source_numeric_recall_occurrences(
             source,
             corpus_citation_path=citation,
             extract_numeric_occurrences=_extractor(),
         )
     )
+
+
+def _shape_spans(source: str, citation: str) -> list[tuple[int, int]]:
+    """Every released span, in the positions the occurrence view uses."""
+
+    text = source.strip()
+    lead = len(source) - len(source.lstrip())
+    assert text == source[lead : lead + len(text)]
+    return [
+        span
+        for spans in sc._us_numeric_locator_shape_spans(
+            text, corpus_citation_path=citation
+        ).values()
+        for span in spans
+    ]
+
+
+def _inside(occurrence: tuple[int, int, float], spans) -> bool:
+    start, end, _value = occurrence
+    return any(start < span_end and span_start < end for span_start, span_end in spans)
 
 
 def _typed_recall(source: str, citation: str) -> set[float]:
@@ -181,9 +205,15 @@ def test_shape_releases_exactly_one_occurrence(
 ):
     before_occurrences, before_typed = _main_reading(monkeypatch, source, citation)
     after = _occurrences(source, citation)
+    spans = _shape_spans(source, citation)
+    removed = before_occurrences - after
     assert shape in _shapes(source, citation)
     assert value in before_typed
-    assert before_occurrences - after == Counter({value: 1})
+    # Exactly one occurrence goes, the one inside a released span.
+    assert sum(removed.values()) == 1
+    ((gone, _count),) = removed.items()
+    assert gone[2] == value
+    assert _inside(gone, spans)
     assert after - before_occurrences == Counter()
     assert value not in _typed_recall(source, citation)
 
@@ -246,10 +276,24 @@ def test_same_value_as_a_quantity_keeps_its_demand(
 ):
     before_occurrences, _ = _main_reading(monkeypatch, source, citation)
     after = _occurrences(source, citation)
-    assert _shapes(source, citation)
+    spans = _shape_spans(source, citation)
+    assert spans
     assert value in _typed_recall(source, citation)
-    assert before_occurrences - after == Counter({value: 1})
-    assert after[value] >= 1
+    # The locator occurrence goes; every occurrence of the value outside a
+    # released span stays at its own position.
+    removed = before_occurrences - after
+    assert sum(removed.values()) == 1
+    assert all(_inside(gone, spans) for gone in removed)
+    policy = [
+        occurrence
+        for occurrence in before_occurrences
+        if occurrence[2] == value and not _inside(occurrence, spans)
+    ]
+    assert policy
+    assert all(
+        after[occurrence] == before_occurrences[occurrence] for occurrence in policy
+    )
+    assert after - before_occurrences == Counter()
 
 
 # --- Inputs that must keep main's reading -----------------------------------
@@ -285,9 +329,15 @@ KEPT = [
     ),
     pytest.param(
         R,
-        "The monthly benefit is GMI-50, where GMI is gross monthly income.",
-        None,
-        id="subtraction-constant-without-space",
+        "The monthly benefit is Q12-50, where Q12 is gross monthly income.",
+        50.0,
+        id="subtraction-constant-without-a-reference-word",
+    ),
+    pytest.param(
+        R,
+        "The monthly benefit is GMI−50, where GMI is gross monthly income.",
+        50.0,
+        id="subtraction-constant-with-a-unicode-minus",
     ),
     # Finding 4.
     pytest.param(
