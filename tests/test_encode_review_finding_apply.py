@@ -10,14 +10,19 @@ import pytest
 import yaml
 
 from axiom_encode import __version__, cli
+from axiom_encode.generalist_review_record import review_evidence_digests
+from axiom_encode.harness import validator_pipeline
 from axiom_encode.harness.encoding_db import EncodingDB
 from axiom_encode.harness.evals import (
+    GENERALIST_REVIEW_EVIDENCE_ATTR,
+    EvalArtifactMetrics,
     EvalResult,
     ValidationRetryCandidate,
     _overlay_validation_retry_candidate,
     parse_runner_spec,
 )
 from axiom_encode.signing_broker import SigningBroker
+from tests.generalist_review_fixtures import whole_review_coverage
 from tests.test_cli import TEST_APPLY_SIGNING_BROKER, _bind_test_corpus_release
 
 CITATION_PATH = "us/statute/26/1/j/2"
@@ -59,6 +64,20 @@ BASE_CASES = """\
 """
 
 
+def _review_evidence(rulespec, tests, source, *, passed):
+    return {
+        **review_evidence_digests(rulespec, tests),
+        "reviewed_source_sha256": hashlib.sha256(source).hexdigest(),
+        "rulespec_complete": True,
+        "test_complete": True,
+        "source_complete": True,
+        "coverage": whole_review_coverage(rulespec, tests, source),
+        "explicit_passed": passed,
+        "reviewer_backend": "codex",
+        "reviewer_model": "test-reviewer",
+    }
+
+
 @pytest.fixture
 def run_encode_apply(tmp_path, monkeypatch):
     """Use the actual overlay and retry loop with a synthetic generation."""
@@ -71,11 +90,13 @@ def run_encode_apply(tmp_path, monkeypatch):
         replaced_tests=None,
         canonical_baseline=True,
         finding=True,
+        finding_text="The sample formula must use the amended amount.\n",
         retry=False,
         apply_target_only=False,
         validate=None,
         setup=None,
         signed=False,
+        require_review=False,
     ):
         checkout = tmp_path / "rulespec-us"
         policy_root = checkout / "us"
@@ -111,7 +132,7 @@ def run_encode_apply(tmp_path, monkeypatch):
             setup(policy_root)
 
         findings = tmp_path / "finding.md"
-        content = "The sample formula must use the amended amount.\n"
+        content = finding_text
         findings.write_text(content, encoding="utf-8")
         context_data = {
             "review_findings_files": [
@@ -129,7 +150,8 @@ def run_encode_apply(tmp_path, monkeypatch):
         args = SimpleNamespace(
             apply=True,
             apply_target_only=apply_target_only,
-            skip_reviewers=True,
+            skip_reviewers=not require_review,
+            require_review=require_review,
             sync=False,
             backend="codex",
             model="first-model",
@@ -186,6 +208,31 @@ def run_encode_apply(tmp_path, monkeypatch):
             manifest = json.dumps(context_data)
             context = artifact_root / "context.json"
             context.write_text(manifest, encoding="utf-8")
+            metrics = None
+            if require_review:
+                metrics = EvalArtifactMetrics(
+                    compile_pass=True,
+                    compile_issues=[],
+                    ci_pass=True,
+                    ci_issues=[],
+                    embedded_source_present=True,
+                    grounded_numeric_count=0,
+                    ungrounded_numeric_count=0,
+                    grounding=[],
+                    generalist_review_pass=True,
+                    generalist_review_score=9.0,
+                    generalist_review_prompt_sha256="a" * 64,
+                )
+                setattr(
+                    metrics,
+                    GENERALIST_REVIEW_EVIDENCE_ATTR,
+                    _review_evidence(
+                        output.read_bytes(),
+                        output.with_suffix(".test.yaml").read_bytes(),
+                        source_unit.body.encode(),
+                        passed=True,
+                    ),
+                )
             return [
                 EvalResult(
                     citation=args.citation,
@@ -215,7 +262,7 @@ def run_encode_apply(tmp_path, monkeypatch):
                     actual_cost_usd=None,
                     retrieved_files=[],
                     unexpected_accesses=[],
-                    metrics=None,
+                    metrics=metrics,
                     codex_cli_version="codex-cli 0.1.0" if signed else None,
                     codex_cli_sha256="c" * 64 if signed else None,
                     source_attestation=attestation,
@@ -378,6 +425,107 @@ def test_finding_allows_a_changed_pair(run_encode_apply, change):
     assert comparison["baseline_sha256"] != comparison["candidate_sha256"]
     assert comparison["added_deferred_output"] is (change == "deferred-output")
     attempt.apply.assert_called_once()
+
+
+@pytest.mark.parametrize("change", ["human-ruling", "summary-only"])
+def test_finding_allows_a_module_metadata_repair(run_encode_apply, change):
+    replaced = yaml.safe_load(BASE_RULESPEC)
+    if change == "human-ruling":
+        replaced["module"]["interpretations"] = [
+            {
+                "id": "amount-definition",
+                "question": "Which amount does the rule use?",
+                "texts": [
+                    {
+                        "corpus_citation_path": CITATION_PATH,
+                        "excerpt": "The sample amount is twelve.",
+                    }
+                ],
+                "reading": "The amount is twelve.",
+                "alternatives": [{"id": "other-amount", "reading": "Use eight."}],
+                "basis": "The rule expressly states the amount.",
+                "status": "open",
+                "affects": ["sample_amount"],
+            }
+        ]
+        ruling = {
+            "by": "Example Review Board",
+            "date": "2026-01-01",
+            "record": "https://example.org/issues/12",
+        }
+        candidate = yaml.safe_load(yaml.safe_dump(replaced))
+        candidate["module"]["interpretations"][0].update(status="ruled", ruling=ruling)
+        finding = "Record the supplied human ruling.\n" + yaml.safe_dump(ruling)
+    else:
+        replaced["module"]["summary"] = "Calculates the monthly amount."
+        candidate = yaml.safe_load(yaml.safe_dump(replaced))
+        candidate["module"]["summary"] = "Calculates the annual amount."
+        finding = "Correct the summary to say annual instead of monthly.\n"
+
+    attempt = run_encode_apply(
+        yaml.safe_dump(candidate),
+        BASE_CASES,
+        replaced_rulespec=yaml.safe_dump(replaced),
+        replaced_tests=BASE_CASES,
+        finding_text=finding,
+    )
+
+    assert attempt.exit_code == 0, attempt.run.outcome.get("apply_error")
+    assert attempt.run.outcome["status"] == "apply_applied"
+    comparison = attempt.run.outcome["review_finding_noop"]
+    assert comparison["baseline_sha256"] != comparison["candidate_sha256"]
+    assert comparison["added_deferred_output"] is False
+    attempt.apply.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("baseline", "candidate"),
+    [(0.0, -0.0), (12, 12.0), (0.3, 0.30000000000000004), (0.0, 1e-19)],
+    ids=["signed-zero", "integer-decimal", "one-binary64-step", "decimal-residue"],
+)
+def test_finding_blocks_equivalent_numeric_expectations(
+    run_encode_apply, tmp_path, baseline, candidate
+):
+    pipeline = cli.ValidatorPipeline(
+        policy_repo_path=tmp_path / "rulespec-us",
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        local_corpus_release=None,
+        enable_oracles=False,
+    )
+    actual = {
+        "kind": "scalar",
+        "value": pipeline._rulespec_expected_scalar_value(baseline),
+    }
+    rulespec = BASE_RULESPEC.replace("formula: '12'", f"formula: '{baseline}'")
+
+    def cases(value):
+        assert (
+            pipeline._compare_rulespec_output(
+                case_name="sample",
+                output_name="sample_amount",
+                expected_value=value,
+                actual_output=actual,
+            )
+            is None
+        )
+        return yaml.safe_dump(
+            [{"name": "sample", "period": 2026, "output": {"sample_amount": value}}]
+        )
+
+    attempt = run_encode_apply(
+        rulespec,
+        cases(candidate),
+        replaced_rulespec=rulespec,
+        replaced_tests=cases(baseline),
+    )
+
+    assert attempt.exit_code == 1
+    assert attempt.run.outcome["status"] == "apply_blocked_validation"
+    assert attempt.run.outcome["apply_error"].startswith(PREFIX)
+    comparison = attempt.run.outcome["review_finding_noop"]
+    assert comparison["baseline_sha256"] == comparison["candidate_sha256"]
+    attempt.apply.assert_not_called()
+    attempt.signer.apply_ed25519_sign.assert_not_called()
 
 
 @pytest.mark.parametrize("replacement", [False, True], ids=["fresh", "no-finding"])
@@ -600,3 +748,56 @@ def test_replacement_manifest_binds_the_restored_summary(run_encode_apply):
     )
     assert yaml.safe_load(written)["module"]["summary"] == baseline
     assert validated_summaries == [candidate, baseline]
+
+
+@pytest.mark.parametrize("passed", [True, False], ids=["passes", "fails"])
+def test_required_review_binds_the_restored_summary(
+    run_encode_apply, monkeypatch, passed
+):
+    baseline = "First paragraph.\n\nSecond paragraph."
+    collapsed = "First paragraph. Second paragraph."
+    reviewed = []
+
+    def review(path, *, review_source, cwd):
+        module, companion = (
+            path.read_bytes(),
+            path.with_suffix(".test.yaml").read_bytes(),
+        )
+        reviewed.append((module, companion))
+        return validator_pipeline.ValidationResult(
+            validator_name="generalist-reviewer",
+            passed=passed,
+            score=9.0 if passed else 3.0,
+            prompt_sha256="b" * 64,
+            details={
+                "review_evidence": _review_evidence(
+                    module, companion, review_source.text.encode(), passed=passed
+                )
+            },
+        )
+
+    monkeypatch.setattr(validator_pipeline, "run_generalist_review", review)
+    attempt = run_encode_apply(
+        _rulespec_with_summary(collapsed, changed=True),
+        BASE_CASES,
+        replaced_rulespec=_rulespec_with_summary(baseline),
+        replaced_tests=BASE_CASES,
+        signed=True,
+        require_review=True,
+    )
+
+    outcome = attempt.run.outcome
+    assert outcome["status"] == (
+        "apply_applied" if passed else "apply_blocked_review"
+    ), outcome
+    assert outcome["generalist_review"]["status"] == ("passed" if passed else "failed")
+    [(module, companion)] = reviewed
+    payload = yaml.safe_load(module)
+    assert payload["module"]["summary"] == baseline
+    assert payload["rules"][0]["versions"][0]["formula"] == "14"
+    if passed:
+        attempt.apply.assert_called_once()
+        assert attempt.target.read_bytes() == module
+        assert attempt.target.with_suffix(".test.yaml").read_bytes() == companion
+    else:
+        attempt.apply.assert_not_called()

@@ -2,12 +2,14 @@
 
 import hashlib
 import json
+from decimal import Decimal
 from typing import Any, Sequence
 
 import yaml
 
 from .checks import IssueSubject, ValidationIssue, declare_check
 from .harness.validator_pipeline import _safe_load_unique_keys
+from .numeric_equality import rulespec_numeric_values_equal
 
 _REVIEW_FIX = (
     "Make the change requested by the finding or record the genuinely blocked "
@@ -71,34 +73,97 @@ def _parsed_yaml_digest(value: Any, memo: dict[int, str]) -> str:
     return digest
 
 
-def _comparison_digest(rulespec: bytes, tests: bytes | None) -> tuple[str, set[str]]:
+def _comparison_payload(
+    rulespec: bytes, tests: bytes | None
+) -> tuple[dict[str, Any], dict[str, Any], set[str]]:
     document = _safe_load_unique_keys(rulespec.decode("utf-8"))
     if not isinstance(document, dict):
         raise ValueError("Expected a RuleSpec mapping")
-    module = document.get("module") or {}
-    if not isinstance(module, dict):
+    raw_module = document.get("module")
+    if raw_module is not None and not isinstance(raw_module, dict):
         raise ValueError("Expected a module mapping")
-    cases = _safe_load_unique_keys(tests.decode("utf-8")) if tests is not None else []
-    if isinstance(cases, dict):
-        cases = cases.get("cases")
+    document = dict(document)
+    module = dict(raw_module or {})
+    verification = module.get("source_verification")
+    if isinstance(verification, dict):
+        verification = dict(verification)
+        verification.pop("corpus_citation_path", None)
+        verification.pop("source_sha256", None)
+        module["source_verification"] = verification
+    # The stamp can also create its enclosing mappings.
+    if verification is None or verification == {}:
+        module.pop("source_verification", None)
+    if module:
+        document["module"] = module
+    else:
+        document.pop("module", None)
+
+    for key in ("units", "inputs", "rules"):
+        if key in document:
+            document[key] = _named_items(document[key], "name")
+    deferred = _named_items(module.get("deferred_outputs", []), "output")
+    if "deferred_outputs" in module:
+        module["deferred_outputs"] = deferred
+
+    payload = _safe_load_unique_keys(tests.decode("utf-8")) if tests is not None else []
+    companion = dict(payload) if isinstance(payload, dict) else {"cases": payload}
+    cases = companion.get("cases")
     if not isinstance(cases, list) or any(not isinstance(case, dict) for case in cases):
         raise ValueError("Expected a list of companion case mappings")
     if all(isinstance(case.get("name"), str) for case in cases):
-        cases = _named_items(cases, "name")
+        companion["cases"] = _named_items(cases, "name")
+    return document, companion, {item["output"] for item in deferred}
 
-    deferred = _named_items(module.get("deferred_outputs", []), "output")
-    compared = {
-        "imports": document.get("imports", []),
-        "units": _named_items(document.get("units", []), "name"),
-        "inputs": _named_items(document.get("inputs", []), "name"),
-        "rules": _named_items(document.get("rules", []), "name"),
-        "deferred_outputs": deferred,
-        "cases": cases,
-    }
-    # Compare parsed content and keep all fields within each selected item.
-    # The two source_verification keys stamped during apply are outside it.
-    digest = _parsed_yaml_digest(compared, {})
-    return digest, {item["output"] for item in deferred}
+
+def _normalize_numeric_expectation(value: Any, replaced: Any) -> Any:
+    if isinstance(value, list) and isinstance(replaced, list):
+        if len(value) == len(replaced):
+            return [
+                _normalize_numeric_expectation(item, previous)
+                for item, previous in zip(value, replaced, strict=True)
+            ]
+    elif type(value) in (int, float) and type(replaced) in (int, float):
+        candidate_decimal = Decimal(str(value))
+        replaced_decimal = Decimal(str(replaced))
+        if (
+            candidate_decimal.is_finite()
+            and replaced_decimal.is_finite()
+            and rulespec_numeric_values_equal(
+                replaced_decimal,
+                candidate_decimal,
+                actual_kind="integer" if type(replaced) is int else "decimal",
+                expected_kind="integer" if type(value) is int else "decimal",
+            )
+        ):
+            return replaced
+    return value
+
+
+def _normalize_companion_expectations(
+    cases: list[dict[str, Any]], replaced: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Normalize against the replaced case because runtime equality is not transitive."""
+    if len(cases) != len(replaced):
+        return cases
+    normalized = []
+    for case, previous in zip(cases, replaced, strict=True):
+        outputs, previous_outputs = case.get("output"), previous.get("output")
+        if (
+            case.get("name") == previous.get("name")
+            and isinstance(outputs, dict)
+            and isinstance(previous_outputs, dict)
+        ):
+            case = {
+                **case,
+                "output": {
+                    key: _normalize_numeric_expectation(
+                        value, previous_outputs.get(key)
+                    )
+                    for key, value in outputs.items()
+                },
+            }
+        normalized.append(case)
+    return normalized
 
 
 def review_finding_noop(
@@ -113,8 +178,15 @@ def review_finding_noop(
     try:
         if replaced is None or candidate is None:
             raise ValueError("Missing RuleSpec pair")
-        baseline_sha256, existing_deferrals = _comparison_digest(*replaced)
-        candidate_sha256, new_deferrals = _comparison_digest(*candidate)
+        previous, previous_companion, existing_deferrals = _comparison_payload(
+            *replaced
+        )
+        proposed, proposed_companion, new_deferrals = _comparison_payload(*candidate)
+        proposed_companion["cases"] = _normalize_companion_expectations(
+            proposed_companion["cases"], previous_companion["cases"]
+        )
+        baseline_sha256 = _parsed_yaml_digest((previous, previous_companion), {})
+        candidate_sha256 = _parsed_yaml_digest((proposed, proposed_companion), {})
     except (ValueError, yaml.YAMLError, RecursionError):
         message = (
             "Unable to compare the candidate with the replaced module's RuleSpec "

@@ -1,10 +1,12 @@
 """Encode apply uses the final compiled input catalog before signing."""
 
+import shutil
 from pathlib import Path
 
 import pytest
 import yaml
 
+from axiom_encode import cli
 from axiom_encode.harness.validator_pipeline import (
     PipelineResult,
     ValidationResult,
@@ -18,6 +20,7 @@ from tests.test_encode_review_finding_apply import (
 )
 
 RELATIVE_TARGET = Path("statutes/26/1/j/2.yaml")
+RELATIVE_CONSUMER = Path("statutes/26/1/consumer.yaml")
 ANCHOR = "us:statutes/26/1/j/2"
 OLD_FUEL_REF = f"{ANCHOR}#input.old_fuel_flag"
 PREFIX = "[rulespec:unread-input]"
@@ -108,10 +111,12 @@ def _compiled_overlay(*, extra_entries=(), repair_test=False):
 
 
 def _assert_blocked(result):
-    assert result.exit_code == 1
+    assert result.exit_code == 1, result.run.outcome
     assert result.run.outcome["status"] == "apply_blocked_validation"
     assert result.run.outcome["final_success"] is False
-    assert result.run.outcome["unread_inputs"] == ["old_fuel_flag"]
+    assert result.run.outcome.get("unread_inputs") == ["old_fuel_flag"], (
+        result.run.outcome
+    )
     result.apply.assert_not_called()
     result.signer.apply_ed25519_sign.assert_not_called()
 
@@ -206,22 +211,12 @@ def test_slot_owned_by_another_module_does_not_cover_the_local_input(run_encode_
     _assert_blocked(result)
 
 
-@pytest.mark.parametrize(
-    "jurisdiction, apply_target_only",
-    [("us", False), ("us-ca", True)],
-    ids=["validated-dependent", "target-only-across-jurisdictions"],
-)
-def test_dependent_can_use_an_imported_input_declaration(
-    run_encode_apply, jurisdiction, apply_target_only
-):
-    dependent_anchor = f"{jurisdiction}:statutes/26/1/consumer"
-    dependent_path = Path("statutes/26/1/consumer.yaml")
-
-    def setup(policy_root):
-        dependent = policy_root.parent / jurisdiction / dependent_path
-        dependent.parent.mkdir(parents=True, exist_ok=True)
-        dependent.write_text(
-            f"""\
+def _add_consumer(checkout, jurisdiction, formula="old_fuel_flag"):
+    dependent = checkout / jurisdiction / RELATIVE_CONSUMER
+    dependent_anchor = f"{jurisdiction}:{RELATIVE_CONSUMER.with_suffix('').as_posix()}"
+    dependent.parent.mkdir(parents=True, exist_ok=True)
+    dependent.write_text(
+        f"""\
 format: rulespec/v1
 imports: [{ANCHOR}]
 rules:
@@ -232,11 +227,11 @@ rules:
     period: Month
     versions:
       - effective_from: '2024-01-01'
-        formula: old_fuel_flag
+        formula: {formula!r}
 """
-        )
-        dependent.with_suffix(".test.yaml").write_text(
-            f"""\
+    )
+    dependent.with_suffix(".test.yaml").write_text(
+        f"""\
 - name: uses_imported_declaration
   period: 2026-01
   input:
@@ -244,21 +239,53 @@ rules:
   output:
     {dependent_anchor}#uses_fuel_flag: true
 """
-        )
+    )
+
+
+@pytest.mark.parametrize(
+    "jurisdiction, apply_target_only",
+    [("us", False), ("us-ca", True)],
+    ids=["validated-dependent", "target-only-across-jurisdictions"],
+)
+def test_dependent_can_use_an_imported_input_declaration(
+    run_encode_apply, tmp_path, monkeypatch, jurisdiction, apply_target_only
+):
+    dependent_anchor = f"{jurisdiction}:{RELATIVE_CONSUMER.with_suffix('').as_posix()}"
+
+    def setup(policy_root):
+        _add_consumer(policy_root.parent, jurisdiction)
 
     def validate(result, **kwargs):
         assert kwargs["validate_dependents"] is not apply_target_only
         if observer := kwargs.get("validation_observer"):
             output = Path(result.output_file)
+            policy_root = kwargs["policy_repo_path"]
+            staged_checkout = tmp_path / "overlay" / policy_root.parent.name
+            shutil.copytree(policy_root.parent, staged_checkout)
+            staged_root = staged_checkout / policy_root.name
+            target = staged_root / RELATIVE_TARGET
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(output, target)
             target_input = _catalog_entry("heat_requested")
-            validations = [(output, _validation([target_input]))]
+            dependent = staged_checkout / jurisdiction / RELATIVE_CONSUMER
+            dependent_input = _catalog_entry("old_fuel_flag", dependent_anchor)
+            dependent_validation = _validation([target_input, dependent_input])
+            validations = [(target, _validation([target_input]))]
             if not apply_target_only:
-                dependent = kwargs["policy_repo_path"] / dependent_path
-                dependent_input = _catalog_entry("old_fuel_flag", dependent_anchor)
-                validations.append(
-                    (dependent, _validation([target_input, dependent_input]))
-                )
-            observer(validations)
+                validations.append((dependent, dependent_validation))
+
+            def compile_check(self, path):
+                assert path == dependent
+                return dependent_validation.results["compile"]
+
+            monkeypatch.setattr(ValidatorPipeline, "_run_compile_check", compile_check)
+            pipeline = ValidatorPipeline(
+                policy_repo_path=staged_root,
+                axiom_rules_path=kwargs["axiom_rules_path"],
+                local_corpus_release=None,
+                enable_oracles=False,
+            )
+            observer(validations, pipeline)
         return True, [], {}
 
     result = run_encode_apply(
@@ -273,6 +300,78 @@ rules:
     assert result.exit_code == 0
     assert result.run.outcome["unread_inputs"] == []
     result.apply.assert_called_once()
+
+
+@pytest.mark.parametrize("witness", ["compiled", "decoy", "excluded-from-overlay"])
+def test_target_only_companion_witness(
+    run_encode_apply, real_engine, monkeypatch, witness
+):
+    excluded = witness == "excluded-from-overlay"
+    source_checkout = None
+    compiled_files = []
+
+    def setup(policy_root):
+        nonlocal source_checkout
+        source_checkout = policy_root.parent
+        formula = "true" if witness == "decoy" else "old_fuel_flag"
+        _add_consumer(source_checkout, "us-ca", formula)
+
+    original_compile = ValidatorPipeline._run_compile_check
+
+    def compile_check(self, path):
+        compiled = original_compile(self, path)
+        compiled_files.append(path)
+        assert compiled.passed, compiled.error
+        return compiled
+
+    def validate(self, path, *, skip_reviewers):
+        assert path.name != RELATIVE_CONSUMER.name
+        compiled = self._run_compile_check(path)
+        return PipelineResult({"compile": compiled}, 0, True)
+
+    def validate_overlay(result, **kwargs):
+        assert not kwargs["validate_dependents"]
+        kwargs["axiom_rules_path"] = real_engine.root
+        return cli._validate_generated_encoding_in_policy_overlay_with_release(
+            result, **kwargs
+        )
+
+    monkeypatch.setattr(ValidatorPipeline, "_run_compile_check", compile_check)
+    monkeypatch.setattr(ValidatorPipeline, "validate", validate)
+    # The test supplies unsigned generation and replaces the apply writer.
+    monkeypatch.setattr(
+        cli, "_stamp_generated_source_attestation_for_apply", lambda *_args: None
+    )
+    monkeypatch.setattr(
+        cli, "_record_successful_apply_validation", lambda *_args, **_kwargs: None
+    )
+    result = run_encode_apply(
+        _rulespec("heat_requested", old_fuel="declare"),
+        _tests(),
+        replaced_rulespec=(
+            _rulespec("heat_requested and old_fuel_flag", old_fuel="declare")
+            if excluded
+            else None
+        ),
+        replaced_tests=_tests(old_fuel=True) if excluded else None,
+        finding=False,
+        apply_target_only=True,
+        validate=validate_overlay,
+        setup=setup,
+    )
+
+    if witness == "compiled":
+        assert result.exit_code == 0, result.run.outcome
+        assert result.run.outcome["status"] == "apply_applied"
+        assert result.run.outcome["unread_inputs"] == []
+        result.apply.assert_called_once()
+    else:
+        _assert_blocked(result)
+
+    assert all(not path.is_relative_to(source_checkout) for path in compiled_files)
+    assert sum(path.name == RELATIVE_CONSUMER.name for path in compiled_files) == (
+        0 if excluded else 1
+    )
 
 
 @pytest.mark.parametrize("finding", [False, True], ids=["unread", "with-noop"])

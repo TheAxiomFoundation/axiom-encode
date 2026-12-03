@@ -126,6 +126,7 @@ from .checks import (
 from .checks import (
     IssueSubject,
     ValidationIssue,
+    advisory_review_context,
     issues_from_document,
     registry_document,
     retype,
@@ -338,6 +339,7 @@ from .harness.validator_pipeline import (
     _US_TAX_JOINT_ONLY_ANY_OTHER_CASE_TEXT_PATTERN,
     _US_TAX_JOINT_SURVIVING_SPOUSE_GROUP_TEXT_PATTERN,
     ExistingTargetOracleContract,
+    ValidationResult,
     ValidatorPipeline,
     _authoritative_corpus_scope,
     _authoritative_rulespec_dependency_scope,
@@ -496,6 +498,7 @@ from .legacy_replacement_overlay import (
 from .live_run_telemetry import (
     PHASE_APPLY,
     PHASE_RESOLVE,
+    PHASE_REVIEW,
     LiveRunTelemetry,
     first_typed_check_id,
     github_run_identity,
@@ -11109,34 +11112,16 @@ def _promotion_generalist_review(
     ``encode --apply --require-review``.
     """
 
-    from axiom_encode.harness.evals import generalist_review_source
-    from axiom_encode.harness.validator_pipeline import run_generalist_review
-
     companion_relative = _rulespec_test_path(rulespec_relative)
-    with tempfile.TemporaryDirectory() as temporary:
-        staged_file = (
-            Path(temporary) / "reviewed-candidate" / Path(*rulespec_relative.parts[1:])
-        )
-        staged_file.parent.mkdir(parents=True)
-        staged_file.write_bytes(applied[rulespec_relative])
-        if companion_relative in applied:
-            _rulespec_test_path(staged_file).write_bytes(applied[companion_relative])
-        review = run_generalist_review(
-            staged_file,
-            review_source=generalist_review_source(source_text),
-            cwd=cwd,
-        )
-    details = review.details if isinstance(review.details, dict) else {}
-    companion_relative = _rulespec_test_path(rulespec_relative)
+    review = _review_staged_rulespec_pair(
+        Path(*rulespec_relative.parts[1:]),
+        applied[rulespec_relative],
+        applied.get(companion_relative),
+        source_text=source_text,
+        cwd=cwd,
+    )
     record = build_generalist_review_record(
-        GeneralistReviewState(
-            metrics_pass=review.passed,
-            score=review.score,
-            issue_count=len(review.issues) if isinstance(review.issues, list) else 0,
-            prompt_sha256=review.prompt_sha256,
-            evidence=details.get("review_evidence"),
-            required=True,
-        ),
+        _required_generalist_review_state(review),
         [
             applied_pair(
                 applied[rulespec_relative],
@@ -11151,6 +11136,47 @@ def _promotion_generalist_review(
         reviewed_rulespec_path=rulespec_relative.as_posix(),
     )
     return record, review
+
+
+def _review_staged_rulespec_pair(
+    relative_path: Path,
+    rulespec: bytes,
+    companion: bytes | None,
+    *,
+    source_text: str,
+    cwd: Path,
+    advisory_context: str = "",
+) -> ValidationResult:
+    from axiom_encode.harness.evals import generalist_review_source
+    from axiom_encode.harness.validator_pipeline import run_generalist_review
+
+    with tempfile.TemporaryDirectory() as temporary:
+        staged_file = Path(temporary) / "reviewed-candidate" / relative_path
+        staged_file.parent.mkdir(parents=True)
+        staged_file.write_bytes(rulespec)
+        if companion is not None:
+            _rulespec_test_path(staged_file).write_bytes(companion)
+        return run_generalist_review(
+            staged_file,
+            review_source=generalist_review_source(
+                source_text, advisory_context=advisory_context
+            ),
+            cwd=cwd,
+        )
+
+
+def _required_generalist_review_state(
+    review: ValidationResult,
+) -> GeneralistReviewState:
+    details = review.details if isinstance(review.details, dict) else {}
+    return GeneralistReviewState(
+        metrics_pass=review.passed,
+        score=review.score,
+        issue_count=len(review.issues) if isinstance(review.issues, list) else 0,
+        prompt_sha256=review.prompt_sha256,
+        evidence=details.get("review_evidence"),
+        required=True,
+    )
 
 
 def _promotion_required_review_records(args) -> dict | None:
@@ -36735,20 +36761,18 @@ def _review_applied_pairs(
     return pairs
 
 
-def _planned_review_files(
+def _planned_generalist_review_bytes(
     result,
     *,
     output_root: Path,
     supplemental_files: Mapping[Path, str] | None,
-) -> tuple[list[AppliedPair], list[tuple[str, str]], str | None]:
+    require_validated: bool = False,
+) -> tuple[dict[Path, bytes], Path | None]:
     """The apply plan as the review record sees it, before anything is written.
 
-    Returns the module pairs of the plan, every planned (path, byte digest),
-    and the planned path of the reviewed candidate. The plan is the one
-    ``_planned_apply_file_bytes`` installs: the candidate, its companion test
-    (also the empty one that apply writes) and every supplemental file, each
-    at its own path. A plan that cannot be made returns no file and no
-    reviewed path, so no verdict is bound to it.
+    Includes the candidate, its companion (including a synthesized empty
+    companion), and every supplemental file. An unreadable plan cannot
+    receive review credit.
     """
 
     try:
@@ -36756,13 +36780,33 @@ def _planned_review_files(
         relative_output = _canonical_apply_relative_path(
             _relative_generated_output_path(result, output_root=output_root)
         )
-        planned, _wrote_empty = _planned_apply_file_bytes(
+        planned, wrote_empty = _planned_apply_file_bytes(
             output_file,
             relative_output=relative_output,
             supplemental_files=dict(supplemental_files or {}),
         )
+        if require_validated:
+            _require_planned_apply_bytes_match_validation_snapshot(
+                result,
+                planned,
+                relative_output=relative_output,
+                wrote_empty_companion_test=wrote_empty,
+            )
     except (OSError, RuntimeError, ValueError):
-        return [], [], None
+        return {}, None
+    return planned, relative_output
+
+
+def _planned_review_files(
+    result,
+    *,
+    output_root: Path,
+    supplemental_files: Mapping[Path, str] | None,
+) -> tuple[list[AppliedPair], list[tuple[str, str]], str | None]:
+    """Digest every planned file and identify the path of the reviewed pair."""
+    planned, relative_output = _planned_generalist_review_bytes(
+        result, output_root=output_root, supplemental_files=supplemental_files
+    )
     pairs = [
         applied_pair(
             raw,
@@ -36776,7 +36820,43 @@ def _planned_review_files(
         (path.as_posix(), hashlib.sha256(raw).hexdigest())
         for path, raw in planned.items()
     ]
-    return pairs, files, relative_output.as_posix()
+    return pairs, files, relative_output.as_posix() if relative_output else None
+
+
+def _review_apply_with_restored_summary(
+    result,
+    *,
+    output_root: Path,
+    supplemental_files: Mapping[Path, str],
+    source_text: str,
+    cwd: Path,
+) -> GeneralistReviewState:
+    """Replace the earlier verdict with a review of the restored, validated pair."""
+    planned, relative_output = _planned_generalist_review_bytes(
+        result,
+        output_root=output_root,
+        supplemental_files=supplemental_files,
+        require_validated=True,
+    )
+    if relative_output is None:
+        return GeneralistReviewState(required=True)
+    report_phase(PHASE_REVIEW)
+    try:
+        review = _review_staged_rulespec_pair(
+            relative_output,
+            planned[relative_output],
+            planned.get(_rulespec_test_path(relative_output)),
+            source_text=source_text,
+            cwd=cwd,
+            advisory_context=advisory_review_context(
+                getattr(getattr(result, "metrics", None), "advisory_issues", ()),
+                source_in_prompt=True,
+            ),
+        )
+    except Exception as exc:
+        print(f"  generalist_re_review=error:{type(exc).__name__}")
+        return GeneralistReviewState(required=True)
+    return _required_generalist_review_state(review)
 
 
 def _validate_encode_producer_guidance_request(args) -> None:
@@ -41526,8 +41606,14 @@ def _record_pre_encode_gate_block(
     sys.exit(1)
 
 
-def _encode_apply_input_catalog(validation: object) -> list[dict[str, Any]] | None:
-    compile_result = getattr(validation, "results", {}).get("compile")
+_ApplyOverlayObserver = Callable[
+    [Sequence[tuple[Path, object]], ValidatorPipeline], None
+]
+
+
+def _encode_apply_input_catalog(compile_result: object) -> list[dict[str, Any]] | None:
+    if not getattr(compile_result, "passed", False):
+        return None
     catalog = getattr(compile_result, "details", {}).get("input_catalog")
     if not isinstance(catalog, list) or any(
         not isinstance(entry, dict)
@@ -41545,7 +41631,7 @@ def _encode_apply_unread_input_record(
     *,
     relative_output: Path,
     policy_repo_path: Path,
-    rulespec_dependency_roots: Sequence[Path],
+    overlay_pipeline: ValidatorPipeline | None,
 ) -> tuple[list[str] | None, ValidationIssue | None] | None:
     target_file, validation = validations[0]
     compile_result = getattr(validation, "results", {}).get("compile")
@@ -41560,7 +41646,7 @@ def _encode_apply_unread_input_record(
     }
     if not declared:
         return [], None
-    catalog = _encode_apply_input_catalog(validation)
+    catalog = _encode_apply_input_catalog(compile_result)
     if catalog is None:
         return None, unread_input_issue(None, module_path=relative_output.as_posix())
 
@@ -41576,15 +41662,15 @@ def _encode_apply_unread_input_record(
         or (composed and entry["slot"] in entry["request_names"])
     }
     missing = declared - bound
-    if missing:
-        missing -= _encode_apply_externally_bound_inputs(
-            missing,
-            target_file=target_file,
-            target_anchor=anchor,
-            policy_repo_path=policy_repo_path,
-            validations=validations,
-            rulespec_dependency_roots=rulespec_dependency_roots,
-        )
+    if missing and overlay_pipeline is not None:
+        with _rulespec_resolution_cache_scope():
+            missing -= _encode_apply_externally_bound_inputs(
+                missing,
+                target_file=target_file,
+                target_anchor=anchor,
+                validations=validations,
+                overlay_pipeline=overlay_pipeline,
+            )
     names = sorted(missing)
     return names, (
         unread_input_issue(names, module_path=relative_output.as_posix())
@@ -41821,7 +41907,10 @@ def _run_encode_attempt(
             unread_input_record
         unread_input_record = None
 
-        def observe_validation(validations: Sequence[tuple[Path, object]]) -> None:
+        def observe_validation(
+            validations: Sequence[tuple[Path, object]],
+            overlay_pipeline: ValidatorPipeline | None = None,
+        ) -> None:
             nonlocal unread_input_record
             if validations and all(
                 validation.all_passed for _, validation in validations
@@ -41832,7 +41921,7 @@ def _run_encode_attempt(
                         result, output_root=output_root
                     ),
                     policy_repo_path=policy_repo_path,
-                    rulespec_dependency_roots=rulespec_dependency_roots,
+                    overlay_pipeline=overlay_pipeline,
                 )
 
         if amendment_source_texts is None:
@@ -45010,6 +45099,14 @@ def _run_encode_attempt(
                     # Overlay validation can add repaired dependents; the
                     # reviewer never read them, also not one whose bytes
                     # equal a reviewed file. Each planned path is listed.
+                    if review_state.required and outcome["summary_whitespace_restored"]:
+                        review_state = _review_apply_with_restored_summary(
+                            result,
+                            output_root=args.output,
+                            supplemental_files=supplemental_files,
+                            source_text=source_unit.body,
+                            cwd=policy_repo_path,
+                        )
                     (
                         planned_review_pairs,
                         planned_review_files,
@@ -68647,7 +68744,7 @@ def _validate_generated_encoding_in_policy_overlay_with_release(
     amendment_source_texts: Mapping[str, str] | None = None,
     amendment_documents: Sequence[object] = (),
     retired_source_admission: dict[str, Any] | None = None,
-    validation_observer: Callable[[Sequence[tuple[Path, object]]], None] | None = None,
+    validation_observer: _ApplyOverlayObserver | None = None,
 ) -> tuple[bool, list[str], dict[Path, str]]:
     """Validate and bind the successful overlay for the signed apply transaction.
 
@@ -68671,7 +68768,7 @@ def _validate_generated_encoding_in_policy_overlay_with_release(
         amendment_source_texts=amendment_source_texts,
         amendment_documents=amendment_documents,
         retired_source_admission=retired_source_admission,
-        validation_observer=validation_observer,
+        apply_validation_observer=validation_observer,
         record_apply_snapshot=True,
     )
 
@@ -68800,6 +68897,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
     amendment_documents: Sequence[object] = (),
     retired_source_admission: dict[str, Any] | None = None,
     validation_observer: Callable[[Sequence[tuple[Path, object]]], None] | None = None,
+    apply_validation_observer: _ApplyOverlayObserver | None = None,
     normalize_staging_paths: bool = False,
     record_apply_snapshot: bool = False,
 ) -> tuple[bool, list[str], dict[Path, str]]:
@@ -69445,6 +69543,8 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                             )
                     if validation_observer is not None:
                         validation_observer(validations)
+                    if apply_validation_observer is not None:
+                        apply_validation_observer(validations, pipeline)
                     if record_apply_snapshot:
                         _record_successful_apply_validation(
                             result,
@@ -69912,7 +70012,7 @@ def _run_generated_encoding_overlay_validation(
     amendment_source_texts: Mapping[str, str] | None = None,
     amendment_documents: Sequence[object] = (),
     retired_source_admission: dict[str, Any] | None = None,
-    validation_observer: Callable[[Sequence[tuple[Path, object]]], None] | None = None,
+    validation_observer: _ApplyOverlayObserver | None = None,
 ) -> tuple[bool, list[str], dict[Path, str]]:
     """Dispatch a release-bound overlay run through the patchable test seam."""
 
@@ -73721,16 +73821,12 @@ def _encode_apply_externally_bound_inputs(
     *,
     target_file: Path,
     target_anchor: str,
-    policy_repo_path: Path,
     validations: Sequence[tuple[Path, object]],
-    rulespec_dependency_roots: Sequence[Path],
+    overlay_pipeline: ValidatorPipeline,
 ) -> set[str]:
-    """Find declarations used to bind scalar facts in other modules' tests."""
-    target_ref = _parse_rulespec_target(target_anchor)
-    if not names or target_ref is None:
-        return set()
-
+    """Find compiled companion facts sourced from the final target module."""
     bound: set[str] = set()
+    dependency_roots = overlay_pipeline.rulespec_dependency_roots
 
     def read_companion(
         companion: Path,
@@ -73742,15 +73838,6 @@ def _encode_apply_externally_bound_inputs(
             return
 
         def resolve_import(imported: str, current: Path) -> Path | None:
-            imported_ref = _parse_rulespec_target(imported)
-            if (
-                imported_ref is not None
-                and imported_ref.prefix == target_ref.prefix
-                and imported_ref.relative_path == target_ref.relative_path
-            ):
-                # The candidate's final declaration is authoritative, even
-                # when its predecessor is absent or differs in the checkout.
-                return target_file
             return _resolve_rulespec_import_file_static(
                 imported,
                 rules_file=current,
@@ -73759,37 +73846,15 @@ def _encode_apply_externally_bound_inputs(
                     if _rulespec_import_prefix_static(imported)
                     else find_policy_repo_root(current) or root
                 ),
-                rulespec_dependency_roots=rulespec_dependency_roots,
+                rulespec_dependency_roots=dependency_roots,
             )
 
         def resolve_reference(key: str) -> Path | None:
-            owner = _rulespec_file_for_absolute_module_ref(
+            return _rulespec_file_for_absolute_module_ref(
                 key,
                 policy_repo_path=root,
-                rulespec_dependency_roots=rulespec_dependency_roots,
+                rulespec_dependency_roots=dependency_roots,
             )
-            if owner is None or request_names is not None:
-                return owner
-            # A skipped companion may only supply its own facts or facts
-            # from its import closure. Ignore stale references elsewhere.
-            pending = [primary]
-            visited: set[Path] = set()
-            while pending:
-                current = pending.pop()
-                if current == owner:
-                    return owner
-                if current in visited:
-                    continue
-                visited.add(current)
-                payload = _safe_load_unique_keys(current.read_text(encoding="utf-8"))
-                imports = payload.get("imports") if isinstance(payload, dict) else None
-                if isinstance(imports, list):
-                    for imported in imports:
-                        if isinstance(imported, str):
-                            resolved = resolve_import(imported, current)
-                            if resolved is not None:
-                                pending.append(resolved)
-            return None
 
         try:
             content = read_bounded_regular_file(
@@ -73805,6 +73870,7 @@ def _encode_apply_externally_bound_inputs(
             cases = _load_rulespec_test_cases(companion, content=content)
         except (OSError, RecursionError, ValueError, yaml.YAMLError):
             return
+        evidence: dict[str, str] = {}
         for case in cases:
             inputs = case.get("input")
             if not isinstance(inputs, dict):
@@ -73833,29 +73899,44 @@ def _encode_apply_externally_bound_inputs(
                 )
             except (OSError, RecursionError, ValueError, yaml.YAMLError):
                 continue
-            bound.update(
-                aliases[key] for key, source in sources.items() if source == target_file
+            evidence.update(
+                (key, aliases[key])
+                for key, source in sources.items()
+                if source == target_file
             )
+        if not evidence:
+            return
+        if request_names is None:
+            # A skipped companion's alias is evidence only if the engine
+            # compiled that exact request name in this staged checkout.
+            catalog = _encode_apply_input_catalog(
+                overlay_pipeline._run_compile_check(primary)
+            )
+            if catalog is None:
+                return
+            request_names = {
+                alias for entry in catalog for alias in entry["request_names"]
+            }
+        bound.update(evidence[key] for key in request_names & evidence.keys())
 
-    observed = {target_anchor}
+    observed = {target_file}
     for dependent, validation in validations[1:]:
+        observed.add(dependent)
         root = find_policy_repo_root(dependent)
         if root is None:
             continue
-        observed.add(_rulespec_base_for_file(dependent, repo_path=root))
-        catalog = _encode_apply_input_catalog(validation)
-        requests = (
-            {alias for entry in catalog for alias in entry["request_names"]}
-            if catalog is not None
-            else None
+        catalog = _encode_apply_input_catalog(
+            getattr(validation, "results", {}).get("compile")
         )
-        read_companion(_rulespec_test_path(dependent), root, requests)
+        if catalog is not None:
+            requests = {alias for entry in catalog for alias in entry["request_names"]}
+            read_companion(_rulespec_test_path(dependent), root, requests)
         if bound == names:
             return bound
 
-    # Target-only, scheduled, and isolated-jurisdiction validation may skip
-    # consumers. Their scalar companion facts still use declaration metadata.
-    checkout = _rulespec_apply_checkout_root(policy_repo_path)
+    # Target-only and scheduled validation can skip consumers in the overlay.
+    # Any checkout files outside that overlay cannot serve as evidence.
+    checkout = _rulespec_apply_checkout_root(overlay_pipeline.policy_repo_path)
     for jurisdiction in sorted(
         jurisdiction_subdir_names(checkout, allow_composition_specs=True)
     ):
@@ -73865,9 +73946,7 @@ def _encode_apply_externally_bound_inputs(
             if directory.is_symlink():
                 continue
             for companion in directory.rglob(f"*{RULESPEC_TEST_FILE_SUFFIX}"):
-                module = _rulespec_program_for_test_file(companion).relative_to(root)
-                anchor = f"{jurisdiction}:{module.with_suffix('').as_posix()}"
-                if anchor not in observed:
+                if _rulespec_program_for_test_file(companion) not in observed:
                     read_companion(companion, root)
                 if bound == names:
                     return bound
