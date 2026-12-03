@@ -1875,7 +1875,8 @@ def test_a_formula_beyond_the_input_limits_is_one_too_large_finding():
         "y + " + " + ".join(f"x{i}" for i in range(5000)),
     ):
         started = _time.monotonic()
-        constructs = S.floor_constructs(S.formula_parts(formula), {})
+        # The production path: the finder passes the formula text.
+        constructs = S.floor_constructs(formula, {})
         assert _time.monotonic() - started < 0.1
         assert [c.kind for c in constructs] == [_FNR]
         assert "formula too large" in constructs[0].text
@@ -2156,6 +2157,7 @@ def test_no_syntax_hides_a_bound(template, probe):
 
 def test_the_generic_walk_guard_catches_a_lost_bound(monkeypatch):
     monkeypatch.setattr(fn, "_tree_bound_count", lambda _tree: 0)
+    S._unbudgeted_tree.cache_clear()
     constructs = S.floor_constructs(S.formula_parts("f(max(0, x))"), {})
     assert [(c.kind, c.origin) for c in constructs] == [(_FNR, "hidden")]
 
@@ -2656,7 +2658,7 @@ def test_the_folder_folds_each_node_once(monkeypatch):
     counted = []
     original = fn._fold_one
     monkeypatch.setattr(fn, "_fold_one", lambda n: counted.append(1) or original(n))
-    formula = "(" * 200 + "x" + " if a < x else a)" * 200
+    formula = "(" * 120 + "x" + " if a < x else a)" * 120
     tree = S.formula_tree(formula)
     nodes = sum(1 for _ in fn.walk(tree))
     S.bound_like_nodes(tree)
@@ -2667,3 +2669,377 @@ def test_structural_keys_ignore_the_lexeme():
     folder = fn.Folder()
     assert folder.same(S.formula_tree("1.0"), S.formula_tree("1"))
     assert not folder.same(S.formula_tree("1"), S.formula_tree("2"))
+
+
+# --- Review round 16 -------------------------------------------------------
+
+
+def test_the_near_match_quote_authentication_is_fast():
+    # Review r16 item 1: 150,000 rejected occurrences took about 20 s.
+    import time as _time
+
+    excerpt = "The allowance is payable"
+    source = (excerpt + "x ") * 150_000
+    payload = _module("max(0, income)", [_atom(excerpt)], name="allowance")
+    timeouts: list[str] = []
+    started = _time.monotonic()
+    S.find_source_statement_issues(
+        payload, source_texts={UNIT: source}, timeouts=timeouts
+    )
+    assert _time.monotonic() - started < 1
+    assert len(timeouts) == 1 and "allowance" in timeouts[0]
+
+
+def test_quote_authentication_decides_as_the_proof_validator():
+    import random
+
+    from axiom_encode.harness.proof_validator import (
+        PROOF_EVIDENCE_SEGMENT_SEPARATOR,
+        _source_contains_proof_evidence,
+    )
+
+    rng = random.Random(16)
+    pieces = [
+        "The",
+        "allowance",
+        "is",
+        "$",
+        "1",
+        "500",
+        ",",
+        ".",
+        "(",
+        ")",
+        "-",
+        "\u2212",
+        " ",
+        "  ",
+        "\n",
+        "\n\n",
+        "x",
+        "a1",
+        "_",
+        "%",
+        "\u200e",
+        "\u05d0",
+        "\u05be",
+        "\u05d1",
+        "3",
+        "+",
+        "/",
+        ":",
+        PROOF_EVIDENCE_SEGMENT_SEPARATOR,
+    ]
+    for _ in range(4_000):
+        source = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 30)))
+        if rng.random() < 0.5 and source:
+            start = rng.randrange(len(source))
+            evidence = source[start : start + rng.randint(1, 12)]
+        else:
+            evidence = "".join(rng.choice(pieces) for _ in range(rng.randint(1, 5)))
+        assert S.evidence_in_source(
+            source_text=source, evidence_text=evidence
+        ) == _source_contains_proof_evidence(
+            source_text=source, evidence_text=evidence
+        ), (source, evidence)
+
+
+def test_occurrences_examined_are_capped(monkeypatch):
+    monkeypatch.setattr(S, "MAX_EVIDENCE_OCCURRENCES", 3)
+    budget = _rule_budget()
+    with pytest.raises(S._RuleOverBudget):
+        S.evidence_in_source(source_text="ab" * 10, evidence_text="a", budget=budget)
+
+
+def _with_operand(formula, operand):
+    return re.sub(r"\b(x|a|b|n)\b", lambda _m: operand, formula)
+
+
+_CONDITIONAL_OPERANDS = [
+    "(if married: joint_income else: single_income)",
+    "(match m:\n  true => joint_income\n  _ => single_income)",
+]
+
+
+def test_check_3_never_reads_the_fallback_of_an_elementary_bound():
+    # Review r16 item 2: over the whole recognized matrix, also with
+    # conditional- and match-valued operands.
+    examined = 0
+    for kind, forms in RECOGNIZED_FORMS.items():
+        if kind == "zero-default":
+            continue
+        for form in forms:
+            for formula in [
+                form,
+                *(_with_operand(form, op) for op in _CONDITIONAL_OPERANDS),
+            ]:
+                tree = S.formula_tree(formula)
+                assert tree is not None, formula
+                if (
+                    not isinstance(tree, fn.If)
+                    or S._tree_elementary_bound(tree) is None
+                ):
+                    continue
+                examined += 1
+                fallback = f"else: {S.tree_text(tree.orelse)}"
+                assert fallback not in [
+                    c.text for c in S.default_constructs(formula)
+                ], formula
+    assert examined >= 30
+
+
+def test_a_conditional_zero_floor_is_not_also_a_default():
+    formula = (
+        "if (if married: joint_income else: single_income) > 0: "
+        "(if married: joint_income else: single_income) else: 0"
+    )
+    q = "The allowance is the greater of zero and the applicable income."
+    assert S.default_constructs(formula) == ()
+    assert _checks(_module(formula, [_atom(q)]), _texts_with(q)) == []
+
+
+def test_check_3_uses_no_placeholder():
+    source = inspect.getsource(S._default_constructs) + inspect.getsource(
+        S.default_constructs
+    )
+    for internal in (".branches", ".original(", ".placeholders", "formula_parts("):
+        assert internal not in source
+
+
+def test_parser_exhaustion_is_one_too_large_finding_and_the_next_rule_runs():
+    # Review r16 item 3.
+    formula = "max(0, " + "+" * 6000 + "income)"
+    nxt = {**_module("max(0, a)", [_atom(NEUTRAL_QUOTE)])["rules"][0], "name": "next"}
+    payload = _module(formula, [_atom(STATED)], extra_rules=[nxt])
+    issues = S.find_source_statement_issues(payload, source_texts=TEXTS)
+    floor = [i for i in issues if i.check == FLOOR]
+    assert {i.subject.rule for i in floor} == {"rule_a", "next"}
+    (too_large,) = [i for i in floor if i.subject.rule == "rule_a"]
+    assert "formula too large" in too_large.found
+
+
+def test_parser_exhaustion_in_refuse_mode_does_not_raise(monkeypatch):
+    monkeypatch.setattr(S, "FLOOR_UNSTATED_MODE", S.MODE_REFUSE)
+    formula = "max(0, " + "+" * 6000 + "income)"
+    S.find_source_statement_issues(
+        _module(formula, [_atom(STATED)]), source_texts=TEXTS
+    )
+
+
+def test_a_parser_failure_inside_the_parse_is_caught(monkeypatch):
+    def overflow(_text):
+        raise MemoryError("Parser stack overflowed")
+
+    monkeypatch.setattr(S.sc, "_parse_formula_expression", overflow)
+    S._unbudgeted_tree.cache_clear()
+    constructs = S.floor_constructs("max(0, parser_failure_probe)", {})
+    assert [(c.kind, c.origin) for c in constructs] == [(_FNR, "too-large")]
+
+
+_PATHOLOGICAL = [
+    "max(0, " + "+" * 6000 + "income)",
+    "max(0, " + "-" * 19_000 + "x)",
+    "max(0, " + "not " * 4000 + "x)",
+    "max(0, " + "~" * 6000 + "x)",
+    "max(0, " + "- " * 9000 + "x)",
+    "(" * 5000 + "x" + ")" * 5000,
+    "max(0, " + "(" * 199 + "x" + ")" * 199 + ")",
+    "max(0, " + "[" * 3000 + "x" + "]" * 3000 + ")",
+    "max(0, a" + ".b" * 9000 + ")",
+    "max(0, a" + "[0]" * 4000 + ")",
+    "max(0, a" + "(0)" * 4000 + ")",
+    "max(0, " + "x ** " * 3000 + "x)",
+    "max(0, " + "1" * 19_000 + ")",
+    "max(0, 1e" + "9" * 5000 + ")",
+    "max(0, " + " if c else ".join(["x"] * 1500) + ")",
+    "max(0, " + "lambda: " * 2000 + "x)",
+    "max(0, " + "x and " * 3000 + "x)",
+    "max(0, " + "x < " * 4000 + "x)",
+    "max(0, f" + "(" * 199 + ")" * 199 + ")",
+    "if " * 3000 + "x",
+    "max(0, x" + ", x" * 6000 + ")",
+    "max(0, '" + "\\\\" * 5000 + "')",
+    "max(0, " + "{" * 3000 + "}" * 3000 + ")",
+]
+
+
+@pytest.mark.parametrize("formula", _PATHOLOGICAL, ids=range(len(_PATHOLOGICAL)))
+def test_pathological_formulas_never_raise_and_are_fast(formula):
+    import time as _time
+
+    assert len(formula) < S.MAX_FORMULA_CHARS
+    payload = _module(formula, [_atom(STATED)])
+    started = _time.monotonic()
+    timeouts: list[str] = []
+    S.find_source_statement_issues(payload, source_texts=TEXTS, timeouts=timeouts)
+    S.floor_constructs(formula, {})
+    S.default_constructs(formula)
+    assert _time.monotonic() - started < 1
+
+
+def test_the_cached_segment_equals_get_source_segment():
+    import random
+
+    rng = random.Random(16)
+    pieces = ["a", "b1", " + ", "(", ")", "\n", "é", "א", " * ", "2", "\t"]
+    checked = 0
+    for _ in range(2_000):
+        source = "".join(rng.choice(pieces) for _ in range(rng.randint(1, 20)))
+        try:
+            tree = ast.parse(source, mode="eval")
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.expr):
+                checked += 1
+                assert fn._segment(source, node) == ast.get_source_segment(source, node)
+    assert checked > 100
+
+
+def test_the_nesting_pre_check_limits():
+    assert not S._too_deep("(" * S.MAX_BRACKET_DEPTH + "x" + ")" * S.MAX_BRACKET_DEPTH)
+    assert S._too_deep("(" * (S.MAX_BRACKET_DEPTH + 1) + "x")
+    assert not S._too_deep("-" * S.MAX_OPERATOR_RUN + "x")
+    assert S._too_deep("- " * (S.MAX_OPERATOR_RUN + 1) + "x")
+    assert S._too_deep("not " * (S.MAX_OPERATOR_RUN + 1) + "x")
+
+
+def test_a_conditional_without_else_has_no_default():
+    assert S.default_constructs("if a: 1 elif b: 2") == ()
+    assert [c.kind for c in S.default_constructs("if a: 1 else: None")] == [
+        "else-default"
+    ]
+
+
+def test_a_chain_default_names_every_test_of_the_chain():
+    (construct,) = S.default_constructs("if a > 1: x elif b: y else: 0")
+    assert construct.condition_text == "a > 1 b"
+
+
+def test_a_negated_head_of_a_chain_is_a_default():
+    formula = "if not covered: 0 else: if tier_one: a else: b"
+    assert [c.text for c in S.default_constructs(formula)] == ["if not covered: 0"]
+
+
+def test_an_unreadable_parameter_formula_computes():
+    assert S._formula_computes("+" * 6000 + "x") is True
+
+
+def test_the_maqaf_form_of_an_excerpt_is_authenticated():
+    from axiom_encode.harness.proof_validator import _source_contains_proof_evidence
+
+    source, evidence = "ל־ 1 שקל", "ל־1 שקל"
+    assert _source_contains_proof_evidence(source_text=source, evidence_text=evidence)
+    assert S.evidence_in_source(source_text=source, evidence_text=evidence)
+
+
+@pytest.mark.parametrize(
+    ("source", "evidence"),
+    [
+        ("The rate is 5 per cent of income", "The rate is 5"),
+        ("The rate is 5 percentage points", "rate is 5"),
+        ("Pay $" + "." * 300 + " 5 bps", "5"),
+        ("total 12" + " " * 200 + "345 more", "12"),
+        ("(" + " " * 90 + "$500" + " " * 90 + ")", "$500"),
+        ("x 1" + "-" * 120 + "5 y", "5 y"),
+        (
+            "The 3 allowance is paid. 7 The allowance is paid monthly",
+            "The allowance is paid monthly",
+        ),
+    ],
+)
+def test_the_context_window_keeps_long_suffixes_and_runs(source, evidence):
+    from axiom_encode.harness.proof_validator import _source_contains_proof_evidence
+
+    assert S.evidence_in_source(
+        source_text=source, evidence_text=evidence
+    ) == _source_contains_proof_evidence(source_text=source, evidence_text=evidence)
+
+
+def test_a_long_context_run_ends_the_rule():
+    with pytest.raises(S._RuleOverBudget):
+        S.evidence_in_source(
+            source_text="$" * (S.MAX_CONTEXT_RUN + 10) + "5 a",
+            evidence_text="5 a",
+            budget=_rule_budget(),
+        )
+
+
+def test_each_occurrence_spends_its_window(monkeypatch):
+    monkeypatch.setattr(S, "MAX_RULE_EVIDENCE_WORK", 10_000)
+    with pytest.raises(S._RuleOverBudget):
+        S.evidence_in_source(
+            source_text="ab " * 300, evidence_text="a", budget=_rule_budget()
+        )
+
+
+def test_the_tree_is_built_once_per_module_and_text():
+    budget = _rule_budget()
+    token = S._ACTIVE_BUDGET.set(budget)
+    try:
+        first = S.formula_tree("max(0, tree_once_probe)")
+        spent = budget.formula_left
+        second = S.formula_tree("max(0, tree_once_probe)")
+    finally:
+        S._ACTIVE_BUDGET.reset(token)
+    assert first is second and budget.formula_left == spent
+
+
+@pytest.mark.parametrize(
+    "unit",
+    ["א־ ", "אאא־", " א־א־", "־ "],
+)
+def test_maqaf_sources_of_maximal_size_are_fast(unit):
+    import time as _time
+
+    source = (unit * (S.MAX_ATOM_SOURCE_CHARS // len(unit) + 1))[
+        : S.MAX_ATOM_SOURCE_CHARS
+    ]
+    started = _time.monotonic()
+    try:
+        S.evidence_in_source(
+            source_text=source,
+            evidence_text="ב־1 ג",
+            budget=_rule_budget(),
+        )
+    except S._RuleOverBudget:
+        pass
+    assert _time.monotonic() - started < 1
+
+
+def test_a_branch_without_else_has_no_default():
+    from types import SimpleNamespace
+
+    branch = SimpleNamespace(kind="if", selectors=["eligible"], choices=["1"])
+    tree = S._branch_tree(branch, S.placeholder_prefix("", "tree"), [0], 0)
+    assert tree.orelse is S._NO_ELSE
+    assert S._default_constructs(list(fn.walk(tree)), {}, None) == ()
+
+
+def test_a_negated_inner_link_of_a_chain_is_a_default():
+    formula = "if covered: amount else: if not eligible: 0 else: other"
+    assert [c.text for c in S.default_constructs(formula)] == ["if not eligible: 0"]
+
+
+def test_the_maqaf_pass_is_weighted_in_the_budget(monkeypatch):
+    # Weighted: 3M (scan) + 12M (collapse) + 24M (maqaf) > 30M; unweighted
+    # the three passes would spend 9M.
+    monkeypatch.setattr(S, "MAX_RULE_EVIDENCE_WORK", 30_000_000)
+    source = "א־ " * 1_000_000  # 3,000,000 characters
+    with pytest.raises(S._RuleOverBudget):
+        S.evidence_in_source(
+            source_text=source, evidence_text="ב־1", budget=_rule_budget()
+        )
+
+
+def test_a_segment_is_normalised_once_and_spent_at_its_weight():
+    source = "The allowance is paid monthly to the household. " * 2_000
+    budget = _rule_budget()
+    spent = []
+    for _ in range(2):
+        before = budget.evidence_left
+        S.evidence_in_source(source_text=source, evidence_text="zz qq", budget=budget)
+        spent.append(before - budget.evidence_left)
+    weight = S.COLLAPSE_UNITS_PER_CHARACTER * len(source)
+    assert spent[0] >= weight
+    assert spent[0] - spent[1] == 1 + weight

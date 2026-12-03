@@ -57,6 +57,7 @@ import ast
 import bisect
 import contextvars
 import dataclasses
+import functools
 import json
 import re
 import time
@@ -72,9 +73,12 @@ from . import formula_nodes as fn
 from . import source_completeness as sc
 from .amendment_timing import normalize_proof_location
 from .proof_validator import (
-    _source_contains_proof_evidence,
+    _source_evidence_span_is_bounded,
+    bind_maqaf_space,
+    collapse_evidence_whitespace,
     proof_source_evidence_texts,
     rule_proof_atoms,
+    split_proof_evidence_text,
 )
 
 # --------------------------------------------------------------------------
@@ -232,11 +236,11 @@ class _RuleOverBudget(Exception):
 #: that rule with one check-timeout report entry; per module, the sum of all
 #: work or the wall-clock deadline ends the module (check-timeout for the
 #: rest). The limits are set well above the largest values among the
-#: provision modules on rulespec-us main 1aaae575: 37,487 formula units and
-#: 5,276,187 evidence units for one rule, 21 proof atoms on one rule and
-#: 36,936,034 units for one module.
+#: provision modules on rulespec-us main 1aaae575: 78,373 formula units and
+#: 10,552,313 evidence units for one rule, 21 proof atoms on one rule and
+#: 33,422,135 units for one module.
 MAX_RULE_FORMULA_WORK: Final = 500_000
-MAX_RULE_EVIDENCE_WORK: Final = 20_000_000
+MAX_RULE_EVIDENCE_WORK: Final = 50_000_000
 MAX_MODULE_WORK: Final = 200_000_000
 MAX_PROOF_ATOMS_PER_RULE: Final = 100
 #: Per proof atom, for the evidence tests and the wording analysis: an
@@ -311,20 +315,75 @@ _ACTIVE_BUDGET: contextvars.ContextVar[WorkBudget | None] = contextvars.ContextV
 )
 
 
+class _ParseExhausted(Exception):
+    """The parser could not read a text within its resources (too deep a
+    nesting, stack overflow, memory, or any other parser failure): the
+    formula is reported as "formula too large"."""
+
+
+#: Nesting limits checked on the characters of a text before it is parsed:
+#: the depth of brackets, and the longest run of prefix operators (``+``,
+#: ``-``, ``~``, ``not``). On rulespec-us main 1aaae575 the deepest formula
+#: has a bracket depth of 52 and an operator run of
+#: 1 (Python's own parser refuses a bracket depth of 200).
+MAX_BRACKET_DEPTH: Final = 150
+MAX_OPERATOR_RUN: Final = 20
+_PREFIX_OPERATORS = re.compile(
+    r"(?:(?:\bnot\b|[-+~])\s*){%d,}" % (MAX_OPERATOR_RUN + 1)
+)
+
+
+def _too_deep(text: str) -> bool:
+    """One pass over the text: a bracket depth over
+    :data:`MAX_BRACKET_DEPTH`, or a run of more than :data:`MAX_OPERATOR_RUN`
+    prefix operators."""
+    depth = 0
+    for character in text:
+        if character in "([{":
+            depth += 1
+            if depth > MAX_BRACKET_DEPTH:
+                return True
+        elif character in ")]}":
+            depth -= 1
+    return _PREFIX_OPERATORS.search(text) is not None
+
+
+def _guarded_parse(text: str, parse: Callable[[], Any]) -> Any:
+    if _too_deep(text):
+        raise _ParseExhausted
+    try:
+        return parse()
+    except (_OverBudget, _RuleOverBudget):
+        raise
+    except Exception:  # MemoryError, RecursionError, SyntaxError, any other
+        raise _ParseExhausted from None
+
+
 def _parsed(kind: str, text: str, parse: Callable[[], Any]) -> Any:
     """One parse per (kind, text) and module: a repeated parse of the same
     text is served from the active budget's memo and spends nothing; a new
-    one spends its input length first."""
+    one spends its input length first. A parse the parser cannot complete
+    raises :class:`_ParseExhausted`, also when repeated."""
     budget = _ACTIVE_BUDGET.get()
     if budget is None:
-        return parse()
+        return _guarded_parse(text, parse)
     key = (kind, text)
     if key in budget.parsed:
-        return budget.parsed[key]
+        result = budget.parsed[key]
+        if result is _PARSE_FAILED:
+            raise _ParseExhausted
+        return result
     budget.spend(1 + len(text))
-    result = parse()
+    try:
+        result = _guarded_parse(text, parse)
+    except _ParseExhausted:
+        budget.parsed[key] = _PARSE_FAILED
+        raise
     budget.parsed[key] = result
     return result
+
+
+_PARSE_FAILED: Final = object()
 
 
 def _parse_expression(text: str) -> Any:
@@ -405,6 +464,22 @@ _DERIVED_KINDS: Final = frozenset({"derived", "derived_relation"})
 _FORMULA_PATH = re.compile(r"^versions\[(\d+)\]\.formula(?![\w\[])")
 
 
+def _is_name_formula(formula: str) -> bool:
+    try:
+        return isinstance(_parse_expression(formula), ast.Name)
+    except _ParseExhausted:
+        return False
+
+
+def _parameter_value(formula: str) -> Fraction | None:
+    if len(formula) > MAX_FORMULA_CHARS:
+        return None
+    try:
+        return _literal_number(formula_tree(formula))
+    except (_ParseExhausted, RecursionError):
+        return None
+
+
 def _rule_formulas(rule: Mapping[str, Any]) -> tuple[tuple[int, str], ...]:
     versions = rule.get("versions")
     if not isinstance(versions, list):
@@ -427,8 +502,12 @@ def _is_literal_expression(node: ast.AST | None) -> bool:
 
 
 def _formula_computes(formula: str) -> bool:
-    """A formula that is more than one literal value."""
-    expression = _parse_expression(formula)
+    """A formula that is more than one literal value (a formula the parser
+    cannot read counts as one that computes)."""
+    try:
+        expression = _parse_expression(formula)
+    except _ParseExhausted:
+        return True
     return not _is_literal_expression(expression)
 
 
@@ -743,8 +822,30 @@ def formula_tree(formula: str) -> fn.Node | None:
     conditional's tree. An opaque part (``Other``) that holds a placeholder
     gets the conditional's original text back.
     """
-    prefix = placeholder_prefix(formula, "tree")
-    return _tree(formula, prefix, [0], 0)
+    budget = _ACTIVE_BUDGET.get()
+    if budget is None:
+        return _unbudgeted_tree(formula)
+    # Check 2 and check 3 read the same tree: built once per module and text.
+    key = ("tree", formula)
+    if key in budget.parsed:
+        tree = budget.parsed[key]
+        if tree is _PARSE_FAILED:
+            raise _ParseExhausted
+        return tree
+    try:
+        tree = _tree(formula, placeholder_prefix(formula, "tree"), [0], 0)
+    except _ParseExhausted:
+        budget.parsed[key] = _PARSE_FAILED
+        raise
+    budget.parsed[key] = tree
+    return tree
+
+
+@functools.lru_cache(maxsize=512)
+def _unbudgeted_tree(formula: str) -> fn.Node | None:
+    """A tree outside a module check (no budget): trees are immutable, so
+    the two checks of one formula share it."""
+    return _tree(formula, placeholder_prefix(formula, "tree"), [0], 0)
 
 
 def _tree(formula: str, prefix: str, counter: list[int], depth: int) -> fn.Node | None:
@@ -817,12 +918,17 @@ def _branch_tree(
     if len(choices) == len(selectors) + 1:
         tree = choices[-1]
     elif len(choices) == len(selectors):
-        tree = fn.Lit(None)
+        tree = _NO_ELSE
     else:
         return None
     for selector, choice in reversed(list(zip(selectors, choices))):
         tree = fn.If(selector, choice, tree)  # type: ignore[arg-type]
     return tree
+
+
+#: The fallback of a conditional written without ``else`` (the engine
+#: requires one; this tree keeps the shape). Known by identity.
+_NO_ELSE: Final = fn.Lit(None)
 
 
 def tree_text(node: fn.Node) -> str:
@@ -988,6 +1094,8 @@ def floor_constructs(
     active = _ACTIVE_BUDGET.set(budget) if budget is not None else None
     try:
         tree = formula_tree(source)
+    except (_ParseExhausted, RecursionError):
+        return (_too_large(source),)
     finally:
         if active is not None:
             _ACTIVE_BUDGET.reset(active)
@@ -1117,70 +1225,126 @@ CONSTRUCT_MATCH_DEFAULT: Final = "match-default"
 
 
 def default_constructs(
-    parts: FormulaParts,
+    parts: Any,
     constants: Mapping[str, float] | None = None,
     *,
     budget: WorkBudget | None = None,
 ) -> tuple[Construct, ...]:
-    """Each conditional whose fallback branch folds to zero/false/empty."""
+    """Each conditional whose fallback folds to zero/false/empty.
+
+    Read from the same original formula tree as check 2 (no placeholders):
+    an ``if``/``elif`` chain (an ``If`` whose ``orelse`` is an ``If``) is one
+    conditional with the chain's tests as its condition; a whole elementary
+    bound is check 2's, not a default; ``if not C: 0 else: A`` is
+    ``if C: A else: 0``; a ``match`` defaults on its ``_`` arm. A formula
+    that is too large or not readable has no default construct (check 2
+    reports it).
+    """
     values = constants or {}
+    source = parts.source if isinstance(parts, FormulaParts) else str(parts)
+    if len(source) > MAX_FORMULA_CHARS:
+        return ()
+    active = _ACTIVE_BUDGET.set(budget) if budget is not None else None
+    try:
+        tree = formula_tree(source)
+    except (_ParseExhausted, RecursionError):
+        return ()
+    finally:
+        if active is not None:
+            _ACTIVE_BUDGET.reset(active)
+    if tree is None:
+        return ()
+    nodes = list(fn.walk(tree))
+    _spend(budget, len(nodes))
+    if len(nodes) > MAX_FORMULA_NODES or any(
+        isinstance(node, fn.Other) and node.reason in (fn.TOO_DEEP, fn.BOUND_HIDDEN)
+        for node in nodes
+    ):
+        return ()
+    try:
+        return _default_constructs(nodes, values, budget)
+    except RecursionError:
+        return ()
+
+
+def _default_constructs(
+    nodes: list[fn.Node], values: Mapping[str, Any], budget: WorkBudget | None
+) -> tuple[Construct, ...]:
+    plain = fn.Folder()
+    valued = fn.Folder(_fractions(values))
+    chained = {
+        id(node.orelse)
+        for node in nodes
+        if isinstance(node, fn.If) and isinstance(node.orelse, fn.If)
+    }
     found: list[Construct] = []
-    for node in parts.branches:
-        _spend(
-            budget,
-            1 + sum(len(text) for text in (*node.selectors, *node.choices)),
-        )
-        if _elementary_bound(node) is not None:
-            continue  # a whole elementary bound, read by check 2
-        if node.kind == "if":
-            if len(node.choices) != len(node.selectors) + 1:
-                continue
-            kind = CONSTRUCT_ELSE_DEFAULT
-            condition = " ".join(node.selectors)
-            # `if not C: 0 else: A` is `if C: A else: 0`.
-            test = _parse_expression(node.selectors[0])
-            if (
-                len(node.selectors) == 1
-                and isinstance(test, ast.UnaryOp)
-                and isinstance(test.op, ast.Not)
-                and _folds_to_empty_or_false(formula_tree(node.choices[0]), values)
+    for node in nodes:
+        _spend(budget)
+        if isinstance(node, fn.If):
+            if id(node) in chained:
+                continue  # inside a chain: its head reads the whole chain
+            tests: list[fn.Node] = []
+            links: list[fn.If] = []
+            current: fn.Node = node
+            while isinstance(current, fn.If):
+                _spend(budget)
+                tests.append(current.test)
+                links.append(current)
+                current = current.orelse
+            fallback = current
+            if len(tests) == 1 and (
+                _tree_elementary_bound(node, plain, render=False) is not None
             ):
-                found.append(
-                    Construct(
-                        kind,
-                        parts.original(
-                            f"if {node.selectors[0].strip()}: {node.choices[0].strip()}"
-                        ),
-                        condition_text=parts.original(ast.unparse(test.operand)),
+                continue  # a whole elementary bound, read by check 2
+            # `if not C: 0 else: A` is `if C: A else: 0`, for each link of
+            # the chain (an `else: if` written out is one more link).
+            negated = False
+            for link in links:
+                test = link.test
+                if (
+                    isinstance(test, fn.Unary)
+                    and test.op == "not"
+                    and _folds_to_empty_or_false(link.body, values, valued)
+                ):
+                    negated = True
+                    text = f"if {tree_text(test)}: {tree_text(link.body)}"
+                    condition = tree_text(test.operand)
+                    _spend(budget, len(text) + len(condition))
+                    found.append(
+                        Construct(
+                            CONSTRUCT_ELSE_DEFAULT, text, condition_text=condition
+                        )
                     )
-                )
+            if fallback is _NO_ELSE or (negated and len(links) == 1):
                 continue
-        elif node.kind == "match":
+            # The whole fallback is folded, also when it holds a conditional
+            # (`0 * (if s: x else: y)`); its inner conditionals are examined
+            # as conditionals of their own.
+            if _folds_to_empty_or_false(fallback, values, valued):
+                text = f"else: {tree_text(fallback)}"
+                condition = " ".join(tree_text(item) for item in tests)
+                _spend(budget, len(text) + len(condition))
+                found.append(
+                    Construct(CONSTRUCT_ELSE_DEFAULT, text, condition_text=condition)
+                )
+        elif isinstance(node, fn.Match):
             if not node.patterns or node.patterns[-1].strip() != "_":
                 continue
-            kind = CONSTRUCT_MATCH_DEFAULT
-            # The subject and every non-default pattern name the population
-            # of the other arms ("rural" in `match class: "rural" => ...`).
-            condition = " ".join(
-                [*node.selectors, *(p for p in node.patterns if p.strip() != "_")]
-            )
-        else:
-            continue
-        fallback = node.choices[-1]
-        # The whole fallback is folded, also when it holds a conditional
-        # (`0 * (if s: x else: y)`); its inner conditionals are examined as
-        # branches of their own.
-        if _folds_to_empty_or_false(formula_tree(fallback), values):
-            label = "else:" if kind == CONSTRUCT_ELSE_DEFAULT else "_ =>"
-            found.append(
-                Construct(
-                    kind,
-                    parts.original(f"{label} {fallback.strip()}"),
-                    # The condition's own words: an embedded conditional
-                    # shows (and matches) as written, not as a placeholder.
-                    condition_text=parts.original(condition),
+            if _folds_to_empty_or_false(node.arms[-1], values, valued):
+                text = f"_ => {tree_text(node.arms[-1])}"
+                # The subject and every non-default pattern name the
+                # population of the other arms ("rural" in `match class:
+                # "rural" => ...`).
+                condition = " ".join(
+                    [
+                        tree_text(node.subject),
+                        *(p for p in node.patterns if p.strip() != "_"),
+                    ]
                 )
-            )
+                _spend(budget, len(text) + len(condition))
+                found.append(
+                    Construct(CONSTRUCT_MATCH_DEFAULT, text, condition_text=condition)
+                )
     return tuple(found)
 
 
@@ -1683,6 +1847,151 @@ def excerpt_fragments(excerpt: str) -> tuple[str, ...]:
     )
 
 
+#: Quote authentication. The decision is the proof validator's
+#: (``_source_contains_proof_evidence``): the same segments, the same three
+#: forms of the excerpt (as written, whitespace collapsed, maqaf bound), the
+#: same occurrence search and the same boundary test for each occurrence, in
+#: the same order (a randomised test checks the decisions are equal), but each
+#: boundary test reads a bounded window of the source (see
+#: :data:`CONTEXT_MARGIN`) instead of copying the whole source. Each
+#: occurrence examined spends evidence units, and more than
+#: :data:`MAX_EVIDENCE_OCCURRENCES` occurrences of one excerpt form in one
+#: segment end the rule with a check-timeout entry.
+MAX_EVIDENCE_OCCURRENCES: Final = 1_000
+#: Squared window characters per evidence unit (the boundary test's copies
+#: of the context run are C-level, much cheaper per character than the
+#: Python-level work the other units count).
+CONTEXT_COPY_DIVISOR: Final = 256
+
+
+#: The proof validator's boundary test reads, on each side of an occurrence,
+#: only the run of characters that are not letters or ``_`` next to it
+#: (spaces, format marks, currency signs, digits, punctuation: what it
+#: strips and walks over) and at most 40 characters past that run. So the
+#: test is given a window of the source: that run plus
+#: :data:`CONTEXT_MARGIN` characters on each side (or up to the source's
+#: end). Its decision on the window equals its decision on the whole source
+#: (a randomised test checks this), and it never copies the whole source.
+#: A run longer than :data:`MAX_CONTEXT_RUN` ends the rule with a
+#: check-timeout entry.
+CONTEXT_MARGIN: Final = 64
+#: Weights of the two normalising passes over a source segment (a regex
+#: with a Python call per whitespace run, and the maqaf binding): measured
+#: at about this many times the per-character cost the other units count.
+COLLAPSE_UNITS_PER_CHARACTER: Final = 4
+MAQAF_UNITS_PER_CHARACTER: Final = 8
+MAX_CONTEXT_RUN: Final = 4_000
+
+
+def _is_context_character(character: str) -> bool:
+    return not (character.isalpha() or character == "_")
+
+
+def _context_window(source: str, start: int, end: int) -> tuple[int, int]:
+    left = start
+    while left > 0 and _is_context_character(source[left - 1]):
+        left -= 1
+        if start - left > MAX_CONTEXT_RUN:
+            raise _RuleOverBudget(
+                f"a run of more than {MAX_CONTEXT_RUN:,} non-letter characters "
+                "next to a quoted excerpt"
+            )
+    right = end
+    while right < len(source) and _is_context_character(source[right]):
+        right += 1
+        if right - end > MAX_CONTEXT_RUN:
+            raise _RuleOverBudget(
+                f"a run of more than {MAX_CONTEXT_RUN:,} non-letter characters "
+                "next to a quoted excerpt"
+            )
+    return max(0, left - CONTEXT_MARGIN), min(len(source), right + CONTEXT_MARGIN)
+
+
+def span_is_bounded(evidence: str, source: str, start: int, end: int) -> bool:
+    """The proof validator's boundary test on the context window."""
+    low, high = _context_window(source, start, end)
+    return _source_evidence_span_is_bounded(
+        evidence_text=evidence,
+        source_text=source[low:high],
+        start=start - low,
+        end=end - low,
+    )
+
+
+def _occurrence_is_bounded(
+    evidence: str, source: str, budget: WorkBudget | None
+) -> bool:
+    if not evidence:
+        return False
+    for count, match in enumerate(re.finditer(re.escape(evidence), source)):
+        if budget is not None and count >= MAX_EVIDENCE_OCCURRENCES:
+            raise _RuleOverBudget(
+                f"more than {MAX_EVIDENCE_OCCURRENCES:,} occurrences of one "
+                "excerpt in its cited source"
+            )
+        low, high = _context_window(source, match.start(), match.end())
+        # The boundary test strips and walks over the context run, copying
+        # it at each step: up to the window's length squared.
+        window = high - low
+        _examine(budget, 1 + window + window * window // CONTEXT_COPY_DIVISOR)
+        if _source_evidence_span_is_bounded(
+            evidence_text=evidence,
+            source_text=source[low:high],
+            start=match.start() - low,
+            end=match.end() - low,
+        ):
+            return True
+    return False
+
+
+def _normalized_segment(
+    kind: str, segment: str, budget: WorkBudget | None, units_per_character: int
+) -> str:
+    """A whitespace-collapsed (and, for ``maqaf``, maqaf-bound) segment, made
+    once per module and segment text; a new one spends its weight first."""
+
+    def build() -> str:
+        if kind == "maqaf":
+            return collapse_evidence_whitespace(bind_maqaf_space(segment))
+        return collapse_evidence_whitespace(segment)
+
+    if budget is None:
+        return build()
+    key = (kind, segment)
+    if key not in budget.parsed:
+        budget.examine(1 + units_per_character * len(segment))
+        budget.parsed[key] = build()
+    return budget.parsed[key]
+
+
+def evidence_in_source(
+    *, source_text: str, evidence_text: str, budget: WorkBudget | None = None
+) -> bool:
+    """Whether the source prints the excerpt: the proof validator's decision,
+    with each segment and each occurrence spent from ``budget``. The
+    collapsed and maqaf-bound forms of a segment are made once per module."""
+    normalized_evidence = collapse_evidence_whitespace(evidence_text)
+    if not normalized_evidence:
+        return False
+    maqaf_evidence = collapse_evidence_whitespace(bind_maqaf_space(evidence_text))
+    for segment in split_proof_evidence_text(source_text):
+        _examine(budget, 1 + len(segment))
+        if _occurrence_is_bounded(evidence_text, segment, budget):
+            return True
+        normalized_segment = _normalized_segment(
+            "collapsed", segment, budget, COLLAPSE_UNITS_PER_CHARACTER
+        )
+        if _occurrence_is_bounded(normalized_evidence, normalized_segment, budget):
+            return True
+        if "\u05be" in segment and _occurrence_is_bounded(
+            maqaf_evidence,
+            _normalized_segment("maqaf", segment, budget, MAQAF_UNITS_PER_CHARACTER),
+            budget,
+        ):
+            return True
+    return False
+
+
 def excerpt_is_verbatim(
     *, source_text: str, excerpt: str, budget: WorkBudget | None = None
 ) -> bool:
@@ -1690,19 +1999,19 @@ def excerpt_is_verbatim(
 
     The test is the proof validator's (``_source_contains_proof_evidence``)
     with its normalisation; a joined excerpt passes only when every fragment
-    passes that same test on its own. Each test may scan the whole source,
-    so each spends the source length from ``budget`` first.
+    passes that same test on its own. Each test spends from ``budget``
+    (see :func:`evidence_in_source`).
     """
-    _examine(budget, len(source_text) + len(excerpt))
-    if _source_contains_proof_evidence(source_text=source_text, evidence_text=excerpt):
+    if evidence_in_source(
+        source_text=source_text, evidence_text=excerpt, budget=budget
+    ):
         return True
     fragments = excerpt_fragments(excerpt)
     if len(fragments) < 2:
         return False
     for part in fragments:
-        _examine(budget, len(source_text) + len(part))
-        if not _source_contains_proof_evidence(
-            source_text=source_text, evidence_text=part
+        if not evidence_in_source(
+            source_text=source_text, evidence_text=part, budget=budget
         ):
             return False
     return True
@@ -1860,7 +2169,7 @@ def _rule_excerpts(
             f"{MAX_PROOF_ATOMS_PER_RULE:,}"
         )
     for number, atom in enumerate(atoms):
-        _examine(budget, 1)
+        _examine(budget, 1 + len(str(atom.get("path") or "")))
         path = normalize_proof_location(str(atom.get("path") or ""))
         anchor = _FORMULA_PATH.match(path)
         source = atom.get("source")
@@ -1892,10 +2201,8 @@ def _rule_excerpts(
             _examine(budget, 1 + len(text))
             contiguous = source_texts is None
             if resolved is not None:
-                # The evidence test may scan the whole cited source.
-                _examine(budget, len(resolved))
-                contiguous = _source_contains_proof_evidence(
-                    source_text=resolved, evidence_text=text
+                contiguous = evidence_in_source(
+                    source_text=resolved, evidence_text=text, budget=budget
                 )
             verbatim = contiguous
             if not verbatim and resolved is not None:
@@ -2047,7 +2354,7 @@ def find_source_statement_issues(
                     "name"
                 ):
                     values = {
-                        _literal_number(formula_tree(formula))
+                        _parameter_value(formula)
                         if len(formula) <= MAX_FORMULA_CHARS
                         else None
                         for _, formula in formulas
@@ -2132,8 +2439,7 @@ def _rule_issues(
         supporting = shaped
         if not supporting:
             alias = bool(formulas) and all(
-                isinstance(_parse_expression(formula), ast.Name)
-                for _, formula in formulas
+                _is_name_formula(formula) for _, formula in formulas
             )
             reasons = []
             if not excerpts:
@@ -2211,9 +2517,7 @@ def _rule_issues(
         # The wording is read once per version and serves every construct.
         clauses = wording_clauses(stating, budget)
         examined = _examined(admissible, budget)
-        too_large = len(formula) > MAX_FORMULA_CHARS
-        parts = formula_parts("" if too_large else formula)
-        parts = dataclasses.replace(parts, source=formula)
+        parts = formula  # both checks read the formula tree of this text
         for construct in floor_constructs(parts, constants, budget=budget):
             if stating_phrase(
                 construct.kind,

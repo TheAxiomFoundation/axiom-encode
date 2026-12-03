@@ -13,6 +13,7 @@ from __future__ import annotations
 import ast
 import collections
 import dataclasses
+import functools
 import re
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -210,12 +211,40 @@ _COMPARE = {
 }
 
 
+@functools.lru_cache(maxsize=256)
+def _encoded_lines(source: str) -> tuple[bytes, ...]:
+    """The source's lines as ``ast.get_source_segment`` splits them, encoded
+    once per source (that function splits the whole source on every call,
+    which is quadratic over a formula's nodes)."""
+    return tuple(line.encode() for line in ast._splitlines_no_ff(source))  # type: ignore[attr-defined]
+
+
+def _segment(source: str, item: ast.AST) -> str | None:
+    """``ast.get_source_segment(source, item)``, with the lines cached."""
+    if (
+        getattr(item, "end_lineno", None) is None
+        or getattr(item, "end_col_offset", None) is None
+    ):
+        return None
+    lineno = item.lineno - 1  # type: ignore[attr-defined]
+    end_lineno = item.end_lineno - 1  # type: ignore[attr-defined]
+    col_offset = item.col_offset  # type: ignore[attr-defined]
+    end_col_offset = item.end_col_offset  # type: ignore[attr-defined]
+    lines = _encoded_lines(source)
+    if end_lineno == lineno:
+        return lines[lineno][col_offset:end_col_offset].decode()
+    first = lines[lineno][col_offset:].decode()
+    last = lines[end_lineno][:end_col_offset].decode()
+    middle = [line.decode() for line in lines[lineno + 1 : end_lineno]]
+    return "".join([first, *middle, last])
+
+
 def _text_of(item: ast.AST, source: str | None) -> str:
     """The original source text of a subtree (``unparse`` only without it)."""
     if source:
         try:
-            segment = ast.get_source_segment(source, item)
-        except (AttributeError, TypeError, ValueError):
+            segment = _segment(source, item)
+        except (AttributeError, TypeError, ValueError, IndexError):
             segment = None
         if segment:
             return segment
