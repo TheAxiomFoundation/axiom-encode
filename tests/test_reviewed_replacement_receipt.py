@@ -197,7 +197,11 @@ class Replacement:
             capture_output=True,
             env={**os.environ, **GIT_ENV},
         ).stdout
-        return receipt.read_set(listing)
+        return receipt.read_set(listing, self.install_paths())
+
+    def install_paths(self) -> frozenset:
+        """The canonical owner and every superseded owner of this case."""
+        return frozenset({CANONICAL, *self.owners})
 
     def whole_tree(self, **overrides) -> dict:
         """The cross_jurisdiction field, read sets from the real commits."""
@@ -448,14 +452,32 @@ def test_stale_base_refuses(tmp_path, switch_on):
     assert any("base is stale" in issue for issue in case.guard())
 
 
-def test_main_moved_without_touching_the_predecessor_passes(tmp_path, switch_on):
+INSTALLATION_BASE_DIFFERS = "installation base differs from the validated base tree"
+
+
+@pytest.mark.parametrize(
+    "path,raw",
+    [
+        ("us-az/unrelated.txt", b"x\n"),
+        # Review round 1 of #2424, finding 6: main changes a program after
+        # signing; installing the candidate would revert it.
+        ("programs/us-az/p.yaml", b"program: us-az/p\noutputs: [out]\n"),
+    ],
+)
+def test_main_moved_after_validation_refuses(tmp_path, switch_on, path, raw):
     case = Replacement(tmp_path, "v1-manual")
     git(case.repo, "checkout", "-q", "-b", "queue", case.base)
-    case.write("us-az/unrelated.txt", b"x\n")
-    moved = case.commit("unrelated main change")
+    case.write(path, raw)
+    moved = case.commit("main change after signing")
     git(case.repo, "checkout", "-q", "main")
     case.install(case.payload())
-    assert case.guard(base_ref=moved) == []
+    assert any(INSTALLATION_BASE_DIFFERS in i for i in case.guard(base_ref=moved))
+
+
+def test_installing_onto_the_validated_base_passes(tmp_path, switch_on):
+    case = Replacement(tmp_path, "v1-manual")
+    case.install(case.payload())
+    assert case.guard(base_ref=case.base) == []
 
 
 def test_main_moved_and_changed_the_predecessor_refuses(tmp_path, switch_on):
@@ -533,33 +555,75 @@ def test_a_base_read_set_other_than_the_base_commit_refuses(tmp_path, switch_on)
             case.binding(cross_jurisdiction=case.whole_tree(base_read_set=other))
         )
     )
-    assert any("base read set differs" in i for i in case.guard())
+    assert any(INSTALLATION_BASE_DIFFERS in i for i in case.guard())
 
 
-def test_read_set_leaves_out_only_the_owner_manifest_directories():
+def test_read_set_leaves_out_only_the_exact_install_paths():
     def entry(path: str, oid: str = "a" * 40) -> bytes:
         return b"100644 blob " + oid.encode() + b"       1\t" + path.encode() + b"\0"
 
+    install = frozenset(
+        {".axiom/encoding-manifests/us/x.json", "us/.axiom/encoding-manifests/x.json"}
+    )
     base = entry("us/x.yaml") + entry("programs/p.yaml")
+    for path in install:
+        assert receipt.read_set(base + entry(path), install) == receipt.read_set(
+            base, install
+        )
+    # Review round 1 of #2424, finding 4: everything else is bound, also
+    # other files in the owner manifest directories.
     for path in (
-        ".axiom/encoding-manifests/us/x.json",
-        "us/.axiom/encoding-manifests/x.json",
-    ):
-        assert receipt.read_set(base + entry(path)) == receipt.read_set(base)
-    for path in (
-        ".axiom/encoding-manifest/us/x.json",
+        ".axiom/encoding-manifests/poison.yaml",
+        ".axiom/encoding-manifests/us/other.json",
+        "us/.axiom/encoding-manifests/y.json",
         ".AXIOM/encoding-manifests/x.json",
         "us/.axiom/other/x.json",
-        "us/sub/.axiom/encoding-manifests/x.json",
-        ".axiom/encoding-manifests",
+        ".axiom/repository-structure.yaml",
     ):
-        assert receipt.read_set(base + entry(path)) != receipt.read_set(base), path
-    assert receipt.read_set(base) != receipt.read_set(
-        entry("us/x.yaml", "b" * 40) + entry("programs/p.yaml")
+        assert receipt.read_set(base + entry(path), install) != receipt.read_set(
+            base, install
+        ), path
+    assert receipt.read_set(base, install) != receipt.read_set(
+        entry("us/x.yaml", "b" * 40) + entry("programs/p.yaml"), install
     )
-    assert receipt.read_set(base) == receipt.read_set(
-        entry("programs/p.yaml") + entry("us/x.yaml")
+    assert receipt.read_set(base, install) == receipt.read_set(
+        entry("programs/p.yaml") + entry("us/x.yaml"), install
     )
+
+
+def test_a_poison_file_beside_the_manifests_after_validation_refuses(
+    tmp_path, switch_on
+):
+    case = Replacement(tmp_path, "v1-manual")
+    case.install(case.payload())
+    case.write(".axiom/encoding-manifests/poison.yaml", b"[\n")
+    case.commit("installing change")
+    assert any(HEAD_DIFFERS in i for i in case.guard())
+
+
+def test_install_paths_are_the_canonical_and_superseded_owners(tmp_path, switch_on):
+    case = Replacement(tmp_path, "two-owners")
+    assert receipt.install_paths(case.binding()) == case.install_paths()
+
+
+def test_every_receipt_finding_keeps_its_check_id(tmp_path, switch_on):
+    case = Replacement(tmp_path, "v1-manual")
+    binding = case.binding()
+    binding["schema"] = "wrong"
+    payload = case.payload(binding)
+    findings = receipt.binding_issues(
+        payload, manifest_label=CANONICAL, manifest_path=CANONICAL
+    )
+    assert findings and all(
+        getattr(finding, "check", None) == receipt.CHECK_RECEIPT_SHAPE.id
+        for finding in findings
+    )
+    case.install(case.payload())
+    case.write(JURISDICTION, case.owners.get(JURISDICTION, b"{}"))
+    case.write(DEPENDENT, b"format: rulespec/v1\nrules: []\n# moved\n")
+    case.commit("installing change")
+    guard = case.guard()
+    assert guard and all(getattr(finding, "check", None) for finding in guard), guard
 
 
 @pytest.mark.parametrize(
@@ -573,13 +637,13 @@ def test_read_set_leaves_out_only_the_owner_manifest_directories():
 )
 def test_read_set_refuses_a_malformed_listing(listing):
     with pytest.raises(ValueError):
-        receipt.read_set(listing)
+        receipt.read_set(listing, frozenset())
 
 
 def test_read_set_refuses_a_duplicated_path():
     entry = b"100644 blob " + b"a" * 40 + b" 1\tus/x.yaml\0"
     with pytest.raises(ValueError, match="twice"):
-        receipt.read_set(entry + entry)
+        receipt.read_set(entry + entry, frozenset())
 
 
 def test_receipt_candidate_other_than_reviewed_ref_refuses(tmp_path, switch_on):

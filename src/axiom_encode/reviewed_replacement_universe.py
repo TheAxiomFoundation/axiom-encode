@@ -53,6 +53,8 @@ INTERFACE_ENTRY_FIELDS: Final = frozenset(
     {"dtype", "entity", "period", "unit", "indexed_by", "semantics"}
 )
 _ENTRY_KINDS: Final = ("derived", "parameters")
+# The origin label of a composed program's own rules (they carry no ``id``).
+COMPOSITION_ORIGIN: Final = "<composition>"
 _IDENTIFIER = re.compile(r"[a-z][a-z0-9_]*")
 
 
@@ -92,7 +94,8 @@ def enumerate_units(tree: Path) -> Units:
 
     No symlink anywhere in the tree. Modules: every ``*.yaml`` that is not a
     ``*.test.yaml`` under a top-level directory that the encoder recognizes as
-    a jurisdiction, outside any ``.axiom`` directory. Programs: every file
+    a jurisdiction, at any depth (``.axiom`` directories included); another
+    YAML suffix there refuses. Programs: every file
     under ``programs/``, each of which must be a ``*.yaml`` ProgramSpec (a
     mapping with a string ``program``), the files the publishing build
     discovers. Any other file under ``programs/`` refuses: the lane cannot
@@ -132,14 +135,16 @@ def enumerate_units(tree: Path) -> Units:
                     raise UniverseError(f"{relative} is not a ProgramSpec")
                 programs.append(relative.as_posix())
                 continue
-            if (
-                len(parts) > 1
-                and _is_jurisdiction(parts[0])
-                and ".axiom" not in parts
-                and name.endswith(".yaml")
-                and not name.endswith(".test.yaml")
-            ):
-                modules.append(relative.as_posix())
+            if len(parts) > 1 and _is_jurisdiction(parts[0]):
+                # Every module the engines accept is a unit, inside a
+                # ``.axiom`` directory too: no path component is excluded.
+                lowered = name.lower()
+                if lowered.endswith((".yml", ".yaml")) and not name.endswith(".yaml"):
+                    raise UniverseError(
+                        f"{relative} is a YAML file with another suffix than .yaml"
+                    )
+                if name.endswith(".yaml") and not name.endswith(".test.yaml"):
+                    modules.append(relative.as_posix())
     return Units(tuple(sorted(modules)), tuple(sorted(programs)))
 
 
@@ -166,6 +171,9 @@ class UnitResult:
     error: str | None
     artifact_sha256: str | None
     artifact: Mapping | None = field(default=None, compare=False, repr=False)
+    # The sha256 of the complete labelled diagnostic (every line), so two
+    # failures are the same only when the whole output is.
+    error_sha256: str | None = None
 
 
 def _clean_env(**extra: str) -> dict[str, str]:
@@ -178,15 +186,29 @@ def _clean_env(**extra: str) -> dict[str, str]:
     return env
 
 
-def _normalize(text: str, tree: Path, work: Path) -> str:
-    """The first error line with the tree and work paths as fixed labels.
+def _labelled(text: str, tree: Path, work: Path) -> str:
+    """The whole diagnostic with the tree and work paths as fixed labels.
 
     Both trees are named ``rulespec-<country>`` but live in different
-    directories, and every unit runs in its own temporary directory, so the
-    same failure on B and C must read the same.
+    directories, and every unit runs in its own work directory, so the same
+    failure on B and C must read the same.
     """
-    first = (text.strip().splitlines() or [""])[0]
-    return first.replace(str(work), "<work>").replace(str(tree), "<tree>")[:1000]
+    return text.strip().replace(str(work), "<work>").replace(str(tree), "<tree>")
+
+
+def _normalize(text: str, tree: Path, work: Path) -> str:
+    """The first line of the labelled diagnostic, for people (bounded)."""
+    return (_labelled(text, tree, work).splitlines() or [""])[0][:1000]
+
+
+def _failure(prefix: str, text: str, tree: Path, work: Path) -> "UnitResult":
+    labelled = prefix + _labelled(text, tree, work)
+    return UnitResult(
+        False,
+        prefix + _normalize(text, tree, work),
+        None,
+        error_sha256=hashlib.sha256(labelled.encode("utf-8")).hexdigest(),
+    )
 
 
 def _read_artifact(path: Path) -> tuple[str, Mapping]:
@@ -233,9 +255,7 @@ def compile_module(tools: Tools, tree: Path, module: str, work: Path) -> UnitRes
         env=_clean_env(),
     )
     if result.returncode != 0:
-        return UnitResult(
-            False, _normalize(result.stderr or result.stdout, tree, work), None
-        )
+        return _failure("", result.stderr + result.stdout, tree, work)
     digest, data = _read_artifact(output)
     return UnitResult(True, None, digest, data)
 
@@ -257,11 +277,7 @@ def compile_program(tools: Tools, tree: Path, spec: str, work: Path) -> UnitResu
         env=_clean_env(),
     )
     if result.returncode != 0:
-        return UnitResult(
-            False,
-            "compose: " + _normalize(result.stderr or result.stdout, tree, work),
-            None,
-        )
+        return _failure("compose: ", result.stderr + result.stdout, tree, work)
     output = work / "artifact.json"
     result = _run(
         [
@@ -276,29 +292,143 @@ def compile_program(tools: Tools, tree: Path, spec: str, work: Path) -> UnitResu
         env=_clean_env(AXIOM_RULESPEC_REPO_ROOTS=str(tree)),
     )
     if result.returncode != 0:
-        return UnitResult(
-            False,
-            "compile: " + _normalize(result.stderr or result.stdout, tree, work),
-            None,
-        )
+        return _failure("compile: ", result.stderr + result.stdout, tree, work)
     digest, data = _read_artifact(output)
     return UnitResult(True, None, digest, data)
+
+
+WORK_DIRECTORY: Final = "work"
+
+
+_PREFIX_TOKEN = re.compile(r"([a-z0-9_][a-z0-9_-]*):(?=[A-Za-z0-9_./-])")
+
+
+def import_prefixes(tree: Path, units: "Units") -> set[str]:
+    """Every prefix the tools could look up a rule repository for.
+
+    A deliberate superset: every ``<prefix>:`` token followed by a path
+    character anywhere in a unit's text, every jurisdiction directory, and
+    every program id's jurisdiction and scope key.
+    """
+    _require_enabled()
+    import yaml
+
+    tree = Path(tree)
+    prefixes: set[str] = set()
+    for path in (*units.modules, *units.programs):
+        text = (tree / path).read_text(encoding="utf-8", errors="replace")
+        prefixes.update(_PREFIX_TOKEN.findall(text))
+        prefixes.add(path.split("/", 1)[0])
+    for spec in units.programs:
+        try:
+            payload = yaml.safe_load((tree / spec).read_text(encoding="utf-8"))
+        except yaml.YAMLError:
+            continue
+        if not isinstance(payload, dict):
+            continue
+        program = str(payload.get("program", "")).strip()
+        prefixes.add(program.split("/", 1)[0])
+        scope = payload.get("scope")
+        if isinstance(scope, dict):
+            prefixes.update(str(key).strip() for key in scope)
+    return {prefix for prefix in prefixes if prefix}
+
+
+def isolation_issues(tree: Path, prefixes: set[str] | None = None) -> list[str]:
+    """Why the tools could read rule files outside ``tree``, or nothing.
+
+    The program engine looks for a rule repository at the
+    ``AXIOM_RULESPEC_REPO_ROOTS`` roots it is given, then beside and inside
+    every ancestor of an importing file and in its working directory, under
+    the names ``rulespec-<prefix>``, ``rulespec-<country>`` and ``_axiom``.
+    ``tree`` must be the only entry of its isolated parent next to the
+    ``work`` directory where every compose and compile runs; no ancestor may
+    be named like a rule repository; and no ancestor may hold an entry with
+    one of those names for any prefix the tree could import
+    (``import_prefixes``; every ``rulespec-`` name when ``prefixes`` is
+    ``None``). The artifacts are checked afterwards too
+    (``outside_origins``).
+    """
+    _require_enabled()
+    tree = Path(tree).resolve()
+    isolated = tree.parent
+    if prefixes is None:
+        refused = None
+    else:
+        countries = {prefix.split("-", 1)[0] for prefix in prefixes}
+        refused = {"_axiom"} | {f"rulespec-{name}" for name in prefixes | countries}
+    problems = []
+    children = sorted(child.name for child in isolated.iterdir())
+    if children not in ([tree.name], sorted([tree.name, WORK_DIRECTORY])):
+        problems.append(f"{isolated} holds more than the tree and its work directory")
+    for ancestor in [isolated, *isolated.parents]:
+        if ancestor.name.startswith("rulespec-") or ancestor.name == "_axiom":
+            problems.append(f"ancestor {ancestor} is named like a rule repository")
+        if ancestor == isolated:
+            continue
+        try:
+            names = [child.name for child in ancestor.iterdir()]
+        except OSError as exc:
+            problems.append(f"cannot list ancestor {ancestor}: {exc}")
+            continue
+        for name in names:
+            if (
+                refused is None and (name.startswith("rulespec-") or name == "_axiom")
+            ) or (refused is not None and name in refused):
+                problems.append(f"{ancestor / name} could be read as a rule repository")
+    return problems
+
+
+def outside_origins(artifact: Mapping, units: "Units") -> list[str]:
+    """Origins of compiled entries that are not module files of the tree."""
+    modules = set(units.modules)
+    found = set()
+    for kind in _ENTRY_KINDS:
+        for item in artifact.get("program", {}).get(kind) or []:
+            ident = item.get("id") if isinstance(item, dict) else None
+            if not isinstance(ident, str):
+                continue
+            target = ident.partition("#")[0]
+            jurisdiction, _, rest = target.partition(":")
+            if f"{jurisdiction}/{rest}.yaml" not in modules:
+                found.add(target)
+    return sorted(found)
 
 
 def run_tree(
     tools: Tools, tree: Path, units: Units, *, workers: int = 4
 ) -> dict[str, UnitResult]:
-    """Compile every unit of ``tree``; keyed by tree-relative path."""
+    """Compile every unit of ``tree``; keyed by tree-relative path.
+
+    Refuses a tree that is not isolated (``isolation_issues``), runs every
+    unit in a fresh directory under the isolated ``work`` directory, and
+    refuses an artifact that holds an entry from outside the tree.
+    """
     _require_enabled()
     tree = Path(tree).resolve()
+    (tree.parent / WORK_DIRECTORY).mkdir(exist_ok=True)
+    problems = isolation_issues(tree, import_prefixes(tree, units))
+    if problems:
+        raise UniverseError("the tree is not isolated: " + "; ".join(problems))
 
     def one(item: tuple[str, str]) -> tuple[str, UnitResult]:
         kind, path = item
-        with tempfile.TemporaryDirectory(prefix="xj-unit-") as temporary:
+        with tempfile.TemporaryDirectory(
+            prefix="unit-", dir=tree.parent / WORK_DIRECTORY
+        ) as temporary:
             work = Path(temporary).resolve()
             if kind == "module":
-                return path, compile_module(tools, tree, path, work)
-            return path, compile_program(tools, tree, path, work)
+                result = compile_module(tools, tree, path, work)
+            else:
+                result = compile_program(tools, tree, path, work)
+        if result.ok:
+            outside = outside_origins(result.artifact or {}, units)
+            if outside:
+                raise UniverseError(
+                    f"{path} compiled entries from outside the tree: "
+                    + ", ".join(outside)
+                )
+        return path, result
 
     items = [("module", path) for path in units.modules] + [
         ("program", path) for path in units.programs
@@ -327,8 +457,9 @@ def split_entries(
     The rest is the artifact without its entries, without ``engine_version``
     and ``metadata.provenance``, with ``metadata.evaluation_order`` and
     ``metadata.input_catalog`` restricted to what does not belong to the
-    primary. Entries are keyed by their ``id``; an entry without a string
-    ``id`` or a duplicated ``id`` refuses.
+    primary. Entries are keyed by their ``id``; a composed program's own rule
+    has none and is keyed by its name under ``COMPOSITION_ORIGIN``; a
+    malformed or duplicated key refuses.
     """
     program = artifact["program"]
     primary: dict[str, Mapping] = {}
@@ -339,6 +470,14 @@ def split_entries(
             raise UniverseError(f"compiled {kind} is not a list")
         for item in items:
             ident = item.get("id") if isinstance(item, dict) else None
+            if ident is None and isinstance(item, dict):
+                # A rule of the composed program itself (a transformation):
+                # no origin module. Keyed by name; it comes from the
+                # ProgramSpec, whose bytes the replacement does not change.
+                name = item.get("name")
+                if not isinstance(name, str) or not name:
+                    raise UniverseError("a composed program entry has no name")
+                ident = f"{COMPOSITION_ORIGIN}#{name}"
             if not isinstance(ident, str) or "#" not in ident:
                 raise UniverseError("a compiled entry has no target#name id")
             key = f"{kind}:{ident}"
@@ -411,6 +550,61 @@ class Comparison:
     holds_primary: bool = False
 
 
+_DATE_FIELDS: Final = ("effective_from", "effective_to")
+
+
+def _timeline(entry: Mapping) -> list[tuple[str | None, str | None, str]]:
+    """When each definition of a compiled entry applies, as merged segments.
+
+    ``(start, end, definition)``; ``None`` is an open end. An entry without
+    ``versions`` applies its ``expr`` at every date (the program engine
+    compiles a single open-ended version that way). Adjacent segments with
+    the same definition are merged.
+    """
+    versions = entry.get("versions")
+    if not versions:
+        return [(None, None, _canonical(entry.get("expr")))]
+    ordered = sorted(
+        (version for version in versions if isinstance(version, dict)),
+        key=lambda version: str(version.get("effective_from") or ""),
+    )
+    if len(ordered) != len(versions):
+        raise UniverseError("a compiled version is not a mapping")
+    segments: list[tuple[str | None, str | None, str]] = []
+    for index, version in enumerate(ordered):
+        start = version.get("effective_from")
+        end = version.get("effective_to")
+        if end is None and index + 1 < len(ordered):
+            end = ordered[index + 1].get("effective_from")
+        definition = _canonical(
+            {k: v for k, v in version.items() if k not in _DATE_FIELDS}
+        )
+        if segments and segments[-1][1] == start and segments[-1][2] == definition:
+            segments[-1] = (segments[-1][0], end, definition)
+        else:
+            segments.append((start, end, definition))
+    return segments
+
+
+def _before(
+    segments: list[tuple[str | None, str | None, str]], date: str
+) -> list[tuple[str | None, str | None, str]]:
+    """The part of a timeline before ``date`` (ISO dates compare as text)."""
+    clipped = []
+    for start, end, definition in segments:
+        if start is not None and start >= date:
+            continue
+        clipped.append((start, date if end is None or end > date else end, definition))
+    return clipped
+
+
+def _declared_map(declared) -> dict[str, str | None]:
+    """{name: earliest declared effective date, or None for the whole entry}."""
+    if isinstance(declared, Mapping):
+        return dict(declared)
+    return {name: None for name in declared}
+
+
 def compare_unit(
     path: str,
     kind: str,
@@ -418,10 +612,18 @@ def compare_unit(
     candidate: UnitResult,
     *,
     primary_target: str,
-    declared: set[str],
+    declared,
 ) -> Comparison:
-    """Section 4.4 of the design for one unit."""
+    """Section 4.4 of the design for one unit.
+
+    ``declared`` maps a primary rule name to the earliest effective date of
+    its declared change, or to ``None`` when the whole entry may change (an
+    added, removed or interface-changed rule). A dated change may alter the
+    entry only from that date: its timeline before the date and every field
+    but the definitions must stay equal.
+    """
     _require_enabled()
+    declared = _declared_map(declared)
     if base.ok and not candidate.ok:
         return Comparison(
             path,
@@ -429,23 +631,28 @@ def compare_unit(
             "regression",
             [f"{path} compiled on the base and fails: {candidate.error}"],
         )
+    if not base.ok and kind == "program":
+        # A published program must compile on both trees: one that fails on
+        # the base has no behaviour to compare with.
+        return Comparison(
+            path,
+            kind,
+            "pre-existing-failure" if not candidate.ok else "newly-compiles",
+            [f"program {path} fails on the base and cannot be validated: {base.error}"],
+        )
     if not base.ok and not candidate.ok:
-        if base.error != candidate.error:
+        same = (
+            base.error_sha256 == candidate.error_sha256
+            if base.error_sha256 is not None or candidate.error_sha256 is not None
+            else base.error == candidate.error
+        )
+        if not same:
             return Comparison(
                 path,
                 kind,
                 "regression",
                 [
                     f"{path} fails differently: {base.error!r} became {candidate.error!r}"
-                ],
-            )
-        if kind == "program":
-            return Comparison(
-                path,
-                kind,
-                "pre-existing-failure",
-                [
-                    f"program {path} fails on the base and cannot be validated: {base.error}"
                 ],
             )
         return Comparison(path, kind, "pre-existing-failure")
@@ -472,9 +679,14 @@ def compare_unit(
     } | {text for entry in b_other.values() for text in _strings(entry.get("expr"))}
     for key in sorted(set(b_primary) | set(c_primary)):
         before, after = b_primary.get(key), c_primary.get(key)
-        strip = lambda entry: {  # noqa: E731
-            k: v for k, v in (entry or {}).items() if k not in DESCRIPTIVE_ENTRY_FIELDS
-        }
+
+        def strip(entry, extra=()):
+            return {
+                k: v
+                for k, v in (entry or {}).items()
+                if k not in DESCRIPTIVE_ENTRY_FIELDS and k not in extra
+            }
+
         if _canonical(strip(before)) == _canonical(strip(after)):
             continue
         ident = key.partition(":")[2]
@@ -482,6 +694,7 @@ def compare_unit(
         result.changed_primary_entries.append(ident)
         if name not in declared:
             result.refusals.append(f"{path}: primary entry {ident} changed undeclared")
+            continue
         interface_changed = (
             before is None
             or after is None
@@ -494,23 +707,58 @@ def compare_unit(
             result.refusals.append(
                 f"{path}: the interface of {ident} changed and another entry reads it"
             )
+        date = declared[name]
+        if date is None or before is None or after is None:
+            continue
+        if _canonical(strip(before, ("expr", "versions"))) != _canonical(
+            strip(after, ("expr", "versions"))
+        ):
+            result.refusals.append(
+                f"{path}: {ident} changed more than its definitions, but its change "
+                f"is declared only from {date}"
+            )
+        elif _before(_timeline(before), date) != _before(_timeline(after), date):
+            result.refusals.append(
+                f"{path}: {ident} behaves differently before its declared "
+                f"effective date {date}"
+            )
     return result
 
 
 def declared_names(report: Mapping) -> set[str]:
     """Names whose primary entry may change, from a ``replacement_check`` report."""
-    names: set[str] = set()
+    return set(declared_changes(report))
+
+
+def declared_changes(report: Mapping) -> dict[str, str | None]:
+    """{name: earliest effective date of its declared change, or None}.
+
+    Behaviour changes carry the record's ``effective_from`` (and the first
+    real difference ``replacement_check`` found; the earlier one counts).
+    Added, removed and interface-changed rules carry ``None``: the whole
+    entry may change.
+    """
+    changes: dict[str, str | None] = {}
     for item in report.get("behavior_changes") or []:
-        if isinstance(item, dict) and isinstance(item.get("name"), str):
-            names.add(item["name"])
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+            continue
+        dates = [
+            str(value)
+            for value in (
+                item.get("declared_effective_from"),
+                item.get("first_difference"),
+            )
+            if value
+        ]
+        changes[item["name"]] = min(dates) if dates else None
     exports = report.get("exports") or {}
     for key in ("added", "removed", "type_changed"):
         for item in exports.get(key) or []:
             # added/removed list names; type_changed lists {name, fields, ...}.
             name = item.get("name") if isinstance(item, dict) else item
             if isinstance(name, str):
-                names.add(name)
-    return names
+                changes[name] = None
+    return changes
 
 
 def compare_trees(
@@ -558,6 +806,8 @@ def compare_trees(
             "candidate_sha256": candidate[item.path].artifact_sha256,
             "base_error": base[item.path].error,
             "candidate_error": candidate[item.path].error,
+            "base_error_sha256": base[item.path].error_sha256,
+            "candidate_error_sha256": candidate[item.path].error_sha256,
             "holds_primary": item.holds_primary,
             "changed_primary_entries": item.changed_primary_entries,
         }
@@ -577,6 +827,80 @@ def compare_trees(
 
 def _companion(module: str) -> str:
     return module.removesuffix(".yaml") + ".test.yaml"
+
+
+def _digest_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def test_selection(tree: Path, units: "Units", primary: str) -> set[str]:
+    """Modules whose companion tests can depend on the primary's source.
+
+    The test executor reads input declarations from source YAML: the module
+    itself, absolute references in the test, and the module's import closure.
+    Compiled artifacts omit them, so equal artifacts prove nothing about the
+    tests. This is a deliberate superset of that closure: a module is
+    selected when its source or companion test names the primary's target or
+    path, or when it imports a selected module at any depth. A relative
+    import is resolved against the importer's directory; an import entry that
+    is not a plain string, or a module that is not readable YAML, selects
+    the module.
+    """
+    _require_enabled()
+    import posixpath
+
+    import yaml
+
+    tree = Path(tree)
+    target = _target_of(primary)
+    stem = primary.removesuffix(".yaml").split("/", 1)[1]
+    selected = {primary}
+    imports: dict[str, set[str] | None] = {}
+    for module in units.modules:
+        texts = []
+        for relative in (module, _companion(module)):
+            file = tree / relative
+            if file.is_file():
+                texts.append(file.read_text(encoding="utf-8", errors="replace"))
+        if any(target in text or stem in text for text in texts):
+            selected.add(module)
+        try:
+            payload = yaml.safe_load(texts[0]) if texts else None
+        except yaml.YAMLError:
+            imports[module] = None
+            continue
+        entries = payload.get("imports") if isinstance(payload, dict) else None
+        if entries is None:
+            imports[module] = set()
+            continue
+        if not isinstance(entries, list):
+            imports[module] = None
+            continue
+        candidates: set[str] | None = set()
+        for entry in entries:
+            if not isinstance(entry, str):
+                candidates = None
+                break
+            reference = entry.split("#", 1)[0].strip()
+            if ":" in reference:
+                jurisdiction, _, rest = reference.partition(":")
+                path = f"{jurisdiction.strip()}/{rest.strip().strip('/')}"
+            else:
+                path = posixpath.normpath(
+                    posixpath.join(posixpath.dirname(module), reference)
+                )
+            candidates.update({path, path.removesuffix(".yaml") + ".yaml"})
+        imports[module] = candidates
+    changed = True
+    while changed:
+        changed = False
+        for module, candidates in imports.items():
+            if module in selected:
+                continue
+            if candidates is None or candidates & selected:
+                selected.add(module)
+                changed = True
+    return selected
 
 
 def run_companion_tests(
@@ -599,11 +923,21 @@ def run_companion_tests(
     test_file = tree / _companion(module)
     root = tree / module.split("/", 1)[0]
     try:
+        cases = cli._load_rulespec_test_cases(test_file)
+        # Exactly as the executor names a case: its name, or case_<index>.
         names = [
-            str(case.get("name"))
-            for case in cli._load_rulespec_test_cases(test_file)
-            if isinstance(case, dict)
+            str(
+                (case.get("name") if isinstance(case, dict) else None)
+                or f"case_{index}"
+            )
+            for index, case in enumerate(cases)
         ]
+        if len(set(names)) != len(names):
+            return {
+                "file_error": "companion test has duplicate case names",
+                "file_error_sha256": None,
+                "cases": {},
+            }
         pipeline = ValidatorPipeline(
             policy_repo_path=root,
             axiom_rules_path=Path(validation_engine_checkout),
@@ -624,18 +958,35 @@ def run_companion_tests(
                     policy_repo_path=root,
                 )
     except (ValueError, OSError, RuntimeError, yaml.YAMLError) as exc:
-        return {"file_error": _normalize(str(exc), tree, tree), "cases": {}}
-    failed = {item.get("case") for item in result.get("failures") or []}
-    if None in failed:
-        message = next(
-            str(item.get("message"))
-            for item in result["failures"]
-            if item.get("case") is None
+        return {
+            "file_error": _normalize(str(exc), tree, tree),
+            "file_error_sha256": _digest_text(_labelled(str(exc), tree, tree)),
+            "cases": {},
+        }
+    failures = result.get("failures") or []
+    failed = {item.get("case") for item in failures}
+    file_level = [
+        str(item.get("message")) for item in failures if item.get("case") is None
+    ]
+    unknown = failed - set(names) - {None}
+    if file_level or unknown:
+        message = (
+            "; ".join(file_level) or f"failures name unknown cases {sorted(unknown)}"
         )
-        return {"file_error": _normalize(message, tree, tree), "cases": {}}
+        return {
+            "file_error": _normalize(message, tree, tree),
+            "file_error_sha256": _digest_text(_labelled(message, tree, tree)),
+            "cases": {},
+        }
     return {
         "file_error": None,
-        "cases": {name: ("fail" if name in failed else "pass") for name in names},
+        "file_error_sha256": None,
+        # Keyed by position and name: a case is the same case only when both
+        # agree, so a reordered or renamed case never stands in for another.
+        "cases": {
+            f"{index}:{name}": ("fail" if name in failed else "pass")
+            for index, name in enumerate(names)
+        },
     }
 
 
@@ -644,36 +995,48 @@ def check_companion_tests(
     base_tree: Path,
     candidate_tree: Path,
     report: dict,
+    selection: set[str] | None = None,
 ) -> dict:
     """Run the companion tests the report needs and add their refusals.
 
-    Only modules whose artifact changed, or that compile on C only, and that
-    have a companion test on C. A case that passes on B and fails on C
-    refuses; a module that newly compiles must pass every case; a test file
-    that cannot run (on C, or on B for a changed module) refuses.
+    Modules whose artifact changed or that compile on C only, and every
+    module in ``selection`` (``test_selection``: equal artifacts do not mean
+    equal test inputs), each with a companion test. A case that passes on B
+    and fails on C refuses; a module that newly compiles must pass every
+    case; a test file that cannot run on C refuses for a module whose
+    artifact changed, and for any other selected module unless it fails
+    identically on both trees (a pre-existing failure). Duplicate case names
+    refuse.
     """
     _require_enabled()
+    selection = set(selection or ())
     for unit in report["units"]:
-        if unit["kind"] != "module" or unit["status"] not in {
-            "changed",
-            "newly-compiles",
-        }:
+        if unit["kind"] != "module":
             continue
-        if not (Path(candidate_tree) / _companion(unit["path"])).is_file():
+        path = unit["path"]
+        if (
+            unit["status"] not in {"changed", "newly-compiles"}
+            and path not in selection
+        ):
             continue
-        after = run_companion_tests(
-            validation_engine_checkout, candidate_tree, unit["path"]
-        )
+        if not (Path(candidate_tree) / _companion(path)).is_file():
+            continue
+        after = run_companion_tests(validation_engine_checkout, candidate_tree, path)
         before = (
-            run_companion_tests(validation_engine_checkout, base_tree, unit["path"])
-            if unit["status"] == "changed"
+            run_companion_tests(validation_engine_checkout, base_tree, path)
+            if unit["status"] != "newly-compiles"
             else None
         )
         unit["tests"] = {"base": before, "candidate": after}
-        path = unit["path"]
         if after["file_error"] is not None:
-            # Fail closed: a module whose artifact changed and whose test
-            # cannot run on C is not validated, whatever happened on B.
+            if (
+                unit["status"] not in {"changed", "newly-compiles"}
+                and before is not None
+                and before["file_error"] is not None
+                and before["file_error_sha256"] is not None
+                and before["file_error_sha256"] == after["file_error_sha256"]
+            ):
+                continue  # the same pre-existing test failure on both trees
             report["refusals"].append(
                 f"{path}: companion test errors: {after['file_error']}"
             )
@@ -683,11 +1046,15 @@ def check_companion_tests(
                 f"{path}: companion test errors on the base: {before['file_error']}"
             )
             continue
-        for name, outcome in sorted(after["cases"].items()):
-            was = None if before is None else before["cases"].get(name)
+        if before is not None and set(before["cases"]) != set(after["cases"]):
+            report["refusals"].append(f"{path}: companion cases differ between trees")
+            continue
+        for key, outcome in sorted(after["cases"].items()):
+            was = None if before is None else before["cases"].get(key)
             if outcome == "fail" and (
                 was == "pass" or unit["status"] == "newly-compiles"
             ):
+                name = key.partition(":")[2]
                 report["refusals"].append(f"{path}: companion case {name} fails on C")
     report["passed"] = not report["refusals"]
     return report
@@ -698,10 +1065,10 @@ def recheck_determinism(
 ) -> dict:
     """Compile every unit whose artifact changed once more on both trees.
 
-    The comparison trusts that equal inputs give equal artifacts. A unit
-    whose second compile gives another digest (on B or on C) refuses, so a
-    non-deterministic engine cannot make a change look like no change or
-    hide one behind another.
+    A consistency check, not a proof of determinism: a unit whose second
+    compile gives another digest (on B or on C) refuses, but units whose
+    results agreed are not compiled again, and an engine that gives the
+    same wrong output twice is not detected.
     """
     _require_enabled()
     base_tree, candidate_tree = (
@@ -717,7 +1084,9 @@ def recheck_determinism(
         ):
             if expected is None:
                 continue
-            with tempfile.TemporaryDirectory(prefix="xj-recheck-") as temporary:
+            with tempfile.TemporaryDirectory(
+                prefix="recheck-", dir=tree.parent / WORK_DIRECTORY
+            ) as temporary:
                 work = Path(temporary).resolve()
                 again = (
                     compile_program(tools, tree, unit["path"], work)
@@ -874,8 +1243,11 @@ def validate_replacement(
     base = run_tree(tools, base_tree, units, workers=workers)
     candidate = run_tree(tools, candidate_tree, units, workers=workers)
     report = compare_trees(base, candidate, units, primary=primary, declared=declared)
+    selection = test_selection(base_tree, units, primary) | test_selection(
+        candidate_tree, units, primary
+    )
     report = check_companion_tests(
-        tools.validation_engine_checkout, base_tree, candidate_tree, report
+        tools.validation_engine_checkout, base_tree, candidate_tree, report, selection
     )
     return recheck_determinism(tools, base_tree, candidate_tree, report)
 
@@ -910,7 +1282,7 @@ def binding_field(
         and (unit["holds_primary"] or unit["status"] in {"changed", "newly-compiles"})
     ]
     failures = sorted(
-        (unit["path"], unit["base_error"])
+        (unit["path"], unit.get("base_error_sha256") or "", unit["base_error"] or "")
         for unit in report["units"]
         if unit["status"] == "pre-existing-failure"
     )

@@ -12317,7 +12317,10 @@ def _cmd_promote_reviewed_replacement(args) -> None:
         return records
 
     with tempfile.TemporaryDirectory() as temporary:
-        base_tree = Path(temporary).resolve() / repo_path.name
+        # Each tree alone in its own isolated directory: the program engine
+        # searches beside and above an importing file for rule repositories.
+        base_tree = Path(temporary).resolve() / "base" / repo_path.name
+        base_tree.parent.mkdir()
         _materialize_reviewed_replacement_base(
             repo_path, base, base_tree, full_tree=True
         )
@@ -12358,13 +12361,17 @@ def _cmd_promote_reviewed_replacement(args) -> None:
         )
         if (candidate_tree / primary).read_bytes() != new[primary]:
             raise ValueError("materialized candidate differs from the reviewed bytes")
+        # Every tree entry is bound except the exact paths the install
+        # writes (the canonical owner) or deletes (the superseded owners).
+        install = frozenset({layouts[0], *superseded})
         base_read_set = _replacement_receipt.read_set(
-            git_output("ls-tree", "-r", "-l", "-z", "--full-tree", base)
+            git_output("ls-tree", "-r", "-l", "-z", "--full-tree", base), install
         )
         candidate_read_set = _replacement_receipt.read_set(
-            git_output("ls-tree", "-r", "-l", "-z", "--full-tree", reviewed_ref)
+            git_output("ls-tree", "-r", "-l", "-z", "--full-tree", reviewed_ref),
+            install,
         )
-        declared = _universe.declared_names(report)
+        declared = _universe.declared_changes(report)
         tools = _reviewed_replacement_universe_tools(
             repo_path=repo_path,
             jurisdiction=jurisdiction,
@@ -28359,7 +28366,7 @@ def _guard_reviewed_replacement_issues(
             max_bytes=10 * 1024 * 1024,
         )
 
-    def tree_read_set(ref: str) -> dict:
+    def tree_read_set(ref: str, install: frozenset[str]) -> dict:
         # The writer's own listing command, for the same digest rule.
         listing = subprocess.run(
             [
@@ -28379,7 +28386,7 @@ def _guard_reviewed_replacement_issues(
         )
         if listing.returncode != 0:
             raise ValueError(f"cannot list the tree of {ref}")
-        return _replacement_receipt.read_set(listing.stdout)
+        return _replacement_receipt.read_set(listing.stdout, install)
 
     candidates = set(_all_applied_encoding_manifest_paths(repo_root, roots=roots))
     candidates.update(
@@ -28390,7 +28397,13 @@ def _guard_reviewed_replacement_issues(
     for manifest_path in sorted(candidates):
         raw, faults = read_head(manifest_path)
         if faults:
-            issues.extend(f"{manifest_path} {fault}" for fault in faults)
+            issues.extend(
+                ValidationIssue(
+                    f"{manifest_path} {fault}",
+                    check=_replacement_receipt.CHECK_RECEIPT_PERSISTENT,
+                )
+                for fault in faults
+            )
             continue
         if raw is None:
             continue
@@ -28461,7 +28474,11 @@ def _guard_reviewed_replacement_issues(
                 manifest_label=manifest_path,
                 read_base=read_base,
                 recorded_base_is_ancestor=ancestor.returncode == 0,
-                recorded_base_read_set=lambda: tree_read_set(binding["base_commit"]),
+                # The tree this change is installed onto, not the recorded
+                # base: a moved main refuses.
+                installation_base_read_set=lambda: tree_read_set(
+                    base_ref, _replacement_receipt.install_paths(binding)
+                ),
             )
         )
         issues.extend(
@@ -28469,7 +28486,9 @@ def _guard_reviewed_replacement_issues(
                 binding,
                 manifest_label=manifest_path,
                 read_head=read_head,
-                head_read_set=lambda: tree_read_set(head_ref),
+                head_read_set=lambda: tree_read_set(
+                    head_ref, _replacement_receipt.install_paths(binding)
+                ),
             )
         )
     return issues

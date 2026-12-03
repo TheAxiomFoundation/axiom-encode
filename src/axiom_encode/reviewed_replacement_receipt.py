@@ -29,7 +29,8 @@ the field only where the field adds a claim:
   is an ancestor of the guard's base, and the recorded base commit's read
   set is the bound one.
 - ``installation_issues``: the installing head's read set (every tree entry
-  outside the owner manifest directories) is the bound candidate read set.
+  but the exact install paths) is the bound candidate read set, and the
+  guard's actual base has the bound base read set.
   There is no dependent resolver: whole-tree validation
   (``reviewed_replacement_universe``) compiled every module and program of
   both trees, and any later change of a read path refuses installation.
@@ -204,7 +205,7 @@ CHECK_RECEIPT_INSTALLATION = declare_check(
     "manifest:reviewed-replacement/installation",
     title="The installing change differs from the validated candidate tree",
     requires=(
-        "Every tree entry outside the owner manifest directories is, in the "
+        "Every tree entry except the exact install paths is, in the "
         "installing head, exactly the entry of the candidate tree that "
         "whole-tree validation read, and ignored owner-position manifests are "
         "unchanged."
@@ -854,7 +855,13 @@ def binding_issues(
     """
     _require_enabled()
     binding = payload.get(BINDING_FIELD)
-    issues = [f"{manifest_label} {issue}" for issue in _shape_issues(binding)]
+    issues = [
+        ValidationIssue(
+            f"{manifest_label} {issue}",
+            check=getattr(issue, "check", None) or CHECK_RECEIPT_SHAPE,
+        )
+        for issue in _shape_issues(binding)
+    ]
     if issues:
         return issues
     assert isinstance(binding, dict)
@@ -931,29 +938,30 @@ def binding_issues(
 ReadBytes = Callable[[str], "tuple[bytes | None, list[str]]"]
 
 
-def is_owner_manifest_path(path: str) -> bool:
-    """Whether ``path`` lies in an owner manifest directory.
+def install_paths(binding: Mapping[str, object]) -> frozenset[str]:
+    """The exact paths the install writes or deletes, from the binding.
 
-    ``.axiom/encoding-manifests/...`` (canonical and historical root) or
-    ``<jurisdiction>/.axiom/encoding-manifests/...``. These are the only
-    paths the signing run writes or deletes, so they are the only paths left
-    out of a read set. Exact spelling only: an alias such as ``.AXIOM`` is
-    in the read set, so changing it refuses.
+    The canonical owner path (written) and every superseded owner path
+    (deleted). These and only these are left out of a read set; every other
+    path, other manifests and ``.axiom`` files included, is bound.
     """
-    parts = path.split("/")
-    return (len(parts) > 2 and parts[:2] == [".axiom", "encoding-manifests"]) or (
-        len(parts) > 3 and parts[1:3] == [".axiom", "encoding-manifests"]
+    primary = str(binding["rulespec_path"])
+    predecessor = binding["predecessor"]
+    assert isinstance(predecessor, dict)
+    return frozenset(
+        {owner_layout_paths(primary)[0]}
+        | {owner["path"] for owner in predecessor["superseded_manifests"]}
     )
 
 
-def read_set(listing: bytes) -> dict:
-    """The digest of every entry that whole-tree validation reads.
+def read_set(listing: bytes, install: frozenset[str]) -> dict:
+    """The digest of every entry of a tree except the install's own paths.
 
     ``listing`` is the output of ``git ls-tree -r -l -z --full-tree
     <commit>``, the command the writer already uses. Every entry counts
     (mode, type, object id and size, so a symlink or a submodule changes
-    the digest) except the owner manifest directories. Raises ``ValueError``
-    for a malformed listing.
+    the digest) except the exact paths in ``install`` (``install_paths``).
+    Raises ``ValueError`` for a malformed listing.
     """
     entries = []
     for record in listing.split(b"\0"):
@@ -967,7 +975,7 @@ def read_set(listing: bytes) -> dict:
             path = raw_path.decode("utf-8")
         except UnicodeError as exc:
             raise ValueError("tree entry path is not UTF-8") from exc
-        if is_owner_manifest_path(path):
+        if path in install:
             continue
         entries.append(b" ".join(fields) + b"\t" + raw_path)
     entries.sort(key=lambda item: item.partition(b"\t")[2])
@@ -988,7 +996,7 @@ def base_issues(
     manifest_label: str,
     read_base: ReadBytes,
     recorded_base_is_ancestor: bool,
-    recorded_base_read_set: Callable[[], dict],
+    installation_base_read_set: Callable[[], dict],
 ) -> list[str]:
     """Issues of the field against the guard's base commit.
 
@@ -996,10 +1004,11 @@ def base_issues(
     digests; the owner census over the three manifest layouts at the base
     equals the recorded superseded owners, path for path and digest for
     digest (a missing or an extra owner refuses); the recorded base is an
-    ancestor of the guard's base (a merge queue may advance main, but only
-    without changing any of these bytes); and the read set of the recorded
-    base commit equals the bound base read set, so the validated base tree
-    is that commit.
+    ancestor of the guard's base; and the read set of the guard's actual
+    base (the tree the change is installed onto) equals the bound base read
+    set. If main moved, a read path differs and installation refuses, so
+    installing the candidate can never revert a change that whole-tree
+    validation did not see.
     """
     _require_enabled()
     issues: list[str] = []
@@ -1019,7 +1028,10 @@ def base_issues(
         (companion_path(primary), predecessor["companion_sha256"], "companion"),
     ):
         raw, faults = read_base(path)
-        issues.extend(f"{manifest_label} {fault}" for fault in faults)
+        issues.extend(
+            ValidationIssue(f"{manifest_label} {fault}", check=CHECK_RECEIPT_BASE)
+            for fault in faults
+        )
         actual = None if raw is None else _digest(raw)
         if not faults and actual != expected:
             issues.append(
@@ -1039,7 +1051,10 @@ def base_issues(
     census: dict[str, str] = {}
     for path in owner_layout_paths(primary):
         raw, faults = read_base(path)
-        issues.extend(f"{manifest_label} {fault}" for fault in faults)
+        issues.extend(
+            ValidationIssue(f"{manifest_label} {fault}", check=CHECK_RECEIPT_BASE)
+            for fault in faults
+        )
         if raw is not None:
             census[path] = _digest(raw)
     if census != recorded:
@@ -1063,12 +1078,12 @@ def base_issues(
     whole = binding["cross_jurisdiction"]
     assert isinstance(whole, dict)
     try:
-        actual_set = recorded_base_read_set()
+        actual_set = installation_base_read_set()
     except (ValueError, OSError) as exc:
         issues.append(
             ValidationIssue(
-                f"{manifest_label} reviewed_replacement cannot read the recorded "
-                f"base tree: {exc}",
+                f"{manifest_label} reviewed_replacement cannot read the "
+                f"installation base tree: {exc}",
                 check=CHECK_RECEIPT_BASE,
             )
         )
@@ -1076,8 +1091,8 @@ def base_issues(
         if actual_set != whole["base_read_set"]:
             issues.append(
                 ValidationIssue(
-                    f"{manifest_label} reviewed_replacement base read set differs "
-                    "from the recorded base commit",
+                    f"{manifest_label} reviewed_replacement installation base "
+                    "differs from the validated base tree",
                     check=CHECK_RECEIPT_BASE,
                 )
             )
@@ -1111,7 +1126,10 @@ def persistent_issues(
         if path == manifest_path:
             continue
         raw, faults = read_head(path)
-        issues.extend(f"{manifest_label} {fault}" for fault in faults)
+        issues.extend(
+            ValidationIssue(f"{manifest_label} {fault}", check=CHECK_RECEIPT_PERSISTENT)
+            for fault in faults
+        )
         if raw is None:
             continue
         if path not in ignored:
@@ -1139,7 +1157,10 @@ def persistent_issues(
         (companion_path(primary), candidate["companion_sha256"]),
     ):
         raw, faults = read_head(path)
-        issues.extend(f"{manifest_label} {fault}" for fault in faults)
+        issues.extend(
+            ValidationIssue(f"{manifest_label} {fault}", check=CHECK_RECEIPT_PERSISTENT)
+            for fault in faults
+        )
         if not faults and (raw is None or _digest(raw) != expected):
             issues.append(
                 ValidationIssue(
@@ -1181,7 +1202,7 @@ def installation_issues(
         issues.append(
             ValidationIssue(
                 f"{manifest_label} reviewed_replacement head differs from the "
-                "validated candidate tree outside the owner manifests",
+                "validated candidate tree outside the install paths",
                 check=CHECK_RECEIPT_INSTALLATION,
             )
         )
@@ -1189,7 +1210,12 @@ def installation_issues(
     assert isinstance(predecessor, dict)
     for item in predecessor["ignored_at_position"]:
         raw, faults = read_head(item["path"])
-        issues.extend(f"{manifest_label} {fault}" for fault in faults)
+        issues.extend(
+            ValidationIssue(
+                f"{manifest_label} {fault}", check=CHECK_RECEIPT_INSTALLATION
+            )
+            for fault in faults
+        )
         if not faults and (raw is None or _digest(raw) != item["sha256"]):
             issues.append(
                 ValidationIssue(

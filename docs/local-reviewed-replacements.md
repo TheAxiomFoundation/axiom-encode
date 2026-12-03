@@ -277,13 +277,15 @@ inventory, so `guard-generated --all` checks them too, and separates:
 - installation-time assertions, for a changed receipt with a base: the
   predecessor bytes and the owner census at the base (missing, extra or
   changed owners refuse; the recorded base must be an ancestor of the
-  guard's base); the read set of the recorded base commit equal to the
-  bound one; the read set of the installing head equal to the bound
-  candidate read set; and the bytes of every manifest in
-  `ignored_at_position`. A read set is the digest of every `git ls-tree`
-  entry of a commit (mode, type, object id, size and path) except the owner
-  manifest directories. There is no dependent resolver: any change of any
-  read path after validation refuses, and the replacement is signed again.
+  guard's base); the read set of the guard's actual base equal to the
+  bound base read set (a moved main refuses); the read set of the
+  installing head equal to the bound candidate read set; and the bytes of
+  every manifest in `ignored_at_position`. A read set is the digest of every
+  `git ls-tree` entry of a commit (mode, type, object id, size and path)
+  except the exact paths the install writes or deletes (the canonical owner
+  and the superseded owners). There is no dependent resolver: any change of
+  any bound path after validation refuses, and the replacement is signed
+  again.
 
 **Writer.** `promote-reviewed-candidate --replace` exists only when both
 switches are on (switched off, the parser, its help and its errors are

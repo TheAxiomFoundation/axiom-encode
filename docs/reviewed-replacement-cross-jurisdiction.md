@@ -77,9 +77,11 @@ program does not name 273.10 in its scope, but the engine includes 273.10
 entries in its compiled artifact through imports.
 
 **Design rule: the lane never decides which units can be affected.** It
-validates all of U on both trees with the real tools. It skips execution only
-where it can prove, from byte-equal inputs to a deterministic tool, that the
-result is equal.
+validates all of U on both trees with the real tools. Companion tests run
+for every module whose artifact changed and for every module in a deliberate
+superset of the test executor's source closure of the primary (section
+4.3); equal artifacts alone never skip a test, because the executor reads
+input declarations from source YAML that artifacts omit.
 
 ## 4. What is executed
 
@@ -108,25 +110,45 @@ it because that is what is served. The lane runs the exact command line that
 
 ### 4.3 Per unit, on B and on C
 
+Each tree is materialized alone in an isolated directory, and every compose
+and compile runs in a work directory inside it. The pinned program engine
+looks for rule repositories beside and above every importing file, so the
+lane refuses a layout where any ancestor is named like a rule repository or
+holds an entry named `rulespec-<prefix>`, `rulespec-<country>` or `_axiom`
+for any prefix the tree could import (a superset taken from every unit's
+text). After compiling, every compiled entry's origin must be a module file
+of the tree; anything else refuses. A test with a decoy repository beside
+the tree shows that the engine does read it when the layout check is off,
+and that the origin check then refuses.
+
 1. Module: compile atomically with the validation engine. Record the exit
-   status, the normalized error (temporary paths replaced), and the artifact
-   digest.
+   status, the first line of the error for people, and the sha256 of the
+   complete labelled diagnostic; two failures are the same only when the
+   whole diagnostic is.
 2. Program: compose with the corpus loaded from the tree root, then compile
-   with the program engine. Record status, error, composed digest and
-   artifact digest.
-3. Deduction: when a unit's artifact digest is equal on B and C, and its
-   companion test file is equal, its test results are equal. The engine run
-   is a pure function of the artifact and the request. No test runs.
-4. Otherwise run the unit's companion tests on B and on C, case by case.
+   with the program engine. Record the same, and the artifact digest.
+3. Companion tests run, on B and on C, case by case, for every module whose
+   artifact changed or that compiles on C only, and for every module of
+   `test_selection`: a superset of the source closure that the test executor
+   reads (a module whose source or test names the primary's target or path,
+   or that imports such a module at any depth; relative imports resolved
+   against the importer, any other import form selects the module). Cases
+   are identified as the executor names them (`name`, or `case_<index>`),
+   with their position; duplicate names refuse.
 
 ### 4.4 Comparison rules (all must hold; anything else refuses)
 
-Each compiled entry carries `id = <module target>#<name>`. "Primary entries"
-are entries whose target is the primary.
+Each compiled entry carries `id = <module target>#<name>`, except a composed
+program's own rules (transformations), which carry none and are keyed by
+name under a fixed composition label. "Primary entries" are entries whose
+target is the primary.
 
 - **Status.** compile-ok on B and compile-fail on C refuses. A different
-  failure on B and C refuses. Fail on B and compile-ok on C is recorded as
-  "newly compiles"; its companion tests run on C and must pass.
+  failure on B and C (by the digest of the full diagnostic) refuses. A
+  module that fails on B and compiles on C is recorded as "newly compiles";
+  its companion tests run on C and must pass. A program that fails on B
+  refuses, whether or not it compiles on C: a published program must be
+  validated on both trees.
 - **Entries outside the primary** are byte-identical on B and C in every
   artifact (canonical JSON), and the evaluation order restricted to them is
   equal. A difference refuses. This proves that no other module or program
@@ -134,14 +156,20 @@ are entries whose target is the primary.
 - **Primary entries.** Each entry that differs in a field other than
   `source` and `source_url` must be declared: a behaviour change
   (`changes`), an interface change, an added or a removed export, all from
-  the `replacement_check` report that the receipt binds.
+  the `replacement_check` report that the receipt binds. A behaviour change
+  is dated: only the entry's definitions may change, and its timeline before
+  the earliest declared effective date must be equal. The program engine
+  compiles a rule with one open-ended version as "applies at every date", so
+  adding a dated version changes the timeline before the declared date, and
+  that refuses.
 - **Interface readers.** When a primary entry's interface (dtype, entity,
   period, unit, `indexed_by`, semantics) changes, no entry outside the primary
   in any artifact may reference that name. A reader that must change is a
   second unit, which this lane does not admit.
-- **Tests.** A case that passes on B and fails on C refuses. The dependent's
-  test cannot change in the same transaction, so a declaration cannot excuse
-  it.
+- **Tests.** A case that passes on B and fails on C refuses; for a module
+  whose artifact changed, a test that cannot run on C refuses. The
+  dependent's test cannot change in the same transaction, so a declaration
+  cannot excuse it.
 
 Program behaviour follows: a program's outputs are a function of its
 artifact. Its non-primary entries are unchanged. Its primary entries differ
@@ -161,9 +189,9 @@ field in place of the resolver-derived dependents of v1:
 
 - the read sets of B and C: the sha256 and count of every `git ls-tree`
   entry of the commit (mode, type, object id, size and path) except the
-  owner manifest directories (`.axiom/encoding-manifests/` and
-  `<jurisdiction>/.axiom/encoding-manifests/`), the only paths the install
-  writes;
+  exact paths the install writes or deletes: the canonical owner path and
+  each superseded owner path (`install_paths`). Every other file, other
+  manifests and `.axiom` files included, is bound;
 - the three tool identities: the validation engine (commit from its
   binding receipt, binary sha256), the program engine (commit and sha256 as
   the runtime attestation records them), the composer (commit and package
@@ -184,10 +212,12 @@ v1.
 
 - **At installation** (a change that adds the receipt): the read set of the
   installing head commit must equal the bound candidate read set, and the
-  read set of the recorded base commit must equal the bound base read set.
-  No resolver, no closure: any change of any read path refuses, and the
-  replacement is signed again. If main moved in the meantime, the
-  replacement is signed again too.
+  read set of the guard's actual base (the tree the change is installed
+  onto) must equal the bound base read set. No resolver, no closure: any
+  change of any bound path refuses. If main moved after signing, the actual
+  base differs and installation refuses, so installing the candidate can
+  never revert a change that validation did not see; the replacement is
+  signed again on the new main.
 - **Persistently:** no other owner layout names the module, and the primary
   and companion keep their signed digests. Nothing else is persistent:
   later changes of any other file go through rulespec-us CI.
@@ -306,10 +336,15 @@ New attack surfaces and their closure:
 
 - **Tool substitution.** Each tool is bound by pin and binary digest; the
   digests are in the receipt.
-- **Non-determinism.** Each unit compiles twice on B; differing digests
-  refuse.
-- **Environment.** No `AXIOM_RULESPEC_REPO_ROOTS` from the caller; the lane
-  sets it per tree, with a neutral working directory.
+- **Non-determinism.** Each unit whose artifact changed is compiled a
+  second time on both trees, and differing digests refuse. This is a
+  consistency check, not a proof of determinism: units whose results agreed
+  are not compiled again, and an engine that gives the same wrong output
+  twice is not detected.
+- **Environment and files outside the tree.** No `AXIOM_RULESPEC_REPO_ROOTS`
+  from the caller; the lane sets it per tree. The isolated layout and the
+  origin check of section 4.3 keep the engines from reading rule files
+  outside the tree.
 - **Cost exhaustion.** Bounded tree size; a time limit per unit refuses.
 
 ## 10. What stays refused

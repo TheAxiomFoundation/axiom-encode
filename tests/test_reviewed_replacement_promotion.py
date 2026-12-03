@@ -187,7 +187,11 @@ class Writer:
             check=True,
             capture_output=True,
         ).stdout
-        return receipt.read_set(listing)
+        ignored = {
+            item["path"] for item in self.record["predecessor"]["ignored_at_position"]
+        }
+        install = frozenset({CANONICAL, *(p for p in self.owners if p not in ignored)})
+        return receipt.read_set(listing, install)
 
     def write(self, path: str, raw: bytes) -> None:
         target = self.repo / path
@@ -1224,8 +1228,8 @@ def test_an_undeclared_foreign_program_change_refuses_the_writer(
     # replacement_check sees the change too; the record declares it, but the
     # whole-tree comparison is given no declaration of it.
     monkeypatch.setattr(
-        "axiom_encode.reviewed_replacement_universe.declared_names",
-        lambda report: set(),
+        "axiom_encode.reviewed_replacement_universe.declared_changes",
+        lambda report: {},
     )
     with pytest.raises(ValueError, match="whole-tree validation refused") as caught:
         run.run(monkeypatch)

@@ -1195,7 +1195,7 @@
       "fix": "Do not edit the receipt or the files it binds by hand: sign the replacement again through promote-reviewed-candidate --replace on the current main, so that admission, whole-tree validation and the receipt describe the same trees.",
       "gate": "manifest",
       "id": "manifest:reviewed-replacement/installation",
-      "requires": "Every tree entry outside the owner manifest directories is, in the installing head, exactly the entry of the candidate tree that whole-tree validation read, and ignored owner-position manifests are unchanged.",
+      "requires": "Every tree entry except the exact install paths is, in the installing head, exactly the entry of the candidate tree that whole-tree validation read, and ignored owner-position manifests are unchanged.",
       "severity": "important",
       "site": "axiom_encode/reviewed_replacement_receipt.py:installation_issues",
       "title": "The installing change differs from the validated candidate tree",
@@ -1382,6 +1382,6 @@
       "why": "A verifier switch may restate observed failures, but it cannot grant new waiver authority or change the policy bytes covered by that authority."
     }
   ],
-  "registry_sha256": "040c0b12dc36520d343d936778931f2e08ae7d414b8eff346b7fb15dc3198afd",
+  "registry_sha256": "994ed750e3e5e09910d2174847630b4404ba318d7bd19866579362c05f813526",
   "schema": "axiom-encode/check-registry/v1"
 }

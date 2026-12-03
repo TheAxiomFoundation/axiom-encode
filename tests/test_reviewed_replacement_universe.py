@@ -450,7 +450,11 @@ def test_companion_case_that_passes_on_the_base_and_fails_refuses(
     before = universe.run_companion_tests(
         real_engine.root, b, "us/statutes/1/amount.yaml"
     )
-    assert before == {"file_error": None, "cases": {"amount_of_1000": "pass"}}
+    assert before == {
+        "file_error": None,
+        "file_error_sha256": None,
+        "cases": {"0:amount_of_1000": "pass"},
+    }
     report = _validate_with_tests(tools, real_engine.root, b, c, {"demo_rate"})
     assert not report["passed"]
     assert (
@@ -470,7 +474,7 @@ def test_companion_case_that_still_passes_is_accepted(tools, real_engine, tmp_pa
     report = _validate_with_tests(tools, real_engine.root, b, c, {"demo_rate"})
     assert report["passed"], report["refusals"]
     unit = _unit(report, "us/statutes/1/amount.yaml")
-    assert unit["tests"]["candidate"]["cases"] == {"amount_of_1000": "pass"}
+    assert unit["tests"]["candidate"]["cases"] == {"0:amount_of_1000": "pass"}
 
 
 def test_identical_units_do_not_run_their_tests(
@@ -616,10 +620,19 @@ def test_a_duplicated_entry_id_refuses():
         universe.split_entries(_artifact([entry, dict(entry)]), "us:statutes/1/rate")
 
 
-def test_a_jurisdiction_axiom_directory_holds_no_unit(tmp_path):
-    files = _base_files(**{"us/.axiom/encoding-manifests/statutes/1/x.yaml": "a: 1"})
+def test_a_module_inside_a_jurisdiction_axiom_directory_is_a_unit(tmp_path):
+    files = _base_files(**{"us/policies/.axiom/hidden.yaml": "rules: []\n"})
     b, _c = _trees(tmp_path, files, {})
-    assert not any(".axiom" in path for path in universe.enumerate_units(b).modules)
+    assert "us/policies/.axiom/hidden.yaml" in universe.enumerate_units(b).modules
+
+
+@pytest.mark.parametrize("name", ["x.yml", "x.YAML", "x.Yml", "x.test.yml"])
+def test_another_yaml_suffix_under_a_jurisdiction_refuses(tmp_path, name):
+    b, _c = _trees(
+        tmp_path, _base_files(**{f"us/statutes/9/{name}": "rules: []\n"}), {}
+    )
+    with pytest.raises(universe.UniverseError, match="another suffix"):
+        universe.enumerate_units(b)
 
 
 def _report(status):
@@ -660,8 +673,16 @@ def test_stage_refuses_a_test_that_runs_on_b_and_errors_on_c(
     _fake_tests(
         monkeypatch,
         {
-            "base": {"file_error": None, "cases": {"x": "pass"}},
-            "candidate": {"file_error": "boom", "cases": {}},
+            "base": {
+                "file_error": None,
+                "file_error_sha256": None,
+                "cases": {"0:x": "pass"},
+            },
+            "candidate": {
+                "file_error": "boom",
+                "file_error_sha256": "b" * 64,
+                "cases": {},
+            },
         },
     )
     report = universe.check_companion_tests(Path("/engine"), b, c, _report("changed"))
@@ -677,8 +698,16 @@ def test_stage_refuses_pass_to_fail_and_accepts_fail_to_fail(
     _fake_tests(
         monkeypatch,
         {
-            "base": {"file_error": None, "cases": {"x": "pass", "y": "fail"}},
-            "candidate": {"file_error": None, "cases": {"x": "fail", "y": "fail"}},
+            "base": {
+                "file_error": None,
+                "file_error_sha256": None,
+                "cases": {"0:x": "pass", "1:y": "fail"},
+            },
+            "candidate": {
+                "file_error": None,
+                "file_error_sha256": None,
+                "cases": {"0:x": "fail", "1:y": "fail"},
+            },
         },
     )
     report = universe.check_companion_tests(Path("/engine"), b, c, _report("changed"))
@@ -693,7 +722,13 @@ def test_stage_requires_every_case_of_a_newly_compiling_module(
     b, c = companion_trees
     calls = _fake_tests(
         monkeypatch,
-        {"candidate": {"file_error": None, "cases": {"x": "fail"}}},
+        {
+            "candidate": {
+                "file_error": None,
+                "file_error_sha256": None,
+                "cases": {"0:x": "fail"},
+            }
+        },
     )
     report = universe.check_companion_tests(
         Path("/engine"), b, c, _report("newly-compiles")
@@ -1032,3 +1067,338 @@ def test_validation_needs_the_engine_checkout(tmp_path):
         universe.validate_replacement(
             tools, b, c, primary=PRIMARY, declared=set(), workers=1
         )
+
+
+# --- Review round 1 of #2424 ------------------------------------------------------
+
+HIDDEN = """\
+format: rulespec/v1
+module:
+  summary: A module inside a .axiom directory that reads the primary.
+imports:
+  - us:statutes/1/rate
+rules:
+  - name: hidden_rate
+    kind: derived
+    entity: Person
+    dtype: Rate
+    period: Year
+    versions:
+      - effective_from: '2020-01-01'
+        formula: demo_rate
+"""
+HIDDEN_TEST = """\
+- name: hidden_case
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input: {}
+  output:
+    us:policies/.axiom/hidden#hidden_rate: 0.25
+"""
+
+
+def _validate_all(tools, real_engine, b, c, declared):
+    units = universe.enumerate_units(b)
+    report = _validate(tools, b, c, declared)
+    selection = universe.test_selection(b, units, PRIMARY) | universe.test_selection(
+        c, units, PRIMARY
+    )
+    return universe.check_companion_tests(real_engine.root, b, c, report, selection)
+
+
+def test_finding_1_a_module_under_axiom_is_compiled_and_tested(
+    tools, real_engine, tmp_path
+):
+    files = _base_files(
+        **{
+            "us/policies/.axiom/hidden.yaml": HIDDEN,
+            "us/policies/.axiom/hidden.test.yaml": HIDDEN_TEST,
+        }
+    )
+    b, c = _trees(tmp_path, files, {PRIMARY: RATE.format(value="0.3")})
+    report = _validate_all(tools, real_engine, b, c, {"demo_rate": "2020-01-01"})
+    assert _unit(report, "us/policies/.axiom/hidden.yaml")["status"] == "changed"
+    assert (
+        "us/policies/.axiom/hidden.yaml: companion case hidden_case fails on C"
+        in report["refusals"]
+    )
+
+
+INPUT_PRIMARY = """\
+format: rulespec/v1
+module:
+  summary: Declares an input.
+inputs:
+  - name: income
+    entity: {entity}
+    dtype: Money
+    period: Year
+    unit: USD
+rules:
+  - name: demo_rate
+    kind: parameter
+    dtype: Rate
+    versions:
+      - effective_from: '2020-01-01'
+        formula: '0.25'
+"""
+DOUBLED = """\
+format: rulespec/v1
+module:
+  summary: Reads the primary's input declaration only.
+imports:
+  - us:statutes/1/rate
+rules:
+  - name: doubled
+    kind: derived
+    entity: Person
+    dtype: Money
+    period: Year
+    unit: USD
+    versions:
+      - effective_from: '2020-01-01'
+        formula: income * 2
+"""
+DOUBLED_TEST = """\
+- name: doubled_case
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us:statutes/1/doubled#input.income: 100
+  output:
+    us:statutes/1/doubled#doubled: 200
+"""
+
+
+def test_finding_2_equal_artifacts_still_run_the_selected_tests(
+    tools, real_engine, tmp_path
+):
+    files = _base_files(
+        **{
+            PRIMARY: INPUT_PRIMARY.format(entity="Person"),
+            "us/statutes/1/doubled.yaml": DOUBLED,
+            "us/statutes/1/doubled.test.yaml": DOUBLED_TEST,
+        }
+    )
+    b, c = _trees(tmp_path, files, {PRIMARY: INPUT_PRIMARY.format(entity="Household")})
+    units = universe.enumerate_units(b)
+    assert "us/statutes/1/doubled.yaml" in universe.test_selection(b, units, PRIMARY)
+    before = universe.run_companion_tests(
+        real_engine.root, b, "us/statutes/1/doubled.yaml"
+    )
+    assert before["cases"] == {"0:doubled_case": "pass"}, before
+    report = _validate_all(tools, real_engine, b, c, {"income": None})
+    unit = _unit(report, "us/statutes/1/doubled.yaml")
+    assert unit["status"] == "identical"
+    assert unit["tests"]["base"]["cases"] == {"0:doubled_case": "pass"}
+    assert not report["passed"]
+    assert any(
+        r.startswith("us/statutes/1/doubled.yaml: companion")
+        for r in report["refusals"]
+    )
+
+
+UNNAMED_TEST = """\
+- period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us:statutes/1/amount#input.demo_income: 1000
+  output:
+    us:statutes/1/amount#demo_amount: 250
+"""
+
+
+def test_finding_3_an_unnamed_failing_case_refuses(tools, real_engine, tmp_path):
+    files = _base_files(**{"us/statutes/1/amount.test.yaml": UNNAMED_TEST})
+    b, c = _trees(tmp_path, files, {PRIMARY: RATE.format(value="0.3")})
+    report = _validate_all(tools, real_engine, b, c, {"demo_rate": "2020-01-01"})
+    assert (
+        "us/statutes/1/amount.yaml: companion case case_0 fails on C"
+        in report["refusals"]
+    )
+
+
+def test_finding_3_duplicate_case_names_refuse(tools, real_engine, tmp_path):
+    named = UNNAMED_TEST.replace("- period:", "- name: same\n  period:")
+    files = _base_files(**{"us/statutes/1/amount.test.yaml": named + named})
+    b, c = _trees(tmp_path, files, {PRIMARY: RATE.format(value="0.25") + "# c\n"})
+    report = _validate_all(tools, real_engine, b, c, set())
+    assert any("duplicate case names" in r for r in report["refusals"]), report[
+        "refusals"
+    ]
+
+
+BENEFIT = """\
+format: rulespec/v1
+module:
+  summary: Benefit.
+rules:
+  - name: benefit
+    kind: derived
+    entity: Person
+    dtype: Money
+    period: Year
+    unit: USD
+    versions:
+      - effective_from: '2020-01-01'
+        formula: '1'
+{extra}"""
+BENEFIT_PROGRAM = """\
+program: us/benefit
+period: '2026'
+outputs:
+  - benefit
+scope:
+  federal:
+    - statutes/1/rate
+"""
+
+
+def test_finding_7_a_change_before_its_declared_date_refuses(tools, tmp_path):
+    later = "      - effective_from: '2026-01-01'\n        formula: '2'\n"
+    files = {
+        PRIMARY: BENEFIT.format(extra=""),
+        "programs/us/benefit/fy-2026.yaml": BENEFIT_PROGRAM,
+    }
+    b, c = _trees(tmp_path, files, {PRIMARY: BENEFIT.format(extra=later)})
+    report = _validate(tools, b, c, {"benefit": "2026-01-01"})
+    # The validation engine keeps the dates: the module itself is fine.
+    assert not any(r.startswith(f"{PRIMARY}:") for r in report["refusals"])
+    # The program engine drops the lone open-ended version on the base, so
+    # the base applies 1 at every date and the candidate has no definition
+    # before 2020: behaviour before the declared date changed.
+    assert any(
+        r.startswith("programs/us/benefit/fy-2026.yaml:")
+        and "before its declared effective date 2026-01-01" in r
+        for r in report["refusals"]
+    ), report["refusals"]
+
+
+def test_timelines_compare_only_before_the_date():
+    def entry(versions=None, expr="1"):
+        value = {"expr": {"v": expr}}
+        if versions is not None:
+            value["versions"] = [
+                {"effective_from": start, "expr": {"v": v}} for start, v in versions
+            ]
+        return value
+
+    open_ended = universe._timeline(entry())
+    dated = universe._timeline(entry([("2020-01-01", "1"), ("2026-01-01", "2")]))
+    same_start = universe._timeline(entry([("2020-01-01", "1")]))
+    assert universe._before(dated, "2026-01-01") == universe._before(
+        same_start, "2026-01-01"
+    )
+    assert universe._before(open_ended, "2026-01-01") != universe._before(
+        dated, "2026-01-01"
+    )
+    assert universe._before(dated, "2020-01-01") == []
+
+
+def test_finding_8_a_program_that_fails_only_on_the_base_refuses(tools, tmp_path):
+    broken = "format: rulespec/v1\nmodule:\n  summary: x\nrules:\n  - name: demo_rate\n    kind: not-a-kind\n"
+    files = _base_files(**{PRIMARY: broken})
+    b, c = _trees(tmp_path, files, {PRIMARY: RATE.format(value="0.25")})
+    report = _validate(tools, b, c, {"demo_rate": None})
+    program = _unit(report, "programs/us-tn/demo/fy-2026.yaml")
+    assert program["status"] == "newly-compiles"
+    assert any(
+        r.startswith("program programs/us-tn/demo/fy-2026.yaml fails on the base")
+        for r in report["refusals"]
+    )
+
+
+DECOY = """\
+format: rulespec/v1
+module:
+  summary: Outside the tree.
+rules:
+  - name: ext_value
+    kind: parameter
+    dtype: Rate
+    versions:
+      - effective_from: '2020-01-01'
+        formula: '0.5'
+"""
+BRIDGE = """\
+format: rulespec/v1
+module:
+  summary: Imports a module that the tree does not hold.
+imports:
+  - us-tn:policies/ext
+rules: []
+"""
+
+
+def _decoy_layout(tmp_path):
+    files = _base_files(**{"us-tn/statutes/1/tn.yaml": TN + "  # bridge below\n"})
+    files["us-tn/statutes/1/bridge.yaml"] = BRIDGE
+    files["programs/us-tn/bridge/fy-2026.yaml"] = PROGRAM.replace(
+        "us-tn/demo", "us-tn/bridge"
+    ).replace("statutes/1/tn", "statutes/1/bridge")
+    b, c = _trees(tmp_path, files, {})
+    decoy = tmp_path / "rulespec-us-tn" / "policies"
+    decoy.mkdir(parents=True)
+    (decoy / "ext.yaml").write_text(DECOY)
+    return b, c
+
+
+def test_finding_5_a_decoy_rule_repository_beside_the_tree_refuses(tools, tmp_path):
+    b, _c = _decoy_layout(tmp_path)
+    units = universe.enumerate_units(b)
+    assert "us-tn" in universe.import_prefixes(b, units)
+    with pytest.raises(
+        universe.UniverseError, match="could be read as a rule repository"
+    ):
+        universe.run_tree(tools, b, units)
+
+
+def test_finding_5_the_engine_reads_the_decoy_and_the_artifact_check_catches_it(
+    tools, tmp_path, monkeypatch
+):
+    b, _c = _decoy_layout(tmp_path)
+    units = universe.enumerate_units(b)
+    # Without the layout check, the pinned program engine does read the
+    # decoy; the origin check of every artifact refuses it.
+    monkeypatch.setattr(universe, "isolation_issues", lambda *a, **k: [])
+    with pytest.raises(
+        universe.UniverseError, match="from outside the tree: us-tn:policies/ext"
+    ):
+        universe.run_tree(tools, b, units)
+
+
+def test_isolation_ignores_names_that_no_import_can_reach(tmp_path):
+    b, _c = _trees(tmp_path, _base_files(), {})
+    (tmp_path / "rulespec-selector-123").mkdir()
+    units = universe.enumerate_units(b)
+    assert universe.isolation_issues(b, universe.import_prefixes(b, units)) == []
+    assert universe.isolation_issues(b, None) != []
+
+
+def test_isolation_refuses_a_crowded_parent(tmp_path):
+    b, _c = _trees(tmp_path, _base_files(), {})
+    (b.parent / "stray").mkdir()
+    assert any("holds more than" in i for i in universe.isolation_issues(b, set()))
+
+
+def test_isolation_refuses_an_ancestor_named_like_a_repository(tmp_path):
+    root = tmp_path / "rulespec-us-old"
+    b, _c = _trees(root, _base_files(), {})
+    assert any(
+        "named like a rule repository" in i for i in universe.isolation_issues(b, set())
+    )
+
+
+def test_failures_compare_the_full_diagnostic():
+    first = universe.UnitResult(False, "e", None, error_sha256="1" * 64)
+    second = universe.UnitResult(False, "e", None, error_sha256="2" * 64)
+    outcome = universe.compare_unit(
+        "us/x.yaml", "module", first, second, primary_target="us:p", declared=set()
+    )
+    assert outcome.status == "regression"
