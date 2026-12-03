@@ -482,7 +482,7 @@ def test_companion_case_that_passes_on_the_base_and_fails_refuses(
     assert before == {
         "file_error": None,
         "file_error_sha256": None,
-        "file_error_kind": None,
+        "file_error_stage": None,
         "cases": {"0:amount_of_1000": "pass"},
     }
     report = _validate_with_tests(tools, real_engine.root, b, c, {"demo_rate"})
@@ -2073,9 +2073,9 @@ def _oracle(before, after, declarations) -> bool:
         set(value) for kind, value in declarations if kind == "interface"
     ]
     allowed = set.intersection(*interface_lists) if interface_lists else set()
-    if changed - {"expr", "versions"} - allowed:
+    if changed - universe.DEFINITION_ENTRY_FIELDS - allowed:
         return False
-    if changed & {"expr", "versions"}:
+    if changed & universe.DEFINITION_ENTRY_FIELDS:
         dates = [value for kind, value in declarations if kind == "behaviour" and value]
         if not dates:
             return False
@@ -2463,10 +2463,11 @@ def test_r3_2_a_composer_that_is_not_executable_refuses(real_engine, tmp_path):
 @pytest.mark.parametrize(
     "status,kind,refused",
     [
-        ("pre-existing-failure", "compile", False),
+        ("pre-existing-failure", "atomic-compile", False),
+        ("pre-existing-failure", "composition", True),
         ("pre-existing-failure", "setup", True),
         ("pre-existing-failure", "run", True),
-        ("identical", "compile", True),
+        ("identical", "atomic-compile", True),
         ("identical", "setup", True),
     ],
 )
@@ -2477,7 +2478,7 @@ def test_r3_2_identical_errors_count_only_as_the_modules_own_compile_failure(
     same = {
         "file_error": "e",
         "file_error_sha256": "a" * 64,
-        "file_error_kind": kind,
+        "file_error_stage": kind,
         "cases": {},
     }
     _fake_tests(monkeypatch, {"base": same, "candidate": same})
@@ -2591,7 +2592,12 @@ def test_a_tree_path_too_long_for_the_executor_refuses(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(
     "before_kind,after_kind",
-    [("setup", "compile"), ("compile", "setup"), ("run", "compile")],
+    [
+        ("setup", "atomic-compile"),
+        ("atomic-compile", "setup"),
+        ("run", "atomic-compile"),
+        ("composition", "atomic-compile"),
+    ],
 )
 def test_r3_2_both_errors_must_be_compile_failures(
     monkeypatch, companion_trees, before_kind, after_kind
@@ -2602,7 +2608,7 @@ def test_r3_2_both_errors_must_be_compile_failures(
         return {
             "file_error": "e",
             "file_error_sha256": "a" * 64,
-            "file_error_kind": kind,
+            "file_error_stage": kind,
             "cases": {},
         }
 
@@ -2616,28 +2622,17 @@ def test_r3_2_both_errors_must_be_compile_failures(
 
 
 @pytest.mark.parametrize(
-    "outcome,kind",
+    "outcome",
     [
-        (
-            {"cases": 0, "compiled": 0, "failures": [{"case": None, "message": "x"}]},
-            "compile",
-        ),
-        (
-            {"cases": 1, "compiled": 1, "failures": [{"case": None, "message": "x"}]},
-            "run",
-        ),
-        (
-            {
-                "cases": 1,
-                "compiled": 1,
-                "failures": [{"case": "other", "message": "x"}],
-            },
-            "run",
-        ),
+        # The shape the executor returns for a compile failure: after the
+        # lane's own successful compile it is still a run-stage failure.
+        {"cases": 0, "compiled": 0, "failures": [{"case": None, "message": "x"}]},
+        {"cases": 1, "compiled": 1, "failures": [{"case": None, "message": "x"}]},
+        {"cases": 1, "compiled": 1, "failures": [{"case": "other", "message": "x"}]},
     ],
 )
-def test_r3_2_error_kinds_follow_where_the_executor_stopped(
-    real_engine, tmp_path, monkeypatch, outcome, kind
+def test_r4_2_counters_never_decide_the_stage(
+    real_engine, tmp_path, monkeypatch, outcome
 ):
     from axiom_encode import cli
 
@@ -2648,4 +2643,235 @@ def test_r3_2_error_kinds_follow_where_the_executor_stopped(
     result = universe.run_companion_tests(
         real_engine.root, b, "us/statutes/1/amount.yaml"
     )
-    assert result["file_error_kind"] == kind
+    assert result["file_error_stage"] == "run"
+
+
+# --- Review round 4 of #2424 ------------------------------------------------------
+
+UNIT_P = """\
+format: rulespec/v1
+module:
+  summary: A rounded amount in a currency the module defines.
+units:
+  - name: USD
+    kind: currency
+    minor_units: {minor}
+rules:
+  - name: p
+    kind: derived
+    entity: Person
+    dtype: Money
+    period: Year
+    unit: USD
+    rounding: floor
+    versions:
+      - effective_from: '2020-01-01'
+        formula: '1.99'
+"""
+UNIT_Q = """\
+format: rulespec/v1
+module:
+  summary: Reads p; names no unit.
+imports:
+  - us:statutes/1/rate
+rules:
+  - name: q
+    kind: derived
+    entity: Person
+    dtype: Decimal
+    period: Year
+    versions:
+      - effective_from: '2020-01-01'
+        formula: p
+"""
+
+
+def test_r4_1_a_unit_definition_change_is_a_behaviour_change_of_its_users(
+    tools, tmp_path
+):
+    # The reviewer's input: USD minor_units 2 -> 0 changes p and q from 1.99
+    # to 1; replacement_check sees only a module change of `units`.
+    files = {PRIMARY: UNIT_P.format(minor=2), "us/statutes/1/q.yaml": UNIT_Q}
+    b, c = _trees(tmp_path, files, {PRIMARY: UNIT_P.format(minor=0)})
+    units = universe.enumerate_units(b)
+    base = universe.run_tree(tools, b, units)
+    candidate = universe.run_tree(tools, c, units)
+    q_base = base["us/statutes/1/q.yaml"].artifact
+    q_entry = next(e for e in q_base["program"]["derived"] if e["name"] == "q")
+    assert q_entry.get("unit") is None  # q names no unit: only p's resolution changes
+    # No per-output declaration (a bare module change of `units`): refused.
+    report = universe.compare_trees(
+        base, candidate, units, primary=PRIMARY, declared={}
+    )
+    assert any(
+        r
+        == "us/statutes/1/q.yaml: primary entry us:statutes/1/rate#p changed undeclared"
+        for r in report["refusals"]
+    ), report["refusals"]
+    # An interface declaration naming the unit does not cover it either.
+    report = universe.compare_trees(
+        base,
+        candidate,
+        units,
+        primary=PRIMARY,
+        declared={"p": universe.Permission(fields=frozenset({"unit", "rounding"}))},
+    )
+    assert any("no behaviour change is declared" in r for r in report["refusals"])
+    # A behaviour declaration must cover every date the unit applies at: the
+    # program engine applies p's lone version at every date, so any declared
+    # date leaves a changed definition before it.
+    report = universe.compare_trees(
+        base,
+        candidate,
+        units,
+        primary=PRIMARY,
+        declared={"p": universe.Permission(definitions_from="2026-01-01")},
+    )
+    assert any(
+        "behaves differently before its declared effective date" in r
+        for r in report["refusals"]
+    ), report["refusals"]
+
+
+def test_r4_1_the_unit_definition_is_part_of_each_entry():
+    usd2 = {"name": "USD", "kind": "currency", "minor_units": 2}
+    usd0 = {"name": "USD", "kind": "currency", "minor_units": 0}
+    entry = {"id": "us:statutes/1/rate#p", "name": "p", "unit": "USD", "expr": {"v": 1}}
+    before, _o, _r = universe.split_entries(
+        _artifact([entry], units=[usd2]), "us:statutes/1/rate"
+    )
+    after, _o, _r = universe.split_entries(
+        _artifact([entry], units=[usd0]), "us:statutes/1/rate"
+    )
+    key = "derived:us:statutes/1/rate#p"
+    assert before[key][universe.EFFECTIVE_UNIT_FIELD] == [usd2]
+    assert universe._timeline(before[key]) != universe._timeline(after[key])
+
+
+X_IMPLICIT = """\
+format: rulespec/v1
+module:
+  kind: composition
+  summary: X as a composition module with an output.
+imports:
+  - us:statutes/9/xp
+rules:
+  - name: x_out
+    kind: derived
+    entity: Person
+    dtype: Decimal
+    period: Year
+    versions:
+      - effective_from: '2020-01-01'
+        formula: p
+"""
+X_IMPLICIT_PROGRAM = """\
+program: us/x-implicit
+period: '2026'
+outputs:
+  - x_out
+"""
+
+
+def test_r4_2_an_owner_the_resolver_cannot_find_is_a_composition_stage_refusal(
+    tools, real_engine, tmp_path
+):
+    # The reviewer's input: an implicit-scope program the pinned composer
+    # composes with X; the executor's owner resolver finds no owner on either
+    # tree. An identical setup failure is not a pre-existing compile failure.
+    files = _base_files(
+        **{
+            "us/statutes/9/xp.yaml": X_PARAMETER,
+            "us/statutes/9/x.yaml": X_IMPLICIT,
+            "us/statutes/9/x.test.yaml": X_COMPOSITION_TEST.replace(
+                "us:statutes/1/bridge#input.income: 100", "{}"
+            ),
+            "programs/us/x-implicit/fy-2026.yaml": X_IMPLICIT_PROGRAM,
+        }
+    )
+    b, c = _trees(tmp_path, files, {PRIMARY: RATE.format(value="0.25") + "# c\n"})
+    units = universe.enumerate_units(b)
+    base = universe.run_tree(tools, b, units)
+    assert base["programs/us/x-implicit/fy-2026.yaml"].ok  # the composer includes X
+    result = universe.run_companion_tests(
+        real_engine.root, b, "us/statutes/9/x.yaml", tools.composer
+    )
+    assert result["file_error_stage"] == "composition", result
+    report = _validate(tools, b, c, set())
+    assert _unit(report, "us/statutes/9/x.yaml")["status"] == "pre-existing-failure"
+    report = universe.check_companion_tests(
+        real_engine.root, b, c, report, composer=tools.composer
+    )
+    assert any(
+        r.startswith("us/statutes/9/x.yaml: companion test errors")
+        for r in report["refusals"]
+    ), report["refusals"]
+
+
+def test_r4_2_a_composer_timeout_is_a_composition_stage_refusal(
+    tools, real_engine, tmp_path, monkeypatch
+):
+    import subprocess as real_subprocess
+
+    from axiom_encode.harness import validator_pipeline
+
+    files = _base_files(
+        **{
+            "us/statutes/1/q.yaml": Q_INPUT,
+            "us/statutes/1/bridge.yaml": BRIDGE_PQ,
+            "us/statutes/9/xp.yaml": X_PARAMETER,
+            "us/statutes/9/x.yaml": X_COMPOSITION,
+            "us/statutes/9/x.test.yaml": X_COMPOSITION_TEST,
+            "programs/us/x/fy-2026.yaml": X_PROGRAM,
+        }
+    )
+    b, c = _trees(tmp_path, files, {PRIMARY: RATE.format(value="0.25") + "# c\n"})
+    report = _validate(tools, b, c, set())
+    composer = str(Path(tools.composer).resolve())
+    real_run = validator_pipeline.subprocess.run
+
+    def timing_out(command, *args, **kwargs):
+        if command and str(command[0]) == composer:
+            raise real_subprocess.TimeoutExpired(command, kwargs.get("timeout", 300))
+        return real_run(command, *args, **kwargs)
+
+    monkeypatch.setattr(validator_pipeline.subprocess, "run", timing_out)
+    result = universe.run_companion_tests(
+        real_engine.root, b, "us/statutes/9/x.yaml", tools.composer
+    )
+    assert result["file_error_stage"] == "composition", result
+    assert "timed out" in result["file_error"]
+    report = universe.check_companion_tests(
+        real_engine.root, b, c, report, composer=tools.composer
+    )
+    assert any(
+        r.startswith("us/statutes/9/x.yaml: companion test errors")
+        for r in report["refusals"]
+    ), report["refusals"]
+
+
+def test_r4_2_a_module_that_fails_to_compile_is_an_atomic_compile_stage(
+    tools, real_engine, tmp_path
+):
+    broken = AMOUNT.replace("us:statutes/1/rate", "us:statutes/1/missing")
+    files = _base_files(
+        **{
+            "us/statutes/1/amount.yaml": broken,
+            "us/statutes/1/amount.test.yaml": AMOUNT_TEST,
+        }
+    )
+    b, c = _trees(tmp_path, files, {PRIMARY: RATE.format(value="0.25") + "# c\n"})
+    result = universe.run_companion_tests(
+        real_engine.root, b, "us/statutes/1/amount.yaml", tools.composer
+    )
+    assert result["file_error_stage"] == "atomic-compile", result
+    report = _validate(tools, b, c, set())
+    assert (
+        _unit(report, "us/statutes/1/amount.yaml")["status"] == "pre-existing-failure"
+    )
+    report = universe.check_companion_tests(
+        real_engine.root, b, c, report, composer=tools.composer
+    )
+    assert not any(
+        r.startswith("us/statutes/1/amount.yaml") for r in report["refusals"]
+    )

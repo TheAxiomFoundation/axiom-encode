@@ -786,8 +786,21 @@ def split_entries(
     primary. Entries are keyed by their ``id``; a composed program's own rule
     has none and is keyed by its name under ``COMPOSITION_ORIGIN``; a
     malformed or duplicated key refuses.
+
+    Each entry is returned with its effective definition: the runtime
+    resolves an entry's ``unit`` against the program's unit table (the
+    engines' ``ProgramSpec::to_program`` turns a currency's ``minor_units``
+    into the precision of the entry's ``rounding``), so the unit definition
+    the entry names is part of the entry (``EFFECTIVE_UNIT_FIELD``). The
+    other program tables an entry resolves at runtime are relations and
+    other entries, which are compared on their own (the rest and the
+    entries).
     """
     program = artifact["program"]
+    unit_table: dict[object, list] = {}
+    for unit in program.get("units") or []:
+        if isinstance(unit, dict):
+            unit_table.setdefault(unit.get("name"), []).append(unit)
     primary: dict[str, Mapping] = {}
     other: dict[str, Mapping] = {}
     for kind in _ENTRY_KINDS:
@@ -810,6 +823,8 @@ def split_entries(
             bucket = primary if ident.partition("#")[0] == primary_target else other
             if key in primary or key in other:
                 raise UniverseError(f"compiled entry {ident} appears twice")
+            if isinstance(item, dict) and "unit" in item:
+                item = {**item, EFFECTIVE_UNIT_FIELD: unit_table.get(item["unit"])}
             bucket[key] = item
     primary_names = {key.partition("#")[2] for key in primary}
     rest = {key: value for key, value in artifact.items() if key != "engine_version"}
@@ -877,6 +892,8 @@ class Comparison:
 
 
 _DATE_FIELDS: Final = ("effective_from", "effective_to")
+# The resolved unit definition an entry names (see ``split_entries``).
+EFFECTIVE_UNIT_FIELD: Final = "<unit definition>"
 
 
 def _timeline(entry: Mapping) -> list[tuple[str | None, str | None, str]]:
@@ -887,9 +904,11 @@ def _timeline(entry: Mapping) -> list[tuple[str | None, str | None, str]]:
     compiles a single open-ended version that way). Adjacent segments with
     the same definition are merged.
     """
+    # Fields that apply at every date are part of every segment's definition.
+    everywhere = {key: entry.get(key) for key in ("rounding", EFFECTIVE_UNIT_FIELD)}
     versions = entry.get("versions")
     if not versions:
-        return [(None, None, _canonical(entry.get("expr")))]
+        return [(None, None, _canonical([entry.get("expr"), everywhere]))]
     ordered = sorted(
         (version for version in versions if isinstance(version, dict)),
         key=lambda version: str(version.get("effective_from") or ""),
@@ -903,7 +922,7 @@ def _timeline(entry: Mapping) -> list[tuple[str | None, str | None, str]]:
         if end is None and index + 1 < len(ordered):
             end = ordered[index + 1].get("effective_from")
         definition = _canonical(
-            {k: v for k, v in version.items() if k not in _DATE_FIELDS}
+            [{k: v for k, v in version.items() if k not in _DATE_FIELDS}, everywhere]
         )
         if segments and segments[-1][1] == start and segments[-1][2] == definition:
             segments[-1] = (segments[-1][0], end, definition)
@@ -924,7 +943,13 @@ def _before(
     return clipped
 
 
-DEFINITION_ENTRY_FIELDS: Final = frozenset({"expr", "versions"})
+# Fields of a compiled entry that decide its value: the definitions, the
+# rounding mode and the resolved unit definition (its precision). A change
+# of any of them is a behaviour change and needs a dated behaviour
+# declaration; rounding and unit apply at every date.
+DEFINITION_ENTRY_FIELDS: Final = frozenset(
+    {"expr", "versions", "rounding", EFFECTIVE_UNIT_FIELD}
+)
 
 
 @dataclass(frozen=True)
@@ -1023,15 +1048,15 @@ def permission_refusals(
     return refusals
 
 
-def _reader_strings(artifact: Mapping, primary: Mapping[str, Mapping]) -> set[str]:
+def _reader_strings(artifact: Mapping, primary_target: str) -> set[str]:
     """Every string of an artifact's program outside the primary's entries."""
     program = artifact.get("program") or {}
-    own = {id(entry) for entry in primary.values()}
     strings: set[str] = set()
     for key, value in program.items():
         if key in _ENTRY_KINDS and isinstance(value, list):
             for entry in value:
-                if id(entry) not in own:
+                ident = entry.get("id") if isinstance(entry, dict) else None
+                if str(ident).partition("#")[0] != primary_target:
                     strings.update(_all_strings(entry))
         else:
             strings.update(_all_strings(value))
@@ -1111,8 +1136,8 @@ def compare_unit(
     # and outside the derived metadata (evaluation order, input catalog,
     # provenance), so a reference from any structure counts, not only from
     # another entry's ``expr`` (relation predicates, units, ...).
-    readers = _reader_strings(base.artifact, b_primary) | _reader_strings(
-        candidate.artifact, c_primary
+    readers = _reader_strings(base.artifact, primary_target) | _reader_strings(
+        candidate.artifact, primary_target
     )
     for key in sorted(set(b_primary) | set(c_primary)):
         before, after = b_primary.get(key), c_primary.get(key)
@@ -1307,11 +1332,21 @@ def run_companion_tests(
     executor composes a composition module's companion through the bound
     composer, and a missing tool is a setup error, never a result.
 
-    ``file_error_kind`` says where a file-level error arose: ``compile``
-    (the executor's compile of the module failed before any case ran),
-    ``run`` (after the compile) or ``setup`` (the executor or the test file
-    raised). Only a ``compile`` error can stand for a module's own
-    pre-existing failure.
+    ``file_error_stage`` is the stage that failed, established by the code
+    path, never inferred from the executor's counters:
+
+    - ``atomic-compile``: the lane compiles a non-composition module itself,
+      exactly as the executor does (same engine, file, roots, environment),
+      before any case; its failure is the module's own compile failure, and
+      the executor then runs on that compiled artifact;
+    - ``composition``: a composition module's companion is composed and
+      compiled by the pipeline (owner resolution, composer, composed
+      compile); any failure there, a composer timeout or OS error included;
+    - ``run``: a file-level failure after the compile;
+    - ``setup``: the executor or the test file raised.
+
+    Only ``atomic-compile`` can stand for a module's own pre-existing
+    failure.
     """
     _require_enabled()
     import yaml
@@ -1343,11 +1378,11 @@ def run_companion_tests(
     with tempfile.TemporaryDirectory(prefix="xj-tests-") as temporary:
         work = Path(temporary).resolve()
 
-        def error(message: str, kind: str) -> dict:
+        def error(message: str, stage: str) -> dict:
             return {
                 "file_error": _normalize(message, tree, work),
                 "file_error_sha256": _digest_text(_labelled(message, tree, work)),
-                "file_error_kind": kind,
+                "file_error_stage": stage,
                 "cases": {},
             }
 
@@ -1365,19 +1400,56 @@ def run_companion_tests(
                 return {
                     "file_error": "companion test has duplicate case names",
                     "file_error_sha256": None,
-                    "file_error_kind": "run",
+                    "file_error_stage": "run",
                     "cases": {},
                 }
+            # The same file, decoded the same way, as the executor decides on.
+            program_file = cli._rulespec_program_for_test_file(test_file)
+            compile_file = cli._canonical_rulespec_compile_path(program_file, root)
+            payload = cli._safe_load_unique_keys(compile_file.read_text())
+            module_block = payload.get("module") if isinstance(payload, dict) else None
+            composition = (
+                isinstance(module_block, dict)
+                and module_block.get("kind") == "composition"
+            )
+            compiled_cache: dict = {}
+            binary = pipeline._axiom_rules_binary()
+            env = pipeline._rulespec_engine_env()
+            if not composition:
+                # The executor's own compile, run by the lane so that its
+                # failure is known to be the module's compile failure.
+                compiled_path = work / "module.json"
+                compiled = cli.run_rulespec_compile(
+                    binary=binary,
+                    program=compile_file,
+                    rulespec_roots=roots,
+                    output=compiled_path,
+                    cwd=(
+                        Path(validation_engine_checkout)
+                        if Path(validation_engine_checkout).exists()
+                        else None
+                    ),
+                    env=env,
+                )
+                if compiled.returncode != 0:
+                    return error(
+                        compiled.stderr.strip() or compiled.stdout.strip(),
+                        "atomic-compile",
+                    )
+                compiled_cache[program_file] = (
+                    compiled_path,
+                    json.loads(compiled_path.read_text()),
+                )
             with cli._rulespec_resolution_cache_scope():
                 result = cli._execute_rulespec_test_file(
                     test_file,
-                    binary=pipeline._axiom_rules_binary(),
+                    binary=binary,
                     pipeline=pipeline,
                     axiom_rules_path=Path(validation_engine_checkout),
-                    env=pipeline._rulespec_engine_env(),
+                    env=env,
                     rulespec_roots=roots,
                     tmp_path=work,
-                    compiled_cache={},
+                    compiled_cache=compiled_cache,
                     policy_repo_path=root,
                 )
         except (ValueError, OSError, RuntimeError, yaml.YAMLError) as exc:
@@ -1389,21 +1461,15 @@ def run_companion_tests(
         ]
         unknown = failed - set(names) - {None}
         if file_level or unknown:
-            compiled_nothing = (
-                not unknown
-                and result.get("compiled") == 0
-                and result.get("cases") == 0
-                and len(file_level) == len(failures) == 1
-            )
             return error(
                 "; ".join(file_level)
                 or f"failures name unknown cases {sorted(unknown)}",
-                "compile" if compiled_nothing else "run",
+                "composition" if composition and not compiled_cache else "run",
             )
     return {
         "file_error": None,
         "file_error_sha256": None,
-        "file_error_kind": None,
+        "file_error_stage": None,
         # Keyed by position and name: a case is the same case only when both
         # agree, so a reordered or renamed case never stands in for another.
         "cases": {
@@ -1517,7 +1583,8 @@ def check_companion_tests(
     - a test that errors on C refuses, unless the module itself fails to
       compile identically on both trees (status ``pre-existing-failure``)
       and the test errors identically on B, both times in the executor's
-      compile of the module (``file_error_kind == "compile"``). A setup
+      compile of the module (``file_error_stage == "atomic-compile"``,
+      established by the code path). A composition failure, a setup
       error (a missing tool, an exception of the executor, a malformed test
       file) on both trees is not evidence that the trees agree: it refuses;
     - a test that errors on B but runs on C refuses (newly compiling modules
@@ -1586,8 +1653,8 @@ def check_companion_tests(
             if (
                 unit["status"] == "pre-existing-failure"
                 and before is not None
-                and before.get("file_error_kind") == "compile"
-                and after.get("file_error_kind") == "compile"
+                and before.get("file_error_stage") == "atomic-compile"
+                and after.get("file_error_stage") == "atomic-compile"
                 and before["file_error_sha256"] is not None
                 and before["file_error_sha256"] == after["file_error_sha256"]
             ):

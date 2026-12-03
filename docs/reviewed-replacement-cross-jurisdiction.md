@@ -250,8 +250,18 @@ target is the primary.
   grants one capability, never "the whole entry": `added` lets the entry
   appear, `removed` lets it disappear, `type_changed` lets exactly its
   listed fields change, and a behaviour change lets the definitions
-  (`expr`, `versions`) change from its date, with the timeline before that
-  date equal. Declarations combine by intersection: a capability granted by
+  (`expr`, `versions`, `rounding` and the resolved unit definition) change
+  from its date, with the timeline before that date equal. Entries are
+  compared on their **effective definition**: the entry plus everything the
+  runtime resolves into it. Both engines' `ProgramSpec::to_program` resolve
+  an entry's `unit` against the program's unit table (a currency's
+  `minor_units` becomes the precision of the entry's `rounding`); the other
+  tables an entry resolves at runtime (relations, other entries) are
+  compared on their own. So a unit definition change (for example USD
+  `minor_units` 2 to 0) is a behaviour change of every entry that uses the
+  unit, applies at every date, and needs that entry's dated behaviour
+  declaration; a module-level `units` declaration does not cover it
+  (review round 4, finding 1). Declarations combine by intersection: a capability granted by
   one declaration keeps its own restriction, and the same capability
   declared twice keeps the stricter one (the later date, the common
   fields). So an interface declaration never cancels a behaviour date
@@ -269,9 +279,16 @@ target is the primary.
   second unit, which this lane does not admit.
 - **Tests.** A case that passes on B and fails on C refuses; for a module
   whose artifact changed, a test that cannot run on C refuses. A test that
-  errors identically on both trees is accepted only when the error is the
-  executor's compile of a module whose own compile fails identically on
-  both trees (status `pre-existing-failure`). A setup error (a missing
+  errors identically on both trees is accepted only when the failing stage
+  is the module's own atomic compile, established by the code path: the
+  lane compiles a non-composition module itself, exactly as the executor
+  does, before any case, and the module's status is `pre-existing-failure`.
+  A composition stage failure (owner resolution, a composer failure,
+  timeout or OS error, the composed compile), a run-stage failure and a
+  setup error refuse, also when identical (review round 4, finding 2). The
+  executor's own owner resolver is not trusted: it can disagree with the
+  pinned composer on implicit scopes, and its "no owner" is a composition
+  stage failure that refuses. A setup error (a missing
   tool, an executor exception, a malformed test file) on both trees is not
   evidence that the trees agree: it refuses (round 3, finding 2). For a module
   whose artifact is identical, any change of a case's outcome refuses
@@ -463,6 +480,8 @@ impossible here.
 | #2424 round 3, 1: escaped `extends` key | The scan decides on decoded keys and decoded strings, never on raw text. |
 | #2424 round 3, 2: composition companions never ran; identical setup errors were accepted | The composer is passed to the executor; identical test errors count only as the module's own compile failure. |
 | #2424 round 3, 3: a relation predicate read a changed interface | Readers are every string of the program outside the primary's entries. |
+| #2424 round 4, 1: a unit definition changed every user's value undeclared | Effective definitions: each entry carries the unit definition it names; rounding and unit are definitions that apply at every date. |
+| #2424 round 4, 2: composition setup failures counted as compile failures | The failing stage comes from the code path, not from counters; only the module's own atomic compile counts. |
 | #2424 round 2, 5: a read error lost its check id | Typed; a ratchet counts plain-string issue returns (none allowed in the replacement modules). |
 
 New attack surfaces and their closure:
