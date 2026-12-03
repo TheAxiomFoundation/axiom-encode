@@ -455,15 +455,12 @@ def _options(
     """``(level, ordinal, defect)`` readings of a block-start ``token``.
 
     Ordinary readings: the first child of the deepest open paragraph or the
-    next sibling of an open paragraph.  Printed defects cost 1 and are
-    considered only when no cheaper complete reading exists: a missing first
-    child (``(ii)`` with no ``(i)``), a repeated designation, and an
-    unprinted intermediate paragraph (level ``depth + 1``).  An unprinted
-    intermediate paragraph costs nothing when the token also has an ordinary
-    reading at another level: ``(h)`` then ``(i)`` is the letter (i) or the
-    Roman child of an omitted ``(h)(1)`` that printed no text of its own, and
-    the stored text cannot tell them apart, so both readings are always
-    enumerated (invariant I2).
+    next sibling of an open paragraph.  Printed defects cost 1: a missing
+    first child (``(ii)`` with no ``(i)``), a repeated designation, and an
+    unprinted intermediate paragraph (``(h)`` then ``(i)`` read as the Roman
+    child of an omitted ``(h)(1)``; level ``depth + 1``).  The outline keeps
+    every reading within one defect of the minimum, so each of these is
+    always weighed against the ordinary readings (invariant I2).
     """
 
     options: list[tuple[int, int, int]] = []
@@ -475,7 +472,7 @@ def _options(
         if ordinal is not None and ordinal == stack[level][0] + 1:
             options.append((level, ordinal, 0))
     if depth + 1 < _MAX_DEPTH and token == _FIRST_TOKEN[_LEVEL_KINDS[depth + 1]]:
-        options.append((depth + 1, 1, 0 if options else 1))
+        options.append((depth + 1, 1, 1))
     if allow_defects:
         if depth < _MAX_DEPTH and _ordinal(token, _LEVEL_KINDS[depth]) == 2:
             options.append((depth, 2, 1))

@@ -800,3 +800,13 @@ def test_trailing_note_introduced_by_a_colon_is_not_cut():
     )
 
     assert cfr_section_note_start(body) is None
+
+
+def test_designation_inside_a_quotation_is_never_a_paragraph():
+    body = "(a) The amendment reads as follows: “Text.\n\n(1) Quoted item.”\n\n(b) B."
+
+    with pytest.raises(CorpusSourceSliceError):
+        _slice(body, "a/1")
+    _true_or_refused(
+        body, "a", "(a) The amendment reads as follows: “Text.\n\n(1) Quoted item.”"
+    )
