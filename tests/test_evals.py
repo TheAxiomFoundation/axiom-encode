@@ -16468,7 +16468,11 @@ class TestEvalPrompt:
             in prompt
         )
         assert "never as arithmetic like `25 / 100`" in prompt
-        assert "source.corpus_citation_path` is sufficient" in prompt
+        assert "source.corpus_citation_path` is sufficient" not in prompt
+        assert "the sentence of that unit that states the" in prompt
+        assert "A citation path alone, or an `import` atom alone" in prompt
+        assert "write no floor or clamp" in prompt
+        assert "do not write the conditional" in prompt
         assert (
             "Do not respond with summaries, markdown prose, or file-write confirmations"
             in prompt

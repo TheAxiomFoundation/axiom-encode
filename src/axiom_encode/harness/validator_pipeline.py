@@ -239,6 +239,13 @@ from .source_completeness import (
     manual_outcome_exception_advice,
     source_states_stated_conversion_result,
 )
+from .source_statement_checks import (
+    SourceStatementTimeout,
+    bounded_report,
+    find_source_statement_issues,
+    partition_source_statement_issues,
+    source_statement_checks_refuse,
+)
 from .start_date_evidence import (
     StartDateEvidence,
     start_date_evidence_from_metadata,
@@ -41480,6 +41487,47 @@ class ValidatorPipeline:
             )
         )
         issues.extend(proof_issues)
+        # Stating-text checks (source_statement_checks): a finding of a check
+        # in "refuse" mode is a blocking CI issue; one in "report" mode is
+        # recorded only in `details["source_statement_report"]` and changes
+        # neither `passed`, `issues`, `error` nor the reviewer's input.
+        statement_report: list[dict[str, Any]] = []
+        statement_report_truncated: dict[str, int] = {}
+        statement_report_error: str | None = None
+        refused_statement_issues: list[Any] = []
+        # One check-timeout entry per rule whose work budget was spent.
+        statement_timeouts: list[str] = []
+        try:
+            refused_statement_issues, reported_statement_issues = (
+                partition_source_statement_issues(
+                    find_source_statement_issues(
+                        content,
+                        source_texts=proof_source_texts,
+                        timeouts=statement_timeouts,
+                    )
+                )
+            )
+            statement_report, statement_report_truncated = bounded_report(
+                [*reported_statement_issues, *statement_timeouts]
+            )
+        except SourceStatementTimeout as exc:
+            # A budget overrun is recorded, never a hang or a refusal.
+            refused_statement_issues = []
+            statement_report, statement_report_truncated = bounded_report(
+                [
+                    *partition_source_statement_issues(exc.issues)[1],
+                    *statement_timeouts,
+                    f"[source-statement:check-timeout] Module: {exc}.",
+                ]
+            )
+            statement_report_error = f"check-timeout: {exc}"[:400]
+        except Exception as exc:
+            if source_statement_checks_refuse():
+                raise
+            refused_statement_issues = []
+            statement_report, statement_report_truncated = [], {}
+            statement_report_error = f"{type(exc).__name__}: {exc}"[:400]
+        issues.extend(refused_statement_issues)
         issues.extend(find_structured_scale_parameter_issues(content))
         issues.extend(find_versioned_derived_formula_issues(content))
         issues.extend(find_local_dependency_temporal_coverage_issues(content))
@@ -41760,11 +41808,32 @@ class ValidatorPipeline:
                 duration_ms=duration,
                 error=issues[0] if issues else None,
                 raw_output=raw_output,
-                details=(
-                    {"manual_outcome_exception_advice": list(manual_advice)}
-                    if manual_advice
-                    else {}
-                ),
+                details={
+                    **(
+                        {"manual_outcome_exception_advice": list(manual_advice)}
+                        if manual_advice
+                        else {}
+                    ),
+                    **(
+                        {"source_statement_report": statement_report}
+                        if statement_report
+                        else {}
+                    ),
+                    **(
+                        {
+                            "source_statement_report_truncated": (
+                                statement_report_truncated
+                            )
+                        }
+                        if statement_report_truncated
+                        else {}
+                    ),
+                    **(
+                        {"source_statement_report_error": statement_report_error}
+                        if statement_report_error
+                        else {}
+                    ),
+                },
                 advisory_issues=advisory_issues,
             )
         finally:
