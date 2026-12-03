@@ -2587,3 +2587,65 @@ def test_a_tree_path_too_long_for_the_executor_refuses(tmp_path, monkeypatch):
         universe.validate_replacement(
             tools, b, c, primary=PRIMARY, declared={}, workers=1
         )
+
+
+@pytest.mark.parametrize(
+    "before_kind,after_kind",
+    [("setup", "compile"), ("compile", "setup"), ("run", "compile")],
+)
+def test_r3_2_both_errors_must_be_compile_failures(
+    monkeypatch, companion_trees, before_kind, after_kind
+):
+    b, c = companion_trees
+
+    def error(kind):
+        return {
+            "file_error": "e",
+            "file_error_sha256": "a" * 64,
+            "file_error_kind": kind,
+            "cases": {},
+        }
+
+    _fake_tests(
+        monkeypatch, {"base": error(before_kind), "candidate": error(after_kind)}
+    )
+    report = universe.check_companion_tests(
+        Path("/engine"), b, c, _report("pre-existing-failure"), composer=Path("/c")
+    )
+    assert report["refusals"]
+
+
+@pytest.mark.parametrize(
+    "outcome,kind",
+    [
+        (
+            {"cases": 0, "compiled": 0, "failures": [{"case": None, "message": "x"}]},
+            "compile",
+        ),
+        (
+            {"cases": 1, "compiled": 1, "failures": [{"case": None, "message": "x"}]},
+            "run",
+        ),
+        (
+            {
+                "cases": 1,
+                "compiled": 1,
+                "failures": [{"case": "other", "message": "x"}],
+            },
+            "run",
+        ),
+    ],
+)
+def test_r3_2_error_kinds_follow_where_the_executor_stopped(
+    real_engine, tmp_path, monkeypatch, outcome, kind
+):
+    from axiom_encode import cli
+
+    b, _c = _trees(
+        tmp_path, _base_files(**{"us/statutes/1/amount.test.yaml": AMOUNT_TEST}), {}
+    )
+    monkeypatch.setattr(cli, "_execute_rulespec_test_file", lambda *a, **k: outcome)
+    result = universe.run_companion_tests(
+        real_engine.root, b, "us/statutes/1/amount.yaml"
+    )
+    assert result["file_error_kind"] == kind
