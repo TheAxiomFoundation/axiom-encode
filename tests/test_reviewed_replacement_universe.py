@@ -466,7 +466,9 @@ AMOUNT_TEST = """\
 
 def _validate_with_tests(tools, engine_checkout, b, c, declared):
     report = _validate(tools, b, c, declared)
-    return universe.check_companion_tests(engine_checkout, b, c, report)
+    return universe.check_companion_tests(
+        engine_checkout, b, c, report, composer=tools.composer
+    )
 
 
 def test_companion_case_that_passes_on_the_base_and_fails_refuses(
@@ -480,6 +482,7 @@ def test_companion_case_that_passes_on_the_base_and_fails_refuses(
     assert before == {
         "file_error": None,
         "file_error_sha256": None,
+        "file_error_kind": None,
         "cases": {"0:amount_of_1000": "pass"},
     }
     report = _validate_with_tests(tools, real_engine.root, b, c, {"demo_rate"})
@@ -675,7 +678,7 @@ def _report(status):
 def _fake_tests(monkeypatch, outcomes):
     calls = []
 
-    def fake(checkout, tree, module):
+    def fake(checkout, tree, module, composer=None):
         label = "base" if "base" in str(tree) else "candidate"
         calls.append(label)
         return outcomes[label]
@@ -712,7 +715,9 @@ def test_stage_refuses_a_test_that_runs_on_b_and_errors_on_c(
             },
         },
     )
-    report = universe.check_companion_tests(Path("/engine"), b, c, _report("changed"))
+    report = universe.check_companion_tests(
+        Path("/engine"), b, c, composer=Path("/c"), report=_report("changed")
+    )
     assert report["refusals"] == [
         "us/statutes/1/amount.yaml: companion test errors: boom"
     ]
@@ -737,7 +742,9 @@ def test_stage_refuses_pass_to_fail_and_accepts_fail_to_fail(
             },
         },
     )
-    report = universe.check_companion_tests(Path("/engine"), b, c, _report("changed"))
+    report = universe.check_companion_tests(
+        Path("/engine"), b, c, composer=Path("/c"), report=_report("changed")
+    )
     assert report["refusals"] == [
         "us/statutes/1/amount.yaml: companion case x fails on C"
     ]
@@ -758,7 +765,7 @@ def test_stage_requires_every_case_of_a_newly_compiling_module(
         },
     )
     report = universe.check_companion_tests(
-        Path("/engine"), b, c, _report("newly-compiles")
+        Path("/engine"), b, c, _report("newly-compiles"), composer=Path("/c")
     )
     assert report["refusals"] == [
         "us/statutes/1/amount.yaml: companion case x fails on C"
@@ -775,7 +782,9 @@ _PASSING = {"file_error": None, "file_error_sha256": None, "cases": {"0:x": "pas
 def test_stage_runs_every_test_on_both_trees(monkeypatch, companion_trees, status):
     b, c = companion_trees
     calls = _fake_tests(monkeypatch, {"base": _PASSING, "candidate": _PASSING})
-    report = universe.check_companion_tests(Path("/engine"), b, c, _report(status))
+    report = universe.check_companion_tests(
+        Path("/engine"), b, c, composer=Path("/c"), report=_report(status)
+    )
     assert sorted(calls) == ["base", "candidate"]
     assert report["refusals"] == []
 
@@ -786,13 +795,17 @@ def test_stage_refuses_any_outcome_change_of_an_identical_module(
     b, c = companion_trees
     failing = dict(_PASSING, cases={"0:x": "fail"})
     _fake_tests(monkeypatch, {"base": failing, "candidate": _PASSING})
-    report = universe.check_companion_tests(Path("/engine"), b, c, _report("identical"))
+    report = universe.check_companion_tests(
+        Path("/engine"), b, c, composer=Path("/c"), report=_report("identical")
+    )
     assert report["refusals"] == [
         "us/statutes/1/amount.yaml: companion case x changed from fail to pass "
         "although the module's artifact is identical"
     ]
     # A changed module may improve: fail to pass is not a refusal there.
-    report = universe.check_companion_tests(Path("/engine"), b, c, _report("changed"))
+    report = universe.check_companion_tests(
+        Path("/engine"), b, c, composer=Path("/c"), report=_report("changed")
+    )
     assert report["refusals"] == []
 
 
@@ -800,7 +813,9 @@ def test_stage_refuses_a_companion_test_on_one_tree_only(monkeypatch, companion_
     b, c = companion_trees
     (c / "us" / "statutes" / "1" / "amount.test.yaml").unlink()
     calls = _fake_tests(monkeypatch, {})
-    report = universe.check_companion_tests(Path("/engine"), b, c, _report("identical"))
+    report = universe.check_companion_tests(
+        Path("/engine"), b, c, composer=Path("/c"), report=_report("identical")
+    )
     assert report["refusals"] == [
         "us/statutes/1/amount.yaml: its companion test exists on one tree only"
     ]
@@ -1175,7 +1190,9 @@ HIDDEN_TEST = """\
 
 def _validate_all(tools, real_engine, b, c, declared):
     report = _validate(tools, b, c, declared)
-    return universe.check_companion_tests(real_engine.root, b, c, report)
+    return universe.check_companion_tests(
+        real_engine.root, b, c, report, composer=tools.composer
+    )
 
 
 def test_finding_1_a_module_under_axiom_is_compiled_and_tested(
@@ -1800,7 +1817,9 @@ def test_trusted_inputs_generator_refuses_or_validates_without_a_decoy(
         report = universe.compare_trees(
             base, candidate, units, primary=PRIMARY, declared={}
         )
-        report = universe.check_companion_tests(real_engine.root, b, c, report)
+        report = universe.check_companion_tests(
+            real_engine.root, b, c, report, composer=tools.composer
+        )
         text = _artifacts_text(base) + _artifacts_text(candidate) + json.dumps(report)
         assert DECOY_MARKER not in text, (form, place)
         reader = _artifacts_text(
@@ -1951,7 +1970,9 @@ def test_r2_3_a_test_reading_an_input_through_a_bridge_is_run_and_refuses(
     b, c = _trees(tmp_path, files, {PRIMARY: P_WITH_INPUT})
     report = _validate(tools, b, c, {"demo_rate"})
     assert _unit(report, "us/statutes/9/x.yaml")["status"] == "identical"
-    report = universe.check_companion_tests(real_engine.root, b, c, report)
+    report = universe.check_companion_tests(
+        real_engine.root, b, c, report, composer=tools.composer
+    )
     tests = _unit(report, "us/statutes/9/x.yaml")["tests"]
     assert tests["base"]["cases"] == {"0:x_case": "pass"}, tests
     assert not report["passed"]
@@ -1973,10 +1994,15 @@ def test_r2_3_worker_processes_give_the_inline_outcomes(tools, real_engine, tmp_
     b, c = _trees(tmp_path, files, {PRIMARY: P_WITH_INPUT})
     report = _validate(tools, b, c, {"demo_rate"})
     inline = universe.check_companion_tests(
-        real_engine.root, b, c, json.loads(json.dumps(report))
+        real_engine.root, b, c, json.loads(json.dumps(report)), composer=tools.composer
     )
     pooled = universe.check_companion_tests(
-        real_engine.root, b, c, json.loads(json.dumps(report)), workers=2
+        real_engine.root,
+        b,
+        c,
+        json.loads(json.dumps(report)),
+        composer=tools.composer,
+        workers=2,
     )
     assert pooled == inline
     assert not pooled["passed"]
@@ -2322,3 +2348,242 @@ def test_labels_cover_the_path_mangled_into_file_names():
     assert universe._labelled(text, tree, work) == universe._labelled(
         other, Path("/x/c/rulespec-us"), work
     )
+
+
+# --- Review round 3 of #2424 ------------------------------------------------------
+#
+# General lesson: decide on the decoded structure, never on raw text; a setup
+# error on both trees is not evidence that the trees agree.
+
+
+def test_r3_1_an_escaped_extends_key_is_decoded_and_refused(tools, tmp_path):
+    targets = _place_decoys(tmp_path)
+    reference = f'"\\u0065xtends": {targets["cache"]}\n'
+    b, _c = _trees(tmp_path, _reader_files(reference), {})
+    units = universe.enumerate_units(b)
+    # The program engine decodes the key and reads the outside file.
+    results = universe.run_tree(tools, b, units)
+    assert DECOY_MARKER in _artifacts_text(results)
+    assert "us/statutes/1/reader.yaml: declares an extends key" in (
+        universe.reference_issues(b, units)
+    )
+
+
+def test_r3_1_escaped_import_prefixes_are_decoded_for_isolation(tmp_path):
+    files = _base_files(
+        **{
+            "us/statutes/1/reader.yaml": 'format: rulespec/v1\nimports:\n  - "\\u0075s-zz:statutes/1/x"\nrules: []\n'
+        }
+    )
+    b, _c = _trees(tmp_path, files, {})
+    assert "us-zz" in universe.import_prefixes(b, universe.enumerate_units(b))
+
+
+X_COMPOSITION = """\
+format: rulespec/v1
+module:
+  kind: composition
+  summary: X as a composition module.
+imports:
+  - us:statutes/9/xp
+rules: []
+"""
+X_PARAMETER = X_MODULE.replace("Independent of everything.", "X's parameter.")
+X_COMPOSITION_TEST = X_TEST.replace("us:statutes/9/x#p", "us:statutes/9/xp#p")
+X_PROGRAM = """\
+program: us/x
+period: '2026'
+outputs:
+  - p
+scope:
+  federal:
+    - statutes/9/x
+"""
+
+
+def test_r3_2_a_composition_companion_runs_with_the_composer_and_refuses(
+    tools, real_engine, tmp_path
+):
+    files = _base_files(
+        **{
+            "us/statutes/1/q.yaml": Q_INPUT,
+            "us/statutes/1/bridge.yaml": BRIDGE_PQ,
+            "us/statutes/9/xp.yaml": X_PARAMETER,
+            "us/statutes/9/x.yaml": X_COMPOSITION,
+            "us/statutes/9/x.test.yaml": X_COMPOSITION_TEST,
+            "programs/us/x/fy-2026.yaml": X_PROGRAM,
+        }
+    )
+    b, c = _trees(tmp_path, files, {PRIMARY: P_WITH_INPUT})
+    before = universe.run_companion_tests(
+        real_engine.root, b, "us/statutes/9/x.yaml", tools.composer
+    )
+    assert before["cases"] == {"0:x_case": "pass"}, before
+    validated = _validate(tools, b, c, {"demo_rate"})
+    report = universe.check_companion_tests(
+        real_engine.root,
+        b,
+        c,
+        json.loads(json.dumps(validated)),
+        composer=tools.composer,
+    )
+    assert any(
+        r.startswith("us/statutes/9/x.yaml: companion") for r in report["refusals"]
+    ), report["refusals"]
+    # Worker processes receive the composer too and give the same outcome.
+    pooled = universe.check_companion_tests(
+        real_engine.root,
+        b,
+        c,
+        json.loads(json.dumps(validated)),
+        composer=tools.composer,
+        workers=2,
+    )
+    assert pooled == report
+
+
+def test_r3_2_without_the_composer_the_stage_refuses(tmp_path):
+    report = {"refusals": [], "passed": True, "units": []}
+    with pytest.raises(universe.UniverseError, match="bound composer"):
+        universe.check_companion_tests(
+            Path("/engine"), tmp_path, tmp_path, report, composer=None
+        )
+
+
+def test_r3_2_a_composer_that_is_not_executable_refuses(real_engine, tmp_path):
+    b, _c = _trees(
+        tmp_path, _base_files(**{"us/statutes/1/amount.test.yaml": AMOUNT_TEST}), {}
+    )
+    with pytest.raises(universe.UniverseError, match="not an executable file"):
+        universe.run_companion_tests(
+            real_engine.root, b, "us/statutes/1/amount.yaml", tmp_path / "missing"
+        )
+
+
+@pytest.mark.parametrize(
+    "status,kind,refused",
+    [
+        ("pre-existing-failure", "compile", False),
+        ("pre-existing-failure", "setup", True),
+        ("pre-existing-failure", "run", True),
+        ("identical", "compile", True),
+        ("identical", "setup", True),
+    ],
+)
+def test_r3_2_identical_errors_count_only_as_the_modules_own_compile_failure(
+    monkeypatch, companion_trees, status, kind, refused
+):
+    b, c = companion_trees
+    same = {
+        "file_error": "e",
+        "file_error_sha256": "a" * 64,
+        "file_error_kind": kind,
+        "cases": {},
+    }
+    _fake_tests(monkeypatch, {"base": same, "candidate": same})
+    report = universe.check_companion_tests(
+        Path("/engine"), b, c, _report(status), composer=Path("/c")
+    )
+    assert bool(report["refusals"]) is refused
+
+
+RELATION_P = """\
+format: rulespec/v1
+module:
+  summary: The primary, a judgment.
+inputs:
+  - name: income
+    entity: Person
+    dtype: Money
+    period: Year
+    unit: USD
+rules:
+  - name: p
+    kind: derived
+    entity: {entity}
+    dtype: Judgment
+    period: Year
+    versions:
+      - effective_from: '2020-01-01'
+        formula: income > 100
+"""
+RELATION_Q = """\
+format: rulespec/v1
+module:
+  summary: Reads p only through a derived relation's predicate.
+imports:
+  - us:statutes/1/rate
+rules:
+  - name: member_of_household
+    kind: data_relation
+    data_relation:
+      arity: 2
+  - name: eligible
+    kind: derived_relation
+    derived_relation:
+      arity: 2
+      source_relation: member_of_household
+      entity: EligibleUnit
+      member_relation: eligible_members
+      slot_entities: [Person, Household]
+    versions:
+      - effective_from: '2020-01-01'
+        formula: member_of_household and p
+  - name: q
+    kind: derived
+    entity: EligibleUnit
+    dtype: Integer
+    period: Year
+    versions:
+      - effective_from: '2020-01-01'
+        formula: len(eligible_members)
+"""
+
+
+def test_r3_3_a_relation_predicate_reads_the_primary_interface(tools, tmp_path):
+    files = {
+        PRIMARY: RELATION_P.format(entity="Person"),
+        "us/statutes/1/q.yaml": RELATION_Q,
+    }
+    b, c = _trees(tmp_path, files, {PRIMARY: RELATION_P.format(entity="Household")})
+    units = universe.enumerate_units(b)
+    base = universe.run_tree(tools, b, units)
+    candidate = universe.run_tree(tools, c, units)
+    q_base = base["us/statutes/1/q.yaml"]
+    assert q_base.ok, q_base.error
+    # The only reference to p outside the primary is inside a relation.
+    q_entries = [
+        entry
+        for kind in ("derived", "parameters")
+        for entry in q_base.artifact["program"].get(kind) or []
+        if not str(entry.get("id", "")).startswith("us:statutes/1/rate#")
+    ]
+    assert "p" not in {
+        s for e in q_entries for s in universe._all_strings(e.get("expr"))
+    }
+    report = universe.compare_trees(
+        base,
+        candidate,
+        units,
+        primary=PRIMARY,
+        declared={"p": universe.Permission(fields=frozenset({"entity"}))},
+    )
+    assert any(
+        r.startswith("us/statutes/1/q.yaml: the interface of")
+        for r in report["refusals"]
+    ), report["refusals"]
+
+
+def test_a_tree_path_too_long_for_the_executor_refuses(tmp_path, monkeypatch):
+    long_module = "us/statutes/" + "a" * 200 + ".yaml"
+    b, c = _trees(tmp_path, _base_files(**{long_module: SHARED}), {})
+    monkeypatch.setattr(
+        universe, "run_tree", lambda *a, **k: pytest.fail("compiled before refusing")
+    )
+    tools = universe.Tools(
+        Path("/v"), Path("/p"), Path("/c"), validation_engine_checkout=Path("/e")
+    )
+    with pytest.raises(universe.UniverseError, match="too long for the test executor"):
+        universe.validate_replacement(
+            tools, b, c, primary=PRIMARY, declared={}, workers=1
+        )

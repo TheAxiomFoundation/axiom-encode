@@ -104,7 +104,10 @@ the raw materializer):
    that does not parse, or that duplicates a key at its top level (a test
    file: at any level), because serde_yaml (the engines) refuses a duplicate
    that PyYAML (composer, executor) silently resolves;
-4. an `extends` key in any YAML file;
+4. an `extends` key in any YAML file, at any depth, decided on the decoded
+   mapping keys (an escaped `"\u0065xtends"` decodes to `extends` in every
+   parser; review round 3, finding 1). Every rule of this list is decided
+   on the decoded structure, never on raw text;
 5. any reference that is not an exact canonical reference to a module unit
    of the tree: `<jurisdiction>:<path>[#fragment]`, no surrounding or inner
    whitespace or quotes, no empty, `.`, `..` or `~` segment, no `$`, `%`,
@@ -140,7 +143,10 @@ Runtime evidence, kept as a second line:
   (an absolute `extends` to a file in no `rulespec-*` directory yields
   entries without an `id`);
 - the test executor's authorized roots are exactly the tree (no dependency
-  roots), or the run refuses.
+  roots), or the run refuses;
+- the test executor gets the bound composer, so a composition module's
+  companion test is composed and executed; a missing or non-executable
+  composer refuses (round 3, finding 2).
 
 `tests/test_reviewed_replacement_universe.py`
 (`test_trusted_inputs_generator_refuses_or_validates_without_a_decoy`)
@@ -255,11 +261,19 @@ target is the primary.
   date", so adding a dated version changes the timeline before the declared
   date, and that refuses.
 - **Interface readers.** When a primary entry's interface (dtype, entity,
-  period, unit, `indexed_by`, semantics) changes, no entry outside the primary
-  in any artifact may reference that name. A reader that must change is a
+  period, unit, `indexed_by`, semantics) changes, no part of any artifact's
+  program outside the primary's own entries may reference that name: other
+  entries in full, relations (their derivation predicates), units and the
+  module block (round 3, finding 3: a relation predicate read the entity of
+  the primary). A reader that must change is a
   second unit, which this lane does not admit.
 - **Tests.** A case that passes on B and fails on C refuses; for a module
-  whose artifact changed, a test that cannot run on C refuses. For a module
+  whose artifact changed, a test that cannot run on C refuses. A test that
+  errors identically on both trees is accepted only when the error is the
+  executor's compile of a module whose own compile fails identically on
+  both trees (status `pre-existing-failure`). A setup error (a missing
+  tool, an executor exception, a malformed test file) on both trees is not
+  evidence that the trees agree: it refuses (round 3, finding 2). For a module
   whose artifact is identical, any change of a case's outcome refuses
   (also fail to pass): nothing in its compiled behaviour changed, so the
   difference comes from an input outside the declared changes. The
@@ -446,6 +460,9 @@ impossible here.
 | #2424 round 2, 2: absolute `extends` outside the tree | `extends` refused; every reference is an exact canonical reference to a module of the tree; entries without an `id` refuse unless they are composed rules. |
 | #2424 round 2, 3: a test reads an input through another module's imports | No selection: every companion test runs on both trees. |
 | #2424 round 2, 4: an interface declaration erased a behaviour date | `Permission` records combine by intersection; property-tested. |
+| #2424 round 3, 1: escaped `extends` key | The scan decides on decoded keys and decoded strings, never on raw text. |
+| #2424 round 3, 2: composition companions never ran; identical setup errors were accepted | The composer is passed to the executor; identical test errors count only as the module's own compile failure. |
+| #2424 round 3, 3: a relation predicate read a changed interface | Readers are every string of the program outside the primary's entries. |
 | #2424 round 2, 5: a read error lost its check id | Typed; a ratchet counts plain-string issue returns (none allowed in the replacement modules). |
 
 New attack surfaces and their closure:

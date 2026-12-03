@@ -185,7 +185,6 @@ def enumerate_units(tree: Path) -> Units:
 _SCOPE_FILTER_KEYS: Final = frozenset({"jurisdictions", "include", "exclude"})
 _REFERENCE_FRAGMENT = re.compile(r"[A-Za-z0-9_.-]+")
 _SEGMENT_FORBIDDEN = re.compile(r"[\s\\\"'#$%`*?<>|{}\[\]\x00-\x1f\x7f]")
-_EXTENDS_KEY = re.compile(r"(?m)(^|[\s{,])[\"']?extends[\"']?\s*:")
 _SHADOW_NAMES: Final = ("_axiom",)
 _SHADOW_PREFIX: Final = "rulespec-"
 
@@ -273,6 +272,25 @@ def _all_strings(node: object) -> Iterable[str]:
             yield from _all_strings(value)
 
 
+def _decoded_keys(node: object) -> set[object]:
+    """Every decoded mapping key of a parsed YAML value, at any depth."""
+    keys: set[object] = set()
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, dict):
+            for key, value in current.items():
+                try:
+                    keys.add(key)
+                except TypeError:
+                    keys.add(repr(key))
+                stack.append(key)
+                stack.append(value)
+        elif isinstance(current, list):
+            stack.extend(current)
+    return keys
+
+
 def reference_issues(tree: Path, units: Units) -> list[str]:
     """Why a tool could read a file of ``tree`` that is not a module unit.
 
@@ -344,7 +362,9 @@ def reference_issues(tree: Path, units: Units) -> list[str]:
             for top, key in duplicates:
                 if top or test_file:
                     problems.append(f"{relative}: duplicated key {key!r}")
-            if _EXTENDS_KEY.search(text):
+            # Decided on the decoded structure, never on raw text: an escaped
+            # key (``"\u0065xtends"``) decodes to ``extends`` in every parser.
+            if "extends" in _decoded_keys(payload):
                 problems.append(f"{relative}: declares an extends key")
             if test_file:
                 # The executor resolves every ``<prefix>:<path>#<name>``
@@ -437,6 +457,8 @@ def _clean_env(**extra: str) -> dict[str, str]:
 
 
 _MANGLED = re.compile(r"[^A-Za-z0-9_.-]+")
+# The usual limit on one file name (NAME_MAX), in bytes.
+_MAX_FILE_NAME: Final = 255
 
 
 def _labelled(text: str, tree: Path, work: Path) -> str:
@@ -595,6 +617,13 @@ def import_prefixes(tree: Path, units: "Units") -> set[str]:
     for path in (*units.modules, *units.programs):
         text = (tree / path).read_text(encoding="utf-8", errors="replace")
         prefixes.update(_PREFIX_TOKEN.findall(text))
+        # The decoded strings too: an escaped spelling hides from the text.
+        try:
+            decoded = _load_yaml_with_duplicates(text)[0]
+        except Exception:  # noqa: BLE001 - the reference scan refuses it
+            decoded = None
+        for value in _all_strings(decoded):
+            prefixes.update(_PREFIX_TOKEN.findall(value))
         prefixes.add(path.split("/", 1)[0])
     for spec in units.programs:
         try:
@@ -994,6 +1023,21 @@ def permission_refusals(
     return refusals
 
 
+def _reader_strings(artifact: Mapping, primary: Mapping[str, Mapping]) -> set[str]:
+    """Every string of an artifact's program outside the primary's entries."""
+    program = artifact.get("program") or {}
+    own = {id(entry) for entry in primary.values()}
+    strings: set[str] = set()
+    for key, value in program.items():
+        if key in _ENTRY_KINDS and isinstance(value, list):
+            for entry in value:
+                if id(entry) not in own:
+                    strings.update(_all_strings(entry))
+        else:
+            strings.update(_all_strings(value))
+    return strings
+
+
 def compare_unit(
     path: str,
     kind: str,
@@ -1063,9 +1107,13 @@ def compare_unit(
     for key in sorted(set(b_other) | set(c_other)):
         if _canonical(b_other.get(key)) != _canonical(c_other.get(key)):
             result.refusals.append(f"{path}: entry {key} outside the primary changed")
-    readers = {
-        text for entry in c_other.values() for text in _strings(entry.get("expr"))
-    } | {text for entry in b_other.values() for text in _strings(entry.get("expr"))}
+    # Readers: every string of the artifact outside the primary's own entries
+    # and outside the derived metadata (evaluation order, input catalog,
+    # provenance), so a reference from any structure counts, not only from
+    # another entry's ``expr`` (relation predicates, units, ...).
+    readers = _reader_strings(base.artifact, b_primary) | _reader_strings(
+        candidate.artifact, c_primary
+    )
     for key in sorted(set(b_primary) | set(c_primary)):
         before, after = b_primary.get(key), c_primary.get(key)
 
@@ -1242,7 +1290,10 @@ def _digest_text(text: str) -> str:
 
 
 def run_companion_tests(
-    validation_engine_checkout: Path, tree: Path, module: str
+    validation_engine_checkout: Path,
+    tree: Path,
+    module: str,
+    composer: Path | None = None,
 ) -> dict:
     """Per-case outcome of one module's companion test on one tree.
 
@@ -1252,7 +1303,15 @@ def run_companion_tests(
     "pass" | "fail"}}``. Diagnostics carry the tree and the executor's
     private directory as fixed labels, so the same failure reads the same on
     B and C. Refuses (raises) when the executor's authorized roots are not
-    exactly the tree.
+    exactly the tree, or when ``composer`` is not an executable file: the
+    executor composes a composition module's companion through the bound
+    composer, and a missing tool is a setup error, never a result.
+
+    ``file_error_kind`` says where a file-level error arose: ``compile``
+    (the executor's compile of the module failed before any case ran),
+    ``run`` (after the compile) or ``setup`` (the executor or the test file
+    raised). Only a ``compile`` error can stand for a module's own
+    pre-existing failure.
     """
     _require_enabled()
     import yaml
@@ -1263,11 +1322,16 @@ def run_companion_tests(
     tree = Path(tree).resolve()
     test_file = tree / _companion(module)
     root = tree / module.split("/", 1)[0]
+    if composer is not None:
+        resolved = Path(composer).resolve()
+        if not resolved.is_file() or not os.access(resolved, os.X_OK):
+            raise UniverseError(f"the composer {composer} is not an executable file")
     pipeline = ValidatorPipeline(
         policy_repo_path=root,
         axiom_rules_path=Path(validation_engine_checkout),
         local_corpus_release=None,
         enable_oracles=False,
+        axiom_compose_path=composer,
     )
     # Evidence that the executor resolves references only in this tree: its
     # authorized roots are exactly the tree (no dependency roots).
@@ -1279,10 +1343,11 @@ def run_companion_tests(
     with tempfile.TemporaryDirectory(prefix="xj-tests-") as temporary:
         work = Path(temporary).resolve()
 
-        def error(message: str) -> dict:
+        def error(message: str, kind: str) -> dict:
             return {
                 "file_error": _normalize(message, tree, work),
                 "file_error_sha256": _digest_text(_labelled(message, tree, work)),
+                "file_error_kind": kind,
                 "cases": {},
             }
 
@@ -1300,6 +1365,7 @@ def run_companion_tests(
                 return {
                     "file_error": "companion test has duplicate case names",
                     "file_error_sha256": None,
+                    "file_error_kind": "run",
                     "cases": {},
                 }
             with cli._rulespec_resolution_cache_scope():
@@ -1315,7 +1381,7 @@ def run_companion_tests(
                     policy_repo_path=root,
                 )
         except (ValueError, OSError, RuntimeError, yaml.YAMLError) as exc:
-            return error(str(exc))
+            return error(str(exc), "setup")
         failures = result.get("failures") or []
         failed = {item.get("case") for item in failures}
         file_level = [
@@ -1323,13 +1389,21 @@ def run_companion_tests(
         ]
         unknown = failed - set(names) - {None}
         if file_level or unknown:
+            compiled_nothing = (
+                not unknown
+                and result.get("compiled") == 0
+                and result.get("cases") == 0
+                and len(file_level) == len(failures) == 1
+            )
             return error(
                 "; ".join(file_level)
-                or f"failures name unknown cases {sorted(unknown)}"
+                or f"failures name unknown cases {sorted(unknown)}",
+                "compile" if compiled_nothing else "run",
             )
     return {
         "file_error": None,
         "file_error_sha256": None,
+        "file_error_kind": None,
         # Keyed by position and name: a case is the same case only when both
         # agree, so a reordered or renamed case never stands in for another.
         "cases": {
@@ -1358,13 +1432,21 @@ def _run_test_batch(payload: dict) -> list[dict]:
     global UNIVERSE_VALIDATION_ENABLED
     UNIVERSE_VALIDATION_ENABLED = payload.get("enabled") is True  # type: ignore[misc]
     return [
-        run_companion_tests(Path(payload["checkout"]), Path(tree), module)
+        run_companion_tests(
+            Path(payload["checkout"]),
+            Path(tree),
+            module,
+            Path(payload["composer"]) if payload.get("composer") else None,
+        )
         for tree, module in payload["jobs"]
     ]
 
 
 def _run_tests_in_workers(
-    checkout: Path, jobs: list[tuple[Path, str]], workers: int
+    checkout: Path,
+    jobs: list[tuple[Path, str]],
+    workers: int,
+    composer: Path | None,
 ) -> list[dict]:
     """Every job's result, in order, from batches in worker processes.
 
@@ -1384,6 +1466,7 @@ def _run_tests_in_workers(
             "enabled": enabled(),
             "package_root": package_root,
             "checkout": str(checkout),
+            "composer": None if composer is None else str(composer),
             "jobs": [[str(tree), module] for tree, module in batch],
         }
         try:
@@ -1418,6 +1501,7 @@ def check_companion_tests(
     candidate_tree: Path,
     report: dict,
     *,
+    composer: Path,
     workers: int = 1,
 ) -> dict:
     """Run every companion test of every module on both trees; add refusals.
@@ -1430,8 +1514,12 @@ def check_companion_tests(
     compiles), and the outcomes are compared case by case:
 
     - a companion test present on one tree only refuses;
-    - a test that errors on C refuses, unless the module's artifact is not
-      changed and the test errors identically on B (a pre-existing failure);
+    - a test that errors on C refuses, unless the module itself fails to
+      compile identically on both trees (status ``pre-existing-failure``)
+      and the test errors identically on B, both times in the executor's
+      compile of the module (``file_error_kind == "compile"``). A setup
+      error (a missing tool, an exception of the executor, a malformed test
+      file) on both trees is not evidence that the trees agree: it refuses;
     - a test that errors on B but runs on C refuses (newly compiling modules
       aside);
     - different case sets refuse;
@@ -1445,6 +1533,8 @@ def check_companion_tests(
     Duplicate case names refuse (``run_companion_tests``).
     """
     _require_enabled()
+    if composer is None:
+        raise UniverseError("companion tests need the bound composer")
     base_tree, candidate_tree = Path(base_tree), Path(candidate_tree)
     work = []
     for unit in report["units"]:
@@ -1473,11 +1563,13 @@ def check_companion_tests(
     ]
     if workers <= 1:
         results = [
-            run_companion_tests(validation_engine_checkout, tree, path)
+            run_companion_tests(validation_engine_checkout, tree, path, composer)
             for tree, path in jobs
         ]
     else:
-        results = _run_tests_in_workers(validation_engine_checkout, jobs, workers)
+        results = _run_tests_in_workers(
+            validation_engine_checkout, jobs, workers, composer
+        )
     by_job = dict(zip(jobs, results))
     outcomes = [
         (
@@ -1492,13 +1584,14 @@ def check_companion_tests(
         unit["tests"] = {"base": before, "candidate": after}
         if after["file_error"] is not None:
             if (
-                unit["status"] not in {"changed", "newly-compiles"}
+                unit["status"] == "pre-existing-failure"
                 and before is not None
-                and before["file_error"] is not None
+                and before.get("file_error_kind") == "compile"
+                and after.get("file_error_kind") == "compile"
                 and before["file_error_sha256"] is not None
                 and before["file_error_sha256"] == after["file_error_sha256"]
             ):
-                continue  # the same pre-existing test failure on both trees
+                continue  # the module's own pre-existing compile failure
             report["refusals"].append(
                 f"{path}: companion test errors: {after['file_error']}"
             )
@@ -1705,6 +1798,24 @@ def validate_replacement(
     if len(str(Path(base_tree).resolve())) != len(str(Path(candidate_tree).resolve())):
         raise UniverseError("the base and candidate trees have paths of unequal length")
     units = enumerate_units(base_tree)
+    # The test executor names each compiled artifact after the module's
+    # whole absolute path (``cli._safe_artifact_stem``); a name over the
+    # file-name limit fails the test on any tree for a reason that is not
+    # the module's. Refuse such a layout instead of reading it as a result.
+    for tree in (base_tree, candidate_tree):
+        longest = max(
+            (
+                len(_MANGLED.sub("_", str(Path(tree).resolve() / module))) + 5
+                for module in units.modules
+            ),
+            default=0,
+        )
+        if longest > _MAX_FILE_NAME:
+            raise UniverseError(
+                f"the tree path is too long for the test executor ({longest} > "
+                f"{_MAX_FILE_NAME} bytes in an artifact name); materialize it "
+                "in a shorter directory"
+            )
     if enumerate_units(candidate_tree) != units:
         raise UniverseError("the candidate tree has other units than the base tree")
     if primary not in units.modules:
@@ -1730,6 +1841,7 @@ def validate_replacement(
         base_tree,
         candidate_tree,
         report,
+        composer=tools.composer,
         workers=workers,
     )
     return recheck_determinism(tools, base_tree, candidate_tree, report)
