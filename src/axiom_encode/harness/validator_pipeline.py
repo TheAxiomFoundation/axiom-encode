@@ -201,7 +201,11 @@ from .dependency_stubs import (
 )
 from .encoding_db import EncodingDB, ReviewResult, ReviewResults
 from .eval_evidence import scrub_attestation_signing_keys
-from .importer_interface import ImporterInterface, run_importer_interface_check
+from .importer_interface import (
+    ImporterInterface,
+    RemovalRecord,
+    run_importer_interface_check,
+)
 from .policyengine_runtime import (
     PolicyEngineRuntime,
     PolicyEngineRuntimeError,
@@ -38263,6 +38267,7 @@ class ValidatorPipeline:
         axiom_rules_engine_ref: str | None = None,
         execution_overlay_origin: ExecutionOverlayOrigin | None = None,
         importer_interface: ImporterInterface | None = None,
+        importer_interface_record: RemovalRecord | None = None,
     ):
         self.policy_repo_path = Path(policy_repo_path)
         self.execution_overlay_origin = execution_overlay_origin
@@ -38306,6 +38311,13 @@ class ValidatorPipeline:
         # module (`importer_interface.py`); None when this is not a
         # replacement. Its findings are blocking only in "refuse" mode.
         self.importer_interface = importer_interface
+        if importer_interface_record is not None and not isinstance(
+            importer_interface_record, RemovalRecord
+        ):
+            raise TypeError("importer_interface_record must be a RemovalRecord")
+        # A reviewed removal record owned by the harness (never read from the
+        # candidate); it waives the removals and interface changes it names.
+        self.importer_interface_record = importer_interface_record
         self._validation_temporary_roots: list[Path] = []
         self.enable_oracles = enable_oracles
         self.oracle_validators = (
@@ -41503,7 +41515,9 @@ class ValidatorPipeline:
         # findings go only to `details["importer_interface_report"]`.
         refused_importer_issues, importer_interface_report = (
             run_importer_interface_check(
-                content, getattr(self, "importer_interface", None)
+                content,
+                getattr(self, "importer_interface", None),
+                record=getattr(self, "importer_interface_record", None),
             )
         )
         issues.extend(refused_importer_issues)

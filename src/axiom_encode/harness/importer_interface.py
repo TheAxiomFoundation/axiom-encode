@@ -14,16 +14,19 @@ This module does two deterministic things, with no model call:
    ``indexed_by`` and the other interface keys that
    :mod:`axiom_encode.replacement_check` compares), and who reads it; and the
    module inputs that a reader fills by name (a State rule or a program
-   transformation that defines the input's name). Readers are every module
-   whose import closure reaches the target (the engine merges the whole
-   closure, so a module that imports a composition module that imports the
-   target can read its names), every program spec whose scope holds the
-   target or such a module, and the other modules in those scopes.
+   transformation that defines the input's name). A reader is any module
+   that executes together with the target: a member of the import closure of
+   a module that loads the target (so importers, modules that reach it
+   through other modules, and siblings that a composition module imports
+   next to it), or a member of a program whose composed scope holds it; and
+   every program spec that reads a target name. A module that the scan
+   cannot decode makes the interface unavailable (it fails closed): a missed
+   reader is the serious error, an extra reader only keeps a name.
    :func:`render_importer_interface_text` writes it as the workspace file
    ``importer-interface.txt`` that the encoder reads.
 2. :func:`find_importer_interface_issues` checks a candidate against it. Each
    read name must exist in the candidate with the same interface, and each
-   filled input must still be read, unless a reviewed removal record (an
+   filled input must still be used in a rule body, unless a reviewed removal record (an
    ``axiom-encode/replacement-behavior-change/v1`` record from the harness,
    never from the candidate) declares the removal or the interface change.
 
@@ -213,8 +216,6 @@ class ImporterInterface:
     bound: tuple[BoundName, ...] = ()
     readers: tuple[str, ...] = ()
     unavailable: str | None = None
-    # Modules the scan could not read and that cannot import the target.
-    skipped: tuple[str, ...] = ()
 
     @property
     def empty(self) -> bool:
@@ -240,7 +241,6 @@ class ImporterInterface:
             ],
             "readers": list(self.readers),
             "unavailable": self.unavailable,
-            "skipped": list(self.skipped),
         }
 
 
@@ -248,87 +248,81 @@ class ImporterInterface:
 class _Scan:
     imports: dict[str, set[tuple[str, str, str | None]]] = field(default_factory=dict)
     rules: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
-    inputs: dict[str, set[str]] = field(default_factory=dict)
-    # Modules the scan cannot read: {path: (reason, raw text)}.
-    unreadable: dict[str, tuple[str, str]] = field(default_factory=dict)
+    # Modules the scan cannot read: {path: reason}. Any entry makes the
+    # interface unavailable: without a module's decoded imports the scan
+    # cannot decide whether it executes together with the target.
+    unreadable: dict[str, str] = field(default_factory=dict)
 
 
-def _input_names(payload: Any) -> set[str]:
-    """Declared input names, read leniently (only to exclude local names)."""
+def _scan_modules(repo: Path) -> _Scan:
+    """Decode every module of the tree; never decide anything from raw text."""
 
-    raw = payload.get("inputs") if isinstance(payload, dict) else None
-    if not isinstance(raw, list):
-        return set()
-    return {
-        item["name"]
-        for item in raw
-        if isinstance(item, dict) and isinstance(item.get("name"), str)
-    }
-
-
-def _scan_modules(repo: Path, skip: str) -> _Scan:
     scan = _Scan()
     for file in _rulespec_files(repo):
         relative = file.relative_to(repo).as_posix()
-        if relative == skip:
-            continue
         try:
             payload = _load_yaml(file, "module")
+            if not isinstance(payload, dict):
+                raise ReplacementCheckError(f"module is not a mapping: {relative}")
             jurisdiction = relative.split("/", 1)[0]
             imports = set(_import_targets(payload, jurisdiction, relative))
             rules = (
                 _module_rules(payload, relative)
-                if isinstance(payload, dict) and isinstance(payload.get("rules"), list)
+                if payload.get("rules") is not None
                 else {}
             )
         except ReplacementCheckError as exc:
-            text = file.read_bytes().decode("utf-8", errors="replace")
-            scan.unreadable[relative] = (str(exc), text)
+            scan.unreadable[relative] = str(exc)
             continue
         scan.imports[relative] = imports
         scan.rules[relative] = rules
-        scan.inputs[relative] = _input_names(payload)
     return scan
 
 
-def _relevant_unreadable(scan: _Scan, module_ids: set[tuple[str, str]]) -> list[str]:
-    """Unreadable modules whose text names the old module or a module that
-    reaches it. Any import entry of such a module names one of them, so a
-    module whose text names none of them cannot be a reader by import."""
+class _Graph:
+    """Import edges between the modules of the tree, by repo path."""
 
-    needles = {module for _owner, module in module_ids}
-    return sorted(
-        f"{path}: {reason}"
-        for path, (reason, text) in scan.unreadable.items()
-        if any(needle in text for needle in needles)
-    )
+    def __init__(self, scan: _Scan) -> None:
+        by_id = {_anchor(path): path for path in scan.imports}
+        self.edges: dict[str, set[str]] = {
+            path: {
+                by_id[(owner, module)]
+                for owner, module, _name in targets
+                if (owner, module) in by_id
+            }
+            for path, targets in scan.imports.items()
+        }
+        self.reverse: dict[str, set[str]] = {}
+        for path, targets in self.edges.items():
+            for imported in targets:
+                self.reverse.setdefault(imported, set()).add(path)
+        self._forward: dict[str, frozenset[str]] = {}
 
+    def forward(self, path: str) -> frozenset[str]:
+        """``path`` and every module its import closure loads."""
 
-def _reverse_closure(scan: _Scan, old_id: tuple[str, str]) -> dict[str, str | None]:
-    """Every module whose import closure reaches the old module.
+        if path not in self._forward:
+            seen = {path}
+            stack = [path]
+            while stack:
+                for imported in self.edges.get(stack.pop(), ()):
+                    if imported not in seen:
+                        seen.add(imported)
+                        stack.append(imported)
+            self._forward[path] = frozenset(seen)
+        return self._forward[path]
 
-    The value is the direct importer of the old module that the shortest
-    chain starts from, or None for a direct importer.
-    """
+    def reaching(self, path: str) -> set[str]:
+        """``path`` and every module whose import closure loads it."""
 
-    importers_of: dict[tuple[str, str], set[str]] = {}
-    for path, targets in scan.imports.items():
-        for owner, module, _name in targets:
-            importers_of.setdefault((owner, module), set()).add(path)
-    reached: dict[str, str | None] = {}
-    queue: deque[tuple[tuple[str, str], str | None]] = deque([(old_id, None)])
-    while queue:
-        current, start = queue.popleft()
-        for importer in sorted(importers_of.get(current, ())):
-            if importer in reached:
-                continue
-            reached[importer] = start
-            queue.append((_anchor(importer), start or importer))
-    return reached
-
-
-def _label(path: str, via: str | None) -> str:
-    return path if via is None else f"{path} (via {via})"
+        seen = {path}
+        queue = deque([path])
+        while queue:
+            for importer in self.reverse.get(queue.popleft(), ()):
+                if importer not in seen:
+                    seen.add(importer)
+                    queue.append(importer)
+        return seen
 
 
 def build_importer_interface(repo: Path, old_path: str) -> ImporterInterface:
@@ -365,6 +359,20 @@ def build_importer_interface(repo: Path, old_path: str) -> ImporterInterface:
 
 
 def _build(repo: Path, old_path: str, target: str) -> ImporterInterface:
+    """Readers are the modules that execute together with the target.
+
+    The engine merges a module's whole import closure, and the composer
+    merges every scoped module of a program with its closure. So every
+    module in such a merged set that also holds the target (an execution
+    group) can read the target's names: the importers, the modules that
+    reach it through other modules, the siblings that a composition module
+    imports next to it, and every module a program composes with it. A
+    module that references a target name and does not define that name as
+    a rule of its own is a reader; a declared input of the same name does
+    not hide the export, because the engine binds imports before inputs.
+    Too many readers only keep a name; too few let a reader break.
+    """
+
     tree = _Tree(repo)
     old_file = tree.file(old_path)
     if old_file is None:
@@ -377,38 +385,24 @@ def _build(repo: Path, old_path: str, target: str) -> ImporterInterface:
     old_free = _formula_identifiers(old_rules) - old_names
     old_id = _anchor(old_path)
 
-    scan = _scan_modules(repo, old_path)
-    closure = _reverse_closure(scan, old_id)
-    relevant = _relevant_unreadable(
-        scan, {old_id, *(_anchor(path) for path in closure)}
-    )
-    if relevant:
-        raise ReplacementCheckError(
-            "a module that may read the replaced module cannot be read: "
-            + "; ".join(relevant[:3])
+    scan = _scan_modules(repo)
+    if scan.unreadable:
+        listed = "; ".join(
+            f"{path}: {reason}" for path, reason in sorted(scan.unreadable.items())[:3]
         )
-    readers: dict[str, set[str]] = {}
-    binders: dict[str, set[str]] = {}
+        raise ReplacementCheckError(
+            f"{len(scan.unreadable)} module(s) of the tree cannot be read, so the "
+            f"readers of the replaced module cannot be decided: {listed}"
+        )
+    graph = _Graph(scan)
+    reaching = graph.reaching(old_path)
 
-    def local_names(path: str) -> set[str]:
-        return set(scan.rules.get(path, {})) | scan.inputs.get(path, set())
-
-    def read_by_module(path: str, label: str) -> None:
-        rules = scan.rules.get(path, {})
-        for name in (_formula_identifiers(rules) - local_names(path)) & old_names:
-            readers.setdefault(name, set()).add(label)
-        for name in set(rules) & old_inputs:
-            binders.setdefault(name, set()).add(label)
-
-    for path in sorted(closure):
-        label = _label(path, closure[path])
-        for owner, module, name in scan.imports[path]:
-            if (owner, module) == old_id and name is not None and name in old_names:
-                readers.setdefault(name, set()).add(label)
-        read_by_module(path, label)
-
-    reaching = {old_path, *closure}
-    co_scoped: dict[str, set[str]] = {}
+    # Execution groups that hold the target: {root (module or program): members}.
+    groups: dict[str, frozenset[str]] = {
+        path: graph.forward(path) for path in sorted(reaching)
+    }
+    program_reads: dict[str, set[str]] = {}
+    program_binds: dict[str, set[str]] = {}
     programs_root = repo / "programs"
     program_files = (
         sorted(programs_root.rglob("*.yaml")) if programs_root.is_dir() else []
@@ -420,28 +414,61 @@ def _build(repo: Path, old_path: str, target: str) -> ImporterInterface:
             raise ReplacementCheckError(f"program spec is not a mapping: {relative}")
         _check_program_shape(program, relative)
         scope = _program_scope_paths(program, spec, repo)
-        if not reaching.intersection(scope):
-            continue
-        for name in _program_read_names(program) & old_names:
-            readers.setdefault(name, set()).add(relative)
-        for name in _program_defined_names(program) & old_free:
-            binders.setdefault(name, set()).add(relative)
         for member in scope:
-            if member == old_path or member in closure:
-                continue
             if member not in scan.rules:
-                if tree.file(member) is None:
-                    raise ReplacementCheckError(
-                        f"{relative} scopes {member}, which is not a file in the repo"
-                    )
-                continue
-            co_scoped.setdefault(member, set()).add(relative)
-    # A module that a program composes with the target reads it by name; one
-    # label per module, however many programs compose it.
-    for member, programs in sorted(co_scoped.items()):
-        first, *rest = sorted(programs)
-        more = f" and {len(rest)} more" if rest else ""
-        read_by_module(member, f"{member} (co-scoped in {first}{more})")
+                raise ReplacementCheckError(
+                    f"{relative} scopes {member}, which is not a module of the tree"
+                )
+        members: set[str] = set()
+        for member in scope:
+            members |= graph.forward(member)
+        if old_path not in members:
+            continue
+        groups[relative] = frozenset(members)
+        program_reads[relative] = _program_read_names(program) & old_names
+        program_binds[relative] = _program_defined_names(program) & old_free
+
+    readers: dict[str, set[str]] = {}
+    binders: dict[str, set[str]] = {}
+    direct = {
+        path
+        for path, targets in scan.imports.items()
+        if any((owner, module) == old_id for owner, module, _name in targets)
+    }
+    # Each member is labelled by how it executes with the target: a direct
+    # importer, through its own imports, or in the first group (modules
+    # before programs) that merges it with the target.
+    member_root: dict[str, str] = {}
+    for group_root, members in sorted(
+        groups.items(), key=lambda item: (item[0] in program_reads, item[0])
+    ):
+        for member in sorted(members):
+            if member != old_path:
+                member_root.setdefault(member, group_root)
+    for member, group_root in sorted(member_root.items()):
+        if member in direct:
+            label = member
+        elif member in reaching:
+            label = f"{member} (imports the target through other modules)"
+        else:
+            label = f"{member} (runs with the target in {group_root})"
+        rules = scan.rules[member]
+        read = (_formula_identifiers(rules) - set(rules)) & old_names
+        read |= {
+            name
+            for owner, module, name in scan.imports[member]
+            if (owner, module) == old_id and name in old_names
+        }
+        for name in read:
+            readers.setdefault(name, set()).add(label)
+        for name in set(rules) & old_inputs:
+            binders.setdefault(name, set()).add(label)
+    for program, names in program_reads.items():
+        for name in names:
+            readers.setdefault(name, set()).add(program)
+    for program, names in program_binds.items():
+        for name in names:
+            binders.setdefault(name, set()).add(program)
 
     names = tuple(
         ImportedName(
@@ -461,8 +488,7 @@ def _build(repo: Path, old_path: str, target: str) -> ImporterInterface:
         sha256=hashlib.sha256(raw).hexdigest(),
         names=names,
         bound=bound,
-        readers=tuple(sorted(closure)),
-        skipped=tuple(sorted(scan.unreadable)),
+        readers=tuple(sorted(member_root)),
     )
 
 
@@ -601,7 +627,7 @@ def find_importer_interface_issues(
     parsed = _candidate(content)
     if parsed is None:
         return []
-    rules, inputs = parsed
+    rules, _inputs = parsed
     record = record or RemovalRecord()
     issues: list[ValidationIssue] = []
     for item in interface.names:
@@ -643,7 +669,9 @@ def find_importer_interface_issues(
                 found=_interface_text(actual),
             )
         )
-    read_names = _formula_identifiers(rules) | inputs
+    # Consumed in a formula, condition or other rule body; a declaration
+    # alone does not keep the filled value in effect.
+    read_names = _formula_identifiers(rules)
     for item in interface.bound:
         if item.name in read_names or item.name in record.removed:
             continue
@@ -651,7 +679,7 @@ def find_importer_interface_issues(
             ValidationIssue(
                 f"[importer-interface] `{item.name}` is filled by "
                 f"{len(item.binders)} reader(s) ({_shown(item.binders)}) and the "
-                "candidate no longer reads it.",
+                "candidate no longer uses it in any rule (a declaration alone does not count).",
                 check=CHECK_BINDING_DROPPED,
                 subject=IssueSubject(module=subject_module, rule=item.name),
                 expected="read",

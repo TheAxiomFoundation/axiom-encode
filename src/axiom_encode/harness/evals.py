@@ -213,6 +213,9 @@ from .importer_interface import (
     importer_interface_mode,
     render_importer_interface_text,
 )
+from .importer_interface import (
+    RemovalRecord as ImporterInterfaceRemovalRecord,
+)
 from .observability import emit_eval_result, extract_reasoning_output_tokens
 from .policyengine_runtime import (
     POLICYENGINE_RUNTIME_PIN_PATH,
@@ -10415,6 +10418,7 @@ def _eval_validator_pipeline(
     replacement_overlay_scope: bool = False,
     axiom_rules_engine_ref: str | None = None,
     importer_interface: ImporterInterface | None = None,
+    importer_interface_record: ImporterInterfaceRemovalRecord | None = None,
 ) -> ValidatorPipeline:
     """Build the one validation pipeline used to evaluate and to repair."""
 
@@ -10463,6 +10467,11 @@ def _eval_validator_pipeline(
         **(
             {"importer_interface": importer_interface}
             if importer_interface is not None
+            else {}
+        ),
+        **(
+            {"importer_interface_record": importer_interface_record}
+            if importer_interface_record is not None
             else {}
         ),
     )
@@ -14061,6 +14070,9 @@ import or re-export that exact canonical concept instead of duplicating it local
         existing_target_valid_input_section = (
             _format_existing_target_valid_input_guidance(rulespec_context_files)
         )
+        existing_target_compatibility_line = _existing_target_compatibility_line(
+            workspace.importer_interface_text
+        )
         context_section = f"""
 Context mode: `{mode}`.
 Context files are precedent and dependency context, not independent legal authority for new values:
@@ -14099,7 +14111,7 @@ Import and context rules:
   import target must use exactly `us:statutes/26/24/h#some_output`, not
   `statutes/26/24/h#some_output`.
 - In formulas, reference imported exports by their bare local rule name after adding an `imports:` entry; never write an absolute `us:...#rule_name` reference inside a formula.
-- Treat copied current target files as context, not as general backward compatibility contracts. You may drop, rename, rebuild, or defer existing executable rules, tests, imports, and local factual inputs when the source text, schema, canonical imports, or validation guardrails require a cleaner encoding, except for surfaces explicitly listed above under `Exact-oracle replacement contract`.
+{existing_target_compatibility_line}
 - An exact-oracle replacement contract is a narrow registry-owned exception: preserve its valid mapped names/public shapes and the listed valid explicit inputs while repairing their implementation. Prefix/fallback mappings and invalid legacy inputs create no preservation contract.
 - Never preserve, rename, or recreate a legacy local input if it conflicts with the current no-placeholder, no-bare-friendly-name, filing-status, temporal, import, or source-grounding rules. If an existing output cannot be represented faithfully without such a local input, defer that executable surface or leave it out of executable formulas.
 - When source text cites a section or subsection and a copied context file for
@@ -16400,6 +16412,34 @@ Existing target executable surfaces:
 """.format(
         required_section=required_section,
         advisory_section=advisory_section,
+    )
+
+
+_EXISTING_TARGET_COMPATIBILITY_LINE = (
+    "- Treat copied current target files as context, not as general backward "
+    "compatibility contracts. You may drop, rename, rebuild, or defer existing "
+    "executable rules, tests, imports, and local factual inputs when the source "
+    "text, schema, canonical imports, or validation guardrails require a cleaner "
+    "encoding, except for surfaces explicitly listed above under "
+    "`Exact-oracle replacement contract`."
+)
+
+
+def _existing_target_compatibility_line(importer_interface_text: str | None) -> str:
+    """The compatibility bullet; it names the importer interface when one exists.
+
+    Without an importer interface the bullet is byte-identical to the one
+    before the interface existed.
+    """
+
+    if not importer_interface_text:
+        return _EXISTING_TARGET_COMPATIBILITY_LINE
+    return (
+        _EXISTING_TARGET_COMPATIBILITY_LINE.removesuffix(".")
+        + f" and the names listed in `{IMPORTER_INTERFACE_FILE_NAME}` under "
+        "`Importer interface`. Keep each of those names with its listed "
+        "interface when the source text states it; when the source text does "
+        "not state one, leave it out and do not invent a rule for it."
     )
 
 

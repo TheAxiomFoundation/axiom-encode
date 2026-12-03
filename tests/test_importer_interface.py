@@ -177,7 +177,7 @@ def test_interface_lists_read_names_with_direct_and_transitive_readers(tmp_path)
     )
     # The State module reads extra_amount only through the composition module.
     assert names["extra_amount"].readers == (
-        "us-zz/policies/state.yaml (via us/policies/agency/composition.yaml)",
+        "us-zz/policies/state.yaml (imports the target through other modules)",
     )
     assert json.loads(names["base_amount"].interface) == {
         "dtype": "Money",
@@ -189,7 +189,7 @@ def test_interface_lists_read_names_with_direct_and_transitive_readers(tmp_path)
     assert [(item.name, item.binders) for item in interface.bound] == [
         (
             "filled_flag",
-            ("us-zz/policies/state.yaml (via us/policies/agency/composition.yaml)",),
+            ("us-zz/policies/state.yaml (imports the target through other modules)",),
         )
     ]
     assert interface.readers == (
@@ -379,7 +379,8 @@ def test_unreadable_module_that_names_the_target_makes_it_unavailable(tmp_path):
     assert render_importer_interface_text(interface) == ""
 
 
-def test_unreadable_unrelated_module_is_skipped(tmp_path):
+def test_any_unreadable_module_makes_the_interface_unavailable(tmp_path):
+    # Review r1 finding 3: membership is decided on decoded structure only.
     repo = _tree(tmp_path)
     _write(
         repo,
@@ -387,9 +388,9 @@ def test_unreadable_unrelated_module_is_skipped(tmp_path):
         "format: rulespec/v1\nrules:\n  - name: a\n  - name: a\n",
     )
     interface = build_importer_interface(repo, OLD)
-    assert interface.unavailable is None
-    assert interface.skipped == ("us-zz/policies/broken.yaml",)
-    assert {item.name for item in interface.names} == {"base_amount", "extra_amount"}
+    assert interface.unavailable is not None
+    assert "us-zz/policies/broken.yaml" in interface.unavailable
+    assert interface.names == ()
 
 
 def test_program_with_unknown_key_makes_it_unavailable(tmp_path):
@@ -612,7 +613,7 @@ rules: []
 """
 
 
-def _ci_result(tmp_path, monkeypatch, interface):
+def _ci_result(tmp_path, monkeypatch, interface, record=None):
     import subprocess
 
     from axiom_encode.harness import validator_pipeline
@@ -628,6 +629,7 @@ def _ci_result(tmp_path, monkeypatch, interface):
         enable_oracles=False,
         enforce_repository_layout=False,
         importer_interface=interface,
+        importer_interface_record=record,
     )
     rules_file = policy_repo / "policies/guidance/candidate.yaml"
     rules_file.parent.mkdir(parents=True, exist_ok=True)
@@ -726,7 +728,364 @@ scope:
     interface = build_importer_interface(repo, OLD)
     readers = {item.name: item.readers for item in interface.names}
     assert (
-        "us/regulations/coscoped.yaml (co-scoped in programs/us-aa/benefit.yaml "
-        "and 1 more)"
+        "us/regulations/coscoped.yaml (runs with the target in "
+        "programs/us-aa/benefit.yaml)"
     ) in readers["extra_amount"]
     assert len(readers["extra_amount"]) == 2
+
+
+# --- Review r1 regressions --------------------------------------------------
+
+READER_RULE = """\
+rules:
+  - name: total
+    kind: derived
+    entity: Household
+    dtype: Money
+    period: Month
+    versions:
+      - effective_from: '2025-10-01'
+        formula: base_amount + 1
+"""
+
+
+def _renamed_base():
+    return OLD_MODULE.replace("name: base_amount", "name: renamed_amount")
+
+
+def _refuse(monkeypatch, interface, candidate, record=None):
+    monkeypatch.setattr(ii, "IMPORTER_INTERFACE_MODE", "refuse")
+    blocking, _report = run_importer_interface_check(
+        candidate, interface, record=record
+    )
+    return [(issue.check, issue.subject.rule) for issue in blocking]
+
+
+def _bare_tree(tmp_path: Path) -> Path:
+    repo = tmp_path / "rulespec-us"
+    _write(repo, OLD, OLD_MODULE)
+    return repo
+
+
+def test_r1_declared_input_does_not_hide_a_reader(tmp_path, monkeypatch):
+    repo = _bare_tree(tmp_path)
+    _write(
+        repo,
+        "us-zz/policies/reader.yaml",
+        "format: rulespec/v1\nimports:\n  - us:policies/agency/table\n"
+        "inputs:\n  - name: base_amount\n    dtype: Money\n    entity: Household\n"
+        "    period: Month\n" + READER_RULE,
+    )
+    interface = build_importer_interface(repo, OLD)
+    assert [item.name for item in interface.names] == ["base_amount"]
+    assert _refuse(monkeypatch, interface, _renamed_base()) == [
+        ("importer-interface/name-removed", "base_amount")
+    ]
+
+
+def test_r1_sibling_imported_next_to_the_target_is_a_reader(tmp_path, monkeypatch):
+    repo = _bare_tree(tmp_path)
+    _write(repo, "us/regulations/reader.yaml", "format: rulespec/v1\n" + READER_RULE)
+    _write(
+        repo,
+        "us/regulations/composition.yaml",
+        "format: rulespec/v1\nimports:\n  - us:policies/agency/table\n"
+        "  - us:regulations/reader\nrules: []\n",
+    )
+    interface = build_importer_interface(repo, OLD)
+    readers = {item.name: item.readers for item in interface.names}
+    assert readers["base_amount"] == (
+        "us/regulations/reader.yaml (runs with the target in "
+        "us/regulations/composition.yaml)",
+    )
+    assert _refuse(monkeypatch, interface, _renamed_base()) == [
+        ("importer-interface/name-removed", "base_amount")
+    ]
+
+
+def test_r1_program_scoping_target_and_composition_reaches_its_imports(
+    tmp_path, monkeypatch
+):
+    repo = _bare_tree(tmp_path)
+    _write(repo, "us/regulations/reader.yaml", "format: rulespec/v1\n" + READER_RULE)
+    _write(
+        repo,
+        "us/regulations/composition.yaml",
+        "format: rulespec/v1\nimports:\n  - us:regulations/reader\nrules: []\n",
+    )
+    _write(
+        repo,
+        "programs/us-zz/p.yaml",
+        "program: us-zz/p\nscope:\n  federal:\n    - policies/agency/table\n"
+        "    - regulations/composition\n",
+    )
+    interface = build_importer_interface(repo, OLD)
+    readers = {item.name: item.readers for item in interface.names}
+    assert readers["base_amount"] == (
+        "us/regulations/reader.yaml (runs with the target in programs/us-zz/p.yaml)",
+    )
+    assert _refuse(monkeypatch, interface, _renamed_base()) == [
+        ("importer-interface/name-removed", "base_amount")
+    ]
+
+
+def test_r1_module_in_no_group_with_the_target_is_not_a_reader(tmp_path):
+    repo = _bare_tree(tmp_path)
+    _write(repo, "us/regulations/reader.yaml", "format: rulespec/v1\n" + READER_RULE)
+    assert build_importer_interface(repo, OLD).empty
+
+
+def test_r1_oversized_reader_with_escaped_import_is_unavailable(tmp_path, monkeypatch):
+    repo = _bare_tree(tmp_path)
+    monkeypatch.setattr(ii, "_load_yaml", _small_cap_loader(64))
+    _write(
+        repo,
+        "us-zz/policies/reader.yaml",
+        'format: rulespec/v1\nimports:\n  - "us:policies/agency/ta\\u0062le"\n'
+        + READER_RULE
+        + "# "
+        + "padding " * 20
+        + "\n",
+    )
+    interface = build_importer_interface(repo, OLD)
+    assert interface.unavailable is not None
+    assert "us-zz/policies/reader.yaml" in interface.unavailable
+    assert _refuse(monkeypatch, interface, _renamed_base()) == [
+        ("importer-interface/unavailable", None)
+    ]
+
+
+def _small_cap_loader(limit):
+    from axiom_encode.replacement_check import ReplacementCheckError, _load_yaml
+
+    def load(path, label):
+        if label == "module" and path.stat().st_size > limit:
+            raise ReplacementCheckError(f"{label} exceeds the size limit")
+        return _load_yaml(path, label)
+
+    return load
+
+
+def test_r1_escaped_import_is_decoded(tmp_path):
+    repo = _bare_tree(tmp_path)
+    _write(
+        repo,
+        "us-zz/policies/reader.yaml",
+        'format: rulespec/v1\nimports:\n  - "us:policies/agency/ta\\u0062le"\n'
+        + READER_RULE,
+    )
+    interface = build_importer_interface(repo, OLD)
+    assert [item.readers for item in interface.names] == [
+        ("us-zz/policies/reader.yaml",)
+    ]
+
+
+def test_r1_co_scoped_reader_with_duplicate_key_is_unavailable(tmp_path):
+    repo = _bare_tree(tmp_path)
+    _write(
+        repo,
+        "us/regulations/reader.yaml",
+        "format: rulespec/v1\nformat: rulespec/v1\n" + READER_RULE,
+    )
+    _write(
+        repo,
+        "programs/us-zz/p.yaml",
+        "program: us-zz/p\nscope:\n  federal:\n    - policies/agency/table\n"
+        "    - regulations/reader\n",
+    )
+    interface = build_importer_interface(repo, OLD)
+    assert interface.unavailable is not None
+    assert "us/regulations/reader.yaml" in interface.unavailable
+
+
+def test_r1_non_mapping_module_is_unavailable(tmp_path):
+    repo = _bare_tree(tmp_path)
+    _write(repo, "us-zz/policies/list.yaml", "- a\n- b\n")
+    assert build_importer_interface(repo, OLD).unavailable is not None
+
+
+def test_r1_declared_but_unused_filled_input_is_binding_dropped(tmp_path, monkeypatch):
+    interface = build_importer_interface(_tree(tmp_path), OLD)
+    candidate = OLD_MODULE.replace(
+        "'if filled_flag: household_size * 10 else: 0'", "'10'"
+    )
+    assert "name: filled_flag" in candidate
+    assert _refuse(monkeypatch, interface, candidate) == [
+        ("importer-interface/binding-dropped", "filled_flag")
+    ]
+
+
+def test_r1_scan_order_does_not_change_the_interface(tmp_path, monkeypatch):
+    repo = _tree(tmp_path)
+    first = build_importer_interface(repo, OLD)
+    original = ii._rulespec_files
+
+    def reversed_files(root):
+        return list(reversed(list(original(root))))
+
+    monkeypatch.setattr(ii, "_rulespec_files", reversed_files)
+    assert build_importer_interface(repo, OLD) == first
+    assert render_importer_interface_text(first) == render_importer_interface_text(
+        build_importer_interface(repo, OLD)
+    )
+
+
+def test_r1_record_reaches_the_pipeline_in_refuse_mode(tmp_path, monkeypatch):
+    from axiom_encode.harness.importer_interface import RemovalRecord
+
+    interface = build_importer_interface(_tree(tmp_path), OLD)
+    monkeypatch.setattr(ii, "IMPORTER_INTERFACE_MODE", "refuse")
+    without = _ci_result(tmp_path / "a", monkeypatch, interface)
+    record = load_removal_record(
+        {
+            "schema": "axiom-encode/replacement-behavior-change/v1",
+            "replaced": OLD,
+            "removed_exports": [
+                {"name": "base_amount", "reason": "not stated"},
+                {"name": "extra_amount", "reason": "not stated"},
+                {"name": "filled_flag", "reason": "not stated"},
+            ],
+        },
+        OLD,
+    )
+    assert isinstance(record, RemovalRecord)
+    waived = _ci_result(tmp_path / "b", monkeypatch, interface, record=record)
+
+    checks = lambda result: [getattr(i, "check", None) for i in result.issues]  # noqa: E731
+    assert "importer-interface/name-removed" in checks(without)
+    assert "importer-interface/binding-dropped" in checks(without)
+    assert not any(str(c).startswith("importer-interface/") for c in checks(waived))
+    assert "importer_interface_report" not in waived.details
+
+
+def test_r1_pipeline_refuses_a_wrong_record_type(tmp_path):
+    from axiom_encode.harness.validator_pipeline import ValidatorPipeline
+
+    with pytest.raises(TypeError, match="RemovalRecord"):
+        ValidatorPipeline(
+            policy_repo_path=tmp_path,
+            axiom_rules_path=tmp_path,
+            local_corpus_release=None,
+            enable_oracles=False,
+            enforce_repository_layout=False,
+            importer_interface_record={"removed": ["x"]},
+        )
+
+
+# --- Composed prompt and budget ---------------------------------------------
+
+
+def _prompt(workspace):
+    from axiom_encode.harness.evals import _build_eval_prompt
+
+    return _build_eval_prompt(
+        citation="us/guidance/agency/table",
+        mode="repo-augmented",
+        workspace=workspace,
+        context_files=workspace.context_files,
+        target_file_name="table.yaml",
+    )
+
+
+PLAIN_BULLET = (
+    "except for surfaces explicitly listed above under "
+    "`Exact-oracle replacement contract`.\n"
+)
+
+
+def test_r1_composed_prompt_is_consistent_for_a_replacement_with_readers(tmp_path):
+    prompt = _prompt(_workspace(tmp_path, "us/guidance/agency/table"))
+
+    assert "=== BEGIN importer-interface.txt ===" in prompt
+    assert "- `base_amount` (kind=derived" in prompt
+    # The later compatibility bullet names the importer interface too; the
+    # unqualified form (drop or rename anything not oracle-mapped) is gone.
+    assert PLAIN_BULLET not in prompt
+    assert (
+        "`Exact-oracle replacement contract` and the names listed in "
+        "`importer-interface.txt` under `Importer interface`."
+    ) in prompt
+    assert prompt.count("do not invent a rule for it") == 1
+
+
+def test_r1_prompt_is_byte_identical_without_readers(tmp_path, monkeypatch):
+    repo = _tree(tmp_path / "repos")
+
+    def render(mode):
+        monkeypatch.setattr(ii, "IMPORTER_INTERFACE_MODE", mode)
+        workspace = prepare_eval_workspace(
+            citation="us-zz/guidance/unrelated",
+            runner=parse_runner_spec("openai:gpt-5.4"),
+            output_root=tmp_path / "out",
+            source_text="Synthetic text.",
+            axiom_rules_path=repo / "us-zz",
+            mode="repo-augmented",
+            extra_context_paths=[repo / "us-zz/policies/unrelated.yaml"],
+            target_relative_output="policies/unrelated.yaml",
+        )
+        assert workspace.importer_interface_text is None
+        return _prompt(workspace)
+
+    off, report = render("off"), render("report")
+    assert off == report
+    assert PLAIN_BULLET in report
+    assert "importer-interface" not in report
+
+
+def test_r1_prompt_with_readers_differs_from_off_only_by_the_interface(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(ii, "IMPORTER_INTERFACE_MODE", "off")
+    off = _prompt(_workspace(tmp_path, "us/guidance/agency/table"))
+    monkeypatch.setattr(ii, "IMPORTER_INTERFACE_MODE", "report")
+    report = _prompt(_workspace(tmp_path, "us/guidance/agency/table"))
+
+    assert PLAIN_BULLET in off
+    assert "importer-interface" not in off
+    section = report[
+        report.index("\nImporter interface (") : report.index(
+            "=== END importer-interface.txt ===\n"
+        )
+        + len("=== END importer-interface.txt ===\n")
+    ]
+    restored = report.replace(section, "").replace(
+        PLAIN_BULLET.removesuffix(".\n")
+        + " and the names listed in `importer-interface.txt` under "
+        "`Importer interface`. Keep each of those names with its listed interface "
+        "when the source text states it; when the source text does not state one, "
+        "leave it out and do not invent a rule for it.\n",
+        PLAIN_BULLET,
+    )
+    assert restored == off
+
+
+def test_r1_interface_file_takes_its_share_of_the_context_budget(tmp_path, monkeypatch):
+    repo_root = tmp_path / "repos"
+    repo = _tree(repo_root)
+    _write(repo, "us/policies/agency/table.test.yaml", "- name: case\n" + "#" * 10_000)
+
+    def build(text):
+        monkeypatch.setattr(
+            evals, "render_importer_interface_text", lambda _interface: text
+        )
+        return prepare_eval_workspace(
+            citation="us/guidance/agency/table",
+            runner=parse_runner_spec("openai:gpt-5.4"),
+            output_root=tmp_path / "out",
+            source_text="Synthetic table text.",
+            axiom_rules_path=repo / "us",
+            mode="repo-augmented",
+            extra_context_paths=[repo / OLD],
+            target_relative_output="policies/agency/table.yaml",
+        )
+
+    from axiom_encode.harness.context_budget import MAX_EVAL_CONTEXT_TOTAL_CHARS
+
+    small = build("Importer interface of x\n")
+    assert not small.withheld_context_files
+    filler = MAX_EVAL_CONTEXT_TOTAL_CHARS - 8_000
+    large = build("Importer interface of x\n" + "y" * filler + "\n")
+    withheld = [item.workspace_path for item in large.withheld_context_files]
+    assert withheld == ["context/policies/agency/table.test.yaml"]
+    manifest = json.loads(large.manifest_file.read_text())
+    assert manifest["context_budget"]["required_input_chars"] >= filler
