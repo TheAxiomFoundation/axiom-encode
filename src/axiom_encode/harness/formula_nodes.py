@@ -476,6 +476,84 @@ def fold(node: Node, constants: Any = None) -> Node:
     return transform(node, _fold_one)
 
 
+class Folder:
+    """:func:`fold` and structural comparison, memoised per node object.
+
+    One folder serves one analysis: each node is folded once (its children
+    come from the memo), and each folded node gets one integer key from its
+    type, its compared fields and its children's keys (hash-consing), so
+    comparing two subtrees costs O(1) after the first key of each. All of a
+    formula's folds and comparisons are linear in its node count.
+    """
+
+    def __init__(self, constants: Any = None) -> None:
+        self.constants = constants or {}
+        self._folded: dict[int, tuple[Node, Node]] = {}
+        self._keys: dict[int, tuple[Node, int]] = {}
+        self._intern: dict[tuple[Any, ...], int] = {}
+
+    def fold(self, node: Node) -> Node:
+        hit = self._folded.get(id(node))
+        if hit is not None and hit[0] is node:
+            return hit[1]
+        if isinstance(node, Name):
+            value = self.constants.get(node.id)
+            result: Node = Num(value, node.id) if isinstance(value, Fraction) else node
+        else:
+            changes: dict[str, Any] = {}
+            for item in dataclasses.fields(node):  # type: ignore[arg-type]
+                value = getattr(node, item.name)
+                if isinstance(value, NODE_TYPES):
+                    changes[item.name] = self.fold(value)
+                elif isinstance(value, tuple):
+                    changes[item.name] = tuple(self._fold_element(e) for e in value)
+            rebuilt = dataclasses.replace(node, **changes) if changes else node  # type: ignore[arg-type]
+            result = _fold_one(rebuilt)
+        self._folded[id(node)] = (node, result)
+        return result
+
+    def _fold_element(self, element: Any) -> Any:
+        if isinstance(element, NODE_TYPES):
+            return self.fold(element)
+        if isinstance(element, tuple):
+            return tuple(
+                self.fold(x) if isinstance(x, NODE_TYPES) else x for x in element
+            )
+        return element
+
+    def key(self, node: Node) -> int:
+        """The structural key of the folded node."""
+        return self._key(self.fold(node))
+
+    def _key(self, node: Node) -> int:
+        hit = self._keys.get(id(node))
+        if hit is not None and hit[0] is node:
+            return hit[1]
+        fields: list[Any] = [type(node).__name__]
+        for item in dataclasses.fields(node):  # type: ignore[arg-type]
+            if not item.compare:
+                continue
+            fields.append(self._field_key(getattr(node, item.name)))
+        signature = tuple(fields)
+        key = self._intern.setdefault(signature, len(self._intern))
+        self._keys[id(node)] = (node, key)
+        return key
+
+    def _field_key(self, value: Any) -> Any:
+        if isinstance(value, NODE_TYPES):
+            return ("n", self._key(value))
+        if isinstance(value, tuple):
+            return ("t", tuple(self._field_key(e) for e in value))
+        return ("v", value)
+
+    def same(self, first: Node | None, second: Node | None) -> bool:
+        return (
+            first is not None
+            and second is not None
+            and self.key(first) == self.key(second)
+        )
+
+
 def same(first: Node | None, second: Node | None) -> bool:
     """Structural equality of two whole subtrees after elementary folds."""
     return first is not None and second is not None and fold(first) == fold(second)

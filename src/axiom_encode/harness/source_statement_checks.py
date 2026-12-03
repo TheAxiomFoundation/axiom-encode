@@ -54,6 +54,8 @@ jurisdictions), so a module in another language finds no stating phrase.
 from __future__ import annotations
 
 import ast
+import bisect
+import contextvars
 import dataclasses
 import json
 import re
@@ -61,7 +63,7 @@ import time
 import unicodedata
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import Any, Final, Iterable, Iterator, Mapping
+from typing import Any, Callable, Final, Iterable, Iterator, Mapping
 
 import yaml
 
@@ -233,10 +235,15 @@ class _RuleOverBudget(Exception):
 #: provision modules on rulespec-us main 1aaae575: 37,487 formula units and
 #: 5,276,187 evidence units for one rule, 21 proof atoms on one rule and
 #: 36,936,034 units for one module.
-MAX_RULE_FORMULA_WORK: Final = 200_000
-MAX_RULE_EVIDENCE_WORK: Final = 50_000_000
+MAX_RULE_FORMULA_WORK: Final = 500_000
+MAX_RULE_EVIDENCE_WORK: Final = 20_000_000
 MAX_MODULE_WORK: Final = 200_000_000
 MAX_PROOF_ATOMS_PER_RULE: Final = 100
+#: Per proof atom, for the evidence tests and the wording analysis: an
+#: excerpt or a cited source longer than this ends the rule with one
+#: check-timeout entry.
+MAX_EXCERPT_CHARS: Final = 5_000
+MAX_ATOM_SOURCE_CHARS: Final = 4_000_000
 
 
 class WorkBudget:
@@ -253,6 +260,8 @@ class WorkBudget:
         self.module_left = MAX_MODULE_WORK if module_units < 0 else module_units
         self.formula_left: int | None = None
         self.evidence_left: int | None = None
+        #: Parser results of this module, by (kind, text).
+        self.parsed: dict[tuple[str, str], Any] = {}
 
     def start_rule(self) -> None:
         self.formula_left = MAX_RULE_FORMULA_WORK
@@ -260,6 +269,10 @@ class WorkBudget:
 
     def end_rule(self) -> None:
         self.formula_left = self.evidence_left = None
+
+    def check(self) -> None:
+        """The module's deadline (no units spent)."""
+        self._module(0)
 
     def _module(self, units: int) -> None:
         self.module_left -= units
@@ -287,6 +300,51 @@ class WorkBudget:
                 raise _RuleOverBudget(
                     f"evidence work budget of {MAX_RULE_EVIDENCE_WORK:,} units spent"
                 )
+
+
+#: The budget of the module being checked. The formula parser and the
+#: tokenizer of ``source_completeness`` are reached only through the four
+#: wrappers below, and each spends its input length from this budget before
+#: it runs, so every parse anywhere in the checks is counted.
+_ACTIVE_BUDGET: contextvars.ContextVar[WorkBudget | None] = contextvars.ContextVar(
+    "source_statement_budget", default=None
+)
+
+
+def _parsed(kind: str, text: str, parse: Callable[[], Any]) -> Any:
+    """One parse per (kind, text) and module: a repeated parse of the same
+    text is served from the active budget's memo and spends nothing; a new
+    one spends its input length first."""
+    budget = _ACTIVE_BUDGET.get()
+    if budget is None:
+        return parse()
+    key = (kind, text)
+    if key in budget.parsed:
+        return budget.parsed[key]
+    budget.spend(1 + len(text))
+    result = parse()
+    budget.parsed[key] = result
+    return result
+
+
+def _parse_expression(text: str) -> Any:
+    return _parsed("expression", text, lambda: sc._parse_formula_expression(text))
+
+
+def _first_branch_node(text: str) -> Any:
+    return _parsed("branch", text, lambda: sc._first_formula_branch_node(text))
+
+
+def _branch_spans_expression(text: str, node: Any) -> bool:
+    return _parsed(
+        f"spans:{node.start}:{node.end}",
+        text,
+        lambda: sc._formula_branch_spans_expression(text, node),
+    )
+
+
+def _semantic_tokens(text: str) -> frozenset[str]:
+    return _parsed("tokens", text, lambda: sc._source_gate_semantic_tokens(text))
 
 
 def _spend(budget: WorkBudget | None, units: int = 1) -> None:
@@ -370,7 +428,7 @@ def _is_literal_expression(node: ast.AST | None) -> bool:
 
 def _formula_computes(formula: str) -> bool:
     """A formula that is more than one literal value."""
-    expression = sc._parse_formula_expression(formula)
+    expression = _parse_expression(formula)
     return not _is_literal_expression(expression)
 
 
@@ -399,9 +457,11 @@ INTERNAL_PREFIX: Final = "__axiom_"
 def placeholder_prefix(formula: str, stem: str) -> str:
     """``__axiom_<stem>_`` extended until it does not occur in ``formula``."""
     prefix = f"{INTERNAL_PREFIX}{stem}_"
-    while prefix in formula:
-        prefix += "x_"
-    return prefix
+    # One pass: the longest run of "x_" after any occurrence of the prefix.
+    longest = -1
+    for match in re.finditer(re.escape(prefix) + r"((?:x_)*)", formula):
+        longest = max(longest, len(match.group(1)) // 2)
+    return prefix + "x_" * (longest + 1)
 
 
 @dataclass(frozen=True)
@@ -455,16 +515,16 @@ def _collect_formula_parts(
     stripped = text.strip()
     if not stripped:
         return True
-    node = sc._first_formula_branch_node(stripped)
+    node = _first_branch_node(stripped)
     if node is None:
-        expression = sc._parse_formula_expression(stripped)
+        expression = _parse_expression(stripped)
         if expression is None:
             return False
         expressions.append(expression)
         return True
     branches.append(node)
     ok = True
-    if not sc._formula_branch_spans_expression(stripped, node):
+    if not _branch_spans_expression(stripped, node):
         placeholder = f"{prefix}{len(placeholders)}__"
         placeholders[placeholder] = stripped[node.start : node.end].strip()
         outer = stripped[: node.start] + placeholder + stripped[node.end :]
@@ -496,28 +556,37 @@ def _node(item: Any) -> fn.Node | None:
 
 def _leaf(text: str) -> fn.Node | None:
     """A branch-free part of a formula as a node, or ``None``."""
-    return _node(sc._parse_formula_expression(text))
+    return _node(_parse_expression(text))
 
 
-def _number(node: Any, constants: Mapping[str, Any]) -> Any:
+def _number(
+    node: Any, constants: Mapping[str, Any], folder: fn.Folder | None = None
+) -> Any:
     """The exact value (a ``Fraction``) of a number or of an expression of
     same-module parameters that folds to one (``-z``, ``0 - cap``),
     :data:`UNKNOWN_VALUE` for such a parameter whose value is not one
-    literal (also under a sign), or ``None``."""
+    literal (also under a sign), or ``None``. ``folder`` (built on the same
+    constants) memoises the fold across calls."""
     node = _node(node)
     if node is None:
         return None
-    node = fn.fold(node, _fractions(constants))
+    folder = folder or fn.Folder(_fractions(constants))
+    node = folder.fold(node)
+    # The tree is folded bottom-up, so the signs above a value are read
+    # without folding again (one pass over the chain of signs).
+    negative = False
+    while isinstance(node, fn.Unary) and node.op in ("-", "+"):
+        negative ^= node.op == "-"
+        node = node.operand
     if isinstance(node, fn.Num):
-        return node.value
-    if isinstance(node, fn.Name) and node.id in constants:
-        return constants[node.id]
-    if isinstance(node, fn.Unary) and node.op in ("-", "+"):
-        inner = _number(node.operand, constants)
-        if isinstance(inner, Fraction):
-            return -inner if node.op == "-" else inner
-        return inner
-    return None
+        value: Any = node.value
+    elif isinstance(node, fn.Name) and node.id in constants:
+        value = constants[node.id]
+    else:
+        return None
+    if isinstance(value, Fraction) and negative:
+        return -value
+    return value
 
 
 def _fractions(constants: Mapping[str, Any]) -> dict[str, Fraction]:
@@ -531,7 +600,9 @@ def _literal_number(node: Any) -> Fraction | None:
     return value if isinstance(value, Fraction) else None
 
 
-def _folds_to_empty_or_false(item: Any, constants: Mapping[str, Any]) -> bool:
+def _folds_to_empty_or_false(
+    item: Any, constants: Mapping[str, Any], folder: fn.Folder | None = None
+) -> bool:
     """``0``, ``false``, ``""``, an empty literal, or a trivial fold to one:
     a product with a zero factor, a quotient with a zero numerator, a sign on
     a zero, a conjunction with a ``false``."""
@@ -540,8 +611,9 @@ def _folds_to_empty_or_false(item: Any, constants: Mapping[str, Any]) -> bool:
         return False
     # Same-module parameters fold as their values: with `z = 0`, `z * x`
     # and `z / x` are zero.
-    node = fn.fold(node, _fractions(constants))
-    if _number(node, constants) == 0:
+    folder = folder or fn.Folder(_fractions(constants))
+    node = folder.fold(node)
+    if _number(node, constants, folder) == 0:
         return True
     if isinstance(node, fn.Lit):
         return node.value in (False, "", None) and node.value is not True
@@ -599,8 +671,8 @@ def _same(first: Any, second: Any) -> bool:
     return fn.same(_node(first), _node(second))
 
 
-def _negated(value: fn.Node) -> fn.Node | None:
-    folded = fn.fold(value)
+def _negated(value: fn.Node, folder: fn.Folder | None = None) -> fn.Node | None:
+    folded = (folder or fn.Folder()).fold(value)
     if isinstance(folded, fn.Unary) and folded.op == "-":
         return folded.operand
     if isinstance(folded, fn.Num) and folded.value < 0:
@@ -609,13 +681,13 @@ def _negated(value: fn.Node) -> fn.Node | None:
 
 
 def _numeric_operands(
-    bound: _Bound, constants: Mapping[str, Any]
+    bound: _Bound, constants: Mapping[str, Any], folder: fn.Folder | None = None
 ) -> tuple[list[Fraction], bool]:
     """Known exact operand values, and whether any operand is a constant."""
     values: list[Fraction] = []
     has_constant = False
     for operand in bound.operands:
-        value = _number(operand, constants)
+        value = _number(operand, constants, folder)
         if value is None:
             continue
         has_constant = True
@@ -630,10 +702,12 @@ def _effective(bound: _Bound, values: list[Fraction]) -> Fraction | None:
     return min(values) if bound.function == "min" else max(values)
 
 
-def _classify(bound: _Bound, constants: Mapping[str, Any]) -> Construct:
+def _classify(
+    bound: _Bound, constants: Mapping[str, Any], folder: fn.Folder | None = None
+) -> Construct:
     """Classify by the effective bound: the least numeric operand of a
     ``min`` and the greatest of a ``max`` (parameters at their values)."""
-    values, has_constant = _numeric_operands(bound, constants)
+    values, has_constant = _numeric_operands(bound, constants, folder)
     effective = _effective(bound, values)
     if bound.function == "max" and effective == 0:
         return Construct(CONSTRUCT_ZERO_FLOOR, bound.text)
@@ -679,11 +753,11 @@ def _tree(formula: str, prefix: str, counter: list[int], depth: int) -> fn.Node 
     text = formula.strip()
     if not text:
         return None
-    node = sc._first_formula_branch_node(text)
+    node = _first_branch_node(text)
     if node is None:
         return _leaf(text)
     branch = _branch_tree(node, prefix, counter, depth)
-    if branch is None or sc._formula_branch_spans_expression(text, node):
+    if branch is None or _branch_spans_expression(text, node):
         return branch
     placeholder = f"{prefix}{counter[0]}__"
     counter[0] += 1
@@ -760,7 +834,11 @@ def _is_conditional(node: Any) -> bool:
     return isinstance(node, (fn.If, fn.Match))
 
 
-def _tree_bound_like(node: fn.Node, budget: WorkBudget | None = None) -> bool:
+def _tree_bound_like(
+    node: fn.Node,
+    budget: WorkBudget | None = None,
+    folder: fn.Folder | None = None,
+) -> bool:
     """A conditional one of whose arms (any expression, a conditional
     included) equals, as a whole subtree, a side of a comparison anywhere in
     its selector subtree (also under ``not``, ``and``, ``or`` and nested
@@ -772,17 +850,20 @@ def _tree_bound_like(node: fn.Node, budget: WorkBudget | None = None) -> bool:
     else:
         return False
     # Each arm and each side is folded once and compared by hash (linear).
-    folded_arms = {fn.fold(arm) for arm in arms}
+    folder = folder or fn.Folder()
+    arm_keys = {folder.key(arm) for arm in arms}
     for inner in fn.walk(selector):
         _spend(budget)
         if isinstance(inner, fn.Compare):
             for side in (inner.left, *inner.comparators):
-                if fn.fold(side) in folded_arms:
+                if folder.key(side) in arm_keys:
                     return True
     return False
 
 
-def _tree_elementary_bound(node: fn.Node) -> _Bound | None:
+def _tree_elementary_bound(
+    node: fn.Node, folder: fn.Folder | None = None, *, render: bool = True
+) -> _Bound | None:
     """``if a OP b: x else: y`` with one ordering comparison and arms that
     are exactly its two operands (whole subtrees, after elementary folds)."""
     if not isinstance(node, fn.If):
@@ -795,16 +876,21 @@ def _tree_elementary_bound(node: fn.Node) -> _Bound | None:
     ):
         return None
     left, right = test.left, test.comparators[0]
-    if fn.same(left, right):
+    same = (folder or fn.Folder()).same
+    if same(left, right):
         return None
-    if fn.same(node.body, left) and fn.same(node.orelse, right):
+    if same(node.body, left) and same(node.orelse, right):
         takes_left = True
-    elif fn.same(node.body, right) and fn.same(node.orelse, left):
+    elif same(node.body, right) and same(node.orelse, left):
         takes_left = False
     else:
         return None
     smaller = (_ORDER_OPS[test.ops[0]] == "lt") == takes_left
-    return _Bound("min" if smaller else "max", (left, right), tree_text(node))
+    return _Bound(
+        "min" if smaller else "max",
+        (left, right),
+        tree_text(node) if render else "",
+    )
 
 
 def _elementary_bound(branch: Any) -> _Bound | None:
@@ -822,36 +908,47 @@ def _tree_call(node: Any) -> bool:
     return isinstance(node, fn.Call) and node.func in {"min", "max"}
 
 
-def bound_like_nodes(tree: fn.Node, budget: WorkBudget | None = None) -> list[fn.Node]:
+def bound_like_nodes(
+    tree: fn.Node,
+    budget: WorkBudget | None = None,
+    folder: fn.Folder | None = None,
+) -> list[fn.Node]:
     """Discovery: every ``min``/``max`` call and every bound-like or
     elementary conditional of the formula tree, breadth first."""
+    folder = folder or fn.Folder()
     found: list[fn.Node] = []
     for node in fn.walk(tree):
         _spend(budget)
         if _tree_call(node) or (
             _is_conditional(node)
-            and (_tree_bound_like(node, budget) or _tree_elementary_bound(node))
+            and (
+                _tree_bound_like(node, budget, folder)
+                or _tree_elementary_bound(node, folder, render=False)
+            )
         ):
             found.append(node)
     return found
 
 
-def _is_abs_form(bound: _Bound) -> bool:
+def _is_abs_form(bound: _Bound, folder: fn.Folder | None = None) -> bool:
     """``max``/``min`` of an operand and its negation (an absolute value).
 
-    Linear: each folded operand is hashed once and its negation looked up.
+    Linear: each operand gets one structural key, and its negation's key is
+    looked up.
     """
-    folded = [fn.fold(operand) for operand in bound.operands]
-    seen = set(folded)
-    for operand in folded:
-        negation = _negated(operand)
-        if negation is not None and fn.fold(negation) in seen:
+    folder = folder or fn.Folder()
+    seen = {folder.key(operand) for operand in bound.operands}
+    for operand in bound.operands:
+        negation = _negated(operand, folder)
+        if negation is not None and folder.key(negation) in seen:
             return True
     return False
 
 
-def _index_construct(bound: _Bound, values: Mapping[str, Any]) -> Construct:
-    numbers, _ = _numeric_operands(bound, values)
+def _index_construct(
+    bound: _Bound, values: Mapping[str, Any], folder: fn.Folder | None = None
+) -> Construct:
+    numbers, _ = _numeric_operands(bound, values, folder)
     kind = CONSTRUCT_INDEX_UPPER if bound.function == "min" else CONSTRUCT_INDEX_LOWER
     return Construct(kind, bound.text, _effective(bound, numbers))
 
@@ -888,7 +985,12 @@ def floor_constructs(
     source = parts.source if isinstance(parts, FormulaParts) else str(parts)
     if len(source) > MAX_FORMULA_CHARS:
         return (_too_large(source),)
-    tree = formula_tree(source)
+    active = _ACTIVE_BUDGET.set(budget) if budget is not None else None
+    try:
+        tree = formula_tree(source)
+    finally:
+        if active is not None:
+            _ACTIVE_BUDGET.reset(active)
     if tree is None:
         if _BOUND_WORDS.search(source):
             return (
@@ -924,49 +1026,74 @@ def floor_constructs(
                 origin="hidden",
             ),
         )
-    parent: dict[int, Any] = {}
-    for node in nodes:
-        for child in fn.children(node):
-            parent[id(child)] = node
+    try:
+        return _classified(tree, nodes, values, budget)
+    except RecursionError:
+        # Nesting too deep to fold within the interpreter's recursion limit.
+        return (_too_large(source),)
+
+
+def _classified(
+    tree: fn.Node,
+    nodes: list[fn.Node],
+    values: Mapping[str, Any],
+    budget: WorkBudget | None,
+) -> tuple[Construct, ...]:
+    """One construct per discovered node. Linear in the node count: the
+    index depth, the opaque-part flag and the structural keys of every node
+    are computed once (top-down, bottom-up and memoised)."""
+    plain = fn.Folder()
+    valued = fn.Folder(_fractions(values))
     position = {id(node): index for index, node in enumerate(nodes)}
-    found: list[Construct] = []
-    for node in bound_like_nodes(tree, budget):
+    # Top-down (breadth-first order): how many table indexes are above each
+    # node, and whether the node is itself the whole index of a lookup.
+    index_depth: dict[int, int] = {id(tree): 0}
+    direct_index: dict[int, bool] = {id(tree): False}
+    for node in nodes:
         _spend(budget)
-        depth = 0
-        direct = False
-        child: Any = node
-        while id(child) in parent:
-            _spend(budget)
-            up = parent[id(child)]
-            if isinstance(up, fn.Subscript) and child is up.index:
-                depth += 1
-                if depth == 1:
-                    direct = child is node
-            child = up
+        for child in fn.children(node):
+            is_index = isinstance(node, fn.Subscript) and child is node.index
+            index_depth[id(child)] = index_depth[id(node)] + is_index
+            direct_index[id(child)] = is_index
+    # Bottom-up (reverse breadth-first order): whether a subtree holds an
+    # opaque part.
+    has_opaque: dict[int, bool] = {}
+    for node in reversed(nodes):
+        _spend(budget)
+        has_opaque[id(node)] = isinstance(node, fn.Other) or any(
+            has_opaque[id(child)] for child in fn.children(node)
+        )
+    found: list[Construct] = []
+    for node in bound_like_nodes(tree, budget, plain):
+        _spend(budget)
+        depth = index_depth[id(node)]
+        direct = direct_index[id(node)]
         if _tree_call(node):
             bound = (
                 None
                 if len(node.args) < 2 or node.keywords  # type: ignore[union-attr]
-                else _Bound(node.func, node.args, tree_text(node))  # type: ignore[union-attr]
+                else _Bound(node.func, node.args, "")  # type: ignore[union-attr]
             )
-            if bound is not None and _is_abs_form(bound):
+            if bound is not None and _is_abs_form(bound, plain):
                 bound = None
         else:
-            bound = _tree_elementary_bound(node)
-        if bound is not None and any(
-            isinstance(inner, fn.Other) for inner in fn.walk(node)
-        ):
+            bound = _tree_elementary_bound(node, plain, render=False)
+        if bound is not None and has_opaque[id(node)]:
             bound = None  # an opaque part (unsupported syntax, huge literal)
+        text = tree_text(node)
+        _spend(budget, len(text))
+        if bound is not None:
+            bound = dataclasses.replace(bound, text=text)
         if bound is None:
-            construct = Construct(CONSTRUCT_FORM_NOT_RECOGNIZED, tree_text(node))
+            construct = Construct(CONSTRUCT_FORM_NOT_RECOGNIZED, text)
         elif depth:
             construct = (
-                _index_construct(bound, values)
+                _index_construct(bound, values, valued)
                 if direct and depth == 1
-                else Construct(CONSTRUCT_FORM_NOT_RECOGNIZED, tree_text(node))
+                else Construct(CONSTRUCT_FORM_NOT_RECOGNIZED, text)
             )
         else:
-            construct = _classify(bound, values)
+            construct = _classify(bound, values, valued)
         found.append(dataclasses.replace(construct, origin=f"t{position[id(node)]}"))
     return tuple(found)
 
@@ -1011,7 +1138,7 @@ def default_constructs(
             kind = CONSTRUCT_ELSE_DEFAULT
             condition = " ".join(node.selectors)
             # `if not C: 0 else: A` is `if C: A else: 0`.
-            test = sc._parse_formula_expression(node.selectors[0])
+            test = _parse_expression(node.selectors[0])
             if (
                 len(node.selectors) == 1
                 and isinstance(test, ast.UnaryOp)
@@ -1385,23 +1512,90 @@ def _prints_number(clause: str, value: Any) -> bool:
     return False
 
 
+_WORD = re.compile(r"[a-z']+")
+
+
+def _is_negator(word: str) -> bool:
+    return word in NEGATORS or word.endswith("n't")
+
+
+class _Clause:
+    """One clause of normalised wording, read once: its words (with their
+    positions) for the negation look-up and, per bound, whether it prints
+    the bound. Every query is linear in the clause or O(log n)."""
+
+    __slots__ = ("text", "_starts", "_ends", "_words", "_prints")
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self._starts: list[int] | None = None
+        self._ends: list[int] = []
+        self._words: list[str] = []
+        self._prints: dict[Any, bool] = {}
+
+    def _index(self) -> None:
+        if self._starts is None:
+            self._starts = []
+            for match in _WORD.finditer(self.text):
+                self._starts.append(match.start())
+                self._ends.append(match.end())
+                self._words.append(match.group())
+
+    def negated_before(self, start: int) -> bool:
+        """A negator among the last :data:`NEGATION_WINDOW` words before
+        ``start`` (a word cut by ``start`` counts as its part before it)."""
+        self._index()
+        assert self._starts is not None
+        count = bisect.bisect_left(self._starts, start)
+        for index in range(max(0, count - NEGATION_WINDOW), count):
+            word = self._words[index]
+            if self._ends[index] > start:
+                word = self.text[self._starts[index] : start]
+            if _is_negator(word):
+                return True
+        return False
+
+    def prints(self, value: Any) -> bool:
+        if value not in self._prints:
+            self._prints[value] = _prints_number(self.text, value)
+        return self._prints[value]
+
+    def states(
+        self,
+        pattern: re.Pattern[str],
+        prohibition: bool,
+        bound: Any,
+        budget: WorkBudget | None,
+    ) -> bool:
+        for match in pattern.finditer(self.text):
+            _examine(budget, 1)
+            if self.negated_before(match.start()) != prohibition:
+                continue
+            if bound is not None and not self.prints(bound):
+                continue
+            return True
+        return False
+
+
 def _negated_before(clause: str, start: int) -> bool:
-    words = re.findall(r"[a-z']+", clause[:start])
-    return any(
-        word in NEGATORS or word.endswith("n't") for word in words[-NEGATION_WINDOW:]
-    )
+    return _Clause(clause).negated_before(start)
 
 
 def _phrase_states(
     pattern: re.Pattern[str], prohibition: bool, clause: str, bound: float | None
 ) -> bool:
-    for match in pattern.finditer(clause):
-        if _negated_before(clause, match.start()) != prohibition:
-            continue
-        if bound is not None and not _prints_number(clause, bound):
-            continue
-        return True
-    return False
+    return _Clause(clause).states(pattern, prohibition, bound, None)
+
+
+def wording_clauses(
+    excerpts: Iterable[str], budget: WorkBudget | None = None
+) -> list[_Clause]:
+    """The clauses of the excerpts' normalised wording, in order."""
+    clauses: list[_Clause] = []
+    for excerpt in excerpts:
+        _examine(budget, 1 + len(excerpt))
+        clauses.extend(_Clause(part) for part in _clauses(_normalized_wording(excerpt)))
+    return clauses
 
 
 def stating_phrase(
@@ -1409,25 +1603,34 @@ def stating_phrase(
     excerpts: Iterable[str],
     *,
     bound: float | None = None,
+    budget: WorkBudget | None = None,
+    clauses: list[_Clause] | None = None,
 ) -> str | None:
     """The first allow-listed phrase of ``construct`` that states it.
 
     A plain phrase must not be negated in its clause, a ``!`` phrase must be
     (a prohibition), and a known ``bound`` must be printed in the same
-    clause.
+    clause. ``clauses`` (from :func:`wording_clauses`) lets one reading of
+    the excerpts serve several constructs. Work: one scan of every clause
+    per phrase, spent from ``budget``.
     """
-    texts = [_normalized_wording(excerpt) for excerpt in excerpts]
+    if clauses is None:
+        clauses = wording_clauses(excerpts, budget)
     for lists in _PHRASE_PATTERNS.values():
         for phrase, prohibition, pattern in lists.get(construct, ()):
-            for text in texts:
-                for clause in _clauses(text):
-                    if _phrase_states(pattern, prohibition, clause, bound):
-                        return phrase.lstrip("!")
+            for clause in clauses:
+                _examine(budget, 1 + len(clause.text))
+                if clause.states(pattern, prohibition, bound, budget):
+                    return phrase.lstrip("!")
     return None
 
 
 def default_is_stated(
-    construct: str, excerpts: Iterable[str], condition_tokens: frozenset[str]
+    construct: str,
+    excerpts: Iterable[str],
+    condition_tokens: frozenset[str],
+    *,
+    budget: WorkBudget | None = None,
 ) -> str | None:
     """A default phrase linked to the fallback, or ``None``.
 
@@ -1436,14 +1639,15 @@ def default_is_stated(
     the condition (generic entity words do not count).
     """
     for excerpt in excerpts:
+        _examine(budget, 1 + len(excerpt) * (1 + len(_OTHER_CASES_PATTERNS)))
         text = _normalized_wording(excerpt)
         for sentence in re.split(r"(?<!\d)[.](?!\d)|[!?\n]", text):
             if any(pattern.search(sentence) for pattern in _OTHER_CASES_PATTERNS):
-                phrase = stating_phrase(construct, [sentence])
+                phrase = stating_phrase(construct, [sentence], budget=budget)
                 if phrase:
                     return phrase
         if condition_tokens & _tokens(excerpt):
-            phrase = stating_phrase(construct, [excerpt])
+            phrase = stating_phrase(construct, [excerpt], budget=budget)
             if phrase:
                 return phrase
     return None
@@ -1479,20 +1683,29 @@ def excerpt_fragments(excerpt: str) -> tuple[str, ...]:
     )
 
 
-def excerpt_is_verbatim(*, source_text: str, excerpt: str) -> bool:
+def excerpt_is_verbatim(
+    *, source_text: str, excerpt: str, budget: WorkBudget | None = None
+) -> bool:
     """Whether the source prints the excerpt, or each of its joined fragments.
 
     The test is the proof validator's (``_source_contains_proof_evidence``)
     with its normalisation; a joined excerpt passes only when every fragment
-    passes that same test on its own.
+    passes that same test on its own. Each test may scan the whole source,
+    so each spends the source length from ``budget`` first.
     """
+    _examine(budget, len(source_text) + len(excerpt))
     if _source_contains_proof_evidence(source_text=source_text, evidence_text=excerpt):
         return True
     fragments = excerpt_fragments(excerpt)
-    return len(fragments) > 1 and all(
-        _source_contains_proof_evidence(source_text=source_text, evidence_text=part)
-        for part in fragments
-    )
+    if len(fragments) < 2:
+        return False
+    for part in fragments:
+        _examine(budget, len(source_text) + len(part))
+        if not _source_contains_proof_evidence(
+            source_text=source_text, evidence_text=part
+        ):
+            return False
+    return True
 
 
 #: A short quote that prints a number with at most a unit or label ("$209",
@@ -1528,7 +1741,7 @@ def excerpt_is_long_enough(excerpt: str, *, contiguous: bool = True) -> bool:
 def _tokens(text: str) -> frozenset[str]:
     """Content tokens, by the gate-token normalisation of the complete-source
     checks (``source_completeness._source_gate_semantic_tokens``)."""
-    return sc._source_gate_semantic_tokens(re.sub(r"[_\W]+", " ", text))
+    return _semantic_tokens(re.sub(r"[_\W]+", " ", text))
 
 
 def _formula_identifiers(formula: str) -> str:
@@ -1613,7 +1826,10 @@ def _admissible(citation_path: str, units: frozenset[str], unit: str | None) -> 
     path = citation_path.strip().strip("/")
     if unit and (unit.strip("/") + "/").startswith(path + "/"):
         return True  # an ancestor of the module's unit
-    return any(path == other or path.startswith(other + "/") for other in units)
+    # The path itself or one of its ancestors is a unit: one set look-up per
+    # path segment, whatever the number of units.
+    parts = path.split("/")
+    return any("/".join(parts[:count]) in units for count in range(1, len(parts) + 1))
 
 
 @dataclass(frozen=True)
@@ -1643,7 +1859,7 @@ def _rule_excerpts(
             f"{len(atoms):,} proof atoms, more than the limit of "
             f"{MAX_PROOF_ATOMS_PER_RULE:,}"
         )
-    for atom in atoms:
+    for number, atom in enumerate(atoms):
         _examine(budget, 1)
         path = normalize_proof_location(str(atom.get("path") or ""))
         anchor = _FORMULA_PATH.match(path)
@@ -1658,19 +1874,34 @@ def _rule_excerpts(
             path_only += 1
             continue
         resolved = None if source_texts is None else source_texts.get(citation_path)
+        if (
+            budget is not None
+            and resolved is not None
+            and (len(resolved) > MAX_ATOM_SOURCE_CHARS)
+        ):
+            raise _RuleOverBudget(
+                f"proof atom {number}: cited source of {len(resolved):,} "
+                f"characters, more than the limit of {MAX_ATOM_SOURCE_CHARS:,}"
+            )
         for _field, text in texts:
+            if budget is not None and len(text) > MAX_EXCERPT_CHARS:
+                raise _RuleOverBudget(
+                    f"proof atom {number}: excerpt of {len(text):,} characters, "
+                    f"more than the limit of {MAX_EXCERPT_CHARS:,}"
+                )
             _examine(budget, 1 + len(text))
             contiguous = source_texts is None
             if resolved is not None:
-                # Each evidence test may scan the whole cited source.
+                # The evidence test may scan the whole cited source.
                 _examine(budget, len(resolved))
                 contiguous = _source_contains_proof_evidence(
                     source_text=resolved, evidence_text=text
                 )
             verbatim = contiguous
             if not verbatim and resolved is not None:
-                _examine(budget, len(resolved) * (1 + len(excerpt_fragments(text))))
-                verbatim = excerpt_is_verbatim(source_text=resolved, excerpt=text)
+                verbatim = excerpt_is_verbatim(
+                    source_text=resolved, excerpt=text, budget=budget
+                )
             clause = excerpt_is_long_enough(text, contiguous=contiguous)
             excerpts.append(
                 _Excerpt(
@@ -1686,12 +1917,24 @@ def _rule_excerpts(
 
 
 def _quote(text: str, limit: int = 160) -> str:
-    collapsed = re.sub(r"\s+", " ", text).strip()
+    """The text with whitespace runs collapsed, cut at ``limit`` characters.
+    Reads only the words it keeps (linear in ``limit``, not in the text)."""
+    kept: list[str] = []
+    size = 0
+    for match in re.finditer(r"\S+", text):
+        kept.append(match.group())
+        size += len(match.group()) + 1
+        if size > limit + 1:
+            break
+    collapsed = " ".join(kept)
     return collapsed if len(collapsed) <= limit else collapsed[: limit - 1] + "…"
 
 
-def _examined(excerpts: Iterable[_Excerpt]) -> str:
-    quoted = [f'"{_quote(item.text)}"' for item in excerpts]
+def _examined(excerpts: Iterable[_Excerpt], budget: WorkBudget | None = None) -> str:
+    quoted = []
+    for item in excerpts:
+        _examine(budget, 200)
+        quoted.append(f'"{_quote(item.text)}"')
     return "; ".join(quoted) if quoted else "none"
 
 
@@ -1772,76 +2015,88 @@ def find_source_statement_issues(
     if not isinstance(rules, list):
         return []
     imports = payload.get("imports")
-    units = admissible_units(
-        unit,
-        imports=[str(item) for item in imports] if isinstance(imports, list) else (),
-        unit_text=(source_texts or {}).get(unit) if unit else None,
-    )
+    imports = [str(item) for item in imports] if isinstance(imports, list) else []
+    unit_text = (source_texts or {}).get(unit) if unit else None
     budget = WorkBudget(time.monotonic() + MAX_CHECK_SECONDS)
-    constants: dict[str, Any] = {}
-    formulas_by_name: dict[str, str] = {}
+    active = _ACTIVE_BUDGET.set(budget)
     try:
-        # Preprocessing spends from the module budget only.
-        for rule in rules:
-            budget.spend()
+        try:
+            # The unit's text is read once for the units it cites (linear).
+            if unit_text is not None and len(unit_text) > MAX_ATOM_SOURCE_CHARS:
+                raise _OverBudget
+            budget.spend(1 + len(imports) + len(unit_text or ""))
+        except _OverBudget:
+            raise SourceStatementTimeout([], 0, len(rules)) from None
+        units = admissible_units(unit, imports=imports, unit_text=unit_text)
+        constants: dict[str, Any] = {}
+        formulas_by_name: dict[str, str] = {}
+        try:
+            # Preprocessing spends from the module budget only.
+            for rule in rules:
+                budget.spend()
+                if not isinstance(rule, Mapping):
+                    continue
+                formulas = _rule_formulas(rule)
+                for _, formula in formulas:
+                    budget.spend(1 + len(formula))
+                if rule.get("name"):
+                    formulas_by_name[str(rule.get("name"))] = " ".join(
+                        formula for _, formula in formulas
+                    )
+                if str(rule.get("kind") or "").strip() == "parameter" and rule.get(
+                    "name"
+                ):
+                    values = {
+                        _literal_number(formula_tree(formula))
+                        if len(formula) <= MAX_FORMULA_CHARS
+                        else None
+                        for _, formula in formulas
+                    }
+                    constants[str(rule["name"])] = (
+                        values.pop()
+                        if len(values) == 1 and None not in values
+                        else UNKNOWN_VALUE
+                    )
+        except _OverBudget:
+            raise SourceStatementTimeout([], 0, len(rules)) from None
+        issues: list[ValidationIssue] = []
+        for index, rule in enumerate(rules):
             if not isinstance(rule, Mapping):
                 continue
-            formulas = _rule_formulas(rule)
-            for _, formula in formulas:
-                budget.spend(1 + len(formula))
-            if rule.get("name"):
-                formulas_by_name[str(rule.get("name"))] = " ".join(
-                    formula for _, formula in formulas
+            name = str(rule.get("name") or f"rules[{index}]")
+            budget.start_rule()
+            try:
+                budget.spend()
+                found = list(
+                    _rule_issues(
+                        rule,
+                        name=name,
+                        unit=unit,
+                        units=units,
+                        source_texts=source_texts,
+                        constants=constants,
+                        formulas_by_name=formulas_by_name,
+                        budget=budget,
+                    )
                 )
-            if str(rule.get("kind") or "").strip() == "parameter" and rule.get("name"):
-                values = {
-                    _literal_number(formula_tree(formula))
-                    if len(formula) <= MAX_FORMULA_CHARS
-                    else None
-                    for _, formula in formulas
-                }
-                constants[str(rule["name"])] = (
-                    values.pop()
-                    if len(values) == 1 and None not in values
-                    else UNKNOWN_VALUE
-                )
-    except _OverBudget:
-        raise SourceStatementTimeout([], 0, len(rules)) from None
-    issues: list[ValidationIssue] = []
-    for index, rule in enumerate(rules):
-        if not isinstance(rule, Mapping):
-            continue
-        name = str(rule.get("name") or f"rules[{index}]")
-        budget.start_rule()
-        try:
-            budget.spend()
-            found = list(
-                _rule_issues(
-                    rule,
-                    name=name,
-                    unit=unit,
-                    units=units,
-                    source_texts=source_texts,
-                    constants=constants,
-                    formulas_by_name=formulas_by_name,
-                    budget=budget,
-                )
-            )
-        except _RuleOverBudget as exc:
-            if timeouts is not None and any(
-                check_mode(check_id) != MODE_OFF for check_id in _CHECK_MODE_NAMES
-            ):
-                timeouts.append(
-                    f"[{CHECK_TIMEOUT_CATEGORY}] Rule `{name}` was not "
-                    f"checked: {exc.reason}."
-                )
-            continue
-        except _OverBudget:
-            raise SourceStatementTimeout(issues, index, len(rules)) from None
-        finally:
-            budget.end_rule()
-        issues.extend(found)
-    return issues
+                budget.check()  # the deadline, when the rule is complete
+            except _RuleOverBudget as exc:
+                if timeouts is not None and any(
+                    check_mode(check_id) != MODE_OFF for check_id in _CHECK_MODE_NAMES
+                ):
+                    timeouts.append(
+                        f"[{CHECK_TIMEOUT_CATEGORY}] Rule `{name}` was not "
+                        f"checked: {exc.reason}."
+                    )
+                continue
+            except _OverBudget:
+                raise SourceStatementTimeout(issues, index, len(rules)) from None
+            finally:
+                budget.end_rule()
+            issues.extend(found)
+        return issues
+    finally:
+        _ACTIVE_BUDGET.reset(active)
 
 
 def _rule_issues(
@@ -1877,7 +2132,7 @@ def _rule_issues(
         supporting = shaped
         if not supporting:
             alias = bool(formulas) and all(
-                isinstance(sc._parse_formula_expression(formula), ast.Name)
+                isinstance(_parse_expression(formula), ast.Name)
                 for _, formula in formulas
             )
             reasons = []
@@ -1926,7 +2181,7 @@ def _rule_issues(
                 f"({shape}) quotes no text of `{unit or '<no unit>'}` "
                 f"on its formula path: "
                 f"{'; '.join(reasons) or 'none qualifies'}. "
-                f"Excerpts examined: {_examined(excerpts)}. "
+                f"Excerpts examined: {_examined(excerpts, budget)}. "
                 + (
                     "Quote the sentence that states the equivalence, or remove "
                     "the alias."
@@ -1937,7 +2192,7 @@ def _rule_issues(
                 subject=IssueSubject(citation=citation, rule=name),
                 expected=f"verbatim excerpt of {unit or 'the module unit'}",
                 found="; ".join(reasons) or "none",
-                evidence=_examined(excerpts),
+                evidence=_examined(excerpts, budget),
             )
     if not formulas:
         return
@@ -1953,13 +2208,20 @@ def _rule_issues(
             and _admissible(item.citation_path, units, unit)
         ]
         stating = [item.text for item in admissible]
-        stating_size = 1 + sum(len(text) for text in stating)
+        # The wording is read once per version and serves every construct.
+        clauses = wording_clauses(stating, budget)
+        examined = _examined(admissible, budget)
         too_large = len(formula) > MAX_FORMULA_CHARS
         parts = formula_parts("" if too_large else formula)
         parts = dataclasses.replace(parts, source=formula)
         for construct in floor_constructs(parts, constants, budget=budget):
-            _examine(budget, stating_size)
-            if stating_phrase(construct.kind, stating, bound=construct.bound):
+            if stating_phrase(
+                construct.kind,
+                stating,
+                bound=construct.bound,
+                budget=budget,
+                clauses=clauses,
+            ):
                 continue
             in_scope = construct.kind == CONSTRUCT_ZERO_FLOOR and (
                 rule_in_nonnegative_floor_scope(rule)
@@ -1976,7 +2238,7 @@ def _rule_issues(
                     else ""
                 )
                 + f"that no admissible excerpt on "
-                f"that formula states. Excerpts examined: {_examined(admissible)}. "
+                f"that formula states. Excerpts examined: {examined}. "
                 "Quote the sentence that states the bound, or remove it."
                 + (
                     " A convention check may currently ask for this floor; see "
@@ -1988,14 +2250,15 @@ def _rule_issues(
                 subject=IssueSubject(citation=citation, rule=name),
                 expected=f"an excerpt stating the {construct.kind}",
                 found=construct.text[:400],
-                evidence=_examined(admissible),
+                evidence=examined,
             )
         for construct in default_constructs(parts, constants, budget=budget):
-            _examine(budget, stating_size + len(construct.condition_text))
             condition_tokens = _condition_tokens(
-                construct.condition_text, formulas_by_name
+                construct.condition_text, formulas_by_name, budget
             )
-            if default_is_stated(construct.kind, stating, condition_tokens):
+            if default_is_stated(
+                construct.kind, stating, condition_tokens, budget=budget
+            ):
                 continue
             yield ValidationIssue(
                 f"[proof:operator-support/default-unstated] Rule `{name}` "
@@ -2003,14 +2266,14 @@ def _rule_issues(
                 f"(condition `{_quote(construct.condition_text, 100)}`) and no "
                 f"admissible excerpt on that formula states that outcome for "
                 f"the other cases. Excerpts examined: "
-                f"{_examined(admissible)}. Quote the sentence that states it; "
+                f"{examined}. Quote the sentence that states it; "
                 "if no sentence does, do not write the conditional (encode the "
                 "stated amount and the condition as separate rules).",
                 check=CHECK_DEFAULT_UNSTATED,
                 subject=IssueSubject(citation=citation, rule=name),
                 expected="an excerpt stating the zero or negative outcome",
                 found=construct.text[:400],
-                evidence=_examined(admissible),
+                evidence=examined,
             )
 
 
@@ -2038,18 +2301,23 @@ _GENERIC_TOKENS: Final = frozenset(
 
 
 def _condition_tokens(
-    condition: str, formulas_by_name: Mapping[str, str]
+    condition: str,
+    formulas_by_name: Mapping[str, str],
+    budget: WorkBudget | None = None,
 ) -> frozenset[str]:
     """Content tokens of a condition, with one level of same-module aliases.
 
     A condition naming a rule of the module (``qualifies``) also carries the
     words of that rule's formula (``annual_income < 10000``).
     """
-    text = condition
-    for identifier in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", condition):
+    _spend(budget, 1 + len(condition))
+    parts = [condition]
+    # Each named rule once: a repeated name adds no words.
+    for identifier in dict.fromkeys(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", condition)):
         if identifier in formulas_by_name:
-            text += " " + _formula_identifiers(formulas_by_name[identifier])
-    return _tokens(text) - _GENERIC_TOKENS
+            _spend(budget, 1 + len(formulas_by_name[identifier]))
+            parts.append(_formula_identifiers(formulas_by_name[identifier]))
+    return _tokens(" ".join(parts)) - _GENERIC_TOKENS
 
 
 def partition_source_statement_issues(

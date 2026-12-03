@@ -13,6 +13,7 @@ import re
 import subprocess
 import textwrap
 import typing
+from collections.abc import Mapping
 
 import pytest
 import yaml
@@ -2187,18 +2188,32 @@ def test_starred_bound_calls_are_not_recognized(formula):
     assert [(c.kind, c.text) for c in constructs] == [(_FNR, formula)]
 
 
-def _reviewer_selector_module():
-    selector = " or ".join(f"a{i} < b{i}" for i in range(300))
-    arm = " + ".join(["x"] * 200)
-    payload = _module(f"if {selector}: {arm} else: {arm}", [_atom(STATED)])
+def _reviewer_selector_module(distinct=True):
+    # Round 14's input. Since round 15 a repeated text is parsed once per
+    # module, so the 24 identical versions finish without a timeout; the
+    # distinct variant (other names in each version) is the timeout case.
+    def formula(i):
+        tag = f"v{i}_" if distinct else ""
+        selector = " or ".join(f"{tag}a{j} < {tag}b{j}" for j in range(300))
+        arm = " + ".join([f"{tag}x"] * 200)
+        return f"if {selector}: {arm} else: {arm}"
+
+    payload = _module(formula(0), [_atom(STATED)])
     payload["rules"][0]["versions"] = [
-        {
-            "effective_from": f"{2000 + i}-01-01",
-            "formula": payload["rules"][0]["versions"][0]["formula"],
-        }
+        {"effective_from": f"{2000 + i}-01-01", "formula": formula(i)}
         for i in range(24)
     ]
     return payload, TEXTS
+
+
+def test_the_identical_selector_versions_finish_fast():
+    import time as _time
+
+    payload, texts = _reviewer_selector_module(distinct=False)
+    timeouts: list[str] = []
+    started = _time.monotonic()
+    S.find_source_statement_issues(payload, source_texts=texts, timeouts=timeouts)
+    assert _time.monotonic() - started < 2
 
 
 def _reviewer_atoms_module():
@@ -2312,3 +2327,343 @@ def test_each_version_spends_formula_work(monkeypatch):
         timeouts=timeouts,
     )
     assert len(timeouts) == 1 and "formula work budget" in timeouts[0]
+
+
+# --- Review round 15 -------------------------------------------------------
+
+
+def _old_negated_before(clause, start):
+    words = re.findall(r"[a-z']+", clause[:start])
+    return any(
+        word in S.NEGATORS or word.endswith("n't")
+        for word in words[-S.NEGATION_WINDOW :]
+    )
+
+
+def test_the_linear_negation_lookup_equals_the_rescanning_one():
+    import random
+
+    rng = random.Random(15)
+    vocabulary = ["not", "no", "isn't", "excess", "the", "may", "never", "a", "$5"]
+    for _ in range(300):
+        clause = " ".join(rng.choice(vocabulary) for _ in range(rng.randint(0, 12)))
+        compiled = S._Clause(clause)
+        for start in range(len(clause) + 1):
+            assert compiled.negated_before(start) == _old_negated_before(clause, start)
+
+
+def test_the_reviewer_wording_input_ends_fast_with_a_timeout():
+    # Review r15: 198,029 characters of "not excess" ran 15.7 s.
+    import time as _time
+
+    text = "The allowance is " + "not excess " * 18000 + "in any case."
+    payload = _module("max(0, x)", [_atom(text)], name="allowance")
+    timeouts: list[str] = []
+    started = _time.monotonic()
+    S.find_source_statement_issues(
+        payload, source_texts={UNIT: text}, timeouts=timeouts
+    )
+    assert _time.monotonic() - started < 1
+    assert len(timeouts) == 1 and "excerpt of 198,029 characters" in timeouts[0]
+
+
+def test_a_maximal_admitted_negation_excerpt_is_fast():
+    import time as _time
+
+    text = ("The allowance is " + "not excess " * 18000)[: S.MAX_EXCERPT_CHARS]
+    payload = _module("max(0, x)", [_atom(text)], name="allowance")
+    timeouts: list[str] = []
+    started = _time.monotonic()
+    S.find_source_statement_issues(
+        payload, source_texts={UNIT: text}, timeouts=timeouts
+    )
+    assert _time.monotonic() - started < 1
+    assert timeouts == []
+
+
+def _trigger_phrases():
+    """Every string of every module-level table of the checks: a new phrase
+    list is picked up without a change here."""
+    found: set[str] = set()
+
+    def visit(value):
+        if isinstance(value, str):
+            found.add(value.lstrip("!"))
+        elif isinstance(value, Mapping):
+            for item in value.values():
+                visit(item)
+        elif isinstance(value, (tuple, list, set, frozenset)):
+            for item in value:
+                visit(item)
+
+    for name, value in vars(S).items():
+        if name.lstrip("_").isupper() and isinstance(
+            value, (Mapping, tuple, list, set, frozenset)
+        ):
+            visit(value)
+    return sorted(p for p in found if p.strip())
+
+
+def _adversarial(size, *, negated):
+    phrases = _trigger_phrases()
+    base = " ".join(("not " + p) if negated else p for p in phrases)
+    base += " $1,000 12.50 5 percent section 12 of this title 273.10 "
+    return (base * (size // len(base) + 1))[:size]
+
+
+def _rule_budget():
+    budget = S.WorkBudget(None)
+    budget.start_rule()
+    return budget
+
+
+def _text_function_cases():
+    from fractions import Fraction as F
+
+    cases = []
+    for negated in (False, True):
+        excerpt = _adversarial(S.MAX_EXCERPT_CHARS, negated=negated)
+        source = _adversarial(S.MAX_ATOM_SOURCE_CHARS, negated=negated)
+        formula = _adversarial(S.MAX_FORMULA_CHARS, negated=negated)
+        tag = "negated" if negated else "plain"
+        for construct in (*S.FLOOR_CONSTRUCTS, S.CONSTRUCT_FORM_NOT_RECOGNIZED):
+            for bound in (None, F(1000), F(1, 20)):
+                cases.append(
+                    (
+                        f"stating_phrase {construct} {bound} {tag}",
+                        lambda e=excerpt, c=construct, b=bound: S.stating_phrase(
+                            c, [e], bound=b
+                        ),
+                    )
+                )
+        for construct in (S.CONSTRUCT_ELSE_DEFAULT, S.CONSTRUCT_MATCH_DEFAULT):
+            cases.append(
+                (
+                    f"default_is_stated {construct} {tag}",
+                    lambda e=excerpt, c=construct: S.default_is_stated(
+                        c, [e], frozenset(e.split())
+                    ),
+                )
+            )
+        cases += [
+            (f"wording_clauses {tag}", lambda e=excerpt: S.wording_clauses([e])),
+            (f"excerpt_fragments {tag}", lambda e=excerpt: S.excerpt_fragments(e)),
+            (
+                f"excerpt_is_long_enough {tag}",
+                lambda e=excerpt: (
+                    S.excerpt_is_long_enough(e),
+                    S.excerpt_is_long_enough(e, contiguous=False),
+                ),
+            ),
+            (
+                f"excerpt_is_relevant {tag}",
+                lambda e=excerpt, f=formula: S.excerpt_is_relevant(
+                    e, name=e[:200], formula=f
+                ),
+            ),
+            (f"_prints_number {tag}", lambda e=excerpt: S._prints_number(e, F(1, 3))),
+            (f"_quote {tag}", lambda s=source: S._quote(s)),
+            (
+                f"excerpt_is_verbatim {tag}",
+                lambda s=source, e=excerpt: S.excerpt_is_verbatim(
+                    source_text=s,
+                    excerpt=e.replace(" ", " ... "),
+                    budget=_rule_budget(),
+                ),
+            ),
+            (
+                f"_text_cited_units {tag}",
+                lambda s=source: (
+                    S._text_cited_units("us/statute/26/1", s),
+                    S._text_cited_units("us/regulation/7/273", s),
+                ),
+            ),
+            (
+                f"_condition_tokens {tag}",
+                lambda f=formula: S._condition_tokens(f, {"not": f, "if": f}),
+            ),
+            (
+                f"placeholder_prefix {tag}",
+                lambda f=formula: S.placeholder_prefix(f, "x"),
+            ),
+            (f"formula_parts {tag}", lambda f=formula: S.formula_parts(f)),
+        ]
+    return cases
+
+
+@pytest.mark.parametrize("case", _text_function_cases(), ids=lambda case: case[0])
+def test_every_text_function_is_fast_on_its_own_trigger_words(case):
+    # Review r15 item 5: maximal admitted size, built from the phrase tables.
+    import time as _time
+
+    _, run = case
+    started = _time.monotonic()
+    try:
+        run()
+    except S._RuleOverBudget:
+        pass  # the function stopped on its budget, as designed
+    assert _time.monotonic() - started < 1
+
+
+def test_the_trigger_phrases_come_from_every_table():
+    phrases = set(_trigger_phrases())
+    for table in S.STATING_PHRASES["en"].values():
+        assert {p.lstrip("!") for p in table} <= phrases
+    assert set(S._EN_OTHER_CASES) <= phrases and set(S.NEGATORS) <= phrases
+
+
+def test_a_placeholder_prefix_run_is_found_in_one_pass():
+    prefix = f"{S.INTERNAL_PREFIX}tree_"
+    formula = prefix + "x_" * 5000 + " + " + prefix
+    assert S.placeholder_prefix(formula, "tree") == prefix + "x_" * 5001
+    assert S.placeholder_prefix("a + b", "tree") == prefix
+
+
+def test_the_deadline_is_checked_when_a_rule_completes(monkeypatch):
+    def over(self):
+        raise S._OverBudget
+
+    monkeypatch.setattr(S.WorkBudget, "check", over)
+    with pytest.raises(S.SourceStatementTimeout):
+        S.find_source_statement_issues(
+            _module("a + b", [_atom(STATED)]), source_texts=TEXTS
+        )
+
+
+def test_the_cited_source_per_atom_is_capped(monkeypatch):
+    monkeypatch.setattr(S, "MAX_ATOM_SOURCE_CHARS", len(STATED))
+    other = UNIT + "/a"
+    timeouts: list[str] = []
+    S.find_source_statement_issues(
+        _module("max(0, a)", [_atom(STATED, citation=other)]),
+        source_texts={other: STATED + " more text"},
+        timeouts=timeouts,
+    )
+    assert len(timeouts) == 1 and "cited source of" in timeouts[0]
+
+
+def test_every_parser_call_goes_through_a_budget_wrapper():
+    source = inspect.getsource(S)
+    calls = re.findall(r"\bsc\.(\w+)\(", source)
+    assert sorted(set(calls)) == sorted(
+        {
+            "_parse_formula_expression",
+            "_first_formula_branch_node",
+            "_formula_branch_spans_expression",
+            "_source_gate_semantic_tokens",
+        }
+    )
+    assert len(calls) == 4  # one call each, inside its wrapper
+
+
+def test_parsing_spends_from_the_rule_budget(monkeypatch):
+    monkeypatch.setattr(S, "MAX_RULE_FORMULA_WORK", 500)
+    timeouts: list[str] = []
+    S.find_source_statement_issues(
+        _module("if a: " * 30 + "x" + " else: 0" * 30, [_atom(STATED)]),
+        source_texts=TEXTS,
+        timeouts=timeouts,
+    )
+    assert len(timeouts) == 1 and "formula work budget" in timeouts[0]
+
+
+def test_a_module_unit_text_over_the_limit_ends_the_module(monkeypatch):
+    monkeypatch.setattr(S, "MAX_ATOM_SOURCE_CHARS", 5)
+    with pytest.raises(S.SourceStatementTimeout):
+        S.find_source_statement_issues(
+            _module("max(0, a)", [_atom(STATED)]), source_texts=TEXTS
+        )
+
+
+def test_the_admissibility_lookup_equals_the_scan_over_units():
+    import random
+
+    def scan(path, units, unit):
+        path = path.strip().strip("/")
+        if unit and (unit.strip("/") + "/").startswith(path + "/"):
+            return True
+        return any(path == o or path.startswith(o + "/") for o in units)
+
+    rng = random.Random(15)
+    segments = ["us", "statute", "7", "2014", "a", "1", ""]
+    for _ in range(5000):
+
+        def make():
+            return "/".join(rng.choice(segments) for _ in range(rng.randint(0, 5)))
+
+        units = frozenset(make() for _ in range(rng.randint(0, 4)))
+        path, unit = rng.choice([make(), "/x/"]), rng.choice([None, make()])
+        assert scan(path, units, unit) == S._admissible(path, units, unit)
+
+
+def test_many_cited_units_do_not_slow_the_admissibility_check():
+    import time as _time
+
+    units = frozenset(f"us/regulation/7/{i}/{i}" for i in range(400_000))
+    started = _time.monotonic()
+    for _ in range(1_000):
+        S._admissible("us/regulation/7/273/10/a", units, "us/regulation/7/273/10")
+    assert _time.monotonic() - started < 0.5
+
+
+def test_wording_spends_per_clause_scan_and_per_match():
+    text = "The allowance is " + "not excess " * 40 + "in any case."
+    clauses = S.wording_clauses([text])
+    budget = _rule_budget()
+    before = budget.evidence_left
+    S.stating_phrase("zero-floor", [text], budget=budget, clauses=clauses)
+    spent = before - budget.evidence_left
+    scans = matches = 0
+    for lists in S._PHRASE_PATTERNS.values():
+        for _, _, pattern in lists.get("zero-floor", ()):
+            for clause in clauses:
+                scans += 1 + len(clause.text)
+                matches += sum(1 for _ in pattern.finditer(clause.text))
+    assert matches > 0
+    assert spent == scans + matches
+
+
+def test_a_repeated_parse_is_served_once_and_spent_once():
+    budget = _rule_budget()
+    token = S._ACTIVE_BUDGET.set(budget)
+    try:
+        before = budget.formula_left
+        first = S._parse_expression("a + b * c")
+        second = S._parse_expression("a + b * c")
+    finally:
+        S._ACTIVE_BUDGET.reset(token)
+    assert first is second
+    assert before - budget.formula_left == 1 + len("a + b * c")
+
+
+def test_quote_reads_only_the_words_it_keeps():
+    import time as _time
+
+    text = "word " * 1_000_000
+    started = _time.monotonic()
+    quoted = S._quote(text)
+    assert _time.monotonic() - started < 0.05
+    assert quoted == re.sub(r"\s+", " ", text).strip()[:159] + "…"
+    assert S._quote("  a \n b  ") == "a b"
+
+
+def test_a_bound_as_the_value_of_a_lookup_is_not_an_index_clamp():
+    constructs = S.floor_constructs(S.formula_parts("max(a, b)[0]"), {})
+    assert [c.kind for c in constructs] == ["greater-of"]
+
+
+def test_the_folder_folds_each_node_once(monkeypatch):
+    counted = []
+    original = fn._fold_one
+    monkeypatch.setattr(fn, "_fold_one", lambda n: counted.append(1) or original(n))
+    formula = "(" * 200 + "x" + " if a < x else a)" * 200
+    tree = S.formula_tree(formula)
+    nodes = sum(1 for _ in fn.walk(tree))
+    S.bound_like_nodes(tree)
+    assert len(counted) <= 2 * nodes
+
+
+def test_structural_keys_ignore_the_lexeme():
+    folder = fn.Folder()
+    assert folder.same(S.formula_tree("1.0"), S.formula_tree("1"))
+    assert not folder.same(S.formula_tree("1"), S.formula_tree("2"))
