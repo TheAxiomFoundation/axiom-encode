@@ -46,15 +46,20 @@ class _EveryBody:
 
 @pytest.fixture
 def old_walk_for_unread_bodies(monkeypatch):
-    """Route section bodies the block walk cannot read to the old walk.
+    """Route section bodies the block walk cannot read to the bare old walk.
 
-    These tests pin the old walk on synthetic section fragments (for example
-    a body that starts at "(d)"). Outside tests such a body is refused unless
-    its digest is on the confirmed list.
+    These tests pin the old walk's own disambiguation on synthetic section
+    fragments (for example a body that starts at "(d)"). Outside tests such a
+    body is refused unless its digest is on the confirmed list, and every
+    old-walk span must then pass ``check_old_walk_slice``; both gates are
+    lifted here so the old walk is tested by itself.
     """
 
     monkeypatch.setattr(
         corpus_resolver, "_OLD_WALK_CONFIRMED_CFR_SECTION_SHA256", _EveryBody()
+    )
+    monkeypatch.setattr(
+        corpus_resolver, "check_old_walk_slice", lambda text, sliced: None
     )
 
 
