@@ -1,3 +1,9 @@
+## 0.2.2415
+
+- Keep headings, code editions and form numbers of State manuals out of numeric recall (#2431)
+- Pack registry: schema v1, selection, reader capabilities, identity (no packs, not connected) (#2429)
+- Add a prompt differential: prove a change leaves other targets' encoder prompts byte-identical (#2417)
+
 ## 0.2.2414
 
 - Report-only checks that each rule, floor and zero default has a stating sentence; prompt asks for the quote (#2410)
