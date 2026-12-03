@@ -848,10 +848,12 @@ _INTERFACE_CACHE: OrderedDict[tuple[str, str, str], ImporterInterface] = Ordered
 
 
 def _tree_fingerprint(repo: Path) -> str:
-    """Digest of every file the scan reads: path, size, mtime and inode.
+    """Digest of the path and the full content of every file the scan reads.
 
-    It lists the same files as the scan, with the same strict walk, so any
-    change the scan could see changes the digest. A listing error raises.
+    It lists the same files as the scan, with the same strict walk, and
+    hashes their bytes, so any change the scan could see changes the digest
+    (metadata such as mtime can be restored after an edit; content cannot).
+    A listing or read error raises.
     """
 
     digest = hashlib.sha256()
@@ -861,18 +863,22 @@ def _tree_fingerprint(repo: Path) -> str:
     if status is not None and stat.S_ISDIR(status.st_mode):
         files.extend(_yaml_files(programs_root, refuse_unscanned=True))
     for path in sorted(files):
-        entry = _entry_lstat(path)
-        digest.update(
-            f"{path.relative_to(repo).as_posix()}\0{entry.st_size}\0"
-            f"{entry.st_mtime_ns}\0{entry.st_ino}\n".encode()
-        )
+        try:
+            content = path.read_bytes()
+        except OSError as exc:
+            raise ReplacementCheckError(
+                f"cannot read a file of the tree: {type(exc).__name__}"
+            ) from exc
+        name = path.relative_to(repo).as_posix().encode()
+        digest.update(len(name).to_bytes(8, "big") + name)
+        digest.update(len(content).to_bytes(8, "big") + content)
     return digest.hexdigest()
 
 
 def cached_importer_interface(repo: Path, old_path: str) -> ImporterInterface:
     """:func:`build_importer_interface`, computed once per base snapshot.
 
-    The key is the checkout path, the target path and a fingerprint of every
+    The key is the checkout path, the target path and a content digest of every
     file the scan reads. When the fingerprint cannot be taken, the interface
     is built without the cache (and is then unavailable for the same
     reason).

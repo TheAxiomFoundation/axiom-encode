@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -2353,3 +2354,39 @@ def test_r5_escaped_input_spelling_is_found_for_program_bindings(tmp_path):
     )
     interface = build_importer_interface(repo, "us/policies/target.yaml")
     assert [item.name for item in interface.bound] == ["filled_flag"]
+
+
+def test_r6_equal_length_edit_with_restored_mtime_is_a_new_snapshot(
+    tmp_path, monkeypatch
+):
+    # Review r6: the cache key must follow content, not metadata.
+    repo = _bare_tree(tmp_path)
+    reader = _write(
+        repo,
+        "us-zz/policies/reader.yaml",
+        "format: rulespec/v1\nimports:\n  - us:policies/agency/table\nrules:\n"
+        "  - name: total\n    kind: derived\n    entity: Household\n"
+        "    dtype: Money\n    period: Month\n    versions:\n"
+        "      - effective_from: '2025-10-01'\n        formula: '11111111111'\n",
+    )
+    relative = Path("policies/agency/table.yaml")
+    warm = _existing_target_importer_interface(repo / "us", relative)
+    assert warm is None  # no export is read yet
+    before = os.stat(reader)
+    edited = reader.read_text().replace("'11111111111'", "'base_amount'")
+    assert len(edited) == len(reader.read_text())
+    with open(reader, "r+", encoding="utf-8") as handle:  # in place: same inode
+        handle.write(edited)
+    os.utime(reader, ns=(before.st_atime_ns, before.st_mtime_ns))
+    after = os.stat(reader)
+    assert (after.st_size, after.st_mtime_ns, after.st_ino) == (
+        before.st_size,
+        before.st_mtime_ns,
+        before.st_ino,
+    )
+    interface = _existing_target_importer_interface(repo / "us", relative)
+    assert interface is not None
+    assert [item.name for item in interface.names] == ["base_amount"]
+    assert _refuse(monkeypatch, interface, _renamed_base()) == [
+        ("importer-interface/name-removed", "base_amount")
+    ]
