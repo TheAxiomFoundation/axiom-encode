@@ -1,3 +1,7 @@
+## 0.2.2414
+
+- Report-only checks that each rule, floor and zero default has a stating sentence; prompt asks for the quote (#2410)
+
 ## 0.2.2413
 
 - Open U.S. Code outline levels only for the signed 1396a(xx) body (#2366)
