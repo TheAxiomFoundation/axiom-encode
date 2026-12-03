@@ -22,12 +22,11 @@ published or installed.
 Install the production binary, one self-contained Python runtime, the complete
 `axiom_encode` package, its explicit import roots, and the trust-root config as
 root-owned paths that the service account cannot change through modes or ACLs.
-The runtime must contain only regular files/directories and no symlinks, special
-files, `.pth`, `.egg-link`, `sitecustomize.py`, `usercustomize.py`,
-`pyvenv.cfg`, or `__editable__*` injection. Set-ID/sticky bits,
-group/other-write access, Linux `security.capability` xattrs, and caller-writable
-paths are rejected. The caller must be unprivileged with matching identities;
-Linux permitted, effective, and ambient capabilities must all be zero.
+The runtime must contain only regular files/directories and no symlinks or
+special files. Set-ID/sticky bits, group/other-write access, Linux
+`security.capability` xattrs, and caller-writable paths are rejected. The caller
+must be unprivileged with matching identities; Linux permitted, effective, and
+ambient capabilities must all be zero.
 
 Python is executed directly as:
 
@@ -41,6 +40,102 @@ the exact runtime/package/import roots, isolated/no-site flags, every initial
 `sys.path` root, compiled and virtual-environment prefixes, `sysconfig` paths,
 the interpreter path, and the exact `axiom_encode.__file__` and package path.
 Only then does it authenticate and attach the anonymous broker socket.
+
+### Python startup carriers
+
+The supervisor also refuses the names and positions below, which CPython
+acts on before the bootstrap runs or in a site-enabled start of the same
+interpreter. Names match in any case, under Unicode simple case folding.
+CPython's path configuration opens these names through the file system, and
+a lookup on the case-insensitive default macOS file system takes, as one
+character in place of an ASCII letter, the characters simple folding groups
+with it and no others: its other case, U+017F LATIN SMALL LETTER LONG S for
+`s`, and U+212A KELVIN SIGN for `k`. A lookup of `Modules` there finds an entry
+spelled `MODULES`, or one spelled with U+017F for the final `s`, and the
+supervisor refuses both. The same file system reads U+00DF and U+1E9E as
+`ss`, and the ligatures U+FB00-U+FB06 as `ff`, `fi`, `fl`, `ffi`, `ffl` and
+`st`; no name that path configuration opens contains any of those letter
+sequences. `sitecustomize` and `usercustomize` contain `st`, but the import
+system finds them by matching its listing of the
+directory, exactly, or after `str.lower` when `PYTHONCASEOK` is set and `-I`
+is not. Neither match turns a ligature into `st`, so the supervisor admits a
+ligature spelling of either name, and CPython never imports it.
+
+- Anywhere in the runtime, package, or import trees, as a file or a directory:
+  `pyvenv.cfg`, `pybuilddir.txt`, any name ending in `.pth`, `._pth`, or
+  `.egg-link`, any name starting with `__editable__`, and `sitecustomize` or
+  `usercustomize` with or without an extension (`.py`, `.pyc`, an extension
+  module, a package directory). Path configuration reads `._pth`,
+  `pybuilddir.txt`, and `pyvenv.cfg` even under `-I -S`. `site` reads the
+  `.pth` files (`__editable__*.pth` among them) and `sitecustomize` in any
+  site-enabled start, such as the launcher's `-I` shebang, and `usercustomize`
+  in a start that enables the user site. The supervisor also refuses
+  `.egg-link` and the other `__editable__*` names as guards.
+- Directly in `lib/` or `lib64/` of the interpreter's directory or of any
+  ancestor of it, up to `/`: any `python3*.zip` entry, file or directory.
+  Path configuration searches upward for `lib/python3XY.zip` before it looks
+  for the standard library, from `bin/` or the runtime root depending on the
+  build (see below), and that search does not stop at the runtime root: the
+  ancestor that holds a zip file found above the root becomes `sys.prefix`.
+  `sys.path` lists `<prefix>/lib/python3XY[t].zip` first even when it does
+  not exist, and CPython imports from a zip file or a directory of that
+  name under `-I -S`.
+  Above the runtime root, a directory of that name leaves `sys.prefix` alone,
+  because the search looks for a file; the supervisor refuses it as a guard.
+  The same name deeper in the tree is an ordinary data file.
+- Every `lib/` or `lib64/` that exists above the runtime root must resolve to
+  a directory that meets the owner and mode rules of the runtime itself, with
+  trusted ancestors, so the caller cannot add a stdlib zip to it after the
+  check. A symlink by either name above the root must resolve.
+- The interpreter must sit directly in the runtime's `bin/`, and every entry
+  in `bin/` must be a regular file. On Linux and on some macOS builds, such as
+  CPython 3.13.9 and 3.14.0, path configuration searches for the standard
+  library from the interpreter's directory upward, so a `bin/lib/python3.X`
+  tree moves `sys.prefix`. With the interpreter in `bin/`, no directory sits
+  between it and the runtime root where such a tree could hide.
+- No entry named `Modules`, in any case, file or directory, may sit directly
+  in the runtime root, `bin/`, `lib/`, or `lib64/`. Path configuration takes
+  `Modules/Setup.local` as the mark of a build tree in the directory it treats
+  as the interpreter's. On Linux and on the macOS 3.13.9 and 3.14.0 builds,
+  it uses `bin/`. macOS builds that derive the directory from libpython's
+  location, such as 3.13.13 and 3.14.4, use the runtime root. The marker
+  moves `sys.prefix` to the build's configured prefix and puts that prefix's
+  `lib/python3XY.zip` first on `sys.path`. CPython 3.14.7 no longer reads it.
+- No entry named `lib` or `lib64`, in any case, may sit directly in the
+  runtime's `lib/` or `lib64/`. CPython 3.14.0 starts its prefix search in
+  libpython's own directory, `lib/`, so `lib/lib/python314.zip` or
+  `lib/lib/python3.14/os.py` moves `sys.prefix` to `lib/`. The 3.13.9
+  getpath code holds the same branch, but on the 3.13.9 macOS build a
+  `lib/lib` plant leaves `sys.prefix` alone.
+
+`scripts/provision_verification_supervisor.py` purges these forms, in any
+case, from the runtime it builds, and refuses an interpreter that sits at the
+prefix root.
+
+Rules on names and positions cannot see five forms that change what the
+interpreter runs:
+
+- a changed byte in a standard-library module, such as
+  `encodings/__init__.py`;
+- an extension module beside a standard-library source, such as
+  `encodings/__init__.cpython-313-darwin.so`, which the import system tries
+  before the source;
+- cached bytecode that the import system runs in place of an unchanged
+  source, such as a hash-based `.pyc` in `__pycache__` whose header asks for
+  no source check;
+- a new module in an earlier `sys.path` entry that shadows one in a later
+  entry, such as `lib/python3.13/_dbm.py` ahead of
+  `lib/python3.13/lib-dynload/_dbm.cpython-313-darwin.so`;
+- a package directory beside a standard-library module of the same name, in
+  the same directory, such as `encodings/utf_8/__init__.py` beside
+  `encodings/utf_8.py`, which the import system tries before the module.
+
+Each of these can run before the broker attaches, at interpreter start or
+when the bootstrap imports the module. Planting one needs write access to the
+root-owned runtime or to the source prefix the provisioner copied it from,
+which already allows any other change. A pinned digest of the whole runtime
+tree, names and bytes, checked before exec would close all five; the
+supervisor does not check one yet.
 
 ## Protected trust roots
 
@@ -117,6 +212,286 @@ the broker still exposes all three protected public roots but no signing
 capability.
 The launcher is validated but never executed; the
 supervisor executes the validated interpreter and protected bootstrap directly.
+
+### Requiring the generalist review
+
+`encode --apply` records its generalist review in the encode outcome, and in
+the signed manifest for a target that verifies with the main encoder. That is
+a target whose protected base sets `[workflow_toolchain] encoder_verifier =
+"main"` and sets no `encoder_verifier_hold`. A hold verifies with one exact
+earlier encoder commit, which may predate the record field, so a held target
+gets the record in the encode outcome only, like a pinned target. The mode and
+the hold are read from one protected commit. By
+default a review that is unavailable, failed or partial does not stop the
+apply. To make it stop, add `--require-review` to the supervised command:
+
+```text
+  -- /opt/axiom/python/bin/axiom-encode encode ... --apply --require-review
+```
+
+With the flag, the encode applies only when the reviewer ran, passed, and was
+shown the whole content of every applied file; otherwise it ends
+`apply_blocked_review` with a non-zero exit and nothing applied.
+
+One reviewer call shows at most the first 6,000 characters of the module, the
+first 3,000 characters of the companion test file and the first 4,000
+characters of the source excerpt. A candidate within all three limits gets
+that one call, and its prompt did not change. A larger candidate is reviewed
+in ordered chunks, so the reviewer still sees the whole content:
+
+- The module and the companion test file are cut at the start of a root-level
+  entry: a top-level key, one rule, one test case. The positions come from the
+  YAML parser. The source excerpt is cut after a blank line, and a paragraph
+  larger than one chunk is cut after a line break. A cut is never inside a
+  line, a rule or a test case.
+- A chunk has at most 24,000 characters. One call shows one module chunk, at
+  most one source chunk and at most one companion chunk, each between two
+  marker lines that carry the SHA-256 of that chunk. The calls together show
+  every module chunk beside every source chunk, and every companion chunk
+  once.
+- A module with several chunks also gets an outline in every call: one line
+  for each import, unit, input and rule of the whole module (name, kind,
+  entity, dtype, period). The outline comes from the candidate, so it stands
+  in a marked data block of its own. A name or attribute that is not a plain
+  identifier is shown as `[not-an-identifier sha256=...]`, never as text. A
+  module whose root names one key twice gets no outline and no chunk plan. The
+  companion chunks of a module with several chunks are judged against the
+  outline, not against the rule bodies.
+- Each call names the texts it shows whole and the texts it shows in part. A
+  call that shows everything says that it is the whole review and that no
+  other call judges anything. Only for a text shown in part does a call tell
+  the reviewer that another call judges the rest.
+- The review passes only when every call returns its own `"passed": true`.
+  The calls run in order and stop at the first call that does not pass. A
+  call that fails makes the record `failed`. A call with no readable verdict
+  makes it `unavailable`. The score of the review is the lowest score of its
+  calls.
+
+The cost has two caps: at most 8 chunks for one text and at most 12 reviewer
+calls for one unit. Above a cap, with one rule, test case or source line
+larger than a chunk, with a file the YAML parser cannot read, or with a prompt
+above 120,000 bytes, the reviewer makes the one call on the start of each
+file, as before. The record is then `partial` (`review_saw_truncated_file`, or
+`review_saw_truncated_source` when only the source excerpt was cut), and the
+flag refuses it.
+
+Of the 65 replay-benchmark candidates in this repository, 62 get a full chunk
+plan under these caps (4 in the one unchanged call, 35 in one chunked call),
+with a median of 1 call, a mean of 2.4 and a maximum of 11. The other 3 have a
+companion test file above 180,000 characters. A full plan is not yet a record
+that can pass: with a reviewer that passes every call, 58 of the 65 get a
+`passed` record. One of the 3 above the caps is `partial`. Six are
+`unavailable` because a file has no canonical content digest (see below): five
+have a companion test file with anchors and aliases or merge keys (two of them
+are also above the caps), and one has a module with a merge key. That digest
+limit is the next one to lift (#2252).
+
+Chunked review is on for every generalist review, also without the flag: a
+large candidate in an `encode` run costs up to 12 reviewer calls of up to 300
+seconds each, where it cost one call before.
+
+The record (`axiom-encode/generalist-review/v2`) has a `coverage` block for
+this. It holds the number of planned and made calls and, for the module, the
+companion test file and the source excerpt, the size and SHA-256 of the
+reviewed text and the byte range and SHA-256 of every chunk. A file is
+`complete` only when its chunks cover every byte of the reviewed text exactly
+once, in order, within the caps, with every planned call made. The number of
+planned calls must be the number that the chunk counts give.
+`reviewed.source_sha256` is the digest of the source excerpt the reviewer was
+given, and a `passed` record needs coverage of exactly that text. A reader
+refuses a record of another schema version. The byte ranges are of the
+reviewed file. When the apply stamp changes the bytes, the content digest
+binds the reviewed file to the applied file, as described below.
+
+Limits of a chunked review, to weigh before a lane requires it. A call judges
+what it shows, so a defect that needs two parts at once can pass every call:
+a test case against a rule body in another chunk, or, when the source excerpt
+itself is split, a rule that no part of the source supports. The measured
+effect of chunking on review verdicts is unknown: no model call was made to
+build or test this.
+
+A verdict is exactly one JSON object that is the whole reviewer reply. Two
+shapes are read: the object alone, or one code fence (plain or marked `json`,
+with the object on its own lines) that holds the object alone. One leading
+byte order mark and surrounding JSON whitespace (space, tab, line feed,
+carriage return) are dropped. The object is strict JSON with one repair: a
+trailing comma between a value and its closer is dropped. Every reviewer
+prompt states this shape.
+
+The object must match the schema that the reviewer prompt asks for, in keys
+and in value types:
+
+| Reviewer | Keys and types |
+| --- | --- |
+| generalist | `score` number, `passed` boolean, `blocking_issues` list of strings, `non_blocking_issues` list of strings, `reasoning` string |
+| the other reviewers | `score` number, `passed` boolean, `issues` list of strings, `reasoning` string |
+
+`score` must be present. A pass is the reviewer's own `"passed": true` in that
+object.
+
+Everything else is not a verdict, and the record says `unavailable`
+(`reviewer_error`): an array, an object under another key, two objects, text
+before or after the object or the fence, an object that the output does not
+close, an object without `score`, an object with any other key (for example
+`pass`, `failed`, `verdict`, `details` or `"Passed"`), and a value of another
+type (for example an issue written as an object, or `reasoning` as an object).
+Not strict JSON, and refused too: a repeated key, `NaN` and `Infinity`, a
+comma that follows no value (`[,]`), whitespace that JSON does not define
+(for example U+3000), and a raw control character inside a string. The last
+one is a choice: strict JSON forbids it, no stored reviewer output has one,
+and a string can then not hold a line that looks like a fence. The earlier
+checks still run first: a second verdict object and another spelling of a
+verdict key anywhere in the output are refused.
+
+The reply is read from the reviewer CLI as follows. The default backend is the
+Claude CLI; `AXIOM_ENCODE_REVIEWER_CLI=codex` selects the Codex CLI, and it is
+also the fallback when the Claude CLI is not installed. For the Claude CLI the
+reply is stdout alone when the run exits 0; the length of stderr is logged,
+and stderr is not part of the reply. For the Codex CLI the event stream is stdout alone when the run exits 0, and the reply is the text of the
+one agent message in it. The stream is unreadable, and the record says
+`unavailable`, when it holds more than one agent message with text, no agent
+message, an `error` or `turn.failed` event, a line that is not a JSON
+object, or an agent message whose `text` is not a string. A line ends at a
+line feed, and only JSON whitespace (space, tab, line feed, carriage return)
+is stripped from it: a stream whose events are separated by a lone carriage
+return, or a line that holds or is padded with another whitespace character
+(for example a form feed, U+00A0 or U+2028 outside a string), is unreadable. An object with no `type` or an unknown
+`type`, and an `item.completed` whose `item` is not an object, are ignored:
+the CLI writes these lines, not the reviewer. A reviewer run with a preamble message before its verdict is therefore
+unreadable by design: the reader cannot tell a harmless preamble from an
+earlier verdict in other words. This can be relaxed later with data; none of
+the 45 stored Codex reviews has more than one agent message. A
+run that exits non-zero has no reply for either backend, whatever it printed:
+the record says `unavailable`.
+Eval scoring keeps its older fallback from the score.
+A pass that the fallback infers never reaches the record as a pass: a score
+without `passed` is recorded as `failed` when the fallback says fail (for
+example `{"score": 2}`) and as `unavailable` otherwise, and a non-boolean
+`passed` is recorded as `unavailable` (`reviewer_error`).
+
+The record binds a verdict by canonical YAML content, not by bytes. "Shown the
+whole content" means: the prompt showed the whole text of a file whose
+canonical content equals the applied file. Comments, key order and harmless
+quoting can differ; the record names the byte digests of both sides. Quoting
+is not harmless when it changes the value that the companion-test loader
+(`yaml.safe_load`) reads: plain `yes`, `0b10`, `1_000`, `1:30` and
+`2001-01-01` are a boolean, numbers and a date there, and strings when
+quoted. Such a pair has two canonical contents, so a review of one spelling
+does not cover the other. A plain float that every modeled reader
+(`yaml.safe_load`, a YAML 1.2 core reader, a reader of both typed forms)
+reads as one value is bound by that value, because the apply dump respells
+it: `0.20` and `0.2` are one content. A quoted number, a tagged number, an
+integer, `-0.0` against `0.0`, and a spelling that one dialect reads another
+way (`1_000.0`, `1.5e3`) keep their exact text. So does a number that
+overflows to infinity (`1.0e+999`): only `.inf`, `-.inf` and `.nan`, in their
+three letter cases, are one infinity or NaN for every reader.
+
+The record binds review coverage to each manifest path. Its `files` list has
+one entry per applied path, with that path's byte digest. The verdict covers
+only the module path that the reviewer was asked about and the companion test
+path of that module. Another applied file stays not reviewed also when its
+bytes equal a reviewed file, for example a repaired dependent companion test
+that is byte-identical to the reviewed one: its path selects another module
+as its validation context, and the reviewer did not read that context. The
+record is then `partial` and a required apply refuses. Paths have one
+spelling (relative, `/` separators, no `.` or `..` segment); a list with
+another spelling, or with two paths that differ only by case or Unicode
+composition, binds no verdict.
+
+The manifest reader checks the record against the manifest alone. It checks
+the exact (path, digest) list, the shape of each path, that the reviewed
+entries are the named module and its companion test, and that the reviewed
+and applied content digests are equal. It does not check which module the
+reviewer read, and it cannot recompute a content digest from the listed byte
+digests: a forged record that names other bytes as `applied.rulespec_sha256`
+and keeps the reviewed content digest is accepted by the reader. The reader
+relies on the manifest signature for that. The manifest writer is the only
+site that puts the record in a manifest, and it builds the record from the
+files it signs.
+
+A retry that accepts a retained repair candidate without a new model call
+does not run the reviewer. Its record is `skipped` (`reviewer_not_run`), so
+with `--require-review` that encode ends `apply_blocked_review` even where a
+reviewer CLI is available. Encode the citation again to get a reviewed
+candidate.
+
+For a deferred module without a companion test, apply writes an empty
+companion test (`[]`). The reviewer prompt shows that generated companion and
+the record binds its canonical content, so the whole-file statement also
+holds for it. An empty list is one canonical content whatever its formatting
+or comments. A null document (a 0-byte file, a file with only comments, `~`)
+and an empty mapping are other contents, because the companion-test loader
+refuses them, and an absent companion is a content of its own. A reviewed
+empty companion covers none of them, and a companion with test cases is
+never covered by a review of an empty one. A companion file that exists is
+always shown in the prompt, also when it is empty. A companion that the
+reviewer was not shown binds no verdict: the record is `unavailable` and a
+required apply refuses.
+
+A file has no canonical content digest, and so no binding, when its mapping
+keys are ambiguous: a repeated key, two keys that PyYAML (YAML 1.1), a YAML
+1.2 core reader or a mix of their typed forms reads as one value (`0x10` and
+`16`, `0o20` and `0b10000`), a key that is not a scalar, or a key that one of
+those two dialects cannot construct (`!!value`, `!!timestamp`, a local tag).
+No other YAML dialect is modeled. The flag is
+the only switch. There is no environment variable for it, because the
+supervisor builds the child environment from empty and would drop one.
+
+Turn it on only where a reviewer CLI can start under the supervisor: the local
+trusted lane (#2037), after the trusted runtime is re-provisioned at a commit
+that has the flag. The hosted signed workflow has no reviewer CLI on its
+runner, so the flag would block every run there.
+
+The promotion lane has the same switch. `promote-reviewed-candidate` signs a
+reviewed candidate after validation and runs no model reviewer. With
+`--require-review` it also runs the generalist reviewer on the exact candidate
+bytes, after validation and before the signature request:
+
+```text
+  -- /opt/axiom/python/bin/axiom-encode promote-reviewed-candidate ... --require-review
+```
+
+The command builds the same record, with the rules above, against the two
+files it signs. It prints the record on one line and signs only when the
+status is `passed`. Otherwise it ends with a non-zero exit, signs nothing and
+installs no manifest. The flag is the only switch, it is read when the command
+runs, and it defaults to off: without it no reviewer runs and the promotion is
+unchanged. The reviewer gets the body of the cited source unit. It gets no
+advisory validator findings and no amendment documents, so it cannot judge
+what an attached amendment changes; the validators still read them.
+
+The promotion manifest does not carry the record, because older verifiers
+refuse an unknown manifest field. To keep the record, add
+`--review-record-file <absolute path>` and, in a workflow, `--run-attempt
+<number>`. The command then writes one new JSON file
+(`axiom-encode/promotion-generalist-review/v1`) with the record, the run id,
+the run attempt, the citation, the module path and the reviewed commit, also
+when the review does not pass. The path must be outside the RuleSpec checkout
+and must not exist. Put it in the directory that the run uploads as its
+artifact. What stays open: no verifier reads this file, so a signed promotion
+manifest does not prove that a review ran; and a refused review can be run
+again until it passes. The run attempt makes a rerun visible, it does not
+prevent one (#2319). `targeted-signed-reencode.yml` does not pass the
+flag and has no input for it, because its runner has no reviewer CLI. To use
+it there, a later change must provision a reviewer CLI for the supervisor,
+add a workflow input that defaults to `false`, and append `--require-review`,
+`--review-record-file "$RUNNER_TEMP/targeted-reencode/promotion-generalist-review.json"`
+and `--run-attempt "$GITHUB_RUN_ATTEMPT"` to `promotion_args` when that input
+is `true`.
+
+The hosted workflow has a second, separate switch that runs no reviewer:
+`promote-reviewed-candidate --require-review-record <file>`. A promotion
+dispatch whose wrapper carries `"require_review_record": true` is signed only
+when the body of the candidate pull request holds, for every unit, one review
+record (`axiom-encode/candidate-review-record/v1`) with the status `passed`
+whose citation, module path and SHA-256 of the module and of the companion
+equal the bytes that the command signs. The workflow reads the body once, in a
+step without a token, and gives the supervised command the document it wrote.
+The record comes from `axiom-encode review-record create` on the machine that
+encoded the candidate. It is not signed: the gate proves that a hash-bound
+review record was published for exactly the signed bytes, not that a model
+produced it. `docs/reviewed-pr-promotion.md`, "Review record", has the
+record, the commands, every refusal and the limits.
 
 The Python environment is constructed from empty. It contains fixed locale,
 bytecode/isolation controls, a fixed path containing only the validated runtime
@@ -723,3 +1098,23 @@ The active public root is published as the `AXIOM_ENCODE_APPLY_SIGNING_PUBLIC_KE
 Actions variable, which the workflows provision into the supervisors' root-owned
 trust file. The active private seed is the `production-signing` environment's
 signing secret.
+
+### Signing while a version bump is pending
+
+A signed re-encode dispatched at a `main` head that waits for its version bump
+executes the newest versioned commit of main's first-parent history
+(`version_provenance.signing_commit`), not the head. A pending change to the
+workflow, `scripts/`, the Go sources, `data/`, or a signing-lane module
+(`SIGNING_LANE_FILES`, `SIGNING_LANE_PREFIXES`) closes signing until the bump.
+A pending change to other encoder source does not: the older, versioned code
+keeps signing for at most 5 merges and 4 hours.
+
+Rule for a validator fix or a security fix outside the lane list (for example
+in `cli.py` or `harness/validator_pipeline.py`):
+
+1. Before the merge, set the repository variable `AXIOM_SIGNING_HEAD_ONLY` to
+   `true`. Every run then signs only from a versioned head; re-runs included.
+2. Merge the fix and wait for its version bump to land.
+3. Set the variable to `false` or delete it.
+
+The same variable is the rollback for this behavior.

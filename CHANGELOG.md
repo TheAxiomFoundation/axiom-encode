@@ -1,3 +1,167 @@
+## 0.2.2413
+
+- Open U.S. Code outline levels only for the signed 1396a(xx) body (#2366)
+
+## 0.2.2412
+
+- One total budget for encode context; long Codex limits from 4,000 source characters (#2411)
+
+## 0.2.2411
+
+- Reviewed replacement lane, slices 1-2: inactive admission verifier and predecessor classes (#2403)
+- Taiwan paragraph reader: 項 by position, 款 and 目 by label, Chinese-form citations, first-prompt checklist (#2404)
+- Keep substantive labels out of the generated structural-label test (#2415)
+
+## 0.2.2410
+
+- State two refusal causes in the first prompt: flow-style proof atoms, deferrals without branch labels (#2402)
+
+## 0.2.2409
+
+- Select own-section modules for a CFR unit that cites a paragraph of this section (#2399)
+- Read reference title dashes, ordinal ranges and article list items as prose, not arithmetic (#2379)
+
+## 0.2.2408
+
+- Say what to change for an unread deferral branch, a plain-scalar formula, and an unwitnessed clamp (#2391)
+
+## 0.2.2407
+
+- Sync finished local batch run folders to ops telemetry (#2393)
+- Keep a month test period that starts on the effective date (#2377)
+- List the directory's existing rule names in the encoder prompt (#2375)
+
+## 0.2.2406
+
+- Keep the title number of a CFR section-sign citation out of numeric recall (#2382)
+- Make AGENTS.md the one copy of the agent instructions (#2385)
+
+## 0.2.2405
+
+- Resolve flat Federal Register Roman proof ancestry (#2365)
+- Refuse Python startup carriers the signing supervisor missed (#2370)
+- Record Max's acceptance of the sign-first promotion order (#2373)
+
+## 0.2.2404
+
+- Let a promotion dispatch require a published, hash-bound review record of every unit (switched off, #2319) (#2362)
+
+## 0.2.2403
+
+- Sign from the newest versioned main commit while a version bump is pending (#2333)
+
+## 0.2.2402
+
+- Ground numbers Chinese statutes write in characters (百分之五, 二十億元, 民國一百十四年) (#2356)
+
+## 0.2.2401
+
+- Keep page furniture and example-only numbers of US manual pages out of numeric recall (#2354)
+
+## 0.2.2400
+
+- Turn the multi-unit promotion switch on for the hosted canary (#2301) (#2350)
+- Memoize repository-scan text facts and checkout identity within one encode process (#2349)
+
+## 0.2.2399
+
+- Add an inactive dry-run check for replacing a module already on main (#1881) (#2341)
+- Mask USDA jurisdiction row labels and table titles; read range-header N+ as a label (stacked on #2336) (#2343)
+
+## 0.2.2398
+
+- Count the complete-mode numeric-occurrence check positionally on the numeric-recall view (#1801) (#2336)
+- Validate each unit of a multi-unit promotion twice: isolated and with every unit present (#2301) (#2324)
+
+## 0.2.2397
+
+- Give CFR units their cited-section context; encode State-established amounts as inputs (#2335)
+
+## 0.2.2396
+
+- Keep branch locators out of corpus_citation_path fields (prompt and feedback wording) (#2331)
+
+## 0.2.2395
+
+- Refuse an unsliceable cited child path instead of crashing CI (#2330)
+- Add a switched-off batch form of the signed promotion lane: several new units in one candidate, one signing run (#2301) (#2321)
+- Add a report-only shadow of the incremental waiver audit (off by default) (#2329)
+
+## 0.2.2394
+
+- Bind every candidate to its source at generation and refuse an unbound candidate before approval (#2323)
+
+## 0.2.2393
+
+- Review a large candidate in ordered chunks, and let the promotion lane require the generalist review (#2252) (#2318)
+
+## 0.2.2392
+
+- Make the incremental waiver audit usable for signed encoder pull requests (#2322)
+- Record the generalist review of each model apply and add opt-in --require-review (#2229)
+
+## 0.2.2391
+
+- Admit signed promotions on enrolled-owner dispatch, without a per-candidate owner approval (#2301) (#2317)
+
+## 0.2.2390
+
+- Make the gates-collapsed check advisory: record it and show it to the reviewer, do not refuse (#2300) (#2312)
+
+## 0.2.2389
+
+- Validate complete T1170 source obligations against execution evidence (#2110)
+
+## 0.2.2388
+
+- Report each companion-test gap once with source detail; require executed clamps (#1901)
+
+## 0.2.2387
+
+- Keep "both to and from" as one fact in the gates-collapsed check (#2293)
+- Guide the encoder not to add a zero floor the source does not state (#2299)
+
+## 0.2.2386
+
+- Keep See Example reference ordinals out of numeric recall (#2291)
+- Credit exact imported scalars in the complete-mode numeric-occurrence check (#2290)
+- Guide the encoder to put a gated cap in its own derived rule (#2284)
+
+## 0.2.2385
+
+- Let a sole table row witness a direct nonnegative clamp (#2288)
+
+## 0.2.2384
+
+- Evidence floor for the start date of a date-silent unit (#2227)
+
+## 0.2.2383
+
+- Reviewed alternative-list readings for the gates-collapsed check (digest-bound registry) (#2216)
+
+## 0.2.2382
+
+- Cut the evals import edge from the v6 lane path helper (prep for the stdlib guard bundle, #2257) (#2278)
+- Require code-owner review for all of .github/ (closes the unowned-workflow exposure, #2257) (#2277)
+- Quote trailing-colon source excerpts in the eval-time repair (#2266)
+
+## 0.2.2381
+
+- Fix receipt verification during native reviewed-repair staging (#2270)
+
+## 0.2.2380
+
+- Fold structure findings behind an imprecise deferral into its finding and use a U.S. retry example (#1932)
+
+## 0.2.2379
+
+- Close the follow-up findings of the #2051 version-rule review (#2151)
+- Propose guard App key protection: stdlib bundle plus owner review of .github/ (needs Max's choice, #2257) (#2267)
+
+## 0.2.2378
+
+- Name the policies/ root for manual-unit deferrals and type the target refusal (#2260)
+
 ## 0.2.2377
 
 - Bind large primary review guidance to immutable producer evidence (#2140)

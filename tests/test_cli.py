@@ -136,6 +136,7 @@ from axiom_encode.cli import (
     _qualify_deferred_output_subsection_paths,
     _quote_unquoted_source_scalars,
     _quoted_review_finding_excerpts,
+    _quoted_source_scalars_match,
     _read_only_guard_encoder_execution_identity,
     _reanchor_legacy_exact_dependent_proof_excerpts,
     _record_successful_apply_validation,
@@ -373,6 +374,7 @@ from tests.eval_evidence_fixtures import (
     TEST_APPLY_PUBLIC_KEY_B64,
     install_test_eval_evidence_keys,
 )
+from tests.generalist_review_fixtures import whole_review_coverage
 from tests.release_object_fixtures import (
     TEST_RELEASE_PUBLIC_KEY,
     bind_test_corpus_release,
@@ -1883,7 +1885,10 @@ def _reviewed_candidate_binding(rule: Path, companion: Path, **overrides) -> dic
         "live-head",
         "live-path",
         "live-encoder",
+        "live-workflow",
+        "live-workflow-encoder",
         "live-invalid-static",
+        "live-unknown-basis",
     ],
 )
 def test_promote_reviewed_candidate_changes_only_manifest(
@@ -1949,6 +1954,21 @@ def test_promote_reviewed_candidate_changes_only_manifest(
                             "run_id": args.run_id,
                         },
                         "record": record,
+                        **(
+                            {
+                                "schema": (
+                                    "axiom-encode/live-reviewed-pr-admission/v2"
+                                ),
+                                "admission_basis": "owner_waiver",
+                                "dispatcher": {
+                                    "login": "PavelMakarchuk",
+                                    "actor_id": 110687043,
+                                    "triggering_actor_id": 110687043,
+                                },
+                            }
+                            if admission == "live-unknown-basis"
+                            else {}
+                        ),
                     }
                 }
             )
@@ -1959,11 +1979,19 @@ def test_promote_reviewed_candidate_changes_only_manifest(
             "live-head",
             "live-path",
             "live-encoder",
+            "live-workflow",
+            "live-workflow-encoder",
         }:
             payload = json.loads(runtime_attestation.read_text())
             live = payload["reviewed_pr_admission"]
             if admission == "live-encoder":
                 live["workflow_commit"] = "f" * 40
+            elif admission in {"live-workflow", "live-workflow-encoder"}:
+                # The run signs from versioned encoder commit e... below its
+                # unversioned head f...; the provisioner recorded the head.
+                payload["workflow_commit"] = "f" * 40
+                if admission == "live-workflow":
+                    live["workflow_commit"] = "f" * 40
             else:
                 key, value = {
                     "live-run": ("run_id", "54321"),
@@ -2010,6 +2038,10 @@ def test_promote_reviewed_candidate_changes_only_manifest(
         "version_commit": "b" * 40,
         "identity_source": "trusted-runtime-attestation",
     }
+    from axiom_encode.reviewed_pr_admission import (
+        revalidate_admission as real_revalidate_admission,
+    )
+
     with (
         patch(
             "axiom_encode.cli._load_trusted_runtime_attestation",
@@ -2074,12 +2106,34 @@ def test_promote_reviewed_candidate_changes_only_manifest(
         ),
     ):
         signer_context.return_value.__enter__.return_value = TEST_APPLY_SIGNING_BROKER
+        if admission == "live-unknown-basis":
+            # The real reader, not a mock: the promotion command refuses a
+            # run-scoped admission whose basis it does not know, before any
+            # GitHub read, validation or signature.
+            from axiom_encode.reviewed_pr_admission import AdmissionError
+
+            def no_fetch(path):
+                raise AssertionError("refused before any GitHub read: " + path)
+
+            live_check.side_effect = lambda value: real_revalidate_admission(
+                value, fetch=no_fetch
+            )
+            with pytest.raises(AdmissionError, match="unknown admission basis"):
+                cmd_promote_reviewed_candidate(args)
+            assert live_check.call_count == 1
+            signer_context.assert_not_called()
+            overlay_mock.assert_not_called()
+            assert not (
+                repo / _applied_encoding_manifest_path(Path(args.rulespec_path))
+            ).exists()
+            return
         if admission in {
             "live-run",
             "live-country",
             "live-head",
             "live-path",
             "live-encoder",
+            "live-workflow-encoder",
             "live-invalid-static",
         }:
             if admission == "live-invalid-static":
@@ -2119,7 +2173,7 @@ def test_promote_reviewed_candidate_changes_only_manifest(
         bindings_mock.assert_not_called()
 
     overlay_mock.assert_called_once()
-    assert live_check.call_count == (2 if admission == "live" else 0)
+    assert live_check.call_count == (2 if admission in {"live", "live-workflow"} else 0)
     assert overlay_mock.call_args.kwargs["amendment_documents"] == (amendment,)
     assert overlay_mock.call_args.kwargs["amendment_source_texts"] == {
         amendment.citation_path: amendment.body,
@@ -3028,6 +3082,18 @@ def test_legacy_pending_detection_requires_signed_untampered_evidence(
         assert _legacy_replacement_pending_paths(repo) == [
             "invalid:us/policies/income_tax/dependent.yaml"
         ]
+
+
+# A candidate a non-apply encode may report as clean: bound to the default
+# `_complete_source_attestation()` values.
+_BOUND_STANDALONE_RULESPEC = (
+    "format: rulespec/v1\n"
+    "module:\n"
+    "  source_verification:\n"
+    "    corpus_citation_path: us/statute/26/1\n"
+    f"    source_sha256: {'a' * 64}\n"
+    "rules: []\n"
+)
 
 
 def _complete_source_attestation(
@@ -8160,6 +8226,7 @@ rules:
         args.json = json_output
         args.axiom_rules_path = axiom_rules_path
         args.rulespec_dependency_root = []
+        args.corpus_path = None
         return args
 
     def test_scalar_match_tolerates_decimal_residue(self):
@@ -9112,6 +9179,7 @@ rules:
         args.json = True
         args.axiom_rules_path = engine_root
         args.rulespec_dependency_root = []
+        args.corpus_path = None
 
         monkeypatch.setattr(
             "axiom_encode.harness.validator_pipeline.ValidatorPipeline._axiom_rules_binary",
@@ -16430,6 +16498,22 @@ class TestCmdEncode:
         assert cli_module._validation_residual_obligation_count(older_issues) == 14
         assert cli_module._validation_residual_obligation_count(newer_issues) == 8
 
+    def test_residual_count_ignores_boundary_repair_details(self):
+        import axiom_encode.cli as cli_module
+
+        detailed = (
+            "[complete-source-unit:tests] Companion tests do not exercise every "
+            "source-stated boundary input; missing: (iii)=6, 12. formula clause "
+            "61=500. Boundary details: (iii)=6 at us/x(a); source `less than 6 "
+            "months, from the United States, with no intention`; covering "
+            "principal output(s) `a`, `b`; compared numeric input(s) `c` | "
+            "12. formula clause 61=500 at us/x(12); source `not to exceed $ 500, "
+            "in each year`. For each listed boundary, copy an existing case, set "
+            "the input, and assert the output."
+        )
+
+        assert cli_module._validation_residual_obligation_count((detailed,)) == 2
+
     def test_encode_retry_scans_full_overlay_issue_list_for_actionable_feedback(
         self, tmp_path
     ):
@@ -16943,7 +17027,7 @@ rules:
                 args.output / result.runner / "statutes" / "26" / "1" / "j" / "2.yaml"
             )
             output_file.parent.mkdir(parents=True, exist_ok=True)
-            output_file.write_text("format: rulespec/v1\nrules: []\n")
+            output_file.write_text(_BOUND_STANDALONE_RULESPEC)
             output_file.with_suffix(".test.yaml").write_text("[]\n")
             result.output_file = str(output_file)
             if generated_attempts == 1:
@@ -18443,14 +18527,17 @@ rules:
         args = self._make_args(tmp_path, backend="codex")
         result = self._make_eval_result(True)
         output_file = tmp_path / "out.yaml"
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text(_BOUND_STANDALONE_RULESPEC)
         result.output_file = str(output_file)
 
-        _, exit_code = self._run_encode(args, result)
+        mock_run, exit_code = self._run_encode(args, result)
 
         assert exit_code == 0
+        # A candidate that is not applied here is bound before validation.
+        assert mock_run.call_args.kwargs["bind_source_verification"] is True
         runs = EncodingDB(args.db).get_recent_runs(limit=1)
         assert len(runs) == 1
+        assert runs[0].outcome["source_binding"] == "bound"
         assert runs[0].citation == "26 USC 1(j)(2)"
         assert runs[0].rulespec_content.startswith("format: rulespec/v1")
         assert runs[0].session_id is not None
@@ -18460,6 +18547,29 @@ rules:
         assert session.total_tokens == 150
         assert session.event_count == 3
         assert runs[0].outcome["status"] == "standalone_validated"
+
+    def test_encode_without_apply_never_ends_clean_with_an_unbound_candidate(
+        self, capsys, tmp_path
+    ):
+        args = self._make_args(tmp_path, backend="codex")
+        result = self._make_eval_result(True)
+        output_file = tmp_path / "out.yaml"
+        output_file.write_text(
+            _BOUND_STANDALONE_RULESPEC.replace(f"    source_sha256: {'a' * 64}\n", "")
+        )
+        result.output_file = str(output_file)
+
+        _, exit_code = self._run_encode(args, result)
+
+        assert exit_code == 1
+        outcome = EncodingDB(args.db).get_recent_runs(limit=1)[0].outcome
+        assert outcome["status"] == "source_unbound"
+        assert outcome["source_binding"] == "unbound"
+        assert outcome["final_success"] is False
+        assert (
+            "outcome=source_unbound final_success=False source_binding=unbound"
+            in capsys.readouterr().out
+        )
 
     def test_encode_syncs_when_credentials_are_configured(self, tmp_path):
         args = self._make_args(tmp_path, backend="codex")
@@ -23623,6 +23733,649 @@ rules: []
         assert mock_overlay.call_args.kwargs["amendment_documents"] == (
             visible_amendment,
         )
+
+    # --- the generalist review record and --require-review (#2146) ---
+
+    def _run_review_gate(
+        self,
+        tmp_path,
+        capsys,
+        *,
+        review,
+        require_flag=False,
+        skip_reviewers=False,
+        change_after_review=None,
+        supplemental_files=None,
+        apply_side_effect=None,
+        environment_overrides=None,
+        stale_applied_record=None,
+    ):
+        args = self._make_args(tmp_path, backend="codex", sync=False)
+        args.apply = True
+        args.require_review = require_flag
+        args.skip_reviewers = skip_reviewers
+        result = self._make_eval_result(True)
+        output_file = (
+            tmp_path / "out" / "codex-test-model" / "statutes" / "26" / "63.yaml"
+        )
+        output_file.parent.mkdir(parents=True)
+        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        test_file = output_file.with_name("63.test.yaml")
+        test_file.write_text("[]\n")
+        result.output_file = str(output_file)
+        if stale_applied_record is not None:
+            # What an earlier apply attempt on this result left behind.
+            setattr(
+                result,
+                "_axiom_generalist_review_applied_record",
+                copy.deepcopy(stale_applied_record),
+            )
+        result.metrics = EvalArtifactMetrics(
+            compile_pass=True,
+            compile_issues=[],
+            ci_pass=True,
+            ci_issues=[],
+            embedded_source_present=True,
+            grounded_numeric_count=0,
+            ungrounded_numeric_count=0,
+            grounding=[],
+            generalist_review_pass=review["passed"],
+            generalist_review_score=review["score"],
+            generalist_review_issues=list(review.get("issues", [])),
+            generalist_review_prompt_sha256=review.get("prompt_sha256"),
+        )
+        if review.get("evidence", False):
+            # What the reviewer call measured about the files it read.
+            from axiom_encode.generalist_review_record import (
+                review_evidence_digests,
+            )
+
+            setattr(
+                result.metrics,
+                "_axiom_generalist_review_evidence",
+                {
+                    **review_evidence_digests(
+                        output_file.read_bytes(), test_file.read_bytes()
+                    ),
+                    "rulespec_complete": review.get("rulespec_complete", True),
+                    "test_complete": True,
+                    "coverage": whole_review_coverage(
+                        output_file.read_bytes(), test_file.read_bytes()
+                    ),
+                    "explicit_passed": True,
+                    "reviewer_backend": "codex",
+                    "reviewer_model": "gpt-test",
+                },
+            )
+        if change_after_review == "repair":
+            output_file.write_text("format: rulespec/v1\nrules: [repaired]\n")
+        elif change_after_review == "source-stamp":
+            # What overlay validation does to every candidate before apply.
+            output_file.write_text(
+                "format: rulespec/v1\n"
+                "module:\n"
+                "  source_verification:\n"
+                "    corpus_citation_path: us/statute/26/63\n"
+                "    source_sha256: " + "5" * 64 + "\n"
+                "rules: []\n"
+            )
+        applied_file = args.policy_repo_path / "statutes/26/63.yaml"
+        with (
+            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch(
+                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                return_value=(True, [], dict(supplemental_files or {})),
+            ),
+            patch(
+                "axiom_encode.cli._enforce_canonical_concept_registry",
+                return_value=[],
+            ),
+            patch(
+                "axiom_encode.cli._apply_generated_encoding_result",
+                return_value=[applied_file],
+                side_effect=apply_side_effect,
+            ) as mock_apply,
+            patch.dict(
+                os.environ,
+                {
+                    APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64,
+                    **dict(environment_overrides or {}),
+                },
+                clear=True,
+            ),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            cmd_encode(args)
+        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        return SimpleNamespace(
+            code=exc_info.value.code,
+            apply=mock_apply,
+            outcome=run.outcome,
+            iterations=run.iterations,
+            output=capsys.readouterr().out,
+            result=result,
+        )
+
+    _REVIEW_PASSED = {
+        "passed": True,
+        "score": 9.0,
+        "prompt_sha256": "4" * 64,
+        "evidence": True,
+    }
+    _REVIEW_FAILED = {
+        "passed": False,
+        "score": 3.0,
+        "issues": ["wrong and/or"],
+        "prompt_sha256": "4" * 64,
+        "evidence": True,
+    }
+    _REVIEW_UNAVAILABLE = {
+        "passed": False,
+        "score": None,
+        "issues": ["Reviewer error: reviewer_unavailable: Reviewer CLIs not found"],
+        "prompt_sha256": "4" * 64,
+    }
+    _REVIEW_NOT_RUN = {"passed": True, "score": None}
+
+    def test_review_gate_flag_off_and_reviewer_unavailable_applies_and_records_it(
+        self, tmp_path, capsys
+    ):
+        run = self._run_review_gate(tmp_path, capsys, review=self._REVIEW_UNAVAILABLE)
+
+        # Today's behaviour, plus the record.
+        assert run.code == 0
+        run.apply.assert_called_once()
+        assert run.outcome["status"] == "apply_applied"
+        assert run.outcome["final_success"] is True
+        assert run.outcome["generalist_review"]["status"] == "unavailable"
+        assert run.outcome["generalist_review"]["reason"] == "reviewer_error"
+        assert run.outcome["generalist_review"]["required"] is False
+        assert "generalist_review_record=unavailable:reviewer_error" in run.output
+        # The manifest writer receives the same state on the result it signs.
+        state = vars(run.result)["_axiom_generalist_review_state"]
+        assert type(state).__name__ == "GeneralistReviewState"
+        assert state.required is False
+
+    def test_review_gate_flag_off_and_review_failed_applies_and_records_it(
+        self, tmp_path, capsys
+    ):
+        run = self._run_review_gate(tmp_path, capsys, review=self._REVIEW_FAILED)
+
+        assert run.code == 0
+        run.apply.assert_called_once()
+        assert run.outcome["generalist_review"]["status"] == "failed"
+        assert run.outcome["generalist_review"]["verdict"] == {
+            "passed": False,
+            "score": 3.0,
+            "issue_count": 1,
+        }
+
+    def test_review_gate_flag_off_and_review_passed_records_passed(
+        self, tmp_path, capsys
+    ):
+        run = self._run_review_gate(tmp_path, capsys, review=self._REVIEW_PASSED)
+
+        assert run.code == 0
+        assert run.outcome["generalist_review"]["status"] == "passed"
+        assert "generalist_review_record=passed" in run.output
+        assert "required=yes" not in run.output
+
+    def test_review_gate_skip_reviewers_records_skipped(self, tmp_path, capsys):
+        run = self._run_review_gate(
+            tmp_path, capsys, review=self._REVIEW_NOT_RUN, skip_reviewers=True
+        )
+
+        assert run.code == 0
+        run.apply.assert_called_once()
+        assert run.outcome["generalist_review"]["status"] == "skipped"
+        assert run.outcome["generalist_review"]["reason"] == "skip_reviewers_flag"
+
+    def test_review_gate_required_and_reviewer_unavailable_does_not_apply(
+        self, tmp_path, capsys
+    ):
+        run = self._run_review_gate(
+            tmp_path, capsys, review=self._REVIEW_UNAVAILABLE, require_flag=True
+        )
+
+        assert run.code == 1
+        run.apply.assert_not_called()
+        assert run.outcome["status"] == "apply_blocked_review"
+        assert run.outcome["final_success"] is False
+        assert run.outcome["apply_success"] is False
+        assert run.outcome["applied_files"] == []
+        assert run.outcome["generalist_review"]["status"] == "unavailable"
+        assert run.outcome["generalist_review"]["required"] is True
+        assert "apply=blocked_review:" in run.output
+        assert "outcome=apply_blocked_review final_success=False" in run.output
+
+    def test_review_gate_required_and_review_failed_does_not_apply(
+        self, tmp_path, capsys
+    ):
+        run = self._run_review_gate(
+            tmp_path, capsys, review=self._REVIEW_FAILED, require_flag=True
+        )
+
+        assert run.code == 1
+        run.apply.assert_not_called()
+        assert run.outcome["status"] == "apply_blocked_review"
+        assert run.outcome["generalist_review"]["status"] == "failed"
+
+    def test_review_gate_required_and_reviewer_not_run_does_not_apply(
+        self, tmp_path, capsys
+    ):
+        run = self._run_review_gate(
+            tmp_path, capsys, review=self._REVIEW_NOT_RUN, require_flag=True
+        )
+
+        assert run.code == 1
+        run.apply.assert_not_called()
+        assert run.outcome["generalist_review"]["reason"] == "reviewer_not_run"
+
+    def test_review_gate_required_and_candidate_changed_after_review_does_not_apply(
+        self, tmp_path, capsys
+    ):
+        run = self._run_review_gate(
+            tmp_path,
+            capsys,
+            review=self._REVIEW_PASSED,
+            require_flag=True,
+            change_after_review="repair",
+        )
+
+        assert run.code == 1
+        run.apply.assert_not_called()
+        assert (
+            run.outcome["generalist_review"]["reason"] == "reviewed_content_not_applied"
+        )
+
+    def test_review_gate_required_review_survives_the_source_stamp(
+        self, tmp_path, capsys
+    ):
+        run = self._run_review_gate(
+            tmp_path,
+            capsys,
+            review=self._REVIEW_PASSED,
+            require_flag=True,
+            change_after_review="source-stamp",
+        )
+
+        assert run.code == 0
+        run.apply.assert_called_once()
+        record = run.outcome["generalist_review"]
+        assert record["status"] == "passed"
+        assert (
+            record["reviewed"]["rulespec_sha256"]
+            != (record["applied"]["rulespec_sha256"])
+        )
+        assert (
+            record["reviewed"]["rulespec_content_sha256"]
+            == (record["applied"]["rulespec_content_sha256"])
+        )
+
+    def test_review_gate_required_and_review_passed_applies(self, tmp_path, capsys):
+        run = self._run_review_gate(
+            tmp_path, capsys, review=self._REVIEW_PASSED, require_flag=True
+        )
+
+        assert run.code == 0
+        run.apply.assert_called_once()
+        assert run.outcome["status"] == "apply_applied"
+        assert run.outcome["final_success"] is True
+        assert run.outcome["generalist_review"]["status"] == "passed"
+        assert run.outcome["generalist_review"]["required"] is True
+        assert "generalist_review_record=passed required=yes" in run.output
+        assert vars(run.result)["_axiom_generalist_review_state"].required is True
+
+    def test_review_gate_environment_variable_is_not_a_switch(self, tmp_path, capsys):
+        # The signing supervisor drops the environment; only the flag counts.
+        run = self._run_review_gate(
+            tmp_path,
+            capsys,
+            review=self._REVIEW_UNAVAILABLE,
+            environment_overrides={"AXIOM_ENCODE_REQUIRE_REVIEW": "1"},
+        )
+
+        assert run.code == 0
+        run.apply.assert_called_once()
+        assert run.outcome["generalist_review"]["required"] is False
+
+    def test_review_gate_required_pass_does_not_cover_an_unreviewed_dependent(
+        self, tmp_path, capsys
+    ):
+        # Overlay validation repaired a dependent; the reviewer never read it.
+        dependent = "format: rulespec/v1\nrules: [dependent]\n"
+        for require_flag, code in ((True, 1), (False, 0)):
+            (tmp_path / str(require_flag)).mkdir()
+            run = self._run_review_gate(
+                tmp_path / str(require_flag),
+                capsys,
+                review=self._REVIEW_PASSED,
+                require_flag=require_flag,
+                supplemental_files={Path("statutes/26/64.yaml"): dependent},
+            )
+
+            assert run.code == code
+            record = run.outcome["generalist_review"]
+            assert record["status"] == "partial"
+            assert record["reason"] == "unreviewed_applied_files"
+            assert {
+                "path": "statutes/26/64.yaml",
+                "sha256": hashlib.sha256(dependent.encode()).hexdigest(),
+                "reviewed": False,
+                "complete": False,
+            } in record["files"]
+            assert [entry["path"] for entry in record["files"]] == [
+                "statutes/26/63.test.yaml",
+                "statutes/26/63.yaml",
+                "statutes/26/64.yaml",
+            ]
+            assert run.apply.called is (not require_flag)
+
+    @pytest.mark.parametrize(
+        "supplemental",
+        [
+            # A repaired dependent companion with the bytes of the reviewed one.
+            {"statutes/26/64.test.yaml": "[]\n"},
+            # A dependent module with the bytes of the reviewed module.
+            {"statutes/26/64.yaml": "format: rulespec/v1\nrules: []\n"},
+            # Both: the whole reviewed pair again at another path.
+            {
+                "statutes/26/64.yaml": "format: rulespec/v1\nrules: []\n",
+                "statutes/26/64.test.yaml": "[]\n",
+            },
+        ],
+    )
+    def test_review_gate_does_not_credit_reviewed_bytes_at_another_path(
+        self, tmp_path, capsys, supplemental
+    ):
+        for require_flag, code in ((True, 1), (False, 0)):
+            (tmp_path / str(require_flag)).mkdir()
+            run = self._run_review_gate(
+                tmp_path / str(require_flag),
+                capsys,
+                review=self._REVIEW_PASSED,
+                require_flag=require_flag,
+                supplemental_files={
+                    Path(path): content for path, content in supplemental.items()
+                },
+            )
+
+            assert run.code == code
+            record = run.outcome["generalist_review"]
+            assert record["status"] == "partial"
+            assert record["reason"] == "unreviewed_applied_files"
+            assert {entry["path"]: entry["reviewed"] for entry in record["files"]} == {
+                "statutes/26/63.yaml": True,
+                "statutes/26/63.test.yaml": True,
+                **dict.fromkeys(supplemental, False),
+            }
+            assert run.apply.called is (not require_flag)
+            if require_flag:
+                assert run.outcome["status"] == "apply_blocked_review"
+
+    def test_review_gate_required_pass_does_not_cover_a_truncated_review(
+        self, tmp_path, capsys
+    ):
+        run = self._run_review_gate(
+            tmp_path,
+            capsys,
+            review={**self._REVIEW_PASSED, "rulespec_complete": False},
+            require_flag=True,
+        )
+
+        assert run.code == 1
+        run.apply.assert_not_called()
+        assert run.outcome["status"] == "apply_blocked_review"
+        assert run.outcome["generalist_review"]["status"] == "partial"
+        assert run.outcome["generalist_review"]["reason"] == "review_saw_truncated_file"
+
+    def test_review_gate_blocked_review_is_a_failed_iteration_in_the_run_log(
+        self, tmp_path, capsys
+    ):
+        run = self._run_review_gate(
+            tmp_path, capsys, review=self._REVIEW_FAILED, require_flag=True
+        )
+
+        assert run.outcome["status"] == "apply_blocked_review"
+        assert run.iterations[-1].success is False
+        assert [error.message for error in run.iterations[-1].errors] == [
+            run.outcome["apply_error"]
+        ]
+
+    def test_review_gate_applied_run_keeps_a_successful_iteration(
+        self, tmp_path, capsys
+    ):
+        run = self._run_review_gate(
+            tmp_path, capsys, review=self._REVIEW_PASSED, require_flag=True
+        )
+
+        assert run.outcome["status"] == "apply_applied"
+        assert run.iterations[-1].success is True
+
+    def test_review_gate_writer_refusal_is_a_blocked_review_not_a_manifest_block(
+        self, tmp_path, capsys
+    ):
+        # The manifest writer checks the requirement again on the files it
+        # signs; its refusal is the same failure as the earlier check.
+        from axiom_encode.generalist_review_record import ReviewRequirementRefused
+
+        refusal = "A passed generalist review of every applied file is required"
+        run = self._run_review_gate(
+            tmp_path,
+            capsys,
+            review=self._REVIEW_PASSED,
+            require_flag=True,
+            apply_side_effect=ReviewRequirementRefused(refusal),
+        )
+
+        assert run.code == 1
+        run.apply.assert_called_once()
+        assert run.outcome["status"] == "apply_blocked_review"
+        assert run.outcome["apply_error"] == refusal
+        assert run.outcome["final_success"] is False
+        assert "apply=blocked_review:" in run.output
+        assert run.iterations[-1].success is False
+        assert [error.message for error in run.iterations[-1].errors] == [refusal]
+
+    @staticmethod
+    def _writer_record(review, pair_bytes, applied_bytes):
+        """The record the manifest writer builds for the final apply plan."""
+
+        from axiom_encode.generalist_review_record import (
+            GeneralistReviewState,
+            applied_pair,
+            build_generalist_review_record,
+            review_evidence_digests,
+        )
+
+        state = GeneralistReviewState(
+            metrics_pass=review["passed"],
+            score=review["score"],
+            issue_count=0,
+            prompt_sha256=review["prompt_sha256"],
+            evidence={
+                **review_evidence_digests(b"format: rulespec/v1\nrules: []\n", b"[]\n"),
+                "rulespec_complete": True,
+                "test_complete": True,
+                "coverage": whole_review_coverage(
+                    b"format: rulespec/v1\nrules: []\n", b"[]\n"
+                ),
+                "explicit_passed": True,
+                "reviewer_backend": "codex",
+                "reviewer_model": "gpt-test",
+            },
+        )
+        module_path = "statutes/26/63.yaml"
+        return build_generalist_review_record(
+            state,
+            [applied_pair(*pair_bytes, rulespec_path=module_path)],
+            [
+                (path, hashlib.sha256(raw).hexdigest())
+                for path, raw in zip(
+                    (module_path, "statutes/26/63.test.yaml"),
+                    applied_bytes,
+                    strict=True,
+                )
+            ],
+            reviewed_rulespec_path=module_path,
+        )
+
+    @pytest.mark.parametrize("refused", [False, True])
+    def test_review_gate_outcome_reports_the_record_of_the_final_apply_plan(
+        self, tmp_path, capsys, refused
+    ):
+        from axiom_encode.generalist_review_record import ReviewRequirementRefused
+
+        # Apply replaced the main file after the gate's own record was built:
+        # the verdict is on content that is not in the final plan.
+        replaced = b"format: rulespec/v1\nrules: [replaced]\n"
+        writer_record = self._writer_record(
+            self._REVIEW_PASSED, (replaced, b"[]\n"), (replaced, b"[]\n")
+        )
+        assert writer_record["status"] == "unavailable"
+        applied_file = tmp_path / "policy" / "statutes/26/63.yaml"
+
+        def apply(result, **_kwargs):
+            # What `_write_applied_encoding_manifest` leaves on the result.
+            setattr(
+                result,
+                "_axiom_generalist_review_applied_record",
+                copy.deepcopy(writer_record),
+            )
+            if refused:
+                raise ReviewRequirementRefused("refused on the final plan")
+            return [applied_file]
+
+        run = self._run_review_gate(
+            tmp_path,
+            capsys,
+            review=self._REVIEW_PASSED,
+            require_flag=refused,
+            apply_side_effect=apply,
+        )
+
+        run.apply.assert_called_once()
+        assert run.code == (1 if refused else 0)
+        assert run.outcome["status"] == (
+            "apply_blocked_review" if refused else "apply_applied"
+        )
+        assert "generalist_review_record=passed" in run.output
+        assert (
+            "generalist_review_record=unavailable:reviewed_content_not_applied"
+            " (final apply plan)"
+        ) in run.output
+        assert run.outcome["generalist_review"] == writer_record
+
+    @pytest.mark.parametrize(
+        ("side_effect", "status"),
+        [
+            (None, "apply_applied"),
+            (RuntimeError("Cannot sign: something else"), "apply_blocked_manifest"),
+        ],
+    )
+    def test_review_gate_outcome_ignores_the_record_of_an_earlier_attempt(
+        self, tmp_path, capsys, side_effect, status
+    ):
+        # This apply never reaches the writer; the record an earlier attempt
+        # left on the result is about other files.
+        stale = self._writer_record(
+            self._REVIEW_PASSED,
+            (b"format: rulespec/v1\nrules: [stale]\n", b"[]\n"),
+            (b"format: rulespec/v1\nrules: [stale]\n", b"[]\n"),
+        )
+        assert stale["status"] == "unavailable"
+
+        run = self._run_review_gate(
+            tmp_path,
+            capsys,
+            review=self._REVIEW_PASSED,
+            apply_side_effect=side_effect,
+            stale_applied_record=stale,
+        )
+
+        run.apply.assert_called_once()
+        assert run.outcome["status"] == status
+        assert run.outcome["generalist_review"]["status"] == "passed"
+        assert "(final apply plan)" not in run.output
+        assert "_axiom_generalist_review_applied_record" not in vars(run.result)
+
+    def test_review_gate_outcome_reports_the_writer_record_when_signing_fails(
+        self, tmp_path, capsys
+    ):
+        replaced = b"format: rulespec/v1\nrules: [replaced]\n"
+        writer_record = self._writer_record(
+            self._REVIEW_PASSED, (replaced, b"[]\n"), (replaced, b"[]\n")
+        )
+
+        def apply(result, **_kwargs):
+            setattr(
+                result,
+                "_axiom_generalist_review_applied_record",
+                copy.deepcopy(writer_record),
+            )
+            raise RuntimeError("Cannot sign: something else")
+
+        run = self._run_review_gate(
+            tmp_path, capsys, review=self._REVIEW_PASSED, apply_side_effect=apply
+        )
+
+        assert run.code == 1
+        assert run.outcome["status"] == "apply_blocked_manifest"
+        assert run.outcome["generalist_review"] == writer_record
+
+    def test_review_gate_outcome_reports_a_companion_that_apply_adds(
+        self, tmp_path, capsys
+    ):
+        # The writer's plan has a companion that the gate's own plan did
+        # not list: two files are applied where the gate's record lists one.
+        rulespec = b"format: rulespec/v1\nrules: []\n"
+        writer_record = self._writer_record(
+            self._REVIEW_PASSED, (rulespec, b"[]\n"), (rulespec, b"[]\n")
+        )
+        assert len(writer_record["files"]) == 2
+        seen = {}
+        from axiom_encode.generalist_review_record import applied_pair
+
+        def apply(result, **_kwargs):
+            seen["stale"] = vars(result).get("_axiom_generalist_review_applied_record")
+            setattr(
+                result,
+                "_axiom_generalist_review_applied_record",
+                copy.deepcopy(writer_record),
+            )
+            return [tmp_path / "policy" / "statutes/26/63.yaml"]
+
+        module_path = "statutes/26/63.yaml"
+        with patch(
+            "axiom_encode.cli._planned_review_files",
+            side_effect=lambda result, **_kwargs: (
+                [applied_pair(rulespec, None, rulespec_path=module_path)],
+                [(module_path, hashlib.sha256(rulespec).hexdigest())],
+                module_path,
+            ),
+        ):
+            run = self._run_review_gate(
+                tmp_path, capsys, review=self._REVIEW_PASSED, apply_side_effect=apply
+            )
+
+        assert run.code == 0
+        assert seen == {"stale": None}
+        assert len(run.outcome["generalist_review"]["files"]) == 2
+        assert run.outcome["generalist_review"] == writer_record
+
+    def test_review_gate_other_writer_refusals_stay_manifest_blocks(
+        self, tmp_path, capsys
+    ):
+        run = self._run_review_gate(
+            tmp_path,
+            capsys,
+            review=self._REVIEW_PASSED,
+            apply_side_effect=RuntimeError("Cannot sign: something else"),
+        )
+
+        assert run.code == 1
+        assert run.outcome["status"] == "apply_blocked_manifest"
+        assert run.iterations[-1].success is True
 
     def test_encode_apply_auto_repairs_nonnegative_taxable_income_floor(
         self, capsys, tmp_path
@@ -38934,26 +39687,238 @@ rules:
         assert repaired == []
         assert generated.read_text() == original
 
-    def test_generated_yaml_source_evidence_repair_preserves_inline_comments(
-        self, tmp_path
+    @pytest.mark.parametrize(
+        "original",
+        (
+            "excerpt: valid evidence # reviewer: note\n"
+            "source: changes at age: 65 # source: note\n",
+            # In source text ` #` is literal; YAML would cut the value there.
+            "source: Arizona DES FAA5: NA Medical Expenses and Deduction, "
+            "Change #02-2022, block 13\n",
+            "source:\n  excerpt: Rule 5: see Change #02-2022, which adds:\n",
+            "source:\n  excerpt: Item 4: costs\t#4 and #5\n",
+        ),
+    )
+    def test_generated_yaml_source_evidence_repair_refuses_a_space_hash(
+        self, original, tmp_path
     ):
         generated = tmp_path / "generated.yaml"
-        original = """excerpt: valid evidence # reviewer: note
-source: changes at age: 65 # source: note
-"""
         generated.write_text(original)
 
         repaired = _quote_unquoted_source_scalars(rules_file=generated)
 
-        assert repaired == ["source:2"]
-        assert generated.read_text() == (
-            "excerpt: valid evidence # reviewer: note\n"
-            "source: 'changes at age: 65' # source: note\n"
+        assert repaired == []
+        assert generated.read_text() == original
+
+    def test_generated_yaml_repair_refuses_a_run_candidate_with_a_space_hash(
+        self, tmp_path
+    ):
+        original = (
+            Path(__file__).parent
+            / "fixtures"
+            / "generated_yaml_scanner"
+            / "az_faa5_medical_block13_run69afe785_rejected.yaml"
+        ).read_text()
+        source_line = (
+            "    source: Arizona DES FAA5, NA Medical Expenses and Deduction, "
+            "block 13\n"
         )
-        assert yaml.safe_load(generated.read_text()) == {
-            "excerpt": "valid evidence",
-            "source": "changes at age: 65",
+        assert original.count(source_line) == 1
+        # The review's variant of the candidate's rule source: quoting it at
+        # the YAML comment would cut "#02-2022, block 13" from the value.
+        changed = original.replace(
+            source_line,
+            "    source: Arizona DES FAA5: NA Medical Expenses and Deduction, "
+            "Change #02-2022, block 13\n",
+        )
+        generated = tmp_path / "block-13.yaml"
+        generated.write_text(changed)
+
+        assert _quote_unquoted_source_scalars(rules_file=generated) == []
+        assert generated.read_text() == changed
+
+    @pytest.mark.parametrize(
+        ("original", "expected"),
+        (
+            (
+                b"source:\r\n  excerpt: one of the following:\r\n  path: x\r\n",
+                b"source:\r\n  excerpt: 'one of the following:'\r\n  path: x\r\n",
+            ),
+            (
+                b"source:\r\n  excerpt: age: 65 \r\n",
+                b"source:\r\n  excerpt: 'age: 65' \r\n",
+            ),
+        ),
+    )
+    def test_generated_yaml_source_evidence_repair_keeps_crlf_line_endings(
+        self, original, expected, tmp_path
+    ):
+        generated = tmp_path / "generated.yaml"
+        generated.write_bytes(original)
+
+        assert _quote_unquoted_source_scalars(rules_file=generated) == ["excerpt:2"]
+        assert generated.read_bytes() == expected
+
+    @pytest.mark.parametrize(
+        ("fixture_name", "fixture_sha256", "parse_error_line", "repaired_lines"),
+        (
+            # Rejected RuleSpecs from local Arizona SNAP runs 69afe785,
+            # 2b708c06 and 7bc07eb9 (encoder 0.2.2371): each excerpt that ends
+            # a list lead-in with ':' failed the YAML parse.
+            (
+                "az_faa5_medical_block13_run69afe785_rejected.yaml",
+                "db45b21ff32498723404180bd1e1e7fb8f109f71a72d3a1837fd0e4acaad4624",
+                96,
+                (96, 106),
+            ),
+            (
+                "az_faa5_medical_block13_run2b708c06_rejected.yaml",
+                "e2397628ecd4ddc519a3e83d47a8671920f76fee1041d3446d6055dc8e2b7047",
+                102,
+                (102,),
+            ),
+            (
+                "az_faa5_utility_block9_run7bc07eb9_rejected.yaml",
+                "1eafcc04163baeed29625760abc113e7bf421366ea323b2a70a16b76b3e8a47e",
+                85,
+                (85, 120, 169),
+            ),
+        ),
+    )
+    def test_generated_yaml_repair_quotes_trailing_colon_excerpts_from_runs(
+        self,
+        fixture_name,
+        fixture_sha256,
+        parse_error_line,
+        repaired_lines,
+        tmp_path,
+    ):
+        original = (
+            Path(__file__).parent / "fixtures" / "generated_yaml_scanner" / fixture_name
+        ).read_text()
+        assert hashlib.sha256(original.encode()).hexdigest() == fixture_sha256
+        with pytest.raises(yaml.scanner.ScannerError) as exc_info:
+            yaml.safe_load(original)
+        assert exc_info.value.problem == "mapping values are not allowed here"
+        mark = exc_info.value.problem_mark
+        offending_line = original.splitlines()[mark.line]
+        assert mark.line + 1 == parse_error_line
+        assert mark.column == len(offending_line) - 1
+        assert offending_line.endswith(":")
+        generated = tmp_path / "block.yaml"
+        generated.write_text(original)
+
+        repaired = _quote_unquoted_source_scalars(rules_file=generated)
+
+        assert repaired == [f"excerpt:{line}" for line in repaired_lines]
+        expected_lines = original.splitlines(keepends=True)
+        excerpts = {}
+        for line_number in repaired_lines:
+            prefix, text = (
+                expected_lines[line_number - 1].rstrip("\n").split("excerpt: ", 1)
+            )
+            assert text.endswith(":") and "'" not in text
+            excerpts[line_number] = text
+            expected_lines[line_number - 1] = f"{prefix}excerpt: '{text}'\n"
+        repaired_text = generated.read_text()
+        # Only quotes were added; every other byte is the model's output.
+        assert repaired_text == "".join(expected_lines)
+        payload = yaml.safe_load(repaired_text)
+        assert payload["format"] == "rulespec/v1"
+        parsed_excerpts = []
+        pending = [payload]
+        while pending:
+            node = pending.pop()
+            if isinstance(node, dict):
+                parsed_excerpts.extend(
+                    value for key, value in node.items() if key == "excerpt"
+                )
+                pending.extend(node.values())
+            elif isinstance(node, list):
+                pending.extend(node)
+        assert set(excerpts.values()) <= set(parsed_excerpts)
+
+    @pytest.mark.parametrize(
+        "original",
+        (
+            # Not a source-text key: the value's type is not known.
+            "description: The tax is:\nexcerpt: valid\n",
+            "rules:\n  - header: one of the following:\n",
+            # A sequence item: the repair reads only `key: value` lines.
+            "atoms:\n  - excerpt: one of the following:\n",
+            # A deeper next line may continue a multi-line plain value.
+            "source:\n  excerpt: one of the following:\n    more source text\n",
+            "source:\n  excerpt: one: two\n\n    # note\n    more source text\n",
+            # Anchored, tagged, flow and block values are not plain text.
+            "source:\n  excerpt: &a one of the following:\n",
+            "source:\n  excerpt: !!str one of the following:\n",
+            # A trailing colon on a later non-source line still fails parsing.
+            "excerpt: one of the following:\nformula: if x: 1\n",
+            # An unrelated error after a quotable excerpt.
+            "excerpt: one of the following:\nkey: [unclosed\n",
+        ),
+    )
+    def test_generated_yaml_source_evidence_repair_refuses_ambiguous_lines(
+        self, original, tmp_path
+    ):
+        generated = tmp_path / "generated.yaml"
+        generated.write_text(original)
+
+        assert _quote_unquoted_source_scalars(rules_file=generated) == []
+        assert generated.read_text() == original
+
+    @pytest.mark.parametrize(
+        "original",
+        (
+            "excerpt: 'one of the following:'\nsource: plain text\n",
+            'excerpt: "one of the following:"\n',
+            "excerpt: |-\n  one of the following:\n",
+            "excerpt: a:b\nsource: x # y: z\n",
+        ),
+    )
+    def test_generated_yaml_source_evidence_repair_leaves_valid_yaml_alone(
+        self, original, tmp_path
+    ):
+        yaml.safe_load(original)
+        generated = tmp_path / "generated.yaml"
+        generated.write_text(original)
+
+        assert _quote_unquoted_source_scalars(rules_file=generated) == []
+        assert generated.read_text() == original
+
+    def test_generated_yaml_source_evidence_repair_quotes_apostrophes_exactly(
+        self, tmp_path
+    ):
+        generated = tmp_path / "generated.yaml"
+        generated.write_text(
+            "source:\n"
+            "  excerpt: The participant's costs include:\n"
+            "  corpus_citation_path: us-az/manual/x\n"
+        )
+
+        assert _quote_unquoted_source_scalars(rules_file=generated) == ["excerpt:2"]
+        assert generated.read_text() == (
+            "source:\n"
+            "  excerpt: 'The participant''s costs include:'\n"
+            "  corpus_citation_path: us-az/manual/x\n"
+        )
+        assert yaml.safe_load(generated.read_text())["source"] == {
+            "excerpt": "The participant's costs include:",
+            "corpus_citation_path": "us-az/manual/x",
         }
+
+    def test_quoted_source_scalar_check_requires_exact_quoted_text(self):
+        candidate = "source:\n  excerpt: 'one: two'\n  other: 'one: two'\n"
+
+        assert _quoted_source_scalars_match(candidate, {1: ("excerpt", "one: two")})
+        assert not _quoted_source_scalars_match(
+            candidate, {1: ("excerpt", "one: three")}
+        )
+        assert not _quoted_source_scalars_match(candidate, {2: ("excerpt", "one: two")})
+        assert not _quoted_source_scalars_match(
+            "excerpt: one\n", {0: ("excerpt", "one")}
+        )
+        assert not _quoted_source_scalars_match("[", {0: ("excerpt", "one")})
 
     def test_encode_apply_blocks_non_validation_generation_failure(
         self, capsys, tmp_path
@@ -39107,7 +40072,7 @@ source: changes at age: 65 # source: note
         applied_file = args.policy_repo_path / "regulations/example.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch("axiom_encode.cli.run_model_eval", return_value=[result]) as model,
             patch(
                 "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], {}),
@@ -39126,10 +40091,15 @@ source: changes at age: 65 # source: note
             cmd_encode(args)
 
         assert exc_info.value.code == 0
+        # --apply keeps its own stamp: the eval step does not pre-bind, and
+        # the outcome carries no standalone binding verdict.
+        assert model.call_args.kwargs["bind_source_verification"] is False
         output = capsys.readouterr().out
+        assert "source_binding" not in output
         assert "standalone_success=True" in output
         assert "outcome=apply_applied final_success=True" in output
         run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        assert "source_binding" not in run.outcome
         assert run.iterations[0].success is True
         assert run.outcome["standalone_validation_success"] is True
         assert run.outcome["overlay_validation_success"] is True
@@ -56791,6 +57761,32 @@ def test_initial_encode_outcome_success_omits_validation_failure_keys():
     )
 
     assert not any(key.startswith("validation_failure") for key in outcome)
+
+
+def test_initial_encode_outcome_records_eval_time_source_scalar_quotes():
+    from axiom_encode.cli import _initial_encode_outcome
+
+    repaired = _initial_encode_outcome(
+        SimpleNamespace(
+            success=True,
+            error=None,
+            metrics=None,
+            auto_repaired_unquoted_source_scalars=["excerpt:96", "excerpt:106"],
+        ),
+        apply_requested=False,
+    )
+    untouched = _initial_encode_outcome(
+        SimpleNamespace(success=True, error=None, metrics=None),
+        apply_requested=False,
+    )
+
+    assert repaired["auto_repaired_unquoted_source_scalars"] == [
+        "excerpt:96",
+        "excerpt:106",
+    ]
+    assert repaired["generated_output_repaired_by_encoder"] is True
+    assert "auto_repaired_unquoted_source_scalars" not in untouched
+    assert "generated_output_repaired_by_encoder" not in untouched
 
 
 def test_initial_encode_outcome_telemetry_error_never_propagates():
