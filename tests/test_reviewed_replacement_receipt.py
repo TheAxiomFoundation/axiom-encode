@@ -231,6 +231,7 @@ class Replacement:
                 }
             ],
             "preexisting_failures": {"count": 0, "sha256": "a" * 64},
+            "accepted_composed_compile_failures": [],
         }
         value.update(overrides)
         return value
@@ -726,6 +727,21 @@ def test_validator_identity_must_be_the_signer(tmp_path, switch_on):
         lambda b: b["cross_jurisdiction"].update(declared_names=["not a name"]),
         lambda b: b["cross_jurisdiction"]["preexisting_failures"].update(count=-1),
         lambda b: b["cross_jurisdiction"].update(preexisting_failures=[]),
+        lambda b: b["cross_jurisdiction"].pop("accepted_composed_compile_failures"),
+        lambda b: b["cross_jurisdiction"].update(
+            accepted_composed_compile_failures=[{"path": "us/x.yaml"}]
+        ),
+        lambda b: b["cross_jurisdiction"].update(
+            accepted_composed_compile_failures=[
+                {"path": "us/b.yaml", "diagnostic_sha256": "a" * 64},
+                {"path": "us/a.yaml", "diagnostic_sha256": "a" * 64},
+            ]
+        ),
+        lambda b: b["cross_jurisdiction"].update(
+            accepted_composed_compile_failures=[
+                {"path": "../x.yaml", "diagnostic_sha256": "a" * 64}
+            ]
+        ),
     ],
 )
 def test_malformed_receipt_refuses(tmp_path, switch_on, mutate):

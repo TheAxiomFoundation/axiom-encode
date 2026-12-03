@@ -143,6 +143,7 @@ _WHOLE_TREE_KEYS: Final = frozenset(
         "declared_names",
         "dependents",
         "preexisting_failures",
+        "accepted_composed_compile_failures",
     }
 )
 _READ_SET_KEYS: Final = frozenset({"sha256", "count"})
@@ -847,6 +848,27 @@ def _whole_tree_issues(value: object) -> list[str]:
         issues.append(
             ValidationIssue(
                 f"{label} preexisting_failures is invalid", check=CHECK_RECEIPT_SHAPE
+            )
+        )
+    # Composition companions whose identical composed-compile failure was
+    # accepted (owner decision 2026-12-03, option C): listed for reviewers.
+    accepted = value["accepted_composed_compile_failures"]
+    if (
+        not isinstance(accepted, list)
+        or not all(
+            isinstance(item, dict)
+            and set(item) == {"path", "diagnostic_sha256"}
+            and _safe_repo_path(item["path"])
+            and _is_sha256(item["diagnostic_sha256"])
+            for item in accepted
+        )
+        or [item["path"] for item in accepted]
+        != sorted({item["path"] for item in accepted})
+    ):
+        issues.append(
+            ValidationIssue(
+                f"{label} accepted_composed_compile_failures is invalid",
+                check=CHECK_RECEIPT_SHAPE,
             )
         )
     return issues

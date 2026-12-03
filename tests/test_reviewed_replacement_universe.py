@@ -2464,7 +2464,10 @@ def test_r3_2_a_composer_that_is_not_executable_refuses(real_engine, tmp_path):
     "status,kind,refused",
     [
         ("pre-existing-failure", "atomic-compile", False),
-        ("pre-existing-failure", "composition", True),
+        ("pre-existing-failure", "composed-compile", False),
+        ("pre-existing-failure", "owner-resolution", True),
+        ("pre-existing-failure", "composer", True),
+        ("identical", "composed-compile", True),
         ("pre-existing-failure", "setup", True),
         ("pre-existing-failure", "run", True),
         ("identical", "atomic-compile", True),
@@ -2596,7 +2599,9 @@ def test_a_tree_path_too_long_for_the_executor_refuses(tmp_path, monkeypatch):
         ("setup", "atomic-compile"),
         ("atomic-compile", "setup"),
         ("run", "atomic-compile"),
-        ("composition", "atomic-compile"),
+        ("composed-compile", "atomic-compile"),
+        ("composer", "composed-compile"),
+        ("owner-resolution", "composed-compile"),
     ],
 )
 def test_r3_2_both_errors_must_be_compile_failures(
@@ -2796,7 +2801,7 @@ def test_r4_2_an_owner_the_resolver_cannot_find_is_a_composition_stage_refusal(
     result = universe.run_companion_tests(
         real_engine.root, b, "us/statutes/9/x.yaml", tools.composer
     )
-    assert result["file_error_stage"] == "composition", result
+    assert result["file_error_stage"] == "owner-resolution", result
     report = _validate(tools, b, c, set())
     assert _unit(report, "us/statutes/9/x.yaml")["status"] == "pre-existing-failure"
     report = universe.check_companion_tests(
@@ -2839,7 +2844,7 @@ def test_r4_2_a_composer_timeout_is_a_composition_stage_refusal(
     result = universe.run_companion_tests(
         real_engine.root, b, "us/statutes/9/x.yaml", tools.composer
     )
-    assert result["file_error_stage"] == "composition", result
+    assert result["file_error_stage"] == "composer", result
     assert "timed out" in result["file_error"]
     report = universe.check_companion_tests(
         real_engine.root, b, c, report, composer=tools.composer
@@ -2875,3 +2880,166 @@ def test_r4_2_a_module_that_fails_to_compile_is_an_atomic_compile_stage(
     assert not any(
         r.startswith("us/statutes/1/amount.yaml") for r in report["refusals"]
     )
+
+
+# --- Owner decision 2026-12-03, option C: composed-compile failures ----------------
+
+X_C = """\
+format: rulespec/v1
+module:
+  kind: composition
+  summary: X composes the primary, xp and {extra}.
+imports:
+  - us:statutes/1/rate
+  - us:statutes/9/xp
+{more}rules: []
+"""
+X_C_TEST = """\
+- name: x_case
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input: {{}}
+  output:
+    us:statutes/9/xp#p: {value}
+"""
+BROKEN_IMPORT = """\
+format: rulespec/v1
+module:
+  summary: Imports a module that does not exist.
+imports:
+  - us:statutes/9/{missing}
+rules: []
+"""
+
+
+def _option_c_files(*, broken_dependency: bool, test_value: str = "1") -> dict:
+    more = "  - us:statutes/9/xbroken\n" if broken_dependency else ""
+    files = _base_files(
+        **{
+            "us/statutes/9/xp.yaml": X_PARAMETER,
+            "us/statutes/9/x.yaml": X_C.format(extra="more", more=more),
+            "us/statutes/9/x.test.yaml": X_C_TEST.format(value=test_value),
+            "programs/us/x/fy-2026.yaml": X_PROGRAM,
+        }
+    )
+    if broken_dependency:
+        files["us/statutes/9/xbroken.yaml"] = BROKEN_IMPORT.format(missing="nowhere")
+    return files
+
+
+def _stage(real_engine, tools, tree, module="us/statutes/9/x.yaml"):
+    return universe.run_companion_tests(real_engine.root, tree, module, tools.composer)
+
+
+def _x_refusals(report):
+    return [r for r in report["refusals"] if r.startswith("us/statutes/9/x.yaml")]
+
+
+def test_option_c_identical_composed_compile_failure_is_accepted_and_listed(
+    tools, real_engine, tmp_path
+):
+    files = _option_c_files(broken_dependency=True)
+    b, c = _trees(tmp_path, files, {PRIMARY: RATE.format(value="0.25") + "# c\n"})
+    before, after = _stage(real_engine, tools, b), _stage(real_engine, tools, c)
+    assert before["file_error_stage"] == "composed-compile", before
+    assert before["file_error_sha256"] == after["file_error_sha256"]
+    report = _validate(tools, b, c, set())
+    report = universe.check_companion_tests(
+        real_engine.root, b, c, report, composer=tools.composer
+    )
+    assert _x_refusals(report) == []
+    assert report["accepted_composed_compile_failures"] == [
+        {
+            "path": "us/statutes/9/x.yaml",
+            "diagnostic_sha256": after["file_error_sha256"],
+        }
+    ]
+
+
+def test_option_c_different_composed_compile_diagnostics_refuse(
+    tools, real_engine, tmp_path
+):
+    # The primary's own broken import names another missing module on C.
+    broken_b = RATE.format(value="0.25").replace(
+        "rules:", "imports:\n  - us:statutes/9/missing_b\nrules:"
+    )
+    broken_c = broken_b.replace("missing_b", "missing_c")
+    files = _option_c_files(broken_dependency=False)
+    files[PRIMARY] = broken_b
+    b, c = _trees(tmp_path, files, {PRIMARY: broken_c})
+    before, after = _stage(real_engine, tools, b), _stage(real_engine, tools, c)
+    assert before["file_error_stage"] == after["file_error_stage"] == "composed-compile"
+    assert before["file_error_sha256"] != after["file_error_sha256"]
+    report = _validate(tools, b, c, set())
+    report = universe.check_companion_tests(
+        real_engine.root, b, c, report, composer=tools.composer
+    )
+    assert any("companion test errors" in r for r in _x_refusals(report)), report[
+        "refusals"
+    ]
+    assert report["accepted_composed_compile_failures"] == []
+
+
+@pytest.mark.parametrize("value,refused", [("1", False), ("2", True)])
+def test_option_c_first_compile_on_c_needs_every_case_to_pass(
+    tools, real_engine, tmp_path, value, refused
+):
+    broken = RATE.format(value="0.25").replace(
+        "rules:", "imports:\n  - us:statutes/9/missing_b\nrules:"
+    )
+    files = _option_c_files(broken_dependency=False, test_value=value)
+    files[PRIMARY] = broken
+    b, c = _trees(tmp_path, files, {PRIMARY: RATE.format(value="0.25")})
+    assert _stage(real_engine, tools, b)["file_error_stage"] == "composed-compile"
+    assert _stage(real_engine, tools, c)["file_error"] is None
+    report = _validate(tools, b, c, {"demo_rate"})
+    report = universe.check_companion_tests(
+        real_engine.root, b, c, report, composer=tools.composer
+    )
+    assert bool(_x_refusals(report)) is refused, report["refusals"]
+    if refused:
+        assert _x_refusals(report) == [
+            "us/statutes/9/x.yaml: companion case x_case fails on C, where the "
+            "composed program first compiles"
+        ]
+
+
+def test_option_c_compiles_on_b_and_fails_on_c_refuses(tools, real_engine, tmp_path):
+    broken = RATE.format(value="0.25").replace(
+        "rules:", "imports:\n  - us:statutes/9/missing_c\nrules:"
+    )
+    files = _option_c_files(broken_dependency=False)
+    b, c = _trees(tmp_path, files, {PRIMARY: broken})
+    assert _stage(real_engine, tools, c)["file_error_stage"] == "composed-compile"
+    report = _validate(tools, b, c, set())
+    report = universe.check_companion_tests(
+        real_engine.root, b, c, report, composer=tools.composer
+    )
+    assert any("companion test errors" in r for r in _x_refusals(report))
+
+
+def test_option_c_the_binding_lists_the_accepted_failures():
+    report = {
+        "schema": universe.REPORT_SCHEMA,
+        "primary": PRIMARY,
+        "passed": True,
+        "refusals": [],
+        "units": [],
+        "accepted_composed_compile_failures": [
+            {"path": "us/b.yaml", "diagnostic_sha256": "b" * 64},
+            {"path": "us/a.yaml", "diagnostic_sha256": "a" * 64},
+        ],
+    }
+    field = universe.binding_field(
+        report,
+        base_read_set={"sha256": "0" * 64, "count": 1},
+        candidate_read_set={"sha256": "0" * 64, "count": 1},
+        tools=universe.Tools(Path("/v"), Path("/p"), Path("/c")),
+        declared={},
+    )
+    assert field["accepted_composed_compile_failures"] == [
+        {"path": "us/a.yaml", "diagnostic_sha256": "a" * 64},
+        {"path": "us/b.yaml", "diagnostic_sha256": "b" * 64},
+    ]

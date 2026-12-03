@@ -1339,14 +1339,17 @@ def run_companion_tests(
       exactly as the executor does (same engine, file, roots, environment),
       before any case; its failure is the module's own compile failure, and
       the executor then runs on that compiled artifact;
-    - ``composition``: a composition module's companion is composed and
-      compiled by the pipeline (owner resolution, composer, composed
-      compile); any failure there, a composer timeout or OS error included;
+    - for a composition module the lane runs the pipeline's composition
+      path one step at a time: ``owner-resolution`` (not exactly one owning
+      ProgramSpec), ``composer`` (the composer process failed, timed out or
+      raised an OS error, or wrote no program), ``composed-compile`` (the
+      composer produced a program and the engine refused to load or compile
+      it);
     - ``run``: a file-level failure after the compile;
     - ``setup``: the executor or the test file raised.
 
-    Only ``atomic-compile`` can stand for a module's own pre-existing
-    failure.
+    Only ``atomic-compile`` and ``composed-compile`` can stand for a
+    module's own pre-existing failure.
     """
     _require_enabled()
     import yaml
@@ -1415,31 +1418,55 @@ def run_companion_tests(
             compiled_cache: dict = {}
             binary = pipeline._axiom_rules_binary()
             env = pipeline._rulespec_engine_env()
-            if not composition:
-                # The executor's own compile, run by the lane so that its
-                # failure is known to be the module's compile failure.
-                compiled_path = work / "module.json"
-                compiled = cli.run_rulespec_compile(
-                    binary=binary,
-                    program=compile_file,
-                    rulespec_roots=roots,
-                    output=compiled_path,
-                    cwd=(
-                        Path(validation_engine_checkout)
-                        if Path(validation_engine_checkout).exists()
-                        else None
-                    ),
-                    env=env,
-                )
-                if compiled.returncode != 0:
-                    return error(
-                        compiled.stderr.strip() or compiled.stdout.strip(),
-                        "atomic-compile",
+            compiled_path = work / "module.json"
+            checkout_cwd = (
+                Path(validation_engine_checkout)
+                if Path(validation_engine_checkout).exists()
+                else None
+            )
+            program = compile_file
+            if composition:
+                # The pipeline's composition path, one step at a time, so the
+                # failing stage is known from the code path: owner
+                # resolution, the composer, the composed compile.
+                with cli._rulespec_resolution_cache_scope():
+                    owners = pipeline._owning_program_specs(compile_file)
+                    if len(owners) != 1:
+                        return error(
+                            f"composition module {module} has "
+                            f"{len(owners)} owning ProgramSpecs",
+                            "owner-resolution",
+                        )
+                    composed, composed_file = pipeline._compose_rulespec_module(
+                        compile_file, work
                     )
-                compiled_cache[program_file] = (
-                    compiled_path,
-                    json.loads(compiled_path.read_text()),
+                if composed.returncode != 0 or composed_file is None:
+                    return error(
+                        composed.stderr.strip() or composed.stdout.strip(),
+                        "composer",
+                    )
+                program = composed_file
+            # The executor's own compile, run by the lane so that its failure
+            # is known to be the module's (or its composed program's).
+            compiled = cli.run_rulespec_compile(
+                binary=binary,
+                program=program,
+                rulespec_roots=roots,
+                output=compiled_path,
+                cwd=checkout_cwd,
+                env=env,
+                composed=composition,
+                _execution_owner=pipeline if composition else None,
+            )
+            if compiled.returncode != 0:
+                return error(
+                    compiled.stderr.strip() or compiled.stdout.strip(),
+                    "composed-compile" if composition else "atomic-compile",
                 )
+            compiled_cache[program_file] = (
+                compiled_path,
+                json.loads(compiled_path.read_text()),
+            )
             with cli._rulespec_resolution_cache_scope():
                 result = cli._execute_rulespec_test_file(
                     test_file,
@@ -1464,7 +1491,7 @@ def run_companion_tests(
             return error(
                 "; ".join(file_level)
                 or f"failures name unknown cases {sorted(unknown)}",
-                "composition" if composition and not compiled_cache else "run",
+                "run",
             )
     return {
         "file_error": None,
@@ -1480,6 +1507,8 @@ def run_companion_tests(
 
 
 _TEST_BATCH: Final = 24
+# Stages whose identical failure on both trees is the module's own failure.
+_ACCEPTED_IDENTICAL_STAGES: Final = frozenset({"atomic-compile", "composed-compile"})
 _TEST_WORKER = """\
 import json, sys
 payload = json.load(sys.stdin)
@@ -1583,8 +1612,15 @@ def check_companion_tests(
     - a test that errors on C refuses, unless the module itself fails to
       compile identically on both trees (status ``pre-existing-failure``)
       and the test errors identically on B, both times in the executor's
-      compile of the module (``file_error_stage == "atomic-compile"``,
-      established by the code path). A composition failure, a setup
+      compile of the module (``file_error_stage == "atomic-compile"``) or
+      the engine's compile of its composed program (``composed-compile``,
+      owner decision 2026-12-03, option C), the same stage and the same
+      labelled diagnostic on both trees, established by the code path; the
+      accepted composed-compile failures are listed in the report
+      (``accepted_composed_compile_failures``). An identical first failure
+      can hide a second fault, and these tests cannot run on either tree.
+      When the composed program fails on B and compiles on C, every case
+      must run and pass on C. Owner resolution, the composer, a setup
       error (a missing tool, an exception of the executor, a malformed test
       file) on both trees is not evidence that the trees agree: it refuses;
     - a test that errors on B but runs on C refuses (newly compiling modules
@@ -1646,24 +1682,49 @@ def check_companion_tests(
         )
         for unit in work
     ]
+    accepted = report.setdefault("accepted_composed_compile_failures", [])
     for unit, before, after in outcomes:
         path = unit["path"]
         unit["tests"] = {"base": before, "candidate": after}
         if after["file_error"] is not None:
+            # An identical failure is accepted only for the stages where it is
+            # the module's own failure: its atomic compile, or (owner decision
+            # 2026-12-03, option C) the engine's compile of its composed
+            # program, both established by the code path. Owner resolution,
+            # the composer, a run failure, a setup error or a mixed pair
+            # refuse.
+            stage = after.get("file_error_stage")
             if (
                 unit["status"] == "pre-existing-failure"
                 and before is not None
-                and before.get("file_error_stage") == "atomic-compile"
-                and after.get("file_error_stage") == "atomic-compile"
+                and stage in _ACCEPTED_IDENTICAL_STAGES
+                and before.get("file_error_stage") == stage
                 and before["file_error_sha256"] is not None
                 and before["file_error_sha256"] == after["file_error_sha256"]
             ):
-                continue  # the module's own pre-existing compile failure
+                if stage == "composed-compile":
+                    accepted.append(
+                        {
+                            "path": path,
+                            "diagnostic_sha256": after["file_error_sha256"],
+                        }
+                    )
+                continue
             report["refusals"].append(
                 f"{path}: companion test errors: {after['file_error']}"
             )
             continue
         if before is not None and before["file_error"] is not None:
+            if before.get("file_error_stage") == "composed-compile":
+                # First compile: the replacement repairs the composed program,
+                # so every companion case must run and pass on C.
+                for key, outcome in sorted(after["cases"].items()):
+                    if outcome != "pass":
+                        report["refusals"].append(
+                            f"{path}: companion case {key.partition(':')[2]} fails "
+                            "on C, where the composed program first compiles"
+                        )
+                continue
             report["refusals"].append(
                 f"{path}: companion test errors on the base: {before['file_error']}"
             )
@@ -1965,4 +2026,13 @@ def binding_field(
                 json.dumps(failures, separators=(",", ":")).encode()
             ).hexdigest(),
         },
+        # Owner decision 2026-12-03, option C: composition companions whose
+        # identical composed-compile failure was accepted, for reviewers.
+        "accepted_composed_compile_failures": sorted(
+            (
+                {"path": item["path"], "diagnostic_sha256": item["diagnostic_sha256"]}
+                for item in report.get("accepted_composed_compile_failures") or []
+            ),
+            key=lambda item: item["path"],
+        ),
     }

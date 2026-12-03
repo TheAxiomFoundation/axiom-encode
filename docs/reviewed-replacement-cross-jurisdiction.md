@@ -283,12 +283,30 @@ target is the primary.
   is the module's own atomic compile, established by the code path: the
   lane compiles a non-composition module itself, exactly as the executor
   does, before any case, and the module's status is `pre-existing-failure`.
-  A composition stage failure (owner resolution, a composer failure,
-  timeout or OS error, the composed compile), a run-stage failure and a
-  setup error refuse, also when identical (review round 4, finding 2). The
-  executor's own owner resolver is not trusted: it can disagree with the
-  pinned composer on implicit scopes, and its "no owner" is a composition
-  stage failure that refuses. A setup error (a missing
+  For a composition module the lane runs the pipeline's composition path
+  one step at a time, so its stage is known from the code path:
+  `owner-resolution` (not exactly one owning ProgramSpec), `composer` (the
+  composer failed, timed out, raised an OS error or wrote no program),
+  `composed-compile` (the composer produced a program and the engine
+  refused to load or compile it), then `run`.
+
+  **Owner decision 2026-12-03 (option C).** An identical failure on both
+  trees is also accepted when both are `composed-compile` failures with the
+  same engine diagnostic (work directory labelled) and the module's atomic
+  status is `pre-existing-failure`. `owner-resolution`, `composer`, `run`,
+  `setup` and any mixed pair refuse, also when identical (review round 4,
+  finding 2). The executor's own owner resolver is not trusted: its "no
+  owner" refuses. When the composed program fails on B and compiles on C
+  (the replacement repairs it), every companion case must run and pass on
+  C; the reverse refuses. The accepted composed-compile failures are listed,
+  path and diagnostic digest, in the report and in the receipt
+  (`accepted_composed_compile_failures`).
+
+  **Limit, in plain words.** For these composition modules an identical
+  first failure can hide a second fault behind it. Their companion tests
+  cannot run on either tree until the composed program compiles. Where a
+  program artifact exists for them, the comparison of program artifacts by
+  both engines still applies; nothing else is checked for them. A setup error (a missing
   tool, an executor exception, a malformed test file) on both trees is not
   evidence that the trees agree: it refuses (round 3, finding 2). For a module
   whose artifact is identical, any change of a case's outcome refuses
