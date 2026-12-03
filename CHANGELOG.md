@@ -1,3 +1,21 @@
+## 0.2.2413
+
+- Open U.S. Code outline levels only for the signed 1396a(xx) body (#2366)
+
+## 0.2.2412
+
+- One total budget for encode context; long Codex limits from 4,000 source characters (#2411)
+
+## 0.2.2411
+
+- Reviewed replacement lane, slices 1-2: inactive admission verifier and predecessor classes (#2403)
+- Taiwan paragraph reader: 項 by position, 款 and 目 by label, Chinese-form citations, first-prompt checklist (#2404)
+- Keep substantive labels out of the generated structural-label test (#2415)
+
+## 0.2.2410
+
+- State two refusal causes in the first prompt: flow-style proof atoms, deferrals without branch labels (#2402)
+
 ## 0.2.2409
 
 - Select own-section modules for a CFR unit that cites a paragraph of this section (#2399)
