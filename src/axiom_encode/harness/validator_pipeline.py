@@ -16805,7 +16805,8 @@ def _numeric_profile_for_citation_path(citation_path: str | None) -> str:
         return "de-DE"
     if canonical.startswith("dk/"):
         return "da-DK"
-    if re.match(r"be(?:-[a-z]+)?/", canonical):
+    jurisdiction = canonical.split("/", 1)[0]
+    if jurisdiction.split("-", 1)[0] == "be":
         return "be-BE"
     return "legacy"
 
@@ -18128,32 +18129,51 @@ _FRENCH_RATE_LIST_MEMBER_BODY = (
     r"\s*(?:,|(?:et|ou|à)(?!\w))\s*"
     r"\d+(?:[.,\u00a0\u202f]\d+)*[ \t\u00a0\u202f]*"
 )
-# The marker on a later figure of a list of rates: "%", "p.c.",
-# "procent(en)", "procentpunt(en)" or "pour cent".
-_FRENCH_RATE_LIST_MARKER_BODY = (
-    rf"(?:%|p\.[ \t]?c\.|procent(?:en|punt(?:en)?)?\b|{_POUR_CENT_WORD_BODY})"
+_BELGIAN_PC_BODY = r"p\.[ \t]?c\."
+_BELGIAN_PCT_BODY = r"pct\b\.?"
+_FRENCH_RATE_LIST_STEP = re.compile(
+    rf"{_FRENCH_RATE_LIST_MEMBER_BODY}"
+    rf"(?:%|(?P<pc>{_BELGIAN_PC_BODY})|procent(?:en|punt(?:en)?)?\b|"
+    rf"{_POUR_CENT_WORD_BODY})",
+    re.IGNORECASE,
 )
-# The rest of a list of rates after "pour cent": more marked figures, the
-# last marker closing as "pour cent" does, whichever marker it is. So a count
-# at the end leaves the list's "pour cent" unread whatever marks its last
-# figure ("2 pour cent et 3 p.c. kilogrammes", "2 pour cent et 3 %
-# kilogrammes").
-_FRENCH_RATE_LIST_AFTER_POUR_CENT_BODY = (
-    rf"(?:{_FRENCH_RATE_LIST_MEMBER_BODY}{_FRENCH_RATE_LIST_MARKER_BODY})*"
-    rf"{_FRENCH_RATE_LIST_MEMBER_BODY}{_FRENCH_RATE_LIST_MARKER_BODY}"
-    rf"(?:{_POUR_CENT_CLOSING_BODY})"
-)
+_FRENCH_RATE_CLOSING = re.compile(_POUR_CENT_CLOSING_BODY, re.IGNORECASE)
 
 _BELGIAN_PERCENT_WORD = re.compile(
     r"(?<![^\W\d])(?:"
     rf"(?P<french>{_POUR_CENT_WORD_BODY})|"
-    r"procent(?:en|punt(?:en)?)?\b|(?-i:pct)\b\.?|(?-i:v\.[ \t]?H\.)|"
-    r"(?P<legacy>p\.[ \t]?c\.|Prozent\b|vom[ \t]+Hundert\b|"
-    r"(?:Beitragssatz|Prozent)punkt(?:e|en|es|s)?\b))",
+    rf"(?P<abbreviation>{_BELGIAN_PC_BODY}|(?-i:{_BELGIAN_PCT_BODY}))|"
+    r"procent(?:en|punt(?:en)?)?\b|(?-i:v\.[ \t]?H\.)|"
+    r"Prozent\b|vom[ \t]+Hundert\b|(?:Beitragssatz|Prozent)punkt(?:e|en|es|s)?\b)",
     re.IGNORECASE,
 )
-_BELGIAN_POUR_CENT_END = re.compile(
-    rf"(?:{_POUR_CENT_CLOSING_BODY}|{_FRENCH_RATE_LIST_AFTER_POUR_CENT_BODY})",
+_BELGIAN_PERCENT_ABBREVIATION = re.compile(
+    rf"(?<![^\W\d])(?:p\.[ \t]*c\.|{_BELGIAN_PCT_BODY})",
+    re.IGNORECASE,
+)
+_BELGIAN_PERCENT_ABBREVIATION_DEFINITION = re.compile(
+    r"\s*(?:[=:]|(?:[,;\"'“”«»]\s*)?(?:this\s+abbreviation\s+)?"
+    r"(?:means?|meaning|denotes?|denoting|refers?\s+to|stands\s+for|is\s+short\s+for|"
+    r"désigne|désignant|signifie|signifiant|s['’]entend|"
+    r"betekent|staat\s+voor|bedeutet|steht\s+für)\b)",
+    re.IGNORECASE,
+)
+_BELGIAN_PERCENT_ABBREVIATION_BASIS = re.compile(
+    r"\s*(?:du\s+montant|de\s+la\s+valeur|des\s+revenus|of\s+(?:the\s+amount|income)|"
+    r"van\s+het\s+bedrag|des\s+Betrags|comprise\s+dans\s+la\s+cotisation)\b",
+    re.IGNORECASE,
+)
+_BELGIAN_PERCENT_ABBREVIATION_RATE_LEAD = re.compile(
+    r"\b(?:tarief(?:\s+van)?|taux\s+(?:est\s+)?de|Satz\s+(?:von|beträgt)|"
+    r"rate\s+(?:of|is))\s+\Z",
+    re.IGNORECASE,
+)
+_BELGIAN_PERCENT_ABBREVIATION_DUTCH_LEAD = re.compile(
+    r"\bten minste\s+\Z", re.IGNORECASE
+)
+_BELGIAN_PERCENT_ABBREVIATION_DUTCH_END = re.compile(r"\s*genieten\b", re.IGNORECASE)
+_BELGIAN_PERCENT_ABBREVIATION_END = re.compile(
+    r"\s*(?:\Z|;|\.(?!\S)|[)\]])",
     re.IGNORECASE,
 )
 _BELGIAN_PERCENT_FIGURE_BODY = r"[0-9]{1,3}(?:,[0-9]{1,6})?"
@@ -18173,6 +18193,12 @@ _BELGIAN_PERCENT_OPENING_QUOTES = "\"'„‚"
 _BELGIAN_PERCENT_APOSTROPHES = "'`´‘’‛ʼʻʹʽ′‵՚＇"
 _BELGIAN_PERCENT_PIPE_ROW = re.compile(r"(?:\A|(?<=[\r\n]))[^\r\n]*\|[^\r\n]*")
 _BELGIAN_PERCENT_CONJUNCTIONS = frozenset({"et", "en", "und", "and"})
+_BELGIAN_PERCENT_NEGATIVE_WORDS = frozenset({"moins", "min", "minus"})
+_BELGIAN_PERCENT_COLON_HEADING = re.compile(
+    r"(?:\A|[.;\r\n]|\b[a-z]\))\s*(?:(?:le|het|der|the)\s+)?"
+    r"(?:taux|tarief|(?:steuer)?satz|rate|droit\s+d['’]accise)\Z",
+    re.IGNORECASE,
+)
 _FRENCH_FRACTION_WORD_BODY = (
     r"premi(?:er|ère)s?|second(?:e)?s?|demie?s?|tiers|quarts?|"
     r"(?:deux|trois|quatr|cinqu|six|sept|huit|neuv|dix|onz|douz|treiz|"
@@ -18248,6 +18274,77 @@ def _belgian_percent_word_before(text: str, end: int) -> tuple[int, str]:
     return start, unicodedata.normalize("NFC", text[start:end])
 
 
+def _belgian_percent_figure_before(text: str, end: int) -> re.Match[str] | None:
+    return _BELGIAN_PERCENT_FIGURE_BEFORE.search(
+        text, max(0, end - _BELGIAN_PERCENT_FIGURE_LOOKBACK), end
+    )
+
+
+def _belgian_percent_abbreviation_key(abbreviation: str) -> str:
+    return "pct" if abbreviation.casefold().startswith("pct") else "p.c."
+
+
+def _belgian_percent_abbreviation_has_context(
+    text: str, marker_end: int, figure_start: int
+) -> bool:
+    if _BELGIAN_PERCENT_ABBREVIATION_BASIS.match(text, marker_end):
+        return True
+    # Inspect only the phrase directly adjoining the figure.
+    lead = max(0, figure_start - 32)
+    return bool(
+        (
+            _BELGIAN_PERCENT_ABBREVIATION_RATE_LEAD.search(text, lead, figure_start)
+            and _BELGIAN_PERCENT_ABBREVIATION_END.match(text, marker_end)
+        )
+        or (
+            _BELGIAN_PERCENT_ABBREVIATION_DUTCH_LEAD.search(text, lead, figure_start)
+            and _BELGIAN_PERCENT_ABBREVIATION_DUTCH_END.match(text, marker_end)
+        )
+    )
+
+
+def _belgian_percent_abbreviation_limits(text: str) -> tuple[set[str], set[str]]:
+    # A definition or nonnumeric use can change a form's meaning throughout
+    # the text. An unqualified numbered use also leaves the form to legacy
+    # for its own figures, but can still occur inside an explicit rate list.
+    blocked: set[str] = set()
+    unqualified: set[str] = set()
+    for marker in _BELGIAN_PERCENT_ABBREVIATION.finditer(text):
+        key = _belgian_percent_abbreviation_key(marker[0])
+        figure = _belgian_percent_figure_before(text, marker.start())
+        if figure is None or _BELGIAN_PERCENT_ABBREVIATION_DEFINITION.match(
+            text, marker.end()
+        ):
+            blocked.add(key)
+        elif not _belgian_percent_abbreviation_has_context(
+            text, marker.end(), figure.start()
+        ):
+            unqualified.add(key)
+    return blocked, unqualified | blocked
+
+
+def _belgian_pour_cent_closes(
+    text: str, position: int, closing_by_end: dict[int, bool], blocked: set[str]
+) -> bool:
+    # A list's last marker closes it like a standalone "pour cent". Remember
+    # the result at every member so each shared tail is checked only once.
+    visited = []
+    while position not in closing_by_end:
+        visited.append(position)
+        if _FRENCH_RATE_CLOSING.match(text, position):
+            closes = True
+            break
+        member = _FRENCH_RATE_LIST_STEP.match(text, position)
+        if member is None or (member["pc"] is not None and "p.c." in blocked):
+            closes = False
+            break
+        position = member.end()
+    else:
+        closes = closing_by_end[position]
+    closing_by_end.update(dict.fromkeys(visited, closes))
+    return closes
+
+
 def _belgian_percent_clean_left_boundary(
     text: str, start: int, marker_ends: set[int]
 ) -> bool:
@@ -18257,6 +18354,7 @@ def _belgian_percent_clean_left_boundary(
         return False
 
     end = start
+    colon = False
     while end:
         character = text[end - 1]
         if character in _BELGIAN_PERCENT_APOSTROPHES and (
@@ -18265,6 +18363,7 @@ def _belgian_percent_clean_left_boundary(
             break
         if not (character.isspace() or _belgian_percent_opener(character)):
             break
+        colon |= character == ":"
         end -= 1
 
     # Check behind a conjunction as well, so "mille et 5" remains one figure
@@ -18275,6 +18374,10 @@ def _belgian_percent_clean_left_boundary(
         while end and text[end - 1].isspace():
             end -= 1
         _, word = _belgian_percent_word_before(text, end)
+    # A colon can divide operands. Only a recognized heading gives it an
+    # unambiguous role introducing a rate.
+    if colon and not _BELGIAN_PERCENT_COLON_HEADING.search(text, max(0, end - 64), end):
+        return False
     if (
         not end
         or end in marker_ends
@@ -18286,8 +18389,8 @@ def _belgian_percent_clean_left_boundary(
     name = unicodedata.name(previous, "")
     if (
         previous.isnumeric()
-        or previous in _BELGIAN_PERCENT_APOSTROPHES + "./,⧸−"
-        or unicodedata.category(previous) in ("Pd", "Cf")
+        or previous in _BELGIAN_PERCENT_APOSTROPHES + "./,⧸−∶："
+        or unicodedata.category(previous) in ("Pd", "Cf", "Sc")
         or any(
             part in name
             for part in (
@@ -18299,11 +18402,15 @@ def _belgian_percent_clean_left_boundary(
                 "SUPERSCRIPT",
                 "SUBSCRIPT",
                 "MINUS",
+                "PLUS SIGN",
+                "DIVISION",
             )
         )
     ):
         return False
-    return not _BELGIAN_PERCENT_NUMBER_WORD.fullmatch(word)
+    return word.casefold() not in _BELGIAN_PERCENT_NEGATIVE_WORDS and not (
+        _BELGIAN_PERCENT_NUMBER_WORD.fullmatch(word)
+    )
 
 
 def _belgian_percent_twin_rates(
@@ -18342,26 +18449,39 @@ def _belgian_percent_twin_rates(
 
 def _tokenize_belgian_percent_words(text: str) -> _NumericTokenization:
     baseline = _tokenize_numeric_occurrences_from_text(text)
+    blocked_abbreviations, unqualified_abbreviations = (
+        _belgian_percent_abbreviation_limits(text)
+    )
+    closing_by_end: dict[int, bool] = {}
     markers = tuple(
         marker
         for marker in _BELGIAN_PERCENT_WORD.finditer(text)
-        if marker["french"] is None or _BELGIAN_POUR_CENT_END.match(text, marker.end())
+        if (
+            marker["french"] is None
+            or _belgian_pour_cent_closes(
+                text, marker.end(), closing_by_end, blocked_abbreviations
+            )
+        )
+        and (
+            marker["abbreviation"] is None
+            or _belgian_percent_abbreviation_key(marker[0])
+            not in unqualified_abbreviations
+        )
     )
     if not markers:
         return baseline
 
-    marker_ends = {marker.end() for marker in markers}
+    # A confirmed list member also ends the preceding figure, even if an
+    # abbreviation in that list supplies only its existing legacy evidence.
+    marker_ends = {end for end, closes in closing_by_end.items() if closes}
+    marker_ends.update(marker.end() for marker in markers)
     pipe_rows = tuple(
         match.span() for match in _BELGIAN_PERCENT_PIPE_ROW.finditer(text)
     )
     pipe_starts, pipe_ends = _span_containment_index(pipe_rows)
     candidates: list[tuple[tuple[int, int], str, float, bool]] = []
     for marker in markers:
-        figure = _BELGIAN_PERCENT_FIGURE_BEFORE.search(
-            text,
-            max(0, marker.start() - _BELGIAN_PERCENT_FIGURE_LOOKBACK),
-            marker.start(),
-        )
+        figure = _belgian_percent_figure_before(text, marker.start())
         if figure is None or not _belgian_percent_clean_left_boundary(
             text, figure.start(), marker_ends
         ):
@@ -18406,33 +18526,28 @@ def _tokenize_belgian_percent_words(text: str) -> _NumericTokenization:
             requires_rate_context=True,
         )
         rates.append(occurrence)
-        recalled_rates.append(dataclass_replace(occurrence, value=printed))
+        if not _occurrence_value_matches(printed, 0):
+            recalled_rates.append(dataclass_replace(occurrence, value=printed))
 
-    # Recall lists a Belgian rate in place of main's plain reading of the same
-    # digits. Where main already lists those digits as a rate (as it does
-    # before "p.c."), main's entry stands.
+    # Keep existing rates and retype a plain entry in place only if it reads
+    # the same value from exactly the same characters.
     main_rate_spans = _SpanList(
         item.span for item in baseline.inventory if item.has_rate_context
     )
-    recalled_rates = [
-        item
+    replacements = {
+        (item.span, item.value): item
         for item in recalled_rates
         if not _span_overlaps(item.span, main_rate_spans)
+    }
+    inventory = [
+        replacements.pop((item.span, item.value), item) for item in baseline.inventory
     ]
-    recalled_spans = _SpanList(item.span for item in recalled_rates)
     return _NumericTokenization(
         # Every reading main's legacy profile gives stands, so a Belgian source
         # never loses one (e.g. "de 5 à 10 p.c." keeps 0.05); the Belgian
         # rule only adds rates.
         grounding=(*baseline.grounding, *rates),
-        inventory=(
-            *(
-                item
-                for item in baseline.inventory
-                if not _span_overlaps(item.span, recalled_spans)
-            ),
-            *recalled_rates,
-        ),
+        inventory=(*inventory, *replacements.values()),
     )
 
 

@@ -2,11 +2,15 @@
 
 import re
 import textwrap
+from functools import partial
 
 import pytest
 from hypothesis import assume, example, given, settings
 from hypothesis import strategies as st
 
+from axiom_encode.harness.source_completeness import (
+    complete_source_numeric_recall_occurrences,
+)
 from axiom_encode.harness.validator_pipeline import (
     _find_source_text_value_issues,
     _has_malformed_profiled_numeric_envelope,
@@ -3433,6 +3437,14 @@ def test_federal_and_regional_citations_read_dutch_figures(jurisdiction):
     )
 
 
+def test_round_twelve_multicomponent_belgian_citation():
+    assert _gate_grounds(
+        "Le taux est de 28 pour cent du montant.",
+        "0.28",
+        citation_path="be-wal-fr/statute/example/1",
+    )
+
+
 def test_a_complete_marker_ends_the_preceding_figure():
     _assert_grounds(BE_CITATION, "2 pour cent et 3 pour cent", ("0.02", "0.03"), ())
 
@@ -3536,6 +3548,66 @@ def test_recall_keeps_main_entries_and_types_only_plain_digits(source_text):
     for item in added:
         assert item.has_rate_context, (source_text, item)
         assert item.value == float(item.raw.replace(",", ".")), (source_text, item)
+
+
+def _complete_recall(source_text, profile):
+    return complete_source_numeric_recall_occurrences(
+        source_text,
+        corpus_citation_path=BE_CITATION,
+        extract_numeric_occurrences=partial(
+            extract_typed_numeric_inventory_occurrences_from_text, profile=profile
+        ),
+    )
+
+
+def test_round_twelve_recall_excludes_zero():
+    source = "Le taux est de 0 pour cent. Le plafond est de 5 euros."
+    main = _complete_recall(source, "legacy")
+    assert [item.value for item in main] == [5.0]
+    assert _complete_recall(source, "be-BE") == main
+    assert not _complete_recall("Le taux est de 0 pour cent.", "be-BE")
+
+
+def test_round_twelve_recall_preserves_division_operand():
+    source = "Le taux est de 1 ÷ 2 pour cent du montant."
+    main = _complete_recall(source, "legacy")
+    assert any(item.raw == "÷ 2" and item.span == (17, 20) for item in main)
+    assert _complete_recall(source, "be-BE") == main
+
+
+def test_round_twelve_recall_preserves_distinct_overlapping_span():
+    source = "« 1,250Prozentpunkten sur deux"
+    main = _complete_recall(source, "legacy")
+    assert [(item.span, item.value) for item in main] == [((2, 4), 1.0)]
+    belgian = _complete_recall(source, "be-BE")
+    assert belgian[:1] == main
+    assert [(item.span, item.value, item.has_rate_context) for item in belgian[1:]] == [
+        ((2, 7), 1.25, True)
+    ]
+
+
+def test_round_twelve_recall_preserves_same_span_with_different_value():
+    source = "taux de 1,250 pour cent"
+    main = _complete_recall(source, "legacy")
+    assert [(item.raw, item.value) for item in main] == [("1,250", 1250.0)]
+    first, second = _complete_recall(source, "be-BE")
+    assert (first,) == main
+    assert (second.span, second.value, second.has_rate_context) == (
+        first.span,
+        1.25,
+        True,
+    )
+
+
+def test_round_twelve_recall_retypes_plain_entry_in_place():
+    source = "tarief 9 procent; 7 personen"
+    main = _complete_recall(source, "legacy")
+    belgian = _complete_recall(source, "be-BE")
+    assert belgian[1:] == main[1:]
+    assert [(item.span, item.value, item.has_rate_context) for item in belgian] == [
+        ((7, 8), 9.0, True),
+        ((18, 19), 7.0, False),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -3762,3 +3834,148 @@ def test_family_benefit_rate_grounds_through_the_unscoped_gate():
         "0.20",
         citation_path="be/regulation/arrete/1971/10/25/1971102528/article/6",
     )
+
+
+@pytest.mark.parametrize("dtype", ("Rate", "Number"))
+@pytest.mark.parametrize(
+    ("text", "marker", "formula", "other_sources"),
+    (
+        (
+            "Le taux est de moins (14,75) pour cent du montant.",
+            "pour cent",
+            "0.1475",
+            (
+                "Le taux est de − (14,75) pour cent du montant.",
+                "Le taux est de 1 + (14,75) pour cent du montant.",
+                "Le taux est de 1 ＋ (14,75) pour cent du montant.",
+                "Le montant est de € (14,75) pour cent du montant.",
+            ),
+        ),
+        (
+            "Le taux est de 1 ÷ (14,75) pour cent.",
+            "pour cent",
+            "0.1475",
+            ("Le taux est de 1 / (14,75) pour cent.",),
+        ),
+        (
+            "Le taux est de (1) : (14,75) pour cent.",
+            "pour cent",
+            "0.1475",
+            (
+                "Le taux est de 1 : (14,75) pour cent.",
+                "Le taux est de 1 EUR : (14,75) pour cent.",
+                "Le quotient est base : (14,75) pour cent.",
+            ),
+        ),
+        ("Le taux est de moins 28 pour cent.", "pour cent", "0.28", ()),
+        ("Het tarief is min 28 procent.", "procent", "0.28", ()),
+        ("Der Satz beträgt minus 28 v. H.", "v. H.", "0.28", ()),
+    ),
+)
+def test_round_twelve_signed_and_divided_figures_follow_legacy(
+    text, marker, formula, other_sources, dtype
+):
+    legacy = "us/statute/example/1"
+    for source in (text, *other_sources):
+        twin = source.replace(marker, "%")
+        for variant in (source, twin):
+            assert _gate_grounds(variant, formula, dtype=dtype) is _gate_grounds(
+                variant, formula, citation_path=legacy, dtype=dtype
+            )
+            assert _value_issues(BE_CITATION, variant, float(formula)) == (
+                _value_issues(legacy, variant, float(formula))
+            )
+        assert not _gate_grounds(source, formula, dtype=dtype)
+
+
+@pytest.mark.parametrize("dtype", ("Rate", "Number"))
+@pytest.mark.parametrize(
+    ("text", "marker", "formula"),
+    (
+        (
+            "p.c. means per capita. The annual consumption is (14,75) p.c.",
+            "p.c.",
+            "0.1475",
+        ),
+        (
+            "pct. means precinct. The officers of the 28 pct. shall report.",
+            "pct.",
+            "0.28",
+        ),
+        ("The annual consumption is (14,75) p.c.", "p.c.", "0.1475"),
+        ("The officers of the 28 pct shall report.", "pct", "0.28"),
+        (
+            "p.c. means per capita. Le taux est de (14,75) p.c. du montant.",
+            "p.c.",
+            "0.1475",
+        ),
+        (
+            "The unit is per capita (p.c.). The amount is (14,75) p.c. du montant.",
+            "p.c.",
+            "0.1475",
+        ),
+        (
+            "PCT means precinct. The rate is 28 pct. of income.",
+            "pct.",
+            "0.28",
+        ),
+        (
+            "The first 5 pct. refers to the Fifth Precinct. The rate is 31 pct. of income.",
+            "pct.",
+            "0.31",
+        ),
+        (
+            "The rate is 28 pct.; this abbreviation means precinct. "
+            "The rate is 31 pct. of income.",
+            "pct.",
+            "0.31",
+        ),
+        (
+            "The officers of the 28 pct shall report. The rate is 31 pct. of income.",
+            "pct.",
+            "0.31",
+        ),
+    ),
+)
+def test_round_twelve_ambiguous_percent_abbreviations_follow_legacy(
+    text, marker, formula, dtype
+):
+    legacy = "us/statute/example/1"
+    prefix, _, suffix = text.rpartition(marker)
+    for variant in (text, prefix + "%" + suffix):
+        assert _gate_grounds(variant, formula, dtype=dtype) is _gate_grounds(
+            variant, formula, citation_path=legacy, dtype=dtype
+        )
+        assert _value_issues(BE_CITATION, variant, float(formula)) == (
+            _value_issues(legacy, variant, float(formula))
+        )
+
+
+def test_round_twelve_defined_abbreviation_cannot_close_a_rate_list():
+    source = "p.c. means per capita. Le taux est de 5 pour cent et 3 p.c. du montant."
+    assert not _gate_grounds(source, "0.05", citation_path="us/statute/example/1")
+    assert not _gate_grounds(source, "0.05")
+
+
+def test_round_twelve_count_ending_list_checks_each_closer_once(monkeypatch):
+    from axiom_encode.harness import validator_pipeline
+
+    marker_count = 6400
+    pattern = getattr(validator_pipeline, "_FRENCH_RATE_CLOSING", None)
+    assert pattern is not None, "list members must share their closing-context scan"
+    positions = set()
+
+    class CountingClosing:
+        def match(self, text, position):
+            assert position not in positions
+            positions.add(position)
+            return pattern.match(text, position)
+
+    empty = validator_pipeline._NumericTokenization(grounding=(), inventory=())
+    monkeypatch.setattr(
+        validator_pipeline, "_tokenize_numeric_occurrences_from_text", lambda _: empty
+    )
+    monkeypatch.setattr(validator_pipeline, "_FRENCH_RATE_CLOSING", CountingClosing())
+    text = "2 pour cent" + " et 3 pour cent" * (marker_count - 1) + " kilogrammes"
+    assert validator_pipeline._tokenize_belgian_percent_words(text) == empty
+    assert len(positions) == marker_count
