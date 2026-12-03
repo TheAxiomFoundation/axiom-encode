@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 import yaml
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 ROOT = Path(__file__).parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -94,9 +96,8 @@ def _commit_all(repo: Path, message: str) -> None:
         )
 
 
-def _versioned_checkout(workspace: Path) -> Path:
+def _versioned_checkout(repo: Path) -> Path:
     """An ``axiom-encode`` checkout whose only commit declares its version."""
-    repo = workspace / "axiom-encode"
     package = repo / "src/axiom_encode"
     package.mkdir(parents=True)
     script = ROOT / "src/axiom_encode/version_provenance.py"
@@ -122,7 +123,11 @@ def _versioned_checkout(workspace: Path) -> Path:
 @pytest.mark.parametrize(
     "workflow", ["targeted-signed-reencode.yml", "dispatch-signed-snap-queue.yml"]
 )
-def test_the_refusal_step_stops_an_unversioned_head(workflow: str, tmp_path: Path):
+@settings(deadline=None, database=None)
+@given(workspace_name=st.sampled_from(("workspace", "workspace with spaces")))
+def test_the_refusal_step_stops_an_unversioned_head(
+    workflow: str, tmp_path_factory: pytest.TempPathFactory, workspace_name: str
+):
     document = yaml.safe_load((WORKFLOWS / workflow).read_text())
     job, step = next(
         (job, step)
@@ -134,15 +139,20 @@ def test_the_refusal_step_stops_an_unversioned_head(workflow: str, tmp_path: Pat
     # with `continue-on-error`, a refusal would not stop the job.
     assert "shell" not in step and "defaults" not in job
     assert "defaults" not in document
+    assert "working-directory" not in step
     assert "continue-on-error" not in step and "continue-on-error" not in job
-    repo = _versioned_checkout(tmp_path)
+    checkout = next(
+        step for step in job["steps"] if "actions/checkout" in step.get("uses", "")
+    )
+    workspace = tmp_path_factory.mktemp(workspace_name)
+    repo = _versioned_checkout(workspace / checkout["with"].get("path", ""))
 
     def run_step() -> subprocess.CompletedProcess[str]:
         # A runner's default shell for a step on Linux.
         return subprocess.run(
             ["bash", "-e", "-c", step["run"]],
-            cwd=repo,
-            env={"PATH": os.environ["PATH"], "GITHUB_WORKSPACE": str(tmp_path)},
+            cwd=workspace,
+            env={"PATH": os.environ["PATH"], "GITHUB_WORKSPACE": str(workspace)},
             capture_output=True,
             text=True,
         )
