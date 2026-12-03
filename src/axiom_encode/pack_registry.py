@@ -760,6 +760,8 @@ def load_registry(root: Path | None = None) -> PackRegistry:
                     packs.append(_load_pack_at(name, root_fd))
             elif not stat.S_ISREG(mode) or name not in _ROOT_FILE_NAMES:
                 raise PackError(f"{name} does not belong in the packs root")
+    except OSError as error:
+        raise PackError(f"the packs root cannot be read: {error}") from error
     finally:
         os.close(root_fd)
     return PackRegistry(tuple(packs))

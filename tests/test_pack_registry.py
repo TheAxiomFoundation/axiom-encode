@@ -541,6 +541,17 @@ def test_a_file_in_the_packs_root_is_refused(tmp_path):
         load_registry(tmp_path)
 
 
+def test_an_io_error_while_the_root_is_read_is_a_pack_error(tmp_path, monkeypatch):
+    _write_pack(tmp_path, "a")
+
+    def fail(*arguments, **keywords):
+        raise OSError(24, "Too many open files")
+
+    monkeypatch.setattr(registry_module.os, "scandir", fail)
+    with pytest.raises(PackError, match="the packs root cannot be read"):
+        load_registry(tmp_path)
+
+
 def test_no_pack_directory_can_shadow_the_registry_module():
     """The registry is not inside the directory that holds contributor packs."""
     root = registry_module.builtin_packs_root()
