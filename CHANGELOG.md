@@ -1,3 +1,7 @@
+## 0.2.2412
+
+- One total budget for encode context; long Codex limits from 4,000 source characters (#2411)
+
 ## 0.2.2411
 
 - Reviewed replacement lane, slices 1-2: inactive admission verifier and predecessor classes (#2403)
