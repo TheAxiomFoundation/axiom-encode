@@ -45,6 +45,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
+import stat
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -54,11 +57,13 @@ import yaml
 
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
 from axiom_encode.replacement_check import (
+    _DATE_KEYS,
+    _JURISDICTION,
     RECORD_SCHEMA,
     ReplacementCheckError,
+    _all_strings,
     _anchor,
     _check_program_shape,
-    _formula_identifiers,
     _import_targets,
     _interface,
     _load_yaml,
@@ -67,8 +72,6 @@ from axiom_encode.replacement_check import (
     _program_defined_names,
     _program_read_names,
     _program_scope_paths,
-    _rulespec_files,
-    _Tree,
     _UniqueKeyLoader,
 )
 
@@ -248,17 +251,235 @@ class ImporterInterface:
 class _Scan:
     imports: dict[str, set[tuple[str, str, str | None]]] = field(default_factory=dict)
     rules: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
+    # Names of the target that a module references in qualified form
+    # (``<jurisdiction>:<module>#name`` or ``<module>#name``) in any field.
+    qualified: dict[str, set[str]] = field(default_factory=dict)
     # Modules the scan cannot read: {path: reason}. Any entry makes the
     # interface unavailable: without a module's decoded imports the scan
     # cannot decide whether it executes together with the target.
     unreadable: dict[str, str] = field(default_factory=dict)
 
 
-def _scan_modules(repo: Path) -> _Scan:
+# --- Strict file-system access -------------------------------------------
+#
+# ``pathlib`` predicates (``is_file``, ``is_dir``) and ``Path.rglob`` treat an
+# error such as a missing permission as "not there". Here a lookup that fails
+# for any reason other than absence raises, so an unreadable directory can
+# never look like a tree without readers.
+
+
+def _lstat(path: Path) -> os.stat_result | None:
+    """``os.lstat``; None only when the path does not exist."""
+
+    try:
+        return os.lstat(path)
+    except FileNotFoundError:
+        return None
+    except NotADirectoryError:
+        return None
+    except OSError as exc:
+        raise ReplacementCheckError(
+            f"cannot look up {path.name}: {type(exc).__name__}"
+        ) from exc
+
+
+def _listdir(path: Path) -> list[str]:
+    try:
+        return sorted(os.listdir(path))
+    except OSError as exc:
+        raise ReplacementCheckError(
+            f"cannot list a directory of the tree: {type(exc).__name__}"
+        ) from exc
+
+
+def _strict_file(repo: Path, relative: str) -> Path | None:
+    """The regular file at ``relative`` (exact case, no symlink), or None
+    when no such path exists. Any failed lookup or other kind of entry
+    raises."""
+
+    current = repo
+    for part in relative.split("/"):
+        status = _lstat(current)
+        if status is None:
+            return None
+        if not stat.S_ISDIR(status.st_mode):
+            raise ReplacementCheckError(f"{relative}: a parent is not a directory")
+        if part not in _listdir(current):
+            return None
+        current = current / part
+    status = _lstat(current)
+    if status is None:
+        return None
+    if not stat.S_ISREG(status.st_mode):
+        raise ReplacementCheckError(f"{relative} is not a regular file")
+    return current
+
+
+def _yaml_files(root: Path) -> list[Path]:
+    """Every ``*.yaml`` regular file under ``root``; a listing error raises.
+
+    Symlinks are not followed and not returned (the engine refuses them).
+    """
+
+    found: list[Path] = []
+
+    def fail(exc: OSError) -> None:
+        raise ReplacementCheckError(
+            f"cannot list a directory of the tree: {type(exc).__name__}"
+        ) from exc
+
+    for directory, subdirs, files in os.walk(root, onerror=fail, followlinks=False):
+        subdirs.sort()
+        for name in sorted(files):
+            if not name.endswith(".yaml"):
+                continue
+            path = Path(directory) / name
+            status = _lstat(path)
+            if status is not None and stat.S_ISREG(status.st_mode):
+                found.append(path)
+    return found
+
+
+def _module_files(repo: Path) -> list[Path]:
+    """Module files: ``<jurisdiction>/**/*.yaml`` except companion tests."""
+
+    files: list[Path] = []
+    for name in _listdir(repo):
+        status = _lstat(repo / name)
+        if (
+            status is None
+            or not stat.S_ISDIR(status.st_mode)
+            or not _JURISDICTION.fullmatch(name)
+        ):
+            continue
+        files.extend(
+            path
+            for path in _yaml_files(repo / name)
+            if not path.name.endswith(".test.yaml")
+        )
+    return files
+
+
+# --- Tokens ----------------------------------------------------------------
+
+_IDENT_START = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_")
+_IDENT_PART = _IDENT_START | frozenset("0123456789")
+
+
+def formula_identifiers(text: str) -> set[str]:
+    """Identifiers of one formula string, read the way the engine lexes it.
+
+    A port of the pinned engine's ``formula.rs`` tokeniser: a triple-quoted
+    block is skipped, ``#`` outside a string starts a comment to the end of
+    the line (so an apostrophe in a comment opens no string), and a string
+    literal ends at its own quote with backslash escapes. An unterminated
+    string does not parse in the engine; here its text is read as code, so
+    no identifier is lost.
+    """
+
+    names: set[str] = set()
+    size = len(text)
+    pos = 0
+    while pos < size:
+        if text.startswith('"""', pos):
+            end = text.find('"""', pos + 3)
+            pos = size if end < 0 else end + 3
+            continue
+        char = text[pos]
+        if char == "#":
+            end = text.find("\n", pos)
+            pos = size if end < 0 else end
+            continue
+        if char in "\"'":
+            index = pos + 1
+            while index < size and text[index] != char:
+                index += 2 if text[index] == "\\" else 1
+            if index < size:
+                pos = index + 1
+            else:
+                pos += 1  # unterminated: read the rest as code
+            continue
+        if char in _IDENT_START:
+            end = pos + 1
+            while end < size and text[end] in _IDENT_PART:
+                end += 1
+            names.add(text[pos:end])
+            pos = end
+            continue
+        if char.isdigit():
+            end = pos + 1
+            while end < size and (text[end].isdigit() or text[end] in "_."):
+                end += 1
+            pos = end
+            continue
+        pos += 1
+    return names
+
+
+def _rule_identifiers(rules: dict[str, dict[str, Any]]) -> set[str]:
+    """Identifiers in rule bodies, lexed like the engine (comment-aware).
+
+    The same fields as ``replacement_check._formula_identifiers`` (everything
+    but ``name``, ``source``, ``metadata``, ``summary`` and version dates);
+    that helper strips quotes before comments, so an apostrophe in a comment
+    can hide code, and it is not used here.
+    """
+
+    names: set[str] = set()
+    for rule in rules.values():
+        body = {
+            key: value
+            for key, value in rule.items()
+            if key not in {"name", "source", "metadata", "summary"}
+        }
+        versions = body.pop("versions", None) or []
+        parts: list[Any] = [body]
+        for version in versions:
+            if isinstance(version, dict):
+                parts.append(
+                    {
+                        key: value
+                        for key, value in version.items()
+                        if key not in _DATE_KEYS
+                    }
+                )
+        for text in _all_strings(parts):
+            names.update(formula_identifiers(text))
+    return names
+
+
+def _qualified_pattern(jurisdiction: str, module: str) -> re.Pattern[str]:
+    """``[<jurisdiction>:]<module>#<name>`` as a whole reference."""
+
+    return re.compile(
+        r"(?<![A-Za-z0-9_:/.\-])(?:"
+        + re.escape(jurisdiction)
+        + r":)?"
+        + re.escape(module)
+        + r"#([A-Za-z_][A-Za-z0-9_]*)"
+    )
+
+
+def _qualified_names(payload: Any, pattern: re.Pattern[str]) -> set[str]:
+    """Target names referenced in qualified form anywhere in ``payload``.
+
+    Every string scalar and mapping key is read: formulas, ``imports``,
+    ``source_relation`` ``target``/``value``/``basis``, proof ``import``
+    targets, relation fields, and any field a later schema adds. This is a
+    superset of the fields the engine reads a qualified name from.
+    """
+
+    names: set[str] = set()
+    for text in _all_strings(payload):
+        names.update(pattern.findall(text))
+    return names
+
+
+def _scan_modules(repo: Path, pattern: re.Pattern[str]) -> _Scan:
     """Decode every module of the tree; never decide anything from raw text."""
 
     scan = _Scan()
-    for file in _rulespec_files(repo):
+    for file in _module_files(repo):
         relative = file.relative_to(repo).as_posix()
         try:
             payload = _load_yaml(file, "module")
@@ -276,6 +497,7 @@ def _scan_modules(repo: Path) -> _Scan:
             continue
         scan.imports[relative] = imports
         scan.rules[relative] = rules
+        scan.qualified[relative] = _qualified_names(payload, pattern)
     return scan
 
 
@@ -284,33 +506,22 @@ class _Graph:
 
     def __init__(self, scan: _Scan) -> None:
         by_id = {_anchor(path): path for path in scan.imports}
-        self.edges: dict[str, set[str]] = {
-            path: {
-                by_id[(owner, module)]
-                for owner, module, _name in targets
-                if (owner, module) in by_id
-            }
+        self.edges: dict[str, tuple[str, ...]] = {
+            path: tuple(
+                sorted(
+                    {
+                        by_id[(owner, module)]
+                        for owner, module, _name in targets
+                        if (owner, module) in by_id
+                    }
+                )
+            )
             for path, targets in scan.imports.items()
         }
         self.reverse: dict[str, set[str]] = {}
         for path, targets in self.edges.items():
             for imported in targets:
                 self.reverse.setdefault(imported, set()).add(path)
-        self._forward: dict[str, frozenset[str]] = {}
-
-    def forward(self, path: str) -> frozenset[str]:
-        """``path`` and every module its import closure loads."""
-
-        if path not in self._forward:
-            seen = {path}
-            stack = [path]
-            while stack:
-                for imported in self.edges.get(stack.pop(), ()):
-                    if imported not in seen:
-                        seen.add(imported)
-                        stack.append(imported)
-            self._forward[path] = frozenset(seen)
-        return self._forward[path]
 
     def reaching(self, path: str) -> set[str]:
         """``path`` and every module whose import closure loads it."""
@@ -323,6 +534,26 @@ class _Graph:
                     seen.add(importer)
                     queue.append(importer)
         return seen
+
+    def label_closures(
+        self, roots: list[tuple[str, tuple[str, ...]]], labels: dict[str, str]
+    ) -> None:
+        """Label every module in the closure of each root's starts, in order.
+
+        One shared visited set: a module that an earlier root reached has its
+        whole closure labelled already, so the walk stops there. Time and
+        memory are linear in the graph; no closure set is materialised.
+        """
+
+        for root, starts in roots:
+            stack = [start for start in starts if start not in labels]
+            for start in stack:
+                labels[start] = root
+            while stack:
+                for imported in self.edges.get(stack.pop(), ()):
+                    if imported not in labels:
+                        labels[imported] = root
+                        stack.append(imported)
 
 
 def build_importer_interface(repo: Path, old_path: str) -> ImporterInterface:
@@ -367,14 +598,15 @@ def _build(repo: Path, old_path: str, target: str) -> ImporterInterface:
     group) can read the target's names: the importers, the modules that
     reach it through other modules, the siblings that a composition module
     imports next to it, and every module a program composes with it. A
-    module that references a target name and does not define that name as
-    a rule of its own is a reader; a declared input of the same name does
-    not hide the export, because the engine binds imports before inputs.
+    module that references a bare target name and does not define that name
+    as a rule of its own is a reader; a declared input of the same name does
+    not hide the export, because the engine binds imports before inputs. A
+    qualified reference to the target (``<target>#name``) in any field is
+    always a read, whatever the module defines locally.
     Too many readers only keep a name; too few let a reader break.
     """
 
-    tree = _Tree(repo)
-    old_file = tree.file(old_path)
+    old_file = _strict_file(repo, old_path)
     if old_file is None:
         return ImporterInterface(target=target, path=old_path, sha256=None)
     raw = old_file.read_bytes()
@@ -382,10 +614,11 @@ def _build(repo: Path, old_path: str, target: str) -> ImporterInterface:
     old_rules = _module_rules(old_payload, old_path)
     old_names = set(old_rules)
     old_inputs = set(_module_inputs(old_payload, old_path))
-    old_free = _formula_identifiers(old_rules) - old_names
+    old_free = _rule_identifiers(old_rules) - old_names
     old_id = _anchor(old_path)
+    pattern = _qualified_pattern(*old_id)
 
-    scan = _scan_modules(repo)
+    scan = _scan_modules(repo, pattern)
     if scan.unreadable:
         listed = "; ".join(
             f"{path}: {reason}" for path, reason in sorted(scan.unreadable.items())[:3]
@@ -397,15 +630,15 @@ def _build(repo: Path, old_path: str, target: str) -> ImporterInterface:
     graph = _Graph(scan)
     reaching = graph.reaching(old_path)
 
-    # Execution groups that hold the target: {root (module or program): members}.
-    groups: dict[str, frozenset[str]] = {
-        path: graph.forward(path) for path in sorted(reaching)
-    }
     program_reads: dict[str, set[str]] = {}
     program_binds: dict[str, set[str]] = {}
+    program_scopes: list[tuple[str, tuple[str, ...]]] = []
     programs_root = repo / "programs"
+    programs_status = _lstat(programs_root)
     program_files = (
-        sorted(programs_root.rglob("*.yaml")) if programs_root.is_dir() else []
+        _yaml_files(programs_root)
+        if programs_status is not None and stat.S_ISDIR(programs_status.st_mode)
+        else []
     )
     for spec in program_files:
         relative = spec.relative_to(repo).as_posix()
@@ -415,36 +648,35 @@ def _build(repo: Path, old_path: str, target: str) -> ImporterInterface:
         _check_program_shape(program, relative)
         scope = _program_scope_paths(program, spec, repo)
         for member in scope:
-            if member not in scan.rules:
+            if member not in scan.rules and member != old_path:
                 raise ReplacementCheckError(
                     f"{relative} scopes {member}, which is not a module of the tree"
                 )
-        members: set[str] = set()
-        for member in scope:
-            members |= graph.forward(member)
-        if old_path not in members:
+        # A scoped module's closure holds the target exactly when the module
+        # reaches it, so no closure is built to decide this.
+        if not reaching.intersection(scope):
             continue
-        groups[relative] = frozenset(members)
-        program_reads[relative] = _program_read_names(program) & old_names
+        program_scopes.append((relative, tuple(sorted(set(scope)))))
+        program_reads[relative] = (
+            _program_read_names(program) | _qualified_names(program, pattern)
+        ) & old_names
         program_binds[relative] = _program_defined_names(program) & old_free
 
-    readers: dict[str, set[str]] = {}
-    binders: dict[str, set[str]] = {}
+    # Each member is labelled by how it executes with the target: a direct
+    # importer, through its own imports, or in the first group (modules
+    # before programs) that merges it with the target.
+    member_root: dict[str, str] = {}
+    graph.label_closures(
+        [(path, (path,)) for path in sorted(reaching)] + program_scopes, member_root
+    )
+    member_root.pop(old_path, None)
     direct = {
         path
         for path, targets in scan.imports.items()
         if any((owner, module) == old_id for owner, module, _name in targets)
     }
-    # Each member is labelled by how it executes with the target: a direct
-    # importer, through its own imports, or in the first group (modules
-    # before programs) that merges it with the target.
-    member_root: dict[str, str] = {}
-    for group_root, members in sorted(
-        groups.items(), key=lambda item: (item[0] in program_reads, item[0])
-    ):
-        for member in sorted(members):
-            if member != old_path:
-                member_root.setdefault(member, group_root)
+    readers: dict[str, set[str]] = {}
+    binders: dict[str, set[str]] = {}
     for member, group_root in sorted(member_root.items()):
         if member in direct:
             label = member
@@ -453,7 +685,9 @@ def _build(repo: Path, old_path: str, target: str) -> ImporterInterface:
         else:
             label = f"{member} (runs with the target in {group_root})"
         rules = scan.rules[member]
-        read = (_formula_identifiers(rules) - set(rules)) & old_names
+        # Local-name subtraction applies to bare names only.
+        read = (_rule_identifiers(rules) - set(rules)) & old_names
+        read |= scan.qualified[member] & old_names
         read |= {
             name
             for owner, module, name in scan.imports[member]
@@ -671,7 +905,7 @@ def find_importer_interface_issues(
         )
     # Consumed in a formula, condition or other rule body; a declaration
     # alone does not keep the filled value in effect.
-    read_names = _formula_identifiers(rules)
+    read_names = _rule_identifiers(rules)
     for item in interface.bound:
         if item.name in read_names or item.name in record.removed:
             continue

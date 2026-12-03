@@ -163,6 +163,8 @@ from axiom_encode.toolchain import (
 )
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
+from ..replacement_check import ReplacementCheckError
+from ..replacement_check import _load_yaml as load_replacement_record_yaml
 from .amendment_timing import amendment_timing_issues
 from .context_budget import (
     CONTEXT_INTERFACE_KIND,
@@ -211,6 +213,7 @@ from .importer_interface import (
     ImporterInterface,
     build_importer_interface,
     importer_interface_mode,
+    load_removal_record,
     render_importer_interface_text,
 )
 from .importer_interface import (
@@ -10154,6 +10157,7 @@ def evaluate_artifact(
     replacement_overlay_scope: bool = False,
     axiom_compose_path: Path | None = None,
     axiom_rules_engine_ref: str | None = None,
+    importer_interface_record_path: Path | None = None,
 ) -> EvalArtifactMetrics:
     """Evaluate an artifact inside one exact named corpus release."""
 
@@ -10194,6 +10198,11 @@ def evaluate_artifact(
             amendment_documents=amendment_documents,
             legacy_replacement=legacy_replacement,
             replacement_overlay_scope=replacement_overlay_scope,
+            **(
+                {"importer_interface_record_path": importer_interface_record_path}
+                if importer_interface_record_path is not None
+                else {}
+            ),
         )
 
 
@@ -10355,9 +10364,9 @@ def _existing_target_importer_interface(
     if importer_interface_mode() == IMPORTER_INTERFACE_MODE_OFF:
         return None
     root = Path(policy_root).resolve()
-    existing_target = root / relative_target
-    if not existing_target.is_file() or existing_target.is_symlink():
-        return None
+    # The builder looks the target up strictly: an absent target gives an
+    # empty interface, a lookup that fails for another reason (for example
+    # a directory without list permission) gives an unavailable one.
     interface = build_importer_interface(
         root.parent, f"{root.name}/{Path(relative_target).as_posix()}"
     )
@@ -10374,6 +10383,46 @@ def _eval_existing_target_importer_interface(
     if relative_target is None:
         return None
     return _existing_target_importer_interface(policy_repo_root, relative_target)
+
+
+def _eval_importer_interface_record(
+    record_path: Path | None,
+    interface: ImporterInterface | None,
+    *,
+    rulespec_file: Path,
+    policy_repo_root: Path,
+) -> ImporterInterfaceRemovalRecord | None:
+    """Load the harness's reviewed removal record for this replacement.
+
+    The record is a ``replacement-behavior-change/v1`` file that the harness
+    supplies; it must not live in the RuleSpec checkout or next to the
+    candidate, where an encode can write. A record for another module, a
+    record when the target has no importer interface, or a malformed record
+    raises :class:`ValueError`.
+    """
+
+    if record_path is None or importer_interface_mode() == IMPORTER_INTERFACE_MODE_OFF:
+        return None
+    path = Path(record_path).resolve()
+    for owned_by_encode in (
+        Path(policy_repo_root).resolve().parent,
+        Path(rulespec_file).resolve().parent,
+    ):
+        if path.is_relative_to(owned_by_encode):
+            raise ValueError(
+                "importer-interface removal record must be harness-owned, not "
+                "inside the RuleSpec checkout or the candidate's directory"
+            )
+    if interface is None or interface.unavailable is not None:
+        raise ValueError(
+            "importer-interface removal record given, but the target has no "
+            "importer interface to apply it to"
+        )
+    try:
+        payload = load_replacement_record_yaml(path, "removal record")
+    except ReplacementCheckError as exc:
+        raise ValueError(str(exc)) from exc
+    return load_removal_record(payload, interface.path)
 
 
 def _eval_execution_git_origin(
@@ -10497,6 +10546,7 @@ def _evaluate_artifact_in_scope(
     replacement_overlay_scope: bool = False,
     axiom_compose_path: Path | None = None,
     axiom_rules_engine_ref: str | None = None,
+    importer_interface_record_path: Path | None = None,
 ) -> EvalArtifactMetrics:
     """Evaluate one RuleSpec artifact with deterministic checks plus optional oracles."""
     existing_target_oracle_contract = _eval_existing_target_oracle_contract(
@@ -10504,6 +10554,12 @@ def _evaluate_artifact_in_scope(
     )
     importer_interface = _eval_existing_target_importer_interface(
         rulespec_file, policy_repo_root
+    )
+    importer_interface_record = _eval_importer_interface_record(
+        importer_interface_record_path,
+        importer_interface,
+        rulespec_file=rulespec_file,
+        policy_repo_root=policy_repo_root,
     )
     execution_git_origin = _eval_execution_git_origin(
         policy_repo_root=policy_repo_root,
@@ -10540,6 +10596,7 @@ def _evaluate_artifact_in_scope(
             legacy_replacement=legacy_replacement,
             replacement_overlay_scope=replacement_overlay_scope,
             importer_interface=importer_interface,
+            importer_interface_record=importer_interface_record,
         )
         report_phase(PHASE_VALIDATE)
         compile_result = pipeline._run_compile_check(validation_file)

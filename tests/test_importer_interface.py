@@ -7,6 +7,7 @@ through the composition module, a program spec, and an unrelated module.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -918,12 +919,12 @@ def test_r1_declared_but_unused_filled_input_is_binding_dropped(tmp_path, monkey
 def test_r1_scan_order_does_not_change_the_interface(tmp_path, monkeypatch):
     repo = _tree(tmp_path)
     first = build_importer_interface(repo, OLD)
-    original = ii._rulespec_files
+    original = ii._module_files
 
     def reversed_files(root):
         return list(reversed(list(original(root))))
 
-    monkeypatch.setattr(ii, "_rulespec_files", reversed_files)
+    monkeypatch.setattr(ii, "_module_files", reversed_files)
     assert build_importer_interface(repo, OLD) == first
     assert render_importer_interface_text(first) == render_importer_interface_text(
         build_importer_interface(repo, OLD)
@@ -1089,3 +1090,445 @@ def test_r1_interface_file_takes_its_share_of_the_context_budget(tmp_path, monke
     assert withheld == ["context/policies/agency/table.test.yaml"]
     manifest = json.loads(large.manifest_file.read_text())
     assert manifest["context_budget"]["required_input_chars"] >= filler
+
+
+# --- Review r2 regressions --------------------------------------------------
+
+TARGET_R2 = """\
+format: rulespec/v1
+rules:
+  - name: amount
+    kind: derived
+    entity: Household
+    dtype: Money
+    period: Month
+    unit: USD
+    versions:
+      - effective_from: '2025-10-01'
+        formula: '0'
+  - name: delegation
+    kind: source_relation
+    source_relation:
+      type: delegates
+      target: us:policies/target#amount
+"""
+
+
+def test_r2_qualified_source_relation_reference_is_a_read(tmp_path, monkeypatch):
+    repo = tmp_path / "rulespec-us"
+    _write(repo, "us/policies/target.yaml", TARGET_R2)
+    _write(
+        repo,
+        "us/policies/reader.yaml",
+        """\
+format: rulespec/v1
+rules:
+  - name: local_amount
+    kind: derived
+    entity: Household
+    dtype: Money
+    period: Month
+    unit: USD
+    versions:
+      - effective_from: '2025-10-01'
+        formula: '7'
+  - name: amount
+    kind: source_relation
+    source_relation:
+      type: sets
+      target: us:policies/target#amount
+      value: us:policies/reader#local_amount
+      basis:
+        delegation: us:policies/target#delegation
+""",
+    )
+    _write(
+        repo,
+        "us/policies/bundle.yaml",
+        "format: rulespec/v1\nimports:\n  - us:policies/reader\n"
+        "  - us:policies/target\nrules: []\n",
+    )
+    interface = build_importer_interface(repo, "us/policies/target.yaml")
+    assert [item.name for item in interface.names] == ["amount", "delegation"]
+    candidate = TARGET_R2.replace("  - name: amount\n", "  - name: other\n", 1)
+    assert _refuse(monkeypatch, interface, candidate) == [
+        ("importer-interface/name-removed", "amount")
+    ]
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        "metadata:\n      proof:\n        atoms:\n          - kind: import\n"
+        "            import:\n              target: us:policies/agency/table#base_amount\n",
+        "summary: reads policies/agency/table#base_amount\n",
+    ],
+)
+def test_r2_qualified_reference_in_any_field_is_a_read(tmp_path, where):
+    repo = _bare_tree(tmp_path)
+    _write(
+        repo,
+        "us-zz/policies/reader.yaml",
+        "format: rulespec/v1\nimports:\n  - us:policies/agency/table\nrules:\n"
+        "  - name: base_amount\n    kind: parameter\n    dtype: Money\n    "
+        + where
+        + "    versions:\n      - effective_from: '2025-10-01'\n        formula: '1'\n",
+    )
+    interface = build_importer_interface(repo, OLD)
+    assert [item.name for item in interface.names] == ["base_amount"]
+
+
+def test_r2_qualified_reference_in_a_program_is_a_read(tmp_path):
+    repo = _bare_tree(tmp_path)
+    _write(
+        repo,
+        "programs/us-zz/p.yaml",
+        "program: us-zz/p\nscope:\n  federal:\n    - policies/agency/table\n"
+        "transformations:\n  - name: copy\n"
+        "    formula: us:policies/agency/table#extra_amount\n",
+    )
+    names = {item.name for item in build_importer_interface(repo, OLD).names}
+    assert "extra_amount" in names
+
+
+def test_r2_other_module_with_same_name_is_not_a_qualified_read(tmp_path):
+    repo = _bare_tree(tmp_path)
+    _write(
+        repo,
+        "us-zz/policies/reader.yaml",
+        "format: rulespec/v1\nimports:\n  - us:policies/agency/table\n"
+        "rules: []\nnote: us-zz:policies/agency/table#base_amount and "
+        "us:policies/agency/tables#base_amount\n",
+    )
+    assert build_importer_interface(repo, OLD).names == ()
+
+
+def test_r2_comment_apostrophes_do_not_hide_a_read(tmp_path, monkeypatch):
+    repo = _bare_tree(tmp_path)
+    _write(
+        repo,
+        "us-zz/policies/reader.yaml",
+        """\
+format: rulespec/v1
+imports:
+  - us:policies/agency/table
+rules:
+  - name: total
+    kind: derived
+    entity: Household
+    dtype: Money
+    period: Month
+    versions:
+      - effective_from: '2025-10-01'
+        formula: |-
+          # reader's explanation
+          base_amount + 1
+          # taxpayer's output
+""",
+    )
+    interface = build_importer_interface(repo, OLD)
+    assert [item.name for item in interface.names] == ["base_amount"]
+    assert _refuse(monkeypatch, interface, _renamed_base()) == [
+        ("importer-interface/name-removed", "base_amount")
+    ]
+
+
+def test_r2_binding_used_only_in_a_comment_is_dropped(tmp_path, monkeypatch):
+    interface = build_importer_interface(_tree(tmp_path), OLD)
+    candidate = OLD_MODULE.replace(
+        "formula: 'if filled_flag: household_size * 10 else: 0'",
+        "formula: |-\n          # filled_flag\n          10",
+    )
+    assert _refuse(monkeypatch, interface, candidate) == [
+        ("importer-interface/binding-dropped", "filled_flag")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("formula", "expected"),
+    [
+        ("a + b", {"a", "b"}),
+        ("# a's note\nb + 1\n# c's", {"b"}),
+        ("x + 'it''s # not a comment' + y", {"x", "y"}),
+        ('"a\\"b" + c', {"c"}),
+        ('"""doc with d"""\ne', {"e"}),
+        ("f # g\nh", {"f", "h"}),
+        ("2025-10-01 + i_2 + 3.5", {"i_2"}),
+        ("'unterminated j", {"unterminated", "j"}),
+        ("k#l", {"k"}),
+    ],
+)
+def test_r2_formula_identifiers_follow_the_engine_lexer(formula, expected):
+    assert ii.formula_identifiers(formula) == expected
+
+
+def test_r2_unlistable_target_directory_is_unavailable(tmp_path, monkeypatch):
+    repo = _tree(tmp_path)
+    real = ii.os.listdir
+    blocked = (repo / "us/policies/agency").resolve()
+
+    def listdir(path):
+        if Path(path).resolve() == blocked:
+            raise PermissionError("no list permission")
+        return real(path)
+
+    monkeypatch.setattr(ii.os, "listdir", listdir)
+    interface = build_importer_interface(repo, OLD)
+    assert interface.unavailable is not None
+    assert _refuse(monkeypatch, interface, _renamed_base()) == [
+        ("importer-interface/unavailable", None)
+    ]
+
+
+def test_r2_unlistable_module_directory_is_unavailable(tmp_path, monkeypatch):
+    repo = _tree(tmp_path)
+    real = ii.os.scandir
+    blocked = (repo / "us-zz/policies").resolve()
+
+    def scandir(path="."):
+        if Path(path).resolve() == blocked:
+            raise PermissionError("no list permission")
+        return real(path)
+
+    monkeypatch.setattr(ii.os, "scandir", scandir)
+    assert build_importer_interface(repo, OLD).unavailable is not None
+
+
+def test_r2_failed_lookup_is_unavailable_but_absence_is_empty(tmp_path, monkeypatch):
+    repo = _tree(tmp_path)
+    assert build_importer_interface(repo, "us/policies/agency/none.yaml").empty
+    assert build_importer_interface(repo, "us/policies/none/table.yaml").empty
+    real = ii.os.lstat
+
+    def lstat(path, *args, **kwargs):
+        if str(path).endswith("table.yaml"):
+            raise PermissionError("denied")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(ii.os, "lstat", lstat)
+    assert build_importer_interface(repo, OLD).unavailable is not None
+
+
+def test_r2_symlinked_target_is_unavailable(tmp_path):
+    repo = _tree(tmp_path)
+    (repo / "us/policies/agency/link.yaml").symlink_to(repo / OLD)
+    interface = build_importer_interface(repo, "us/policies/agency/link.yaml")
+    assert interface.unavailable is not None
+
+
+def test_r2_existing_target_interface_reports_unlistable_directory(
+    tmp_path, monkeypatch
+):
+    repo = _tree(tmp_path)
+    real = ii.os.listdir
+    blocked = (repo / "us/policies/agency").resolve()
+    monkeypatch.setattr(
+        ii.os,
+        "listdir",
+        lambda path: (
+            (_ for _ in ()).throw(PermissionError("x"))
+            if Path(path).resolve() == blocked
+            else real(path)
+        ),
+    )
+    interface = _existing_target_importer_interface(
+        repo / "us", Path("policies/agency/table.yaml")
+    )
+    assert interface is not None and interface.unavailable is not None
+
+
+def _record_file(directory: Path, removed=("base_amount", "extra_amount")) -> Path:
+    path = directory / "record.yaml"
+    directory.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "schema: axiom-encode/replacement-behavior-change/v1\n"
+        f"replaced: {OLD}\n"
+        "removed_exports:\n"
+        + "".join(f"  - name: {name}\n    reason: not stated\n" for name in removed)
+    )
+    return path
+
+
+class _StopAtPipeline(Exception):
+    pass
+
+
+def _evaluate_until_pipeline(tmp_path, monkeypatch, record_path):
+    repo = _tree(tmp_path / "repos")
+    candidate = _write(tmp_path / "gen", "policies/agency/table.yaml", _renamed_base())
+    seen: dict[str, object] = {}
+
+    def spy(**kwargs):
+        seen.update(kwargs)
+        raise _StopAtPipeline
+
+    monkeypatch.setattr(evals, "_eval_validator_pipeline", spy)
+    monkeypatch.setattr(evals, "_eval_execution_git_origin", lambda **_k: None)
+    with pytest.raises(_StopAtPipeline):
+        evals._evaluate_artifact_in_scope(
+            rulespec_file=candidate,
+            policy_repo_root=repo / "us",
+            axiom_rules_path=tmp_path / "engine",
+            source_text="Synthetic.",
+            local_corpus_release=None,
+            importer_interface_record_path=record_path,
+        )
+    return seen
+
+
+def test_r2_record_reaches_the_pipeline_from_the_evaluation_entry(
+    tmp_path, monkeypatch
+):
+    record_path = _record_file(tmp_path / "harness")
+    seen = _evaluate_until_pipeline(tmp_path, monkeypatch, record_path)
+    record = seen["importer_interface_record"]
+    assert record.removed == frozenset({"base_amount", "extra_amount"})
+    assert seen["importer_interface"].path == OLD
+    without = _evaluate_until_pipeline(tmp_path / "b", monkeypatch, None)
+    assert without["importer_interface_record"] is None
+
+
+def test_r2_evaluate_artifact_forwards_the_record_path(tmp_path, monkeypatch):
+    import inspect
+
+    assert (
+        "importer_interface_record_path"
+        in inspect.signature(evals.evaluate_artifact).parameters
+    )
+    seen: dict[str, object] = {}
+    monkeypatch.setattr(
+        evals, "_evaluate_artifact_in_scope", lambda **kwargs: seen.update(kwargs)
+    )
+    monkeypatch.setattr(evals, "_authoritative_corpus_scope", _null_scope)
+    monkeypatch.setattr(evals, "_authoritative_rulespec_dependency_scope", _null_scope)
+    evals.evaluate_artifact(
+        rulespec_file=tmp_path / "x.yaml",
+        policy_repo_root=tmp_path,
+        axiom_rules_path=tmp_path,
+        source_text="",
+        local_corpus_release=None,
+        importer_interface_record_path=tmp_path / "record.yaml",
+    )
+    assert seen["importer_interface_record_path"] == tmp_path / "record.yaml"
+
+
+def _null_scope(*_args, **_kwargs):
+    import contextlib
+
+    return contextlib.nullcontext()
+
+
+def test_r2_record_inside_the_checkout_is_refused(tmp_path, monkeypatch):
+    record_path = _record_file(tmp_path / "repos" / "rulespec-us" / "records")
+    with pytest.raises(ValueError, match="harness-owned"):
+        _evaluate_until_pipeline(tmp_path, monkeypatch, record_path)
+
+
+def test_r2_record_next_to_the_candidate_is_refused(tmp_path, monkeypatch):
+    record_path = _record_file(tmp_path / "gen" / "policies" / "agency")
+    with pytest.raises(ValueError, match="harness-owned"):
+        _evaluate_until_pipeline(tmp_path, monkeypatch, record_path)
+
+
+def test_r2_record_for_another_module_is_refused(tmp_path, monkeypatch):
+    record_path = _record_file(tmp_path / "harness")
+    record_path.write_text(
+        record_path.read_text().replace(OLD, "us/policies/agency/other.yaml")
+    )
+    with pytest.raises(ValueError, match="names"):
+        _evaluate_until_pipeline(tmp_path, monkeypatch, record_path)
+
+
+def test_r2_label_walk_is_linear_on_a_long_chain(tmp_path):
+    repo = _bare_tree(tmp_path)
+    previous = "us:policies/agency/table"
+    for index in range(400):
+        _write(
+            repo,
+            f"us/chain/m{index:03d}.yaml",
+            f"format: rulespec/v1\nimports:\n  - {previous}\n" + READER_RULE,
+        )
+        previous = f"us:chain/m{index:03d}"
+    interface = build_importer_interface(repo, OLD)
+    assert len(interface.names[0].readers) == 400
+
+
+# Composed prompts of units the interface must not affect. Expected digests
+# were computed with the same builder on the merge-base (8caaacb47) package,
+# so a change that is the same in every mode still fails here.
+UNAFFECTED_PROMPT_DIGESTS = {
+    "new-target": "03e5a8a3630ad4ab365f26e7ffc8208546bee38980d554180250336c969dc6ec",
+    "replacement-without-readers": (
+        "99ce50ebe35c44c24a0f7be7bc194bd76814bed0f7b16d2f4bddc66e532b2984"
+    ),
+    "precedent-context": (
+        "c7ad5ffeab53e84964f9be67401fe2ed9aba1511aa7d25614fd035e0f3278cbb"
+    ),
+}
+
+
+def _unaffected_prompt_digests(base: Path) -> dict[str, str]:
+    from axiom_encode.harness.evals import (
+        _build_eval_prompt,
+        parse_runner_spec,
+        prepare_eval_workspace,
+    )
+
+    base = base.resolve()
+    repo = base / "repos" / "rulespec-us"
+    module = (
+        "format: rulespec/v1\n"
+        "module:\n  summary: Synthetic.\n"
+        "rules:\n"
+        "  - name: amount\n    kind: parameter\n    dtype: Money\n"
+        "    versions:\n      - effective_from: '2025-10-01'\n        formula: '5'\n"
+    )
+    for relative in (
+        "us/policies/agency/lone.yaml",
+        "us/policies/agency/other/precedent.yaml",
+    ):
+        path = repo / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(module)
+    cases = {
+        "new-target": dict(
+            citation="us/guidance/agency/new",
+            extra_context_paths=[],
+            target_relative_output="policies/agency/new.yaml",
+        ),
+        "replacement-without-readers": dict(
+            citation="us/guidance/agency/lone",
+            extra_context_paths=[repo / "us/policies/agency/lone.yaml"],
+            target_relative_output="policies/agency/lone.yaml",
+        ),
+        "precedent-context": dict(
+            citation="us/guidance/agency/fresh",
+            extra_context_paths=[repo / "us/policies/agency/other/precedent.yaml"],
+            target_relative_output="policies/agency/fresh.yaml",
+        ),
+    }
+    digests = {}
+    for name, case in cases.items():
+        workspace = prepare_eval_workspace(
+            runner=parse_runner_spec("openai:gpt-5.4"),
+            output_root=base / "out",
+            source_text="Synthetic source text for one unit.",
+            axiom_rules_path=repo / "us",
+            mode="repo-augmented",
+            **case,
+        )
+        prompt = _build_eval_prompt(
+            citation=case["citation"],
+            mode="repo-augmented",
+            workspace=workspace,
+            context_files=workspace.context_files,
+            target_file_name=Path(case["target_relative_output"]).name,
+        )
+        digests[name] = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+    return digests
+
+
+@pytest.mark.parametrize("mode", ["off", "report", "refuse"])
+def test_r2_unaffected_prompts_equal_the_merge_base(tmp_path, monkeypatch, mode):
+    monkeypatch.setattr(ii, "IMPORTER_INTERFACE_MODE", mode)
+    assert _unaffected_prompt_digests(tmp_path) == UNAFFECTED_PROMPT_DIGESTS
