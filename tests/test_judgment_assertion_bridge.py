@@ -7,12 +7,20 @@ as ``holds`` or ``not_holds``, and the formula operators evaluate neither string
 
 import hashlib
 import json
+from functools import partial
 
 import pytest
 
 from axiom_encode.harness import source_completeness as c
+from axiom_encode.harness.validator_pipeline import (
+    extract_typed_numeric_inventory_occurrences_from_text,
+    numeric_value_is_grounded,
+)
 
 IMPORTED = "imported_status"
+EXTRACT_NUMERIC_OCCURRENCES = partial(
+    extract_typed_numeric_inventory_occurrences_from_text, profile="en-US"
+)
 
 
 def rule(name, formula, dtype="Judgment", imports=()):
@@ -100,6 +108,7 @@ def resolved(rules, outputs, **inputs):
             "output": outputs,
         },
         formula_environment={},
+        bridged_judgments={},
     )
 
 
@@ -260,7 +269,7 @@ def test_an_assertion_for_a_rule_of_no_interest_does_not_count():
 # credit when it reads a judgment the replay had to drop.
 
 
-def replayed(rules, outputs, inputs):
+def replayed(rules, outputs, inputs, *, bridged_judgments=None):
     case = {
         "name": "case",
         "period": "2027-01",
@@ -268,7 +277,10 @@ def replayed(rules, outputs, inputs):
         "output": outputs,
     }
     dependencies = c._case_asserted_dependency_environment(
-        rules, case, formula_environment={}
+        rules,
+        case,
+        formula_environment={},
+        bridged_judgments={} if bridged_judgments is None else bridged_judgments,
     )
     execution = c._case_formula_execution(
         rules["duty"],
@@ -279,49 +291,67 @@ def replayed(rules, outputs, inputs):
     return case, dependencies, execution
 
 
-def boundary_matters(rules, outputs, *, controller=None, **inputs):
+def boundary_matters(rules, outputs, *, controller=None, include_main=False, **inputs):
     imported_input_reads = provider_input_reads(rules)
-    case, dependencies, execution = replayed(rules, outputs, inputs)
-    root = {}
-    if controller is not None:
-        root = {"root_rule": rules["duty"], "root_execution": execution}
-        execution = c._case_formula_execution(
-            rules[controller],
+    case, _, _ = replayed(rules, outputs, inputs)
+    for dependencies, held_judgments in c._case_asserted_replay_environments(
+        rules, case, formula_environment={}, allow_judgment_bridges=True
+    ):
+        if not held_judgments and not include_main:
+            continue
+        root_execution = c._case_formula_execution(
+            rules["duty"],
             case,
             formula_environment={},
             dependency_environment=dependencies,
         )
-    return c._boundary_case_changes_formula_effect(
-        rules[controller or "duty"],
-        case,
-        input_key="days",
-        selector_names={"days"},
-        boundary_value=float(inputs["days"]),
-        execution=execution,
-        principal_rules=rules,
-        dependency_names=set(dependencies),
-        formula_environment={},
-        imported_input_reads=imported_input_reads,
-        source_interval=None,
-        source_boolean_polarity=0,
-        **root,
-    )
+        execution = c._case_formula_execution(
+            rules[controller or "duty"],
+            case,
+            formula_environment={},
+            dependency_environment=dependencies,
+        )
+        if execution is None or root_execution is None:
+            continue
+        if c._boundary_case_changes_formula_effect(
+            rules[controller or "duty"],
+            case,
+            input_key="days",
+            selector_names={"days"},
+            boundary_value=float(inputs["days"]),
+            execution=execution,
+            principal_rules=rules,
+            dependency_names=set(dependencies),
+            formula_environment={},
+            imported_input_reads=imported_input_reads,
+            held_judgments=held_judgments,
+            source_interval=None,
+            source_boolean_polarity=0,
+            root_rule=rules["duty"],
+            root_execution=root_execution,
+        ):
+            return True
+    return False
 
 
-def fraction_matters(rules, outputs, *, provider_exports=None, **inputs):
+def fraction_matters(rules, outputs, *, provider_exports=None, operand=None, **inputs):
     imported_input_reads = provider_input_reads(rules, exports=provider_exports)
-    case, dependencies, execution = replayed(rules, outputs, inputs)
+    held_judgments = {}
+    case, dependencies, execution = replayed(
+        rules, outputs, inputs, bridged_judgments=held_judgments
+    )
     return c._fractional_input_materially_affects_operand(
         case,
-        "unused_operand",
-        evaluation_environment={},
-        operand_value=0.0,
+        operand or "unused_operand",
+        evaluation_environment=dependencies,
+        operand_value=dependencies[operand] if operand else 0.0,
         rule=rules["duty"],
         execution=execution,
         principal_rules=rules,
         formula_environment={},
         dependency_names=set(dependencies),
         imported_input_reads=imported_input_reads,
+        held_judgments=held_judgments,
     )
 
 
@@ -338,6 +368,10 @@ def test_a_boundary_counts_only_if_the_formula_turns_on_it(trigger, other, as_te
     outputs = {"trigger": written(trigger, as_text), "duty": written(duty, as_text)}
     matters = boundary_matters(rules, outputs, days=30, other=other)
     assert matters is (trigger and not other)
+    # Main already credits the loss of a raw Boolean import assertion.
+    assert boundary_matters(
+        rules, outputs, days=30, other=other, include_main=True
+    ) is (not as_text or (trigger and not other))
 
 
 @pytest.mark.parametrize("as_text", [True, False])
@@ -365,6 +399,10 @@ def test_a_boundary_behind_a_second_rule(trigger, other, as_text):
     }
     matters = boundary_matters(rules, outputs, days=30, other=other)
     assert matters is (trigger and not other)
+    # Main already credits the loss of a raw Boolean import assertion.
+    assert boundary_matters(
+        rules, outputs, days=30, other=other, include_main=True
+    ) is (not as_text or (trigger and not other))
 
 
 @pytest.mark.parametrize("trigger", [True, False])
@@ -405,12 +443,19 @@ def test_a_replay_prefers_what_the_facts_settle_to_the_held_judgment():
 @pytest.mark.parametrize("trigger", [True, False])
 @pytest.mark.parametrize("other", [True, False])
 def test_a_fraction_counts_only_if_the_formula_turns_on_it(trigger, other, as_text):
-    rules = rules_for("trigger and (amount >= 30.5 or other)")
+    rules = rules_for("floor(operand)", dtype="Integer")
+    rules["operand"] = rule(
+        "operand", "if trigger and (amount >= 30.5 or other): 5.5 else: 7.5", "Decimal"
+    )
+    operand = 5.5 if trigger else 7.5
     outputs = {
         "trigger": written(trigger, as_text),
-        "duty": written(trigger, as_text),
+        "operand": operand,
+        "duty": int(operand),
     }
-    matters = fraction_matters(rules, outputs, amount=30.5, other=other)
+    matters = fraction_matters(
+        rules, outputs, operand="operand", amount=30.5, other=other
+    )
     assert matters is (trigger and not other)
 
 
@@ -429,7 +474,101 @@ def test_a_replay_without_a_bridged_judgment_is_unchanged():
     rules = rules_for("if days <= 30: low else: high", dtype="Decimal")
     rules["low"] = rule("low", "imported_low", "Decimal", ["imported_low"])
     rules["high"] = rule("high", "imported_high", "Decimal", ["imported_high"])
-    assert boundary_matters(rules, {"low": 5, "high": 7, "duty": 5}, days=30)
+    assert boundary_matters(
+        rules, {"low": 5, "high": 7, "duty": 5}, days=30, include_main=True
+    )
+
+
+def assert_literal_import_boundary(dtype, asserted, *, expected_dependencies, credit):
+    """Check dependencies, replay, and the source witness for a fixed import."""
+
+    imported_amount = "imported_amount"
+    guard_fallback = {"Judgment": "false", "String": '"fallback"'}.get(dtype, "0")
+    duty_fallback = "false" if dtype == "Judgment" else "amount"
+    rules = {
+        "amount": rule(
+            "amount",
+            f"if true: {imported_amount} else: {guard_fallback}",
+            dtype,
+            [imported_amount],
+        ),
+        "duty": rule("duty", f"if income <= 100: amount else: {duty_fallback}", dtype),
+    }
+    provider_formula = "true" if dtype == "Judgment" else json.dumps(asserted)
+    imported_input_reads = provider_input_reads(
+        rules, exports=[rule(imported_amount, provider_formula, dtype)]
+    )
+    case = {
+        "name": "fixed import at the boundary",
+        "period": "2027-01",
+        "input": {"income": 100},
+        "output": {"amount": asserted, "duty": asserted},
+    }
+    bridged = {}
+    dependencies = c._case_asserted_dependency_environment(
+        rules, case, formula_environment={}, bridged_judgments=bridged
+    )
+    assert dependencies == expected_dependencies
+    execution = c._case_formula_execution(
+        rules["duty"],
+        case,
+        formula_environment={},
+        dependency_environment=dependencies,
+    )
+    effect = c._boundary_case_changes_formula_effect(
+        rules["duty"],
+        case,
+        input_key="income",
+        selector_names={"income"},
+        boundary_value=100.0,
+        execution=execution,
+        principal_rules=rules,
+        dependency_names=set(dependencies),
+        formula_environment={},
+        held_judgments=bridged,
+        imported_input_reads=imported_input_reads,
+        source_interval=None,
+        source_boolean_polarity=0,
+    )
+    assert effect is credit
+    assert bool(income_boundary_witnesses(rules, case, imported_input_reads)) is credit
+
+
+def income_boundary_witnesses(rules, case, imported_input_reads):
+    text = "B.(1) The credit applies when income is at most 100 dollars."
+    branch = c.SourceStructureBranch(
+        ("b", "1"), "paragraph", "B.(1)", text, 0, len(text)
+    )
+    boundary = next(
+        item for item in EXTRACT_NUMERIC_OCCURRENCES(text) if item.value == 100
+    )
+    return c._branch_boundary_test_witnesses(
+        branch,
+        boundary,
+        principal_rules=rules,
+        principal_rule_paths={"duty": {branch.path}},
+        asserted_by_rule={"duty": [case]},
+        numeric_value_is_grounded=numeric_value_is_grounded,
+        imported_input_reads=imported_input_reads,
+        extract_numeric_occurrences=EXTRACT_NUMERIC_OCCURRENCES,
+    )
+
+
+@pytest.mark.parametrize(
+    ("dtype", "asserted"),
+    [("Decimal", 5), ("Money", 5), ("Integer", 5), ("Rate", 5), ("String", "fixed")],
+    ids=["decimal", "money", "integer", "rate", "string"],
+)
+def test_literal_guarded_import_stays_unresolved_for_non_judgments(dtype, asserted):
+    assert_literal_import_boundary(
+        dtype, asserted, expected_dependencies={}, credit=False
+    )
+    assert_literal_import_boundary(
+        "Judgment",
+        "holds",
+        expected_dependencies={"amount": True, "duty": True},
+        credit=True,
+    )
 
 
 @pytest.mark.parametrize("trigger_reads_days", [True, False])
@@ -462,7 +601,9 @@ def test_a_dropped_judgment_the_formula_does_not_read_is_no_reason():
     rules["trigger"] = rule(
         "trigger", "imported_days >= days", imports=["imported_days"]
     )
-    assert boundary_matters(rules, {"trigger": "holds", "duty": 5}, days=30)
+    assert boundary_matters(
+        rules, {"trigger": "holds", "duty": 5}, days=30, include_main=True
+    )
 
 
 def test_a_judgment_is_not_held_when_an_operand_it_never_reached_changes():
@@ -505,7 +646,7 @@ def test_an_unrelated_dropped_judgment_leaves_main_credit_in_place():
         "trigger", "imported_days >= days", imports=["imported_days"]
     )
     outputs = {"low": 5, "high": 7, "duty": 5, "trigger": "holds"}
-    assert boundary_matters(rules, outputs, days=30)
+    assert boundary_matters(rules, outputs, days=30, include_main=True)
 
 
 @pytest.mark.parametrize("as_row", [False, True], ids=["scalar", "singleton-row"])
@@ -619,7 +760,10 @@ def test_a_judgment_cannot_hold_an_import_whose_provider_input_changes(
     else:
         assert imported_input_reads == {}
     outputs = {"trigger": "holds", "duty": "not_holds"}
-    case, dependencies, execution = replayed(rules, outputs, {key: 10})
+    held_judgments = {}
+    case, dependencies, execution = replayed(
+        rules, outputs, {key: 10}, bridged_judgments=held_judgments
+    )
     assert dependencies == {"trigger": True, "duty": False}
     assert not c._boundary_case_changes_formula_effect(
         rules["duty"],
@@ -632,6 +776,7 @@ def test_a_judgment_cannot_hold_an_import_whose_provider_input_changes(
         dependency_names=set(dependencies),
         formula_environment={},
         imported_input_reads=imported_input_reads,
+        held_judgments=held_judgments,
         source_interval=None,
         source_boolean_polarity=0,
     )
@@ -664,7 +809,7 @@ def test_a_judgment_cannot_be_held_after_selecting_a_different_match_arm():
 
 
 @pytest.mark.parametrize("local_fact", [True, False])
-def test_only_the_replayed_branch_can_read_a_dropped_judgment(local_fact):
+def test_unresolved_replayed_branches_keep_only_main_credit(local_fact):
     rules = rules_for("if days <= 30: 5 else: middle", dtype="Decimal")
     rules["trigger"] = rule(
         "trigger", "imported_days >= days", imports=["imported_days"]
@@ -676,8 +821,9 @@ def test_only_the_replayed_branch_can_read_a_dropped_judgment(local_fact):
         ["imported_high"],
     )
     outputs = {"trigger": "holds", "middle": 7, "duty": 5}
-    assert (
-        boundary_matters(rules, outputs, days=30, local_fact=local_fact) is local_fact
+    assert not boundary_matters(rules, outputs, days=30, local_fact=local_fact)
+    assert boundary_matters(
+        rules, outputs, days=30, local_fact=local_fact, include_main=True
     )
 
 
@@ -708,3 +854,305 @@ def test_the_final_settlement_pass_bridges_the_original_assertion():
     assert dependencies == {"trigger": True, "duty": True}
     assert c._formula_execution_boolean_value(execution) is True
     assert not boundary_matters(rules, outputs, days=30)
+
+
+def test_a_boundary_cannot_gain_credit_by_losing_an_imported_amount():
+    rules = rules_for("if middle == 1: amount else: amount", dtype="Decimal")
+    rules["middle"] = rule(
+        "middle", "if income <= 100 and trigger: 1 else: 2", "Integer"
+    )
+    rules["amount"] = rule("amount", "imported_amount", "Decimal", ["imported_amount"])
+    imported_input_reads = provider_input_reads(
+        rules,
+        exports=[rule(IMPORTED, "true"), rule("imported_amount", "5", "Decimal")],
+    )
+    case = {
+        "name": "invariant imported amount at the income boundary",
+        "period": "2027-01",
+        "input": {"income": 100, "local_fact": True},
+        "output": {"trigger": "holds", "middle": 1, "amount": 5, "duty": 5},
+    }
+    assert not income_boundary_witnesses(rules, case, imported_input_reads)
+
+
+def test_a_fraction_cannot_gain_credit_from_the_trace_of_an_invariant_operand():
+    rules = rules_for(
+        "if income >= 100.5 and trigger: floor(5.5) else: floor(5.5)", dtype="Decimal"
+    )
+    imported_input_reads = provider_input_reads(rules, exports=[rule(IMPORTED, "true")])
+    case = {
+        "name": "same fractional operand in each income arm",
+        "period": "2027-01",
+        "input": {"income": 100.5, "local_fact": True},
+        "output": {"trigger": "holds", "duty": 5},
+    }
+    assert not c._fractional_rounding_case_witnesses(
+        "duty",
+        rules["duty"],
+        principal_rules=rules,
+        parameter_rules={},
+        asserted_by_rule={"duty": [case]},
+        direction="downward",
+        formula_environment={},
+        source_formula_branches=(),
+        rounding_refers_to_result=True,
+        require_clause_binding=False,
+        extract_numeric_occurrences=EXTRACT_NUMERIC_OCCURRENCES,
+        numeric_value_is_grounded=numeric_value_is_grounded,
+        imported_input_reads=imported_input_reads,
+    )
+
+
+def test_unrelated_judgment_does_not_remove_boolean_selector_credit():
+    rules = rules_for("showing and amount > 0")
+    rules["amount"] = rule("amount", "if showing: 5 else: 0", "Decimal")
+    cases = [
+        {
+            "period": "2027-01-01",
+            "input": {"local_fact": True, "showing": showing},
+            "output": {"trigger": judgment, "amount": amount, "duty": judgment},
+        }
+        for showing, amount, judgment in [(False, 0, "not_holds"), (True, 5, "holds")]
+    ]
+    # The amount follows from showing, so the same-input intervention can use
+    # it in either direction regardless of the unrelated trigger assertion.
+    assert {
+        witness.active_value
+        for witness in c._toggled_formula_boolean_selectors(
+            rules,
+            asserted_by_rule={"duty": cases},
+            formula_environment={},
+        )
+        if witness.rule_name == "duty" and witness.selector_name == "showing"
+    } == {False, True}
+
+
+def test_unrelated_judgment_does_not_remove_numeric_selector_credit():
+    rules = rules_for("days < 10")
+    cases = [
+        {
+            "period": "2027-01-01",
+            "input": {"local_fact": True, "days": days},
+            "output": {"trigger": judgment, "duty": judgment},
+        }
+        for days, judgment in [(9, "holds"), (10, "not_holds")]
+    ]
+    assert {
+        witness.numeric_transition
+        for witness in c._toggled_formula_numeric_selectors(
+            rules,
+            asserted_by_rule={"duty": cases},
+            formula_environment={},
+        )
+        if witness.rule_name == "duty" and witness.selector_name == "days"
+    } == {(9.0, 10.0), (10.0, 9.0)}
+
+
+def test_numeric_selector_cannot_inherit_a_change_from_an_opaque_amount():
+    rules = rules_for("(days < 0 or trigger) and amount > 50")
+    rules["amount"] = rule("amount", "imported_amount", "Decimal", ["imported_amount"])
+    cases = [
+        {
+            "period": "2027-01-01",
+            "input": {"local_fact": True, "days": days},
+            "output": {"trigger": "holds", "amount": amount, "duty": duty},
+        }
+        for days, amount, duty in [(9, 0, "not_holds"), (10, 100, "holds")]
+    ]
+    # The judgment is fixed and the comparison on days stays false. Only the
+    # change in an assertion-backed amount explains the two asserted results.
+    assert not c._toggled_formula_numeric_selectors(
+        rules,
+        asserted_by_rule={"duty": cases},
+        formula_environment={},
+    )
+
+
+def test_a_bridged_boundary_requires_the_asserted_root_output():
+    rules = rules_for("trigger and income <= 100")
+    imported_input_reads = provider_input_reads(rules, exports=[rule(IMPORTED, "true")])
+    case = {
+        "period": "2027-01-01",
+        "input": {"income": 100, "local_fact": True},
+        "output": {"trigger": "holds", "duty": "not_holds"},
+    }
+    assert not income_boundary_witnesses(rules, case, imported_input_reads)
+
+
+def test_boolean_selector_cannot_inherit_a_change_from_an_opaque_amount():
+    rules = rules_for("trigger and (showing or not showing) and amount > 50")
+    rules["amount"] = rule("amount", "imported_amount", "Decimal", ["imported_amount"])
+    cases = [
+        {
+            "period": "2027-01-01",
+            "input": {"local_fact": True, "showing": showing},
+            "output": {"trigger": "holds", "amount": amount, "duty": duty},
+        }
+        for showing, amount, duty in [(False, 0, "not_holds"), (True, 100, "holds")]
+    ]
+    # Changing showing alone leaves the result fixed. Reusing the other case's
+    # asserted amount would incorrectly make both interventions look effective.
+    assert not c._toggled_formula_boolean_selectors(
+        rules,
+        asserted_by_rule={"duty": cases},
+        formula_environment={},
+    )
+
+
+def test_nonapplicability_witnesses_keep_main_dependency_resolution():
+    citation = "us/statute/1/1"
+    text = "Paragraph (2) shall not apply."
+    branch = c.SourceStructureBranch(("1",), "paragraph", "(1)", text, 0, len(text))
+    rules = rules_for("not trigger")
+    rules["duty"]["metadata"] = {
+        "proof": {
+            "atoms": [
+                {
+                    "path": "versions[0].formula",
+                    "kind": "exception",
+                    "source": {"corpus_citation_path": citation, "excerpt": text},
+                }
+            ]
+        }
+    }
+    case = {
+        "period": "2027-01-01",
+        "input": {"local_fact": True},
+        "output": {"trigger": "holds", "duty": "not_holds"},
+    }
+    assert not c._unconditional_nonapplicability_witnesses(
+        branch,
+        corpus_citation_path=citation,
+        principal_rules=rules,
+        principal_rule_paths={"duty": {branch.path}},
+        asserted_by_rule={"duty": [case]},
+        formula_environment={},
+    )
+
+
+@pytest.mark.parametrize(
+    ("formula", "duty", "dtype", "require_clause_binding"),
+    [
+        (
+            "if income >= 100.5 and trigger: floor(income) else: floor(100.5)",
+            100,
+            "Decimal",
+            False,
+        ),
+        ("if trigger: floor(income) else: 0", 101, "Decimal", False),
+        (
+            "if trigger: (local_fact or floor(income) > 1) else: false",
+            True,
+            "Judgment",
+            False,
+        ),
+        ("if trigger: floor(income) else: 0", 100, "Decimal", True),
+    ],
+    ids=[
+        "inactive-operand",
+        "wrong-root-assertion",
+        "lazy-nested-operand",
+        "shared-allocation",
+    ],
+)
+def test_bridged_rounding_needs_an_unambiguous_reached_call(
+    formula, duty, dtype, require_clause_binding
+):
+    rules = rules_for(formula, dtype=dtype)
+    imported_input_reads = provider_input_reads(rules, exports=[rule(IMPORTED, "true")])
+    case = {
+        "period": "2027-01-01",
+        "input": {"income": 100.5, "local_fact": True},
+        "output": {"trigger": "holds", "duty": duty},
+    }
+    assert not c._fractional_rounding_case_witnesses(
+        "duty",
+        rules["duty"],
+        principal_rules=rules,
+        parameter_rules={},
+        asserted_by_rule={"duty": [case]},
+        direction="downward",
+        formula_environment={},
+        source_formula_branches=(),
+        rounding_refers_to_result=False,
+        require_clause_binding=require_clause_binding,
+        extract_numeric_occurrences=EXTRACT_NUMERIC_OCCURRENCES,
+        numeric_value_is_grounded=numeric_value_is_grounded,
+        imported_input_reads=imported_input_reads,
+    )
+
+
+@pytest.mark.parametrize("shared_check", ["paired-exceptions", "rounding"])
+def test_judgment_bridge_does_not_enter_a_shared_witness_allocation(
+    monkeypatch, shared_check
+):
+    if shared_check == "paired-exceptions":
+        helper_name = "_toggled_formula_boolean_selectors"
+        clauses = (
+            "(a) A household is eligible unless disabled.",
+            "(b) A household receives benefits unless disabled.",
+        )
+        rules = rules_for("trigger and not disabled")
+        cases = [
+            {
+                "period": "2027-01-01",
+                "input": {"local_fact": True, "disabled": disabled},
+                "output": {"trigger": "holds", "duty": duty},
+            }
+            for disabled, duty in [(False, "holds"), (True, "not_holds")]
+        ]
+    else:
+        helper_name = "_fractional_rounding_case_witnesses"
+        clauses = (
+            "(a) Round down the adjusted income.",
+            "(b) Round down the total income.",
+        )
+        rules = rules_for("if trigger: floor(income) else: 0", dtype="Decimal")
+        cases = [
+            {
+                "period": "2027-01-01",
+                "input": {"local_fact": True, "income": 100.5},
+                "output": {"trigger": "holds", "duty": 100},
+            }
+        ]
+    imported_input_reads = provider_input_reads(rules, exports=[rule(IMPORTED, "true")])
+    helper = getattr(c, helper_name)
+    observed = []
+
+    def observe(*args, **kwargs):
+        witnesses = helper(*args, **kwargs)
+        observed.append(bool(witnesses))
+        return witnesses
+
+    monkeypatch.setattr(c, helper_name, observe)
+    citation = "us/regulation/42/435/558"
+    probes = [(clauses[0], True), ("\n".join(clauses), False)]
+    if shared_check == "paired-exceptions":
+        bare_source = (
+            "a\nA household is eligible unless disabled.\n"
+            "b\nA household receives a benefit."
+        )
+        assert c.bare_outline(bare_source, corpus_citation_path=citation)
+        probes.append((bare_source, False))
+    for source, expected_credit in probes:
+        branches = c.recognize_source_structure(source, corpus_citation_path=citation)
+        observed.clear()
+        c._companion_test_issues(
+            rules,
+            parameter_rules={},
+            principal_rule_paths={"duty": {branch.path for branch in branches}},
+            principal_formula_clause_rules={},
+            formula_branches=(),
+            branches=branches,
+            source_text=source,
+            corpus_citation_path=citation,
+            deferred_paths=set(),
+            test_cases=cases,
+            extract_numeric_occurrences=EXTRACT_NUMERIC_OCCURRENCES,
+            numeric_value_is_grounded=numeric_value_is_grounded,
+            formula_environment={},
+            source_bound_constant_occurrences={},
+            declared_input_names=set(cases[0]["input"]),
+            imported_input_reads=imported_input_reads,
+        )
+        assert observed and all(value == expected_credit for value in observed), source
