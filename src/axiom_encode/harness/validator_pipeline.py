@@ -201,6 +201,7 @@ from .dependency_stubs import (
 )
 from .encoding_db import EncodingDB, ReviewResult, ReviewResults
 from .eval_evidence import scrub_attestation_signing_keys
+from .importer_interface import ImporterInterface, run_importer_interface_check
 from .policyengine_runtime import (
     PolicyEngineRuntime,
     PolicyEngineRuntimeError,
@@ -38261,6 +38262,7 @@ class ValidatorPipeline:
         existing_target_oracle_contract: ExistingTargetOracleContract | None = None,
         axiom_rules_engine_ref: str | None = None,
         execution_overlay_origin: ExecutionOverlayOrigin | None = None,
+        importer_interface: ImporterInterface | None = None,
     ):
         self.policy_repo_path = Path(policy_repo_path)
         self.execution_overlay_origin = execution_overlay_origin
@@ -38296,6 +38298,14 @@ class ValidatorPipeline:
                 "ExistingTargetOracleContract"
             )
         self.existing_target_oracle_contract = existing_target_oracle_contract
+        if importer_interface is not None and not isinstance(
+            importer_interface, ImporterInterface
+        ):
+            raise TypeError("importer_interface must be an ImporterInterface")
+        # The names that readers on the base tree use from the replaced
+        # module (`importer_interface.py`); None when this is not a
+        # replacement. Its findings are blocking only in "refuse" mode.
+        self.importer_interface = importer_interface
         self._validation_temporary_roots: list[Path] = []
         self.enable_oracles = enable_oracles
         self.oracle_validators = (
@@ -41489,6 +41499,14 @@ class ValidatorPipeline:
                 self.existing_target_oracle_contract,
             )
         )
+        # Importer interface (importer_interface.py): in "report" mode the
+        # findings go only to `details["importer_interface_report"]`.
+        refused_importer_issues, importer_interface_report = (
+            run_importer_interface_check(
+                content, getattr(self, "importer_interface", None)
+            )
+        )
+        issues.extend(refused_importer_issues)
         issues.extend(
             find_upstream_placement_issues(
                 content,
@@ -41760,11 +41778,18 @@ class ValidatorPipeline:
                 duration_ms=duration,
                 error=issues[0] if issues else None,
                 raw_output=raw_output,
-                details=(
-                    {"manual_outcome_exception_advice": list(manual_advice)}
-                    if manual_advice
-                    else {}
-                ),
+                details={
+                    **(
+                        {"manual_outcome_exception_advice": list(manual_advice)}
+                        if manual_advice
+                        else {}
+                    ),
+                    **(
+                        {"importer_interface_report": importer_interface_report}
+                        if importer_interface_report
+                        else {}
+                    ),
+                },
                 advisory_issues=advisory_issues,
             )
         finally:
