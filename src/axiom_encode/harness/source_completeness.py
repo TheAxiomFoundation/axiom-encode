@@ -518,6 +518,16 @@ _INLINE_PARENTHESIZED_OUTLINE_MARKER = re.compile(
     r"(?=\s|bis\b)",
     flags=re.IGNORECASE,
 )
+# _PARENTHESIZED_OUTLINE_MARKER widened to two-letter labels, so that a line can
+# open with a U.S. Code item (aa) or subitem (AA). Only the U.S. legal outline
+# reads it, when it finds a new line marker or extends a narrower match.
+_US_CODE_DOUBLE_LETTER_OUTLINE_MARKER = re.compile(
+    r"(?m)^[ \t]*(?:[A-Z]\.)?"
+    r"(?P<marker>\((?:\d+[a-z]?|[a-z]{1,2}|[ivxlcdm]{2,15})\)"
+    r"(?:[ \t]*\((?:\d+[a-z]?|[a-z]{1,2}|[ivxlcdm]{2,15})\))*)"
+    r"(?=\s|bis\b)",
+    flags=re.IGNORECASE,
+)
 _STANDALONE_ROMAN_ITEM_TOKEN = re.compile(
     r"(?<![A-Za-z0-9)\]])(?P<marker>\((?:i|ii)\))(?![ \t]*\()"
 )
@@ -4218,17 +4228,29 @@ def recognize_source_structure(
         return _with_display_paths(
             sorted(branches, key=lambda branch: (branch.start, len(branch.path)))
         )
+    # A listed record reads its outline with the U.S. Code levels below a
+    # clause (_US_CODE_OUTLINE_RECORDS). This is the only place they open.
+    sentence_markers = _US_CORPUS_CITATION_PATH.match(corpus_citation_path) is None
+    view = _us_code_outline_listed_view(source_text, corpus_citation_path)
+    if view is None:
+        return _with_display_paths(
+            _recognize_source_structure(source_text, sentence_markers=sentence_markers)
+        )
+    # The view has the offsets of `source_text`, so each excerpt is taken from
+    # the caller's text.
     return _with_display_paths(
-        _recognize_source_structure(
-            source_text,
-            sentence_markers=_US_CORPUS_CITATION_PATH.match(corpus_citation_path)
-            is None,
+        replace(branch, text=source_text[branch.start : branch.end].strip())
+        for branch in _us_code_outline_source_structure(
+            view, sentence_markers=sentence_markers
         )
     )
 
 
 def _recognize_source_structure(
-    source_text: str, *, sentence_markers: bool
+    source_text: str,
+    *,
+    sentence_markers: bool,
+    qualified_markers: Sequence[_OutlineMarker] | None = None,
 ) -> tuple[SourceStructureBranch, ...]:
     printed = recognize_printed_rows(source_text, allow_multipage=True)
     note_markers = () if printed is None else printed.note_marker_spans
@@ -4322,7 +4344,11 @@ def _recognize_source_structure(
     else:
         nested_markers = tuple(
             marker
-            for marker in _qualified_parenthesized_legal_outline_markers(source_text)
+            for marker in (
+                _qualified_parenthesized_legal_outline_markers(source_text)
+                if qualified_markers is None
+                else qualified_markers
+            )
             if (marker.start, marker.start + len(marker.label)) not in note_markers
         )
         if nested_markers:
@@ -4497,6 +4523,49 @@ def _recognize_source_structure(
             key=lambda branch: (branch.start, len(branch.path), branch.kind),
         )
     )
+
+
+def _us_code_outline_source_structure(
+    source_text: str, *, sentence_markers: bool
+) -> tuple[SourceStructureBranch, ...]:
+    """Recognize a listed record with the U.S. Code levels below a clause.
+
+    The outline markers come from :func:`_us_code_outline_readings`. Bare lists
+    and sentences also claim coverage paths, so when a path has more than one
+    owner here and the earlier reading doesn't give it the same owners, with the
+    same start, kind, label and end, the whole body keeps the earlier reading. A
+    path that only the earlier reading gives two owners is not compared: the phantom
+    subparagraphs of 1396a(xx) share six paths in that reading, and the U.S.
+    Code levels are there to separate them. A record's own pinned test decides
+    whether each of its paths is right.
+    """
+
+    legacy, enhanced = _us_code_outline_readings(source_text)
+    branches = _recognize_source_structure(
+        source_text, sentence_markers=sentence_markers, qualified_markers=enhanced
+    )
+    if legacy is enhanced:
+        return branches
+
+    # Compare the owners of the paths this reading shares, after all branch
+    # kinds are collected.
+    path_counts = Counter(branch.path for branch in branches)
+    shared_paths = {path for path, count in path_counts.items() if count > 1}
+    if not shared_paths:
+        return branches
+    legacy_branches = _recognize_source_structure(
+        source_text, sentence_markers=sentence_markers, qualified_markers=legacy
+    )
+    # The end is part of an owner: the same owner can cover less text.
+    owners, legacy_owners = (
+        Counter(
+            (branch.path, branch.start, branch.kind, branch.label, branch.end)
+            for branch in reading
+            if branch.path in shared_paths
+        )
+        for reading in (branches, legacy_branches)
+    )
+    return branches if owners == legacy_owners else legacy_branches
 
 
 def _most_specific_segment_paths_at_offsets(
@@ -4697,6 +4766,98 @@ _NUMERIC_ROOT_PARENTHESIZED_LEGAL_OUTLINE_LEVELS = (
 )
 
 
+# Source records whose all-parenthesized outline reads with the U.S. Code levels
+# below a clause: subclause (I), item (aa) and subitem (AA). Each entry holds
+# the record's corpus citation path, the SHA-256 of its UTF-8 text and the
+# text's length in characters. Only a recognizer call given that path and that
+# text, each as an exact str, opens the new levels. Every other recognizer call
+# reads as it did before them while its inputs' methods return what they did: a
+# str subclass whose methods call the recognizer on a listed record can carry
+# that call's reading into its own (see _us_code_outline_listed_view). The text
+# counts with its line breaks spelled as LF, CRLF, bare CR or a mix of them, and
+# with any blank edges, because the readers of one stored body differ there: the
+# validator strips it, and the generation workspace rewrites its newlines. The
+# outline is read from a view in which those spellings read alike (see
+# _us_code_outline_listed_view), so every reader gets the same provisions. A
+# tuple of strings and integers has no mutable part to reach.
+# tests/test_parenthesized_outline_us_code_levels.py pins each listed record's
+# paths to the identifiers of the Office of the Law Revision Counsel. A further
+# record joins as one more entry with its own pinned test (axiom-encode#2366).
+_US_CODE_OUTLINE_RECORDS: tuple[tuple[str, str, int], ...] = (
+    # 42 U.S.C. 1396a(xx) in axiom-corpus version
+    # 2026-06-29-pl-119-21-medicaid-community-engagement-r2026-07-15-
+    # self-contained-r2026-11-26-line-structure, signed and locked in
+    # TheAxiomFoundation/axiom-corpus#1017.
+    (
+        "us/statute/42/1396a/xx",
+        "960a127405906a059cc725ff853780b2a13c385d8c4bc7f0279f2a70afd17dae",
+        18643,
+    ),
+)
+
+
+def _us_code_outline_record_is_listed(
+    source_text: str, corpus_citation_path: str
+) -> bool:
+    """Whether the call names a listed record and passes that record's text."""
+
+    return _us_code_outline_listed_view(source_text, corpus_citation_path) is not None
+
+
+# Whitespace at the edges of a listed record's text that the recognizer reads
+# as blank: anything else there reads as a space in the record's view.
+_US_CODE_OUTLINE_BLANK_EDGE = frozenset(" \t\n\r")
+
+
+def _us_code_outline_listed_view(
+    source_text: str, corpus_citation_path: str
+) -> str | None:
+    """The text a listed record's outline is read from, or None if none is listed.
+
+    The call lists a record when it names the record's citation and passes its
+    text in some spelling: newlines as LF, CRLF or CR, and whitespace at either
+    end as ``str.strip`` removes it. The view keeps every offset of
+    ``source_text``. A bare CR reads as LF, and whitespace at either end other
+    than a space, tab or line break reads as a space. The line-leading
+    parenthesized marker patterns need both: their multiline ``^`` starts a
+    line only after LF, not after a bare CR, and they skip leading spaces and
+    tabs but no other whitespace, such as a no-break space.
+
+    Only an exact ``str`` qualifies, as the text and as the citation path. A
+    subclass can override ``encode`` or ``__len__``, so its hash need not cover
+    the text the patterns read. The check reads what the recognizer is given.
+    A caller that derives the text from its own input, as
+    ``analyze_complete_source_unit`` does with ``strip``, gets the new levels
+    when what it derives is a listed record's text and it passes that record's
+    citation path, whatever type its input was. From an input whose methods
+    do not call the recognizer, main's analyzer derives that same text. The
+    check decides each call alone: a subclass method that calls the
+    recognizer on a listed record gets the new reading for that call, and
+    what the method does with it can change the reading of an outer call
+    that is not listed.
+    """
+    if type(source_text) is not str or type(corpus_citation_path) is not str:
+        return None
+    if all(path != corpus_citation_path for path, *_ in _US_CODE_OUTLINE_RECORDS):
+        return None
+    text = source_text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    # surrogatepass keeps the hash from raising on text main accepts.
+    digest = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+    if (corpus_citation_path, digest, len(text)) not in _US_CODE_OUTLINE_RECORDS:
+        return None
+    view = re.sub(r"\r(?!\n)", "\n", source_text)
+    first = len(view) - len(view.lstrip())
+    last = len(view.rstrip())
+
+    def blank(edge: str) -> str:
+        return "".join(
+            character if character in _US_CODE_OUTLINE_BLANK_EDGE else " "
+            for character in edge
+        )
+
+    return blank(view[:first]) + view[first:last] + blank(view[last:])
+
+
 def _qualified_parenthesized_legal_outline_markers(
     source_text: str,
 ) -> tuple[_OutlineMarker, ...]:
@@ -4847,6 +5008,448 @@ def _qualified_parenthesized_legal_outline_markers(
         for first, second in itertools.pairwise(root_labels)
     )
     return tuple(markers) if has_sequential_roots else ()
+
+
+def _us_code_outline_readings(
+    source_text: str,
+) -> tuple[tuple[_OutlineMarker, ...], tuple[_OutlineMarker, ...]]:
+    """Return the earlier and the U.S. Code readings of a listed record's outline.
+
+    In the U.S. Code reading a line-leading marker can also hold a subclause
+    ``(I)``, item ``(aa)`` or subitem ``(AA)``, which
+    :func:`_us_code_outline_level` places only on evidence from the outline. A
+    line that opens with a two-letter label no other level takes, such as
+    ``(aa)`` or ``(dd)``, counts only when every such label in its marker gets a
+    U.S. Code level; otherwise it stays running text. Inline markers never get
+    these levels. The earlier reading uses the same candidate markers without
+    the U.S. Code levels, and the U.S. Code reading falls back to it when a
+    check below fails.
+    """
+
+    line_matches = tuple(_PARENTHESIZED_OUTLINE_MARKER.finditer(source_text))
+    all_inline_matches = tuple(
+        _INLINE_PARENTHESIZED_OUTLINE_MARKER.finditer(source_text)
+    )
+    flattened_root_starts = _flattened_inline_numeric_root_starts(
+        source_text,
+        line_matches,
+        all_inline_matches,
+    )
+    inline_matches = tuple(
+        match
+        for match in all_inline_matches
+        if (
+            match.start("marker") in flattened_root_starts
+            or not _inline_outline_marker_has_reference_context(source_text, match)
+        )
+    )
+    inline_marker_starts = {match.start("marker") for match in inline_matches}
+    matches = tuple(
+        heapq.merge(
+            line_matches,
+            inline_matches,
+            key=lambda match: match.start("marker"),
+        )
+    )
+    if not matches:
+        return (), ()
+    cue_matches = tuple(
+        heapq.merge(
+            line_matches,
+            all_inline_matches,
+            key=lambda match: match.start("marker"),
+        )
+    )
+    cue_index = {
+        match.start("marker"): index for index, match in enumerate(cue_matches)
+    }
+    token_matches = _markers_with_standalone_roman_items(source_text, cue_matches)
+    token_index = {
+        match.start("marker"): index for index, match in enumerate(token_matches)
+    }
+    parse_args = (
+        _LabelBesideIScan(matches),
+        _LabelBesideIScan(cue_matches),
+        _LabelBesideIScan(token_matches),
+    )
+    parse_context = {
+        "cue_index": cue_index,
+        "token_index": token_index,
+        "flattened_root_starts": flattened_root_starts,
+        "inline_marker_starts": inline_marker_starts,
+    }
+    legacy, legacy_offsets = _parse_us_code_outline_markers(
+        *parse_args, **parse_context
+    )
+    if not legacy:
+        return legacy, legacy
+    wider_matches = _us_code_double_letter_line_matches(source_text, line_matches)
+    if not wider_matches and not any(
+        "(I)" in match.group("marker") for match in line_matches
+    ):
+        return legacy, legacy
+
+    quote_spans = _outline_quote_spans(source_text)
+    if quote_spans is None:
+        return legacy, legacy
+    quote = iter(quote_spans)
+    quoted_span = next(quote, None)
+    us_code_matches: dict[int, re.Match[str]] = {}
+    quoted_starts: set[int] = set()
+    for match in heapq.merge(
+        wider_matches, matches, key=lambda match: match.start("marker")
+    ):
+        marker_start = match.start("marker")
+        while quoted_span is not None and quoted_span[1] <= marker_start:
+            quoted_span = next(quote, None)
+        if quoted_span is None or marker_start < quoted_span[0]:
+            us_code_matches.setdefault(marker_start, match)
+        else:
+            quoted_starts.add(marker_start)
+
+    us_code_level_paths: set[tuple[str, ...]] = set()
+    try:
+        enhanced, enhanced_offsets = _parse_us_code_outline_markers(
+            *parse_args,
+            **parse_context,
+            us_code_matches=tuple(us_code_matches.values()),
+            wider_matches=tuple(
+                match
+                for match in wider_matches
+                if match.start("marker") in us_code_matches
+            ),
+            us_code_level_paths=us_code_level_paths,
+        )
+    except _UnsafeUSCodeOutline:
+        return legacy, legacy
+    if enhanced == legacy:
+        return legacy, legacy
+    if len(enhanced) < len(legacy) or len({marker.path for marker in enhanced}) < len(
+        enhanced
+    ):
+        return legacy, legacy
+    # An earlier enhancement can change the parents available inside a quote.
+    # Preserve the legacy result if that would change any quoted marker.
+    if quoted_starts and tuple(
+        marker for marker in enhanced if marker.start in quoted_starts
+    ) != tuple(marker for marker in legacy if marker.start in quoted_starts):
+        return legacy, legacy
+
+    if not _us_code_outline_preserves_markers(
+        legacy,
+        legacy_offsets,
+        enhanced,
+        enhanced_offsets,
+        us_code_level_paths,
+        quoted_starts,
+    ):
+        return legacy, legacy
+    return legacy, enhanced
+
+
+def _us_code_outline_preserves_markers(
+    legacy: Sequence[_OutlineMarker],
+    legacy_offsets: Sequence[int],
+    enhanced: Sequence[_OutlineMarker],
+    enhanced_offsets: Sequence[int],
+    us_code_level_paths: set[tuple[str, ...]],
+    quoted_starts: set[int],
+) -> bool:
+    """Require a counterpart at each label's offset, outside checked quotes.
+
+    ``legacy_offsets`` and ``enhanced_offsets`` hold the printed offset of each
+    marker's label: attached labels share a branch start but not an offset.
+    """
+
+    legacy_by_offset = dict(zip(legacy_offsets, legacy, strict=True))
+    enhanced_by_offset = dict(zip(enhanced_offsets, enhanced, strict=True))
+    if len(legacy_by_offset) != len(legacy) or len(enhanced_by_offset) != len(enhanced):
+        return False
+
+    # A conventional Roman clause may resume after its subclauses where the
+    # legacy read had nested it under a misfiled subclause. Require the same
+    # preceding sibling in both readings and an actual exit from its subtree.
+    # An ordinary marker may also sit directly under a proven new level.
+    # Evidence for an ancestor does not establish any intervening levels.
+    resumptions: dict[int, tuple[str, ...]] = {}
+    previous: _OutlineMarker | None = None
+    siblings: dict[tuple[str, ...], tuple[_OutlineMarker, int]] = {}
+    for marker, label_start in zip(enhanced, enhanced_offsets, strict=True):
+        parent = marker.path[:-1]
+        before = legacy_by_offset.get(label_start)
+        if (
+            before != marker
+            and marker.path not in us_code_level_paths
+            and parent not in us_code_level_paths
+        ):
+            if marker.start not in quoted_starts and before is None:
+                return False
+            sibling, sibling_start = siblings.get(parent, (None, -1))
+            if (
+                sibling is not None
+                and legacy_by_offset.get(sibling_start) == sibling
+                and previous is not None
+                and previous.path in us_code_level_paths
+                and previous.path[: len(sibling.path)] == sibling.path
+                and marker.label.islower()
+                and sibling.label.islower()
+                and _parenthesized_outline_label_follows(
+                    sibling.label[1:-1], marker.label[1:-1], "roman"
+                )
+            ):
+                resumptions[label_start] = sibling.path
+        siblings[parent] = (marker, label_start)
+        previous = marker
+
+    # Confirm that the legacy parent is a relocated marker at an earlier
+    # offset. An unrelated occurrence of the same path cannot justify a move.
+    legacy_paths: dict[tuple[str, ...], tuple[_OutlineMarker, int]] = {}
+    for marker, label_start in zip(legacy, legacy_offsets, strict=True):
+        if marker.start not in quoted_starts:
+            after = enhanced_by_offset.get(label_start)
+            if after is None:
+                return False
+            if (
+                after != marker
+                and after.path not in us_code_level_paths
+                and after.path[:-1] not in us_code_level_paths
+            ):
+                old_parent, old_parent_start = legacy_paths.get(
+                    marker.path[:-1], (None, -1)
+                )
+                sibling_path = resumptions.get(label_start)
+                if old_parent is None or sibling_path is None:
+                    return False
+                new_parent = enhanced_by_offset.get(old_parent_start)
+                if (
+                    new_parent is None
+                    or not new_parent.label.isupper()
+                    or not _is_roman_outline_label(new_parent.label[1:-1])
+                    or new_parent.path == old_parent.path
+                    or new_parent.path not in us_code_level_paths
+                    or new_parent.path[:-1] != sibling_path
+                ):
+                    return False
+        legacy_paths[marker.path] = (marker, label_start)
+    return True
+
+
+def _outline_quote_spans(source_text: str) -> list[tuple[int, int]] | None:
+    """Return spans covered by double quotes, or ``None`` for an open quote."""
+
+    spans: list[tuple[int, int]] = []
+    start = 0
+    straight_open = False
+    curly_depth = 0
+    for match in re.finditer(r'["“”]', source_text):
+        if not straight_open and not curly_depth:
+            start = match.start()
+            if match[0] == "”":
+                continue
+        if match[0] == '"':
+            straight_open = not straight_open
+        elif match[0] == "“":
+            curly_depth += 1
+        elif curly_depth:
+            curly_depth -= 1
+        if not straight_open and not curly_depth:
+            spans.append((start, match.end()))
+    return None if straight_open or curly_depth else spans
+
+
+def _parse_us_code_outline_markers(
+    scan: _LabelBesideIScan,
+    cue_scan: _LabelBesideIScan,
+    token_scan: _LabelBesideIScan,
+    *,
+    cue_index: dict[int, int],
+    token_index: dict[int, int],
+    flattened_root_starts: frozenset[int],
+    inline_marker_starts: set[int],
+    us_code_matches: Sequence[re.Match[str]] = (),
+    wider_matches: Sequence[re.Match[str]] = (),
+    us_code_level_paths: set[tuple[str, ...]] | None = None,
+) -> tuple[tuple[_OutlineMarker, ...], tuple[int, ...]]:
+    """Parse a listed record's outline, with its labels' printed offsets.
+
+    Without ``us_code_matches`` this is the earlier reading of the same
+    candidate markers. The second tuple holds the offset of each marker's label.
+    """
+
+    matches = scan.matches
+
+    first_labels = tuple(re.findall(r"\(([A-Za-z0-9]+)\)", matches[0].group("marker")))
+    outline_levels = (
+        _NUMERIC_ROOT_PARENTHESIZED_LEGAL_OUTLINE_LEVELS
+        if first_labels and first_labels[0][0].isdigit()
+        else _PARENTHESIZED_LEGAL_OUTLINE_LEVELS
+    )
+    # The U.S. Code levels below a clause sit deeper than every level above.
+    us_code_base_level = len(outline_levels)
+    us_code_index = {
+        match.start("marker"): index for index, match in enumerate(us_code_matches)
+    }
+    match_starts = [match.start("marker") for match in matches]
+
+    markers: list[_OutlineMarker] = []
+    label_starts: list[int] = []
+    emitted_paths: set[tuple[str, ...]] = set()
+    active: list[tuple[int, str, str, str]] = []
+    accepted_start = -1
+    # Try the wider match first. If a label cannot be placed, restore the
+    # state and let the narrower match at the same start take its place.
+    for match in heapq.merge(
+        wider_matches, matches, key=lambda match: match.start("marker")
+    ):
+        marker_start = match.start("marker")
+        if marker_start == accepted_start:
+            continue
+        label_matches = tuple(re.finditer(r"\(([A-Za-z0-9]+)\)", match.group("marker")))
+        raw_labels = tuple(label[1] for label in label_matches)
+        if not raw_labels:
+            continue
+        # A marker with a label only the U.S. Code levels take is skipped, as
+        # every such marker was before, unless each such label gets one.
+        needs_us_code_level = not all(
+            _is_parenthesized_outline_label(label) for label in raw_labels
+        )
+        if needs_us_code_level and not all(
+            _is_us_code_outline_label(label) for label in raw_labels
+        ):
+            continue
+        active_before = active
+        markers_before = len(markers)
+        added_paths: list[tuple[str, ...]] = []
+        added_us_code_level_paths: list[tuple[str, ...]] = []
+        attached_parent_level: int | None = None
+        attached_markers_are_nested = True
+        for label_index, raw_label in enumerate(raw_labels):
+            # The level function applies the roman rule only to an (i) that
+            # opens a marker, so no other label gets a deciding label.
+            following_label: str | None = None
+            if label_index == 0 and raw_label == "i":
+                next_match = bisect.bisect_right(match_starts, marker_start)
+                following_label = _label_beside_i(scan, next_match, raw_labels[1:])
+                if following_label == "ii" and marker_start not in cue_index:
+                    # Neither check below holds this marker, so withhold the
+                    # roman reading.
+                    following_label = None
+                elif following_label == "ii":
+                    # The reference filter can drop an inline (i) and keep the
+                    # (ii) after it, so (ii) counts only when the unfiltered
+                    # markers also put it next.
+                    unfiltered_label = _label_beside_i(
+                        cue_scan, cue_index[marker_start] + 1, raw_labels[1:]
+                    )
+                    if unfiltered_label != "ii":
+                        following_label = unfiltered_label
+                    else:
+                        # A list can open mid-sentence inside a lettered
+                        # paragraph (i), as in "(i) A grantee may not (i)
+                        # lobby; (ii) relocate." No marker regex takes the
+                        # list's (i), which follows a word, but the inline
+                        # regex takes its (ii), so both checks see (ii) next.
+                        # This check also counts the (i) and (ii) that no
+                        # marker regex takes, pairing them like nested items.
+                        # It can only withhold the roman reading.
+                        token_label = token_scan.next_label(
+                            token_index[marker_start] + 1, raw_labels[1:]
+                        )
+                        if token_label != "ii":
+                            following_label = token_label
+            us_code_level = (
+                _us_code_outline_level(
+                    raw_label,
+                    active=active,
+                    attached_parent_level=attached_parent_level,
+                    attached_labels=raw_labels[label_index + 1 :],
+                    base_level=us_code_base_level,
+                    label_at_level=functools.partial(
+                        _us_code_label_at_level,
+                        matches=us_code_matches,
+                        start=us_code_index[marker_start] + 1,
+                        inline_marker_starts=inline_marker_starts,
+                    ),
+                )
+                if marker_start in us_code_index
+                and marker_start not in inline_marker_starts
+                else None
+            )
+            if us_code_level is not None:
+                level, category = us_code_level
+            elif not _is_parenthesized_outline_label(raw_label):
+                # Undo the labels before it and skip the marker.
+                active = active_before
+                del markers[markers_before:]
+                del label_starts[markers_before:]
+                emitted_paths.difference_update(added_paths)
+                break
+            else:
+                level, category = _parenthesized_legal_outline_level(
+                    raw_label,
+                    active=active,
+                    attached_parent_level=attached_parent_level,
+                    outline_levels=outline_levels,
+                    following_label=following_label,
+                )
+            if (
+                marker_start in inline_marker_starts
+                and marker_start not in flattened_root_starts
+                and label_index == 0
+                and level == 0
+            ):
+                break
+            if attached_parent_level is not None and level <= attached_parent_level:
+                attached_markers_are_nested = False
+            active = [entry for entry in active if entry[0] < level]
+            normalized = raw_label.lower()
+            active.append((level, raw_label, normalized, category))
+            path = tuple(entry[2] for entry in active)
+            is_repeated_attached_ancestor = (
+                len(raw_labels) > 1
+                and label_index < len(raw_labels) - 1
+                and path in emitted_paths
+            )
+            if not is_repeated_attached_ancestor:
+                markers.append(
+                    _OutlineMarker(
+                        marker_start,
+                        path,
+                        (
+                            "paragraph"
+                            if category == "numeric" or level == 0
+                            else "letter"
+                        ),
+                        f"({raw_label})",
+                    )
+                )
+                label_starts.append(marker_start + label_matches[label_index].start())
+                if path not in emitted_paths:
+                    added_paths.append(path)
+                    emitted_paths.add(path)
+                if (
+                    us_code_level_paths is not None
+                    and category in _US_CODE_PLACED_CATEGORIES
+                ):
+                    added_us_code_level_paths.append(path)
+            attached_parent_level = level
+        else:
+            if us_code_level_paths is not None:
+                if not attached_markers_are_nested:
+                    raise _UnsafeUSCodeOutline
+                us_code_level_paths.update(added_us_code_level_paths)
+            accepted_start = marker_start
+
+    root_category = outline_levels[0]
+    root_labels = [marker.label[1:-1] for marker in markers if len(marker.path) == 1]
+    has_sequential_roots = any(
+        _parenthesized_outline_label_is_first(first, root_category)
+        and _parenthesized_outline_label_follows(first, second, root_category)
+        for first, second in itertools.pairwise(root_labels)
+    )
+    if not has_sequential_roots:
+        return (), ()
+    return tuple(markers), tuple(label_starts)
 
 
 def _flattened_inline_numeric_root_starts(
@@ -5234,6 +5837,355 @@ def _outline_label_opens_roman_items(following_label: str | None) -> bool:
     """
 
     return following_label == "ii"
+
+
+# A U.S. Code level below a clause opens on its first label when the innermost
+# open marker has the category of the level above it and the next label at the
+# new level is the second label: (I) then (II) under a clause, (aa) then (bb)
+# under a subclause, (AA) then (BB) under an item. Each value holds the parent
+# category, the second label and the category the label opens.
+_US_CODE_OUTLINE_OPENINGS = {
+    "I": ("roman", "II", "upper-roman"),
+    "aa": ("upper-roman", "bb", "item"),
+    "AA": ("item", "BB", "subitem"),
+}
+_US_CODE_OUTLINE_LEVEL_OFFSETS = {"upper-roman": 0, "item": 1, "subitem": 2}
+# Lists that a U.S. Code label can continue: the three U.S. Code levels, a
+# lettered list at (z) or (Z), and the doubles that continue such a list past
+# it, (aa) or (AA) on. The CFR-style levels never see the last two categories.
+_US_CODE_ALPHA_DOUBLE_CATEGORIES = {
+    "lower-alpha": "lower-alpha-double",
+    "upper-alpha": "upper-alpha-double",
+}
+_US_CODE_PLACED_CATEGORIES = frozenset(
+    {*_US_CODE_OUTLINE_LEVEL_OFFSETS, *_US_CODE_ALPHA_DOUBLE_CATEGORIES.values()}
+)
+_US_CODE_CONTINUED_CATEGORIES = frozenset(
+    {*_US_CODE_PLACED_CATEGORIES, *_US_CODE_ALPHA_DOUBLE_CATEGORIES}
+)
+
+
+def _is_same_letter_double_label(label: str) -> bool:
+    """Whether ``label`` repeats one ASCII letter in one case, as ``aa`` or ``II``."""
+
+    return (
+        len(label) == 2 and label[0] == label[1] and label.isascii() and label.isalpha()
+    )
+
+
+def _is_us_code_outline_label(label: str) -> bool:
+    """Whether ``label`` is an outline label once U.S. Code doubles count."""
+
+    return _is_parenthesized_outline_label(label) or _is_same_letter_double_label(label)
+
+
+def _us_code_double_letter_line_matches(
+    source_text: str,
+    line_matches: Sequence[re.Match[str]],
+) -> tuple[re.Match[str], ...]:
+    """Return added or extended line markers that admit same-letter doubles."""
+
+    line_ends = {match.start("marker"): match.end("marker") for match in line_matches}
+    matches: list[re.Match[str]] = []
+    for match in _US_CODE_DOUBLE_LETTER_OUTLINE_MARKER.finditer(source_text):
+        start = match.start("marker")
+        if match.end("marker") <= line_ends.get(start, -1):
+            continue
+        labels = re.findall(r"\(([A-Za-z0-9]+)\)", match.group("marker"))
+        if not all(_is_us_code_outline_label(label) for label in labels):
+            continue
+        if _is_same_letter_double_label(labels[0]):
+            # A line break can split a citation between its designator and
+            # label. Such a label cannot open or corroborate a sibling list.
+            prefix = source_text[max(0, start - 128) : start].rstrip()
+            if (
+                prefix
+                and prefix[-1].isalnum()
+                and _INLINE_OUTLINE_REFERENCE_CONTEXT.search(prefix)
+            ):
+                continue
+        matches.append(match)
+    return tuple(matches)
+
+
+def _us_code_label_follows(previous: str, current: str, category: str) -> bool:
+    """Whether ``current`` is the label after ``previous`` in a ``category`` list.
+
+    Subclauses count in upper-case roman numerals. Items, subitems and a
+    lettered list past ``(z)`` or ``(Z)`` run in same-letter doubles of one
+    case, as ``(z)``, ``(aa)``, ``(bb)``. A CFR-style lettered list continues
+    only from ``(z)`` or ``(Z)``: a double such as ``(cc)`` that the CFR-style
+    levels filed in it opens no run.
+    """
+
+    if category == "upper-roman":
+        previous_value = _roman_outline_value(previous)
+        return (
+            current.isupper()
+            and previous_value is not None
+            and _roman_outline_value(current) == previous_value + 1
+        )
+    if (
+        not _is_same_letter_double_label(current)
+        or previous.islower() != current.islower()
+    ):
+        return False
+    if category in _US_CODE_ALPHA_DOUBLE_CATEGORIES:
+        return previous.lower() == "z" and current.lower() == "aa"
+    return (
+        _is_same_letter_double_label(previous)
+        and ord(current[0].lower()) == ord(previous[0].lower()) + 1
+    )
+
+
+def _us_code_label_at_level(
+    label_here: str,
+    *,
+    labels_after: Sequence[str],
+    matches: Sequence[re.Match[str]],
+    start: int,
+    inline_marker_starts: set[int],
+    include_inline: bool = False,
+    skip_upper_alpha_children: bool = False,
+) -> str | None:
+    """Return the next label at the U.S. Code level of ``label_here``.
+
+    The scan reads ``labels_after``, the labels after ``label_here`` in its own
+    marker, then the labels of later line markers. Tie lookahead also reads
+    qualified inline markers. The scan passes over deeper U.S. Code levels:
+    items and subitems after a subclause such as ``(I)``, subitems after an
+    item such as ``(aa)``, nothing after a subitem. A same-letter double is
+    such a label unless it is a roman numeral that does not continue the
+    double before it, so ``(ii)`` after ``(hh)`` is an item while ``(II)``
+    after ``(I)`` is the next subclause. The scan returns the first other
+    label, so it reads only the children of ``label_here``.
+    """
+
+    def labels() -> Iterator[str]:
+        yield from labels_after
+        for index in range(start, len(matches)):
+            match = matches[index]
+            if not include_inline and match.start("marker") in inline_marker_starts:
+                continue
+            marker_labels = re.findall(r"\(([A-Za-z0-9]+)\)", match.group("marker"))
+            if all(_is_us_code_outline_label(label) for label in marker_labels):
+                yield from marker_labels
+
+    remaining = labels()
+    following = _next_us_code_outline_label(
+        label_here, remaining, skip_upper_alpha_children=skip_upper_alpha_children
+    )
+    if include_inline and following == "I":
+        # A second subclause distinguishes a new clause from an isolated (I).
+        return (
+            following if _next_us_code_outline_label("I", remaining) == "II" else None
+        )
+    return following
+
+
+def _next_us_code_outline_label(
+    label_here: str,
+    labels: Iterator[str],
+    *,
+    skip_upper_alpha_children: bool = False,
+) -> str | None:
+    if not _is_same_letter_double_label(label_here):
+        skipped_cases = frozenset({"lower", "upper"})
+    elif label_here.islower():
+        skipped_cases = frozenset({"upper"})
+    else:
+        skipped_cases = frozenset()
+    # The last item and the last subitem passed over, by case.
+    previous_skipped: dict[str, str] = {}
+    previous_upper_alpha = ""
+    for label in labels:
+        if (
+            skip_upper_alpha_children
+            and label.isupper()
+            and (
+                (not previous_upper_alpha and label == "A")
+                or _parenthesized_outline_label_follows(
+                    previous_upper_alpha, label, "upper-alpha"
+                )
+            )
+        ):
+            previous_upper_alpha = label
+            continue
+        case = "lower" if label.islower() else "upper"
+        if (
+            case in skipped_cases
+            and _is_same_letter_double_label(label)
+            and (
+                not _is_roman_outline_label(label)
+                or (
+                    case in previous_skipped
+                    and _us_code_label_follows(previous_skipped[case], label, "item")
+                )
+            )
+        ):
+            previous_skipped[case] = label
+            continue
+        return label
+    return None
+
+
+class _UnsafeUSCodeOutline(Exception):
+    """A tie or a detached child makes the enhanced outline unsafe."""
+
+
+def _us_code_outline_level(
+    raw_label: str,
+    *,
+    active: Sequence[tuple[int, str, str, str]],
+    attached_parent_level: int | None,
+    attached_labels: Sequence[str],
+    base_level: int,
+    label_at_level: Callable[..., str | None],
+) -> tuple[int, str] | None:
+    """Place a U.S. Code subclause, item or subitem label, or return ``None``.
+
+    U.S. Code outlines run subsection ``(a)``, paragraph ``(1)``, subparagraph
+    ``(A)``, clause ``(i)``, subclause ``(I)``, item ``(aa)`` and subitem
+    ``(AA)``. The CFR-style levels hold none of the last three: they read
+    ``(I)`` as the letter after ``(H)``, ``(cc)`` as roman 200 and ``(aa)`` as
+    no label at all. The U.S. Code levels sit at ``base_level`` and below it,
+    deeper than every CFR-style level, so a later ``(B)``, ``(ii)`` or ``(2)``
+    closes them.
+
+    A level opens only on evidence from the outline, as
+    ``_US_CODE_OUTLINE_OPENINGS`` lists: ``(I)`` opens subclauses under a
+    clause only when ``(II)`` is the next label at its level, as ``(i)`` reads
+    as roman only before ``(ii)``. An opening wins over a shallower list the
+    label would continue, such as one at ``(H)`` or ``(z)``. Otherwise the
+    label continues the deepest open list whose next label it is: ``(cc)``
+    after item ``(bb)`` is an item, not roman 200. ``(aa)`` after ``(z)``
+    continues a lettered list only with a following ``(bb)`` at its level or
+    a proven attached ``(I)``/``(II)`` list in a state-style outline.
+
+    A label can continue both an item or subitem list and a shallower list, as
+    ``(ii)`` after item ``(hh)`` inside clause ``(i)``. It continues the item
+    list only when the next label at that level shows it: the next double,
+    ``(jj)``, or the next label of the shallower list or of a list between the
+    two, such as clause ``(ii)`` or subclause ``(II)``. In 42 U.S.C.
+    13503(b)(3)(E)(i)(V), item ``(ii)`` ends the items and clause ``(ii)``
+    follows. A new subclause ``(I)`` indicates the shallower reading, as in
+    42 U.S.C. 17231(k)(3)(D). Without either cue, the body uses the legacy parse.
+
+    When the list a label continues is one the CFR-style levels hold, or no
+    list fits, this returns ``None`` and the caller places the label as
+    before. ``label_at_level`` returns the next label at the U.S. Code level
+    of the label it is given.
+    """
+
+    # State-law outlines can attach an upper-roman list to a doubled letter
+    # and use upper-case letters beneath each Roman numeral.
+    if raw_label.isupper() and len(raw_label) == 1:
+        for index in range(len(active) - 1, 0, -1):
+            level, previous, _, category = active[index]
+            if category != "upper-roman":
+                continue
+            if active[index - 1][3] == "lower-alpha-double" and (
+                (index == len(active) - 1 and raw_label == "A")
+                or (
+                    index == len(active) - 2
+                    and active[-1][3] == "upper-alpha"
+                    and _parenthesized_outline_label_follows(
+                        active[-1][1], raw_label, "upper-alpha"
+                    )
+                    and not _us_code_label_follows(previous, raw_label, category)
+                )
+            ):
+                return level + 1, "upper-alpha"
+            break
+
+    is_upper_roman = raw_label.isupper() and _is_roman_outline_label(raw_label)
+    if not (is_upper_roman or _is_same_letter_double_label(raw_label)):
+        return None
+    label_at_level = functools.partial(label_at_level, labels_after=attached_labels)
+    opening = _US_CODE_OUTLINE_OPENINGS.get(raw_label)
+    if opening is not None:
+        parent_category, second_label, opened_category = opening
+        if active:
+            attached_to_double = (
+                raw_label == "I"
+                and attached_parent_level == active[-1][0]
+                and active[-1][3] == "lower-alpha-double"
+            )
+            if (active[-1][3] == parent_category or attached_to_double) and (
+                label_at_level(raw_label, skip_upper_alpha_children=attached_to_double)
+                == second_label
+            ):
+                return (
+                    base_level + _US_CODE_OUTLINE_LEVEL_OFFSETS[opened_category],
+                    opened_category,
+                )
+    generic_categories = (
+        _parenthesized_legal_outline_categories(raw_label)
+        if _is_parenthesized_outline_label(raw_label)
+        else ()
+    )
+
+    def continues(previous: str, label: str, category: str) -> bool:
+        if category in _US_CODE_CONTINUED_CATEGORIES and _us_code_label_follows(
+            previous, label, category
+        ):
+            return True
+        return category in (
+            _parenthesized_legal_outline_categories(label)
+            if _is_parenthesized_outline_label(label)
+            else ()
+        ) and _parenthesized_outline_label_follows(previous, label, category)
+
+    # ``active`` runs from the shallowest level to the deepest. A CFR-style
+    # list (category None) defers to the caller.
+    continued: list[tuple[int, str | None]] = []
+    for level, previous, _normalized, category in active:
+        if category in _US_CODE_CONTINUED_CATEGORIES and _us_code_label_follows(
+            previous, raw_label, category
+        ):
+            if category in _US_CODE_ALPHA_DOUBLE_CATEGORIES and not (
+                label_at_level(raw_label) == ("bb" if raw_label.islower() else "BB")
+                or (
+                    raw_label == "aa"
+                    and attached_labels[:1] == ("I",)
+                    and label_at_level(
+                        "I",
+                        labels_after=attached_labels[1:],
+                        skip_upper_alpha_children=True,
+                    )
+                    == "II"
+                )
+            ):
+                continue
+            continued.append(
+                (level, _US_CODE_ALPHA_DOUBLE_CATEGORIES.get(category, category))
+            )
+        elif category in generic_categories and _parenthesized_outline_label_follows(
+            previous, raw_label, category
+        ):
+            continued.append((level, None))
+    if not continued:
+        return None
+    level, category = continued[-1]
+    if len(continued) > 1 and category in {"item", "subitem"}:
+        shallower_level = continued[-2][0]
+        following = label_at_level(raw_label, include_inline=True)
+        shows_item_list = following is not None and (
+            _us_code_label_follows(raw_label, following, category)
+            or any(
+                shallower_level <= entry_level < level
+                and continues(entry_label, following, entry_category)
+                for entry_level, entry_label, _normalized, entry_category in active
+            )
+        )
+        if not shows_item_list:
+            if following != "I" or not any(
+                entry_level == shallower_level and entry_category == "roman"
+                for entry_level, _, _, entry_category in active
+            ):
+                raise _UnsafeUSCodeOutline
+            level, category = continued[-2]
+    return None if category is None else (level, category)
 
 
 def _parenthesized_legal_outline_level(
