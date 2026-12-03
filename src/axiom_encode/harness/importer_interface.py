@@ -59,7 +59,7 @@ import json
 import os
 import re
 import stat
-from collections import deque
+from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, Mapping
@@ -71,7 +71,6 @@ from axiom_encode.replacement_check import (
     _MAX_BYTES,
     RECORD_SCHEMA,
     ReplacementCheckError,
-    _all_strings,
     _anchor,
     _check_program_shape,
     _import_targets,
@@ -355,12 +354,14 @@ def _strict_file(repo: Path, relative: str) -> Path | None:
     return current
 
 
-def _yaml_files(root: Path) -> list[Path]:
+def _yaml_files(root: Path, *, refuse_unscanned: bool = False) -> list[Path]:
     """Every ``*.yaml`` regular file under ``root``, in sorted order.
 
     Each entry of each directory is classified by ``os.lstat``; any error
     raises. Symlinks are neither followed nor returned (the engine refuses
-    them).
+    them). With ``refuse_unscanned`` (program directories), a ``.yml`` file
+    or a symlink raises instead: the composer can load such a spec, and the
+    scan does not read it, so its readers could be missed.
     """
 
     found: list[Path] = []
@@ -375,6 +376,11 @@ def _yaml_files(root: Path) -> list[Path]:
                 subdirectories.append(path)
             elif stat.S_ISREG(mode) and name.endswith(".yaml"):
                 found.append(path)
+            elif refuse_unscanned and (stat.S_ISLNK(mode) or name.endswith(".yml")):
+                raise ReplacementCheckError(
+                    "a program file the scan does not read (a .yml file or a "
+                    "symlink) is in the programs directory"
+                )
         pending.extend(reversed(subdirectories))
     return sorted(found)
 
@@ -454,6 +460,74 @@ def _bounded(name: str) -> re.Pattern[str]:
     return re.compile(r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])")
 
 
+def walk_strings(value: Any) -> list[str]:
+    """Every string scalar and mapping key in decoded YAML, each container
+    visited once.
+
+    YAML aliases let a short file decode to a graph whose expansion is
+    exponential (eight levels of eight aliases each is 610 bytes). The walk
+    keeps the identity of every list and mapping it has entered, so its work
+    is linear in the number of distinct nodes, not in the expansion.
+    """
+
+    found: list[str] = []
+    seen: set[int] = set()
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            found.append(item)
+        elif isinstance(item, (dict, list)):
+            if id(item) in seen:
+                continue
+            seen.add(id(item))
+            if isinstance(item, dict):
+                for key, child in item.items():
+                    stack.append(key)
+                    stack.append(child)
+            else:
+                stack.extend(item)
+    return found
+
+
+# Decoded rules of the target and of a candidate are compared through
+# ``replacement_check._interface``, which expands aliases. A rule whose
+# expansion is larger than this is refused (the interface is unavailable, or
+# the candidate gets no finding here and is refused by the other checks).
+MAX_EXPANDED_NODES: Final = 200_000
+
+
+def expanded_size(value: Any, limit: int = MAX_EXPANDED_NODES) -> int:
+    """Node count of ``value`` with aliases expanded, stopping above ``limit``.
+
+    Memoised by container identity, so the work is linear in distinct nodes.
+    """
+
+    memo: dict[int, int] = {}
+
+    def size(item: Any) -> int:
+        if not isinstance(item, (dict, list)):
+            return 1
+        key = id(item)
+        if key in memo:
+            return memo[key]
+        memo[key] = limit + 1  # a cycle counts as too large
+        total = 1
+        children = (
+            [part for pair in item.items() for part in pair]
+            if isinstance(item, dict)
+            else item
+        )
+        for child in children:
+            total += size(child)
+            if total > limit:
+                break
+        memo[key] = min(total, limit + 1)
+        return memo[key]
+
+    return size(value)
+
+
 class _NameMatcher:
     """Bounded occurrence test for a fixed set of names.
 
@@ -469,7 +543,7 @@ class _NameMatcher:
         }
 
     def found(self, raw: bytes, payload: Any) -> set[str]:
-        texts = [raw.decode("utf-8", errors="replace"), *_all_strings(payload)]
+        texts = [raw.decode("utf-8", errors="replace"), *walk_strings(payload)]
         words: set[str] = {token.decode("ascii") for token in _RAW_WORD.findall(raw)}
         for text in texts[1:]:
             words.update(_WORD.findall(text))
@@ -649,6 +723,82 @@ def _label_closures(
                     stack.append(imported)
 
 
+class _ComposerGraph:
+    """The composer's closure, over-approximated and traversed lazily.
+
+    An edge runs from a module to every module it imports and to every
+    module that defines a rule whose name the module mentions (the
+    composer's formula-dependency inference). These edges are never
+    materialised: when a module is visited, its neighbours are computed from
+    its imports and its mentioned names, and each name's producers are
+    expanded at most once per walk. So N modules that all define and mention
+    one name cost O(N), not O(N^2). ``steps`` counts neighbour visits.
+    """
+
+    def __init__(
+        self,
+        imports: dict[str, set[str]],
+        uses: dict[str, set[str]],
+        producers: dict[str, set[str]],
+    ) -> None:
+        self.imports = imports
+        self.uses = uses
+        self.producers = producers
+        self.reverse_imports = _reverse(imports)
+        self.users: dict[str, set[str]] = {}
+        for path, names in uses.items():
+            for name in names:
+                self.users.setdefault(name, set()).add(path)
+        self.defines: dict[str, set[str]] = {}
+        for name, paths in producers.items():
+            for path in paths:
+                self.defines.setdefault(path, set()).add(name)
+        self.steps = 0
+
+    def reaching(self, target: str) -> set[str]:
+        """``target`` and every module whose composer closure holds it."""
+
+        seen = {target}
+        expanded: set[str] = set()
+        queue = deque([target])
+        while queue:
+            node = queue.popleft()
+            predecessors = list(self.reverse_imports.get(node, ()))
+            for name in self.defines.get(node, ()):
+                if name not in expanded:
+                    expanded.add(name)
+                    predecessors.extend(self.users.get(name, ()))
+            for previous in predecessors:
+                self.steps += 1
+                if previous not in seen:
+                    seen.add(previous)
+                    queue.append(previous)
+        return seen
+
+    def label(
+        self, roots: list[tuple[str, tuple[str, ...]]], labels: dict[str, str]
+    ) -> None:
+        """Label the composer closure of each root's starts, in order."""
+
+        expanded: set[str] = set()
+        for root, starts in roots:
+            stack = [start for start in starts if start not in labels]
+            for start in stack:
+                labels[start] = root
+            while stack:
+                node = stack.pop()
+                neighbours = sorted(self.imports.get(node, ()))
+                for name in sorted(self.uses.get(node, ())):
+                    if name not in expanded:
+                        expanded.add(name)
+                        neighbours.extend(sorted(self.producers.get(name, ())))
+                for following in neighbours:
+                    self.steps += 1
+                    if following not in labels:
+                        labels[following] = root
+                        stack.append(following)
+
+
 # Program keys that make the composer generate rules whose reads are not in
 # the spec text (``axiom_compose`` ``core.compose``: transformations are
 # built from patterns, ``auto_gate_outputs`` AND-gates conditions found by
@@ -690,6 +840,60 @@ def build_importer_interface(repo: Path, old_path: str) -> ImporterInterface:
         )
 
 
+# Interfaces of unchanged base trees, most recent last. The repair loop
+# evaluates many candidate states of one target against one fixed base, so
+# the scan runs once per base snapshot, not once per evaluation.
+MAX_CACHED_INTERFACES: Final = 8
+_INTERFACE_CACHE: OrderedDict[tuple[str, str, str], ImporterInterface] = OrderedDict()
+
+
+def _tree_fingerprint(repo: Path) -> str:
+    """Digest of every file the scan reads: path, size, mtime and inode.
+
+    It lists the same files as the scan, with the same strict walk, so any
+    change the scan could see changes the digest. A listing error raises.
+    """
+
+    digest = hashlib.sha256()
+    files = list(_module_files(repo))
+    programs_root = repo / "programs"
+    status = _lstat(programs_root)
+    if status is not None and stat.S_ISDIR(status.st_mode):
+        files.extend(_yaml_files(programs_root, refuse_unscanned=True))
+    for path in sorted(files):
+        entry = _entry_lstat(path)
+        digest.update(
+            f"{path.relative_to(repo).as_posix()}\0{entry.st_size}\0"
+            f"{entry.st_mtime_ns}\0{entry.st_ino}\n".encode()
+        )
+    return digest.hexdigest()
+
+
+def cached_importer_interface(repo: Path, old_path: str) -> ImporterInterface:
+    """:func:`build_importer_interface`, computed once per base snapshot.
+
+    The key is the checkout path, the target path and a fingerprint of every
+    file the scan reads. When the fingerprint cannot be taken, the interface
+    is built without the cache (and is then unavailable for the same
+    reason).
+    """
+
+    root = Path(repo).resolve()
+    try:
+        key = (str(root), old_path, _tree_fingerprint(root))
+    except (ReplacementCheckError, OSError):
+        return build_importer_interface(root, old_path)
+    cached = _INTERFACE_CACHE.get(key)
+    if cached is not None:
+        _INTERFACE_CACHE.move_to_end(key)
+        return cached
+    interface = build_importer_interface(root, old_path)
+    _INTERFACE_CACHE[key] = interface
+    while len(_INTERFACE_CACHE) > MAX_CACHED_INTERFACES:
+        _INTERFACE_CACHE.popitem(last=False)
+    return interface
+
+
 def _build(repo: Path, old_path: str, target: str) -> ImporterInterface:
     """Readers are the files that execute together with the target.
 
@@ -715,13 +919,20 @@ def _build(repo: Path, old_path: str, target: str) -> ImporterInterface:
     if old_file is None:
         return ImporterInterface(target=target, path=old_path, sha256=None)
     raw, old_payload = _decode(old_file, "replaced module")
+    if expanded_size(old_payload) > MAX_EXPANDED_NODES:
+        raise ReplacementCheckError(
+            "the replaced module expands to too many YAML nodes (aliases)"
+        )
     old_rules = _module_rules(old_payload, old_path)
     old_names = set(old_rules)
     old_inputs = set(_module_inputs(old_payload, old_path))
     old_id = _anchor(old_path)
     # Names the target may consume, for program bindings: every word of the
     # target that is not one of its own rules (an over-approximation).
-    old_free = {token.decode("ascii") for token in _RAW_WORD.findall(raw)} - old_names
+    old_words = {token.decode("ascii") for token in _RAW_WORD.findall(raw)}
+    for text in walk_strings(old_payload):
+        old_words.update(_WORD.findall(text))
+    old_free = old_words - old_names
 
     scan, decoded = _scan_modules(repo, old_path)
     if scan.unreadable:
@@ -750,22 +961,17 @@ def _build(repo: Path, old_path: str, target: str) -> ImporterInterface:
             producers.setdefault(name, set()).add(path)
     target_matcher = _NameMatcher(old_names)
     tree_matcher = _NameMatcher(set(producers))
-    inferred_edges: dict[str, set[str]] = {}
+    uses: dict[str, set[str]] = {}
     for path, (module_raw, payload) in decoded.items():
-        used = tree_matcher.found(module_raw, payload)
+        uses[path] = tree_matcher.found(module_raw, payload)
         scan.mentions[path] = (
             set() if path == old_path else target_matcher.found(module_raw, payload)
         )
-        inferred_edges[path] = import_edges[path] | {
-            producer
-            for name in used
-            for producer in producers[name]
-            if producer != path
-        }
     del decoded
 
     reaching = _reaching(_reverse(import_edges), old_path)
-    composer_reaching = _reaching(_reverse(inferred_edges), old_path)
+    composer = _ComposerGraph(import_edges, uses, producers)
+    composer_reaching = composer.reaching(old_path)
 
     program_reads: dict[str, set[str]] = {}
     program_binds: dict[str, set[str]] = {}
@@ -773,7 +979,7 @@ def _build(repo: Path, old_path: str, target: str) -> ImporterInterface:
     programs_root = repo / "programs"
     programs_status = _lstat(programs_root)
     program_files = (
-        _yaml_files(programs_root)
+        _yaml_files(programs_root, refuse_unscanned=True)
         if programs_status is not None and stat.S_ISDIR(programs_status.st_mode)
         else []
     )
@@ -817,7 +1023,7 @@ def _build(repo: Path, old_path: str, target: str) -> ImporterInterface:
         import_edges, [(path, (path,)) for path in sorted(reaching)], member_root
     )
     program_members: dict[str, str] = {}
-    _label_closures(inferred_edges, program_roots, program_members)
+    composer.label(program_roots, program_members)
     for member, program in program_members.items():
         member_root.setdefault(member, program)
     member_root.pop(old_path, None)
@@ -972,6 +1178,8 @@ def load_removal_record(record: Mapping[str, Any], old_path: str) -> RemovalReco
 def _candidate(content: str) -> tuple[dict[str, dict[str, Any]], set[str]] | None:
     try:
         payload = yaml.load(content, Loader=_UniqueKeyLoader)  # noqa: S506
+        if expanded_size(payload) > MAX_EXPANDED_NODES:
+            return None
         rules = _module_rules(payload, "candidate")
         inputs = set(_module_inputs(payload, "candidate"))
     except (yaml.YAMLError, ReplacementCheckError, ValueError, TypeError):

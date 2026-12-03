@@ -2145,3 +2145,210 @@ def test_r4_short_suffix_jurisdiction_is_scanned(tmp_path, monkeypatch):
 )
 def test_r4_repo_prefix_follows_the_engine(name, accepted):
     assert ii.is_repo_prefix(name) is accepted
+
+
+# --- Review r5 regressions --------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _fresh_interface_cache():
+    ii._INTERFACE_CACHE.clear()
+    yield
+    ii._INTERFACE_CACHE.clear()
+
+
+def _alias_bomb(levels: int = 8, width: int = 8) -> str:
+    lines = [
+        "format: rulespec/v1",
+        "rules:",
+        "  - name: unrelated_bomb",
+        "    kind: parameter",
+        "    dtype: Money",
+        "    metadata:",
+        "      level0: &a0 [leaf]",
+    ]
+    for level in range(1, levels + 1):
+        refs = ", ".join(f"*a{level - 1}" for _ in range(width))
+        lines.append(f"      level{level}: &a{level} [{refs}]")
+    lines += [
+        "    versions:",
+        "      - effective_from: '2025-01-01'",
+        "        formula: '1'",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def test_r5_alias_bomb_module_is_scanned_in_linear_work(tmp_path, monkeypatch):
+    bomb = _alias_bomb()
+    assert len(bomb.encode()) < 700
+    repo = _tree(tmp_path)
+    _write(repo, "us-zz/policies/bomb.yaml", bomb)
+    visited: list[int] = []
+    original = ii.walk_strings
+
+    def counting(value):
+        found = original(value)
+        visited.append(len(found))
+        return found
+
+    monkeypatch.setattr(ii, "walk_strings", counting)
+    interface = build_importer_interface(repo, OLD)
+    assert interface.unavailable is None
+    assert {item.name for item in interface.names} == {"base_amount", "extra_amount"}
+    # 8**8 = 16,777,216 leaves when expanded; the walk sees each node once.
+    assert max(visited) < 200
+
+
+def test_r5_alias_bomb_in_the_target_is_unavailable(tmp_path):
+    repo = _tree(tmp_path)
+    _write(repo, "us/policies/agency/bomb.yaml", _alias_bomb())
+    interface = build_importer_interface(repo, "us/policies/agency/bomb.yaml")
+    assert interface.unavailable is not None
+    assert "aliases" in interface.unavailable
+
+
+def test_r5_alias_bomb_candidate_gets_no_finding_here(tmp_path):
+    interface = build_importer_interface(_tree(tmp_path), OLD)
+    assert find_importer_interface_issues(_alias_bomb(), interface) == []
+
+
+def test_r5_expanded_size_is_bounded_and_memoised():
+    import yaml as _yaml
+
+    payload = _yaml.safe_load(_alias_bomb())
+    assert ii.expanded_size(payload) > ii.MAX_EXPANDED_NODES
+    assert ii.expanded_size({"a": [1, 2]}) == 5  # mapping, key, list, 2 items
+    cyclic: list = []
+    cyclic.append(cyclic)
+    assert ii.expanded_size(cyclic) > ii.MAX_EXPANDED_NODES
+
+
+def _one_name_graph_steps(size: int) -> int:
+    paths = [f"us/m/m{index:05d}.yaml" for index in range(size)]
+    imports = {path: set() for path in paths}
+    uses = {path: {"income"} for path in paths}
+    producers = {"income": set(paths)}
+    graph = ii._ComposerGraph(imports, uses, producers)
+    reached = graph.reaching(paths[0])
+    assert len(reached) == size
+    labels: dict[str, str] = {}
+    graph.label([(path, (path,)) for path in paths], labels)
+    assert len(labels) == size
+    return graph.steps
+
+
+def test_r5_composer_graph_is_linear_when_every_module_defines_one_name():
+    small, large = _one_name_graph_steps(1_000), _one_name_graph_steps(4_000)
+    assert large <= 5 * small
+    assert large < 4_000 * 4_000 // 100
+
+
+def test_r5_composer_graph_on_files_stays_small(tmp_path):
+    repo = _bare_tree(tmp_path)
+    for index in range(300):
+        _write(
+            repo,
+            f"us/many/m{index:03d}.yaml",
+            "format: rulespec/v1\nrules:\n  - name: income\n    kind: parameter\n"
+            "    dtype: Money\n    versions:\n      - effective_from: '2025-01-01'\n"
+            "        formula: '1'\n",
+        )
+    interface = build_importer_interface(repo, OLD)
+    assert interface.unavailable is None
+
+
+def test_r5_one_scan_per_base_snapshot(tmp_path, monkeypatch):
+    repo = _tree(tmp_path)
+    calls: list[str] = []
+    original = ii._build
+
+    def counting(*args, **kwargs):
+        calls.append(args[1])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(ii, "_build", counting)
+    relative = Path("policies/agency/table.yaml")
+    first = _existing_target_importer_interface(repo / "us", relative)
+    for _ in range(5):
+        assert _existing_target_importer_interface(repo / "us", relative) == first
+    assert calls == [OLD]
+    # A change to any scanned file is a new snapshot.
+    reader = repo / "us/regulations/direct.yaml"
+    reader.write_text(reader.read_text() + "# changed\n")
+    _existing_target_importer_interface(repo / "us", relative)
+    assert calls == [OLD, OLD]
+
+
+def test_r5_repeated_evaluations_scan_once(tmp_path, monkeypatch):
+    calls: list[str] = []
+    original = ii._build
+
+    def counting(*args, **kwargs):
+        calls.append(args[1])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(ii, "_build", counting)
+    repo = _tree(tmp_path / "repos")
+    candidate = _write(tmp_path / "gen", "policies/agency/table.yaml", _renamed_base())
+
+    def spy(**_kwargs):
+        raise _StopAtPipeline
+
+    monkeypatch.setattr(evals, "_eval_validator_pipeline", spy)
+    monkeypatch.setattr(evals, "_eval_execution_git_origin", lambda **_k: None)
+    for round_index in range(4):
+        candidate.write_text(_renamed_base() + f"# repair {round_index}\n")
+        with pytest.raises(_StopAtPipeline):
+            evals._evaluate_artifact_in_scope(
+                rulespec_file=candidate,
+                policy_repo_root=repo / "us",
+                axiom_rules_path=tmp_path / "engine",
+                source_text="Synthetic.",
+                local_corpus_release=None,
+            )
+    assert calls == [OLD]
+
+
+def test_r5_cache_is_bounded():
+    assert ii.MAX_CACHED_INTERFACES >= 1
+
+
+@pytest.mark.parametrize("kind", ["yml", "symlink"])
+def test_r5_unscanned_program_file_is_unavailable(tmp_path, monkeypatch, kind):
+    repo = _base_tree(tmp_path)
+    spec = "program: us/snap\nperiod: '2025'\nscope: {federal: [policies/base]}\n"
+    spec += "outputs: [seed_flag]\n"
+    if kind == "yml":
+        _write(repo, "programs/us/p.yml", spec)
+    else:
+        real = _write(tmp_path / "elsewhere", "p.yaml", spec)
+        (repo / "programs/us").mkdir(parents=True)
+        (repo / "programs/us/p.yaml").symlink_to(real)
+    interface = build_importer_interface(repo, "us/policies/base.yaml")
+    assert interface.unavailable is not None
+    assert _refuse(
+        monkeypatch, interface, GATE_TARGET.replace("seed_flag", "renamed")
+    ) == [("importer-interface/unavailable", None)]
+
+
+def test_r5_escaped_input_spelling_is_found_for_program_bindings(tmp_path):
+    target = (
+        'format: rulespec/v1\ninputs:\n  - name: "filled_\\u0066lag"\n'
+        "    dtype: Judgment\n    entity: Household\n    period: Month\n"
+        "rules:\n  - name: amount\n    kind: derived\n    entity: Household\n"
+        "    dtype: Money\n    period: Month\n    versions:\n"
+        "      - effective_from: '2025-01-01'\n"
+        '        formula: "if filled_\\u0066lag: 1 else: 0"\n'
+    )
+    repo = tmp_path / "rulespec-us"
+    _write(repo, "us/policies/target.yaml", target)
+    _write(
+        repo,
+        "programs/us/p.yaml",
+        "program: us/p\nperiod: '2025'\nscope: {federal: [policies/target]}\n"
+        "outputs: [amount]\ntransformations:\n- {pattern: all_of, name: filled_flag, "
+        "conditions: [x], entity: Household, period: Month, "
+        "effective_from: '2025-01-01'}\n",
+    )
+    interface = build_importer_interface(repo, "us/policies/target.yaml")
+    assert [item.name for item in interface.bound] == ["filled_flag"]

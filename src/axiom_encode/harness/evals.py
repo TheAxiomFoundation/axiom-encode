@@ -210,7 +210,7 @@ from .importer_interface import (
 )
 from .importer_interface import (
     ImporterInterface,
-    build_importer_interface,
+    cached_importer_interface,
     importer_interface_mode,
     load_removal_record,
     render_importer_interface_text,
@@ -10366,7 +10366,9 @@ def _existing_target_importer_interface(
     # The builder looks the target up strictly: an absent target gives an
     # empty interface, a lookup that fails for another reason (for example
     # a directory without list permission) gives an unavailable one.
-    interface = build_importer_interface(
+    # Cached per base snapshot: the workspace and every evaluation and
+    # repair of one target against one base share one scan.
+    interface = cached_importer_interface(
         root.parent, f"{root.name}/{Path(relative_target).as_posix()}"
     )
     return None if interface.empty else interface
