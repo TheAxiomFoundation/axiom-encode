@@ -20095,6 +20095,385 @@ def _us_manual_page_role_spans(
     )
 
 
+# ---------------------------------------------------------------------------
+# US locator shapes that the numeric tokenizer reads as values.
+#
+# A shape releases a number only when the text around it proves that the
+# number identifies a provision, a form or a page section. Each shape is a
+# positive grammar plus that role evidence, and it blanks only the digits of
+# the number it names. A number outside these shapes keeps its demand, and so
+# does every other occurrence of the same value (typed recall demands a value
+# while one unmasked occurrence remains; the occurrence count is positional).
+# Digits are ASCII digits; a Unicode digit next to a shape breaks the shape.
+#
+# Every shape also passes one guard, `_us_locator_is_bound`: no currency,
+# sign, arithmetic operator, Unicode minus or dash before the shape across
+# white space; no `%`, `per cent` or unit word after the number across white
+# space and line breaks; and the shape is not part of a longer numeric
+# expression (a touching digit, a decimal or digit group, or a dash, slash or
+# operator before another digit).
+#
+# 1. Manual section heading (US manual): `<N> <Title> <PROG> Manual
+#    <M>/<D>/<Y>` (`2730 Rented Cars ABC Manual 03/01/05`) that opens the text,
+#    a line or a sentence, when the same page names N with the same title as
+#    one of its own outline entries: a PDF bookmark token `<n>B<N> <Title>` or
+#    an entry of the page's section running header (shape 2). The title has no
+#    digit and no quantity or unit word.
+# 2. Section running header (US manual): the first line of the text is
+#    `<CAPITAL WORDS> MANUAL – SECTION <S>` and then only entries
+#    `[<n>B]<N> <Title>` (titles without digits or quantity or unit words).
+#    Every entry must be in the section's own family (as many digits as S, and
+#    S's digits before its trailing zeros: `SECTION 16000` owns `16400`, not
+#    `17100`); otherwise the header releases nothing.
+# 3. Form, memo or rule identifier (US): `<Ref> <ID>-<N>`, where Ref is one of
+#    `Form`, `Forms`, `Memo`, `Rule`, `Report`, `Worksheet`, `Schedule` and ID
+#    is one to six capital letters and digits with at least one capital letter
+#    (`Memo Q12-33`, `Rule 12B-3.456`); or `<Series>-<N>` for a federal or
+#    state form series that the saved US units cite (`FNS`, `DSS`, `DHS`,
+#    `SSA`). No white space around the hyphen.
+# 4. Alabama code edition (us-al only): `1975` in `Code of Ala. 1975 , §` (or
+#    `Alabama`) on a `Statutory Authority:` line, inside a parenthesis that
+#    opens directly before `Code`, or after `see`, `under`, `pursuant to`,
+#    `per` or `in accordance with`.
+# 5. Arkansas Code of Rules title (us-ar only): `<T>` in a rule heading that
+#    opens a line, `<T> CAR § <nnn>-<nnn>. <Capitalized heading>`.
+# 6. Tennessee rule number (us-tn regulations only): the whole identifier
+#    `<chapter>-.<nn>` when the chapter is the unit's own chapter
+#    (`us-tn/regulation/1240-01/04/...` owns `1240-01-04-.nn`).
+# 7. Own-section subdivision path (sectioned US manual page): `<N>` in
+#    `<cue> section <S>.<ss>, <X>, <N>.` before a capital letter or the end,
+#    where the cue is `in`, `see`, `under`, `pursuant to`, `per` or `in
+#    accordance with`, S is the page path's own section and X is one capital
+#    letter.
+# ---------------------------------------------------------------------------
+_US_LOCATOR_WINDOW = 64
+_US_LOCATOR_BINDING_SIGNS = frozenset("$¢£¥€₹₩+=×÷*/<>≤≥±~≈#")
+_US_LOCATOR_UNIT_AFTER = re.compile(
+    rf"(?:%|(?i:per[ \t\u00a0]++cent)\b|-?{_RECALL_UNIT_WORD}\b"
+    rf"|{_US_MANUAL_QUANTITY_WORD})"
+)
+_US_LOCATOR_QUANTITY_WORD = re.compile(
+    rf"(?<![A-Za-z])(?:{_RECALL_UNIT_WORD}|{_US_MANUAL_QUANTITY_WORD}|"
+    r"(?i:per|each|maximum|minimum|limit|amount))(?![A-Za-z])|[$%]"
+)
+
+
+def _us_locator_binding_character(character: str) -> bool:
+    """A currency sign, a sign or operator, or a dash (any Unicode form)."""
+
+    return character in _US_LOCATOR_BINDING_SIGNS or unicodedata.category(
+        character
+    ) in {"Sc", "Sm", "Pd"}
+
+
+def _us_locator_is_bound(text: str, start: int, end: int) -> bool:
+    """Whether the shape `text[start:end]` (ending in its number) is a value.
+
+    Before the shape: a touching digit or decimal point, or a currency sign,
+    sign, operator or dash across white space. After the number: a touching
+    digit, a decimal or digit group, a dash, slash or operator before a digit,
+    or `%`, `per cent` or a unit word across white space and line breaks.
+    Inspection is bounded; no prefix of the text is copied. It fails closed:
+    white space that fills the whole window on either side keeps the number.
+    """
+
+    if start > 0 and (text[start - 1].isdigit() or text[start - 1] in ".,"):
+        return True
+    index = start - 1
+    lowest = max(0, start - _US_LOCATOR_WINDOW)
+    while index >= lowest and text[index].isspace():
+        index -= 1
+    if index >= 0 and (index < lowest or _us_locator_binding_character(text[index])):
+        return True
+    if end < len(text):
+        after = text[end]
+        if after.isdigit():
+            return True
+        if (
+            (after in ".,/" or _us_locator_binding_character(after))
+            and end + 1 < len(text)
+            and text[end + 1].isdigit()
+        ):
+            return True
+    after_end = end
+    highest = min(len(text), end + _US_LOCATOR_WINDOW)
+    while after_end < highest and text[after_end].isspace():
+        after_end += 1
+    if after_end == highest and highest < len(text) and text[highest].isspace():
+        return True
+    return _US_LOCATOR_UNIT_AFTER.match(text, after_end) is not None
+
+
+def _us_locator_opens_line_or_sentence(text: str, start: int) -> bool:
+    """Whether `start` opens the text, a line or a sentence (bounded)."""
+
+    lowest = max(0, start - _US_LOCATOR_WINDOW)
+    window = text[lowest:start].rstrip(" \t")
+    if not window:
+        return lowest == 0
+    if window[-1] in "\n\r":
+        return True
+    if len(window) == start - lowest:
+        return False
+    return bool(
+        _US_MANUAL_SENTENCE_END_BEFORE.search(window[-3:])
+        and not _US_MANUAL_ABBREVIATION_BEFORE.search(window[-12:])
+    )
+
+
+_US_LOCATOR_LINE_WINDOW = 256
+
+
+def _us_locator_line_start(text: str, start: int) -> int | None:
+    """The start of the line of `start`, found within a bounded window.
+
+    None when no line break or text start lies within the window.
+    """
+
+    lowest = max(0, start - _US_LOCATOR_LINE_WINDOW)
+    found = max(text.rfind("\n", lowest, start), text.rfind("\r", lowest, start))
+    if found >= 0:
+        return found + 1
+    return 0 if lowest == 0 else None
+
+
+def _us_locator_opens_line(text: str, start: int) -> bool:
+    """Whether only blanks stand between a line start and `start` (bounded)."""
+
+    index = start - 1
+    lowest = max(0, start - _US_LOCATOR_WINDOW)
+    while index >= lowest and text[index] in " \t":
+        index -= 1
+    if index < 0:
+        return True
+    return index >= lowest and text[index] in "\n\r"
+
+
+_US_LOCATOR_TITLE = r"[A-Z][A-Za-z'’&/(),-]*(?:[ \t]+[A-Za-z&(][A-Za-z'’&/(),-]*){0,14}"
+_US_MANUAL_SECTION_HEADING = re.compile(
+    r"(?P<number>[1-9][0-9]{2,4}(?:\.[0-9]{1,2})?)"
+    rf"[ \t]+(?P<title>{_US_LOCATOR_TITLE})"
+    r"\s+[A-Z]{2,6}[ \t]+Manual[ \t]+"
+    r"(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12][0-9]|3[01])/(?:(?:19|20)[0-9]{2}|[0-9]{2})"
+    r"(?![\w/])"
+)
+_US_MANUAL_BOOKMARK_ENTRY = re.compile(
+    r"(?<![\w.,])[1-9][0-9]{0,2}B(?P<number>[1-9][0-9]{3,4})"
+    r"[ \t]+(?P<title>[A-Z][A-Za-z'’&/(),-]*(?:[ \t]+[A-Za-z&(][A-Za-z'’&/(),-]*)*)"
+)
+_US_MANUAL_SECTION_RUNNING_HEADER = re.compile(
+    r"[ \t]*+[A-Z][A-Z]+(?:[ \t]++[A-Z][A-Z]+)*[ \t]++MANUAL[ \t]++[–—-][ \t]++"
+    r"SECTION[ \t]++(?P<section>[1-9][0-9]{3,4})"
+    r"(?P<entries>(?:[ \t]++(?:[1-9][0-9]{0,2}B)?+[1-9][0-9]{3,4}+"
+    r"(?:[ \t]++[A-Za-z&(][A-Za-z'’&/(),-]*+)++)++)[ \t]*+(?:\r?\n|\Z)"
+)
+_US_MANUAL_SECTION_HEADER_ENTRY = re.compile(
+    r"(?<=[ \t])(?:[1-9][0-9]{0,2}B)?(?P<number>[1-9][0-9]{3,4})"
+    r"(?P<title>(?:[ \t]+[A-Za-z&(][A-Za-z'’&/(),-]*)+?)"
+    r"(?=[ \t]+(?:[1-9][0-9]{0,2}B)?[1-9][0-9]{3,4}[ \t]|[ \t]*\Z)"
+)
+_US_FORM_IDENTIFIER = re.compile(
+    r"(?<![A-Za-z])(?:Forms?|Memo|Rule|Report|Worksheet|Schedule)[ \t]+"
+    r"(?P<token>(?=[0-9]*[A-Z])[A-Z0-9]{1,6})-(?P<number>[0-9]{1,6}(?:\.[0-9]{1,4})?)"
+    r"(?![A-Za-z0-9])"
+    r"|(?<![\w.,/‐-―−-])(?P<series>(?:FNS|DSS|DHS|SSA))-"
+    r"(?P<series_number>[0-9]{1,6})(?![A-Za-z0-9])"
+)
+_US_ALABAMA_CODE_EDITION = re.compile(
+    r"(?<![\w])(?P<lead>\(?)Code[ \t]+of[ \t]+Ala(?:\.|bama)[ \t]+(?P<number>1975)"
+    r"(?=[ \t]*+,?+[ \t]*+§)"
+)
+_US_LOCATOR_REFERENCE_CUE = re.compile(
+    r"(?:(?<![A-Za-z])(?:[Ss]ee|[Uu]nder|[Pp]ursuant[ \t]+to|[Pp]er|"
+    r"[Ii]n[ \t]+accordance[ \t]+with)[ \t]+)\Z"
+)
+_US_ALABAMA_AUTHORITY_LINE = re.compile(r"[ \t]*+Statutory[ \t]++Authority[ \t]*+:")
+_US_ARKANSAS_RULE_HEADING = re.compile(
+    r"(?P<number>[1-9][0-9]{0,2})[ \t]++CAR[ \t]*+§[ \t]*+[0-9]{3}-[0-9]{3}\.[ \t]++[A-Z]"
+)
+_US_TENNESSEE_RULE_NUMBER = re.compile(
+    r"(?<![\w.])(?P<number>(?P<chapter>[0-9]{4}-[0-9]{2}-[0-9]{2})-\.[0-9]{2})"
+)
+_US_TENNESSEE_REGULATION_PATH = re.compile(
+    r"us-tn/regulation/(?P<chapter>[0-9]{4}-[0-9]{2})/(?P<part>[0-9]{2})/"
+)
+_US_OWN_SECTION_PATH_ITEM = re.compile(
+    r"(?<![A-Za-z])(?:in|[Ss]ee|[Uu]nder|[Pp]ursuant[ \t]+to|[Pp]er|"
+    r"[Ii]n[ \t]+accordance[ \t]+with)[ \t]+[Ss]ection[ \t]+"
+    r"(?P<section>[0-9]{3,4})\.[0-9]{2},[ \t]*[A-Z],[ \t]*"
+    r"(?P<number>[1-9][0-9]?)(?=\.(?:[ \t]++[A-Z]|\s*+\Z))"
+)
+
+
+def _us_section_header_family(section: str, number: str) -> bool:
+    """Whether `number` is in the family of the running header's section."""
+
+    stem = section.rstrip("0")
+    return len(number) == len(section) and number.startswith(stem)
+
+
+def _us_locator_title_is_name(title: str) -> bool:
+    """A title without a quantity, unit, currency or percent word."""
+
+    return _US_LOCATOR_QUANTITY_WORD.search(title) is None
+
+
+def _us_manual_running_header_entries(text: str) -> tuple[re.Match[str], ...]:
+    """Entries of the page's own section running header, or none.
+
+    Every entry must be in the section's family and have a name title.
+    """
+
+    header = _US_MANUAL_SECTION_RUNNING_HEADER.match(text)
+    if header is None:
+        return ()
+    entries_text = header["entries"].rstrip()
+    entries = tuple(_US_MANUAL_SECTION_HEADER_ENTRY.finditer(entries_text))
+    covered = (
+        "".join(entries_text[entry.start() : entry.end()] for entry in entries)
+        .replace(" ", "")
+        .replace("\t", "")
+    )
+    if (
+        not entries
+        or covered != entries_text.replace(" ", "").replace("\t", "")
+        or not all(
+            _us_section_header_family(header["section"], entry["number"])
+            and _us_locator_title_is_name(entry["title"])
+            for entry in entries
+        )
+    ):
+        return ()
+    return entries
+
+
+def _us_locator_title_words(title: str, *, truncated: bool) -> tuple[str, ...]:
+    words = tuple(title.split())
+    return words[:-1] if truncated and len(words) > 1 else words
+
+
+def _us_manual_section_heading_spans(text: str) -> list[tuple[int, int]]:
+    """Heading numbers that the page also names as its own outline entries."""
+
+    # Indexed once: each heading then looks up its own title prefixes (at
+    # most fifteen), never a list of every outline entry.
+    outline: set[tuple[str, tuple[str, ...]]] = set()
+    text_end = len(text.rstrip())
+    for bookmark in _US_MANUAL_BOOKMARK_ENTRY.finditer(text):
+        known = _us_locator_title_words(
+            bookmark["title"], truncated=bookmark.end() == text_end
+        )
+        if known:
+            outline.add((bookmark["number"], known))
+    for entry in _us_manual_running_header_entries(text):
+        outline.add((entry["number"], tuple(entry["title"].split())))
+    spans = []
+    for heading in _US_MANUAL_SECTION_HEADING.finditer(text):
+        title = tuple(heading["title"].split())
+        if (
+            not any(
+                (heading["number"], title[:length]) in outline
+                for length in range(1, len(title) + 1)
+            )
+            or not _us_locator_title_is_name(heading["title"])
+            or not _us_locator_opens_line_or_sentence(text, heading.start())
+            or _us_locator_is_bound(text, heading.start(), heading.end("number"))
+        ):
+            continue
+        spans.append(heading.span("number"))
+    return spans
+
+
+def _us_numeric_locator_shape_spans(
+    text: str, *, corpus_citation_path: str
+) -> dict[str, tuple[tuple[int, int], ...]]:
+    """The digit spans of each recognized locator shape, by shape name."""
+
+    if not _US_CORPUS_CITATION_PATH.match(corpus_citation_path):
+        return {}
+    shapes: dict[str, list[tuple[int, int]]] = {}
+    identifiers = []
+    for match in _US_FORM_IDENTIFIER.finditer(text):
+        name = "number" if match["number"] is not None else "series_number"
+        start = match.start("token") if match["token"] is not None else match.start()
+        if not _us_locator_is_bound(text, start, match.end(name)):
+            identifiers.append(match.span(name))
+    shapes["form-identifier"] = identifiers
+    if corpus_citation_path.startswith("us-al/"):
+        shapes["alabama-code-edition"] = [
+            match.span("number")
+            for match in _US_ALABAMA_CODE_EDITION.finditer(text)
+            if not _us_locator_is_bound(text, match.start("number"), match.end())
+            and (
+                match["lead"]
+                or (
+                    (line_start := _us_locator_line_start(text, match.start()))
+                    is not None
+                    and _US_ALABAMA_AUTHORITY_LINE.match(text, line_start)
+                )
+                or _US_LOCATOR_REFERENCE_CUE.search(
+                    text, max(0, match.start() - _US_LOCATOR_WINDOW), match.start()
+                )
+            )
+        ]
+    if corpus_citation_path.startswith("us-ar/"):
+        shapes["arkansas-code-of-rules-title"] = [
+            match.span("number")
+            for match in _US_ARKANSAS_RULE_HEADING.finditer(text)
+            if _us_locator_opens_line(text, match.start())
+            and not _us_locator_is_bound(text, match.start(), match.end("number"))
+        ]
+    tennessee = _US_TENNESSEE_REGULATION_PATH.match(corpus_citation_path)
+    if tennessee is not None:
+        own = f"{tennessee['chapter']}-{tennessee['part']}"
+        shapes["tennessee-rule-number"] = [
+            match.span("number")
+            for match in _US_TENNESSEE_RULE_NUMBER.finditer(text)
+            if match["chapter"] == own
+            and not _us_locator_is_bound(text, match.start(), match.end())
+        ]
+    section_page = _us_manual_section_page(corpus_citation_path)
+    if section_page is not None:
+        shapes["own-section-path-item"] = [
+            match.span("number")
+            for match in _US_OWN_SECTION_PATH_ITEM.finditer(text)
+            if match["section"] == section_page[0]
+            and not _us_locator_is_bound(text, match.start("number"), match.end())
+        ]
+    if _is_us_manual_citation_path(corpus_citation_path):
+        shapes["manual-section-heading"] = _us_manual_section_heading_spans(text)
+        entries = _us_manual_running_header_entries(text)
+        offset = 0
+        if entries:
+            header = _US_MANUAL_SECTION_RUNNING_HEADER.match(text)
+            assert header is not None
+            offset = header.start("entries")
+        shapes["section-running-header"] = [
+            (offset + entry.start("number"), offset + entry.end("number"))
+            for entry in entries
+            if not _us_locator_is_bound(
+                text, offset + entry.start("number"), offset + entry.end("number")
+            )
+        ]
+    return {name: tuple(spans) for name, spans in shapes.items() if spans}
+
+
+def _us_numeric_locator_spans(
+    text: str, *, corpus_citation_path: str
+) -> tuple[tuple[int, int], ...]:
+    """The digits of every recognized locator shape (see the rules above)."""
+
+    return tuple(
+        (index, index + 1)
+        for spans in _us_numeric_locator_shape_spans(
+            text, corpus_citation_path=corpus_citation_path
+        ).values()
+        for start, end in spans
+        for index in range(start, end)
+        if text[index].isdigit()
+    )
+
+
 def _corroborated_form_output_label_spans(
     source_text: str,
 ) -> tuple[tuple[int, int], ...]:
@@ -20649,6 +21028,12 @@ def authoritative_numeric_recall_text(
     source_text = mask(
         source_text,
         _us_manual_page_role_spans(
+            source_text, corpus_citation_path=corpus_citation_path
+        ),
+    )
+    source_text = mask(
+        source_text,
+        _us_numeric_locator_spans(
             source_text, corpus_citation_path=corpus_citation_path
         ),
     )

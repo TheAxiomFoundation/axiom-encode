@@ -163,6 +163,7 @@ from axiom_encode.toolchain import (
 )
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
+from ..replacement_check import _load_yaml as load_replacement_record_yaml
 from .amendment_timing import amendment_timing_issues
 from .context_budget import (
     CONTEXT_INTERFACE_KIND,
@@ -200,6 +201,22 @@ from .eval_prompt_surface import (
     render_date_silent_start_guidance,
     render_single_amount_row_guidance,
     render_uk_legislation_guidance,
+)
+from .importer_interface import (
+    CONTEXT_FILE_NAME as IMPORTER_INTERFACE_FILE_NAME,
+)
+from .importer_interface import (
+    MODE_OFF as IMPORTER_INTERFACE_MODE_OFF,
+)
+from .importer_interface import (
+    ImporterInterface,
+    cached_importer_interface,
+    importer_interface_mode,
+    load_removal_record,
+    render_importer_interface_text,
+)
+from .importer_interface import (
+    RemovalRecord as ImporterInterfaceRemovalRecord,
 )
 from .observability import emit_eval_result, extract_reasoning_output_tokens
 from .policyengine_runtime import (
@@ -1049,6 +1066,10 @@ class EvalArtifactMetrics:
     # the whole message. They never decide ``ci_pass`` and are never in
     # ``ci_issues``; the reviewer sees them as warnings to examine.
     advisory_issues: list[dict[str, object]] = field(default_factory=list)
+    # Findings of the importer-interface check (``importer_interface.py``)
+    # in "report" mode: recorded only; they never decide ``ci_pass`` and are
+    # not shown to the reviewer or the model.
+    importer_interface_report: list[dict[str, object]] = field(default_factory=list)
     # ``validation-issue/v2`` records of the stating-text checks in "report"
     # mode (``harness/source_statement_checks.py``). Recorded only: they
     # never decide ``ci_pass``, are never in ``ci_issues`` and are not shown
@@ -1258,6 +1279,10 @@ class EvalWorkspace:
     # (workspace path, characters, role); see
     # `_eval_workspace_input_accounting`.
     input_accounting: tuple[tuple[str, int, str], ...] = ()
+    # `importer-interface.txt`: the names that readers on the base tree use
+    # from the existing target (`importer_interface.py`); None when the unit
+    # replaces no module that other modules read.
+    importer_interface_text: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1504,6 +1529,8 @@ class EvalResult:
                 data["metrics"].pop("manual_outcome_exception_advice", None)
             if not self.metrics.advisory_issues:
                 data["metrics"].pop("advisory_issues", None)
+            if not self.metrics.importer_interface_report:
+                data["metrics"].pop("importer_interface_report", None)
             if not self.metrics.source_statement_report:
                 data["metrics"].pop("source_statement_report", None)
             if not self.metrics.source_statement_report_truncated:
@@ -5646,6 +5673,9 @@ _REVIEWER_DEPENDENT_METRIC_FIELDS = (
 # resume. The persisted advice stays in the row as recorded.
 _ADVISORY_METRIC_FIELDS = (
     "manual_outcome_exception_advice",
+    # Computed from the base tree at evaluation time, which can move between
+    # a persisted row and its revalidation; it never decides a verdict.
+    "importer_interface_report",
     "source_statement_report",
     "source_statement_report_truncated",
 )
@@ -6577,6 +6607,9 @@ def _eval_result_from_payload(
                 metrics_payload.get("manual_outcome_exception_advice") or []
             ),
             advisory_issues=list(metrics_payload.get("advisory_issues") or []),
+            importer_interface_report=list(
+                metrics_payload.get("importer_interface_report") or []
+            ),
             source_statement_report=list(
                 metrics_payload.get("source_statement_report") or []
             ),
@@ -7555,6 +7588,19 @@ def prepare_eval_workspace(
     workspace_inputs.extend(
         (item.workspace_path, "required") for item in review_findings_files
     )
+    importer_interface_text: str | None = None
+    if target_rel is not None and any(
+        item.kind == "existing_target" for item in context_files
+    ):
+        interface = _existing_target_importer_interface(context_corpus_root, target_rel)
+        importer_interface_text = (
+            render_importer_interface_text(interface) if interface else ""
+        ) or None
+    if importer_interface_text is not None:
+        (workspace_root / IMPORTER_INTERFACE_FILE_NAME).write_text(
+            importer_interface_text
+        )
+        workspace_inputs.append((IMPORTER_INTERFACE_FILE_NAME, "required"))
 
     def manifest_text(
         manifest_context: list[EvalContextFile],
@@ -7594,6 +7640,8 @@ def prepare_eval_workspace(
             }
         if review_contract is not None:
             manifest_payload["review_contract"] = dict(review_contract)
+        if importer_interface_text is not None:
+            manifest_payload["importer_interface_file"] = IMPORTER_INTERFACE_FILE_NAME
         if rendered_context.dropped_amendment_documents:
             manifest_payload["dropped_amendment_documents"] = list(
                 rendered_context.dropped_amendment_documents
@@ -7644,6 +7692,7 @@ def prepare_eval_workspace(
         source_metadata=source_metadata,
         provision_metadata_file=provision_metadata_file,
         provision_metadata_text=provision_metadata_text or None,
+        importer_interface_text=importer_interface_text,
         amendment_documents=rendered_context.amendment_documents,
         dropped_amendment_documents=rendered_context.dropped_amendment_documents,
         context_files=context_files,
@@ -10126,6 +10175,7 @@ def evaluate_artifact(
     replacement_overlay_scope: bool = False,
     axiom_compose_path: Path | None = None,
     axiom_rules_engine_ref: str | None = None,
+    importer_interface_record_path: Path | None = None,
 ) -> EvalArtifactMetrics:
     """Evaluate an artifact inside one exact named corpus release."""
 
@@ -10166,6 +10216,11 @@ def evaluate_artifact(
             amendment_documents=amendment_documents,
             legacy_replacement=legacy_replacement,
             replacement_overlay_scope=replacement_overlay_scope,
+            **(
+                {"importer_interface_record_path": importer_interface_record_path}
+                if importer_interface_record_path is not None
+                else {}
+            ),
         )
 
 
@@ -10313,6 +10368,85 @@ def _eval_existing_target_oracle_contract(
     )
 
 
+def _existing_target_importer_interface(
+    policy_root: Path, relative_target: Path
+) -> ImporterInterface | None:
+    """The importer interface of ``<jurisdiction>/<relative_target>``.
+
+    ``policy_root`` is the jurisdiction directory of a RuleSpec checkout; the
+    readers are scanned in the whole checkout (its parent). None when the
+    mode is ``off``, when the target is not a regular file, or when no reader
+    uses it.
+    """
+
+    if importer_interface_mode() == IMPORTER_INTERFACE_MODE_OFF:
+        return None
+    root = Path(policy_root).resolve()
+    # The builder looks the target up strictly: an absent target gives an
+    # empty interface, a lookup that fails for another reason (for example
+    # a directory without list permission) gives an unavailable one.
+    # Cached per base snapshot: the workspace and every evaluation and
+    # repair of one target against one base share one scan.
+    interface = cached_importer_interface(
+        root.parent, f"{root.name}/{Path(relative_target).as_posix()}"
+    )
+    return None if interface.empty else interface
+
+
+def _eval_existing_target_importer_interface(
+    rulespec_file: Path,
+    policy_repo_root: Path,
+) -> ImporterInterface | None:
+    """Bind the existing canonical target's importer interface, when any."""
+
+    relative_target = _relative_rulespec_source_path(rulespec_file)
+    if relative_target is None:
+        return None
+    return _existing_target_importer_interface(policy_repo_root, relative_target)
+
+
+def _eval_importer_interface_record(
+    record_path: Path | None,
+    interface: ImporterInterface | None,
+    *,
+    rulespec_file: Path,
+    policy_repo_root: Path,
+) -> tuple[ImporterInterfaceRemovalRecord | None, str | None]:
+    """Load the harness's reviewed removal record: ``(record, error)``.
+
+    The record is a ``replacement-behavior-change/v1`` file that the harness
+    supplies; it must not live in the RuleSpec checkout or next to the
+    candidate, where an encode can write. This never raises: a record that
+    cannot be used (wrong place, malformed, another module, or no importer
+    interface to apply it to) gives ``(None, reason)``. The check then
+    reports the reason in "report" mode and refuses in "refuse" mode, and the
+    record waives nothing. In "off" mode the record is not read.
+    """
+
+    if record_path is None or importer_interface_mode() == IMPORTER_INTERFACE_MODE_OFF:
+        return None, None
+    try:
+        path = Path(record_path).resolve()
+        for owned_by_encode in (
+            Path(policy_repo_root).resolve().parent,
+            Path(rulespec_file).resolve().parent,
+        ):
+            if path.is_relative_to(owned_by_encode):
+                return None, (
+                    "the record must be harness-owned, not inside the RuleSpec "
+                    "checkout or the candidate's directory"
+                )
+        if interface is None or interface.unavailable is not None:
+            return None, "the target has no importer interface to apply it to"
+        payload = load_replacement_record_yaml(path, "removal record")
+        return load_removal_record(payload, interface.path), None
+    except Exception as exc:  # noqa: BLE001 - record handling never raises here
+        # Any failure is a reason: reported in "report" mode, a blocking
+        # finding in "refuse" mode, never an exception out of evaluation.
+        reason = str(exc) or type(exc).__name__
+        return None, reason.replace(str(Path(record_path)), "<record>")[:400]
+
+
 def _eval_execution_git_origin(
     *,
     policy_repo_root: Path,
@@ -10354,6 +10488,9 @@ def _eval_validator_pipeline(
     legacy_replacement: LegacyReplacementContract | None = None,
     replacement_overlay_scope: bool = False,
     axiom_rules_engine_ref: str | None = None,
+    importer_interface: ImporterInterface | None = None,
+    importer_interface_record: ImporterInterfaceRemovalRecord | None = None,
+    importer_interface_record_error: str | None = None,
 ) -> ValidatorPipeline:
     """Build the one validation pipeline used to evaluate and to repair."""
 
@@ -10399,6 +10536,21 @@ def _eval_validator_pipeline(
             document.citation_path: document.body for document in amendment_documents
         },
         existing_target_oracle_contract=existing_target_oracle_contract,
+        **(
+            {"importer_interface": importer_interface}
+            if importer_interface is not None
+            else {}
+        ),
+        **(
+            {"importer_interface_record": importer_interface_record}
+            if importer_interface_record is not None
+            else {}
+        ),
+        **(
+            {"importer_interface_record_error": importer_interface_record_error}
+            if importer_interface_record_error is not None
+            else {}
+        ),
     )
 
 
@@ -10422,10 +10574,22 @@ def _evaluate_artifact_in_scope(
     replacement_overlay_scope: bool = False,
     axiom_compose_path: Path | None = None,
     axiom_rules_engine_ref: str | None = None,
+    importer_interface_record_path: Path | None = None,
 ) -> EvalArtifactMetrics:
     """Evaluate one RuleSpec artifact with deterministic checks plus optional oracles."""
     existing_target_oracle_contract = _eval_existing_target_oracle_contract(
         rulespec_file, policy_repo_root
+    )
+    importer_interface = _eval_existing_target_importer_interface(
+        rulespec_file, policy_repo_root
+    )
+    importer_interface_record, importer_interface_record_error = (
+        _eval_importer_interface_record(
+            importer_interface_record_path,
+            importer_interface,
+            rulespec_file=rulespec_file,
+            policy_repo_root=policy_repo_root,
+        )
     )
     execution_git_origin = _eval_execution_git_origin(
         policy_repo_root=policy_repo_root,
@@ -10461,6 +10625,9 @@ def _evaluate_artifact_in_scope(
             execution_git_origin=execution_git_origin,
             legacy_replacement=legacy_replacement,
             replacement_overlay_scope=replacement_overlay_scope,
+            importer_interface=importer_interface,
+            importer_interface_record=importer_interface_record,
+            importer_interface_record_error=importer_interface_record_error,
         )
         report_phase(PHASE_VALIDATE)
         compile_result = pipeline._run_compile_check(validation_file)
@@ -10798,6 +10965,9 @@ def _evaluate_artifact_in_scope(
             ci_result.details.get("manual_outcome_exception_advice") or []
         ),
         advisory_issues=ci_advisory_records,
+        importer_interface_report=list(
+            ci_result.details.get("importer_interface_report") or []
+        ),
         source_statement_report=list(
             ci_result.details.get("source_statement_report") or []
         ),
@@ -13984,7 +14154,7 @@ import or re-export that exact canonical concept instead of duplicating it local
         )
         existing_target_contract_section = _format_existing_target_contract_guidance(
             rulespec_context_files
-        )
+        ) + _format_importer_interface_guidance(workspace.importer_interface_text)
         existing_target_invalid_input_section = (
             _format_existing_target_invalid_input_guidance(rulespec_context_files)
         )
@@ -13993,6 +14163,9 @@ import or re-export that exact canonical concept instead of duplicating it local
         )
         existing_target_valid_input_section = (
             _format_existing_target_valid_input_guidance(rulespec_context_files)
+        )
+        existing_target_compatibility_line = _existing_target_compatibility_line(
+            workspace.importer_interface_text
         )
         context_section = f"""
 Context mode: `{mode}`.
@@ -14032,7 +14205,7 @@ Import and context rules:
   import target must use exactly `us:statutes/26/24/h#some_output`, not
   `statutes/26/24/h#some_output`.
 - In formulas, reference imported exports by their bare local rule name after adding an `imports:` entry; never write an absolute `us:...#rule_name` reference inside a formula.
-- Treat copied current target files as context, not as general backward compatibility contracts. You may drop, rename, rebuild, or defer existing executable rules, tests, imports, and local factual inputs when the source text, schema, canonical imports, or validation guardrails require a cleaner encoding, except for surfaces explicitly listed above under `Exact-oracle replacement contract`.
+{existing_target_compatibility_line}
 - An exact-oracle replacement contract is a narrow registry-owned exception: preserve its valid mapped names/public shapes and the listed valid explicit inputs while repairing their implementation. Prefix/fallback mappings and invalid legacy inputs create no preservation contract.
 - Never preserve, rename, or recreate a legacy local input if it conflicts with the current no-placeholder, no-bare-friendly-name, filing-status, temporal, import, or source-grounding rules. If an existing output cannot be represented faithfully without such a local input, defer that executable surface or leave it out of executable formulas.
 - When source text cites a section or subsection and a copied context file for
@@ -16338,6 +16511,53 @@ Existing target executable surfaces:
         required_section=required_section,
         advisory_section=advisory_section,
     )
+
+
+_EXISTING_TARGET_COMPATIBILITY_LINE = (
+    "- Treat copied current target files as context, not as general backward "
+    "compatibility contracts. You may drop, rename, rebuild, or defer existing "
+    "executable rules, tests, imports, and local factual inputs when the source "
+    "text, schema, canonical imports, or validation guardrails require a cleaner "
+    "encoding, except for surfaces explicitly listed above under "
+    "`Exact-oracle replacement contract`."
+)
+
+
+def _existing_target_compatibility_line(importer_interface_text: str | None) -> str:
+    """The compatibility bullet; it names the importer interface when one exists.
+
+    Without an importer interface the bullet is byte-identical to the one
+    before the interface existed.
+    """
+
+    if not importer_interface_text:
+        return _EXISTING_TARGET_COMPATIBILITY_LINE
+    return (
+        _EXISTING_TARGET_COMPATIBILITY_LINE.removesuffix(".")
+        + f" and the names listed in `{IMPORTER_INTERFACE_FILE_NAME}` under "
+        "`Importer interface`. Keep each of those names with its listed "
+        "interface when the source text states it; when the source text does "
+        "not state one, leave it out and do not invent a rule for it."
+    )
+
+
+def _format_importer_interface_guidance(text: str | None) -> str:
+    """The importer interface section; empty when no reader uses the target."""
+
+    if not text:
+        return ""
+    return f"""
+Importer interface (`./{IMPORTER_INTERFACE_FILE_NAME}`, computed from the base tree):
+Other modules and programs read the names below from this module. Each listed
+name is a compatibility contract; the note above that existing names are not
+compatibility contracts does not apply to it. Keep each listed name with its
+listed interface when the source text states it. Never write a rule that the
+source text does not state to keep a name: leave the name out, and the harness
+reports the readers to fix.
+=== BEGIN {IMPORTER_INTERFACE_FILE_NAME} ===
+{text.rstrip()}
+=== END {IMPORTER_INTERFACE_FILE_NAME} ===
+"""
 
 
 def _format_existing_target_invalid_input_guidance(

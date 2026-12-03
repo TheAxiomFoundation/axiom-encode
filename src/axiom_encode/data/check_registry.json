@@ -350,6 +350,66 @@
       "why": "A deferral records which output is still missing so that a later encode can supply it. A target outside the RuleSpec module roots names no module, so nobody can find or close the gap."
     },
     {
+      "category": "importer-interface",
+      "cause": "encoder_output",
+      "fix": "Read the listed name again (as an input of this module) where the source text uses it.",
+      "gate": "ci",
+      "id": "importer-interface/binding-dropped",
+      "requires": "A name that the old module reads and that a reader or a program defines (a State rule that fills a federal input by name) is still read by the candidate.",
+      "severity": "important",
+      "site": "axiom_encode/harness/importer_interface.py:find_importer_interface_issues",
+      "title": "Replacement no longer reads a name that a reader fills",
+      "why": "The reader's rule silently stops having any effect when the federal module no longer reads the name it fills."
+    },
+    {
+      "category": "importer-interface",
+      "cause": "encoder_output",
+      "fix": "Restore the interface listed in importer-interface.txt for this name. If the source text requires another interface, the change needs a reviewed record and a fix of each listed reader.",
+      "gate": "ci",
+      "id": "importer-interface/name-changed",
+      "requires": "A rule name that readers use keeps its kind, entity, dtype, period, unit, indexed_by and other interface keys (as replacement_check compares them), or a reviewed record declares the interface change.",
+      "severity": "important",
+      "site": "axiom_encode/harness/importer_interface.py:find_importer_interface_issues",
+      "title": "Replacement changes the interface of a name that other modules read",
+      "why": "A reader that expects a Household Money amount per month cannot read a Person rate per year under the same name."
+    },
+    {
+      "category": "importer-interface",
+      "cause": "encoder_output",
+      "fix": "Keep the listed name with the interface shown in importer-interface.txt when the source text states it. When the source text does not state it, do not invent a rule for it: leave it out. The replacement then needs a reviewed removal record and a fix of each listed reader in the same change.",
+      "gate": "ci",
+      "id": "importer-interface/name-removed",
+      "requires": "When a re-encode replaces a module that is on the base tree, every rule name of the old module that another module, a program spec or a co-scoped module reads is defined by the candidate, or a reviewed removal record supplied by the harness declares its removal.",
+      "severity": "important",
+      "site": "axiom_encode/harness/importer_interface.py:find_importer_interface_issues",
+      "title": "Replacement drops a name that other modules read",
+      "why": "Readers bind by name. A renamed or dropped name breaks every reader: the importing module no longer compiles, or a program output reads nothing."
+    },
+    {
+      "category": "importer-interface",
+      "cause": "infra",
+      "fix": "Pass the reviewed record from a harness-owned location, with schema axiom-encode/replacement-behavior-change/v1 and `replaced` equal to the replaced module path.",
+      "gate": "ci",
+      "id": "importer-interface/record-invalid",
+      "requires": "A removal record that the harness passes for a replacement is a harness-owned replacement-behavior-change/v1 file for exactly the replaced module, and the target has an importer interface.",
+      "severity": "important",
+      "site": "axiom_encode/harness/importer_interface.py:run_importer_interface_check",
+      "title": "The reviewed removal record for a replacement cannot be used",
+      "why": "A record that cannot be read, names another module or lies where an encode can write must not waive any finding."
+    },
+    {
+      "category": "importer-interface",
+      "cause": "infra",
+      "fix": "Fix the base-tree file that the message names, or run the replacement against a base tree that parses.",
+      "gate": "ci",
+      "id": "importer-interface/unavailable",
+      "requires": "The base tree can be scanned for the readers of the replaced module: every module, import entry and program spec parses.",
+      "severity": "important",
+      "site": "axiom_encode/harness/importer_interface.py:find_importer_interface_issues",
+      "title": "The importer interface of the replaced module could not be computed",
+      "why": "Without the reader list the check cannot tell which names must stay; it fails closed when it refuses."
+    },
+    {
       "category": "infra:authenticate-corpus-export-metadata-without-repository-token",
       "cause": "infra",
       "fix": "Name a successful, unexpired export run of the pinned corpus commit, or run the export again.",
@@ -1370,6 +1430,6 @@
       "why": "A verifier switch may restate observed failures, but it cannot grant new waiver authority or change the policy bytes covered by that authority."
     }
   ],
-  "registry_sha256": "57aaef9c76dfbdd1af7af839682ae80aabcce43a06127743b54e958bf931a94b",
+  "registry_sha256": "e0e22be6bf2971ec2a47710ee76d7737f5e71d3bef180d524204b184c82f9b81",
   "schema": "axiom-encode/check-registry/v1"
 }
