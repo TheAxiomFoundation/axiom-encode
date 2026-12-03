@@ -1275,3 +1275,42 @@ def test_a_materialized_candidate_other_than_the_reviewed_bytes_refuses(
     with pytest.raises(ValueError, match="materialized candidate differs"):
         run.run(monkeypatch)
     run.assert_untouched()
+
+
+@pytest.mark.parametrize("situation", sorted(SITUATIONS))
+def test_r2_1_the_validated_candidate_is_the_installed_layout(
+    tmp_path, monkeypatch, situation, tools
+):
+    # Review round 2 of #2424, finding 1: validation runs on the tree that
+    # installation produces. Superseded owners are gone and the canonical
+    # owner holds a placeholder (its signed bytes exist only after signing);
+    # the base tree keeps every owner it has.
+    run = Writer(tmp_path, situation)
+    run.tools = tools
+    real = universe.validate_replacement
+    seen = {}
+
+    def spy(tools_, base_tree, candidate_tree, **kwargs):
+        ignored = {
+            item["path"] for item in run.record["predecessor"]["ignored_at_position"]
+        }
+        seen["candidate"] = {
+            path: (candidate_tree / path).read_bytes()
+            if (candidate_tree / path).exists()
+            else None
+            for path in {*run.owners, CANONICAL}
+        }
+        seen["base"] = {path: (base_tree / path).read_bytes() for path in run.owners}
+        seen["ignored"] = ignored
+        return real(tools_, base_tree, candidate_tree, **kwargs)
+
+    monkeypatch.setattr(universe, "validate_replacement", spy)
+    run.run(monkeypatch)
+    assert seen["base"] == run.owners
+    for path, raw in seen["candidate"].items():
+        if path == CANONICAL:
+            assert raw == cli._REVIEWED_REPLACEMENT_INSTALL_PLACEHOLDER
+        elif path in seen["ignored"]:
+            assert raw == run.owners[path]
+        else:
+            assert raw is None, path

@@ -1152,3 +1152,40 @@ def test_later_changes_are_not_receipt_claims(tmp_path, switch_on):
     case.write("programs/us-az/p.yaml", b"program: us-az/p\noutputs: [limit]\n")
     case.commit("later change")
     assert full_tree(case) == []
+
+
+def test_r2_5_a_head_read_error_keeps_its_check_id(tmp_path, switch_on):
+    # Review round 2 of #2424, finding 5: the read-error path of the
+    # installation check returned a plain string, so check and cause were lost.
+    case = Replacement(tmp_path, "v1-manual")
+    binding = case.binding()
+
+    def unreadable():
+        raise ValueError("cannot list the tree of HEAD")
+
+    issues = receipt.installation_issues(
+        binding,
+        manifest_label="m.json",
+        read_head=lambda path: (None, []),
+        head_read_set=unreadable,
+    )
+    assert [str(issue) for issue in issues] == [
+        "m.json reviewed_replacement cannot read the head tree: "
+        "cannot list the tree of HEAD"
+    ]
+    assert [issue.check for issue in issues] == [receipt.CHECK_RECEIPT_INSTALLATION.id]
+
+
+@pytest.mark.parametrize(
+    "binding,check",
+    [
+        ({"schema": "x"}, "CHECK_RECEIPT_SHAPE"),
+    ],
+)
+def test_r2_5_shape_refusals_keep_their_check_id(binding, check):
+    issues = receipt._shape_issues(binding)
+    assert issues and all(issue.check == getattr(receipt, check).id for issue in issues)
+    issues = receipt._whole_tree_issues({"schema": "x"})
+    assert issues and all(
+        issue.check == receipt.CHECK_RECEIPT_SHAPE.id for issue in issues
+    )

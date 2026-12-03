@@ -15,13 +15,18 @@ tools, and compares the results:
   the tree as its corpus root and compiled by the program engine with the
   exact command of rulespec-us ``tools/build_program_artifacts.py``.
 
+Before any tool runs, ``reference_issues`` scans every YAML file of both
+trees (section 4.0 of the design, "Trusted inputs and refusals"): every field
+that an engine, the composer or the test executor resolves to a file must be
+an exact canonical reference to a module unit of the tree. So every file any
+tool reads is inside the tree and bound by the receipt's read set.
+
 The comparison (section 4.4 of the design) uses only what the engines emit:
 each compiled entry carries ``id = <module target>#<name>``. Entries outside
 the primary must be byte-identical in every artifact; primary entries may
-differ only where the ``replacement_check`` report declares a change. A unit
-whose artifact and companion test are byte-equal on B and C is not executed
-again: the engine run is a pure function of those bytes. Companion tests of
-every other compiled module run on B and C, case by case.
+differ only where the ``replacement_check`` report declares a change
+(``Permission``). Every companion test of every module runs on B and on C,
+case by case: no selection decides which tests can be affected.
 """
 
 from __future__ import annotations
@@ -148,6 +153,247 @@ def enumerate_units(tree: Path) -> Units:
     return Units(tuple(sorted(modules)), tuple(sorted(programs)))
 
 
+# --- Trusted inputs: the static reference scan -------------------------------------
+#
+# Every field that a tool of the lane resolves to a file, read from the tools'
+# own source at their RuleSpec pins (design section 4.0):
+#
+# - program engine ``axiom_artifact_rules_engine_ref`` (``compile``,
+#   ``rulespec.rs``): top-level ``extends`` (a filesystem path joined to the
+#   file's directory; an absolute path replaces it) and top-level ``imports``
+#   (``<prefix>:<path>`` searched under ``AXIOM_RULESPEC_REPO_ROOTS``, every
+#   ancestor, ``_axiom`` and the working directory; anything else a relative
+#   or absolute filesystem path, ``.yaml`` appended);
+# - validation engine ``axiom_rules_engine_ref`` (``compile``): top-level
+#   ``imports`` (exact ``<prefix>:<atomic root>/<path>[#fragment]`` under the
+#   explicit ``--rulespec-root``; ``extends`` is refused);
+# - composer ``axiom_compose_ref``: every ``*.yaml``/``*.yml`` under the root
+#   is a corpus module, with its top-level ``imports``; a ProgramSpec's
+#   ``program``, ``scope`` anchors (every key but ``jurisdictions``,
+#   ``include``, ``exclude``; ``<prefix>:<path>`` or a path under the scope's
+#   prefix) and ``scope.jurisdictions``;
+# - test executor (``cli._execute_rulespec_test_file``,
+#   ``companion_entities``): every ``<prefix>:<path>#<name>`` key of a case,
+#   and the ``imports`` of the module it names.
+#
+# The scan refuses unless each of these is an exact canonical reference to a
+# module unit of the tree: no ``extends`` at all, no relative, absolute,
+# ``..``, home, environment or URL form, no suffix, no reference into an
+# owner-manifest directory, no file outside ``Units.modules``. So every file
+# that any tool reads is a module of the tree, and the tree is bound.
+
+_SCOPE_FILTER_KEYS: Final = frozenset({"jurisdictions", "include", "exclude"})
+_REFERENCE_FRAGMENT = re.compile(r"[A-Za-z0-9_.-]+")
+_SEGMENT_FORBIDDEN = re.compile(r"[\s\\\"'#$%`*?<>|{}\[\]\x00-\x1f\x7f]")
+_EXTENDS_KEY = re.compile(r"(?m)(^|[\s{,])[\"']?extends[\"']?\s*:")
+_SHADOW_NAMES: Final = ("_axiom",)
+_SHADOW_PREFIX: Final = "rulespec-"
+
+
+def _reference_module(reference: object) -> str | None:
+    """The tree path an exact ``<prefix>:<path>[#fragment]`` names, or None.
+
+    Exact means: no surrounding or inner whitespace or quotes (the engines
+    trim them, the composer strips slashes), a jurisdiction prefix, no
+    empty, ``.``, ``..`` or ``~`` segment, no file suffix, and at most one
+    plain fragment.
+    """
+    if not isinstance(reference, str):
+        return None
+    module, separator, fragment = reference.partition("#")
+    if separator and _REFERENCE_FRAGMENT.fullmatch(fragment) is None:
+        return None
+    prefix, colon, relative = module.partition(":")
+    if not colon or not _is_jurisdiction(prefix):
+        return None
+    segments = relative.split("/")
+    if (
+        len(segments) < 2
+        or any(
+            segment in {"", ".", ".."}
+            or segment.startswith("~")
+            or _SEGMENT_FORBIDDEN.search(segment) is not None
+            for segment in segments
+        )
+        or segments[-1].lower().endswith((".yaml", ".yml", ".json", ".test"))
+    ):
+        return None
+    return f"{prefix}/{relative}.yaml"
+
+
+def _load_yaml_with_duplicates(text: str) -> tuple[object, list[tuple[bool, str]]]:
+    """Parse one YAML document as PyYAML's safe loader does (merge keys
+    included) and report every duplicated explicit mapping key as
+    ``(at the top level, key)``. serde_yaml (both engines) refuses a
+    duplicate where PyYAML (composer, test executor) keeps the last one.
+    """
+    import yaml
+
+    duplicates: list[tuple[bool, str]] = []
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)(text)
+    try:
+        root = loader.get_single_node()
+
+        def mapping(constructor, node, deep=False):
+            seen = set()
+            for key_node, _value in node.value:
+                if key_node.tag == "tag:yaml.org,2002:merge":
+                    continue
+                key = constructor.construct_object(key_node, deep=True)
+                try:
+                    if key in seen:
+                        duplicates.append((node is root, str(key)))
+                    seen.add(key)
+                except TypeError:
+                    duplicates.append((node is root, repr(key)))
+            return yaml.constructor.SafeConstructor.construct_mapping(
+                constructor, node, deep=deep
+            )
+
+        loader.yaml_constructors = {
+            **loader.yaml_constructors,
+            "tag:yaml.org,2002:map": lambda c, n: mapping(c, n, deep=True),
+        }
+        data = loader.construct_document(root) if root is not None else None
+    finally:
+        loader.dispose()
+    return data, duplicates
+
+
+def _all_strings(node: object) -> Iterable[str]:
+    """Every string of a parsed YAML value, mapping keys included."""
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, dict):
+        for key, value in node.items():
+            yield from _all_strings(key)
+            yield from _all_strings(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _all_strings(value)
+
+
+def reference_issues(tree: Path, units: Units) -> list[str]:
+    """Why a tool could read a file of ``tree`` that is not a module unit.
+
+    Every regular YAML file of the tree (any directory; ``.yaml`` and
+    ``.yml``; test files included) must parse with unique keys, must not
+    contain an ``extends`` key, and every reference field listed above must
+    name a module of ``units``; a reference whose prefix is the tree's
+    country must not also name a file at the tree root (the program engine
+    tries the tree as a standalone repository first). No path component of
+    the tree may be named ``_axiom`` or ``rulespec-*`` (a rule repository
+    the program engine would search inside the tree). Install paths (the
+    owner manifests) are ``.json`` and are never units, so no reference can
+    name one; a reference into an owner-manifest directory refuses by name
+    too.
+    """
+    _require_enabled()
+    from .reviewed_replacement_receipt import MANIFEST_DIR
+
+    tree = Path(tree)
+    modules = set(units.modules)
+    country = tree.name.removeprefix(_SHADOW_PREFIX)
+    problems: list[str] = []
+
+    def check(relative: str, label: str, reference: object) -> None:
+        module = _reference_module(reference)
+        if module is None:
+            problems.append(
+                f"{relative}: {label} {reference!r} is not an exact module reference"
+            )
+            return
+        if module.partition("/")[2].startswith(MANIFEST_DIR + "/"):
+            problems.append(
+                f"{relative}: {label} {reference!r} reads an owner-manifest directory"
+            )
+            return
+        if module not in modules:
+            problems.append(
+                f"{relative}: {label} {reference!r} names no module of the tree"
+            )
+            return
+        prefix, _, rest = module.partition("/")
+        if prefix == country and (tree / rest).exists():
+            problems.append(
+                f"{relative}: {label} {reference!r} is shadowed by {rest} at the tree root"
+            )
+
+    for current, directories, files in os.walk(tree, followlinks=False):
+        base = Path(current)
+        for name in [*directories, *files]:
+            if name in _SHADOW_NAMES or name.startswith(_SHADOW_PREFIX):
+                problems.append(
+                    f"{(base / name).relative_to(tree).as_posix()} is named like a rule repository"
+                )
+        for name in files:
+            if not name.lower().endswith((".yaml", ".yml")):
+                continue
+            path = base / name
+            relative = path.relative_to(tree).as_posix()
+            test_file = name.endswith((".test.yaml", ".test.yml"))
+            try:
+                text = path.read_text(encoding="utf-8")
+                payload, duplicates = _load_yaml_with_duplicates(text)
+            except Exception as exc:  # noqa: BLE001 - any parse failure refuses
+                problems.append(f"{relative}: not YAML: {str(exc)[:200]}")
+                continue
+            # A duplicated key can hide a reference from one parser: refused
+            # at the top level (where reference fields live) and anywhere in
+            # a test file (where any key can be a reference).
+            for top, key in duplicates:
+                if top or test_file:
+                    problems.append(f"{relative}: duplicated key {key!r}")
+            if _EXTENDS_KEY.search(text):
+                problems.append(f"{relative}: declares an extends key")
+            if test_file:
+                # The executor resolves every ``<prefix>:<path>#<name>``
+                # string; any string with a ``#`` must be an exact one, so
+                # no other spelling can be read as a reference.
+                for value in _all_strings(payload):
+                    if "#" in value:
+                        check(relative, "test reference", value)
+                continue
+            if not isinstance(payload, dict):
+                continue
+            if payload.get("imports") is not None:
+                imports = payload["imports"]
+                if not isinstance(imports, list):
+                    problems.append(f"{relative}: imports is not a list")
+                else:
+                    for item in imports:
+                        check(relative, "import", item)
+            if relative.startswith(PROGRAMS_ROOT + "/"):
+                program = payload.get("program")
+                scope = payload.get("scope") or {}
+                if not isinstance(program, str) or not isinstance(scope, dict):
+                    problems.append(f"{relative}: program or scope is malformed")
+                    continue
+                state = program.split("/", 1)[0]
+                for key, anchors in scope.items():
+                    if not isinstance(key, str) or not isinstance(anchors, list):
+                        problems.append(f"{relative}: scope {key!r} is malformed")
+                        continue
+                    if key == "jurisdictions":
+                        for item in anchors:
+                            if not isinstance(item, str) or not _is_jurisdiction(item):
+                                problems.append(
+                                    f"{relative}: scope jurisdiction {item!r} is not one"
+                                )
+                        continue
+                    if key in _SCOPE_FILTER_KEYS:
+                        continue
+                    prefix = {"federal": "us", "state": state}.get(key, key)
+                    for anchor in anchors:
+                        reference = (
+                            anchor
+                            if isinstance(anchor, str) and ":" in anchor
+                            else f"{prefix}:{anchor}"
+                        )
+                        check(relative, "scope anchor", reference)
+    return problems
+
+
 # --- Tools -----------------------------------------------------------------------
 
 
@@ -174,6 +420,10 @@ class UnitResult:
     # The sha256 of the complete labelled diagnostic (every line), so two
     # failures are the same only when the whole output is.
     error_sha256: str | None = None
+    # A program's own rules: the names of the composed document's ``rules``
+    # (the composer's transformations). Only these may compile without an
+    # ``id``; ``None`` for a module, where every entry must carry one.
+    composition_rules: frozenset[str] | None = field(default=None, compare=False)
 
 
 def _clean_env(**extra: str) -> dict[str, str]:
@@ -186,14 +436,23 @@ def _clean_env(**extra: str) -> dict[str, str]:
     return env
 
 
+_MANGLED = re.compile(r"[^A-Za-z0-9_.-]+")
+
+
 def _labelled(text: str, tree: Path, work: Path) -> str:
     """The whole diagnostic with the tree and work paths as fixed labels.
 
     Both trees are named ``rulespec-<country>`` but live in different
     directories, and every unit runs in its own work directory, so the same
-    failure on B and C must read the same.
+    failure on B and C must read the same. The test executor also embeds the
+    absolute path in file names with every other character replaced by
+    ``_`` (``cli._safe_artifact_stem``); that form is labelled too.
     """
-    return text.strip().replace(str(work), "<work>").replace(str(tree), "<tree>")
+    text = text.strip()
+    for path, label in ((work, "<work>"), (tree, "<tree>")):
+        text = text.replace(str(path), label)
+        text = text.replace(_MANGLED.sub("_", str(path)), label)
+    return text
 
 
 def _normalize(text: str, tree: Path, work: Path) -> str:
@@ -294,7 +553,25 @@ def compile_program(tools: Tools, tree: Path, spec: str, work: Path) -> UnitResu
     if result.returncode != 0:
         return _failure("compile: ", result.stderr + result.stdout, tree, work)
     digest, data = _read_artifact(output)
-    return UnitResult(True, None, digest, data)
+    return UnitResult(
+        True, None, digest, data, composition_rules=_composed_rule_names(composed)
+    )
+
+
+def _composed_rule_names(composed: Path) -> frozenset[str]:
+    """The names of the composed document's own rules, or refuse."""
+    import yaml
+
+    payload = yaml.safe_load(composed.read_text(encoding="utf-8"))
+    rules = payload.get("rules") if isinstance(payload, dict) else None
+    names = [
+        rule.get("name") if isinstance(rule, dict) else None for rule in rules or []
+    ]
+    if not all(isinstance(name, str) and name for name in names) or len(
+        set(names)
+    ) != len(names):
+        raise UniverseError("the composed program's own rules are not uniquely named")
+    return frozenset(names)
 
 
 WORK_DIRECTORY: Final = "work"
@@ -379,14 +656,32 @@ def isolation_issues(tree: Path, prefixes: set[str] | None = None) -> list[str]:
     return problems
 
 
-def outside_origins(artifact: Mapping, units: "Units") -> list[str]:
-    """Origins of compiled entries that are not module files of the tree."""
+def outside_origins(
+    artifact: Mapping,
+    units: "Units",
+    composition_rules: frozenset[str] | None = None,
+) -> list[str]:
+    """Origins of compiled entries that are not module files of the tree.
+
+    An entry without an ``id`` has no origin module. Only a composed
+    program's own rules may have none (``composition_rules``, the names of
+    the composed document's rules); any other such entry came from a file
+    without a ``rulespec-`` repository in its path, outside every tree, and
+    refuses.
+    """
     modules = set(units.modules)
+    allowed = composition_rules or frozenset()
     found = set()
     for kind in _ENTRY_KINDS:
         for item in artifact.get("program", {}).get(kind) or []:
             ident = item.get("id") if isinstance(item, dict) else None
+            if ident is None:
+                name = item.get("name") if isinstance(item, dict) else None
+                if name not in allowed:
+                    found.add(f"<no origin>#{name}")
+                continue
             if not isinstance(ident, str):
+                found.add(f"<malformed id {ident!r}>")
                 continue
             target = ident.partition("#")[0]
             jurisdiction, _, rest = target.partition(":")
@@ -422,7 +717,9 @@ def run_tree(
             else:
                 result = compile_program(tools, tree, path, work)
         if result.ok:
-            outside = outside_origins(result.artifact or {}, units)
+            outside = outside_origins(
+                result.artifact or {}, units, result.composition_rules
+            )
             if outside:
                 raise UniverseError(
                     f"{path} compiled entries from outside the tree: "
@@ -598,11 +895,103 @@ def _before(
     return clipped
 
 
-def _declared_map(declared) -> dict[str, str | None]:
-    """{name: earliest declared effective date, or None for the whole entry}."""
-    if isinstance(declared, Mapping):
-        return dict(declared)
-    return {name: None for name in declared}
+DEFINITION_ENTRY_FIELDS: Final = frozenset({"expr", "versions"})
+
+
+@dataclass(frozen=True)
+class Permission:
+    """What the declarations of one primary export permit (section 4.4).
+
+    One capability per declaration kind, never one flag for "the whole
+    entry":
+
+    - ``appear``: the entry may be added (``exports.added``);
+    - ``disappear``: the entry may be removed (``exports.removed``);
+    - ``fields``: compiled fields other than the definitions that may change
+      (``exports.type_changed`` names them); ``None`` when none is declared;
+    - ``definitions_from``: the definitions (``expr``, ``versions``) may
+      change only from this date (a ``behavior_changes`` record); ``None``
+      when no behaviour change is declared, so they may not change at all.
+
+    Declarations combine by intersection (``combine``): a capability that
+    only one declaration grants is kept with its own restriction, and the
+    same capability declared twice keeps the stricter restriction. So no
+    declaration can widen another one's restriction; an interface
+    declaration never cancels a behaviour date.
+    """
+
+    appear: bool = False
+    disappear: bool = False
+    fields: frozenset[str] | None = None
+    definitions_from: str | None = None
+
+    def combine(self, other: "Permission") -> "Permission":
+        if self.fields is None or other.fields is None:
+            fields = self.fields if other.fields is None else other.fields
+        else:
+            fields = self.fields & other.fields
+        dates = [d for d in (self.definitions_from, other.definitions_from) if d]
+        return Permission(
+            appear=self.appear or other.appear,
+            disappear=self.disappear or other.disappear,
+            fields=fields,
+            definitions_from=max(dates) if dates else None,
+        )
+
+
+def _permissions(declared: object) -> dict[str, Permission]:
+    """The declared permissions, or refuse anything else."""
+    if not isinstance(declared, Mapping) or not all(
+        isinstance(name, str) and isinstance(value, Permission)
+        for name, value in declared.items()
+    ):
+        raise UniverseError("declared changes must map names to Permission records")
+    return dict(declared)
+
+
+def permission_refusals(
+    path: str,
+    ident: str,
+    before: Mapping | None,
+    after: Mapping | None,
+    permission: Permission,
+) -> list[str]:
+    """Why a changed primary entry is not covered by its permission."""
+    if before is None:
+        if permission.appear:
+            return []
+        return [f"{path}: {ident} is added, but no addition is declared"]
+    if after is None:
+        if permission.disappear:
+            return []
+        return [f"{path}: {ident} is removed, but no removal is declared"]
+    changed = {
+        key
+        for key in set(before) | set(after)
+        if key not in DESCRIPTIVE_ENTRY_FIELDS and before.get(key) != after.get(key)
+    }
+    refusals = []
+    undeclared = changed - DEFINITION_ENTRY_FIELDS - (permission.fields or frozenset())
+    if undeclared:
+        date = permission.definitions_from
+        refusals.append(
+            f"{path}: {ident} changed more than its definitions "
+            f"({', '.join(sorted(undeclared))}), and no interface declaration "
+            "names it" + (f"; its change is declared only from {date}" if date else "")
+        )
+    if changed & DEFINITION_ENTRY_FIELDS:
+        date = permission.definitions_from
+        if date is None:
+            refusals.append(
+                f"{path}: {ident} changed its definitions, but no behaviour "
+                "change is declared"
+            )
+        elif _before(_timeline(before), date) != _before(_timeline(after), date):
+            refusals.append(
+                f"{path}: {ident} behaves differently before its declared "
+                f"effective date {date}"
+            )
+    return refusals
 
 
 def compare_unit(
@@ -616,14 +1005,14 @@ def compare_unit(
 ) -> Comparison:
     """Section 4.4 of the design for one unit.
 
-    ``declared`` maps a primary rule name to the earliest effective date of
-    its declared change, or to ``None`` when the whole entry may change (an
-    added, removed or interface-changed rule). A dated change may alter the
-    entry only from that date: its timeline before the date and every field
-    but the definitions must stay equal.
+    ``declared`` maps a primary rule name to its ``Permission`` (from
+    ``declared_changes``). A changed primary entry must be covered by it:
+    added or removed only when declared so, other fields only when an
+    interface declaration names them, definitions only from the declared
+    behaviour date, with the timeline before that date equal.
     """
     _require_enabled()
-    declared = _declared_map(declared)
+    declared = _permissions(declared)
     if base.ok and not candidate.ok:
         return Comparison(
             path,
@@ -680,11 +1069,11 @@ def compare_unit(
     for key in sorted(set(b_primary) | set(c_primary)):
         before, after = b_primary.get(key), c_primary.get(key)
 
-        def strip(entry, extra=()):
+        def strip(entry):
             return {
                 k: v
                 for k, v in (entry or {}).items()
-                if k not in DESCRIPTIVE_ENTRY_FIELDS and k not in extra
+                if k not in DESCRIPTIVE_ENTRY_FIELDS
             }
 
         if _canonical(strip(before)) == _canonical(strip(after)):
@@ -707,21 +1096,9 @@ def compare_unit(
             result.refusals.append(
                 f"{path}: the interface of {ident} changed and another entry reads it"
             )
-        date = declared[name]
-        if date is None or before is None or after is None:
-            continue
-        if _canonical(strip(before, ("expr", "versions"))) != _canonical(
-            strip(after, ("expr", "versions"))
-        ):
-            result.refusals.append(
-                f"{path}: {ident} changed more than its definitions, but its change "
-                f"is declared only from {date}"
-            )
-        elif _before(_timeline(before), date) != _before(_timeline(after), date):
-            result.refusals.append(
-                f"{path}: {ident} behaves differently before its declared "
-                f"effective date {date}"
-            )
+        result.refusals.extend(
+            permission_refusals(path, ident, before, after, declared[name])
+        )
     return result
 
 
@@ -730,17 +1107,28 @@ def declared_names(report: Mapping) -> set[str]:
     return set(declared_changes(report))
 
 
-def declared_changes(report: Mapping) -> dict[str, str | None]:
-    """{name: earliest effective date of its declared change, or None}.
+def declared_changes(report: Mapping) -> dict[str, Permission]:
+    """{name: Permission} from a ``replacement_check`` report.
 
-    Behaviour changes carry the record's ``effective_from`` (and the first
-    real difference ``replacement_check`` found; the earlier one counts).
-    Added, removed and interface-changed rules carry ``None``: the whole
-    entry may change.
+    Each declaration grants its own capability and they combine by
+    ``Permission.combine``: a behaviour record permits the definitions to
+    change from its date (the later of ``declared_effective_from`` and
+    ``first_difference``, so the stricter one; a record with neither date
+    permits nothing); ``added`` and ``removed`` permit the entry to appear
+    or disappear; ``type_changed`` permits exactly its listed ``fields``.
     """
-    changes: dict[str, str | None] = {}
+    permissions: dict[str, Permission] = {}
+
+    def grant(name: object, permission: Permission) -> None:
+        if not isinstance(name, str):
+            return
+        current = permissions.get(name)
+        permissions[name] = (
+            permission if current is None else current.combine(permission)
+        )
+
     for item in report.get("behavior_changes") or []:
-        if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+        if not isinstance(item, dict):
             continue
         dates = [
             str(value)
@@ -750,15 +1138,35 @@ def declared_changes(report: Mapping) -> dict[str, str | None]:
             )
             if value
         ]
-        changes[item["name"]] = min(dates) if dates else None
+        grant(
+            item.get("name"), Permission(definitions_from=max(dates) if dates else None)
+        )
     exports = report.get("exports") or {}
-    for key in ("added", "removed", "type_changed"):
-        for item in exports.get(key) or []:
-            # added/removed list names; type_changed lists {name, fields, ...}.
-            name = item.get("name") if isinstance(item, dict) else item
-            if isinstance(name, str):
-                changes[name] = None
-    return changes
+    for item in exports.get("added") or []:
+        grant(
+            item.get("name") if isinstance(item, dict) else item,
+            Permission(appear=True),
+        )
+    for item in exports.get("removed") or []:
+        grant(
+            item.get("name") if isinstance(item, dict) else item,
+            Permission(disappear=True),
+        )
+    for item in exports.get("type_changed") or []:
+        if not isinstance(item, dict):
+            continue
+        fields = item.get("fields")
+        grant(
+            item.get("name"),
+            Permission(
+                fields=frozenset(
+                    str(value) for value in fields if isinstance(value, str)
+                )
+                if isinstance(fields, list)
+                else frozenset()
+            ),
+        )
+    return permissions
 
 
 def compare_trees(
@@ -767,7 +1175,7 @@ def compare_trees(
     units: Units,
     *,
     primary: str,
-    declared: set[str],
+    declared: Mapping[str, Permission],
 ) -> dict:
     """The differential report of the whole tree, or refuse on any issue."""
     _require_enabled()
@@ -833,76 +1241,6 @@ def _digest_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def test_selection(tree: Path, units: "Units", primary: str) -> set[str]:
-    """Modules whose companion tests can depend on the primary's source.
-
-    The test executor reads input declarations from source YAML: the module
-    itself, absolute references in the test, and the module's import closure.
-    Compiled artifacts omit them, so equal artifacts prove nothing about the
-    tests. This is a deliberate superset of that closure: a module is
-    selected when its source or companion test names the primary's target or
-    path, or when it imports a selected module at any depth. A relative
-    import is resolved against the importer's directory; an import entry that
-    is not a plain string, or a module that is not readable YAML, selects
-    the module.
-    """
-    _require_enabled()
-    import posixpath
-
-    import yaml
-
-    tree = Path(tree)
-    target = _target_of(primary)
-    stem = primary.removesuffix(".yaml").split("/", 1)[1]
-    selected = {primary}
-    imports: dict[str, set[str] | None] = {}
-    for module in units.modules:
-        texts = []
-        for relative in (module, _companion(module)):
-            file = tree / relative
-            if file.is_file():
-                texts.append(file.read_text(encoding="utf-8", errors="replace"))
-        if any(target in text or stem in text for text in texts):
-            selected.add(module)
-        try:
-            payload = yaml.safe_load(texts[0]) if texts else None
-        except yaml.YAMLError:
-            imports[module] = None
-            continue
-        entries = payload.get("imports") if isinstance(payload, dict) else None
-        if entries is None:
-            imports[module] = set()
-            continue
-        if not isinstance(entries, list):
-            imports[module] = None
-            continue
-        candidates: set[str] | None = set()
-        for entry in entries:
-            if not isinstance(entry, str):
-                candidates = None
-                break
-            reference = entry.split("#", 1)[0].strip()
-            if ":" in reference:
-                jurisdiction, _, rest = reference.partition(":")
-                path = f"{jurisdiction.strip()}/{rest.strip().strip('/')}"
-            else:
-                path = posixpath.normpath(
-                    posixpath.join(posixpath.dirname(module), reference)
-                )
-            candidates.update({path, path.removesuffix(".yaml") + ".yaml"})
-        imports[module] = candidates
-    changed = True
-    while changed:
-        changed = False
-        for module, candidates in imports.items():
-            if module in selected:
-                continue
-            if candidates is None or candidates & selected:
-                selected.add(module)
-                changed = True
-    return selected
-
-
 def run_companion_tests(
     validation_engine_checkout: Path, tree: Path, module: str
 ) -> dict:
@@ -911,7 +1249,10 @@ def run_companion_tests(
     Through the encoder's own executor (``cli._execute_rulespec_test_file``,
     the one ``axiom-encode test`` and validation use), with the bound
     validation engine. Returns ``{"file_error": str | None, "cases": {name:
-    "pass" | "fail"}}``.
+    "pass" | "fail"}}``. Diagnostics carry the tree and the executor's
+    private directory as fixed labels, so the same failure reads the same on
+    B and C. Refuses (raises) when the executor's authorized roots are not
+    exactly the tree.
     """
     _require_enabled()
     import yaml
@@ -922,29 +1263,45 @@ def run_companion_tests(
     tree = Path(tree).resolve()
     test_file = tree / _companion(module)
     root = tree / module.split("/", 1)[0]
-    try:
-        cases = cli._load_rulespec_test_cases(test_file)
-        # Exactly as the executor names a case: its name, or case_<index>.
-        names = [
-            str(
-                (case.get("name") if isinstance(case, dict) else None)
-                or f"case_{index}"
-            )
-            for index, case in enumerate(cases)
-        ]
-        if len(set(names)) != len(names):
+    pipeline = ValidatorPipeline(
+        policy_repo_path=root,
+        axiom_rules_path=Path(validation_engine_checkout),
+        local_corpus_release=None,
+        enable_oracles=False,
+    )
+    # Evidence that the executor resolves references only in this tree: its
+    # authorized roots are exactly the tree (no dependency roots).
+    roots = tuple(Path(item).resolve() for item in pipeline._rulespec_compile_roots())
+    if roots != (tree,):
+        raise UniverseError(
+            f"the test executor's roots are not exactly the tree: {roots}"
+        )
+    with tempfile.TemporaryDirectory(prefix="xj-tests-") as temporary:
+        work = Path(temporary).resolve()
+
+        def error(message: str) -> dict:
             return {
-                "file_error": "companion test has duplicate case names",
-                "file_error_sha256": None,
+                "file_error": _normalize(message, tree, work),
+                "file_error_sha256": _digest_text(_labelled(message, tree, work)),
                 "cases": {},
             }
-        pipeline = ValidatorPipeline(
-            policy_repo_path=root,
-            axiom_rules_path=Path(validation_engine_checkout),
-            local_corpus_release=None,
-            enable_oracles=False,
-        )
-        with tempfile.TemporaryDirectory(prefix="xj-tests-") as temporary:
+
+        try:
+            cases = cli._load_rulespec_test_cases(test_file)
+            # Exactly as the executor names a case: its name, or case_<index>.
+            names = [
+                str(
+                    (case.get("name") if isinstance(case, dict) else None)
+                    or f"case_{index}"
+                )
+                for index, case in enumerate(cases)
+            ]
+            if len(set(names)) != len(names):
+                return {
+                    "file_error": "companion test has duplicate case names",
+                    "file_error_sha256": None,
+                    "cases": {},
+                }
             with cli._rulespec_resolution_cache_scope():
                 result = cli._execute_rulespec_test_file(
                     test_file,
@@ -952,32 +1309,24 @@ def run_companion_tests(
                     pipeline=pipeline,
                     axiom_rules_path=Path(validation_engine_checkout),
                     env=pipeline._rulespec_engine_env(),
-                    rulespec_roots=pipeline._rulespec_compile_roots(),
-                    tmp_path=Path(temporary),
+                    rulespec_roots=roots,
+                    tmp_path=work,
                     compiled_cache={},
                     policy_repo_path=root,
                 )
-    except (ValueError, OSError, RuntimeError, yaml.YAMLError) as exc:
-        return {
-            "file_error": _normalize(str(exc), tree, tree),
-            "file_error_sha256": _digest_text(_labelled(str(exc), tree, tree)),
-            "cases": {},
-        }
-    failures = result.get("failures") or []
-    failed = {item.get("case") for item in failures}
-    file_level = [
-        str(item.get("message")) for item in failures if item.get("case") is None
-    ]
-    unknown = failed - set(names) - {None}
-    if file_level or unknown:
-        message = (
-            "; ".join(file_level) or f"failures name unknown cases {sorted(unknown)}"
-        )
-        return {
-            "file_error": _normalize(message, tree, tree),
-            "file_error_sha256": _digest_text(_labelled(message, tree, tree)),
-            "cases": {},
-        }
+        except (ValueError, OSError, RuntimeError, yaml.YAMLError) as exc:
+            return error(str(exc))
+        failures = result.get("failures") or []
+        failed = {item.get("case") for item in failures}
+        file_level = [
+            str(item.get("message")) for item in failures if item.get("case") is None
+        ]
+        unknown = failed - set(names) - {None}
+        if file_level or unknown:
+            return error(
+                "; ".join(file_level)
+                or f"failures name unknown cases {sorted(unknown)}"
+            )
     return {
         "file_error": None,
         "file_error_sha256": None,
@@ -990,43 +1339,156 @@ def run_companion_tests(
     }
 
 
+_TEST_BATCH: Final = 24
+_TEST_WORKER = """\
+import json, sys
+payload = json.load(sys.stdin)
+sys.path.insert(0, payload["package_root"])
+from axiom_encode import reviewed_replacement_universe as universe
+print(json.dumps(universe._run_test_batch(payload)))
+"""
+
+
+def _run_test_batch(payload: dict) -> list[dict]:
+    """Run one batch of companion tests in a worker process.
+
+    The worker starts with its parent's switch state: the parent calls this
+    only from ``check_companion_tests``, after ``_require_enabled``.
+    """
+    global UNIVERSE_VALIDATION_ENABLED
+    UNIVERSE_VALIDATION_ENABLED = payload.get("enabled") is True  # type: ignore[misc]
+    return [
+        run_companion_tests(Path(payload["checkout"]), Path(tree), module)
+        for tree, module in payload["jobs"]
+    ]
+
+
+def _run_tests_in_workers(
+    checkout: Path, jobs: list[tuple[Path, str]], workers: int
+) -> list[dict]:
+    """Every job's result, in order, from batches in worker processes.
+
+    The executor is bound by Python (its checkout audits stat every directory
+    per reference), so threads do not scale. Each batch runs in a fresh
+    ``python -I`` process that imports this package from its own location;
+    threads here only wait on those processes. A worker that fails, exits
+    early or exceeds its time limit refuses: it never hangs the lane.
+    """
+    import sys
+
+    package_root = str(Path(__file__).resolve().parent.parent)
+    batches = [jobs[i : i + _TEST_BATCH] for i in range(0, len(jobs), _TEST_BATCH)]
+
+    def one(batch: list[tuple[Path, str]]) -> list[dict]:
+        payload = {
+            "enabled": enabled(),
+            "package_root": package_root,
+            "checkout": str(checkout),
+            "jobs": [[str(tree), module] for tree, module in batch],
+        }
+        try:
+            result = subprocess.run(
+                [sys.executable, "-I", "-c", _TEST_WORKER],
+                input=json.dumps(payload),
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=UNIT_TIMEOUT_SECONDS * len(batch),
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise UniverseError("a companion-test worker timed out") from exc
+        lines = result.stdout.strip().splitlines()
+        if result.returncode != 0 or not lines:
+            raise UniverseError(
+                "a companion-test worker failed: "
+                + (result.stderr.strip().splitlines() or ["no output"])[-1][:500]
+            )
+        outcome = json.loads(lines[-1])
+        if not isinstance(outcome, list) or len(outcome) != len(batch):
+            raise UniverseError("a companion-test worker returned another job count")
+        return outcome
+
+    with ThreadPoolExecutor(max(1, workers)) as pool:
+        return [item for chunk in pool.map(one, batches) for item in chunk]
+
+
 def check_companion_tests(
     validation_engine_checkout: Path,
     base_tree: Path,
     candidate_tree: Path,
     report: dict,
-    selection: set[str] | None = None,
+    *,
+    workers: int = 1,
 ) -> dict:
-    """Run the companion tests the report needs and add their refusals.
+    """Run every companion test of every module on both trees; add refusals.
 
-    Modules whose artifact changed or that compile on C only, and every
-    module in ``selection`` (``test_selection``: equal artifacts do not mean
-    equal test inputs), each with a companion test. A case that passes on B
-    and fails on C refuses; a module that newly compiles must pass every
-    case; a test file that cannot run on C refuses for a module whose
-    artifact changed, and for any other selected module unless it fails
-    identically on both trees (a pre-existing failure). Duplicate case names
-    refuse.
+    No selection: the test executor reads source declarations that the
+    compiled artifacts omit (input declarations of any module a case names,
+    and of that module's imports), so no artifact or import closure can say
+    which tests a replacement can reach. Every module with a companion test
+    on either tree runs it on B and on C (on C only for a module that newly
+    compiles), and the outcomes are compared case by case:
+
+    - a companion test present on one tree only refuses;
+    - a test that errors on C refuses, unless the module's artifact is not
+      changed and the test errors identically on B (a pre-existing failure);
+    - a test that errors on B but runs on C refuses (newly compiling modules
+      aside);
+    - different case sets refuse;
+    - a case that passes on B and fails on C refuses; a module that newly
+      compiles must pass every case on C;
+    - for a module whose artifact is identical on both trees, any change of
+      a case's outcome refuses: nothing in its compiled behaviour changed,
+      so the difference comes from an input the replacement changed outside
+      its declared changes.
+
+    Duplicate case names refuse (``run_companion_tests``).
     """
     _require_enabled()
-    selection = set(selection or ())
+    base_tree, candidate_tree = Path(base_tree), Path(candidate_tree)
+    work = []
     for unit in report["units"]:
         if unit["kind"] != "module":
             continue
         path = unit["path"]
-        if (
-            unit["status"] not in {"changed", "newly-compiles"}
-            and path not in selection
-        ):
+        on_base = (base_tree / _companion(path)).is_file()
+        on_candidate = (candidate_tree / _companion(path)).is_file()
+        if not on_base and not on_candidate:
             continue
-        if not (Path(candidate_tree) / _companion(path)).is_file():
+        if on_base != on_candidate:
+            report["refusals"].append(
+                f"{path}: its companion test exists on one tree only"
+            )
             continue
-        after = run_companion_tests(validation_engine_checkout, candidate_tree, path)
-        before = (
-            run_companion_tests(validation_engine_checkout, base_tree, path)
-            if unit["status"] != "newly-compiles"
-            else None
+        work.append(unit)
+
+    jobs = [
+        (tree, unit["path"])
+        for unit in work
+        for tree in (
+            (candidate_tree,)
+            if unit["status"] == "newly-compiles"
+            else (candidate_tree, base_tree)
         )
+    ]
+    if workers <= 1:
+        results = [
+            run_companion_tests(validation_engine_checkout, tree, path)
+            for tree, path in jobs
+        ]
+    else:
+        results = _run_tests_in_workers(validation_engine_checkout, jobs, workers)
+    by_job = dict(zip(jobs, results))
+    outcomes = [
+        (
+            unit,
+            by_job.get((base_tree, unit["path"])),
+            by_job[(candidate_tree, unit["path"])],
+        )
+        for unit in work
+    ]
+    for unit, before, after in outcomes:
+        path = unit["path"]
         unit["tests"] = {"base": before, "candidate": after}
         if after["file_error"] is not None:
             if (
@@ -1051,11 +1513,16 @@ def check_companion_tests(
             continue
         for key, outcome in sorted(after["cases"].items()):
             was = None if before is None else before["cases"].get(key)
+            name = key.partition(":")[2]
             if outcome == "fail" and (
                 was == "pass" or unit["status"] == "newly-compiles"
             ):
-                name = key.partition(":")[2]
                 report["refusals"].append(f"{path}: companion case {name} fails on C")
+            elif unit["status"] == "identical" and was != outcome:
+                report["refusals"].append(
+                    f"{path}: companion case {name} changed from {was} to {outcome} "
+                    "although the module's artifact is identical"
+                )
     report["passed"] = not report["refusals"]
     return report
 
@@ -1221,7 +1688,7 @@ def validate_replacement(
     candidate_tree: Path,
     *,
     primary: str,
-    declared: set[str],
+    declared: Mapping[str, Permission],
     workers: int,
 ) -> dict:
     """Every stage on both trees; the report, refusals included.
@@ -1232,6 +1699,11 @@ def validate_replacement(
     _require_enabled()
     if tools.validation_engine_checkout is None:
         raise UniverseError("the validation engine checkout is not bound")
+    # Tools embed the absolute tree path in names they write (a file name
+    # can exceed the system's limit on one tree only), so both trees must
+    # sit at paths of equal length.
+    if len(str(Path(base_tree).resolve())) != len(str(Path(candidate_tree).resolve())):
+        raise UniverseError("the base and candidate trees have paths of unequal length")
     units = enumerate_units(base_tree)
     if enumerate_units(candidate_tree) != units:
         raise UniverseError("the candidate tree has other units than the base tree")
@@ -1240,14 +1712,25 @@ def validate_replacement(
     pinned = proof_import_pins(candidate_tree, units, primary)
     if pinned:
         raise UniverseError("; ".join(pinned))
+    # Trusted inputs (design section 4.0): before any tool runs, every file
+    # any tool can read must be a module of the tree, on both trees.
+    for label, tree in (("base", base_tree), ("candidate", candidate_tree)):
+        problems = reference_issues(tree, units)
+        if problems:
+            raise UniverseError(
+                f"the {label} tree has references the lane cannot bind: "
+                + "; ".join(problems[:20])
+                + (f" (and {len(problems) - 20} more)" if len(problems) > 20 else "")
+            )
     base = run_tree(tools, base_tree, units, workers=workers)
     candidate = run_tree(tools, candidate_tree, units, workers=workers)
     report = compare_trees(base, candidate, units, primary=primary, declared=declared)
-    selection = test_selection(base_tree, units, primary) | test_selection(
-        candidate_tree, units, primary
-    )
     report = check_companion_tests(
-        tools.validation_engine_checkout, base_tree, candidate_tree, report, selection
+        tools.validation_engine_checkout,
+        base_tree,
+        candidate_tree,
+        report,
+        workers=workers,
     )
     return recheck_determinism(tools, base_tree, candidate_tree, report)
 
@@ -1258,7 +1741,7 @@ def binding_field(
     base_read_set: Mapping,
     candidate_read_set: Mapping,
     tools: Tools,
-    declared: set[str],
+    declared: Mapping[str, Permission],
 ) -> dict:
     """The ``cross_jurisdiction`` field of the receipt, from a passed report.
 

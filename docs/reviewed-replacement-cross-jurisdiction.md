@@ -77,23 +77,108 @@ program does not name 273.10 in its scope, but the engine includes 273.10
 entries in its compiled artifact through imports.
 
 **Design rule: the lane never decides which units can be affected.** It
-validates all of U on both trees with the real tools. Companion tests run
-for every module whose artifact changed and for every module in a deliberate
-superset of the test executor's source closure of the primary (section
-4.3); equal artifacts alone never skip a test, because the executor reads
-input declarations from source YAML that artifacts omit.
+validates all of U on both trees with the real tools. Every companion test
+of every module runs on both trees (section 4.3): no selection decides which
+tests a replacement can reach, because the executor reads input
+declarations from source YAML that artifacts omit, also through modules
+that a case names and their imports.
 
 ## 4. What is executed
+
+### 4.0 Trusted inputs and refusals
+
+Two review rounds each found a new way for a tool to read a file that the
+receipt does not bind: a manifest that installation replaces (round 2,
+finding 1) and an absolute `extends` outside the tree (round 2, finding 2).
+So the lane does not start the tools on a tree until a static scan has
+shown that every file any tool can read is a module of the tree. The
+dynamic validation only ever runs on such trees.
+
+Refused up front, on both trees (`enumerate_units`, `reference_issues`,
+the raw materializer):
+
+1. a symlink, gitlink or non-regular entry anywhere;
+2. a YAML file under a jurisdiction with another suffix than `.yaml`, and
+   any file under `programs/` that is not a `.yaml` ProgramSpec;
+3. a YAML file (any directory, `.yaml` or `.yml`, test files included)
+   that does not parse, or that duplicates a key at its top level (a test
+   file: at any level), because serde_yaml (the engines) refuses a duplicate
+   that PyYAML (composer, executor) silently resolves;
+4. an `extends` key in any YAML file;
+5. any reference that is not an exact canonical reference to a module unit
+   of the tree: `<jurisdiction>:<path>[#fragment]`, no surrounding or inner
+   whitespace or quotes, no empty, `.`, `..` or `~` segment, no `$`, `%`,
+   glob or URL character, no file suffix, and `<jurisdiction>/<path>.yaml`
+   must be in `Units.modules`. This covers relative and escaping paths,
+   absolute paths, home and environment expansion, URLs, missing targets,
+   wrong suffixes and non-module files (a `.md` or `.json` beside a module
+   is never a target);
+6. a reference into an owner-manifest directory
+   (`<jurisdiction>/.axiom/encoding-manifests/...`), by name, besides rule 5
+   (install paths are `.json` and are never units);
+7. a reference `us:<path>` when `<path>.yaml` also exists at the tree root
+   (the program engine tries the tree as a standalone repository first);
+8. any path component inside the tree named `_axiom` or `rulespec-*` (a
+   rule repository the program engine would search inside the tree);
+9. outside the tree: an isolated parent holding anything else, or an
+   ancestor holding an entry named like a rule repository for any prefix
+   the tree could import (section 4.3).
+
+The reference fields, read from each tool's source at its RuleSpec pin:
+
+| Tool (pin) | Fields it resolves to a file |
+| --- | --- |
+| Program engine (`axiom_artifact_rules_engine_ref`, `rulespec.rs` `load_rulespec_document_inner`, `resolve_rulespec_import`, `candidate_rule_repo_roots`) | top-level `extends` (joined to the file's directory; an absolute path replaces it; no suffix added); top-level `imports`: `<prefix>:<path>` searched under `AXIOM_RULESPEC_REPO_ROOTS`, beside and above the importing file, in `_axiom` and the working directory; any other string is a relative or absolute filesystem path with `.yaml` appended |
+| Validation engine (`axiom_rules_engine_ref`, `rulespec.rs` `resolve_import_target`, `FsModuleSource`) | top-level `imports`: exact `<prefix>:<atomic root>/<path>[#fragment]` under the explicit `--rulespec-root` only; `extends` refused |
+| Composer (`axiom_compose_ref`, `core.load_corpus_from_roots`, `spec.ProgramSpec`) | every `*.yml`/`*.yaml` under the root except test files is a corpus module, with its top-level `imports` (must contain `:`); a ProgramSpec's `program`, `scope` anchors (every key but `jurisdictions`, `include`, `exclude`; `<prefix>:<path>`, or a path under `federal` = `us`, `state` = the program's jurisdiction, or the key itself) and `scope.jurisdictions`; it emits the composed program's `imports` from these |
+| Test executor (`cli._execute_rulespec_test_file`, `companion_entities.declared_input_entities`) | every `<prefix>:<path>#<name>` string of a case, and the `imports` of the module it names (transitively); its authorized roots |
+
+Runtime evidence, kept as a second line:
+
+- every compiled entry's `id` names a module of the tree; an entry without
+  an `id` refuses unless it is one of the composed document's own rules
+  (an absolute `extends` to a file in no `rulespec-*` directory yields
+  entries without an `id`);
+- the test executor's authorized roots are exactly the tree (no dependency
+  roots), or the run refuses.
+
+`tests/test_reviewed_replacement_universe.py`
+(`test_trusted_inputs_generator_refuses_or_validates_without_a_decoy`)
+tests this statement with a generator: small trees with one injected
+reference form (canonical in tree, with fragment, missing, with suffix,
+escaping, non-module file, into manifests, relative in tree and escaping,
+absolute, home, environment, URL, whitespace, and `extends` in tree,
+escaping, absolute and into manifests) at one of four places (a module, a
+non-module YAML file, a program anchor, a test case). Decoys stand at every
+escape target, in a non-module file of the tree, in a RuleSpec-shaped owner
+manifest and in a module under an owner-manifest directory. Every tree is
+refused by the scan or validated with the real engines and composer, and a
+validated tree's artifacts and test outcomes never contain decoy content.
+Separate tests show that the decoys are real: with the scan off, the
+program engine reads an absolute `extends` and the origin check accepts its
+entries (round 2, finding 2), and a manifest read through `extends`
+compiles before installation and fails after it (round 2, finding 1).
+
+Measured on rulespec-us main `1aaae575`: the scan refuses nothing on
+either tree (15,813 files) and takes about 10 seconds per tree.
 
 ### 4.1 Trees
 
 B and C are both materialized from Git objects, as exact raw blobs of the
 **full** tree (the composer loads every YAML file under the root, so a
 filtered tree is a different corpus). Each is a directory named
-`rulespec-<country>`, because both engines accept only that name. The
+`rulespec-<country>`, because both engines accept only that name, at
+absolute paths of equal length (`<tmp>/b/` and `<tmp>/c/`). The
 existing raw materializer applies: no symlink, no gitlink, bounded sizes, no
 attribute processing. rulespec-us main is 15,813 regular files, 105 MB, with
 no symlink or gitlink.
+
+C is the tree that installation produces, not the candidate commit as it
+is: every superseded owner manifest is deleted and the canonical owner path
+holds a fixed placeholder, because the signed manifest's bytes exist only
+after signing (they bind the validation report). So the validated tree and
+the installed tree differ only in the bytes of that one file, and rules 5
+and 6 of section 4.0 prove that no unit reads it. B is the base as it is.
 
 ### 4.2 Tools, each bound by its RuleSpec pin
 
@@ -127,14 +212,14 @@ and that the origin check then refuses.
    whole diagnostic is.
 2. Program: compose with the corpus loaded from the tree root, then compile
    with the program engine. Record the same, and the artifact digest.
-3. Companion tests run, on B and on C, case by case, for every module whose
-   artifact changed or that compiles on C only, and for every module of
-   `test_selection`: a superset of the source closure that the test executor
-   reads (a module whose source or test names the primary's target or path,
-   or that imports such a module at any depth; relative imports resolved
-   against the importer, any other import form selects the module). Cases
-   are identified as the executor names them (`name`, or `case_<index>`),
-   with their position; duplicate names refuse.
+3. Every companion test of every module runs on B and on C (on C only for
+   a module that newly compiles), case by case, in worker processes (the
+   executor is bound by Python, so threads do not scale). No selection:
+   round 2, finding 3 showed a test of an unrelated module that supplies an
+   input through another module's import closure. Cases are identified as
+   the executor names them (`name`, or `case_<index>`), with their
+   position; duplicate names refuse. A companion test on one tree only
+   refuses.
 
 ### 4.4 Comparison rules (all must hold; anything else refuses)
 
@@ -154,20 +239,30 @@ target is the primary.
   equal. A difference refuses. This proves that no other module or program
   logic changed.
 - **Primary entries.** Each entry that differs in a field other than
-  `source` and `source_url` must be declared: a behaviour change
-  (`changes`), an interface change, an added or a removed export, all from
-  the `replacement_check` report that the receipt binds. A behaviour change
-  is dated: only the entry's definitions may change, and its timeline before
-  the earliest declared effective date must be equal. The program engine
-  compiles a rule with one open-ended version as "applies at every date", so
-  adding a dated version changes the timeline before the declared date, and
-  that refuses.
+  `source` and `source_url` must be covered by its `Permission`, built from
+  the `replacement_check` report that the receipt binds. Each declaration
+  grants one capability, never "the whole entry": `added` lets the entry
+  appear, `removed` lets it disappear, `type_changed` lets exactly its
+  listed fields change, and a behaviour change lets the definitions
+  (`expr`, `versions`) change from its date, with the timeline before that
+  date equal. Declarations combine by intersection: a capability granted by
+  one declaration keeps its own restriction, and the same capability
+  declared twice keeps the stricter one (the later date, the common
+  fields). So an interface declaration never cancels a behaviour date
+  (round 2, finding 4). A property test checks every combination of
+  declarations, in any order, against an independent oracle. The program
+  engine compiles a rule with one open-ended version as "applies at every
+  date", so adding a dated version changes the timeline before the declared
+  date, and that refuses.
 - **Interface readers.** When a primary entry's interface (dtype, entity,
   period, unit, `indexed_by`, semantics) changes, no entry outside the primary
   in any artifact may reference that name. A reader that must change is a
   second unit, which this lane does not admit.
 - **Tests.** A case that passes on B and fails on C refuses; for a module
-  whose artifact changed, a test that cannot run on C refuses. The
+  whose artifact changed, a test that cannot run on C refuses. For a module
+  whose artifact is identical, any change of a case's outcome refuses
+  (also fail to pass): nothing in its compiled behaviour changed, so the
+  difference comes from an input outside the declared changes. The
   dependent's test cannot change in the same transaction, so a declaration
   cannot excuse it.
 
@@ -296,10 +391,26 @@ Notes:
 | Load the composer corpus once (5,217 YAML files) | 55 s | 55 s |
 | Compose 134 programs after one load | 0.75 s | 0.75 s |
 | Compile 134 programs (program engine) | 23 s | 23 s |
-| Companion tests of 273.10 and its importers (load failures only on B) | 48 s | 48 s |
+| Static reference scan (section 4.0), both trees | 16 s | 16 s |
+| Every companion test (5,060 files, 16,781 cases), both trees, 12 worker processes | about 11 CPU-hours | **45.7 min** |
 
-For a 273.10 replacement, B and C together cost about **17 minutes** on 12
-workers and about **40 minutes** on a 4-core hosted runner. The composer is
+The test stage was measured on main `1aaae575` with B = C (two identical
+materialized trees), through `check_companion_tests` itself: 2,741 s wall,
+536 test files error at load on both trees. The test executor is bound by
+Python (its checkout audits stat every directory per reference, about 4 s
+per file), so threads do not scale and the lane runs tests in worker
+processes. The first run gave 11 spurious refusals: the executor writes an
+artifact named after the absolute module path, and the longer C path
+exceeded the file-name limit for 11 modules. The trees now sit at paths of
+equal length (`b/` and `c/`; unequal lengths refuse) and the mangled path is
+labelled in diagnostics; a rerun of those 11 files and 13 other erroring
+files gave no refusal.
+
+For a 273.10 replacement, B and C together cost about **63 minutes** on 12
+workers (17 minutes of compiles, 46 of tests) and about 2.5 to 3 hours on a
+4-core hosted runner (scaled by cores, not measured). The owner chose no
+selection; a selection from a static scan of each test file's references
+unioned with the import closure is the fallback if this cost is too high. The composer is
 the exception: the provisioned launcher composes one spec per process and
 reloads the corpus each time, so 134 programs on two trees cost
 2 × 134 × 55 s ≈ **4.1 hours** serial through the launcher, against about 2
@@ -331,6 +442,11 @@ impossible here.
 | R5-4 program id whitespace | Not read by the lane. |
 | R5-5 auto-gate synthesized names | The composer synthesizes them on both trees; a changed non-primary entry refuses. |
 | Pre-existing R1-10/R1-11 (rollback replay, stale old-layout owner) | Out of scope; #2413. |
+| #2424 round 2, 1: a program reads an owner manifest that installation replaces | C is the installed layout (section 4.1); no reference may name a non-module file or an owner-manifest directory, and `extends` is refused (section 4.0). |
+| #2424 round 2, 2: absolute `extends` outside the tree | `extends` refused; every reference is an exact canonical reference to a module of the tree; entries without an `id` refuse unless they are composed rules. |
+| #2424 round 2, 3: a test reads an input through another module's imports | No selection: every companion test runs on both trees. |
+| #2424 round 2, 4: an interface declaration erased a behaviour date | `Permission` records combine by intersection; property-tested. |
+| #2424 round 2, 5: a read error lost its check id | Typed; a ratchet counts plain-string issue returns (none allowed in the replacement modules). |
 
 New attack surfaces and their closure:
 
@@ -342,9 +458,9 @@ New attack surfaces and their closure:
   are not compiled again, and an engine that gives the same wrong output
   twice is not detected.
 - **Environment and files outside the tree.** No `AXIOM_RULESPEC_REPO_ROOTS`
-  from the caller; the lane sets it per tree. The isolated layout and the
-  origin check of section 4.3 keep the engines from reading rule files
-  outside the tree.
+  from the caller; the lane sets it per tree. The static scan of section 4.0
+  admits only exact references to modules of the tree; the isolated layout
+  and the origin check of section 4.3 are the second line.
 - **Cost exhaustion.** Bounded tree size; a time limit per unit refuses.
 
 ## 10. What stays refused

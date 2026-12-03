@@ -11958,6 +11958,13 @@ def _materialize_reviewed_replacement_base(
         raise ValueError("base blob stream has trailing data")
 
 
+# The bytes whole-tree validation holds at the canonical owner path in place
+# of the signed manifest, which only exists after signing.
+_REVIEWED_REPLACEMENT_INSTALL_PLACEHOLDER = (
+    b'{"placeholder": "the signed owner manifest is written at installation"}\n'
+)
+
+
 def _reviewed_replacement_universe_tools(
     *,
     repo_path: Path,
@@ -12319,7 +12326,11 @@ def _cmd_promote_reviewed_replacement(args) -> None:
     with tempfile.TemporaryDirectory() as temporary:
         # Each tree alone in its own isolated directory: the program engine
         # searches beside and above an importing file for rule repositories.
-        base_tree = Path(temporary).resolve() / "base" / repo_path.name
+        # B and C live at paths of equal length (``b`` and ``c``): tools embed
+        # the absolute path in names they write, so a longer path can fail
+        # where a shorter one does not (whole-tree validation refuses unequal
+        # lengths).
+        base_tree = Path(temporary).resolve() / "b" / repo_path.name
         base_tree.parent.mkdir()
         _materialize_reviewed_replacement_base(
             repo_path, base, base_tree, full_tree=True
@@ -12354,7 +12365,7 @@ def _cmd_promote_reviewed_replacement(args) -> None:
         # compared (reviewed_replacement_universe).
         from . import reviewed_replacement_universe as _universe
 
-        candidate_tree = Path(temporary).resolve() / "candidate" / repo_path.name
+        candidate_tree = Path(temporary).resolve() / "c" / repo_path.name
         candidate_tree.parent.mkdir()
         _materialize_reviewed_replacement_base(
             repo_path, reviewed_ref, candidate_tree, full_tree=True
@@ -12364,6 +12375,15 @@ def _cmd_promote_reviewed_replacement(args) -> None:
         # Every tree entry is bound except the exact paths the install
         # writes (the canonical owner) or deletes (the superseded owners).
         install = frozenset({layouts[0], *superseded})
+        # Validate the tree that installation produces: the superseded owners
+        # are deleted and the canonical owner exists. Its signed bytes cannot
+        # be known before signing, so validation holds a placeholder there;
+        # the reference scan proves that no unit reads any install path.
+        for path in superseded:
+            (candidate_tree / path).unlink()
+        canonical_placeholder = candidate_tree / layouts[0]
+        canonical_placeholder.parent.mkdir(parents=True, exist_ok=True)
+        canonical_placeholder.write_bytes(_REVIEWED_REPLACEMENT_INSTALL_PLACEHOLDER)
         base_read_set = _replacement_receipt.read_set(
             git_output("ls-tree", "-r", "-l", "-z", "--full-tree", base), install
         )

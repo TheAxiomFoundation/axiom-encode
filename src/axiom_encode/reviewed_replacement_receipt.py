@@ -410,7 +410,12 @@ def _safe_repo_path(value: object) -> bool:
 def _shape_issues(binding: object) -> list[str]:
     """The field's own shape; no payload, base or head."""
     if not isinstance(binding, dict) or set(binding) != _BINDING_KEYS:
-        return ["reviewed_replacement does not have the exact v1 fields"]
+        return [
+            ValidationIssue(
+                "reviewed_replacement does not have the exact v1 fields",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        ]
     issues: list[str] = []
     if binding["schema"] != BINDING_SCHEMA:
         issues.append(
@@ -725,7 +730,11 @@ def _whole_tree_issues(value: object) -> list[str]:
     """The exact shape of the ``cross_jurisdiction`` field."""
     label = "reviewed_replacement cross_jurisdiction"
     if not isinstance(value, dict) or set(value) != _WHOLE_TREE_KEYS:
-        return [f"{label} does not have the exact fields"]
+        return [
+            ValidationIssue(
+                f"{label} does not have the exact fields", check=CHECK_RECEIPT_SHAPE
+            )
+        ]
     issues: list[str] = []
     if value["schema"] != WHOLE_TREE_SCHEMA:
         issues.append(
@@ -1196,7 +1205,11 @@ def installation_issues(
         actual_set = head_read_set()
     except (ValueError, OSError) as exc:
         return [
-            f"{manifest_label} reviewed_replacement cannot read the head tree: {exc}"
+            ValidationIssue(
+                f"{manifest_label} reviewed_replacement cannot read the head tree: "
+                f"{exc}",
+                check=CHECK_RECEIPT_INSTALLATION,
+            )
         ]
     if actual_set != whole["candidate_read_set"]:
         issues.append(

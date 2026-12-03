@@ -113,8 +113,9 @@ def _base_files(**overrides: str) -> dict[str, str]:
 def _trees(
     tmp_path: Path, base: dict[str, str], candidate_changes: dict[str, str | None]
 ):
-    b = (tmp_path / "base" / "rulespec-us").resolve()
-    c = (tmp_path / "candidate" / "rulespec-us").resolve()
+    # Equal path lengths, as the writer materializes them (``b`` and ``c``).
+    b = (tmp_path / "b" / "rulespec-us").resolve()
+    c = (tmp_path / "c" / "rulespec-us").resolve()
     _write(b, base)
     shutil.copytree(b, c)
     for relative, text in candidate_changes.items():
@@ -125,13 +126,39 @@ def _trees(
     return b, c
 
 
-def _validate(tools, b: Path, c: Path, declared: set[str]) -> dict:
+#: Test shorthand for "this rule may change in any way": every capability,
+#: definitions from the earliest date, and the compiled fields that the
+#: fixtures can change. The writer never builds this: it uses
+#: ``declared_changes`` of the ``replacement_check`` report.
+_ANY_CHANGE = universe.Permission(
+    appear=True,
+    disappear=True,
+    fields=frozenset(universe.INTERFACE_ENTRY_FIELDS | {"label", "kind", "metadata"}),
+    definitions_from="0001-01-01",
+)
+
+
+def _declare(declared) -> dict:
+    """{name: Permission} from a set of names or {name: date or None}."""
+    if isinstance(declared, dict):
+        return {
+            name: value
+            if isinstance(value, universe.Permission)
+            else _ANY_CHANGE
+            if value is None
+            else universe.Permission(definitions_from=value)
+            for name, value in declared.items()
+        }
+    return {name: _ANY_CHANGE for name in declared}
+
+
+def _validate(tools, b: Path, c: Path, declared) -> dict:
     units = universe.enumerate_units(b)
     assert universe.enumerate_units(c) == units
     base = universe.run_tree(tools, b, units)
     candidate = universe.run_tree(tools, c, units)
     return universe.compare_trees(
-        base, candidate, units, primary=PRIMARY, declared=declared
+        base, candidate, units, primary=PRIMARY, declared=_declare(declared)
     )
 
 
@@ -421,7 +448,7 @@ def test_results_must_cover_every_unit(tools, tmp_path):
     partial = dict(base)
     partial.pop("us-tn/statutes/1/tn.yaml")
     with pytest.raises(universe.UniverseError, match="every unit"):
-        universe.compare_trees(base, partial, units, primary=PRIMARY, declared=set())
+        universe.compare_trees(base, partial, units, primary=PRIMARY, declared={})
 
 
 AMOUNT_TEST = """\
@@ -477,17 +504,17 @@ def test_companion_case_that_still_passes_is_accepted(tools, real_engine, tmp_pa
     assert unit["tests"]["candidate"]["cases"] == {"0:amount_of_1000": "pass"}
 
 
-def test_identical_units_do_not_run_their_tests(
-    tools, real_engine, tmp_path, monkeypatch
+def test_identical_units_still_run_their_tests_on_both_trees(
+    tools, real_engine, tmp_path
 ):
     files = _base_files(**{"us/statutes/1/amount.test.yaml": AMOUNT_TEST})
     b, c = _trees(tmp_path, files, {PRIMARY: "# comment\n" + RATE.format(value="0.25")})
-    calls = []
-    monkeypatch.setattr(
-        universe, "run_companion_tests", lambda *args: calls.append(args) or {}
-    )
     report = _validate_with_tests(tools, real_engine.root, b, c, set())
-    assert report["passed"] and calls == []
+    assert report["passed"], report["refusals"]
+    unit = _unit(report, "us/statutes/1/amount.yaml")
+    assert unit["status"] == "identical"
+    assert unit["tests"]["base"]["cases"] == {"0:amount_of_1000": "pass"}
+    assert unit["tests"]["candidate"]["cases"] == {"0:amount_of_1000": "pass"}
 
 
 def test_a_changed_module_whose_test_cannot_run_refuses(tools, real_engine, tmp_path):
@@ -579,14 +606,14 @@ def test_two_different_failures_refuse():
         _result(error="failed to load `<tree>/a`"),
         _result(error="failed to load `<tree>/b`"),
         primary_target="us:statutes/1/rate",
-        declared=set(),
+        declared={},
     )
     assert outcome.status == "regression"
     assert outcome.refusals and "fails differently" in outcome.refusals[0]
 
 
 def test_the_same_failure_of_a_program_refuses_and_of_a_module_does_not():
-    same = dict(primary_target="us:statutes/1/rate", declared=set())
+    same = dict(primary_target="us:statutes/1/rate", declared={})
     program = universe.compare_unit(
         "programs/p.yaml", "program", _result(error="e"), _result(error="e"), **same
     )
@@ -607,7 +634,7 @@ def test_a_change_outside_the_entries_refuses():
         _result(base, digest="a" * 64),
         _result(candidate, digest="b" * 64),
         primary_target="us:statutes/1/rate",
-        declared=set(),
+        declared={},
     )
     assert (
         "programs/p.yaml: the artifact outside its entries changed" in outcome.refusals
@@ -739,11 +766,44 @@ def test_stage_requires_every_case_of_a_newly_compiling_module(
     assert calls == ["candidate"]
 
 
-@pytest.mark.parametrize("status", ["identical", "pre-existing-failure", "regression"])
-def test_stage_runs_no_test_for_other_statuses(monkeypatch, companion_trees, status):
+_PASSING = {"file_error": None, "file_error_sha256": None, "cases": {"0:x": "pass"}}
+
+
+@pytest.mark.parametrize(
+    "status", ["identical", "changed", "pre-existing-failure", "regression"]
+)
+def test_stage_runs_every_test_on_both_trees(monkeypatch, companion_trees, status):
     b, c = companion_trees
+    calls = _fake_tests(monkeypatch, {"base": _PASSING, "candidate": _PASSING})
+    report = universe.check_companion_tests(Path("/engine"), b, c, _report(status))
+    assert sorted(calls) == ["base", "candidate"]
+    assert report["refusals"] == []
+
+
+def test_stage_refuses_any_outcome_change_of_an_identical_module(
+    monkeypatch, companion_trees
+):
+    b, c = companion_trees
+    failing = dict(_PASSING, cases={"0:x": "fail"})
+    _fake_tests(monkeypatch, {"base": failing, "candidate": _PASSING})
+    report = universe.check_companion_tests(Path("/engine"), b, c, _report("identical"))
+    assert report["refusals"] == [
+        "us/statutes/1/amount.yaml: companion case x changed from fail to pass "
+        "although the module's artifact is identical"
+    ]
+    # A changed module may improve: fail to pass is not a refusal there.
+    report = universe.check_companion_tests(Path("/engine"), b, c, _report("changed"))
+    assert report["refusals"] == []
+
+
+def test_stage_refuses_a_companion_test_on_one_tree_only(monkeypatch, companion_trees):
+    b, c = companion_trees
+    (c / "us" / "statutes" / "1" / "amount.test.yaml").unlink()
     calls = _fake_tests(monkeypatch, {})
-    universe.check_companion_tests(Path("/engine"), b, c, _report(status))
+    report = universe.check_companion_tests(Path("/engine"), b, c, _report("identical"))
+    assert report["refusals"] == [
+        "us/statutes/1/amount.yaml: its companion test exists on one tree only"
+    ]
     assert calls == []
 
 
@@ -752,7 +812,7 @@ def test_units_that_an_entry_outside_the_primary_names_must_stay():
     eur = {"name": "EUR", "kind": "currency", "minor_units": 2}
     entry = {"id": "us:other#x", "name": "x", "unit": "USD"}
     primary_entry = {"id": "us:statutes/1/rate#r", "name": "r", "unit": "EUR"}
-    same = dict(primary_target="us:statutes/1/rate", declared={"r"})
+    same = dict(primary_target="us:statutes/1/rate", declared=_declare({"r"}))
     # The primary's own unit may come and go.
     base = _artifact([entry, primary_entry], units=[usd, eur])
     gone = _artifact([entry], units=[usd])
@@ -823,7 +883,7 @@ def test_validation_refuses_a_pinned_primary_before_compiling(
     )
     with pytest.raises(universe.UniverseError, match="pins a proof import"):
         universe.validate_replacement(
-            checkout_tools, b, c, primary=PRIMARY, declared=set(), workers=1
+            checkout_tools, b, c, primary=PRIMARY, declared={}, workers=1
         )
 
 
@@ -1005,7 +1065,7 @@ def test_a_refused_report_cannot_be_bound():
             base_read_set={},
             candidate_read_set={},
             tools=universe.Tools(Path("/v"), Path("/p"), Path("/c")),
-            declared=set(),
+            declared={},
         )
 
 
@@ -1017,11 +1077,18 @@ def _wired(monkeypatch, calls):
     )
     monkeypatch.setattr(
         universe,
+        "reference_issues",
+        lambda tree, units: calls.append(("scan", tree)) or [],
+    )
+    monkeypatch.setattr(
+        universe,
         "compare_trees",
         lambda *a, **k: {"passed": True, "refusals": [], "units": []},
     )
     monkeypatch.setattr(
-        universe, "check_companion_tests", lambda *a: calls.append("tests") or a[-1]
+        universe,
+        "check_companion_tests",
+        lambda *a, **k: calls.append("tests") or a[-1],
     )
     monkeypatch.setattr(
         universe,
@@ -1038,10 +1105,17 @@ def test_validation_runs_every_stage_in_order(tmp_path, monkeypatch):
         Path("/v"), Path("/p"), Path("/c"), validation_engine_checkout=Path("/e")
     )
     report = universe.validate_replacement(
-        tools, b, c, primary=PRIMARY, declared=set(), workers=1
+        tools, b, c, primary=PRIMARY, declared={}, workers=1
     )
     assert report == {"rechecked": True}
-    assert calls == [("run", b), ("run", c), "tests", "recheck"]
+    assert calls == [
+        ("scan", b),
+        ("scan", c),
+        ("run", b),
+        ("run", c),
+        "tests",
+        "recheck",
+    ]
 
 
 def test_validation_refuses_trees_with_other_units(tmp_path, monkeypatch):
@@ -1055,7 +1129,7 @@ def test_validation_refuses_trees_with_other_units(tmp_path, monkeypatch):
     )
     with pytest.raises(universe.UniverseError, match="other units"):
         universe.validate_replacement(
-            tools, b, c, primary=PRIMARY, declared=set(), workers=1
+            tools, b, c, primary=PRIMARY, declared={}, workers=1
         )
     assert calls == []
 
@@ -1065,7 +1139,7 @@ def test_validation_needs_the_engine_checkout(tmp_path):
     tools = universe.Tools(Path("/v"), Path("/p"), Path("/c"))
     with pytest.raises(universe.UniverseError, match="checkout is not bound"):
         universe.validate_replacement(
-            tools, b, c, primary=PRIMARY, declared=set(), workers=1
+            tools, b, c, primary=PRIMARY, declared={}, workers=1
         )
 
 
@@ -1100,12 +1174,8 @@ HIDDEN_TEST = """\
 
 
 def _validate_all(tools, real_engine, b, c, declared):
-    units = universe.enumerate_units(b)
     report = _validate(tools, b, c, declared)
-    selection = universe.test_selection(b, units, PRIMARY) | universe.test_selection(
-        c, units, PRIMARY
-    )
-    return universe.check_companion_tests(real_engine.root, b, c, report, selection)
+    return universe.check_companion_tests(real_engine.root, b, c, report)
 
 
 def test_finding_1_a_module_under_axiom_is_compiled_and_tested(
@@ -1185,8 +1255,6 @@ def test_finding_2_equal_artifacts_still_run_the_selected_tests(
         }
     )
     b, c = _trees(tmp_path, files, {PRIMARY: INPUT_PRIMARY.format(entity="Household")})
-    units = universe.enumerate_units(b)
-    assert "us/statutes/1/doubled.yaml" in universe.test_selection(b, units, PRIMARY)
     before = universe.run_companion_tests(
         real_engine.root, b, "us/statutes/1/doubled.yaml"
     )
@@ -1399,6 +1467,858 @@ def test_failures_compare_the_full_diagnostic():
     first = universe.UnitResult(False, "e", None, error_sha256="1" * 64)
     second = universe.UnitResult(False, "e", None, error_sha256="2" * 64)
     outcome = universe.compare_unit(
-        "us/x.yaml", "module", first, second, primary_target="us:p", declared=set()
+        "us/x.yaml", "module", first, second, primary_target="us:p", declared={}
     )
     assert outcome.status == "regression"
+
+
+def test_a_dated_change_may_alter_only_the_definitions():
+    def artifact(unit):
+        entry = {
+            "id": "us:statutes/1/rate#r",
+            "name": "r",
+            "unit": unit,
+            "versions": [{"effective_from": "2026-01-01", "values": {"0": 1}}],
+        }
+        return _artifact([], parameters=[entry])
+
+    outcome = universe.compare_unit(
+        "us/statutes/1/rate.yaml",
+        "module",
+        _result(artifact("USD"), digest="a" * 64),
+        _result(artifact("EUR"), digest="b" * 64),
+        primary_target="us:statutes/1/rate",
+        declared={"r": universe.Permission(definitions_from="2027-01-01")},
+    )
+    assert any("changed more than its definitions" in r for r in outcome.refusals)
+
+
+def test_composed_program_rules_are_keyed_by_their_own_names():
+    artifact = _artifact(
+        [{"name": "a", "expr": {"v": 1}}, {"name": "b", "expr": {"v": 2}}]
+    )
+    _primary, other, _rest = universe.split_entries(artifact, "us:statutes/1/rate")
+    assert set(other) == {
+        "derived:<composition>#a",
+        "derived:<composition>#b",
+    }
+    with pytest.raises(universe.UniverseError, match="no name"):
+        universe.split_entries(_artifact([{"expr": {}}]), "us:statutes/1/rate")
+
+
+# --- Review round 2 of #2424 ------------------------------------------------------
+#
+# Trusted inputs (design section 4.0): before any tool runs, every file that a
+# tool can read must be a module unit of the tree. The tests below place decoy
+# files at every escape target and check, with the real tools, that a tree is
+# either refused by the scan or validated without reading a decoy.
+
+DECOY_MARKER = "decoy_marker_value"
+SHARED = """\
+format: rulespec/v1
+module:
+  summary: In-tree shared module.
+rules:
+  - name: shared_value
+    kind: parameter
+    dtype: Rate
+    versions:
+      - effective_from: '2020-01-01'
+        formula: '1'
+"""
+OUTSIDE = """\
+format: rulespec/v1
+module:
+  summary: A file outside the tree.
+rules:
+  - name: shared_value
+    kind: parameter
+    dtype: Rate
+    versions:
+      - effective_from: '2020-01-01'
+        formula: '1'
+  - name: {marker}
+    kind: parameter
+    dtype: Rate
+    versions:
+      - effective_from: '2020-01-01'
+        formula: '99'
+"""
+READER = """\
+format: rulespec/v1
+module:
+  summary: A bridge the program scopes.
+{reference}rules:
+  - name: reader_value
+    kind: parameter
+    dtype: Rate
+    versions:
+      - effective_from: '2020-01-01'
+        formula: '2'
+"""
+READER_PROGRAM = """\
+program: us/reader
+period: '2026'
+outputs:
+  - reader_value
+scope:
+  federal:
+    - statutes/1/reader
+"""
+
+
+def _reader_files(reference: str) -> dict[str, str]:
+    return _base_files(
+        **{
+            "us/policies/shared.yaml": SHARED,
+            "us/statutes/1/reader.yaml": READER.format(reference=reference),
+            "programs/us/reader/fy-2026.yaml": READER_PROGRAM,
+        }
+    )
+
+
+def _place_decoys(tmp_path: Path) -> dict[str, Path]:
+    """Decoy files at every escape target the forms below can name."""
+    text = OUTSIDE.format(marker=DECOY_MARKER)
+    targets = {
+        # an absolute path in a directory named like the repository
+        "cache": tmp_path / "cache" / "rulespec-us" / "us" / "policies" / "shared.yaml",
+        # an absolute path in no repository (entries get no id)
+        "unbound": tmp_path / "unbound.yaml",
+        # where five ``..`` from us/statutes/1/ escape the tree and its
+        # isolated parent
+        "escape": tmp_path / "decoy.yaml",
+    }
+    for path in targets.values():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    return targets
+
+
+def _artifacts_text(results: dict) -> str:
+    return json.dumps(
+        {path: result.artifact for path, result in results.items() if result.ok},
+        sort_keys=True,
+    )
+
+
+def test_r2_2_absolute_extends_is_read_by_the_engine_and_refused_by_the_scan(
+    tools, tmp_path
+):
+    targets = _place_decoys(tmp_path)
+    reference = f"extends: {targets['cache']}\n"
+    b, c = _trees(tmp_path, _reader_files(reference), {})
+    units = universe.enumerate_units(b)
+    # The hazard is real: the program engine follows the absolute path, the
+    # entries carry the in-tree module's id, and the origin check accepts them.
+    results = universe.run_tree(tools, b, units)
+    assert results["programs/us/reader/fy-2026.yaml"].ok
+    assert DECOY_MARKER in _artifacts_text(results)
+    # The scan refuses the tree before any tool runs.
+    assert any(
+        "us/statutes/1/reader.yaml: declares an extends key" == p
+        for p in universe.reference_issues(b, units)
+    )
+
+
+def test_r2_2_absolute_extends_without_a_repository_has_no_origin_and_refuses(
+    tools, tmp_path
+):
+    targets = _place_decoys(tmp_path)
+    b, _c = _trees(tmp_path, _reader_files(f"extends: {targets['unbound']}\n"), {})
+    units = universe.enumerate_units(b)
+    # Runtime evidence, independent of the scan: entries without an id that
+    # are not the composed program's own rules refuse.
+    with pytest.raises(universe.UniverseError, match=f"<no origin>#{DECOY_MARKER}"):
+        universe.run_tree(tools, b, units)
+    assert universe.reference_issues(b, units)
+
+
+def test_r2_1_a_manifest_read_through_extends_breaks_after_installation(
+    tools, tmp_path
+):
+    # The reviewer's input: an owner manifest that parses as RuleSpec, read by
+    # a bridge through ``extends``. It compiles while the old manifest is in
+    # the tree and fails once installation replaces it.
+    manifest = ".axiom/encoding-manifests/us/statutes/1/rate.json"
+    owner = (
+        '{"format":"rulespec/v1","rules":[],'
+        '"applied_files":[{"path":"us/statutes/1/rate.yaml"}]}\n'
+    )
+    reference = f"extends: ../../../{manifest}\n"
+    files = _reader_files(reference)
+    files[manifest] = owner
+    b, c = _trees(tmp_path, files, {})
+    units = universe.enumerate_units(b)
+    program = "programs/us/reader/fy-2026.yaml"
+    assert universe.run_tree(tools, b, units)[program].ok
+    (c / manifest).write_text('{"signed": "manifest without the discriminator"}\n')
+    after = universe.run_tree(tools, c, units)[program]
+    assert not after.ok
+    # The scan refuses the reference on the tree as validated.
+    assert "us/statutes/1/reader.yaml: declares an extends key" in (
+        universe.reference_issues(b, units)
+    )
+
+
+def test_r2_1_an_import_into_an_owner_manifest_directory_refuses(tmp_path):
+    hidden = "us/.axiom/encoding-manifests/statutes/1/rate.yaml"
+    files = _reader_files(
+        "imports:\n  - us:.axiom/encoding-manifests/statutes/1/rate\n"
+    )
+    files[hidden] = SHARED
+    b, _c = _trees(tmp_path, files, {})
+    units = universe.enumerate_units(b)
+    assert hidden in units.modules
+    assert any(
+        "reads an owner-manifest directory" in p
+        for p in universe.reference_issues(b, units)
+    )
+
+
+# Every reference form the scan must decide, by where it is written.
+_FORMS = {
+    "canonical in tree": ("imports", "us:policies/shared"),
+    "canonical with fragment": ("imports", "us:policies/shared#shared_value"),
+    "canonical missing": ("imports", "us:policies/missing"),
+    "canonical with suffix": ("imports", "us:policies/shared.yaml"),
+    "canonical escaping": ("imports", "us:policies/../../../../decoy"),
+    "canonical non-module file": ("imports", "us:policies/notes"),
+    "canonical into manifests": (
+        "imports",
+        "us:.axiom/encoding-manifests/statutes/1/rate",
+    ),
+    "relative in tree": ("imports", "../../policies/shared"),
+    "relative escaping": ("imports", "../../../../../decoy"),
+    "absolute": ("imports", "{cache}"),
+    "home": ("imports", "~/decoy"),
+    "environment": ("imports", "$HOME/decoy"),
+    "url": ("imports", "https://example.org/rulespec-us/us/policies/shared.yaml"),
+    "whitespace": ("imports", " us:policies/shared"),
+    "extends in tree": ("extends", "../../policies/shared.yaml"),
+    "extends escaping": ("extends", "../../../../../decoy.yaml"),
+    "extends absolute": ("extends", "{cache}"),
+    "extends into manifests": (
+        "extends",
+        "../../../.axiom/encoding-manifests/us/statutes/1/rate.json",
+    ),
+}
+_VALID_FORMS = frozenset({"canonical in tree", "canonical with fragment"})
+_PLACES = ("module", "non-module yaml", "program anchor", "test reference")
+
+
+def _inject(files: dict, place: str, key: str, value: str) -> bool:
+    """Write one reference form at one place; False when it cannot go there."""
+    if place == "module":
+        reference = (
+            f"imports:\n  - '{value}'\n"
+            if key == "imports"
+            else f"extends: '{value}'\n"
+        )
+        files["us/statutes/1/reader.yaml"] = READER.format(reference=reference)
+    elif place == "non-module yaml":
+        files["bulk/worklist.yaml"] = (
+            f"imports:\n  - '{value}'\n"
+            if key == "imports"
+            else f"extends: '{value}'\n"
+        )
+    elif place == "program anchor":
+        if key != "imports" or ":" not in value or value.startswith(("http", "$", "~")):
+            return False
+        files["programs/us/reader/fy-2026.yaml"] = READER_PROGRAM.replace(
+            "    - statutes/1/reader", f"    - statutes/1/reader\n    - '{value}'"
+        )
+    else:
+        if key != "imports":
+            return False
+        reference = value if "#" in value else value + "#shared_value"
+        files["us/statutes/1/reader.test.yaml"] = (
+            "- name: reads\n  period: '2026'\n  input:\n"
+            f"    '{reference}': 1\n  output:\n"
+            "    us:statutes/1/reader#reader_value: 2\n"
+        )
+    return True
+
+
+def test_trusted_inputs_generator_refuses_or_validates_without_a_decoy(
+    tools, real_engine, tmp_path
+):
+    """Random small trees with one injected reference form each.
+
+    The scan must refuse every form but an exact canonical reference to a
+    module of the tree; a tree it accepts is validated with the real tools
+    on both trees, and no artifact or test outcome may contain decoy
+    content (decoys stand at every escape target, in a non-module file of
+    the tree and in an owner-manifest directory).
+    """
+    import random
+
+    rng = random.Random(20261202)
+    examples = [(form, place) for form in _FORMS for place in _PLACES]
+    rng.shuffle(examples)
+    validated = refused = 0
+    for index, (form, place) in enumerate(examples[:48]):
+        root = tmp_path / f"t{index}"
+        targets = _place_decoys(root)
+        key, value = _FORMS[form]
+        value = value.format(cache=targets["cache"])
+        files = _reader_files("")
+        files["us/policies/notes.md"] = f"{DECOY_MARKER}\n"
+        # In-tree files no reference may reach: a module inside an owner-
+        # manifest directory (a bound unit, compiled on its own under another
+        # marker) and an owner manifest that parses as RuleSpec.
+        files["us/.axiom/encoding-manifests/statutes/1/rate.yaml"] = OUTSIDE.format(
+            marker="manifest_directory_module"
+        )
+        files[".axiom/encoding-manifests/us/statutes/1/rate.json"] = json.dumps(
+            {
+                "format": "rulespec/v1",
+                "rules": [
+                    {
+                        "name": DECOY_MARKER,
+                        "kind": "parameter",
+                        "dtype": "Rate",
+                        "versions": [{"effective_from": "2020-01-01", "formula": "9"}],
+                    }
+                ],
+            }
+        )
+        if not _inject(files, place, key, value):
+            continue
+        b, c = _trees(root, files, {PRIMARY: RATE.format(value="0.25") + "# c\n"})
+        units = universe.enumerate_units(b)
+        problems = universe.reference_issues(b, units) + universe.reference_issues(
+            c, units
+        )
+        if form not in _VALID_FORMS:
+            assert problems, (form, place)
+            refused += 1
+            continue
+        assert problems == [], (form, place, problems)
+        base = universe.run_tree(tools, b, units)
+        candidate = universe.run_tree(tools, c, units)
+        report = universe.compare_trees(
+            base, candidate, units, primary=PRIMARY, declared={}
+        )
+        report = universe.check_companion_tests(real_engine.root, b, c, report)
+        text = _artifacts_text(base) + _artifacts_text(candidate) + json.dumps(report)
+        assert DECOY_MARKER not in text, (form, place)
+        reader = _artifacts_text(
+            {k: v for k, v in base.items() if not k.startswith("us/.axiom/")}
+        )
+        assert "manifest_directory_module" not in reader, (form, place)
+        assert report["passed"], (form, place, report["refusals"])
+        validated += 1
+    assert validated >= 2 and refused >= 20, (validated, refused)
+
+
+def test_the_scan_refuses_rule_repository_names_inside_the_tree(tmp_path):
+    files = _base_files(**{"us/statutes/rulespec-us/statutes/1/rate.yaml": SHARED})
+    b, _c = _trees(tmp_path, files, {})
+    units = universe.enumerate_units(b)
+    assert any(
+        "named like a rule repository" in p for p in universe.reference_issues(b, units)
+    )
+
+
+def test_the_scan_refuses_a_reference_shadowed_at_the_tree_root(tmp_path):
+    # The program engine tries ``rulespec-us`` as a standalone repository
+    # first: statutes/1/rate.yaml at the tree root would stand in for the
+    # module us/statutes/1/rate.yaml.
+    files = _base_files(**{"statutes/1/rate.yaml": SHARED})
+    b, _c = _trees(tmp_path, files, {})
+    units = universe.enumerate_units(b)
+    assert any("is shadowed by" in p for p in universe.reference_issues(b, units))
+
+
+def test_the_scan_refuses_duplicated_top_level_keys_and_test_keys(tmp_path):
+    files = _base_files(
+        **{
+            "bulk/x.yaml": "imports: []\nimports:\n  - us:statutes/1/rate\n",
+            "us/statutes/1/amount.test.yaml": (
+                "- name: a\n  input:\n    us:statutes/1/amount#input.demo_income: 1\n"
+                "    us:statutes/1/amount#input.demo_income: 2\n"
+            ),
+            "bulk/nested.yaml": "a:\n  b: 1\n  b: 2\n",
+        }
+    )
+    b, _c = _trees(tmp_path, files, {})
+    problems = universe.reference_issues(b, universe.enumerate_units(b))
+    assert "bulk/x.yaml: duplicated key 'imports'" in problems
+    assert any(
+        p.startswith("us/statutes/1/amount.test.yaml: duplicated key") for p in problems
+    )
+    assert not any(p.startswith("bulk/nested.yaml") for p in problems)
+
+
+def test_the_scan_accepts_the_fixture_tree(tmp_path):
+    files = _base_files(**{"us/statutes/1/amount.test.yaml": AMOUNT_TEST})
+    b, _c = _trees(tmp_path, files, {})
+    assert universe.reference_issues(b, universe.enumerate_units(b)) == []
+
+
+def test_validation_scans_both_trees_before_any_tool_runs(tmp_path, monkeypatch):
+    b, c = _trees(tmp_path, _base_files(), {"bulk/x.yaml": "extends: /etc/hosts\n"})
+    monkeypatch.setattr(
+        universe, "run_tree", lambda *a, **k: pytest.fail("compiled before the scan")
+    )
+    tools = universe.Tools(
+        Path("/v"), Path("/p"), Path("/c"), validation_engine_checkout=Path("/e")
+    )
+    with pytest.raises(universe.UniverseError, match="candidate tree has references"):
+        universe.validate_replacement(
+            tools, b, c, primary=PRIMARY, declared={}, workers=1
+        )
+
+
+# Finding 3: a test of an unrelated module reads an input through a bridge.
+
+P_WITH_INPUT = """\
+format: rulespec/v1
+module:
+  summary: The primary, now declaring an income input.
+inputs:
+  - name: income
+    entity: Person
+    dtype: Money
+    period: Year
+    unit: USD
+rules:
+  - name: demo_rate
+    kind: parameter
+    dtype: Rate
+    versions:
+      - effective_from: '2020-01-01'
+        formula: '0.25'
+"""
+Q_INPUT = """\
+format: rulespec/v1
+module:
+  summary: Q declares income.
+inputs:
+  - name: income
+    entity: Person
+    dtype: Money
+    period: Year
+    unit: USD
+rules: []
+"""
+BRIDGE_PQ = """\
+format: rulespec/v1
+module:
+  summary: Imports the primary and Q.
+imports:
+  - us:statutes/1/rate
+  - us:statutes/1/q
+rules: []
+"""
+X_MODULE = """\
+format: rulespec/v1
+module:
+  summary: Independent of everything.
+rules:
+  - name: p
+    kind: parameter
+    dtype: Rate
+    versions:
+      - effective_from: '2020-01-01'
+        formula: '1'
+"""
+X_TEST = """\
+- name: x_case
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us:statutes/1/bridge#input.income: 100
+  output:
+    us:statutes/9/x#p: 1
+"""
+
+
+def test_r2_3_a_test_reading_an_input_through_a_bridge_is_run_and_refuses(
+    tools, real_engine, tmp_path
+):
+    files = _base_files(
+        **{
+            "us/statutes/1/q.yaml": Q_INPUT,
+            "us/statutes/1/bridge.yaml": BRIDGE_PQ,
+            "us/statutes/9/x.yaml": X_MODULE,
+            "us/statutes/9/x.test.yaml": X_TEST,
+        }
+    )
+    b, c = _trees(tmp_path, files, {PRIMARY: P_WITH_INPUT})
+    report = _validate(tools, b, c, {"demo_rate"})
+    assert _unit(report, "us/statutes/9/x.yaml")["status"] == "identical"
+    report = universe.check_companion_tests(real_engine.root, b, c, report)
+    tests = _unit(report, "us/statutes/9/x.yaml")["tests"]
+    assert tests["base"]["cases"] == {"0:x_case": "pass"}, tests
+    assert not report["passed"]
+    assert any(
+        r.startswith("us/statutes/9/x.yaml: companion") for r in report["refusals"]
+    ), report["refusals"]
+
+
+def test_r2_3_worker_processes_give_the_inline_outcomes(tools, real_engine, tmp_path):
+    files = _base_files(
+        **{
+            "us/statutes/1/q.yaml": Q_INPUT,
+            "us/statutes/1/bridge.yaml": BRIDGE_PQ,
+            "us/statutes/9/x.yaml": X_MODULE,
+            "us/statutes/9/x.test.yaml": X_TEST,
+            "us/statutes/1/amount.test.yaml": AMOUNT_TEST,
+        }
+    )
+    b, c = _trees(tmp_path, files, {PRIMARY: P_WITH_INPUT})
+    report = _validate(tools, b, c, {"demo_rate"})
+    inline = universe.check_companion_tests(
+        real_engine.root, b, c, json.loads(json.dumps(report))
+    )
+    pooled = universe.check_companion_tests(
+        real_engine.root, b, c, json.loads(json.dumps(report)), workers=2
+    )
+    assert pooled == inline
+    assert not pooled["passed"]
+
+
+# Finding 4: an interface declaration never cancels a behaviour date.
+
+
+def test_r2_4_an_interface_declaration_keeps_the_behaviour_date(tools, tmp_path):
+    later = "      - effective_from: '2026-01-01'\n        formula: '2'\n"
+    files = {
+        PRIMARY: BENEFIT.format(extra=""),
+        "programs/us/benefit/fy-2026.yaml": BENEFIT_PROGRAM,
+    }
+    labelled = BENEFIT.format(extra=later).replace(
+        "    kind: derived\n", "    kind: derived\n    label: Reviewed benefit\n"
+    )
+    b, c = _trees(tmp_path, files, {PRIMARY: labelled})
+    report = {
+        "behavior_changes": [
+            {
+                "name": "benefit",
+                "first_difference": "2026-01-01",
+                "declared_effective_from": "2026-01-01",
+            }
+        ],
+        "exports": {
+            "added": [],
+            "removed": [],
+            "type_changed": [{"name": "benefit", "fields": ["label"], "readers": []}],
+        },
+    }
+    declared = universe.declared_changes(report)
+    assert declared == {
+        "benefit": universe.Permission(
+            fields=frozenset({"label"}), definitions_from="2026-01-01"
+        )
+    }
+    units = universe.enumerate_units(b)
+    outcome = universe.compare_trees(
+        universe.run_tree(tools, b, units),
+        universe.run_tree(tools, c, units),
+        units,
+        primary=PRIMARY,
+        declared=declared,
+    )
+    assert any(
+        r.startswith("programs/us/benefit/fy-2026.yaml:")
+        and "before its declared effective date 2026-01-01" in r
+        for r in outcome["refusals"]
+    ), outcome["refusals"]
+
+
+def _oracle(before, after, declarations) -> bool:
+    """Accepted iff each changed aspect is covered, restrictions intersected."""
+    kinds = [kind for kind, _ in declarations]
+    if before is None:
+        return "added" in kinds
+    if after is None:
+        return "removed" in kinds
+    changed = {
+        key
+        for key in set(before) | set(after)
+        if key not in universe.DESCRIPTIVE_ENTRY_FIELDS
+        and before.get(key) != after.get(key)
+    }
+    interface_lists = [
+        set(value) for kind, value in declarations if kind == "interface"
+    ]
+    allowed = set.intersection(*interface_lists) if interface_lists else set()
+    if changed - {"expr", "versions"} - allowed:
+        return False
+    if changed & {"expr", "versions"}:
+        dates = [value for kind, value in declarations if kind == "behaviour" and value]
+        if not dates:
+            return False
+        date = max(dates)
+        return universe._before(universe._timeline(before), date) == universe._before(
+            universe._timeline(after), date
+        )
+    return True
+
+
+def _report_of(name, declarations) -> dict:
+    report = {
+        "behavior_changes": [],
+        "exports": {"added": [], "removed": [], "type_changed": []},
+    }
+    for kind, value in declarations:
+        if kind == "behaviour":
+            report["behavior_changes"].append(
+                {
+                    "name": name,
+                    "first_difference": value,
+                    "declared_effective_from": value,
+                }
+            )
+        elif kind == "interface":
+            report["exports"]["type_changed"].append(
+                {"name": name, "fields": sorted(value)}
+            )
+        else:
+            report["exports"][kind].append(name)
+    return report
+
+
+def test_r2_4_permissions_combine_by_intersection_property():
+    """Every combination of declarations, in every order, on entry pairs.
+
+    The decision equals the intersection oracle, does not depend on the
+    order of the declarations, and adding a declaration never turns a
+    refusal of a pre-date change into an acceptance.
+    """
+    import itertools
+    import random
+
+    def entry(versions, label="L", unit="USD"):
+        value = {
+            "id": "us:statutes/1/rate#r",
+            "name": "r",
+            "label": label,
+            "unit": unit,
+        }
+        if versions is None:
+            value["expr"] = {"v": "1"}
+        else:
+            value["versions"] = [
+                {"effective_from": start, "expr": {"v": v}} for start, v in versions
+            ]
+        return value
+
+    open_ended = entry(None)
+    dated = entry([("2020-01-01", "1")])
+    later = entry([("2020-01-01", "1"), ("2026-01-01", "2")])
+    entries = [
+        None,
+        open_ended,
+        dated,
+        later,
+        entry([("2020-01-01", "1")], label="M"),
+        entry([("2020-01-01", "1"), ("2026-01-01", "2")], label="M"),
+        entry([("2020-01-01", "1")], unit="EUR"),
+        entry([("2018-01-01", "0"), ("2020-01-01", "1")]),
+    ]
+    pool = [
+        ("behaviour", "2026-01-01"),
+        ("behaviour", "2018-01-01"),
+        ("interface", frozenset({"label"})),
+        ("interface", frozenset({"label", "unit"})),
+        ("added", None),
+        ("removed", None),
+    ]
+    rng = random.Random(7)
+    checked = 0
+    for before, after in itertools.product(entries, repeat=2):
+        if before is None and after is None or before == after:
+            continue
+        for size in range(0, 4):
+            for declarations in itertools.combinations(pool, size):
+                decisions = set()
+                for order in {
+                    tuple(declarations),
+                    tuple(rng.sample(declarations, len(declarations))),
+                }:
+                    declared = universe.declared_changes(_report_of("r", order))
+                    permission = declared.get("r", universe.Permission())
+                    refusals = universe.permission_refusals(
+                        "u", "r", before, after, permission
+                    )
+                    decisions.add(not refusals)
+                assert len(decisions) == 1, (before, after, declarations)
+                accepted = decisions.pop()
+                assert accepted == _oracle(before, after, declarations), (
+                    before,
+                    after,
+                    declarations,
+                )
+                checked += 1
+                # Monotone in restrictions: an extra interface or behaviour
+                # declaration cannot accept a definition change before the
+                # earliest date that every behaviour declaration allows.
+                behaviour = [v for k, v in declarations if k == "behaviour"]
+                if (
+                    before is not None
+                    and after is not None
+                    and behaviour
+                    and universe._before(universe._timeline(before), max(behaviour))
+                    != universe._before(universe._timeline(after), max(behaviour))
+                ):
+                    for extra in pool:
+                        if extra[0] == "behaviour" and extra[1] < max(behaviour):
+                            continue
+                        widened = universe.declared_changes(
+                            _report_of("r", (*declarations, extra))
+                        )["r"]
+                        assert universe.permission_refusals(
+                            "u", "r", before, after, widened
+                        ), (declarations, extra)
+    assert checked > 1000
+
+
+def test_r2_4_combine_is_an_intersection():
+    dated = universe.Permission(definitions_from="2026-01-01")
+    earlier = universe.Permission(definitions_from="2020-01-01")
+    label = universe.Permission(fields=frozenset({"label"}))
+    both = universe.Permission(fields=frozenset({"label", "unit"}))
+    assert (
+        dated.combine(label)
+        == label.combine(dated)
+        == universe.Permission(
+            fields=frozenset({"label"}), definitions_from="2026-01-01"
+        )
+    )
+    assert dated.combine(earlier).definitions_from == "2026-01-01"
+    assert label.combine(both).fields == frozenset({"label"})
+    with pytest.raises(universe.UniverseError, match="Permission records"):
+        universe.compare_unit(
+            "u",
+            "module",
+            _result(error="x"),
+            _result(error="x"),
+            primary_target="us:p",
+            declared={"r"},
+        )
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "us:statutes/1/../1/rate",
+        "us:statutes/./1/rate",
+        "us:statutes//1/rate",
+        "us:statutes/1/rate.yaml",
+        "us:statutes/1/rate.yml",
+        "us:statutes/1/rate.test",
+        "us:statutes/1/rate.json",
+        "us:~/rate",
+        "us:statutes/$HOME/rate",
+        "us:statutes/1/rate#a#b",
+        "us:statutes/1/rate#in put",
+        " us:statutes/1/rate",
+        "'us:statutes/1/rate'",
+        "us:rate",
+        "https://example.org/x",
+        "US:statutes/1/rate",
+        "/abs/us/statutes/1/rate",
+        "statutes/1/rate",
+        7,
+    ],
+)
+def test_only_exact_canonical_references_name_a_module(reference):
+    assert universe._reference_module(reference) is None
+
+
+def test_exact_references_name_their_module():
+    assert universe._reference_module("us:statutes/1/rate") == PRIMARY
+    assert universe._reference_module("us-la:statutes/47:32#x.y") == (
+        "us-la/statutes/47:32.yaml"
+    )
+
+
+@pytest.mark.parametrize(
+    "path,text,expected",
+    [
+        ("bulk/x.yaml", "a: [unclosed\n", "bulk/x.yaml: not YAML"),
+        ("bulk/x.yaml", "imports: us:statutes/1/rate\n", "imports is not a list"),
+        (
+            "programs/us/q/fy-2026.yaml",
+            "program: us/q\nperiod: '2026'\noutputs: [x]\nscope:\n"
+            "  jurisdictions: [../x]\n  federal: [statutes/1/rate]\n",
+            "scope jurisdiction '../x' is not one",
+        ),
+        (
+            "programs/us/q/fy-2026.yaml",
+            "program: us/q\nperiod: '2026'\noutputs: [x]\nscope:\n"
+            "  federal: [statutes/1/missing]\n",
+            "scope anchor 'us:statutes/1/missing' names no module",
+        ),
+    ],
+)
+def test_the_scan_refuses_malformed_reference_carriers(tmp_path, path, text, expected):
+    b, _c = _trees(tmp_path, _base_files(**{path: text}), {})
+    problems = universe.reference_issues(b, universe.enumerate_units(b))
+    assert any(expected in p for p in problems), problems
+
+
+def test_the_test_executor_must_resolve_only_in_the_tree(
+    tools, real_engine, tmp_path, monkeypatch
+):
+    from axiom_encode.harness import validator_pipeline
+
+    files = _base_files(**{"us/statutes/1/amount.test.yaml": AMOUNT_TEST})
+    b, _c = _trees(tmp_path, files, {})
+    other = (tmp_path / "rulespec-ca").resolve()
+    real = validator_pipeline.ValidatorPipeline._rulespec_compile_roots
+    monkeypatch.setattr(
+        validator_pipeline.ValidatorPipeline,
+        "_rulespec_compile_roots",
+        lambda self: (*real(self), other),
+    )
+    with pytest.raises(universe.UniverseError, match="not exactly the tree"):
+        universe.run_companion_tests(real_engine.root, b, "us/statutes/1/amount.yaml")
+
+
+def test_a_behaviour_record_keeps_the_later_of_its_two_dates():
+    report = {
+        "behavior_changes": [
+            {
+                "name": "r",
+                "declared_effective_from": "2026-01-01",
+                "first_difference": "2025-01-01",
+            },
+            {"name": "s"},
+        ]
+    }
+    declared = universe.declared_changes(report)
+    assert declared["r"].definitions_from == "2026-01-01"
+    # A record with no date permits no change of the definitions.
+    assert declared["s"] == universe.Permission()
+
+
+def test_trees_at_paths_of_unequal_length_refuse(tmp_path, monkeypatch):
+    b = tmp_path / "base" / "rulespec-us"
+    c = tmp_path / "candidate" / "rulespec-us"
+    for tree in (b, c):
+        _write(tree, _base_files())
+    monkeypatch.setattr(
+        universe, "run_tree", lambda *a, **k: pytest.fail("compiled before refusing")
+    )
+    tools = universe.Tools(
+        Path("/v"), Path("/p"), Path("/c"), validation_engine_checkout=Path("/e")
+    )
+    with pytest.raises(universe.UniverseError, match="unequal length"):
+        universe.validate_replacement(
+            tools, b, c, primary=PRIMARY, declared={}, workers=1
+        )
+
+
+def test_labels_cover_the_path_mangled_into_file_names():
+    tree, work = Path("/x/b/rulespec-us"), Path("/w/unit-1")
+    text = "failed to write `/w/unit-1/_x_b_rulespec-us_us_a.yaml.json` in /x/b/rulespec-us"
+    other = text.replace("/x/b/", "/x/c/").replace("_x_b_", "_x_c_")
+    assert universe._labelled(text, tree, work) == universe._labelled(
+        other, Path("/x/c/rulespec-us"), work
+    )

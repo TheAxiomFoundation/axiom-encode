@@ -156,6 +156,62 @@ def _untyped_issue_collections() -> int:
     return count
 
 
+#: ``return [<bare string>, ...]`` and ``return [<bare string> for ...]`` in a
+#: function whose name ends in ``issues``: the issue loses its check id the
+#: same way as an untyped ``append`` (review round 2 of #2424, finding 5).
+UNTYPED_ISSUE_RETURN_BASELINE = 110
+#: Modules where no untyped issue return may exist at all.
+TYPED_ISSUE_RETURN_MODULES = (
+    "reviewed_replacement_receipt.py",
+    "reviewed_replacement_universe.py",
+    "reviewed_replacement_admission.py",
+)
+
+
+def _untyped_issue_return_sites() -> list[str]:
+    def untyped(element: ast.expr) -> bool:
+        return isinstance(element, (ast.JoinedStr, ast.Constant, ast.BinOp))
+
+    sites = []
+    for path in SRC.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for function in ast.walk(tree):
+            if not (
+                isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and function.name.endswith("issues")
+            ):
+                continue
+            for node in ast.walk(function):
+                if not isinstance(node, ast.Return):
+                    continue
+                value = node.value
+                elements = (
+                    value.elts
+                    if isinstance(value, ast.List)
+                    else [value.elt]
+                    if isinstance(value, ast.ListComp)
+                    else []
+                )
+                if any(untyped(element) for element in elements):
+                    sites.append(f"{path.name}:{function.name}:{node.lineno}")
+    return sites
+
+
+def test_untyped_issue_returns_do_not_grow():
+    sites = _untyped_issue_return_sites()
+    assert not [
+        site for site in sites if site.split(":", 1)[0] in TYPED_ISSUE_RETURN_MODULES
+    ], sites
+    assert len(sites) <= UNTYPED_ISSUE_RETURN_BASELINE, (
+        f"{len(sites)} untyped issue returns (baseline "
+        f"{UNTYPED_ISSUE_RETURN_BASELINE}). Return "
+        "`ValidationIssue(..., check=<declared check>)` instead of a bare string."
+    )
+    assert len(sites) == UNTYPED_ISSUE_RETURN_BASELINE, (
+        f"Only {len(sites)} remain: lower UNTYPED_ISSUE_RETURN_BASELINE."
+    )
+
+
 def test_untyped_issue_collections_do_not_grow():
     count = _untyped_issue_collections()
     assert count <= UNTYPED_ISSUE_COLLECTION_BASELINE, (
