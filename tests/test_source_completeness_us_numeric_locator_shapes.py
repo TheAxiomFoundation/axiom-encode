@@ -1,17 +1,16 @@
 """Locator shapes that the numeric tokenizer reads as values (US sources).
 
 Typed numeric recall and the encode eval's positional occurrence count
-demanded a named scalar for numbers that only locate text: the section number
-of a stamped manual heading, the entries of a manual's section running
-header, the number of an identifier token (`XYZ- 4410`, `Q12-33`,
-`12B-3.456`), the edition year of the Alabama code, the title of an Arkansas
-Code of Rules citation, a Tennessee rule number, the item of a subdivision
-path and the reference column of an income-type table.
+demanded a named scalar for numbers that only locate text: a manual section
+heading that the page also names in its own outline, the entries of a manual's
+section running header, a form, memo or rule identifier, the edition year of
+the Alabama code in an authority line, the title of an Arkansas Code of Rules
+rule heading, a Tennessee rule number of the unit's own chapter and the item of
+an own-section subdivision path.
 
-Every shape is positive: it names the text around the number. Each test pairs
-a released shape with the same number in a shape that is not recognized, and
-with the same value stated as a quantity elsewhere in the source, which keeps
-its demand.
+A shape releases a number only with evidence of its reference role. Each
+released fixture removes exactly one occurrence from main's occurrence view;
+every other fixture leaves main's view unchanged, occurrence for occurrence.
 
 All source text in this file is synthetic.
 """
@@ -19,6 +18,8 @@ All source text in this file is synthetic.
 from __future__ import annotations
 
 import functools
+import time
+from collections import Counter
 
 import pytest
 import yaml
@@ -31,12 +32,18 @@ from axiom_encode.harness.validator_pipeline import (
     numeric_value_is_grounded,
 )
 
-MANUAL = "us-zz/manual/agency/food-manual/page-12"
-NC_MANUAL = "us-nc/manual/dhhs/fns/fns-300-sources-of-income/page-40"
-OTHER_MANUAL = "us-zz/manual/agency/fns/fns-300-sources-of-income/page-40"
-REGULATION = "us-zz/regulation/agency/1-2/3/block-1"
+M = "us-zz/manual/agency/food-manual/page-12"
+R = "us/regulation/7/273/2"
+NC = "us-nc/manual/dhhs/fns/fns-300-sources-of-income/page-40"
+NC_SECTION = "us-nc/manual/dhhs/fns/fns-512-claims/page-7"
+AL = "us-al/regulation/660-4/1/01/block-2"
+AR = "us-ar/manual/agency/food-manual/page-12"
+TN = "us-tn/regulation/1999-02/03/04/block-1"
+TN_OTHER = "us-tn/regulation/1200-10/20/01/block-1"
 NON_US = "uk/manual/agency/food-manual/page-12"
 PREFIX = "[complete-source-unit:numeric-recall] Authoritative corpus numeric value "
+
+HEADER = "ABC CERTIFICATION MANUAL – SECTION 2000 2B2700 Cars 41B2730 Rented Cars\n\n"
 
 
 def _extractor():
@@ -45,10 +52,10 @@ def _extractor():
     )
 
 
-def _occurrence_view(source: str, citation: str) -> list[float]:
-    """The numbers the encode eval's occurrence count demands."""
+def _occurrences(source: str, citation: str) -> Counter[float]:
+    """The occurrence count the encode eval demands, by value."""
 
-    return sorted(
+    return Counter(
         occurrence.value
         for occurrence in sc.complete_source_numeric_recall_occurrences(
             source,
@@ -58,7 +65,7 @@ def _occurrence_view(source: str, citation: str) -> list[float]:
     )
 
 
-def _typed_recall(source: str, citation: str) -> list[float]:
+def _typed_recall(source: str, citation: str) -> set[float]:
     """The values typed numeric recall demands of a module without scalars."""
 
     candidate = yaml.safe_dump({"format": "rulespec/v1", "module": {}, "rules": []})
@@ -74,22 +81,17 @@ def _typed_recall(source: str, citation: str) -> list[float]:
         extract_named_scalars=extract_named_scalar_occurrences,
         numeric_value_is_grounded=numeric_value_is_grounded,
     ).issues
-    return sorted(
-        {
-            float(issue[len(PREFIX) :].split(" ", 1)[0])
-            for issue in issues
-            if issue.startswith(PREFIX)
-        }
-    )
+    return {
+        float(issue[len(PREFIX) :].split(" ", 1)[0])
+        for issue in issues
+        if issue.startswith(PREFIX)
+    }
 
 
-def _demands(source: str, citation: str, value: float) -> tuple[bool, bool]:
-    """Whether typed recall and the occurrence view demand `value`."""
-
-    return (
-        value in _typed_recall(source, citation),
-        value in _occurrence_view(source, citation),
-    )
+def _main_reading(monkeypatch, source: str, citation: str):
+    with monkeypatch.context() as patch:
+        patch.setattr(sc, "_us_numeric_locator_spans", lambda text, **_: ())
+        return _occurrences(source, citation), _typed_recall(source, citation)
 
 
 def _shapes(source: str, citation: str) -> dict[str, list[str]]:
@@ -101,169 +103,137 @@ def _shapes(source: str, citation: str) -> dict[str, list[str]]:
     }
 
 
-# --- Released shapes -------------------------------------------------------
+# --- One positive fixture per shape ------------------------------------------
 
 RELEASED = [
     pytest.param(
-        MANUAL,
-        "Households keep the car while they make payments. 2730 Rented Cars "
-        "ABC Manual 03/01/05 Generally, a rented car is not a resource.",
+        M,
+        HEADER + "Households keep the car while they pay. 2730 Rented Cars ABC "
+        "Manual 03/01/05 Generally, a rented car is not a resource.",
         2730.0,
-        "stamped-manual-heading",
-        id="stamped-heading-mid-line",
+        "manual-section-heading",
+        id="heading-named-by-a-bookmark-entry",
     ),
     pytest.param(
-        MANUAL,
-        "The worker records the decision.\n\n2790 Program Review and Audit\n\n"
-        "ABC Manual 09/01/2006\n\nThe office reviews cases.",
-        2790.0,
-        "stamped-manual-heading",
-        id="stamped-heading-title-and-stamp-on-separate-lines",
-    ),
-    pytest.param(
-        MANUAL,
-        "1402.1 Optional Exemptions ABC Manual 07/01/2026 For a household of "
-        "two people, apply the rule.",
-        1402.1,
-        "stamped-manual-heading",
-        id="stamped-heading-decimal-at-text-start",
-    ),
-    pytest.param(
-        MANUAL,
-        "ABC CERTIFICATION MANUAL – SECTION 16000 16400 Preparing the Claim "
-        "16401 Households in Work Programs\n\nThe worker prepares the claim.",
+        M,
+        "ABC CERTIFICATION MANUAL – SECTION 16000 16401 Households in Work "
+        "Programs\n\nThe worker prepares the claim.",
         16401.0,
         "section-running-header",
         id="running-header-entry",
     ),
     pytest.param(
-        MANUAL,
-        "ABC CERTIFICATION MANUAL – SECTION 6000 3B6400 Cars 6420 Rented "
-        "Cars\n\nThe worker records the car.",
-        6420.0,
-        "section-running-header",
-        id="running-header-entry-after-a-bookmark-entry",
-    ),
-    pytest.param(
-        MANUAL,
-        "See the Report of Overpayment (XYZ- 4410), for instructions.",
-        4410.0,
-        "identifier-token",
-        id="identifier-letters-hyphen-space",
-    ),
-    pytest.param(
-        MANUAL,
+        R,
         "This rule follows Directive Memo Q12-33, Program Changes.",
         33.0,
-        "identifier-token",
-        id="identifier-letters-and-digits",
+        "form-identifier",
+        id="memo-identifier",
     ),
     pytest.param(
-        REGULATION,
+        R,
         "The standards set forth in Rule 12B-3.456 , Q.A.C., are used.",
         3.456,
-        "identifier-token",
-        id="identifier-rule-number",
+        "form-identifier",
+        id="rule-identifier",
     ),
     pytest.param(
-        REGULATION,
+        R,
+        "Costs are reported (FNS-410/FNS-410A worksheet) as other expenses.",
+        410.0,
+        "form-identifier",
+        id="form-series-identifier",
+    ),
+    pytest.param(
+        AL,
         "Statutory Authority: 7 C.F.R. 273.2 ; Code of Ala. 1975 , § 12-3-4 .",
         1975.0,
         "alabama-code-edition",
-        id="alabama-code-edition",
+        id="alabama-code-edition-in-an-authority-line",
     ),
     pytest.param(
-        MANUAL,
+        AR,
         "No benefits are paid.\n\n20 CAR § 101-202. Dropping individuals.",
         20.0,
         "arkansas-code-of-rules-title",
-        id="arkansas-code-of-rules-title",
+        id="arkansas-rule-heading",
     ),
     pytest.param(
-        REGULATION,
+        TN,
         "Income means all money, except the exclusions listed in 1999-02-03-.07.",
         -0.07,
         "tennessee-rule-number",
-        id="tennessee-rule-number",
+        id="tennessee-own-chapter-rule-number",
     ),
     pytest.param(
-        MANUAL,
+        NC_SECTION,
         "Apply the underissuance following policy in section 512.03, A, 4. Do "
         "not calculate an underissuance otherwise.",
         4.0,
-        "subdivision-path-item",
-        id="subdivision-path-item",
-    ),
-    pytest.param(
-        NC_MANUAL,
-        "Bonus Pay Pay for long service. Y E 342.17 Prize Winnings Count if "
-        "regular. Y U -- Energy Payments Help with heat. N -- --",
-        342.17,
-        "income-table-reference",
-        id="income-table-reference",
+        "own-section-path-item",
+        id="own-section-path-item",
     ),
 ]
 
 
 @pytest.mark.parametrize(("citation", "source", "value", "shape"), RELEASED)
-def test_shape_is_released_in_both_views(citation, source, value, shape):
+def test_shape_releases_exactly_one_occurrence(
+    citation, source, value, shape, monkeypatch
+):
+    before_occurrences, before_typed = _main_reading(monkeypatch, source, citation)
+    after = _occurrences(source, citation)
     assert shape in _shapes(source, citation)
-    assert _demands(source, citation, value) == (False, False)
+    assert value in before_typed
+    assert before_occurrences - after == Counter({value: 1})
+    assert after - before_occurrences == Counter()
+    assert value not in _typed_recall(source, citation)
 
 
-@pytest.mark.parametrize(("citation", "source", "value", "shape"), RELEASED)
-def test_shape_is_demanded_on_main_reading(citation, source, value, shape, monkeypatch):
-    """Without the new shapes, each released number was demanded."""
-
-    monkeypatch.setattr(sc, "_us_numeric_locator_spans", lambda text, **_: ())
-    assert _demands(source, citation, value) == (True, True)
-
-
-# --- The same value as a quantity elsewhere keeps its demand ----------------
+# --- The same value as a quantity elsewhere keeps its demand -----------------
 
 SAME_VALUE_ELSEWHERE = [
     pytest.param(
-        MANUAL,
-        "The car limit is $2,730. 2730 Rented Cars ABC Manual 03/01/05 A rented "
-        "car is not a resource.",
+        M,
+        HEADER + "The car limit is $2,730. 2730 Rented Cars ABC Manual 03/01/05 "
+        "A rented car is not a resource.",
         2730.0,
         id="heading-number-equals-a-limit",
     ),
     pytest.param(
-        MANUAL,
+        M,
         "ABC CERTIFICATION MANUAL – SECTION 16000 16400 Preparing the Claim\n\n"
         "A claim of 16400 dollars or more goes to the state office.",
         16400.0,
         id="header-entry-equals-an-amount",
     ),
     pytest.param(
-        MANUAL,
-        "Complete the XYZ- 1682. Resources up to $1,682 are excluded.",
-        1682.0,
-        id="threshold-equals-a-form-number",
+        R,
+        "Complete the Report Q12-33. A household may keep 33 dollars.",
+        33.0,
+        id="identifier-equals-an-amount",
     ),
     pytest.param(
-        REGULATION,
-        "Code of Ala. 1975 , § 12-3-4 . A person born before 1975 is exempt.",
+        AL,
+        "Statutory Authority: Code of Ala. 1975 , § 12-3-4 .\n\nA person born "
+        "before 1975 is exempt.",
         1975.0,
         id="edition-year-equals-a-cutoff-year",
     ),
     pytest.param(
-        MANUAL,
-        "20 CAR § 101-202. The household must report within 20 days.",
+        AR,
+        "20 CAR § 101-202. Reporting. The household must report within 20 days.",
         20.0,
         id="code-title-equals-a-day-limit",
     ),
     pytest.param(
-        REGULATION,
-        "The exclusions listed in 1999-02-03-.07 apply. The rate is -.07 of "
-        "the excess.",
+        TN,
+        "The exclusions listed in 1999-02-03-.07 apply. The rate is -.07 of the "
+        "excess.",
         -0.07,
         id="rule-number-equals-a-rate",
     ),
     pytest.param(
-        MANUAL,
-        "Follow section 512.03, A, 4. A household may have 4 members.",
+        NC_SECTION,
+        "Follow policy in section 512.03, A, 4. A household may have 4 members.",
         4.0,
         id="path-item-equals-a-member-count",
     ),
@@ -271,179 +241,313 @@ SAME_VALUE_ELSEWHERE = [
 
 
 @pytest.mark.parametrize(("citation", "source", "value"), SAME_VALUE_ELSEWHERE)
-def test_same_value_as_a_quantity_keeps_its_demand(citation, source, value):
-    assert sc._us_numeric_locator_shape_spans(source, corpus_citation_path=citation)
-    assert _demands(source, citation, value) == (True, True)
+def test_same_value_as_a_quantity_keeps_its_demand(
+    citation, source, value, monkeypatch
+):
+    before_occurrences, _ = _main_reading(monkeypatch, source, citation)
+    after = _occurrences(source, citation)
+    assert _shapes(source, citation)
+    assert value in _typed_recall(source, citation)
+    assert before_occurrences - after == Counter({value: 1})
+    assert after[value] >= 1
 
 
-# --- Shapes that are not recognized keep their demand -----------------------
+# --- Inputs that must keep main's reading -----------------------------------
 
-NOT_RECOGNIZED = [
+KEPT = [
+    # Review round 1, finding 1.
     pytest.param(
-        MANUAL,
-        "The household pays 2730 Rented Cars ABC Manual 03/01/05 for each car.",
+        M,
+        "180 Days of benefits are guaranteed ABC Manual 03/01/05",
+        180.0,
+        id="r1-heading-with-an-operative-duration",
+    ),
+    pytest.param(
+        M,
+        "180 Days ABC Manual 03/01/05days",
+        180.0,
+        id="r1-heading-with-a-malformed-stamp",
+    ),
+    # Finding 2.
+    pytest.param(
+        M,
+        "ABC CERTIFICATION MANUAL – SECTION 16000 16400 Dollars Per Household\n"
+        "The dollar amount above is the annual payment limit.",
+        16400.0,
+        id="r1-running-header-amount",
+    ),
+    # Finding 3.
+    pytest.param(
+        R,
+        "The monthly benefit is GMI- 50, where GMI is gross monthly income.",
+        50.0,
+        id="r1-subtraction-constant",
+    ),
+    pytest.param(
+        R,
+        "The monthly benefit is GMI-50, where GMI is gross monthly income.",
+        None,
+        id="subtraction-constant-without-space",
+    ),
+    # Finding 4.
+    pytest.param(
+        R,
+        "Applicants born before the edition year of Code of Ala. 1975, § 12-3-4 "
+        "qualify.",
+        1975.0,
+        id="r1-alabama-year-as-a-cutoff",
+    ),
+    pytest.param(
+        AL,
+        "Applicants born before the edition year of Code of Ala. 1975, § 12-3-4 "
+        "qualify.",
+        1975.0,
+        id="alabama-year-as-a-cutoff-under-alabama",
+    ),
+    # Finding 5.
+    pytest.param(
+        R,
+        "The maximum benefit is $  200 CAR § 101-202.",
+        200.0,
+        id="r1-code-title-after-spaced-currency",
+    ),
+    pytest.param(
+        AR,
+        "The maximum benefit is $  200 CAR § 101-202. Heading.",
+        200.0,
+        id="code-title-after-spaced-currency-under-arkansas",
+    ),
+    pytest.param(
+        R,
+        "The maximum deduction is −200 CAR § 101-202.",
+        200.0,
+        id="r1-code-title-after-unicode-minus",
+    ),
+    pytest.param(
+        AR,
+        "The maximum deduction is\n−200 CAR § 101-202. Heading.",
+        200.0,
+        id="code-title-after-unicode-minus-on-a-new-line-under-arkansas",
+    ),
+    # Finding 6.
+    pytest.param(
+        R,
+        "The monthly allowance in dollars is $1200-10-20-.50.",
+        -0.5,
+        id="r1-tennessee-shape-after-currency",
+    ),
+    pytest.param(
+        R,
+        "The allowance is 1200-10-20-.50–25.",
+        -0.5,
+        id="r1-tennessee-shape-before-a-unicode-dash",
+    ),
+    pytest.param(
+        TN_OTHER,
+        "The monthly allowance in dollars is $1200-10-20-.50.",
+        -0.5,
+        id="tennessee-shape-after-currency-under-own-chapter",
+    ),
+    pytest.param(
+        TN_OTHER,
+        "The allowance is 1200-10-20-.50–25.",
+        -0.5,
+        id="tennessee-shape-before-a-unicode-dash-under-own-chapter",
+    ),
+    pytest.param(
+        TN,
+        "The exclusions listed in 1999-02-04-.07 apply.",
+        -0.07,
+        id="tennessee-rule-of-another-chapter",
+    ),
+    # Finding 7.
+    pytest.param(
+        R,
+        "Required hours (section, group, hours): section 100.1, A, 12; section "
+        "100.1, B, 15.",
+        12.0,
+        id="r1-subdivision-record-first-count",
+    ),
+    pytest.param(
+        R,
+        "Required hours (section, group, hours): section 100.1, A, 12; section "
+        "100.1, B, 15.",
+        15.0,
+        id="r1-subdivision-record-second-count",
+    ),
+    pytest.param(
+        R,
+        "Required hours (section, group, hours): section 100.1, A, 12;\n"
+        "hours are counted weekly.",
+        12.0,
+        id="r1-subdivision-record-unit-on-next-line",
+    ),
+    pytest.param(
+        NC_SECTION,
+        "Follow policy in section 512.03, A, 4.\nhours are counted weekly.",
+        4.0,
+        id="own-path-item-before-a-unit-on-the-next-line",
+    ),
+    pytest.param(
+        NC_SECTION,
+        "Follow policy in section 513.03, A, 4. Do not calculate it.",
+        4.0,
+        id="path-item-of-another-section",
+    ),
+    # Finding 8.
+    pytest.param(
+        NC,
+        "Income type Countable Earned Amount\nY U 250.00 Dollars per month\n"
+        "Y U -- Exempt",
+        250.0,
+        id="r1-income-table-dollar-cell",
+    ),
+    # Mixed-family header and Unicode digits.
+    pytest.param(
+        M,
+        "ABC CERTIFICATION MANUAL – SECTION 16000 16400 Preparing the Claim "
+        "17100 Other Claims\n\nText.",
+        16400.0,
+        id="mixed-family-running-header",
+    ),
+    pytest.param(
+        M,
+        HEADER + "Text. 1٨0 Rented Cars ABC Manual 03/01/05 Text.",
+        None,
+        id="r1-heading-with-a-unicode-digit",
+    ),
+    pytest.param(
+        NC,
+        "Y U 2٥0.٠٠ Dollars per month\nY U --",
+        None,
+        id="r1-income-table-with-unicode-digits",
+    ),
+    # Headings and headers without role evidence.
+    pytest.param(
+        M,
+        "Households keep the car. 2730 Rented Cars ABC Manual 03/01/05 Text.",
+        2730.0,
+        id="heading-without-an-outline-entry",
+    ),
+    pytest.param(
+        M,
+        HEADER + "Households keep the car. 2730 Leased Cars ABC Manual 03/01/05 Text.",
+        2730.0,
+        id="heading-with-another-title",
+    ),
+    pytest.param(
+        M,
+        HEADER + "The household pays 2730 Rented Cars ABC Manual 03/01/05.",
         2730.0,
         id="heading-number-does-not-open-a-sentence",
     ),
     pytest.param(
-        MANUAL,
-        "Households keep the car. 2730 Rented Cars are not resources.",
+        R,
+        HEADER + "Households keep the car. 2730 Rented Cars ABC Manual 03/01/05.",
         2730.0,
-        id="heading-without-a-revision-stamp",
-    ),
-    pytest.param(
-        MANUAL,
-        "Households keep the car. $2730 Rented Cars ABC Manual 03/01/05 text.",
-        2730.0,
-        id="heading-number-with-a-currency-sign",
-    ),
-    pytest.param(
-        REGULATION,
-        "Households keep the car. 2730 Rented Cars ABC Manual 03/01/05 text.",
-        2730.0,
-        id="stamped-heading-outside-a-manual",
+        id="heading-outside-a-manual",
     ),
     pytest.param(
         NON_US,
-        "Households keep the car. 2730 Rented Cars ABC Manual 03/01/05 text.",
+        HEADER + "Households keep the car. 2730 Rented Cars ABC Manual 03/01/05.",
         2730.0,
-        id="stamped-heading-outside-the-us",
+        id="heading-outside-the-us",
     ),
     pytest.param(
-        MANUAL,
-        "ABC CERTIFICATION MANUAL – SECTION 16000 17400 Other Claims\n\nText.",
-        17400.0,
-        id="header-entry-outside-the-section-family",
-    ),
-    pytest.param(
-        MANUAL,
-        "ABC CERTIFICATION MANUAL – SECTION 16000 16400 Claims of $50 or More\n\nText.",
-        16400.0,
-        id="header-line-with-another-number",
-    ),
-    pytest.param(
-        MANUAL,
+        M,
         "The worker reads the header.\nABC CERTIFICATION MANUAL – SECTION 16000 "
         "16400 Preparing the Claim\n\nText.",
         16400.0,
         id="header-not-at-the-text-start",
     ),
+    # Identifiers without role evidence.
     pytest.param(
-        MANUAL,
-        "The household may claim XYZ- 1682 dollars a year.",
-        1682.0,
-        id="identifier-shape-before-a-unit-word",
+        R,
+        "See the Report of Overpayment (XYZ- 4410), for instructions.",
+        4410.0,
+        id="identifier-with-a-space-after-the-hyphen",
     ),
     pytest.param(
-        MANUAL,
-        "The rate is ABC- 5% of the income.",
-        0.05,
-        id="identifier-shape-before-a-percent-sign",
+        R,
+        "The household may claim Form Q12-33 dollars a year.",
+        None,
+        id="identifier-before-a-unit-word",
     ),
+    # State shapes outside their jurisdiction.
     pytest.param(
-        MANUAL,
-        "The limit is $XYZ- 1682 for each household.",
-        1682.0,
-        id="identifier-after-a-currency-sign",
-    ),
-    pytest.param(
-        MANUAL,
-        "The household of Abc- 27 people is large.",
-        27.0,
-        id="identifier-with-lower-case-letters",
-    ),
-    pytest.param(
-        REGULATION,
-        "The Code of Ala. 1975 applies to the household.",
+        R,
+        "Statutory Authority: Code of Ala. 1975 , § 12-3-4 .",
         1975.0,
-        id="code-edition-without-a-section-sign",
+        id="alabama-shape-in-a-federal-regulation",
     ),
     pytest.param(
-        MANUAL,
-        "The household pays 20 CAR fees each month.",
+        R,
+        "No benefits are paid.\n\n20 CAR § 101-202. Dropping individuals.",
         20.0,
-        id="code-title-without-a-section-sign",
+        id="arkansas-shape-in-a-federal-regulation",
     ),
     pytest.param(
-        MANUAL,
-        "The limit is $ 20 CAR § 101-202 for each household.",
+        R,
+        "Except the exclusions listed in 1999-02-03-.07.",
+        -0.07,
+        id="tennessee-shape-in-a-federal-regulation",
+    ),
+    pytest.param(
+        AR,
+        "The household pays 20 CAR § 101-202. Dropping individuals.",
         20.0,
-        id="code-title-after-a-currency-sign",
+        id="arkansas-title-in-mid-line",
     ),
     pytest.param(
-        MANUAL,
-        "Follow section 512.03, A, 4 months after the change.",
+        AL,
+        "The Code of Ala. 1975 , § 12-3-4 applies to the household.",
+        1975.0,
+        id="alabama-year-without-reference-evidence",
+    ),
+    # List markers are not changed.
+    pytest.param(
+        M,
+        "A trustee holds the funds. 4. The trust makes no investments.",
         4.0,
-        id="path-item-before-a-unit-word",
+        id="lone-inline-marker",
     ),
     pytest.param(
-        MANUAL,
-        "Follow section 512.03, AB, 4. Do not calculate it.",
-        4.0,
-        id="path-item-after-two-letters",
-    ),
-    pytest.param(
-        NC_MANUAL,
-        "Bonus Pay Pay for long service. Y E 342.17 Prize Winnings Count if regular.",
-        342.17,
-        id="income-table-reference-without-a-sibling-row",
-    ),
-    pytest.param(
-        OTHER_MANUAL,
-        "Bonus Pay Pay for long service. Y E 342.17 Prize Winnings Count if "
-        "regular. Y U -- Energy Payments Help with heat. N -- --",
-        342.17,
-        id="income-table-reference-outside-north-carolina",
-    ),
-    pytest.param(
-        NC_MANUAL,
-        "Bonus Pay Pay for long service. Y E $342.17 Prize Winnings Count if "
-        "regular. Y U -- Energy Payments Help with heat. N -- --",
-        342.17,
-        id="income-table-amount",
+        M,
+        "D. Rates of the program. 1. 5 percent of income is counted.",
+        0.05,
+        id="rate-after-a-marker",
     ),
 ]
 
 
-@pytest.mark.parametrize(("citation", "source", "value"), NOT_RECOGNIZED)
-def test_unrecognized_shape_keeps_its_demand(citation, source, value):
-    assert _demands(source, citation, value) == (True, True)
-
-
-# --- List markers are not changed -----------------------------------------
+@pytest.mark.parametrize(("citation", "source", "value"), KEPT)
+def test_input_keeps_mains_reading(citation, source, value, monkeypatch):
+    before_occurrences, before_typed = _main_reading(monkeypatch, source, citation)
+    if value is not None:
+        assert value in before_typed
+    assert _occurrences(source, citation) == before_occurrences
+    assert _typed_recall(source, citation) == before_typed
 
 
 @pytest.mark.parametrize(
-    ("source", "value"),
+    "unit",
     [
+        pytest.param("2730 Rented Cars ABC Manual 03/01/05\n", id="no-evidence"),
         pytest.param(
-            "A trustee holds the funds. 4. The trust makes no investments.",
-            4.0,
-            id="lone-inline-marker",
-        ),
-        pytest.param(
-            "D. Rates of the program. 1. 5 percent of income is counted.",
-            0.05,
-            id="rate-after-a-marker",
+            "41B2730 Rented Cars\n2730 Rented Cars ABC Manual 03/01/05\n",
+            id="with-bookmark-evidence",
         ),
     ],
 )
-def test_list_markers_keep_mains_reading(source, value, monkeypatch):
-    """A lone inline marker and a rate after a marker keep their demand."""
+def test_repeated_headings_scale_linearly(unit):
+    """Review round 1, finding 9: bounded inspection, no prefix copies."""
 
-    assert "identifier-token" not in _shapes(source, MANUAL)
-    assert _demands(source, MANUAL, value) == (True, True)
-    monkeypatch.setattr(sc, "_us_numeric_locator_spans", lambda text, **_: ())
-    assert _demands(source, MANUAL, value) == (True, True)
+    def elapsed(count: int) -> float:
+        text = unit * count
+        started = time.perf_counter()
+        sc._us_numeric_locator_spans(text, corpus_citation_path="us-nc/manual/foo")
+        return time.perf_counter() - started
 
-
-def test_masking_only_removes_demands():
-    """On every fixture, the new reading demands a subset of main's reading."""
-
-    for param in (*RELEASED, *SAME_VALUE_ELSEWHERE, *NOT_RECOGNIZED):
-        citation, source = param.values[0], param.values[1]
-        after = _typed_recall(source, citation)
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(sc, "_us_numeric_locator_spans", lambda text, **_: ())
-            before = _typed_recall(source, citation)
-        assert set(after) <= set(before), param.id
+    small, large = elapsed(20_000), elapsed(80_000)
+    assert large < 5.0
+    assert large < 12 * max(small, 0.01)
