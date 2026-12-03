@@ -20095,6 +20095,175 @@ def _us_manual_page_role_spans(
     )
 
 
+# ---------------------------------------------------------------------------
+# US locator shapes that the numeric tokenizer reads as values.
+#
+# Each shape below is a positive grammar: it names the exact text around the
+# number and blanks only the digits of that number. A number that is not in
+# one of these shapes keeps its demand, and so does every other occurrence of
+# the same value (typed recall demands a value while one unmasked occurrence
+# remains; the occurrence count is positional).
+#
+# 1. Stamped manual heading (US manual): `<N> <Title> <PROG> Manual <M>/<D>/<Y>`
+#    (`2730 Rented Cars ABC Manual 03/01/05`). N has three to five digits
+#    and may carry one decimal part of one or two digits (`1402.1`); it opens
+#    the text, a line or a sentence. The title has one to fifteen words without
+#    digits and starts with a capital letter; the program code is two to six
+#    capital letters; the stamp is a month/day/year date. White space,
+#    line breaks included, may separate the title from the stamp.
+# 2. Section running header (US manual): the first line of the text reads
+#    `<WORDS> MANUAL – SECTION <S>` and then only entries `[<n>B]<N> <Title>`
+#    (a PDF bookmark prefix `<n>B` is optional; a title holds no digit). An
+#    entry number is released only in the section's own family: as many
+#    digits as S, and S's digits before its trailing zeros (`SECTION 16000`
+#    owns `16400`, not `17100`). A line with any other number releases none.
+# 3. Identifier token (US): digits joined by a hyphen to an identifier that is
+#    two to five capital letters (`XYZ-4410`, also split by the PDF as
+#    `XYZ- 4410`) or that mixes capital letters and digits (`Q12-33`,
+#    `12B-3.456`). Nothing joins the identifier on its left (no word
+#    character, sign, decimal point or dash), and the number is not followed
+#    by a word character, `%`, another decimal or dash part, or a unit word.
+# 4. Code edition (US): `1975` in `Code of Ala. 1975 , §` (also `Alabama`),
+#    the name of the Alabama code, only before a section sign.
+# 5. Administrative code title (US): `<T> CAR § <digit>` (Arkansas Code of
+#    Rules), T from 1 to 999, with nothing that binds it before it (a digit,
+#    sign, decimal point or currency).
+# 6. Tennessee rule number (US): the whole `NNNN-NN-NN-.NN` identifier.
+# 7. Subdivision path (US): `<N>` in `section <S>.<s>, <X>, <N>` where X is one
+#    capital letter and N one or two digits, closed by `.`, `;`, `,` or `)`
+#    and then white space or the end, and not followed by a unit word.
+# 8. Income-type table reference column (US manual, North Carolina): a
+#    reference `<NNN>.<nn>` directly after the countable (`Y`/`N`) and
+#    earned/unearned (`E`/`U`) code cells and before a capitalized word, on a
+#    page with at least one more row of the same three columns (`Y U --`).
+# ---------------------------------------------------------------------------
+_US_LOCATOR_NOT_BOUND_BEFORE = r"(?<![\w$¢£¥€.,/+=×÷*#-])(?<![$¢£¥€+=×÷*/-][ \t])"
+_US_STAMPED_MANUAL_HEADING = re.compile(
+    rf"{_US_LOCATOR_NOT_BOUND_BEFORE}"
+    r"(?P<number>[1-9]\d{2,4}(?:\.\d{1,2})?)"
+    r"[ \t]+[A-Z][A-Za-z'’&/(),-]*(?:[ \t]+[A-Za-z&(][A-Za-z'’&/(),-]*){0,14}"
+    r"\s+[A-Z]{2,6}[ \t]+Manual[ \t]+"
+    r"(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12]\d|3[01])/(?:(?:19|20)\d{2}|\d{2})(?![\d/])"
+)
+_US_MANUAL_SECTION_RUNNING_HEADER = re.compile(
+    r"[ \t]*[A-Z][A-Z]+(?:[ \t]+[A-Z][A-Z]+)*[ \t]+MANUAL[ \t]+[–—-][ \t]+"
+    r"SECTION[ \t]+(?P<section>[1-9]\d{3,4})"
+    r"(?P<entries>(?:[ \t]+(?:[1-9]\d{0,2}B)?[1-9]\d{3,4}"
+    r"(?:[ \t]+[A-Za-z&(][A-Za-z'’&/(),-]*)+)+)[ \t]*(?:\r?\n|\Z)"
+)
+_US_MANUAL_SECTION_HEADER_ENTRY = re.compile(
+    r"(?<=[ \t])(?:[1-9]\d{0,2}B)?(?P<number>[1-9]\d{3,4})(?=[ \t])"
+)
+_US_IDENTIFIER_TOKEN_NUMBER = re.compile(
+    r"(?<![\w$¢£¥€.,/+=×÷*#‐-―−-])"
+    r"(?:[A-Z]{2,5}-[ \t]?|(?=[A-Z]*\d)(?=\d*[A-Z])[0-9A-Z]{2,6}-)"
+    r"(?P<number>\d{1,6}(?:\.\d{1,4})?)"
+    r"(?![\w%]|[.,]\d|[‐-―−-]\d)"
+    rf"(?!{_RECALL_UNIT_FOLLOWS})"
+)
+_US_ALABAMA_CODE_EDITION = re.compile(
+    r"(?<![\w])Code[ \t]+of[ \t]+Ala(?:\.|bama)[ \t]+(?P<number>1975)"
+    r"(?=[ \t]*,?[ \t]*§)"
+)
+_US_ARKANSAS_CODE_OF_RULES_TITLE = re.compile(
+    rf"{_US_LOCATOR_NOT_BOUND_BEFORE}(?P<number>[1-9]\d{{0,2}})"
+    r"(?=[ \t]+CAR[ \t]*§[ \t]*\d)"
+)
+_US_TENNESSEE_RULE_NUMBER = re.compile(
+    r"(?<![\w.‐-―−-])(?P<number>\d{4}-\d{2}-\d{2}-\.\d{2})"
+    r"(?![\w%]|[.,-]\d)"
+)
+_US_SUBDIVISION_PATH_ITEM = re.compile(
+    r"(?<![A-Za-z])[Ss]ection[ \t]+\d{1,4}(?:\.\d{1,3})+,[ \t]*[A-Z],[ \t]*"
+    r"(?P<number>[1-9]\d?)(?=[.;,)](?:\s|\Z))"
+    rf"(?![.;,)]?{_RECALL_UNIT_FOLLOWS})"
+)
+_US_INCOME_TABLE_REFERENCE_CELL = re.compile(
+    r"(?<![\w$.,])[YN][ \t]+[EU][ \t]+(?P<number>[1-9]\d{2}\.\d{2})"
+    r"(?![\w%]|[.,]\d)(?=[ \t]+[A-Z])"
+)
+_US_INCOME_TABLE_ROW_CODES = re.compile(
+    r"(?<![\w$.,])[YN][ \t]+(?:[EU]|--)[ \t]+(?:--|[1-9]\d{2}\.\d{2})(?![\w%]|[.,]\d)"
+)
+
+
+def _us_section_header_family(section: str, number: str) -> bool:
+    """Whether `number` is in the family of the running header's section."""
+
+    stem = section.rstrip("0")
+    return len(number) == len(section) and number.startswith(stem)
+
+
+def _us_numeric_locator_shape_spans(
+    text: str, *, corpus_citation_path: str
+) -> dict[str, tuple[tuple[int, int], ...]]:
+    """The digit spans of each recognized locator shape, by shape name."""
+
+    if not _US_CORPUS_CITATION_PATH.match(corpus_citation_path):
+        return {}
+    shapes: dict[str, list[tuple[int, int]]] = {
+        "identifier-token": [
+            match.span("number") for match in _US_IDENTIFIER_TOKEN_NUMBER.finditer(text)
+        ],
+        "alabama-code-edition": [
+            match.span("number") for match in _US_ALABAMA_CODE_EDITION.finditer(text)
+        ],
+        "arkansas-code-of-rules-title": [
+            match.span("number")
+            for match in _US_ARKANSAS_CODE_OF_RULES_TITLE.finditer(text)
+        ],
+        "tennessee-rule-number": [
+            match.span("number") for match in _US_TENNESSEE_RULE_NUMBER.finditer(text)
+        ],
+        "subdivision-path-item": [
+            match.span("number") for match in _US_SUBDIVISION_PATH_ITEM.finditer(text)
+        ],
+    }
+    if _is_us_manual_citation_path(corpus_citation_path):
+        shapes["stamped-manual-heading"] = [
+            match.span("number")
+            for match in _US_STAMPED_MANUAL_HEADING.finditer(text)
+            if _us_manual_opens_sentence(text, match.start(), body_start=None)
+        ]
+        header = _US_MANUAL_SECTION_RUNNING_HEADER.match(text)
+        shapes["section-running-header"] = (
+            [
+                (
+                    header.start("entries") + entry.start("number"),
+                    header.start("entries") + entry.end("number"),
+                )
+                for entry in _US_MANUAL_SECTION_HEADER_ENTRY.finditer(header["entries"])
+                if _us_section_header_family(header["section"], entry["number"])
+            ]
+            if header is not None
+            else []
+        )
+        references = list(_US_INCOME_TABLE_REFERENCE_CELL.finditer(text))
+        shapes["income-table-reference"] = (
+            [match.span("number") for match in references]
+            if corpus_citation_path.startswith("us-nc/manual/")
+            and len(_US_INCOME_TABLE_ROW_CODES.findall(text)) >= 2
+            else []
+        )
+    return {name: tuple(spans) for name, spans in shapes.items() if spans}
+
+
+def _us_numeric_locator_spans(
+    text: str, *, corpus_citation_path: str
+) -> tuple[tuple[int, int], ...]:
+    """The digits of every recognized locator shape (see the rules above)."""
+
+    return tuple(
+        (index, index + 1)
+        for spans in _us_numeric_locator_shape_spans(
+            text, corpus_citation_path=corpus_citation_path
+        ).values()
+        for start, end in spans
+        for index in range(start, end)
+        if text[index].isdigit()
+    )
+
+
 def _corroborated_form_output_label_spans(
     source_text: str,
 ) -> tuple[tuple[int, int], ...]:
@@ -20649,6 +20818,12 @@ def authoritative_numeric_recall_text(
     source_text = mask(
         source_text,
         _us_manual_page_role_spans(
+            source_text, corpus_citation_path=corpus_citation_path
+        ),
+    )
+    source_text = mask(
+        source_text,
+        _us_numeric_locator_spans(
             source_text, corpus_citation_path=corpus_citation_path
         ),
     )
