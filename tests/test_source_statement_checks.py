@@ -886,9 +886,12 @@ def test_negation_window_is_bounded_to_its_clause():
     )
 
 
-def test_the_report_is_bounded_by_count_and_bytes():
+def test_the_report_is_bounded_by_count_and_bytes(monkeypatch):
     # Review r1 item 1: 300 rules x 100 floors produced 30,000 reports
     # (34,989,090 bytes) and broke the 32 MiB verdict limit.
+    # This test is about the report bound, not the wall clock: a loaded CI
+    # shard reached the 10 s module deadline after 257 of 300 rules.
+    monkeypatch.setattr(S, "MAX_CHECK_SECONDS", 600.0)
     rules = []
     for index in range(300):
         formula = " + ".join(f"max(0, amount_{k} - expense_{k})" for k in range(100))
