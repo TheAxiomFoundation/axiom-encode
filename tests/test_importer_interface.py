@@ -142,7 +142,7 @@ rules:
         """\
 format: rulespec/v1
 rules:
-  - name: unread_amount
+  - name: other_amount
     kind: parameter
     dtype: Money
     versions:
@@ -1705,7 +1705,8 @@ def test_r3_binding_named_like_a_key_is_not_kept_by_the_key(tmp_path, monkeypatc
 @pytest.mark.parametrize(
     ("field", "kept"),
     [
-        ("    formula: filled_flag\n", True),
+        # Review r4: with versions, the rule-level formula is not evaluated.
+        ("    formula: filled_flag\n", False),
         ("    indexed_by: filled_flag\n", True),
         ("    default: filled_flag\n", False),
         ("    label: filled_flag\n", False),
@@ -1800,36 +1801,28 @@ def test_r3_bad_record_in_the_ci_step(tmp_path, monkeypatch):
     ]
 
 
-def _chain_scan(size: int):
-    scan = ii._Scan()
-    previous = ("us", "policies/agency/table")
-    scan.imports[OLD] = set()
-    scan.rules[OLD] = {}
+def _walk_steps(size: int) -> int:
+    """Edge lookups of the reverse walk plus the labelling on a chain."""
+
+    edges = {OLD: set()}
+    previous = OLD
     for index in range(size):
         path = f"us/chain/m{index:05d}.yaml"
-        scan.imports[path] = {(*previous, None)}
-        scan.rules[path] = {}
-        previous = ("us", f"chain/m{index:05d}")
-    return scan
-
-
-def _walk_steps(size: int) -> int:
-    """Edge visits of reaching() plus label_closures() on a chain of ``size``."""
-
-    graph = ii._Graph(_chain_scan(size))
+        edges[path] = {previous}
+        previous = path
     visits = 0
-    edges = graph.edges
 
     class _Counting(dict):
         def get(self, key, default=None):
             nonlocal visits
             visits += 1
-            return edges.get(key, default)
+            return super().get(key, default)
 
-    reaching = graph.reaching(OLD)
-    graph.edges = _Counting(edges)
+    reaching = ii._reaching(_Counting(ii._reverse(edges)), OLD)
     labels: dict[str, str] = {}
-    graph.label_closures([(path, (path,)) for path in sorted(reaching)], labels)
+    ii._label_closures(
+        _Counting(edges), [(path, (path,)) for path in sorted(reaching)], labels
+    )
     assert len(labels) == size + 1
     return visits
 
@@ -1840,3 +1833,315 @@ def test_r3_closure_labelling_is_linear_not_quadratic():
     small, large = _walk_steps(1_000), _walk_steps(4_000)
     assert large <= 5 * small
     assert large < 4_000 * 4_000 // 100
+
+
+# --- Review r4 regressions --------------------------------------------------
+
+GATE_TARGET = """\
+format: rulespec/v1
+rules:
+  - name: snap_income_eligible
+    kind: derived
+    entity: Household
+    dtype: Judgment
+    period: Month
+    versions:
+      - effective_from: '2025-01-01'
+        formula: 'false'
+  - name: seed_flag
+    kind: derived
+    entity: Household
+    dtype: Judgment
+    period: Month
+    versions:
+      - effective_from: '2025-01-01'
+        formula: 'true'
+"""
+
+
+def _base_tree(tmp_path: Path, program: str | None = None) -> Path:
+    repo = tmp_path / "rulespec-us"
+    _write(repo, "us/policies/base.yaml", GATE_TARGET)
+    if program is not None:
+        _write(repo, "programs/us/snap.yaml", program)
+    return repo
+
+
+def test_r4_generating_program_reads_every_export(tmp_path, monkeypatch):
+    repo = _base_tree(
+        tmp_path,
+        "program: us/snap\nperiod: '2025'\nscope: {federal: [policies/base]}\n"
+        "outputs: [snap_eligible]\nauto_gate_outputs: [snap_eligible]\n"
+        "transformations:\n- {pattern: all_of, name: snap_eligible, "
+        "conditions: [seed_flag], entity: Household, period: Month, "
+        "effective_from: '2025-01-01'}\n",
+    )
+    interface = build_importer_interface(repo, "us/policies/base.yaml")
+    readers = {item.name: item.readers for item in interface.names}
+    assert readers == {
+        "seed_flag": ("programs/us/snap.yaml",),
+        "snap_income_eligible": ("programs/us/snap.yaml",),
+    }
+    candidate = GATE_TARGET.replace("snap_income_eligible", "other_gate")
+    assert _refuse(monkeypatch, interface, candidate) == [
+        ("importer-interface/name-removed", "snap_income_eligible")
+    ]
+
+
+@pytest.mark.parametrize("key", ["transformations", "auto_gate_outputs"])
+def test_r4_each_generating_key_alone_reads_every_export(tmp_path, key):
+    body = {
+        "transformations": "transformations:\n- {pattern: all_of, name: x, "
+        "conditions: [y], entity: Household, period: Month, "
+        "effective_from: '2025-01-01'}\n",
+        "auto_gate_outputs": "auto_gate_outputs: [x]\n",
+    }[key]
+    repo = _base_tree(
+        tmp_path,
+        "program: us/snap\nperiod: '2025'\nscope: {federal: [policies/base]}\n"
+        "outputs: [x]\n" + body,
+    )
+    names = build_importer_interface(repo, "us/policies/base.yaml").names
+    assert [item.name for item in names] == ["seed_flag", "snap_income_eligible"]
+
+
+def test_r4_scoped_program_without_generating_keys_reads_only_its_names(tmp_path):
+    repo = _base_tree(
+        tmp_path,
+        "program: us/snap\nperiod: '2025'\nscope: {federal: [policies/base]}\n"
+        "outputs: [seed_flag]\n",
+    )
+    names = build_importer_interface(repo, "us/policies/base.yaml").names
+    assert [item.name for item in names] == ["seed_flag"]
+
+
+def test_r4_program_without_scope_reads_every_export(tmp_path, monkeypatch):
+    repo = _base_tree(
+        tmp_path, "program: us/benefit\nperiod: '2025'\noutputs: [anything_else]\n"
+    )
+    interface = build_importer_interface(repo, "us/policies/base.yaml")
+    assert [item.name for item in interface.names] == [
+        "seed_flag",
+        "snap_income_eligible",
+    ]
+    assert _refuse(
+        monkeypatch, interface, GATE_TARGET.replace("seed_flag", "renamed")
+    ) == [("importer-interface/name-removed", "seed_flag")]
+
+
+def test_r4_composer_inference_pulls_the_target_into_a_program(tmp_path):
+    # The scoped module uses `seed_flag` without importing the target; the
+    # composer's corpus index resolves the producer and composes it.
+    repo = _base_tree(
+        tmp_path,
+        "program: us/snap\nperiod: '2025'\nscope: {federal: [regulations/user]}\n"
+        "outputs: [total]\n",
+    )
+    _write(
+        repo,
+        "us/regulations/user.yaml",
+        "format: rulespec/v1\nrules:\n  - name: total\n    kind: derived\n"
+        "    entity: Household\n    dtype: Judgment\n    period: Month\n"
+        "    versions:\n      - effective_from: '2025-01-01'\n"
+        "        formula: seed_flag\n",
+    )
+    interface = build_importer_interface(repo, "us/policies/base.yaml")
+    readers = {item.name: item.readers for item in interface.names}
+    assert readers == {
+        "seed_flag": (
+            "us/regulations/user.yaml (runs with the target in programs/us/snap.yaml)",
+        )
+    }
+
+
+def test_r4_path_shaped_name_is_discovered(tmp_path, monkeypatch):
+    target = (
+        "format: rulespec/v1\nrules:\n  - name: foo/bar\n    kind: parameter\n"
+        "    dtype: Money\n    versions:\n      - effective_from: '2025-01-01'\n"
+        "        formula: '1'\n"
+    )
+    reader = (
+        "format: rulespec/v1\nimports:\n  - us:policies/target\nrules:\n"
+        "  - name: total\n    kind: derived\n    entity: Household\n"
+        "    dtype: Money\n    period: Month\n    versions:\n"
+        "      - effective_from: '2025-01-01'\n        formula: foo/bar + 1\n"
+    )
+    repo = _reader_tree(tmp_path, target, reader)
+    interface = build_importer_interface(repo, "us/policies/target.yaml")
+    assert [item.name for item in interface.names] == ["foo/bar"]
+    assert _refuse(monkeypatch, interface, target.replace("foo/bar", "foo/baz")) == [
+        ("importer-interface/name-removed", "foo/bar")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        ("x = foo/bar + 1", True),
+        ("x = a/foo/bar", True),  # over-approximation: bounded substring
+        ("x = foo/bars", False),
+        ("x = myfoo/bar", False),
+        ("'foo/bar'", True),
+    ],
+)
+def test_r4_bounded_matching_of_path_names(text, found):
+    matcher = ii._NameMatcher({"foo/bar"})
+    assert (matcher.found(text.encode(), {"t": text}) == {"foo/bar"}) is found
+
+
+@pytest.mark.parametrize(
+    ("formula", "expected"),
+    [
+        ("foo/filled_flag + 1", {"foo/filled_flag"}),
+        ("a/b/c * d", {"a/b/c", "d"}),
+        ("x / y", {"x", "y"}),
+        ("x/ 2", {"x"}),
+        ("x/_y", {"x/_y"}),
+    ],
+)
+def test_r4_formula_paths_are_whole_tokens(formula, expected):
+    assert ii.formula_identifiers(formula) == expected
+
+
+def test_r4_path_containing_the_bound_name_does_not_keep_it(tmp_path, monkeypatch):
+    interface = build_importer_interface(_tree(tmp_path), OLD)
+    candidate = OLD_MODULE.replace(
+        "'if filled_flag: household_size * 10 else: 0'", "'foo/filled_flag + 0'"
+    )
+    found = _refuse(monkeypatch, interface, candidate)
+    assert ("importer-interface/binding-dropped", "filled_flag") in found
+
+
+def test_r4_rule_level_formula_counts_only_without_versions(tmp_path, monkeypatch):
+    interface = build_importer_interface(_tree(tmp_path), OLD)
+    with_versions = OLD_MODULE.replace(
+        "'if filled_flag: household_size * 10 else: 0'", "'0'"
+    ).replace(
+        "  - name: base_amount\n    kind: derived\n",
+        "  - name: base_amount\n    kind: derived\n    formula: filled_flag\n",
+    )
+    assert ("importer-interface/binding-dropped", "filled_flag") in _refuse(
+        monkeypatch, interface, with_versions
+    )
+    assert ii._consumed_names(
+        {"r": {"name": "r", "formula": "filled_flag", "versions": []}}
+    ) == {"filled_flag"}
+    assert (
+        ii._consumed_names(
+            {"r": {"formula": "filled_flag", "versions": [{"formula": "0"}]}}
+        )
+        == set()
+    )
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"removed_exports": 1},
+        {"interface_changes": 1},
+        {"removed_exports": "base_amount"},
+        {"removed_exports": [1]},
+        {"interface_changes": {"name": "x", "reason": "y"}},
+    ],
+)
+def test_r4_malformed_record_collections_are_value_errors(bad):
+    record = {
+        "schema": "axiom-encode/replacement-behavior-change/v1",
+        "replaced": OLD,
+        **bad,
+    }
+    with pytest.raises(ValueError):
+        load_removal_record(record, OLD)
+
+
+@pytest.mark.parametrize("mode", ["report", "refuse"])
+@pytest.mark.parametrize(
+    "body", ["removed_exports: 1\n", "interface_changes: 1\n", "- not a mapping\n"]
+)
+def test_r4_malformed_record_never_raises_from_evaluate_artifact(
+    tmp_path, monkeypatch, mode, body
+):
+    monkeypatch.setattr(ii, "IMPORTER_INTERFACE_MODE", mode)
+    record_path = tmp_path / "harness" / "record.yaml"
+    record_path.parent.mkdir(parents=True)
+    if body.startswith("-"):
+        record_path.write_text(body)
+    else:
+        record_path.write_text(
+            "schema: axiom-encode/replacement-behavior-change/v1\n"
+            f"replaced: {OLD}\n" + body
+        )
+    seen = _evaluate_artifact_until_pipeline(tmp_path, monkeypatch, record_path)
+    assert seen["importer_interface_record"] is None
+    assert seen["importer_interface_record_error"]
+
+
+def test_r4_unexpected_record_error_never_raises(tmp_path, monkeypatch):
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(evals, "load_removal_record", boom)
+    seen = _evaluate_artifact_until_pipeline(
+        tmp_path, monkeypatch, _record_file(tmp_path / "harness")
+    )
+    assert seen["importer_interface_record_error"] == "unexpected"
+
+
+def _evaluate_artifact_until_pipeline(tmp_path, monkeypatch, record_path):
+    repo = _tree(tmp_path / "repos")
+    candidate = _write(tmp_path / "gen", "policies/agency/table.yaml", _renamed_base())
+    seen: dict[str, object] = {}
+
+    def spy(**kwargs):
+        seen.update(kwargs)
+        raise _StopAtPipeline
+
+    monkeypatch.setattr(evals, "_eval_validator_pipeline", spy)
+    monkeypatch.setattr(evals, "_eval_execution_git_origin", lambda **_k: None)
+    monkeypatch.setattr(evals, "_authoritative_corpus_scope", _null_scope)
+    monkeypatch.setattr(evals, "_authoritative_rulespec_dependency_scope", _null_scope)
+    with pytest.raises(_StopAtPipeline):
+        evals.evaluate_artifact(
+            rulespec_file=candidate,
+            policy_repo_root=repo / "us",
+            axiom_rules_path=tmp_path / "engine",
+            source_text="Synthetic.",
+            local_corpus_release=None,
+            importer_interface_record_path=record_path,
+        )
+    return seen
+
+
+def test_r4_short_suffix_jurisdiction_is_scanned(tmp_path, monkeypatch):
+    repo = _bare_tree(tmp_path)
+    _write(
+        repo,
+        "us-x/policies/reader.yaml",
+        "format: rulespec/v1\nimports:\n  - us:policies/agency/table\n" + READER_RULE,
+    )
+    interface = build_importer_interface(repo, OLD)
+    assert [item.readers for item in interface.names] == [
+        ("us-x/policies/reader.yaml",)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("name", "accepted"),
+    [
+        ("us", True),
+        ("us-x", True),
+        ("us-ny", True),
+        ("us-1", True),
+        ("us-ny-nyc", True),
+        ("usa", False),
+        ("u", False),
+        ("us-", False),
+        ("us--x", False),
+        ("US", False),
+        ("us-X", False),
+        ("programs", False),
+        ("tests", False),
+    ],
+)
+def test_r4_repo_prefix_follows_the_engine(name, accepted):
+    assert ii.is_repo_prefix(name) is accepted

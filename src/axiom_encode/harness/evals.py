@@ -163,7 +163,6 @@ from axiom_encode.toolchain import (
 )
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
-from ..replacement_check import ReplacementCheckError
 from ..replacement_check import _load_yaml as load_replacement_record_yaml
 from .amendment_timing import amendment_timing_issues
 from .context_budget import (
@@ -10420,8 +10419,11 @@ def _eval_importer_interface_record(
             return None, "the target has no importer interface to apply it to"
         payload = load_replacement_record_yaml(path, "removal record")
         return load_removal_record(payload, interface.path), None
-    except (ReplacementCheckError, ValueError, OSError) as exc:
-        return None, str(exc).replace(str(Path(record_path)), "<record>")[:400]
+    except Exception as exc:  # noqa: BLE001 - record handling never raises here
+        # Any failure is a reason: reported in "report" mode, a blocking
+        # finding in "refuse" mode, never an exception out of evaluation.
+        reason = str(exc) or type(exc).__name__
+        return None, reason.replace(str(Path(record_path)), "<record>")[:400]
 
 
 def _eval_execution_git_origin(

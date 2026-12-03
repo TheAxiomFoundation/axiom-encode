@@ -20,8 +20,13 @@ This module does two deterministic things, with no model call:
    that loads it, so importers, modules that reach it through other modules
    and siblings a composition module imports next to it, or a member of a
    program whose composed scope holds it) and every program whose scope
-   holds it; it reads each target name whose token occurs anywhere in it,
-   raw bytes or decoded text, with nothing subtracted. A missed reader is
+   holds it (with the composer's formula-dependency inference taken as an
+   edge to every module that defines a name the file mentions); it reads
+   each target name whose full text occurs, bounded by non-name characters,
+   anywhere in it, raw bytes or decoded text, with nothing subtracted. A
+   program without an explicit scope, or with a generating key
+   (``transformations``, ``auto_gate_outputs``) that composes with the
+   target, reads every export. A missed reader is
    impossible unless a file or directory cannot be read, and that makes the
    interface unavailable (it fails closed).
    :func:`render_importer_interface_text` writes it as the workspace file
@@ -31,9 +36,10 @@ This module does two deterministic things, with no model call:
    filled input must still be consumed, unless a reviewed removal record (an
    ``axiom-encode/replacement-behavior-change/v1`` record from the harness,
    never from the candidate) declares the removal or the interface change.
-   Consumption under-approximates: only a field the engine evaluates
-   (``formula``, ``versions[].formula`` and ``indexed_by``) keeps a filled
-   input, so a dropped binding is never hidden by text.
+   Consumption under-approximates: only a field the engine evaluates (the
+   formulas of the effective versions, and ``indexed_by``), read as whole
+   engine tokens (a path ``foo/bar`` is one token), keeps a filled input, so
+   a dropped binding is never hidden by text.
 
 A name that the unit's source text does not state cannot be kept by inventing
 a rule. The right outcome is a refusal that lists the readers to fix, which is
@@ -62,8 +68,6 @@ import yaml
 
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
 from axiom_encode.replacement_check import (
-    _IDENTIFIER,
-    _JURISDICTION,
     _MAX_BYTES,
     RECORD_SCHEMA,
     ReplacementCheckError,
@@ -278,7 +282,7 @@ class ImporterInterface:
 class _Scan:
     imports: dict[str, set[tuple[str, str, str | None]]] = field(default_factory=dict)
     rules: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
-    # Target rule names whose token occurs anywhere in the module.
+    # Target rule names that occur, bounded, anywhere in the module.
     mentions: dict[str, set[str]] = field(default_factory=dict)
     # Modules the scan cannot read: {path: reason}. Any entry makes the
     # interface unavailable: without a module's decoded imports the scan
@@ -375,13 +379,33 @@ def _yaml_files(root: Path) -> list[Path]:
     return sorted(found)
 
 
+def is_repo_prefix(name: str) -> bool:
+    """The pinned engine's ``is_canonical_repo_prefix``: a two-letter
+    lowercase country, then any number of ``-`` segments that are non-empty
+    lowercase ASCII letters or digits (``us``, ``us-x``, ``us-ny``)."""
+
+    country, *parts = name.split("-")
+    return (
+        len(country) == 2
+        and all("a" <= char <= "z" for char in country)
+        and all(
+            part and all("a" <= char <= "z" or "0" <= char <= "9" for char in part)
+            for part in parts
+        )
+    )
+
+
 def _module_files(repo: Path) -> list[Path]:
-    """Module files: ``<jurisdiction>/**/*.yaml`` except companion tests."""
+    """Module files: ``<repo prefix>/**/*.yaml`` except companion tests.
+
+    A top-level directory is scanned when its name is a repository prefix
+    the engine accepts; it is the only place an import resolves to.
+    """
 
     files: list[Path] = []
     for name in _listdir(repo):
         mode = _entry_lstat(repo / name).st_mode
-        if not stat.S_ISDIR(mode) or not _JURISDICTION.fullmatch(name):
+        if not stat.S_ISDIR(mode) or not is_repo_prefix(name):
             continue
         files.extend(
             path
@@ -412,49 +436,76 @@ def _decode(path: Path, label: str) -> tuple[bytes, Any]:
 
 # --- Reader discovery: a sound over-approximation --------------------------
 #
-# A target name is read by a module in an execution group with the target
-# when the name occurs as a token anywhere in that module: in its raw bytes
-# (maximal runs of ``[A-Za-z0-9_]``, so comments, keys, ``#relation.name``
-# fragments and YAML scalars such as an unquoted ``on`` all count) or in any
-# decoded string or key (so a YAML escape cannot hide it). Nothing is
-# subtracted: a local rule of the same name does not hide a read. This
-# over-counts, and that is accepted: a missed reader is impossible unless a
-# file cannot be read, which makes the interface unavailable.
+# A name is read by a file of an execution group with the target when its
+# full text occurs bounded by characters that cannot continue a name
+# (anything but ``[A-Za-z0-9_]``), in the raw bytes or in any decoded string
+# or key. So comments, keys, ``#relation.name`` fragments, YAML scalars
+# such as an unquoted ``on``, and path-shaped names such as ``foo/bar`` all
+# count, and so does ``bar`` inside ``foo/bar``. Nothing is subtracted: a
+# local rule of the same name does not hide a read. This over-counts, and
+# that is accepted: a missed reader is impossible unless a file cannot be
+# read, which makes the interface unavailable.
 
-_RAW_TOKEN = re.compile(rb"[A-Za-z0-9_]+")
-_TEXT_TOKEN = re.compile(r"[A-Za-z0-9_]+")
+_WORD = re.compile(r"[A-Za-z0-9_]+")
+_RAW_WORD = re.compile(rb"[A-Za-z0-9_]+")
 
 
-def _mentions(raw: bytes, payload: Any, names: set[str]) -> set[str]:
-    tokens = {token.decode("ascii") for token in _RAW_TOKEN.findall(raw)}
-    for text in _all_strings(payload):
-        tokens.update(_TEXT_TOKEN.findall(text))
-    return tokens & names
+def _bounded(name: str) -> re.Pattern[str]:
+    return re.compile(r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])")
+
+
+class _NameMatcher:
+    """Bounded occurrence test for a fixed set of names.
+
+    A name made only of ``[A-Za-z0-9_]`` occurs bounded exactly when it is
+    one of the text's maximal word runs, so a set lookup decides it; any
+    other name (a path ``foo/bar``) is searched with a bounded pattern.
+    """
+
+    def __init__(self, names: set[str]) -> None:
+        self.words = {name for name in names if _WORD.fullmatch(name)}
+        self.others = {
+            name: _bounded(name) for name in sorted(names - self.words) if name
+        }
+
+    def found(self, raw: bytes, payload: Any) -> set[str]:
+        texts = [raw.decode("utf-8", errors="replace"), *_all_strings(payload)]
+        words: set[str] = {token.decode("ascii") for token in _RAW_WORD.findall(raw)}
+        for text in texts[1:]:
+            words.update(_WORD.findall(text))
+        hits = words & self.words
+        for name, pattern in self.others.items():
+            if any(pattern.search(text) for text in texts):
+                hits.add(name)
+        return hits
 
 
 # --- Consumption: a precise under-approximation ----------------------------
 #
-# A filled input is kept only when the candidate consumes it in a field the
-# pinned engine evaluates (``rulespec.rs`` ``RuleDefinition`` and
-# ``RuleVersion``): a rule-level ``formula``, each ``versions[].formula``
-# (both read with the ported lexer), and ``indexed_by`` (the input a table
-# is indexed by). Descriptions, metadata, sources, verification blocks,
-# relation references, mapping keys and input declarations never count.
-# When a field is not known to be evaluated, it does not count: the finding
-# is then reported, which is the safe direction.
+# A filled input is kept only when the candidate consumes it where the
+# pinned engine evaluates (``rulespec.rs``): the formulas of the rule's
+# effective versions (``versions[].formula`` when versions exist, else the
+# rule-level ``formula``; ``effective_versions``) and ``indexed_by``.
+# Formulas are read as whole engine tokens: an identifier, or a path
+# ``IDENT(/IDENT)+`` that the engine resolves as one variable. Descriptions,
+# metadata, sources, verification blocks, relation references, mapping keys
+# and input declarations never count. When a field is not known to be
+# evaluated, it does not count: the finding is then reported, which is the
+# safe direction.
 
 _IDENT_START = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_")
 _IDENT_PART = _IDENT_START | frozenset("0123456789")
 
 
 def formula_identifiers(text: str) -> set[str]:
-    """Identifiers of one formula string, read the way the engine lexes it.
+    """Identifier and path tokens of one formula, lexed like the engine.
 
     A port of the pinned engine's ``formula.rs`` tokeniser: a triple-quoted
     block is skipped, ``#`` outside a string starts a comment to the end of
-    the line (so an apostrophe in a comment opens no string), and a string
-    literal ends at its own quote with backslash escapes. An unterminated
-    string does not parse in the engine; here its text is read as code.
+    the line, a string literal ends at its own quote with backslash escapes,
+    and ``IDENT(/IDENT)+`` is one path token (``foo/bar``), never split. An
+    unterminated string does not parse in the engine; here its text is read
+    as code.
     """
 
     names: set[str] = set()
@@ -483,6 +534,10 @@ def formula_identifiers(text: str) -> set[str]:
             end = pos + 1
             while end < size and text[end] in _IDENT_PART:
                 end += 1
+            while end + 1 < size and text[end] == "/" and text[end + 1] in _IDENT_START:
+                end += 2
+                while end < size and text[end] in _IDENT_PART:
+                    end += 1
             names.add(text[pos:end])
             pos = end
             continue
@@ -497,37 +552,39 @@ def formula_identifiers(text: str) -> set[str]:
 
 
 def _consumed_names(rules: dict[str, dict[str, Any]]) -> set[str]:
-    """Names the engine evaluates in the rules' executable fields."""
+    """Tokens the engine evaluates in the rules' executable fields."""
 
     names: set[str] = set()
     for rule in rules.values():
-        formulas = [rule.get("formula")]
-        for version in rule.get("versions") or []:
-            if isinstance(version, dict):
-                formulas.append(version.get("formula"))
+        versions = rule.get("versions")
+        if isinstance(versions, list) and versions:
+            formulas = [
+                version.get("formula")
+                for version in versions
+                if isinstance(version, dict)
+            ]
+        else:
+            formulas = [rule.get("formula")]
         for formula in formulas:
             if isinstance(formula, str):
                 names.update(formula_identifiers(formula))
         indexed_by = rule.get("indexed_by")
-        if isinstance(indexed_by, str) and _IDENTIFIER.fullmatch(indexed_by.strip()):
+        if isinstance(indexed_by, str) and indexed_by.strip():
             names.add(indexed_by.strip())
     return names
 
 
-def _scan_modules(repo: Path, old_path: str, names: set[str]) -> _Scan:
-    """Decode every module of the tree; never decide membership from text."""
+def _scan_modules(repo: Path, old_path: str) -> tuple[_Scan, dict[str, Any]]:
+    """Decode every module of the tree; never decide membership from text.
+
+    Returns the scan and the raw ``(bytes, payload)`` of each module, for
+    the matching pass that needs every rule name of the tree first.
+    """
 
     scan = _Scan()
+    decoded: dict[str, Any] = {}
     for file in _module_files(repo):
         relative = file.relative_to(repo).as_posix()
-        if relative == old_path:
-            raw, payload = _decode(file, "replaced module")
-            scan.imports[relative] = set(
-                _import_targets(payload, relative.split("/", 1)[0], relative)
-            )
-            scan.rules[relative] = {}
-            scan.mentions[relative] = set()
-            continue
         try:
             raw, payload = _decode(file, f"module {relative}")
             if not isinstance(payload, dict):
@@ -544,63 +601,60 @@ def _scan_modules(repo: Path, old_path: str, names: set[str]) -> _Scan:
             continue
         scan.imports[relative] = imports
         scan.rules[relative] = rules
-        scan.mentions[relative] = _mentions(raw, payload, names)
-    return scan
+        decoded[relative] = (raw, payload)
+    return scan, decoded
 
 
-class _Graph:
-    """Import edges between the modules of the tree, by repo path."""
+def _reverse(edges: dict[str, set[str]]) -> dict[str, set[str]]:
+    reverse: dict[str, set[str]] = {}
+    for path, targets in edges.items():
+        for imported in targets:
+            reverse.setdefault(imported, set()).add(path)
+    return reverse
 
-    def __init__(self, scan: _Scan) -> None:
-        by_id = {_anchor(path): path for path in scan.imports}
-        self.edges: dict[str, tuple[str, ...]] = {
-            path: tuple(
-                sorted(
-                    {
-                        by_id[(owner, module)]
-                        for owner, module, _name in targets
-                        if (owner, module) in by_id
-                    }
-                )
-            )
-            for path, targets in scan.imports.items()
-        }
-        self.reverse: dict[str, set[str]] = {}
-        for path, targets in self.edges.items():
-            for imported in targets:
-                self.reverse.setdefault(imported, set()).add(path)
 
-    def reaching(self, path: str) -> set[str]:
-        """``path`` and every module whose import closure loads it."""
+def _reaching(reverse: dict[str, set[str]], path: str) -> set[str]:
+    """``path`` and every node with an edge path to it."""
 
-        seen = {path}
-        queue = deque([path])
-        while queue:
-            for importer in self.reverse.get(queue.popleft(), ()):
-                if importer not in seen:
-                    seen.add(importer)
-                    queue.append(importer)
-        return seen
+    seen = {path}
+    queue = deque([path])
+    while queue:
+        for importer in reverse.get(queue.popleft(), ()):
+            if importer not in seen:
+                seen.add(importer)
+                queue.append(importer)
+    return seen
 
-    def label_closures(
-        self, roots: list[tuple[str, tuple[str, ...]]], labels: dict[str, str]
-    ) -> None:
-        """Label every module in the closure of each root's starts, in order.
 
-        One shared visited set: a module that an earlier root reached has its
-        whole closure labelled already, so the walk stops there. Time and
-        memory are linear in the graph; no closure set is materialised.
-        """
+def _label_closures(
+    edges: dict[str, set[str]],
+    roots: list[tuple[str, tuple[str, ...]]],
+    labels: dict[str, str],
+) -> None:
+    """Label every node in the closure of each root's starts, in order.
 
-        for root, starts in roots:
-            stack = [start for start in starts if start not in labels]
-            for start in stack:
-                labels[start] = root
-            while stack:
-                for imported in self.edges.get(stack.pop(), ()):
-                    if imported not in labels:
-                        labels[imported] = root
-                        stack.append(imported)
+    One shared visited set: a node that an earlier root reached has its
+    whole closure labelled already, so the walk stops there. Time and
+    memory are linear in the graph; no closure set is materialised.
+    """
+
+    for root, starts in roots:
+        stack = [start for start in starts if start not in labels]
+        for start in stack:
+            labels[start] = root
+        while stack:
+            for imported in sorted(edges.get(stack.pop(), ())):
+                if imported not in labels:
+                    labels[imported] = root
+                    stack.append(imported)
+
+
+# Program keys that make the composer generate rules whose reads are not in
+# the spec text (``axiom_compose`` ``core.compose``: transformations are
+# built from patterns, ``auto_gate_outputs`` AND-gates conditions found by
+# a dependency walk). A program with one of them that composes with the
+# target reads every export of the target.
+_GENERATING_PROGRAM_KEYS: Final = ("transformations", "auto_gate_outputs")
 
 
 def build_importer_interface(repo: Path, old_path: str) -> ImporterInterface:
@@ -637,15 +691,24 @@ def build_importer_interface(repo: Path, old_path: str) -> ImporterInterface:
 
 
 def _build(repo: Path, old_path: str, target: str) -> ImporterInterface:
-    """Readers are the modules that execute together with the target.
+    """Readers are the files that execute together with the target.
 
-    The engine merges a module's whole import closure, and the composer
-    merges every scoped module of a program with its closure. Every module
-    in such a merged set that also holds the target (an execution group),
-    and every program whose scope holds the target, is a candidate reader;
-    it reads each target name whose token occurs anywhere in it (see the
-    discovery note above). Too many readers only keep a name; too few let a
-    reader break.
+    Engine groups: the engine merges a module's whole import closure, so
+    every member of the import closure of a module that loads the target
+    (importers, modules that reach it through others, siblings that a
+    composition module imports next to it) runs with it.
+
+    Program groups: the composer merges a program's scope with its import
+    closure and, through its corpus index, with the producers of the names
+    those modules use (formula-dependency inference). The scan does not
+    model that resolution: it adds an edge from every module to every module
+    that defines a rule whose name occurs in it, and a program composes with
+    the target when the target is in that closure of its roots. A program
+    without an explicit scope discovers its roots from its outputs, so it is
+    taken to read every export of the target; so is a program with a
+    generating key (``transformations``, ``auto_gate_outputs``) that
+    composes with the target. Too many readers only keep a name; too few let
+    a reader break.
     """
 
     old_file = _strict_file(repo, old_path)
@@ -656,12 +719,11 @@ def _build(repo: Path, old_path: str, target: str) -> ImporterInterface:
     old_names = set(old_rules)
     old_inputs = set(_module_inputs(old_payload, old_path))
     old_id = _anchor(old_path)
-    # Names the target may consume, for program bindings: every token of
-    # the target that is not one of its own rules (an over-approximation).
-    old_tokens = {token.decode("ascii") for token in _RAW_TOKEN.findall(raw)}
-    old_free = old_tokens - old_names
+    # Names the target may consume, for program bindings: every word of the
+    # target that is not one of its own rules (an over-approximation).
+    old_free = {token.decode("ascii") for token in _RAW_WORD.findall(raw)} - old_names
 
-    scan = _scan_modules(repo, old_path, old_names)
+    scan, decoded = _scan_modules(repo, old_path)
     if scan.unreadable:
         listed = "; ".join(
             f"{path}: {reason}" for path, reason in sorted(scan.unreadable.items())[:3]
@@ -672,12 +734,42 @@ def _build(repo: Path, old_path: str, target: str) -> ImporterInterface:
         )
     if old_path not in scan.imports:
         raise ReplacementCheckError("the replaced module is not in the tree scan")
-    graph = _Graph(scan)
-    reaching = graph.reaching(old_path)
+
+    by_id = {_anchor(path): path for path in scan.imports}
+    import_edges: dict[str, set[str]] = {
+        path: {
+            by_id[(owner, module)]
+            for owner, module, _name in targets
+            if (owner, module) in by_id
+        }
+        for path, targets in scan.imports.items()
+    }
+    producers: dict[str, set[str]] = {}
+    for path, rules in scan.rules.items():
+        for name in rules:
+            producers.setdefault(name, set()).add(path)
+    target_matcher = _NameMatcher(old_names)
+    tree_matcher = _NameMatcher(set(producers))
+    inferred_edges: dict[str, set[str]] = {}
+    for path, (module_raw, payload) in decoded.items():
+        used = tree_matcher.found(module_raw, payload)
+        scan.mentions[path] = (
+            set() if path == old_path else target_matcher.found(module_raw, payload)
+        )
+        inferred_edges[path] = import_edges[path] | {
+            producer
+            for name in used
+            for producer in producers[name]
+            if producer != path
+        }
+    del decoded
+
+    reaching = _reaching(_reverse(import_edges), old_path)
+    composer_reaching = _reaching(_reverse(inferred_edges), old_path)
 
     program_reads: dict[str, set[str]] = {}
     program_binds: dict[str, set[str]] = {}
-    program_scopes: list[tuple[str, tuple[str, ...]]] = []
+    program_roots: list[tuple[str, tuple[str, ...]]] = []
     programs_root = repo / "programs"
     programs_status = _lstat(programs_root)
     program_files = (
@@ -697,21 +789,37 @@ def _build(repo: Path, old_path: str, target: str) -> ImporterInterface:
                 raise ReplacementCheckError(
                     f"{relative} scopes {member}, which is not a module of the tree"
                 )
-        # A scoped module's closure holds the target exactly when the module
-        # reaches it, so no closure is built to decide this.
-        if not reaching.intersection(scope):
+        # The program's own names pull in their producers too.
+        named = {
+            producer
+            for name in tree_matcher.found(spec_raw, program)
+            for producer in producers[name]
+        }
+        starts = tuple(sorted(set(scope) | named))
+        composes = bool(composer_reaching.intersection(starts))
+        discovers = not scope
+        generates = any(program.get(key) for key in _GENERATING_PROGRAM_KEYS)
+        if composes:
+            program_roots.append((relative, starts))
+        if discovers or (composes and generates):
+            program_reads[relative] = set(old_names)
+        elif composes:
+            program_reads[relative] = target_matcher.found(spec_raw, program)
+        else:
             continue
-        program_scopes.append((relative, tuple(sorted(set(scope)))))
-        program_reads[relative] = _mentions(spec_raw, program, old_names)
         program_binds[relative] = _program_defined_names(program) & old_free
 
     # Each member is labelled by how it executes with the target: a direct
-    # importer, through its own imports, or in the first group (modules
-    # before programs) that merges it with the target.
+    # importer, through its own imports, in the first engine group, or in
+    # the first program group.
     member_root: dict[str, str] = {}
-    graph.label_closures(
-        [(path, (path,)) for path in sorted(reaching)] + program_scopes, member_root
+    _label_closures(
+        import_edges, [(path, (path,)) for path in sorted(reaching)], member_root
     )
+    program_members: dict[str, str] = {}
+    _label_closures(inferred_edges, program_roots, program_members)
+    for member, program in program_members.items():
+        member_root.setdefault(member, program)
     member_root.pop(old_path, None)
     direct = {
         path
@@ -839,7 +947,12 @@ def load_removal_record(record: Mapping[str, Any], old_path: str) -> RemovalReco
 
     def names(key: str) -> frozenset[str]:
         found: set[str] = set()
-        for item in record.get(key) or []:
+        entries = record.get(key)
+        if entries is None:
+            return frozenset()
+        if not isinstance(entries, list):
+            raise ValueError(f"{key} must be a list")
+        for item in entries:
             if (
                 not isinstance(item, Mapping)
                 or not isinstance(item.get("name"), str)
