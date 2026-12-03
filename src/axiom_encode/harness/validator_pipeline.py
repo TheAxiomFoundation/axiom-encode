@@ -41495,22 +41495,30 @@ class ValidatorPipeline:
         statement_report_truncated: dict[str, int] = {}
         statement_report_error: str | None = None
         refused_statement_issues: list[Any] = []
+        # One check-timeout entry per rule whose work budget was spent.
+        statement_timeouts: list[str] = []
         try:
             refused_statement_issues, reported_statement_issues = (
                 partition_source_statement_issues(
                     find_source_statement_issues(
-                        content, source_texts=proof_source_texts
+                        content,
+                        source_texts=proof_source_texts,
+                        timeouts=statement_timeouts,
                     )
                 )
             )
             statement_report, statement_report_truncated = bounded_report(
-                reported_statement_issues
+                [*reported_statement_issues, *statement_timeouts]
             )
         except SourceStatementTimeout as exc:
-            # A time budget overrun is recorded, never a hang or a refusal.
+            # A budget overrun is recorded, never a hang or a refusal.
             refused_statement_issues = []
             statement_report, statement_report_truncated = bounded_report(
-                partition_source_statement_issues(exc.issues)[1]
+                [
+                    *partition_source_statement_issues(exc.issues)[1],
+                    *statement_timeouts,
+                    f"[source-statement:check-timeout] Module: {exc}.",
+                ]
             )
             statement_report_error = f"check-timeout: {exc}"[:400]
         except Exception as exc:

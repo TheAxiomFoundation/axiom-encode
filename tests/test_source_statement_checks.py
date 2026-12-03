@@ -18,6 +18,7 @@ import pytest
 import yaml
 
 from axiom_encode import checks
+from axiom_encode.harness import formula_nodes as fn
 from axiom_encode.harness import source_statement_checks as S
 from axiom_encode.harness import validator_pipeline
 from axiom_encode.harness.validator_pipeline import ValidatorPipeline
@@ -556,7 +557,7 @@ def _ci(tmp_path, monkeypatch, findings):
     finder = (
         findings
         if callable(findings)
-        else (lambda content, source_texts: list(findings))
+        else (lambda content, source_texts, **_kw: list(findings))
     )
     policy_repo = tmp_path / "rulespec-us" / "us"
     policy_repo.mkdir(parents=True, exist_ok=True)
@@ -636,7 +637,7 @@ def test_refuse_mode_blocks(tmp_path, monkeypatch, check_id):
 
 
 def test_a_crash_in_report_mode_changes_no_verdict(tmp_path, monkeypatch):
-    def boom(content, source_texts):
+    def boom(content, source_texts, **_kw):
         raise RuntimeError("parser crashed")
 
     baseline = _ci(tmp_path / "a", monkeypatch, [])
@@ -652,7 +653,7 @@ def test_the_real_finder_runs_in_the_ci_step(tmp_path, monkeypatch):
     seen = []
     real = S.find_source_statement_issues
 
-    def spy(content, source_texts):
+    def spy(content, source_texts, **_kw):
         seen.append((content, dict(source_texts)))
         return real(content, source_texts=source_texts)
 
@@ -1778,14 +1779,16 @@ def test_a_module_over_its_time_budget_reports_a_timeout(monkeypatch, tmp_path):
             _module("max(0, a - b)", [_atom(STATED)]), source_texts=TEXTS
         )
 
-    def over_budget(content, source_texts):
+    def over_budget(content, source_texts, **_kw):
         raise S.SourceStatementTimeout([_finding(FLOOR)], 1, 3)
 
     baseline = _ci(tmp_path / "a", monkeypatch, [])
     result = _ci(tmp_path / "b", monkeypatch, over_budget)
     assert (result.passed, result.issues) == (baseline.passed, baseline.issues)
     assert result.details["source_statement_report_error"].startswith("check-timeout")
-    assert len(result.details["source_statement_report"]) == 1
+    finding, timeout = result.details["source_statement_report"]
+    assert finding["check"] == FLOOR
+    assert timeout["category"] == S.CHECK_TIMEOUT_CATEGORY
 
 
 @pytest.mark.parametrize(
@@ -2005,24 +2008,27 @@ def test_node_and_argument_limits_give_one_too_large_finding(formula):
     assert [(c.kind, c.origin) for c in constructs] == [(_FNR, "too-large")]
 
 
-def test_the_deadline_is_checked_inside_the_walk():
+def test_the_budget_is_spent_inside_the_walk():
     import time as _time
 
     with pytest.raises(S._OverBudget):
         S.floor_constructs(
-            S.formula_parts("max(0, a)"), {}, deadline=_time.monotonic() - 1
+            S.formula_parts("max(0, a)"),
+            {},
+            budget=S.WorkBudget(_time.monotonic() - 1),
+        )
+    with pytest.raises(S._OverBudget):
+        S.floor_constructs(
+            S.formula_parts("max(0, a)"), {}, budget=S.WorkBudget(None, module_units=1)
         )
 
 
-def test_the_deadline_is_checked_before_each_rule(monkeypatch):
-    def over(deadline):
-        raise S._OverBudget
-
-    monkeypatch.setattr(S, "_check_deadline", over)
-    # No bound-like node, so only the per-rule check can fire.
+def test_the_deadline_is_checked_for_a_rule_without_bounds(monkeypatch):
+    monkeypatch.setattr(S, "MAX_MODULE_WORK", 30)
+    # No bound-like node: only the per-rule and per-version spending can fire.
     with pytest.raises(S.SourceStatementTimeout):
         S.find_source_statement_issues(
-            _module("a + b", [_atom(STATED)]), source_texts=TEXTS
+            _module("a + b" + " + c" * 20, [_atom(STATED)]), source_texts=TEXTS
         )
 
 
@@ -2049,3 +2055,260 @@ def test_the_character_limit_applies_to_a_formula_with_few_nodes():
     formula = "max(0, " + "a" * (S.MAX_FORMULA_CHARS + 1) + ")"
     constructs = S.floor_constructs(S.formula_parts(formula), {})
     assert [(c.kind, c.origin) for c in constructs] == [(_FNR, "too-large")]
+
+
+# --- Review round 14 -------------------------------------------------------
+
+#: For every ``ast`` expression class, a template that puts ``{P}`` in each
+#: child field that can hold an expression (``NamedExpr.target`` cannot).
+_FIELD_TEMPLATES = {
+    ast.BoolOp: {"values": ["{P} and a", "a or {P}"]},
+    ast.NamedExpr: {"value": ["(y := {P})"]},
+    ast.BinOp: {"left": ["{P} + a"], "right": ["a * {P}"]},
+    ast.UnaryOp: {"operand": ["-{P}", "not {P}"]},
+    ast.Lambda: {
+        "args": ["lambda y=({P}): y", "lambda *, k=({P}): k"],
+        "body": ["lambda: {P}"],
+    },
+    ast.IfExp: {
+        "test": ["a if {P} else b"],
+        "body": ["{P} if c else b"],
+        "orelse": ["a if c else {P}"],
+    },
+    ast.Dict: {"keys": ["{{{P}: a}}"], "values": ["{{a: {P}}}", "{{**{P}}}"]},
+    ast.Set: {"elts": ["{{{P}}}"]},
+    ast.ListComp: {
+        "elt": ["[{P} for y in a]"],
+        "generators": ["[y for y in {P}]", "[y for y in a if {P}]"],
+    },
+    ast.SetComp: {
+        "elt": ["{{{P} for y in a}}"],
+        "generators": ["{{y for y in {P}}}", "{{y for y in a if {P}}}"],
+    },
+    ast.DictComp: {
+        "key": ["{{{P}: y for y in a}}"],
+        "value": ["{{y: {P} for y in a}}"],
+        "generators": ["{{y: y for y in {P}}}", "{{y: y for y in a if {P}}}"],
+    },
+    ast.GeneratorExp: {
+        "elt": ["({P} for y in a)"],
+        "generators": ["(y for y in {P})", "(y for y in a if {P})"],
+    },
+    ast.Await: {"value": ["await {P}"]},
+    ast.Yield: {"value": ["(yield {P})"]},
+    ast.YieldFrom: {"value": ["(yield from {P})"]},
+    ast.Compare: {"left": ["{P} < a"], "comparators": ["a < {P}", "a < b <= {P}"]},
+    ast.Call: {
+        "func": ["({P})(a)"],
+        "args": ["f({P})", "f(*{P})", "obj.f({P})"],
+        "keywords": ["f(k={P})", "f(**{P})", "obj.f(limit={P})"],
+    },
+    ast.FormattedValue: {"value": ['f"{{{P}}}"'], "format_spec": ['f"{{a:{{{P}}}}}"']},
+    ast.JoinedStr: {"values": ['f"x{{{P}}}y"']},
+    ast.Constant: {},
+    ast.Attribute: {"value": ["({P}).y"]},
+    ast.Subscript: {"value": ["({P})[a]"], "slice": ["a[{P}]", "a[({P}, 2)]"]},
+    ast.Starred: {"value": ["f(*{P})", "[*{P}]"]},
+    ast.Name: {},
+    ast.List: {"elts": ["[{P}]"]},
+    ast.Tuple: {"elts": ["({P}, a)"]},
+    ast.Slice: {"lower": ["a[{P}:b]"], "upper": ["a[b:{P}]"], "step": ["a[b:c:{P}]"]},
+}
+_NON_EXPRESSION_FIELDS = {"op", "ops", "ctx", "id", "attr", "conversion", "kind"}
+_PROBES = {"call": "max(0, x)", "conditional": "(x if x < y else y)"}
+
+
+def test_the_field_templates_cover_every_expression_class_and_field():
+    assert set(_FIELD_TEMPLATES) == set(ast.expr.__subclasses__())
+    for cls, fields in _FIELD_TEMPLATES.items():
+        expected = set(cls._fields) - _NON_EXPRESSION_FIELDS
+        if cls is ast.Constant:
+            expected -= {"value"}  # a literal, not an expression
+        if cls is ast.NamedExpr:
+            expected -= {"target"}  # only a name can be assigned
+        assert set(fields) == expected, cls.__name__
+
+
+@pytest.mark.parametrize(
+    ("template", "probe"),
+    [
+        (template, probe)
+        for fields in _FIELD_TEMPLATES.values()
+        for templates in fields.values()
+        for template in templates
+        for probe in _PROBES
+    ],
+)
+def test_no_syntax_hides_a_bound(template, probe):
+    # Review r14 item A: a min/max call or a conditional in any child field
+    # of any expression class is discovered (or the formula is read by hand).
+    source = template.format(P=_PROBES[probe])
+    tree = fn.from_ast(ast.parse(source, mode="eval").body, source)
+    kinds = (fn.Call,) if probe == "call" else (fn.If,)
+    hidden = any(
+        isinstance(n, fn.Other) and n.reason == fn.BOUND_HIDDEN for n in fn.walk(tree)
+    )
+    assert hidden or any(isinstance(n, kinds) for n in fn.walk(tree)), source
+    assert not hidden, source  # every field is converted, the guard is a net
+    assert S.floor_constructs(S.formula_parts(source), {}), source
+
+
+def test_the_generic_walk_guard_catches_a_lost_bound(monkeypatch):
+    monkeypatch.setattr(fn, "_tree_bound_count", lambda _tree: 0)
+    constructs = S.floor_constructs(S.formula_parts("f(max(0, x))"), {})
+    assert [(c.kind, c.origin) for c in constructs] == [(_FNR, "hidden")]
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "(if c: f else: g)(limit=max(0, x))",
+        "obj.f(limit=max(0, x))",
+        "[x for x in range(max(0, n))]",
+    ],
+)
+def test_bounds_behind_keywords_and_comprehensions_are_found(formula):
+    # Review r14 item 1.
+    constructs = S.floor_constructs(S.formula_parts(formula), {})
+    assert [c.kind for c in constructs] == ["zero-floor"]
+    q = "The allowance equals the computed household amount."
+    assert FLOOR in _checks(_module(formula, [_atom(q)]), _texts_with(q))
+
+
+def test_a_conditional_callee_prints_its_keyword_arguments():
+    formula = "(if c: f else: g)(limit=max(0, x))"
+    assert S.tree_text(S.formula_tree(formula)) == formula
+
+
+@pytest.mark.parametrize("formula", ["max(*values)", "min(*(x, y))", "max(*[x, 0])"])
+def test_starred_bound_calls_are_not_recognized(formula):
+    # Review r14 item 2.
+    constructs = S.floor_constructs(S.formula_parts(formula), {})
+    assert [(c.kind, c.text) for c in constructs] == [(_FNR, formula)]
+
+
+def _reviewer_selector_module():
+    selector = " or ".join(f"a{i} < b{i}" for i in range(300))
+    arm = " + ".join(["x"] * 200)
+    payload = _module(f"if {selector}: {arm} else: {arm}", [_atom(STATED)])
+    payload["rules"][0]["versions"] = [
+        {
+            "effective_from": f"{2000 + i}-01-01",
+            "formula": payload["rules"][0]["versions"][0]["formula"],
+        }
+        for i in range(24)
+    ]
+    return payload, TEXTS
+
+
+def _reviewer_atoms_module():
+    sentence = "The allowance equals the computed household amount for each month. "
+    source = (sentence * (988_048 // len(sentence) + 1))[:988_048]
+    payload = _module("max(0, a - b)", [_atom(sentence.strip())] * 1_000, name="income")
+    return payload, {UNIT: source}
+
+
+@pytest.mark.parametrize("build", [_reviewer_selector_module, _reviewer_atoms_module])
+def test_the_reviewer_slow_inputs_end_fast_with_a_timeout_entry(build):
+    # Review r14 item B.
+    import time as _time
+
+    payload, texts = build()
+    timeouts: list[str] = []
+    started = _time.monotonic()
+    issues = S.find_source_statement_issues(
+        payload, source_texts=texts, timeouts=timeouts
+    )
+    assert _time.monotonic() - started < 2
+    assert issues == []
+    assert len(timeouts) == 1
+    assert timeouts[0].startswith(f"[{S.CHECK_TIMEOUT_CATEGORY}] Rule `")
+
+
+def test_a_rule_timeout_lets_the_next_rule_be_checked():
+    payload, texts = _reviewer_atoms_module()
+    second = dict(payload["rules"][0], name="second")
+    second["metadata"] = {"proof": {"atoms": [_atom(NEUTRAL_QUOTE)]}}
+    payload["rules"].append(second)
+    timeouts: list[str] = []
+    issues = S.find_source_statement_issues(
+        payload, source_texts={UNIT: NEUTRAL_QUOTE}, timeouts=timeouts
+    )
+    assert [t.split("`")[1] for t in timeouts] == ["income"]
+    assert {i.subject.rule for i in issues} == {"second"}
+
+
+def test_a_rule_timeout_is_a_report_entry_in_the_ci_step(monkeypatch, tmp_path):
+    def one_timeout(content, source_texts, timeouts=None):
+        timeouts.append(
+            f"[{S.CHECK_TIMEOUT_CATEGORY}] Rule `rule_a` was not checked: x."
+        )
+        return []
+
+    baseline = _ci(tmp_path / "a", monkeypatch, [])
+    result = _ci(tmp_path / "b", monkeypatch, one_timeout)
+    assert (result.passed, result.issues) == (baseline.passed, baseline.issues)
+    (record,) = result.details["source_statement_report"]
+    assert record["category"] == S.CHECK_TIMEOUT_CATEGORY
+
+
+def test_the_evidence_work_per_rule_is_capped(monkeypatch):
+    # Only the source characters scanned push the rule over its limit.
+    monkeypatch.setattr(S, "MAX_RULE_EVIDENCE_WORK", 2 * len(STATED) + 50)
+    timeouts: list[str] = []
+    S.find_source_statement_issues(
+        _module("max(0, a)", [_atom(STATED)]),
+        source_texts={UNIT: STATED + " " + "x" * 200},
+        timeouts=timeouts,
+    )
+    assert len(timeouts) == 1 and "evidence work budget" in timeouts[0]
+
+
+def test_the_formula_work_per_rule_is_capped(monkeypatch):
+    monkeypatch.setattr(S, "MAX_RULE_FORMULA_WORK", 10)
+    timeouts: list[str] = []
+    S.find_source_statement_issues(
+        _module("max(0, a - b - c)", [_atom(STATED)]),
+        source_texts=TEXTS,
+        timeouts=timeouts,
+    )
+    assert len(timeouts) == 1 and "formula work budget" in timeouts[0]
+
+
+def test_no_timeout_entry_when_every_check_is_off(monkeypatch):
+    for name in (
+        "EXCERPT_REQUIRED_MODE",
+        "FLOOR_UNSTATED_MODE",
+        "DEFAULT_UNSTATED_MODE",
+    ):
+        monkeypatch.setattr(S, name, S.MODE_OFF)
+    payload, texts = _reviewer_atoms_module()
+    timeouts: list[str] = []
+    S.find_source_statement_issues(payload, source_texts=texts, timeouts=timeouts)
+    assert timeouts == []
+
+
+def test_many_distinct_atoms_against_a_large_source_end_with_a_timeout():
+    import time as _time
+
+    payload, texts = _reviewer_atoms_module()
+    payload["rules"][0]["metadata"]["proof"]["atoms"] = [
+        _atom(f"zz{i} is not printed in the source, quoted here.") for i in range(99)
+    ]
+    timeouts: list[str] = []
+    started = _time.monotonic()
+    S.find_source_statement_issues(payload, source_texts=texts, timeouts=timeouts)
+    assert _time.monotonic() - started < 5
+    assert len(timeouts) == 1 and "evidence work budget" in timeouts[0]
+
+
+def test_each_version_spends_formula_work(monkeypatch):
+    # A too-large formula is not walked: only the per-version spending counts.
+    monkeypatch.setattr(S, "MAX_RULE_FORMULA_WORK", 100)
+    timeouts: list[str] = []
+    S.find_source_statement_issues(
+        _module("a + " * 6_000 + "a", [_atom(STATED)]),
+        source_texts=TEXTS,
+        timeouts=timeouts,
+    )
+    assert len(timeouts) == 1 and "formula work budget" in timeouts[0]

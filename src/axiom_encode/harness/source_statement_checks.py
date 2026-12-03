@@ -206,12 +206,97 @@ MAX_CHECK_SECONDS: Final = 10.0
 
 
 class _OverBudget(Exception):
-    """Raised inside the analysis when the module's deadline has passed."""
+    """The module's deadline has passed or its work budget is spent."""
 
 
-def _check_deadline(deadline: float | None) -> None:
-    if deadline is not None and time.monotonic() > deadline:
-        raise _OverBudget
+#: The category of a check-timeout report entry (a plain message, no check).
+CHECK_TIMEOUT_CATEGORY: Final = "source-statement:check-timeout"
+
+
+class _RuleOverBudget(Exception):
+    """One rule's work budget or input cap is spent; the next rule goes on."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+#: Work budget, in work units, kept in two per-rule counters. Formula work:
+#: one unit per formula character and per tree node visited. Evidence work:
+#: one unit per proof atom, per excerpt character, per source character an
+#: evidence test may scan and per excerpt character matched against a
+#: construct. Every loop of the checks spends units before its work. Per rule,
+#: a spent counter or more than :data:`MAX_PROOF_ATOMS_PER_RULE` atoms ends
+#: that rule with one check-timeout report entry; per module, the sum of all
+#: work or the wall-clock deadline ends the module (check-timeout for the
+#: rest). The limits are set well above the largest values among the
+#: provision modules on rulespec-us main 1aaae575: 37,487 formula units and
+#: 5,276,187 evidence units for one rule, 21 proof atoms on one rule and
+#: 36,936,034 units for one module.
+MAX_RULE_FORMULA_WORK: Final = 200_000
+MAX_RULE_EVIDENCE_WORK: Final = 50_000_000
+MAX_MODULE_WORK: Final = 200_000_000
+MAX_PROOF_ATOMS_PER_RULE: Final = 100
+
+
+class WorkBudget:
+    """Counts work units against the per-rule and per-module budgets and
+    the module's wall-clock deadline."""
+
+    def __init__(
+        self,
+        deadline: float | None = None,
+        *,
+        module_units: int = -1,
+    ) -> None:
+        self.deadline = deadline
+        self.module_left = MAX_MODULE_WORK if module_units < 0 else module_units
+        self.formula_left: int | None = None
+        self.evidence_left: int | None = None
+
+    def start_rule(self) -> None:
+        self.formula_left = MAX_RULE_FORMULA_WORK
+        self.evidence_left = MAX_RULE_EVIDENCE_WORK
+
+    def end_rule(self) -> None:
+        self.formula_left = self.evidence_left = None
+
+    def _module(self, units: int) -> None:
+        self.module_left -= units
+        if self.module_left < 0 or (
+            self.deadline is not None and time.monotonic() > self.deadline
+        ):
+            raise _OverBudget
+
+    def spend(self, units: int = 1) -> None:
+        """Formula work."""
+        self._module(units)
+        if self.formula_left is not None:
+            self.formula_left -= units
+            if self.formula_left < 0:
+                raise _RuleOverBudget(
+                    f"formula work budget of {MAX_RULE_FORMULA_WORK:,} units spent"
+                )
+
+    def examine(self, units: int) -> None:
+        """Evidence work."""
+        self._module(units)
+        if self.evidence_left is not None:
+            self.evidence_left -= units
+            if self.evidence_left < 0:
+                raise _RuleOverBudget(
+                    f"evidence work budget of {MAX_RULE_EVIDENCE_WORK:,} units spent"
+                )
+
+
+def _spend(budget: WorkBudget | None, units: int = 1) -> None:
+    if budget is not None:
+        budget.spend(units)
+
+
+def _examine(budget: WorkBudget | None, units: int) -> None:
+    if budget is not None:
+        budget.examine(units)
 
 
 #: Input limits: a formula beyond any of them is not analysed (one FORM NOT
@@ -617,10 +702,21 @@ def _tree(formula: str, prefix: str, counter: list[int], depth: int) -> fn.Node 
             )
         if isinstance(node, fn.Call) and node.func == placeholder:
             # A conditional used as the callee: an opaque part, original text,
-            # with the conditional and the arguments kept discoverable.
-            arguments = ", ".join(fn.render(arg) for arg in node.args)
+            # with the conditional, the arguments and the keyword values kept
+            # discoverable.
+            arguments = ", ".join(
+                [fn.render(arg) for arg in node.args]
+                + [
+                    f"**{fn.render(value)}"
+                    if key == "**"
+                    else f"{key}={fn.render(value)}"
+                    for key, value in node.keywords
+                ]
+            )
             return fn.Other(
-                f"({original})({arguments})", "unsupported", (branch, *node.args)
+                f"({original})({arguments})",
+                "unsupported",
+                (branch, *node.args, *(value for _, value in node.keywords)),
             )
         return node
 
@@ -664,7 +760,7 @@ def _is_conditional(node: Any) -> bool:
     return isinstance(node, (fn.If, fn.Match))
 
 
-def _tree_bound_like(node: fn.Node) -> bool:
+def _tree_bound_like(node: fn.Node, budget: WorkBudget | None = None) -> bool:
     """A conditional one of whose arms (any expression, a conditional
     included) equals, as a whole subtree, a side of a comparison anywhere in
     its selector subtree (also under ``not``, ``and``, ``or`` and nested
@@ -675,13 +771,15 @@ def _tree_bound_like(node: fn.Node) -> bool:
         selector, arms = node.subject, list(node.arms)
     else:
         return False
-    sides = [
-        side
-        for inner in fn.walk(selector)
-        if isinstance(inner, fn.Compare)
-        for side in (inner.left, *inner.comparators)
-    ]
-    return any(fn.same(arm, side) for arm in arms for side in sides)
+    # Each arm and each side is folded once and compared by hash (linear).
+    folded_arms = {fn.fold(arm) for arm in arms}
+    for inner in fn.walk(selector):
+        _spend(budget)
+        if isinstance(inner, fn.Compare):
+            for side in (inner.left, *inner.comparators):
+                if fn.fold(side) in folded_arms:
+                    return True
+    return False
 
 
 def _tree_elementary_bound(node: fn.Node) -> _Bound | None:
@@ -724,18 +822,18 @@ def _tree_call(node: Any) -> bool:
     return isinstance(node, fn.Call) and node.func in {"min", "max"}
 
 
-def bound_like_nodes(tree: fn.Node) -> list[fn.Node]:
+def bound_like_nodes(tree: fn.Node, budget: WorkBudget | None = None) -> list[fn.Node]:
     """Discovery: every ``min``/``max`` call and every bound-like or
     elementary conditional of the formula tree, breadth first."""
-    return [
-        node
-        for node in fn.walk(tree)
-        if _tree_call(node)
-        or (
+    found: list[fn.Node] = []
+    for node in fn.walk(tree):
+        _spend(budget)
+        if _tree_call(node) or (
             _is_conditional(node)
-            and (_tree_bound_like(node) or _tree_elementary_bound(node))
-        )
-    ]
+            and (_tree_bound_like(node, budget) or _tree_elementary_bound(node))
+        ):
+            found.append(node)
+    return found
 
 
 def _is_abs_form(bound: _Bound) -> bool:
@@ -765,7 +863,7 @@ def floor_constructs(
     parts: Any,
     constants: Mapping[str, Any] | Iterable[str],
     *,
-    deadline: float | None = None,
+    budget: WorkBudget | None = None,
 ) -> tuple[Construct, ...]:
     """Exactly one construct for each bound-like node of the formula tree.
 
@@ -802,6 +900,7 @@ def floor_constructs(
             )
         return ()
     nodes = list(fn.walk(tree))
+    _spend(budget, len(nodes))
     if (
         len(nodes) > MAX_FORMULA_NODES
         or any(
@@ -813,18 +912,31 @@ def floor_constructs(
         )
     ):
         return (_too_large(source),)
+    if any(
+        isinstance(node, fn.Other) and node.reason == fn.BOUND_HIDDEN for node in nodes
+    ):
+        # The generic ast walk found a min/max call or conditional that the
+        # conversion did not keep: the formula is read by hand.
+        return (
+            Construct(
+                CONSTRUCT_FORM_NOT_RECOGNIZED,
+                f"bound in syntax this check does not model: {_quote(source, 160)}",
+                origin="hidden",
+            ),
+        )
     parent: dict[int, Any] = {}
     for node in nodes:
         for child in fn.children(node):
             parent[id(child)] = node
     position = {id(node): index for index, node in enumerate(nodes)}
     found: list[Construct] = []
-    for node in bound_like_nodes(tree):
-        _check_deadline(deadline)
+    for node in bound_like_nodes(tree, budget):
+        _spend(budget)
         depth = 0
         direct = False
         child: Any = node
         while id(child) in parent:
+            _spend(budget)
             up = parent[id(child)]
             if isinstance(up, fn.Subscript) and child is up.index:
                 depth += 1
@@ -878,12 +990,19 @@ CONSTRUCT_MATCH_DEFAULT: Final = "match-default"
 
 
 def default_constructs(
-    parts: FormulaParts, constants: Mapping[str, float] | None = None
+    parts: FormulaParts,
+    constants: Mapping[str, float] | None = None,
+    *,
+    budget: WorkBudget | None = None,
 ) -> tuple[Construct, ...]:
     """Each conditional whose fallback branch folds to zero/false/empty."""
     values = constants or {}
     found: list[Construct] = []
     for node in parts.branches:
+        _spend(
+            budget,
+            1 + sum(len(text) for text in (*node.selectors, *node.choices)),
+        )
         if _elementary_bound(node) is not None:
             continue  # a whole elementary bound, read by check 2
         if node.kind == "if":
@@ -1513,11 +1632,19 @@ def _rule_excerpts(
     rule: Mapping[str, Any],
     *,
     source_texts: Mapping[str, str | None] | None,
+    budget: WorkBudget | None = None,
 ) -> tuple[tuple[_Excerpt, ...], int, int]:
     """The rule's source excerpts, plus counts of path-only and import atoms."""
     excerpts: list[_Excerpt] = []
     path_only = imports = 0
-    for atom in rule_proof_atoms(rule):
+    atoms = list(rule_proof_atoms(rule))
+    if budget is not None and len(atoms) > MAX_PROOF_ATOMS_PER_RULE:
+        raise _RuleOverBudget(
+            f"{len(atoms):,} proof atoms, more than the limit of "
+            f"{MAX_PROOF_ATOMS_PER_RULE:,}"
+        )
+    for atom in atoms:
+        _examine(budget, 1)
         path = normalize_proof_location(str(atom.get("path") or ""))
         anchor = _FORMULA_PATH.match(path)
         source = atom.get("source")
@@ -1532,16 +1659,18 @@ def _rule_excerpts(
             continue
         resolved = None if source_texts is None else source_texts.get(citation_path)
         for _field, text in texts:
-            contiguous = source_texts is None or (
-                resolved is not None
-                and _source_contains_proof_evidence(
+            _examine(budget, 1 + len(text))
+            contiguous = source_texts is None
+            if resolved is not None:
+                # Each evidence test may scan the whole cited source.
+                _examine(budget, len(resolved))
+                contiguous = _source_contains_proof_evidence(
                     source_text=resolved, evidence_text=text
                 )
-            )
-            verbatim = contiguous or (
-                resolved is not None
-                and excerpt_is_verbatim(source_text=resolved, excerpt=text)
-            )
+            verbatim = contiguous
+            if not verbatim and resolved is not None:
+                _examine(budget, len(resolved) * (1 + len(excerpt_fragments(text))))
+                verbatim = excerpt_is_verbatim(source_text=resolved, excerpt=text)
             clause = excerpt_is_long_enough(text, contiguous=contiguous)
             excerpts.append(
                 _Excerpt(
@@ -1604,8 +1733,14 @@ def find_source_statement_issues(
     *,
     source_texts: Mapping[str, str | None] | None,
     module_citation_path: str | None = None,
+    timeouts: list[str] | None = None,
 ) -> list[ValidationIssue]:
     """Findings of the three checks for one module, whatever their modes.
+
+    A rule whose work budget or input cap is spent is not checked; one
+    check-timeout entry (a ``[source-statement:check-timeout]`` message) for
+    it is appended to ``timeouts`` and the next rule goes on. A spent module
+    budget or deadline raises :class:`SourceStatementTimeout`.
 
     ``source_texts`` maps a corpus citation path to the proof evidence text
     the proof validator authenticates against; ``None`` means no corpus is
@@ -1642,53 +1777,70 @@ def find_source_statement_issues(
         imports=[str(item) for item in imports] if isinstance(imports, list) else (),
         unit_text=(source_texts or {}).get(unit) if unit else None,
     )
-    deadline = time.monotonic() + MAX_CHECK_SECONDS
+    budget = WorkBudget(time.monotonic() + MAX_CHECK_SECONDS)
     constants: dict[str, Any] = {}
-    for rule in rules:
-        if time.monotonic() > deadline:  # preprocessing is under the budget too
-            raise SourceStatementTimeout([], 0, len(rules))
-        if (
-            isinstance(rule, Mapping)
-            and str(rule.get("kind") or "").strip() == "parameter"
-            and rule.get("name")
-        ):
+    formulas_by_name: dict[str, str] = {}
+    try:
+        # Preprocessing spends from the module budget only.
+        for rule in rules:
+            budget.spend()
+            if not isinstance(rule, Mapping):
+                continue
             formulas = _rule_formulas(rule)
-            values = {
-                _literal_number(formula_tree(formula))
-                if len(formula) <= MAX_FORMULA_CHARS
-                else None
-                for _, formula in formulas
-            }
-            constants[str(rule["name"])] = (
-                values.pop()
-                if len(values) == 1 and None not in values
-                else UNKNOWN_VALUE
-            )
-    formulas_by_name = {
-        str(rule.get("name")): " ".join(formula for _, formula in _rule_formulas(rule))
-        for rule in rules
-        if isinstance(rule, Mapping) and rule.get("name")
-    }
+            for _, formula in formulas:
+                budget.spend(1 + len(formula))
+            if rule.get("name"):
+                formulas_by_name[str(rule.get("name"))] = " ".join(
+                    formula for _, formula in formulas
+                )
+            if str(rule.get("kind") or "").strip() == "parameter" and rule.get("name"):
+                values = {
+                    _literal_number(formula_tree(formula))
+                    if len(formula) <= MAX_FORMULA_CHARS
+                    else None
+                    for _, formula in formulas
+                }
+                constants[str(rule["name"])] = (
+                    values.pop()
+                    if len(values) == 1 and None not in values
+                    else UNKNOWN_VALUE
+                )
+    except _OverBudget:
+        raise SourceStatementTimeout([], 0, len(rules)) from None
     issues: list[ValidationIssue] = []
     for index, rule in enumerate(rules):
         if not isinstance(rule, Mapping):
             continue
+        name = str(rule.get("name") or f"rules[{index}]")
+        budget.start_rule()
         try:
-            _check_deadline(deadline)
-            issues.extend(
+            budget.spend()
+            found = list(
                 _rule_issues(
                     rule,
-                    name=str(rule.get("name") or f"rules[{index}]"),
+                    name=name,
                     unit=unit,
                     units=units,
                     source_texts=source_texts,
                     constants=constants,
                     formulas_by_name=formulas_by_name,
-                    deadline=deadline,
+                    budget=budget,
                 )
             )
+        except _RuleOverBudget as exc:
+            if timeouts is not None and any(
+                check_mode(check_id) != MODE_OFF for check_id in _CHECK_MODE_NAMES
+            ):
+                timeouts.append(
+                    f"[{CHECK_TIMEOUT_CATEGORY}] Rule `{name}` was not "
+                    f"checked: {exc.reason}."
+                )
+            continue
         except _OverBudget:
             raise SourceStatementTimeout(issues, index, len(rules)) from None
+        finally:
+            budget.end_rule()
+        issues.extend(found)
     return issues
 
 
@@ -1701,10 +1853,12 @@ def _rule_issues(
     source_texts: Mapping[str, str | None] | None,
     constants: Mapping[str, float],
     formulas_by_name: Mapping[str, str] | None = None,
-    deadline: float | None = None,
+    budget: WorkBudget | None = None,
 ) -> Iterator[ValidationIssue]:
     formulas_by_name = formulas_by_name or {}
-    excerpts, path_only, imports = _rule_excerpts(rule, source_texts=source_texts)
+    excerpts, path_only, imports = _rule_excerpts(
+        rule, source_texts=source_texts, budget=budget
+    )
     citation = unit or None
     formulas = _rule_formulas(rule)
     if rule_is_derived(rule):
@@ -1790,6 +1944,7 @@ def _rule_issues(
     # Every construct of every version is examined on its own: no
     # deduplication across versions or across branches of one formula.
     for version, formula in formulas:
+        _spend(budget, 1 + len(formula))
         admissible = [
             item
             for item in excerpts
@@ -1798,10 +1953,12 @@ def _rule_issues(
             and _admissible(item.citation_path, units, unit)
         ]
         stating = [item.text for item in admissible]
+        stating_size = 1 + sum(len(text) for text in stating)
         too_large = len(formula) > MAX_FORMULA_CHARS
         parts = formula_parts("" if too_large else formula)
         parts = dataclasses.replace(parts, source=formula)
-        for construct in floor_constructs(parts, constants, deadline=deadline):
+        for construct in floor_constructs(parts, constants, budget=budget):
+            _examine(budget, stating_size)
             if stating_phrase(construct.kind, stating, bound=construct.bound):
                 continue
             in_scope = construct.kind == CONSTRUCT_ZERO_FLOOR and (
@@ -1833,7 +1990,8 @@ def _rule_issues(
                 found=construct.text[:400],
                 evidence=_examined(admissible),
             )
-        for construct in default_constructs(parts, constants):
+        for construct in default_constructs(parts, constants, budget=budget):
+            _examine(budget, stating_size + len(construct.condition_text))
             condition_tokens = _condition_tokens(
                 construct.condition_text, formulas_by_name
             )
@@ -1916,7 +2074,7 @@ def partition_source_statement_issues(
 
 
 def bounded_report(
-    issues: Iterable[ValidationIssue],
+    issues: Iterable[ValidationIssue | str],
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """``validation-issue/v2`` records of reported findings, bounded.
 
@@ -1936,7 +2094,9 @@ def bounded_report(
         # Each record plus its ", " separator in a JSON list.
         record_size = len(json.dumps(record, sort_keys=True).encode("utf-8")) + 2
         if len(records) >= MAX_REPORT_RECORDS or size + record_size > MAX_REPORT_BYTES:
-            check_id = str(getattr(issue, "check", "") or "")
+            check_id = str(getattr(issue, "check", "") or "") or (
+                CHECK_TIMEOUT_CATEGORY if isinstance(issue, str) else ""
+            )
             truncated[check_id] = truncated.get(check_id, 0) + 1
             continue
         records.append(record)

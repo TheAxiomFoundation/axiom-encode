@@ -11,6 +11,7 @@ original lexeme is kept (outside equality) for printing and wording.
 from __future__ import annotations
 
 import ast
+import collections
 import dataclasses
 import re
 from dataclasses import dataclass, field
@@ -224,7 +225,75 @@ def _text_of(item: ast.AST, source: str | None) -> str:
         return type(item).__name__
 
 
+def expression_children(item: ast.AST) -> list[ast.expr]:
+    """The nearest expression descendants of ``item``, in source order,
+    reached through every child field, also through non-expression
+    containers (``keyword``, ``comprehension``, ``arguments``, ...)."""
+    found: list[ast.expr] = []
+    stack = list(reversed(list(ast.iter_child_nodes(item))))
+    while stack:
+        child = stack.pop()
+        if isinstance(child, ast.expr):
+            found.append(child)
+        else:
+            stack.extend(reversed(list(ast.iter_child_nodes(child))))
+    return found
+
+
+#: ``Other.reason`` of a whole expression whose conversion kept fewer
+#: ``min``/``max`` calls or conditionals than its ``ast`` holds.
+BOUND_HIDDEN = "bound-hidden"
+
+
+def _ast_bound_count(node: ast.AST) -> int:
+    """``min``/``max`` calls and conditionals in the ``ast``, by a generic
+    walk over all child fields (independent of the conversion)."""
+    return sum(
+        1
+        for item in ast.walk(node)
+        if isinstance(item, ast.IfExp)
+        or (
+            isinstance(item, ast.Call)
+            and isinstance(getattr(item, "func", None), ast.Name)
+            and getattr(item.func, "id", None) in ("min", "max")
+        )
+    )
+
+
+def _tree_bound_count(node: "Node") -> int:
+    return sum(
+        1
+        for item in walk(node)
+        if isinstance(item, If)
+        or (isinstance(item, Call) and item.func in ("min", "max"))
+    )
+
+
 def from_ast(node: ast.AST, source: str | None = None) -> Node:
+    """Convert a Python expression ``ast`` into a node tree; never raises.
+
+    A generic walk of the ``ast`` counts its ``min``/``max`` calls and
+    conditionals; if the converted tree holds fewer, the whole expression
+    becomes ``Other`` with reason :data:`BOUND_HIDDEN` (read as FORM NOT
+    RECOGNIZED), so no syntax can hide a bound.
+    """
+    tree = _from_ast(node, source)
+    try:
+        expected = _ast_bound_count(node)
+    except (AttributeError, TypeError, RecursionError):  # a malformed ast
+        expected = 0
+    if _tree_bound_count(tree) < expected:
+        return Other(_text_of(node, _source_of(node, source)), BOUND_HIDDEN, (tree,))
+    return tree
+
+
+def _source_of(node: ast.AST, source: str | None) -> str | None:
+    return (
+        source if source is not None else getattr(node, "_rulespec_source_text", None)
+    )
+
+
+def _from_ast(node: ast.AST, source: str | None = None) -> Node:
     """Convert a Python expression ``ast`` into a node tree; never raises.
 
     Every supported node type and operator becomes its node; anything else
@@ -239,9 +308,8 @@ def from_ast(node: ast.AST, source: str | None = None) -> Node:
     def opaque(item: ast.AST) -> Node:
         inner: list[Node] = []
         try:
-            for child in ast.iter_child_nodes(item):
-                if isinstance(child, ast.expr):
-                    inner.append(convert(child))
+            for child in expression_children(item):
+                inner.append(convert(child))
         except RecursionError:
             return Other(_text_of(item, source), TOO_DEEP)
         except (AttributeError, TypeError, ValueError):
@@ -290,11 +358,9 @@ def from_ast(node: ast.AST, source: str | None = None) -> Node:
                 tuple(_COMPARE[type(op)] for op in item.ops),
                 tuple(convert(c) for c in item.comparators),
             )
-        if (
-            isinstance(item, ast.Call)
-            and isinstance(item.func, ast.Name)
-            and not any(isinstance(a, ast.Starred) for a in item.args)
-        ):
+        if isinstance(item, ast.Call) and isinstance(item.func, ast.Name):
+            # A starred argument (`max(*values)`) becomes an opaque part, so
+            # the call keeps its identity (and is FORM NOT RECOGNIZED).
             return Call(
                 item.func.id,
                 tuple(convert(a) for a in item.args),
@@ -326,9 +392,9 @@ def children(node: Node) -> Iterator[Node]:
 
 def walk(node: Node) -> Iterator[Node]:
     """Every node, breadth first (like ``ast.walk``)."""
-    queue = [node]
+    queue = collections.deque([node])
     while queue:
-        current = queue.pop(0)
+        current = queue.popleft()
         yield current
         queue.extend(children(current))
 
