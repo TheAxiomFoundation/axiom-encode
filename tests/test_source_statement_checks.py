@@ -47,6 +47,12 @@ FLOOR = "proof:operator-support/floor-unstated"
 DEFAULT = "proof:operator-support/default-unstated"
 
 
+#: Wall-clock bounds in this file guard against super-linear work, where a
+#: regression costs orders of magnitude. A loaded CI shard ran the bounded
+#: cases 2.5x slower than the bound, so every bound carries this slack.
+_CLOCK_SLACK = 5
+
+
 def _atom(excerpt=None, *, path="versions[0].formula", citation=UNIT, kind="formula"):
     source = {"corpus_citation_path": citation}
     if excerpt is not None:
@@ -1772,7 +1778,7 @@ def test_huge_literals_are_fast_and_not_recognized(literal):
 
     started = _time.monotonic()
     constructs = S.floor_constructs(S.formula_parts(f"min(x, {literal})"), {})
-    assert _time.monotonic() - started < 0.05
+    assert _time.monotonic() - started < 0.05 * _CLOCK_SLACK
     assert [c.kind for c in constructs] == [_FNR]
 
 
@@ -1880,7 +1886,7 @@ def test_a_formula_beyond_the_input_limits_is_one_too_large_finding():
         started = _time.monotonic()
         # The production path: the finder passes the formula text.
         constructs = S.floor_constructs(formula, {})
-        assert _time.monotonic() - started < 0.1
+        assert _time.monotonic() - started < 0.1 * _CLOCK_SLACK
         assert [c.kind for c in constructs] == [_FNR]
         assert "formula too large" in constructs[0].text
 
@@ -1905,7 +1911,9 @@ def test_adversarial_formulas_under_the_limits_are_fast(formula):
     started = _time.monotonic()
     S.floor_constructs(S.formula_parts(formula), {})
     _issues(_module(formula, [_atom(STATED)]))
-    assert _time.monotonic() - started < 0.1 * 3  # floor pass + whole module
+    assert (
+        _time.monotonic() - started < 0.1 * 3 * _CLOCK_SLACK
+    )  # floor pass + whole module
 
 
 def test_the_deadline_also_covers_parameter_preprocessing(monkeypatch):
@@ -2218,7 +2226,7 @@ def test_the_identical_selector_versions_finish_fast():
     timeouts: list[str] = []
     started = _time.monotonic()
     S.find_source_statement_issues(payload, source_texts=texts, timeouts=timeouts)
-    assert _time.monotonic() - started < 2
+    assert _time.monotonic() - started < 2 * _CLOCK_SLACK
 
 
 def _reviewer_atoms_module():
@@ -2239,7 +2247,7 @@ def test_the_reviewer_slow_inputs_end_fast_with_a_timeout_entry(build):
     issues = S.find_source_statement_issues(
         payload, source_texts=texts, timeouts=timeouts
     )
-    assert _time.monotonic() - started < 2
+    assert _time.monotonic() - started < 2 * _CLOCK_SLACK
     assert issues == []
     assert len(timeouts) == 1
     assert timeouts[0].startswith(f"[{S.CHECK_TIMEOUT_CATEGORY}] Rule `")
@@ -2318,7 +2326,7 @@ def test_many_distinct_atoms_against_a_large_source_end_with_a_timeout():
     timeouts: list[str] = []
     started = _time.monotonic()
     S.find_source_statement_issues(payload, source_texts=texts, timeouts=timeouts)
-    assert _time.monotonic() - started < 5
+    assert _time.monotonic() - started < 5 * _CLOCK_SLACK
     assert len(timeouts) == 1 and "evidence work budget" in timeouts[0]
 
 
@@ -2368,7 +2376,7 @@ def test_the_reviewer_wording_input_ends_fast_with_a_timeout():
     S.find_source_statement_issues(
         payload, source_texts={UNIT: text}, timeouts=timeouts
     )
-    assert _time.monotonic() - started < 1
+    assert _time.monotonic() - started < 1 * _CLOCK_SLACK
     assert len(timeouts) == 1 and "excerpt of 198,029 characters" in timeouts[0]
 
 
@@ -2382,7 +2390,7 @@ def test_a_maximal_admitted_negation_excerpt_is_fast():
     S.find_source_statement_issues(
         payload, source_texts={UNIT: text}, timeouts=timeouts
     )
-    assert _time.monotonic() - started < 1
+    assert _time.monotonic() - started < 1 * _CLOCK_SLACK
     assert timeouts == []
 
 
@@ -2507,7 +2515,7 @@ def test_every_text_function_is_fast_on_its_own_trigger_words(case):
         run()
     except S._RuleOverBudget:
         pass  # the function stopped on its budget, as designed
-    assert _time.monotonic() - started < 1
+    assert _time.monotonic() - started < 1 * _CLOCK_SLACK
 
 
 def test_the_trigger_phrases_come_from_every_table():
@@ -2608,7 +2616,7 @@ def test_many_cited_units_do_not_slow_the_admissibility_check():
     started = _time.monotonic()
     for _ in range(1_000):
         S._admissible("us/regulation/7/273/10/a", units, "us/regulation/7/273/10")
-    assert _time.monotonic() - started < 0.5
+    assert _time.monotonic() - started < 0.5 * _CLOCK_SLACK
 
 
 def test_wording_spends_per_clause_scan_and_per_match():
@@ -2647,7 +2655,7 @@ def test_quote_reads_only_the_words_it_keeps():
     text = "word " * 1_000_000
     started = _time.monotonic()
     quoted = S._quote(text)
-    assert _time.monotonic() - started < 0.05
+    assert _time.monotonic() - started < 0.05 * _CLOCK_SLACK
     assert quoted == re.sub(r"\s+", " ", text).strip()[:159] + "…"
     assert S._quote("  a \n b  ") == "a b"
 
@@ -2689,7 +2697,7 @@ def test_the_near_match_quote_authentication_is_fast():
     S.find_source_statement_issues(
         payload, source_texts={UNIT: source}, timeouts=timeouts
     )
-    assert _time.monotonic() - started < 1
+    assert _time.monotonic() - started < 1 * _CLOCK_SLACK
     assert len(timeouts) == 1 and "allowance" in timeouts[0]
 
 
@@ -2877,7 +2885,7 @@ def test_pathological_formulas_never_raise_and_are_fast(formula):
     S.find_source_statement_issues(payload, source_texts=TEXTS, timeouts=timeouts)
     S.floor_constructs(formula, {})
     S.default_constructs(formula)
-    assert _time.monotonic() - started < 1
+    assert _time.monotonic() - started < 1 * _CLOCK_SLACK
 
 
 def test_the_cached_segment_equals_get_source_segment():
@@ -3007,7 +3015,7 @@ def test_maqaf_sources_of_maximal_size_are_fast(unit):
         )
     except S._RuleOverBudget:
         pass
-    assert _time.monotonic() - started < 1
+    assert _time.monotonic() - started < 1 * _CLOCK_SLACK
 
 
 def test_a_branch_without_else_has_no_default():
