@@ -243,8 +243,8 @@ func TestFixtureTrustedChainRequiresInterpreterInRuntimeBin(t *testing.T) {
 // location, such as the uv / python-build-standalone 3.13.13 and 3.14.4
 // builds, take the runtime root, so a root-level Modules/Setup.local marks a
 // build tree there: sys.prefix moves to the build's configured prefix, and
-// that prefix's stdlib zip comes first on sys.path. The uv /
-// python-build-standalone 3.14.0 macOS build starts its prefix search in lib/,
+// that prefix's stdlib zip comes first on sys.path. The CPython 3.14.0
+// macOS build used for the #2370 checks starts its prefix search in lib/,
 // where lib/lib/python3XY.zip moves sys.prefix to lib/.
 func TestFixtureTrustedChainRefusesBuildTreeMarkerInRuntimeRoot(t *testing.T) {
 	for _, planted := range []string{

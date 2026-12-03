@@ -26,13 +26,12 @@ The static passes below make that outcome reachable and durable:
   removes any ``Modules`` entry, in any case, in the prefix root or a library
   directory, and any ``lib`` or ``lib64`` entry inside a library directory:
   some builds take the prefix root as the interpreter's directory, where
-  ``Modules/Setup.local`` marks a build tree, and some (the uv /
-  python-build-standalone macOS build of CPython 3.14.0) start their prefix
-  search in ``lib/``. The provisioned interpreter's own directory then
-  keeps only regular files, none named ``Modules``: a directory beside the
-  interpreter (``bin/lib``, ``bin/Lib``) or a ``bin/Modules`` directory moves the
-  stdlib that path configuration finds, and an interpreter at the prefix root
-  is refused. Neither the launcher's ``-I`` (site-enabled) start nor the
+  ``Modules/Setup.local`` marks a build tree. The CPython 3.14.0 macOS build
+  used for the #2370 checks starts its prefix search in ``lib/``. The
+  provisioned interpreter's own directory then keeps only regular files,
+  none named ``Modules``. This also covers builds that search beside the
+  interpreter, and an interpreter at the prefix root is refused.
+  Neither the launcher's ``-I`` (site-enabled) start nor the
   supervisor's ``-I -S`` start therefore meets any of these forms, and the
   supervisor refuses them again in the finished tree (in ``lib/`` and
   ``lib64/`` for the zip slot).
@@ -261,10 +260,9 @@ def _purge_path_configuration_markers(runtime: Path) -> None:
 
     Path configuration takes ``<directory>/Modules/Setup.local`` as the mark of
     a build tree in the directory it treats as the interpreter's, and then
-    moves sys.prefix to the build's configured prefix. macOS
-    builds that derive that directory from libpython's location (the uv /
-    python-build-standalone builds of CPython 3.13.13 and 3.14.4, for example)
-    take the prefix root, and some builds (that project's 3.14.0) start their
+    moves sys.prefix to the build's configured prefix. macOS builds that
+    derive that directory from libpython's location can take the prefix root.
+    The CPython 3.14.0 macOS build used for the #2370 checks starts its
     prefix search in libpython's own directory, where a nested
     ``lib/lib/python3XY.zip`` or ``lib/lib/python3.X/os.py`` moves
     sys.prefix to ``lib/``. Remove every ``Modules`` entry, in any case, from
@@ -320,15 +318,12 @@ def _purge_startup_carriers(root: Path) -> None:
 def _purge_interpreter_directory(runtime: Path, interpreter: Path) -> None:
     """Keep only regular files, none named ``Modules``, beside the interpreter.
 
-    On Linux and on some macOS builds (the uv / python-build-standalone builds
-    of CPython 3.13.9 and 3.14.0, for example), path configuration searches
-    for the stdlib landmark starting at the interpreter's own directory, so a
-    ``bin/lib/python3.X`` tree moves sys.prefix to bin/, and it takes
-    ``bin/Modules/Setup.local`` as the mark of a build tree. Both act under
-    ``-I -S``. A POSIX install keeps only executables and scripts in bin/,
-    and the supervisor refuses any other entry there. An interpreter at the
-    prefix root has lib/ beside it, so refuse that layout rather than purge
-    the runtime's own directories.
+    Builds that search from ``bin/`` can use a ``bin/lib/python3.X`` tree to
+    set sys.prefix or read ``bin/Modules/Setup.local`` as a build-tree marker
+    under ``-I -S``. The supervisor refuses the marker in every directory
+    the search could read, on every platform, whichever directory a build
+    starts from. An interpreter at the prefix root has lib/ beside it, so
+    refuse that layout rather than purge the runtime's own directories.
     ``Modules`` matches in any case, under ``str.casefold``.
     """
     interpreter_directory = interpreter.parent

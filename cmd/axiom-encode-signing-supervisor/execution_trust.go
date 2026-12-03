@@ -471,17 +471,17 @@ func hasSuffixFold(name, suffix string) bool {
 //
 // getpath reads pybuilddir.txt and Modules/Setup.local in the directory it
 // takes as the interpreter's, and searches upward from there for the stdlib.
-// Which directory that is follows from how the interpreter was built, not
-// from its CPython version: CPython's getpath sources are the same in 3.13.9
-// and 3.13.13, and in 3.14.0 and 3.14.4. On Linux, and on macOS builds such
-// as the uv / python-build-standalone 3.13.9 and 3.14.0 builds, it takes the
-// interpreter's own directory. The uv / python-build-standalone macOS builds
-// of 3.13.13 and 3.14.4 derive the directory from libpython's location
-// instead and take the runtime root. Builds that locate libpython also start
-// their prefix search beside it: the 3.14.0 build starts in lib/ itself, the
-// 3.13.13 and 3.14.4 builds in the runtime root. The 3.13.9 getpath code
-// holds the lib/ branch too, but on the 3.13.9 macOS build a lib/lib plant
-// leaves sys.prefix alone. So:
+// CPython's getpath.py and getpath.c have identical blob IDs in 3.13.9 and
+// 3.13.13, and in 3.14.0 and 3.14.4. The python-build-standalone getpath
+// patch changes both dirname(library) lookups to dirname(dirname(library)).
+// Builds with patch-python-getpath-3.14.patch (#896, merged 2025-12-05) or
+// its 3.11–3.13 backport, patch-python-getpath-library.patch (#924, merged
+// 2025-12-16), look for the marker in the runtime root while the check is
+// present. Older 3.13 macOS builds look in bin/. An unpatched 3.14.0 macOS
+// build also starts its prefix search in lib/, as upstream getpath.c fills
+// library via dladdr. The reviewer reproduced the root marker behavior on a
+// local 3.14.2 build and the bin/ behavior on a local 3.13.3 build.
+//
 //   - The interpreter's own directory, which validateTrustedExecutionChain
 //     requires to be <runtime>/bin, holds only regular files, which keeps a
 //     bin/lib/python3.X tree from moving sys.prefix to bin/.
@@ -490,12 +490,13 @@ func hasSuffixFold(name, suffix string) bool {
 //     <directory>/Modules/Setup.local as the mark of a build tree, moves
 //     sys.prefix to the build's configured prefix, and puts that prefix's
 //     stdlib zip first on sys.path. It reads lib/ that way only beside a
-//     nested lib entry, which the next rule refuses, and CPython 3.14.7 no
-//     longer reads the marker at all (gh-151544).
+//     nested lib entry, which the next rule refuses.
+//     CPython 3.13.15 and 3.14.7 removed the landmark check (gh-151544,
+//     CVE-2026-12003).
 //   - No entry named lib or lib64, in any case, sits directly in lib/ or
-//     lib64/ of the runtime root. On the 3.14.0 build,
-//     lib/lib/python3XY.zip or lib/lib/python3.X/os.py moves sys.prefix to
-//     lib/.
+//     lib64/ of the runtime root. On the CPython 3.14.0 macOS build used for
+//     the #2370 checks, lib/lib/python3XY.zip or lib/lib/python3.X/os.py
+//     moves sys.prefix to lib/.
 //   - No entry, file or directory, named python3*.zip sits directly in lib/
 //     or lib64/ of the interpreter directory or of any of its ancestors up to
 //     /. getpath searches up for <ancestor>/lib/python3XY.zip before it looks
