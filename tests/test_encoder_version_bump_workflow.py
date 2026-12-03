@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -23,7 +24,7 @@ SCRIPT = ROOT / "src/axiom_encode/version_provenance.py"
 REMOTE_URL = "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
 
 FAKE_GH = r"""
-import json, os, subprocess, sys
+import json, os, re, subprocess, sys
 path = os.environ["FAKE_GH_STATE"]
 state = json.load(open(path))
 args = sys.argv[1:]
@@ -52,6 +53,49 @@ def head_oid(pr):
     ).stdout.strip()
     return found
 
+def graphql_selection(query):
+    # The queue query uses unaliased fields, arguments and nested selections.
+    # Keep quoted strings whole so comments inside strings stay literal.
+    tokens = re.findall(r'"(?:\\.|[^"\\])*"|#[^\r\n]*|[_A-Za-z][_0-9A-Za-z]*|[^\s,]', query)
+    tokens = iter(token for token in tokens if not token.startswith("#"))
+
+    def after_arguments(token):
+        if token == "(":
+            while next(tokens) != ")":
+                pass
+            return next(tokens)
+        return token
+
+    def selection():
+        fields = {}
+        token = next(tokens)
+        while token != "}":
+            name = token
+            if not re.fullmatch(r"[_A-Za-z][_0-9A-Za-z]*", name):
+                sys.exit(f"fake gh: unsupported GraphQL field {name!r}")
+            token = after_arguments(next(tokens))
+            if token == "{":
+                fields[name] = selection()
+                token = next(tokens)
+            else:
+                fields[name] = None
+        return fields
+
+    if next(tokens) != "query" or after_arguments(next(tokens)) != "{":
+        sys.exit("fake gh: expected the queue GraphQL query")
+    return selection()
+
+def select_fields(document, fields):
+    if isinstance(document, list):
+        return [select_fields(item, fields) for item in document]
+    if isinstance(document, dict):
+        return {
+            name: select_fields(document[name], children)
+            for name, children in (fields or {}).items()
+            if name in document
+        }
+    return document
+
 def as_json(pr, graphql=False):
     # gh reports an App author as app/<slug>; GraphQL as the bare slug, with
     # __typename Bot. A user account can hold the bare slug as its login.
@@ -67,12 +111,7 @@ def as_json(pr, graphql=False):
         "author": author,
         "autoMergeRequest": {"enabledAt": "x"} if pr["auto"] else None,
     }
-    if graphql:
-        # Like GitHub: GraphQL returns only the fields the query selects.
-        query = next(arg for arg in args if arg.startswith("query="))
-        document["author"] = {k: v for k, v in author.items() if k in query}
-        document = {k: v for k, v in document.items() if k in query}
-    elif "--json" in args:
+    if not graphql and "--json" in args:
         # Like gh: --json returns only the fields it names.
         fields = value("--json").split(",")
         document = {k: v for k, v in document.items() if k in fields}
@@ -91,9 +130,11 @@ def emit(document):
         print(json.dumps(document))
 
 if args[:2] == ["api", "graphql"]:
+    query = next(arg.removeprefix("query=") for arg in args if arg.startswith("query="))
     nodes = [{"pullRequest": as_json(pr, graphql=True)} for pr in state["queue"]]
     nodes.append({"pullRequest": None})
-    emit({"data": {"repository": {"mergeQueue": {"entries": {"nodes": nodes}}}}})
+    data = {"repository": {"mergeQueue": {"entries": {"nodes": nodes}}}}
+    emit({"data": select_fields(data, graphql_selection(query))})
 elif args[:2] == ["pr", "list"]:
     prs = open_prs()
     if "--head" in args:
@@ -367,6 +408,43 @@ def _pr(number: int, head: str, **values) -> dict:
     }
     pr.update(values)
     return pr
+
+
+def test_the_queue_selector_ignores_a_commented_typename(tmp_path: Path):
+    script = _steps()["Open the bump pull request with auto-merge"]
+    queue_command = script.split('queued="$(', 1)[1].split(')"\n', 1)[0]
+    args = shlex.split(queue_command.replace("\\\n", ""))
+    assert args[:3] == ["gh", "api", "graphql"]
+    query = next(arg for arg in args if arg.startswith("query="))
+    selector = args[args.index("--jq") + 1]
+    assert "__typename" in query
+    queued = _pr(7, "automation/encoder-version-0.2.10-aaaaaaaaaaaa", oid="a" * 40)
+    state = _state(tmp_path, queue=[queued])
+    jq = shutil.which("jq")
+    assert jq is not None
+
+    for selected_query, expected_count in (
+        (query, "1"),
+        (query.replace("__typename", "# __typename\n"), "0"),
+    ):
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                FAKE_GH,
+                "api",
+                "graphql",
+                "-f",
+                selected_query,
+                "--jq",
+                selector,
+            ],
+            env={"FAKE_GH_STATE": str(state), "PATH": str(Path(jq).parent)},
+            capture_output=True,
+            check=True,
+            text=True,
+        )
+        assert result.stdout.strip() == expected_count
 
 
 def _merges(state: Path) -> list[list[str]]:

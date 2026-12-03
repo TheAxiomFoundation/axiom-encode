@@ -1,32 +1,34 @@
 """Property tests for the encoder version rule.
 
 The rule has three copies: ``version_provenance`` (the workflows and
-``ci_parity``), the ``--apply`` guard in ``cli`` and the provisioner. They must
-give one verdict on every history, and the rule must keep its promise that one
-version names one encoder state on ``main``.
+``ci_parity``), the ``--apply`` guard in ``cli`` and the provisioner. These
+tests compare them on generated full histories rooted at ``0.2.10``. Each
+tree uses the version file layout in ``_Tree.files``: LF-delimited UTF-8
+with the same version in all three files. The guard's runtime version matches
+the head's declaration. Generated paths include non-ASCII names and spaces.
 
-Invariants, for every history whose head declares one version in all three
-version files, and whose version files decode as UTF-8 wherever the copies read
-them:
+Invariants for those histories:
 
 1. The three copies give one verdict, and when they accept they name one bump.
 2. Accepted commits on ``main``'s first-parent line that declare one version
    have one encoder state: the same ``src/axiom_encode``, ``pyproject.toml`` and
    ``uv.lock``.
-3. A head below a version ``main`` declared, or with a version that is not
-   numeric, needs a bump of all three version files.
-4. A bump commit written by ``version_provenance.bump`` passes all three copies
-   and declares a version above every one ``main`` declared. Intended limit:
-   this holds for a numeric head. ``_increased`` compares a non-numeric version
-   as text, so a bump from one can fail the workflow's own check, which leaves
-   the head refused.
+3. If ``main`` declared a numeric version on its first-parent line, a
+   nonnumeric head or a head below the highest numeric declaration requires
+   a bump of all three version files.
+4. For a refused numeric head, a bump commit written by
+   ``version_provenance.bump`` passes all three copies and exceeds the highest
+   numeric first-parent declaration. ``_increased`` compares a nonnumeric
+   version as text, so a bump from one can fail the workflow's own check.
 
 Histories are written with one ``git fast-import`` run per example, so commit
 dates, merge parents and merge trees can be set freely.
 
-Known split outside that precondition: the guard reads a version file that does
-not decode as UTF-8 as declaring no version, while ``version_provenance`` and the
-provisioner raise ``UnicodeDecodeError``, which stops their run.
+The readers handle other file layouts differently. For example, the provisioner
+strips leading whitespace before extracting a declaration and the two other
+readers normalize line endings. When reading a version file directly at a
+revision, the guard treats an undecodable file as declaring no version and the
+other two raise ``UnicodeDecodeError``.
 """
 
 from __future__ import annotations
@@ -189,7 +191,13 @@ def test_the_arrival_is_the_oldest_commit_that_declares_the_version(
 
 _BASE_DATE = 1_780_000_000
 _VERSION_POOL = ("0.2.9", "0.2.10", "0.2.11", "0.2.12", "0.2.11rc1", "0.10.0")
-_EXTRA_FILE = f"src/axiom_encode/donn{chr(0xE9)}es-{{}}.py"
+_LEADING_SPACE_PATH = " src/axiom_encode/whitespace.py"
+_EXTRA_PATHS = (
+    f"src/axiom_encode/donn{chr(0xE9)}es-{{}}.py",
+    _LEADING_SPACE_PATH,
+    "src/axiom_encode/trailing.py ",
+    "uv.lock ",
+)
 
 
 @dataclass(frozen=True)
@@ -198,7 +206,7 @@ class _Tree:
 
     version: str = "0.2.10"
     encoder: int = 0
-    extra: int = 0
+    extra: str = ""
     lock_dep: int = 0
     py_dep: int = 0
     docs: int = 0
@@ -224,12 +232,13 @@ class _Tree:
             "docs.md": f"{self.docs}\n",
         }
         if self.extra:
-            files[_EXTRA_FILE.format(self.extra)] = "EXTRA = 1\n"
+            files[self.extra] = "EXTRA = 1\n"
         return files
 
     @property
     def encoder_state(self) -> tuple[object, ...]:
-        return (self.version, self.encoder, self.extra, self.lock_dep, self.py_dep)
+        encoder_extra = self.extra if self.extra.startswith("src/axiom_encode/") else ""
+        return (self.version, self.encoder, encoder_extra, self.lock_dep, self.py_dep)
 
 
 @dataclass(frozen=True)
@@ -270,7 +279,9 @@ class _History:
         if kind == "revert_encoder":
             return replace(tree, encoder=0)
         if kind == "toggle_extra":
-            return replace(tree, extra=0 if tree.extra else self.changes)
+            return replace(
+                tree, extra="" if tree.extra else edit[1].format(self.changes)
+            )
         return replace(tree, **{kind: self.changes})
 
     def _on_main(self, edit: tuple, date: int) -> None:
@@ -323,7 +334,7 @@ class _History:
                     out += f"merge :{parent}\n".encode()
             out += b"deleteall\n"
             for path, text in sorted(commit.tree.files().items()):
-                out += f"M 100644 inline {path}\n".encode()
+                out += f'M 100644 inline "{path}"\n'.encode()
                 out += _data(text.encode())
             out += b"\n"
         out += f"reset refs/heads/main\nfrom :{self.main[-1]}\n\n".encode()
@@ -358,11 +369,11 @@ class _History:
 
 _EDITS = st.one_of(
     st.tuples(st.just("version"), st.sampled_from(_VERSION_POOL)),
+    st.tuples(st.just("toggle_extra"), st.sampled_from(_EXTRA_PATHS)),
     st.sampled_from(
         [
             ("encoder",),
             ("revert_encoder",),
-            ("toggle_extra",),
             ("lock_dep",),
             ("py_dep",),
             ("docs",),
@@ -403,7 +414,6 @@ _REVIEW_RESTORING_MERGE = [
 
 @contextmanager
 def _written(operations: list[tuple]) -> Iterator[tuple[_History, Path, Path]]:
-    note(f"operations={operations!r}")
     history = _History()
     for operation in operations:
         history.apply(operation)
@@ -466,6 +476,24 @@ _HISTORY_SETTINGS = {
 }
 
 
+@pytest.mark.parametrize("redeclaration", [False, True], ids=["latest-bump", "arrival"])
+def test_a_leading_space_keeps_a_path_outside_the_encoder(redeclaration: bool):
+    operations = [("toggle_extra", _LEADING_SPACE_PATH)]
+    if redeclaration:
+        operations.extend([("version", "0.2.9"), ("version", "0.2.10")])
+
+    with _written(operations) as (history, repo, root):
+        initial = history.shas[history.main[0]]
+        bump = history.shas[history.main[-1]] if redeclaration else initial
+        paths = subprocess.check_output(
+            ["git", "-C", str(repo), "diff", "--name-only", "-z", initial, "HEAD"]
+        )
+        assert paths == f"{_LEADING_SPACE_PATH}\0".encode()
+        assert _verdicts(repo, root / "home") == dict.fromkeys(
+            ("version_provenance", "guard", "provisioner"), _Verdict(False, bump)
+        )
+
+
 @settings(max_examples=12, **_HISTORY_SETTINGS)
 @given(operations=_OPERATIONS)
 @example(operations=_REVIEW_NON_NUMERIC_HEAD)
@@ -474,6 +502,7 @@ _HISTORY_SETTINGS = {
 def test_the_copies_give_one_verdict_and_a_bump_clears_a_refusal(
     operations: list[tuple],
 ):
+    note(f"operations={operations!r}")
     with _written(operations) as (history, repo, root):
         verdicts = _verdicts(repo, root / "home")
         note(f"verdicts={verdicts!r}")
@@ -517,6 +546,7 @@ def test_the_copies_give_one_verdict_and_a_bump_clears_a_refusal(
 @given(operations=_OPERATIONS)
 @example(operations=_REVIEW_LEFT_AND_DECLARED_AGAIN)
 def test_one_version_names_one_encoder_state_on_main(operations: list[tuple]):
+    note(f"operations={operations!r}")
     with _written(operations) as (history, repo, _root):
         states: dict[str, tuple[object, ...]] = {}
         for mark in history.main:
