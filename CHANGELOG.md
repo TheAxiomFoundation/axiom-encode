@@ -1,3 +1,7 @@
+## 0.2.2413
+
+- Open U.S. Code outline levels only for the signed 1396a(xx) body (#2366)
+
 ## 0.2.2412
 
 - One total budget for encode context; long Codex limits from 4,000 source characters (#2411)
