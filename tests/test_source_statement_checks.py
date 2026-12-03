@@ -3043,3 +3043,13 @@ def test_a_segment_is_normalised_once_and_spent_at_its_weight():
     weight = S.COLLAPSE_UNITS_PER_CHARACTER * len(source)
     assert spent[0] >= weight
     assert spent[0] - spent[1] == 1 + weight
+
+
+def test_attribute_names_distinguish_operands():
+    # Reviews r13-r15 suggestion: an erased attribute name must not make two
+    # different attributes equal.
+    constructs = S.floor_constructs("if item.income < 500: item.costs else: 500", {})
+    assert [c.kind for c in constructs] == [_FNR]
+    assert not fn.Folder().same(
+        S.formula_tree("item.income"), S.formula_tree("item.costs")
+    )
