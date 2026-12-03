@@ -8,8 +8,11 @@ as ``holds`` or ``not_holds``, and the formula operators evaluate neither string
 import hashlib
 import json
 from functools import partial
+from unittest.mock import patch
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from axiom_encode.harness import source_completeness as c
 from axiom_encode.harness.validator_pipeline import (
@@ -62,7 +65,10 @@ def provider_input_reads(rules, *, exports=None, mismatch=False):
     content = json.dumps(
         {
             "format": "rulespec/v1",
-            "inputs": [{"name": name} for name in ("provider_fact", "days", "amount")],
+            "inputs": [
+                {"name": name}
+                for name in ("provider_fact", "days", "amount", "disabled")
+            ],
             "rules": exports,
         }
     )
@@ -98,7 +104,7 @@ def rules_for(formula, *, bridge_dtype="Judgment", dtype="Judgment"):
     }
 
 
-def resolved(rules, outputs, **inputs):
+def resolved(rules, outputs, *, local_module=None, **inputs):
     return c._case_asserted_dependency_environment(
         rules,
         {
@@ -109,6 +115,7 @@ def resolved(rules, outputs, **inputs):
         },
         formula_environment={},
         bridged_judgments={},
+        local_module=local_module,
     )
 
 
@@ -160,12 +167,17 @@ def test_an_unasserted_judgment_is_not_bridged(trigger):
 
 
 @pytest.mark.parametrize("trigger", ["holds", "not_holds"])
-def test_a_judgment_blocked_by_a_missing_fact_is_not_bridged(trigger):
+@pytest.mark.parametrize("import_first", [False, True])
+@given(missing_fact=st.sampled_from(["missing_fact", "unreported", "unset_fact"]))
+def test_a_judgment_blocked_by_a_missing_fact_is_not_bridged(
+    trigger, import_first, missing_fact
+):
     rules = rules_for("trigger and other")
-    rules["trigger"] = rule(
-        "trigger", f"missing_fact and {IMPORTED}", imports=[IMPORTED]
-    )
-    assert resolved(rules, {"trigger": trigger, "duty": trigger}) == {}
+    operands = (IMPORTED, missing_fact) if import_first else (missing_fact, IMPORTED)
+    formula = " and ".join(operands)
+    rules["trigger"] = rule("trigger", formula, imports=[IMPORTED])
+    expected = {"trigger": trigger} if import_first else {}
+    assert resolved(rules, {"trigger": trigger, "duty": trigger}) == expected
 
 
 def test_a_formula_the_facts_settle_is_not_overridden():
@@ -202,6 +214,7 @@ def test_an_amount_is_still_bridged_as_an_amount():
 @pytest.mark.parametrize("trigger", ["holds", True])
 def test_a_pair_of_cases_shows_a_fact_under_an_imported_trigger(trigger):
     rules = rules_for("trigger and not showing")
+    imported_input_reads = provider_input_reads(rules, exports=[rule(IMPORTED, "true")])
 
     def case(showing, duty):
         return {
@@ -218,6 +231,7 @@ def test_a_pair_of_cases_shows_a_fact_under_an_imported_trigger(trigger):
                 rules,
                 asserted_by_rule={name: cases for name in rules},
                 formula_environment={},
+                imported_input_reads=imported_input_reads,
             )
             if found.rule_name == "duty" and found.selector_name == "showing"
         }
@@ -235,18 +249,21 @@ def test_a_pair_of_cases_shows_a_fact_under_an_imported_trigger(trigger):
     [
         ("trigger", "duty", True),
         ("us:statutes/2/2#trigger", "us:statutes/2/2#duty", True),
+        ("us:statutes/9/9#trigger", "us:statutes/9/9#duty", False),
         ("us:statutes/9/9#trigger", "us:statutes/2/2#duty", False),
         ("us:statutes/9/9#trigger", "duty", False),
         ("trigger", "us:statutes/2/2#duty", False),
     ],
 )
-def test_a_judgment_is_bridged_only_if_the_case_asserts_one_module(
+def test_a_judgment_is_bridged_only_with_assertions_for_its_module(
     trigger_key, duty_key, bridged
 ):
     # Assertions match a rule by the name after "#", so without this check
     # another module's "trigger" would stand in for this module's.
     rules = rules_for("trigger and other")
-    found = resolved(rules, {trigger_key: "holds", duty_key: "holds"})
+    found = resolved(
+        rules, {trigger_key: "holds", duty_key: "holds"}, local_module="us:statutes/2/2"
+    )
     expected = {"trigger": True, "duty": True} if bridged else {"trigger": "holds"}
     assert found == expected
 
@@ -258,7 +275,70 @@ def test_an_assertion_for_a_rule_of_no_interest_does_not_count():
         "us:statutes/2/2#duty": "holds",
         "us:statutes/9/9#unrelated": "holds",
     }
-    assert resolved(rules, outputs) == {"trigger": True, "duty": True}
+    assert resolved(rules, outputs, local_module="us:statutes/2/2") == {
+        "trigger": True,
+        "duty": True,
+    }
+
+
+@pytest.mark.parametrize("as_row", [False, True], ids=["scalar", "singleton-row"])
+@given(foreign_section=st.integers(min_value=3, max_value=1000))
+@settings(max_examples=10, deadline=None)
+def test_foreign_assertions_do_not_prove_a_local_exception(as_row, foreign_section):
+    citation = "us/statute/2/2"
+    local_module = "us:statutes/2/2"
+    source = "A household is eligible unless disabled."
+    branches = c.recognize_source_structure(source, corpus_citation_path=citation)
+    rules = rules_for("trigger and not disabled")
+    imported_input_reads = provider_input_reads(rules, exports=[rule(IMPORTED, "true")])
+
+    def case(module, disabled):
+        inputs = {"local_fact": True, "disabled": disabled}
+        outputs = {
+            f"{module}#trigger": "holds",
+            f"{module}#duty": "not_holds" if disabled else "holds",
+        }
+        return {
+            "period": "2027-01-01",
+            "input": inputs,
+            "output": {name: [value] for name, value in outputs.items()}
+            if as_row
+            else outputs,
+            **({"tables": {"Case": [inputs]}} if as_row else {}),
+        }
+
+    def issues(pair_module):
+        return c._companion_test_issues(
+            rules,
+            parameter_rules={},
+            principal_rule_paths={"duty": {branch.path for branch in branches}},
+            principal_formula_clause_rules={},
+            formula_branches=(),
+            branches=branches,
+            source_text=source,
+            corpus_citation_path=citation,
+            deferred_paths=set(),
+            test_cases=[
+                case(local_module, False),
+                case(pair_module, False),
+                case(pair_module, True),
+            ],
+            extract_numeric_occurrences=EXTRACT_NUMERIC_OCCURRENCES,
+            numeric_value_is_grounded=numeric_value_is_grounded,
+            formula_environment={},
+            source_bound_constant_occurrences={},
+            declared_input_names={"local_fact", "disabled"},
+            imported_input_reads=imported_input_reads,
+        )
+
+    def missing_pair(module):
+        return any(
+            getattr(issue, "check", None) == c.CHECK_TESTS_EXCEPTION_PAIR_MISSING.id
+            for issue in issues(module)
+        )
+
+    assert missing_pair(f"us:statutes/2/{foreign_section}")
+    assert not missing_pair(local_module)
 
 
 # --- replays with a changed input -------------------------------------------
@@ -657,6 +737,7 @@ def test_a_selector_pair_does_not_swap_in_the_other_case_judgment(as_row):
     # the amount is 0, so turning "showing" on does change the duty.
     rules = rules_for("amount > 50 or showing")
     rules["amount"] = rule("amount", "if trigger: 100 else: 0", "Decimal")
+    imported_input_reads = provider_input_reads(rules)
 
     def case(showing, trigger, amount, duty):
         inputs = {"local_fact": True, "showing": showing}
@@ -681,6 +762,7 @@ def test_a_selector_pair_does_not_swap_in_the_other_case_judgment(as_row):
             rules,
             asserted_by_rule={name: cases for name in rules},
             formula_environment={},
+            imported_input_reads=imported_input_reads,
         )
         if witness.rule_name == "duty" and witness.selector_name == "showing"
     }
@@ -875,6 +957,73 @@ def test_a_boundary_cannot_gain_credit_by_losing_an_imported_amount():
     assert not income_boundary_witnesses(rules, case, imported_input_reads)
 
 
+@pytest.mark.parametrize(
+    "condition",
+    ["false and income <= 100", "income <= 100 or true"],
+    ids=["unreached-comparison", "masked-comparison"],
+)
+@given(scale=st.integers(min_value=1, max_value=10))
+@settings(max_examples=10)
+def test_bridged_boundary_ignores_output_changes_outside_the_comparison(
+    condition, scale
+):
+    ordinary_branch, alternative_branch = (
+        ("0", f"income * {scale}")
+        if condition.startswith("false")
+        else (f"income * {scale}", "0")
+    )
+    rules = rules_for(
+        f"if trigger: (if {condition}: {ordinary_branch} "
+        f"else: {alternative_branch}) else: 0",
+        dtype="Decimal",
+    )
+    imported_input_reads = provider_input_reads(rules, exports=[rule(IMPORTED, "true")])
+    case = {
+        "period": "2027-01-01",
+        "input": {"income": 100, "local_fact": True},
+        "output": {"trigger": "holds", "duty": 100 * scale},
+    }
+    assert not income_boundary_witnesses(rules, case, imported_input_reads)
+
+
+@pytest.mark.parametrize("scale", [0, 1])
+def test_bridged_boundary_comparison_must_change_the_root_through_its_controller(scale):
+    rules = rules_for(f"if trigger: income + middle * {scale} else: 0", dtype="Decimal")
+    rules["middle"] = rule("middle", "if income <= 100: 1 else: 2", "Decimal")
+    imported_input_reads = provider_input_reads(rules, exports=[rule(IMPORTED, "true")])
+    case = {
+        "period": "2027-01-01",
+        "input": {"income": 100, "local_fact": True},
+        "output": {"trigger": "holds", "middle": 1, "duty": 100 + scale},
+    }
+    assert bool(income_boundary_witnesses(rules, case, imported_input_reads)) is bool(
+        scale
+    )
+
+
+def test_bridge_replay_cannot_attribute_a_chained_comparison_to_one_bound():
+    boundary = next(
+        item
+        for item in EXTRACT_NUMERIC_OCCURRENCES("at most 100 dollars")
+        if item.value == 100
+    )
+    kwargs = dict(
+        allow_complement_relation=False,
+        input_names={"income"},
+        boundary_names=set(),
+        boundary=boundary,
+        formula_environment={"income": 100},
+        source_interval=None,
+        extract_numeric_occurrences=EXTRACT_NUMERIC_OCCURRENCES,
+        numeric_value_is_grounded=numeric_value_is_grounded,
+    )
+    chain = "99 < income <= 100"
+    assert c._formula_text_has_boundary_comparison(chain, **kwargs)
+    assert not c._formula_text_has_boundary_comparison(
+        chain, comparison_replay=lambda _: True, **kwargs
+    )
+
+
 def test_a_fraction_cannot_gain_credit_from_the_trace_of_an_invariant_operand():
     rules = rules_for(
         "if income >= 100.5 and trigger: floor(5.5) else: floor(5.5)", dtype="Decimal"
@@ -996,6 +1145,89 @@ def test_boolean_selector_cannot_inherit_a_change_from_an_opaque_amount():
         rules,
         asserted_by_rule={"duty": cases},
         formula_environment={},
+    )
+
+
+@pytest.mark.parametrize("provider", ["constant", "reads-selector", "unknown"])
+@settings(max_examples=10, deadline=None, derandomize=True)
+@given(limit=st.integers(min_value=2, max_value=1000))
+def test_boolean_selector_cannot_freeze_a_dependent_judgment(provider, limit):
+    trigger_formula = f"{IMPORTED} and disabled" if provider == "constant" else IMPORTED
+    rules = {
+        "trigger": rule("trigger", trigger_formula, imports=[IMPORTED]),
+        "supplement": rule("supplement", "if trigger: 1 else: 0", "Decimal"),
+        "amount": rule(
+            "amount", "if disabled: base_amount else: base_amount + 1", "Decimal"
+        ),
+        "duty": rule("duty", f"(not disabled or supplement > 0) and amount >= {limit}"),
+    }
+    cases = [
+        {
+            "period": "2027-01-01",
+            "input": {"base_amount": limit - 1, "disabled": disabled},
+            "output": {
+                "trigger": "holds" if disabled else "not_holds",
+                "supplement": int(disabled),
+                "amount": limit - int(disabled),
+                "duty": "not_holds" if disabled else "holds",
+            },
+        }
+        for disabled in (False, True)
+    ]
+    imported_input_reads = None
+    if provider != "unknown":
+        provider_formula = "true" if provider == "constant" else "disabled"
+        imported_input_reads = provider_input_reads(
+            rules, exports=[rule(IMPORTED, provider_formula)]
+        )
+
+    # In either provider model, disabling the household enables the supplement.
+    # With sufficient base amount the household is eligible while disabled.
+    enough = {"period": "2027-01-01", "input": {"base_amount": limit, "disabled": True}}
+    actual = c._case_dependency_environment(
+        rules,
+        enough,
+        formula_environment={IMPORTED: True},
+        require_asserted_value=False,
+    )
+    assert actual["duty"] is True
+    citation = "us/statute/2/2"
+    source = "A household is eligible unless disabled."
+    branches = c.recognize_source_structure(source, corpus_citation_path=citation)
+    selector_witnesses = c._toggled_formula_boolean_selectors
+    found = set()
+
+    def observe(*args, **kwargs):
+        witnesses = selector_witnesses(*args, **kwargs)
+        found.update(witnesses)
+        return witnesses
+
+    with patch.object(c, "_toggled_formula_boolean_selectors", observe):
+        issues = c._companion_test_issues(
+            rules,
+            parameter_rules={},
+            principal_rule_paths={"duty": {branch.path for branch in branches}},
+            principal_formula_clause_rules={},
+            formula_branches=(),
+            branches=branches,
+            source_text=source,
+            corpus_citation_path=citation,
+            deferred_paths=set(),
+            test_cases=cases,
+            extract_numeric_occurrences=EXTRACT_NUMERIC_OCCURRENCES,
+            numeric_value_is_grounded=numeric_value_is_grounded,
+            formula_environment={},
+            source_bound_constant_occurrences={},
+            declared_input_names={"base_amount", "disabled"},
+            imported_input_reads=imported_input_reads,
+        )
+    assert not any(
+        witness.rule_name == "duty" and witness.selector_name == "disabled"
+        for witness in found
+    )
+    assert any(
+        getattr(issue, "check", None) == c.CHECK_TESTS_EXCEPTION_PAIR_MISSING.id
+        for issue in issues
     )
 
 
