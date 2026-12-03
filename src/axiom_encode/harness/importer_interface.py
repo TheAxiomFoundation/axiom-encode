@@ -14,21 +14,26 @@ This module does two deterministic things, with no model call:
    ``indexed_by`` and the other interface keys that
    :mod:`axiom_encode.replacement_check` compares), and who reads it; and the
    module inputs that a reader fills by name (a State rule or a program
-   transformation that defines the input's name). A reader is any module
-   that executes together with the target: a member of the import closure of
-   a module that loads the target (so importers, modules that reach it
-   through other modules, and siblings that a composition module imports
-   next to it), or a member of a program whose composed scope holds it; and
-   every program spec that reads a target name. A module that the scan
-   cannot decode makes the interface unavailable (it fails closed): a missed
-   reader is the serious error, an extra reader only keeps a name.
+   transformation that defines the input's name). Discovery
+   over-approximates: a candidate reader is any module that executes
+   together with the target (a member of the import closure of a module
+   that loads it, so importers, modules that reach it through other modules
+   and siblings a composition module imports next to it, or a member of a
+   program whose composed scope holds it) and every program whose scope
+   holds it; it reads each target name whose token occurs anywhere in it,
+   raw bytes or decoded text, with nothing subtracted. A missed reader is
+   impossible unless a file or directory cannot be read, and that makes the
+   interface unavailable (it fails closed).
    :func:`render_importer_interface_text` writes it as the workspace file
    ``importer-interface.txt`` that the encoder reads.
 2. :func:`find_importer_interface_issues` checks a candidate against it. Each
    read name must exist in the candidate with the same interface, and each
-   filled input must still be used in a rule body, unless a reviewed removal record (an
+   filled input must still be consumed, unless a reviewed removal record (an
    ``axiom-encode/replacement-behavior-change/v1`` record from the harness,
    never from the candidate) declares the removal or the interface change.
+   Consumption under-approximates: only a field the engine evaluates
+   (``formula``, ``versions[].formula`` and ``indexed_by``) keeps a filled
+   input, so a dropped binding is never hidden by text.
 
 A name that the unit's source text does not state cannot be kept by inventing
 a rule. The right outcome is a refusal that lists the readers to fix, which is
@@ -57,8 +62,9 @@ import yaml
 
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
 from axiom_encode.replacement_check import (
-    _DATE_KEYS,
+    _IDENTIFIER,
     _JURISDICTION,
+    _MAX_BYTES,
     RECORD_SCHEMA,
     ReplacementCheckError,
     _all_strings,
@@ -66,11 +72,9 @@ from axiom_encode.replacement_check import (
     _check_program_shape,
     _import_targets,
     _interface,
-    _load_yaml,
     _module_inputs,
     _module_rules,
     _program_defined_names,
-    _program_read_names,
     _program_scope_paths,
     _UniqueKeyLoader,
 )
@@ -179,6 +183,29 @@ CHECK_UNAVAILABLE = declare_check(
 )
 
 
+CHECK_RECORD_INVALID = declare_check(
+    "importer-interface/record-invalid",
+    title="The reviewed removal record for a replacement cannot be used",
+    requires=(
+        "A removal record that the harness passes for a replacement is a "
+        "harness-owned replacement-behavior-change/v1 file for exactly the "
+        "replaced module, and the target has an importer interface."
+    ),
+    why=(
+        "A record that cannot be read, names another module or lies where an "
+        "encode can write must not waive any finding."
+    ),
+    fix=(
+        "Pass the reviewed record from a harness-owned location, with schema "
+        "axiom-encode/replacement-behavior-change/v1 and `replaced` equal to "
+        "the replaced module path."
+    ),
+    cause="infra",
+    gate="ci",
+    site="axiom_encode/harness/importer_interface.py:run_importer_interface_check",
+)
+
+
 def importer_interface_mode() -> str:
     """The current mode; a value outside :data:`MODES` raises."""
 
@@ -251,9 +278,8 @@ class ImporterInterface:
 class _Scan:
     imports: dict[str, set[tuple[str, str, str | None]]] = field(default_factory=dict)
     rules: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
-    # Names of the target that a module references in qualified form
-    # (``<jurisdiction>:<module>#name`` or ``<module>#name``) in any field.
-    qualified: dict[str, set[str]] = field(default_factory=dict)
+    # Target rule names whose token occurs anywhere in the module.
+    mentions: dict[str, set[str]] = field(default_factory=dict)
     # Modules the scan cannot read: {path: reason}. Any entry makes the
     # interface unavailable: without a module's decoded imports the scan
     # cannot decide whether it executes together with the target.
@@ -262,10 +288,11 @@ class _Scan:
 
 # --- Strict file-system access -------------------------------------------
 #
-# ``pathlib`` predicates (``is_file``, ``is_dir``) and ``Path.rglob`` treat an
-# error such as a missing permission as "not there". Here a lookup that fails
-# for any reason other than absence raises, so an unreadable directory can
-# never look like a tree without readers.
+# ``pathlib`` predicates, ``Path.rglob`` and ``os.walk`` treat some errors as
+# "not there" (``os.walk`` swallows an error from ``DirEntry.is_dir`` and
+# classifies the entry as a file). Here every entry is classified with
+# ``os.lstat`` and any error other than absence raises, so an unreadable
+# entry can never look like a tree without readers.
 
 
 def _lstat(path: Path) -> os.stat_result | None:
@@ -273,13 +300,22 @@ def _lstat(path: Path) -> os.stat_result | None:
 
     try:
         return os.lstat(path)
-    except FileNotFoundError:
-        return None
-    except NotADirectoryError:
+    except (FileNotFoundError, NotADirectoryError):
         return None
     except OSError as exc:
         raise ReplacementCheckError(
             f"cannot look up {path.name}: {type(exc).__name__}"
+        ) from exc
+
+
+def _entry_lstat(path: Path) -> os.stat_result:
+    """``os.lstat`` of a listed entry: any error, absence included, raises."""
+
+    try:
+        return os.lstat(path)
+    except OSError as exc:
+        raise ReplacementCheckError(
+            f"cannot look up an entry of the tree: {type(exc).__name__}"
         ) from exc
 
 
@@ -316,28 +352,27 @@ def _strict_file(repo: Path, relative: str) -> Path | None:
 
 
 def _yaml_files(root: Path) -> list[Path]:
-    """Every ``*.yaml`` regular file under ``root``; a listing error raises.
+    """Every ``*.yaml`` regular file under ``root``, in sorted order.
 
-    Symlinks are not followed and not returned (the engine refuses them).
+    Each entry of each directory is classified by ``os.lstat``; any error
+    raises. Symlinks are neither followed nor returned (the engine refuses
+    them).
     """
 
     found: list[Path] = []
-
-    def fail(exc: OSError) -> None:
-        raise ReplacementCheckError(
-            f"cannot list a directory of the tree: {type(exc).__name__}"
-        ) from exc
-
-    for directory, subdirs, files in os.walk(root, onerror=fail, followlinks=False):
-        subdirs.sort()
-        for name in sorted(files):
-            if not name.endswith(".yaml"):
-                continue
-            path = Path(directory) / name
-            status = _lstat(path)
-            if status is not None and stat.S_ISREG(status.st_mode):
+    pending = [root]
+    while pending:
+        directory = pending.pop()
+        subdirectories: list[Path] = []
+        for name in _listdir(directory):
+            path = directory / name
+            mode = _entry_lstat(path).st_mode
+            if stat.S_ISDIR(mode):
+                subdirectories.append(path)
+            elif stat.S_ISREG(mode) and name.endswith(".yaml"):
                 found.append(path)
-    return found
+        pending.extend(reversed(subdirectories))
+    return sorted(found)
 
 
 def _module_files(repo: Path) -> list[Path]:
@@ -345,12 +380,8 @@ def _module_files(repo: Path) -> list[Path]:
 
     files: list[Path] = []
     for name in _listdir(repo):
-        status = _lstat(repo / name)
-        if (
-            status is None
-            or not stat.S_ISDIR(status.st_mode)
-            or not _JURISDICTION.fullmatch(name)
-        ):
+        mode = _entry_lstat(repo / name).st_mode
+        if not stat.S_ISDIR(mode) or not _JURISDICTION.fullmatch(name):
             continue
         files.extend(
             path
@@ -360,7 +391,57 @@ def _module_files(repo: Path) -> list[Path]:
     return files
 
 
-# --- Tokens ----------------------------------------------------------------
+def _decode(path: Path, label: str) -> tuple[bytes, Any]:
+    """The raw bytes and the decoded YAML of one file (same limits and loader
+    as ``replacement_check``)."""
+
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise ReplacementCheckError(
+            f"cannot read {label}: {type(exc).__name__}"
+        ) from exc
+    if len(raw) > _MAX_BYTES:
+        raise ReplacementCheckError(f"{label} exceeds the size limit")
+    try:
+        payload = yaml.load(raw, Loader=_UniqueKeyLoader)  # noqa: S506
+    except (yaml.YAMLError, ValueError, RecursionError) as exc:
+        raise ReplacementCheckError(f"{label} is not valid YAML") from exc
+    return raw, payload
+
+
+# --- Reader discovery: a sound over-approximation --------------------------
+#
+# A target name is read by a module in an execution group with the target
+# when the name occurs as a token anywhere in that module: in its raw bytes
+# (maximal runs of ``[A-Za-z0-9_]``, so comments, keys, ``#relation.name``
+# fragments and YAML scalars such as an unquoted ``on`` all count) or in any
+# decoded string or key (so a YAML escape cannot hide it). Nothing is
+# subtracted: a local rule of the same name does not hide a read. This
+# over-counts, and that is accepted: a missed reader is impossible unless a
+# file cannot be read, which makes the interface unavailable.
+
+_RAW_TOKEN = re.compile(rb"[A-Za-z0-9_]+")
+_TEXT_TOKEN = re.compile(r"[A-Za-z0-9_]+")
+
+
+def _mentions(raw: bytes, payload: Any, names: set[str]) -> set[str]:
+    tokens = {token.decode("ascii") for token in _RAW_TOKEN.findall(raw)}
+    for text in _all_strings(payload):
+        tokens.update(_TEXT_TOKEN.findall(text))
+    return tokens & names
+
+
+# --- Consumption: a precise under-approximation ----------------------------
+#
+# A filled input is kept only when the candidate consumes it in a field the
+# pinned engine evaluates (``rulespec.rs`` ``RuleDefinition`` and
+# ``RuleVersion``): a rule-level ``formula``, each ``versions[].formula``
+# (both read with the ported lexer), and ``indexed_by`` (the input a table
+# is indexed by). Descriptions, metadata, sources, verification blocks,
+# relation references, mapping keys and input declarations never count.
+# When a field is not known to be evaluated, it does not count: the finding
+# is then reported, which is the safe direction.
 
 _IDENT_START = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_")
 _IDENT_PART = _IDENT_START | frozenset("0123456789")
@@ -373,8 +454,7 @@ def formula_identifiers(text: str) -> set[str]:
     block is skipped, ``#`` outside a string starts a comment to the end of
     the line (so an apostrophe in a comment opens no string), and a string
     literal ends at its own quote with backslash escapes. An unterminated
-    string does not parse in the engine; here its text is read as code, so
-    no identifier is lost.
+    string does not parse in the engine; here its text is read as code.
     """
 
     names: set[str] = set()
@@ -416,73 +496,40 @@ def formula_identifiers(text: str) -> set[str]:
     return names
 
 
-def _rule_identifiers(rules: dict[str, dict[str, Any]]) -> set[str]:
-    """Identifiers in rule bodies, lexed like the engine (comment-aware).
-
-    The same fields as ``replacement_check._formula_identifiers`` (everything
-    but ``name``, ``source``, ``metadata``, ``summary`` and version dates);
-    that helper strips quotes before comments, so an apostrophe in a comment
-    can hide code, and it is not used here.
-    """
+def _consumed_names(rules: dict[str, dict[str, Any]]) -> set[str]:
+    """Names the engine evaluates in the rules' executable fields."""
 
     names: set[str] = set()
     for rule in rules.values():
-        body = {
-            key: value
-            for key, value in rule.items()
-            if key not in {"name", "source", "metadata", "summary"}
-        }
-        versions = body.pop("versions", None) or []
-        parts: list[Any] = [body]
-        for version in versions:
+        formulas = [rule.get("formula")]
+        for version in rule.get("versions") or []:
             if isinstance(version, dict):
-                parts.append(
-                    {
-                        key: value
-                        for key, value in version.items()
-                        if key not in _DATE_KEYS
-                    }
-                )
-        for text in _all_strings(parts):
-            names.update(formula_identifiers(text))
+                formulas.append(version.get("formula"))
+        for formula in formulas:
+            if isinstance(formula, str):
+                names.update(formula_identifiers(formula))
+        indexed_by = rule.get("indexed_by")
+        if isinstance(indexed_by, str) and _IDENTIFIER.fullmatch(indexed_by.strip()):
+            names.add(indexed_by.strip())
     return names
 
 
-def _qualified_pattern(jurisdiction: str, module: str) -> re.Pattern[str]:
-    """``[<jurisdiction>:]<module>#<name>`` as a whole reference."""
-
-    return re.compile(
-        r"(?<![A-Za-z0-9_:/.\-])(?:"
-        + re.escape(jurisdiction)
-        + r":)?"
-        + re.escape(module)
-        + r"#([A-Za-z_][A-Za-z0-9_]*)"
-    )
-
-
-def _qualified_names(payload: Any, pattern: re.Pattern[str]) -> set[str]:
-    """Target names referenced in qualified form anywhere in ``payload``.
-
-    Every string scalar and mapping key is read: formulas, ``imports``,
-    ``source_relation`` ``target``/``value``/``basis``, proof ``import``
-    targets, relation fields, and any field a later schema adds. This is a
-    superset of the fields the engine reads a qualified name from.
-    """
-
-    names: set[str] = set()
-    for text in _all_strings(payload):
-        names.update(pattern.findall(text))
-    return names
-
-
-def _scan_modules(repo: Path, pattern: re.Pattern[str]) -> _Scan:
-    """Decode every module of the tree; never decide anything from raw text."""
+def _scan_modules(repo: Path, old_path: str, names: set[str]) -> _Scan:
+    """Decode every module of the tree; never decide membership from text."""
 
     scan = _Scan()
     for file in _module_files(repo):
         relative = file.relative_to(repo).as_posix()
+        if relative == old_path:
+            raw, payload = _decode(file, "replaced module")
+            scan.imports[relative] = set(
+                _import_targets(payload, relative.split("/", 1)[0], relative)
+            )
+            scan.rules[relative] = {}
+            scan.mentions[relative] = set()
+            continue
         try:
-            payload = _load_yaml(file, "module")
+            raw, payload = _decode(file, f"module {relative}")
             if not isinstance(payload, dict):
                 raise ReplacementCheckError(f"module is not a mapping: {relative}")
             jurisdiction = relative.split("/", 1)[0]
@@ -497,7 +544,7 @@ def _scan_modules(repo: Path, pattern: re.Pattern[str]) -> _Scan:
             continue
         scan.imports[relative] = imports
         scan.rules[relative] = rules
-        scan.qualified[relative] = _qualified_names(payload, pattern)
+        scan.mentions[relative] = _mentions(raw, payload, names)
     return scan
 
 
@@ -593,32 +640,28 @@ def _build(repo: Path, old_path: str, target: str) -> ImporterInterface:
     """Readers are the modules that execute together with the target.
 
     The engine merges a module's whole import closure, and the composer
-    merges every scoped module of a program with its closure. So every
-    module in such a merged set that also holds the target (an execution
-    group) can read the target's names: the importers, the modules that
-    reach it through other modules, the siblings that a composition module
-    imports next to it, and every module a program composes with it. A
-    module that references a bare target name and does not define that name
-    as a rule of its own is a reader; a declared input of the same name does
-    not hide the export, because the engine binds imports before inputs. A
-    qualified reference to the target (``<target>#name``) in any field is
-    always a read, whatever the module defines locally.
-    Too many readers only keep a name; too few let a reader break.
+    merges every scoped module of a program with its closure. Every module
+    in such a merged set that also holds the target (an execution group),
+    and every program whose scope holds the target, is a candidate reader;
+    it reads each target name whose token occurs anywhere in it (see the
+    discovery note above). Too many readers only keep a name; too few let a
+    reader break.
     """
 
     old_file = _strict_file(repo, old_path)
     if old_file is None:
         return ImporterInterface(target=target, path=old_path, sha256=None)
-    raw = old_file.read_bytes()
-    old_payload = _load_yaml(old_file, "replaced module")
+    raw, old_payload = _decode(old_file, "replaced module")
     old_rules = _module_rules(old_payload, old_path)
     old_names = set(old_rules)
     old_inputs = set(_module_inputs(old_payload, old_path))
-    old_free = _rule_identifiers(old_rules) - old_names
     old_id = _anchor(old_path)
-    pattern = _qualified_pattern(*old_id)
+    # Names the target may consume, for program bindings: every token of
+    # the target that is not one of its own rules (an over-approximation).
+    old_tokens = {token.decode("ascii") for token in _RAW_TOKEN.findall(raw)}
+    old_free = old_tokens - old_names
 
-    scan = _scan_modules(repo, pattern)
+    scan = _scan_modules(repo, old_path, old_names)
     if scan.unreadable:
         listed = "; ".join(
             f"{path}: {reason}" for path, reason in sorted(scan.unreadable.items())[:3]
@@ -627,6 +670,8 @@ def _build(repo: Path, old_path: str, target: str) -> ImporterInterface:
             f"{len(scan.unreadable)} module(s) of the tree cannot be read, so the "
             f"readers of the replaced module cannot be decided: {listed}"
         )
+    if old_path not in scan.imports:
+        raise ReplacementCheckError("the replaced module is not in the tree scan")
     graph = _Graph(scan)
     reaching = graph.reaching(old_path)
 
@@ -642,13 +687,13 @@ def _build(repo: Path, old_path: str, target: str) -> ImporterInterface:
     )
     for spec in program_files:
         relative = spec.relative_to(repo).as_posix()
-        program = _load_yaml(spec, "program spec")
+        spec_raw, program = _decode(spec, f"program spec {relative}")
         if not isinstance(program, dict):
             raise ReplacementCheckError(f"program spec is not a mapping: {relative}")
         _check_program_shape(program, relative)
         scope = _program_scope_paths(program, spec, repo)
         for member in scope:
-            if member not in scan.rules and member != old_path:
+            if member not in scan.imports:
                 raise ReplacementCheckError(
                     f"{relative} scopes {member}, which is not a module of the tree"
                 )
@@ -657,9 +702,7 @@ def _build(repo: Path, old_path: str, target: str) -> ImporterInterface:
         if not reaching.intersection(scope):
             continue
         program_scopes.append((relative, tuple(sorted(set(scope)))))
-        program_reads[relative] = (
-            _program_read_names(program) | _qualified_names(program, pattern)
-        ) & old_names
+        program_reads[relative] = _mentions(spec_raw, program, old_names)
         program_binds[relative] = _program_defined_names(program) & old_free
 
     # Each member is labelled by how it executes with the target: a direct
@@ -684,18 +727,9 @@ def _build(repo: Path, old_path: str, target: str) -> ImporterInterface:
             label = f"{member} (imports the target through other modules)"
         else:
             label = f"{member} (runs with the target in {group_root})"
-        rules = scan.rules[member]
-        # Local-name subtraction applies to bare names only.
-        read = (_rule_identifiers(rules) - set(rules)) & old_names
-        read |= scan.qualified[member] & old_names
-        read |= {
-            name
-            for owner, module, name in scan.imports[member]
-            if (owner, module) == old_id and name in old_names
-        }
-        for name in read:
+        for name in scan.mentions[member]:
             readers.setdefault(name, set()).add(label)
-        for name in set(rules) & old_inputs:
+        for name in set(scan.rules[member]) & old_inputs:
             binders.setdefault(name, set()).add(label)
     for program, names in program_reads.items():
         for name in names:
@@ -903,9 +937,9 @@ def find_importer_interface_issues(
                 found=_interface_text(actual),
             )
         )
-    # Consumed in a formula, condition or other rule body; a declaration
-    # alone does not keep the filled value in effect.
-    read_names = _rule_identifiers(rules)
+    # Consumed in a field the engine evaluates (see ``_consumed_names``);
+    # text, keys and declarations never keep a filled value in effect.
+    read_names = _consumed_names(rules)
     for item in interface.bound:
         if item.name in read_names or item.name in record.removed:
             continue
@@ -913,7 +947,8 @@ def find_importer_interface_issues(
             ValidationIssue(
                 f"[importer-interface] `{item.name}` is filled by "
                 f"{len(item.binders)} reader(s) ({_shown(item.binders)}) and the "
-                "candidate no longer uses it in any rule (a declaration alone does not count).",
+                "candidate no longer uses it in a formula or indexed_by (text, keys and "
+                "declarations do not count).",
                 check=CHECK_BINDING_DROPPED,
                 subject=IssueSubject(module=subject_module, rule=item.name),
                 expected="read",
@@ -939,27 +974,47 @@ def run_importer_interface_check(
     interface: ImporterInterface | None,
     *,
     record: RemovalRecord | None = None,
+    record_error: str | None = None,
 ) -> tuple[list[ValidationIssue], list[dict[str, Any]]]:
     """``(blocking issues, report records)`` under the current mode.
 
     ``off`` gives nothing. ``report`` gives no blocking issue and a bounded
     report. ``refuse`` gives the findings as blocking issues and the same
     report. In ``report`` mode an unexpected error is recorded, never raised.
+    ``record_error`` says why the harness's removal record could not be
+    used; such a record waives nothing, and the error is a finding.
     """
 
     mode = importer_interface_mode()
     if mode == MODE_OFF:
         return [], []
+    record_issues: list[ValidationIssue] = []
+    if record_error is not None:
+        record = None
+        record_issues.append(
+            ValidationIssue(
+                "[importer-interface] The removal record for the replaced module "
+                f"cannot be used and waives nothing: {record_error}",
+                check=CHECK_RECORD_INVALID,
+                subject=IssueSubject(
+                    module=interface.path if interface is not None else None
+                ),
+                found=record_error,
+            )
+        )
     try:
-        issues = find_importer_interface_issues(content, interface, record=record)
+        issues = record_issues + find_importer_interface_issues(
+            content, interface, record=record
+        )
     except Exception as exc:
         if mode == MODE_REFUSE:
             raise
         return [], [
+            *(_record(issue) for issue in record_issues),
             {
                 "check": CHECK_UNAVAILABLE.id,
                 "message": f"check error ({type(exc).__name__})",
-            }
+            },
         ]
     report = [_record(issue) for issue in issues[:MAX_REPORT_RECORDS]]
     if len(issues) > MAX_REPORT_RECORDS:

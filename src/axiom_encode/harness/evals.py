@@ -10391,38 +10391,37 @@ def _eval_importer_interface_record(
     *,
     rulespec_file: Path,
     policy_repo_root: Path,
-) -> ImporterInterfaceRemovalRecord | None:
-    """Load the harness's reviewed removal record for this replacement.
+) -> tuple[ImporterInterfaceRemovalRecord | None, str | None]:
+    """Load the harness's reviewed removal record: ``(record, error)``.
 
     The record is a ``replacement-behavior-change/v1`` file that the harness
     supplies; it must not live in the RuleSpec checkout or next to the
-    candidate, where an encode can write. A record for another module, a
-    record when the target has no importer interface, or a malformed record
-    raises :class:`ValueError`.
+    candidate, where an encode can write. This never raises: a record that
+    cannot be used (wrong place, malformed, another module, or no importer
+    interface to apply it to) gives ``(None, reason)``. The check then
+    reports the reason in "report" mode and refuses in "refuse" mode, and the
+    record waives nothing. In "off" mode the record is not read.
     """
 
     if record_path is None or importer_interface_mode() == IMPORTER_INTERFACE_MODE_OFF:
-        return None
-    path = Path(record_path).resolve()
-    for owned_by_encode in (
-        Path(policy_repo_root).resolve().parent,
-        Path(rulespec_file).resolve().parent,
-    ):
-        if path.is_relative_to(owned_by_encode):
-            raise ValueError(
-                "importer-interface removal record must be harness-owned, not "
-                "inside the RuleSpec checkout or the candidate's directory"
-            )
-    if interface is None or interface.unavailable is not None:
-        raise ValueError(
-            "importer-interface removal record given, but the target has no "
-            "importer interface to apply it to"
-        )
+        return None, None
     try:
+        path = Path(record_path).resolve()
+        for owned_by_encode in (
+            Path(policy_repo_root).resolve().parent,
+            Path(rulespec_file).resolve().parent,
+        ):
+            if path.is_relative_to(owned_by_encode):
+                return None, (
+                    "the record must be harness-owned, not inside the RuleSpec "
+                    "checkout or the candidate's directory"
+                )
+        if interface is None or interface.unavailable is not None:
+            return None, "the target has no importer interface to apply it to"
         payload = load_replacement_record_yaml(path, "removal record")
-    except ReplacementCheckError as exc:
-        raise ValueError(str(exc)) from exc
-    return load_removal_record(payload, interface.path)
+        return load_removal_record(payload, interface.path), None
+    except (ReplacementCheckError, ValueError, OSError) as exc:
+        return None, str(exc).replace(str(Path(record_path)), "<record>")[:400]
 
 
 def _eval_execution_git_origin(
@@ -10468,6 +10467,7 @@ def _eval_validator_pipeline(
     axiom_rules_engine_ref: str | None = None,
     importer_interface: ImporterInterface | None = None,
     importer_interface_record: ImporterInterfaceRemovalRecord | None = None,
+    importer_interface_record_error: str | None = None,
 ) -> ValidatorPipeline:
     """Build the one validation pipeline used to evaluate and to repair."""
 
@@ -10523,6 +10523,11 @@ def _eval_validator_pipeline(
             if importer_interface_record is not None
             else {}
         ),
+        **(
+            {"importer_interface_record_error": importer_interface_record_error}
+            if importer_interface_record_error is not None
+            else {}
+        ),
     )
 
 
@@ -10555,11 +10560,13 @@ def _evaluate_artifact_in_scope(
     importer_interface = _eval_existing_target_importer_interface(
         rulespec_file, policy_repo_root
     )
-    importer_interface_record = _eval_importer_interface_record(
-        importer_interface_record_path,
-        importer_interface,
-        rulespec_file=rulespec_file,
-        policy_repo_root=policy_repo_root,
+    importer_interface_record, importer_interface_record_error = (
+        _eval_importer_interface_record(
+            importer_interface_record_path,
+            importer_interface,
+            rulespec_file=rulespec_file,
+            policy_repo_root=policy_repo_root,
+        )
     )
     execution_git_origin = _eval_execution_git_origin(
         policy_repo_root=policy_repo_root,
@@ -10597,6 +10604,7 @@ def _evaluate_artifact_in_scope(
             replacement_overlay_scope=replacement_overlay_scope,
             importer_interface=importer_interface,
             importer_interface_record=importer_interface_record,
+            importer_interface_record_error=importer_interface_record_error,
         )
         report_phase(PHASE_VALIDATE)
         compile_result = pipeline._run_compile_check(validation_file)

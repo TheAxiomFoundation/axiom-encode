@@ -352,6 +352,18 @@
     {
       "category": "importer-interface",
       "cause": "infra",
+      "fix": "Pass the reviewed record from a harness-owned location, with schema axiom-encode/replacement-behavior-change/v1 and `replaced` equal to the replaced module path.",
+      "gate": "ci",
+      "id": "importer-interface/record-invalid",
+      "requires": "A removal record that the harness passes for a replacement is a harness-owned replacement-behavior-change/v1 file for exactly the replaced module, and the target has an importer interface.",
+      "severity": "important",
+      "site": "axiom_encode/harness/importer_interface.py:run_importer_interface_check",
+      "title": "The reviewed removal record for a replacement cannot be used",
+      "why": "A record that cannot be read, names another module or lies where an encode can write must not waive any finding."
+    },
+    {
+      "category": "importer-interface",
+      "cause": "infra",
       "fix": "Fix the base-tree file that the message names, or run the replacement against a base tree that parses.",
       "gate": "ci",
       "id": "importer-interface/unavailable",
@@ -1346,6 +1358,6 @@
       "why": "A verifier switch may restate observed failures, but it cannot grant new waiver authority or change the policy bytes covered by that authority."
     }
   ],
-  "registry_sha256": "0917f54da4aac19f81f7888eb2302b6ab42ef5676e3fee264c03a330bca77a4e",
+  "registry_sha256": "f4ba58ea3ee97cc5b36cba918050c7a745431731d52c04a915b1d479387eab55",
   "schema": "axiom-encode/check-registry/v1"
 }

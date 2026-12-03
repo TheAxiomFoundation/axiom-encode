@@ -200,7 +200,7 @@ def test_interface_lists_read_names_with_direct_and_transitive_readers(tmp_path)
     )
 
 
-def test_a_module_that_defines_the_name_itself_is_not_a_reader(tmp_path):
+def test_a_module_that_defines_the_name_itself_is_still_a_reader(tmp_path):
     repo = _tree(tmp_path)
     _write(
         repo,
@@ -228,7 +228,8 @@ rules:
     )
     interface = build_importer_interface(repo, OLD)
     readers = {item.name: item.readers for item in interface.names}
-    assert "us-zz/policies/own.yaml" not in readers["extra_amount"]
+    # Review r3: no local-name subtraction; the over-count is accepted.
+    assert "us-zz/policies/own.yaml" in readers["extra_amount"]
 
 
 def test_kept_names_give_no_finding(tmp_path):
@@ -838,14 +839,13 @@ def test_r1_module_in_no_group_with_the_target_is_not_a_reader(tmp_path):
 
 def test_r1_oversized_reader_with_escaped_import_is_unavailable(tmp_path, monkeypatch):
     repo = _bare_tree(tmp_path)
-    monkeypatch.setattr(ii, "_load_yaml", _small_cap_loader(64))
     _write(
         repo,
         "us-zz/policies/reader.yaml",
         'format: rulespec/v1\nimports:\n  - "us:policies/agency/ta\\u0062le"\n'
         + READER_RULE
         + "# "
-        + "padding " * 20
+        + "padding " * 1_400_000
         + "\n",
     )
     interface = build_importer_interface(repo, OLD)
@@ -854,17 +854,6 @@ def test_r1_oversized_reader_with_escaped_import_is_unavailable(tmp_path, monkey
     assert _refuse(monkeypatch, interface, _renamed_base()) == [
         ("importer-interface/unavailable", None)
     ]
-
-
-def _small_cap_loader(limit):
-    from axiom_encode.replacement_check import ReplacementCheckError, _load_yaml
-
-    def load(path, label):
-        if label == "module" and path.stat().st_size > limit:
-            raise ReplacementCheckError(f"{label} exceeds the size limit")
-        return _load_yaml(path, label)
-
-    return load
 
 
 def test_r1_escaped_import_is_decoded(tmp_path):
@@ -1191,7 +1180,7 @@ def test_r2_qualified_reference_in_a_program_is_a_read(tmp_path):
     assert "extra_amount" in names
 
 
-def test_r2_other_module_with_same_name_is_not_a_qualified_read(tmp_path):
+def test_r2_any_occurrence_of_the_token_is_a_read(tmp_path):
     repo = _bare_tree(tmp_path)
     _write(
         repo,
@@ -1200,7 +1189,9 @@ def test_r2_other_module_with_same_name_is_not_a_qualified_read(tmp_path):
         "rules: []\nnote: us-zz:policies/agency/table#base_amount and "
         "us:policies/agency/tables#base_amount\n",
     )
-    assert build_importer_interface(repo, OLD).names == ()
+    # Review r3: discovery over-approximates; any token occurrence counts.
+    names = build_importer_interface(repo, OLD).names
+    assert [item.name for item in names] == ["base_amount"]
 
 
 def test_r2_comment_apostrophes_do_not_hide_a_read(tmp_path, monkeypatch):
@@ -1282,15 +1273,15 @@ def test_r2_unlistable_target_directory_is_unavailable(tmp_path, monkeypatch):
 
 def test_r2_unlistable_module_directory_is_unavailable(tmp_path, monkeypatch):
     repo = _tree(tmp_path)
-    real = ii.os.scandir
+    real = ii.os.listdir
     blocked = (repo / "us-zz/policies").resolve()
 
-    def scandir(path="."):
+    def listdir(path="."):
         if Path(path).resolve() == blocked:
             raise PermissionError("no list permission")
         return real(path)
 
-    monkeypatch.setattr(ii.os, "scandir", scandir)
+    monkeypatch.setattr(ii.os, "listdir", listdir)
     assert build_importer_interface(repo, OLD).unavailable is not None
 
 
@@ -1418,39 +1409,33 @@ def _null_scope(*_args, **_kwargs):
     return contextlib.nullcontext()
 
 
-def test_r2_record_inside_the_checkout_is_refused(tmp_path, monkeypatch):
-    record_path = _record_file(tmp_path / "repos" / "rulespec-us" / "records")
-    with pytest.raises(ValueError, match="harness-owned"):
-        _evaluate_until_pipeline(tmp_path, monkeypatch, record_path)
-
-
-def test_r2_record_next_to_the_candidate_is_refused(tmp_path, monkeypatch):
-    record_path = _record_file(tmp_path / "gen" / "policies" / "agency")
-    with pytest.raises(ValueError, match="harness-owned"):
-        _evaluate_until_pipeline(tmp_path, monkeypatch, record_path)
-
-
-def test_r2_record_for_another_module_is_refused(tmp_path, monkeypatch):
-    record_path = _record_file(tmp_path / "harness")
-    record_path.write_text(
-        record_path.read_text().replace(OLD, "us/policies/agency/other.yaml")
-    )
-    with pytest.raises(ValueError, match="names"):
-        _evaluate_until_pipeline(tmp_path, monkeypatch, record_path)
-
-
-def test_r2_label_walk_is_linear_on_a_long_chain(tmp_path):
-    repo = _bare_tree(tmp_path)
-    previous = "us:policies/agency/table"
-    for index in range(400):
-        _write(
-            repo,
-            f"us/chain/m{index:03d}.yaml",
-            f"format: rulespec/v1\nimports:\n  - {previous}\n" + READER_RULE,
+@pytest.mark.parametrize(
+    ("where", "reason"),
+    [
+        ("checkout", "harness-owned"),
+        ("candidate", "harness-owned"),
+        ("other-module", "names"),
+        ("bad-schema", "schema"),
+    ],
+)
+def test_r3_unusable_record_never_raises_and_waives_nothing(
+    tmp_path, monkeypatch, where, reason
+):
+    directory = {
+        "checkout": tmp_path / "repos" / "rulespec-us" / "records",
+        "candidate": tmp_path / "gen" / "policies" / "agency",
+    }.get(where, tmp_path / "harness")
+    record_path = _record_file(directory)
+    if where == "other-module":
+        record_path.write_text(
+            record_path.read_text().replace(OLD, "us/policies/agency/other.yaml")
         )
-        previous = f"us:chain/m{index:03d}"
-    interface = build_importer_interface(repo, OLD)
-    assert len(interface.names[0].readers) == 400
+    if where == "bad-schema":
+        record_path.write_text("schema: wrong\n")
+    seen = _evaluate_until_pipeline(tmp_path, monkeypatch, record_path)
+    assert seen["importer_interface_record"] is None
+    assert reason in seen["importer_interface_record_error"]
+    assert str(tmp_path) not in seen["importer_interface_record_error"]
 
 
 # Composed prompts of units the interface must not affect. Expected digests
@@ -1532,3 +1517,326 @@ def _unaffected_prompt_digests(base: Path) -> dict[str, str]:
 def test_r2_unaffected_prompts_equal_the_merge_base(tmp_path, monkeypatch, mode):
     monkeypatch.setattr(ii, "IMPORTER_INTERFACE_MODE", mode)
     assert _unaffected_prompt_digests(tmp_path) == UNAFFECTED_PROMPT_DIGESTS
+
+
+# --- Review r3 regressions --------------------------------------------------
+
+
+def _reader_tree(tmp_path: Path, target: str, reader: str) -> Path:
+    repo = tmp_path / "rulespec-us"
+    _write(repo, "us/policies/target.yaml", target)
+    _write(repo, "us/policies/reader.yaml", reader)
+    return repo
+
+
+def test_r3_relation_fragment_reference_is_a_read(tmp_path, monkeypatch):
+    target = (
+        "format: rulespec/v1\nrules:\n  - name: member_of_household\n"
+        "    kind: data_relation\n    data_relation:\n      arity: 2\n"
+    )
+    reader = (
+        "format: rulespec/v1\nimports:\n  - us:policies/target\nrules:\n"
+        "  - name: members\n    kind: derived_relation\n    derived_relation:\n"
+        "      source_relation: us:policies/target#relation.member_of_household\n"
+    )
+    repo = _reader_tree(tmp_path, target, reader)
+    interface = build_importer_interface(repo, "us/policies/target.yaml")
+    assert [item.name for item in interface.names] == ["member_of_household"]
+    candidate = target.replace("member_of_household", "other_relation")
+    assert _refuse(monkeypatch, interface, candidate) == [
+        ("importer-interface/name-removed", "member_of_household")
+    ]
+
+
+@pytest.mark.parametrize("word", ["on", "off", "yes", "no"])
+def test_r3_yaml_coerced_scalar_is_a_read(tmp_path, monkeypatch, word):
+    target = (
+        f"format: rulespec/v1\nrules:\n  - name: '{word}'\n    kind: parameter\n"
+        "    dtype: Judgment\n    versions:\n      - effective_from: '2025-10-01'\n"
+        "        formula: 'true'\n"
+    )
+    reader = (
+        "format: rulespec/v1\nimports:\n  - us:policies/target\nrules:\n"
+        "  - name: flag\n    kind: derived\n    entity: Household\n"
+        "    dtype: Judgment\n    period: Month\n    versions:\n"
+        f"      - effective_from: '2025-10-01'\n        formula: {word}\n"
+    )
+    repo = _reader_tree(tmp_path, target, reader)
+    interface = build_importer_interface(repo, "us/policies/target.yaml")
+    assert [item.name for item in interface.names] == [word]
+
+
+def test_r3_local_source_relation_does_not_hide_a_bare_read(tmp_path, monkeypatch):
+    target = (
+        "format: rulespec/v1\nrules:\n  - name: amount\n    kind: parameter\n"
+        "    dtype: Money\n    versions:\n      - effective_from: '2025-10-01'\n"
+        "        formula: '3'\n"
+    )
+    reader = (
+        "format: rulespec/v1\nimports:\n  - us:policies/target\nrules:\n"
+        "  - name: amount\n    kind: source_relation\n    source_relation:\n"
+        "      type: cites\n      target: us:policies/reader#result\n"
+        "  - name: result\n    kind: derived\n    entity: Household\n"
+        "    dtype: Money\n    period: Month\n    versions:\n"
+        "      - effective_from: '2025-10-01'\n        formula: amount + 1\n"
+    )
+    repo = _reader_tree(tmp_path, target, reader)
+    interface = build_importer_interface(repo, "us/policies/target.yaml")
+    assert [item.name for item in interface.names] == ["amount"]
+    assert _refuse(
+        monkeypatch, interface, target.replace("name: amount", "name: other")
+    ) == [("importer-interface/name-removed", "amount")]
+
+
+def test_r3_failing_direntry_is_dir_cannot_hide_a_reader(tmp_path, monkeypatch):
+    # os.walk swallows an error from DirEntry.is_dir and treats the entry as
+    # a file. The walk here classifies entries with os.lstat, so a scandir
+    # whose entries fail cannot hide the reader directory.
+    repo = _bare_tree(tmp_path)
+    _write(
+        repo,
+        "us/readers/real.yaml",
+        "format: rulespec/v1\nimports:\n  - us:policies/agency/table\n" + READER_RULE,
+    )
+
+    class _Entry:
+        def __init__(self, entry):
+            self._entry = entry
+            self.name = entry.name
+            self.path = entry.path
+
+        def is_dir(self, *args, **kwargs):
+            raise PermissionError("is_dir failed")
+
+        def is_file(self, *args, **kwargs):
+            raise PermissionError("is_file failed")
+
+        def is_symlink(self):
+            raise PermissionError("is_symlink failed")
+
+    real = ii.os.scandir
+
+    class _Scandir:
+        def __init__(self, path="."):
+            self._inner = real(path)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self._inner.close()
+
+        def __iter__(self):
+            return (_Entry(entry) for entry in self._inner)
+
+        def close(self):
+            self._inner.close()
+
+    monkeypatch.setattr(ii.os, "scandir", _Scandir)
+    interface = build_importer_interface(repo, OLD)
+    assert interface.unavailable is None
+    assert [item.readers for item in interface.names] == [("us/readers/real.yaml",)]
+
+
+def test_r3_lstat_error_on_any_entry_is_unavailable(tmp_path, monkeypatch):
+    repo = _bare_tree(tmp_path)
+    _write(repo, "us/readers/real.yaml", "format: rulespec/v1\nrules: []\n")
+    real = ii.os.lstat
+
+    def lstat(path, *args, **kwargs):
+        if Path(path).name == "readers":
+            raise PermissionError("denied")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(ii.os, "lstat", lstat)
+    interface = build_importer_interface(repo, OLD)
+    assert interface.unavailable is not None
+    assert _refuse(monkeypatch, interface, _renamed_base()) == [
+        ("importer-interface/unavailable", None)
+    ]
+
+
+def test_r3_entry_vanishing_after_listing_is_unavailable(tmp_path, monkeypatch):
+    repo = _bare_tree(tmp_path)
+    real = ii.os.listdir
+
+    def listdir(path="."):
+        names = real(path)
+        return names + ["ghost.yaml"] if Path(path).name == "agency" else names
+
+    monkeypatch.setattr(ii.os, "listdir", listdir)
+    assert build_importer_interface(repo, OLD).unavailable is not None
+
+
+@pytest.mark.parametrize(
+    "keep",
+    [
+        "    description: filled_flag is caller supplied\n",
+        "    metadata:\n      note: filled_flag\n",
+        "    verification:\n      filled_flag: true\n",
+    ],
+)
+def test_r3_text_or_keys_do_not_keep_a_binding(tmp_path, monkeypatch, keep):
+    interface = build_importer_interface(_tree(tmp_path), OLD)
+    candidate = OLD_MODULE.replace(
+        "'if filled_flag: household_size * 10 else: 0'", "'0'"
+    ).replace(
+        "  - name: base_amount\n    kind: derived\n",
+        "  - name: base_amount\n    kind: derived\n" + keep,
+    )
+    found = _refuse(monkeypatch, interface, candidate)
+    assert ("importer-interface/binding-dropped", "filled_flag") in found
+
+
+def test_r3_binding_named_like_a_key_is_not_kept_by_the_key(tmp_path, monkeypatch):
+    from axiom_encode.harness.importer_interface import BoundName
+
+    interface = ii.ImporterInterface(
+        target="us:policies/agency/table",
+        path=OLD,
+        sha256="0",
+        bound=(BoundName(name="period", binders=("programs/x.yaml",)),),
+    )
+    assert _refuse(monkeypatch, interface, OLD_MODULE) == [
+        ("importer-interface/binding-dropped", "period")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("field", "kept"),
+    [
+        ("    formula: filled_flag\n", True),
+        ("    indexed_by: filled_flag\n", True),
+        ("    default: filled_flag\n", False),
+        ("    label: filled_flag\n", False),
+    ],
+)
+def test_r3_only_evaluated_fields_keep_a_binding(tmp_path, monkeypatch, field, kept):
+    interface = build_importer_interface(_tree(tmp_path), OLD)
+    candidate = OLD_MODULE.replace(
+        "'if filled_flag: household_size * 10 else: 0'", "'0'"
+    ).replace(
+        "  - name: extra_amount\n    kind: parameter\n",
+        "  - name: extra_amount\n    kind: parameter\n" + field,
+    )
+    found = [
+        item
+        for item in _refuse(monkeypatch, interface, candidate)
+        if item[0] == "importer-interface/binding-dropped"
+    ]
+    expected = [] if kept else [("importer-interface/binding-dropped", "filled_flag")]
+    assert found == expected
+
+
+@pytest.mark.parametrize("mode", ["off", "report", "refuse"])
+def test_r3_bad_record_through_evaluate_artifact(tmp_path, monkeypatch, mode):
+    monkeypatch.setattr(ii, "IMPORTER_INTERFACE_MODE", mode)
+    record_path = _record_file(tmp_path / "harness")
+    record_path.write_text("schema: wrong\n")
+    repo = _tree(tmp_path / "repos")
+    candidate = _write(tmp_path / "gen", "policies/agency/table.yaml", _renamed_base())
+    seen: dict[str, object] = {}
+
+    def spy(**kwargs):
+        seen.update(kwargs)
+        raise _StopAtPipeline
+
+    monkeypatch.setattr(evals, "_eval_validator_pipeline", spy)
+    monkeypatch.setattr(evals, "_eval_execution_git_origin", lambda **_k: None)
+    monkeypatch.setattr(evals, "_authoritative_corpus_scope", _null_scope)
+    monkeypatch.setattr(evals, "_authoritative_rulespec_dependency_scope", _null_scope)
+    with pytest.raises(_StopAtPipeline):
+        evals.evaluate_artifact(
+            rulespec_file=candidate,
+            policy_repo_root=repo / "us",
+            axiom_rules_path=tmp_path / "engine",
+            source_text="Synthetic.",
+            local_corpus_release=None,
+            importer_interface_record_path=record_path,
+        )
+    assert seen["importer_interface_record"] is None
+    if mode == "off":
+        assert seen["importer_interface_record_error"] is None
+        assert seen["importer_interface"] is None
+        return
+    error = seen["importer_interface_record_error"]
+    assert "schema" in error
+    blocking, report = run_importer_interface_check(
+        _renamed_base(),
+        seen["importer_interface"],
+        record=seen["importer_interface_record"],
+        record_error=error,
+    )
+    checks = [item["check"] for item in report]
+    assert checks[0] == "importer-interface/record-invalid"
+    assert "importer-interface/name-removed" in checks
+    if mode == "report":
+        assert blocking == []
+    else:
+        assert [issue.check for issue in blocking][0] == (
+            "importer-interface/record-invalid"
+        )
+
+
+def test_r3_bad_record_in_the_ci_step(tmp_path, monkeypatch):
+    interface = build_importer_interface(_tree(tmp_path), OLD)
+    from axiom_encode.harness import validator_pipeline
+
+    original = validator_pipeline.ValidatorPipeline.__init__
+
+    def with_error(self, *args, **kwargs):
+        kwargs["importer_interface_record_error"] = "removal record schema must be x"
+        original(self, *args, **kwargs)
+
+    monkeypatch.setattr(validator_pipeline.ValidatorPipeline, "__init__", with_error)
+    reported = _ci_result(tmp_path / "a", monkeypatch, interface)
+    assert reported.details["importer_interface_report"][0]["check"] == (
+        "importer-interface/record-invalid"
+    )
+    monkeypatch.setattr(ii, "IMPORTER_INTERFACE_MODE", "refuse")
+    refused = _ci_result(tmp_path / "b", monkeypatch, interface)
+    assert "importer-interface/record-invalid" in [
+        getattr(issue, "check", None) for issue in refused.issues
+    ]
+
+
+def _chain_scan(size: int):
+    scan = ii._Scan()
+    previous = ("us", "policies/agency/table")
+    scan.imports[OLD] = set()
+    scan.rules[OLD] = {}
+    for index in range(size):
+        path = f"us/chain/m{index:05d}.yaml"
+        scan.imports[path] = {(*previous, None)}
+        scan.rules[path] = {}
+        previous = ("us", f"chain/m{index:05d}")
+    return scan
+
+
+def _walk_steps(size: int) -> int:
+    """Edge visits of reaching() plus label_closures() on a chain of ``size``."""
+
+    graph = ii._Graph(_chain_scan(size))
+    visits = 0
+    edges = graph.edges
+
+    class _Counting(dict):
+        def get(self, key, default=None):
+            nonlocal visits
+            visits += 1
+            return edges.get(key, default)
+
+    reaching = graph.reaching(OLD)
+    graph.edges = _Counting(edges)
+    labels: dict[str, str] = {}
+    graph.label_closures([(path, (path,)) for path in sorted(reaching)], labels)
+    assert len(labels) == size + 1
+    return visits
+
+
+def test_r3_closure_labelling_is_linear_not_quadratic():
+    # Every module of a chain is a root whose closure is the rest of the
+    # chain: materialised closures cost n^2/2 visits, the shared walk n.
+    small, large = _walk_steps(1_000), _walk_steps(4_000)
+    assert large <= 5 * small
+    assert large < 4_000 * 4_000 // 100

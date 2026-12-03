@@ -38268,6 +38268,7 @@ class ValidatorPipeline:
         execution_overlay_origin: ExecutionOverlayOrigin | None = None,
         importer_interface: ImporterInterface | None = None,
         importer_interface_record: RemovalRecord | None = None,
+        importer_interface_record_error: str | None = None,
     ):
         self.policy_repo_path = Path(policy_repo_path)
         self.execution_overlay_origin = execution_overlay_origin
@@ -38318,6 +38319,9 @@ class ValidatorPipeline:
         # A reviewed removal record owned by the harness (never read from the
         # candidate); it waives the removals and interface changes it names.
         self.importer_interface_record = importer_interface_record
+        # Why the harness's record could not be used (it then waives
+        # nothing); reported in "report" mode, blocking in "refuse" mode.
+        self.importer_interface_record_error = importer_interface_record_error
         self._validation_temporary_roots: list[Path] = []
         self.enable_oracles = enable_oracles
         self.oracle_validators = (
@@ -41518,6 +41522,7 @@ class ValidatorPipeline:
                 content,
                 getattr(self, "importer_interface", None),
                 record=getattr(self, "importer_interface_record", None),
+                record_error=getattr(self, "importer_interface_record_error", None),
             )
         )
         issues.extend(refused_importer_issues)
