@@ -45,6 +45,11 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      - name: Install uv
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
       - name: Install patchelf
         run: sudo apt-get -yq install patchelf
 
@@ -53,7 +58,14 @@ jobs:
           PYBIN: ${{ steps.py.outputs.python-path }}
         run: |
           set -euo pipefail
-          "$PYBIN" -m pip install --quiet --target "$RUNNER_TEMP/staged" pyyaml
+          # The pyyaml uv.lock pins (its `provision-selftest` group), checked
+          # against the lock's hashes and installed from a wheel.
+          selftest_locked="$RUNNER_TEMP/selftest-locked-requirements.txt"
+          uv export --no-config --locked --only-group provision-selftest \
+            --no-emit-project --format requirements-txt \
+            --output-file "$selftest_locked"
+          uv pip install --no-config --python "$PYBIN" --target "$RUNNER_TEMP/staged" \
+            --require-hashes --no-deps --no-build -r "$selftest_locked"
           # Hostile staged content: the provisioner must purge startup hooks
           # AFTER the site-packages swap, or these execute at every launcher
           # start (-I still runs site-packages .pth lines and imports the
@@ -65,11 +77,28 @@ jobs:
           mkdir "$RUNNER_TEMP/staged/sitecustomize"
           printf 'import os; os.close(os.open(%s, os.O_CREAT | os.O_WRONLY))\n' "'$marker'" \
             > "$RUNNER_TEMP/staged/sitecustomize/__init__.py"
+          # Case variants: the provisioner purges carriers in any case. getpath
+          # honors upper-case ._pth, pybuilddir.txt and stdlib zip names on a
+          # case-insensitive file system (default macOS); site and the import
+          # system match these site-packages names case-sensitively, so these
+          # plants are guards.
+          echo "import os; open('$marker', 'w').close()" > "$RUNNER_TEMP/staged/EVIL.PTH"
+          echo "import site" > "$RUNNER_TEMP/staged/python._PTH"
+          mkdir "$RUNNER_TEMP/staged/SITECUSTOMIZE"
+          printf 'import os; os.close(os.open(%s, os.O_CREAT | os.O_WRONLY))\n' "'$marker'" \
+            > "$RUNNER_TEMP/staged/SITECUSTOMIZE/__init__.py"
           install -m 755 /bin/true "$RUNNER_TEMP/fake-supervisor"
           # The RPATH-relocation claims below are only meaningful against a
           # shared-libpython build; fail loudly if the toolcache goes static.
           src_prefix="$("$PYBIN" -c 'import sys; print(sys.base_prefix)')"
           ls "$src_prefix"/lib/libpython*.so* >/dev/null
+          # Path-configuration markers in the source prefix, empty so the
+          # toolcache interpreter starts as before (no Setup.local, stdlib
+          # zip or landmark inside them). The provisioner removes each by
+          # name and position: Modules in the prefix root and lib/, lib
+          # inside lib/, and a directory beside the interpreter.
+          mkdir "$src_prefix/MODULES" "$src_prefix/lib/Modules" \
+            "$src_prefix/lib/LIB" "$src_prefix/bin/sub"
 
       - name: Provision as root via the resolved interpreter (production shape)
         env:
@@ -353,12 +382,26 @@ jobs:
           assert Path(yaml.__file__).resolve().is_relative_to(dest), yaml.__file__
           print('launcher containment OK:', len(maps), 'mappings, libpython =', sorted(set(libpython)))
           "
-          # Every planted startup carrier must be gone AND must not have
-          # executed during the -I probe above (the marker file is untouched).
-          # The canonical stdlib zip (on sys.path even absent) must also be gone.
-          test -z "$(find "$dest/python" \( -name '*.pth' -o -name '*._pth' \
-            -o -name 'pybuilddir.txt' -o -name 'sitecustomize*' \
-            -o -name 'usercustomize*' -o -name 'python3*.zip' \) -print -quit)"
+          # Every planted startup carrier, in any case, must be gone AND must
+          # not have executed during the -I probe above (the marker file is
+          # untouched). The stdlib zip slot (on sys.path even absent) directly
+          # in lib/ or lib64/ must also be empty; the same name elsewhere is
+          # data the provisioner keeps.
+          test -z "$(find "$dest/python" \( -iname '*.pth' -o -iname '*._pth' \
+            -o -iname 'pybuilddir.txt' -o -iname 'sitecustomize*' \
+            -o -iname 'usercustomize*' \) -print -quit)"
+          for library in "$dest/python/lib" "$dest/python/lib64"; do
+            if [ -d "$library" ]; then
+              test -z "$(find "$library" -maxdepth 1 -iname 'python3*.zip' -print -quit)"
+              test -z "$(find "$library" -mindepth 1 -maxdepth 1 \( -iname modules \
+                -o -iname lib -o -iname lib64 \) -print -quit)"
+            fi
+          done
+          # The path-configuration markers planted in the source prefix must
+          # be gone too, and the interpreter's directory must hold only
+          # regular files.
+          test -z "$(find "$dest/python" -mindepth 1 -maxdepth 1 -iname modules -print -quit)"
+          test -z "$(find "$dest/python/bin" -mindepth 1 -maxdepth 1 ! -type f -print -quit)"
           test ! -e "$RUNNER_TEMP/pth-executed"
           # A hostile LD_LIBRARY_PATH pointing at the source toolcache must NOT
           # win: the relocation pass pins RPATH (which outranks it), so libpython

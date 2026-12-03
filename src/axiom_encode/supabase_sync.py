@@ -9,6 +9,7 @@ import json
 import math
 import os
 import re
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -36,15 +37,26 @@ TELEMETRY_SCHEMA = "telemetry"
 #   apply_manifest - reconstructed from a signed applied-rulespec manifest
 #                    committed in a rulespec repo (real applied encoding;
 #                    session-level telemetry was not captured)
+#   local_batch    - a real `encode --no-sync` attempt of a local batch run,
+#                    synced afterwards from the finished run folder by
+#                    `python -m axiom_encode.local_run_sync` (no GitHub
+#                    Actions run, no PR; see docs/local-run-telemetry-sync.md)
+LOCAL_BATCH_DATA_SOURCE = "local_batch"
 VALID_DATA_SOURCES = {
     "reviewer_agent",
     "ci_only",
     "mock",
     "manual_estimate",
     "apply_manifest",
+    LOCAL_BATCH_DATA_SOURCE,
 }
 
 APPLY_MANIFEST_DIR = Path(".axiom") / "encoding-manifests"
+
+# Migration 008: the GitHub Actions run that produced an encoding_runs row, so
+# the ops dashboard joins a run to its workflow run (and PR) exactly instead of
+# by citation plus a time window. Nullable remotely; absent outside Actions.
+GITHUB_RUN_COLUMNS = ("github_run_id", "github_run_attempt", "github_run_url")
 
 
 def _review_results_to_scores(review_results) -> dict:
@@ -120,6 +132,8 @@ def sync_run_to_supabase(
     run: "EncodingRun",
     data_source: str,  # REQUIRED: 'reviewer_agent', 'ci_only', 'mock', 'manual_estimate'
     client: Optional[Client] = None,
+    *,
+    github_run: Optional[Mapping[str, object]] = None,
 ) -> bool:
     """
     Sync a single encoding run to Supabase.
@@ -128,6 +142,10 @@ def sync_run_to_supabase(
         run: The EncodingRun to sync
         data_source: REQUIRED - one of 'reviewer_agent', 'ci_only', 'mock', 'manual_estimate'
         client: Optional Supabase client (creates one if not provided)
+        github_run: GitHub Actions identity of the invocation that produced
+            ``run`` (``live_run_telemetry.github_run_identity()``). Pass it
+            only when syncing a run from that same invocation: a later
+            backfill must not stamp its own workflow run onto older rows.
 
     Returns:
         True if sync succeeded
@@ -142,6 +160,22 @@ def sync_run_to_supabase(
 
     if client is None:
         client = get_supabase_client()
+
+    data = encoding_run_payload(run, data_source, github_run=github_run)
+    return upsert_encoding_run_payload(client, data)
+
+
+def encoding_run_payload(
+    run: "EncodingRun",
+    data_source: str,
+    *,
+    github_run: Optional[Mapping[str, object]] = None,
+) -> dict:
+    """The ``encodings.encoding_runs`` row for ``run``; builds it, sends nothing."""
+    if data_source not in VALID_DATA_SOURCES:
+        raise ValueError(
+            f"data_source must be one of {VALID_DATA_SOURCES}, got: {data_source}"
+        )
 
     # Convert to Supabase format
     encoder_version = getattr(run, "axiom_encode_version", "") or ""
@@ -221,22 +255,39 @@ def sync_run_to_supabase(
         ):
             data[cost_field] = float(cost)
     generation_attempt_count = getattr(run, "generation_attempt_count", 0)
-    if isinstance(generation_attempt_count, int) and generation_attempt_count > 0:
+    if isinstance(generation_attempt_count, int) and (
+        generation_attempt_count > 0
+        # A pre-encode block is a measured zero: no model was called.
+        or (outcome or {}).get("status") == "pre_encode_blocked"
+    ):
         data["generation_attempt_count"] = generation_attempt_count
+    for github_column in GITHUB_RUN_COLUMNS:
+        value = (github_run or {}).get(github_column)
+        if value is not None:
+            data[github_column] = value
     if outcome:
         data["outcome"] = outcome
 
     if run.review_results:
         data["scores"] = _review_results_to_scores(run.review_results)
+    return data
 
+
+def upsert_encoding_run_payload(client: Client, data: dict) -> bool:
+    """Upsert one ``encodings.encoding_runs`` row; True when the row was written."""
     # Retry with column groups removed only when Supabase reports an unknown
     # column (a schema that predates a migration). Drops accumulate down the
     # ladder because migrations apply in order: a remote still missing the
-    # 005 "outcome" column also lacks the 007 ledger columns. Any non-schema
-    # error fails the sync loudly.
+    # 005 "outcome" column also lacks the 007 ledger and 008 GitHub run
+    # columns. Any non-schema error fails the sync loudly.
     last_error: Exception | None = None
     attempted: list[dict] = []
-    for dropped in ((), RUN_COST_COLUMNS, (*RUN_COST_COLUMNS, "outcome")):
+    for dropped in (
+        (),
+        GITHUB_RUN_COLUMNS,
+        (*GITHUB_RUN_COLUMNS, *RUN_COST_COLUMNS),
+        (*GITHUB_RUN_COLUMNS, *RUN_COST_COLUMNS, "outcome"),
+    ):
         payload = {key: value for key, value in data.items() if key not in dropped}
         if any(payload == prior for prior in attempted):
             continue
@@ -249,12 +300,13 @@ def sync_run_to_supabase(
                 continue
             break
         if dropped:
+            omitted = [key for key in dropped if key in data]
             print(
-                f"Synced run {run.id} without {'/'.join(dropped)} "
+                f"Synced run {data.get('id')} without {'/'.join(omitted)} "
                 f"after Supabase rejected them: {last_error}"
             )
         return len(result.data) > 0
-    print(f"Error syncing run {run.id}: {last_error}")
+    print(f"Error syncing run {data.get('id')}: {last_error}")
     return False
 
 
