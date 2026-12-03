@@ -1439,15 +1439,16 @@ def test_r3_unusable_record_never_raises_and_waives_nothing(
 
 
 # Composed prompts of units the interface must not affect. Expected digests
-# were computed with the same builder on the merge-base (8caaacb47) package,
+# were computed with the same builder on the merge-base package (2d57e5e91,
+# recomputed after main's stating-text prompt change; first taken at 8caaacb47),
 # so a change that is the same in every mode still fails here.
 UNAFFECTED_PROMPT_DIGESTS = {
-    "new-target": "03e5a8a3630ad4ab365f26e7ffc8208546bee38980d554180250336c969dc6ec",
+    "new-target": "4097c5a1cdd1d297099253ace603f6adbb215bceda30e35e3dcc359ad47b5c36",
     "replacement-without-readers": (
-        "99ce50ebe35c44c24a0f7be7bc194bd76814bed0f7b16d2f4bddc66e532b2984"
+        "864b85d7149d2680afc3fa5952e3cbc8e93d006d43a2d6e1abe03b4c6b4e05af"
     ),
     "precedent-context": (
-        "c7ad5ffeab53e84964f9be67401fe2ed9aba1511aa7d25614fd035e0f3278cbb"
+        "15aa0a15c34184906d17fb2c4cb257234f8e40fe561c88c67b40f74c5c63f152"
     ),
 }
 
