@@ -37799,6 +37799,8 @@ class _EncodeReplacementTarget(NamedTuple):
 
 _LEGACY_REPLACEMENT_ATTR = "_axiom_legacy_replacement_contract"
 _REPLACEMENT_OVERLAY_SCOPE_ATTR = "_axiom_replacement_overlay_scope"
+_REPLACED_MODULE_SUMMARY_ATTR = "_axiom_replaced_module_summary"
+_SUMMARY_WHITESPACE_RESTORED_ATTR = "_axiom_summary_whitespace_restored"
 _IMMUTABLE_RULESPEC_SHA256_ATTR = "_axiom_immutable_rulespec_sha256"
 _MANIFEST_ONLY_REFRESH_ATTR = "_axiom_manifest_only_refresh"
 _GENERALIST_REVIEW_STATE_ATTR = "_axiom_generalist_review_state"
@@ -41591,6 +41593,18 @@ def _encode_apply_unread_input_record(
     )
 
 
+def _replacement_comparison_pair(
+    target: _EncodeReplacementTarget,
+) -> tuple[bytes, bytes | None] | None:
+    baseline = target.baseline
+    if baseline is None:
+        return getattr(target, "replaced_pair", None)
+    return (
+        baseline.rulespec.encode("utf-8"),
+        baseline.tests.encode("utf-8") if baseline.tests is not None else None,
+    )
+
+
 def _encode_apply_review_finding_noop(
     replacement_target: _EncodeReplacementTarget,
     *,
@@ -41598,15 +41612,7 @@ def _encode_apply_review_finding_noop(
     relative_output: Path,
     supplemental_files: dict[Path, str],
 ) -> tuple[dict[str, Any], ValidationIssue | None]:
-    baseline = replacement_target.baseline
-    replaced = (
-        (
-            baseline.rulespec.encode("utf-8"),
-            baseline.tests.encode("utf-8") if baseline.tests is not None else None,
-        )
-        if baseline is not None
-        else replacement_target.replaced_pair
-    )
+    replaced = _replacement_comparison_pair(replacement_target)
     legacy = replacement_target.legacy_replacement
     # An omitted companion write leaves an existing destination companion in place.
     retained_test = (
@@ -41630,6 +41636,41 @@ def _encode_apply_review_finding_noop(
     return review_finding_noop(
         replaced, candidate, module_path=relative_output.as_posix()
     )
+
+
+def _string_module_summary(payload: object) -> str | None:
+    module = payload.get("module") if isinstance(payload, dict) else None
+    summary = module.get("summary") if isinstance(module, dict) else None
+    return summary if isinstance(summary, str) else None
+
+
+def _replaced_module_summary(target: _EncodeReplacementTarget | None) -> str | None:
+    if target is None or (replaced := _replacement_comparison_pair(target)) is None:
+        return None
+    try:
+        return _string_module_summary(
+            _safe_load_unique_keys(replaced[0].decode("utf-8"))
+        )
+    except (ValueError, yaml.YAMLError, RecursionError):
+        return None
+
+
+def _restore_module_summary_whitespace(
+    content: str, replaced_summary: str
+) -> str | None:
+    try:
+        payload = _safe_load_unique_keys(content)
+    except (ValueError, yaml.YAMLError, RecursionError):
+        return None
+    summary = _string_module_summary(payload)
+    if (
+        summary is None
+        or summary == replaced_summary
+        or summary.split() != replaced_summary.split()
+    ):
+        return None
+    payload["module"] = {**payload["module"], "summary": replaced_summary}
+    return apply_stamp_dump(payload)
 
 
 def _run_encode_attempt(
@@ -42095,6 +42136,11 @@ def _run_encode_attempt(
         # Overlay validations run as nested phases; the rest of this branch
         # is apply-time repairs and checks until the signed apply starts.
         mark_encode_phase(PHASE_APPLY_REPAIR)
+        setattr(
+            result,
+            _REPLACED_MODULE_SUMMARY_ATTR,
+            _replaced_module_summary(replacement_target),
+        )
         if not _can_attempt_apply(result):
             detail = str(getattr(result, "error", None) or "generation failed")
             outcome["status"] = "apply_blocked_generation"
@@ -44907,6 +44953,11 @@ def _run_encode_attempt(
                         apply_issues = required_import_issues
                         outcome["overlay_validation_success"] = False
                 if can_apply:
+                    outcome["summary_whitespace_restored"] = (
+                        vars(result).get(_SUMMARY_WHITESPACE_RESTORED_ATTR) is True
+                    )
+                    if outcome["summary_whitespace_restored"]:
+                        print("  apply=summary_whitespace_restored")
                     review_finding_issue = None
                     unread_issue = None
                     if review_findings_paths and replacement_target is not None:
@@ -68764,6 +68815,12 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
     """
     amendment_documents = copy.deepcopy(tuple(amendment_documents))
     setattr(result, _APPLY_VALIDATION_SNAPSHOT_ATTR, None)
+    replaced_summary = None
+    summary_whitespace_restored = False
+    if record_apply_snapshot:
+        setattr(result, _SUMMARY_WHITESPACE_RESTORED_ATTR, False)
+        if vars(result).get(_IMMUTABLE_RULESPEC_SHA256_ATTR) is None:
+            replaced_summary = vars(result).get(_REPLACED_MODULE_SUMMARY_ATTR)
     expected_engine_binding = _pinned_apply_engine_binding(
         axiom_rules_path, axiom_rules_engine_ref
     )
@@ -69245,7 +69302,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                     for path, content in supplemental_files.items()
                     if path in exact_relative_paths
                 }
-                stamped_supplemental_files = {
+                final_supplemental_files = {
                     **exact_supplemental_files,
                     **_stamp_matching_supplemental_source_attestations(
                         {
@@ -69256,15 +69313,27 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                         attestation=_generated_result_source_attestation(result),
                     ),
                 }
-                if stamped_supplemental_files != supplemental_files:
-                    stamped_paths = {
+                if replaced_summary is not None:
+                    primary_content = final_supplemental_files.get(relative_output)
+                    if primary_content is None:
+                        primary_content = overlay_target.read_text(encoding="utf-8")
+                    restored_content = _restore_module_summary_whitespace(
+                        primary_content, replaced_summary
+                    )
+                    if restored_content is not None:
+                        # Use the final overlay bytes for proof hashes, validation,
+                        # and the signed apply plan.
+                        final_supplemental_files[relative_output] = restored_content
+                        summary_whitespace_restored = True
+                if final_supplemental_files != supplemental_files:
+                    changed_paths = {
                         relative_path
-                        for relative_path, content in stamped_supplemental_files.items()
+                        for relative_path, content in final_supplemental_files.items()
                         if supplemental_files.get(relative_path) != content
                     }
-                    supplemental_files = stamped_supplemental_files
+                    supplemental_files = final_supplemental_files
                     for relative_path in sorted(
-                        stamped_paths, key=lambda path: path.as_posix()
+                        changed_paths, key=lambda path: path.as_posix()
                     ):
                         content = supplemental_files[relative_path]
                         overlay_path = (
@@ -69388,6 +69457,11 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                             axiom_rules_engine_ref=axiom_rules_engine_ref,
                             expected_engine_binding=expected_engine_binding,
                             rulespec_dependency_roots=rulespec_dependency_roots,
+                        )
+                        setattr(
+                            result,
+                            _SUMMARY_WHITESPACE_RESTORED_ATTR,
+                            summary_whitespace_restored,
                         )
                     return True, [], supplemental_files
             target_validation = next(

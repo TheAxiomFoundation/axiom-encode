@@ -9,7 +9,7 @@ from unittest.mock import Mock
 import pytest
 import yaml
 
-from axiom_encode import cli
+from axiom_encode import __version__, cli
 from axiom_encode.harness.encoding_db import EncodingDB
 from axiom_encode.harness.evals import (
     EvalResult,
@@ -18,7 +18,7 @@ from axiom_encode.harness.evals import (
     parse_runner_spec,
 )
 from axiom_encode.signing_broker import SigningBroker
-from tests.test_cli import _bind_test_corpus_release
+from tests.test_cli import TEST_APPLY_SIGNING_BROKER, _bind_test_corpus_release
 
 CITATION_PATH = "us/statute/26/1/j/2"
 RELATIVE_OUTPUT = Path("statutes/26/1/j/2.yaml")
@@ -75,6 +75,7 @@ def run_encode_apply(tmp_path, monkeypatch):
         apply_target_only=False,
         validate=None,
         setup=None,
+        signed=False,
     ):
         checkout = tmp_path / "rulespec-us"
         policy_root = checkout / "us"
@@ -112,17 +113,18 @@ def run_encode_apply(tmp_path, monkeypatch):
         findings = tmp_path / "finding.md"
         content = "The sample formula must use the amended amount.\n"
         findings.write_text(content, encoding="utf-8")
-        manifest = json.dumps(
-            {
-                "review_findings_files": [
-                    {
-                        "content": content,
-                        "sha256": hashlib.sha256(content.encode()).hexdigest(),
-                    }
-                ]
-                if finding
-                else []
-            }
+        context_data = {
+            "review_findings_files": [
+                {
+                    "content": content,
+                    "sha256": hashlib.sha256(content.encode()).hexdigest(),
+                }
+            ]
+            if finding
+            else []
+        }
+        source_unit = (
+            cli.resolve_corpus_source_unit(CITATION_PATH, release) if signed else None
         )
         args = SimpleNamespace(
             apply=True,
@@ -163,6 +165,25 @@ def run_encode_apply(tmp_path, monkeypatch):
                 _overlay_validation_retry_candidate(
                     output, artifact_root=artifact_root, candidate=candidate
                 )
+            trace_file, trace_sha256, attestation = "", None, None
+            if source_unit is not None:
+                source_file = artifact_root / "source.txt"
+                source_file.write_bytes(source_unit.body.encode("utf-8"))
+                attestation = {
+                    **source_unit.source_attestation,
+                    "generation_input_sha256": hashlib.sha256(
+                        source_file.read_bytes()
+                    ).hexdigest(),
+                }
+                context_data.update(
+                    source_text_file=source_file.name,
+                    source_metadata={"source_attestation": attestation},
+                )
+                trace = artifact_root / "trace.json"
+                trace.write_text("{}\n", encoding="utf-8")
+                trace_file = str(trace)
+                trace_sha256 = hashlib.sha256(trace.read_bytes()).hexdigest()
+            manifest = json.dumps(context_data)
             context = artifact_root / "context.json"
             context.write_text(manifest, encoding="utf-8")
             return [
@@ -173,12 +194,12 @@ def run_encode_apply(tmp_path, monkeypatch):
                     model=runner.model,
                     mode=args.mode,
                     output_file=str(output),
-                    trace_file="",
+                    trace_file=trace_file,
                     context_manifest_file=str(context),
                     generated_output_sha256=hashlib.sha256(
                         output.read_bytes()
                     ).hexdigest(),
-                    trace_sha256=None,
+                    trace_sha256=trace_sha256,
                     context_manifest_sha256=hashlib.sha256(
                         manifest.encode()
                     ).hexdigest(),
@@ -195,6 +216,9 @@ def run_encode_apply(tmp_path, monkeypatch):
                     retrieved_files=[],
                     unexpected_accesses=[],
                     metrics=None,
+                    codex_cli_version="codex-cli 0.1.0" if signed else None,
+                    codex_cli_sha256="c" * 64 if signed else None,
+                    source_attestation=attestation,
                 )
             ]
 
@@ -206,12 +230,65 @@ def run_encode_apply(tmp_path, monkeypatch):
         generation = Mock(side_effect=generate)
         apply = Mock(side_effect=write)
         monkeypatch.setattr(cli, "run_model_eval", generation)
+        if signed:
+            signer = TEST_APPLY_SIGNING_BROKER
+            apply = Mock(wraps=cli._apply_generated_encoding_result)
+            encoder_identity = {
+                "kind": "git",
+                "dirty": False,
+                "path": "/repo/axiom-encode",
+                "commit": "a" * 40,
+                "version": __version__,
+                "identity_source": "git",
+                "origin_repository": "github.com/TheAxiomFoundation/axiom-encode",
+            }
+            monkeypatch.setattr(
+                cli,
+                "_apply_encoder_execution_identity",
+                Mock(return_value=encoder_identity),
+            )
+            monkeypatch.setattr(
+                cli,
+                "_require_clean_axiom_encode_git_provenance",
+                Mock(
+                    return_value={
+                        "root": encoder_identity["path"],
+                        "commit": encoder_identity["commit"],
+                        "version": __version__,
+                        "version_commit": "a" * 40,
+                        "identity_source": "git",
+                        "dirty_tracked": False,
+                    }
+                ),
+            )
+            monkeypatch.setattr(
+                cli,
+                "_git_checkout_execution_identity",
+                Mock(
+                    return_value={
+                        "kind": "git",
+                        "dirty": False,
+                        "path": str(engine),
+                        "commit": "e" * 40,
+                        "origin_repository": "github.com/TheAxiomFoundation/axiom-rules-engine",
+                    }
+                ),
+            )
+            monkeypatch.setattr(
+                cli.ValidatorPipeline,
+                "validate",
+                Mock(
+                    side_effect=validate,
+                    return_value=SimpleNamespace(all_passed=True, results={}),
+                ),
+            )
+        else:
+            monkeypatch.setattr(
+                cli,
+                "_validate_generated_encoding_in_policy_overlay",
+                validate if validate is not None else Mock(return_value=(True, [], {})),
+            )
         monkeypatch.setattr(cli, "_apply_generated_encoding_result", apply)
-        monkeypatch.setattr(
-            cli,
-            "_validate_generated_encoding_in_policy_overlay",
-            validate if validate is not None else Mock(return_value=(True, [], {})),
-        )
         with pytest.raises(SystemExit) as exc:
             cli._cmd_encode_with_authoritative_rulespec_roots(
                 args, apply_signing_broker=signer
@@ -381,3 +458,145 @@ def test_finding_noop_feedback_survives_retries_until_exhaustion(run_encode_appl
     ]
     attempt.apply.assert_not_called()
     attempt.signer.apply_ed25519_sign.assert_not_called()
+
+
+def _rulespec_with_summary(summary, *, changed=False):
+    payload = yaml.safe_load(BASE_RULESPEC)
+    if summary is not None:
+        payload["module"]["summary"] = summary
+    if changed:
+        payload["rules"][0]["versions"][0]["formula"] = "14"
+    return yaml.safe_dump(payload, sort_keys=False)
+
+
+@pytest.mark.parametrize(
+    ("baseline", "candidate", "canonical_baseline"),
+    [
+        (
+            "First paragraph.\n\nSecond paragraph.",
+            "First paragraph. Second paragraph.",
+            True,
+        ),
+        (
+            "First paragraph.\nSecond paragraph.",
+            "First paragraph. Second paragraph.",
+            False,
+        ),
+        (
+            " \tFirst paragraph.\r\n\u00a0Second paragraph.\n",
+            "First paragraph. Second paragraph.",
+            True,
+        ),
+    ],
+    ids=["blank-line", "single-newline-captured-pair", "mixed-whitespace"],
+)
+def test_replacement_restores_summary_whitespace(
+    run_encode_apply, capsys, baseline, candidate, canonical_baseline
+):
+    attempt = run_encode_apply(
+        _rulespec_with_summary(candidate, changed=True),
+        BASE_CASES,
+        replaced_rulespec=_rulespec_with_summary(baseline),
+        replaced_tests=BASE_CASES,
+        canonical_baseline=canonical_baseline,
+        finding=canonical_baseline,
+        signed=True,
+    )
+
+    assert attempt.exit_code == 0, attempt.run.outcome.get("apply_error")
+    payload = yaml.safe_load(attempt.target.read_bytes())
+    assert payload["module"]["summary"] == baseline
+    assert payload["rules"][0]["versions"][0]["formula"] == "14"
+    assert attempt.run.outcome["summary_whitespace_restored"] is True
+    assert capsys.readouterr().out.count("  apply=summary_whitespace_restored\n") == 1
+
+
+@pytest.mark.parametrize(
+    ("replacement", "baseline", "candidate"),
+    [
+        (
+            True,
+            "First paragraph.\n\nSecond paragraph.",
+            "First paragraph. New paragraph.",
+        ),
+        (False, None, "First paragraph. Second paragraph."),
+        (True, None, "First paragraph. Second paragraph."),
+        (True, "First paragraph.\nSecond paragraph.", None),
+        (True, 42, "First paragraph. Second paragraph."),
+        (True, "First paragraph.\nSecond paragraph.", 42),
+        (
+            True,
+            "First paragraph. Second paragraph.",
+            "First paragraph. Second paragraph.",
+        ),
+    ],
+    ids=[
+        "words-changed",
+        "fresh",
+        "baseline-missing",
+        "candidate-missing",
+        "baseline-non-string",
+        "candidate-non-string",
+        "identical",
+    ],
+)
+def test_apply_leaves_other_summary_untouched(
+    run_encode_apply, capsys, replacement, baseline, candidate
+):
+    attempt = run_encode_apply(
+        _rulespec_with_summary(candidate, changed=True),
+        BASE_CASES,
+        replaced_rulespec=_rulespec_with_summary(baseline) if replacement else None,
+        replaced_tests=BASE_CASES if replacement else None,
+        finding=False,
+        signed=True,
+    )
+
+    assert attempt.exit_code == 0, attempt.run.outcome.get("apply_error")
+    module = yaml.safe_load(attempt.target.read_bytes())["module"]
+    assert {key: module[key] for key in ("summary",) if key in module} == (
+        {"summary": candidate} if candidate is not None else {}
+    )
+    assert attempt.run.outcome["summary_whitespace_restored"] is False
+    assert "apply=summary_whitespace_restored" not in capsys.readouterr().out
+
+
+def test_replacement_manifest_binds_the_restored_summary(run_encode_apply):
+    baseline = "First paragraph.\n\nSecond paragraph."
+    candidate = "First paragraph. Second paragraph."
+    validated_summaries = []
+
+    def validate(path, *, skip_reviewers):
+        validated_summaries.append(
+            yaml.safe_load(path.read_bytes())["module"]["summary"]
+        )
+        return SimpleNamespace(all_passed=True, results={})
+
+    attempt = run_encode_apply(
+        _rulespec_with_summary(candidate, changed=True),
+        BASE_CASES,
+        replaced_rulespec=_rulespec_with_summary(baseline),
+        replaced_tests=BASE_CASES,
+        finding=False,
+        signed=True,
+        validate=validate,
+    )
+
+    assert attempt.exit_code == 0, attempt.run.outcome.get("apply_error")
+    written = attempt.target.read_bytes()
+    checkout = attempt.policy_root.parent
+    relative = attempt.target.relative_to(checkout)
+    manifest = json.loads(
+        (
+            checkout / ".axiom/encoding-manifests" / relative.with_suffix(".json")
+        ).read_bytes()
+    )
+    assert {
+        "path": relative.as_posix(),
+        "sha256": hashlib.sha256(written).hexdigest(),
+    } in manifest["applied_files"]
+    assert (
+        cli._applied_encoding_manifest_signature_issue(manifest, attempt.signer) is None
+    )
+    assert yaml.safe_load(written)["module"]["summary"] == baseline
+    assert validated_summaries == [candidate, baseline]
