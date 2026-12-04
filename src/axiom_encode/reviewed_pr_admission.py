@@ -8,13 +8,22 @@ need no credential, so no repository token enters the signing runtime.
 from __future__ import annotations
 
 import base64
+import email.utils
 import hashlib
+import http.client
+import io
 import json
+import random
 import re
+import sys
+import threading
+import time
+import types
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from typing import Callable, Final
+from typing import Callable, Final, TypeVar
 
 # The same human owners who authorize encoder signing-critical changes. Numeric
 # GitHub identities prevent a recycled login from gaining signing authority.
@@ -96,6 +105,258 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         raise AdmissionError("GitHub admission requests must not redirect")
 
 
+# --- Bounded retry of one read ------------------------------------------------
+#
+# One read is repeated only for a short rate limit or a transient server
+# answer. Such an answer says nothing about the candidate.
+#   - 429;
+#   - 403 with a ``Retry-After`` header of ASCII digits, or with
+#     ``X-RateLimit-Remaining: 0`` TOGETHER with "rate limit" in the reason or
+#     the error body. ``Remaining: 0`` alone, or the words alone, is not a
+#     rate limit here: that 403 is raised at once, as every policy 403;
+#   - 500, 502, 503 and 504.
+# Every other answer and every non-HTTP failure (timeout, connection error,
+# redirect refusal) is raised at once as before.
+#
+# The wait is ``Retry-After``; else the distance from the answer's ``Date``
+# (the local clock when it is absent) to ``X-RateLimit-Reset`` plus
+# ``_RETRY_RESET_MARGIN_SECONDS``; else an exponential backoff. A small random
+# jitter is added so parallel runs do not all return at one instant.
+#
+# Bounds: ``_RETRY_MAX_ATTEMPTS`` attempts and ``_RETRY_MAX_TOTAL_WAIT_SECONDS``
+# of sleep for one read, and ``_RETRY_MAX_PROCESS_WAIT_SECONDS`` of sleep for
+# all reads of one process (far below the 240-minute job limit). A wait that
+# does not fit a bound is not started. These bounds do NOT wait out the
+# anonymous hourly limit: its reset is waited for only once, and only inside
+# a decision that can start over (see "One wait for the stated reset" below).
+# Everywhere else a reset further away than the bound fails the read at once,
+# as before. After the last attempt the HTTP error is raised with its
+# status, headers and body, so the read still fails closed. A retry repeats
+# the same request and only a 200 answer is ever used: no check is skipped
+# and no earlier answer is kept.
+#
+# Every rate-limit or 5xx answer, and every 403 that is raised at once, writes
+# one line to stderr with the decision
+# and the rate-limit headers, so a failed run shows how far the reset was.
+_RETRY_MAX_ATTEMPTS: Final = 4
+_RETRY_MAX_TOTAL_WAIT_SECONDS: Final = 300.0
+_RETRY_MAX_PROCESS_WAIT_SECONDS: Final = 900.0
+_RETRY_BASE_BACKOFF_SECONDS: Final = 2.0
+_RETRY_RESET_MARGIN_SECONDS: Final = 3.0
+_RETRY_MAX_JITTER_SECONDS: Final = 1.0
+_RETRY_SERVER_STATUSES: Final = frozenset({500, 502, 503, 504})
+_RETRY_ERROR_BODY_BYTES: Final = 64 * 1024
+_RETRY_LOGGED_HEADERS: Final = (
+    "X-RateLimit-Limit",
+    "X-RateLimit-Remaining",
+    "X-RateLimit-Reset",
+    "X-RateLimit-Used",
+    "Retry-After",
+    "Date",
+    "X-GitHub-Request-Id",
+)
+# A revalidation whose reads slept longer than this in total is run once more
+# from the start, so its reads describe one moment (``revalidate_admission``).
+_REVALIDATION_RESTART_WAIT_SECONDS: Final = 5.0
+# Seconds this process has slept between attempts, over all reads.
+_process_waited = 0.0
+
+# --- One wait for the stated reset of the primary limit -----------------------
+#
+# The reads send no credential, so they use the anonymous budget of the runner
+# address: 60 requests an hour, shared with every other user of that address.
+# When the budget is used up the answer states its reset, at most one hour
+# away. Inside a decision that can start over (``_read_at_one_moment``) such
+# an answer is waited for, once:
+#   - the answer must be the PRIMARY limit: a rate-limit answer by the rule
+#     above, with no ``Retry-After`` header at all, with
+#     ``X-RateLimit-Remaining: 0`` and with a numeric ``X-RateLimit-Reset``,
+#     and without the words "secondary rate limit" in the reason or in the
+#     body of a 403 (the body of a 429 is not read). The words "rate limit"
+#     are matched anywhere in a 403 body, as above;
+#   - an ordinary retry comes first: a wait (to the reset plus
+#     ``_RETRY_RESET_MARGIN_SECONDS``) that fits the bounds above, of one read
+#     and of the process, is the retry of that read, as before;
+#   - a wait that does not fit them is the wait for the reset: the distance
+#     from the answer's ``Date`` (the local clock when it is absent) to the
+#     reset, plus ``_RESET_WAIT_MARGIN_SECONDS`` and the jitter. It is started
+#     only when it is at most ``_RESET_WAIT_MAX_SECONDS``; a reset further
+#     away fails at once;
+#   - one such wait for one process. After it, every primary-limit answer in
+#     this process is raised at once, whatever its reset: the reset is never
+#     waited for a second time;
+#   - after the wait the read is NOT repeated here. ``_ReadsRestart`` is
+#     raised instead, and the decision takes all of its reads again from the
+#     first one, so no decision holds a read from before the wait.
+# Outside such a decision (a caller that reads ``github_json`` directly, or a
+# read on another thread than the decision's) the reset is not waited for.
+# In a process that has not waited, such a read behaves as before; after the
+# wait its primary-limit answers fail at once too.
+#
+# One process therefore sleeps at most ``_RESET_WAIT_MAX_SECONDS`` plus
+# ``_RETRY_MAX_PROCESS_WAIT_SECONDS`` (80 minutes).
+_RESET_WAIT_MAX_SECONDS: Final = 3900.0
+_RESET_WAIT_MARGIN_SECONDS: Final = 10.0
+# The most passes of one decision: the first, one after a wait for the reset,
+# and (a revalidation only) one after a pass whose short retries waited.
+_ONE_MOMENT_MAX_PASSES: Final = 3
+# ``started``: waits for the reset this process has started. ``thread``: the
+# thread of the decision that is reading and can start over, else None. Both
+# are kept in one place for the whole process: this file can be loaded more
+# than once (as the package module and by path), and every copy must see the
+# same count and the same open decision.
+_reset_waits = sys.modules.setdefault(
+    "_axiom_encode_admission_reset_waits",
+    types.ModuleType("_axiom_encode_admission_reset_waits"),
+)
+_reset_waits.__dict__.setdefault("started", 0)
+_reset_waits.__dict__.setdefault("thread", None)
+# True only while a decision of THIS loaded copy is reading: only the copy
+# that will catch ``_ReadsRestart`` may wait and raise it.
+_decision_open = False
+
+
+_Decision = TypeVar("_Decision")
+
+
+class _ReadsRestart(BaseException):
+    """The reset was waited for: the decision's reads must start over.
+
+    Not an ``Exception``: no handler between the read and the decision may
+    take it for a refusal or for a failed read.
+    """
+
+
+def _jitter_seconds() -> float:
+    return random.uniform(0.0, _RETRY_MAX_JITTER_SECONDS)
+
+
+def _header_text(error: urllib.error.HTTPError, name: str) -> str | None:
+    value = error.headers.get(name) if error.headers is not None else None
+    return value.strip() if isinstance(value, str) else None
+
+
+def _header_seconds(error: urllib.error.HTTPError, name: str) -> int | None:
+    """A header that is a short run of ASCII digits, or nothing."""
+    value = _header_text(error, name)
+    if value is None or not re.fullmatch(r"[0-9]{1,12}", value):
+        return None
+    return int(value)
+
+
+def _answer_time(error: urllib.error.HTTPError) -> float:
+    """The server's ``Date`` as epoch seconds, else the local clock."""
+    value = _header_text(error, "Date")
+    if value:
+        try:
+            parsed = email.utils.parsedate_to_datetime(value)
+            if parsed.tzinfo is not None:
+                return parsed.timestamp()
+        except (TypeError, ValueError, OverflowError):
+            pass
+    return time.time()
+
+
+def _with_kept_body(
+    error: urllib.error.HTTPError,
+) -> tuple[urllib.error.HTTPError, bytes]:
+    """Read a 403 body once and return an equal error that still holds it."""
+    if error.code != 403:
+        return error, b""
+    try:
+        body = error.read(_RETRY_ERROR_BODY_BYTES) or b""
+    except (OSError, ValueError, AttributeError, http.client.HTTPException):
+        # A body that is cut short does not change what the answer is.
+        body = b""
+    kept = urllib.error.HTTPError(
+        error.filename, error.code, error.reason, error.headers, io.BytesIO(body)
+    )
+    error.close()
+    return kept.with_traceback(error.__traceback__), body
+
+
+def _is_rate_limit_response(error: urllib.error.HTTPError, body: bytes) -> bool:
+    if error.code == 429:
+        return True
+    if error.code != 403:
+        return False
+    if _header_seconds(error, "Retry-After") is not None:
+        return True
+    if _header_seconds(error, "X-RateLimit-Remaining") != 0:
+        return False
+    return (
+        "rate limit" in str(error.reason or "").lower() or b"rate limit" in body.lower()
+    )
+
+
+def _retry_wait_seconds(
+    error: urllib.error.HTTPError, body: bytes, attempt: int
+) -> float | None:
+    """Seconds to wait before the next attempt, or None when not retryable."""
+    rate_limited = _is_rate_limit_response(error, body)
+    if not rate_limited and error.code not in _RETRY_SERVER_STATUSES:
+        return None
+    jitter = _jitter_seconds()
+    retry_after = _header_seconds(error, "Retry-After")
+    if retry_after is not None:
+        return max(1, retry_after) + jitter
+    if rate_limited:
+        reset = _header_seconds(error, "X-RateLimit-Reset")
+        if reset is not None:
+            distance = max(0.0, reset - _answer_time(error))
+            return distance + _RETRY_RESET_MARGIN_SECONDS + jitter
+    return _RETRY_BASE_BACKOFF_SECONDS * 2 ** (attempt - 1) + jitter
+
+
+def _is_primary_limit(error: urllib.error.HTTPError, body: bytes) -> bool:
+    """A rate-limit answer that states a used-up budget and its reset.
+
+    An answer that names the secondary limit is not the primary limit.
+    """
+    return (
+        _is_rate_limit_response(error, body)
+        and b"secondary rate limit" not in body.lower()
+        and "secondary rate limit" not in str(error.reason or "").lower()
+        and (error.headers is None or error.headers.get("Retry-After") is None)
+        and _header_seconds(error, "X-RateLimit-Remaining") == 0
+        and _header_seconds(error, "X-RateLimit-Reset") is not None
+    )
+
+
+def _reset_wait_seconds(error: urllib.error.HTTPError) -> float:
+    """Seconds from the answer to its stated reset, with margin and jitter."""
+    reset = _header_seconds(error, "X-RateLimit-Reset")
+    if reset is None:
+        raise AdmissionError("rate-limit answer states no reset")
+    distance = max(0.0, reset - _answer_time(error))
+    return distance + _RESET_WAIT_MARGIN_SECONDS + _jitter_seconds()
+
+
+def _log_retry_decision(
+    error: urllib.error.HTTPError, path: str, attempt: int, decision: str
+) -> None:
+    """One stderr line: status, decision and the rate-limit headers only."""
+    fields = []
+    for name in _RETRY_LOGGED_HEADERS:
+        value = _header_text(error, name)
+        # Letters, digits and ``,:._-`` only: no text of a header can form a
+        # workflow command or break the line.
+        shown = re.sub(r"[^A-Za-z0-9,:._-]", "_", value)[:64] if value else "-"
+        fields.append(f"{name.lower()}={shown}")
+    print(
+        f"GitHub admission read: HTTP {error.code} for {path.split('?', 1)[0]}; "
+        f"attempt {attempt} of {_RETRY_MAX_ATTEMPTS}; {decision}; " + " ".join(fields),
+        file=sys.stderr,
+    )
+
+
+def _read_bounded(opener: urllib.request.OpenerDirector, request) -> bytes:
+    with opener.open(request, timeout=30) as response:
+        if response.status != 200:
+            raise AdmissionError("GitHub admission query did not succeed")
+        return response.read(MAX_RESPONSE_BYTES + 1)
+
+
 def github_json(path: str) -> object:
     """Read a bounded response only from the fixed GitHub API origin."""
     if not path.startswith("/repos/TheAxiomFoundation/") or "#" in path:
@@ -109,12 +370,83 @@ def github_json(path: str) -> object:
         },
     )
     # Ignore environment proxies: the API origin, TLS trust and redirects are
-    # not dispatch inputs. HTTP errors/rate limits fail closed.
+    # not dispatch inputs. HTTP errors/rate limits fail closed, after the
+    # bounded retry of a rate-limit or transient server answer (above).
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
-    with opener.open(request, timeout=30) as response:
-        if response.status != 200:
-            raise AdmissionError("GitHub admission query did not succeed")
-        raw = response.read(MAX_RESPONSE_BYTES + 1)
+    global _process_waited
+    waited = 0.0
+    attempt = 1
+    while True:
+        try:
+            raw = _read_bounded(opener, request)
+            break
+        except urllib.error.HTTPError as answer:
+            error, body = _with_kept_body(answer)
+            wait = _retry_wait_seconds(error, body, attempt)
+            primary = wait is not None and _is_primary_limit(error, body)
+            fits = wait is not None and (
+                waited + wait <= _RETRY_MAX_TOTAL_WAIT_SECONDS
+                and _process_waited + wait <= _RETRY_MAX_PROCESS_WAIT_SECONDS
+            )
+            if wait is None:
+                decision = (
+                    "not a rate limit, not retried" if error.code == 403 else None
+                )
+            elif primary and _reset_waits.started:
+                decision = (
+                    "the reset was already waited for once in this process, not retried"
+                )
+            elif attempt >= _RETRY_MAX_ATTEMPTS:
+                decision = "attempts used up, not retried"
+            elif (
+                primary
+                and not fits
+                and _decision_open
+                and _reset_waits.thread == threading.get_ident()
+            ):
+                reset_wait = _reset_wait_seconds(error)
+                if reset_wait > _RESET_WAIT_MAX_SECONDS:
+                    decision = (
+                        f"a wait of {reset_wait:.0f}s for the reset is beyond "
+                        f"the bound of {_RESET_WAIT_MAX_SECONDS:.0f}s, not retried"
+                    )
+                else:
+                    _log_retry_decision(
+                        error,
+                        path,
+                        attempt,
+                        f"waiting {reset_wait:.0f}s for the stated reset, then "
+                        "all reads of the decision start over",
+                    )
+                    error.close()
+                    # Counted before the sleep: an interrupted wait is used up.
+                    _reset_waits.started += 1
+                    time.sleep(reset_wait)
+                    raise _ReadsRestart() from None
+            elif waited + wait > _RETRY_MAX_TOTAL_WAIT_SECONDS:
+                decision = (
+                    f"a wait of {wait:.0f}s is beyond the bound of one read, "
+                    "not retried"
+                )
+            elif not fits:
+                decision = (
+                    f"a wait of {wait:.0f}s is beyond the bound of this process, "
+                    "not retried"
+                )
+            else:
+                _log_retry_decision(error, path, attempt, f"retry in {wait:.0f}s")
+                error.close()
+                error = None
+            if error is not None:
+                if decision is not None:
+                    _log_retry_decision(error, path, attempt, decision)
+                if error is answer:
+                    raise
+                raise error from None
+        time.sleep(wait)
+        waited += wait
+        _process_waited += wait
+        attempt += 1
     if len(raw) > MAX_RESPONSE_BYTES:
         raise AdmissionError("GitHub admission response exceeds its bound")
     return json.loads(raw)
@@ -752,6 +1084,92 @@ def _enrolled_dispatcher(run: dict, selector: PromotionSelector) -> dict:
 def revalidate_admission(
     expected: object, *, fetch: Callable[[str], object] = github_json
 ) -> dict:
+    """Recheck the mutable authorization of a provisioned admission.
+
+    The reads of one revalidation describe one moment
+    (``_read_at_one_moment``): a pass whose reads waited is not used. When
+    the short retries of a pass slept longer than
+    ``_REVALIDATION_RESTART_WAIT_SECONDS`` in total, the whole revalidation
+    is run once more; when that later pass slept that long too, it is
+    refused. ``fetch`` must read GitHub on every call: a fetch that keeps
+    answers would bring an old answer into a later pass.
+    """
+    return _read_at_one_moment(
+        lambda: _revalidate_admission_once(expected, fetch),
+        "revalidation",
+        rerun_after_retries=True,
+    )
+
+
+def _read_at_one_moment(
+    read_all: Callable[[], _Decision],
+    label: str,
+    *,
+    rerun_after_retries: bool = False,
+) -> _Decision:
+    """Run all reads of one decision; never keep a read from before a wait.
+
+    ``read_all`` takes every read of the decision, from the first one, and
+    decides.
+
+    - A read that waited for the stated reset of the primary limit ends its
+      pass at once (``_ReadsRestart``); nothing of that pass is kept and the
+      next pass reads everything again.
+    - With ``rerun_after_retries``, a pass whose short retries slept longer
+      than ``_REVALIDATION_RESTART_WAIT_SECONDS`` in total is discarded and
+      run once more. When that later pass slept that long too, no pass
+      describes one moment and the decision is refused.
+
+    A refusal or a failed read of any pass is raised as it is. The passes are
+    bounded: one process waits for the reset once, so at most
+    ``_ONE_MOMENT_MAX_PASSES`` run.
+    """
+    global _decision_open
+    if _reset_waits.thread is not None:
+        raise AdmissionError(f"{label} reads are nested in another decision")
+    rerun_used = False
+    for _ in range(_ONE_MOMENT_MAX_PASSES):
+        waited_before = _process_waited
+        _reset_waits.thread = threading.get_ident()
+        _decision_open = True
+        try:
+            result = read_all()
+        except _ReadsRestart:
+            print(
+                f"GitHub admission {label}: a read waited for the rate-limit "
+                "reset; reading all of it again",
+                file=sys.stderr,
+            )
+            continue
+        finally:
+            _decision_open = False
+            _reset_waits.thread = None
+        waited = _process_waited - waited_before
+        if not rerun_after_retries or waited <= _REVALIDATION_RESTART_WAIT_SECONDS:
+            return result
+        if rerun_used:
+            break
+        rerun_used = True
+        print(
+            f"GitHub admission {label}: reads waited {waited:.0f}s; "
+            "reading all of it again",
+            file=sys.stderr,
+        )
+    raise AdmissionError(f"{label} reads could not be taken at one moment")
+
+
+def github_json_single_read(path: str) -> object:
+    """One read that is a whole decision: it may wait for the stated reset.
+
+    Only for a caller whose decision is exactly this one read. A caller that
+    combines several reads must not use it: each call is its own moment.
+    """
+    return _read_at_one_moment(lambda: github_json(path), "single read")
+
+
+def _revalidate_admission_once(
+    expected: object, fetch: Callable[[str], object]
+) -> dict:
     payload = _object(expected, "provisioned admission")
     basis = payload.get("admission_basis")
     if not isinstance(basis, str) or basis not in _BASIS_EVIDENCE_FIELD:
@@ -977,6 +1395,14 @@ def verify_reviewed_pr(
 ) -> dict:
     """Derive a module-bound admission from live GitHub state.
 
+    A read that waited for the reset of the hourly rate limit ends the pass:
+    all reads of the admission are then taken again from the first one
+    (``_read_at_one_moment``). ``fetch`` must read GitHub on every call: a
+    fetch that keeps answers would bring an old answer into the later pass.
+    A short retry (at most 300 seconds for one read, 900 for the process)
+    does not restart the admission, as before. Its last reads recheck the
+    pull request and the reviews, not the main ref.
+
     ``OWNER_APPROVAL_REQUIRED`` decides the basis: an enrolled owner's dispatch
     of the run (``False``) or an independent enrolled owner's approval of the
     exact head (``True``). The admission names its basis.
@@ -991,6 +1417,15 @@ def verify_reviewed_pr(
     admission carries one record per unit, each equal to the record of a
     single-unit admission of that unit.
     """
+    return _read_at_one_moment(
+        lambda: _verify_reviewed_pr_once(selector, fetch), "decision"
+    )
+
+
+def _verify_reviewed_pr_once(
+    selector: PromotionSelector | BatchPromotionSelector,
+    fetch: Callable[[str], object],
+) -> dict:
     batch = isinstance(selector, BatchPromotionSelector)
     if batch:
         _require_batch_in_force(selector)

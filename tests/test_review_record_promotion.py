@@ -742,6 +742,37 @@ def test_the_reader_entry_point_writes_the_summary_of_an_admitted_run(
     assert "attempt 2" in summary
 
 
+def test_the_reader_entry_point_reads_again_after_a_wait_for_the_reset(
+    tmp_path, monkeypatch, capsys
+):
+    """The one read of the reader is a decision that may wait for the reset.
+
+    The fake stands for ``github_json`` after its wait: inside a decision it
+    ends the pass, outside one it fails with the limit answer.
+    """
+    import urllib.error
+
+    promotion = _Promotion(tmp_path / "p")
+    body = crr.render_block(unit_record(tmp_path, promotion))
+    answered = Pull(body, promotion.ref)
+    calls = []
+
+    def pull(path):
+        calls.append(path)
+        if len(calls) > 1:
+            return answered(path)
+        if admission._reset_waits.thread is not None:
+            raise admission._ReadsRestart
+        raise urllib.error.HTTPError(path, 403, "rate limit exceeded", None, None)
+
+    status, summary = run_reader_main(tmp_path, monkeypatch, promotion, pull)
+    assert status == 0 and "- Status: **passed**" in summary
+    assert len(calls) == 2 and calls[0] == calls[1]
+    assert "single read: a read waited for the rate-limit reset" in (
+        capsys.readouterr().err
+    )
+
+
 def test_the_reader_entry_point_fails_and_says_why(tmp_path, monkeypatch, capsys):
     promotion = _Promotion(tmp_path / "p")
     status, summary = run_reader_main(

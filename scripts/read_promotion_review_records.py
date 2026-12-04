@@ -211,7 +211,8 @@ def main() -> int:
             out_dir=args.out_dir,
             run_id=os.environ["GITHUB_RUN_ID"],
             run_attempt=int(os.environ["GITHUB_RUN_ATTEMPT"]),
-            fetch=reviewed_pr_admission.github_json,
+            # The one read of this decision: it may wait for the stated reset.
+            fetch=reviewed_pr_admission.github_json_single_read,
         )
         if not required:
             # The step runs only when the switch step said yes.
