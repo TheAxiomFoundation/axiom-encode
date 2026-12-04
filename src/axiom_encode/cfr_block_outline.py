@@ -33,8 +33,10 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_left
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import lru_cache
+from typing import Any
 
 __all__ = [
     "CfrBlockOutline",
@@ -88,18 +90,22 @@ _MARKER = re.compile(r"\[?\((?P<token>[A-Za-z0-9]{1,8})\)")
 # A run-in child follows its parent's heading on the same line: an em dash,
 # or a period or colon and spaces.  A newline after a colon starts a table
 # row or a printed list line, which eCFR does not publish as a paragraph.
-_RUN_IN_LEAD = re.compile(r"(?:—|[.:]" + _SP + r"+)")
+_RUN_IN_LEAD = re.compile(r"(?:—" + _SP + r"*|[.:]" + _SP + r"+)")
 # An inline designation after a sentence or list boundary could be a
 # flattened sibling (``... text. (b) Heading.`` or ``...; (ii) Funds``).
 _INLINE_SIBLING = re.compile(
-    r"(?:[.;:][”\"’)\]]?" + _SP + r"+|—" + _SP + r"?)(?:(?:and|or)" + _SP + r"+)?"
+    r"(?:[.;:][”\"’)\]]?" + _SP + r"+|—" + _SP + r"*)(?:(?:and|or)" + _SP + r"+)?"
     r"(?P<marker>\[?\((?P<token>[A-Za-z0-9]{1,8})\))(?=[\s(\[—]|\Z)"
 )
 _TABLE_CELL = re.compile(r"\s\|\s")
 # Text after a block-start designation that continues a cross-reference.
 _REFERENCE_CONTINUATION = re.compile(
-    r"\s*(?:[,;)\]]|(?:of|through|and|or|to|in|under|and/or)\b)"
+    r"\s*(?:[,;)\]]|(?:of|through|and|or|to|in|under|and/or)\b)", re.IGNORECASE
 )
+# A previous block that lets a trailing note-like block be cut as a section
+# note: it ends a sentence and does not lead in to more text.
+_ENDS_PLAIN_SENTENCE = re.compile(r"[.?!][”’\"')\]]*\s*\Z")
+_LEADS_IN = re.compile(r"\bfollowing\b[^.?!]*[.?!]?[”’\"')\]]*\s*\Z", re.IGNORECASE)
 # A block that stops on a reference word or a bare conjunction
 # (``... in paragraph``, ``Paragraphs (a) and``) may continue in the next one.
 _REFERENCE_LEAD_IN = re.compile(
@@ -115,7 +121,7 @@ _ROMAN_VALUES = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100, "d": 500, "m": 1000
 # Bounds keep a hostile or damaged body from making the walk expensive.
 _MAX_EVENTS = 4000
 _MAX_READINGS = 1024
-_MAX_STEPS = 400_000
+_MAX_STEPS = 60_000
 _MAX_DEFECTS = 3
 _MAX_RUN_IN_VARIANTS = 16
 
@@ -156,6 +162,8 @@ class _Block:
     # An unlabeled block that prints run-in designations: an omitted
     # paragraph with children of its own.
     structured: bool = False
+    # The block starts inside a quotation that an earlier block opened.
+    quoted: bool = False
 
 
 @dataclass(frozen=True)
@@ -225,20 +233,21 @@ def _chain_at(text: str, offset: int) -> tuple[tuple[int, str], ...]:
             break
         chain.append((match.start(), token))
         position = after
-        if (
-            following.isspace()
-            and following != "\n"
-            and text.startswith(("(", "[("), position + 1)
-        ):
-            position += 1
+        if following.isspace() and following != "\n":
+            gap = re.match(_SP + r"+", text[position:])
+            if gap and text.startswith(("(", "[("), position + gap.end()):
+                position += gap.end()
     return tuple(chain)
 
 
 class _QuoteState:
     """Whether an offset lies inside a quotation, across the whole body.
 
-    ``“`` opens and ``”`` closes (printed text repeats ``“`` at each quoted
-    paragraph, so an opening mark does not nest); ``"`` toggles.
+    Double quotes: ``“`` opens and ``”`` closes (printed text repeats ``“`` at
+    each quoted paragraph, so an opening mark does not nest); ``"`` toggles.
+    Single quotes: ``‘`` opens; ``’`` closes unless it sits between letters
+    (an apostrophe); a straight ``'`` opens at the start of a word and closes
+    at the end of one while a single quotation is open.
     """
 
     def __init__(self, text: str) -> None:
@@ -246,17 +255,33 @@ class _QuoteState:
         self._open: list[bool] = []
         curly = False
         ascii_open = False
+        single = False
         for index, char in enumerate(text):
+            before = text[index - 1] if index else " "
+            after = text[index + 1] if index + 1 < len(text) else " "
             if char == "“":
                 curly = True
             elif char == "”":
                 curly = False
             elif char == '"':
                 ascii_open = not ascii_open
+            elif char == "‘":
+                single = True
+            elif char == "’":
+                if before.isalnum() and after.isalnum():
+                    continue
+                single = False
+            elif char == "'":
+                if not before.isalnum() and after.isalnum():
+                    single = True
+                elif single and not after.isalnum():
+                    single = False
+                else:
+                    continue
             else:
                 continue
             self._offsets.append(index)
-            self._open.append(curly or ascii_open)
+            self._open.append(curly or ascii_open or single)
 
     def inside(self, offset: int) -> bool:
         index = bisect_left(self._offsets, offset)
@@ -305,7 +330,10 @@ def _layout(text: str) -> _Layout:
     cut = len(raw)
     for index in range(last_designated + 1, len(raw)):
         start = raw[index][0]
-        introduced = text[raw[index - 1][0] : raw[index - 1][1]].rstrip().endswith(":")
+        previous_text = text[raw[index - 1][0] : raw[index - 1][1]].rstrip()
+        introduced = not _ENDS_PLAIN_SENTENCE.search(previous_text) or bool(
+            _LEADS_IN.search(previous_text)
+        )
         if (
             _SECTION_NOTE.match(text, start)
             and not quotes.inside(start)
@@ -344,7 +372,16 @@ def _layout(text: str) -> _Layout:
                     and not previous.rstrip().endswith((".", ";", ":"))
                 )
             )
-            blocks.append(_Block(start, end, chain, suspect or unproven, suspect))
+            blocks.append(
+                _Block(
+                    start,
+                    end,
+                    chain,
+                    suspect or unproven,
+                    suspect,
+                    quoted=quotes.inside(start),
+                )
+            )
         elif blocks:
             # Unlabeled text after the first designation, tables included:
             # it may continue the open paragraph, belong to an ancestor, or be
@@ -353,7 +390,16 @@ def _layout(text: str) -> _Layout:
                 _chain_at(text, lead.end())
                 for lead in _RUN_IN_LEAD.finditer(text, start, end)
             )
-            blocks.append(_Block(start, end, (), False, structured=structured))
+            blocks.append(
+                _Block(
+                    start,
+                    end,
+                    (),
+                    False,
+                    structured=structured,
+                    quoted=quotes.inside(start),
+                )
+            )
         if len(blocks) > _MAX_EVENTS:
             raise CfrBlockSliceRefusal(
                 f"section body has more than {_MAX_EVENTS} blocks"
@@ -512,45 +558,68 @@ _Reading = tuple[
 ]
 
 
-def _walk(layout: _Layout, text: str, *, defect_budget: int) -> list[_Reading]:
+def _push(cons: Any, items: Iterable[Any]) -> Any:
+    """Prepend items to a persistent list ``(item, rest)``: O(1) per item."""
+
+    for item in items:
+        cons = (item, cons)
+    return cons
+
+
+def _unroll(cons: Any) -> tuple[Any, ...]:
+    items: list[Any] = []
+    while cons is not None:
+        items.append(cons[0])
+        cons = cons[1]
+    return tuple(reversed(items))
+
+
+@dataclass
+class _Steps:
+    """A step budget shared by every walk of one body."""
+
+    left: int = _MAX_STEPS
+
+
+def _walk(
+    layout: _Layout, text: str, *, defect_budget: int, steps: _Steps
+) -> list[_Reading]:
     blocks = layout.blocks
     quotes = layout.quotes
     readings: list[_Reading] = []
-    steps = 0
+    # Nodes, inline siblings and flush starts are persistent linked lists, so
+    # a step costs the same however long the reading already is.
     work: list[
         tuple[
             int,
             tuple[tuple[int, str, bool], ...],
-            tuple[_Node, ...],
+            Any,
             int,
-            tuple[tuple[int, int], ...],
-            tuple[int, ...],
+            Any,
+            Any,
             frozenset[tuple[str, ...]],
         ]
-    ] = [(0, (), (), 0, (), (), frozenset())]
+    ] = [(0, (), None, 0, None, None, frozenset())]
     while work:
         index, stack, nodes, defects, inline, flush, shadows = work.pop()
-        steps += 1
-        if steps > _MAX_STEPS:
+        steps.left -= 1
+        if steps.left < 0:
             raise _WalkLimitError
         if index == len(blocks):
-            readings.append((nodes, inline, flush, shadows))
+            readings.append((_unroll(nodes), _unroll(inline), _unroll(flush), shadows))
             if len(readings) > _MAX_READINGS:
                 raise _WalkLimitError
             continue
         block = blocks[index]
         chain = block.chain
         if not chain:
-            # Unlabeled text (flush text, a table, or a paragraph whose
-            # designation was omitted) may belong to the open paragraph, to an
-            # ancestor, or open a child.  The open paragraph and everything
-            # below it are therefore unproven: their paths are shadowed.
-            open_path = tuple(entry[1] for entry in stack)
-            if block.structured:
-                # An omitted paragraph with run-in children can shift how
-                # every later designation reads, up to the next top-level
-                # paragraph: the whole open top-level paragraph is unproven.
-                open_path = open_path[:1]
+            # Unlabeled text (flush text, a table, a note-like block that is
+            # not trailing, or a paragraph whose designation was omitted, at
+            # any depth) can shift how every later designation reads up to
+            # the next top-level paragraph.  Only the strict form of a
+            # top-level paragraph, designated blocks alone, is accepted: the
+            # whole open top-level paragraph is unproven.
+            open_path = tuple(entry[1] for entry in stack)[:1]
             work.append(
                 (
                     index + 1,
@@ -558,11 +627,15 @@ def _walk(layout: _Layout, text: str, *, defect_budget: int) -> list[_Reading]:
                     nodes,
                     defects,
                     inline,
-                    flush + (block.start,),
+                    (block.start, flush),
                     shadows | ({open_path} if open_path else frozenset()),
                 )
             )
             continue
+        if block.quoted and stack:
+            # A quotation open across a block boundary: the open top-level
+            # paragraph is not in the strict form.
+            shadows = shadows | {(stack[0][1],)}
         if block.uncertain:
             # The designation may be text that continues the open paragraph.
             work.append(
@@ -572,7 +645,7 @@ def _walk(layout: _Layout, text: str, *, defect_budget: int) -> list[_Reading]:
                     nodes,
                     defects,
                     inline,
-                    flush + (block.start,),
+                    (block.start, flush),
                     shadows,
                 )
             )
@@ -592,7 +665,7 @@ def _walk(layout: _Layout, text: str, *, defect_budget: int) -> list[_Reading]:
                 base = stack[:level]
             inherited = block.suspect or (base[level - 1][2] if level else False)
             new_stack = base + ((ordinal, first_token, inherited),)
-            new_nodes = nodes + (
+            new_nodes = (
                 _Node(
                     path=tuple(entry[1] for entry in new_stack),
                     start=first_offset,
@@ -600,6 +673,7 @@ def _walk(layout: _Layout, text: str, *, defect_budget: int) -> list[_Reading]:
                     uncertain=inherited,
                     self_uncertain=block.suspect,
                 ),
+                nodes,
             )
             valid = True
             for offset, token in chain[1:]:
@@ -608,13 +682,14 @@ def _walk(layout: _Layout, text: str, *, defect_budget: int) -> list[_Reading]:
                     valid = False
                     break
                 new_stack = new_stack + ((1, token, inherited),)
-                new_nodes = new_nodes + (
+                new_nodes = (
                     _Node(
                         path=tuple(entry[1] for entry in new_stack),
                         start=offset,
                         level=depth,
                         uncertain=inherited,
                     ),
+                    new_nodes,
                 )
             if not valid:
                 continue
@@ -628,9 +703,9 @@ def _walk(layout: _Layout, text: str, *, defect_budget: int) -> list[_Reading]:
                     (
                         index + 1,
                         variant_stack,
-                        new_nodes + run_nodes,
+                        _push(new_nodes, run_nodes),
                         defects + cost,
-                        inline + found,
+                        _push(inline, found),
                         flush,
                         shadows | run_shadows,
                     )
@@ -652,14 +727,15 @@ def cfr_block_outline(text: str) -> CfrBlockOutline:
     layout = _layout(text)
     if not any(block.chain for block in layout.blocks):
         raise CfrNoBlockReading("section body has no designated block")
+    steps = _Steps()
     for budget in range(_MAX_DEFECTS + 1):
         try:
-            readings = _walk(layout, text, defect_budget=budget)
+            readings = _walk(layout, text, defect_budget=budget, steps=steps)
             if readings:
                 # Every complete reading within one defect of the minimum is
                 # a candidate (invariant I2): a correct reading that needs
                 # one more printed defect is not discarded.
-                readings = _walk(layout, text, defect_budget=budget + 1)
+                readings = _walk(layout, text, defect_budget=budget + 1, steps=steps)
         except _WalkLimitError:
             raise CfrBlockSliceRefusal(
                 "section body has too many block readings to prove a span"

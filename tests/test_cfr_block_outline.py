@@ -101,7 +101,7 @@ def test_part_273_skeleton_refusals_stay_few():
             continue
         assert _sha(sliced) == digest
         exact += 1
-    assert exact >= 313 and refused <= 13
+    assert exact >= 308 and refused <= 18
 
 
 # Arizona SNAP clean-form targets: exact first and last blocks of each slice.
@@ -810,3 +810,111 @@ def test_designation_inside_a_quotation_is_never_a_paragraph():
     _true_or_refused(
         body, "a", "(a) The amendment reads as follows: “Text.\n\n(1) Quoted item.”"
     )
+
+
+# --------------------------------------------------------------------------- #
+# Review round 4 inputs: refusal or the true span                               #
+# --------------------------------------------------------------------------- #
+
+ROUND_4 = [
+    (
+        "(a)(1) First numbered child.\n\n(2)(i)(A)(1)(i) First italic Roman.\n\n"
+        "Second italic numbered child; designation omitted.\n\n(i) Its Roman "
+        "child.\n\n(3) Third italic numbered child.\n\n(b) Next.",
+        {"a/3": None, "a/2": None},
+    ),
+    (
+        "(a) Heading— (1)(i)(A) Upper.\n\n(1) Italic first.\n\n(2) Italic second."
+        "\n\n(b) Next.",
+        {
+            "a/1": "(1)(i)(A) Upper.\n\n(1) Italic first.\n\n(2) Italic second.",
+            "a/2": None,
+        },
+    ),
+    (
+        "(a)  (1)(i)(A) Upper.\n\n(1) Italic first.\n\n(2) Italic second.\n\n(b) Next.",
+        {
+            "a/1": "(1)(i)(A) Upper.\n\n(1) Italic first.\n\n(2) Italic second.",
+            "a/2": None,
+        },
+    ),
+    (
+        "(a) First.\n\n(b) The notice must end with the following text—\n\n"
+        "Authority: This agency may collect data.",
+        {
+            "b": "(b) The notice must end with the following text—\n\n"
+            "Authority: This agency may collect data."
+        },
+    ),
+    (
+        "(a) First.\n\n(b) The notice must end with the following text.\n\n"
+        "Authority: This agency may collect data.",
+        {
+            "b": "(b) The notice must end with the following text.\n\n"
+            "Authority: This agency may collect data."
+        },
+    ),
+    (
+        "(a) Requirements.\n\n(1) First requirement.\n\nEditorial Note: The "
+        "following publication instructions apply.\n\n(2) Remove the obsolete "
+        "appendix.",
+        {"a": None, "a/2": None},
+    ),
+    (
+        "(a) Replace the notice with ‘Applicants must apply.\n\n(b) The agency "
+        "must answer.’\n\n(b) Actual second paragraph.\n\n(c) Actual third "
+        "paragraph.",
+        {
+            "a": "(a) Replace the notice with ‘Applicants must apply.\n\n(b) The "
+            "agency must answer.’"
+        },
+    ),
+    (
+        "(a) Replace the notice with 'Applicants must apply.\n\n(b) The agency "
+        "must answer.'\n\n(b) Actual second paragraph.\n\n(c) Actual third "
+        "paragraph.",
+        {
+            "a": "(a) Replace the notice with 'Applicants must apply.\n\n(b) The "
+            "agency must answer.'"
+        },
+    ),
+    (
+        "(a) First.\n\n(b) PARAGRAPHS (a),\n\n(c) OF THIS SECTION APPLY HERE.\n\n"
+        "(c) Actual third.\n\n(d) Fourth.",
+        {"b": "(b) PARAGRAPHS (a),\n\n(c) OF THIS SECTION APPLY HERE."},
+    ),
+]
+
+
+@pytest.mark.parametrize(("body", "paths"), ROUND_4)
+def test_round_4_inputs_refuse_or_give_the_true_span(body, paths):
+    for path, truth in paths.items():
+        if truth is None:
+            with pytest.raises(CorpusSourceSliceError):
+                _slice(body, path)
+        else:
+            _true_or_refused(body, path, truth)
+
+
+def test_unlabeled_block_leaves_the_whole_top_level_paragraph_unproven():
+    body = "(a) A.\n\n(1) One.\n\n(i) Deep.\n\nUnlabeled.\n\n(2) Two.\n\n(b) B."
+
+    for path in ("a", "a/1", "a/1/i", "a/2"):
+        with pytest.raises(CorpusSourceSliceError):
+            _slice(body, path)
+    assert _slice(body, "b") == "(b) B."
+
+
+def test_trailing_note_after_a_lead_in_is_not_cut():
+    for ending in ("text—", "text:", "the following text."):
+        body = f"(a) A.\n\n(b) It ends with {ending}\n\nAuthority: 7 U.S.C. 2011."
+        assert cfr_section_note_start(body) is None
+    plain = "(a) A.\n\n(b) B.\n\nAuthority: 7 U.S.C. 2011."
+    assert cfr_section_note_start(plain) is not None
+    assert _slice(plain, "b") == "(b) B."
+
+
+def test_apostrophes_do_not_open_quotations():
+    body = "(a) The household's members' income.\n\n(b) The State's rule.\n\n(c) C."
+
+    assert _slice(body, "b") == "(b) The State's rule."

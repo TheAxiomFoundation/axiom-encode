@@ -88,6 +88,13 @@ STRATEGIES = [
     Strategy("comma-wrap", (2, 3, 9), (0, 1, 2), 3, "commawrap"),
     Strategy("parent-table", (2, 3), (1, 2, 3), 3, "parenttable"),
     Strategy("required-note-text", (2, 3), (0, 1, 2), 3, "requirednote"),
+    # Review round 4 input classes.
+    Strategy("missing-nonfirst", (2, 3, 9), (1, 2, 3), 5, "missingnonfirst"),
+    Strategy("run-in-spacing", (1, 2, 3), (1, 2), 6, "spacing"),
+    Strategy("single-quote", (2, 3, 9), (0, 1, 2), 3, "singlequote"),
+    Strategy("upper-case-wrap", (2, 3, 9), (0, 1, 2), 3, "upperwrap"),
+    Strategy("note-with-designation", (2, 3), (1, 2), 3, "notemarker"),
+    Strategy("lead-in-note-text", (2, 3), (0, 1, 2), 3, "leadnote"),
 ]
 MIXED = (
     "quoted",
@@ -102,6 +109,10 @@ MIXED = (
     "definition",
     "commawrap",
     "parenttable",
+    "singlequote",
+    "upperwrap",
+    "notemarker",
+    "spacing",
 )
 SEEDS = range(25)
 
@@ -170,13 +181,19 @@ class Renderer:
         self.nodes.append(node)
         self.emit(self.label(node))
         if node.chained and node.children:
+            if self.uses("spacing"):
+                self.emit(self.rng.choice(("", " ", "  ", "\u00a0 ")))
             self.open(node.children[0])
             self.rest(node, skip_first=True)
             return
         sp = self.space()
         if node.run_in and node.children:
             self.emit(f"{sp}Heading{self.counter}{node.run_in.rstrip()}")
-            self.emit("" if node.run_in == "—" else sp)
+            if self.uses("spacing"):
+                gap = self.rng.choice(("", " ", "  ", "\u2009"))
+                self.emit(gap if node.run_in == "—" else (gap or " ") + " ")
+            else:
+                self.emit("" if node.run_in == "—" else sp)
             self.open(node.children[0])
             self.rest(node, skip_first=True)
             return
@@ -217,6 +234,25 @@ class Renderer:
             text += (
                 f"{sp}Paragraphs{sp}(a),\n\n({sibling}){sp}of{sp}this{sp}section"
                 f"{sp}apply{sp}here."
+            )
+            self.decorated = True
+        if self.uses("singlequote") and self.rng.random() < 0.4:
+            o, c = self.rng.choice((("‘", "’"), ("'", "'")))
+            text += (
+                f"{sp}Replace{sp}with{sp}{o}Applicants{sp}must{sp}apply.\n\n"
+                f"({sibling}){sp}The{sp}agency{sp}must{sp}answer.{c}"
+            )
+            self.decorated = True
+        if self.uses("upperwrap") and self.rng.random() < 0.4:
+            text += (
+                f"{sp}PARAGRAPHS{sp}(a),\n\n({sibling}){sp}OF{sp}THIS{sp}SECTION"
+                f"{sp}APPLY{sp}HERE."
+            )
+            self.decorated = True
+        if self.uses("notemarker") and self.rng.random() < 0.4:
+            text += (
+                "\n\nEditorial Note: The following publication instructions apply."
+                "\n\n(2) Remove the obsolete appendix."
             )
             self.decorated = True
         if self.uses("quotednote") and self.rng.random() < 0.4:
@@ -282,21 +318,44 @@ def render(seed: int, strategy: Strategy):
             if proper_ancestor and node.start < offset < end:
                 end = offset
         node.end = end
-    if strategy.decoration == "requirednote":
-        body += ":\n\nAuthority: This agency may collect data."
-        limit = len(body)
+    if strategy.decoration in {"requirednote", "leadnote"}:
+        suffix = ":\n\nAuthority: This agency may collect data."
+        if strategy.decoration == "leadnote":
+            suffix = (
+                rng.choice(
+                    (
+                        " The notice must end with the following text—\n\n",
+                        " The notice must end with the following text.\n\n",
+                        " The notice must end with this text—\n\n",
+                    )
+                )
+                + "Authority: This agency may collect data."
+            )
+        old_limit = len(body)
+        body += suffix
         for node in nodes:
-            if node.end == len(body) - len(
-                ":\n\nAuthority: This agency may collect data."
-            ):
-                node.end = limit
+            if node.end == old_limit:
+                node.end = len(body)
     if strategy.decoration == "note":
         body += "\n\nFor Federal Register citations affecting § 273.1, see the List."
-    if strategy.decoration in {"repeated", "missing", "missingdeep", "missingrunin"}:
+    if strategy.decoration in {
+        "repeated",
+        "missing",
+        "missingdeep",
+        "missingrunin",
+        "missingnonfirst",
+    }:
         candidates = [
             n for n in nodes if n.level == 0 or n.path[-1] not in {"a", "1", "i", "A"}
         ]
-        if strategy.decoration in {"missing", "missingdeep", "missingrunin"}:
+        if strategy.decoration == "missingnonfirst":
+            candidates = [
+                n
+                for n in nodes
+                if n.path[-1] not in {"a", "1", "i", "A"}
+                and body[n.start - 2 : n.start] == "\n\n"
+            ]
+        elif strategy.decoration in {"missing", "missingdeep", "missingrunin"}:
             candidates = [
                 n
                 for n in nodes
@@ -383,6 +442,12 @@ def test_ci_seeds_cover_every_strategy_and_the_round_2_repro():
         "comma-wrap",
         "parent-table",
         "required-note-text",
+        "missing-nonfirst",
+        "run-in-spacing",
+        "single-quote",
+        "upper-case-wrap",
+        "note-with-designation",
+        "lead-in-note-text",
     ):
         assert required in names
     assert 24 in SEEDS
