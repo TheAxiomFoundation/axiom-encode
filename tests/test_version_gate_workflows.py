@@ -13,10 +13,13 @@ from pathlib import Path
 
 import pytest
 import yaml
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from axiom_encode import version_provenance
 
-WORKFLOWS = Path(__file__).parents[1] / ".github/workflows"
+ROOT = Path(__file__).parents[1]
+WORKFLOWS = ROOT / ".github/workflows"
 CHECK = "version_provenance.py"
 REFUSE = "Refuse an encoder head that no version bump covers"
 
@@ -529,3 +532,122 @@ def test_the_selection_step_refuses_a_candidate_without_a_selector(tmp_path: Pat
     assert completed.returncode != 0 and not env_file.exists()
     assert "carries no version_provenance.py" in completed.stderr
     assert not log.exists()
+
+
+def _commit_all(repo: Path, message: str) -> None:
+    for command in (
+        ["add", "-A"],
+        [
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            message,
+        ],
+    ):
+        subprocess.run(
+            ["git", "-C", str(repo), *command], check=True, capture_output=True
+        )
+
+
+def _versioned_checkout(repo: Path) -> Path:
+    """An ``axiom-encode`` checkout whose only commit declares its version."""
+    package = repo / "src/axiom_encode"
+    package.mkdir(parents=True)
+    script = ROOT / "src/axiom_encode/version_provenance.py"
+    (package / "version_provenance.py").write_text(script.read_text())
+    signing_workflow = repo / version_provenance.SIGNING_WORKFLOW
+    signing_workflow.parent.mkdir(parents=True)
+    signing_workflow.write_text(
+        (ROOT / version_provenance.SIGNING_WORKFLOW).read_text()
+    )
+    (package / "cli.py").write_text("MARKER = 0\n")
+    (package / "__init__.py").write_text('__version__ = "0.2.10"\n')
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname = "axiom-encode"\nversion = "0.2.10"\n'
+    )
+    (repo / "uv.lock").write_text(
+        '[[package]]\nname = "axiom-encode"\nversion = "0.2.10"\n'
+        'source = { editable = "." }\n'
+    )
+    subprocess.run(
+        ["git", "init", "-q", "-b", "main", str(repo)],
+        check=True,
+        capture_output=True,
+    )
+    _commit_all(repo, "init")
+    return repo
+
+
+@pytest.mark.parametrize(
+    "workflow, head_only_setting, refusal",
+    [
+        ("targeted-signed-reencode.yml", "", "is not a two-parent merge"),
+        (
+            "targeted-signed-reencode.yml",
+            "true",
+            "after the latest encoder version bump",
+        ),
+        ("dispatch-signed-snap-queue.yml", "", "after the latest encoder version bump"),
+    ],
+)
+@settings(deadline=None, database=None)
+@given(workspace_name=st.sampled_from(("workspace", "workspace with spaces")))
+def test_the_refusal_step_stops_an_unversioned_head(
+    workflow: str,
+    head_only_setting: str,
+    refusal: str,
+    tmp_path_factory: pytest.TempPathFactory,
+    workspace_name: str,
+):
+    document = yaml.safe_load((WORKFLOWS / workflow).read_text())
+    job, step = next(
+        (job, step)
+        for job in document["jobs"].values()
+        for step in job["steps"]
+        if step.get("name") == REFUSE
+    )
+    # With no `shell` or `defaults`, GitHub runs the step as `bash -e {0}`;
+    # with `continue-on-error`, a refusal would not stop the job.
+    assert "shell" not in step and "defaults" not in job
+    assert "defaults" not in document
+    assert "working-directory" not in step
+    assert "continue-on-error" not in step and "continue-on-error" not in job
+    checkout = next(
+        step for step in job["steps"] if "actions/checkout" in step.get("uses", "")
+    )
+    workspace = tmp_path_factory.mktemp(workspace_name)
+    repo = _versioned_checkout(workspace / checkout["with"].get("path", ""))
+
+    def run_step() -> subprocess.CompletedProcess[str]:
+        head = subprocess.check_output(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"], text=True
+        ).strip()
+        # A runner's default shell for a step on Linux.
+        return subprocess.run(
+            ["bash", "-e", "-c", step["run"]],
+            cwd=workspace,
+            env={
+                "PATH": os.environ["PATH"],
+                "GITHUB_WORKSPACE": str(workspace),
+                "GITHUB_SHA": head,
+                "GITHUB_OUTPUT": str(workspace / "github-output"),
+                "HEAD_ONLY_SETTING": head_only_setting,
+            },
+            capture_output=True,
+            text=True,
+        )
+
+    versioned = run_step()
+    assert versioned.returncode == 0, versioned.stderr
+
+    (repo / "src/axiom_encode/cli.py").write_text("MARKER = 1\n")
+    _commit_all(repo, "encoder change")
+
+    refused = run_step()
+    assert refused.returncode != 0
+    assert refusal in refused.stderr
