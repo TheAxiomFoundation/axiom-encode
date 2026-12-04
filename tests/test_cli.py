@@ -24377,7 +24377,90 @@ rules: []
         assert run.outcome["status"] == "apply_blocked_manifest"
         assert run.iterations[-1].success is True
 
-    def test_encode_apply_auto_repairs_nonnegative_taxable_income_floor(
+    def test_encode_apply_leaves_nonnegative_formula_unfloored_when_switched_off(
+        self, capsys, tmp_path
+    ):
+        args = self._make_args(tmp_path, backend="codex", sync=False)
+        args.apply = True
+        result = self._make_eval_result(False)
+        result.error = "Generated RuleSpec failed CI validation"
+        output_file = (
+            tmp_path / "out" / "codex-test-model" / "statutes" / "26" / "63.yaml"
+        )
+        output_file.parent.mkdir(parents=True)
+        output_file.write_text(
+            """format: rulespec/v1
+rules:
+  - name: taxable_income
+    kind: derived
+    entity: TaxUnit
+    dtype: Money
+    period: Year
+    unit: USD
+    versions:
+      - effective_from: '2026-01-01'
+        formula: |-
+          if individual_who_does_not_elect_to_itemize_deductions_for_taxable_year: taxable_income_for_individual_who_does_not_itemize else: taxable_income_general_rule
+"""
+        )
+        test_file = output_file.with_name("63.test.yaml")
+        test_file.write_text(
+            """- name: existing_positive_case
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us:statutes/26/63#input.adjusted_gross_income: 100000
+  output:
+    us:statutes/26/63#taxable_income: 100000
+"""
+        )
+        result.output_file = str(output_file)
+        original_rules = output_file.read_text()
+        original_tests = test_file.read_text()
+        applied_file = args.policy_repo_path / "statutes/26/63.yaml"
+
+        with (
+            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch(
+                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                return_value=(
+                    False,
+                    [
+                        "statutes/26/63.yaml: ci: "
+                        "Nonnegative taxable income missing floor: "
+                        "`taxable_income` can return a negative amount."
+                    ],
+                    {},
+                ),
+            ),
+            patch(
+                "axiom_encode.cli._apply_generated_encoding_result",
+                return_value=[applied_file],
+            ) as mock_apply,
+            patch.dict(
+                os.environ,
+                {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
+                clear=True,
+            ),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            cmd_encode(args)
+
+        # The switch is off: the apply step inserts no floor, writes no
+        # generated zero-branch test, and the candidate is not applied while
+        # an issue still refuses it.
+        assert exc_info.value.code != 0
+        output = capsys.readouterr().out
+        assert "auto_repaired_nonnegative_floors" not in output
+        mock_apply.assert_not_called()
+        assert output_file.read_text() == original_rules
+        assert test_file.read_text() == original_tests
+        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        assert "auto_repaired_nonnegative_floors" not in run.outcome
+
+    def test_encode_apply_auto_repairs_nonnegative_taxable_income_floor_when_switched_on(
         self, capsys, tmp_path
     ):
         args = self._make_args(tmp_path, backend="codex", sync=False)
@@ -24420,6 +24503,11 @@ rules:
         applied_file = args.policy_repo_path / "statutes/26/63.yaml"
 
         with (
+            patch(
+                "axiom_encode.harness.validator_pipeline."
+                "NONNEGATIVE_FLOOR_REPAIR_ENABLED",
+                True,
+            ),
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",

@@ -378,6 +378,7 @@ from .harness.validator_pipeline import (
     find_tax_filing_status_local_input_issues,
     find_unused_import_issues,
     find_zero_branch_test_coverage_issues,
+    nonnegative_floor_repair_enabled,
     numeric_value_is_grounded,
     repair_nonnegative_amount_reductions,
     repair_source_table_band_scalar_parameters,
@@ -58806,6 +58807,8 @@ def _try_repair_generated_nonnegative_floors_for_apply(
     issues: list[str],
 ) -> list[str]:
     """Apply deterministic nonnegative-floor repairs to the generated candidate."""
+    if not nonnegative_floor_repair_enabled():
+        return []
     if not _only_pending_nonnegative_amount_reduction_issues(issues):
         return []
 
