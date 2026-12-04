@@ -1,3 +1,7 @@
+## 0.2.2416
+
+- Report the names that other modules read when a module is re-encoded in place (#2432)
+
 ## 0.2.2415
 
 - Keep headings, code editions and form numbers of State manuals out of numeric recall (#2431)
