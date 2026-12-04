@@ -88,25 +88,53 @@ ligature spelling of either name, and CPython never imports it.
   trusted ancestors, so the caller cannot add a stdlib zip to it after the
   check. A symlink by either name above the root must resolve.
 - The interpreter must sit directly in the runtime's `bin/`, and every entry
-  in `bin/` must be a regular file. On Linux and on some macOS builds, such as
-  CPython 3.13.9 and 3.14.0, path configuration searches for the standard
-  library from the interpreter's directory upward, so a `bin/lib/python3.X`
-  tree moves `sys.prefix`. With the interpreter in `bin/`, no directory sits
-  between it and the runtime root where such a tree could hide.
+  in `bin/` must be a regular file. This prevents a `bin/lib/python3.X` tree
+  from setting `sys.prefix` on builds that search from `bin/`.
 - No entry named `Modules`, in any case, file or directory, may sit directly
-  in the runtime root, `bin/`, `lib/`, or `lib64/`. Path configuration takes
+  in the runtime root, `bin/`, `lib/`, or `lib64/`. The supervisor refuses
+  the marker in every directory the search could read, on every platform,
+  whichever directory a build starts from. Path configuration takes
   `Modules/Setup.local` as the mark of a build tree in the directory it treats
-  as the interpreter's. On Linux and on the macOS 3.13.9 and 3.14.0 builds,
-  it uses `bin/`. macOS builds that derive the directory from libpython's
-  location, such as 3.13.13 and 3.14.4, use the runtime root. The marker
-  moves `sys.prefix` to the build's configured prefix and puts that prefix's
-  `lib/python3XY.zip` first on `sys.path`. CPython 3.14.7 no longer reads it.
+  as the interpreter's. The marker moves `sys.prefix` to the build's
+  configured prefix and puts that prefix's `lib/python3XY.zip` first on
+  `sys.path`. CPython 3.13.15 and 3.14.7 removed the landmark check.
+  ([gh-151544, CVE-2026-12003][gh-151544], [3.13 diff][diff-313],
+  [3.14 diff][diff-314])
 - No entry named `lib` or `lib64`, in any case, may sit directly in the
-  runtime's `lib/` or `lib64/`. CPython 3.14.0 starts its prefix search in
-  libpython's own directory, `lib/`, so `lib/lib/python314.zip` or
-  `lib/lib/python3.14/os.py` moves `sys.prefix` to `lib/`. The 3.13.9
-  getpath code holds the same branch, but on the 3.13.9 macOS build a
-  `lib/lib` plant leaves `sys.prefix` alone.
+  runtime's `lib/` or `lib64/`. On the CPython 3.14.0 macOS build used for
+  the #2370 checks, `lib/lib/python314.zip` or `lib/lib/python3.14/os.py`
+  moves `sys.prefix` to `lib/`. On the CPython 3.13.9 macOS build used for
+  those checks, a `lib/lib` plant leaves `sys.prefix` alone.
+
+CPython's `Modules/getpath.py` and `Modules/getpath.c` have identical blob
+IDs in 3.13.9 and 3.13.13, and in 3.14.0 and 3.14.4. For
+python-build-standalone, the getpath patch determines where a build looks
+for the marker. It changes `dirname(library)` to `dirname(dirname(library))`
+in the macOS directory selection and the library-relative prefix search.
+Builds incorporating the 3.14 patch (`patch-python-getpath-3.14.patch`,
+merged 2025-12-05) or its 3.11–3.13 backport
+(`patch-python-getpath-library.patch`, merged 2025-12-16) search for
+`Modules/Setup.local` in the runtime root while the check is present.
+The backport also brings the code that fills `library` to 3.11–3.13.
+([python-build-standalone #896][pbs-896],
+[#924][pbs-924])
+
+Older 3.13 macOS builds look for the marker in `bin/`. An unpatched 3.14.0
+macOS build starts its library-relative prefix search in `lib/` because
+upstream `getpath.c` fills `library` via `dladdr`. It can read the marker
+in `lib/` when it finds a nested library there. The CPython 3.13.9 and
+3.14.0 macOS builds used for the #2370 checks read the marker in `bin/`.
+The reviewer reproduced the root marker behavior on a local 3.14.2 build
+and the `bin/` behavior on a local 3.13.3 build.
+CPython 3.13.15 and 3.14.7 removed the landmark check itself.
+([`getpath.c` in CPython 3.14.0][getpath-c], [gh-151544][gh-151544])
+
+[pbs-896]: https://github.com/astral-sh/python-build-standalone/pull/896
+[pbs-924]: https://github.com/astral-sh/python-build-standalone/pull/924
+[getpath-c]: https://github.com/python/cpython/blob/v3.14.0/Modules/getpath.c
+[gh-151544]: https://github.com/python/cpython/issues/151544
+[diff-313]: https://github.com/python/cpython/compare/v3.13.14...v3.13.15
+[diff-314]: https://github.com/python/cpython/compare/v3.14.6...v3.14.7
 
 `scripts/provision_verification_supervisor.py` purges these forms, in any
 case, from the runtime it builds, and refuses an interpreter that sits at the
@@ -135,7 +163,8 @@ when the bootstrap imports the module. Planting one needs write access to the
 root-owned runtime or to the source prefix the provisioner copied it from,
 which already allows any other change. A pinned digest of the whole runtime
 tree, names and bytes, checked before exec would close all five; the
-supervisor does not check one yet.
+supervisor does not check one yet
+([#2378](https://github.com/TheAxiomFoundation/axiom-encode/issues/2378)).
 
 ## Protected trust roots
 
