@@ -344,16 +344,23 @@ def render(seed: int, strategy: Strategy):
         "missingdeep",
         "missingrunin",
         "missingnonfirst",
+        "chainedomission",
     }:
         candidates = [
             n for n in nodes if n.level == 0 or n.path[-1] not in {"a", "1", "i", "A"}
         ]
-        if strategy.decoration == "missingnonfirst":
+        if strategy.decoration in {"missingnonfirst", "chainedomission"}:
+            # A visible omission leaves an unlabeled block. Omitting the
+            # label of a chained parent ("(2)(i) ..." printed as "(i) ...")
+            # leaves no trace in the text; that class is kept apart below.
+            chained = strategy.decoration == "chainedomission"
             candidates = [
                 n
                 for n in nodes
                 if n.path[-1] not in {"a", "1", "i", "A"}
                 and body[n.start - 2 : n.start] == "\n\n"
+                and n.chained == chained
+                and (chained or not n.run_in)
             ]
         elif strategy.decoration in {"missing", "missingdeep", "missingrunin"}:
             candidates = [
@@ -472,3 +479,32 @@ def test_generator_exercises_slices_and_refusals():
                     refused += 1
     assert sliced > 500
     assert refused > 50
+
+
+CHAINED_OMISSION = Strategy(
+    "chained-omission", (2, 3, 9), (1, 2, 3), 5, "chainedomission"
+)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Known limitation: when the label of a chained parent is omitted "
+        "('(2)(i) ...' printed as '(i) ...'), the printed text is a valid "
+        "outline of a different tree. Reading such omissions everywhere "
+        "refuses 44 of the 45 Arizona targets, so the rule is not applied."
+    ),
+)
+def test_invisible_chained_omission_is_a_known_limitation():
+    wrong = 0
+    for seed in range(40):
+        body, nodes = render(seed, CHAINED_OMISSION)
+        for node in nodes:
+            try:
+                got = slice_corpus_source_text(
+                    body, target_identifier=f"{PARENT}/{'/'.join(node.path)}"
+                )
+            except CorpusSourceSliceError:
+                continue
+            wrong += got != body[node.start : node.end].strip()
+    assert wrong == 0

@@ -35,7 +35,7 @@ import re
 from bisect import bisect_left
 from collections.abc import Iterable
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from typing import Any
 
 __all__ = [
@@ -179,6 +179,18 @@ class CfrBlockOutline:
     # Per reading: paths that an untaken run-in candidate also claims.
     shadows: tuple[frozenset[tuple[str, ...]], ...]
     limit: int
+
+    @cached_property
+    def path_index(self) -> tuple[dict[tuple[str, ...], list[int]], ...]:
+        """Per reading: node indexes by path, so a lookup does not scan."""
+
+        indexes = []
+        for nodes in self.readings:
+            index: dict[tuple[str, ...], list[int]] = {}
+            for position, node in enumerate(nodes):
+                index.setdefault(node.path, []).append(position)
+            indexes.append(index)
+        return tuple(indexes)
 
 
 def _ordinal(token: str, kind: str) -> int | None:
@@ -713,8 +725,24 @@ def _walk(
     return readings
 
 
-@lru_cache(maxsize=16)
 def cfr_block_outline(text: str) -> CfrBlockOutline:
+    """Return the block outline of ``text``; refusals are cached as well."""
+
+    outcome = _cached_outline(text)
+    if isinstance(outcome, CfrBlockSliceRefusal):
+        raise type(outcome)(*outcome.args)
+    return outcome
+
+
+@lru_cache(maxsize=16)
+def _cached_outline(text: str) -> CfrBlockOutline | CfrBlockSliceRefusal:
+    try:
+        return _build_outline(text)
+    except CfrBlockSliceRefusal as exc:
+        return exc
+
+
+def _build_outline(text: str) -> CfrBlockOutline:
     """Return the minimum-defect complete block readings of ``text``.
 
     A body with no designated block, or with no complete reading, raises
@@ -818,14 +846,15 @@ def slice_cfr_block_path(
     label = "/".join(fragments)
     spans: set[tuple[int, int]] = set()
     missing = 0
-    for nodes, inline, flush, shadows in zip(
+    for nodes, inline, flush, shadows, by_path in zip(
         outline.readings,
         outline.inline_siblings,
         outline.flush_starts,
         outline.shadows,
+        outline.path_index,
         strict=True,
     ):
-        matches = [index for index, node in enumerate(nodes) if node.path == fragments]
+        matches = by_path.get(fragments, [])
         if len(matches) > 1:
             raise CfrBlockSliceRefusal(
                 f"structural marker path {label!r} occurs "
