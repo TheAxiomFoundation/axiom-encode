@@ -1,0 +1,1 @@
+Protect ``src/axiom_encode/entrypoint.py`` in ``CODEOWNERS`` and factor trusted-runtime attestation loading (``runtime_attestation.py``) and standalone signing/admission CLI commands (``signing_cli.py``: ``engine-bind``, ``stage-signed-backfill``, ``admission-registry``) out of ``cli.py`` so ``entrypoint.py`` dispatches them without importing ``cli.py``.
