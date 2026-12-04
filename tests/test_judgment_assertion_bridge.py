@@ -944,6 +944,57 @@ def test_the_final_settlement_pass_keeps_the_original_assertion_out_of_replay():
     assert not boundary_matters(rules, outputs, days=30)
 
 
+@pytest.mark.parametrize("first", ["inner", "outer"])
+@pytest.mark.parametrize(
+    "local_read", ["asserted", "unasserted_rule", "unreported_fact"]
+)
+@pytest.mark.parametrize("inner_value", [True, False], ids=["holds", "not_holds"])
+def test_a_chained_bridge_requires_a_resolved_local_read(
+    first, local_read, inner_value
+):
+    rules = {
+        name: rule(name, f"{IMPORTED} and {dependency}", imports=[IMPORTED])
+        for name, dependency in [("inner", "local_rule"), ("outer", "inner")]
+    }
+    rules = {first: rules[first], **rules}
+    if local_read != "unreported_fact":
+        rules["local_rule"] = rule("local_rule", "local_fact")
+    gate = "outer" if inner_value else "not outer"
+    rules["duty"] = rule("duty", f"{gate} and not disabled")
+    assertion = written(inner_value, as_text=True)
+    cases = []
+    for disabled, duty in [(False, "holds"), (True, "not_holds")]:
+        outputs = {"inner": assertion, "outer": assertion, "duty": duty}
+        if local_read == "asserted":
+            outputs["local_rule"] = assertion
+        case = {
+            "period": "2027-01-01",
+            "input": {"local_fact": inner_value, "disabled": disabled},
+            "output": outputs,
+        }
+        cases.append(case)
+        bridged = {}
+        dependencies = c._case_asserted_dependency_environment(
+            rules, case, formula_environment={}, bridged_judgments=bridged
+        )
+        if local_read == "asserted":
+            assert set(bridged) == {"inner", "outer"}
+        else:
+            assert dependencies == {"inner": assertion, "outer": assertion}
+            assert not bridged
+
+    imported_input_reads = provider_input_reads(rules, exports=[rule(IMPORTED, "true")])
+    witnesses = c._toggled_formula_boolean_selectors(
+        rules,
+        asserted_by_rule={"duty": cases},
+        formula_environment={},
+        imported_input_reads=imported_input_reads,
+    )
+    assert {witness.active_value for witness in witnesses} == (
+        {True, False} if local_read == "asserted" else set()
+    )
+
+
 @given(local_depth=st.integers(min_value=1, max_value=6))
 @example(local_depth=1)
 def test_a_judgment_with_unresolved_local_rules_cannot_prove_a_selector(local_depth):
@@ -1073,6 +1124,23 @@ def test_bridged_boundary_requires_the_comparison_to_affect_the_root_in_replay()
         "output": {"trigger": "holds", "middle": 1, "duty": 1},
     }
     assert not income_boundary_witnesses(rules, case, imported_input_reads)
+
+
+def test_adjacent_boundary_can_restore_a_held_judgment():
+    rules = rules_for("if middle: (if trigger: 1 else: 0) else: 2", dtype="Integer")
+    rules["middle"] = rule("middle", "income <= 100")
+    rules["trigger"] = rule("trigger", f"{IMPORTED} and middle", imports=[IMPORTED])
+    imported_input_reads = provider_input_reads(rules, exports=[rule(IMPORTED, "true")])
+    case = {
+        "period": "2027-01-01",
+        "input": {"income": 100},
+        "output": {"middle": "holds", "trigger": "holds", "duty": 1},
+    }
+    # At 101 the root needs no trigger, but forcing middle true restores the
+    # trigger's original reads and lets it determine the root again.
+    assert income_boundary_witnesses(rules, case, imported_input_reads) == {
+        ("duty", f"case:{id(case)}")
+    }
 
 
 def test_bridge_replay_cannot_attribute_a_chained_comparison_to_one_bound():
@@ -1269,6 +1337,47 @@ def test_boolean_selector_cannot_freeze_a_dependency_read_by_the_replay(
         )
         if witness.rule_name == "duty" and witness.selector_name == "disabled"
     } == {False}
+
+
+@pytest.mark.parametrize(
+    ("alternative", "ordinary"),
+    [
+        ("hardship and marker > 0", True),
+        ("not hardship or max(marker + 1, marker) > 0 and hardship", False),
+    ],
+    ids=["and", "or"],
+)
+def test_boolean_selector_can_freeze_a_short_circuited_dependency(
+    alternative, ordinary
+):
+    usual = "true" if ordinary else "false"
+    rules = rules_for(f"if trigger and not disabled: {usual} else: {alternative}")
+    rules["disabled"] = rule("disabled", "income < 0")
+    rules["marker"] = rule("marker", "if disabled: income + 1 else: 0", "Integer")
+    imported_input_reads = provider_input_reads(rules, exports=[rule(IMPORTED, "true")])
+    cases = [
+        {
+            "period": "2027-01-01",
+            "input": {"local_fact": True, "income": income, "hardship": False},
+            "output": {
+                "trigger": "holds",
+                "disabled": disabled,
+                "marker": 0,
+                "duty": "holds" if ordinary != disabled else "not_holds",
+            },
+        }
+        for income, disabled in [(1, False), (-1, True)]
+    ]
+    assert {
+        witness.active_value
+        for witness in c._toggled_formula_boolean_selectors(
+            rules,
+            asserted_by_rule={"duty": cases},
+            formula_environment={},
+            imported_input_reads=imported_input_reads,
+        )
+        if witness.rule_name == "duty" and witness.selector_name == "disabled"
+    } == {False, True}
 
 
 @pytest.mark.parametrize("provider", ["constant", "reads-selector", "unknown"])

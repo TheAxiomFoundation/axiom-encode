@@ -32530,6 +32530,7 @@ class _FormulaReadEnvironment(dict[str, Any]):
 
     def __init__(self, values: dict[str, Any], read_names: set[str]) -> None:
         super().__init__(values)
+        self.untracked = values
         self._read_names = read_names
 
     def get(self, key: str, default: Any = None) -> Any:
@@ -32693,9 +32694,9 @@ def _case_dependency_environment(
         environment[name] = value
 
     resolved: dict[str, Any] = {}
-    # Wait for local reads to resolve before bridging a judgment. If no more
-    # rules resolve, use the original import fallback for the waiting judgments.
-    settle = False
+    # Resolve Judgment bridges before admitting legacy Judgment assertions, so
+    # a fallback cannot supply a resolved local read for another bridge.
+    settle_legacy_judgments = bridged_judgments is None
     for _ in range(2 * len(candidates) + 2):
         changed = False
         waiting = False
@@ -32740,6 +32741,9 @@ def _case_dependency_environment(
                 )
                 if asserted is _UNRESOLVED_CONDITION_VALUE:
                     continue
+                bridge_judgment = (
+                    not settle_legacy_judgments and rule.get("dtype") == "Judgment"
+                )
                 judgment = (
                     _bridged_judgment(
                         rule,
@@ -32747,26 +32751,19 @@ def _case_dependency_environment(
                         _boolean_value(asserted),
                         environment=environment,
                     )
-                    if bridged_judgments is not None
-                    and rule.get("dtype") == "Judgment"
+                    if bridge_judgment
                     and _formula_execution_is_blocked_only_by_external_imports(
                         rule, execution, environment=environment, ignore_literals=True
                     )
                     else None
                 )
-                if judgment is not None:
-                    unresolved_local_names = _bridged_judgment_unresolved_local_names(
-                        rule, judgment
-                    )
-                    if unresolved_local_names:
-                        if (
-                            not settle
-                            and name not in unresolved_local_names
-                            and unresolved_local_names <= candidates.keys()
-                        ):
-                            waiting = True
-                            continue
-                        judgment = None
+                if judgment is not None and _bridged_judgment_unresolved_local_names(
+                    rule, judgment
+                ):
+                    judgment = None
+                if judgment is None and bridge_judgment:
+                    waiting = True
+                    continue
                 if judgment is None and not (
                     _formula_execution_is_blocked_only_by_external_imports(
                         rule, execution, environment=environment
@@ -32801,8 +32798,8 @@ def _case_dependency_environment(
             environment[name] = value
             changed = True
         if not changed:
-            if waiting and not settle:
-                settle = True
+            if waiting:
+                settle_legacy_judgments = True
                 continue
             break
     return resolved
@@ -33135,7 +33132,12 @@ def _execute_formula_text(
                 )
                 or _formula_expression_is_definitely_zero(
                     leaf,
-                    environment=environment,
+                    # Algebraic zero detection is separate from execution.
+                    environment=(
+                        environment.untracked
+                        if isinstance(environment, _FormulaReadEnvironment)
+                        else environment
+                    ),
                 )
             )
             return _FormulaExecution(
@@ -34191,46 +34193,47 @@ def _evaluate_rulespec_formula(
     def parse_expression() -> Any:
         return parse_or()
 
+    def skip_unused_operand(*operators: str) -> None:
+        # Syntax is already checked. Skip to the next operator at this
+        # precedence or the enclosing expression's delimiter.
+        nonlocal position
+        boundaries = {*operators, "RPAREN", "RBRACKET", "COMMA"}
+        depth = 0
+        while (kind := peek()) != "EOF":
+            if depth == 0 and kind in boundaries:
+                return
+            if kind in {"LPAREN", "LBRACKET"}:
+                depth += 1
+            elif kind in {"RPAREN", "RBRACKET"}:
+                depth -= 1
+            position += 1
+
     def parse_or() -> Any:
         value = parse_and()
         while peek() == "OR":
             consume("OR")
-            right = parse_and()
             left_value = resolve(value)
-            right_value = resolve(right)
-            if left_value is _UNRESOLVED_CONDITION_VALUE:
-                value = left_value
-            elif not isinstance(left_value, bool):
-                value = _UNRESOLVED_CONDITION_VALUE
-            elif left_value:
-                value = True
-            elif right_value is _UNRESOLVED_CONDITION_VALUE:
-                value = right_value
-            elif not isinstance(right_value, bool):
-                value = _UNRESOLVED_CONDITION_VALUE
+            if left_value is False:
+                value = resolve(parse_and())
             else:
-                value = right_value
+                skip_unused_operand("OR")
+                value = left_value
+            if not isinstance(value, bool):
+                value = _UNRESOLVED_CONDITION_VALUE
         return value
 
     def parse_and() -> Any:
         value = parse_comparison()
         while peek() == "AND":
             consume("AND")
-            right = parse_comparison()
             left_value = resolve(value)
-            right_value = resolve(right)
-            if left_value is _UNRESOLVED_CONDITION_VALUE:
-                value = left_value
-            elif not isinstance(left_value, bool):
-                value = _UNRESOLVED_CONDITION_VALUE
-            elif not left_value:
-                value = False
-            elif right_value is _UNRESOLVED_CONDITION_VALUE:
-                value = right_value
-            elif not isinstance(right_value, bool):
-                value = _UNRESOLVED_CONDITION_VALUE
+            if left_value is True:
+                value = resolve(parse_comparison())
             else:
-                value = right_value
+                skip_unused_operand("AND", "OR")
+                value = left_value
+            if not isinstance(value, bool):
+                value = _UNRESOLVED_CONDITION_VALUE
         return value
 
     def parse_comparison() -> Any:
@@ -36572,6 +36575,7 @@ def _boundary_case_changes_formula_effect(
             root_rule=effect_rule,
             root_execution=effect_execution,
             principal_rules=principal_rules,
+            dependency_names=dependency_names,
             dependency_environment=dependency_environment or {},
             formula_environment=formula_environment,
             held_judgments=held_judgments,
@@ -36693,6 +36697,7 @@ def _boundary_case_changes_formula_effect(
                         root_rule=effect_rule,
                         root_execution=candidate_root_execution,
                         principal_rules=principal_rules,
+                        dependency_names=dependency_names,
                         dependency_environment=candidate_dependencies,
                         formula_environment=formula_environment,
                         held_judgments=held_judgments,
@@ -36717,6 +36722,7 @@ def _causal_boundary_comparison_value(
     root_rule: dict[str, Any],
     root_execution: _FormulaExecution,
     principal_rules: dict[str, dict[str, Any]],
+    dependency_names: set[str],
     dependency_environment: dict[str, Any],
     formula_environment: dict[str, Any],
     held_judgments: Mapping[str, _BridgedJudgment] | None,
@@ -36766,7 +36772,9 @@ def _causal_boundary_comparison_value(
             case,
             formula_environment=formula_environment,
             require_asserted_value=False,
-            allowed_names=set(dependency_environment),
+            # Forcing the comparison may restore a held judgment that the
+            # adjacent input alone made ineligible.
+            allowed_names=dependency_names,
             held_judgments=held_judgments,
             imported_input_reads=imported_input_reads,
             changed_input_names=changed_input_names,
