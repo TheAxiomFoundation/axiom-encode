@@ -398,6 +398,18 @@
       "why": "The run builds its tools and checkouts from pinned revisions before the model runs. Nothing was encoded, so the encoder output is not at fault."
     },
     {
+      "category": "infra:build-and-bind-the-program-engine-to-its-rulespec-pin",
+      "cause": "infra",
+      "fix": "Read the step's log: a crates outage needs a retry; a build failure of the pinned commit needs a new pin in the RuleSpec repository.",
+      "gate": "workflow",
+      "id": "infra:build-and-bind-the-program-engine-to-its-rulespec-pin",
+      "requires": "The program engine checkout builds with `cargo --locked` and its binary carries the engine-binding receipt for the pinned commit.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Build and bind the program engine to its RuleSpec pin",
+      "title": "The program engine is not bound to its pin",
+      "why": "The run builds its tools and checkouts from pinned revisions before the model runs. Nothing was encoded, so the encoder output is not at fault."
+    },
+    {
       "category": "infra:build-axiom-rules-engine",
       "cause": "infra",
       "fix": "Dispatch with a `rules_engine_ref` that builds.",
@@ -491,6 +503,18 @@
       "severity": "important",
       "site": ".github/workflows/targeted-signed-reencode.yml:Checkout RuleSpec-pinned axiom-compose",
       "title": "The pinned axiom-compose checkout failed",
+      "why": "The run builds its tools and checkouts from pinned revisions before the model runs. Nothing was encoded, so the encoder output is not at fault."
+    },
+    {
+      "category": "infra:checkout-rulespec-pinned-program-engine",
+      "cause": "infra",
+      "fix": "Check `axiom_artifact_rules_engine_ref` in the RuleSpec repository's `.axiom/workflow-toolchain.toml`.",
+      "gate": "workflow",
+      "id": "infra:checkout-rulespec-pinned-program-engine",
+      "requires": "axiom-rules-engine holds the pinned commit on `main` or `release/v0.1`, and the checkout is clean at it.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Checkout RuleSpec-pinned program engine",
+      "title": "The pinned program engine checkout failed",
       "why": "The run builds its tools and checkouts from pinned revisions before the model runs. Nothing was encoded, so the encoder output is not at fault."
     },
     {
@@ -731,6 +755,18 @@
       "severity": "important",
       "site": ".github/workflows/targeted-signed-reencode.yml:Parse RuleSpec-pinned axiom-compose reference",
       "title": "The RuleSpec workflow toolchain pin cannot be read",
+      "why": "The run builds its tools and checkouts from pinned revisions before the model runs. Nothing was encoded, so the encoder output is not at fault."
+    },
+    {
+      "category": "infra:parse-rulespec-pinned-program-engine-reference",
+      "cause": "infra",
+      "fix": "Dispatch with a `rulespec_ref` whose workflow toolchain pins the program engine, or correct the pin in the RuleSpec repository.",
+      "gate": "workflow",
+      "id": "infra:parse-rulespec-pinned-program-engine-reference",
+      "requires": "`.axiom/workflow-toolchain.toml` at `rulespec_ref` is a regular file whose `axiom_artifact_rules_engine_ref` is a full lowercase commit SHA.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Parse RuleSpec-pinned program engine reference",
+      "title": "The RuleSpec program engine pin cannot be read",
       "why": "The run builds its tools and checkouts from pinned revisions before the model runs. Nothing was encoded, so the encoder output is not at fault."
     },
     {
@@ -1394,6 +1430,6 @@
       "why": "A verifier switch may restate observed failures, but it cannot grant new waiver authority or change the policy bytes covered by that authority."
     }
   ],
-  "registry_sha256": "ffc816788a8c7205fb2277ef23d27a61c7edbb8e93e6d0c153a291bbaa96aa69",
+  "registry_sha256": "1f6051392fde087dd14df90561fb20d46c9d8aff08b7d8ebc91894c6bd6859b2",
   "schema": "axiom-encode/check-registry/v1"
 }
