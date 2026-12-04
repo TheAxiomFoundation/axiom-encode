@@ -2,14 +2,16 @@
 
 import hashlib
 import json
-from decimal import Decimal
+from decimal import InvalidOperation
 from typing import Any, Sequence
 
 import yaml
 
 from .checks import IssueSubject, ValidationIssue, declare_check
-from .harness.validator_pipeline import _safe_load_unique_keys
-from .numeric_equality import rulespec_numeric_values_equal
+from .harness.validator_pipeline import (
+    RuleSpecCompanionActuals,
+    _safe_load_unique_keys,
+)
 
 _REVIEW_FIX = (
     "Make the change requested by the finding or record the genuinely blocked "
@@ -110,57 +112,87 @@ def _comparison_payload(
     cases = companion.get("cases")
     if not isinstance(cases, list) or any(not isinstance(case, dict) for case in cases):
         raise ValueError("Expected a list of companion case mappings")
-    if all(isinstance(case.get("name"), str) for case in cases):
-        companion["cases"] = _named_items(cases, "name")
     return document, companion, {item["output"] for item in deferred}
 
 
-def _normalize_numeric_expectation(value: Any, replaced: Any) -> Any:
-    if isinstance(value, list) and isinstance(replaced, list):
-        if len(value) == len(replaced):
-            return [
-                _normalize_numeric_expectation(item, previous)
-                for item, previous in zip(value, replaced, strict=True)
-            ]
-    elif type(value) in (int, float) and type(replaced) in (int, float):
-        candidate_decimal = Decimal(str(value))
-        replaced_decimal = Decimal(str(replaced))
-        if (
-            candidate_decimal.is_finite()
-            and replaced_decimal.is_finite()
-            and rulespec_numeric_values_equal(
-                replaced_decimal,
-                candidate_decimal,
-                actual_kind="integer" if type(replaced) is int else "decimal",
-                expected_kind="integer" if type(value) is int else "decimal",
+def _ordered_cases(cases: list[dict[str, Any]]) -> list[tuple[int, dict[str, Any]]]:
+    indexed = list(enumerate(cases, 1))
+    if all(isinstance(case.get("name"), str) for case in cases):
+        indexed.sort(key=lambda entry: entry[1]["name"])
+    return indexed
+
+
+def _numeric_output(actual: Any) -> bool:
+    if isinstance(actual, list):
+        return bool(actual) and all(
+            isinstance(item, dict) and _numeric_output(item) for item in actual
+        )
+    if not isinstance(actual, dict):
+        return False
+    scalar = actual.get("value") if actual.get("kind") == "scalar" else actual
+    return isinstance(scalar, dict) and scalar.get("kind") in ("integer", "decimal")
+
+
+def _both_expectations_accept_numeric_output(
+    actuals: RuleSpecCompanionActuals,
+    *,
+    case_index: int,
+    case_name: str,
+    output_name: str,
+    expected: Any,
+    previous: Any,
+) -> bool:
+    actual = actuals.outputs.get((case_index, output_name))
+    if not _numeric_output(actual):
+        return False
+    try:
+        return all(
+            actuals.compare_output(
+                case_name=case_name,
+                output_name=output_name,
+                expected_value=value,
+                actual_output=actual,
             )
-        ):
-            return replaced
-    return value
+            is None
+            for value in (expected, previous)
+        )
+    except (ValueError, InvalidOperation):
+        return False
 
 
 def _normalize_companion_expectations(
-    cases: list[dict[str, Any]], replaced: list[dict[str, Any]]
+    cases: list[tuple[int, dict[str, Any]]],
+    replaced: list[tuple[int, dict[str, Any]]],
+    actuals: RuleSpecCompanionActuals | None,
 ) -> list[dict[str, Any]]:
-    """Normalize against the replaced case because runtime equality is not transitive."""
-    if len(cases) != len(replaced):
-        return cases
+    """Normalize when both expectations accept the same validated numeric output."""
+    if actuals is None or len(cases) != len(replaced):
+        return [case for _, case in cases]
     normalized = []
-    for case, previous in zip(cases, replaced, strict=True):
+    for (index, case), (_, previous) in zip(cases, replaced, strict=True):
         outputs, previous_outputs = case.get("output"), previous.get("output")
         if (
             case.get("name") == previous.get("name")
             and isinstance(outputs, dict)
             and isinstance(previous_outputs, dict)
         ):
+            outputs = dict(outputs)
+            for name, value in outputs.items():
+                if (
+                    name in previous_outputs
+                    and _both_expectations_accept_numeric_output(
+                        actuals,
+                        case_index=index,
+                        case_name=str(case.get("name") or f"#{index}"),
+                        output_name=str(name),
+                        expected=value,
+                        previous=previous_outputs[name],
+                    )
+                ):
+                    outputs[name] = previous_outputs[name]
             case = {
                 **case,
-                "output": {
-                    key: _normalize_numeric_expectation(
-                        value, previous_outputs.get(key)
-                    )
-                    for key, value in outputs.items()
-                },
+                "output": outputs,
             }
         normalized.append(case)
     return normalized
@@ -171,6 +203,7 @@ def review_finding_noop(
     candidate: tuple[bytes, bytes | None] | None,
     *,
     module_path: str,
+    companion_actuals: RuleSpecCompanionActuals | None = None,
 ) -> tuple[dict[str, Any], ValidationIssue | None]:
     """Compare the replacement and candidate even when YAML is reformatted."""
     baseline_sha256 = candidate_sha256 = added_deferred_output = None
@@ -182,9 +215,19 @@ def review_finding_noop(
             *replaced
         )
         proposed, proposed_companion, new_deferrals = _comparison_payload(*candidate)
+        if companion_actuals is not None and (
+            candidate[1] is None
+            or hashlib.sha256(candidate[1]).hexdigest()
+            != companion_actuals.companion_sha256
+        ):
+            raise ValueError("Companion results do not match the apply plan")
+        previous_cases = _ordered_cases(previous_companion["cases"])
         proposed_companion["cases"] = _normalize_companion_expectations(
-            proposed_companion["cases"], previous_companion["cases"]
+            _ordered_cases(proposed_companion["cases"]),
+            previous_cases,
+            companion_actuals,
         )
+        previous_companion["cases"] = [case for _, case in previous_cases]
         baseline_sha256 = _parsed_yaml_digest((previous, previous_companion), {})
         candidate_sha256 = _parsed_yaml_digest((proposed, proposed_companion), {})
     except (ValueError, yaml.YAMLError, RecursionError):

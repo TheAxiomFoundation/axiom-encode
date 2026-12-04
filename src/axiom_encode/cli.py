@@ -210,7 +210,7 @@ from .generalist_review_record import (
     applied_pair,
     apply_stamp_dump,
     build_generalist_review_record,
-    deferred_module_needs_empty_companion_test,
+    empty_deferred_companion_test,
     generalist_review_record_issues,
     review_requirement_refusal,
 )
@@ -339,6 +339,7 @@ from .harness.validator_pipeline import (
     _US_TAX_JOINT_ONLY_ANY_OTHER_CASE_TEXT_PATTERN,
     _US_TAX_JOINT_SURVIVING_SPOUSE_GROUP_TEXT_PATTERN,
     ExistingTargetOracleContract,
+    RuleSpecCompanionActuals,
     ValidationResult,
     ValidatorPipeline,
     _authoritative_corpus_scope,
@@ -41694,9 +41695,9 @@ def _replacement_comparison_pair(
 def _encode_apply_review_finding_noop(
     replacement_target: _EncodeReplacementTarget,
     *,
-    output_file: Path,
     relative_output: Path,
-    supplemental_files: dict[Path, str],
+    planned: Mapping[Path, bytes],
+    companion_actuals: RuleSpecCompanionActuals | None,
 ) -> tuple[dict[str, Any], ValidationIssue | None]:
     replaced = _replacement_comparison_pair(replacement_target)
     legacy = replacement_target.legacy_replacement
@@ -41707,20 +41708,13 @@ def _encode_apply_review_finding_noop(
         and (legacy is None or legacy.destination_predecessor_files)
         else None
     )
-    candidate = None
-    try:
-        path = _canonical_apply_relative_path(relative_output)
-        planned, _ = _planned_apply_file_bytes(
-            output_file, relative_output=path, supplemental_files=supplemental_files
-        )
-        candidate = (
-            planned[path],
-            planned.get(_rulespec_test_path(path), retained_test),
-        )
-    except (OSError, RuntimeError, ValueError):
-        pass
+    path = _canonical_apply_relative_path(relative_output)
+    candidate = (planned[path], planned.get(_rulespec_test_path(path), retained_test))
     return review_finding_noop(
-        replaced, candidate, module_path=relative_output.as_posix()
+        replaced,
+        candidate,
+        module_path=relative_output.as_posix(),
+        companion_actuals=companion_actuals,
     )
 
 
@@ -41891,6 +41885,7 @@ def _run_encode_attempt(
     amendment_source_texts: dict[str, str] | None = None
     visible_amendment_documents: tuple[object, ...] = ()
     unread_input_record: tuple[list[str] | None, ValidationIssue | None] | None = None
+    companion_actuals: RuleSpecCompanionActuals | None = None
 
     @timed_phase(PHASE_OVERLAY_VALIDATION)
     def _validate_generated_encoding_in_policy_overlay(
@@ -41904,17 +41899,22 @@ def _run_encode_attempt(
         nonlocal \
             amendment_source_texts, \
             visible_amendment_documents, \
-            unread_input_record
+            unread_input_record, \
+            companion_actuals
         unread_input_record = None
+        companion_actuals = None
 
         def observe_validation(
             validations: Sequence[tuple[Path, object]],
             overlay_pipeline: ValidatorPipeline | None = None,
         ) -> None:
-            nonlocal unread_input_record
+            nonlocal unread_input_record, companion_actuals
             if validations and all(
                 validation.all_passed for _, validation in validations
             ):
+                target_validation = validations[0][1]
+                ci = getattr(target_validation, "results", {}).get("ci")
+                companion_actuals = getattr(ci, "companion_actuals", None)
                 unread_input_record = _encode_apply_unread_input_record(
                     validations,
                     relative_output=_relative_generated_output_path(
@@ -41965,6 +41965,9 @@ def _run_encode_attempt(
                 else None
             ),
             validation_observer=observe_validation,
+            capture_companion_actuals=(
+                bool(review_findings_paths) and replacement_target is not None
+            ),
         )
 
     _validate_encode_producer_guidance_request(args)
@@ -45041,32 +45044,39 @@ def _run_encode_attempt(
                         can_apply = False
                         apply_issues = required_import_issues
                         outcome["overlay_validation_success"] = False
+                apply_plan = None
                 if can_apply:
                     outcome["summary_whitespace_restored"] = (
                         vars(result).get(_SUMMARY_WHITESPACE_RESTORED_ATTR) is True
                     )
                     if outcome["summary_whitespace_restored"]:
                         print("  apply=summary_whitespace_restored")
-                    review_finding_issue = None
-                    unread_issue = None
+                    final_issues = []
                     if review_findings_paths and replacement_target is not None:
-                        record, review_finding_issue = (
-                            _encode_apply_review_finding_noop(
-                                replacement_target,
+                        try:
+                            apply_plan = _snapshot_bound_apply_plan(
+                                result,
                                 output_file=output_file,
                                 relative_output=relative_output,
                                 supplemental_files=supplemental_files,
                             )
-                        )
-                        outcome["review_finding_noop"] = record
+                        except (OSError, RuntimeError, ValueError) as exc:
+                            final_issues.append(str(exc))
+                        else:
+                            record, issue = _encode_apply_review_finding_noop(
+                                replacement_target,
+                                relative_output=relative_output,
+                                planned=apply_plan[0],
+                                companion_actuals=companion_actuals,
+                            )
+                            outcome["review_finding_noop"] = record
+                            if issue is not None:
+                                final_issues.append(issue)
                     if unread_input_record is not None:
                         names, unread_issue = unread_input_record
                         outcome["unread_inputs"] = names
-                    final_issues = [
-                        issue
-                        for issue in (review_finding_issue, unread_issue)
-                        if issue is not None
-                    ]
+                        if unread_issue is not None:
+                            final_issues.append(unread_issue)
                     if final_issues:
                         can_apply = False
                         apply_issues = final_issues
@@ -45164,6 +45174,7 @@ def _run_encode_attempt(
                             supplemental_files=supplemental_files,
                             signing_broker=apply_signing_broker,
                             allow_shrink=(getattr(args, "allow_shrink", False) is True),
+                            apply_plan=apply_plan,
                         )
                     except ReviewRequirementRefused as exc:
                         # The writer's own check of the required review, on
@@ -65560,8 +65571,9 @@ def _planned_apply_file_bytes(
 ) -> tuple[dict[Path, bytes], bool]:
     """Materialize the exact validated bytes to install under one content root."""
 
+    output = output_file.read_bytes()
     planned: dict[Path, bytes] = {
-        _canonical_apply_relative_path(relative_output): output_file.read_bytes()
+        _canonical_apply_relative_path(relative_output): output
     }
     test_source = _rulespec_test_path(output_file)
     relative_test = _rulespec_test_path(relative_output)
@@ -65570,7 +65582,7 @@ def _planned_apply_file_bytes(
         planned[_canonical_apply_relative_path(relative_test)] = (
             test_source.read_bytes()
         )
-    elif _needs_empty_deferred_companion_test(output_file):
+    elif _needs_empty_deferred_companion_test(output_file, content=output):
         planned[_canonical_apply_relative_path(relative_test)] = (
             EMPTY_DEFERRED_COMPANION_TEST
         )
@@ -65653,6 +65665,27 @@ def _require_planned_apply_bytes_match_validation_snapshot(
             "Cannot apply generated RuleSpec: planned bytes do not match the "
             "successful overlay validation snapshot"
         )
+
+
+def _snapshot_bound_apply_plan(
+    result,
+    *,
+    output_file: Path,
+    relative_output: Path,
+    supplemental_files: Mapping[Path, str],
+) -> tuple[dict[Path, bytes], bool]:
+    planned, wrote_empty_companion_test = _planned_apply_file_bytes(
+        output_file,
+        relative_output=relative_output,
+        supplemental_files=supplemental_files,
+    )
+    _require_planned_apply_bytes_match_validation_snapshot(
+        result,
+        planned,
+        relative_output=relative_output,
+        wrote_empty_companion_test=wrote_empty_companion_test,
+    )
+    return planned, wrote_empty_companion_test
 
 
 def _planned_manifest_source_verifications(
@@ -67744,6 +67777,7 @@ def _apply_generated_encoding_result(
     supplemental_files: dict[Path, str] | None = None,
     signing_broker: SigningBroker | None = None,
     allow_shrink: bool = False,
+    apply_plan: tuple[dict[Path, bytes], bool] | None = None,
 ) -> list[Path]:
     """Validate, pre-sign, and transactionally install one generated encoding."""
     output_file = Path(str(getattr(result, "output_file", "") or ""))
@@ -67821,10 +67855,14 @@ def _apply_generated_encoding_result(
         relative_output=relative_output,
         rules_repo_path=content_root,
     )
-    planned, wrote_empty_companion_test = _planned_apply_file_bytes(
-        output_file,
-        relative_output=relative_output,
-        supplemental_files=supplemental_files,
+    planned, wrote_empty_companion_test = (
+        apply_plan
+        if apply_plan is not None
+        else _planned_apply_file_bytes(
+            output_file,
+            relative_output=relative_output,
+            supplemental_files=supplemental_files,
+        )
     )
     immutable_issue = _immutable_planned_rulespec_digest_issue(
         result,
@@ -68097,15 +68135,15 @@ def _apply_generated_encoding_result(
     return applied
 
 
-def _needs_empty_deferred_companion_test(output_file: Path) -> bool:
+def _needs_empty_deferred_companion_test(
+    output_file: Path, *, content: bytes | None = None
+) -> bool:
     """Return whether a generated deferred module needs an empty test companion."""
     try:
-        payload = yaml.safe_load(output_file.read_text())
-    except (OSError, yaml.YAMLError, ValueError):
+        content = output_file.read_bytes() if content is None else content
+    except OSError:
         return False
-    # The reviewer call uses the same rule, so it shows the reviewer the
-    # companion exactly when this plan writes it.
-    return deferred_module_needs_empty_companion_test(payload)
+    return empty_deferred_companion_test(content) is not None
 
 
 def _resolver_attestation_for_manifest_source(
@@ -68745,6 +68783,7 @@ def _validate_generated_encoding_in_policy_overlay_with_release(
     amendment_documents: Sequence[object] = (),
     retired_source_admission: dict[str, Any] | None = None,
     validation_observer: _ApplyOverlayObserver | None = None,
+    capture_companion_actuals: bool = False,
 ) -> tuple[bool, list[str], dict[Path, str]]:
     """Validate and bind the successful overlay for the signed apply transaction.
 
@@ -68769,6 +68808,7 @@ def _validate_generated_encoding_in_policy_overlay_with_release(
         amendment_documents=amendment_documents,
         retired_source_admission=retired_source_admission,
         apply_validation_observer=validation_observer,
+        capture_companion_actuals=capture_companion_actuals,
         record_apply_snapshot=True,
     )
 
@@ -68898,6 +68938,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
     retired_source_admission: dict[str, Any] | None = None,
     validation_observer: Callable[[Sequence[tuple[Path, object]]], None] | None = None,
     apply_validation_observer: _ApplyOverlayObserver | None = None,
+    capture_companion_actuals: bool = False,
     normalize_staging_paths: bool = False,
     record_apply_snapshot: bool = False,
 ) -> tuple[bool, list[str], dict[Path, str]]:
@@ -69307,6 +69348,9 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
             amendment_documents=amendment_documents,
             require_complete_source_unit=require_complete_source_unit,
             existing_target_oracle_contract=existing_target_oracle_contract,
+            capture_companion_actuals_for=(
+                overlay_target if capture_companion_actuals else None
+            ),
         )
         dependents = (
             _find_rulespec_dependents(overlay_content_root, relative_output)
@@ -70013,6 +70057,7 @@ def _run_generated_encoding_overlay_validation(
     amendment_documents: Sequence[object] = (),
     retired_source_admission: dict[str, Any] | None = None,
     validation_observer: _ApplyOverlayObserver | None = None,
+    capture_companion_actuals: bool = False,
 ) -> tuple[bool, list[str], dict[Path, str]]:
     """Dispatch a release-bound overlay run through the patchable test seam."""
 
@@ -70037,6 +70082,7 @@ def _run_generated_encoding_overlay_validation(
         amendment_documents=amendment_documents,
         retired_source_admission=retired_source_admission,
         **({"validation_observer": validation_observer} if validation_observer else {}),
+        **({"capture_companion_actuals": True} if capture_companion_actuals else {}),
     )
 
 
@@ -73870,7 +73916,6 @@ def _encode_apply_externally_bound_inputs(
             cases = _load_rulespec_test_cases(companion, content=content)
         except (OSError, RecursionError, ValueError, yaml.YAMLError):
             return
-        evidence: dict[str, str] = {}
         for case in cases:
             inputs = case.get("input")
             if not isinstance(inputs, dict):
@@ -73890,7 +73935,7 @@ def _encode_apply_externally_bound_inputs(
                 continue
             sources: dict[str, Path] = {}
             try:
-                declared_input_entities(
+                entities = declared_input_entities(
                     primary,
                     aliases,
                     resolve_reference=resolve_reference,
@@ -73899,25 +73944,42 @@ def _encode_apply_externally_bound_inputs(
                 )
             except (OSError, RecursionError, ValueError, yaml.YAMLError):
                 continue
-            evidence.update(
-                (key, aliases[key])
+            witnesses = {
+                key: inputs[key]
                 for key, source in sources.items()
                 if source == target_file
-            )
-        if not evidence:
-            return
-        if request_names is None:
-            # A skipped companion's alias is evidence only if the engine
-            # compiled that exact request name in this staged checkout.
-            catalog = _encode_apply_input_catalog(
-                overlay_pipeline._run_compile_check(primary)
-            )
-            if catalog is None:
-                return
-            request_names = {
-                alias for entry in catalog for alias in entry["request_names"]
             }
-        bound.update(evidence[key] for key in request_names & evidence.keys())
+            if not witnesses:
+                continue
+            if request_names is None:
+                # A skipped companion's alias is evidence only if the engine
+                # compiled that exact request name in this staged checkout.
+                catalog = _encode_apply_input_catalog(
+                    overlay_pipeline._run_compile_check(primary)
+                )
+                if catalog is None:
+                    return
+                request_names = {
+                    alias for entry in catalog for alias in entry["request_names"]
+                }
+            witnessed_inputs = {
+                key: value for key, value in witnesses.items() if key in request_names
+            }
+            if not witnessed_inputs:
+                continue
+            try:
+                period = overlay_pipeline._coerce_rulespec_period(case.get("period"))
+                dataset = overlay_pipeline._build_rulespec_dataset(
+                    witnessed_inputs,
+                    period=period,
+                    query_entity="Case",
+                    query_entity_id="witness",
+                    require_legal_input_keys=True,
+                    input_entities=entities,
+                )
+            except (OSError, RecursionError, ValueError, yaml.YAMLError):
+                continue
+            bound.update(aliases[record["name"]] for record in dataset["inputs"])
 
     observed = {target_file}
     for dependent, validation in validations[1:]:

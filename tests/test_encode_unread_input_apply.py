@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 import yaml
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 
 from axiom_encode import cli
 from axiom_encode.harness.validator_pipeline import (
@@ -211,7 +213,7 @@ def test_slot_owned_by_another_module_does_not_cover_the_local_input(run_encode_
     _assert_blocked(result)
 
 
-def _add_consumer(checkout, jurisdiction, formula="old_fuel_flag"):
+def _add_consumer(checkout, jurisdiction, formula="old_fuel_flag", *, input_value=True):
     dependent = checkout / jurisdiction / RELATIVE_CONSUMER
     dependent_anchor = f"{jurisdiction}:{RELATIVE_CONSUMER.with_suffix('').as_posix()}"
     dependent.parent.mkdir(parents=True, exist_ok=True)
@@ -231,14 +233,16 @@ rules:
 """
     )
     dependent.with_suffix(".test.yaml").write_text(
-        f"""\
-- name: uses_imported_declaration
-  period: 2026-01
-  input:
-    {dependent_anchor}#input.old_fuel_flag: true
-  output:
-    {dependent_anchor}#uses_fuel_flag: true
-"""
+        yaml.safe_dump(
+            [
+                {
+                    "name": "uses_imported_declaration",
+                    "period": "2026-01",
+                    "input": {f"{dependent_anchor}#input.old_fuel_flag": input_value},
+                    "output": {f"{dependent_anchor}#uses_fuel_flag": True},
+                }
+            ]
+        )
     )
 
 
@@ -302,7 +306,44 @@ def test_dependent_can_use_an_imported_input_declaration(
     result.apply.assert_called_once()
 
 
-@pytest.mark.parametrize("witness", ["compiled", "decoy", "excluded-from-overlay"])
+@settings(max_examples=20, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(value=st.one_of(st.booleans(), st.none(), st.binary(max_size=8)))
+def test_companion_witness_requires_encodable_input(tmp_path, value):
+    checkout = tmp_path / "rulespec-us"
+    root = checkout / "us"
+    target = root / RELATIVE_TARGET
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(_rulespec("heat_requested", old_fuel="declare"))
+    _add_consumer(checkout, "us", input_value=value)
+    dependent = root / RELATIVE_CONSUMER
+    dependent_anchor = f"us:{RELATIVE_CONSUMER.with_suffix('').as_posix()}"
+    pipeline = ValidatorPipeline(
+        policy_repo_path=root,
+        axiom_rules_path=tmp_path / "unused-engine",
+        local_corpus_release=None,
+        enable_oracles=False,
+    )
+
+    witnesses = cli._encode_apply_externally_bound_inputs(
+        {"old_fuel_flag"},
+        target_file=target,
+        target_anchor=ANCHOR,
+        validations=[
+            (target, _validation([_catalog_entry("heat_requested")])),
+            (
+                dependent,
+                _validation([_catalog_entry("old_fuel_flag", dependent_anchor)]),
+            ),
+        ],
+        overlay_pipeline=pipeline,
+    )
+
+    assert witnesses == ({"old_fuel_flag"} if isinstance(value, bool) else set())
+
+
+@pytest.mark.parametrize(
+    "witness", ["compiled", "decoy", "excluded-from-overlay", "null"]
+)
 def test_target_only_companion_witness(
     run_encode_apply, real_engine, monkeypatch, witness
 ):
@@ -314,7 +355,8 @@ def test_target_only_companion_witness(
         nonlocal source_checkout
         source_checkout = policy_root.parent
         formula = "true" if witness == "decoy" else "old_fuel_flag"
-        _add_consumer(source_checkout, "us-ca", formula)
+        input_value = None if witness == "null" else True
+        _add_consumer(source_checkout, "us-ca", formula, input_value=input_value)
 
     original_compile = ValidatorPipeline._run_compile_check
 

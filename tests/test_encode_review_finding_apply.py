@@ -2,14 +2,18 @@
 
 import hashlib
 import json
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 import yaml
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from axiom_encode import __version__, cli
+from axiom_encode.encode_apply_checks import review_finding_noop
 from axiom_encode.generalist_review_record import review_evidence_digests
 from axiom_encode.harness import validator_pipeline
 from axiom_encode.harness.encoding_db import EncodingDB
@@ -75,6 +79,24 @@ def _review_evidence(rulespec, tests, source, *, passed):
         "explicit_passed": passed,
         "reviewer_backend": "codex",
         "reviewer_model": "test-reviewer",
+    }
+
+
+def _validation_file_bindings(rulespec, companion, supplemental=None):
+    return {
+        "output": {"sha256": hashlib.sha256(rulespec).hexdigest()},
+        "test": (
+            {"exists": False}
+            if companion is None
+            else {"exists": True, "sha256": hashlib.sha256(companion).hexdigest()}
+        ),
+        "supplemental": [
+            {
+                "path": path.as_posix(),
+                "sha256": hashlib.sha256(text.encode()).hexdigest(),
+            }
+            for path, text in (supplemental or {}).items()
+        ],
     }
 
 
@@ -330,10 +352,27 @@ def run_encode_apply(tmp_path, monkeypatch):
                 ),
             )
         else:
+
+            def validate_overlay(result, **kwargs):
+                validation = validate(result, **kwargs) if validate else (True, [], {})
+                if finding and validation[0]:
+                    output = Path(result.output_file)
+                    companion = output.with_suffix(".test.yaml")
+                    setattr(
+                        result,
+                        cli._APPLY_VALIDATION_SNAPSHOT_ATTR,
+                        _validation_file_bindings(
+                            output.read_bytes(),
+                            companion.read_bytes() if companion.is_file() else None,
+                            validation[2],
+                        ),
+                    )
+                return validation
+
             monkeypatch.setattr(
                 cli,
                 "_validate_generated_encoding_in_policy_overlay",
-                validate if validate is not None else Mock(return_value=(True, [], {})),
+                validate_overlay,
             )
         monkeypatch.setattr(cli, "_apply_generated_encoding_result", apply)
         with pytest.raises(SystemExit) as exc:
@@ -479,12 +518,32 @@ def test_finding_allows_a_module_metadata_repair(run_encode_apply, change):
 
 
 @pytest.mark.parametrize(
-    ("baseline", "candidate"),
-    [(0.0, -0.0), (12, 12.0), (0.3, 0.30000000000000004), (0.0, 1e-19)],
-    ids=["signed-zero", "integer-decimal", "one-binary64-step", "decimal-residue"],
+    ("actual_value", "baseline", "candidate", "baseline_passes"),
+    [
+        (0.0, 0.0, -0.0, True),
+        (12, 12, 12.0, True),
+        (12, 12, "12.0", True),
+        (0.3, 0.3, 0.30000000000000004, True),
+        (0.0, 0.0, 1e-19, True),
+        (2e-18, 0.0, 1e-18, False),
+    ],
+    ids=[
+        "signed-zero",
+        "integer-decimal",
+        "quoted-decimal",
+        "one-binary64-step",
+        "decimal-residue",
+        "decimal-residue-repair",
+    ],
 )
-def test_finding_blocks_equivalent_numeric_expectations(
-    run_encode_apply, tmp_path, baseline, candidate
+def test_finding_compares_numeric_expectations_to_validated_output(
+    run_encode_apply,
+    tmp_path,
+    monkeypatch,
+    actual_value,
+    baseline,
+    candidate,
+    baseline_passes,
 ):
     pipeline = cli.ValidatorPipeline(
         policy_repo_path=tmp_path / "rulespec-us",
@@ -494,12 +553,12 @@ def test_finding_blocks_equivalent_numeric_expectations(
     )
     actual = {
         "kind": "scalar",
-        "value": pipeline._rulespec_expected_scalar_value(baseline),
+        "value": pipeline._rulespec_expected_scalar_value(actual_value),
     }
-    rulespec = BASE_RULESPEC.replace("formula: '12'", f"formula: '{baseline}'")
+    rulespec = BASE_RULESPEC.replace("formula: '12'", f"formula: '{actual_value}'")
 
-    def cases(value):
-        assert (
+    def accepts(value):
+        return (
             pipeline._compare_rulespec_output(
                 case_name="sample",
                 output_name="sample_amount",
@@ -508,24 +567,157 @@ def test_finding_blocks_equivalent_numeric_expectations(
             )
             is None
         )
+
+    assert accepts(baseline) is baseline_passes
+
+    def validate(path, *, skip_reviewers):
+        companion = path.with_suffix(".test.yaml").read_bytes()
+        assert accepts(yaml.safe_load(companion)[0]["output"]["sample_amount"])
+        ci = SimpleNamespace(
+            companion_actuals=SimpleNamespace(
+                companion_sha256=hashlib.sha256(companion).hexdigest(),
+                compare_output=pipeline._compare_rulespec_output,
+                outputs={(1, "sample_amount"): actual},
+            ),
+        )
+        return SimpleNamespace(all_passed=True, results={"ci": ci})
+
+    def cases(value):
         return yaml.safe_dump(
             [{"name": "sample", "period": 2026, "output": {"sample_amount": value}}]
         )
 
+    sign = Mock(wraps=TEST_APPLY_SIGNING_BROKER.apply_ed25519_sign)
+    monkeypatch.setattr(TEST_APPLY_SIGNING_BROKER, "apply_ed25519_sign", sign)
     attempt = run_encode_apply(
         rulespec,
         cases(candidate),
         replaced_rulespec=rulespec,
         replaced_tests=cases(baseline),
+        signed=True,
+        validate=validate,
     )
 
-    assert attempt.exit_code == 1
-    assert attempt.run.outcome["status"] == "apply_blocked_validation"
-    assert attempt.run.outcome["apply_error"].startswith(PREFIX)
+    assert attempt.exit_code == (1 if baseline_passes else 0), attempt.run.outcome
     comparison = attempt.run.outcome["review_finding_noop"]
-    assert comparison["baseline_sha256"] == comparison["candidate_sha256"]
-    attempt.apply.assert_not_called()
-    attempt.signer.apply_ed25519_sign.assert_not_called()
+    assert (comparison["baseline_sha256"] == comparison["candidate_sha256"]) is (
+        baseline_passes
+    )
+    if baseline_passes:
+        assert attempt.run.outcome["status"] == "apply_blocked_validation"
+        assert attempt.run.outcome["apply_error"].startswith(PREFIX)
+        attempt.apply.assert_not_called()
+        sign.assert_not_called()
+    else:
+        assert attempt.run.outcome["status"] == "apply_applied"
+        attempt.apply.assert_called_once()
+        sign.assert_called_once()
+
+
+@given(
+    actual_units=st.integers(-100, 100),
+    baseline_offset=st.integers(-20, 20),
+    candidate_offset=st.integers(-9, 9),
+    quoted=st.booleans(),
+    table=st.booleans(),
+)
+@settings(max_examples=40, database=None)
+def test_numeric_noop_follows_validation_of_the_baseline_expectation(
+    actual_units, baseline_offset, candidate_offset, quoted, table
+):
+    pipeline = cli.ValidatorPipeline(
+        policy_repo_path=Path("rulespec-us"),
+        axiom_rules_path=Path("axiom-rules-engine"),
+        local_corpus_release=None,
+        enable_oracles=False,
+    )
+    scalar = {"kind": "decimal", "value": str(Decimal(actual_units).scaleb(-19))}
+    actual = [scalar] if table else scalar
+
+    def expectation(units):
+        number = Decimal(units).scaleb(-19)
+        value = format(number, "f") if quoted else float(number)
+        return [value] if table else value
+
+    def compare(value):
+        return pipeline._compare_rulespec_output(
+            case_name="sample",
+            output_name="sample_amount",
+            expected_value=value,
+            actual_output=actual,
+        )
+
+    def cases(value):
+        return yaml.safe_dump(
+            [{"name": "sample", "period": 2026, "output": {"sample_amount": value}}]
+        ).encode()
+
+    baseline = expectation(actual_units + baseline_offset)
+    candidate = expectation(actual_units + candidate_offset)
+    assert compare(candidate) is None
+    baseline_tests = cases(baseline)
+    candidate_tests = cases(candidate)
+    rulespec = BASE_RULESPEC.encode()
+    actuals = validator_pipeline.RuleSpecCompanionActuals(
+        companion_sha256=hashlib.sha256(candidate_tests).hexdigest(),
+        compare_output=pipeline._compare_rulespec_output,
+        outputs={(1, "sample_amount"): actual},
+    )
+
+    record, issue = review_finding_noop(
+        (rulespec, baseline_tests),
+        (rulespec, candidate_tests),
+        module_path=RELATIVE_OUTPUT.as_posix(),
+        companion_actuals=actuals,
+    )
+
+    both_pass = compare(baseline) is None
+    assert (issue is not None) is both_pass
+    assert (record["baseline_sha256"] == record["candidate_sha256"]) is both_pass
+
+
+def test_final_ci_captures_typed_numeric_companion_output(real_engine, tmp_path):
+    checkout = tmp_path.resolve() / "rulespec-us"
+    policy_root = checkout / "us"
+    module = policy_root / "policies/example/sample.yaml"
+    module.parent.mkdir(parents=True)
+    release = _bind_test_corpus_release(
+        checkout,
+        tmp_path / "axiom-corpus",
+        citation_path=CITATION_PATH,
+        body="The sample amount is 12.",
+    )
+    payload = yaml.safe_load(BASE_RULESPEC)
+    payload["module"]["source_verification"].pop("source_sha256")
+    payload["rules"] = [{**payload["rules"][0], "dtype": "Integer", "period": "Month"}]
+    module.write_text(yaml.safe_dump(payload))
+    output_name = "us:policies/example/sample#sample_amount"
+    companion = module.with_suffix(".test.yaml")
+    companion.write_text(
+        yaml.safe_dump(
+            [{"name": "sample", "period": "2026-01", "output": {output_name: "12.0"}}]
+        )
+    )
+    pipeline = cli.ValidatorPipeline(
+        policy_repo_path=policy_root,
+        axiom_rules_path=real_engine.root,
+        local_corpus_release=release,
+        enable_oracles=False,
+        enforce_repository_layout=False,
+        capture_companion_actuals_for=module,
+    )
+
+    ci = pipeline._run_ci(module)
+
+    assert ci.passed, ci.issues
+    actuals = ci.companion_actuals
+    assert (
+        actuals.companion_sha256 == hashlib.sha256(companion.read_bytes()).hexdigest()
+    )
+    actual = actuals.outputs[1, output_name]
+    assert actual["kind"] == "scalar"
+    assert actual["value"]["kind"] in {"integer", "decimal"}
+    assert Decimal(str(actual["value"]["value"])) == 12
 
 
 @pytest.mark.parametrize("replacement", [False, True], ids=["fresh", "no-finding"])
@@ -801,3 +993,91 @@ def test_required_review_binds_the_restored_summary(
         assert attempt.target.with_suffix(".test.yaml").read_bytes() == companion
     else:
         attempt.apply.assert_not_called()
+
+
+@pytest.mark.parametrize("companion", [False, True], ids=["module", "companion"])
+def test_review_finding_refuses_bytes_swapped_during_plan_capture(
+    run_encode_apply, monkeypatch, companion
+):
+    original_plan = cli._planned_apply_file_bytes
+    captures = []
+
+    def capture_plan(output_file, **kwargs):
+        artifact = output_file.with_suffix(".test.yaml") if companion else output_file
+        original = artifact.read_bytes()
+        captures.append(original)
+        if len(captures) > 1:
+            return original_plan(output_file, **kwargs)
+        payload = yaml.safe_load(original)
+        if companion:
+            payload[0]["output"]["sample_amount"] = 14
+        else:
+            payload["rules"][0]["versions"][0]["formula"] = "14"
+        artifact.write_text(yaml.safe_dump(payload))
+        try:
+            return original_plan(output_file, **kwargs)
+        finally:
+            artifact.write_bytes(original)
+
+    sign_manifest = Mock(wraps=cli._stage_signed_apply_manifest)
+    monkeypatch.setattr(cli, "_planned_apply_file_bytes", capture_plan)
+    monkeypatch.setattr(cli, "_stage_signed_apply_manifest", sign_manifest)
+    attempt = run_encode_apply(
+        BASE_RULESPEC,
+        BASE_CASES,
+        replaced_rulespec=BASE_RULESPEC,
+        replaced_tests=BASE_CASES,
+        signed=True,
+    )
+
+    assert captures
+    assert attempt.exit_code == 1, attempt.run.outcome
+    assert attempt.run.outcome["status"] == "apply_blocked_validation"
+    assert "planned bytes do not match" in attempt.run.outcome["apply_error"]
+    sign_manifest.assert_not_called()
+    assert attempt.target.read_text() == BASE_RULESPEC
+
+
+@given(companion=st.booleans(), suffix=st.binary(min_size=1))
+def test_review_finding_plan_accepts_only_snapshot_bound_bytes(companion, suffix):
+    output_path = RELATIVE_OUTPUT
+    companion_path = output_path.with_suffix(".test.yaml")
+    output, tests = BASE_RULESPEC.encode(), BASE_CASES.encode()
+    result = SimpleNamespace()
+    setattr(
+        result,
+        cli._APPLY_VALIDATION_SNAPSHOT_ATTR,
+        _validation_file_bindings(output, tests),
+    )
+    plan = {output_path: output, companion_path: tests}
+    with patch.object(cli, "_planned_apply_file_bytes", return_value=(plan, False)):
+        kwargs = {
+            "output_file": output_path,
+            "relative_output": output_path,
+            "supplemental_files": {},
+        }
+        bound, _ = cli._snapshot_bound_apply_plan(result, **kwargs)
+        assert bound == plan
+
+        plan[companion_path if companion else output_path] += suffix
+        with pytest.raises(RuntimeError, match="planned bytes do not match"):
+            cli._snapshot_bound_apply_plan(result, **kwargs)
+
+
+def test_empty_companion_plan_uses_captured_rulespec_bytes(tmp_path, monkeypatch):
+    output = tmp_path / "generated.yaml"
+    output.write_text(BASE_RULESPEC)
+    original_read_text = Path.read_text
+
+    def read_text(path, *args, **kwargs):
+        if path == output:
+            return "module: {status: deferred, deferred_outputs: [amount]}\nrules: []\n"
+        return original_read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    plan, wrote_empty = cli._planned_apply_file_bytes(
+        output, relative_output=RELATIVE_OUTPUT, supplemental_files={}
+    )
+
+    assert plan == {RELATIVE_OUTPUT: BASE_RULESPEC.encode()}
+    assert not wrote_empty

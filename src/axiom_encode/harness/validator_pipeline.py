@@ -37690,6 +37690,15 @@ def numeric_value_is_grounded(
 
 
 @dataclass
+class RuleSpecCompanionActuals:
+    """In-memory companion results from one successful apply overlay validation."""
+
+    companion_sha256: str
+    compare_output: Callable[..., str | None] = field(repr=False)
+    outputs: dict[tuple[int, str], Any] = field(default_factory=dict, repr=False)
+
+
+@dataclass
 class ValidationResult:
     """Result from a single validator."""
 
@@ -37706,6 +37715,9 @@ class ValidationResult:
     # ``axiom_encode.checks``). They are recorded and shown to the reviewer;
     # ``passed``, ``issues`` and ``error`` hold blocking findings only.
     advisory_issues: list[str] = field(default_factory=list)
+    companion_actuals: RuleSpecCompanionActuals | None = field(
+        default=None, repr=False, compare=False
+    )
 
 
 def _normalize_validation_staging_text(
@@ -38261,9 +38273,11 @@ class ValidatorPipeline:
         existing_target_oracle_contract: ExistingTargetOracleContract | None = None,
         axiom_rules_engine_ref: str | None = None,
         execution_overlay_origin: ExecutionOverlayOrigin | None = None,
+        capture_companion_actuals_for: Path | None = None,
     ):
         self.policy_repo_path = Path(policy_repo_path)
         self.execution_overlay_origin = execution_overlay_origin
+        self.capture_companion_actuals_for = capture_companion_actuals_for
         self.axiom_rules_path = Path(axiom_rules_path)
         self.axiom_compose_path = (
             Path(axiom_compose_path) if axiom_compose_path is not None else None
@@ -40959,6 +40973,7 @@ class ValidatorPipeline:
         compiled_payload: dict[str, Any],
         cases: list[Any],
         execution_capture: ExecutionCapture | None = None,
+        companion_actuals: RuleSpecCompanionActuals | None = None,
     ) -> list[str]:
         """Run compact RuleSpec `.test.yaml` cases against the compiled artifact."""
         with _symlink_audit_memo_scope():
@@ -40968,6 +40983,7 @@ class ValidatorPipeline:
                 compiled_payload=compiled_payload,
                 cases=cases,
                 execution_capture=execution_capture,
+                companion_actuals=companion_actuals,
             )
 
     def _run_rulespec_test_cases_impl(
@@ -40978,6 +40994,7 @@ class ValidatorPipeline:
         compiled_payload: dict[str, Any],
         cases: list[Any],
         execution_capture: ExecutionCapture | None = None,
+        companion_actuals: RuleSpecCompanionActuals | None = None,
     ) -> list[str]:
         issues: list[str] = []
         binary: Path | None = None
@@ -41230,6 +41247,8 @@ class ValidatorPipeline:
                 )
                 if mismatch:
                     issues.append(mismatch)
+                elif companion_actuals is not None:
+                    companion_actuals.outputs[index, output_key] = actual_output
 
         if execution_capture is not None and any(
             isinstance(case, dict) and "expected_refusal" in case for case in cases
@@ -41365,6 +41384,7 @@ class ValidatorPipeline:
         start = time.time()
         issues: list[str] = []
         complete_source_unit_test_cases: list[Any] | None = None
+        companion_actuals = None
         content = rules_file.read_text()
         raw_output: str | None = None
         compiled_payload: dict[str, Any] | None = None
@@ -41659,7 +41679,8 @@ class ValidatorPipeline:
         test_path = execution_pipeline._rulespec_test_path(execution_file)
         if test_path.exists():
             try:
-                payload = _safe_load_unique_keys(test_path.read_text())
+                test_bytes = test_path.read_bytes()
+                payload = _safe_load_unique_keys(test_bytes.decode("utf-8"))
             except (yaml.YAMLError, ValueError) as exc:
                 issues.append(_yaml_parse_issue(test_path, exc))
             else:
@@ -41691,6 +41712,11 @@ class ValidatorPipeline:
                     if len(issues) == pre_test_issue_count:
                         from .local_case_custody import suite_scope
 
+                        if rules_file == self.capture_companion_actuals_for:
+                            companion_actuals = RuleSpecCompanionActuals(
+                                hashlib.sha256(test_bytes).hexdigest(),
+                                execution_pipeline._compare_rulespec_output,
+                            )
                         with suite_scope(
                             execution_capture,
                             execution_pipeline,
@@ -41707,6 +41733,11 @@ class ValidatorPipeline:
                                 **(
                                     {"execution_capture": execution_capture}
                                     if execution_capture is not None
+                                    else {}
+                                ),
+                                **(
+                                    {"companion_actuals": companion_actuals}
+                                    if companion_actuals is not None
                                     else {}
                                 ),
                             )
@@ -41774,6 +41805,7 @@ class ValidatorPipeline:
                     else {}
                 ),
                 advisory_issues=advisory_issues,
+                companion_actuals=companion_actuals if not issues else None,
             )
         finally:
             tmpdir_cm.cleanup()
