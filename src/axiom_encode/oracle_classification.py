@@ -16,8 +16,14 @@ So only two results are decisions, and both need an exact, non-synthetic
 entry of the axiom-oracles registry for the output's own legal ID
 (``detail.match == "exact"``; the item field ``decided`` is true):
 
-* ``comparable:<mapping_type>`` with ``detail.match == "exact"``;
-* ``not_comparable:registry_declared`` (always exact and non-synthetic).
+* ``comparable:<mapping_type>`` with ``detail.match == "exact"`` (and, when
+  a PolicyEngine tree is bound, a target that passed ``target_problem``);
+* ``not_comparable:registry_declared``: an exact entry with ``mapping_type:
+  not_comparable`` that names no PolicyEngine parameter or variable, has no
+  ``candidate_priority`` and no ``KNOWN_DIFFERENCE_WORDS`` in its rationale.
+
+A known difference is not "nothing to compare": it must end as a fix, an
+upstream issue or a dashboard entry.
 
 Every other result is UNDECIDED: it needs a mapping decision, and a reviewer
 or a gate must treat it as "unknown", never as "not comparable". The closed
@@ -26,6 +32,13 @@ list is ``UNDECIDED_CLASSES``:
 * ``unclassified`` (``detail.hint`` may carry ``interval_bound_helper`` or
   ``date_valued``, name and shape heuristics that prove nothing);
 * ``proposed:parameter_value`` and ``proposed:direct_variable``;
+* ``not_comparable:known_difference`` (an exact ``not_comparable`` entry
+  that names a PolicyEngine target, carries ``candidate_priority`` or marks a
+  difference or a pending state in its rationale;
+  ``detail.known_difference_signals`` says which);
+* ``registry_problem`` (an exact entry of a comparable type with no target,
+  or a target that is missing from or does not fit the bound PolicyEngine
+  tree; ``detail.problem`` says what);
 * ``not_comparable:synthetic_mapping`` (a not-comparable mapping that the
   registry code builds from a legal-ID pattern, not a registry entry);
 * ``not_comparable:blanket_prefix`` (a registry prefix that covers a whole
@@ -39,12 +52,20 @@ Precedence
 ----------
 
 For every executable output (``kind`` ``parameter``, ``derived`` or
-``derived_relation``) the first rule that holds wins:
+``derived_relation``, compared as the encoder's readers compare it:
+stripped and lower-cased) the first rule that holds wins. A rule whose kind
+is not a string or not in ``KNOWN_RULE_KINDS``, or an executable rule without
+a non-blank string name, is listed in ``skipped_rules``, never dropped
+silently.
 
 1. An exact registry entry for the legal ID (an exact mapping, or a prefix
-   entry whose text is the whole legal ID, ``detail.entry == "prefix"``):
-   ``comparable:<mapping_type>`` or ``not_comparable:registry_declared``
-   (decisions).
+   entry whose text is the whole legal ID, ``detail.entry == "prefix"``; the
+   same text is still a rule-name blanket for longer sibling names):
+   ``comparable:<mapping_type>``, ``registry_problem``,
+   ``not_comparable:known_difference`` or ``not_comparable:registry_declared``.
+   Every registry-backed item carries the entry's evidence in ``detail``:
+   ``entry_id``, ``mapping_type``, ``named_target``, ``candidate_priority``,
+   ``program`` and ``rationale``.
 2. A synthetic registry mapping for the legal ID (built by
    ``PolicyEngineOracleRegistry.mapping_for_legal_id`` from a pattern):
    ``comparable:<mapping_type>`` with ``detail.match == "synthetic"`` or
@@ -124,7 +145,10 @@ writes it to a file outside ``--root``, both in one byte form
 that depends only on the inputs. The report names the code that produced it
 (``classifier_code``: the sha256 of this module, the encoder's adapter
 classifier and the axiom-oracles registry, coverage and adapter modules).
-Exit status: 0 with a report, 2 on an input error. It never fails on a class.
+Exit status: 0 with a report; 1 with the full report when one or more of
+several modules were refused (``refused_modules``: path and reason, for
+example a duplicate key); 2 on an input error, including a refused module in
+a single-module run. It never fails on a class.
 """
 
 from __future__ import annotations
@@ -149,9 +173,15 @@ import yaml
 SCHEMA = "axiom-encode/oracle-classification/v2"
 
 EXECUTABLE_RULE_KINDS = frozenset({"parameter", "derived", "derived_relation"})
+# Rule kinds that are not outputs. Any other kind is reported in
+# ``skipped_rules``, never dropped silently.
+KNOWN_RULE_KINDS = EXECUTABLE_RULE_KINDS | frozenset(
+    {"source_relation", "data_relation"}
+)
 
 NOT_COMPARABLE_REASONS = (
     "registry_declared",
+    "known_difference",
     "synthetic_mapping",
     "blanket_prefix",
     "jurisdiction_blanket_prefix",
@@ -162,6 +192,7 @@ CLASS_ORDER = (
     "proposed:parameter_value",
     "proposed:direct_variable",
     *(f"not_comparable:{reason}" for reason in NOT_COMPARABLE_REASONS),
+    "registry_problem",
     "unclassified",
 )
 
@@ -172,6 +203,8 @@ UNDECIDED_CLASSES = (
     "unclassified",
     "proposed:parameter_value",
     "proposed:direct_variable",
+    "not_comparable:known_difference",
+    "registry_problem",
     "not_comparable:synthetic_mapping",
     "not_comparable:blanket_prefix",
     "not_comparable:jurisdiction_blanket_prefix",
@@ -180,9 +213,43 @@ UNDECIDED_CLASSES = (
 DECISION_RULE = (
     "decided only when the class is comparable:<mapping_type> or "
     "not_comparable:registry_declared and detail.match is 'exact' (an exact, "
-    "non-synthetic registry entry for the output's legal ID); every other "
-    "result is undecided and needs a mapping decision"
+    "non-synthetic registry entry for the output's legal ID); "
+    "registry_declared needs mapping_type not_comparable with no named "
+    "PolicyEngine target, no candidate_priority and no pending wording "
+    "(else not_comparable:known_difference); every other result is "
+    "undecided and needs a mapping decision"
 )
+
+# Secondary known-difference signal: words in an exact not_comparable entry's
+# rationale that mark a difference or a pending/temporary state. Text inside
+# backticks (identifiers, quoted source) is ignored. Structured fields
+# (named target, candidate_priority) are checked first.
+KNOWN_DIFFERENCE_WORDS = (
+    "pending",
+    "until",
+    "temporary",
+    "temporarily",
+    "interim",
+    "hold",
+    "sentinel",
+    "not yet",
+    "differ",
+    "differs",
+    "different",
+    "difference",
+    "omits",
+    "omit",
+    "does not include",
+    "upstream",
+    "workaround",
+    "mismatch",
+    "discrepancy",
+)
+_KNOWN_DIFFERENCE_RE = re.compile(
+    r"\b(" + "|".join(re.escape(word) for word in KNOWN_DIFFERENCE_WORDS) + r")\b",
+    re.IGNORECASE,
+)
+_BACKTICK_SPAN = re.compile(r"`[^`]*`")
 
 # Name and shape heuristics; recorded as ``detail.hint``, never a class.
 HINTS = ("interval_bound_helper", "date_valued")
@@ -358,6 +425,53 @@ class ParameterIndex:
     content_sha256: str
     file_count: int
     by_value: Mapping[float, tuple[ParameterLeaf, ...]] = field(default_factory=dict)
+    # Every parameter node path (files, keys, bracket rows and fields), any
+    # value type: used to check that a registry target exists.
+    node_paths: frozenset[str] = frozenset()
+    # Variable class names of the sibling ``variables`` directory, when the
+    # tree is a PolicyEngine-US source checkout; ``None`` when not available.
+    variable_names: frozenset[str] | None = None
+    variables_sha256: str | None = None
+
+
+_VARIABLE_CLASS = re.compile(r"^class\s+(\w+)\s*\(\s*Variable\s*\)", re.MULTILINE)
+
+
+def _node_paths(node: Any, path: str, out: set[str]) -> None:
+    out.add(path)
+    if not isinstance(node, dict):
+        return
+    if "brackets" in node and isinstance(node["brackets"], list):
+        # A scale read at an instant exposes its columns by these names
+        # (``parameters(period).<scale>.thresholds``).
+        out.update(f"{path}.{name}" for name in ("thresholds", "rates", "amounts"))
+        for index, bracket in enumerate(node["brackets"]):
+            out.add(f"{path}[{index}]")
+            if isinstance(bracket, dict):
+                for name in bracket:
+                    out.add(f"{path}[{index}].{name}")
+        return
+    if "values" in node or _dated_values(node) is not None:
+        return
+    for key, child in node.items():
+        if not isinstance(key, (str, int)) or str(key) in _NON_LEAF_KEYS:
+            continue
+        _node_paths(child, f"{path}.{key}", out)
+
+
+def _load_variable_names(variables_dir: Path) -> tuple[frozenset[str], str] | None:
+    if not variables_dir.is_dir():
+        return None
+    digest = hashlib.sha256()
+    names: set[str] = set()
+    for file in sorted(variables_dir.rglob("*.py")):
+        if not file.is_file() or file.is_symlink():
+            continue
+        raw = file.read_bytes()
+        relative = file.relative_to(variables_dir).as_posix()
+        digest.update(relative.encode() + b"\0" + hashlib.sha256(raw).digest())
+        names.update(_VARIABLE_CLASS.findall(raw.decode("utf-8", "replace")))
+    return frozenset(names), digest.hexdigest()
 
 
 def _iso_date(value: Any) -> str | None:
@@ -423,14 +537,23 @@ def _leaves_from_node(
             if not isinstance(bracket, dict):
                 continue
             for name in _BRACKET_FIELDS:
-                values = _dated_values(bracket.get(name))
+                raw = bracket.get(name)
+                field_uprated = uprated
+                # A field may wrap its dates in ``values:`` with its own
+                # metadata (for example an uprated EITC maximum amount).
+                if isinstance(raw, dict) and "values" in raw:
+                    field_meta = raw.get("metadata")
+                    if isinstance(field_meta, dict) and field_meta.get("uprating"):
+                        field_uprated = True
+                    raw = raw["values"]
+                values = _dated_values(raw)
                 if values:
                     bracket_unit = _normalize_unit(metadata.get(f"{name}_unit"))
                     yield ParameterLeaf(
                         f"{path}[{index}].{name}",
                         bracket_unit or (unit if name != "rate" else "/1"),
                         values,
-                        uprated,
+                        field_uprated,
                     )
         return
     values = _dated_values(node)
@@ -455,6 +578,7 @@ def load_parameter_index(parameters_dir: Path) -> ParameterIndex:
         )
     digest = hashlib.sha256()
     leaves: list[ParameterLeaf] = []
+    nodes: set[str] = set()
     files = sorted(
         path for path in gov.rglob("*.yaml") if path.is_file() and not path.is_symlink()
     )
@@ -472,15 +596,22 @@ def load_parameter_index(parameters_dir: Path) -> ParameterIndex:
             ) from exc
         dotted = relative[: -len(".yaml")].replace("/", ".")
         leaves.extend(_leaves_from_node(payload, dotted, None, False))
+        parts = dotted.split(".")
+        nodes.update(".".join(parts[:end]) for end in range(1, len(parts)))
+        _node_paths(payload, dotted, nodes)
     by_value: dict[float, list[ParameterLeaf]] = {}
     for leaf in leaves:
         for value in {value for _date, value in leaf.values}:
             by_value.setdefault(value, []).append(leaf)
+    variables = _load_variable_names(root.parent / "variables")
     return ParameterIndex(
         leaves=tuple(leaves),
         content_sha256=digest.hexdigest(),
         file_count=len(files),
         by_value={key: tuple(value) for key, value in by_value.items()},
+        node_paths=frozenset(nodes),
+        variable_names=variables[0] if variables else None,
+        variables_sha256=variables[1] if variables else None,
     )
 
 
@@ -538,32 +669,76 @@ def module_for_legal_id(legal_id: str) -> str:
     return f"{prefix}/{path}.yaml"
 
 
-def module_outputs(module: str, payload: Any) -> list[ModuleOutput]:
-    """Return the executable outputs of one parsed RuleSpec module."""
+def normalized_kind(kind: Any) -> str | None:
+    """A rule ``kind`` compared the way the encoder's readers compare it.
+
+    The validator pipeline and the CLI read ``str(rule.get("kind") or "")
+    .strip().lower()``; a non-string kind is ``None`` here (reported, never
+    coerced).
+    """
+
+    if not isinstance(kind, str):
+        return None
+    return kind.strip().lower()
+
+
+def module_outputs(
+    module: str, payload: Any, skipped: list[dict[str, Any]] | None = None
+) -> list[ModuleOutput]:
+    """Return the executable outputs of one parsed RuleSpec module.
+
+    A rule that is not a mapping, has a ``kind`` that is not a string or not
+    in ``KNOWN_RULE_KINDS``, or is executable but has a missing, non-string
+    or blank ``name`` is appended to ``skipped`` (module, index, reason), so
+    no rule leaves the report without a trace.
+    """
 
     prefix, path = legal_id_prefix_for_module(module)
+
+    def skip(index: int | None, reason: str, rule: Any = None) -> None:
+        if skipped is None:
+            return
+        name = rule.get("name") if isinstance(rule, dict) else None
+        skipped.append(
+            {
+                "module": module,
+                "index": index,
+                "name": name if isinstance(name, str) else repr(name),
+                "reason": reason,
+            }
+        )
+
     if not isinstance(payload, dict):
+        if payload is not None:
+            skip(None, "module root is not a mapping")
         return []
     rules = payload.get("rules")
+    if rules is None:
+        return []
     if not isinstance(rules, list):
+        skip(None, "rules is not a list")
         return []
     outputs: list[ModuleOutput] = []
-    for rule in rules:
+    for index, rule in enumerate(rules):
         if not isinstance(rule, dict):
+            skip(index, "rule is not a mapping")
             continue
-        kind = rule.get("kind")
-        if not isinstance(kind, str) or kind.strip() not in EXECUTABLE_RULE_KINDS:
+        kind = normalized_kind(rule.get("kind"))
+        if kind is None:
+            skip(index, f"kind is not a string: {rule.get('kind')!r}", rule)
             continue
-        kind = kind.strip()
+        if kind not in KNOWN_RULE_KINDS:
+            skip(index, f"unknown kind {kind!r}", rule)
+            continue
+        if kind not in EXECUTABLE_RULE_KINDS:
+            continue
         raw_name = rule.get("name")
-        if raw_name is None:
-            continue
         if not isinstance(raw_name, str):
-            raise OracleClassificationError(
-                f"Rule name is not a string in {module}: {raw_name!r}"
-            )
+            skip(index, f"name is not a string: {raw_name!r}", rule)
+            continue
         name = raw_name.strip()
         if not name:
+            skip(index, "name is blank", rule)
             continue
         dtype = rule.get("dtype")
         unit = rule.get("unit")
@@ -1163,6 +1338,116 @@ def _mapping_target(mapping: Any) -> str | None:
     )
 
 
+def registry_evidence(mapping: Any) -> dict[str, Any]:
+    """The registry fields a report reader needs to judge a registry-backed class."""
+
+    named = {
+        key: value
+        for key, value in (
+            ("variable", mapping.policyengine_variable),
+            ("parameter", mapping.policyengine_parameter),
+            ("expression", mapping.expression),
+        )
+        if value
+    }
+    return {
+        "entry_id": mapping.legal_id,
+        "mapping_type": mapping.mapping_type,
+        "named_target": named or None,
+        "candidate_priority": mapping.candidate_priority,
+        "program": mapping.program,
+        "rationale": mapping.rationale,
+    }
+
+
+def known_difference_signals(mapping: Any) -> list[str]:
+    """Why an exact ``not_comparable`` entry records a difference, not an absence.
+
+    Structured fields first: a named PolicyEngine parameter or variable
+    (``pe_target``) and a ``candidate_priority``. Then, as a secondary signal,
+    ``KNOWN_DIFFERENCE_WORDS`` in the rationale outside backticks
+    (``rationale:<word>``). An empty list means a plain "no counterpart".
+    """
+
+    signals: list[str] = []
+    if mapping.policyengine_parameter or mapping.policyengine_variable:
+        signals.append("pe_target")
+    if mapping.candidate_priority:
+        signals.append(f"candidate_priority:{mapping.candidate_priority}")
+    text = _BACKTICK_SPAN.sub(" ", str(mapping.rationale or ""))
+    words = sorted({match.lower() for match in _KNOWN_DIFFERENCE_RE.findall(text)})
+    signals.extend(f"rationale:{word}" for word in words)
+    return signals
+
+
+def target_problem(
+    output: ModuleOutput, mapping: Any, parameter_index: ParameterIndex | None
+) -> tuple[str | None, list[str]]:
+    """Check a comparable mapping's target against the bound PolicyEngine tree.
+
+    Returns (problem, checks). Checked: a ``comparison`` recorded in the
+    registry against the output dtype (the adapter classifier's dtype
+    guard); with a parameter tree, that a named parameter path exists and,
+    for ``parameter_value`` without a ``result_multiplier``, that its leaves'
+    unit class agrees with the output's; with a PolicyEngine source checkout
+    (sibling ``variables`` directory), that a named variable class exists.
+    Not checked: expressions, variable value types and entities, and
+    parameter keys chosen at run time.
+    """
+
+    from axiom_encode.oracles.policyengine.classifier import (
+        _DECISION_DTYPES,
+        _MONEY_DTYPES,
+        _RATE_DTYPES,
+    )
+
+    checks: list[str] = []
+    dtype = (output.dtype or "").strip()
+    comparison = (mapping.comparison or "").strip().lower()
+    allowed = {
+        "money": _MONEY_DTYPES,
+        "decision": _DECISION_DTYPES,
+        "boolean": _DECISION_DTYPES,
+        "rate": _RATE_DTYPES,
+    }.get(comparison)
+    if dtype and allowed is not None:
+        checks.append("comparison_dtype")
+        if dtype not in allowed:
+            return f"comparison {comparison!r} does not fit dtype {dtype!r}", checks
+    if parameter_index is None:
+        return None, checks
+    parameter = mapping.policyengine_parameter
+    if parameter:
+        checks.append("parameter_exists")
+        if parameter not in parameter_index.node_paths:
+            return f"parameter {parameter} not in the PolicyEngine tree", checks
+        out_class, _scale = output_unit_class(output)
+        if (
+            mapping.mapping_type == "parameter_value"
+            and mapping.result_multiplier is None
+            and out_class is not None
+        ):
+            leaf_classes = {
+                _leaf_unit_class(leaf)
+                for leaf in parameter_index.leaves
+                if leaf.path == parameter
+                or leaf.path.startswith((f"{parameter}.", f"{parameter}["))
+            } - {None}
+            checks.append("parameter_unit")
+            if leaf_classes and out_class not in leaf_classes:
+                return (
+                    f"unit class {out_class} does not fit parameter {parameter} "
+                    f"({', '.join(sorted(leaf_classes))})",
+                    checks,
+                )
+    variable = mapping.policyengine_variable
+    if variable and parameter_index.variable_names is not None:
+        checks.append("variable_exists")
+        if variable not in parameter_index.variable_names:
+            return f"variable {variable} not in the PolicyEngine variables", checks
+    return None, checks
+
+
 def classify_output(
     output: ModuleOutput,
     *,
@@ -1184,23 +1469,47 @@ def classify_output(
     country = output.jurisdiction.split("-", 1)[0]
     mapping, match = lookup_mapping(registry, output.legal_id, country)
     if mapping is not None and match in {"exact", "synthetic"}:
-        exact_detail: dict[str, Any] = {"match": match}
+        exact_detail: dict[str, Any] = {"match": match, **registry_evidence(mapping)}
         if mapping.match_type == "prefix":
             exact_detail["entry"] = "prefix"
-        if mapping.comparable:
+        if mapping.mapping_type == "not_comparable":
+            if match == "synthetic":
+                oracle_class = "not_comparable:synthetic_mapping"
+            else:
+                signals = known_difference_signals(mapping)
+                if signals:
+                    exact_detail["known_difference_signals"] = signals
+                oracle_class = (
+                    "not_comparable:known_difference"
+                    if signals
+                    else "not_comparable:registry_declared"
+                )
+            return OutputClass(**base, oracle_class=oracle_class, detail=exact_detail)
+        if not mapping.comparable:
             return OutputClass(
                 **base,
-                oracle_class=f"comparable:{mapping.mapping_type}",
+                oracle_class="registry_problem",
+                detail={
+                    **exact_detail,
+                    "problem": (
+                        f"mapping_type {mapping.mapping_type} names no "
+                        "PolicyEngine target"
+                    ),
+                },
+            )
+        problem, checks = target_problem(output, mapping, parameter_index)
+        exact_detail["target_checks"] = checks
+        if problem is not None:
+            return OutputClass(
+                **base,
+                oracle_class="registry_problem",
                 target=_mapping_target(mapping),
-                detail=exact_detail,
+                detail={**exact_detail, "problem": problem},
             )
         return OutputClass(
             **base,
-            oracle_class=(
-                "not_comparable:registry_declared"
-                if match == "exact"
-                else "not_comparable:synthetic_mapping"
-            ),
+            oracle_class=f"comparable:{mapping.mapping_type}",
+            target=_mapping_target(mapping),
             detail=exact_detail,
         )
 
@@ -1248,6 +1557,7 @@ def classify_output(
         scope = prefix_scope(mapping.legal_id)
         prefix_detail = {
             **detail,
+            **registry_evidence(mapping),
             "match": "prefix",
             "prefix": mapping.legal_id,
             "prefix_scope": scope,
@@ -1342,9 +1652,17 @@ def classify_modules(
     )
     rule_index = rule_index if rule_index is not None else _default_rule_index()
     per_module: list[tuple[str, list[ModuleOutput]]] = []
+    refused: list[dict[str, str]] = []
+    skipped: list[dict[str, Any]] = []
     for module in sorted(modules):
-        payload = load_rulespec_yaml(modules[module], module)
-        outputs = module_outputs(module, payload)
+        try:
+            payload = load_rulespec_yaml(modules[module], module)
+            module_skipped: list[dict[str, Any]] = []
+            outputs = module_outputs(module, payload, module_skipped)
+        except OracleClassificationError as exc:
+            refused.append({"module": module, "reason": str(exc)})
+            continue
+        skipped.extend(module_skipped)
         if only_legal_ids is not None:
             outputs = [out for out in outputs if out.legal_id in only_legal_ids]
         per_module.append((module, outputs))
@@ -1392,6 +1710,9 @@ def classify_modules(
         found = {row.legal_id for row in rows}
         missing = sorted(only_legal_ids - found)
     decided = sum(row.decided for row in rows)
+    known = [
+        row for row in rows if row.oracle_class == "not_comparable:known_difference"
+    ]
     return {
         "schema": SCHEMA,
         "report_only": True,
@@ -1414,10 +1735,36 @@ def classify_modules(
         "decided_count": decided,
         "undecided_count": len(rows) - decided,
         "classes": _ordered(counts),
+        "known_differences": {
+            "by_program": _top(
+                Counter(str(row.detail.get("program") or "unknown") for row in known)
+            ),
+            "by_jurisdiction": _top(
+                Counter(row.legal_id.split(":", 1)[0] for row in known)
+            ),
+            "by_signal": _top(
+                Counter(
+                    signal.split(":", 1)[0]
+                    if signal.startswith("rationale:")
+                    else signal
+                    for row in known
+                    for signal in row.detail.get("known_difference_signals", ())
+                )
+            ),
+        },
+        "refused_modules": refused,
+        "skipped_rules": skipped,
         "undecided_hints": {name: int(hints.get(name, 0)) for name in HINTS},
         "legal_ids_not_found": missing,
         "modules": module_rows,
         "items": items,
+    }
+
+
+def _top(counts: Counter[str]) -> dict[str, int]:
+    return {
+        name: int(count)
+        for name, count in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
     }
 
 
@@ -1533,6 +1880,18 @@ def format_report(report: Mapping[str, Any]) -> str:
             lines.append(f"  (hint on undecided) {name}: {count}")
     if report["legal_ids_not_found"]:
         lines.append(f"Legal IDs not found: {len(report['legal_ids_not_found'])}")
+    if report["skipped_rules"]:
+        lines.append(
+            f"Rules skipped (not classified; see skipped_rules): "
+            f"{len(report['skipped_rules'])}"
+        )
+    if report["refused_modules"]:
+        lines.append(
+            f"REFUSED modules (not classified; exit status 1): "
+            f"{len(report['refused_modules'])}"
+        )
+        for entry in report["refused_modules"]:
+            lines.append(f"  {entry['module']}: {entry['reason']}")
     proposals = [
         item for item in report["items"] if item["class"].startswith("proposed:")
     ]
@@ -1621,6 +1980,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             pending_legal_ids=load_pending_legal_ids(root, args.rev),
             only_legal_ids=only,
         )
+        if len(modules) == 1 and report["refused_modules"]:
+            raise OracleClassificationError(report["refused_modules"][0]["reason"])
     except (OracleClassificationError, OSError, UnicodeDecodeError) as exc:
         print(json.dumps({"schema": SCHEMA, "error": str(exc)}), file=sys.stderr)
         return 2
@@ -1639,7 +2000,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stdout.write(serialize_report(report).decode("utf-8"))
     else:
         print(format_report(report))
-    return 0
+    return 1 if report["refused_modules"] else 0
 
 
 if __name__ == "__main__":

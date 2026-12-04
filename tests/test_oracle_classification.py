@@ -602,6 +602,8 @@ def test_undecided_class_list_and_decision_rule() -> None:
         "unclassified",
         "proposed:parameter_value",
         "proposed:direct_variable",
+        "not_comparable:known_difference",
+        "registry_problem",
         "not_comparable:synthetic_mapping",
         "not_comparable:blanket_prefix",
         "not_comparable:jurisdiction_blanket_prefix",
@@ -679,7 +681,9 @@ def test_a_prefix_entry_naming_exactly_the_output_is_a_decision() -> None:
     payload = _module(_derived("nv_tanf"), _derived("nv_tanf_amount"))
     rows = _classify("us-nv/policies/dwss/a-600/page-38.yaml", payload, None, registry)
     assert rows["nv_tanf"]["class"] == "not_comparable:registry_declared"
-    assert rows["nv_tanf"]["detail"] == {"match": "exact", "entry": "prefix"}
+    assert rows["nv_tanf"]["detail"]["match"] == "exact"
+    assert rows["nv_tanf"]["detail"]["entry"] == "prefix"
+    assert rows["nv_tanf"]["detail"]["entry_id"] == legal_id
     assert rows["nv_tanf"]["decided"] is True
     # The same text covers a longer rule name only as a rule-name blanket.
     assert rows["nv_tanf_amount"]["class"] == "not_comparable:blanket_prefix"
@@ -788,11 +792,12 @@ def test_synthetic_mappings_are_not_registry_declared() -> None:
     rows = _classify(module, payload, None)
     available = rows["ca_separate_chip_child_eligibility_available"]
     assert available["class"] == "not_comparable:synthetic_mapping"
-    assert available["detail"] == {"match": "synthetic"}
+    assert available["detail"]["match"] == "synthetic"
+    assert available["detail"]["named_target"] == {"variable": "is_chip_eligible_child"}
     assert available["decided"] is False
     child = rows["is_chip_eligible_child"]
     assert child["class"] == "comparable:direct_variable"
-    assert child["detail"] == {"match": "synthetic"}
+    assert child["detail"]["match"] == "synthetic"
     assert child["decided"] is False
 
 
@@ -1020,8 +1025,10 @@ def test_module_decoding_refuses_duplicates_and_reads_names_as_text() -> None:
         b"  dtype: Money\n  versions:\n  - effective_from: '2026-01-01'\n"
         b"    formula: '100'\n"
     )
-    with pytest.raises(oc.OracleClassificationError, match="duplicate key"):
-        oc.classify_modules({DC: duplicate}, registry=EMPTY, rule_index={})
+    refused = oc.classify_modules({DC: duplicate}, registry=EMPTY, rule_index={})
+    assert refused["items"] == []
+    assert refused["refused_modules"][0]["module"] == DC
+    assert "duplicate key" in refused["refused_modules"][0]["reason"]
     text = (
         b"rules:\n- name: yes\n  kind: derived\n  dtype: Money\n"
         b"- name: octal_amount\n  kind: parameter\n  dtype: Money\n  versions:\n"
@@ -1031,12 +1038,20 @@ def test_module_decoding_refuses_duplicates_and_reads_names_as_text() -> None:
     assert [item["rule_name"] for item in report["items"]] == ["yes", "octal_amount"]
     outputs = oc.module_outputs(DC, oc.load_rulespec_yaml(text, DC))
     assert oc.constant_versions(outputs[1].rule) == (("2026-01-01", 10.0),)
-    with pytest.raises(oc.OracleClassificationError, match="not a string"):
-        oc.classify_modules(
-            {DC: b"rules:\n- name: true\n  kind: derived\n"},
-            registry=EMPTY,
-            rule_index={},
-        )
+    named = oc.classify_modules(
+        {DC: b"rules:\n- name: true\n  kind: derived\n"},
+        registry=EMPTY,
+        rule_index={},
+    )
+    assert named["items"] == []
+    assert named["skipped_rules"] == [
+        {
+            "module": DC,
+            "index": 0,
+            "name": "True",
+            "reason": "name is not a string: True",
+        }
+    ]
 
 
 def test_cli_refuses_a_revision_that_looks_like_an_option(
@@ -1087,3 +1102,314 @@ def test_output_inside_the_checkout_is_refused(tmp_path: Path, capsys) -> None:
         assert not target.exists()
     missing = tmp_path.parent / "no-such-dir" / "r.json"
     assert oc.main(["--root", str(tmp_path), "--output", str(missing), DC]) == 2
+
+
+# --------------------------------------------------------------------------
+# Review r2: known differences, registry problems, skipped rules, refusals
+# --------------------------------------------------------------------------
+
+
+def _declared(name: str, **extra: object) -> PolicyEngineMapping:
+    return PolicyEngineMapping(
+        legal_id=f"us-dc:statutes/4/4-261/04#{name}",
+        country="us",
+        mapping_type=str(extra.pop("mapping_type", "not_comparable")),
+        **extra,
+    )
+
+
+def test_known_differences_are_undecided_and_show_their_evidence() -> None:
+    registry = _registry(
+        SENTINEL,
+        _declared(
+            "absent",
+            rationale="Source-specific intermediate output grounded against "
+            "`benefits are pending until the hearing`.",
+        ),
+        _declared(
+            "named_parameter",
+            policyengine_parameter="gov.usda.snap.x",
+            program="snap",
+            rationale="Axiom stores the limit before the disregard.",
+        ),
+        _declared("named_variable", policyengine_variable="dc_snap"),
+        _declared("priority", candidate_priority="P4"),
+        _declared("wording", rationale="PE differs; pending upstream fix."),
+        _declared(
+            "review_r2_b",
+            policyengine_parameter="gov.usda.snap.x",
+            candidate_priority="P1",
+            rationale="PE differs; pending upstream fix",
+            program="snap",
+        ),
+    )
+    payload = _module(
+        *(
+            _derived(name)
+            for name in (
+                "absent",
+                "named_parameter",
+                "named_variable",
+                "priority",
+                "wording",
+                "review_r2_b",
+            )
+        )
+    )
+    report = oc.classify_modules({DC: payload}, registry=registry, rule_index={})
+    rows = {item["rule_name"]: item for item in report["items"]}
+    absent = rows["absent"]
+    assert absent["class"] == "not_comparable:registry_declared"
+    assert absent["decided"] is True
+    assert absent["detail"]["entry_id"] == "us-dc:statutes/4/4-261/04#absent"
+    assert absent["detail"]["named_target"] is None
+    assert absent["detail"]["candidate_priority"] is None
+    assert absent["detail"]["rationale"].startswith("Source-specific")
+    assert "known_difference_signals" not in absent["detail"]
+    expected = {
+        "named_parameter": ["pe_target"],
+        "named_variable": ["pe_target"],
+        "priority": ["candidate_priority:P4"],
+        "wording": ["rationale:differs", "rationale:pending", "rationale:upstream"],
+        "review_r2_b": [
+            "pe_target",
+            "candidate_priority:P1",
+            "rationale:differs",
+            "rationale:pending",
+            "rationale:upstream",
+        ],
+    }
+    for name, signals in expected.items():
+        row = rows[name]
+        assert row["class"] == "not_comparable:known_difference", name
+        assert row["class"] in oc.UNDECIDED_CLASSES
+        assert row["decided"] is False
+        assert row["detail"]["known_difference_signals"] == signals
+    assert rows["named_parameter"]["detail"]["named_target"] == {
+        "parameter": "gov.usda.snap.x"
+    }
+    assert rows["review_r2_b"]["detail"]["candidate_priority"] == "P1"
+    assert report["decided_count"] == 1
+    assert report["known_differences"]["by_program"] == {"snap": 2, "unknown": 3}
+    assert report["known_differences"]["by_jurisdiction"] == {"us-dc": 5}
+    assert report["known_differences"]["by_signal"]["pe_target"] == 3
+
+
+def test_prefix_classes_carry_the_entry_evidence() -> None:
+    registry = _registry(
+        SENTINEL,
+        _prefix("us-dc:statutes/", rationale="DC statutes are not modelled."),
+    )
+    row = _classify(DC, _module(_derived("x")), None, registry)["x"]
+    assert row["class"] == "not_comparable:blanket_prefix"
+    assert row["detail"]["entry_id"] == "us-dc:statutes/"
+    assert row["detail"]["rationale"] == "DC statutes are not modelled."
+
+
+@pytest.mark.parametrize("mapping_type", ["derived_expression", "many_to_one"])
+def test_a_comparable_type_without_a_target_is_a_problem(mapping_type: str) -> None:
+    registry = _registry(SENTINEL, _declared("x", mapping_type=mapping_type))
+    row = _classify(DC, _module(_derived("x")), None, registry)["x"]
+    assert row["class"] == "registry_problem"
+    assert row["class"] in oc.UNDECIDED_CLASSES
+    assert row["decided"] is False
+    assert "names no PolicyEngine target" in row["detail"]["problem"]
+
+
+def test_kinds_are_normalised_and_skipped_rules_are_listed() -> None:
+    text = (
+        b"rules:\n"
+        b"- name: upper\n  kind: Derived\n  dtype: Money\n"
+        b"- name: spaced\n  kind: ' PARAMETER '\n  dtype: Money\n"
+        b"- name: listed\n  kind: [derived]\n"
+        b"- name: mystery\n  kind: mystery\n"
+        b"- name: ' '\n  kind: derived\n"
+        b"- kind: derived\n"
+        b"- name: relation\n  kind: source_relation\n"
+        b"- just text\n"
+    )
+    report = oc.classify_modules({DC: text}, registry=EMPTY, rule_index={})
+    assert [(i["rule_name"], i["kind"]) for i in report["items"]] == [
+        ("upper", "derived"),
+        ("spaced", "parameter"),
+    ]
+    assert [(s["index"], s["reason"]) for s in report["skipped_rules"]] == [
+        (2, "kind is not a string: ['derived']"),
+        (3, "unknown kind 'mystery'"),
+        (4, "name is blank"),
+        (5, "name is not a string: None"),
+        (7, "rule is not a mapping"),
+    ]
+    assert all(s["module"] == DC for s in report["skipped_rules"])
+    bad_rules = oc.classify_modules(
+        {DC: b"rules: {a: 1}\n"}, registry=EMPTY, rule_index={}
+    )
+    assert bad_rules["skipped_rules"][0]["reason"] == "rules is not a list"
+
+
+def _value_mapping(name: str, parameter: str, **extra: object) -> PolicyEngineMapping:
+    return _declared(
+        name,
+        mapping_type="parameter_value",
+        policyengine_parameter=parameter,
+        **extra,
+    )
+
+
+def test_comparable_targets_are_checked_against_the_bound_tree(
+    pe_tree: Path,
+) -> None:
+    variables = pe_tree.parent / "variables"
+    variables.mkdir()
+    (variables / "dc_snap.py").write_text("class dc_snap(Variable):\n    pass\n")
+    index = oc.load_parameter_index(pe_tree)
+    assert index.variable_names == frozenset({"dc_snap"})
+    registry = _registry(
+        SENTINEL,
+        _value_mapping("ok", "gov.states.dc.dhs.snap.min_allotment.amount"),
+        _value_mapping("bracket", "gov.states.me.tax.rates[1].threshold"),
+        _value_mapping("missing", "gov.states.dc.nothing.here"),
+        # Review r2 R2-D: a Money output mapped to a rate parameter.
+        _value_mapping("wrong_unit", "gov.states.dc.tax.credit.rate"),
+        _value_mapping(
+            "scaled", "gov.states.dc.tax.credit.rate", result_multiplier=100.0
+        ),
+        _declared(
+            "variable_ok",
+            mapping_type="direct_variable",
+            policyengine_variable="dc_snap",
+            comparison="money",
+        ),
+        _declared(
+            "variable_missing",
+            mapping_type="direct_variable",
+            policyengine_variable="dc_snap_virtual",
+        ),
+        _declared(
+            "wrong_dtype",
+            mapping_type="direct_variable",
+            policyengine_variable="dc_snap",
+            comparison="money",
+        ),
+    )
+    payload = _module(
+        *(
+            _param(name, [("2015-01-01", 30)], dtype="Money")
+            for name in ("ok", "bracket", "missing", "wrong_unit", "scaled")
+        ),
+        _derived("variable_ok"),
+        _derived("variable_missing"),
+        _derived("wrong_dtype", dtype="Boolean"),
+    )
+    rows = _classify(DC, payload, index, registry)
+    for name in ("ok", "bracket", "scaled", "variable_ok"):
+        assert rows[name]["class"].startswith("comparable:"), name
+        assert rows[name]["decided"] is True
+    assert rows["ok"]["detail"]["target_checks"] == [
+        "parameter_exists",
+        "parameter_unit",
+    ]
+    assert rows["variable_ok"]["detail"]["target_checks"] == [
+        "comparison_dtype",
+        "variable_exists",
+    ]
+    problems = {
+        "missing": "not in the PolicyEngine tree",
+        "wrong_unit": "unit class money does not fit",
+        "variable_missing": "not in the PolicyEngine variables",
+        "wrong_dtype": "does not fit dtype 'Boolean'",
+    }
+    for name, text in problems.items():
+        assert rows[name]["class"] == "registry_problem", name
+        assert rows[name]["decided"] is False
+        assert text in rows[name]["detail"]["problem"]
+    # Without a tree only the registry's own comparison field is checked.
+    unbound = _classify(DC, payload, None, registry)
+    assert unbound["missing"]["class"] == "comparable:parameter_value"
+    assert unbound["missing"]["detail"]["target_checks"] == []
+    assert unbound["wrong_dtype"]["class"] == "registry_problem"
+
+
+def test_without_a_variables_directory_variables_are_not_checked(index) -> None:
+    assert index.variable_names is None
+    registry = _registry(
+        SENTINEL,
+        _declared(
+            "v", mapping_type="direct_variable", policyengine_variable="anything"
+        ),
+    )
+    row = _classify(DC, _module(_derived("v")), index, registry)["v"]
+    assert row["class"] == "comparable:direct_variable"
+    assert row["detail"]["target_checks"] == []
+
+
+def test_exact_and_family_prefix_entries_of_the_packaged_registry() -> None:
+    binding = oc.load_registry_binding()
+    rule_level = [
+        mapping.legal_id
+        for mapping in binding.registry.prefix_mappings
+        if "#" in mapping.legal_id and not mapping.legal_id.endswith("#")
+    ]
+    assert len(rule_level) == 15
+    for entry in rule_level:
+        mapping, match = oc.lookup_mapping(binding.registry, entry, "us")
+        assert mapping is not None
+        if entry.endswith("_"):
+            # A rule-name family stem names no output itself.
+            continue
+        assert (mapping.legal_id, match) == (entry, "exact")
+        sibling, sibling_match = oc.lookup_mapping(
+            binding.registry, entry + "_sibling", "us"
+        )
+        assert (sibling.legal_id, sibling_match) == (entry, "prefix")
+
+
+def test_one_refused_module_does_not_stop_a_tree_report(tmp_path: Path, capsys) -> None:
+    good = "us-dc/statutes/1.yaml"
+    bad = "us-dc/statutes/2.yaml"
+    for module, text in (
+        (good, _module(_derived("x"))),
+        (bad, b"rules:\n- name: a\n  name: b\n  kind: derived\n"),
+    ):
+        (tmp_path / module).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / module).write_bytes(text)
+    assert oc.main(["--root", str(tmp_path), "--json", good, bad]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert [item["module"] for item in report["items"]] == [good]
+    assert report["refused_modules"][0]["module"] == bad
+    assert "duplicate key" in report["refused_modules"][0]["reason"]
+    assert oc.main(["--root", str(tmp_path), good, bad]) == 1
+    assert "REFUSED modules" in capsys.readouterr().out
+    assert oc.main(["--root", str(tmp_path), bad]) == 2
+    assert "duplicate key" in json.loads(capsys.readouterr().err)["error"]
+
+
+def test_bracket_fields_wrapped_in_values_are_indexed(tmp_path: Path) -> None:
+    root = tmp_path / "parameters"
+    _write(
+        root,
+        "gov/irs/credits/eitc/max.yaml",
+        {
+            "metadata": {"threshold_unit": "child", "amount_unit": "currency-USD"},
+            "brackets": [
+                {
+                    "threshold": {"0000-01-01": 0},
+                    "amount": {
+                        "values": {"2026-01-01": 664},
+                        "metadata": {"uprating": {"parameter": "gov.irs.uprating"}},
+                    },
+                }
+            ],
+        },
+    )
+    index = oc.load_parameter_index(root)
+    leaves = {leaf.path: leaf for leaf in index.leaves}
+    amount = leaves["gov.irs.credits.eitc.max[0].amount"]
+    assert amount.unit == "currency-usd"
+    assert amount.uprated is True
+    assert amount.values == (("2026-01-01", 664.0),)
+    assert {
+        "gov.irs.credits.eitc.max.thresholds",
+        "gov.irs.credits.eitc.max.amounts",
+        "gov.irs.credits.eitc.max[0].amount",
+    } <= index.node_paths
