@@ -15550,6 +15550,212 @@ class TestCmdEncode:
         generate.assert_called_once()
         assert generate.call_args.kwargs["target_relative_output"] == Path(relative)
 
+    # A replacement trial (--replace-rulespec-path --replacement-trial, no
+    # --apply). The existing module lives at a path that is not the encoder's
+    # default target for the citation, and another module reads one name.
+    _TRIAL_CITATION = "us/guidance/agency/fy2026-table/page-1"
+    _TRIAL_TARGET = "policies/agency/fy-2026-table/maximum-amounts.yaml"
+
+    def _make_trial_args(self, tmp_path, **overrides):
+        args = self._make_args(
+            tmp_path,
+            citation=self._TRIAL_CITATION,
+            replace_rulespec_path=Path("us") / self._TRIAL_TARGET,
+            sync=False,
+            **overrides,
+        )
+        args.replacement_trial = True
+        for attribute in (
+            "legacy_dependent_rulespec_path",
+            "legacy_exact_dependent_rulespec_path",
+            "legacy_retained_successor_rulespec_path",
+            "required_import_rulespec_path",
+        ):
+            setattr(args, attribute, [])
+        args.require_review = False
+        args.axiom_compose_path = None
+        args.rulespec_dependency_root = []
+        args.require_complete_source_unit = False
+        content_root = args.policy_repo_path / "us"
+        target = content_root / self._TRIAL_TARGET
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            "format: rulespec/v1\n"
+            "module:\n"
+            "  source_verification:\n"
+            f"    corpus_citation_path: {self._TRIAL_CITATION}\n"
+            "rules:\n"
+            "  - name: synthetic_maximum_amount\n"
+            "    kind: parameter\n"
+            "    dtype: Money\n"
+            "    versions:\n"
+            "      - effective_from: '2025-10-01'\n"
+            "        formula: '5'\n"
+        )
+        reader = content_root / "regulations" / "agency" / "reader.yaml"
+        reader.parent.mkdir(parents=True, exist_ok=True)
+        reader.write_text(
+            "format: rulespec/v1\n"
+            "imports:\n"
+            "  - us:policies/agency/fy-2026-table/maximum-amounts"
+            "#synthetic_maximum_amount\n"
+            "rules:\n"
+            "  - name: synthetic_reader_total\n"
+            "    kind: derived\n"
+            "    entity: Household\n"
+            "    dtype: Money\n"
+            "    period: Month\n"
+            "    versions:\n"
+            "      - effective_from: '2025-10-01'\n"
+            "        formula: synthetic_maximum_amount + 1\n"
+        )
+        return args
+
+    @staticmethod
+    def _tree_digest(root: Path) -> str:
+        digest = hashlib.sha256()
+        for path in sorted(root.rglob("*")):
+            relative = path.relative_to(root).as_posix()
+            if path.is_symlink():
+                digest.update(f"L {relative} {os.readlink(path)}\n".encode())
+            elif path.is_dir():
+                digest.update(f"D {relative}\n".encode())
+            else:
+                digest.update(f"F {relative} ".encode())
+                digest.update(hashlib.sha256(path.read_bytes()).digest())
+        return digest.hexdigest()
+
+    def test_encode_replacement_trial_builds_the_importer_interface_without_apply(
+        self, tmp_path
+    ):
+        from axiom_encode.harness.evals import (
+            parse_runner_spec,
+            prepare_eval_workspace,
+        )
+        from axiom_encode.replacement_trial import (
+            REPLACEMENT_TRIAL_MARKER_FILE,
+            REPLACEMENT_TRIAL_STATUS,
+        )
+
+        args = self._make_trial_args(tmp_path)
+        checkout = args.policy_repo_path
+        before = self._tree_digest(checkout)
+        workspaces = []
+
+        def generate(**kwargs):
+            # The real workspace builder, with the arguments the encode passed.
+            workspaces.append(
+                prepare_eval_workspace(
+                    citation=kwargs["citations"][0],
+                    runner=parse_runner_spec(kwargs["runner_specs"][0]),
+                    output_root=Path(kwargs["output_root"]),
+                    source_text="Synthetic table text.",
+                    axiom_rules_path=kwargs["policy_path"],
+                    mode=kwargs["mode"],
+                    extra_context_paths=kwargs["extra_context_paths"],
+                    target_relative_output=kwargs["target_relative_output"],
+                )
+            )
+            result = self._make_eval_result(True)
+            result.citation = self._TRIAL_CITATION
+            return [result]
+
+        with (
+            patch("axiom_encode.cli.run_model_eval", side_effect=generate) as run,
+            patch("axiom_encode.cli._isolated_apply_manifest_signer") as signer,
+            patch("axiom_encode.cli._recover_apply_transaction") as recover,
+            patch.dict(
+                os.environ,
+                {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
+                clear=True,
+            ),
+        ):
+            with pytest.raises(SystemExit) as exc_info:
+                cmd_encode(args)
+
+        assert exc_info.value.code == 0
+        kwargs = run.call_args.kwargs
+        from axiom_encode.cli import _resolve_eval_output_path
+
+        # Not the path the encoder would choose for this citation by itself.
+        assert _resolve_eval_output_path(self._TRIAL_CITATION) != Path(
+            self._TRIAL_TARGET
+        )
+        assert kwargs["target_relative_output"] == Path(self._TRIAL_TARGET)
+        assert kwargs["replacement_overlay_scope"] is True
+        assert checkout / "us" / self._TRIAL_TARGET in kwargs["extra_context_paths"]
+        (workspace,) = workspaces
+        interface = workspace.root / "importer-interface.txt"
+        assert interface.is_file()
+        assert "`synthetic_maximum_amount`" in interface.read_text()
+        # Nothing under the RuleSpec checkout changed.
+        assert self._tree_digest(checkout) == before
+        # Everything the run wrote is under its output directory or database.
+        assert (Path(args.output) / REPLACEMENT_TRIAL_MARKER_FILE).is_file()
+        assert (
+            Path(workspace.root).resolve().is_relative_to(Path(args.output).resolve())
+        )
+        # No signing input: the apply signer is never opened, no apply
+        # transaction is touched, and no applied-encoding manifest exists.
+        signer.assert_not_called()
+        recover.assert_not_called()
+        for root in (Path(args.output), checkout):
+            assert not list(root.rglob("encoding-manifests"))
+            assert not any(
+                b"axiom-encode/applied-rulespec/" in path.read_bytes()
+                for path in root.rglob("*")
+                if path.is_file()
+            )
+        run_row = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        assert run_row.outcome["status"] == REPLACEMENT_TRIAL_STATUS
+        assert run_row.outcome["final_success"] is False
+        assert run_row.outcome["apply_requested"] is False
+        assert run_row.outcome["apply_success"] is None
+        assert run_row.outcome["applied_files"] == []
+        assert run_row.outcome["replacement_trial"]["applies"] is False
+
+    def test_encode_replacement_trial_refuses_apply_before_any_model_call(
+        self, tmp_path
+    ):
+        args = self._make_trial_args(tmp_path, apply=True)
+        before = self._tree_digest(args.policy_repo_path)
+
+        with patch("axiom_encode.cli.run_model_eval") as generate:
+            with pytest.raises(ValueError, match="cannot be used with --apply"):
+                cmd_encode(args)
+
+        generate.assert_not_called()
+        assert self._tree_digest(args.policy_repo_path) == before
+
+    def test_encode_replace_without_apply_or_trial_still_refuses(self, tmp_path):
+        args = self._make_trial_args(tmp_path)
+        args.replacement_trial = False
+
+        with (
+            patch("axiom_encode.cli.run_model_eval") as generate,
+            patch.dict(
+                os.environ,
+                {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
+                clear=True,
+            ),
+        ):
+            with pytest.raises(
+                ValueError, match=r"^encode --replace-rulespec-path requires --apply$"
+            ):
+                cmd_encode(args)
+
+        generate.assert_not_called()
+
+    def test_encode_help_lists_the_replacement_trial_flag(self, capsys):
+        with (
+            patch("sys.argv", ["axiom_encode", "encode", "--help"]),
+            pytest.raises(SystemExit),
+        ):
+            main()
+        help_text = " ".join(capsys.readouterr().out.split())
+        assert "--replacement-trial" in help_text
+        assert "nothing is written to the RuleSpec checkout" in help_text
+
     def test_encode_federal_register_target_with_explicit_output_proceeds(
         self, tmp_path
     ):
