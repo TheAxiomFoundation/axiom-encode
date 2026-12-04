@@ -9,6 +9,9 @@ apply.
 from __future__ import annotations
 
 import json
+import os
+import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -20,6 +23,12 @@ from axiom_encode.cli import (
     _load_initial_validation_retry_candidate,
     _resolve_encode_replacement_target,
 )
+
+
+@pytest.fixture(autouse=True)
+def _run_log_env(monkeypatch):
+    # The trial sets the run-log directory for its process; restore it.
+    monkeypatch.delenv("AXIOM_ENCODE_RUN_LOG_DIR", raising=False)
 
 
 def _args(tmp_path: Path, **overrides) -> SimpleNamespace:
@@ -68,9 +77,20 @@ def test_a_magicmock_attribute_is_not_a_trial():
     assert trial.is_replacement_trial(MagicMock()) is False
 
 
+def test_valid_trial_check_writes_nothing(tmp_path):
+    args = _args(tmp_path)
+    trial.check_replacement_trial_request(args)
+    assert not (tmp_path / "out").exists()
+    assert not (tmp_path / "encodings.db").exists()
+    assert os.environ["AXIOM_ENCODE_RUN_LOG_DIR"] == str(
+        Path(os.path.realpath(tmp_path)) / "out" / "run-logs"
+    )
+
+
 def test_valid_trial_writes_the_marker_in_the_output_root(tmp_path):
     args = _args(tmp_path)
     trial.check_replacement_trial_request(args)
+    trial.write_replacement_trial_marker(args)
 
     marker = json.loads(
         (tmp_path / "out" / trial.REPLACEMENT_TRIAL_MARKER_FILE).read_text()
@@ -150,7 +170,7 @@ def test_trial_refuses_a_checkout_inside_the_output(tmp_path):
 def test_trial_refuses_a_database_inside_the_checkout(tmp_path):
     args = _args(tmp_path)
     args.db = args.policy_repo_path / "encodings.db"
-    with pytest.raises(ValueError, match="--db file outside"):
+    with pytest.raises(ValueError, match="--db file inside"):
         trial.check_replacement_trial_request(args)
     assert not (tmp_path / "out").exists()
 
@@ -200,6 +220,7 @@ def _write_candidate(root: Path) -> tuple[bytes, bytes]:
 def test_a_trial_output_cannot_seed_an_apply(tmp_path):
     args = _args(tmp_path)
     trial.check_replacement_trial_request(args)
+    trial.write_replacement_trial_marker(args)
     # The candidate lies below the marker, as under <output>/<runner>/.
     seed_root = tmp_path / "out" / "codex-test-model"
     rulespec, tests = _write_candidate(seed_root)
@@ -309,6 +330,7 @@ def test_trial_refuses_a_non_empty_output(tmp_path):
 def test_a_symlinked_alias_of_a_trial_output_cannot_seed_an_apply(tmp_path):
     args = _args(tmp_path)
     trial.check_replacement_trial_request(args)
+    trial.write_replacement_trial_marker(args)
     seed_root = tmp_path / "out" / "codex-test-model"
     rulespec, tests = _write_candidate(seed_root)
     alias_parent = tmp_path / "elsewhere"
@@ -319,3 +341,218 @@ def test_a_symlinked_alias_of_a_trial_output_cannot_seed_an_apply(tmp_path):
         _load_initial_validation_retry_candidate(
             _repair_args(alias_parent / "alias", rulespec, tests)
         )
+
+
+# -- path resolution (one resolution, used by guard and writers) --------------
+
+
+def test_symlink_then_dotdot_into_the_checkout_is_refused(tmp_path):
+    # link -> <checkout>/child, so link/../trial is <checkout>/trial on disk,
+    # although the lexical normalization says <tmp>/scratch/trial.
+    args = _args(tmp_path)
+    child = args.policy_repo_path / "child"
+    child.mkdir()
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    (scratch / "link").symlink_to(child)
+    args.output = Path(f"{scratch}/link/../trial")
+
+    with pytest.raises(ValueError, match="--output directory outside"):
+        trial.check_replacement_trial_request(args)
+    assert not (args.policy_repo_path / "trial").exists()
+
+
+def test_paths_are_replaced_by_their_resolved_form(tmp_path):
+    # On macOS /var is a symlink to /private/var: the guard and the writers
+    # must see the same /private/... path. A symlinked alias stands in for it
+    # on other systems.
+    real = tmp_path / "real"
+    real.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(real)
+    args = _args(alias)
+    args.output = alias / "out"
+
+    trial.check_replacement_trial_request(args)
+
+    resolved_real = Path(os.path.realpath(real))
+    assert args.policy_repo_path == resolved_real / "rulespec-us"
+    assert args.output == resolved_real / "out"
+    assert args.db == resolved_real / "encodings.db"
+    trial.write_replacement_trial_marker(args)
+    assert (real / "out" / trial.REPLACEMENT_TRIAL_MARKER_FILE).is_file()
+
+
+def test_var_and_private_var_are_one_path(tmp_path):
+    if not Path("/var").is_symlink():
+        pytest.skip("needs the macOS /var -> /private/var symlink")
+    lexical_var = Path("/var") / Path(os.path.realpath(tmp_path)).relative_to(
+        "/private/var"
+    )
+    args = _args(tmp_path)
+    args.policy_repo_path = lexical_var / "rulespec-us"
+    args.output = Path(os.path.realpath(tmp_path)) / "rulespec-us" / "out"
+
+    with pytest.raises(ValueError, match="--output directory outside"):
+        trial.check_replacement_trial_request(args)
+
+
+def test_a_quoted_home_checkout_path_is_expanded(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    args = _args(tmp_path)
+    args.policy_repo_path = "~/rulespec-us"
+    args.output = tmp_path / "rulespec-us" / "out"
+
+    with pytest.raises(ValueError, match="--output directory outside"):
+        trial.check_replacement_trial_request(args)
+    assert not (tmp_path / "rulespec-us" / "out").exists()
+
+
+# -- auxiliary write destinations ---------------------------------------------
+
+
+def test_a_run_log_directory_inside_the_checkout_is_refused(tmp_path, monkeypatch):
+    args = _args(tmp_path)
+    monkeypatch.setenv(
+        "AXIOM_ENCODE_RUN_LOG_DIR", str(args.policy_repo_path / ".axiom" / "logs")
+    )
+    with pytest.raises(ValueError, match="AXIOM_ENCODE_RUN_LOG_DIR inside"):
+        trial.check_replacement_trial_request(args)
+
+
+def test_run_logs_go_under_the_output_also_from_inside_the_checkout(
+    tmp_path, monkeypatch
+):
+    from axiom_encode.run_log import run_log_dir
+
+    args = _args(tmp_path)
+    monkeypatch.chdir(args.policy_repo_path)
+    trial.check_replacement_trial_request(args)
+    assert run_log_dir(None) == args.output / "run-logs"
+
+
+def test_a_temporary_directory_inside_the_checkout_is_refused(tmp_path, monkeypatch):
+    args = _args(tmp_path)
+    monkeypatch.setenv("TMPDIR", str(args.policy_repo_path / "tmp"))
+    with pytest.raises(ValueError, match="temporary directory inside"):
+        trial.check_replacement_trial_request(args)
+
+
+def test_a_home_directory_inside_the_checkout_is_refused(tmp_path, monkeypatch):
+    args = _args(tmp_path)
+    monkeypatch.setenv("HOME", str(args.policy_repo_path / "home"))
+    with pytest.raises(ValueError, match="home directory inside"):
+        trial.check_replacement_trial_request(args)
+
+
+@pytest.mark.parametrize(
+    ("attribute", "flag", "as_list"),
+    [
+        ("corpus_path", "--corpus-path", False),
+        ("axiom_rules_path", "--axiom-rules-engine-path", False),
+        ("axiom_compose_path", "--axiom-compose-path", False),
+        ("rulespec_dependency_root", "--rulespec-dependency-root", True),
+    ],
+)
+def test_writable_checkouts_inside_the_rulespec_checkout_are_refused(
+    tmp_path, attribute, flag, as_list
+):
+    args = _args(tmp_path)
+    nested = args.policy_repo_path / "nested"
+    setattr(args, attribute, [nested] if as_list else nested)
+    with pytest.raises(ValueError, match=f"refuses {flag} inside"):
+        trial.check_replacement_trial_request(args)
+
+
+# -- database -----------------------------------------------------------------
+
+
+def test_an_existing_database_is_refused(tmp_path):
+    args = _args(tmp_path)
+    (tmp_path / "encodings.db").write_bytes(b"")
+    with pytest.raises(ValueError, match="--db path that does not exist"):
+        trial.check_replacement_trial_request(args)
+
+
+def test_a_hard_link_to_a_checkout_database_is_refused(tmp_path):
+    args = _args(tmp_path)
+    inside = args.policy_repo_path / "history.db"
+    sqlite3.connect(inside).close()
+    os.link(inside, tmp_path / "encodings.db")
+    before = inside.read_bytes()
+    with pytest.raises(ValueError, match="--db path that does not exist"):
+        trial.check_replacement_trial_request(args)
+    assert inside.read_bytes() == before
+
+
+def test_a_database_symlink_into_the_checkout_is_refused(tmp_path):
+    args = _args(tmp_path)
+    (tmp_path / "encodings.db").symlink_to(args.policy_repo_path / "new.db")
+    with pytest.raises(ValueError, match="--db file inside"):
+        trial.check_replacement_trial_request(args)
+
+
+# -- sync consumers -----------------------------------------------------------
+
+
+def _trial_run(**outcome):
+    from axiom_encode.harness.encoding_db import EncodingRun
+
+    run = EncodingRun(citation="us/guidance/agency/table/page-1")
+    run.outcome = outcome
+    return run
+
+
+def test_trial_identity_is_read_from_the_outcome():
+    assert trial.is_replacement_trial_run(
+        _trial_run(status="replacement_trial", final_success=False)
+    )
+    assert trial.is_replacement_trial_run(
+        _trial_run(status="pre_encode_blocked", replacement_trial={"applies": False})
+    )
+    assert not trial.is_replacement_trial_run(_trial_run(status="standalone_failed"))
+    assert not trial.is_replacement_trial_run(SimpleNamespace(outcome=None))
+
+
+def test_supabase_bulk_sync_skips_trial_runs(tmp_path):
+    from unittest.mock import MagicMock
+
+    from axiom_encode import supabase_sync
+    from axiom_encode.harness.encoding_db import EncodingDB
+
+    db = EncodingDB(tmp_path / "encodings.db")
+    trial_run = _trial_run(
+        status="replacement_trial",
+        final_success=False,
+        replacement_trial={"applies": False},
+    )
+    db.log_run(trial_run)
+    with patch.object(supabase_sync, "upsert_encoding_run_payload") as upsert:
+        stats = supabase_sync.sync_all_runs(
+            tmp_path / "encodings.db", "reviewer_agent", client=MagicMock()
+        )
+        assert (
+            supabase_sync.sync_run_to_supabase(
+                trial_run, "reviewer_agent", client=MagicMock()
+            )
+            is False
+        )
+    upsert.assert_not_called()
+    assert stats["synced"] == 0
+    assert stats["skipped_replacement_trials"] == 1
+
+
+def test_local_run_sync_builds_no_row_for_a_trial():
+    from axiom_encode.local_run_sync import build_row
+
+    run = _trial_run(status="replacement_trial", replacement_trial={})
+    run.timestamp = datetime(2026, 12, 4, tzinfo=timezone.utc)
+    assert (
+        build_row(
+            "trial",
+            {"finished_at": "2026-12-04T00:00:00+00:00"},
+            run,
+            synced_at=datetime(2026, 12, 4, tzinfo=timezone.utc),
+        )
+        is None
+    )

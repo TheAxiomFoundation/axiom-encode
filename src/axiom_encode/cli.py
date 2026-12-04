@@ -529,6 +529,7 @@ from .replacement_trial import (
     is_replacement_trial,
     mark_replacement_trial_outcome,
     refuse_replacement_trial_seed,
+    write_replacement_trial_marker,
 )
 from .repo_routing import (
     _rulespec_routing_cache_scope,
@@ -4200,8 +4201,9 @@ def main():
         action="store_true",
         help=(
             "Without --apply, run a --replace-rulespec-path encode as a local "
-            "trial: nothing is written to the RuleSpec checkout, and the result "
-            "cannot seed an apply. See axiom_encode.replacement_trial."
+            "trial: nothing is written to the RuleSpec checkout, and the output "
+            "is marked so that --repair-candidate-root refuses it. See "
+            "axiom_encode.replacement_trial."
         ),
     )
     encode_parser.add_argument(
@@ -41492,6 +41494,7 @@ def _record_pre_encode_gate_block(
             "pre_encode_gate": gate.to_dict(),
         }
     )
+    mark_replacement_trial_outcome(args, outcome)
     db_path = getattr(args, "db", DEFAULT_DB)
     run = EncodingRun(
         citation=str(args.citation),
@@ -41761,6 +41764,7 @@ def _run_encode_attempt(
         # precedent excerpt. This does not set initial_retry_candidate, so it can
         # never activate the accept-valid-retry-candidate generation shortcut.
         validation_retry_candidate = getattr(replacement_target, "baseline", None)
+    write_replacement_trial_marker(args)
     results = run_model_eval(
         citations=[args.citation],
         runner_specs=[runner],

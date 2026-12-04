@@ -15625,8 +15625,9 @@ class TestCmdEncode:
                 digest.update(hashlib.sha256(path.read_bytes()).digest())
         return digest.hexdigest()
 
+    @pytest.mark.parametrize("cwd_in_checkout", [False, True])
     def test_encode_replacement_trial_builds_the_importer_interface_without_apply(
-        self, tmp_path
+        self, tmp_path, monkeypatch, cwd_in_checkout
     ):
         from axiom_encode.harness.evals import (
             parse_runner_spec,
@@ -15639,6 +15640,9 @@ class TestCmdEncode:
 
         args = self._make_trial_args(tmp_path)
         checkout = args.policy_repo_path
+        if cwd_in_checkout:
+            # The default run-log directory would be <cwd>/.axiom/run-logs.
+            monkeypatch.chdir(checkout / "us")
         before = self._tree_digest(checkout)
         workspaces = []
 
@@ -15690,8 +15694,11 @@ class TestCmdEncode:
         assert "`synthetic_maximum_amount`" in interface.read_text()
         # Nothing under the RuleSpec checkout changed.
         assert self._tree_digest(checkout) == before
-        # Everything the run wrote is under its output directory or database.
+        # The marker, the workspace and the run logs are under the output.
+        # (run_model_eval is replaced here: staging and validation writes are
+        # covered by their own tests, which copy the checkout to an overlay.)
         assert (Path(args.output) / REPLACEMENT_TRIAL_MARKER_FILE).is_file()
+        assert list((Path(args.output) / "run-logs").glob("*.jsonl"))
         assert (
             Path(workspace.root).resolve().is_relative_to(Path(args.output).resolve())
         )
@@ -15726,6 +15733,124 @@ class TestCmdEncode:
 
         generate.assert_not_called()
         assert self._tree_digest(args.policy_repo_path) == before
+
+    def test_encode_replacement_trial_refuses_a_run_log_dir_in_the_checkout(
+        self, tmp_path
+    ):
+        args = self._make_trial_args(tmp_path)
+        before = self._tree_digest(args.policy_repo_path)
+        run_logs = args.policy_repo_path / "us" / ".axiom" / "run-logs"
+
+        with (
+            patch("axiom_encode.cli.run_model_eval") as generate,
+            patch.dict(
+                os.environ,
+                {
+                    "AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY,
+                    "AXIOM_ENCODE_RUN_LOG_DIR": str(run_logs),
+                },
+                clear=True,
+            ),
+        ):
+            with pytest.raises(ValueError, match="AXIOM_ENCODE_RUN_LOG_DIR inside"):
+                cmd_encode(args)
+
+        generate.assert_not_called()
+        assert self._tree_digest(args.policy_repo_path) == before
+        assert not Path(args.output).exists()
+
+    def test_encode_replacement_trial_refuses_an_existing_database(self, tmp_path):
+        args = self._make_trial_args(tmp_path)
+        EncodingDB(args.db)
+        with patch("axiom_encode.cli.run_model_eval") as generate:
+            with pytest.raises(ValueError, match="--db path that does not exist"):
+                cmd_encode(args)
+        generate.assert_not_called()
+
+    def test_encode_replacement_trial_blocked_by_the_gate_keeps_its_identity(
+        self, tmp_path
+    ):
+        from axiom_encode.replacement_trial import (
+            REPLACEMENT_TRIAL_MARKER_FILE,
+            is_replacement_trial_run,
+        )
+
+        args = self._make_trial_args(tmp_path, corpus_body=".")
+        before = self._tree_digest(args.policy_repo_path)
+
+        with (
+            patch("axiom_encode.cli.run_model_eval") as generate,
+            patch.dict(
+                os.environ,
+                {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
+                clear=True,
+            ),
+        ):
+            with pytest.raises(SystemExit) as exc_info:
+                cmd_encode(args)
+
+        assert exc_info.value.code == 1
+        generate.assert_not_called()
+        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        assert is_replacement_trial_run(run)
+        assert run.outcome["final_success"] is False
+        assert run.outcome["replacement_trial"]["validation_status"] == (
+            "pre_encode_blocked"
+        )
+        assert self._tree_digest(args.policy_repo_path) == before
+        # No candidate was generated, so no marker either.
+        assert not (Path(args.output) / REPLACEMENT_TRIAL_MARKER_FILE).exists()
+
+    def test_encode_replacement_trial_retries_a_validator_rejection(self, tmp_path):
+        from axiom_encode.harness.evals import ValidationRetryCandidate
+        from axiom_encode.replacement_trial import (
+            REPLACEMENT_TRIAL_MARKER_FILE,
+            REPLACEMENT_TRIAL_STATUS,
+        )
+
+        args = self._make_trial_args(
+            tmp_path,
+            escalation_enabled=True,
+            escalation_model="test-model",
+            escalate_after=2,
+        )
+        results = []
+
+        def generate(**kwargs):
+            # The marker is in place before every model call.
+            assert (Path(args.output) / REPLACEMENT_TRIAL_MARKER_FILE).is_file()
+            if not results:
+                result = self._make_eval_result(False)
+                result.error = "Generated RuleSpec failed compile validation"
+            else:
+                result = self._make_eval_result(True)
+            result.citation = self._TRIAL_CITATION
+            results.append(result)
+            return [result]
+
+        with (
+            patch("axiom_encode.cli.run_model_eval", side_effect=generate),
+            patch(
+                "axiom_encode.cli._capture_validation_retry_candidate",
+                return_value=ValidationRetryCandidate(
+                    "format: rulespec/v1\nrules: []\n", "[]\n"
+                ),
+            ),
+            patch("axiom_encode.cli._clear_retry_destination"),
+            patch.dict(
+                os.environ,
+                {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
+                clear=True,
+            ),
+        ):
+            with pytest.raises(SystemExit) as exc_info:
+                cmd_encode(args)
+
+        assert len(results) == 2
+        assert exc_info.value.code == 0
+        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        assert run.outcome["status"] == REPLACEMENT_TRIAL_STATUS
+        assert run.outcome["final_success"] is False
 
     def test_encode_replace_without_apply_or_trial_still_refuses(self, tmp_path):
         args = self._make_trial_args(tmp_path)
