@@ -8263,6 +8263,7 @@ def analyze_complete_source_unit(
     local_relation_context: object | None = None,
     referral_context: Any = None,
     start_date_evidence: StartDateEvidence | None = None,
+    released_numeric_spans: Sequence[tuple[int, int]] = (),
 ) -> CompleteSourceUnitAnalysis:
     """Analyze one artifact against its authoritative, resolver-owned body.
 
@@ -8270,6 +8271,11 @@ def analyze_complete_source_unit(
     A caller that resolves the unit from the corpus passes it, also when the
     corpus dates are missing; ``None`` means the caller holds no corpus
     metadata channel at all, and the check does not run.
+
+    ``released_numeric_spans`` are positions in the stripped source text of
+    numbers that numeric recall does not demand: the confirmed locator
+    declarations of the candidate (``locator_number_declarations``, enforce
+    mode only). An occurrence inside one of them counts as covered.
     """
 
     with (
@@ -8323,6 +8329,7 @@ def analyze_complete_source_unit(
                 imported_proof_source_context=imported_proof_source_context,
                 resolved_dependency_outputs=resolved_dependency_outputs,
                 source_context=source_context,
+                released_numeric_spans=released_numeric_spans,
             )
             if start_date_evidence is None:
                 return analysis
@@ -8486,6 +8493,7 @@ def _analyze_rulespec_payload(
     execution_evidence: SameCaseEvidence | None = None,
     local_relation_context: object | None = None,
     referral_context: Any = None,
+    released_numeric_spans: Sequence[tuple[int, int]] = (),
 ) -> CompleteSourceUnitAnalysis:
     if execution_evidence is not None and not execution_evidence.bound(
         content, imported_export_bindings
@@ -9377,6 +9385,13 @@ def _analyze_rulespec_payload(
             covered_source_values += 1
             continue
         raw_span = recall_map.source_span(occurrence.start, occurrence.end)
+        if raw_span is not None and any(
+            start < raw_span[1] and raw_span[0] < end
+            for start, end in released_numeric_spans
+        ):
+            # A confirmed locator declaration (enforce mode only).
+            covered_source_values += 1
+            continue
         if local_relation_context is not None:
             from .local_relation_source_evidence import (
                 prior_form_year_occurrence,
