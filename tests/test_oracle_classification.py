@@ -28,7 +28,12 @@ def _registry(*mappings: PolicyEngineMapping) -> PolicyEngineOracleRegistry:
     return PolicyEngineOracleRegistry(exact, prefixes)
 
 
-EMPTY = _registry()
+# A registry needs at least one entry for the country it classifies (an empty
+# registry is refused); this one names no output of these tests.
+SENTINEL = PolicyEngineMapping(
+    legal_id="us:sentinel/none#none", country="us", mapping_type="not_comparable"
+)
+EMPTY = _registry(SENTINEL)
 
 
 def _write(root: Path, relative: str, payload: object) -> None:
@@ -353,6 +358,7 @@ def test_expression_parameter_is_not_constant(index) -> None:
 def test_registry_precedence() -> None:
     legal = "us-dc:statutes/4/4-261/04#"
     registry = _registry(
+        SENTINEL,
         PolicyEngineMapping(
             legal_id=legal + "benefit",
             country="us",
@@ -386,33 +392,43 @@ def test_registry_precedence() -> None:
     rows = _classify(DC, payload, None, registry=registry)
     assert rows["benefit"]["class"] == "comparable:direct_variable"
     assert rows["benefit"]["target"] == "dc_snap"
+    assert rows["benefit"]["decided"] is True
     assert rows["notice"]["class"] == "not_comparable:registry_declared"
-    assert rows["other"]["class"] == "not_comparable:no_counterpart_model"
+    assert rows["notice"]["decided"] is True
+    # A directory prefix is a blanket default, not a decision about the output.
+    assert rows["other"]["class"] == "not_comparable:blanket_prefix"
+    assert rows["other"]["decided"] is False
     assert rows["other"]["detail"]["prefix"] == "us-dc:statutes/4/4-261/"
+    assert rows["other"]["detail"]["prefix_scope"] == "directory"
+    assert rows["other"]["detail"]["prefix_depth"] == 3
     assert "not_executable" not in rows
     blanket = _classify("us-dc/regulations/x.yaml", payload, None, registry=registry)
     assert blanket["other"]["class"] == "not_comparable:jurisdiction_blanket_prefix"
+    assert blanket["other"]["detail"]["prefix_scope"] == "jurisdiction"
+    assert blanket["other"]["decided"] is False
 
 
 def test_proposal_wins_over_a_prefix_but_not_over_an_exact_mapping(index) -> None:
     payload = _module(_param("floor", [("2015-01-01", 30)], dtype="Money"))
     blanket = _registry(
+        SENTINEL,
         PolicyEngineMapping(
             legal_id="us-dc:",
             country="us",
             mapping_type="not_comparable",
             match_type="prefix",
-        )
+        ),
     )
     assert _classify(DC, payload, index, registry=blanket)["floor"]["class"] == (
         "proposed:parameter_value"
     )
     exact = _registry(
+        SENTINEL,
         PolicyEngineMapping(
             legal_id="us-dc:statutes/4/4-261/04#floor",
             country="us",
             mapping_type="not_comparable",
-        )
+        ),
     )
     assert _classify(DC, payload, index, registry=exact)["floor"]["class"] == (
         "not_comparable:registry_declared"
@@ -431,8 +447,11 @@ def test_helper_date_and_adapter_classes() -> None:
         {"name": "snap_allotment", "kind": "derived", "dtype": "Money"},
     )
     rows = _classify("us/policies/x.yaml", payload, None, rule_index=None)
-    assert rows["tier_upper_bound"]["class"] == "not_comparable:interval_bound_helper"
-    assert rows["deadline"]["class"] == "not_comparable:date_valued"
+    # Name and shape heuristics are hints on an undecided class, never a class.
+    assert rows["tier_upper_bound"]["class"] == "unclassified"
+    assert rows["tier_upper_bound"]["detail"]["hint"] == "interval_bound_helper"
+    assert rows["deadline"]["class"] == "unclassified"
+    assert rows["deadline"]["detail"]["hint"] == "date_valued"
     # Empty adapter index: no name proposal.
     assert rows["snap_allotment"]["class"] == "unclassified"
     named = oc.classify_modules({"us/policies/x.yaml": payload}, registry=EMPTY)
@@ -557,3 +576,514 @@ def test_cli_refuses_bad_input(tmp_path: Path, capsys) -> None:
         )
         == 2
     )
+
+
+# --------------------------------------------------------------------------
+# Review r1: undecided classes, registry identity, boundaries, strict YAML
+# --------------------------------------------------------------------------
+
+
+def _prefix(legal_id: str, **extra: object) -> PolicyEngineMapping:
+    return PolicyEngineMapping(
+        legal_id=legal_id,
+        country=str(extra.pop("country", "us")),
+        mapping_type="not_comparable",
+        match_type="prefix",
+        **extra,
+    )
+
+
+def _derived(name: str, dtype: str = "Money") -> dict:
+    return {"name": name, "kind": "derived", "dtype": dtype}
+
+
+def test_undecided_class_list_and_decision_rule() -> None:
+    assert oc.UNDECIDED_CLASSES == (
+        "unclassified",
+        "proposed:parameter_value",
+        "proposed:direct_variable",
+        "not_comparable:synthetic_mapping",
+        "not_comparable:blanket_prefix",
+        "not_comparable:jurisdiction_blanket_prefix",
+    )
+    assert set(oc.UNDECIDED_CLASSES) <= set(oc.CLASS_ORDER)
+    assert "no_counterpart_model" not in oc.NOT_COMPARABLE_REASONS
+    assert "interval_bound_helper" not in oc.NOT_COMPARABLE_REASONS
+    assert "date_valued" not in oc.NOT_COMPARABLE_REASONS
+    assert oc.is_decision("comparable:direct_variable", {"match": "exact"})
+    assert oc.is_decision("not_comparable:registry_declared", {"match": "exact"})
+    assert not oc.is_decision("comparable:direct_variable", {"match": "synthetic"})
+    assert not oc.is_decision("comparable:direct_variable", {"match": "prefix"})
+    assert not oc.is_decision("not_comparable:blanket_prefix", {"match": "exact"})
+    for name in oc.UNDECIDED_CLASSES:
+        assert not oc.is_decision(name, {"match": "exact"}) or name.startswith(
+            "comparable:"
+        )
+
+
+@pytest.mark.parametrize(
+    ("module", "prefix", "scope", "depth"),
+    [
+        # Whole program manuals and regulation parts (reviewer's real cases).
+        (
+            "us-nc/policies/dhhs/fns/300/310.yaml",
+            "us-nc:policies/dhhs/fns/",
+            "directory",
+            3,
+        ),
+        (
+            "us/regulations/7-cfr/273/9.yaml",
+            "us:regulations/7-cfr/273/",
+            "directory",
+            3,
+        ),
+        (
+            "us-co/regulations/10-ccr-2506-1/4.yaml",
+            "us-co:regulations/",
+            "directory",
+            1,
+        ),
+        # A statute range without a trailing delimiter.
+        ("us/statutes/42/426/a.yaml", "us:statutes/42/426", "path_stem", 3),
+        # A whole module.
+        ("us-dc/statutes/4/4-205/49.yaml", "us-dc:statutes/4/4-205/49#", "module", 4),
+        # A rule-name family.
+        ("us/statutes/26/25B.yaml", "us:statutes/26/25B#nc_snap_", "rule_name", 3),
+    ],
+)
+def test_every_non_exact_prefix_is_an_undecided_blanket(
+    module: str, prefix: str, scope: str, depth: int
+) -> None:
+    registry = _registry(SENTINEL, _prefix(prefix))
+    payload = _module(
+        _param(
+            "nc_snap_standard_utility_allowance",
+            [("2026-10-01", 500)],
+            dtype="Money",
+        )
+    )
+    row = _classify(module, payload, None, registry=registry)[
+        "nc_snap_standard_utility_allowance"
+    ]
+    assert row["class"] == "not_comparable:blanket_prefix"
+    assert row["class"] in oc.UNDECIDED_CLASSES
+    assert row["decided"] is False
+    assert row["detail"]["prefix"] == prefix
+    assert row["detail"]["prefix_scope"] == scope
+    assert row["detail"]["prefix_depth"] == depth
+
+
+def test_a_prefix_entry_naming_exactly_the_output_is_a_decision() -> None:
+    legal_id = "us-nv:policies/dwss/a-600/page-38#nv_tanf"
+    registry = _registry(SENTINEL, _prefix(legal_id))
+    payload = _module(_derived("nv_tanf"), _derived("nv_tanf_amount"))
+    rows = _classify("us-nv/policies/dwss/a-600/page-38.yaml", payload, None, registry)
+    assert rows["nv_tanf"]["class"] == "not_comparable:registry_declared"
+    assert rows["nv_tanf"]["detail"] == {"match": "exact", "entry": "prefix"}
+    assert rows["nv_tanf"]["decided"] is True
+    # The same text covers a longer rule name only as a rule-name blanket.
+    assert rows["nv_tanf_amount"]["class"] == "not_comparable:blanket_prefix"
+    assert rows["nv_tanf_amount"]["detail"]["prefix_scope"] == "rule_name"
+    assert rows["nv_tanf_amount"]["decided"] is False
+
+
+@pytest.mark.parametrize(
+    ("module", "rule"),
+    [
+        # Reviewer's real hits: PolicyEngine models these bounds.
+        (
+            "us/statutes/26/36B/b/3/A.yaml",
+            {
+                "name": "applicable_percentage_tier_lower_bound",
+                "kind": "parameter",
+                "dtype": "Rate",
+                "indexed_by": "tier",
+                "versions": [{"effective_from": "2026-01-01", "formula": "0"}],
+            },
+        ),
+        (
+            "us/statutes/26/36B/b/3/A.yaml",
+            {
+                "name": "applicable_percentage_tier_upper_bound",
+                "kind": "parameter",
+                "dtype": "Rate",
+                "indexed_by": "tier",
+                "versions": [{"effective_from": "2026-01-01", "formula": "1.33"}],
+            },
+        ),
+        (
+            "us-hi/statutes/235-55/85.yaml",
+            {
+                "name": "single_return_food_excise_credit_band_upper_bound",
+                "kind": "parameter",
+                "dtype": "Money",
+                "indexed_by": "band",
+                "versions": [{"effective_from": "2026-01-01", "formula": "5000"}],
+            },
+        ),
+        # Maine bracket thresholds (PE: gov.states.me.tax.income.rates[i]).
+        (
+            "us-me/statutes/36/5111.yaml",
+            {
+                "name": "income_tax_bracket_lower_bound",
+                "kind": "parameter",
+                "dtype": "Money",
+                "indexed_by": "bracket",
+                "versions": [
+                    {
+                        "effective_from": "2026-01-01",
+                        "formula": {"table": {1: 0, 2: 26800}},
+                    }
+                ],
+            },
+        ),
+    ],
+)
+def test_interval_bound_helpers_are_undecided_with_a_hint(
+    module: str, rule: dict
+) -> None:
+    row = _classify(module, _module(rule), None)[rule["name"]]
+    assert row["class"] == "unclassified"
+    assert row["class"] in oc.UNDECIDED_CLASSES
+    assert row["decided"] is False
+    assert row["detail"]["hint"] == "interval_bound_helper"
+
+
+def test_hint_survives_on_a_blanket_prefix_and_date_is_undecided() -> None:
+    registry = _registry(SENTINEL, _prefix("us-me:statutes/"))
+    payload = _module(
+        {
+            "name": "income_tax_bracket_lower_bound",
+            "kind": "parameter",
+            "indexed_by": "bracket",
+            "versions": [{"effective_from": "2026-01-01", "formula": "0"}],
+        },
+        _derived("filing_deadline", dtype="Date"),
+    )
+    report = oc.classify_modules(
+        {"us-me/statutes/36/5111.yaml": payload}, registry=registry, rule_index={}
+    )
+    rows = {item["rule_name"]: item for item in report["items"]}
+    assert rows["income_tax_bracket_lower_bound"]["class"] == (
+        "not_comparable:blanket_prefix"
+    )
+    assert rows["income_tax_bracket_lower_bound"]["detail"]["hint"] == (
+        "interval_bound_helper"
+    )
+    assert rows["filing_deadline"]["detail"]["hint"] == "date_valued"
+    assert report["undecided_hints"] == {
+        "interval_bound_helper": 1,
+        "date_valued": 1,
+    }
+    assert report["decided_count"] == 0
+    assert report["undecided_count"] == 2
+
+
+def test_synthetic_mappings_are_not_registry_declared() -> None:
+    module = "us-ca/policies/cms/california-chip-eligibility.yaml"
+    payload = _module(
+        _derived("ca_separate_chip_child_eligibility_available", dtype="Boolean"),
+        _derived("is_chip_eligible_child", dtype="Boolean"),
+    )
+    rows = _classify(module, payload, None)
+    available = rows["ca_separate_chip_child_eligibility_available"]
+    assert available["class"] == "not_comparable:synthetic_mapping"
+    assert available["detail"] == {"match": "synthetic"}
+    assert available["decided"] is False
+    child = rows["is_chip_eligible_child"]
+    assert child["class"] == "comparable:direct_variable"
+    assert child["detail"] == {"match": "synthetic"}
+    assert child["decided"] is False
+
+
+def test_lookup_uses_the_output_country() -> None:
+    # An entry of another country never decides a US output.
+    legal_id = "us-dc:statutes/4/4-261/04#floor"
+    registry = _registry(
+        SENTINEL,
+        PolicyEngineMapping(
+            legal_id=legal_id, country="uk", mapping_type="not_comparable"
+        ),
+        _prefix("us-dc:statutes/", country="uk"),
+    )
+    payload = _module(_param("floor", [("2015-01-01", 30)], dtype="Money"))
+    row = _classify(DC, payload, None, registry=registry)["floor"]
+    assert row["class"] == "unclassified"
+    assert oc.lookup_mapping(registry, legal_id, "us") == (None, None)
+    assert oc.lookup_mapping(registry, legal_id, "uk")[1] == "exact"
+
+
+def test_federal_scope_is_a_path_start_not_a_substring(index) -> None:
+    assert oc.parameter_scope("us:policies/cbp/statutes/26/x#cap") == ()
+    federal = _module(_param("cap", [("2026-01-01", 12_200)], dtype="Money"))
+    row = _classify("us/policies/cbp/statutes/26/x.yaml", federal, index)["cap"]
+    assert row["class"] == "unclassified"
+
+
+@pytest.mark.parametrize(
+    ("prefix", "legal_id", "covers"),
+    [
+        ("us:statutes/42/426", "us:statutes/42/426/a#x", True),
+        ("us:statutes/42/426", "us:statutes/42/426#x", True),
+        ("us:statutes/42/426", "us:statutes/42/4260/a#x", False),
+        ("us:statutes/42/426", "us:statutes/42/426a#x", False),
+        ("us:statutes/42/", "us:statutes/42/4260/a#x", True),
+        ("us-dc:", "us-dc:statutes/x#y", True),
+        ("us-dc:", "us-dcx:statutes/x#y", False),
+        (
+            "us:statutes/26/25B#savers_credit_",
+            "us:statutes/26/25B#savers_credit_a",
+            True,
+        ),
+        (
+            "us:statutes/26/25B#savers_credit_",
+            "us:statutes/26/25Bx#savers_credit_a",
+            False,
+        ),
+    ],
+)
+def test_prefix_boundary(prefix: str, legal_id: str, covers: bool) -> None:
+    assert oc.prefix_covers(prefix, legal_id) is covers
+
+
+def test_prefix_without_delimiter_does_not_claim_a_sibling_path() -> None:
+    registry = _registry(SENTINEL, _prefix("us:statutes/42/426"))
+    payload = _module(_param("some_amount", [("2026-01-01", 100)], dtype="Money"))
+    sibling = _classify("us/statutes/42/4260/a.yaml", payload, None, registry)
+    assert sibling["some_amount"]["class"] == "unclassified"
+    inside = _classify("us/statutes/42/426/a.yaml", payload, None, registry)
+    assert inside["some_amount"]["class"] == "not_comparable:blanket_prefix"
+
+
+def test_the_adapter_step_uses_the_injected_registry() -> None:
+    # The packaged registry has no entry for this legal ID, so the adapter
+    # proposes snap_normal_allotment. A registry that marks the PE variable
+    # not comparable here must change that result end to end.
+    module = "us/policies/x.yaml"
+    payload = _module(_derived("snap_allotment"))
+    packaged = oc.classify_modules({module: payload}, registry=EMPTY)
+    assert packaged["items"][0]["class"] == "proposed:direct_variable"
+    custom = _registry(
+        SENTINEL,
+        _prefix("us:policies/", policyengine_variable="snap_normal_allotment"),
+    )
+    report = oc.classify_modules({module: payload}, registry=custom)
+    item = report["items"][0]
+    assert item["class"] == "not_comparable:blanket_prefix"
+    assert item["detail"]["prefix"] == "us:policies/"
+    assert report["registry"]["source"] == "injected"
+    assert report["registry"]["prefix_entries"] == 1
+
+
+def test_the_report_names_the_registry() -> None:
+    from axiom_oracles.bridges.registry import load_policyengine_registry
+
+    binding = oc.load_registry_binding()
+    packaged = load_policyengine_registry()
+    assert binding.registry.mappings_by_legal_id == packaged.mappings_by_legal_id
+    assert binding.registry.prefix_mappings == packaged.prefix_mappings
+    report = oc.classify_modules(
+        {DC: _module(_derived("x"))}, registry=binding, rule_index={}
+    )
+    named = report["registry"]
+    assert named["source"] == "package:axiom_oracles/bridges/mappings"
+    assert "us.yaml" in named["files"]
+    assert len(named["files_sha256"]) == 64
+    assert len(named["content_sha256"]) == 64
+    assert named["entries_by_country"]["us"]["exact"] > 0
+    assert named["exact_entries"] == len(packaged.mappings_by_legal_id)
+    assert report["undecided_classes"] == list(oc.UNDECIDED_CLASSES)
+    assert "exact" in report["decision_rule"]
+    # The injected digest follows the content.
+    one = oc.bind_registry(EMPTY).content_sha256()
+    two = oc.bind_registry(_registry(SENTINEL, _prefix("us-dc:"))).content_sha256()
+    assert one != two
+
+
+def test_an_empty_registry_is_refused() -> None:
+    with pytest.raises(oc.OracleClassificationError, match="no mappings"):
+        oc.classify_modules(
+            {DC: _module(_derived("x"))}, registry=_registry(), rule_index={}
+        )
+    uk_only = _registry(
+        PolicyEngineMapping(
+            legal_id="uk:x#y", country="uk", mapping_type="not_comparable"
+        )
+    )
+    with pytest.raises(oc.OracleClassificationError, match="country 'us'"):
+        oc.classify_modules(
+            {DC: _module(_derived("x"))}, registry=uk_only, rule_index={}
+        )
+
+
+def _mapping_file(*legal_ids: str) -> str:
+    return yaml.safe_dump(
+        {
+            "mappings": [
+                {
+                    "legal_id": legal_id,
+                    "country": "us",
+                    "mapping_type": "direct_variable",
+                    "policyengine_variable": "snap",
+                    "entity": "spm_unit",
+                    "period": "month",
+                    "unit": "USD",
+                    "comparison": "money",
+                }
+                for legal_id in legal_ids
+            ]
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("files", "message"),
+    [
+        (None, "Registry directory missing"),
+        ({}, "no mappings for country 'us'"),
+        ({"uk.yaml": "mappings: []\n"}, "no mappings for country 'us'"),
+        ({"us.yaml": ""}, "no mappings for country 'us'"),
+        ({"us.yaml": "mappings: [\n"}, "Undecodable registry file us.yaml"),
+        ({"us.yaml": "mappings: []\nmappings: []\n"}, "duplicate key"),
+        ({"us.yaml": "- a\n"}, "not a mapping"),
+    ],
+)
+def test_cli_refuses_a_missing_empty_or_undecodable_registry(
+    tmp_path: Path, capsys, files: dict | None, message: str
+) -> None:
+    (tmp_path / DC).parent.mkdir(parents=True)
+    (tmp_path / DC).write_bytes(_module(_derived("x")))
+    mappings = tmp_path / "mappings"
+    if files is not None:
+        mappings.mkdir()
+        for name, text in files.items():
+            (mappings / name).write_text(text)
+    code = oc.main(["--root", str(tmp_path), "--mappings-dir", str(mappings), DC])
+    assert code == 2
+    error = json.loads(capsys.readouterr().err)
+    assert message in error["error"]
+    assert error["schema"] == oc.SCHEMA
+
+
+def test_cli_custom_registry_changes_the_result(tmp_path: Path, capsys) -> None:
+    (tmp_path / DC).parent.mkdir(parents=True)
+    (tmp_path / DC).write_bytes(_module(_derived("benefit")))
+    mappings = tmp_path / "mappings"
+    mappings.mkdir()
+    (mappings / "us.yaml").write_text(
+        _mapping_file("us-dc:statutes/4/4-261/04#benefit")
+    )
+    assert oc.main(["--root", str(tmp_path), "--json", DC]) == 0
+    packaged = json.loads(capsys.readouterr().out)
+    assert packaged["items"][0]["class"] != "comparable:direct_variable"
+    assert packaged["registry"]["source"].startswith("package:")
+    code = oc.main(
+        ["--root", str(tmp_path), "--mappings-dir", str(mappings), "--json", DC]
+    )
+    custom = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert custom["items"][0]["class"] == "comparable:direct_variable"
+    assert custom["items"][0]["decided"] is True
+    assert custom["registry"]["source"] == "checkout:mappings"
+    assert custom["registry"]["files"] == ["us.yaml"]
+    assert custom["registry"]["exact_entries"] == 1
+    assert custom["registry"]["revision"] is None
+    assert str(tmp_path) not in json.dumps(custom)
+
+
+def test_rulespec_yaml_is_strict_yaml_12() -> None:
+    payload = oc.load_rulespec_yaml(
+        b"a: yes\nb: 010\nc: 0o17\nd: 1_000\ne: 2026-01-01\nf: on\ng: true\n", "t"
+    )
+    assert payload == {
+        "a": "yes",
+        "b": 10,
+        "c": 15,
+        "d": "1_000",
+        "e": "2026-01-01",
+        "f": "on",
+        "g": True,
+    }
+    for text in (
+        b"a: 1\na: 2\n",
+        b"x: &a {b: 1}\ny:\n  <<: *a\n",
+        b"rules: [\n",
+        b"\xff\xfe",
+    ):
+        with pytest.raises(oc.OracleClassificationError, match="Unreadable"):
+            oc.load_rulespec_yaml(text, "t")
+
+
+def test_module_decoding_refuses_duplicates_and_reads_names_as_text() -> None:
+    duplicate = (
+        b"rules:\n- name: amount_a\n  name: amount_b\n  kind: parameter\n"
+        b"  dtype: Money\n  versions:\n  - effective_from: '2026-01-01'\n"
+        b"    formula: '100'\n"
+    )
+    with pytest.raises(oc.OracleClassificationError, match="duplicate key"):
+        oc.classify_modules({DC: duplicate}, registry=EMPTY, rule_index={})
+    text = (
+        b"rules:\n- name: yes\n  kind: derived\n  dtype: Money\n"
+        b"- name: octal_amount\n  kind: parameter\n  dtype: Money\n  versions:\n"
+        b"  - effective_from: 2026-01-01\n    formula: 010\n"
+    )
+    report = oc.classify_modules({DC: text}, registry=EMPTY, rule_index={})
+    assert [item["rule_name"] for item in report["items"]] == ["yes", "octal_amount"]
+    outputs = oc.module_outputs(DC, oc.load_rulespec_yaml(text, DC))
+    assert oc.constant_versions(outputs[1].rule) == (("2026-01-01", 10.0),)
+    with pytest.raises(oc.OracleClassificationError, match="not a string"):
+        oc.classify_modules(
+            {DC: b"rules:\n- name: true\n  kind: derived\n"},
+            registry=EMPTY,
+            rule_index={},
+        )
+
+
+def test_cli_refuses_a_revision_that_looks_like_an_option(
+    tmp_path: Path, capsys
+) -> None:
+    target = tmp_path / "written"
+    for rev in (f"--output={target}", "-p", "HEAD extra"):
+        assert oc.main(["--root", str(tmp_path), f"--rev={rev}", DC]) == 2
+        assert "Refused Git revision" in json.loads(capsys.readouterr().err)["error"]
+    assert not target.exists()
+    with pytest.raises(oc.OracleClassificationError):
+        oc.read_module_bytes(tmp_path, DC, "--output=x")
+
+
+def test_report_names_the_code_and_is_deterministic(tmp_path: Path, capsys) -> None:
+    root = tmp_path / "rulespec"
+    (root / DC).parent.mkdir(parents=True)
+    (root / DC).write_bytes(_module(_derived("benefit")))
+    out = tmp_path / "reports" / "classes.json"
+    out.parent.mkdir()
+    assert oc.main(["--root", str(root), "--output", str(out), DC]) == 0
+    assert "Classifier code: sha256" in capsys.readouterr().out
+    first = out.read_bytes()
+    assert oc.main(["--root", str(root), "--json", DC]) == 0
+    assert capsys.readouterr().out.encode() == first
+    assert oc.main(["--root", str(root), "--output", str(out), DC]) == 0
+    assert out.read_bytes() == first
+    report = json.loads(first)
+    assert first == oc.serialize_report(report)
+    code = report["classifier_code"]
+    assert set(code["files"]) == {
+        "axiom_encode/oracle_classification.py",
+        "axiom_encode/oracles/policyengine/classifier.py",
+        "axiom_oracles/bridges/registry.py",
+        "axiom_oracles/bridges/coverage.py",
+        "axiom_oracles/bridges/adapters.py",
+    }
+    assert len(code["sha256"]) == 64
+    assert str(tmp_path) not in first.decode()
+
+
+def test_output_inside_the_checkout_is_refused(tmp_path: Path, capsys) -> None:
+    (tmp_path / DC).parent.mkdir(parents=True)
+    (tmp_path / DC).write_bytes(_module(_derived("benefit")))
+    for target in (tmp_path / "report.json", tmp_path / "us-dc" / "x.json"):
+        assert oc.main(["--root", str(tmp_path), "--output", str(target), DC]) == 2
+        assert "outside" not in capsys.readouterr().out
+        assert not target.exists()
+    missing = tmp_path.parent / "no-such-dir" / "r.json"
+    assert oc.main(["--root", str(tmp_path), "--output", str(missing), DC]) == 2

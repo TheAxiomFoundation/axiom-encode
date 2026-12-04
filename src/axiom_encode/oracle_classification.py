@@ -2,16 +2,53 @@
 
 INACTIVE. Nothing in the encoder, the promotion lane, a workflow or a RuleSpec
 repository calls this module. It reads files and prints a report; it changes
-no verdict, writes no file, runs no PolicyEngine simulation and needs no model.
+no verdict, runs no PolicyEngine simulation and needs no model. The only file
+it writes is the ``--output`` report, which must lie outside the RuleSpec
+checkout: classes are computed from files each time and are never committed
+beside the rules.
+
+Decisions and undecided classes
+-------------------------------
+
+Owner policy: an unexplained PolicyEngine difference is refused, and "nothing
+to compare" must be true, never the result of a missing or blanket mapping.
+So only two results are decisions, and both need an exact, non-synthetic
+entry of the axiom-oracles registry for the output's own legal ID
+(``detail.match == "exact"``; the item field ``decided`` is true):
+
+* ``comparable:<mapping_type>`` with ``detail.match == "exact"``;
+* ``not_comparable:registry_declared`` (always exact and non-synthetic).
+
+Every other result is UNDECIDED: it needs a mapping decision, and a reviewer
+or a gate must treat it as "unknown", never as "not comparable". The closed
+list is ``UNDECIDED_CLASSES``:
+
+* ``unclassified`` (``detail.hint`` may carry ``interval_bound_helper`` or
+  ``date_valued``, name and shape heuristics that prove nothing);
+* ``proposed:parameter_value`` and ``proposed:direct_variable``;
+* ``not_comparable:synthetic_mapping`` (a not-comparable mapping that the
+  registry code builds from a legal-ID pattern, not a registry entry);
+* ``not_comparable:blanket_prefix`` (a registry prefix that covers a whole
+  manual, regulation part, statute range, module or rule-name family);
+* ``not_comparable:jurisdiction_blanket_prefix`` (the prefix is a whole
+  jurisdiction, such as ``us-dc:``);
+* any ``comparable:<mapping_type>`` whose ``detail.match`` is not ``exact``
+  (a synthetic or a prefix mapping).
+
+Precedence
+----------
 
 For every executable output (``kind`` ``parameter``, ``derived`` or
-``derived_relation``) of the given RuleSpec modules it assigns exactly one
-class. The precedence is fixed and the first rule that holds wins:
+``derived_relation``) the first rule that holds wins:
 
-1. ``comparable:<mapping_type>`` -- the pinned axiom-oracles registry has an
-   exact mapping for the output's legal ID and the mapping is comparable.
-2. ``not_comparable:registry_declared`` -- the pinned registry has an exact
-   ``not_comparable`` mapping for the legal ID (a reviewed decision).
+1. An exact registry entry for the legal ID (an exact mapping, or a prefix
+   entry whose text is the whole legal ID, ``detail.entry == "prefix"``):
+   ``comparable:<mapping_type>`` or ``not_comparable:registry_declared``
+   (decisions).
+2. A synthetic registry mapping for the legal ID (built by
+   ``PolicyEngineOracleRegistry.mapping_for_legal_id`` from a pattern):
+   ``comparable:<mapping_type>`` with ``detail.match == "synthetic"`` or
+   ``not_comparable:synthetic_mapping``.
 3. ``proposed:parameter_value`` -- the output is a ``parameter`` rule whose
    every version is a plain numeric literal, and exactly one PolicyEngine
    parameter leaf in scope has, for every version, an entry at the same
@@ -27,25 +64,37 @@ class. The precedence is fixed and the first rule that holds wins:
    compared. A proposal is a candidate for a person to check, not a mapping.
 4. ``proposed:direct_variable`` -- the output's rule name is in the
    PolicyEngine adapter catalog and passes the existing classifier's dtype
-   guard (``oracles.policyengine.classifier``; name match only).
-5. ``not_comparable:no_counterpart_model`` -- a ``not_comparable`` prefix
-   mapping of the pinned registry that names a path inside a jurisdiction
-   (``us-dc:statutes/4/4-205/49#``) covers the legal ID.
-   ``not_comparable:jurisdiction_blanket_prefix`` -- the covering prefix is
-   the whole jurisdiction (``us-dc:``). It is kept apart because such a
-   prefix is a default for a whole state, not a decision about this output.
-6. ``not_comparable:interval_bound_helper`` -- the output is a generated
-   interval-bound helper, which the coverage report already counts as known
-   not comparable.
-7. ``not_comparable:date_valued`` -- the output's dtype is ``Date``.
-   PolicyEngine parameters and variables hold numbers, booleans, strings and
-   enums, not dates, so no one-to-one target can exist.
-8. ``unclassified`` -- none of the above holds.
+   guard (``oracles.policyengine.classifier``; name match only), judged
+   against the same registry object as every other step.
+5. A registry prefix covers the legal ID: ``not_comparable:blanket_prefix``,
+   or ``not_comparable:jurisdiction_blanket_prefix`` when the prefix is the
+   whole jurisdiction. ``detail`` records the prefix, its scope
+   (``PREFIX_SCOPES``) and its path depth. A prefix covers a legal ID only at
+   a path boundary: the prefix ends in ``/``, ``#`` or ``:``, or the next
+   character of the legal ID is ``/`` or ``#`` (``us:statutes/42/426`` does
+   not cover ``us:statutes/42/4260/...``). A prefix that contains ``#`` is a
+   rule-name prefix and matches the start of the rule name.
+6. ``unclassified`` -- none of the above holds.
 
-The ``not_comparable`` reasons form the closed list ``NOT_COMPARABLE_REASONS``.
-Each has a positive definition that the files alone decide. There is no
-``procedural`` reason: no definition of "procedural" can be checked from the
-module file without judgment, so such outputs stay ``unclassified``.
+The heuristics ``interval_bound_helper`` (a ``*_lower_bound`` /
+``*_upper_bound`` parameter indexed by a tier, band, bracket, interval or row)
+and ``date_valued`` (dtype ``Date``) are recorded as ``detail.hint`` on any
+undecided result. They never make a class: real bracket bounds such as an ACA
+applicable-percentage tier or a state tax bracket threshold do have
+PolicyEngine counterparts.
+
+Inputs and refusals
+-------------------
+
+The report names the registry it used (``registry``: the source directory
+relative to the installed package or to ``--root``, the installed
+axiom-oracles revision when known, the sha256 of the mapping files and of the
+resolved entries, and the entry counts per country). A missing, empty or
+undecodable registry for the country of any output is an input error (exit
+2), never "everything unclassified". RuleSpec modules are decoded with YAML
+1.2 core-schema scalars (``yes`` and ``010`` stay text and decimal), and a
+duplicate or merge key, or a rule name that is not a string, refuses the
+module.
 
 The report also records, for a person checking the proposals, two diagnostics
 per constant parameter: how many in-scope leaves hold the value at any date
@@ -57,21 +106,31 @@ version's ``effective_to`` (when stated), or is uprated (indexing skew).
 Usage::
 
     python -m axiom_encode.oracle_classification --root RULESPEC_CHECKOUT \\
-        [--rev GIT_REV] [--policyengine-parameters DIR] [--json] MODULE...
+        [--rev GIT_REV] [--policyengine-parameters DIR] \\
+        [--mappings-dir DIR] [--json | --output REPORT.json] MODULE...
     python -m axiom_encode.oracle_classification --root RULESPEC_CHECKOUT \\
         --legal-ids-from FILE [...]
 
 ``MODULE`` is a checkout-relative path such as ``us-dc/statutes/4/4-261/04.yaml``.
 With ``--rev`` the module bytes are read from that Git revision (``git show``),
-never from the worktree. ``DIR`` is the ``policyengine_us/parameters``
-directory of the PolicyEngine-US version to compare with; without it no
-parameter proposal is made and the report says so. Exit status: 0 with a
-report, 2 on an input error. It never fails on a class.
+never from the worktree; a revision that starts with ``-`` is refused.
+``--policyengine-parameters`` is the ``policyengine_us/parameters`` directory
+of the PolicyEngine-US version to compare with; without it no parameter
+proposal is made and the report says so. ``--mappings-dir`` reads the
+registry mapping files from that directory instead of the installed
+axiom-oracles package. ``--json`` prints the full report and ``--output``
+writes it to a file outside ``--root``, both in one byte form
+(``serialize_report``: sorted keys, two-space indent, UTF-8, trailing newline)
+that depends only on the inputs. The report names the code that produced it
+(``classifier_code``: the sha256 of this module, the encoder's adapter
+classifier and the axiom-oracles registry, coverage and adapter modules).
+Exit status: 0 with a report, 2 on an input error. It never fails on a class.
 """
 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import datetime as _dt
 import hashlib
 import json
@@ -87,16 +146,15 @@ from typing import Any
 
 import yaml
 
-SCHEMA = "axiom-encode/oracle-classification/v1"
+SCHEMA = "axiom-encode/oracle-classification/v2"
 
 EXECUTABLE_RULE_KINDS = frozenset({"parameter", "derived", "derived_relation"})
 
 NOT_COMPARABLE_REASONS = (
     "registry_declared",
-    "no_counterpart_model",
+    "synthetic_mapping",
+    "blanket_prefix",
     "jurisdiction_blanket_prefix",
-    "interval_bound_helper",
-    "date_valued",
 )
 
 CLASS_ORDER = (
@@ -106,6 +164,31 @@ CLASS_ORDER = (
     *(f"not_comparable:{reason}" for reason in NOT_COMPARABLE_REASONS),
     "unclassified",
 )
+
+# The classes a reviewer or a gate must treat as "undecided -- needs a
+# mapping decision". A ``comparable:*`` result is undecided too unless its
+# ``detail.match`` is ``exact`` (see ``is_decision``).
+UNDECIDED_CLASSES = (
+    "unclassified",
+    "proposed:parameter_value",
+    "proposed:direct_variable",
+    "not_comparable:synthetic_mapping",
+    "not_comparable:blanket_prefix",
+    "not_comparable:jurisdiction_blanket_prefix",
+)
+
+DECISION_RULE = (
+    "decided only when the class is comparable:<mapping_type> or "
+    "not_comparable:registry_declared and detail.match is 'exact' (an exact, "
+    "non-synthetic registry entry for the output's legal ID); every other "
+    "result is undecided and needs a mapping decision"
+)
+
+# Name and shape heuristics; recorded as ``detail.hint``, never a class.
+HINTS = ("interval_bound_helper", "date_valued")
+
+# ``detail.prefix_scope`` of a covering registry prefix.
+PREFIX_SCOPES = ("jurisdiction", "directory", "path_stem", "module", "rule_name")
 
 # PolicyEngine ``metadata.unit`` spellings grouped into unit classes. A
 # RuleSpec output is compared only with leaves of its own class. A count is
@@ -136,8 +219,10 @@ _BASE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 class _TextDateLoader(_BASE_LOADER):
     """Safe loader that keeps YAML timestamps as text.
 
-    PolicyEngine uses ``0000-01-01`` as a start date, which ``datetime.date``
-    cannot hold, and text dates compare correctly in ISO form.
+    For the PolicyEngine parameter tree, which PolicyEngine itself reads with
+    PyYAML (YAML 1.1). PolicyEngine uses ``0000-01-01`` as a start date, which
+    ``datetime.date`` cannot hold, and text dates compare correctly in ISO
+    form.
     """
 
 
@@ -145,6 +230,94 @@ _TextDateLoader.add_constructor(
     "tag:yaml.org,2002:timestamp",
     lambda loader, node: loader.construct_scalar(node),
 )
+
+
+class _RuleSpecLoader(_BASE_LOADER):
+    """Strict YAML 1.2 core-schema loader for RuleSpec modules.
+
+    The engine reads RuleSpec as YAML 1.2: ``yes``/``no``/``on``/``off`` are
+    text, ``010`` is decimal ten, ``1_000`` and ``1:30`` are text and there is
+    no timestamp type (dates stay text). Duplicate keys and merge keys are
+    refused, so a module the engine would reject never gets a class.
+    """
+
+
+_RuleSpecLoader.yaml_implicit_resolvers = {}
+for _tag, _pattern, _first in (
+    (
+        "tag:yaml.org,2002:bool",
+        r"^(?:true|True|TRUE|false|False|FALSE)$",
+        list("tTfF"),
+    ),
+    (
+        "tag:yaml.org,2002:int",
+        r"^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+)$",
+        list("-+0123456789"),
+    ),
+    (
+        "tag:yaml.org,2002:float",
+        r"^(?:[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?"
+        r"|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$",
+        list("-+0123456789."),
+    ),
+    ("tag:yaml.org,2002:null", r"^(?:~|null|Null|NULL|)$", ["~", "n", "N", ""]),
+):
+    _RuleSpecLoader.add_implicit_resolver(_tag, re.compile(_pattern), _first)
+
+
+def _construct_yaml12_int(loader: Any, node: Any) -> int:
+    text = loader.construct_scalar(node)
+    if text.startswith("0o"):
+        return int(text[2:], 8)
+    if text.startswith("0x"):
+        return int(text[2:], 16)
+    return int(text, 10)
+
+
+def _construct_unique_mapping(loader: Any, node: Any) -> dict[Any, Any]:
+    mapping: dict[Any, Any] = {}
+    for key_node, value_node in node.value:
+        if key_node.tag == "tag:yaml.org,2002:merge" or (
+            isinstance(key_node, yaml.ScalarNode) and key_node.value == "<<"
+        ):
+            raise yaml.constructor.ConstructorError(
+                None, None, "YAML merge keys are not allowed", key_node.start_mark
+            )
+        key = loader.construct_object(key_node, deep=True)
+        try:
+            duplicate = key in mapping
+        except TypeError as exc:
+            raise yaml.constructor.ConstructorError(
+                None, None, "unhashable mapping key", key_node.start_mark
+            ) from exc
+        if duplicate:
+            raise yaml.constructor.ConstructorError(
+                None, None, f"duplicate key {key!r}", key_node.start_mark
+            )
+        mapping[key] = loader.construct_object(value_node, deep=True)
+    return mapping
+
+
+_RuleSpecLoader.add_constructor("tag:yaml.org,2002:int", _construct_yaml12_int)
+_RuleSpecLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_unique_mapping
+)
+
+
+def load_rulespec_yaml(raw: bytes, label: str) -> Any:
+    """Decode RuleSpec YAML strictly (see ``_RuleSpecLoader``)."""
+
+    try:
+        return yaml.load(raw.decode("utf-8"), Loader=_RuleSpecLoader)
+    except (yaml.YAMLError, UnicodeDecodeError, RecursionError) as exc:
+        raise OracleClassificationError(
+            f"Unreadable RuleSpec YAML: {label} ({_short_reason(exc)})"
+        ) from exc
+
+
+def _short_reason(exc: BaseException) -> str:
+    problem = getattr(exc, "problem", None)
+    return str(problem or type(exc).__name__)
 
 
 class OracleClassificationError(ValueError):
@@ -378,9 +551,19 @@ def module_outputs(module: str, payload: Any) -> list[ModuleOutput]:
     for rule in rules:
         if not isinstance(rule, dict):
             continue
-        kind = str(rule.get("kind") or "").strip()
-        name = str(rule.get("name") or "").strip()
-        if kind not in EXECUTABLE_RULE_KINDS or not name:
+        kind = rule.get("kind")
+        if not isinstance(kind, str) or kind.strip() not in EXECUTABLE_RULE_KINDS:
+            continue
+        kind = kind.strip()
+        raw_name = rule.get("name")
+        if raw_name is None:
+            continue
+        if not isinstance(raw_name, str):
+            raise OracleClassificationError(
+                f"Rule name is not a string in {module}: {raw_name!r}"
+            )
+        name = raw_name.strip()
+        if not name:
             continue
         dtype = rule.get("dtype")
         unit = rule.get("unit")
@@ -644,6 +827,10 @@ class OutputClass:
             return "comparable"
         return self.oracle_class
 
+    @property
+    def decided(self) -> bool:
+        return is_decision(self.oracle_class, self.detail)
+
     def as_dict(self) -> dict[str, Any]:
         return {
             "legal_id": self.legal_id,
@@ -652,19 +839,302 @@ class OutputClass:
             "kind": self.kind,
             "dtype": self.dtype,
             "class": self.oracle_class,
+            "decided": self.decided,
             "target": self.target,
             "detail": dict(self.detail),
         }
 
 
-def _is_interval_bound_helper(output: ModuleOutput) -> bool:
+def is_decision(oracle_class: str, detail: Mapping[str, Any]) -> bool:
+    """True only for an exact, non-synthetic registry entry (``DECISION_RULE``)."""
+
+    if detail.get("match") != "exact":
+        return False
+    return oracle_class == "not_comparable:registry_declared" or (
+        oracle_class.startswith("comparable:")
+    )
+
+
+# --------------------------------------------------------------------------
+# Registry
+# --------------------------------------------------------------------------
+
+REGISTRY_PACKAGE_DIR = "axiom_oracles/bridges/mappings"
+_COMMIT = re.compile(r"[0-9a-f]{40}")
+
+
+@dataclass(frozen=True)
+class RegistryBinding:
+    """The one registry object every step uses, and where it came from."""
+
+    registry: Any
+    source: str
+    revision: str | None = None
+    files_sha256: str | None = None
+    files: tuple[str, ...] = ()
+
+    def entry_counts(self) -> dict[str, dict[str, int]]:
+        counts: dict[str, dict[str, int]] = {}
+        for mapping in self.registry.mappings_by_legal_id.values():
+            row = counts.setdefault(str(mapping.country), {"exact": 0, "prefix": 0})
+            row["exact"] += 1
+        for mapping in self.registry.prefix_mappings:
+            row = counts.setdefault(str(mapping.country), {"exact": 0, "prefix": 0})
+            row["prefix"] += 1
+        return dict(sorted(counts.items()))
+
+    def content_sha256(self) -> str:
+        """sha256 of the resolved entries (exact by legal ID, then prefixes)."""
+
+        rows = [
+            ["exact", _mapping_row(mapping)]
+            for _legal_id, mapping in sorted(self.registry.mappings_by_legal_id.items())
+        ] + [
+            ["prefix", _mapping_row(mapping)]
+            for mapping in self.registry.prefix_mappings
+        ]
+        text = json.dumps(rows, sort_keys=True, separators=(",", ":"), default=str)
+        return hashlib.sha256(text.encode()).hexdigest()
+
+    def as_dict(self) -> dict[str, Any]:
+        counts = self.entry_counts()
+        return {
+            "source": self.source,
+            "revision": self.revision,
+            "files": list(self.files),
+            "files_sha256": self.files_sha256,
+            "content_sha256": self.content_sha256(),
+            "exact_entries": sum(row["exact"] for row in counts.values()),
+            "prefix_entries": sum(row["prefix"] for row in counts.values()),
+            "entries_by_country": counts,
+        }
+
+
+def _mapping_row(mapping: Any) -> Any:
+    if dataclasses.is_dataclass(mapping) and not isinstance(mapping, type):
+        return dataclasses.asdict(mapping)
+    return repr(mapping)
+
+
+def bind_registry(registry: Any, source: str = "injected") -> RegistryBinding:
+    """Wrap a registry object built elsewhere (tests, a caller's own read)."""
+
+    if isinstance(registry, RegistryBinding):
+        return registry
+    return RegistryBinding(registry=registry, source=source)
+
+
+class _RegistryLoader(_BASE_LOADER):
+    """The axiom-oracles registry loader's scalars, refusing duplicate keys."""
+
+
+_RegistryLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_unique_mapping
+)
+
+
+def _installed_oracles_revision() -> str | None:
+    import importlib.metadata
+
+    try:
+        direct = importlib.metadata.distribution("axiom-oracles").read_text(
+            "direct_url.json"
+        )
+        commit = (json.loads(direct or "{}").get("vcs_info") or {}).get("commit_id")
+    except (importlib.metadata.PackageNotFoundError, json.JSONDecodeError):
+        return None
+    return commit if isinstance(commit, str) and _COMMIT.fullmatch(commit) else None
+
+
+def registry_from_files(files: Mapping[str, bytes]) -> Any:
+    """Build the registry from mapping files the way axiom-oracles loads it.
+
+    The same construction as ``load_policyengine_registry`` (files in name
+    order, exact mappings by legal ID, prefixes longest first, ``validate``),
+    but over bytes the caller has hashed, refusing duplicate keys and any
+    payload that is not a mapping.
+    """
+
+    from axiom_oracles.bridges.registry import (
+        PolicyEngineOracleRegistry,
+        _mapping_from_payload,
+    )
+
+    mappings: dict[str, Any] = {}
+    prefixes: list[Any] = []
+    for name in sorted(files):
+        try:
+            payload = yaml.load(files[name].decode("utf-8"), Loader=_RegistryLoader)
+        except (yaml.YAMLError, UnicodeDecodeError, RecursionError) as exc:
+            raise OracleClassificationError(
+                f"Undecodable registry file {name} ({_short_reason(exc)})"
+            ) from exc
+        payload = payload or {}
+        if not isinstance(payload, dict):
+            raise OracleClassificationError(f"Registry file {name} is not a mapping")
+        raw_mappings = payload.get("mappings", [])
+        raw_prefixes = payload.get("prefixes", [])
+        if not isinstance(raw_mappings, list) or not isinstance(raw_prefixes, list):
+            raise OracleClassificationError(
+                f"Registry file {name}: mappings and prefixes must be lists"
+            )
+        try:
+            for raw in raw_mappings:
+                if not isinstance(raw, dict):
+                    raise ValueError("a mapping is not an object")
+                mapping = _mapping_from_payload(raw)
+                if mapping.legal_id in mappings:
+                    raise ValueError(f"duplicate legal_id {mapping.legal_id}")
+                mappings[mapping.legal_id] = mapping
+            for raw in raw_prefixes:
+                if not isinstance(raw, dict):
+                    raise ValueError("a prefix is not an object")
+                prefixes.append(_mapping_from_payload({**raw, "match_type": "prefix"}))
+        except (ValueError, TypeError) as exc:
+            raise OracleClassificationError(
+                f"Undecodable registry file {name} ({exc})"
+            ) from exc
+    registry = PolicyEngineOracleRegistry(
+        mappings,
+        tuple(
+            sorted(prefixes, key=lambda mapping: len(mapping.legal_id), reverse=True)
+        ),
+    )
+    issues = registry.validate()
+    if issues:
+        raise OracleClassificationError("Invalid registry: " + "; ".join(issues[:5]))
+    return registry
+
+
+def load_registry_binding(
+    mapping_dir: Path | None = None, *, root: Path | None = None
+) -> RegistryBinding:
+    """Read the registry once and record its identity.
+
+    Without ``mapping_dir`` the installed axiom-oracles package's
+    ``bridges/mappings`` directory is read. A ``mapping_dir`` is named relative
+    to ``root`` when it lies inside it, else by its last path part only, so no
+    machine-local path enters the report.
+    """
+
+    if mapping_dir is None:
+        import axiom_oracles.bridges.registry as registry_module
+
+        directory = Path(registry_module.__file__).with_name("mappings")
+        source = f"package:{REGISTRY_PACKAGE_DIR}"
+        revision = _installed_oracles_revision()
+    else:
+        directory = Path(mapping_dir).expanduser()
+        revision = None
+        source = f"external:{directory.name}"
+        if root is not None:
+            try:
+                relative = directory.resolve().relative_to(Path(root).resolve())
+                source = f"checkout:{relative.as_posix()}"
+            except ValueError:
+                pass
+    if not directory.is_dir():
+        raise OracleClassificationError(f"Registry directory missing: {source}")
+    paths = sorted(
+        path
+        for path in directory.glob("*.yaml")
+        if path.is_file() and not path.is_symlink()
+    )
+    files = {path.name: path.read_bytes() for path in paths}
+    digest = hashlib.sha256()
+    for name in sorted(files):
+        digest.update(name.encode() + b"\0" + hashlib.sha256(files[name]).digest())
+    return RegistryBinding(
+        registry=registry_from_files(files),
+        source=source,
+        revision=revision,
+        files_sha256=digest.hexdigest(),
+        files=tuple(sorted(files)),
+    )
+
+
+def require_registry_for(binding: RegistryBinding, countries: Iterable[str]) -> None:
+    """Refuse when the registry has no exact entry for a country to classify."""
+
+    counts = binding.entry_counts()
+    for country in sorted(set(countries)):
+        if counts.get(country, {}).get("exact", 0) == 0:
+            raise OracleClassificationError(
+                f"Registry {binding.source} has no mappings for country "
+                f"'{country}' (missing or empty {country}.yaml); refusing to "
+                "classify, since every output would read as unclassified"
+            )
+
+
+def prefix_covers(prefix: str, legal_id: str) -> bool:
+    """True when a registry prefix covers ``legal_id`` at a path boundary.
+
+    A prefix that ends in ``/``, ``#`` or ``:``, or contains ``#`` (a rule-name
+    prefix such as ``...#savers_credit_``), covers every legal ID that starts
+    with it. Any other prefix (``us:statutes/42/426``) covers only legal IDs
+    whose next character is ``/`` or ``#``, never ``us:statutes/42/4260``.
+    """
+
+    if not prefix or not legal_id.startswith(prefix):
+        return False
+    if prefix.endswith(("/", "#", ":")) or "#" in prefix:
+        return True
+    rest = legal_id[len(prefix) :]
+    return rest == "" or rest[0] in "/#"
+
+
+def prefix_scope(prefix: str) -> str:
+    """The ``PREFIX_SCOPES`` entry naming what a registry prefix covers."""
+
+    path = prefix.partition(":")[2]
+    if not path:
+        return "jurisdiction"
+    if path.endswith("#"):
+        return "module"
+    if "#" in path:
+        return "rule_name"
+    if path.endswith("/"):
+        return "directory"
+    return "path_stem"
+
+
+def lookup_mapping(
+    registry: Any, legal_id: str, country: str
+) -> tuple[Any, str] | tuple[None, None]:
+    """Return (mapping, match) with match ``exact``, ``synthetic`` or ``prefix``.
+
+    Exact entries and synthetic mappings come from the registry itself; the
+    prefix step is done here so that it respects a path boundary. A prefix
+    entry that is exactly the output's legal ID names that one output, so it
+    is an exact match.
+    """
+
+    exact = registry.mappings_by_legal_id.get(legal_id)
+    if exact is not None and exact.country == country:
+        return exact, "exact"
+    found = registry.mapping_for_legal_id(legal_id, country=country)
+    if found is not None and found.match_type != "prefix":
+        return found, "synthetic"
+    for mapping in registry.prefix_mappings:
+        if mapping.country == country and prefix_covers(mapping.legal_id, legal_id):
+            return mapping, "exact" if mapping.legal_id == legal_id else "prefix"
+    return None, None
+
+
+def heuristic_hint(output: ModuleOutput) -> str | None:
+    """A name/shape hint for a person (never a class): see ``HINTS``."""
+
     from axiom_oracles.bridges.coverage import _is_interval_bound_helper_rule
 
-    return bool(_is_interval_bound_helper_rule(output.rule_name, dict(output.rule)))
+    if _is_interval_bound_helper_rule(output.rule_name, dict(output.rule)):
+        return "interval_bound_helper"
+    if (output.dtype or "").strip() == "Date":
+        return "date_valued"
+    return None
 
 
 def _adapter_proposal(
-    output: ModuleOutput, rule_index: Mapping[str, Any]
+    output: ModuleOutput, rule_index: Mapping[str, Any], registry: Any
 ) -> str | None:
     """Return the PE variable when the existing classifier would map by name."""
 
@@ -678,10 +1148,19 @@ def _adapter_proposal(
         dtype=output.dtype,
         source_text=None,
         rule_index=dict(rule_index),
+        registry=registry,
     )
     if result.mapping_type != "direct_variable":
         return None
     return result.policyengine_variable
+
+
+def _mapping_target(mapping: Any) -> str | None:
+    return (
+        mapping.policyengine_variable
+        or mapping.policyengine_parameter
+        or mapping.expression
+    )
 
 
 def classify_output(
@@ -693,6 +1172,8 @@ def classify_output(
 ) -> OutputClass:
     """Assign the one oracle class of ``output`` (see the module docstring)."""
 
+    if isinstance(registry, RegistryBinding):
+        registry = registry.registry
     base = {
         "legal_id": output.legal_id,
         "module": output.module,
@@ -701,36 +1182,43 @@ def classify_output(
         "dtype": output.dtype,
     }
     country = output.jurisdiction.split("-", 1)[0]
-    found = registry.mapping_for_legal_id(output.legal_id, country=country)
-    exact = found if found is not None and found.match_type != "prefix" else None
-    prefix = found if found is not None and found.match_type == "prefix" else None
-    if exact is not None:
-        if exact.comparable:
-            target = (
-                exact.policyengine_variable
-                or exact.policyengine_parameter
-                or exact.expression
-            )
+    mapping, match = lookup_mapping(registry, output.legal_id, country)
+    if mapping is not None and match in {"exact", "synthetic"}:
+        exact_detail: dict[str, Any] = {"match": match}
+        if mapping.match_type == "prefix":
+            exact_detail["entry"] = "prefix"
+        if mapping.comparable:
             return OutputClass(
                 **base,
-                oracle_class=f"comparable:{exact.mapping_type}",
-                target=target,
-                detail={"match": "exact"},
+                oracle_class=f"comparable:{mapping.mapping_type}",
+                target=_mapping_target(mapping),
+                detail=exact_detail,
             )
-        return OutputClass(**base, oracle_class="not_comparable:registry_declared")
+        return OutputClass(
+            **base,
+            oracle_class=(
+                "not_comparable:registry_declared"
+                if match == "exact"
+                else "not_comparable:synthetic_mapping"
+            ),
+            detail=exact_detail,
+        )
 
-    detail: dict[str, Any] = {}
+    hint = heuristic_hint(output)
+    detail: dict[str, Any] = {"hint": hint} if hint else {}
     if parameter_index is not None:
-        match = match_parameter(output, parameter_index)
-        if match is not None:
-            detail = {
-                "unit_class": match.unit_class,
-                "exact_leaf_matches": len(match.exact),
-                "in_effect_only_matches": match.in_effect_only,
-                "value_any_date_matches": match.value_any_date,
-            }
-            if len(match.exact) == 1 and match.in_effect_only == 0:
-                leaf = match.exact[0]
+        found = match_parameter(output, parameter_index)
+        if found is not None:
+            detail.update(
+                {
+                    "unit_class": found.unit_class,
+                    "exact_leaf_matches": len(found.exact),
+                    "in_effect_only_matches": found.in_effect_only,
+                    "value_any_date_matches": found.value_any_date,
+                }
+            )
+            if len(found.exact) == 1 and found.in_effect_only == 0:
+                leaf = found.exact[0]
                 return OutputClass(
                     **base,
                     oracle_class="proposed:parameter_value",
@@ -744,10 +1232,10 @@ def classify_output(
                         **indexing_skew(output, leaf),
                     },
                 )
-            if len(match.exact) > 1:
-                detail["ambiguous_leaves"] = [leaf.path for leaf in match.exact[:5]]
+            if len(found.exact) > 1:
+                detail["ambiguous_leaves"] = [leaf.path for leaf in found.exact[:5]]
 
-    variable = _adapter_proposal(output, rule_index)
+    variable = _adapter_proposal(output, rule_index, registry)
     if variable is not None:
         return OutputClass(
             **base,
@@ -756,39 +1244,64 @@ def classify_output(
             detail={**detail, "match": "adapter_rule_name"},
         )
 
-    if prefix is not None:
-        if prefix.comparable:
+    if mapping is not None and match == "prefix":
+        scope = prefix_scope(mapping.legal_id)
+        prefix_detail = {
+            **detail,
+            "match": "prefix",
+            "prefix": mapping.legal_id,
+            "prefix_scope": scope,
+            "prefix_depth": len(
+                [part for part in mapping.legal_id.partition(":")[2].split("/") if part]
+            ),
+        }
+        if mapping.comparable:
             return OutputClass(
                 **base,
-                oracle_class=f"comparable:{prefix.mapping_type}",
-                target=prefix.policyengine_variable or prefix.policyengine_parameter,
-                detail={**detail, "match": "prefix", "prefix": prefix.legal_id},
+                oracle_class=f"comparable:{mapping.mapping_type}",
+                target=_mapping_target(mapping),
+                detail=prefix_detail,
             )
-        blanket = prefix.legal_id == f"{output.jurisdiction}:"
         return OutputClass(
             **base,
             oracle_class=(
                 "not_comparable:jurisdiction_blanket_prefix"
-                if blanket
-                else "not_comparable:no_counterpart_model"
+                if scope == "jurisdiction"
+                else "not_comparable:blanket_prefix"
             ),
-            detail={**detail, "prefix": prefix.legal_id},
-        )
-    if _is_interval_bound_helper(output):
-        return OutputClass(
-            **base, oracle_class="not_comparable:interval_bound_helper", detail=detail
-        )
-    if (output.dtype or "").strip() == "Date":
-        return OutputClass(
-            **base, oracle_class="not_comparable:date_valued", detail=detail
+            detail=prefix_detail,
         )
     return OutputClass(**base, oracle_class="unclassified", detail=detail)
 
 
-def _default_registry() -> Any:
-    from axiom_oracles.bridges.registry import load_policyengine_registry
+CLASSIFIER_CODE_MODULES = (
+    "axiom_encode.oracle_classification",
+    "axiom_encode.oracles.policyengine.classifier",
+    "axiom_oracles.bridges.registry",
+    "axiom_oracles.bridges.coverage",
+    "axiom_oracles.bridges.adapters",
+)
 
-    return load_policyengine_registry()
+
+def classifier_code_digest() -> dict[str, Any]:
+    """sha256 of the code that produced a report (this module and its helpers).
+
+    Files are named by their package-relative path, so no machine-local path
+    enters the report. ``sha256`` covers the sorted (name, file sha256) list.
+    """
+
+    import importlib
+
+    files: dict[str, str] = {}
+    for name in CLASSIFIER_CODE_MODULES:
+        module = importlib.import_module(name)
+        source = Path(str(module.__file__))
+        relative = name.replace(".", "/") + source.suffix
+        files[relative] = hashlib.sha256(source.read_bytes()).hexdigest()
+    digest = hashlib.sha256(
+        json.dumps(sorted(files.items()), separators=(",", ":")).encode()
+    ).hexdigest()
+    return {"sha256": digest, "files": dict(sorted(files.items()))}
 
 
 def _default_rule_index() -> dict[str, Any]:
@@ -816,29 +1329,40 @@ def classify_modules(
 ) -> dict[str, Any]:
     """Classify the executable outputs of ``modules`` (path -> YAML bytes).
 
-    Pure over its inputs. ``pending_legal_ids`` marks outputs declared in
+    Pure over its inputs. ``registry`` is a ``RegistryBinding`` or a registry
+    object (bound as ``injected``); without it the installed package's
+    mapping files are read once. The one registry object is used by every
+    step. ``pending_legal_ids`` marks outputs declared in
     ``oracle-coverage-pending.yaml``; ``only_legal_ids`` keeps only those
     outputs (a sample of pending entries).
     """
 
-    registry = registry if registry is not None else _default_registry()
+    binding = (
+        bind_registry(registry) if registry is not None else load_registry_binding()
+    )
     rule_index = rule_index if rule_index is not None else _default_rule_index()
-    rows: list[OutputClass] = []
-    module_rows: list[dict[str, Any]] = []
+    per_module: list[tuple[str, list[ModuleOutput]]] = []
     for module in sorted(modules):
-        try:
-            payload = yaml.load(modules[module], Loader=_TextDateLoader)
-        except yaml.YAMLError as exc:
-            raise OracleClassificationError(
-                f"Unreadable RuleSpec YAML: {module}"
-            ) from exc
+        payload = load_rulespec_yaml(modules[module], module)
         outputs = module_outputs(module, payload)
         if only_legal_ids is not None:
             outputs = [out for out in outputs if out.legal_id in only_legal_ids]
+        per_module.append((module, outputs))
+    require_registry_for(
+        binding,
+        (
+            output.jurisdiction.split("-", 1)[0]
+            for _module, outputs in per_module
+            for output in outputs
+        ),
+    )
+    rows: list[OutputClass] = []
+    module_rows: list[dict[str, Any]] = []
+    for module, outputs in per_module:
         classes = [
             classify_output(
                 output,
-                registry=registry,
+                registry=binding.registry,
                 rule_index=rule_index,
                 parameter_index=parameter_index,
             )
@@ -849,10 +1373,14 @@ def classify_modules(
             {
                 "module": module,
                 "outputs": len(classes),
+                "undecided": sum(not row.decided for row in classes),
                 "classes": _ordered(Counter(row.group for row in classes)),
             }
         )
     counts = Counter(row.group for row in rows)
+    hints = Counter(
+        row.detail["hint"] for row in rows if not row.decided and row.detail.get("hint")
+    )
     items = []
     for row in rows:
         item = row.as_dict()
@@ -863,10 +1391,13 @@ def classify_modules(
     if only_legal_ids is not None:
         found = {row.legal_id for row in rows}
         missing = sorted(only_legal_ids - found)
+    decided = sum(row.decided for row in rows)
     return {
         "schema": SCHEMA,
         "report_only": True,
         "comparison_executed": False,
+        "registry": binding.as_dict(),
+        "classifier_code": classifier_code_digest(),
         "parameter_tree": (
             {
                 "content_sha256": parameter_index.content_sha256,
@@ -876,9 +1407,14 @@ def classify_modules(
             if parameter_index is not None
             else None
         ),
+        "decision_rule": DECISION_RULE,
+        "undecided_classes": list(UNDECIDED_CLASSES),
         "module_count": len(module_rows),
         "output_count": len(rows),
+        "decided_count": decided,
+        "undecided_count": len(rows) - decided,
         "classes": _ordered(counts),
+        "undecided_hints": {name: int(hints.get(name, 0)) for name in HINTS},
         "legal_ids_not_found": missing,
         "modules": module_rows,
         "items": items,
@@ -898,9 +1434,15 @@ def _ordered(counts: Counter[str]) -> dict[str, int]:
 # --------------------------------------------------------------------------
 
 
+def _check_rev(rev: str) -> None:
+    if not rev or rev.startswith("-") or any(ch.isspace() for ch in rev):
+        raise OracleClassificationError(f"Refused Git revision: {rev!r}")
+
+
 def _git_show(root: Path, rev: str, path: str) -> bytes | None:
+    _check_rev(rev)
     result = subprocess.run(
-        ["git", "-C", str(root), "show", f"{rev}:{path}"],
+        ["git", "-C", str(root), "show", "--end-of-options", f"{rev}:{path}"],
         capture_output=True,
         check=False,
     )
@@ -926,7 +1468,7 @@ def load_pending_legal_ids(root: Path, rev: str | None) -> frozenset[str] | None
         raw = (root / name).read_bytes()
     if raw is None:
         return None
-    payload = yaml.load(raw, Loader=_TextDateLoader) or {}
+    payload = load_rulespec_yaml(raw, name) or {}
     entries = payload.get("entries") if isinstance(payload, dict) else None
     return frozenset(
         str(entry["legal_id"])
@@ -935,12 +1477,44 @@ def load_pending_legal_ids(root: Path, rev: str | None) -> frozenset[str] | None
     )
 
 
+def serialize_report(report: Mapping[str, Any]) -> bytes:
+    """The one byte form of a report: sorted keys, two-space indent, UTF-8, LF."""
+
+    return (
+        json.dumps(report, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
+    ).encode("utf-8")
+
+
+def _output_path(path: Path, root: Path) -> Path:
+    """Refuse an output path inside the RuleSpec checkout (nothing is written there)."""
+
+    target = path.expanduser().resolve()
+    checkout = root.resolve()
+    if target == checkout or checkout in target.parents:
+        raise OracleClassificationError(
+            "Refused --output inside the RuleSpec checkout; write the report elsewhere"
+        )
+    if not target.parent.is_dir():
+        raise OracleClassificationError("--output directory does not exist")
+    return target
+
+
 def format_report(report: Mapping[str, Any]) -> str:
     lines = [
         "Oracle class per executable output (report only; no PolicyEngine "
         "comparison was run)",
         f"Modules: {report['module_count']}  Executable outputs: {report['output_count']}",
+        f"Decided (exact registry entry): {report['decided_count']}  "
+        f"Undecided (needs a mapping decision): {report['undecided_count']}",
     ]
+    registry = report["registry"]
+    lines.append(
+        f"Registry: {registry['source']} "
+        f"revision {registry['revision'] or 'unknown'}, "
+        f"content sha256 {registry['content_sha256'][:16]}, "
+        f"{registry['exact_entries']} exact and "
+        f"{registry['prefix_entries']} prefix entries"
+    )
     if report["parameter_tree"] is None:
         lines.append(
             "PolicyEngine parameter tree: not given; no parameter proposal was made"
@@ -951,8 +1525,12 @@ def format_report(report: Mapping[str, Any]) -> str:
             f"PolicyEngine parameter tree: sha256 {tree['content_sha256'][:16]}, "
             f"{tree['leaf_count']} numeric leaves"
         )
+    lines.append(f"Classifier code: sha256 {report['classifier_code']['sha256'][:16]}")
     for name, count in report["classes"].items():
         lines.append(f"  {name}: {count}")
+    for name, count in report["undecided_hints"].items():
+        if count:
+            lines.append(f"  (hint on undecided) {name}: {count}")
     if report["legal_ids_not_found"]:
         lines.append(f"Legal IDs not found: {len(report['legal_ids_not_found'])}")
     proposals = [
@@ -978,11 +1556,23 @@ def _parser() -> argparse.ArgumentParser:
         help="policyengine_us/parameters directory to propose parameter mappings from",
     )
     parser.add_argument(
+        "--mappings-dir",
+        type=Path,
+        help="read the registry mapping files from this directory instead of "
+        "the installed axiom-oracles package",
+    )
+    parser.add_argument(
         "--legal-ids-from",
         type=Path,
         help="file with one legal ID per line; classify only those outputs",
     )
     parser.add_argument("--json", action="store_true", help="print the JSON report")
+    parser.add_argument(
+        "--output",
+        type=Path,
+        help="write the full JSON report to this file (must be outside --root); "
+        "stdout then gets the text summary",
+    )
     parser.add_argument("modules", nargs="*", help="checkout-relative module paths")
     return parser
 
@@ -993,6 +1583,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         root = args.root.expanduser()
         if not root.is_dir():
             raise OracleClassificationError(f"Root is not a directory: {root}")
+        if args.rev is not None:
+            _check_rev(args.rev)
+        output = _output_path(args.output, root) if args.output is not None else None
         wanted: list[str] = list(args.modules)
         only: frozenset[str] | None = None
         if args.legal_ids_from is not None:
@@ -1020,8 +1613,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.policyengine_parameters is not None
             else None
         )
+        binding = load_registry_binding(args.mappings_dir, root=root)
         report = classify_modules(
             modules,
+            registry=binding,
             parameter_index=index,
             pending_legal_ids=load_pending_legal_ids(root, args.rev),
             only_legal_ids=only,
@@ -1033,7 +1628,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         error = f"refused: input the classifier cannot handle ({type(exc).__name__})"
         print(json.dumps({"schema": SCHEMA, "error": error}), file=sys.stderr)
         return 2
-    print(json.dumps(report, indent=2) if args.json else format_report(report))
+    if output is not None:
+        try:
+            output.write_bytes(serialize_report(report))
+        except OSError as exc:
+            error = f"Cannot write --output ({exc.strerror or type(exc).__name__})"
+            print(json.dumps({"schema": SCHEMA, "error": error}), file=sys.stderr)
+            return 2
+    if args.json:
+        sys.stdout.write(serialize_report(report).decode("utf-8"))
+    else:
+        print(format_report(report))
     return 0
 
 
