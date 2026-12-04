@@ -5622,8 +5622,16 @@ jobs:
         if: ${{ inputs.open_pr && steps.retired_source_metadata_request.outputs.enabled != 'true' && steps.reviewed_pr_admission.outputs.enabled == 'true' }}
         run: |
           set -euo pipefail
+          # The file exists only while the encoder's base-advance switch is
+          # on: it is the head of RuleSpec main that this last check proved.
+          main_proof="$RUNNER_TEMP/reviewed-pr-main-proof.json"
+          rm -f "$main_proof"
           python axiom-encode/scripts/prepare_reviewed_pr_promotion.py verify-publication \
-            --attestation /opt/axiom-verification/python/runtime-attestation.json
+            --attestation /opt/axiom-verification/python/runtime-attestation.json \
+            --main-proof "$main_proof"
+          # No text is made from the proof here. The step that prepares the
+          # lane branch checks the form of every field first, then writes the
+          # one line for the run summary and the lane pull request.
 
       - name: Verify reviewed lane pull request base
         id: verify_reviewed_lane_pull_request_base
@@ -5653,6 +5661,7 @@ jobs:
           RULESPEC_CHECKOUT: rulespec-${{ inputs.country }}
           ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
           REVIEW_RECORD_REQUIRED: ${{ steps.review_record_switch.outputs.required }}
+          MAIN_PROOF_RECHECK: ${{ steps.recheck_live_reviewed_pr_authorization.outcome }}
         run: |
           set -euo pipefail
           # The review record text of the lane pull request body, written
@@ -5665,6 +5674,47 @@ jobs:
               "$lane_review_record"
           else
             printf '%s\n' 'Review record required: no' > "$lane_review_record"
+          fi
+          # The proven head of RuleSpec main for the lane pull request body,
+          # also written here without a token. The proof file exists only
+          # while the encoder's base-advance switch is on; the lane file is
+          # then one line, and it is empty otherwise. Every field must have
+          # its exact form (a commit is 40 hex characters, the digest 64, a
+          # count a whole number); anything else stops the run here. The
+          # patterns are anchored to the whole string (\A and \z): "^" and
+          # "$" also match at a line break inside it.
+          lane_main_proof="$RUNNER_TEMP/lane-main-proof.md"
+          main_proof="$RUNNER_TEMP/reviewed-pr-main-proof.json"
+          : > "$lane_main_proof"
+          # Only the recheck step of this run writes the proof. When that
+          # step did not succeed (it is skipped for a run that is not a
+          # promotion), a file at that place is not a proof and is removed.
+          if [ "${MAIN_PROOF_RECHECK:-}" != "success" ]; then
+            rm -f "$main_proof"
+          fi
+          if test -s "$main_proof"; then
+            jq -er '
+              def commit: type == "string" and test("\\A[0-9a-f]{40}\\z");
+              def digest: type == "string" and test("\\A[0-9a-f]{64}\\z");
+              def count: type == "number" and (tostring | test("\\A[0-9]{1,6}\\z"));
+              if type == "object"
+                and (keys == ["added_paths", "base_sha", "delta_sha256",
+                  "first_parent_commits", "main_sha", "plumbing_paths", "schema"])
+                and .schema == "axiom-encode/reviewed-pr-base-advance/v1"
+                and (.base_sha | commit) and (.main_sha | commit)
+                and (.delta_sha256 | digest)
+                and (.first_parent_commits | count)
+                and (.plumbing_paths | count) and (.added_paths | count)
+              then "Proven main head: `" + .main_sha + "` (candidate base `"
+                + .base_sha + "`, " + (.first_parent_commits | tostring)
+                + " first-parent commits, " + (.plumbing_paths | tostring)
+                + " plumbing paths, " + (.added_paths | tostring)
+                + " added paths, delta SHA-256 `" + .delta_sha256 + "`)"
+              else error("the main proof has a field of the wrong form")
+              end' "$main_proof" > "$lane_main_proof.checking"
+            test "$(wc -l < "$lane_main_proof.checking")" -eq 1
+            mv "$lane_main_proof.checking" "$lane_main_proof"
+            cat "$lane_main_proof" >> "$GITHUB_STEP_SUMMARY"
           fi
           workflow_python=(/opt/axiom-verification/python/bin/python -I)
           if [ ! -x "${workflow_python[0]}" ]; then
@@ -5810,6 +5860,16 @@ jobs:
           review_record_section="$(jq -rRs '.' "$RUNNER_TEMP/lane-review-record.md")"
           test -n "$review_record_section"
           body="$(printf '%s\n' "$body" '' "$review_record_section")"
+          # The proven head of main, while the encoder's base-advance switch
+          # is on. The token-free step that prepared the branch checked every
+          # field and wrote the line (an empty file while the switch is off).
+          # This step only reads it as data; a missing file stops the
+          # publication.
+          test -f "$RUNNER_TEMP/lane-main-proof.md"
+          main_proof_line="$(jq -rRs '.' "$RUNNER_TEMP/lane-main-proof.md")"
+          if test -n "$main_proof_line"; then
+            body="$(printf '%s\n' "$body" '' "$main_proof_line")"
+          fi
           gh auth setup-git
           git -C "$RULESPEC_CHECKOUT" -c core.hooksPath=/dev/null push \
             "https://github.com/${repo}.git" "HEAD:refs/heads/${branch}"
