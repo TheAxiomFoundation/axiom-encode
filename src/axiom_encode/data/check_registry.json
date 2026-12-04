@@ -1310,6 +1310,30 @@
       "why": "A proof repair must not silently weaken the reviewed calculation coverage."
     },
     {
+      "category": "review-finding:unaddressed",
+      "cause": "encoder_output",
+      "fix": "Make the change requested by the finding or record the genuinely blocked output under module.deferred_outputs.",
+      "gate": "overlay",
+      "id": "review-finding:unaddressed",
+      "requires": "A replacement with mandatory review findings changes the applied pair.",
+      "severity": "important",
+      "site": "axiom_encode/encode_apply_checks.py:review_finding_noop",
+      "title": "Replacement leaves the mandatory review finding unaddressed",
+      "why": "An unchanged replacement leaves the reviewed problem in the repository."
+    },
+    {
+      "category": "rulespec:unread-input",
+      "cause": "encoder_output",
+      "fix": "If no rule should read an input, remove it with an item containing only name: <input> and repair_remove: true, and remove or rewrite any companion case that sets it. If a rule should read the input, make that rule read it.",
+      "gate": "overlay",
+      "id": "rulespec:unread-input",
+      "requires": "Declared runtime inputs have request names in the compiled catalog.",
+      "severity": "important",
+      "site": "axiom_encode/encode_apply_checks.py:unread_input_issue",
+      "title": "Declared input has no compiled slot",
+      "why": "A request built from the declarations can fail before any rule executes."
+    },
+    {
       "category": "source-binding",
       "cause": "encoder_output",
       "fix": "Write `module.source_verification` as a plain block mapping with the one line `corpus_citation_path: <the requested citation path>`. Leave `source_sha256` out: the encoder writes it. Do not use flow style, anchors, tags, merge keys, quoted keys or a multi-line value there, and no `---` line. For an existing candidate run `axiom-encode bind-source-verification`.",
@@ -1394,6 +1418,6 @@
       "why": "A verifier switch may restate observed failures, but it cannot grant new waiver authority or change the policy bytes covered by that authority."
     }
   ],
-  "registry_sha256": "ffc816788a8c7205fb2277ef23d27a61c7edbb8e93e6d0c153a291bbaa96aa69",
+  "registry_sha256": "078328f4cec61948b90f3bfb3061abf0528889962eb7d6f300ed31a407981d72",
   "schema": "axiom-encode/check-registry/v1"
 }
