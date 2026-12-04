@@ -7,11 +7,12 @@ as ``holds`` or ``not_holds``, and the formula operators evaluate neither string
 
 import hashlib
 import json
+from decimal import Decimal
 from functools import partial
 from unittest.mock import patch
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from axiom_encode.harness import source_completeness as c
@@ -925,17 +926,47 @@ def test_rulespec_boolean_literals_do_not_add_replay_reads(expression):
     assert boundary_matters(rules, outputs, days=30)
 
 
-def test_the_final_settlement_pass_bridges_the_original_assertion():
+def test_the_final_settlement_pass_keeps_the_original_assertion_out_of_replay():
     # The import blocks the formula before it can reach the unvalued local rule.
-    # The case can bridge its assertion on the last pass, but replay cannot hold it.
+    # The original assertion remains available as text, with no judgment to hold.
     rules = rules_for("trigger and days <= 30")
     rules["trigger"] = rule("trigger", f"{IMPORTED} and missing", imports=[IMPORTED])
     rules["missing"] = rule("missing", "absent_fact")
     outputs = {"trigger": "holds", "duty": "holds"}
-    _, dependencies, execution = replayed(rules, outputs, {"days": 30})
-    assert dependencies == {"trigger": True, "duty": True}
-    assert c._formula_execution_boolean_value(execution) is True
+    case, dependencies, execution = replayed(rules, outputs, {"days": 30})
+    assert list(
+        c._case_asserted_replay_environments(
+            rules, case, formula_environment={}, allow_judgment_bridges=True
+        )
+    ) == [({"trigger": "holds"}, {})]
+    assert dependencies == {"trigger": "holds"}
+    assert c._formula_execution_boolean_value(execution) is None
     assert not boundary_matters(rules, outputs, days=30)
+
+
+@given(local_depth=st.integers(min_value=1, max_value=6))
+@example(local_depth=1)
+def test_a_judgment_with_unresolved_local_rules_cannot_prove_a_selector(local_depth):
+    rules = rules_for("not trigger and not disabled")
+    rules["trigger"] = rule("trigger", f"{IMPORTED} and local_rule", imports=[IMPORTED])
+    local_names = ["local_rule", *(f"local_rule_{i}" for i in range(1, local_depth))]
+    for name, dependency in zip(local_names, [*local_names[1:], "unreported"]):
+        rules[name] = rule(name, dependency)
+    cases = [
+        {
+            "period": "2027-01-01",
+            "input": {"disabled": disabled},
+            "output": {"trigger": "not_holds", "duty": duty},
+        }
+        for disabled, duty in [(False, "holds"), (True, "not_holds")]
+    ]
+    imported_input_reads = provider_input_reads(rules, exports=[rule(IMPORTED, "true")])
+    assert not c._toggled_formula_boolean_selectors(
+        rules,
+        asserted_by_rule={"duty": cases},
+        formula_environment={},
+        imported_input_reads=imported_input_reads,
+    )
 
 
 def test_a_boundary_cannot_gain_credit_by_losing_an_imported_amount():
@@ -999,6 +1030,49 @@ def test_bridged_boundary_comparison_must_change_the_root_through_its_controller
     assert bool(income_boundary_witnesses(rules, case, imported_input_reads)) is bool(
         scale
     )
+
+
+@given(scale=st.integers(min_value=1, max_value=10))
+@settings(max_examples=10)
+@example(scale=1)
+def test_bridged_boundary_requires_the_comparison_to_be_reached_in_replay(scale):
+    rules = rules_for(
+        f"if trigger: (if income == 100: (if income <= 100: {scale} "
+        f"else: {2 * scale}) else: {3 * scale}) else: 0",
+        dtype="Decimal",
+    )
+    imported_input_reads = provider_input_reads(rules, exports=[rule(IMPORTED, "true")])
+    case = {
+        "period": "2027-01-01",
+        "input": {"income": 100, "local_fact": True},
+        "output": {"trigger": "holds", "duty": scale},
+    }
+    assert not income_boundary_witnesses(rules, case, imported_input_reads)
+
+
+def test_bridged_boundary_requires_the_comparison_to_matter_in_replay():
+    rules = rules_for("trigger and (income <= 100 and income == 100)")
+    imported_input_reads = provider_input_reads(rules, exports=[rule(IMPORTED, "true")])
+    case = {
+        "period": "2027-01-01",
+        "input": {"income": 100, "local_fact": True},
+        "output": {"trigger": "holds", "duty": "holds"},
+    }
+    assert not income_boundary_witnesses(rules, case, imported_input_reads)
+
+
+def test_bridged_boundary_requires_the_comparison_to_affect_the_root_in_replay():
+    rules = rules_for(
+        "if trigger: (if income == 100: middle else: 3) else: 0", dtype="Decimal"
+    )
+    rules["middle"] = rule("middle", "if income <= 100: 1 else: 2", "Decimal")
+    imported_input_reads = provider_input_reads(rules, exports=[rule(IMPORTED, "true")])
+    case = {
+        "period": "2027-01-01",
+        "input": {"income": 100, "local_fact": True},
+        "output": {"trigger": "holds", "middle": 1, "duty": 1},
+    }
+    assert not income_boundary_witnesses(rules, case, imported_input_reads)
 
 
 def test_bridge_replay_cannot_attribute_a_chained_comparison_to_one_bound():
@@ -1146,6 +1220,55 @@ def test_boolean_selector_cannot_inherit_a_change_from_an_opaque_amount():
         asserted_by_rule={"duty": cases},
         formula_environment={},
     )
+
+
+@pytest.mark.parametrize(
+    "alternative",
+    ["count == 1 and marker > 0", "match 0: marker => false _ => true"],
+    ids=["mixed-numeric-equality", "match-pattern"],
+)
+@given(income=st.integers(min_value=1, max_value=1000))
+@example(income=1)
+@settings(max_examples=10, deadline=None, derandomize=True)
+def test_boolean_selector_cannot_freeze_a_dependency_read_by_the_replay(
+    alternative, income
+):
+    rules = rules_for(f"if trigger and not disabled: true else: {alternative}")
+    rules["disabled"] = rule("disabled", "income < 0")
+    rules["marker"] = rule("marker", "if disabled: income + 1 else: 0", "Integer")
+    imported_input_reads = provider_input_reads(rules, exports=[rule(IMPORTED, "true")])
+    cases = [
+        {
+            "period": "2027-01-01",
+            "input": {"local_fact": True, "income": amount, "count": Decimal("1.0")},
+            "output": {
+                "trigger": "holds",
+                "disabled": disabled,
+                "marker": 0,
+                "duty": "not_holds" if disabled else "holds",
+            },
+        }
+        for amount, disabled in [(income, False), (-1, True)]
+    ]
+    intervened = {**rules, "disabled": rule("disabled", "true")}
+    actual = c._case_dependency_environment(
+        intervened,
+        cases[0],
+        formula_environment={IMPORTED: True},
+        require_asserted_value=False,
+    )
+    assert actual["marker"] == income + 1
+    assert actual["duty"] is True
+    assert {
+        witness.active_value
+        for witness in c._toggled_formula_boolean_selectors(
+            rules,
+            asserted_by_rule={"duty": cases},
+            formula_environment={},
+            imported_input_reads=imported_input_reads,
+        )
+        if witness.rule_name == "duty" and witness.selector_name == "disabled"
+    } == {False}
 
 
 @pytest.mark.parametrize("provider", ["constant", "reads-selector", "unknown"])

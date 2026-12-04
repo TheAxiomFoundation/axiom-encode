@@ -32525,12 +32525,25 @@ def _rule_has_branching_formula(rule: dict[str, Any]) -> bool:
 _UNRESOLVED_CONDITION_VALUE = object()
 
 
+class _FormulaReadEnvironment(dict[str, Any]):
+    """Record identifier lookups during formula execution."""
+
+    def __init__(self, values: dict[str, Any], read_names: set[str]) -> None:
+        super().__init__(values)
+        self._read_names = read_names
+
+    def get(self, key: str, default: Any = None) -> Any:
+        self._read_names.add(key)
+        return super().get(key, default)
+
+
 def _case_formula_execution(
     rule: dict[str, Any],
     case: dict[str, Any],
     *,
     formula_environment: dict[str, Any] | None = None,
     dependency_environment: dict[str, Any] | None = None,
+    read_names: set[str] | None = None,
 ) -> _FormulaExecution | None:
     """Resolve the reachable RuleSpec formula for one asserted test case."""
 
@@ -32562,6 +32575,8 @@ def _case_formula_execution(
     formula_text = _rule_formula_text_for_case(rule, case)
     if formula_text is None:
         return None
+    if read_names is not None:
+        environment = _FormulaReadEnvironment(environment, read_names)
     execution = _execute_formula_text(
         formula_text,
         environment=environment,
@@ -32649,8 +32664,8 @@ def _case_dependency_environment(
 ) -> dict[str, Any]:
     """Evaluate an acyclic reached subset of local principal outputs.
 
-    Passing ``bridged_judgments`` enables Judgment assertion bridges and
-    records each bridge. Without it, use the original import fallback.
+    Passing ``bridged_judgments`` enables and records Judgment assertion bridges
+    once their local reads have values. Otherwise use the original import fallback.
     ``held_judgments`` gives those judgments to a replay of the same case with a
     changed input. The replay keeps one only while every name the rule's formula
     reads, reached or not, has the same value. An unresolved import also needs
@@ -32678,10 +32693,8 @@ def _case_dependency_environment(
         environment[name] = value
 
     resolved: dict[str, Any] = {}
-    # A judgment whose formula also reads a local rule that is still unresolved
-    # waits for that rule, so the names it records carry their values. When
-    # nothing else resolves, a last pass bridges the waiting judgments as they
-    # stand.
+    # Wait for local reads to resolve before bridging a judgment. If no more
+    # rules resolve, use the original import fallback for the waiting judgments.
     settle = False
     for _ in range(2 * len(candidates) + 2):
         changed = False
@@ -32741,12 +32754,19 @@ def _case_dependency_environment(
                     )
                     else None
                 )
-                if judgment is not None and (
-                    _bridged_judgment_unresolved_local_names(rule, judgment)
-                    - principal_rules.keys()
-                ):
-                    # The opaque import may hide a later read of a missing fact.
-                    judgment = None
+                if judgment is not None:
+                    unresolved_local_names = _bridged_judgment_unresolved_local_names(
+                        rule, judgment
+                    )
+                    if unresolved_local_names:
+                        if (
+                            not settle
+                            and name not in unresolved_local_names
+                            and unresolved_local_names <= candidates.keys()
+                        ):
+                            waiting = True
+                            continue
+                        judgment = None
                 if judgment is None and not (
                     _formula_execution_is_blocked_only_by_external_imports(
                         rule, execution, environment=environment
@@ -32754,14 +32774,6 @@ def _case_dependency_environment(
                 ):
                     continue
                 value = asserted
-                if (
-                    judgment is not None
-                    and not settle
-                    and _bridged_judgment_unresolved_local_names(rule, judgment)
-                    & (candidates.keys() - resolved.keys() - {name})
-                ):
-                    waiting = True
-                    continue
                 if judgment is not None:
                     # An asserted judgment is the string ``holds`` or
                     # ``not_holds``, which formula operators do not evaluate.
@@ -36564,6 +36576,7 @@ def _boundary_case_changes_formula_effect(
             formula_environment=formula_environment,
             held_judgments=held_judgments,
             imported_input_reads=imported_input_reads,
+            changed_input_names=set(),
         )
         if comparison_value is None:
             return False
@@ -36587,6 +36600,7 @@ def _boundary_case_changes_formula_effect(
             base_value - raw_step,
             base_value + raw_step,
         ):
+            changed_input_names = _input_key_names(raw_key)
             candidate_inputs = dict(inputs)
             candidate_inputs[raw_key] = candidate_value
             candidate_case = dict(case)
@@ -36599,7 +36613,7 @@ def _boundary_case_changes_formula_effect(
                 allowed_names=dependency_names,
                 held_judgments=held_judgments,
                 imported_input_reads=imported_input_reads,
-                changed_input_names=_input_key_names(raw_key),
+                changed_input_names=changed_input_names,
             )
             candidate_selector_values = tuple(
                 value
@@ -36615,22 +36629,6 @@ def _boundary_case_changes_formula_effect(
                 for value in candidate_selector_values
             ):
                 continue
-            if comparison_text is not None:
-                candidate_environment = _case_formula_identifier_environment(
-                    candidate_case,
-                    formula_environment=formula_environment,
-                    dependency_environment=candidate_dependencies,
-                )
-                if candidate_environment is None:
-                    continue
-                candidate_comparison_value = _evaluate_formula_selector(
-                    comparison_text, candidate_environment
-                )
-                if (
-                    not isinstance(candidate_comparison_value, bool)
-                    or candidate_comparison_value == comparison_value
-                ):
-                    continue
             candidate_execution = _case_formula_execution(
                 rule,
                 candidate_case,
@@ -36686,6 +36684,26 @@ def _boundary_case_changes_formula_effect(
                 and _formula_execution_effect_signature(candidate_root_execution)
                 != root_signature
             ):
+                if comparison_text is not None:
+                    candidate_comparison_value = _causal_boundary_comparison_value(
+                        comparison_text,
+                        rule,
+                        candidate_case,
+                        execution=candidate_execution,
+                        root_rule=effect_rule,
+                        root_execution=candidate_root_execution,
+                        principal_rules=principal_rules,
+                        dependency_environment=candidate_dependencies,
+                        formula_environment=formula_environment,
+                        held_judgments=held_judgments,
+                        imported_input_reads=imported_input_reads,
+                        changed_input_names=changed_input_names,
+                    )
+                    if (
+                        candidate_comparison_value is None
+                        or candidate_comparison_value == comparison_value
+                    ):
+                        continue
                 return True
     return False
 
@@ -36703,6 +36721,7 @@ def _causal_boundary_comparison_value(
     formula_environment: dict[str, Any],
     held_judgments: Mapping[str, _BridgedJudgment] | None,
     imported_input_reads: _ImportedInputReads | None,
+    changed_input_names: set[str],
 ) -> bool | None:
     """Isolate the matched comparison from other reads of the boundary input."""
 
@@ -36750,7 +36769,7 @@ def _causal_boundary_comparison_value(
             allowed_names=set(dependency_environment),
             held_judgments=held_judgments,
             imported_input_reads=imported_input_reads,
-            changed_input_names=set(),
+            changed_input_names=changed_input_names,
         )
         replay = _case_formula_execution(
             root_rule,
@@ -44433,22 +44452,17 @@ def _case_formula_execution_with_boolean_selector(
         candidate_case = dict(case)
         candidate_case["input"] = candidate_inputs
         changed_input_names = _input_key_names(matching_keys[0])
+    pending: set[str] = set()
     execution = _case_formula_execution(
         rule,
         candidate_case,
         formula_environment=formula_environment,
         dependency_environment=dependencies,
+        # A separate trace walk can miss RuleSpec coercions and match patterns.
+        read_names=pending if frozen_dependency_rules is not None else None,
     )
     if execution is None or frozen_dependency_rules is None:
         return execution
-    environment = _case_formula_identifier_environment(
-        candidate_case,
-        formula_environment=formula_environment,
-        dependency_environment=dependencies,
-    )
-    if environment is None:
-        return None
-    pending = _formula_execution_reached_names(execution, environment=environment)
     pending.intersection_update(dependencies, frozen_dependency_rules)
     pending.discard(selector_name)
     visited: set[str] = set()
