@@ -1,3 +1,7 @@
+## 0.2.2418
+
+- Bind the program rules engine in the signing runtime and the real-engine CI job (switched off) (#2423)
+
 ## 0.2.2417
 
 - Add property tests for the encoder version rule (#2154)
