@@ -1239,6 +1239,7 @@ def boolean_pair_witnesses(
                         left_selector_value=ocanon[1]["input"][changed],
                         right_case=ec,
                         right_dependencies=ed,
+                        same_bridged_judgments=True,  # Both endpoints are engine observations.
                         formula_environment=ocanon[0],
                     )
                     if witness is not None:
