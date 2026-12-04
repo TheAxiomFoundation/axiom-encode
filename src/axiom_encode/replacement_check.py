@@ -92,9 +92,10 @@ _JURISDICTION = re.compile(r"[a-z]{2}(?:-[a-z0-9]{2,})*")
 _MAX_BYTES = 10 * 1024 * 1024
 # Module-level keys that the check handles by their own rule (``rules``,
 # ``imports``, ``inputs``) and ``module`` keys that are provenance metadata.
-# Every other module-level field is compared as written.
+# ``locator_numbers`` (#2434) claims which source numbers are not values; it
+# changes no rule. Every other module-level field is compared as written.
 _MODULE_METADATA_KEYS = frozenset(
-    {"summary", "source_verification", "proof_validation"}
+    {"summary", "source_verification", "proof_validation", "locator_numbers"}
 )
 # Input keys on rulespec-us main: name, description, dtype, entity, period,
 # unit. Only ``description`` is prose; every other key is compared.

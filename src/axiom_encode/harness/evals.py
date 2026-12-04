@@ -101,6 +101,7 @@ from axiom_encode.producer_review_guidance import (
 from axiom_encode.prompts.encoder import (
     INTERPRETATIONS_PROTOCOL,
     SOURCE_SCOPE_PROTOCOL,
+    locator_number_note,
 )
 from axiom_encode.repair_candidate_contract import (
     VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES,
@@ -217,6 +218,12 @@ from .importer_interface import (
 )
 from .importer_interface import (
     RemovalRecord as ImporterInterfaceRemovalRecord,
+)
+from .locator_number_declarations import MODE_ENFORCE as LOCATOR_MODE_ENFORCE
+from .locator_number_declarations import (
+    evaluate_locator_number_declarations,
+    locator_number_mode,
+    locator_number_review_context_from_report,
 )
 from .observability import emit_eval_result, extract_reasoning_output_tokens
 from .policyengine_runtime import (
@@ -1077,6 +1084,10 @@ class EvalArtifactMetrics:
     source_statement_report: list[dict[str, object]] = field(default_factory=list)
     # Findings left out of ``source_statement_report`` by its bounds, per check.
     source_statement_report_truncated: dict[str, int] = field(default_factory=dict)
+    # What the validator decided for each `module.locator_numbers`
+    # declaration (``harness/locator_number_declarations.py``, #2434). In
+    # "report" mode it is recorded only and decides nothing.
+    locator_number_report: dict[str, object] = field(default_factory=dict)
 
 
 _VALIDATION_ISSUE_CLASSIFIERS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -1535,6 +1546,8 @@ class EvalResult:
                 data["metrics"].pop("source_statement_report", None)
             if not self.metrics.source_statement_report_truncated:
                 data["metrics"].pop("source_statement_report_truncated", None)
+            if not self.metrics.locator_number_report:
+                data["metrics"].pop("locator_number_report", None)
         return _bind_eval_result_payload(data)
 
 
@@ -5678,6 +5691,7 @@ _ADVISORY_METRIC_FIELDS = (
     "importer_interface_report",
     "source_statement_report",
     "source_statement_report_truncated",
+    "locator_number_report",
 )
 
 
@@ -6612,6 +6626,9 @@ def _eval_result_from_payload(
             ),
             source_statement_report=list(
                 metrics_payload.get("source_statement_report") or []
+            ),
+            locator_number_report=dict(
+                metrics_payload.get("locator_number_report") or {}
             ),
             source_statement_report_truncated=dict(
                 metrics_payload.get("source_statement_report_truncated") or {}
@@ -10678,6 +10695,16 @@ def _evaluate_artifact_in_scope(
         advisory_context = advisory_review_context(
             ci_advisory_records, source_in_prompt=True
         )
+        # Enforce mode only (#2434): the reviewer challenges each confirmed
+        # `module.locator_numbers` declaration. Without one, unchanged.
+        locator_context = locator_number_review_context_from_report(
+            validation_file.read_text(encoding="utf-8"),
+            ci_result.details.get("locator_number_report"),
+        )
+        if locator_context:
+            advisory_context = "\n\n".join(
+                part for part in (advisory_context, locator_context) if part
+            )
         review_source = generalist_review_source(
             source_text, advisory_context=advisory_context
         )
@@ -10824,6 +10851,62 @@ def _evaluate_artifact_in_scope(
     )
     for occurrence in typed_source_numeric_occurrences:
         source_occurrences_by_value[occurrence.value].append(occurrence)
+    if require_complete_source_unit and locator_number_mode() == LOCATOR_MODE_ENFORCE:
+        # Confirmed `module.locator_numbers` declarations (#2434) leave the
+        # positional count as they leave typed recall. The decision is the
+        # validator's, made again here on this text.
+        locator_source_text = evaluation_source_text or ""
+        locator_lead = len(locator_source_text) - len(locator_source_text.lstrip())
+        locator_released = evaluate_locator_number_declarations(
+            content,
+            locator_source_text.strip(),
+            extract_numeric_occurrences=functools.partial(
+                extract_typed_numeric_inventory_occurrences_from_text,
+                profile=numeric_profile,
+            ),
+            named_values=tuple(
+                collect_artifact_numeric_values(
+                    content,
+                    extract_named_scalars=extract_named_scalar_occurrences,
+                    additional_values=_strict_imported_named_scalar_occurrences(
+                        content,
+                        policy_repo_root,
+                    ),
+                )
+            ),
+            demanded_spans=[
+                (occurrence.start, occurrence.end)
+                for occurrence in typed_source_numeric_occurrences
+            ],
+        ).released_spans
+        if locator_released:
+            typed_source_numeric_occurrences = list(
+                complete_source_numeric_recall_occurrences(
+                    locator_source_text,
+                    corpus_citation_path=numeric_source_citation_path or "",
+                    extract_numeric_occurrences=functools.partial(
+                        extract_typed_numeric_inventory_occurrences_from_text,
+                        profile=numeric_profile,
+                    ),
+                    exempt_source_spans=(
+                        *(
+                            source_backed_half_up_increment_spans(locator_source_text)
+                            if half_up_helper_count
+                            else ()
+                        ),
+                        *(
+                            (start + locator_lead, end + locator_lead)
+                            for start, end in locator_released
+                        ),
+                    ),
+                )
+            )
+            source_numeric_occurrences = Counter(
+                occurrence.value for occurrence in typed_source_numeric_occurrences
+            )
+            source_occurrences_by_value = defaultdict(list)
+            for occurrence in typed_source_numeric_occurrences:
+                source_occurrences_by_value[occurrence.value].append(occurrence)
     if _is_empty_nonassertable_artifact(content):
         source_numeric_occurrences = Counter()
         source_occurrences_by_value = defaultdict(list)
@@ -10970,6 +11053,9 @@ def _evaluate_artifact_in_scope(
         ),
         source_statement_report=list(
             ci_result.details.get("source_statement_report") or []
+        ),
+        locator_number_report=dict(
+            ci_result.details.get("locator_number_report") or {}
         ),
         source_statement_report_truncated=dict(
             ci_result.details.get("source_statement_report_truncated") or {}
@@ -14746,6 +14832,7 @@ Complete-source-unit mode is enabled for this request:
 """
             + _format_branch_coverage_plan(deferral_anchor)
             + _unmarked_prose_deferral_note(corpus_citation_path)
+            + locator_number_note(corpus_citation_path)
             + """- A child-branch `source:` citation does not cover a distinct parent chapeau.
   When a parent chapeau states applicability, temporal scope, or a shared
   computation, bind one consuming executable rule to that exact parent path

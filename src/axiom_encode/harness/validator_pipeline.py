@@ -206,6 +206,13 @@ from .importer_interface import (
     RemovalRecord,
     run_importer_interface_check,
 )
+from .locator_number_declarations import MODE_ENFORCE as LOCATOR_MODE_ENFORCE
+from .locator_number_declarations import MODE_OFF as LOCATOR_MODE_OFF
+from .locator_number_declarations import (
+    evaluate_locator_number_declarations,
+    locator_number_issues,
+    locator_number_mode,
+)
 from .policyengine_runtime import (
     PolicyEngineRuntime,
     PolicyEngineRuntimeError,
@@ -241,6 +248,7 @@ from .source_completeness import (
     _us_manual_prose_scope,
     analyze_complete_source_unit,
     collect_artifact_numeric_bindings,
+    complete_source_numeric_recall_occurrences,
     manual_outcome_exception_advice,
     source_states_stated_conversion_result,
 )
@@ -38714,6 +38722,14 @@ class ValidatorPipeline:
         }
         if all(type(value) is int for value in recall.values()):
             self._complete_source_unit_recall = recall
+        evaluation = getattr(self, "_locator_number_evaluation", None)
+        if evaluation is not None and locator_number_mode() == LOCATOR_MODE_ENFORCE:
+            return [
+                *completeness.issues,
+                *locator_number_issues(
+                    evaluation, corpus_citation_path=self.source_citation_path or ""
+                ),
+            ]
         return list(completeness.issues)
 
     def _complete_source_unit_analysis(
@@ -38786,6 +38802,13 @@ class ValidatorPipeline:
         )
         from .floor_retained_referral_evidence import collect_referral_context
 
+        released_numeric_spans = self._evaluate_locator_numbers(
+            content,
+            authoritative_source_text or "",
+            corpus_citation_path=corpus_citation_path,
+            extract_numeric_occurrences=numeric_occurrence_extractor,
+            named_values=artifact_numeric_values,
+        )
         completeness = analyze_complete_source_unit(
             content,
             authoritative_source_text or "",
@@ -38821,8 +38844,65 @@ class ValidatorPipeline:
             start_date_evidence=self._complete_source_start_date_evidence(
                 corpus_citation_path
             ),
+            **(
+                {"released_numeric_spans": released_numeric_spans}
+                if released_numeric_spans
+                else {}
+            ),
         )
         return completeness
+
+    def _evaluate_locator_numbers(
+        self,
+        content: str,
+        authoritative_source_text: str,
+        *,
+        corpus_citation_path: str,
+        extract_numeric_occurrences: Any,
+        named_values: Sequence[float],
+    ) -> tuple[tuple[int, int], ...]:
+        """Decide the candidate's `module.locator_numbers` (#2434).
+
+        Sets ``self._locator_number_evaluation`` and the bounded report of the
+        CI result. Returns the spans to release, which are empty unless the
+        mode is enforce. In report mode a crash is recorded and changes
+        nothing; in enforce mode it propagates.
+        """
+
+        self._locator_number_evaluation = None
+        self._locator_number_report = None
+        mode = locator_number_mode()
+        if mode == LOCATOR_MODE_OFF:
+            return ()
+        try:
+            source_text = authoritative_source_text.strip()
+            demanded = complete_source_numeric_recall_occurrences(
+                source_text,
+                corpus_citation_path=corpus_citation_path,
+                extract_numeric_occurrences=extract_numeric_occurrences,
+            )
+            evaluation = evaluate_locator_number_declarations(
+                content,
+                source_text,
+                extract_numeric_occurrences=extract_numeric_occurrences,
+                named_values=named_values,
+                demanded_spans=[(item.start, item.end) for item in demanded],
+            )
+        except Exception as exc:
+            if mode == LOCATOR_MODE_ENFORCE:
+                raise
+            self._locator_number_report = {
+                "mode": mode,
+                "error": f"{type(exc).__name__}: {exc}"[:400],
+            }
+            return ()
+        if not evaluation.declared:
+            return ()
+        self._locator_number_evaluation = evaluation
+        self._locator_number_report = evaluation.report()
+        if mode != LOCATOR_MODE_ENFORCE:
+            return ()
+        return evaluation.released_spans
 
     def _complete_source_start_date_evidence(
         self, corpus_citation_path: str
@@ -41795,6 +41875,8 @@ class ValidatorPipeline:
 
         from .local_relation_source_evidence import local_relation_source_scope
 
+        self._locator_number_evaluation = None
+        self._locator_number_report = None
         with local_relation_source_scope(
             execution_capture,
             execution_pipeline,
@@ -41873,6 +41955,11 @@ class ValidatorPipeline:
                     **(
                         {"source_statement_report_error": statement_report_error}
                         if statement_report_error
+                        else {}
+                    ),
+                    **(
+                        {"locator_number_report": locator_report}
+                        if (locator_report := self._locator_number_report)
                         else {}
                     ),
                 },

@@ -8,6 +8,8 @@ pinned by tests and guard encoding-benchmark regressions. Restructure freely;
 reword guarded content only with a benchmark run.
 """
 
+import re
+
 __version__ = 6
 
 SOURCE_SCOPE_PROTOCOL = """Source-scope protocol:
@@ -1888,6 +1890,32 @@ Complete-source-unit mode is enabled for this request:
 """
 
 
+_LOCATOR_NUMBER_NOTE = """- A source number that only locates text is not a policy value: a section
+  heading or id, a list marker, a citation of a law, rule or register, or a
+  form, page or telephone number. Declare each one in `module.locator_numbers`
+  as `{value: '<as written>', role: <role>, excerpt: <verbatim words around it
+  that occur once in the source>}`, with role `section_heading`,
+  `list_marker`, `legal_citation`, `register_citation`, `form_identifier`,
+  `page_number` or `contact_number`. Never declare an amount, rate, percent,
+  count, age, period, date, threshold or limit: encode it.
+"""
+
+
+def locator_number_note(corpus_citation_path: str | None) -> str:
+    """Ask a US complete-source unit to declare its locator numbers (#2434).
+
+    The validator reads the declarations in
+    ``harness/locator_number_declarations.py``. Empty for other targets, so
+    their prompts are unchanged.
+    """
+
+    if not corpus_citation_path or not re.match(
+        r"us(?:-[a-z]{2})?/", corpus_citation_path
+    ):
+        return ""
+    return _LOCATOR_NUMBER_NOTE
+
+
 def get_encoder_prompt(
     citation: str,
     output_path: str,
@@ -1915,6 +1943,7 @@ affected executable surface.
     if require_complete_source_unit:
         corpus_section += f"""
 {_COMPLETE_SOURCE_UNIT_PROTOCOL.strip()}
+{locator_number_note(corpus_citation_path).rstrip()}
 """
 
     return f"""{ENCODER_PROMPT}
