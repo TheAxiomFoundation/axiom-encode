@@ -511,6 +511,15 @@ from .oracles.policyengine.pending import (
     sync_repo_pending,
 )
 from .oracles.policyengine.snap_readiness import build_snap_readiness_report
+from .owner_checks import (
+    OLD_LAYOUT_OWNER_CHECK as _OLD_LAYOUT_OWNER_CHECK,
+)
+from .owner_checks import (
+    OWNER_ROLLBACK_CHECK as _OWNER_ROLLBACK_CHECK,
+)
+from .owner_checks import (
+    SINGLE_SIGNED_OWNER_CHECK as _SINGLE_SIGNED_OWNER_CHECK,
+)
 from .producer_review_guidance import (
     GUIDANCE_MANIFEST_BINDING_CHECK,
     GUIDANCE_PRIMARY_MANIFEST_CHECK,
@@ -28930,9 +28939,12 @@ def _guard_owner_rollback_issues(
         claimant_identity = _signed_manifest_identity(payload)
         if claimant_time is not None and claimant_time > now + timedelta(hours=1):
             issues.append(
-                f"{claimant} is signed in the future (generated_at "
-                f"{payload.get('generated_at')}); a new owner may not be dated "
-                "more than one hour after the guard's clock"
+                ValidationIssue(
+                    f"{claimant} is signed in the future (generated_at "
+                    f"{payload.get('generated_at')}); a new owner may not be dated "
+                    "more than one hour after the guard's clock",
+                    check=_OWNER_ROLLBACK_CHECK,
+                )
             )
             continue
         try:
@@ -28943,9 +28955,12 @@ def _guard_owner_rollback_issues(
                         owner == claimant or owner in indexed_owners
                     ):
                         issues.append(
-                            f"{claimant} displaces the base owner {owner}, whose "
-                            "signature or contract cannot be verified; it cannot "
-                            "be ordered, so the change is refused"
+                            ValidationIssue(
+                                f"{claimant} displaces the base owner {owner}, whose "
+                                "signature or contract cannot be verified; it cannot "
+                                "be ordered, so the change is refused",
+                                check=_OWNER_ROLLBACK_CHECK,
+                            )
                         )
                     continue
                 owner_identity, owner_time, owner_claims = verified
@@ -28969,15 +28984,23 @@ def _guard_owner_rollback_issues(
                     # cannot return.
                     seen, history_issue = earlier_blobs(claimant, owner)
                     if history_issue:
-                        issues.append(f"{claimant} {history_issue}")
+                        issues.append(
+                            ValidationIssue(
+                                f"{claimant} {history_issue}",
+                                check=_OWNER_ROLLBACK_CHECK,
+                            )
+                        )
                         continue
                     if claimant_identity is not None and claimant_identity not in seen:
                         continue
                     issues.append(
-                        f"{claimant} does not supersede the verified base owner "
-                        f"{owner}: its signed generated_at is not later than "
-                        "the owner's; restoring an older signed owner needs a "
-                        "fresh signature"
+                        ValidationIssue(
+                            f"{claimant} does not supersede the verified base owner "
+                            f"{owner}: its signed generated_at is not later than "
+                            "the owner's; restoring an older signed owner needs a "
+                            "fresh signature",
+                            check=_OWNER_ROLLBACK_CHECK,
+                        )
                     )
                     continue
                 if (
@@ -28986,10 +29009,13 @@ def _guard_owner_rollback_issues(
                     or not claimant_time > owner_time
                 ):
                     issues.append(
-                        f"{claimant} does not supersede the verified base owner "
-                        f"{owner}: its signed generated_at is not later than "
-                        "the owner's; restoring an older signed owner needs a "
-                        "fresh signature"
+                        ValidationIssue(
+                            f"{claimant} does not supersede the verified base owner "
+                            f"{owner}: its signed generated_at is not later than "
+                            "the owner's; restoring an older signed owner needs a "
+                            "fresh signature",
+                            check=_OWNER_ROLLBACK_CHECK,
+                        )
                     )
         except SigningBrokerError as exc:
             return [str(exc)]
@@ -29168,8 +29194,11 @@ def _guard_single_signed_owner_issues(
         owners = sorted(path for path in paths if is_signed(path))
         if len(owners) > 1:
             issues.append(
-                f"{item} is claimed by more than one signed owner manifest "
-                f"({', '.join(owners)}); keep exactly one"
+                ValidationIssue(
+                    f"{item} is claimed by more than one signed owner manifest "
+                    f"({', '.join(owners)}); keep exactly one",
+                    check=_SINGLE_SIGNED_OWNER_CHECK,
+                )
             )
     return issues
 
@@ -29471,6 +29500,73 @@ def _guard_preserved_obsolete_alias(
     )
 
 
+def _reviewed_repair_binds_predecessor(
+    repo_path: Path, primary: Path, owner: Path
+) -> bool:
+    """Whether the module's signed reviewed repair binds ``owner`` as predecessor.
+
+    The reviewed-repair lane keeps a historical-root predecessor in place
+    (``canonical_manifest: absent``) and verifies that it is unchanged. The
+    canonical owner must carry an admitted schema and a signature that
+    verifies against the current apply key, and its code-reviewed binding must
+    name this module, this path and the exact bytes at that path.
+    """
+
+    canonical = _applied_encoding_manifest_path(primary)
+    try:
+        payload = json.loads(
+            read_bounded_regular_file(
+                repo_path,
+                repo_path / canonical,
+                label="reviewed repair owner",
+                max_bytes=1024 * 1024,
+            ).decode("utf-8")
+        )
+        if (
+            not isinstance(payload, dict)
+            or payload.get("tool") != APPLIED_ENCODING_REVIEWED_REPAIR_TOOL
+            or not _apply_manifest_schema_admitted(payload)
+        ):
+            return False
+        verifier = _applied_encoding_manifest_verifier()
+        if (
+            not verifier
+            or _applied_encoding_manifest_signature_issue(payload, verifier) is not None
+        ):
+            return False
+        from .reviewed_repair_patch import verify_repair_binding
+
+        package, _postimage = verify_repair_binding(payload.get("reviewed_repair"))
+        declared = package.manifest
+        predecessor = declared["predecessor"]
+        owner_raw = read_bounded_regular_file(
+            repo_path,
+            repo_path / owner,
+            label="reviewed repair predecessor",
+            max_bytes=16 * 1024 * 1024,
+        )
+    except (
+        OSError,
+        UnsafeCorpusPathError,
+        UnicodeError,
+        ValueError,
+        RecursionError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        SigningBrokerError,
+    ):
+        return False
+    return (
+        isinstance(declared, dict)
+        and isinstance(predecessor, dict)
+        and declared.get("rulespec_path") == primary.as_posix()
+        and predecessor.get("path") == owner.as_posix()
+        and predecessor.get("canonical_manifest") == "absent"
+        and predecessor.get("sha256") == hashlib.sha256(owner_raw).hexdigest()
+    )
+
+
 def _guard_old_layout_owner_issues(
     repo_path: Path,
     *,
@@ -29519,14 +29615,21 @@ def _guard_old_layout_owner_issues(
         for layout, owner in _old_layout_owner_paths(primary):
             if _is_unambiguously_absent_repo_path(repo_path, owner):
                 continue
+            if _reviewed_repair_binds_predecessor(repo_path, primary, owner):
+                # The signed reviewed repair names these exact bytes as its
+                # predecessor and requires them to stay unchanged.
+                continue
             covered = _old_layout_owner_coverage(
                 repo_path, owner, layout=layout, jurisdiction=primary.parts[0]
             )
             if covered is None:
                 issues.append(
-                    f"{primary.as_posix()} has an owner manifest "
-                    f"{owner.as_posix()} in the {layout} layout that cannot be "
-                    "read for coverage"
+                    ValidationIssue(
+                        f"{primary.as_posix()} has an owner manifest "
+                        f"{owner.as_posix()} in the {layout} layout that cannot be "
+                        "read for coverage",
+                        check=_OLD_LAYOUT_OWNER_CHECK,
+                    )
                 )
             elif covered & pair:
                 if (
@@ -29544,10 +29647,13 @@ def _guard_old_layout_owner_issues(
                 ):
                     continue
                 issues.append(
-                    f"{primary.as_posix()} has a second owner manifest "
-                    f"{owner.as_posix()} in the {layout} layout that covers "
-                    f"{', '.join(sorted(covered & pair))}; delete the stale "
-                    "owner in the same change"
+                    ValidationIssue(
+                        f"{primary.as_posix()} has a second owner manifest "
+                        f"{owner.as_posix()} in the {layout} layout that covers "
+                        f"{', '.join(sorted(covered & pair))}; delete the stale "
+                        "owner in the same change",
+                        check=_OLD_LAYOUT_OWNER_CHECK,
+                    )
                 )
     return issues
 
