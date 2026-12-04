@@ -7,7 +7,6 @@ through the composition module, a program spec, and an unrelated module.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -1439,22 +1438,17 @@ def test_r3_unusable_record_never_raises_and_waives_nothing(
     assert str(tmp_path) not in seen["importer_interface_record_error"]
 
 
-# Composed prompts of units the interface must not affect. Expected digests
-# were computed with the same builder on the merge-base package (2d57e5e91,
-# recomputed after main's stating-text prompt change; first taken at 8caaacb47),
-# so a change that is the same in every mode still fails here.
-UNAFFECTED_PROMPT_DIGESTS = {
-    "new-target": "4097c5a1cdd1d297099253ace603f6adbb215bceda30e35e3dcc359ad47b5c36",
-    "replacement-without-readers": (
-        "864b85d7149d2680afc3fa5952e3cbc8e93d006d43a2d6e1abe03b4c6b4e05af"
-    ),
-    "precedent-context": (
-        "15aa0a15c34184906d17fb2c4cb257234f8e40fe561c88c67b40f74c5c63f152"
-    ),
-}
+# Composed prompts of units the importer interface must not affect. The
+# property is relative: for each unit, the prompt in every mode equals the
+# prompt composed with the importer-interface code path disabled entirely.
+# No prompt bytes are pinned here, so a pull request that changes the prompt
+# for its own reasons does not need to edit this test. "The prompt changed"
+# is owned by the pinned prompt fixture (test_claude_api_context.py,
+# tests/fixtures/openai-prompt-b314efc8.txt) and the prompt differential
+# (scripts/prompt_differential.py).
 
 
-def _unaffected_prompt_digests(base: Path) -> dict[str, str]:
+def _unaffected_prompts(base: Path) -> dict[str, str]:
     from axiom_encode.harness.evals import (
         _build_eval_prompt,
         parse_runner_spec,
@@ -1494,7 +1488,7 @@ def _unaffected_prompt_digests(base: Path) -> dict[str, str]:
             target_relative_output="policies/agency/fresh.yaml",
         ),
     }
-    digests = {}
+    prompts = {}
     for name, case in cases.items():
         workspace = prepare_eval_workspace(
             runner=parse_runner_spec("openai:gpt-5.4"),
@@ -1504,21 +1498,56 @@ def _unaffected_prompt_digests(base: Path) -> dict[str, str]:
             mode="repo-augmented",
             **case,
         )
-        prompt = _build_eval_prompt(
+        assert workspace.importer_interface_text is None
+        prompts[name] = _build_eval_prompt(
             citation=case["citation"],
             mode="repo-augmented",
             workspace=workspace,
             context_files=workspace.context_files,
             target_file_name=Path(case["target_relative_output"]).name,
         )
-        digests[name] = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
-    return digests
+    return prompts
 
 
-@pytest.mark.parametrize("mode", ["off", "report", "refuse"])
-def test_r2_unaffected_prompts_equal_the_merge_base(tmp_path, monkeypatch, mode):
-    monkeypatch.setattr(ii, "IMPORTER_INTERFACE_MODE", mode)
-    assert _unaffected_prompt_digests(tmp_path) == UNAFFECTED_PROMPT_DIGESTS
+def test_r2_unaffected_prompts_do_not_depend_on_the_importer_interface(
+    tmp_path, monkeypatch
+):
+    def disabled(_repo, old_path):
+        # The builder finds nothing at all: the feature is out of the path.
+        return ii.ImporterInterface(target=old_path, path=old_path, sha256=None)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(evals, "cached_importer_interface", disabled)
+        reference = _unaffected_prompts(tmp_path)
+    assert set(reference) == {
+        "new-target",
+        "replacement-without-readers",
+        "precedent-context",
+    }
+    for prompt in reference.values():
+        assert "importer-interface" not in prompt
+        assert PLAIN_BULLET in prompt
+    for mode in ("off", "report", "refuse"):
+        monkeypatch.setattr(ii, "IMPORTER_INTERFACE_MODE", mode)
+        assert _unaffected_prompts(tmp_path) == reference, mode
+
+
+def test_r2_disabled_builder_really_removes_the_interface_from_a_replacement(
+    tmp_path, monkeypatch
+):
+    # Guards the reference above: with readers, the same patch must remove the
+    # interface section, so the comparison cannot pass by never reaching it.
+    with_readers = _prompt(_workspace(tmp_path / "a", "us/guidance/agency/table"))
+    assert "=== BEGIN importer-interface.txt ===" in with_readers
+    monkeypatch.setattr(
+        evals,
+        "cached_importer_interface",
+        lambda _repo, old_path: ii.ImporterInterface(
+            target=old_path, path=old_path, sha256=None
+        ),
+    )
+    without = _prompt(_workspace(tmp_path / "b", "us/guidance/agency/table"))
+    assert "importer-interface" not in without
 
 
 # --- Review r3 regressions --------------------------------------------------
