@@ -1,3 +1,7 @@
+## 0.2.2410
+
+- State two refusal causes in the first prompt: flow-style proof atoms, deferrals without branch labels (#2402)
+
 ## 0.2.2409
 
 - Select own-section modules for a CFR unit that cites a paragraph of this section (#2399)

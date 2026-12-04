@@ -11863,9 +11863,13 @@ _REPLACEMENT_BASE_TOP_FILES = re.compile(r"[A-Za-z0-9._-]+\.(?:yaml|toml)")
 
 
 def _materialize_reviewed_replacement_base(
-    repo_path: Path, commit: str, destination: Path
+    repo_path: Path, commit: str, destination: Path, *, full_tree: bool = False
 ) -> None:
     """Write the RuleSpec part of ``commit``'s tree as exact raw blobs.
+
+    With ``full_tree`` every entry of the tree is selected: whole-tree
+    validation composes programs with the tree as the composer's corpus root,
+    and the composer reads every YAML file under it.
 
     Not ``git archive``: archive honours ``.gitattributes`` (``export-ignore``
     can hide an importer, ``export-subst`` can rewrite a file), and the
@@ -11902,7 +11906,7 @@ def _materialize_reviewed_replacement_base(
             raise ValueError(f"malformed base tree entry: {record!r}")
         parts = path.split("/")
         top = parts[0]
-        if not (
+        if not full_tree and not (
             _replacement_receipt.is_jurisdiction(top)
             or top in {"programs", ".axiom"}
             or (len(parts) == 1 and _REPLACEMENT_BASE_TOP_FILES.fullmatch(top))
@@ -11952,6 +11956,67 @@ def _materialize_reviewed_replacement_base(
         target.write_bytes(raw)
     if cursor != len(output):
         raise ValueError("base blob stream has trailing data")
+
+
+# The bytes whole-tree validation holds at the canonical owner path in place
+# of the signed manifest, which only exists after signing.
+_REVIEWED_REPLACEMENT_INSTALL_PLACEHOLDER = (
+    b'{"placeholder": "the signed owner manifest is written at installation"}\n'
+)
+
+
+def _reviewed_replacement_universe_tools(
+    *,
+    repo_path: Path,
+    jurisdiction: str,
+    axiom_rules_path: Path,
+    axiom_compose_path: Path | None,
+):
+    """The three tools of whole-tree validation, with their identities.
+
+    The validation engine is the bound engine of the checkout; the program
+    engine is the one the trusted runtime attestation records at the RuleSpec
+    pin ``axiom_artifact_rules_engine_ref``; the composer is the explicit
+    ``--axiom-compose-path`` launcher, attested at ``axiom_compose_ref``.
+    Any of them missing refuses.
+    """
+    from . import program_engine as _program_engine
+    from . import reviewed_replacement_universe as _universe
+
+    if axiom_compose_path is None:
+        raise ValueError("whole-tree validation requires --axiom-compose-path")
+    import tomllib
+
+    pipeline = ValidatorPipeline(
+        policy_repo_path=repo_path / jurisdiction,
+        axiom_rules_path=axiom_rules_path,
+        local_corpus_release=None,
+        enable_oracles=False,
+    )
+    validation_engine = Path(pipeline._axiom_rules_binary())
+    program_commit = _program_engine.declared_program_engine_ref(repo_path)
+    program_engine = _program_engine.trusted_program_rules_engine(program_commit)
+    toolchain = tomllib.loads(
+        (repo_path / ".axiom" / "workflow-toolchain.toml").read_text(encoding="utf-8")
+    ).get("workflow_toolchain", {})
+    compose_commit = toolchain.get("axiom_compose_ref")
+    if not isinstance(compose_commit, str):
+        raise ValueError("the RuleSpec workflow toolchain pins no axiom_compose_ref")
+    return _universe.Tools(
+        validation_engine=validation_engine,
+        program_engine=program_engine,
+        composer=axiom_compose_path,
+        identities={
+            "validation_engine": _universe.validation_engine_identity(
+                validation_engine
+            ),
+            "program_engine": _universe.program_engine_identity(
+                program_engine, program_commit
+            ),
+            "composer": _universe.composer_identity(axiom_compose_path, compose_commit),
+        },
+        validation_engine_checkout=axiom_rules_path,
+    )
 
 
 def _trusted_reviewed_replacement_admission() -> dict:
@@ -12259,8 +12324,17 @@ def _cmd_promote_reviewed_replacement(args) -> None:
         return records
 
     with tempfile.TemporaryDirectory() as temporary:
-        base_tree = Path(temporary).resolve() / repo_path.name
-        _materialize_reviewed_replacement_base(repo_path, base, base_tree)
+        # Each tree alone in its own isolated directory: the program engine
+        # searches beside and above an importing file for rule repositories.
+        # B and C live at paths of equal length (``b`` and ``c``): tools embed
+        # the absolute path in names they write, so a longer path can fail
+        # where a shorter one does not (whole-tree validation refuses unequal
+        # lengths).
+        base_tree = Path(temporary).resolve() / "b" / repo_path.name
+        base_tree.parent.mkdir()
+        _materialize_reviewed_replacement_base(
+            repo_path, base, base_tree, full_tree=True
+        )
         record_file = None
         if behavior_record is not None:
             record_file = Path(temporary) / "behavior-change-record.json"
@@ -12285,77 +12359,67 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                 )
             )
         jurisdiction = primary.parts[0]
-        # The complete closure: every transitive importer in every
-        # jurisdiction and every scoping program. Only the primary and its
-        # companion change, so the base tree's closure is the closure of the
-        # base with the candidate overlaid.
-        try:
-            closure = _replacement_receipt.dependent_closure(
-                base_tree, primary.as_posix()
-            )
-        except (ValueError, OSError) as exc:
-            raise ValueError(f"reviewed replacement dependents: {exc}") from exc
-        foreign = _replacement_receipt.foreign_dependents(primary.as_posix(), closure)
-        if foreign:
-            raise ValueError(
-                "reviewed replacement has dependents outside its jurisdiction, "
-                "which overlay validation does not cover: " + ", ".join(foreign)
-            )
-        # Rule 5 of the admissible shape: overlay validation executes the
-        # primary's importers, not programs. A program-level reader of a
-        # rule name of the old or the new primary refuses.
-        from .replacement_check import _load_yaml, _module_rules
+        # Whole-tree validation: no dependent resolver. Both trees are
+        # materialized in full from Git objects, every module and program of
+        # each is compiled by the real tools, and the engines' artifacts are
+        # compared (reviewed_replacement_universe).
+        from . import reviewed_replacement_universe as _universe
 
+        candidate_tree = Path(temporary).resolve() / "c" / repo_path.name
+        candidate_tree.parent.mkdir()
+        _materialize_reviewed_replacement_base(
+            repo_path, reviewed_ref, candidate_tree, full_tree=True
+        )
+        if (candidate_tree / primary).read_bytes() != new[primary]:
+            raise ValueError("materialized candidate differs from the reviewed bytes")
+        # Every tree entry is bound except the exact paths the install
+        # writes (the canonical owner) or deletes (the superseded owners).
+        install = frozenset({layouts[0], *superseded})
+        # Validate the tree that installation produces: the superseded owners
+        # are deleted and the canonical owner exists. Its signed bytes cannot
+        # be known before signing, so validation holds a placeholder there;
+        # the reference scan proves that no unit reads any install path.
+        for path in superseded:
+            (candidate_tree / path).unlink()
+        canonical_placeholder = candidate_tree / layouts[0]
+        canonical_placeholder.parent.mkdir(parents=True, exist_ok=True)
+        canonical_placeholder.write_bytes(_REVIEWED_REPLACEMENT_INSTALL_PLACEHOLDER)
+        base_read_set = _replacement_receipt.read_set(
+            git_output("ls-tree", "-r", "-l", "-z", "--full-tree", base), install
+        )
+        candidate_read_set = _replacement_receipt.read_set(
+            git_output("ls-tree", "-r", "-l", "-z", "--full-tree", reviewed_ref),
+            install,
+        )
+        declared = _universe.declared_changes(report)
+        tools = _reviewed_replacement_universe_tools(
+            repo_path=repo_path,
+            jurisdiction=jurisdiction,
+            axiom_rules_path=axiom_rules_path,
+            axiom_compose_path=axiom_compose_path,
+        )
         try:
-            names = set(
-                _module_rules(_load_yaml(base_tree / primary, "old module"), "old")
-            ) | set(_module_rules(_load_yaml(repo_path / primary, "new module"), "new"))
-            unsupported = _replacement_receipt.unsupported_program_dependencies(
-                base_tree, primary.as_posix(), names
+            whole_tree = _universe.validate_replacement(
+                tools,
+                base_tree,
+                candidate_tree,
+                primary=primary.as_posix(),
+                declared=declared,
+                workers=max(1, os.cpu_count() or 1),
             )
-        except (ValueError, OSError) as exc:
-            raise ValueError(f"reviewed replacement dependents: {exc}") from exc
-        if unsupported:
+        except (_universe.UniverseError, OSError) as exc:
+            raise ValueError(f"whole-tree validation refused: {exc}") from exc
+        if not whole_tree["passed"]:
             raise ValueError(
-                "unsupported program dependency (overlay validation does not "
-                "execute programs): " + "; ".join(unsupported)
+                "whole-tree validation refused: " + "; ".join(whole_tree["refusals"])
             )
-        dependents = []
-        for item in closure:
-            path = item["path"]
-            raw = head_bytes(Path(path), label=f"replacement dependent {path}")
-            if blob(base, path) != raw:
-                raise ValueError(f"candidate changes dependent {path}")
-            companion_sha256 = None
-            if item["kind"] != "program":
-                companion_relative = _rulespec_test_path(Path(path)).as_posix()
-                companion_raw = blob("HEAD", companion_relative)
-                if blob(base, companion_relative) != companion_raw:
-                    raise ValueError(
-                        f"candidate changes dependent companion {companion_relative}"
-                    )
-                companion_sha256 = digest(companion_raw)
-            dependents.append(
-                {
-                    "path": path,
-                    "sha256": digest(raw),
-                    "kind": item["kind"],
-                    "companion_sha256": companion_sha256,
-                }
-            )
-        # The same resolved program scopes as the guard: an added rule must
-        # not take a name that any module of a scope holding the primary
-        # (scope entries and their recursive imports) or the program defines.
-        taken = _replacement_receipt.co_scope_names(base_tree, primary.as_posix())
-        collisions = sorted(set(report["exports"]["added"]) & set(taken))
-        if collisions:
-            raise ValueError(
-                "reviewed replacement adds names that a shared program scope "
-                "already defines: "
-                + "; ".join(
-                    f"{name} ({', '.join(sorted(taken[name]))})" for name in collisions
-                )
-            )
+        cross_jurisdiction = _universe.binding_field(
+            whole_tree,
+            base_read_set=base_read_set,
+            candidate_read_set=candidate_read_set,
+            tools=tools,
+            declared=declared,
+        )
 
         _recover_apply_transaction(repo_path)
         with _authoritative_rulespec_dependency_scope(dependency_roots):
@@ -12453,7 +12517,7 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                         ),
                         removed_exports=report["exports"]["removed"],
                         added_exports=report["exports"]["added"],
-                        dependents=dependents,
+                        cross_jurisdiction=cross_jurisdiction,
                         generator=generator,
                         axiom_encode_version=__version__,
                         axiom_encode_commit=str(axiom_encode_git.get("commit")),
@@ -28287,8 +28351,9 @@ def _guard_reviewed_replacement_issues(
     verification. This adds, for every receipt, the persistent invariants
     (``persistent_issues``) and, for a receipt that this change installs
     (a changed manifest with a base), the installation-time assertions:
-    the predecessor bytes and owner census at the base (``base_issues``) and
-    the recomputed dependent closure (``installation_issues``).
+    the predecessor bytes, owner census and base read set (``base_issues``)
+    and the head's read set, equal to the validated candidate tree outside
+    the owner manifests (``installation_issues``). No dependent resolver.
     """
 
     issues: list[str] = []
@@ -28321,14 +28386,27 @@ def _guard_reviewed_replacement_issues(
             max_bytes=10 * 1024 * 1024,
         )
 
-    def export_readers(primary: str) -> dict[str, set[str]]:
-        return _replacement_receipt.export_readers(repo_root, primary)
-
-    def head_closure(primary: str) -> list[dict]:
-        return _replacement_receipt.dependent_closure(repo_root, primary)
-
-    def co_scope_names(primary: str) -> dict[str, set[str]]:
-        return _replacement_receipt.co_scope_names(repo_root, primary)
+    def tree_read_set(ref: str, install: frozenset[str]) -> dict:
+        # The writer's own listing command, for the same digest rule.
+        listing = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo_root),
+                "ls-tree",
+                "-r",
+                "-l",
+                "-z",
+                "--full-tree",
+                ref,
+            ],
+            capture_output=True,
+            env=_rulespec_migration_git_environment(),
+            check=False,
+        )
+        if listing.returncode != 0:
+            raise ValueError(f"cannot list the tree of {ref}")
+        return _replacement_receipt.read_set(listing.stdout, install)
 
     candidates = set(_all_applied_encoding_manifest_paths(repo_root, roots=roots))
     candidates.update(
@@ -28339,7 +28417,13 @@ def _guard_reviewed_replacement_issues(
     for manifest_path in sorted(candidates):
         raw, faults = read_head(manifest_path)
         if faults:
-            issues.extend(f"{manifest_path} {fault}" for fault in faults)
+            issues.extend(
+                ValidationIssue(
+                    f"{manifest_path} {fault}",
+                    check=_replacement_receipt.CHECK_RECEIPT_PERSISTENT,
+                )
+                for fault in faults
+            )
             continue
         if raw is None:
             continue
@@ -28357,12 +28441,20 @@ def _guard_reviewed_replacement_issues(
         try:
             payload = _replacement_receipt.strict_loads(raw)
         except (UnicodeError, ValueError, RecursionError) as exc:
-            issues.append(f"{manifest_path} is not strict JSON: {exc}")
+            issues.append(
+                ValidationIssue(
+                    f"{manifest_path} is not strict JSON: {exc}",
+                    check=_replacement_receipt.CHECK_RECEIPT_SHAPE,
+                )
+            )
             continue
         if payload.get("tool") != APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL:
             issues.append(
-                f"{manifest_path} carries a reviewed_replacement receipt on "
-                "another tool"
+                ValidationIssue(
+                    f"{manifest_path} carries a reviewed_replacement receipt on "
+                    "another tool",
+                    check=_replacement_receipt.CHECK_RECEIPT_SHAPE,
+                )
             )
             continue
         shape = _replacement_receipt.binding_issues(
@@ -28378,8 +28470,6 @@ def _guard_reviewed_replacement_issues(
                 manifest_label=manifest_path,
                 manifest_path=manifest_path,
                 read_head=read_head,
-                export_readers=export_readers,
-                co_scope_names=co_scope_names,
             )
         )
         if manifest_path not in changed or base_ref is None:
@@ -28404,6 +28494,11 @@ def _guard_reviewed_replacement_issues(
                 manifest_label=manifest_path,
                 read_base=read_base,
                 recorded_base_is_ancestor=ancestor.returncode == 0,
+                # The tree this change is installed onto, not the recorded
+                # base: a moved main refuses.
+                installation_base_read_set=lambda: tree_read_set(
+                    base_ref, _replacement_receipt.install_paths(binding)
+                ),
             )
         )
         issues.extend(
@@ -28411,7 +28506,9 @@ def _guard_reviewed_replacement_issues(
                 binding,
                 manifest_label=manifest_path,
                 read_head=read_head,
-                head_closure=head_closure,
+                head_read_set=lambda: tree_read_set(
+                    head_ref, _replacement_receipt.install_paths(binding)
+                ),
             )
         )
     return issues
@@ -35771,7 +35868,12 @@ def _load_verified_applied_encoding_manifest_payload(
             # (last-key-wins could hide one) and no non-finite number.
             _replacement_receipt.strict_loads(manifest_bytes)
         except (UnicodeError, ValueError, RecursionError) as exc:
-            issues.append(f"{manifest_label} is not strict JSON: {exc}")
+            issues.append(
+                ValidationIssue(
+                    f"{manifest_label} is not strict JSON: {exc}",
+                    check=_replacement_receipt.CHECK_RECEIPT_SHAPE,
+                )
+            )
     if expected_encoder_identity is None:
         try:
             expected_encoder_identity = _current_guard_encoder_execution_identity()

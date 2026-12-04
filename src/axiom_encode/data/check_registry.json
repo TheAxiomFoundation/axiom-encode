@@ -338,6 +338,18 @@
       "why": "The run builds its tools and checkouts from pinned revisions before the model runs. Nothing was encoded, so the encoder output is not at fault."
     },
     {
+      "category": "infra:build-and-bind-the-program-engine-to-its-rulespec-pin",
+      "cause": "infra",
+      "fix": "Read the step's log: a crates outage needs a retry; a build failure of the pinned commit needs a new pin in the RuleSpec repository.",
+      "gate": "workflow",
+      "id": "infra:build-and-bind-the-program-engine-to-its-rulespec-pin",
+      "requires": "The program engine checkout builds with `cargo --locked` and its binary carries the engine-binding receipt for the pinned commit.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Build and bind the program engine to its RuleSpec pin",
+      "title": "The program engine is not bound to its pin",
+      "why": "The run builds its tools and checkouts from pinned revisions before the model runs. Nothing was encoded, so the encoder output is not at fault."
+    },
+    {
       "category": "infra:build-axiom-rules-engine",
       "cause": "infra",
       "fix": "Dispatch with a `rules_engine_ref` that builds.",
@@ -431,6 +443,18 @@
       "severity": "important",
       "site": ".github/workflows/targeted-signed-reencode.yml:Checkout RuleSpec-pinned axiom-compose",
       "title": "The pinned axiom-compose checkout failed",
+      "why": "The run builds its tools and checkouts from pinned revisions before the model runs. Nothing was encoded, so the encoder output is not at fault."
+    },
+    {
+      "category": "infra:checkout-rulespec-pinned-program-engine",
+      "cause": "infra",
+      "fix": "Check `axiom_artifact_rules_engine_ref` in the RuleSpec repository's `.axiom/workflow-toolchain.toml`.",
+      "gate": "workflow",
+      "id": "infra:checkout-rulespec-pinned-program-engine",
+      "requires": "axiom-rules-engine holds the pinned commit on `main` or `release/v0.1`, and the checkout is clean at it.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Checkout RuleSpec-pinned program engine",
+      "title": "The pinned program engine checkout failed",
       "why": "The run builds its tools and checkouts from pinned revisions before the model runs. Nothing was encoded, so the encoder output is not at fault."
     },
     {
@@ -671,6 +695,18 @@
       "severity": "important",
       "site": ".github/workflows/targeted-signed-reencode.yml:Parse RuleSpec-pinned axiom-compose reference",
       "title": "The RuleSpec workflow toolchain pin cannot be read",
+      "why": "The run builds its tools and checkouts from pinned revisions before the model runs. Nothing was encoded, so the encoder output is not at fault."
+    },
+    {
+      "category": "infra:parse-rulespec-pinned-program-engine-reference",
+      "cause": "infra",
+      "fix": "Dispatch with a `rulespec_ref` whose workflow toolchain pins the program engine, or correct the pin in the RuleSpec repository.",
+      "gate": "workflow",
+      "id": "infra:parse-rulespec-pinned-program-engine-reference",
+      "requires": "`.axiom/workflow-toolchain.toml` at `rulespec_ref` is a regular file whose `axiom_artifact_rules_engine_ref` is a full lowercase commit SHA.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Parse RuleSpec-pinned program engine reference",
+      "title": "The RuleSpec program engine pin cannot be read",
       "why": "The run builds its tools and checkouts from pinned revisions before the model runs. Nothing was encoded, so the encoder output is not at fault."
     },
     {
@@ -1142,6 +1178,54 @@
       "why": "A valid signature alone does not prove the repair came from the authorized seed and patch."
     },
     {
+      "category": "manifest:reviewed-replacement",
+      "cause": "encoder_output",
+      "fix": "Do not edit the receipt or the files it binds by hand: sign the replacement again through promote-reviewed-candidate --replace on the current main, so that admission, whole-tree validation and the receipt describe the same trees.",
+      "gate": "manifest",
+      "id": "manifest:reviewed-replacement/base",
+      "requires": "At the guard's base, the predecessor bytes, the owner census and the recorded base commit's read set are the ones the receipt binds, and the recorded base is an ancestor of the guard's base.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_replacement_receipt.py:base_issues",
+      "title": "Reviewed replacement receipt does not match the protected base",
+      "why": "A replacement receipt is the only authority that lets signed bytes of a module already on main be replaced; any field that does not hold could replace, revert or leave behind bytes that no validation covered."
+    },
+    {
+      "category": "manifest:reviewed-replacement",
+      "cause": "encoder_output",
+      "fix": "Do not edit the receipt or the files it binds by hand: sign the replacement again through promote-reviewed-candidate --replace on the current main, so that admission, whole-tree validation and the receipt describe the same trees.",
+      "gate": "manifest",
+      "id": "manifest:reviewed-replacement/installation",
+      "requires": "Every tree entry except the exact install paths is, in the installing head, exactly the entry of the candidate tree that whole-tree validation read, and ignored owner-position manifests are unchanged.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_replacement_receipt.py:installation_issues",
+      "title": "The installing change differs from the validated candidate tree",
+      "why": "A replacement receipt is the only authority that lets signed bytes of a module already on main be replaced; any field that does not hold could replace, revert or leave behind bytes that no validation covered."
+    },
+    {
+      "category": "manifest:reviewed-replacement",
+      "cause": "encoder_output",
+      "fix": "Do not edit the receipt or the files it binds by hand: sign the replacement again through promote-reviewed-candidate --replace on the current main, so that admission, whole-tree validation and the receipt describe the same trees.",
+      "gate": "manifest",
+      "id": "manifest:reviewed-replacement/persistent",
+      "requires": "No owner manifest layout other than the receipt's names the replaced module, and the module and its companion keep their signed digests.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_replacement_receipt.py:persistent_issues",
+      "title": "An installed reviewed replacement no longer holds",
+      "why": "A replacement receipt is the only authority that lets signed bytes of a module already on main be replaced; any field that does not hold could replace, revert or leave behind bytes that no validation covered."
+    },
+    {
+      "category": "manifest:reviewed-replacement",
+      "cause": "encoder_output",
+      "fix": "Do not edit the receipt or the files it binds by hand: sign the replacement again through promote-reviewed-candidate --replace on the current main, so that admission, whole-tree validation and the receipt describe the same trees.",
+      "gate": "manifest",
+      "id": "manifest:reviewed-replacement/shape",
+      "requires": "The reviewed_replacement field has the exact fields and values of its schema, and the signed manifest around it names the same candidate commit, applied files, owner path and validator.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_replacement_receipt.py:binding_issues",
+      "title": "Reviewed replacement receipt is malformed or disagrees with its manifest",
+      "why": "A replacement receipt is the only authority that lets signed bytes of a module already on main be replaced; any field that does not hold could replace, revert or leave behind bytes that no validation covered."
+    },
+    {
       "category": "producer-guidance:manifest-binding",
       "cause": "encoder_output",
       "fix": "Inspect the cited manifest and guidance context; regenerate against the reviewed immutable producer and authenticated source after correcting the mismatch.",
@@ -1298,6 +1382,6 @@
       "why": "A verifier switch may restate observed failures, but it cannot grant new waiver authority or change the policy bytes covered by that authority."
     }
   ],
-  "registry_sha256": "eca8c128714ed3271f14e8f525603ec8edcef44a706f5a059265a7714c97ae1b",
+  "registry_sha256": "994ed750e3e5e09910d2174847630b4404ba318d7bd19866579362c05f813526",
   "schema": "axiom-encode/check-registry/v1"
 }

@@ -2186,6 +2186,122 @@ def _overlay_encoder_package(runtime: Path, package: Path) -> Path:
     return target
 
 
+PROGRAM_RULES_ENGINE_DIRECTORY = "program-rules-engine"
+PROGRAM_RULES_ENGINE_BINARY = "axiom-rules-engine"
+_ENGINE_BINDING_RECEIPT_SUFFIX = ".provenance.json"
+_MAX_PROGRAM_ENGINE_BYTES = 512 * 1024 * 1024
+_MAX_ENGINE_RECEIPT_BYTES = 64 * 1024
+
+
+def _read_regular_file(path: Path, *, max_bytes: int, label: str) -> bytes:
+    """Bytes of one regular file, bounded, without blocking or following a link.
+
+    Opened ``O_NONBLOCK | O_NOFOLLOW``, so a FIFO or a device cannot block
+    the provision before the descriptor is checked; anything but a regular
+    file refuses before a byte is read.
+    """
+
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as exc:
+        raise SystemExit(
+            f"refusing to provision: cannot open {label} {path}: {exc}"
+        ) from exc
+    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        os.close(descriptor)
+        raise SystemExit(f"refusing to provision: {label} is not a regular file")
+    with os.fdopen(descriptor, "rb") as stream:
+        raw = stream.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise SystemExit(f"refusing to provision: {label} exceeds its byte bound")
+    return raw
+
+
+def _verify_program_rules_engine(binary: Path, commit: str) -> tuple[bytes, str]:
+    """The program engine's bytes and sha256, verified before anything is staged.
+
+    The program engine (``axiom_artifact_rules_engine_ref``) compiles the
+    composed programs that rulespec-us publishes; the validation engine cannot
+    compile all of them (see ``docs/reviewed-replacement-cross-jurisdiction.md``,
+    "Engines"). The binary must carry the ``engine-bind`` receipt that names
+    ``commit`` and the binary's exact sha256. The bytes read here are the bytes
+    installed later: the source path is not read again.
+    """
+
+    if re.fullmatch(r"[0-9a-f]{40}", commit) is None:
+        raise SystemExit(
+            "refusing to provision: --program-rules-engine-commit must be a full "
+            "lowercase 40-hex commit"
+        )
+    raw = _read_regular_file(
+        binary, max_bytes=_MAX_PROGRAM_ENGINE_BYTES, label="program engine"
+    )
+    digest = hashlib.sha256(raw).hexdigest()
+    receipt_raw = _read_regular_file(
+        binary.with_name(binary.name + _ENGINE_BINDING_RECEIPT_SUFFIX),
+        max_bytes=_MAX_ENGINE_RECEIPT_BYTES,
+        label="program engine receipt",
+    )
+    try:
+        receipt = json.loads(receipt_raw.decode("utf-8"))
+    except (UnicodeError, ValueError) as exc:
+        raise SystemExit(
+            f"refusing to provision: the program engine receipt is not JSON: {exc}"
+        ) from exc
+    if (
+        not isinstance(receipt, dict)
+        or receipt.get("engine_commit") != commit
+        or receipt.get("binary_sha256") != digest
+    ):
+        raise SystemExit(
+            "refusing to provision: the program engine receipt does not bind "
+            "this commit and these binary bytes"
+        )
+    return raw, digest
+
+
+def _install_program_rules_engine(
+    runtime: Path, raw: bytes, digest: str, commit: str
+) -> dict[str, str]:
+    """Install verified engine bytes inside the protected runtime tree.
+
+    ``<runtime>/program-rules-engine/axiom-rules-engine``: the runtime prefix
+    is the tree the signing supervisor validates at every start
+    (``validateTrustedTree``: root ownership of every entry and ancestor, no
+    group or other write, no setuid, setgid or sticky bit, no writable ACL,
+    no symlink, no special file), so the engine needs no second trust policy.
+    The copy is hashed again; any failure removes the new directory.
+    """
+
+    directory = runtime / PROGRAM_RULES_ENGINE_DIRECTORY
+    if directory.exists() or directory.is_symlink():
+        raise SystemExit(f"refusing to provision: {directory} already exists")
+    directory.mkdir(mode=0o755)
+    try:
+        installed = directory / PROGRAM_RULES_ENGINE_BINARY
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(installed, flags, 0o555)
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(installed, 0o555)
+        copied = _read_regular_file(
+            installed,
+            max_bytes=_MAX_PROGRAM_ENGINE_BYTES,
+            label="installed program engine",
+        )
+        if hashlib.sha256(copied).hexdigest() != digest:
+            raise SystemExit(
+                "refusing to provision: the installed program engine differs"
+            )
+    except BaseException:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise
+    return {"commit": commit, "sha256": digest, "path": str(installed)}
+
+
 def _publish_runtime_attestation(
     runtime: Path,
     encoder_origin_repository: str,
@@ -2195,6 +2311,7 @@ def _publish_runtime_attestation(
     codex_cli: dict[str, str] | None = None,
     reviewed_pr_admission: dict | None = None,
     workflow_commit: str | None = None,
+    program_rules_engine: dict[str, str] | None = None,
 ) -> Path:
     """Atomically publish the attestation into a root-owned prefix, fail-closed.
 
@@ -2238,6 +2355,10 @@ def _publish_runtime_attestation(
         # run signs from the newest versioned commit below an unversioned main
         # head; a run-scoped admission names this commit.
         attestation["workflow_commit"] = workflow_commit
+    if program_rules_engine is not None:
+        # Only when the run provisions it: without it the attestation is
+        # byte-for-byte what it was before this member existed.
+        attestation["program_rules_engine"] = dict(program_rules_engine)
     payload = json.dumps(attestation, indent=2, sort_keys=True) + "\n"
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     if hasattr(os, "O_NOFOLLOW"):
@@ -2473,7 +2594,14 @@ def provision(
     retired_apply_inventory_path: Path | None = None,
     reviewed_pr_selector: Path | None = None,
     workflow_commit: str | None = None,
+    program_rules_engine_binary: Path | None = None,
+    program_rules_engine_commit: str | None = None,
 ) -> None:
+    if (program_rules_engine_binary is None) != (program_rules_engine_commit is None):
+        raise SystemExit(
+            "refusing to provision: --program-rules-engine-binary and "
+            "--program-rules-engine-commit must be supplied together or not at all"
+        )
     if any(not root.strip() for root in retired_corpus_release_roots):
         raise SystemExit(
             "refusing to provision: retired corpus release roots must not be empty"
@@ -2504,6 +2632,20 @@ def provision(
             "refusing to provision: --workflow-commit requires an attested encoder "
             "snapshot"
         )
+    if program_rules_engine_binary is not None and not provision_encoder:
+        raise SystemExit(
+            "refusing to provision: a program engine is recorded only in the "
+            "runtime attestation, which requires an attested encoder snapshot"
+        )
+    # Every new input is verified before anything is staged, so a refused
+    # engine leaves no partial destination behind.
+    verified_program_engine = (
+        _verify_program_rules_engine(
+            program_rules_engine_binary, str(program_rules_engine_commit)
+        )
+        if program_rules_engine_binary is not None
+        else None
+    )
     if (
         any(arg is not None for arg in encoder_attestation_args)
         and not provision_encoder
@@ -2606,6 +2748,15 @@ def provision(
             f"#!{interpreter} -I\nraise SystemExit('launcher executed')\n"
         )
         launcher.chmod(0o755)
+        program_rules_engine = None
+        if program_rules_engine_binary is not None:
+            assert program_rules_engine_commit is not None
+            assert verified_program_engine is not None
+            program_rules_engine = _install_program_rules_engine(
+                runtime,
+                *verified_program_engine,
+                str(program_rules_engine_commit),
+            )
         trust = destination / "signing-trust-roots.json"
         trust.write_text(json.dumps(trust_payload, sort_keys=True) + "\n")
         trust.chmod(0o644)
@@ -2623,6 +2774,7 @@ def provision(
                 codex_cli,
                 reviewed_pr_admission,
                 workflow_commit,
+                program_rules_engine,
             )
         shutil.copy2(supervisor, destination / "axiom-encode-signing-supervisor")
         (destination / "axiom-encode-signing-supervisor").chmod(0o755)
@@ -2731,6 +2883,21 @@ def _argument_parser() -> argparse.ArgumentParser:
         "carries the same signing workflow. Recorded in runtime-attestation.json. "
         "Requires --encoder-commit.",
     )
+    parser.add_argument(
+        "--program-rules-engine-binary",
+        type=Path,
+        default=None,
+        help="Engine binary built and bound (engine-bind receipt beside it) at "
+        "the RuleSpec pin axiom_artifact_rules_engine_ref, which compiles the "
+        "published programs. Copied root-owned under the destination and "
+        "recorded in runtime-attestation.json. Requires "
+        "--program-rules-engine-commit and an attested encoder.",
+    )
+    parser.add_argument(
+        "--program-rules-engine-commit",
+        default=None,
+        help="Full 40-hex commit of --program-rules-engine-binary.",
+    )
     return parser
 
 
@@ -2759,4 +2926,9 @@ if __name__ == "__main__":
         args.retired_apply_inventory,
         args.reviewed_pr_selector,
         args.workflow_commit,
+        # Not resolved: a symlink must reach the no-follow open and refuse.
+        args.program_rules_engine_binary.absolute()
+        if args.program_rules_engine_binary is not None
+        else None,
+        args.program_rules_engine_commit,
     )

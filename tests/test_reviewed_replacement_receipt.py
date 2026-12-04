@@ -172,20 +172,69 @@ class Replacement:
             replacement_check_report_sha256="2" * 64,
             declared_changes_sha256=None,
             removed_exports=[],
-            dependents=[
-                {
-                    "path": DEPENDENT,
-                    "sha256": sha(self.read(DEPENDENT)),
-                    "kind": "importer",
-                    "companion_sha256": None,
-                }
-            ],
+            cross_jurisdiction=self.whole_tree(),
             generator={"identity": "codex:gpt-5", "evidence_sha256": "3" * 64},
             axiom_encode_version="0.2.9999",
             axiom_encode_commit="b" * 40,
         )
         values.update(overrides)
         return receipt.build_binding(**values)
+
+    def read_set(self, commit: str) -> dict:
+        listing = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(self.repo),
+                "ls-tree",
+                "-r",
+                "-l",
+                "-z",
+                "--full-tree",
+                commit,
+            ],
+            check=True,
+            capture_output=True,
+            env={**os.environ, **GIT_ENV},
+        ).stdout
+        return receipt.read_set(listing, self.install_paths())
+
+    def install_paths(self) -> frozenset:
+        """The canonical owner and every superseded owner of this case."""
+        return frozenset({CANONICAL, *self.owners})
+
+    def whole_tree(self, **overrides) -> dict:
+        """The cross_jurisdiction field, read sets from the real commits."""
+        value = {
+            "schema": receipt.WHOLE_TREE_SCHEMA,
+            "base_read_set": self.read_set(self.base),
+            "candidate_read_set": self.read_set(self.candidate),
+            "tools": {
+                "validation_engine": {"commit": "1" * 40, "sha256": "4" * 64},
+                "program_engine": {"commit": "2" * 40, "sha256": "5" * 64},
+                "composer": {
+                    "commit": "3" * 40,
+                    "package_tree_sha256": "6" * 64,
+                    "launcher_sha256": "7" * 64,
+                },
+            },
+            "report_sha256": "8" * 64,
+            "units": 3,
+            "declared_names": [],
+            "dependents": [
+                {
+                    "path": DEPENDENT,
+                    "kind": "module",
+                    "status": "identical",
+                    "base_artifact_sha256": "9" * 64,
+                    "candidate_artifact_sha256": "9" * 64,
+                }
+            ],
+            "preexisting_failures": {"count": 0, "sha256": "a" * 64},
+            "accepted_composed_compile_failures": [],
+        }
+        value.update(overrides)
+        return value
 
     def payload(self, binding: dict | None = None) -> dict:
         payload = {
@@ -404,14 +453,32 @@ def test_stale_base_refuses(tmp_path, switch_on):
     assert any("base is stale" in issue for issue in case.guard())
 
 
-def test_main_moved_without_touching_the_predecessor_passes(tmp_path, switch_on):
+INSTALLATION_BASE_DIFFERS = "installation base differs from the validated base tree"
+
+
+@pytest.mark.parametrize(
+    "path,raw",
+    [
+        ("us-az/unrelated.txt", b"x\n"),
+        # Review round 1 of #2424, finding 6: main changes a program after
+        # signing; installing the candidate would revert it.
+        ("programs/us-az/p.yaml", b"program: us-az/p\noutputs: [out]\n"),
+    ],
+)
+def test_main_moved_after_validation_refuses(tmp_path, switch_on, path, raw):
     case = Replacement(tmp_path, "v1-manual")
     git(case.repo, "checkout", "-q", "-b", "queue", case.base)
-    case.write("us-az/unrelated.txt", b"x\n")
-    moved = case.commit("unrelated main change")
+    case.write(path, raw)
+    moved = case.commit("main change after signing")
     git(case.repo, "checkout", "-q", "main")
     case.install(case.payload())
-    assert case.guard(base_ref=moved) == []
+    assert any(INSTALLATION_BASE_DIFFERS in i for i in case.guard(base_ref=moved))
+
+
+def test_installing_onto_the_validated_base_passes(tmp_path, switch_on):
+    case = Replacement(tmp_path, "v1-manual")
+    case.install(case.payload())
+    assert case.guard(base_ref=case.base) == []
 
 
 def test_main_moved_and_changed_the_predecessor_refuses(tmp_path, switch_on):
@@ -435,11 +502,149 @@ def test_candidate_modified_after_admission_refuses(tmp_path, switch_on, which):
     assert any("candidate digests differ from its applied files" in i for i in issues)
 
 
+HEAD_DIFFERS = "head differs from the validated candidate tree"
+
+
 def test_dependent_changed_after_validation_refuses(tmp_path, switch_on):
     case = Replacement(tmp_path, "v1-manual")
     case.install(case.payload())
     case.write(DEPENDENT, b"format: rulespec/v1\nrules: []\n")
-    assert any(f"dependent {DEPENDENT} changed" in i for i in case.guard())
+    case.commit("installing change")
+    assert any(HEAD_DIFFERS in i for i in case.guard())
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "us-tn/policies/r.yaml",
+        "programs/us-az/p.yaml",
+        "tools/anything.txt",
+        "README.md",
+        ".axiom/index/provisions_to_rules.json",
+        ".axiom/workflow-toolchain.toml",
+        "us-az/.axiom/other/x.json",
+    ],
+)
+def test_any_file_added_after_validation_refuses(tmp_path, switch_on, path):
+    case = Replacement(tmp_path, "v1-manual")
+    case.install(case.payload())
+    case.write(path, b"anything\n")
+    case.commit("installing change")
+    assert any(HEAD_DIFFERS in i for i in case.guard())
+
+
+def test_the_install_itself_is_outside_the_read_set(tmp_path, switch_on):
+    case = Replacement(tmp_path, "two-owners")
+    case.install(case.payload())
+    case.commit("installing change")
+    assert case.guard() == []
+
+
+def test_a_mode_change_after_validation_refuses(tmp_path, switch_on):
+    case = Replacement(tmp_path, "v1-manual")
+    case.install(case.payload())
+    (case.repo / DEPENDENT).chmod(0o755)
+    case.commit("installing change")
+    assert any(HEAD_DIFFERS in i for i in case.guard())
+
+
+def test_a_base_read_set_other_than_the_base_commit_refuses(tmp_path, switch_on):
+    case = Replacement(tmp_path, "v1-manual")
+    other = dict(case.read_set(case.base), count=999)
+    case.install(
+        case.payload(
+            case.binding(cross_jurisdiction=case.whole_tree(base_read_set=other))
+        )
+    )
+    assert any(INSTALLATION_BASE_DIFFERS in i for i in case.guard())
+
+
+def test_read_set_leaves_out_only_the_exact_install_paths():
+    def entry(path: str, oid: str = "a" * 40) -> bytes:
+        return b"100644 blob " + oid.encode() + b"       1\t" + path.encode() + b"\0"
+
+    install = frozenset(
+        {".axiom/encoding-manifests/us/x.json", "us/.axiom/encoding-manifests/x.json"}
+    )
+    base = entry("us/x.yaml") + entry("programs/p.yaml")
+    for path in install:
+        assert receipt.read_set(base + entry(path), install) == receipt.read_set(
+            base, install
+        )
+    # Review round 1 of #2424, finding 4: everything else is bound, also
+    # other files in the owner manifest directories.
+    for path in (
+        ".axiom/encoding-manifests/poison.yaml",
+        ".axiom/encoding-manifests/us/other.json",
+        "us/.axiom/encoding-manifests/y.json",
+        ".AXIOM/encoding-manifests/x.json",
+        "us/.axiom/other/x.json",
+        ".axiom/repository-structure.yaml",
+    ):
+        assert receipt.read_set(base + entry(path), install) != receipt.read_set(
+            base, install
+        ), path
+    assert receipt.read_set(base, install) != receipt.read_set(
+        entry("us/x.yaml", "b" * 40) + entry("programs/p.yaml"), install
+    )
+    assert receipt.read_set(base, install) == receipt.read_set(
+        entry("programs/p.yaml") + entry("us/x.yaml"), install
+    )
+
+
+def test_a_poison_file_beside_the_manifests_after_validation_refuses(
+    tmp_path, switch_on
+):
+    case = Replacement(tmp_path, "v1-manual")
+    case.install(case.payload())
+    case.write(".axiom/encoding-manifests/poison.yaml", b"[\n")
+    case.commit("installing change")
+    assert any(HEAD_DIFFERS in i for i in case.guard())
+
+
+def test_install_paths_are_the_canonical_and_superseded_owners(tmp_path, switch_on):
+    case = Replacement(tmp_path, "two-owners")
+    assert receipt.install_paths(case.binding()) == case.install_paths()
+
+
+def test_every_receipt_finding_keeps_its_check_id(tmp_path, switch_on):
+    case = Replacement(tmp_path, "v1-manual")
+    binding = case.binding()
+    binding["schema"] = "wrong"
+    payload = case.payload(binding)
+    findings = receipt.binding_issues(
+        payload, manifest_label=CANONICAL, manifest_path=CANONICAL
+    )
+    assert findings and all(
+        getattr(finding, "check", None) == receipt.CHECK_RECEIPT_SHAPE.id
+        for finding in findings
+    )
+    case.install(case.payload())
+    case.write(JURISDICTION, case.owners.get(JURISDICTION, b"{}"))
+    case.write(DEPENDENT, b"format: rulespec/v1\nrules: []\n# moved\n")
+    case.commit("installing change")
+    guard = case.guard()
+    assert guard and all(getattr(finding, "check", None) for finding in guard), guard
+
+
+@pytest.mark.parametrize(
+    "listing",
+    [
+        b"",
+        b"100644 blob x\tpath\0",
+        b"no tab\0",
+        b"100644 blob " + b"a" * 40 + b" 1\t\xff\0",
+    ],
+)
+def test_read_set_refuses_a_malformed_listing(listing):
+    with pytest.raises(ValueError):
+        receipt.read_set(listing, frozenset())
+
+
+def test_read_set_refuses_a_duplicated_path():
+    entry = b"100644 blob " + b"a" * 40 + b" 1\tus/x.yaml\0"
+    with pytest.raises(ValueError, match="twice"):
+        receipt.read_set(entry + entry, frozenset())
 
 
 def test_receipt_candidate_other_than_reviewed_ref_refuses(tmp_path, switch_on):
@@ -497,8 +702,46 @@ def test_validator_identity_must_be_the_signer(tmp_path, switch_on):
             0, {**b["predecessor"]["superseded_manifests"][0], "layout": "canonical"}
         ),
         lambda b: b["replacement_check"].update(form="split_or_move"),
-        lambda b: b["dependents"].append(dict(b["dependents"][0])),
-        lambda b: b["dependents"][0].update(kind="other"),
+        lambda b: b["cross_jurisdiction"]["dependents"].append(
+            dict(b["cross_jurisdiction"]["dependents"][0])
+        ),
+        lambda b: b["cross_jurisdiction"]["dependents"][0].update(kind="other"),
+        lambda b: b["cross_jurisdiction"]["dependents"][0].update(status="regression"),
+        lambda b: b["cross_jurisdiction"]["dependents"][0].update(
+            base_artifact_sha256=None
+        ),
+        lambda b: b["cross_jurisdiction"]["dependents"][0].update(path="/abs.yaml"),
+        lambda b: b["cross_jurisdiction"].update(schema="other"),
+        lambda b: b["cross_jurisdiction"].update(extra=1),
+        lambda b: b["cross_jurisdiction"].pop("tools"),
+        lambda b: b["cross_jurisdiction"]["tools"]["composer"].pop("launcher_sha256"),
+        lambda b: b["cross_jurisdiction"]["tools"]["program_engine"].update(commit="x"),
+        lambda b: b["cross_jurisdiction"]["base_read_set"].update(count=0),
+        lambda b: b["cross_jurisdiction"]["base_read_set"].update(extra=1),
+        lambda b: b["cross_jurisdiction"]["candidate_read_set"].pop("count"),
+        lambda b: b["cross_jurisdiction"]["candidate_read_set"].update(sha256="x"),
+        lambda b: b["cross_jurisdiction"].update(units=0),
+        lambda b: b["cross_jurisdiction"].update(units=True),
+        lambda b: b["cross_jurisdiction"].update(report_sha256=None),
+        lambda b: b["cross_jurisdiction"].update(declared_names=["b", "a"]),
+        lambda b: b["cross_jurisdiction"].update(declared_names=["not a name"]),
+        lambda b: b["cross_jurisdiction"]["preexisting_failures"].update(count=-1),
+        lambda b: b["cross_jurisdiction"].update(preexisting_failures=[]),
+        lambda b: b["cross_jurisdiction"].pop("accepted_composed_compile_failures"),
+        lambda b: b["cross_jurisdiction"].update(
+            accepted_composed_compile_failures=[{"path": "us/x.yaml"}]
+        ),
+        lambda b: b["cross_jurisdiction"].update(
+            accepted_composed_compile_failures=[
+                {"path": "us/b.yaml", "diagnostic_sha256": "a" * 64},
+                {"path": "us/a.yaml", "diagnostic_sha256": "a" * 64},
+            ]
+        ),
+        lambda b: b["cross_jurisdiction"].update(
+            accepted_composed_compile_failures=[
+                {"path": "../x.yaml", "diagnostic_sha256": "a" * 64}
+            ]
+        ),
     ],
 )
 def test_malformed_receipt_refuses(tmp_path, switch_on, mutate):
@@ -705,21 +948,8 @@ def test_dependent_added_in_the_same_change_refuses(tmp_path, switch_on):
     case = Replacement(tmp_path, "v1-manual")
     case.install(case.payload())
     case.write("us-az/policies/des/faa5/other.yaml", dependent_module())
-    issues = case.guard()
-    assert any(
-        "unrecorded us-az/policies/des/faa5/other.yaml (importer)" in i for i in issues
-    ), issues
-
-
-def test_transitive_dependent_is_part_of_the_closure(tmp_path, switch_on):
-    case = Replacement(tmp_path, "v1-manual")
-    case.install(case.payload())
-    case.write(
-        "us-tn/policies/r.yaml",
-        b"format: rulespec/v1\nimports:\n  - us-az:policies/des/faa5/benefit\nrules: []\n",
-    )
-    issues = case.guard()
-    assert any("unrecorded us-tn/policies/r.yaml (importer)" in i for i in issues)
+    case.commit("installing change")
+    assert any(HEAD_DIFFERS in i for i in case.guard())
 
 
 def test_later_dependent_update_is_not_refused(tmp_path, switch_on):
@@ -741,67 +971,6 @@ def test_later_dependent_update_is_not_refused(tmp_path, switch_on):
         )
         == []
     )
-
-
-def test_reader_of_a_removed_export_refuses_at_any_time(tmp_path, switch_on):
-    case = Replacement(tmp_path, "v1-manual")
-    case.install(case.payload(case.binding(removed_exports=["limit"])))
-    assert case.guard() == []
-    case.commit("replacement merged")
-    later = "us-az/policies/des/faa5/later.yaml"
-    case.write(later, dependent_module("limit"))
-    issues = full_tree(case)
-    assert any(f"removed export limit, which {later} still read" in i for i in issues)
-    # A whole-module import whose formula names it counts too.
-    case.write(
-        later,
-        dependent_module(
-            rules=(
-                "rules:\n  - name: x\n    kind: derived\n    dtype: Rate\n"
-                "    versions:\n      - effective_from: '0001-01-01'\n"
-                "        formula: limit * 2\n"
-            )
-        ),
-    )
-    assert any("removed export limit" in i for i in full_tree(case))
-
-
-def test_removed_export_defined_again_is_not_a_violation(tmp_path, switch_on):
-    case = Replacement(tmp_path, "v1-manual")
-    case.install(case.payload(case.binding(removed_exports=["limit"])))
-    case.commit("replacement merged")
-    later = "us-az/policies/des/faa5/later.yaml"
-    case.write(later, dependent_module("limit"))
-    readers = receipt.export_readers(case.repo, PRIMARY)
-    assert readers == {"limit": {later}}
-    case.write(
-        PRIMARY,
-        b"format: rulespec/v1\nrules:\n  - name: limit\n    kind: parameter\n"
-        b"    dtype: Rate\n    versions:\n      - effective_from: '0001-01-01'\n"
-        b"        formula: '1'\n",
-    )
-    assert receipt.export_readers(case.repo, PRIMARY) == {}
-
-
-def test_closure_kinds_and_jurisdictions(tmp_path):
-    case = Replacement(tmp_path, "no-owner")
-    case.write(
-        "us-tn/policies/r.yaml",
-        b"format: rulespec/v1\nimports:\n  - us-az:policies/des/faa5/benefit\nrules: []\n",
-    )
-    case.write(
-        "programs/us-az/p.yaml",
-        b"program: us-az/p\nscope:\n  state:\n    - policies/des/faa5/benefit\n",
-    )
-    closure = receipt.dependent_closure(case.repo, PRIMARY)
-    assert closure == [
-        {"path": DEPENDENT, "kind": "importer", "jurisdiction": "us-az"},
-        {"path": "us-tn/policies/r.yaml", "kind": "importer", "jurisdiction": "us-tn"},
-        {"path": "programs/us-az/p.yaml", "kind": "program", "jurisdiction": "us-az"},
-    ]
-    assert receipt.foreign_dependents(PRIMARY, closure) == [
-        "us-tn/policies/r.yaml (importer, us-tn)"
-    ]
 
 
 @pytest.mark.parametrize(
@@ -896,52 +1065,6 @@ PROGRAM_BYTES = (
 )
 
 
-def test_co_scoped_module_is_bound_and_its_change_refuses(tmp_path, switch_on):
-    case = Replacement(
-        tmp_path,
-        "v1-manual",
-        {CO_SCOPED: b"format: rulespec/v1\nrules: []\n", PROGRAM: PROGRAM_BYTES},
-    )
-    closure = receipt.dependent_closure(case.repo, PRIMARY)
-    assert {"path": CO_SCOPED, "kind": "co-scoped", "jurisdiction": "us-az"} in closure
-    binding = case.binding(
-        added_exports=["x"],
-        dependents=[
-            {
-                "path": item["path"],
-                "sha256": sha(case.read(item["path"])),
-                "kind": item["kind"],
-                "companion_sha256": None,
-            }
-            for item in closure
-        ],
-    )
-    # The candidate primary adds x; main meanwhile gives the co-scoped Q an x.
-    case.install(case.payload(binding))
-    assert case.guard() == []
-    case.write(CO_SCOPED, ("format: rulespec/v1\n" + RULE_X).encode())
-    issues = case.guard()
-    assert any(f"dependent {CO_SCOPED} changed" in i for i in issues), issues
-    assert any("added export x" in i for i in issues), issues
-    assert any("added export x" in i for i in full_tree(case))
-
-
-def test_co_scoped_reader_of_a_removed_export_refuses(tmp_path, switch_on):
-    case = Replacement(tmp_path, "v1-manual")
-    case.install(case.payload(case.binding(removed_exports=["limit"])))
-    case.commit("replacement merged")
-    case.write(
-        CO_SCOPED,
-        (
-            "format: rulespec/v1\nrules:\n  - name: y\n    kind: derived\n"
-            "    dtype: Rate\n    versions:\n      - effective_from: '0001-01-01'\n"
-            "        formula: limit * 2\n"
-        ).encode(),
-    )
-    scoped(case, "policies/des/faa5/expanded", "policies/des/faa5/other")
-    assert any("removed export limit" in i and CO_SCOPED in i for i in full_tree(case))
-
-
 def test_ignored_manifest_at_an_owner_position(tmp_path, switch_on):
     other = json.dumps(
         {"applied_files": [{"path": "us-tn/policies/des/faa5/expanded.yaml"}]}
@@ -984,7 +1107,7 @@ def _public_guard(case: Replacement, changed: list[str], base: str) -> list[str]
         )
 
 
-@pytest.mark.parametrize("change", ["restored-owner", "program-reader"])
+@pytest.mark.parametrize("change", ["restored-owner"])
 def test_unprotected_change_reaches_the_persistent_checks(
     tmp_path, monkeypatch, change
 ):
@@ -1007,35 +1130,6 @@ def test_unprotected_change_reaches_the_persistent_checks(
     assert _public_guard(case, changed, merged) == []
 
 
-def test_co_scoped_module_elsewhere_is_not_foreign():
-    closure = [
-        {
-            "path": "us/statutes/7/2015/f.yaml",
-            "kind": "co-scoped",
-            "jurisdiction": "us",
-        },
-        {"path": "us/statutes/7/2015/g.yaml", "kind": "importer", "jurisdiction": "us"},
-    ]
-    assert receipt.foreign_dependents(PRIMARY, closure) == [
-        "us/statutes/7/2015/g.yaml (importer, us)"
-    ]
-
-
-def test_program_transformation_names_are_taken(tmp_path):
-    case = Replacement(
-        tmp_path,
-        "no-owner",
-        {
-            PROGRAM: b"program: us-az/p\ntransformations:\n  - name: x\n    formula: '1'\n"
-            b"scope:\n  state:\n    - policies/des/faa5/expanded\n"
-        },
-    )
-    assert receipt.co_scope_names(case.repo, PRIMARY) == {"x": {PROGRAM}}
-
-
-# --- Review round 3 ------------------------------------------------------------
-
-
 Q_PATH = "us-az/policies/des/faa5/q.yaml"
 R_PATH = "us-az/policies/des/faa5/r.yaml"
 
@@ -1052,236 +1146,62 @@ def module_text(*, imports: tuple[str, ...] = (), rules: str = "rules: []\n") ->
     ).encode()
 
 
-def bound(case: Replacement, **overrides) -> dict:
-    """A binding whose dependents are the closure the base tree resolves."""
-    closure = receipt.dependent_closure(case.repo, PRIMARY)
-    dependents = []
-    for item in closure:
-        companion = case.repo / receipt.companion_path(item["path"])
-        dependents.append(
-            {
-                "path": item["path"],
-                "sha256": sha(case.read(item["path"])),
-                "kind": item["kind"],
-                "companion_sha256": None
-                if item["kind"] == "program" or not companion.exists()
-                else sha(companion.read_bytes()),
-            }
-        )
-    return case.binding(dependents=dependents, **overrides)
-
-
-@pytest.mark.parametrize("variant", ["scoped-module-imports-r", "importer-is-scoped"])
-def test_module_reached_through_a_program_scope_is_bound(tmp_path, switch_on, variant):
-    program = "programs/us-az/s.yaml"
-    if variant == "scoped-module-imports-r":
-        # Program scopes P and Q; Q imports R.
-        files = {
-            Q_PATH: module_text(imports=("us-az:policies/des/faa5/r",)),
-            R_PATH: module_text(),
-            program: b"program: us-az/s\nscope:\n  state:\n"
-            b"    - policies/des/faa5/expanded\n    - policies/des/faa5/q\n",
-        }
-    else:
-        # Program scopes Q and R; Q imports P.
-        files = {
-            Q_PATH: module_text(imports=("us-az:policies/des/faa5/expanded",)),
-            R_PATH: module_text(),
-            program: b"program: us-az/s\nscope:\n  state:\n"
-            b"    - policies/des/faa5/q\n    - policies/des/faa5/r\n",
-        }
-    case = Replacement(tmp_path, "v1-manual", files)
-    closure = {
-        item["path"]: item["kind"]
-        for item in receipt.dependent_closure(case.repo, PRIMARY)
-    }
-    assert closure[R_PATH] == "co-scoped" and closure[program] == "program"
-    case.install(case.payload(bound(case, added_exports=["x"])))
-    assert case.guard() == []
-    # Main gives R an x: the composer would refuse P' and R in one program.
-    case.write(R_PATH, module_text(rules=RULE_X))
-    issues = case.guard()
-    assert any(f"dependent {R_PATH} changed" in i for i in issues), issues
-    assert any("added export x" in i and R_PATH in i for i in issues), issues
-    case.commit("merged anyway")
-    assert any("added export x" in i for i in full_tree(case))
-
-
-def test_reader_reached_through_a_program_scope_is_a_reader(tmp_path, switch_on):
-    program = "programs/us-az/s.yaml"
-    case = Replacement(
-        tmp_path,
-        "v1-manual",
-        {
-            Q_PATH: module_text(imports=("us-az:policies/des/faa5/r",)),
-            R_PATH: module_text(),
-            program: b"program: us-az/s\nscope:\n  state:\n"
-            b"    - policies/des/faa5/expanded\n    - policies/des/faa5/q\n",
-        },
-    )
-    case.install(case.payload(bound(case, removed_exports=["limit"])))
-    case.commit("replacement merged")
-    case.write(
-        R_PATH,
-        module_text(
-            rules=(
-                "rules:\n  - name: y\n    kind: derived\n    dtype: Rate\n"
-                "    versions:\n      - effective_from: '0001-01-01'\n"
-                "        formula: limit * 2\n"
-            )
-        ),
-    )
-    assert any("removed export limit" in i and R_PATH in i for i in full_tree(case))
-
-
-def test_dependent_companion_is_bound_at_installation_only(tmp_path, switch_on):
+def test_dependent_companion_changed_before_installation_refuses(tmp_path, switch_on):
     companion = receipt.companion_path(DEPENDENT)
     case = Replacement(tmp_path, "v1-manual", {companion: b"[]  # q tests\n"})
-    binding = bound(case)
-    assert {
-        item["path"]: item["companion_sha256"] for item in binding["dependents"]
-    } == {DEPENDENT: sha(b"[]  # q tests\n")}
-    case.install(case.payload(binding))
+    case.install(case.payload())
     assert case.guard() == []
     # Main adds a Q test case after signing: it never ran against P'.
     case.write(companion, b"[]  # q tests\n# a 2027 case\n")
-    assert any(f"dependent companion {companion} changed" in i for i in case.guard())
-    (case.repo / companion).unlink()
-    assert any(f"dependent companion {companion} changed" in i for i in case.guard())
-    case.write(companion, b"[]  # q tests\n")
+    case.commit("installing change")
+    assert any(HEAD_DIFFERS in i for i in case.guard())
+
+
+def test_later_changes_are_not_receipt_claims(tmp_path, switch_on):
+    companion = receipt.companion_path(DEPENDENT)
+    case = Replacement(tmp_path, "v1-manual", {companion: b"[]  # q tests\n"})
+    case.install(case.payload())
     case.commit("replacement merged")
-    # A later reviewed change of the companion is legitimate.
+    # Later reviewed changes, also of a reader of a removed export, go through
+    # rulespec-us CI, not through this receipt.
     case.write(companion, b"[]  # q tests\n# later\n")
+    case.write("programs/us-az/p.yaml", b"program: us-az/p\noutputs: [limit]\n")
+    case.commit("later change")
     assert full_tree(case) == []
 
 
-# --- Review round 4: fail closed ------------------------------------------------
+def test_r2_5_a_head_read_error_keeps_its_check_id(tmp_path, switch_on):
+    # Review round 2 of #2424, finding 5: the read-error path of the
+    # installation check returned a plain string, so check and cause were lost.
+    case = Replacement(tmp_path, "v1-manual")
+    binding = case.binding()
 
+    def unreadable():
+        raise ValueError("cannot list the tree of HEAD")
 
-def test_program_without_explicit_scope_refuses(tmp_path, switch_on):
-    case = Replacement(
-        tmp_path,
-        "v1-manual",
-        {"programs/us-az/s.yaml": b"program: us-az/s\noutputs: [p, q]\n"},
+    issues = receipt.installation_issues(
+        binding,
+        manifest_label="m.json",
+        read_head=lambda path: (None, []),
+        head_read_set=unreadable,
     )
-    with pytest.raises(ValueError, match="has no explicit scope"):
-        receipt.dependent_closure(case.repo, PRIMARY)
-    case.install(case.payload())
-    assert any("cannot recompute its dependents" in i for i in case.guard())
-    # A program of another country cannot include it.
-    (tmp_path / "other").mkdir()
-    other = Replacement(
-        tmp_path / "other",
-        "v1-manual",
-        {"programs/nz/s.yaml": b"program: nz/s\noutputs: [p]\n"},
-    )
-    assert receipt.dependent_closure(other.repo, PRIMARY) == [
-        {"path": DEPENDENT, "kind": "importer", "jurisdiction": "us-az"}
+    assert [str(issue) for issue in issues] == [
+        "m.json reviewed_replacement cannot read the head tree: "
+        "cannot list the tree of HEAD"
     ]
-
-
-def test_short_jurisdiction_is_traversed(tmp_path, switch_on):
-    """Q imports us-x:statutes/1/a; A imports R. The composer loads all."""
-    case = Replacement(
-        tmp_path,
-        "v1-manual",
-        {
-            Q_PATH: module_text(imports=("us-x:statutes/1/a",)),
-            "us-x/statutes/1/a.yaml": module_text(
-                imports=("us-az:policies/des/faa5/r",)
-            ),
-            R_PATH: module_text(),
-            "programs/us-az/s.yaml": b"program: us-az/s\nscope:\n  state:\n"
-            b"    - policies/des/faa5/expanded\n    - policies/des/faa5/q\n",
-        },
-    )
-    closure = {
-        item["path"]: item["kind"]
-        for item in receipt.dependent_closure(case.repo, PRIMARY)
-    }
-    assert closure["us-x/statutes/1/a.yaml"] == "co-scoped"
-    assert closure[R_PATH] == "co-scoped"
-    assert receipt.is_jurisdiction("us-x") and not receipt.is_jurisdiction("u-x")
+    assert [issue.check for issue in issues] == [receipt.CHECK_RECEIPT_INSTALLATION.id]
 
 
 @pytest.mark.parametrize(
-    "target", ["us-az:policies/des/faa5/missing", "u_s:statutes/1/a"]
+    "binding,check",
+    [
+        ({"schema": "x"}, "CHECK_RECEIPT_SHAPE"),
+    ],
 )
-def test_unresolved_import_refuses_instead_of_no_imports(tmp_path, switch_on, target):
-    case = Replacement(
-        tmp_path,
-        "v1-manual",
-        {
-            Q_PATH: module_text(imports=(target,)),
-            "programs/us-az/s.yaml": b"program: us-az/s\nscope:\n  state:\n"
-            b"    - policies/des/faa5/expanded\n    - policies/des/faa5/q\n",
-        },
+def test_r2_5_shape_refusals_keep_their_check_id(binding, check):
+    issues = receipt._shape_issues(binding)
+    assert issues and all(issue.check == getattr(receipt, check).id for issue in issues)
+    issues = receipt._whole_tree_issues({"schema": "x"})
+    assert issues and all(
+        issue.check == receipt.CHECK_RECEIPT_SHAPE.id for issue in issues
     )
-    with pytest.raises(ValueError):
-        receipt.dependent_closure(case.repo, PRIMARY)
-
-
-def test_program_transformation_through_a_co_scoped_importer_refuses(tmp_path):
-    """S scopes only Q (which imports P) and its transformation reads p."""
-    case = Replacement(
-        tmp_path,
-        "v1-manual",
-        {
-            Q_PATH: module_text(imports=("us-az:policies/des/faa5/expanded",)),
-            "programs/us-az/s.yaml": b"program: us-az/s\ntransformations:\n"
-            b"  - name: r\n    formula: p + 1\n"
-            b"scope:\n  state:\n    - policies/des/faa5/q\n",
-        },
-    )
-    assert receipt.unsupported_program_dependencies(case.repo, PRIMARY, {"p"}) == [
-        "programs/us-az/s.yaml reads p"
-    ]
-    assert receipt.unsupported_program_dependencies(case.repo, PRIMARY, {"z"}) == []
-
-
-def test_co_scoped_bare_name_reader_is_unsupported(tmp_path):
-    case = Replacement(
-        tmp_path,
-        "v1-manual",
-        {
-            Q_PATH: module_text(
-                rules=(
-                    "rules:\n  - name: q\n    kind: derived\n    dtype: Rate\n"
-                    "    versions:\n      - effective_from: '0001-01-01'\n"
-                    "        formula: p * 2\n"
-                )
-            ),
-            "programs/us-az/s.yaml": b"program: us-az/s\nscope:\n  state:\n"
-            b"    - policies/des/faa5/expanded\n    - policies/des/faa5/q\n",
-        },
-    )
-    assert receipt.unsupported_program_dependencies(case.repo, PRIMARY, {"p"}) == [
-        f"{Q_PATH} (via programs/us-az/s.yaml) reads p by bare name"
-    ]
-
-
-def test_importer_in_a_short_jurisdiction_is_in_the_closure(tmp_path):
-    case = Replacement(
-        tmp_path,
-        "v1-manual",
-        {
-            "us-x/statutes/1/a.yaml": module_text(
-                imports=("us-az:policies/des/faa5/expanded",)
-            )
-        },
-    )
-    assert {
-        "path": "us-x/statutes/1/a.yaml",
-        "kind": "importer",
-        "jurisdiction": "us-x",
-    } in receipt.dependent_closure(case.repo, PRIMARY)
-
-
-def test_unrecognized_import_anywhere_in_the_inventory_refuses(tmp_path):
-    """An import with an unrecognized jurisdiction cannot be ruled out as an
-    import of the primary, so it refuses even outside every program scope."""
-    case = Replacement(
-        tmp_path, "v1-manual", {Q_PATH: module_text(imports=("u_s:statutes/1/a",))}
-    )
-    with pytest.raises(ValueError, match="not recognized"):
-        receipt.dependent_closure(case.repo, PRIMARY)
