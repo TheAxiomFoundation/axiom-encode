@@ -314,6 +314,66 @@
       "why": "A deferral records which output is still missing so that a later encode can supply it. A target outside the RuleSpec module roots names no module, so nobody can find or close the gap."
     },
     {
+      "category": "importer-interface",
+      "cause": "encoder_output",
+      "fix": "Read the listed name again (as an input of this module) where the source text uses it.",
+      "gate": "ci",
+      "id": "importer-interface/binding-dropped",
+      "requires": "A name that the old module reads and that a reader or a program defines (a State rule that fills a federal input by name) is still read by the candidate.",
+      "severity": "important",
+      "site": "axiom_encode/harness/importer_interface.py:find_importer_interface_issues",
+      "title": "Replacement no longer reads a name that a reader fills",
+      "why": "The reader's rule silently stops having any effect when the federal module no longer reads the name it fills."
+    },
+    {
+      "category": "importer-interface",
+      "cause": "encoder_output",
+      "fix": "Restore the interface listed in importer-interface.txt for this name. If the source text requires another interface, the change needs a reviewed record and a fix of each listed reader.",
+      "gate": "ci",
+      "id": "importer-interface/name-changed",
+      "requires": "A rule name that readers use keeps its kind, entity, dtype, period, unit, indexed_by and other interface keys (as replacement_check compares them), or a reviewed record declares the interface change.",
+      "severity": "important",
+      "site": "axiom_encode/harness/importer_interface.py:find_importer_interface_issues",
+      "title": "Replacement changes the interface of a name that other modules read",
+      "why": "A reader that expects a Household Money amount per month cannot read a Person rate per year under the same name."
+    },
+    {
+      "category": "importer-interface",
+      "cause": "encoder_output",
+      "fix": "Keep the listed name with the interface shown in importer-interface.txt when the source text states it. When the source text does not state it, do not invent a rule for it: leave it out. The replacement then needs a reviewed removal record and a fix of each listed reader in the same change.",
+      "gate": "ci",
+      "id": "importer-interface/name-removed",
+      "requires": "When a re-encode replaces a module that is on the base tree, every rule name of the old module that another module, a program spec or a co-scoped module reads is defined by the candidate, or a reviewed removal record supplied by the harness declares its removal.",
+      "severity": "important",
+      "site": "axiom_encode/harness/importer_interface.py:find_importer_interface_issues",
+      "title": "Replacement drops a name that other modules read",
+      "why": "Readers bind by name. A renamed or dropped name breaks every reader: the importing module no longer compiles, or a program output reads nothing."
+    },
+    {
+      "category": "importer-interface",
+      "cause": "infra",
+      "fix": "Pass the reviewed record from a harness-owned location, with schema axiom-encode/replacement-behavior-change/v1 and `replaced` equal to the replaced module path.",
+      "gate": "ci",
+      "id": "importer-interface/record-invalid",
+      "requires": "A removal record that the harness passes for a replacement is a harness-owned replacement-behavior-change/v1 file for exactly the replaced module, and the target has an importer interface.",
+      "severity": "important",
+      "site": "axiom_encode/harness/importer_interface.py:run_importer_interface_check",
+      "title": "The reviewed removal record for a replacement cannot be used",
+      "why": "A record that cannot be read, names another module or lies where an encode can write must not waive any finding."
+    },
+    {
+      "category": "importer-interface",
+      "cause": "infra",
+      "fix": "Fix the base-tree file that the message names, or run the replacement against a base tree that parses.",
+      "gate": "ci",
+      "id": "importer-interface/unavailable",
+      "requires": "The base tree can be scanned for the readers of the replaced module: every module, import entry and program spec parses.",
+      "severity": "important",
+      "site": "axiom_encode/harness/importer_interface.py:find_importer_interface_issues",
+      "title": "The importer interface of the replaced module could not be computed",
+      "why": "Without the reader list the check cannot tell which names must stay; it fails closed when it refuses."
+    },
+    {
       "category": "infra:authenticate-corpus-export-metadata-without-repository-token",
       "cause": "infra",
       "fix": "Name a successful, unexpired export run of the pinned corpus commit, or run the export again.",
@@ -1166,6 +1226,42 @@
       "why": "Missing or duplicate primary records cannot bind the reviewed guidance to one signed transaction."
     },
     {
+      "category": "proof:operator-support",
+      "cause": "encoder_output",
+      "fix": "Quote, in a `source` atom on this version's formula, the sentence that states the zero or negative outcome ('no benefits shall be issued', 'is not eligible', 'shall receive nothing'), or (pending owner decision) one that restricts the amount to the condition's population ('shall be limited to those households whose ...'); a sentence of another unit is admissible only when the module imports that unit's module or its own text cites that unit. The rules engine requires `else:`, so when no sentence states or restricts it, do not write the conditional: encode the amount as an ungated rule and the condition as its own Judgment rule, or defer the gated output in `module.deferred_outputs`.",
+      "gate": "ci",
+      "id": "proof:operator-support/default-unstated",
+      "requires": "A conditional whose final `else:` branch (or `_ =>` match arm) is `0`, `false` or an empty value (also after trivial folding such as `0 * x`) has, in an admissible excerpt on the same version's formula, a phrase that states the zero or negative outcome and shares a word with the condition.",
+      "severity": "important",
+      "site": "axiom_encode/harness/source_statement_checks.py:find_source_statement_issues",
+      "title": "Zero or false fallback branch that no excerpt states",
+      "why": "A fallback of zero or false is a rule about the cases the text does not describe. When the text is silent, the fallback is invented and decides real cases."
+    },
+    {
+      "category": "proof:operator-support",
+      "cause": "encoder_output",
+      "fix": "Quote, in a `source` atom on this version's formula, the sentence that states the bound (for example 'not to exceed $500', 'the lesser of', 'the excess, if any'). If the text does not state it, remove the bound: write the computation the text states and nothing more.",
+      "gate": "ci",
+      "id": "proof:operator-support/floor-unstated",
+      "requires": "A formula with `max(0, X)`, a `min`/`max` with a literal or parameter bound, a `min`/`max` of two values, a bound inside a table index, or the same bound written as `if a < b: a else: b` has, in an admissible excerpt on the same version's formula, a phrase of that construct's class and direction that no negator precedes in its clause, in the same clause as a literal bound.",
+      "severity": "important",
+      "site": "axiom_encode/harness/source_statement_checks.py:find_source_statement_issues",
+      "title": "Floor or clamp that no excerpt of the rule states",
+      "why": "A floor or a cap changes results at the boundary. When the text does not state it, the bound is invented: a zero floor hides a negative result that the text leaves to another rule, and a clamped table index answers for a household size the table does not cover."
+    },
+    {
+      "category": "proof:source-evidence",
+      "cause": "encoder_output",
+      "fix": "Add a `source` proof atom at `versions[i].formula` whose `corpus_citation_path` is the module's unit and whose `excerpt` copies, verbatim and contiguous, the sentence that states this rule. For a rule that only renames an imported term, quote the sentence that states the equivalence. If no sentence of the unit states the rule, remove the rule.",
+      "gate": "ci",
+      "id": "proof:source-evidence/excerpt-required",
+      "requires": "Each `derived` / `derived_relation` rule, and each `parameter` whose formula computes, has a proof atom on a `versions[i].formula` path with `source.corpus_citation_path` equal to the module's unit (or a descendant path of it) and a `source.excerpt` that is verbatim in that text and has at least 4 words (or prints a number with its unit or label). An `import` atom never satisfies this. The check authenticates the quote; it does not prove that the quote states the formula.",
+      "severity": "important",
+      "site": "axiom_encode/harness/source_statement_checks.py:find_source_statement_issues",
+      "title": "Derived rule quotes no text of its own unit on its formula",
+      "why": "A rule is not hand-written only if a sentence of the text states it. A citation path without an excerpt names a document, not the sentence that defines the rule, so nothing shows where the formula comes from."
+    },
+    {
       "category": "proof:source-evidence",
       "cause": "encoder_output",
       "fix": "Copy a short contiguous excerpt verbatim from the cited provision (no ellipsis, paraphrase or joined fragments), or cite the provision that holds the text.",
@@ -1322,6 +1418,6 @@
       "why": "A verifier switch may restate observed failures, but it cannot grant new waiver authority or change the policy bytes covered by that authority."
     }
   ],
-  "registry_sha256": "adebcc5a962860ea2c8a817781038aaf6c2997e616e5d11710e18d86e2ba5321",
+  "registry_sha256": "078328f4cec61948b90f3bfb3061abf0528889962eb7d6f300ed31a407981d72",
   "schema": "axiom-encode/check-registry/v1"
 }

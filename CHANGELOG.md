@@ -1,3 +1,31 @@
+## 0.2.2416
+
+- Report the names that other modules read when a module is re-encoded in place (#2432)
+
+## 0.2.2415
+
+- Keep headings, code editions and form numbers of State manuals out of numeric recall (#2431)
+- Pack registry: schema v1, selection, reader capabilities, identity (no packs, not connected) (#2429)
+- Add a prompt differential: prove a change leaves other targets' encoder prompts byte-identical (#2417)
+
+## 0.2.2414
+
+- Report-only checks that each rule, floor and zero default has a stating sentence; prompt asks for the quote (#2410)
+
+## 0.2.2413
+
+- Open U.S. Code outline levels only for the signed 1396a(xx) body (#2366)
+
+## 0.2.2412
+
+- One total budget for encode context; long Codex limits from 4,000 source characters (#2411)
+
+## 0.2.2411
+
+- Reviewed replacement lane, slices 1-2: inactive admission verifier and predecessor classes (#2403)
+- Taiwan paragraph reader: 項 by position, 款 and 目 by label, Chinese-form citations, first-prompt checklist (#2404)
+- Keep substantive labels out of the generated structural-label test (#2415)
+
 ## 0.2.2410
 
 - State two refusal causes in the first prompt: flow-style proof atoms, deferrals without branch labels (#2402)
