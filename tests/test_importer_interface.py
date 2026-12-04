@@ -1439,13 +1439,46 @@ def test_r3_unusable_record_never_raises_and_waives_nothing(
 
 
 # Composed prompts of units the importer interface must not affect. The
-# property is relative: for each unit, the prompt in every mode equals the
-# prompt composed with the importer-interface code path disabled entirely.
-# No prompt bytes are pinned here, so a pull request that changes the prompt
-# for its own reasons does not need to edit this test. "The prompt changed"
-# is owned by the pinned prompt fixture (test_claude_api_context.py,
+# property is relative: for each unit, the prompt in every mode equals a
+# reference prompt composed with every prompt-path helper that the importer
+# interface added (#2432) bypassed, and with the pre-feature compatibility
+# bullet kept below as a constant. So a change that the feature's code makes
+# to an unaffected prompt fails here (including a change inside one of those
+# helpers), while a change elsewhere in the prompt reaches both sides and
+# passes. No prompt bytes are pinned, so a pull request that changes the
+# prompt for its own reasons does not need to edit this test. "The prompt
+# changed" is owned by the pinned prompt fixture (test_claude_api_context.py,
 # tests/fixtures/openai-prompt-b314efc8.txt) and the prompt differential
 # (scripts/prompt_differential.py).
+
+# The compatibility bullet exactly as it was before #2432 (8caaacb47).
+LEGACY_COMPATIBILITY_LINE = (
+    "- Treat copied current target files as context, not as general backward "
+    "compatibility contracts. You may drop, rename, rebuild, or defer existing "
+    "executable rules, tests, imports, and local factual inputs when the source "
+    "text, schema, canonical imports, or validation guardrails require a cleaner "
+    "encoding, except for surfaces explicitly listed above under "
+    "`Exact-oracle replacement contract`."
+)
+
+
+def _bypass_importer_interface_prompt_helpers(patch) -> None:
+    """Take the importer interface out of the prompt path entirely.
+
+    These are the prompt-path helpers #2432 added to ``harness/evals.py``:
+    the workspace's interface lookup, the interface section, and the
+    compatibility bullet (replaced by its pre-feature text).
+    """
+
+    patch.setattr(
+        evals, "_existing_target_importer_interface", lambda *_args, **_kw: None
+    )
+    patch.setattr(evals, "_format_importer_interface_guidance", lambda _text: "")
+    patch.setattr(
+        evals,
+        "_existing_target_compatibility_line",
+        lambda _text: LEGACY_COMPATIBILITY_LINE,
+    )
 
 
 def _unaffected_prompts(base: Path) -> dict[str, str]:
@@ -1512,12 +1545,8 @@ def _unaffected_prompts(base: Path) -> dict[str, str]:
 def test_r2_unaffected_prompts_do_not_depend_on_the_importer_interface(
     tmp_path, monkeypatch
 ):
-    def disabled(_repo, old_path):
-        # The builder finds nothing at all: the feature is out of the path.
-        return ii.ImporterInterface(target=old_path, path=old_path, sha256=None)
-
     with monkeypatch.context() as patch:
-        patch.setattr(evals, "cached_importer_interface", disabled)
+        _bypass_importer_interface_prompt_helpers(patch)
         reference = _unaffected_prompts(tmp_path)
     assert set(reference) == {
         "new-target",
@@ -1526,28 +1555,29 @@ def test_r2_unaffected_prompts_do_not_depend_on_the_importer_interface(
     }
     for prompt in reference.values():
         assert "importer-interface" not in prompt
-        assert PLAIN_BULLET in prompt
+        assert LEGACY_COMPATIBILITY_LINE + "\n" in prompt
     for mode in ("off", "report", "refuse"):
         monkeypatch.setattr(ii, "IMPORTER_INTERFACE_MODE", mode)
         assert _unaffected_prompts(tmp_path) == reference, mode
 
 
-def test_r2_disabled_builder_really_removes_the_interface_from_a_replacement(
+def test_r2_legacy_bullet_is_the_pre_feature_text():
+    assert LEGACY_COMPATIBILITY_LINE == evals._EXISTING_TARGET_COMPATIBILITY_LINE
+
+
+def test_r2_bypass_really_removes_the_interface_from_a_replacement(
     tmp_path, monkeypatch
 ):
-    # Guards the reference above: with readers, the same patch must remove the
-    # interface section, so the comparison cannot pass by never reaching it.
+    # Guards the reference above: with readers, the same bypass must remove
+    # the interface section and restore the legacy bullet, so the comparison
+    # cannot pass by never reaching the feature's code.
     with_readers = _prompt(_workspace(tmp_path / "a", "us/guidance/agency/table"))
     assert "=== BEGIN importer-interface.txt ===" in with_readers
-    monkeypatch.setattr(
-        evals,
-        "cached_importer_interface",
-        lambda _repo, old_path: ii.ImporterInterface(
-            target=old_path, path=old_path, sha256=None
-        ),
-    )
+    assert LEGACY_COMPATIBILITY_LINE + "\n" not in with_readers
+    _bypass_importer_interface_prompt_helpers(monkeypatch)
     without = _prompt(_workspace(tmp_path / "b", "us/guidance/agency/table"))
     assert "importer-interface" not in without
+    assert LEGACY_COMPATIBILITY_LINE + "\n" in without
 
 
 # --- Review r3 regressions --------------------------------------------------
