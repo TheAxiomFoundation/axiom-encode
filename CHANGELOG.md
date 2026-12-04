@@ -1,3 +1,7 @@
+## 0.2.2417
+
+- Add property tests for the encoder version rule (#2154)
+
 ## 0.2.2416
 
 - Report the names that other modules read when a module is re-encoded in place (#2432)
