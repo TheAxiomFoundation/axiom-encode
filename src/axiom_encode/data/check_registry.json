@@ -1310,6 +1310,18 @@
       "why": "A proof repair must not silently weaken the reviewed calculation coverage."
     },
     {
+      "category": "rulespec:deferral",
+      "cause": "encoder_output",
+      "fix": "Use distinct canonical corpus IDs for the cited blocking provisions, verified against the selected corpus release. Correct invalid IDs and remove the optional field when no provision ID is known. Keep the source-grounded deferral reason and its affected output.",
+      "gate": "ci",
+      "id": "rulespec:deferral/provision-blocker",
+      "requires": "blocked_by_provisions is a nonempty list of distinct canonical corpus provision IDs other than the module's own source. Each ID resolves when a corpus release is bound.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:_deferred_provision_blocker_issues",
+      "title": "Deferred provision blockers identify available corpus provisions",
+      "why": "The dependency report uses these exact identities to find candidate providers. Invalid, repeated or unresolvable IDs lose or misdirect the follow-up needed to complete a deferred output."
+    },
+    {
       "category": "source-binding",
       "cause": "encoder_output",
       "fix": "Write `module.source_verification` as a plain block mapping with the one line `corpus_citation_path: <the requested citation path>`. Leave `source_sha256` out: the encoder writes it. Do not use flow style, anchors, tags, merge keys, quoted keys or a multi-line value there, and no `---` line. For an existing candidate run `axiom-encode bind-source-verification`.",
@@ -1394,6 +1406,6 @@
       "why": "A verifier switch may restate observed failures, but it cannot grant new waiver authority or change the policy bytes covered by that authority."
     }
   ],
-  "registry_sha256": "ffc816788a8c7205fb2277ef23d27a61c7edbb8e93e6d0c153a291bbaa96aa69",
+  "registry_sha256": "c904b29280efbcb87dde5f83ec0ebf45b423fc1d0117df31d5a549a8c4f56468",
   "schema": "axiom-encode/check-registry/v1"
 }
