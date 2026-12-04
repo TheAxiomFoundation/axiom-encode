@@ -210,8 +210,10 @@ from .locator_number_declarations import MODE_ENFORCE as LOCATOR_MODE_ENFORCE
 from .locator_number_declarations import MODE_OFF as LOCATOR_MODE_OFF
 from .locator_number_declarations import (
     evaluate_locator_number_declarations,
+    locator_number_declarations,
     locator_number_issues,
     locator_number_mode,
+    locator_number_review_block,
 )
 from .policyengine_runtime import (
     PolicyEngineRuntime,
@@ -38875,6 +38877,10 @@ class ValidatorPipeline:
         if mode == LOCATOR_MODE_OFF:
             return ()
         try:
+            # A module without the key costs one substring test: no demanded
+            # inventory is computed for it.
+            if locator_number_declarations(content) is None:
+                return ()
             source_text = authoritative_source_text.strip()
             demanded = complete_source_numeric_recall_occurrences(
                 source_text,
@@ -38886,7 +38892,7 @@ class ValidatorPipeline:
                 source_text,
                 extract_numeric_occurrences=extract_numeric_occurrences,
                 named_values=named_values,
-                demanded_spans=[(item.start, item.end) for item in demanded],
+                demanded_occurrences=demanded,
             )
         except Exception as exc:
             if mode == LOCATOR_MODE_ENFORCE:
@@ -38895,8 +38901,6 @@ class ValidatorPipeline:
                 "mode": mode,
                 "error": f"{type(exc).__name__}: {exc}"[:400],
             }
-            return ()
-        if not evaluation.declared:
             return ()
         self._locator_number_evaluation = evaluation
         self._locator_number_report = evaluation.report()
@@ -44304,10 +44308,22 @@ class ValidatorPipeline:
                 if source_text is None
                 else hashlib.sha256(source_text.encode("utf-8")).hexdigest()
             )
+        # Enforce mode only (#2434): the confirmed `module.locator_numbers`
+        # declarations, with the source line the validator read, stand before
+        # the module content under their own budget, so a long module cannot
+        # push them out. Empty otherwise, and the prompt is then unchanged.
+        locator_block = locator_number_review_block(
+            getattr(self, "_locator_number_evaluation", None), rulespec_content
+        )
+        locator_section = f"{locator_block}\n\n" if locator_block else ""
+        if locator_block and prompt_template is not None:
+            prompt_template = f"{prompt_template}\n\n{locator_block}"
+            locator_section = ""
         if reviewer_type == GENERALIST_REVIEWER_NAME and not fits_single_call(
             rulespec_content, test_content, source_text
         ):
             chunked = self._run_chunked_generalist_review(
+                prompt_template=prompt_template or GENERALIST_REVIEWER_PROMPT,
                 rulespec_content=rulespec_content,
                 test_content=test_content,
                 review_source=review_source,
@@ -44342,7 +44358,7 @@ Output ONLY valid JSON matching the schema above.
 
 File: {rulespec_file}
 
-Content:
+{locator_section}Content:
 {rulespec_content[:3000]}{"..." if len(rulespec_content) > 3000 else ""}
 {test_section}{review_context_section}{oracle_section}
 If oracle validators show discrepancies, investigate WHY the encoding differs from consensus.
@@ -44532,6 +44548,7 @@ Output ONLY valid JSON:
         review_source: ReviewSource | None,
         review_context: str | None,
         oracle_section: str,
+        prompt_template: str = GENERALIST_REVIEWER_PROMPT,
         review_evidence: dict[str, Any],
         start: float,
     ) -> ValidationResult | None:
@@ -44557,7 +44574,7 @@ Output ONLY valid JSON:
         try:
             prompts = chunked_review_prompts(
                 plan,
-                prompt_template=GENERALIST_REVIEWER_PROMPT,
+                prompt_template=prompt_template,
                 review_source=review_source,
                 review_context=review_context,
                 oracle_section=oracle_section,

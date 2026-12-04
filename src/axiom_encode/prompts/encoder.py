@@ -1893,11 +1893,12 @@ Complete-source-unit mode is enabled for this request:
 _LOCATOR_NUMBER_NOTE = """- A source number that only locates text is not a policy value: a section
   heading or id, a list marker, a citation of a law, rule or register, or a
   form, page or telephone number. Declare each one in `module.locator_numbers`
-  as `{value: '<as written>', role: <role>, excerpt: <verbatim words around it
+  as `{value: '<as written>', role: <role>, excerpt: <a few words around it
   that occur once in the source>}`, with role `section_heading`,
   `list_marker`, `legal_citation`, `register_citation`, `form_identifier`,
-  `page_number` or `contact_number`. Never declare an amount, rate, percent,
-  count, age, period, date, threshold or limit: encode it.
+  `page_number` or `contact_number`. The validator reads the whole line or
+  sentence of the number. Never declare an amount, rate, percent, count, age,
+  period, date, threshold or limit: encode it.
 """
 
 
@@ -1943,8 +1944,9 @@ affected executable surface.
     if require_complete_source_unit:
         corpus_section += f"""
 {_COMPLETE_SOURCE_UNIT_PROTOCOL.strip()}
-{locator_number_note(corpus_citation_path).rstrip()}
 """
+        # US targets only (#2434); every other prompt stays byte-identical.
+        corpus_section += locator_number_note(corpus_citation_path)
 
     return f"""{ENCODER_PROMPT}
 

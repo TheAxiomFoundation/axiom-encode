@@ -222,8 +222,8 @@ from .importer_interface import (
 from .locator_number_declarations import MODE_ENFORCE as LOCATOR_MODE_ENFORCE
 from .locator_number_declarations import (
     evaluate_locator_number_declarations,
+    locator_number_declarations,
     locator_number_mode,
-    locator_number_review_context_from_report,
 )
 from .observability import emit_eval_result, extract_reasoning_output_tokens
 from .policyengine_runtime import (
@@ -10695,16 +10695,6 @@ def _evaluate_artifact_in_scope(
         advisory_context = advisory_review_context(
             ci_advisory_records, source_in_prompt=True
         )
-        # Enforce mode only (#2434): the reviewer challenges each confirmed
-        # `module.locator_numbers` declaration. Without one, unchanged.
-        locator_context = locator_number_review_context_from_report(
-            validation_file.read_text(encoding="utf-8"),
-            ci_result.details.get("locator_number_report"),
-        )
-        if locator_context:
-            advisory_context = "\n\n".join(
-                part for part in (advisory_context, locator_context) if part
-            )
         review_source = generalist_review_source(
             source_text, advisory_context=advisory_context
         )
@@ -10851,7 +10841,11 @@ def _evaluate_artifact_in_scope(
     )
     for occurrence in typed_source_numeric_occurrences:
         source_occurrences_by_value[occurrence.value].append(occurrence)
-    if require_complete_source_unit and locator_number_mode() == LOCATOR_MODE_ENFORCE:
+    if (
+        require_complete_source_unit
+        and locator_number_mode() == LOCATOR_MODE_ENFORCE
+        and locator_number_declarations(content) is not None
+    ):
         # Confirmed `module.locator_numbers` declarations (#2434) leave the
         # positional count as they leave typed recall. The decision is the
         # validator's, made again here on this text.
@@ -10874,10 +10868,7 @@ def _evaluate_artifact_in_scope(
                     ),
                 )
             ),
-            demanded_spans=[
-                (occurrence.start, occurrence.end)
-                for occurrence in typed_source_numeric_occurrences
-            ],
+            demanded_occurrences=typed_source_numeric_occurrences,
         ).released_spans
         if locator_released:
             typed_source_numeric_occurrences = list(

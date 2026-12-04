@@ -9386,7 +9386,13 @@ def _analyze_rulespec_payload(
             continue
         raw_span = recall_map.source_span(occurrence.start, occurrence.end)
         if raw_span is not None and any(
-            start < raw_span[1] and raw_span[0] < end
+            raw_span[0] <= start
+            and end <= raw_span[1]
+            and not any(
+                character.isdigit()
+                for character in source_text[raw_span[0] : start]
+                + source_text[end : raw_span[1]]
+            )
             for start, end in released_numeric_spans
         ):
             # A confirmed locator declaration (enforce mode only).

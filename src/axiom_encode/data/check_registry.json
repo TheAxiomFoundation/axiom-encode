@@ -123,10 +123,10 @@
     {
       "category": "complete-source-unit:numeric-recall",
       "cause": "encoder_output",
-      "fix": "Remove the declaration, or correct its excerpt and role. If the number is a policy value, encode it as a named scalar instead.",
+      "fix": "Remove the declaration, or correct its value, excerpt and role. If the number is a policy value, encode it as a named scalar instead.",
       "gate": "ci",
       "id": "complete-source-unit:numeric-recall/locator-declaration-rejected",
-      "requires": "Each item of `module.locator_numbers` has only the keys `value`, `role`, `excerpt` and optional `reason`; `role` is one of `section_heading`, `list_marker`, `legal_citation`, `register_citation`, `form_identifier`, `page_number`, `contact_number`; `excerpt` matches exactly one place of the unit's source text and contains the written `value` once as a whole number; that number is not bound as a quantity (currency, sign, percent, unit word); the role's structure holds at that place; no other occurrence of the same value is a quantity that the module leaves unnamed; and the module makes at most 12 declarations, one per occurrence.",
+      "requires": "Each item of `module.locator_numbers` has only the keys `value`, `role`, `excerpt` and optional `reason`; `role` is one of `section_heading`, `list_marker`, `legal_citation`, `register_citation`, `form_identifier`, `page_number`, `contact_number`; `excerpt` matches exactly one place of the unit's source text and holds the written `value` once as a complete numeric token; the line or sentence that holds the number has the role's structure, binds the number as no quantity, states no policy predicate, and neither it nor the next sentence refers back to the number; every other demanded occurrence of the value is named; and the module makes at most 12 declarations, one per occurrence.",
       "severity": "important",
       "site": "axiom_encode/harness/locator_number_declarations.py:evaluate_locator_number_declarations",
       "title": "Declared locator number that the guard does not confirm",
@@ -1406,6 +1406,6 @@
       "why": "A verifier switch may restate observed failures, but it cannot grant new waiver authority or change the policy bytes covered by that authority."
     }
   ],
-  "registry_sha256": "db9e6958e27e33ca0833da8ee1be2bf1ab852ad37da28689a1a66e5394da5db7",
+  "registry_sha256": "2d2eaa4ac0e0d4869508919d2504831e85b8ef70017874af7de81ec0ab51a9e5",
   "schema": "axiom-encode/check-registry/v1"
 }
