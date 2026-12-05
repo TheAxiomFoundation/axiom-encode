@@ -35,7 +35,9 @@ Selection:
    table in the manifest shows drawn / available for every stratum.
 3. Inside a stratum, units are taken in the order of
    ``sha256("<seed>:<citation>")``, at most ``--per-document-cap`` per
-   document. The order of the input files does not change the result.
+   document over the whole suite. A shortfall (cap, small stratum) is filled
+   from all units in the same order. Duplicate inventory citations count
+   once. The order of the input files does not change the result.
 4. ``--truth-size`` truth units are taken from the candidates the same way,
    at most ``--per-jurisdiction-cap`` per jurisdiction.
 
@@ -133,16 +135,25 @@ def pick(
     seed: int,
     group_of,
     cap: int,
+    used: Counter[str] | None = None,
+    taken: set[str] | None = None,
 ) -> list[dict]:
+    """Up to ``count`` items in seeded order, at most ``cap`` per group.
+
+    ``used`` and ``taken`` may be shared between calls so the cap holds
+    across strata and no citation is drawn twice.
+    """
     chosen: list[dict] = []
-    used: Counter[str] = Counter()
+    used = Counter() if used is None else used
+    taken = set() if taken is None else taken
     for item in sorted(candidates, key=lambda c: seeded_key(seed, c["citation"])):
         if len(chosen) >= count:
             break
         group = group_of(item)
-        if used[group] >= cap:
+        if item["citation"] in taken or used[group] >= cap:
             continue
         used[group] += 1
+        taken.add(item["citation"])
         chosen.append(item)
     return chosen
 
@@ -181,7 +192,12 @@ def main(argv: list[str] | None = None) -> int:
     inventory = json.loads(args.inventory.read_text())
     risks = json.loads(args.risk_index.read_text())
     truth_raw = json.loads(args.truth_candidates.read_text())
-    untried = [u for u in inventory if u.get("status") == "untried"]
+    # One entry per citation, chosen independently of the input order.
+    deduped: dict[str, dict] = {}
+    for unit in sorted(inventory, key=lambda u: json.dumps(u, sort_keys=True)):
+        if unit.get("status") == "untried":
+            deduped.setdefault(unit["citation"], unit)
+    untried = [deduped[c] for c in sorted(deduped)]
     truth_pool = [t for t in truth_raw if isinstance(t.get("citation"), str)]
     texts = load_corpus_texts(
         args.corpus_provisions,
@@ -223,6 +239,8 @@ def main(argv: list[str] | None = None) -> int:
         floor_min_size=args.floor_min_size,
     )
     sample: list[dict] = []
+    used_documents: Counter[str] = Counter()
+    taken: set[str] = set()
     for stratum in sorted(by_stratum):
         sample += pick(
             by_stratum[stratum],
@@ -230,7 +248,20 @@ def main(argv: list[str] | None = None) -> int:
             seed=args.seed,
             group_of=lambda u: u["document"],
             cap=args.per_document_cap,
+            used=used_documents,
+            taken=taken,
         )
+    # A stratum can fall short (document cap, small stratum): fill the rest
+    # from all units in the same seeded order, under the same cap.
+    sample += pick(
+        units,
+        args.sample_size - len(sample),
+        seed=args.seed,
+        group_of=lambda u: u["document"],
+        cap=args.per_document_cap,
+        used=used_documents,
+        taken=taken,
+    )
 
     truth_ready = [t for t in truth_pool if t["citation"] in texts]
     truth = pick(

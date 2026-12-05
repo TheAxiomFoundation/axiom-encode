@@ -283,6 +283,11 @@ cases:
     require_complete_source_unit: true
   # snap/manual_guidance/condition/r1plus; rule form eligibility_condition
   - kind: source
+    name: "us_il_manual_dhs_csmm_13035_block_1"
+    corpus_citation_path: "us-il/manual/dhs/csmm/13035/block-1"
+    require_complete_source_unit: true
+  # snap/manual_guidance/condition/r1plus; rule form eligibility_condition
+  - kind: source
     name: "us_il_manual_dhs_csmm_14185_block_1"
     corpus_citation_path: "us-il/manual/dhs/csmm/14185/block-1"
     require_complete_source_unit: true
@@ -325,11 +330,6 @@ cases:
   - kind: source
     name: "us_wi_manual_dhs_foodshare_handbook_release_26_01_page_147"
     corpus_citation_path: "us-wi/manual/dhs/foodshare/handbook/release-26-01/page-147"
-    require_complete_source_unit: true
-  # snap/manual_guidance/condition/r1plus; rule form eligibility_condition
-  - kind: source
-    name: "us_wi_manual_dhs_foodshare_handbook_release_26_01_page_17"
-    corpus_citation_path: "us-wi/manual/dhs/foodshare/handbook/release-26-01/page-17"
     require_complete_source_unit: true
   # snap/manual_guidance/text_only/r0; rule form procedural
   - kind: source
@@ -451,10 +451,10 @@ cases:
     name: "us_statute_42_1397gg_g"
     corpus_citation_path: "us/statute/42/1397gg/g"
     require_complete_source_unit: true
-  # snap/statute/condition/r1plus; rule form eligibility_condition
+  # snap/statute/condition/r1plus; rule form cross_person
   - kind: source
-    name: "us_statute_public_law_119_21_page_130"
-    corpus_citation_path: "us/statute/public-law/119-21/page-130"
+    name: "us_statute_26_104_a"
+    corpus_citation_path: "us/statute/26/104/a"
     require_complete_source_unit: true
   # snap/statute/text_only/r0; rule form definition
   - kind: source
@@ -653,18 +653,18 @@ cases:
     require_complete_source_unit: true
   # tanf/manual_guidance/condition/r0; rule form eligibility_condition
   - kind: source
-    name: "us_ga_manual_dfcs_tanf_1525_block_4"
-    corpus_citation_path: "us-ga/manual/dfcs/tanf/1525/block-4"
-    require_complete_source_unit: true
-  # tanf/manual_guidance/condition/r0; rule form cross_person
-  - kind: source
-    name: "us_wv_manual_bfa_income_maintenance_manual_page_1317"
-    corpus_citation_path: "us-wv/manual/bfa/income-maintenance-manual/page-1317"
+    name: "us_al_policy_dhr_public_assistance_payment_manual_appendix_n_section_2_page_86"
+    corpus_citation_path: "us-al/policy/dhr/public-assistance-payment-manual/appendix-n/section-2/page-86"
     require_complete_source_unit: true
   # tanf/manual_guidance/condition/r0; rule form eligibility_condition
   - kind: source
-    name: "us_wv_manual_bfa_income_maintenance_manual_page_252"
-    corpus_citation_path: "us-wv/manual/bfa/income-maintenance-manual/page-252"
+    name: "us_ga_manual_dfcs_tanf_1525_block_4"
+    corpus_citation_path: "us-ga/manual/dfcs/tanf/1525/block-4"
+    require_complete_source_unit: true
+  # tanf/manual_guidance/condition/r0; rule form eligibility_condition
+  - kind: source
+    name: "us_tx_manual_hhs_texas_works_handbook_a_220_tanf_block_17"
+    corpus_citation_path: "us-tx/manual/hhs/texas-works-handbook/a-220-tanf/block-17"
     require_complete_source_unit: true
   # tanf/manual_guidance/condition/r1plus; rule form eligibility_condition
   - kind: source
@@ -673,18 +673,18 @@ cases:
     require_complete_source_unit: true
   # tanf/manual_guidance/condition/r1plus; rule form eligibility_condition
   - kind: source
-    name: "us_wv_manual_bfa_income_maintenance_manual_page_1227"
-    corpus_citation_path: "us-wv/manual/bfa/income-maintenance-manual/page-1227"
+    name: "us_ar_policy_dhs_tea_manual_2024_page_135"
+    corpus_citation_path: "us-ar/policy/dhs/tea/manual/2024/page-135"
     require_complete_source_unit: true
   # tanf/manual_guidance/condition/r1plus; rule form eligibility_condition
   - kind: source
-    name: "us_wv_manual_bfa_income_maintenance_manual_page_1312"
-    corpus_citation_path: "us-wv/manual/bfa/income-maintenance-manual/page-1312"
+    name: "us_mi_manual_mdhhs_bridges_bem_100_page_10"
+    corpus_citation_path: "us-mi/manual/mdhhs/bridges/bem/100/page-10"
     require_complete_source_unit: true
-  # tanf/manual_guidance/text_only/r1plus; rule form procedural
+  # tanf/manual_guidance/text_only/r1plus; rule form definition
   - kind: source
-    name: "us_ar_policy_dhs_tea_manual_2024_page_172"
-    corpus_citation_path: "us-ar/policy/dhs/tea/manual/2024/page-172"
+    name: "us_ny_policy_otda_tanf_state_plan_2024_2026_page_39"
+    corpus_citation_path: "us-ny/policy/otda/tanf-state-plan-2024-2026/page-39"
     require_complete_source_unit: true
   # tanf/regulation/calculation/r1plus; rule form parameter
   - kind: source
@@ -728,13 +728,13 @@ cases:
     require_complete_source_unit: true
   # tax/statute/condition/r1plus; rule form eligibility_condition
   - kind: source
-    name: "us_il_statute_public_act_104_0468_page_260"
-    corpus_citation_path: "us-il/statute/public-act/104-0468/page-260"
+    name: "us_statute_26_30d_d_1"
+    corpus_citation_path: "us/statute/26/30D/d/1"
     require_complete_source_unit: true
   # tax/statute/condition/r1plus; rule form eligibility_condition
   - kind: source
-    name: "us_il_statute_public_act_104_0468_page_608"
-    corpus_citation_path: "us-il/statute/public-act/104-0468/page-608"
+    name: "us_statute_public_law_117_169_page_181"
+    corpus_citation_path: "us/statute/public-law/117-169/page-181"
     require_complete_source_unit: true
   # tax/statute/text_only/r0; rule form definition
   - kind: source
@@ -743,8 +743,8 @@ cases:
     require_complete_source_unit: true
   # tax/statute/text_only/r1plus; rule form procedural
   - kind: source
-    name: "us_il_statute_public_act_104_0468_page_670"
-    corpus_citation_path: "us-il/statute/public-act/104-0468/page-670"
+    name: "us_pa_statute_act_1971_2_article_3_section_344"
+    corpus_citation_path: "us-pa/statute/act-1971-2/article-3/section-344"
     require_complete_source_unit: true
   # tax/statute/text_only/r1plus; rule form definition
   - kind: source
@@ -758,13 +758,13 @@ cases:
     require_complete_source_unit: true
   # tax/statute/unknown/r1plus; rule form unknown
   - kind: source
-    name: "us_il_statute_public_act_104_0468_page_209"
-    corpus_citation_path: "us-il/statute/public-act/104-0468/page-209"
+    name: "us_pa_statute_act_1971_2_article_3_section_324_1"
+    corpus_citation_path: "us-pa/statute/act-1971-2/article-3/section-324.1"
     require_complete_source_unit: true
   # tax/statute/unknown/r1plus; rule form unknown
   - kind: source
-    name: "us_pa_statute_act_1971_2_article_3_section_324_1"
-    corpus_citation_path: "us-pa/statute/act-1971-2/article-3/section-324.1"
+    name: "us_statute_public_law_115_97_page_165"
+    corpus_citation_path: "us/statute/public-law/115-97/page-165"
     require_complete_source_unit: true
   # truth/regulation/calculation/-
   - kind: source

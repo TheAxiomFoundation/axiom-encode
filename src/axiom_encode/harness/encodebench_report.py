@@ -16,7 +16,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-from axiom_encode.harness.encodebench_facts import BLOCKING_STAGE_ORDER
+from axiom_encode.harness.encodebench_facts import BLOCKING_STAGE_ORDER, UNLOCATED
 from axiom_encode.harness.encodebench_stats import wilson_interval
 
 DEFAULT_MIN_N = 20
@@ -201,7 +201,7 @@ def render_rate_table(
 def render_stage_table(
     title: str, keys: Sequence[str], shares: Mapping[tuple[str, ...], Counter[str]]
 ) -> list[str]:
-    stages = [*BLOCKING_STAGE_ORDER, "unmapped", NO_FINDING]
+    stages = [*BLOCKING_STAGE_ORDER, "unmapped", UNLOCATED, NO_FINDING]
     lines = [f"### {title}", "", "First failed stage of refused (non-infra) rows.", ""]
     body = []
     for key, counter in shares.items():
@@ -228,8 +228,8 @@ def ops_summary_row(
         counter = next(iter(stages.values()))
         if counter:
             top_stage = counter.most_common(1)[0][0]
-    landed = sum(1 for r in rows if r.get("record_review") == "passed")
-    gate_passes = sum(1 for r in rows if r.get("gate_pass"))
+    landed = len({r.get("unit") for r in rows if r.get("record_review") == "passed"})
+    gate_passes = sum(1 for r in rows if r.get("gate_pass"))  # rows (attempts)
     calls = [
         r.get("model_attempts")
         for r in rows

@@ -7,6 +7,7 @@ case bindings, coverage claim). Then the arms must be comparable:
 
 * the same suite name, ordered case identities and corpus release identity;
 * the same runner names with the same backend and model;
+* no input or eval-suite run given twice (a copy is not a rep);
 * the same normalized execution identity once only ``axiom_encode`` (the
   encoder checkout) is removed: rules engine, RuleSpec roots, PolicyEngine
   runtime, budgets, timeouts and retry policy must match;
@@ -24,6 +25,7 @@ rep, pairs of one case are clustered, so the report adds a per-case sign test
 from __future__ import annotations
 
 import copy
+import json
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -48,6 +50,7 @@ from axiom_encode.harness.eval_board import (
 
 ENCODER_TRACK_SCHEMA = "axiom-encode/encodebench-encoder-track/v1"
 ENCODER_IDENTITY_KEY = "axiom_encode"
+INFRA_CELL_STATES = frozenset({"timeout", "error"})
 
 
 class EncoderTrackError(EvalBoardError):
@@ -61,6 +64,7 @@ class _ArmInput:
     encoder_identity: Any
     rest_identity: Any
     runners: tuple[tuple[str, str, str], ...]
+    run_key: str
 
 
 @dataclass
@@ -80,6 +84,7 @@ class EncoderTrackResult:
     case_ties: int
     case_sign_p: float | None
     unpaired: list[str] = field(default_factory=list)
+    excluded_infra: list[str] = field(default_factory=list)
     per_case: list[dict[str, Any]] = field(default_factory=list)
 
     def to_json(self) -> dict[str, Any]:
@@ -108,7 +113,9 @@ class EncoderTrackResult:
             "difference": round(self.counts.difference, 6),
             "difference_ci95": [round(self.interval[0], 6), round(self.interval[1], 6)],
             "mcnemar_exact_p": round(self.mcnemar_p, 6),
-            "mcnemar_valid": self.reps == 1,
+            # Pairs are independent only with one rep and one runner; else
+            # they cluster by case and McNemar is anti-conservative.
+            "mcnemar_valid": self.reps == 1 and len(self.runners) == 1,
             "case_sign_test": {
                 "wins": self.case_wins,
                 "losses": self.case_losses,
@@ -118,6 +125,7 @@ class EncoderTrackResult:
                 else None,
             },
             "unpaired": self.unpaired,
+            "excluded_infra": self.excluded_infra,
             "per_case": self.per_case,
         }
 
@@ -138,7 +146,8 @@ def _arm_input(path: Path, *, allow_partial: bool) -> _ArmInput:
         (identity["name"], identity["backend"], identity["model"])
         for identity in _payload_runner_identities(payload, str(resolved))
     )
-    return _ArmInput(str(resolved), board, encoder, rest, runners)
+    run_key = json.dumps(payload["evidence"].get("run"), sort_keys=True)
+    return _ArmInput(str(resolved), board, encoder, rest, runners, run_key)
 
 
 def _check_arm(arm: list[_ArmInput], label: str) -> None:
@@ -198,6 +207,16 @@ def fold_encoder_track(
     treat = [_arm_input(p, allow_partial=allow_partial) for p in treatment]
     _check_arm(base, "baseline")
     _check_arm(treat, "treatment")
+    seen_sources: set[str] = set()
+    seen_runs: set[str] = set()
+    for arm_input in [*base, *treat]:
+        if arm_input.source in seen_sources or arm_input.run_key in seen_runs:
+            raise EncoderTrackError(
+                f"{arm_input.source} repeats an input or an eval-suite run "
+                "already given; each rep must be a separate run"
+            )
+        seen_sources.add(arm_input.source)
+        seen_runs.add(arm_input.run_key)
     reference = base[0]
     for arm_input in [*base[1:], *treat]:
         _check_comparable(reference, arm_input)
@@ -215,13 +234,21 @@ def fold_encoder_track(
     tally: Counter[str] = Counter()
     per_case: dict[tuple[int, str], list[int]] = {}
     unpaired: list[str] = []
+    excluded_infra: list[str] = []
     for rep, (left, right) in enumerate(zip(base, treat), start=1):
         for case in reference.board.cases:
             for runner, _backend, _model in reference.runners:
                 a = left.board.cells.get((case.index, runner))
                 b = right.board.cells.get((case.index, runner))
-                if a is None or b is None:
-                    unpaired.append(f"rep {rep} case #{case.index} runner {runner}")
+                label = f"rep {rep} case #{case.index} runner {runner}"
+                if a is None or b is None or "missing" in (a.state, b.state):
+                    unpaired.append(label)
+                    continue
+                # A timeout or encode error is infra, not an encoder verdict:
+                # the pair is left out, as the sliced report leaves out infra
+                # rows, and listed so a one-sided timeout pattern stays visible.
+                if {a.state, b.state} & INFRA_CELL_STATES:
+                    excluded_infra.append(f"{label}: {a.state} vs {b.state}")
                     continue
                 a_pass = a.state == "pass"
                 b_pass = b.state == "pass"
@@ -266,6 +293,7 @@ def fold_encoder_track(
         case_ties=ties,
         case_sign_p=sign_test_p(wins, losses) if len(base) > 1 else None,
         unpaired=unpaired,
+        excluded_infra=excluded_infra,
         per_case=[
             {
                 "case": index,
@@ -313,6 +341,11 @@ def render_encoder_track_markdown(result: EncoderTrackResult) -> str:
         )
     if result.unpaired:
         lines.append(f"Unpaired (not run in one arm): {len(result.unpaired)}")
+    if result.excluded_infra:
+        lines.append(
+            f"Left out as infra (timeout or encode error in an arm): "
+            f"{len(result.excluded_infra)}; see excluded_infra"
+        )
     lines.append(
         "Truth source: validator acceptance (deterministic gate pass); it is "
         "evidence of correctness only on truth units."

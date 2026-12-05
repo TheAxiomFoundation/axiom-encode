@@ -1,8 +1,9 @@
 us-ak/regulation/aac/title-7/chapter-45/7 AAC 45.470
 us-ak/regulation/aac/title-7/chapter-45/7 AAC 45.485
+us-al/policy/dhr/public-assistance-payment-manual/appendix-n/section-2/page-86
 us-ar/manual/dhs/snap-july-2026-final-filing/page-78
 us-ar/policy/dhs/tea/manual/2024/page-121
-us-ar/policy/dhs/tea/manual/2024/page-172
+us-ar/policy/dhs/tea/manual/2024/page-135
 us-ar/policy/dhs/tea/manual/2024/page-89
 us-ar/policy/dhs/tea/manual/2024/page-93
 us-ar/statute/act-2-2026/section-1
@@ -30,6 +31,7 @@ us-hi/regulation/har/17/675/page-2
 us-id/regulation/idapa/16/03/05/102
 us-id/regulation/idapa/16/03/05/514
 us-il/manual/dhs/csmm/12808/block-1
+us-il/manual/dhs/csmm/13035/block-1
 us-il/manual/dhs/csmm/14185/block-1
 us-il/manual/dhs/csmm/152797/block-1
 us-il/manual/dhs/csmm/15974/block-1
@@ -46,10 +48,6 @@ us-il/manual/dhs/csmm/78515/block-2
 us-il/manual/dhs/csmm/87916/block-3
 us-il/manual/dhs/csmm/98333/block-8
 us-il/statute/public-act/104-0468/page-1457
-us-il/statute/public-act/104-0468/page-209
-us-il/statute/public-act/104-0468/page-260
-us-il/statute/public-act/104-0468/page-608
-us-il/statute/public-act/104-0468/page-670
 us-il/statute/public-act/104-0468/page-765
 us-in/manual/dfr/snap-tanf-program-policy-manual/page-370
 us-in/manual/dfr/snap-tanf-program-policy-manual/page-54
@@ -62,6 +60,7 @@ us-ma/regulation/106-cmr/343/430
 us-ma/regulation/dta/106-cmr/703/703.520
 us-ma/regulation/dta/106-cmr/704/410-420-table/block-1
 us-ma/regulation/dta/106-cmr/704/704.286
+us-mi/manual/mdhhs/bridges/bem/100/page-10
 us-mn/manual/dhs/combined-manual/current/page-944
 us-nd/statute/57/57-38-59.1
 us-ne/regulation/title-475/chapter-2/004.01.a.ii.4.d
@@ -70,13 +69,16 @@ us-nj/regulation/njac-10-87/10-87-12.6
 us-nj/regulation/recovery/us-nj-njac-10-90/page-188
 us-nj/regulation/recovery/us-nj-njac-10-90/page-205
 us-nm/regulation/nmac/8/139/500/8.139.500.3
+us-ny/policy/otda/tanf-state-plan-2024-2026/page-39
 us-ny/regulation/18-nycrr/387/12/f/3/v/a
 us-ny/regulation/18-nycrr/387/12/f/3/v/b
 us-or/manual/odhs/open/page-533
 us-or/manual/odhs/open/page-634
 us-pa/manual/dhs/snap/568-computing-eligibility-and-benefit-amount-568-appendix-a/block-5
 us-pa/statute/act-1971-2/article-3/section-324.1
+us-pa/statute/act-1971-2/article-3/section-344
 us-tn/regulation/1240-01/04/02/block-1
+us-tx/manual/hhs/texas-works-handbook/a-220-tanf/block-17
 us-ut/manual/dws/eligibility-manual/tables-appendicies-and-charts-tables-appendicies-and-charts-table-1-financial-monthly-income-limits-/block-2
 us-ut/regulation/admin-rules/r986/200/239
 us-va/manual/dss/snap/full-manual/page-463
@@ -84,12 +86,7 @@ us-vt/manual/dcf/3squaresvt/2000-self-employment/block-12
 us-vt/manual/dcf/3squaresvt/2100-special-household-situations/block-33
 us-wa/regulation/388/388-478/388-478-0035
 us-wi/manual/dhs/foodshare/handbook/release-26-01/page-147
-us-wi/manual/dhs/foodshare/handbook/release-26-01/page-17
 us-wi/manual/dhs/foodshare/handbook/release-26-01/page-360
-us-wv/manual/bfa/income-maintenance-manual/page-1227
-us-wv/manual/bfa/income-maintenance-manual/page-1312
-us-wv/manual/bfa/income-maintenance-manual/page-1317
-us-wv/manual/bfa/income-maintenance-manual/page-252
 us-wv/manual/bfa/income-maintenance-manual/page-589
 us-wv/manual/bfa/income-maintenance-manual/page-619
 us/manual/ssa/poms/si/00502.140/block-12
@@ -132,12 +129,14 @@ us/policy/cms/chip-spa/or/or-cspa-16/pdf-2/page-69
 us/policy/cms/chip-spa/wa/wa-24-3000-and-wa-24-5000/pdf/page-10
 us/policy/cms/chip-spa/wa/wa-24-3000-and-wa-24-5000/pdf/page-113
 us/statute/26/1/f/7
+us/statute/26/104/a
 us/statute/26/1402/b
 us/statute/26/151
 us/statute/26/163/g
 us/statute/26/165/i
 us/statute/26/170/f/2
 us/statute/26/22
+us/statute/26/30D/d/1
 us/statute/26/86
 us/statute/42/1397gg/g
 us/statute/7/2013/b/4
@@ -145,6 +144,7 @@ us/statute/7/2020/e/8
 us/statute/7/2021/f
 us/statute/public-law/103-66/page-231
 us/statute/public-law/103-66/page-79
-us/statute/public-law/119-21/page-130
+us/statute/public-law/115-97/page-165
+us/statute/public-law/117-169/page-181
 us/statute/public-law/119-21/page-170
 us/statute/public-law/119-21/page-93

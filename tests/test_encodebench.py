@@ -6,7 +6,9 @@ Synthetic fixtures only: no corpus text, no queue data, no model call.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
+import uuid
 from collections import Counter
 from pathlib import Path
 
@@ -51,6 +53,7 @@ from axiom_encode.harness.encodebench_stats import (
 )
 from axiom_encode.harness.encodebench_tags import UNKNOWN, compute_tags
 from axiom_encode.harness.eval_board import load_eval_suite_results
+from tests import test_eval_board as board_tests
 from tests.test_eval_board import (
     CASE_IDENTITIES,
     _execution_identity,
@@ -375,9 +378,9 @@ def test_newcombe_paired_interval_contains_difference_and_is_symmetric():
 # -- report --------------------------------------------------------------------
 
 
-def _fact(gate_pass, version, stage=None, review="not_reviewed"):
+def _fact(gate_pass, version, stage=None, review="not_reviewed", unit=None):
     return {
-        "unit": f"u-{version}-{gate_pass}-{stage}",
+        "unit": unit or f"u-{version}-{gate_pass}-{stage}",
         "encoder_version": version,
         "gate_pass": gate_pass,
         "stage_infra": "pass",
@@ -420,7 +423,8 @@ def test_infra_rows_are_excluded_from_gate_rates():
 
 
 def test_ops_row_has_counts_interval_and_cost():
-    rows = [_fact(True, "a", review="passed")] * 10 + [_fact(True, "a")] * 15
+    rows = [_fact(True, "a", review="passed", unit=f"landed-{i}") for i in range(10)]
+    rows += [_fact(True, "a")] * 15
     rows += [_fact(False, "a", "values")] * 15
     row = ops_summary_row(rows, suite="s", arm="a")
     assert row["gate_pass"]["n"] == 40 and row["gate_pass"]["status"] == "ok"
@@ -436,17 +440,64 @@ RUNNER = ("terra", "codex", "gpt-5.6-terra")
 
 
 def _arm(
-    tmp_path, name, passes, *, encoder_commit, model="gpt-5.6-terra", identity=None
+    tmp_path,
+    name,
+    passes,
+    *,
+    encoder_commit,
+    model="gpt-5.6-terra",
+    identity=None,
+    complete=True,
 ):
+    """``passes`` per case: True, False, "timeout", or None (not run)."""
     results = []
     for case, ok in zip(CASE_IDENTITIES, passes):
+        if ok is None:
+            continue
+        if ok == "timeout":
+            results.append(
+                _result(
+                    "terra",
+                    case,
+                    model=model,
+                    success=False,
+                    error="timed out",
+                    metrics=None,
+                    failure_kind="timeout",
+                    timed_out=True,
+                    timeout_stage="encoder",
+                    timeout_reason="wall",
+                    timeout_seconds=600,
+                    timeout_attempts=1,
+                )
+            )
+            continue
         metrics = _metrics() if ok else _metrics(ungrounded=1, covered=9)
         results.append(_result("terra", case, model=model, metrics=metrics))
     execution = identity or _execution_identity(encoder_commit=encoder_commit)
-    payload = _payload(
-        [("terra", "codex", model)], results, execution_identity=execution
+    payload = _with_run_id(
+        name,
+        lambda: _payload(
+            [("terra", "codex", model)],
+            results,
+            execution_identity=execution,
+            complete=complete,
+        ),
     )
     return _write_payload(tmp_path, name, payload)
+
+
+def _with_run_id(name, build):
+    """Give each synthetic eval-suite run its own run id (one rep = one run)."""
+    original = board_tests.RUN_IDENTITY
+    board_tests.RUN_IDENTITY = {
+        "id": str(uuid.UUID(hashlib.md5(name.encode()).hexdigest(), version=4)),
+        "started_at": original["started_at"],
+    }
+    try:
+        return build()
+    finally:
+        board_tests.RUN_IDENTITY = original
 
 
 def test_encoder_track_pairs_cases(tmp_path):
@@ -573,7 +624,7 @@ def test_cli_encoder_track_refusal_exits_2(tmp_path, capsys):
         ["encoder-track", "--baseline", str(base), "--treatment", str(base)]
     )
     assert code == 2
-    assert "same encoder identity" in capsys.readouterr().err
+    assert "separate run" in capsys.readouterr().err
 
 
 # -- US v0 suite proposal ------------------------------------------------------
@@ -622,3 +673,100 @@ def test_selector_allocation_and_order_are_deterministic():
     assert Counter(u["document"] for u in first).most_common(1)[0][1] <= 2
     other = selector.pick(units, 5, seed=8, group_of=lambda u: u["document"], cap=2)
     assert other != first
+
+
+# -- review fixes --------------------------------------------------------------
+
+
+def test_encoder_track_leaves_out_missing_and_infra_cells(tmp_path):
+    base = _arm(
+        tmp_path,
+        "a.json",
+        [None, False, "timeout"],
+        encoder_commit="1" * 40,
+        complete=False,
+    )
+    treat = _arm(tmp_path, "b.json", [True, True, True], encoder_commit="9" * 40)
+    data = fold_encoder_track([base], [treat], allow_partial=True).to_json()
+    assert data["pairs"] == 1 and data["fixed"] == 1
+    assert len(data["unpaired"]) == 1 and "case #1" in data["unpaired"][0]
+    assert len(data["excluded_infra"]) == 1 and "timeout" in data["excluded_infra"][0]
+
+
+def test_encoder_track_refuses_a_repeated_input(tmp_path):
+    base = _arm(tmp_path, "a.json", [True, False, False], encoder_commit="1" * 40)
+    treat = _arm(tmp_path, "b.json", [True, True, False], encoder_commit="9" * 40)
+    with pytest.raises(EncoderTrackError, match="separate run"):
+        fold_encoder_track([base, base], [treat, treat])
+
+
+def test_blocking_oracle_and_out_of_encoder_findings_are_located():
+    oracle = _queue_record(validation_failure_counts={"ci:oracle_coverage": 1})
+    row = queue_fact(oracle, _tags(oracle))
+    assert row["stage_oracle_contract"] == "fail"
+    assert row["first_failed_stage"] == "oracle_contract"
+    waiver = _queue_record(
+        validation_failure_counts={
+            "ci:validation-waivers:verifier-restate/new-entry": 1
+        }
+    )
+    row = queue_fact(waiver, _tags(waiver))
+    assert row["first_failed_stage"] == "out_of_encoder"
+    bare = _queue_record(ci="no", validation_failure_counts={})
+    assert queue_fact(bare, _tags(bare))["first_failed_stage"] == "unlocated"
+
+
+def test_record_review_without_attempt_joins_the_last_attempt_once():
+    rows = [
+        queue_fact(_queue_record(attempt=n), _tags(_queue_record())) for n in (1, 2, 3)
+    ]
+    joined = join_record_review(
+        rows, [{"unit": rows[0]["unit"], "run": "q01-synthetic", "verdict": "passed"}]
+    )
+    assert joined == 1
+    assert [r["record_review"] for r in rows] == [
+        "not_reviewed",
+        "not_reviewed",
+        "passed",
+    ]
+    joined = join_record_review(
+        rows,
+        [
+            {
+                "unit": rows[0]["unit"],
+                "run": "q01-synthetic",
+                "attempt": "1",
+                "verdict": "failed",
+            }
+        ],
+    )
+    assert joined == 1 and rows[0]["record_review"] == "failed"
+    row = ops_summary_row(rows, suite="s", arm="a")
+    assert row["landed_units"] == 1
+
+
+def test_selector_cap_holds_across_strata_and_shortfall_is_filled():
+    selector = _load_selector()
+    used = Counter()
+    taken = set()
+    stratum_a = [{"citation": f"a/{i}", "document": "doc"} for i in range(5)]
+    stratum_b = [{"citation": f"b/{i}", "document": "doc"} for i in range(5)]
+    first = selector.pick(
+        stratum_a,
+        3,
+        seed=1,
+        group_of=lambda u: u["document"],
+        cap=2,
+        used=used,
+        taken=taken,
+    )
+    second = selector.pick(
+        stratum_b,
+        3,
+        seed=1,
+        group_of=lambda u: u["document"],
+        cap=2,
+        used=used,
+        taken=taken,
+    )
+    assert len(first) == 2 and second == []

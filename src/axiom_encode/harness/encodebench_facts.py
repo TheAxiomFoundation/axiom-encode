@@ -51,7 +51,11 @@ BLOCKING_STAGE_ORDER = (
     "values",
     "proof",
     "tests",
+    "oracle_contract",
+    "out_of_encoder",
 )
+#: ``first_failed_stage`` of a refused row with no finding the table places.
+UNLOCATED = "unlocated"
 ADVISORY_STAGES = ("reviewer", "record_review", "oracle")
 
 _QUEUE_INFRA_OUTCOMES = frozenset(
@@ -71,6 +75,8 @@ def _first_failed(row: Mapping[str, Any]) -> str | None:
             return name
     if row.get("unmapped_keys"):
         return UNMAPPED
+    if not row.get("gate_pass") and row.get("stage_infra") != "fail":
+        return UNLOCATED
     return None
 
 
@@ -87,7 +93,7 @@ def _apply_validation_stages(
         return
     row["stage_source_bound"] = "fail" if "source_bound" in failed_stages else "pass"
     row["stage_compile"] = "fail" if "compile" in failed_stages else "pass"
-    for name in ("structure", "values", "proof", "tests"):
+    for name in ("structure", "values", "proof", "tests", "oracle_contract"):
         if not compile_ran:
             row[f"stage_{name}"] = "not_reached"
         else:
@@ -95,8 +101,10 @@ def _apply_validation_stages(
     for name in report_only:
         if name in failed_stages:
             row[f"stage_{name}"] = "findings"
-    if "oracle" in failed_stages:
-        row["stage_oracle"] = "fail"
+    # Checks of workflow, manifest and guard gates never run in an encode;
+    # a finding of one is still a refusal and is located, not dropped.
+    if "out_of_encoder" in failed_stages:
+        row["stage_out_of_encoder"] = "fail"
 
 
 def queue_fact(record: Mapping[str, Any], tags: UnitTags) -> dict[str, Any]:
@@ -236,6 +244,8 @@ def eval_suite_facts(
         }:
             row["stage_infra"] = "fail"
             row["outcome"] = "infra"
+            for name in BLOCKING_STAGE_ORDER[1:]:
+                row[f"stage_{name}"] = "not_reached"
         else:
             row["stage_infra"] = "pass"
         if metrics is not None and row["stage_infra"] == "pass":
@@ -315,32 +325,42 @@ def join_record_review(
 ) -> int:
     """Set ``record_review`` from ``[{unit, run, attempt?, verdict}]``.
 
-    ``verdict`` is ``passed``, ``failed`` or ``unavailable``. With ``attempt``
-    the verdict joins only that attempt's row (a run can hold several
-    attempts of one unit; the landing candidate is one of them). Returns the
-    number of rows joined. A row with no verdict keeps ``not_reviewed``: the
-    record review covers landing candidates only.
+    ``verdict`` is ``passed``, ``failed`` or ``unavailable``. A run can hold
+    several attempts of one unit and the landing candidate is one of them:
+    with ``attempt`` the verdict joins only that attempt's row; without it,
+    only the highest attempt of that unit in that run. So one verdict joins
+    at most one row. Returns the number of rows joined. A row with no verdict
+    keeps ``not_reviewed``: the record review covers landing candidates only.
     """
-    index: dict[tuple[str, str], list[tuple[Any, str]]] = {}
-    for verdict in verdicts:
-        key = (str(verdict["unit"]), str(verdict["run"]))
-        index.setdefault(key, []).append(
-            (verdict.get("attempt"), str(verdict["verdict"]))
+
+    def as_attempt(value: Any) -> int | None:
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+
+    rows_by_key: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for row in rows:
+        rows_by_key.setdefault((str(row.get("unit")), str(row.get("run"))), []).append(
+            row
         )
     joined = 0
-    for row in rows:
-        for attempt, verdict in index.get(
-            (str(row.get("unit")), str(row.get("run"))), []
-        ):
-            if attempt is not None and attempt != row.get("attempt"):
-                continue
-            row["record_review"] = verdict
-            row["stage_record_review"] = {
-                "passed": "pass",
-                "failed": "fail",
-            }.get(verdict, "not_measured")
+    for verdict in verdicts:
+        candidates = rows_by_key.get((str(verdict["unit"]), str(verdict["run"])), [])
+        attempt = as_attempt(verdict.get("attempt"))
+        if attempt is not None:
+            matches = [r for r in candidates if as_attempt(r.get("attempt")) == attempt]
+        else:
+            matches = sorted(
+                candidates, key=lambda r: as_attempt(r.get("attempt")) or 0
+            )[-1:]
+        for row in matches[:1]:
+            value = str(verdict["verdict"])
+            row["record_review"] = value
+            row["stage_record_review"] = {"passed": "pass", "failed": "fail"}.get(
+                value, "not_measured"
+            )
             joined += 1
-            break
     return joined
 
 
