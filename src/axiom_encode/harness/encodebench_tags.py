@@ -24,6 +24,12 @@ Difficulty signals
     Rule-based, multi-label. ``rule_form`` is the first matched form in
     ``RULE_FORM_PRECEDENCE``; ``unknown`` when none matches. The matched
     signal names are kept so a reader can see why.
+``pair_obligations`` / ``formula_branches`` (optional)
+    How many exception pairs and formula branches the validator would demand
+    of the unit, from ``axiom_encode.harness.test_obligations.
+    source_test_obligations`` when that module is importable (it is not part
+    of every encoder version). Without it, or when it fails on a text, the
+    counts are ``None`` and the tiers ``unknown``.
 ``role``
     ``replacement`` or ``new_leaf`` when the caller knows whether the target
     module already exists; else ``unknown``. Whether a replaced module has
@@ -163,6 +169,10 @@ class UnitTags:
     rule_forms: tuple[str, ...]
     rule_form_signals: tuple[str, ...]
     role: str
+    pair_obligations: int | None = None
+    formula_branches: int | None = None
+    pair_obligation_tier: str = UNKNOWN
+    has_formula_branch: str = UNKNOWN
     has_readers: str = UNKNOWN
     on_benefit_path: str = UNKNOWN
     extra: dict[str, object] = field(default_factory=dict)
@@ -239,6 +249,32 @@ def rule_forms_of(
     return ordered, tuple(signals)
 
 
+def obligation_counts(text: str, citation: str) -> tuple[int, int] | None:
+    """(pair conditions, formula branches) of a source text, or None.
+
+    None when ``harness.test_obligations`` is not importable in this encoder
+    version or when it cannot read the text. Imported lazily, so this module
+    does not depend on it.
+    """
+    try:
+        from axiom_encode.harness.test_obligations import (  # type: ignore[import-not-found]
+            source_test_obligations,
+        )
+    except ImportError:
+        return None
+    try:
+        obligations = source_test_obligations(text, citation)
+        return len(obligations.pair_conditions), len(obligations.formula_branches)
+    except Exception:  # noqa: BLE001 - a tag is unknown, never a crash
+        return None
+
+
+def pair_tier_of(count: int | None) -> str:
+    if count is None:
+        return UNKNOWN
+    return "2+" if count >= 2 else str(count)
+
+
 def compute_tags(
     citation: str,
     text: str | None,
@@ -246,6 +282,7 @@ def compute_tags(
     programs: Sequence[str] | None = None,
     furniture_risk: int | None = None,
     target_exists: bool | None = None,
+    with_obligations: bool = True,
 ) -> UnitTags:
     """Tags of one unit. ``text`` None means the source text was not available."""
     path_class = path_doc_class_of(citation)
@@ -292,6 +329,8 @@ def compute_tags(
     forms, signals = rule_forms_of(
         text, money_values=money, percent_values=percent, table_shaped=table_shaped
     )
+    obligations = obligation_counts(text, citation) if with_obligations else None
+    pairs, formulas = obligations if obligations is not None else (None, None)
     return UnitTags(
         citation=citation,
         jurisdiction=jurisdiction_of(citation),
@@ -314,4 +353,10 @@ def compute_tags(
         rule_forms=forms,
         rule_form_signals=signals,
         role=role,
+        pair_obligations=pairs,
+        formula_branches=formulas,
+        pair_obligation_tier=pair_tier_of(pairs),
+        has_formula_branch=UNKNOWN
+        if formulas is None
+        else ("yes" if formulas > 0 else "no"),
     )

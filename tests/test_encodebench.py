@@ -790,3 +790,25 @@ def test_queue_infra_rows_leave_later_stages_not_reached():
     infra = _queue_record(outcome="infra_error", status=None, infra_kind="setup")
     row = queue_fact(infra, _tags(infra))
     assert row["stage_compile"] == "not_reached"
+
+
+def test_obligation_tags_are_optional(monkeypatch):
+    import sys
+    import types
+
+    monkeypatch.setitem(sys.modules, "axiom_encode.harness.test_obligations", None)
+    tags = compute_tags("us/statute/1/2", "Benefits are $10 unless income exceeds $5.")
+    assert tags.pair_obligations is None
+    assert tags.pair_obligation_tier == UNKNOWN and tags.has_formula_branch == UNKNOWN
+
+    fake = types.ModuleType("axiom_encode.harness.test_obligations")
+
+    def source_test_obligations(text, citation):
+        return types.SimpleNamespace(pair_conditions=(1, 2, 3), formula_branches=())
+
+    fake.source_test_obligations = source_test_obligations
+    monkeypatch.setitem(sys.modules, "axiom_encode.harness.test_obligations", fake)
+    tags = compute_tags("us/statute/1/2", "Benefits are $10.")
+    assert (tags.pair_obligations, tags.formula_branches) == (3, 0)
+    assert tags.pair_obligation_tier == "2+" and tags.has_formula_branch == "no"
+    assert compute_tags("us/statute/1/2", None).pair_obligation_tier == UNKNOWN
