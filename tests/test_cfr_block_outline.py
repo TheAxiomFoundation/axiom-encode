@@ -10,6 +10,7 @@ eCFR paragraph splitter, transported onto the skeleton, not from this slicer.
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import os
 from pathlib import Path
@@ -536,7 +537,8 @@ def test_spaced_designation_chain_opens_nested_paragraphs():
     assert _slice(body, "a/1/i") == "(i) (A) First.\n\n(B) Second."
 
 
-def test_walk_bound_is_a_refusal_not_a_legacy_guess():
+def test_walk_bound_is_a_refusal_not_a_legacy_guess(monkeypatch):
+    module = importlib.import_module("axiom_encode.cfr_block_outline")
     note = "\n\nFor Federal Register citations affecting § 273.1, see the List."
     body = (
         "\n\n".join(
@@ -546,8 +548,16 @@ def test_walk_bound_is_a_refusal_not_a_legacy_guess():
         + note
     )
 
-    with pytest.raises(CorpusSourceSliceError, match="too many block readings"):
-        _slice(body, "h")
+    # Independent run-ins multiply readings but not graph states.
+    assert cfr_block_outline(body).reading_count >= 2**12
+
+    monkeypatch.setattr(module, "_MAX_EDGES", 8)
+    module._cached_outline.cache_clear()
+    try:
+        with pytest.raises(CorpusSourceSliceError, match="too many block readings"):
+            _slice(body, "h")
+    finally:
+        module._cached_outline.cache_clear()
 
 
 @pytest.mark.parametrize(

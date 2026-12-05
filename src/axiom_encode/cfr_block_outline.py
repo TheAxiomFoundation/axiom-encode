@@ -33,10 +33,8 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_left
-from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
-from typing import Any
 
 __all__ = [
     "CfrBlockOutline",
@@ -120,8 +118,9 @@ _ROMAN_VALUES = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100, "d": 500, "m": 1000
 
 # Bounds keep a hostile or damaged body from making the walk expensive.
 _MAX_EVENTS = 4000
-_MAX_READINGS = 1024
-_MAX_STEPS = 60_000
+# Open-paragraph stacks before one block, and edges in the whole graph.
+_MAX_STATES = 2_000
+_MAX_EDGES = 200_000
 _MAX_DEFECTS = 3
 _MAX_RUN_IN_VARIANTS = 16
 
@@ -167,30 +166,48 @@ class _Block:
 
 
 @dataclass(frozen=True)
-class CfrBlockOutline:
-    """Every minimum-defect complete reading of a section body."""
+class _Edge:
+    """One way to read a block from one stack of open paragraphs."""
 
-    readings: tuple[tuple[_Node, ...], ...]
-    # Per reading: (offset, level) of an inline designation that reads as the
-    # next sibling of an open paragraph at ``level``.
-    inline_siblings: tuple[tuple[tuple[int, int], ...], ...]
-    # Per reading: starts of blocks read as unlabeled text.
-    flush_starts: tuple[tuple[int, ...], ...]
-    # Per reading: paths that an untaken run-in candidate also claims.
-    shadows: tuple[frozenset[tuple[str, ...]], ...]
+    target: int
+    # Nodes opened by the block, in order (the chain, then run-in children).
+    nodes: tuple[_Node, ...]
+    # (offset, level) of an inline designation that reads as the next sibling
+    # of an open paragraph at ``level``.
+    inline: tuple[tuple[int, int], ...]
+    cost: int
+
+
+@dataclass(frozen=True)
+class CfrBlockOutline:
+    """Every complete reading of a section body, as a layered graph.
+
+    ``layers[i][s]`` holds the edges that leave stack ``s`` before block
+    ``i``; only edges on a complete reading are kept.  A reading is a path
+    from the empty stack before the first block to any stack after the last
+    one, so the graph holds every complete reading with any number of
+    printed defects (invariant I2) without listing them one by one.
+    """
+
+    layers: tuple[tuple[tuple[_Edge, ...], ...], ...]
+    # Paths that unlabeled text, a quotation open across a block boundary or
+    # an untaken run-in candidate leaves unproven in some complete reading.
+    shadows: frozenset[tuple[str, ...]]
+    # Number of complete readings.
+    reading_count: int
     limit: int
 
     @cached_property
-    def path_index(self) -> tuple[dict[tuple[str, ...], list[int]], ...]:
-        """Per reading: node indexes by path, so a lookup does not scan."""
+    def creations(self) -> dict[tuple[str, ...], tuple[tuple[int, int, int], ...]]:
+        """Per path: ``(layer, state, edge)`` of every edge that opens it."""
 
-        indexes = []
-        for nodes in self.readings:
-            index: dict[tuple[str, ...], list[int]] = {}
-            for position, node in enumerate(nodes):
-                index.setdefault(node.path, []).append(position)
-            indexes.append(index)
-        return tuple(indexes)
+        found: dict[tuple[str, ...], list[tuple[int, int, int]]] = {}
+        for layer, states in enumerate(self.layers):
+            for state, edges in enumerate(states):
+                for position, edge in enumerate(edges):
+                    for node in edge.nodes:
+                        found.setdefault(node.path, []).append((layer, state, position))
+        return {path: tuple(items) for path, items in found.items()}
 
 
 def _ordinal(token: str, kind: str) -> int | None:
@@ -508,7 +525,7 @@ class _WalkLimitError(Exception):
 
 
 def _options(
-    stack: tuple[tuple[int, str, bool], ...], token: str, *, allow_defects: bool
+    stack: tuple[tuple[int, str, bool], ...], token: str
 ) -> list[tuple[int, int, int]]:
     """``(level, ordinal, defect)`` readings of a block-start ``token``.
 
@@ -516,9 +533,9 @@ def _options(
     next sibling of an open paragraph.  Printed defects cost 1: a missing
     first child (``(ii)`` with no ``(i)``), a repeated designation, and an
     unprinted intermediate paragraph (``(h)`` then ``(i)`` read as the Roman
-    child of an omitted ``(h)(1)``; level ``depth + 1``).  The outline keeps
-    every reading within one defect of the minimum, so each of these is
-    always weighed against the ordinary readings (invariant I2).
+    child of an omitted ``(h)(1)``; level ``depth + 1``).  Every reading is
+    kept whatever it costs (invariant I2); the cost only decides whether the
+    body has a plausible reading at all.
     """
 
     options: list[tuple[int, int, int]] = []
@@ -531,14 +548,13 @@ def _options(
             options.append((level, ordinal, 0))
     if depth + 1 < _MAX_DEPTH and token == _FIRST_TOKEN[_LEVEL_KINDS[depth + 1]]:
         options.append((depth + 1, 1, 1))
-    if allow_defects:
-        if depth < _MAX_DEPTH and _ordinal(token, _LEVEL_KINDS[depth]) == 2:
-            options.append((depth, 2, 1))
-        for level in range(depth):
-            ordinal = _ordinal(token, _LEVEL_KINDS[level])
-            if ordinal is not None and ordinal == stack[level][0]:
-                options.append((level, ordinal, 1))
-    return [option for option in options if option[2] == 0 or allow_defects]
+    if depth < _MAX_DEPTH and _ordinal(token, _LEVEL_KINDS[depth]) == 2:
+        options.append((depth, 2, 1))
+    for level in range(depth):
+        ordinal = _ordinal(token, _LEVEL_KINDS[level])
+        if ordinal is not None and ordinal == stack[level][0]:
+            options.append((level, ordinal, 1))
+    return options
 
 
 def _inline_siblings(
@@ -562,167 +578,99 @@ def _inline_siblings(
     return tuple(found)
 
 
-_Reading = tuple[
-    tuple[_Node, ...],
-    tuple[tuple[int, int], ...],
-    tuple[int, ...],
-    frozenset[tuple[str, ...]],
-]
+def _transitions(
+    layout: _Layout,
+    text: str,
+    block: _Block,
+    stack: tuple[tuple[int, str, bool], ...],
+    shadowed: frozenset[tuple[str, ...]],
+) -> list[tuple[tuple[tuple[int, str, bool], ...], _Edge, frozenset[tuple[str, ...]]]]:
+    """Every reading of ``block`` from ``stack``: ``(new_stack, edge, shadows)``.
 
+    The edge's ``target`` is filled in by the caller.
+    """
 
-def _push(cons: Any, items: Iterable[Any]) -> Any:
-    """Prepend items to a persistent list ``(item, rest)``: O(1) per item."""
-
-    for item in items:
-        cons = (item, cons)
-    return cons
-
-
-def _unroll(cons: Any) -> tuple[Any, ...]:
-    items: list[Any] = []
-    while cons is not None:
-        items.append(cons[0])
-        cons = cons[1]
-    return tuple(reversed(items))
-
-
-@dataclass
-class _Steps:
-    """A step budget shared by every walk of one body."""
-
-    left: int = _MAX_STEPS
-
-
-def _walk(
-    layout: _Layout, text: str, *, defect_budget: int, steps: _Steps
-) -> list[_Reading]:
-    blocks = layout.blocks
-    quotes = layout.quotes
-    readings: list[_Reading] = []
-    # Nodes, inline siblings and flush starts are persistent linked lists, so
-    # a step costs the same however long the reading already is.
-    work: list[
-        tuple[
-            int,
-            tuple[tuple[int, str, bool], ...],
-            Any,
-            int,
-            Any,
-            Any,
-            frozenset[tuple[str, ...]],
+    chain = block.chain
+    if not chain:
+        # Unlabeled text (flush text, a table, a note-like block that is not
+        # trailing, or a paragraph whose designation was omitted, at any
+        # depth) can shift how every later designation reads up to the next
+        # top-level paragraph.  Only the strict form of a top-level
+        # paragraph, designated blocks alone, is accepted: the whole open
+        # top-level paragraph is unproven.
+        open_path = tuple(entry[1] for entry in stack)[:1]
+        return [
+            (
+                stack,
+                _Edge(0, (), (), 0),
+                frozenset({open_path}) if open_path else frozenset(),
+            )
         ]
-    ] = [(0, (), None, 0, None, None, frozenset())]
-    while work:
-        index, stack, nodes, defects, inline, flush, shadows = work.pop()
-        steps.left -= 1
-        if steps.left < 0:
-            raise _WalkLimitError
-        if index == len(blocks):
-            readings.append((_unroll(nodes), _unroll(inline), _unroll(flush), shadows))
-            if len(readings) > _MAX_READINGS:
-                raise _WalkLimitError
-            continue
-        block = blocks[index]
-        chain = block.chain
-        if not chain:
-            # Unlabeled text (flush text, a table, a note-like block that is
-            # not trailing, or a paragraph whose designation was omitted, at
-            # any depth) can shift how every later designation reads up to
-            # the next top-level paragraph.  Only the strict form of a
-            # top-level paragraph, designated blocks alone, is accepted: the
-            # whole open top-level paragraph is unproven.
-            open_path = tuple(entry[1] for entry in stack)[:1]
-            work.append(
-                (
-                    index + 1,
-                    stack,
-                    nodes,
-                    defects,
-                    inline,
-                    (block.start, flush),
-                    shadows | ({open_path} if open_path else frozenset()),
-                )
+    found: list[
+        tuple[tuple[tuple[int, str, bool], ...], _Edge, frozenset[tuple[str, ...]]]
+    ] = []
+    shadows: frozenset[tuple[str, ...]] = frozenset()
+    if block.quoted and stack:
+        # A quotation open across a block boundary: the open top-level
+        # paragraph is not in the strict form.
+        shadows = frozenset({(stack[0][1],)})
+    if block.uncertain:
+        # The designation may be text that continues the open paragraph.
+        found.append((stack, _Edge(0, (), (), 0), shadows))
+    first_offset, first_token = chain[0]
+    for level, ordinal, cost in dict.fromkeys(_options(stack, first_token)):
+        if level > len(stack):
+            # An unprinted intermediate paragraph: everything below it is
+            # uncertain.
+            base = stack + ((1, _FIRST_TOKEN[_LEVEL_KINDS[len(stack)]], True),)
+            if tuple(entry[1] for entry in base) in shadowed:
+                # The parent's block prints that designation as a run-in
+                # candidate; the run-in readings already cover it.
+                continue
+        else:
+            base = stack[:level]
+        inherited = block.suspect or (base[level - 1][2] if level else False)
+        new_stack = base + ((ordinal, first_token, inherited),)
+        nodes = [
+            _Node(
+                path=tuple(entry[1] for entry in new_stack),
+                start=first_offset,
+                level=level,
+                uncertain=inherited,
+                self_uncertain=block.suspect,
             )
-            continue
-        if block.quoted and stack:
-            # A quotation open across a block boundary: the open top-level
-            # paragraph is not in the strict form.
-            shadows = shadows | {(stack[0][1],)}
-        if block.uncertain:
-            # The designation may be text that continues the open paragraph.
-            work.append(
-                (
-                    index + 1,
-                    stack,
-                    nodes,
-                    defects,
-                    inline,
-                    (block.start, flush),
-                    shadows,
-                )
-            )
-        first_offset, first_token = chain[0]
-        for level, ordinal, cost in dict.fromkeys(
-            _options(stack, first_token, allow_defects=defects < defect_budget)
-        ):
-            if level > len(stack):
-                # An unprinted intermediate paragraph: everything below it is
-                # uncertain.
-                base = stack + ((1, _FIRST_TOKEN[_LEVEL_KINDS[len(stack)]], True),)
-                if tuple(entry[1] for entry in base) in shadows:
-                    # The parent's block prints that designation as a run-in
-                    # candidate; the run-in readings already cover it.
-                    continue
-            else:
-                base = stack[:level]
-            inherited = block.suspect or (base[level - 1][2] if level else False)
-            new_stack = base + ((ordinal, first_token, inherited),)
-            new_nodes = (
+        ]
+        valid = True
+        for offset, token in chain[1:]:
+            depth = len(new_stack)
+            if depth >= _MAX_DEPTH or token != _FIRST_TOKEN[_LEVEL_KINDS[depth]]:
+                valid = False
+                break
+            new_stack = new_stack + ((1, token, inherited),)
+            nodes.append(
                 _Node(
                     path=tuple(entry[1] for entry in new_stack),
-                    start=first_offset,
-                    level=level,
+                    start=offset,
+                    level=depth,
                     uncertain=inherited,
-                    self_uncertain=block.suspect,
-                ),
-                nodes,
+                )
             )
-            valid = True
-            for offset, token in chain[1:]:
-                depth = len(new_stack)
-                if depth >= _MAX_DEPTH or token != _FIRST_TOKEN[_LEVEL_KINDS[depth]]:
-                    valid = False
-                    break
-                new_stack = new_stack + ((1, token, inherited),)
-                new_nodes = (
-                    _Node(
-                        path=tuple(entry[1] for entry in new_stack),
-                        start=offset,
-                        level=depth,
-                        uncertain=inherited,
-                    ),
-                    new_nodes,
+        if not valid:
+            continue
+        for variant_stack, run_nodes, skip, run_shadows in _run_in_variants(
+            text, layout.quotes, chain[-1][0] + 1, block.end, new_stack
+        ):
+            inline = _inline_siblings(
+                text, chain[-1][0] + 1, block.end, variant_stack, skip
+            )
+            found.append(
+                (
+                    variant_stack,
+                    _Edge(0, tuple(nodes) + run_nodes, inline, cost),
+                    shadows | run_shadows,
                 )
-            if not valid:
-                continue
-            for variant_stack, run_nodes, skip, run_shadows in _run_in_variants(
-                text, quotes, chain[-1][0] + 1, block.end, new_stack
-            ):
-                found = _inline_siblings(
-                    text, chain[-1][0] + 1, block.end, variant_stack, skip
-                )
-                work.append(
-                    (
-                        index + 1,
-                        variant_stack,
-                        _push(new_nodes, run_nodes),
-                        defects + cost,
-                        _push(inline, found),
-                        flush,
-                        shadows | run_shadows,
-                    )
-                )
-    return readings
+            )
+    return found
 
 
 def cfr_block_outline(text: str) -> CfrBlockOutline:
@@ -743,41 +691,109 @@ def _cached_outline(text: str) -> CfrBlockOutline | CfrBlockSliceRefusal:
 
 
 def _build_outline(text: str) -> CfrBlockOutline:
-    """Return the minimum-defect complete block readings of ``text``.
+    """Return the graph of every complete block reading of ``text``.
 
-    A body with no designated block, or with no complete reading, raises
-    :class:`CfrNoBlockReading`; one that exceeds the walk's bounds raises
-    :class:`CfrBlockSliceRefusal`.  Every reading is enumerated for the
-    smallest defect count that has any (invariant I2); omitted designations
-    cost nothing, so their readings are always among them.
+    Invariant I2: every complete reading counts, whatever its number of
+    printed defects, so no correct reading is discarded for needing more
+    defects than another.  A body with no designated block, with no
+    complete reading, or whose cheapest reading needs more than
+    ``_MAX_DEFECTS`` printed defects raises :class:`CfrNoBlockReading`;
+    one that exceeds the graph bounds raises :class:`CfrBlockSliceRefusal`.
     """
 
     layout = _layout(text)
-    if not any(block.chain for block in layout.blocks):
+    blocks = layout.blocks
+    if not any(block.chain for block in blocks):
         raise CfrNoBlockReading("section body has no designated block")
-    steps = _Steps()
-    for budget in range(_MAX_DEFECTS + 1):
-        try:
-            readings = _walk(layout, text, defect_budget=budget, steps=steps)
-            if readings:
-                # Every complete reading within one defect of the minimum is
-                # a candidate (invariant I2): a correct reading that needs
-                # one more printed defect is not discarded.
-                readings = _walk(layout, text, defect_budget=budget + 1, steps=steps)
-        except _WalkLimitError:
-            raise CfrBlockSliceRefusal(
-                "section body has too many block readings to prove a span"
-            ) from None
-        if readings:
-            return CfrBlockOutline(
-                readings=tuple(reading[0] for reading in readings),
-                inline_siblings=tuple(reading[1] for reading in readings),
-                flush_starts=tuple(tuple(sorted(reading[2])) for reading in readings),
-                shadows=tuple(reading[3] for reading in readings),
-                limit=layout.limit,
+    too_many = CfrBlockSliceRefusal(
+        "section body has too many block readings to prove a span"
+    )
+    # A state is the stack of open paragraphs and the shadowed paths that can
+    # still change a later reading.
+    _State = tuple[tuple[tuple[int, str, bool], ...], frozenset[tuple[str, ...]]]
+    stacks: list[list[_State]] = [[((), frozenset())]]
+    raw: list[list[list[tuple[_Edge, frozenset[tuple[str, ...]]]]]] = []
+    edge_count = 0
+    for block in blocks:
+        index: dict[_State, int] = {}
+        following: list[_State] = []
+        layer: list[list[tuple[_Edge, frozenset[tuple[str, ...]]]]] = []
+        for stack, shadowed in stacks[-1]:
+            try:
+                readings = _transitions(layout, text, block, stack, shadowed)
+            except _WalkLimitError:
+                raise too_many from None
+            edges = []
+            for new_stack, edge, shadows in readings:
+                # Only a shadow of the first child of the deepest open
+                # paragraph can still matter (it stops an unprinted
+                # intermediate reading); dropping the rest only adds readings.
+                path = tuple(entry[1] for entry in new_stack)
+                state = (
+                    new_stack,
+                    frozenset(
+                        item
+                        for item in shadowed | shadows
+                        if len(item) == len(path) + 1 and item[:-1] == path
+                    ),
+                )
+                target = index.get(state)
+                if target is None:
+                    target = index[state] = len(following)
+                    following.append(state)
+                edges.append(
+                    (_Edge(target, edge.nodes, edge.inline, edge.cost), shadows)
+                )
+            layer.append(edges)
+            edge_count += len(edges)
+        if edge_count > _MAX_EDGES or len(following) > _MAX_STATES:
+            raise too_many
+        raw.append(layer)
+        stacks.append(following)
+    # Keep only edges on a complete reading; count readings and the cheapest
+    # cost to finish from each state.
+    finish = [1] * len(stacks[-1])
+    cheapest = [0] * len(stacks[-1])
+    kept_raw: list[list[list[tuple[_Edge, frozenset[tuple[str, ...]]]]]] = []
+    for layer in reversed(raw):
+        counts: list[int] = []
+        costs: list[int] = []
+        kept_layer: list[list[tuple[_Edge, frozenset[tuple[str, ...]]]]] = []
+        for edges in layer:
+            kept = [item for item in edges if finish[item[0].target]]
+            counts.append(sum(finish[edge.target] for edge, _ in kept))
+            costs.append(
+                min((edge.cost + cheapest[edge.target] for edge, _ in kept), default=0)
             )
-    raise CfrNoBlockReading(
-        f"no complete block reading with at most {_MAX_DEFECTS} printed defects"
+            kept_layer.append(kept)
+        kept_raw.append(kept_layer)
+        finish, cheapest = counts, costs
+    kept_raw.reverse()
+    if not finish[0]:
+        raise CfrNoBlockReading("no complete block reading")
+    if cheapest[0] > _MAX_DEFECTS:
+        raise CfrNoBlockReading(
+            f"no complete block reading with at most {_MAX_DEFECTS} printed defects"
+        )
+    # Shadows of the edges on a complete reading (every state the start
+    # reaches through kept edges is on one).
+    shadows: set[tuple[str, ...]] = set()
+    reached = {0}
+    for layer in kept_raw:
+        following_states: set[int] = set()
+        for state in reached:
+            for edge, extra in layer[state]:
+                following_states.add(edge.target)
+                shadows |= extra
+        reached = following_states
+    layers = tuple(
+        tuple(tuple(edge for edge, _ in edges) for edges in layer) for layer in kept_raw
+    )
+    return CfrBlockOutline(
+        layers=layers,
+        shadows=frozenset(shadows),
+        reading_count=finish[0],
+        limit=layout.limit,
     )
 
 
@@ -824,78 +840,121 @@ def check_old_walk_slice(text: str, sliced: str) -> None:
         )
 
 
-def _span(
-    nodes: tuple[_Node, ...], index: int, limit: int
-) -> tuple[int, int, int, _Node | None]:
-    """Return ``(start, end, last_inner_start, boundary_node)``."""
-
-    node = nodes[index]
-    last_inner = node.start
-    for later in nodes[index + 1 :]:
-        if later.level <= node.level:
-            return node.start, later.start, last_inner, later
-        last_inner = later.start
-    return node.start, limit, last_inner, None
-
-
 def slice_cfr_block_path(
     text: str, fragments: tuple[str, ...], *, outline: CfrBlockOutline
 ) -> str:
-    """Return the paragraph at ``fragments`` or raise :class:`CfrBlockSliceRefusal`."""
+    """Return the paragraph at ``fragments`` or raise :class:`CfrBlockSliceRefusal`.
+
+    The span must be the same in every complete reading: the path occurs
+    once in each, rests on no uncertain designation, lies under no shadowed
+    path, ends at no uncertain designation, and holds no inline designation
+    that could end it.
+    """
 
     label = "/".join(fragments)
+    layers = outline.layers
+    creations = outline.creations.get(fragments, ())
+    if not creations:
+        raise CfrBlockSliceRefusal(
+            f"missing structural marker path {label!r} in every block reading"
+        )
+    # Fewest and most times a complete reading opens the path.
+    fewest: list[int] = [0]
+    most: list[int] = [0]
+    for depth, layer in enumerate(layers):
+        width = (
+            len(layers[depth + 1])
+            if depth + 1 < len(layers)
+            else 1 + max((edge.target for edges in layer for edge in edges))
+        )
+        next_fewest: list[int | None] = [None] * width
+        next_most: list[int | None] = [None] * width
+        for state, edges in enumerate(layer):
+            low, high = fewest[state], most[state]
+            if low is None or high is None:
+                continue
+            for edge in edges:
+                opened = sum(1 for node in edge.nodes if node.path == fragments)
+                current_low = next_fewest[edge.target]
+                current_high = next_most[edge.target]
+                next_fewest[edge.target] = (
+                    low + opened
+                    if current_low is None
+                    else min(current_low, low + opened)
+                )
+                next_most[edge.target] = (
+                    high + opened
+                    if current_high is None
+                    else max(current_high, high + opened)
+                )
+        fewest, most = next_fewest, next_most  # type: ignore[assignment]
+    final_most = max(value for value in most if value is not None)
+    final_fewest = min(value for value in fewest if value is not None)
+    if final_most > 1:
+        raise CfrBlockSliceRefusal(
+            f"structural marker path {label!r} occurs "
+            f"{final_most} times in one block reading"
+        )
     spans: set[tuple[int, int]] = set()
-    missing = 0
-    for nodes, inline, flush, shadows, by_path in zip(
-        outline.readings,
-        outline.inline_siblings,
-        outline.flush_starts,
-        outline.shadows,
-        outline.path_index,
-        strict=True,
-    ):
-        matches = by_path.get(fragments, [])
-        if len(matches) > 1:
-            raise CfrBlockSliceRefusal(
-                f"structural marker path {label!r} occurs "
-                f"{len(matches)} times in one block reading"
-            )
-        if not matches:
-            missing += 1
-            continue
-        node = nodes[matches[0]]
+    for layer_index, state, position in creations:
+        edge = layers[layer_index][state][position]
+        node = next(node for node in edge.nodes if node.path == fragments)
         if node.uncertain:
             raise CfrBlockSliceRefusal(
                 f"structural marker path {label!r} rests on a designation that "
                 "may be quoted, cross-reference or table text"
             )
-        if any(fragments[:depth] in shadows for depth in range(1, len(fragments) + 1)):
-            raise CfrBlockSliceRefusal(
-                f"structural marker path {label!r} is unproven: unlabeled text "
-                "inside it, or an untaken run-in in its parent, may change it"
-            )
-        start, end, last_inner, boundary = _span(nodes, matches[0], outline.limit)
-        if boundary is not None and boundary.self_uncertain:
-            raise CfrBlockSliceRefusal(
-                f"the designation that would end structural marker path "
-                f"{label!r} may be quoted, cross-reference or table text"
-            )
-        for offset, level in inline:
-            if start < offset < end and level <= node.level:
+        for offset, level in edge.inline:
+            if level <= node.level:
                 raise CfrBlockSliceRefusal(
                     f"inline designation at offset {offset} could end structural "
                     f"marker path {label!r}; its end is not proven"
                 )
-        spans.add((start, end))
-    if not spans:
-        raise CfrBlockSliceRefusal(
-            f"missing structural marker path {label!r} in every block reading"
-        )
-    if missing or len(spans) > 1:
+        # Follow every complete reading from here to the end of the span.
+        seen: set[tuple[int, int]] = set()
+        pending = [(layer_index + 1, edge.target)]
+        while pending:
+            here = pending.pop()
+            if here in seen:
+                continue
+            seen.add(here)
+            depth, current = here
+            if depth == len(layers):
+                spans.add((node.start, outline.limit))
+                continue
+            for later in layers[depth][current]:
+                boundary = next(
+                    (item for item in later.nodes if item.level <= node.level), None
+                )
+                if boundary is not None:
+                    if boundary.self_uncertain:
+                        raise CfrBlockSliceRefusal(
+                            f"the designation that would end structural marker "
+                            f"path {label!r} may be quoted, cross-reference or "
+                            "table text"
+                        )
+                    spans.add((node.start, boundary.start))
+                    continue
+                for offset, level in later.inline:
+                    if level <= node.level:
+                        raise CfrBlockSliceRefusal(
+                            f"inline designation at offset {offset} could end "
+                            f"structural marker path {label!r}; its end is not "
+                            "proven"
+                        )
+                pending.append((depth + 1, later.target))
+    if final_fewest == 0 or len(spans) > 1:
         raise CfrBlockSliceRefusal(
             f"ambiguous structural target {label!r}: "
-            f"{len(outline.readings)} block readings place it "
-            f"{len(spans) + (1 if missing else 0)} different ways"
+            f"{outline.reading_count} block readings place it "
+            f"{len(spans) + (1 if final_fewest == 0 else 0)} different ways"
+        )
+    if any(
+        fragments[:depth] in outline.shadows for depth in range(1, len(fragments) + 1)
+    ):
+        raise CfrBlockSliceRefusal(
+            f"structural marker path {label!r} is unproven: unlabeled text "
+            "inside it, or an untaken run-in in its parent, may change it"
         )
     start, end = spans.pop()
     sliced = text[start:end].strip()
