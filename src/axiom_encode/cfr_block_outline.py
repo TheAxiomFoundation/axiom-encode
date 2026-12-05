@@ -880,16 +880,6 @@ def slice_cfr_block_path(
                 f"the designation that would end structural marker path "
                 f"{label!r} may be quoted, cross-reference or table text"
             )
-        boundary_level = -1 if boundary is None else boundary.level
-        if boundary_level < node.level and any(
-            last_inner < offset < end for offset in flush
-        ):
-            # Unlabeled text after the last subparagraph of a list can belong
-            # to an ancestor (or to the section) as much as to this paragraph.
-            raise CfrBlockSliceRefusal(
-                f"unlabeled text closes structural marker path {label!r} before "
-                "a higher-level boundary; it may belong to an ancestor"
-            )
         for offset, level in inline:
             if start < offset < end and level <= node.level:
                 raise CfrBlockSliceRefusal(

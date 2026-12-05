@@ -865,8 +865,9 @@ ROUND_4 = [
         "must answer.’\n\n(b) Actual second paragraph.\n\n(c) Actual third "
         "paragraph.",
         {
+            "b": "(b) Actual second paragraph.",
             "a": "(a) Replace the notice with ‘Applicants must apply.\n\n(b) The "
-            "agency must answer.’"
+            "agency must answer.’",
         },
     ),
     (
@@ -874,8 +875,9 @@ ROUND_4 = [
         "must answer.'\n\n(b) Actual second paragraph.\n\n(c) Actual third "
         "paragraph.",
         {
+            "b": "(b) Actual second paragraph.",
             "a": "(a) Replace the notice with 'Applicants must apply.\n\n(b) The "
-            "agency must answer.'"
+            "agency must answer.'",
         },
     ),
     (
@@ -918,3 +920,24 @@ def test_apostrophes_do_not_open_quotations():
     body = "(a) The household's members' income.\n\n(b) The State's rule.\n\n(c) C."
 
     assert _slice(body, "b") == "(b) The State's rule."
+
+
+def test_quotation_across_blocks_inside_a_top_level_paragraph():
+    # The quoted "(2)" is text. Its own designation is unproven and the whole
+    # top-level paragraph that holds the open quotation is not in the strict
+    # form, so both are refused.
+    body = "(a) A.\n\n(1) The rule reads “X.\n\n(2) Y.”\n\n(b) B."
+
+    for path in ("a/1", "a"):
+        with pytest.raises(CorpusSourceSliceError):
+            _slice(body, path)
+    assert _slice(body, "b") == "(b) B."
+
+
+def test_quoted_designation_never_opens_a_top_level_paragraph():
+    body = "(a) Replace with ‘X.\n\n(b) Y.’\n\n(c) Z."
+
+    for path in ("a", "b"):
+        with pytest.raises(CorpusSourceSliceError):
+            _slice(body, path)
+    _true_or_refused(body, "c", "(c) Z.")
