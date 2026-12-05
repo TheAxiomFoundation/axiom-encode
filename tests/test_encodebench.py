@@ -558,6 +558,7 @@ def test_encoder_track_with_reps_adds_case_sign_test(tmp_path):
     assert data["reps"] == 2 and data["pairs"] == 6
     assert data["mcnemar_valid"] is False
     assert data["case_sign_test"]["wins"] == 2 and data["case_sign_test"]["ties"] == 1
+    assert data["case_sign_test"]["p"] is not None
     with pytest.raises(EncoderTrackError, match="repetition counts"):
         fold_encoder_track(base, treat[:1])
 
@@ -770,3 +771,22 @@ def test_selector_cap_holds_across_strata_and_shortfall_is_filled():
         taken=taken,
     )
     assert len(first) == 2 and second == []
+
+
+def test_stage_fail_rates_leave_out_out_of_encoder():
+    from axiom_encode.harness.encodebench_report import stage_fail_rates
+
+    clean = _queue_record(outcome="clean_candidate", status="standalone_validated")
+    waiver = _queue_record(
+        validation_failure_counts={
+            "ci:validation-waivers:verifier-restate/new-entry": 1
+        }
+    )
+    rows = [queue_fact(clean, _tags(clean))] * 30 + [queue_fact(waiver, _tags(waiver))]
+    assert "out_of_encoder" not in {cell.key[0] for cell in stage_fail_rates(rows)}
+
+
+def test_queue_infra_rows_leave_later_stages_not_reached():
+    infra = _queue_record(outcome="infra_error", status=None, infra_kind="setup")
+    row = queue_fact(infra, _tags(infra))
+    assert row["stage_compile"] == "not_reached"

@@ -50,7 +50,9 @@ from axiom_encode.harness.eval_board import (
 
 ENCODER_TRACK_SCHEMA = "axiom-encode/encodebench-encoder-track/v1"
 ENCODER_IDENTITY_KEY = "axiom_encode"
-INFRA_CELL_STATES = frozenset({"timeout", "error"})
+#: Only a timeout is left out as infra. An "error" cell also covers an
+#: encoder that ran and wrote no artifact, which is an encoder failure.
+INFRA_CELL_STATES = frozenset({"timeout"})
 
 
 class EncoderTrackError(EvalBoardError):
@@ -85,6 +87,7 @@ class EncoderTrackResult:
     case_sign_p: float | None
     unpaired: list[str] = field(default_factory=list)
     excluded_infra: list[str] = field(default_factory=list)
+    error_cells: dict[str, int] = field(default_factory=dict)
     per_case: list[dict[str, Any]] = field(default_factory=list)
 
     def to_json(self) -> dict[str, Any]:
@@ -126,6 +129,7 @@ class EncoderTrackResult:
             },
             "unpaired": self.unpaired,
             "excluded_infra": self.excluded_infra,
+            "error_cells": self.error_cells,
             "per_case": self.per_case,
         }
 
@@ -235,6 +239,7 @@ def fold_encoder_track(
     per_case: dict[tuple[int, str], list[int]] = {}
     unpaired: list[str] = []
     excluded_infra: list[str] = []
+    error_cells: Counter[str] = Counter()
     for rep, (left, right) in enumerate(zip(base, treat), start=1):
         for case in reference.board.cases:
             for runner, _backend, _model in reference.runners:
@@ -244,9 +249,11 @@ def fold_encoder_track(
                 if a is None or b is None or "missing" in (a.state, b.state):
                     unpaired.append(label)
                     continue
-                # A timeout or encode error is infra, not an encoder verdict:
-                # the pair is left out, as the sliced report leaves out infra
-                # rows, and listed so a one-sided timeout pattern stays visible.
+                # A timeout is infra, not an encoder verdict: the pair is left
+                # out and listed so a one-sided timeout pattern stays visible.
+                # An error cell scores as a failure and is counted per arm.
+                error_cells["baseline"] += int(a.state == "error")
+                error_cells["treatment"] += int(b.state == "error")
                 if {a.state, b.state} & INFRA_CELL_STATES:
                     excluded_infra.append(f"{label}: {a.state} vs {b.state}")
                     continue
@@ -262,7 +269,8 @@ def fold_encoder_track(
                     else "both_fail"
                 )
                 tally[outcome] += 1
-                score = per_case.setdefault((case.index, runner), [0, 0])
+                # Clustered per case: all runners and reps of one case.
+                score = per_case.setdefault((case.index, "*"), [0, 0])
                 score[0] += int(a_pass)
                 score[1] += int(b_pass)
     counts = PairedCounts(
@@ -291,7 +299,12 @@ def fold_encoder_track(
         case_wins=wins,
         case_losses=losses,
         case_ties=ties,
-        case_sign_p=sign_test_p(wins, losses) if len(base) > 1 else None,
+        case_sign_p=(
+            sign_test_p(wins, losses)
+            if len(base) > 1 or len(reference.runners) > 1
+            else None
+        ),
+        error_cells=dict(error_cells),
         unpaired=unpaired,
         excluded_infra=excluded_infra,
         per_case=[
@@ -343,7 +356,7 @@ def render_encoder_track_markdown(result: EncoderTrackResult) -> str:
         lines.append(f"Unpaired (not run in one arm): {len(result.unpaired)}")
     if result.excluded_infra:
         lines.append(
-            f"Left out as infra (timeout or encode error in an arm): "
+            f"Left out as infra (timeout in an arm): "
             f"{len(result.excluded_infra)}; see excluded_infra"
         )
     lines.append(

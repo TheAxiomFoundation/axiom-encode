@@ -155,7 +155,9 @@ def stage_fail_rates(
     """Share of measured rows that fail each blocking stage (any finding)."""
     materialized = list(rows)
     cells: list[RateCell] = []
-    for stage in BLOCKING_STAGE_ORDER:
+    # out_of_encoder checks never run in an encode: they have no pass state,
+    # so a rate over them would count only failures.
+    for stage in [s for s in BLOCKING_STAGE_ORDER if s != "out_of_encoder"]:
         column = f"stage_{stage}"
         measured = [r for r in materialized if r.get(column) in {"pass", "fail"}]
         failed = sum(1 for r in measured if r.get(column) == "fail")

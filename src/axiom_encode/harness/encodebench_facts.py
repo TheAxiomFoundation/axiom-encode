@@ -154,6 +154,8 @@ def queue_fact(record: Mapping[str, Any], tags: UnitTags) -> dict[str, Any]:
     if outcome in _QUEUE_INFRA_OUTCOMES or record.get("infra_kind"):
         row["stage_infra"] = "fail"
         row["gate_pass"] = False
+        for name in BLOCKING_STAGE_ORDER[1:]:
+            row[f"stage_{name}"] = "not_reached"
     else:
         row["stage_infra"] = "pass"
         if status == "source_unbound":
