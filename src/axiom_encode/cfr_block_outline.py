@@ -85,14 +85,30 @@ _ENDS_SENTENCE = re.compile(
     r"[”’\")\]]*\s*\Z"
 )
 _MARKER = re.compile(r"\[?\((?P<token>[A-Za-z0-9]{1,8})\)")
-# A run-in child follows its parent's heading on the same line: an em dash,
-# or a period or colon and spaces.  A newline after a colon starts a table
-# row or a printed list line, which eCFR does not publish as a paragraph.
-_RUN_IN_LEAD = re.compile(r"(?:—" + _SP + r"*|[.:]" + _SP + r"+)")
+# A run-in child follows its parent's heading on the same line.  Any
+# designation after a space or a dash may be one, whatever ends the heading
+# (``.``, ``:``, ``?``, ``!``, ``;``, a closing quotation mark or bracket, or
+# nothing); every candidate is only an alternative reading.  A designation
+# right after another one (``(b)(1)``) continues a chain, and a newline
+# starts a table row or a printed list line, which eCFR does not publish as
+# a paragraph.
+_RUN_IN_LEAD = re.compile(r"(?:(?<=" + _SP + r")|(?<=[—–-]))(?=\[?\()")
 # An inline designation after a sentence or list boundary could be a
-# flattened sibling (``... text. (b) Heading.`` or ``...; (ii) Funds``).
+# flattened sibling (``... text. (b) Heading.``, ``...; (ii) Funds``,
+# ``... report? (b)``): any sentence-final punctuation, closing marks after
+# it, or a dash.
 _INLINE_SIBLING = re.compile(
-    r"(?:[.;:][”\"’)\]]?" + _SP + r"+|—" + _SP + r"*)(?:(?:and|or)" + _SP + r"+)?"
+    r"(?:[.;:?!][”\"’'»›)\]]*"
+    + _SP
+    + r"+|[—–]"
+    + _SP
+    + r"*|"
+    + _SP
+    + r"-{1,2}"
+    + _SP
+    + r"*)(?:(?:and|or)"
+    + _SP
+    + r"+)?"
     r"(?P<marker>\[?\((?P<token>[A-Za-z0-9]{1,8})\))(?=[\s(\[—]|\Z)"
 )
 _TABLE_CELL = re.compile(r"\s\|\s")
