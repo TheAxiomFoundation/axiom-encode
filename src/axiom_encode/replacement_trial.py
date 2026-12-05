@@ -38,6 +38,17 @@ which writes a probe file before any check could run. Run logs go to
 ``<output>/run-logs`` (also when the process runs inside the checkout, where
 the default run-log directory would be).
 
+A trial requires ``sys.dont_write_bytecode`` (``PYTHONDONTWRITEBYTECODE=1``;
+the supervised runtime sets it). Python writes bytecode while it imports, before
+any check of this module runs, so the guarantee that nothing is written to the
+checkout holds only for invocations that meet this precondition. A
+non-compliant invocation is refused, but Python may already have written
+bytecode at its configured cache location (``PYTHONPYCACHEPREFIX`` or
+``__pycache__`` beside the imported sources) before the refusal.
+
+The temporary directory must exist and be writable (a permission check, never
+a probe write); ``tempfile.tempdir`` is then always set to it.
+
 A trial never builds the engine: it sets ``AXIOM_ENCODE_REFUSE_ENGINE_BUILD``,
 so the engine binding accepts only a binary that already carries a verified
 receipt for the pin and fails instead of running cargo. The composer is always
@@ -72,6 +83,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
@@ -231,6 +243,13 @@ def check_replacement_trial_request(args: Any) -> None:
         raise ValueError("encode --replacement-trial requires --mode repo-augmented")
     if getattr(args, "sync", True) is not False:
         raise ValueError("encode --replacement-trial requires --no-sync")
+    if sys.dont_write_bytecode is not True:
+        # Python writes bytecode while importing, before any check here can
+        # run, so the only safe form is a process that never writes it.
+        raise ValueError(
+            "encode --replacement-trial requires a process that writes no "
+            "Python bytecode; start it with PYTHONDONTWRITEBYTECODE=1"
+        )
     if getattr(args, "db", None) is None:
         raise ValueError("encode --replacement-trial requires --db")
 
@@ -289,8 +308,9 @@ def check_replacement_trial_request(args: Any) -> None:
     for attribute, value in resolved_roots.items():
         setattr(args, attribute, value)
     os.environ["TMPDIR"] = str(temporary)
-    if tempfile.tempdir is not None:
-        tempfile.tempdir = str(temporary)
+    # Always pinned, so a later tempfile.gettempdir() can never fall back to
+    # another candidate (the current directory last of all).
+    tempfile.tempdir = str(temporary)
     os.environ[_RUN_LOG_ENV] = str(output / REPLACEMENT_TRIAL_RUN_LOG_DIR)
     # No pinned engine build: a trial binds an already receipted binary only.
     os.environ[REFUSE_ENGINE_BUILD_ENV] = "1"
@@ -312,13 +332,20 @@ def _trial_temporary_directory() -> Path:
     """
 
     if tempfile.tempdir is not None:
-        return _resolved(tempfile.tempdir)
-    candidates = [os.environ.get(name) for name in ("TMPDIR", "TEMP", "TMP")]
-    candidates += ["/tmp", "/var/tmp", "/usr/tmp"]
+        candidates = [tempfile.tempdir]
+    else:
+        candidates = [os.environ.get(name) for name in ("TMPDIR", "TEMP", "TMP")]
+        candidates += ["/tmp", "/var/tmp", "/usr/tmp"]
     for candidate in candidates:
-        if candidate and os.path.isdir(os.path.expanduser(candidate)):
-            return _resolved(candidate)
-    raise ValueError("encode --replacement-trial found no temporary directory")
+        if not candidate:
+            continue
+        resolved = _resolved(candidate)
+        # A permission check, not a probe write.
+        if resolved.is_dir() and os.access(resolved, os.W_OK | os.X_OK):
+            return resolved
+    raise ValueError(
+        "encode --replacement-trial found no existing writable temporary directory"
+    )
 
 
 def replacement_trial_identity_for_database(db_path: object) -> dict | None:

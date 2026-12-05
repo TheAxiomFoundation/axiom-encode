@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -34,6 +35,8 @@ def _trial_process_state(monkeypatch):
     monkeypatch.delenv("AXIOM_ENCODE_RUN_LOG_DIR", raising=False)
     monkeypatch.setattr(tempfile, "tempdir", tempfile.tempdir)
     monkeypatch.setattr(trial, "_TRIAL_DATABASES", {})
+    # The supervised runtime runs with PYTHONDONTWRITEBYTECODE=1.
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
     with patch.dict(os.environ):
         yield
 
@@ -724,3 +727,67 @@ def test_an_ordinary_database_is_not_stamped(tmp_path):
     other = EncodingDB(tmp_path / "ordinary.db")
     other.log_run(EncodingRun(citation="us/statute/1"))
     assert not trial.is_replacement_trial_run(other.get_recent_runs(limit=1)[0])
+
+
+# -- round 3: bytecode and the pinned temporary directory ---------------------
+
+
+def test_a_process_that_writes_bytecode_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)
+    args = _args(tmp_path)
+    with pytest.raises(ValueError, match="PYTHONDONTWRITEBYTECODE=1"):
+        trial.check_replacement_trial_request(args)
+    assert os.environ.get(trial.REFUSE_ENGINE_BUILD_ENV) is None
+
+
+def test_a_process_without_bytecode_writes_is_accepted(tmp_path):
+    assert sys.dont_write_bytecode is True
+    trial.check_replacement_trial_request(_args(tmp_path))
+
+
+def test_no_writable_temporary_directory_refuses_instead_of_the_cwd(
+    tmp_path, monkeypatch
+):
+    # Reviewer case: tempfile.tempdir unset, cwd inside the checkout, every
+    # configured and system temporary directory unwritable. The stdlib would
+    # fall back to the cwd and probe-write there; the trial refuses.
+    import tempfile
+
+    args = _args(tmp_path)
+    configured = tmp_path / "configured-tmp"
+    configured.mkdir()
+    monkeypatch.setenv("TMPDIR", str(configured))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    monkeypatch.chdir(args.policy_repo_path)
+    real_access = os.access
+
+    def access(path, mode, *rest, **kwargs):
+        if mode & os.W_OK:
+            return False
+        return real_access(path, mode, *rest, **kwargs)
+
+    before = sorted(args.policy_repo_path.rglob("*"))
+    with (
+        patch("os.access", side_effect=access),
+        patch("tempfile.gettempdir", side_effect=AssertionError("probe")),
+    ):
+        with pytest.raises(ValueError, match="no existing writable temporary"):
+            trial.check_replacement_trial_request(args)
+    assert tempfile.tempdir is None
+    assert sorted(args.policy_repo_path.rglob("*")) == before
+
+
+def test_the_temporary_directory_is_always_pinned_in_tempfile(tmp_path, monkeypatch):
+    import tempfile
+
+    outside = tmp_path / "tmp-outside"
+    outside.mkdir()
+    args = _args(tmp_path)
+    monkeypatch.setenv("TMPDIR", str(outside))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    monkeypatch.chdir(args.policy_repo_path)
+
+    trial.check_replacement_trial_request(args)
+
+    assert tempfile.tempdir == os.path.realpath(outside)
+    assert tempfile.gettempdir() == os.path.realpath(outside)

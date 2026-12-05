@@ -15550,6 +15550,16 @@ class TestCmdEncode:
         generate.assert_called_once()
         assert generate.call_args.kwargs["target_relative_output"] == Path(relative)
 
+    @pytest.fixture(autouse=True)
+    def _replacement_trial_process_state(self, monkeypatch):
+        """A trial pins tempfile.tempdir and requires no bytecode writes."""
+
+        import tempfile
+
+        monkeypatch.setattr(tempfile, "tempdir", tempfile.tempdir)
+        # The supervised runtime runs with PYTHONDONTWRITEBYTECODE=1.
+        monkeypatch.setattr(sys, "dont_write_bytecode", True)
+
     # A replacement trial (--replace-rulespec-path --replacement-trial, no
     # --apply). The existing module lives at a path that is not the encoder's
     # default target for the citation, and another module reads one name.
