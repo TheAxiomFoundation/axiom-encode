@@ -444,6 +444,10 @@ class UnitResult:
     # (the composer's transformations). Only these may compile without an
     # ``id``; ``None`` for a module, where every entry must carry one.
     composition_rules: frozenset[str] | None = field(default=None, compare=False)
+    # A program's composed imports as the pinned composer wrote them (its
+    # dependency closure), when the composer succeeded; ``None`` otherwise.
+    # The source of truth for which programs serve a module.
+    composed_imports: frozenset[str] | None = field(default=None, compare=False)
 
 
 def _clean_env(**extra: str) -> dict[str, str]:
@@ -559,6 +563,7 @@ def compile_program(tools: Tools, tree: Path, spec: str, work: Path) -> UnitResu
     )
     if result.returncode != 0:
         return _failure("compose: ", result.stderr + result.stdout, tree, work)
+    imports = _composed_imports(composed)
     output = work / "artifact.json"
     result = _run(
         [
@@ -573,11 +578,67 @@ def compile_program(tools: Tools, tree: Path, spec: str, work: Path) -> UnitResu
         env=_clean_env(AXIOM_RULESPEC_REPO_ROOTS=str(tree)),
     )
     if result.returncode != 0:
-        return _failure("compile: ", result.stderr + result.stdout, tree, work)
+        failure = _failure("compile: ", result.stderr + result.stdout, tree, work)
+        return UnitResult(
+            failure.ok,
+            failure.error,
+            None,
+            error_sha256=failure.error_sha256,
+            composed_imports=imports,
+        )
     digest, data = _read_artifact(output)
     return UnitResult(
-        True, None, digest, data, composition_rules=_composed_rule_names(composed)
+        True,
+        None,
+        digest,
+        data,
+        composition_rules=_composed_rule_names(composed),
+        composed_imports=imports,
     )
+
+
+def _composed_imports(composed: Path) -> frozenset[str]:
+    """The composed program's ``imports`` (module targets), or refuse."""
+    import yaml
+
+    payload = yaml.safe_load(composed.read_text(encoding="utf-8"))
+    imports = payload.get("imports") if isinstance(payload, dict) else None
+    if imports is None:
+        return frozenset()
+    if not isinstance(imports, list) or not all(isinstance(i, str) for i in imports):
+        raise UniverseError("the composed program's imports are malformed")
+    return frozenset(item.partition("#")[0].strip() for item in imports)
+
+
+def served_modules(
+    results: Mapping[str, "UnitResult"], units: "Units", country: str
+) -> tuple[dict[str, list[str]], list[str]]:
+    """({module: programs whose composed program imports it}, unknown programs).
+
+    From the pinned composer's own output, not from a resolver: a program
+    serves a module when its composed ``imports`` name the module's target
+    (``<jurisdiction>:<path>``, or the composer's corpus key
+    ``<country>:<jurisdiction>/<path>`` for producers it found itself). A
+    program whose composer run failed has unknown imports and is listed.
+    """
+    modules = set(units.modules)
+    served: dict[str, list[str]] = {}
+    unknown = []
+    for program in units.programs:
+        imports = results[program].composed_imports
+        if imports is None:
+            unknown.append(program)
+            continue
+        for target in imports:
+            prefix, _, relative = target.partition(":")
+            for candidate in (
+                f"{prefix}/{relative}.yaml",
+                f"{relative}.yaml" if prefix == country else None,
+            ):
+                if candidate in modules:
+                    served.setdefault(candidate, []).append(program)
+                    break
+    return {key: sorted(value) for key, value in sorted(served.items())}, unknown
 
 
 def _composed_rule_names(composed: Path) -> frozenset[str]:
@@ -1294,12 +1355,20 @@ def compare_trees(
         }
         for item in comparisons
     ]
+    country = primary.split("/", 1)[0].split("-", 1)[0]
+    served = {}
+    for label, results in (("base", base), ("candidate", candidate)):
+        by_module, unknown = served_modules(results, units, country)
+        served[label] = {"modules": by_module, "unknown_programs": unknown}
     return {
         "schema": REPORT_SCHEMA,
         "primary": primary,
         "passed": not refusals,
         "refusals": refusals,
         "units": units_report,
+        # Which programs serve each module, from the pinned composer's own
+        # output on each tree (``served_modules``).
+        "served_by": served,
     }
 
 
@@ -1526,6 +1595,32 @@ sys.path.insert(0, payload["package_root"])
 from axiom_encode import reviewed_replacement_universe as universe
 print(json.dumps(universe._run_test_batch(payload)))
 """
+
+
+def owner_input_issues(tree: Path) -> list[str]:
+    """Files the pipeline's owner resolver could not read, as refusals.
+
+    The resolver (``ValidatorPipeline._owning_program_specs``) reads every
+    ProgramSpec and the modules its scopes reach with
+    ``_safe_load_unique_keys`` and silently skips a file it cannot read, so
+    a read failure would look like an absent owner. The lane reads every
+    ProgramSpec and every module of the tree with the same loader first; any
+    failure refuses (review round 5).
+    """
+    _require_enabled()
+    from . import cli
+
+    tree = Path(tree)
+    units = enumerate_units(tree)
+    problems = []
+    for relative in (*units.programs, *units.modules):
+        try:
+            cli._safe_load_unique_keys((tree / relative).read_text())
+        except Exception as exc:  # noqa: BLE001 - any read failure refuses
+            problems.append(
+                f"{relative}: the owner resolver cannot read it: {str(exc)[:200]}"
+            )
+    return problems
 
 
 def composition_owners(
@@ -1786,7 +1881,12 @@ def check_companion_tests(
         )
 
     # Owners of every composition module on both trees (owner decision
-    # 2026-12-05, D1): a composition's companion runs under each owner.
+    # 2026-12-05, D1): a composition's companion runs under each owner. The
+    # owners are the programs whose composed program, written by the pinned
+    # composer, imports the module (``report["served_by"]``), together with
+    # any further owner the pipeline's resolver names; a module is unowned
+    # only when neither names an owner (review round 5).
+    served = report.get("served_by")
     owner_jobs = [
         ("owners", tree, unit["path"], None)
         for unit in work
@@ -1798,6 +1898,32 @@ def check_companion_tests(
     unowned = report.setdefault("unowned_composition_modules", [])
     owner_record = report.setdefault("composition_owners", [])
     runs: list[tuple[dict, str | None]] = []
+    composition_paths = [
+        unit["path"]
+        for unit in work
+        if owners[(base_tree, unit["path"])] is not None
+        or owners[(candidate_tree, unit["path"])] is not None
+    ]
+    owner_inputs_ok = True
+    if composition_paths:
+        for label, tree in (("base", base_tree), ("candidate", candidate_tree)):
+            problems = owner_input_issues(tree)
+            if problems:
+                owner_inputs_ok = False
+                report["refusals"].extend(f"{label} tree: {p}" for p in problems)
+            if not isinstance(served, dict) or not isinstance(served.get(label), dict):
+                owner_inputs_ok = False
+                report["refusals"].append(
+                    f"{label} tree: no composer evidence of which programs serve "
+                    "the composition modules"
+                )
+            elif served[label]["unknown_programs"]:
+                owner_inputs_ok = False
+                report["refusals"].append(
+                    f"{label} tree: the composer did not compose "
+                    f"{', '.join(served[label]['unknown_programs'])}, so the "
+                    "owners of composition modules are unknown"
+                )
     for unit in work:
         path = unit["path"]
         on_base, on_candidate = (
@@ -1807,6 +1933,15 @@ def check_companion_tests(
         if on_base is None and on_candidate is None:
             runs.append((unit, None))
             continue
+        if not owner_inputs_ok:
+            report["refusals"].append(f"{path}: its owners cannot be established")
+            continue
+        on_base = sorted(
+            set(on_base or []) | set(served["base"]["modules"].get(path, []))
+        )
+        on_candidate = sorted(
+            set(on_candidate or []) | set(served["candidate"]["modules"].get(path, []))
+        )
         if not on_base and not on_candidate:
             # Served by no program on either tree: recorded, not validated.
             unowned.append(path)

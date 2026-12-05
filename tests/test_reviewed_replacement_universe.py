@@ -2781,7 +2781,7 @@ outputs:
 """
 
 
-def test_r4_2_an_owner_the_resolver_cannot_find_is_listed_as_unowned(
+def test_r5_an_owner_only_the_composer_finds_is_tested_under_it(
     tools, real_engine, tmp_path
 ):
     # The reviewer's input: an implicit-scope program the pinned composer
@@ -2810,11 +2810,25 @@ def test_r4_2_an_owner_the_resolver_cannot_find_is_listed_as_unowned(
     report = universe.check_companion_tests(
         real_engine.root, b, c, report, composer=tools.composer
     )
-    # Owner decision 2026-12-05 (D1): no owner on either tree is recorded
-    # as unowned, not validated; the executor's resolver is not asked to run
-    # its companion.
-    assert not any(r.startswith("us/statutes/9/x.yaml") for r in report["refusals"])
-    assert report["unowned_composition_modules"] == ["us/statutes/9/x.yaml"]
+    # Review round 5: ownership comes from the pinned composer. It composes X
+    # into the implicit-scope program, so X is owned by that program and its
+    # companion runs under it, although the resolver finds no owner.
+    assert report["unowned_composition_modules"] == []
+    assert report["composition_owners"] == [
+        {
+            "path": "us/statutes/9/x.yaml",
+            "owners": ["programs/us/x-implicit/fy-2026.yaml"],
+        }
+    ]
+    # It ran: the validation engine refuses the composer's corpus-key import
+    # in this composed program on both trees (an identical composed-compile
+    # failure, accepted and listed under that owner by option C).
+    tests = _unit(report, "us/statutes/9/x.yaml")["tests"]
+    run = tests["programs/us/x-implicit/fy-2026.yaml"]["candidate"]
+    assert run["file_error_stage"] == "composed-compile", run
+    assert [item["owner"] for item in report["accepted_composed_compile_failures"]] == [
+        "programs/us/x-implicit/fy-2026.yaml"
+    ]
 
 
 def test_r4_2_a_composer_timeout_is_a_composition_stage_refusal(
@@ -3232,3 +3246,123 @@ def test_d1_different_owners_on_the_two_trees_refuse(tools, real_engine, tmp_pat
         r.startswith("us/statutes/9/s.yaml: its owning ProgramSpecs differ")
         for r in report["refusals"]
     ), report["refusals"]
+
+
+# --- Review round 5: owners from the composer; unreadable owner inputs ------------
+
+MERGE_KEY_PROGRAM = """\
+program: us/x
+period: '2026'
+outputs:
+  - p
+scope:
+  <<: {federal: []}
+  federal:
+    - statutes/9/x
+"""
+
+
+def test_r5_a_program_the_resolver_cannot_read_refuses(tools, real_engine, tmp_path):
+    # The reviewer's input: a merge key plus an explicit key in the scope.
+    # The static scan and the composer accept it; the resolver's loader does
+    # not, and must not turn that into "no owner".
+    files = _base_files(
+        **{
+            "us/statutes/1/q.yaml": Q_INPUT,
+            "us/statutes/1/bridge.yaml": BRIDGE_PQ,
+            "us/statutes/9/xp.yaml": X_PARAMETER,
+            "us/statutes/9/x.yaml": X_COMPOSITION,
+            "us/statutes/9/x.test.yaml": X_COMPOSITION_TEST,
+            "programs/us/x/fy-2026.yaml": MERGE_KEY_PROGRAM,
+        }
+    )
+    b, c = _trees(tmp_path, files, {PRIMARY: P_WITH_INPUT})
+    units = universe.enumerate_units(b)
+    assert universe.reference_issues(b, units) == []
+    report = _validate(tools, b, c, {"demo_rate"})
+    assert report["served_by"]["base"]["modules"]["us/statutes/9/x.yaml"] == [
+        "programs/us/x/fy-2026.yaml"
+    ]
+    report = universe.check_companion_tests(
+        real_engine.root, b, c, report, composer=tools.composer
+    )
+    assert any(
+        "programs/us/x/fy-2026.yaml: the owner resolver cannot read it" in r
+        for r in report["refusals"]
+    ), report["refusals"]
+    assert (
+        "us/statutes/9/x.yaml: its owners cannot be established" in report["refusals"]
+    )
+    assert report["unowned_composition_modules"] == []
+
+
+def test_r5_a_partial_resolver_owner_set_is_completed_by_the_composer(
+    tools, real_engine, tmp_path
+):
+    # Program "two" scopes X explicitly (the resolver finds it); the
+    # implicit-scope program reaches X only through the composer.
+    files = _base_files(
+        **{
+            "us/statutes/9/xp.yaml": X_PARAMETER,
+            "us/statutes/9/x.yaml": X_IMPLICIT,
+            "us/statutes/9/x.test.yaml": X_COMPOSITION_TEST.replace(
+                "us:statutes/1/bridge#input.income: 100", "{}"
+            ),
+            "programs/us/x-implicit/fy-2026.yaml": X_IMPLICIT_PROGRAM,
+            "programs/us/two/fy-2026.yaml": X_PROGRAM.replace("us/x", "us/two"),
+        }
+    )
+    b, c = _trees(tmp_path, files, {PRIMARY: RATE.format(value="0.25") + "# c\n"})
+    assert universe.composition_owners(
+        real_engine.root, b, "us/statutes/9/x.yaml", tools.composer
+    ) == ["programs/us/two/fy-2026.yaml"]
+    report = _validate(tools, b, c, set())
+    report = universe.check_companion_tests(
+        real_engine.root, b, c, report, composer=tools.composer
+    )
+    owners = ["programs/us/two/fy-2026.yaml", "programs/us/x-implicit/fy-2026.yaml"]
+    assert report["composition_owners"] == [
+        {"path": "us/statutes/9/x.yaml", "owners": owners}
+    ]
+    assert set(_unit(report, "us/statutes/9/x.yaml")["tests"]) == set(owners)
+
+
+def test_r5_served_modules_reads_the_composed_imports():
+    units = universe.Units(
+        modules=("us/statutes/9/x.yaml", "us-tn/statutes/1/tn.yaml"),
+        programs=("programs/a.yaml", "programs/b.yaml", "programs/c.yaml"),
+    )
+    results = {
+        # The composer's own corpus key for a producer it found itself.
+        "programs/a.yaml": universe.UnitResult(
+            True, None, "a" * 64, composed_imports=frozenset({"us:us/statutes/9/x"})
+        ),
+        "programs/b.yaml": universe.UnitResult(
+            False,
+            "compile: x",
+            None,
+            composed_imports=frozenset({"us-tn:statutes/1/tn", "us:statutes/9/x"}),
+        ),
+        "programs/c.yaml": universe.UnitResult(False, "compose: x", None),
+    }
+    served, unknown = universe.served_modules(results, units, "us")
+    assert served == {
+        "us-tn/statutes/1/tn.yaml": ["programs/b.yaml"],
+        "us/statutes/9/x.yaml": ["programs/a.yaml", "programs/b.yaml"],
+    }
+    assert unknown == ["programs/c.yaml"]
+
+
+def test_r5_without_composer_evidence_composition_owners_refuse(
+    tools, real_engine, tmp_path
+):
+    files = _d1_files("us:statutes/9/xp#p", "1")
+    b, c = _trees(tmp_path, files, {PRIMARY: RATE.format(value="0.25") + "# c\n"})
+    report = _validate(tools, b, c, set())
+    report.pop("served_by")
+    report = universe.check_companion_tests(
+        real_engine.root, b, c, report, composer=tools.composer
+    )
+    assert (
+        "us/statutes/9/s.yaml: its owners cannot be established" in report["refusals"]
+    )

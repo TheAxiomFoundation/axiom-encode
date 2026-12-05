@@ -303,14 +303,21 @@ target is the primary.
   (`accepted_composed_compile_failures`).
 
   **Owner decision 2026-12-05 (D1).** The lane finds a composition
-  module's owning ProgramSpecs on both trees with the pipeline's own owner
-  resolver. A module with several owners has its companion run under each
+  module's owning ProgramSpecs on both trees. Ownership comes from the
+  pinned composer: a program owns a module when its composed program (the
+  composer's dependency closure, written during the compile of every
+  program) imports it. The pipeline's resolver can add owners but never
+  remove one; an owner only the composer shows is added and tested. Any
+  ProgramSpec or module the resolver's loader cannot read refuses, and so
+  does a program the composer did not compose: a read failure or a missing
+  composition is never taken for an absent owner (review round 5). A module with several owners has its companion run under each
   owner, each composed by the pinned composer, and every owner must satisfy
   the rules above (an accepted identical composed-compile failure is listed
   per owner; a first compile on C needs every case to pass under that
   owner). The owners used are listed in the report and the receipt
-  (`composition_owners`). A module with no owner on either tree is accepted
-  and listed (`unowned_composition_modules`); an owner on one tree only, or
+  (`composition_owners`). A module that the composer imports into no
+  program and the resolver gives no owner, on either tree, is accepted and
+  listed (`unowned_composition_modules`); an owner on one tree only, or
   different owners on the two trees, refuses.
 
   **Limit of unowned modules, in plain words.** An unowned composition
