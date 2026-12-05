@@ -47,7 +47,9 @@ Selection:
    ``agrees``, text available) in the same seeded order, at most
    ``--per-jurisdiction-cap`` per jurisdiction. This is also the replacement
    rule: a candidate that does not agree is skipped and the next eligible one
-   in seeded order takes its place, so the suite stays reproducible.
+   in seeded order takes its place, so the suite stays reproducible. A
+   citation already drawn into the sample is skipped too: every citation is
+   in the suite once.
 
 Outputs: the manifest (eval-suite schema; tags and strata in comments, since
 the manifest loader accepts no extra keys), the hold-out list (one citation
@@ -166,6 +168,46 @@ def pick(
     return chosen
 
 
+def draw_sample(
+    by_stratum: dict[tuple, list[dict]],
+    allocation: dict[tuple, int],
+    units: list[dict],
+    size: int,
+    *,
+    seed: int,
+    per_document_cap: int,
+    taken: set[str],
+) -> list[dict]:
+    """Allocated units per stratum, then fill any shortfall from all units.
+
+    A stratum can fall short (document cap, small stratum); the rest comes
+    from all units in the same seeded order under the same document cap.
+    ``taken`` collects every drawn citation.
+    """
+    used: Counter[str] = Counter()
+    sample: list[dict] = []
+    for stratum in sorted(by_stratum):
+        sample += pick(
+            by_stratum[stratum],
+            allocation[stratum],
+            seed=seed,
+            group_of=lambda u: u["document"],
+            cap=per_document_cap,
+            used=used,
+            taken=taken,
+        )
+    sample += pick(
+        units,
+        size - len(sample),
+        seed=seed,
+        group_of=lambda u: u["document"],
+        cap=per_document_cap,
+        used=used,
+        taken=taken,
+    )
+    return sample
+
+
 def case_name(citation: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", citation.lower()).strip("_")
 
@@ -255,28 +297,14 @@ def main(argv: list[str] | None = None) -> int:
         args.sample_size,
         floor_min_size=args.floor_min_size,
     )
-    sample: list[dict] = []
-    used_documents: Counter[str] = Counter()
     taken: set[str] = set()
-    for stratum in sorted(by_stratum):
-        sample += pick(
-            by_stratum[stratum],
-            allocation[stratum],
-            seed=args.seed,
-            group_of=lambda u: u["document"],
-            cap=args.per_document_cap,
-            used=used_documents,
-            taken=taken,
-        )
-    # A stratum can fall short (document cap, small stratum): fill the rest
-    # from all units in the same seeded order, under the same cap.
-    sample += pick(
+    sample = draw_sample(
+        by_stratum,
+        allocation,
         units,
-        args.sample_size - len(sample),
+        args.sample_size,
         seed=args.seed,
-        group_of=lambda u: u["document"],
-        cap=args.per_document_cap,
-        used=used_documents,
+        per_document_cap=args.per_document_cap,
         taken=taken,
     )
 
@@ -291,6 +319,8 @@ def main(argv: list[str] | None = None) -> int:
         seed=args.seed,
         group_of=lambda t: t["citation"].split("/", 1)[0],
         cap=args.per_jurisdiction_cap,
+        # Shared with the sample: a citation is in the suite at most once.
+        taken=taken,
     )
     for item in truth:
         tags = compute_tags(item["citation"], texts[item["citation"]])

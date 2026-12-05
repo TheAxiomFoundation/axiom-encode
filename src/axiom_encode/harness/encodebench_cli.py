@@ -27,6 +27,7 @@ from axiom_encode.harness.encodebench_facts import (
     eval_suite_facts,
     join_oracle_classes,
     join_record_review,
+    load_admitted_eval_suites,
     queue_fact,
     read_queue_records,
 )
@@ -40,7 +41,7 @@ from axiom_encode.harness.encodebench_report import (
     stage_shares,
 )
 from axiom_encode.harness.encodebench_tags import UnitTags, compute_tags
-from axiom_encode.harness.eval_board import EvalBoardError, load_eval_suite_results
+from axiom_encode.harness.eval_board import EvalBoardError
 
 
 def load_corpus_texts(provisions_dir: Path, wanted: Iterable[str]) -> dict[str, str]:
@@ -109,9 +110,9 @@ def _tagger(
 
 def cmd_facts(args: argparse.Namespace) -> int:
     records = read_queue_records(args.queue_results or [])
-    payloads = []
-    for raw in args.eval_suite or []:
-        payloads.append((str(raw), load_eval_suite_results(Path(raw))))
+    payloads = load_admitted_eval_suites(
+        args.eval_suite or [], allow_partial=args.allow_partial
+    )
     wanted = {str(r.get("citation")) for r in records}
     for _source, payload in payloads:
         wanted.update(str(r.get("citation")) for r in payload.get("results") or [])
@@ -203,7 +204,10 @@ def cmd_report(args: argparse.Namespace) -> int:
 
 def cmd_encoder_track(args: argparse.Namespace) -> int:
     result = fold_encoder_track(
-        args.baseline, args.treatment, allow_partial=args.allow_partial
+        args.baseline,
+        args.treatment,
+        allow_partial=args.allow_partial,
+        runner=args.runner,
     )
     if args.json_out:
         Path(args.json_out).write_text(
@@ -241,6 +245,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--record-review", type=Path, help="JSON [{unit, run, attempt?, verdict}]"
     )
     facts.add_argument("--oracle-classes", type=Path, help="JSON {unit: oracle class}")
+    facts.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="admit incomplete eval-suite runs (as eval-board --allow-partial)",
+    )
     facts.add_argument("--out", type=Path, required=True)
     facts.set_defaults(func=cmd_facts)
 
@@ -262,6 +271,9 @@ def build_parser() -> argparse.ArgumentParser:
     track.add_argument("--baseline", nargs="+", type=Path, required=True)
     track.add_argument("--treatment", nargs="+", type=Path, required=True)
     track.add_argument("--allow-partial", action="store_true")
+    track.add_argument(
+        "--runner", help="runner to compare when the suite declares several"
+    )
     track.add_argument("--json-out", type=Path)
     track.add_argument("--markdown-out", type=Path)
     track.set_defaults(func=cmd_encoder_track)

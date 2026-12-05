@@ -343,7 +343,10 @@ def test_eval_suite_facts_read_metrics(tmp_path):
     assert rows[0]["stage_stating_text"] == "no_findings"
     assert rows[1]["stage_values"] == "fail" and rows[1]["stage_tests"] == "fail"
     assert rows[1]["first_failed_stage"] == "values"
-    assert rows[2]["stage_infra"] == "fail"
+    # A timeout is an encoder failure at generation, not infra (review P1-3).
+    assert rows[2]["stage_infra"] == "pass"
+    assert rows[2]["stage_generation"] == "fail"
+    assert rows[2]["first_failed_stage"] == "generation"
     assert rows[0]["encoder_version"] == "0.2.1303"
     assert rows[0]["corpus_ref"]
 
@@ -511,9 +514,11 @@ def test_encoder_track_pairs_cases(tmp_path):
         0,
         1,
     )
+    assert data["units"] == 3
     assert data["difference"] == pytest.approx(1 / 3)
     assert data["mcnemar_valid"] is True
-    assert data["case_sign_test"]["p"] is None
+    assert data["interval_method"].startswith("Newcombe")
+    assert data["unit_sign_test"]["wins"] == 1
     assert "fixed" in render_encoder_track_markdown(result)
 
 
@@ -555,10 +560,11 @@ def test_encoder_track_with_reps_adds_case_sign_test(tmp_path):
         for i in range(2)
     ]
     data = fold_encoder_track(base, treat).to_json()
-    assert data["reps"] == 2 and data["pairs"] == 6
+    assert data["reps"] == 2 and data["pairs"] == 6 and data["units"] == 3
     assert data["mcnemar_valid"] is False
-    assert data["case_sign_test"]["wins"] == 2 and data["case_sign_test"]["ties"] == 1
-    assert data["case_sign_test"]["p"] is not None
+    assert data["interval_method"].startswith("unit-level cluster bootstrap")
+    assert data["unit_sign_test"]["wins"] == 2 and data["unit_sign_test"]["ties"] == 1
+    assert data["unit_sign_test"]["p"] == pytest.approx(0.5)
     with pytest.raises(EncoderTrackError, match="repetition counts"):
         fold_encoder_track(base, treat[:1])
 
@@ -679,7 +685,7 @@ def test_selector_allocation_and_order_are_deterministic():
 # -- review fixes --------------------------------------------------------------
 
 
-def test_encoder_track_leaves_out_missing_and_infra_cells(tmp_path):
+def test_encoder_track_unpairs_missing_cells_and_scores_timeouts(tmp_path):
     base = _arm(
         tmp_path,
         "a.json",
@@ -689,9 +695,10 @@ def test_encoder_track_leaves_out_missing_and_infra_cells(tmp_path):
     )
     treat = _arm(tmp_path, "b.json", [True, True, True], encoder_commit="9" * 40)
     data = fold_encoder_track([base], [treat], allow_partial=True).to_json()
-    assert data["pairs"] == 1 and data["fixed"] == 1
-    assert len(data["unpaired"]) == 1 and "case #1" in data["unpaired"][0]
-    assert len(data["excluded_infra"]) == 1 and "timeout" in data["excluded_infra"][0]
+    assert data["pairs"] == 2 and data["fixed"] == 2
+    assert len(data["unpaired"]) == 1
+    assert data["no_artifact_cells"] == {"baseline": 1, "treatment": 0}
+    assert data["conditional_on_artifact"]["pairs"] == 1
 
 
 def test_encoder_track_refuses_a_repeated_input(tmp_path):
@@ -812,3 +819,189 @@ def test_obligation_tags_are_optional(monkeypatch):
     assert (tags.pair_obligations, tags.formula_branches) == (3, 0)
     assert tags.pair_obligation_tier == "2+" and tags.has_formula_branch == "no"
     assert compute_tags("us/statute/1/2", None).pair_obligation_tier == UNKNOWN
+
+
+# -- review round 2 (Codex) regressions ----------------------------------------
+
+
+def test_p1_1_duplicate_canonical_units_are_refused(tmp_path):
+    duplicate = copy.deepcopy(CASE_IDENTITIES)
+    duplicate[1]["corpus_citation_path"] = duplicate[0]["corpus_citation_path"]
+
+    def build(name, commit, passes):
+        results = []
+        for case, ok in zip(duplicate, passes):
+            metrics = _metrics() if ok else _metrics(ungrounded=1, covered=9)
+            results.append(_result("terra", case, metrics=metrics))
+        payload = _with_run_id(
+            name,
+            lambda: _payload(
+                [("terra", "codex", "gpt-5.6-terra")],
+                results,
+                case_identities=duplicate,
+                execution_identity=_execution_identity(encoder_commit=commit),
+            ),
+        )
+        return _write_payload(tmp_path, name, payload)
+
+    base = build("a.json", "1" * 40, [False, False, False])
+    treat = build("b.json", "9" * 40, [True, True, True])
+    with pytest.raises(EncoderTrackError, match="same unit"):
+        fold_encoder_track([base], [treat])
+
+
+def test_p1_1_several_runners_need_one_named_runner(tmp_path):
+    def build(name, commit, ok):
+        results = []
+        for runner, model in (("terra", "gpt-5.6-terra"), ("sol", "gpt-5.6-sol")):
+            for case in CASE_IDENTITIES:
+                metrics = _metrics() if ok else _metrics(ungrounded=1, covered=9)
+                results.append(_result(runner, case, model=model, metrics=metrics))
+        payload = _with_run_id(
+            name,
+            lambda: _payload(
+                [("terra", "codex", "gpt-5.6-terra"), ("sol", "codex", "gpt-5.6-sol")],
+                results,
+                execution_identity=_execution_identity(encoder_commit=commit),
+            ),
+        )
+        return _write_payload(tmp_path, name, payload)
+
+    base = build("a.json", "1" * 40, False)
+    treat = build("b.json", "9" * 40, True)
+    with pytest.raises(EncoderTrackError, match="name one with runner"):
+        fold_encoder_track([base], [treat])
+    data = fold_encoder_track([base], [treat], runner="sol").to_json()
+    assert data["runner"]["name"] == "sol" and data["units"] == 3 and data["pairs"] == 3
+
+
+def test_p1_2_reps_do_not_narrow_the_interval(tmp_path):
+    single_base = _arm(
+        tmp_path, "s-a.json", [False, True, True], encoder_commit="1" * 40
+    )
+    single_treat = _arm(
+        tmp_path, "s-b.json", [True, True, True], encoder_commit="9" * 40
+    )
+    one = fold_encoder_track([single_base], [single_treat]).to_json()
+    base = [
+        _arm(tmp_path, f"a{i}.json", [False, True, True], encoder_commit="1" * 40)
+        for i in range(4)
+    ]
+    treat = [
+        _arm(tmp_path, f"b{i}.json", [True, True, True], encoder_commit="9" * 40)
+        for i in range(4)
+    ]
+    many = fold_encoder_track(base, treat).to_json()
+    # One fixed unit stays one fixed unit: the clustered interval still
+    # reaches zero, and the unit sign test is not significant.
+    assert many["difference_ci95"][0] <= 0.0
+    assert many["unit_sign_test"]["p"] == 1.0
+    assert many["difference"] == pytest.approx(one["difference"])
+
+
+def test_p1_3_timeouts_count_as_failures_in_the_headline(tmp_path):
+    base = _arm(tmp_path, "a.json", [True, True, False], encoder_commit="1" * 40)
+    treat = _arm(
+        tmp_path, "b.json", ["timeout", "timeout", True], encoder_commit="9" * 40
+    )
+    data = fold_encoder_track([base], [treat]).to_json()
+    assert data["baseline_pass_rate"] == pytest.approx(2 / 3)
+    assert data["treatment_pass_rate"] == pytest.approx(1 / 3)
+    assert data["difference"] == pytest.approx(-1 / 3)
+    assert data["broken"] == 2 and data["fixed"] == 1
+    assert data["conditional_on_artifact"]["pairs"] == 1
+
+
+def test_p2_4_fact_ingestion_uses_the_full_board_admission(tmp_path):
+    from axiom_encode.harness.encodebench_facts import load_admitted_eval_suites
+    from axiom_encode.harness.eval_board import EvalBoardError
+
+    good = _arm(tmp_path, "a.json", [True, True, True], encoder_commit="1" * 40)
+    payload = json.loads(Path(good).read_text())
+    payload["results"] = [payload["results"][0]] * 20
+    payload["coverage"]["actual_result_count"] = 20
+    bad = tmp_path / "dup.json"
+    bad.write_text(json.dumps(payload))
+    with pytest.raises(EvalBoardError):
+        load_admitted_eval_suites([bad])
+    with pytest.raises(EvalBoardError, match="repeats"):
+        load_admitted_eval_suites([good, good])
+    assert len(load_admitted_eval_suites([good])) == 1
+
+
+def test_p2_4_repeated_queue_attempts_are_refused(tmp_path):
+    from axiom_encode.harness.encodebench_facts import read_queue_records
+
+    queue = tmp_path / "results.jsonl"
+    queue.write_text(json.dumps(_queue_record()) + "\n")
+    with pytest.raises(ValueError, match="twice"):
+        read_queue_records([queue, queue])
+
+
+def test_p2_5_compile_failure_keeps_recorded_ci_findings(tmp_path):
+    metrics = _metrics()
+    metrics.update(
+        compile_pass=False,
+        compile_issues=["compile failed"],
+        ci_pass=False,
+        ci_issues=["[complete-source-unit:tests] No test suite"],
+    )
+    path = _arm(tmp_path, "a.json", [True, True, True], encoder_commit="1" * 40)
+    payload = load_eval_suite_results(path)
+    payload["results"][0]["metrics"] = metrics
+    rows = eval_suite_facts(
+        payload, lambda citation, _r: compute_tags(citation, None), run="x"
+    )
+    assert rows[0]["stage_compile"] == "fail"
+    assert rows[0]["stage_tests"] == "fail"
+    assert rows[0]["stage_values"] == "not_reached"
+
+
+def test_p2_6_explicit_queue_compile_no_is_a_compile_failure():
+    record = _queue_record(compile="no", validation_failure_counts={})
+    row = queue_fact(record, _tags(record))
+    assert row["stage_compile"] == "fail"
+    assert row["stage_structure"] == "not_reached"
+    assert row["first_failed_stage"] == "compile"
+
+
+def test_p2_7_selector_puts_a_citation_in_the_suite_once():
+    selector = _load_selector()
+    taken = set()
+    unit = {"citation": "us/statute/26/21", "document": "us/statute/26"}
+    sample = selector.draw_sample(
+        {("s",): [unit]},
+        {("s",): 1},
+        [unit],
+        1,
+        seed=1,
+        per_document_cap=2,
+        taken=taken,
+    )
+    truth = selector.pick(
+        [{"citation": "us/statute/26/21"}],
+        1,
+        seed=1,
+        group_of=lambda t: "us",
+        cap=4,
+        taken=taken,
+    )
+    assert len(sample) == 1 and truth == []
+
+
+def test_selector_fills_a_stratum_shortfall():
+    selector = _load_selector()
+    capped = [{"citation": f"a/{i}", "document": "one-doc"} for i in range(5)]
+    other = [{"citation": f"b/{i}", "document": f"doc-{i}"} for i in range(5)]
+    taken = set()
+    sample = selector.draw_sample(
+        {("a",): capped, ("b",): other},
+        {("a",): 4, ("b",): 1},
+        capped + other,
+        5,
+        seed=3,
+        per_document_cap=2,
+        taken=taken,
+    )
+    assert len(sample) == 5
+    assert sum(1 for u in sample if u["document"] == "one-doc") == 2

@@ -21,7 +21,9 @@ One row per (unit, encoder version, runner, attempt), JSON lines, schema
   version and commit, runner, backend, model, corpus ref;
 - tags (`tag_*`, below);
 - one column per stage (`stage_*`): `pass`, `fail`, `not_reached`,
-  `not_measured`; report-only stages use `findings` / `no_findings`;
+  `not_measured`; report-only stages use `findings` / `no_findings`. A
+  recorded finding always fails its stage, also after a compile failure; an
+  explicit queue `compile: no` is a compile failure;
 - `first_failed_stage`, `outcome`, `gate_pass`, `failed_keys`,
   `unmapped_keys`;
 - verdicts: `reviewer`, `record_review` (joined per attempt),
@@ -45,7 +47,7 @@ source text.
 ## Stages
 
 `src/axiom_encode/data/encodebench_check_stages.json` places every declared
-check id in exactly one stage. Pipeline order: `infra`, `source_bound`,
+check id in exactly one stage. Pipeline order: `infra`, `generation` (an artifact was produced), `source_bound`,
 `compile`, `structure`, `values`, `proof`, `tests`, then the report-only
 `stating_text` (#2410) and `importer_interface` (#2432), then the advisory
 `reviewer`, `record_review` and `oracle`. Checks that never run in an encode
@@ -95,16 +97,35 @@ python -m axiom_encode.harness.encodebench_cli encoder-track \
 ```
 
 Each input is first folded alone by `fold_eval_board`, so all board checks
-apply. The arms must then have the same suite name, case identities, corpus
-release, runners (name, backend, model) and execution identity apart from
-`axiom_encode`; the encoder identity must differ between the arms and be the
-same inside each arm. Rep `i` of A pairs with rep `i` of B. The output gives
-both pass / fixed / broken / both fail, the pass-rate difference with a
-Newcombe paired 95% interval, and an exact McNemar p. With more than one rep
-the pairs are clustered by case: the McNemar p is then anti-conservative and
-the per-case sign test is the valid check. Follow the local A/B process
-(design file first, three or more reps, paired arms started together, an
-accuracy audit of every pass that only one arm has).
+apply; a repeated input or eval-suite run is refused. The arms must then have
+the same suite name, case identities, corpus release, runners (name, backend,
+model) and execution identity apart from `axiom_encode`; the encoder identity
+must differ between the arms and be the same inside each arm. A suite that
+lists one canonical unit (corpus citation path) twice is refused. A suite
+with several runners needs `--runner`: one comparison per runner, never
+pooled across runners.
+
+Statistics are per unit. Rep `i` of A pairs with rep `i` of B.
+
+- **Headline:** every paired cell counts. A timeout or an encode error
+  (which includes "no artifact produced") is a failure: the eval output does
+  not separate infrastructure failures from encoder failures, so dropping
+  them could turn a regression into a gain. A second count, conditional on
+  both arms producing an artifact, is labelled and is not the headline.
+- **One rep:** both pass / fixed / broken / both fail, the difference with a
+  Newcombe paired 95% interval, and an exact McNemar p.
+- **More than one rep:** a unit's reps are clustered. McNemar is printed but
+  marked not valid; the interval is a seeded unit-level cluster bootstrap of
+  the mean per-unit difference; the unit sign test is the test to read.
+
+The fact table uses the same rule: an eval-suite timeout or no-artifact
+result fails the `generation` stage and counts in the gate-pass rate. Only
+the queue's own infra outcomes (infra error, rate limit, interrupted,
+unknown) are left out as infra.
+
+Follow the local A/B process (design file first, three or more reps, paired
+arms started together, an accuracy audit of every pass that only one arm
+has).
 
 ## Truth sources
 

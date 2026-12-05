@@ -2,6 +2,7 @@
   "schema": "axiom-encode/encodebench-check-stages/v1",
   "stages": [
     "infra",
+    "generation",
     "source_bound",
     "compile",
     "structure",

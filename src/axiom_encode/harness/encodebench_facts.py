@@ -36,7 +36,13 @@ from axiom_encode.harness.encodebench_stages import (
     stages,
 )
 from axiom_encode.harness.encodebench_tags import UNKNOWN, UnitTags
-from axiom_encode.harness.eval_board import result_gate_pass
+from axiom_encode.harness.eval_board import (
+    EvalBoardError,
+    fold_eval_board,
+    load_eval_suite_results,
+    resolve_board_input_path,
+    result_gate_pass,
+)
 
 FACT_SCHEMA = "axiom-encode/encodebench-fact/v1"
 QUEUE_ATTEMPT_SCHEMA = "axiom-encode-bulk/attempt/v1"
@@ -45,6 +51,7 @@ QUEUE_ATTEMPT_SCHEMA = "axiom-encode-bulk/attempt/v1"
 #: verdicts. ``first_failed_stage`` is the first of these with ``fail``.
 BLOCKING_STAGE_ORDER = (
     "infra",
+    "generation",
     "source_bound",
     "compile",
     "structure",
@@ -87,17 +94,23 @@ def _apply_validation_stages(
     compile_ran: bool,
     validation_ran: bool,
 ) -> None:
-    """Fill the validator stages from the set of stages with a finding."""
+    """Fill the validator stages from the set of stages with a finding.
+
+    A recorded finding always marks its stage ``fail``, also after a compile
+    failure (CI runs after compile whatever its result). A stage with no
+    finding is ``pass`` when the compile ran and ``not_reached`` otherwise.
+    """
     report_only = report_only_stages()
     if not validation_ran:
         return
+    row["stage_generation"] = "pass"
     row["stage_source_bound"] = "fail" if "source_bound" in failed_stages else "pass"
     row["stage_compile"] = "fail" if "compile" in failed_stages else "pass"
     for name in ("structure", "values", "proof", "tests", "oracle_contract"):
-        if not compile_ran:
-            row[f"stage_{name}"] = "not_reached"
+        if name in failed_stages:
+            row[f"stage_{name}"] = "fail"
         else:
-            row[f"stage_{name}"] = "fail" if name in failed_stages else "pass"
+            row[f"stage_{name}"] = "pass" if compile_ran else "not_reached"
     for name in report_only:
         if name in failed_stages:
             row[f"stage_{name}"] = "findings"
@@ -162,8 +175,14 @@ def queue_fact(record: Mapping[str, Any], tags: UnitTags) -> dict[str, Any]:
             row["stage_source_bound"] = "fail"
         else:
             validation_ran = status in {"standalone_validated", "standalone_failed"}
-            compile_ran = record.get("compile") == "yes" or (
-                validation_ran and "compile" not in failed_stages
+            # An explicit compile result wins over inference from findings.
+            recorded_compile = record.get("compile")
+            if recorded_compile == "no":
+                failed_stages.add("compile")
+            compile_ran = recorded_compile == "yes" or (
+                recorded_compile is None
+                and validation_ran
+                and "compile" not in failed_stages
             )
             _apply_validation_stages(
                 row,
@@ -240,17 +259,27 @@ def eval_suite_facts(
                 else None
             ),
         }
-        if result.get("timed_out") is True or result.get("failure_kind") in {
-            "timeout",
-            "error",
-        }:
-            row["stage_infra"] = "fail"
-            row["outcome"] = "infra"
-            for name in BLOCKING_STAGE_ORDER[1:]:
+        # The eval output does not separate infrastructure failures from an
+        # encoder that produced no artifact, so a timeout or an encode error
+        # is an encoder failure at the generation stage, never infra.
+        row["stage_infra"] = "pass"
+        no_artifact = (
+            result.get("timed_out") is True
+            or result.get("failure_kind") in {"timeout", "error"}
+            or metrics is None
+        )
+        if no_artifact:
+            row["stage_generation"] = "fail"
+            row["outcome"] = (
+                "timeout"
+                if result.get("timed_out") is True
+                or result.get("failure_kind") == "timeout"
+                else "no_artifact"
+            )
+            for name in BLOCKING_STAGE_ORDER[2:]:
                 row[f"stage_{name}"] = "not_reached"
-        else:
-            row["stage_infra"] = "pass"
-        if metrics is not None and row["stage_infra"] == "pass":
+        if not no_artifact:
+            assert metrics is not None
             failed_stages: set[str] = set()
             messages = [("compile", m) for m in metrics.get("compile_issues") or []]
             messages += [("ci", m) for m in metrics.get("ci_issues") or []]
@@ -299,16 +328,47 @@ def eval_suite_facts(
                 row["stage_oracle"] = "pass" if oracle is True else "fail"
             row["gate_pass"] = result_gate_pass(dict(result))
             row["outcome"] = "gate_pass" if row["gate_pass"] else "refused"
-        elif row["stage_infra"] == "pass":
-            row["outcome"] = "no_artifact"
         row["first_failed_stage"] = _first_failed(row)
         rows.append(row)
     return rows
 
 
+def load_admitted_eval_suites(
+    paths: Iterable[Path], *, allow_partial: bool = False
+) -> list[tuple[str, dict[str, Any]]]:
+    """Eval-suite payloads that pass the full eval-board admission.
+
+    Each input is folded alone by ``fold_eval_board`` first (schemas,
+    evidence and row digests, runner and case bindings, coverage claim,
+    duplicate results), so the fact table never counts a row the board would
+    refuse. A repeated input file or a repeated eval-suite run is refused.
+    """
+    admitted: list[tuple[str, dict[str, Any]]] = []
+    seen_sources: set[str] = set()
+    seen_runs: set[str] = set()
+    for raw in paths:
+        resolved = resolve_board_input_path(Path(raw))
+        fold_eval_board([resolved], allow_partial=allow_partial)
+        payload = load_eval_suite_results(resolved)
+        run_key = json.dumps(payload["evidence"].get("run"), sort_keys=True)
+        if str(resolved) in seen_sources or run_key in seen_runs:
+            raise EvalBoardError(
+                f"{resolved} repeats an input or an eval-suite run already given"
+            )
+        seen_sources.add(str(resolved))
+        seen_runs.add(run_key)
+        admitted.append((str(resolved), payload))
+    return admitted
+
+
 def read_queue_records(paths: Iterable[Path]) -> list[dict[str, Any]]:
-    """All attempt records of the given ``results.jsonl`` files."""
+    """All attempt records of the given ``results.jsonl`` files.
+
+    A record repeated across inputs (same run, unit and attempt) is refused:
+    it would count one attempt twice.
+    """
     records: list[dict[str, Any]] = []
+    seen: set[tuple[Any, Any, Any]] = set()
     for path in paths:
         with Path(path).open(encoding="utf-8") as handle:
             for line in handle:
@@ -317,6 +377,16 @@ def read_queue_records(paths: Iterable[Path]) -> list[dict[str, Any]]:
                     continue
                 record = json.loads(line)
                 if record.get("schema") == QUEUE_ATTEMPT_SCHEMA:
+                    key = (
+                        record.get("run_name"),
+                        record.get("citation"),
+                        record.get("attempt"),
+                    )
+                    if key in seen:
+                        raise ValueError(
+                            f"Queue attempt {key} appears twice in the inputs"
+                        )
+                    seen.add(key)
                     records.append(record)
     return records
 
