@@ -109,9 +109,17 @@ def test_conditions_are_listed_with_citation_effect_and_excerpt():
     # The contract: same period, one input differs, both sides asserted.
     text = _normalized(checklist)
     assert "the same period in both cases" in text
-    assert "with exactly one value different" in text
+    assert "with exactly one input value different" in text
     assert "both cases assert the principal output" in text
     assert "applicability condition" in text
+    # What the witness logic also needs: a direct selector, named after the
+    # condition, on a rule that cites the paragraph.
+    assert "direct local input of this module that the formula" in text
+    assert "let `true` mean the condition as the source states it" in text
+    assert "cites the paragraph of the condition in `source:`" in text
+    assert "the same `output:` keys" in text
+    # The cases come on top of the default case count of the test rules.
+    assert "in addition to the default number of cases" in text
     # No computation in this source, so no computation section.
     assert "Source computations that need a case" not in checklist
 
@@ -133,7 +141,11 @@ def test_computations_are_listed_with_their_source_span():
 
 
 def test_the_rows_are_the_readers_of_the_check():
-    """Same functions, same arguments as `analyze_complete_source_unit`."""
+    """The list is the output of the functions that the check calls.
+
+    This pins which readers the list uses. That the check asks for nothing
+    outside the list is pinned on real findings by the fixture tests below.
+    """
     obligations = source_test_obligations(CONDITION_SOURCE, REGULATION)
     text = CONDITION_SOURCE.strip()
     branches = sc.recognize_source_structure(text, corpus_citation_path=REGULATION)
@@ -337,3 +349,88 @@ def test_the_prompt_has_no_checklist_without_obligations(
     prompt = _prompt(tmp_path, source, citation, complete=complete)
 
     assert "TEST OBLIGATION CHECKLIST" not in prompt
+
+
+def test_offsets_are_those_of_the_stripped_source_as_in_the_findings():
+    padded = "\n\n   " + FORMULA_SOURCE
+    plain = source_test_obligations(FORMULA_SOURCE, STATUTE).formula_branches[0]
+    shifted = source_test_obligations(padded, STATUTE).formula_branches[0]
+
+    assert (shifted.start, shifted.end) == (plain.start, plain.end)
+    assert "after outer white space is removed" in _normalized(
+        _checklist(padded, STATUTE)
+    )
+
+
+def test_a_backtick_in_the_source_does_not_close_the_excerpt():
+    source = (
+        "(a) A household is eligible for the `example` benefit if its income "
+        "does not exceed the limit.\n"
+    )
+    row = next(
+        line
+        for line in _checklist(source, REGULATION).splitlines()
+        if line.startswith("  - P1 ")
+    )
+
+    excerpt = row.split("]: `", 1)[1]
+    assert excerpt.endswith("`")
+    body = excerpt[:-1]
+    assert "\\`example\\`" in body
+    assert "`" not in body.replace("\\`", "")
+
+
+def test_a_retry_prompt_holds_the_same_block_once(tmp_path):
+    """The block depends on the source only, so retries keep the prefix."""
+    first = _prompt(tmp_path, CONDITION_SOURCE, REGULATION)
+    block = _checklist(CONDITION_SOURCE, REGULATION)
+    candidate = evals.ValidationRetryCandidate(
+        rulespec="format: rulespec/v1\nrules: []\n",
+        tests="[]\n",
+    )
+    retry = evals._build_rulespec_eval_prompt(
+        citation=REGULATION,
+        mode="cold",
+        workspace=EvalWorkspace(
+            root=tmp_path,
+            source_text_file=tmp_path / "source.txt",
+            manifest_file=tmp_path / "context-manifest.json",
+            source_metadata={
+                "source_attestation": {
+                    "requested_corpus_citation_path": REGULATION,
+                    "resolved_text_sha256": hashlib.sha256(
+                        CONDITION_SOURCE.encode("utf-8")
+                    ).hexdigest(),
+                }
+            },
+        ),
+        context_files=[],
+        target_file_name="999.yaml",
+        target_ref_prefix=None,
+        include_tests=True,
+        runner_backend="codex",
+        policyengine_rule_hint=None,
+        require_complete_source_unit=True,
+        validation_retry_feedback=["[complete-source-unit:tests] example finding"],
+        validation_retry_candidate=candidate,
+    )
+
+    assert first.count(block) == 1
+    assert retry.count(block) == 1
+    assert retry[: retry.index(block)] == first[: first.index(block)]
+
+
+@pytest.mark.parametrize(
+    "run_id",
+    ["35863402410", "36072201077"],
+)
+def test_a_parameter_only_candidate_has_rows_but_no_tests_finding(run_id):
+    """Documented: the check runs only with a principal derived rule."""
+    snapshot = json.loads((FIXTURES / "snapshot.json").read_text(encoding="utf-8"))
+    case = snapshot["cases"][run_id]
+
+    assert _fixture_obligations(run_id, case["citation"]).pair_conditions
+    assert not any(
+        "require paired positive/blocking cases" in finding
+        for finding in case["findings"]
+    )

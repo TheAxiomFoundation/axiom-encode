@@ -1,6 +1,6 @@
 # Test obligation checklist
 
-In complete-source mode, the first encoder prompt lists the companion cases
+In complete-source mode, the encoder prompt lists the companion cases
 that the tests check will look for in this source unit. The list comes from
 the functions that the check calls, so the encoder writes its tests against
 the list that grades them.
@@ -16,9 +16,14 @@ Code: `src/axiom_encode/harness/test_obligations.py`. Tests:
 | Source computations that need a case | `complete-source-unit:tests/formula-branch-unwitnessed` | The branch citation, the character span in the source text and the source excerpt of one computation. |
 
 Each section states its contract in a few lines: for a condition, two cases
-of the same period that differ in exactly the controlling input and assert
+of the same period that differ in exactly the controlling input (a direct
+local input that the formula of the asserted output branches on) and assert
 the affected principal output; for a computation, one case that selects it
 and asserts a value that depends on it.
+
+The block depends on the source text only. It is the same in the first
+prompt and in each validation-retry or tests-only repair prompt of a unit,
+so the stable prefix of the prompt does not change between attempts.
 
 The checklist is after the source text, beside the subparagraph coverage
 checklist. A unit with no row gets no text. Outside complete-source mode
@@ -31,8 +36,13 @@ jurisdiction keeps its prompt until it is measured too.
 
 - It changes no check and no verdict. It is prompt text only.
 - It is not a clearance. The check runs on the candidate as before.
-- The check can ask for less than the list: a branch that the candidate
-  precisely defers needs no case.
+- The check can ask for less than the list:
+  - a branch that the candidate precisely defers needs no case;
+  - the tests check runs only for a module with a principal derived rule,
+    so a module of parameters only gets no demand;
+  - for a source with bound execution evidence (Schedule N, T1170), some
+    listed rows are graded by the evidence check of that form
+    (`schedule-n-evidence`, `t1170-evidence`), not by the two checks above.
 - The check asks for more in one known case: a printed form with its own
   bound evidence reader (the child credit form, the retirement income
   transfer schedule, the student loan schedule). Those obligations come from
@@ -41,6 +51,8 @@ jurisdiction keeps its prompt until it is measured too.
   that holds the word "Exception"). The check refuses on the same row; the
   list makes the row visible.
 - At most 40 rows of each kind are printed. The header gives the full count.
+- The character positions are offsets into the source text after outer
+  white space is removed, as in the findings of the check.
 
 ## Why
 

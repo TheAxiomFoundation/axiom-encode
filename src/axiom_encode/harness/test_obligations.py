@@ -6,21 +6,30 @@ text: a condition that needs a pair of cases
 needs a case that reaches it
 (`complete-source-unit:tests/formula-branch-unwitnessed`). The check finds
 both from the source text. This module calls the same readers, with no
-candidate, and renders their result as a checklist for the first prompt, so
-the encoder writes its tests against the list that grades them.
+candidate, and renders their result as a checklist beside the source text,
+so the encoder writes its tests against the list that grades them. The block
+depends on the source only, so it is the same in the first prompt and in
+each retry prompt of a unit.
 
 The list is generation guidance. It is not a validation result, and it
-changes no check, no scope and no verdict. The check can ask for less than
-the list: it drops an obligation that a candidate defers or covers in
-another accepted way. It asks for more in one known case: a printed form
-with its own bound evidence reader (the child credit form, the retirement
-income transfer schedule, the student loan schedule) gets its obligations
-from the form structure, and the list does not hold those.
+changes no check, no scope and no verdict.
+
+The check can ask for less than the list. It drops an obligation that a
+candidate defers or covers in another accepted way. It runs only for a
+module with a principal derived rule. For a source with bound execution
+evidence (Schedule N, T1170) it grades some listed rows with the evidence
+check of that form, not with the two checks named above.
+
+The check asks for more in one known case: a printed form with its own
+bound evidence reader (the child credit form, the retirement income transfer
+schedule, the student loan schedule) gets its obligations from the form
+structure, and the list does not hold those.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 
 from . import source_completeness as sc
 
@@ -47,12 +56,16 @@ class TestObligations:
     formula_branches: tuple[sc.SourceStructureBranch, ...]
 
 
+@lru_cache(maxsize=8)
 def source_test_obligations(source_text: str, citation: str) -> TestObligations:
     """Read the pair conditions and formula branches of a source unit.
 
     The text is stripped and read in the scopes of the citation path, as
     `analyze_complete_source_unit` reads it. No candidate exists yet, so
-    every branch is active and nothing is deferred.
+    every branch is active and nothing is deferred; the candidate-side
+    arguments of the analysis only remove obligations. The result depends
+    on the two arguments only, and each retry of a unit builds the prompt
+    again, so it is kept for the last few units.
     """
 
     with sc._us_manual_prose_scope(citation), sc._condition_cue_scope(citation):
@@ -107,7 +120,7 @@ def format_test_obligation_checklist(
     *,
     complete_source_unit: bool,
 ) -> str:
-    """The checklist for the first prompt, or ``""`` when there is no row.
+    """The checklist for the prompt, or ``""`` when there is no row.
 
     It renders only in complete-source mode, because the two checks run only
     there, and only for a United States citation path (`us/...`,
@@ -145,16 +158,23 @@ def format_test_obligation_checklist(
             f"{_rows(rows)}\n"
             "For each condition above, write two cases of its own:\n"
             "  - the same period in both cases;\n"
-            "  - the same `input:` keys in both cases, with exactly one value\n"
-            "    different: the input that controls this condition;\n"
+            "  - the same `input:` keys and the same `output:` keys in both\n"
+            "    cases, with exactly one input value different: the input that\n"
+            "    controls this condition;\n"
+            "  - that input is a direct local input of this module that the\n"
+            "    formula of the asserted output branches on. Name it with the\n"
+            "    words of the condition, and let `true` mean the condition as\n"
+            "    the source states it;\n"
             "  - in one case the condition holds, in the other it does not;\n"
             "  - both cases assert the principal output that the condition\n"
-            "    affects, and the two asserted values show the effect in the\n"
-            "    brackets.\n"
+            "    affects, not only a helper. The rule of that output cites the\n"
+            "    paragraph of the condition in `source:`, and the two asserted\n"
+            "    values show the effect in the brackets.\n"
             "One pair serves one condition. Two conditions need two pairs, also\n"
-            "when one rule holds both. A source exception and a source\n"
-            "applicability condition (`if`, `only if`, `unless`, `except`) both\n"
-            "need a pair."
+            "when one rule holds both. A condition that affects two principal\n"
+            "outputs needs a pair for each output. A source exception and a\n"
+            "source applicability condition (`if`, `only if`, `unless`,\n"
+            "`except`) both need a pair."
         )
     if obligations.formula_branches:
         rows = [
@@ -175,12 +195,17 @@ def format_test_obligation_checklist(
     body = "\n\n".join(sections)
     return f"""
 === BEGIN TEST OBLIGATION CHECKLIST ===
-The validator reads the source text above and requires companion cases in
-`.test.yaml` for the items below. This is the list that it uses; the
-character positions are offsets into the source text above.
+The validator reads the source text above and, for a module with a
+principal derived output, requires companion cases in `.test.yaml` for the
+items below. The rows come from the readers that it uses. The character
+positions are offsets into the source text above after outer white space is
+removed.
 
 {body}
 
+These cases are required in addition to the default number of cases in the
+test file rules; a unit with many rows needs many cases. A case that the
+test file already holds for a row needs no copy.
 An item in a branch that you list under `module.deferred_outputs` on an
 accepted ground needs no case. Assert only outputs that this module
 defines, and only values that follow from the source and the formula. This
