@@ -3366,3 +3366,25 @@ def test_r5_without_composer_evidence_composition_owners_refuse(
     assert (
         "us/statutes/9/s.yaml: its owners cannot be established" in report["refusals"]
     )
+
+
+def test_r5_a_program_the_composer_cannot_compose_leaves_owners_unknown(
+    tools, real_engine, tmp_path
+):
+    files = _d1_files("us:statutes/9/xp#p", "1", owners=())
+    files["programs/us/broken/fy-2026.yaml"] = (
+        "program: us/broken\nperiod: '2026'\noutputs:\n  - no_such_output\n"
+    )
+    b, c = _trees(tmp_path, files, {PRIMARY: RATE.format(value="0.25") + "# c\n"})
+    report = _validate(tools, b, c, set())
+    assert report["served_by"]["base"]["unknown_programs"] == [
+        "programs/us/broken/fy-2026.yaml"
+    ]
+    report = universe.check_companion_tests(
+        real_engine.root, b, c, report, composer=tools.composer
+    )
+    assert any(
+        "the composer did not compose programs/us/broken/fy-2026.yaml" in r
+        for r in report["refusals"]
+    ), report["refusals"]
+    assert report["unowned_composition_modules"] == []
