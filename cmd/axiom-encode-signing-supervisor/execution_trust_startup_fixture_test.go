@@ -240,11 +240,12 @@ func TestFixtureTrustedChainRequiresInterpreterInRuntimeBin(t *testing.T) {
 }
 
 // macOS builds that derive getpath's interpreter directory from libpython's
-// location, such as CPython 3.13.13 and 3.14.4, take the runtime root, so a
-// root-level Modules/Setup.local marks a build tree there: sys.prefix moves to
-// the build's configured prefix, and that prefix's stdlib zip comes first on
-// sys.path. CPython 3.14.0 starts its prefix search in lib/, where
-// lib/lib/python3XY.zip moves sys.prefix to lib/.
+// location, such as the uv / python-build-standalone 3.13.13 and 3.14.4
+// builds, take the runtime root, so a root-level Modules/Setup.local marks a
+// build tree there: sys.prefix moves to the build's configured prefix, and
+// that prefix's stdlib zip comes first on sys.path. The CPython 3.14.0
+// macOS build used for the #2370 checks starts its prefix search in lib/,
+// where lib/lib/python3XY.zip moves sys.prefix to lib/.
 func TestFixtureTrustedChainRefusesBuildTreeMarkerInRuntimeRoot(t *testing.T) {
 	for _, planted := range []string{
 		"Modules/Setup.local",
