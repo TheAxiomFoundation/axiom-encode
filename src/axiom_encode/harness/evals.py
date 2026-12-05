@@ -94,6 +94,7 @@ from axiom_encode.live_run_telemetry import (
     PHASE_VALIDATE,
     report_phase,
 )
+from axiom_encode.pack_runtime import pack_prompt_section
 from axiom_encode.producer_review_guidance import (
     MAX_GUIDANCE_BYTES,
     ProducerReviewGuidance,
@@ -14606,6 +14607,12 @@ Preferred principal output:
     additional_guidance = "\n".join(
         part.strip() for part in guidance_parts if part.strip()
     )
+    # The packs of this target add one bounded section after the core rules.
+    # A target with no pack gets the empty string, so its prompt is the
+    # prompt of a core without packs. A pack failure raises here, before any
+    # model call.
+    pack_guidance = pack_prompt_section(corpus_citation_path)
+    pack_guidance_section = f"\n{pack_guidance}" if pack_guidance else ""
 
     subparagraph_coverage_checklist = _format_subparagraph_coverage_checklist(
         source_text,
@@ -15583,7 +15590,7 @@ RuleSpec requirements:
 {target_hint}
 Additional encoding guidance:
 {additional_guidance}
-
+{pack_guidance_section}
 Minimal RuleSpec shape:
 ```yaml
 format: rulespec/v1
@@ -16024,23 +16031,25 @@ def _format_taiwan_paragraph_checklist(
     the check see the same branches.
     """
 
-    from axiom_encode.taiwan_article_structure import is_taiwan_article_path
+    from axiom_encode.pack_runtime import pack_reader
 
+    # The checklist text below is Taiwanese; it renders only when the `tw`
+    # pack's reader reads this path.
+    found = (
+        pack_reader("branch_citation", corpus_citation_path)
+        if complete_source_unit and corpus_citation_path
+        else None
+    )
     if (
-        not complete_source_unit
-        or not corpus_citation_path
-        or not is_taiwan_article_path(corpus_citation_path)
+        found is None
+        or found[0] != "tw"
         or attested_corpus_citation_path != corpus_citation_path
         or not attested_resolved_text_sha256
         or hashlib.sha256(source_text.encode("utf-8")).hexdigest()
         != attested_resolved_text_sha256
     ):
         return ""
-    from axiom_encode.taiwan_article_structure import (
-        TAIWAN_LEVEL_KINDS,
-        TAIWAN_LEVEL_NAMES,
-        taiwan_chinese_citation,
-    )
+    reader = found[1]
 
     from .source_completeness import (
         _branch_reason_citation_form,
@@ -16073,13 +16082,15 @@ def _format_taiwan_paragraph_checklist(
         ):
             own_text = branch.text[: branches[index + 1].start - branch.start]
         excerpt = _compact_source_excerpt(own_text, limit=60)
-        chinese = taiwan_chinese_citation(unit, branch.path, branch.kind)
+        chinese = reader.branch_citation(unit, branch.path, branch.kind)
         forms = f"`{citation}` or `{chinese}`" if chinese else f"`{citation}`"
         rows.append(f"{indent}- {forms} ({level}): {excerpt}")
     top_level = [branch for branch in branches if len(branch.path) == 1]
     # Level names come from the branch kinds: in an article with one 項 the
     # 款 are the top level, so `(1)(3)` is 第1款第3目 there, 第1項第3款 elsewhere.
-    top_name = TAIWAN_LEVEL_NAMES[TAIWAN_LEVEL_KINDS.index(top_level[0].kind)]
+    top_name = reader.TAIWAN_LEVEL_NAMES[
+        reader.TAIWAN_LEVEL_KINDS.index(top_level[0].kind)
+    ]
     if top_name == "項":
         structure_text = (
             f"The source reader numbers this article's {len(top_level)} unlabelled\n"
@@ -16121,13 +16132,6 @@ string in its one `source:` field, separated by commas, for example
 comma cites nothing, and a Chinese citation must name this article (`第1項` or
 `前項` alone is not read, nor one after another law's name).{nested_text}
 `corpus_citation_path` stays `{unit}` in every field that has it.
-
-A definition paragraph (…所稱…，指…) and a delegation paragraph (…由…定之。 or
-…另定之。) state no executable rule of their own. Cover each one by citing it in
-the `source:` of the rule that uses the defined term or the delegated detail.
-Do not write a `module.deferred_outputs` entry for them: such a paragraph
-names no missing dependency, so no `reason` wording is accepted for it, the
-entry is refused, and the paragraph stays uncovered.
 
 Branches requiring coverage:
 {rows_text}

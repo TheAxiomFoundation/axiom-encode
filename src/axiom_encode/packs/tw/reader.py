@@ -59,6 +59,8 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
+from axiom_encode.pack_registry import ReaderResult
+
 TAIWAN_LEVEL_NAMES = ("項", "款", "目")
 TAIWAN_LEVEL_KINDS = ("paragraph", "subparagraph", "item")
 
@@ -285,13 +287,42 @@ def taiwan_text_is_clean(text: str) -> bool:
 
 
 def taiwan_article_branches(source_text: str) -> tuple[TaiwanArticleBranch, ...]:
-    """Return the 項/款/目 branches of one article, or () when unproven."""
+    """Return the 項/款/目 branches of one article, or () when there are none.
+
+    `()` has two meanings here: the article is one paragraph with no list, or
+    the reading is unproven. `read_structure` keeps the two apart.
+    """
+
+    return _read_article(source_text)[0]
+
+
+_UNPROVEN_CHARACTERS = (
+    "the text is not NFC or holds a character outside the allow-list of "
+    "Taiwanese law text"
+)
+_UNPROVEN_BLOCKS = (
+    "the text departs from the ingested block shape (one block for each 項, "
+    "款 or 目, joined by one blank line, each ending with 。, ： or ；)"
+)
+_UNPROVEN_COLON = "a block that ends with ： is not followed by a deeper block"
+_UNPROVEN_OWNER = "a 款 or 目 list has no owner that ends with ： before it"
+_UNPROVEN_COUNT = "a 款 or 目 list does not count from one without a gap"
+
+
+def _read_article(
+    source_text: str,
+) -> tuple[tuple[TaiwanArticleBranch, ...], str]:
+    """The branches and, when the reading is unproven, the reason.
+
+    A proven reading has the reason `""`; its branches can still be empty
+    (one 項 and no 款). An unproven reading has no branches and a reason.
+    """
 
     if not taiwan_text_is_clean(source_text):
-        return ()
+        return (), _UNPROVEN_CHARACTERS
     blocks = _article_blocks(source_text)
     if not blocks:
-        return ()
+        return (), _UNPROVEN_BLOCKS
     numbered: list[tuple[tuple[int, ...], _Block]] = []
     counters = [0, 0, 0, 0]
     previous: _Block | None = None
@@ -301,21 +332,22 @@ def taiwan_article_branches(source_text: str) -> tuple[TaiwanArticleBranch, ...]
         if block.text.endswith("：") and (
             index + 1 == len(blocks) or blocks[index + 1].level != block.level + 1
         ):
-            return ()
+            return (), _UNPROVEN_COLON
         if block.level == 0:
             counters = [counters[0] + 1, 0, 0, 0]
         else:
             parent_level = block.level - 1
             if counters[parent_level] == 0 or previous is None:
-                return ()  # a list with no owner before it
+                return (), _UNPROVEN_OWNER  # a list with no owner before it
             opens_list = counters[block.level] == 0
             if opens_list and (
                 previous.level != parent_level or not previous.text.endswith("：")
             ):
-                return ()  # a list opens only after its owner ends with ：
+                # a list opens only after its owner ends with ：
+                return (), _UNPROVEN_OWNER
             counters[block.level] += 1
             if block.number != counters[block.level]:
-                return ()
+                return (), _UNPROVEN_COUNT
             for deeper in range(block.level + 1, len(counters)):
                 counters[deeper] = 0
         previous = block
@@ -345,7 +377,7 @@ def taiwan_article_branches(source_text: str) -> tuple[TaiwanArticleBranch, ...]
                 end,
             )
         )
-    return tuple(branches)
+    return tuple(branches), ""
 
 
 # --- Chinese citations of this article's own branches ------------------------
@@ -438,6 +470,18 @@ class TaiwanCitation:
     # An abbreviated list item (`第2項` after `第10條之1第1項`): it covers its
     # branch only for a principal output, like a U.S. `(a), (b)` list.
     abbreviated: bool = False
+
+    @property
+    def path(self) -> tuple[str, ...]:
+        """The cited branch path, as `TaiwanArticleBranch.path` writes it."""
+
+        return tuple(str(number) for number in self.numbers)
+
+    @property
+    def kind(self) -> str:
+        """The kind of the cited branch: that of its last level."""
+
+        return TAIWAN_LEVEL_KINDS[TAIWAN_LEVEL_NAMES.index(self.levels[-1])]
 
 
 _ALLOWED_LEVELS = frozenset(
@@ -638,4 +682,83 @@ def taiwan_chinese_citation(
     head = f"第{article[0]}條" + (f"之{article[1]}" if article[1] else "")
     return head + "".join(
         f"第{number}{level}" for number, level in zip(path, levels, strict=True)
+    )
+
+
+# --- The reader interface (docs/packs/interface.md) --------------------------
+#
+# The core calls only the functions below, on the module that the pack
+# registry names for a capability. Each one returns data; none decides a
+# verdict.
+
+
+def reads_path(corpus_citation_path: object) -> bool:
+    """True when this reader reads the unit: a Taiwanese article path.
+
+    The pack is selected by the prefix `tw`, which also holds paths that are
+    not articles (an appendix, an instrument root). The reader does not read
+    those; the core reads them as it reads a target with no pack.
+    """
+
+    return is_taiwan_article_path(corpus_citation_path)
+
+
+def read_structure(source_text: str, corpus_citation_path: str) -> ReaderResult:
+    """Capability `structure`: the 項, 款 and 目 of one article, in three states.
+
+    `branches`: the reading is proven and the article has branches.
+    `no-branches`: the reading is proven and the article is one paragraph
+    with no list. `unsupported`: the reading is not proven (see the boundary
+    contract above); the reason says which rule the text breaks.
+    """
+
+    if not reads_path(corpus_citation_path):
+        return ReaderResult("unsupported", reason="the path is not an article path")
+    if not isinstance(source_text, str):
+        return ReaderResult("unsupported", reason="the source text is not text")
+    branches, reason = _read_article(source_text)
+    if reason:
+        return ReaderResult("unsupported", reason=reason)
+    if not branches:
+        return ReaderResult("no-branches")
+    return ReaderResult("branches", value=branches)
+
+
+def read_source_citations(text: str, corpus_citation_path: str) -> ReaderResult:
+    """Capability `citation_grammar`: the branches a `source:` string cites.
+
+    `branches` holds `TaiwanCitation` values (`path`, `kind`, `abbreviated`).
+    `no-branches` means that the string holds no citation in the Chinese
+    form that this reader reads; a string in another form is not an error,
+    so this capability never returns `unsupported`.
+    """
+
+    citations = taiwan_source_citations(text, corpus_citation_path)
+    if not citations:
+        return ReaderResult("no-branches")
+    return ReaderResult("branches", value=citations)
+
+
+def branch_citation(
+    corpus_citation_path: str, path: tuple[str, ...], kind: str
+) -> str | None:
+    """Capability `branch_citation`: `第10條之1第1項第2款`, or None."""
+
+    return taiwan_chinese_citation(corpus_citation_path, path, kind)
+
+
+def branch_level_label(path: tuple[str, ...], kind: str) -> str | None:
+    """Capability `branch_citation`: `第1項第2款`, the levels without the article.
+
+    None when the path is longer than the levels above its kind allow.
+    """
+
+    if kind not in TAIWAN_LEVEL_KINDS:
+        return None
+    depth = TAIWAN_LEVEL_KINDS.index(kind) + 1
+    if not path or len(path) > depth:
+        return None
+    levels = TAIWAN_LEVEL_NAMES[depth - len(path) : depth]
+    return "".join(
+        f"第{component}{level}" for component, level in zip(path, levels, strict=True)
     )

@@ -1,0 +1,13 @@
+schema: axiom-encode/pack/v1
+id: tw
+type: jurisdiction
+version: 1
+selectors:
+  citation_prefixes: ["tw"]
+prompt:
+  file: prompt.md
+  max_chars: 1500
+reader:
+  module: reader
+  provides: [structure, citation_grammar, branch_citation]
+owners: ["PavelMakarchuk"]

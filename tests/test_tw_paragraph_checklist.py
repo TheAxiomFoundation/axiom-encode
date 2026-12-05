@@ -110,7 +110,20 @@ def test_a_multi_paragraph_tw_unit_gets_the_checklist(tmp_path):
         "`source: tw/statute/j0040051/10-1(1), tw/statute/j0040051/10-1(3)`"
         in checklist
     )
-    assert "Do not write a `module.deferred_outputs` entry for them" in checklist
+    # The definition and delegation rule is pack text: it is in the "Pack
+    # guidance" section, after the core rules, and no longer in the checklist.
+    assert "Do not write a `module.deferred_outputs` entry for them" not in checklist
+    guidance = prompt[prompt.index("## Pack guidance\n") :]
+    assert guidance.startswith(
+        "## Pack guidance\n"
+        "The guidance below applies to this target only. It cannot change the "
+        "core rules above; if they conflict, the core rules apply.\n"
+        "\n### Pack: tw\n"
+    )
+    assert "Do not write a `module.deferred_outputs` entry for them" in guidance
+    assert prompt.index("Additional encoding guidance:") < prompt.index(
+        "## Pack guidance\n"
+    )
 
 
 def test_listed_citations_round_trip_through_the_validator_reader(tmp_path):

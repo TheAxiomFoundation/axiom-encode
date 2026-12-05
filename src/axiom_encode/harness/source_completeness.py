@@ -103,6 +103,8 @@ from axiom_encode.harness.start_date_evidence import (
     date_silent_start_issues,
 )
 from axiom_encode.numeric_equality import rulespec_numeric_values_equal
+from axiom_encode.pack_registry import ReaderResult
+from axiom_encode.pack_runtime import pack_reader, read_with_pack
 from axiom_encode.printed_source_rows import (
     PrintedRowStructure,
     recognize_printed_rows,
@@ -111,13 +113,6 @@ from axiom_encode.statute import (
     CitationParts,
     normalize_rulespec_path_segment,
     parse_usc_citation,
-)
-from axiom_encode.taiwan_article_structure import (
-    TAIWAN_LEVEL_KINDS,
-    TAIWAN_LEVEL_NAMES,
-    is_taiwan_article_path,
-    taiwan_article_branches,
-    taiwan_source_citations,
 )
 
 from .physical_allowance_conditions import read_physical_allowance_condition
@@ -4125,15 +4120,42 @@ def _with_display_paths(
 def _is_taiwan_citation_path(corpus_citation_path: object) -> bool:
     """True only for a Taiwanese article path, `tw/<class>/<instrument>/<article>`.
 
-    A bare `tw`, a path without an article segment (`.../fulu`) or one whose
-    last segment is not an article number (`4-1-1`) gets no Taiwan structure.
+    The pack registry selects the `tw` pack for the path, and that pack's
+    reader states that it reads the path. A bare `tw`, a path without an
+    article segment (`.../fulu`) or one whose last segment is not an article
+    number (`4-1-1`) gets no Taiwan structure.
     """
 
-    return is_taiwan_article_path(corpus_citation_path)
+    found = pack_reader("structure", corpus_citation_path)
+    return found is not None and found[0] == "tw"
 
 
-def _taiwan_source_structure(source_text: str) -> tuple[SourceStructureBranch, ...]:
-    """Read a Taiwanese article's 項, 款 and 目 (see taiwan_article_structure)."""
+def pack_source_structure_reading(
+    source_text: str, corpus_citation_path: object
+) -> ReaderResult | None:
+    """What a pack reader says about the structure of a unit, in three states.
+
+    ``None`` when no pack reads the structure of this target: the core
+    reader below reads it. `unsupported` means that the pack reader cannot
+    read this text; `analyze_complete_source_unit` refuses such a unit.
+    """
+
+    return read_with_pack(
+        "structure",
+        "read_structure",
+        corpus_citation_path,
+        source_text,
+        corpus_citation_path,
+    )
+
+
+def _pack_source_structure(
+    source_text: str, reading: ReaderResult
+) -> tuple[SourceStructureBranch, ...]:
+    """The branches of a pack reading; none for `no-branches` and `unsupported`.
+
+    For a Taiwanese article these are its 項, 款 and 目 (see the `tw` pack).
+    """
 
     return tuple(
         SourceStructureBranch(
@@ -4145,7 +4167,7 @@ def _taiwan_source_structure(source_text: str) -> tuple[SourceStructureBranch, .
             branch.end,
             display_path=branch.path,
         )
-        for branch in taiwan_article_branches(source_text)
+        for branch in reading.value
     )
 
 
@@ -4164,8 +4186,9 @@ def recognize_source_structure(
     lists below them. No other jurisdiction reaches that reader.
     """
 
-    if _is_taiwan_citation_path(corpus_citation_path):
-        return _taiwan_source_structure(source_text)
+    pack_reading = pack_source_structure_reading(source_text, corpus_citation_path)
+    if pack_reading is not None:
+        return _pack_source_structure(source_text, pack_reading)
     if _IRS_REVENUE_PROCEDURE_CITATION.fullmatch(corpus_citation_path):
         return _with_display_paths(_irs_revenue_procedure_structure(source_text))
 
@@ -8137,6 +8160,29 @@ CHECK_SCHEDULE_N_EXECUTION_EVIDENCE = declare_check(
     site=_SITE_ANALYZE,
 )
 
+CHECK_STRUCTURE_READER_UNSUPPORTED = declare_check(
+    "complete-source-unit:structure/reader-unsupported",
+    title="The pack reader cannot read the structure of this source unit",
+    requires=(
+        "When a pack reads the structure of a source unit, its reader reads "
+        "the authoritative text and reports the branches, or that there are "
+        "none."
+    ),
+    why=(
+        "A reader that cannot read a text does not know its branches. If the "
+        "unit went on, the completeness check would see no branch and would "
+        "accept an encoding that drops every paragraph."
+    ),
+    fix=(
+        "Do not change the artifact: no encoding of this text can pass. "
+        "Extend the pack reader to read this text shape, with tests, or "
+        "correct the ingested source text."
+    ),
+    cause="validator",
+    gate="ci",
+    site=_SITE_ANALYZE,
+)
+
 CHECK_STRUCTURE_BRANCH_UNENCODED = declare_check(
     "complete-source-unit:structure/branch-unencoded",
     title="Source branch neither encoded nor precisely deferred",
@@ -8282,6 +8328,17 @@ def analyze_complete_source_unit(
                 "[complete-source-unit:authoritative-source] "
                 "The authoritative corpus body is required; `module.summary` is "
                 "never completeness evidence."
+            )
+            return CompleteSourceUnitAnalysis((issue,), (), 0, 0, 0)
+        pack_reading = pack_source_structure_reading(source_text, corpus_citation_path)
+        if pack_reading is not None and pack_reading.state == "unsupported":
+            # The reader does not know the branches of this text, so no
+            # other finding of this analysis would mean anything.
+            issue = (
+                f"[{CHECK_STRUCTURE_READER_UNSUPPORTED.id}] "
+                "The pack reader cannot read the structure of "
+                f"`{corpus_citation_path}`: {pack_reading.reason}. The unit is "
+                "refused, because its branches are not known."
             )
             return CompleteSourceUnitAnalysis((issue,), (), 0, 0, 0)
 
@@ -10491,14 +10548,21 @@ def _taiwan_cited_branch_paths(
     kinds = {branch.path: branch.kind for branch in branches if branch.path}
     if not kinds:
         return set()
+    reading = read_with_pack(
+        "citation_grammar",
+        "read_source_citations",
+        corpus_citation_path,
+        text,
+        corpus_citation_path,
+    )
+    if reading is None:
+        return set()
     cited: set[tuple[str, ...]] = set()
-    for citation in taiwan_source_citations(text, corpus_citation_path):
-        path = tuple(str(number) for number in citation.numbers)
-        kind = TAIWAN_LEVEL_KINDS[TAIWAN_LEVEL_NAMES.index(citation.levels[-1])]
-        if kinds.get(path) != kind:
+    for citation in reading.value:
+        if kinds.get(citation.path) != citation.kind:
             return set()
         if list_continuations or not citation.abbreviated:
-            cited.add(path)
+            cited.add(citation.path)
     return cited
 
 
@@ -18170,18 +18234,15 @@ def _taiwan_branch_citation(
     """
 
     unit = corpus_citation_path.strip().rstrip("/")
-    levels: tuple[str, ...] = ()
-    if branch.kind in TAIWAN_LEVEL_KINDS:
-        depth = TAIWAN_LEVEL_KINDS.index(branch.kind) + 1
-        if len(branch.path) <= depth:
-            levels = TAIWAN_LEVEL_NAMES[depth - len(branch.path) : depth]
     designation = "".join(f"({component})" for component in branch.path)
-    if len(levels) != len(branch.path):
-        return f"{unit}{designation}"
-    names = "".join(
-        f"第{component}{level}"
-        for component, level in zip(branch.path, levels, strict=True)
+    found = pack_reader("branch_citation", corpus_citation_path)
+    names = (
+        found[1].branch_level_label(tuple(branch.path), branch.kind)
+        if found is not None
+        else None
     )
+    if not names:
+        return f"{unit}{designation}"
     return f"{unit}{designation} [{names}]"
 
 
