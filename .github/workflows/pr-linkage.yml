@@ -5,12 +5,16 @@ name: PR linkage
 # encoder fix links to its encodings exactly rather than by guesswork.
 # src/axiom_encode/pr_linkage.py holds the format and the checks.
 on:
-  # pull_request_target runs this file and the checker as they are on the base
-  # branch, so a pull request cannot edit the check that judges it, and a
-  # conflicted pull request (no merge ref) is still checked. It is safe here:
-  # no step checks out or runs the pull request's code, the token is
-  # read-only, and the body is read from the event payload as data.
-  pull_request_target:
+  # GitHub blocks pull_request_target on public repositories by default since
+  # 2026-12-02 (every such run ended as a startup failure), so this check runs
+  # under pull_request. The checker still comes from the base branch: the
+  # checkout below takes the base branch's tip, never the pull request's code.
+  # The workflow file itself now comes from the pull request's merge commit;
+  # CODEOWNERS requires a code-owner review for every change to it. Two limits
+  # of pull_request: a conflicted pull request (no merge ref) gets no run
+  # until the conflict is resolved, and the token is read-only on a fork's
+  # pull request, which is all this check needs.
+  pull_request:
     branches: [main]
     # `edited` reruns the check when the body changes (also when the base
     # branch changes, which is how a stacked pull request reaches main).
@@ -26,8 +30,8 @@ permissions:
   actions: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request_target' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   linkage:
@@ -35,22 +39,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      # The base branch's current tip (github.sha under pull_request_target),
-      # the commit this workflow file comes from; never the pull request's
-      # head or merge ref. Not pull_request.base.sha: that is main as of the
-      # pull request's last push, which can predate this checker or a later
-      # tightening of it.
+      # The base branch's current tip, never the pull request's head or merge
+      # ref (github.sha under pull_request is the merge commit). Not
+      # pull_request.base.sha: that is main as of the pull request's last
+      # push, which can predate this checker or a later tightening of it.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        if: github.event_name == 'pull_request_target'
+        if: github.event_name == 'pull_request'
         with:
-          ref: ${{ github.sha }}
+          ref: refs/heads/${{ github.event.pull_request.base.ref }}
           persist-credentials: false
           sparse-checkout: src/axiom_encode/pr_linkage.py
           sparse-checkout-cone-mode: false
 
       # The module is standard-library only, so nothing is installed.
       - name: Check Encoding-Target and Fixes-Run
-        if: github.event_name == 'pull_request_target'
+        if: github.event_name == 'pull_request'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
