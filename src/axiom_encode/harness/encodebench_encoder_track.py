@@ -58,6 +58,7 @@ from axiom_encode.harness.eval_board import (
     _AdmissionIdentity,
     _merge_admission_identities,
     _payload_admission_scoring,
+    _payload_case_identities,
     _payload_execution_identity,
     _payload_runner_identities,
     fold_eval_board,
@@ -87,6 +88,8 @@ class _ArmInput:
     rest_identity: Any
     runners: tuple[tuple[str, str, str], ...]
     run_key: str
+    #: The complete persisted case identities, as eval-board compares them.
+    case_identities: list[dict]
     admission_scored: bool
     #: Admission identities per case with the encoder part removed: they must
     #: agree across every input of both arms.
@@ -166,6 +169,13 @@ class EncoderTrackResult:
                 else f"interval not supported (fewer than {MIN_UNITS_FOR_INTERVAL} units)"
             ),
             "mcnemar_exact_p": round(self.mcnemar_p, 6),
+            # The Newcombe interval is approximate, not an inversion of the
+            # exact test; when they disagree the exact test decides.
+            "interval_excludes_zero_but_exact_test_not_significant": bool(
+                self.interval is not None
+                and (self.interval[0] > 0 or self.interval[1] < 0)
+                and self.mcnemar_p > 0.05
+            ),
             "unit_sign_test": {
                 "wins": self.unit_wins,
                 "losses": self.unit_losses,
@@ -230,6 +240,7 @@ def _arm_input(path: Path, *, allow_partial: bool) -> _ArmInput:
         rest,
         runners,
         run_key,
+        _payload_case_identities(payload, str(resolved)),
         scored,
         stripped,
         artifact,
@@ -255,11 +266,10 @@ def _check_comparable(reference: _ArmInput, other: _ArmInput) -> None:
             f"Not comparable: suite {oth.suite_name!r} in {other.source} does "
             f"not match {ref.suite_name!r} in {reference.source}"
         )
-    if [(c.index, c.name, c.sha256) for c in ref.cases] != [
-        (c.index, c.name, c.sha256) for c in oth.cases
-    ]:
+    if reference.case_identities != other.case_identities:
         raise EncoderTrackError(
-            f"Not comparable: case identities in {other.source} do not match "
+            f"Not comparable: case identities (index, name, kind, canonical "
+            f"citation, oracle, digest) in {other.source} do not match "
             f"{reference.source}"
         )
     if ref.corpus_identity != oth.corpus_identity:
@@ -491,6 +501,11 @@ def render_encoder_track_markdown(result: EncoderTrackResult) -> str:
     lines.append(
         f"Exact McNemar on per-unit majority outcomes: p = {data['mcnemar_exact_p']:.4f}"
     )
+    if data["interval_excludes_zero_but_exact_test_not_significant"]:
+        lines.append(
+            "Caution: the approximate interval excludes 0 but the exact test is "
+            "not significant at 0.05; read the exact test."
+        )
     mean = data["mean_unit_pass_fraction"]
     lines.append(
         f"Mean per-unit pass fraction (descriptive): baseline {mean['baseline']:.1%}, "

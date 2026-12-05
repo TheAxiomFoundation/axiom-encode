@@ -416,14 +416,16 @@ def join_record_review(
     rows: Sequence[dict[str, Any]],
     verdicts: Iterable[Mapping[str, Any]],
 ) -> int:
-    """Set ``record_review`` from ``[{unit, run, attempt?, verdict}]``.
+    """Set ``record_review`` from ``[{unit, run, attempt?, runner?, verdict}]``.
 
     ``verdict`` is ``passed``, ``failed`` or ``unavailable``. A run can hold
-    several attempts of one unit and the landing candidate is one of them:
-    with ``attempt`` the verdict joins only that attempt's row; without it,
-    only the highest attempt of that unit in that run. So one verdict joins
-    at most one row. Returns the number of rows joined. A row with no verdict
-    keeps ``not_reviewed``: the record review covers landing candidates only.
+    several attempts of one unit, and an eval-suite run several runners; the
+    landing candidate is one row. ``attempt`` and ``runner`` narrow the match;
+    without ``attempt`` the highest attempt is taken. The match must be
+    exactly one row: a verdict that fits rows of two runners (or two rows of
+    one attempt) is refused as ambiguous, never assigned by row order.
+    Returns the number of rows joined. A row with no verdict keeps
+    ``not_reviewed``: the record review covers landing candidates only.
     """
 
     def as_attempt(value: Any) -> int | None:
@@ -440,20 +442,31 @@ def join_record_review(
     joined = 0
     for verdict in verdicts:
         candidates = rows_by_key.get((str(verdict["unit"]), str(verdict["run"])), [])
+        runner = verdict.get("runner")
+        if runner is not None:
+            candidates = [r for r in candidates if r.get("runner") == runner]
         attempt = as_attempt(verdict.get("attempt"))
-        if attempt is not None:
-            matches = [r for r in candidates if as_attempt(r.get("attempt")) == attempt]
-        else:
-            matches = sorted(
-                candidates, key=lambda r: as_attempt(r.get("attempt")) or 0
-            )[-1:]
-        for row in matches[:1]:
-            value = str(verdict["verdict"])
-            row["record_review"] = value
-            row["stage_record_review"] = {"passed": "pass", "failed": "fail"}.get(
-                value, "not_measured"
+        if attempt is None and candidates:
+            attempt = max(as_attempt(r.get("attempt")) or 0 for r in candidates)
+        matches = [
+            r for r in candidates if (as_attempt(r.get("attempt")) or 0) == attempt
+        ]
+        if not matches:
+            continue
+        if len(matches) > 1:
+            raise ValueError(
+                f"Record-review verdict for {verdict['unit']!r} in run "
+                f"{verdict['run']!r} matches {len(matches)} rows (runners "
+                f"{sorted({str(r.get('runner')) for r in matches})}); name the "
+                "runner and attempt"
             )
-            joined += 1
+        row = matches[0]
+        value = str(verdict["verdict"])
+        row["record_review"] = value
+        row["stage_record_review"] = {"passed": "pass", "failed": "fail"}.get(
+            value, "not_measured"
+        )
+        joined += 1
     return joined
 
 

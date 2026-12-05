@@ -1172,3 +1172,61 @@ def test_r4_p2_4_error_with_artifact_keeps_its_validation(tmp_path):
     assert data["fixed"] == 3
     assert data["conditional_on_artifact"]["n"] == 3
     assert data["no_artifact_cells"] == {"baseline": 0, "treatment": 0}
+
+
+# -- review round 5 (Codex) regressions ----------------------------------------
+
+
+def test_r5_p1_arms_with_different_canonical_units_are_refused(tmp_path):
+    cases = _cases(6)
+    other = copy.deepcopy(cases)
+    for case in other:  # same raw-citation digest, another resolved unit
+        case["corpus_citation_path"] += "/a"
+    base = _arm(tmp_path, "a.json", [False] * 6, encoder_commit="1" * 40, cases=cases)
+    treat = _arm(tmp_path, "b.json", [True] * 6, encoder_commit="9" * 40, cases=other)
+    with pytest.raises(EncoderTrackError, match="case identities"):
+        fold_encoder_track([base], [treat])
+
+
+def test_r5_p2_record_review_join_needs_an_unambiguous_runner():
+    rows = []
+    for runner in ("model-a", "model-b"):
+        row = queue_fact(_queue_record(), _tags(_queue_record()))
+        row.update(unit="u", run="r", attempt=1, runner=runner)
+        rows.append(row)
+    joined = join_record_review(
+        rows,
+        [
+            {
+                "unit": "u",
+                "run": "r",
+                "attempt": 1,
+                "runner": "model-b",
+                "verdict": "passed",
+            }
+        ],
+    )
+    assert joined == 1
+    assert [r["record_review"] for r in rows] == ["not_reviewed", "passed"]
+    with pytest.raises(ValueError, match="matches 2 rows"):
+        join_record_review(rows, [{"unit": "u", "run": "r", "verdict": "failed"}])
+
+
+def test_r5_newcombe_reference_values():
+    low, high = newcombe_paired_interval(PairedCounts(20, 12, 2, 16))
+    assert low == pytest.approx(0.0561564, abs=1e-7)
+    assert high == pytest.approx(0.3292070, abs=1e-7)
+    low, high = newcombe_paired_interval(PairedCounts(0, 5, 0, 0))
+    assert low == pytest.approx(0.385549, abs=1e-6) and high == 1.0
+    assert mcnemar_exact_p(5, 0) == pytest.approx(0.0625)
+
+
+def test_r5_interval_that_disagrees_with_the_exact_test_is_flagged(tmp_path):
+    cases = _cases(5)
+    base = _arm(tmp_path, "a.json", [False] * 5, encoder_commit="1" * 40, cases=cases)
+    treat = _arm(tmp_path, "b.json", [True] * 5, encoder_commit="9" * 40, cases=cases)
+    result = fold_encoder_track([base], [treat])
+    data = result.to_json()
+    assert data["difference_ci95"][0] > 0 and data["mcnemar_exact_p"] > 0.05
+    assert data["interval_excludes_zero_but_exact_test_not_significant"] is True
+    assert "read the exact test" in render_encoder_track_markdown(result)

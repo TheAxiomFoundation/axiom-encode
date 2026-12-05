@@ -26,7 +26,8 @@ One row per (unit, encoder version, runner, attempt), JSON lines, schema
   explicit queue `compile: no` is a compile failure;
 - `first_failed_stage`, `outcome`, `gate_pass`, `failed_keys`,
   `unmapped_keys`;
-- verdicts: `reviewer`, `record_review` (joined per attempt),
+- verdicts: `reviewer`, `record_review` (joined to exactly one row by unit,
+  run, attempt and runner; an ambiguous verdict is refused),
   `oracle_class` (joined from an oracle-classification report);
 - cost: `model_attempts`, `input_tokens`, `output_tokens`,
   `cache_read_tokens`, `wall_s`.
@@ -105,9 +106,12 @@ lists one canonical unit (corpus citation path) twice is refused. A suite
 with several runners needs `--runner`: one comparison per runner, never
 pooled across runners.
 
-Admission bindings (source, frozen context, engine, corpus, RuleSpec,
-options) must agree across every input of both arms; only their encoder
-part may differ.
+The complete persisted case identities (index, name, kind, canonical
+citation, oracle, digest) must be equal across every input, as in
+eval-board: a digest of the raw manifest citation alone does not prove that
+two runs resolved it to the same unit. Admission bindings (source, frozen
+context, engine, corpus, RuleSpec, options) must agree across every input of
+both arms; only their encoder part may differ.
 
 Statistics are per unit, and every unit weighs the same. Rep `i` of A pairs
 with rep `i` of B.
@@ -118,7 +122,15 @@ with rep `i` of B.
   and a Newcombe paired 95% interval use these unit outcomes. Reps can
   therefore never narrow the interval: identical reps give the one-rep
   result. With fewer than 5 units the interval is "not supported".
-- **Primary test:** the unit sign test on per-unit pass fractions.
+- **Primary test:** the unit sign test on per-unit pass fractions, with the
+  exact McNemar on unit outcomes beside it. The Newcombe interval is an
+  approximation, not an inversion of the exact test. At small n they can
+  disagree: 5 units that are all fixed give the interval [+38.6%, +100%],
+  which excludes 0, while the exact p is 0.0625. The floor stays at 5 units
+  because no fixed floor removes this in general (it can happen at larger n
+  with few discordant units). Instead, the output flags every interval that
+  excludes 0 while the exact test is not significant at 0.05, and the exact
+  test decides.
 - **Failures:** a timeout or an encode error is a failure, never dropped,
   because the eval output does not separate infrastructure failures from
   encoder failures. Artifact presence comes from the recorded evidence
