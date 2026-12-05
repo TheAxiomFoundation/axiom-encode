@@ -105,18 +105,27 @@ lists one canonical unit (corpus citation path) twice is refused. A suite
 with several runners needs `--runner`: one comparison per runner, never
 pooled across runners.
 
-Statistics are per unit. Rep `i` of A pairs with rep `i` of B.
+Admission bindings (source, frozen context, engine, corpus, RuleSpec,
+options) must agree across every input of both arms; only their encoder
+part may differ.
 
-- **Headline:** every paired cell counts. A timeout or an encode error
-  (which includes "no artifact produced") is a failure: the eval output does
-  not separate infrastructure failures from encoder failures, so dropping
-  them could turn a regression into a gain. A second count, conditional on
-  both arms producing an artifact, is labelled and is not the headline.
-- **One rep:** both pass / fixed / broken / both fail, the difference with a
-  Newcombe paired 95% interval, and an exact McNemar p.
-- **More than one rep:** a unit's reps are clustered. McNemar is printed but
-  marked not valid; the interval is a seeded unit-level cluster bootstrap of
-  the mean per-unit difference; the unit sign test is the test to read.
+Statistics are per unit, and every unit weighs the same. Rep `i` of A pairs
+with rep `i` of B.
+
+- **Unit outcome:** each unit gets one paired outcome per arm: pass when it
+  passes in more than half of its paired reps (with one rep, its only
+  outcome; a half is not a majority). Rates, the difference, exact McNemar
+  and a Newcombe paired 95% interval use these unit outcomes. Reps can
+  therefore never narrow the interval: identical reps give the one-rep
+  result. With fewer than 5 units the interval is "not supported".
+- **Primary test:** the unit sign test on per-unit pass fractions.
+- **Failures:** a timeout or an encode error is a failure, never dropped,
+  because the eval output does not separate infrastructure failures from
+  encoder failures. Artifact presence comes from the recorded evidence
+  (bound output and metrics), not from the failure kind: an encode error
+  that carries an artifact keeps its validation results. A labelled
+  count conditional on both arms carrying an artifact, and the cell-level
+  counts, are descriptive only.
 
 The fact table uses the same rule: an eval-suite timeout or no-artifact
 result fails the `generation` stage and counts in the gate-pass rate. Only

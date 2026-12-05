@@ -87,6 +87,20 @@ def _first_failed(row: Mapping[str, Any]) -> str | None:
     return None
 
 
+def result_has_artifact(result: dict) -> bool:
+    """Whether an eval-suite row carries a content-bound generated artifact.
+
+    Taken from the recorded evidence (output path, its digest and the artifact
+    metrics), not from the failure kind: an encode error can still carry an
+    artifact that was validated.
+    """
+    return bool(
+        result.get("output_file")
+        and result.get("generated_output_sha256")
+        and isinstance(result.get("metrics"), dict)
+    )
+
+
 def _apply_validation_stages(
     row: dict[str, Any],
     failed_stages: set[str],
@@ -263,11 +277,9 @@ def eval_suite_facts(
         # encoder that produced no artifact, so a timeout or an encode error
         # is an encoder failure at the generation stage, never infra.
         row["stage_infra"] = "pass"
-        no_artifact = (
-            result.get("timed_out") is True
-            or result.get("failure_kind") in {"timeout", "error"}
-            or metrics is None
-        )
+        # Artifact presence comes from the recorded evidence, not from the
+        # failure kind: an encode error can still carry a validated artifact.
+        no_artifact = not result_has_artifact(dict(result))
         if no_artifact:
             row["stage_generation"] = "fail"
             row["outcome"] = (
@@ -327,7 +339,16 @@ def eval_suite_facts(
             if oracle is not None:
                 row["stage_oracle"] = "pass" if oracle is True else "fail"
             row["gate_pass"] = result_gate_pass(dict(result))
-            row["outcome"] = "gate_pass" if row["gate_pass"] else "refused"
+            if row["gate_pass"]:
+                row["outcome"] = "gate_pass"
+            elif result.get("timed_out") is True or result.get("failure_kind") in {
+                "timeout",
+                "error",
+            }:
+                # Still a headline failure; its validation results are kept.
+                row["outcome"] = "encode_error_with_artifact"
+            else:
+                row["outcome"] = "refused"
         row["first_failed_stage"] = _first_failed(row)
         rows.append(row)
     return rows

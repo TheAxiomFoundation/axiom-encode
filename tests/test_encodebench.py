@@ -451,10 +451,26 @@ def _arm(
     model="gpt-5.6-terra",
     identity=None,
     complete=True,
+    cases=None,
+    mutate=None,
 ):
-    """``passes`` per case: True, False, "timeout", or None (not run)."""
+    """``passes`` per case: True, False, "timeout", "error-artifact", or None."""
+    cases = CASE_IDENTITIES if cases is None else cases
     results = []
-    for case, ok in zip(CASE_IDENTITIES, passes):
+    for case, ok in zip(cases, passes):
+        if ok == "error-artifact":
+            results.append(
+                _result(
+                    "terra",
+                    case,
+                    model=model,
+                    success=False,
+                    error="subprocess returned 1 after artifact written",
+                    failure_kind="error",
+                    metrics=_metrics(),
+                )
+            )
+            continue
         if ok is None:
             continue
         if ok == "timeout":
@@ -485,9 +501,27 @@ def _arm(
             results,
             execution_identity=execution,
             complete=complete,
+            case_identities=cases,
         ),
     )
+    if mutate is not None:
+        mutate(payload)
     return _write_payload(tmp_path, name, payload)
+
+
+def _cases(n):
+    """``n`` synthetic cases with distinct citations and digests."""
+    return [
+        {
+            "index": i,
+            "name": f"case{i}",
+            "kind": "source",
+            "corpus_citation_path": f"uk/statute/ukpga/2007/3/{i}",
+            "oracle": "none",
+            "sha256": f"{i:02x}" * 32,
+        }
+        for i in range(1, n + 1)
+    ]
 
 
 def _with_run_id(name, build):
@@ -516,8 +550,8 @@ def test_encoder_track_pairs_cases(tmp_path):
     )
     assert data["units"] == 3
     assert data["difference"] == pytest.approx(1 / 3)
-    assert data["mcnemar_valid"] is True
-    assert data["interval_method"].startswith("Newcombe")
+    assert data["difference_ci95"] is None  # 3 units: interval not supported
+    assert data["interval_method"].startswith("interval not supported")
     assert data["unit_sign_test"]["wins"] == 1
     assert "fixed" in render_encoder_track_markdown(result)
 
@@ -560,9 +594,8 @@ def test_encoder_track_with_reps_adds_case_sign_test(tmp_path):
         for i in range(2)
     ]
     data = fold_encoder_track(base, treat).to_json()
-    assert data["reps"] == 2 and data["pairs"] == 6 and data["units"] == 3
-    assert data["mcnemar_valid"] is False
-    assert data["interval_method"].startswith("unit-level cluster bootstrap")
+    assert data["reps"] == 2 and data["cells"]["n"] == 6 and data["units"] == 3
+    assert data["fixed"] == 2 and data["both_pass"] == 1
     assert data["unit_sign_test"]["wins"] == 2 and data["unit_sign_test"]["ties"] == 1
     assert data["unit_sign_test"]["p"] == pytest.approx(0.5)
     with pytest.raises(EncoderTrackError, match="repetition counts"):
@@ -695,10 +728,10 @@ def test_encoder_track_unpairs_missing_cells_and_scores_timeouts(tmp_path):
     )
     treat = _arm(tmp_path, "b.json", [True, True, True], encoder_commit="9" * 40)
     data = fold_encoder_track([base], [treat], allow_partial=True).to_json()
-    assert data["pairs"] == 2 and data["fixed"] == 2
+    assert data["units"] == 2 and data["fixed"] == 2
     assert len(data["unpaired"]) == 1
     assert data["no_artifact_cells"] == {"baseline": 1, "treatment": 0}
-    assert data["conditional_on_artifact"]["pairs"] == 1
+    assert data["conditional_on_artifact"]["n"] == 1
 
 
 def test_encoder_track_refuses_a_repeated_input(tmp_path):
@@ -872,31 +905,82 @@ def test_p1_1_several_runners_need_one_named_runner(tmp_path):
     with pytest.raises(EncoderTrackError, match="name one with runner"):
         fold_encoder_track([base], [treat])
     data = fold_encoder_track([base], [treat], runner="sol").to_json()
-    assert data["runner"]["name"] == "sol" and data["units"] == 3 and data["pairs"] == 3
+    assert data["runner"]["name"] == "sol" and data["units"] == 3
 
 
 def test_p1_2_reps_do_not_narrow_the_interval(tmp_path):
-    single_base = _arm(
-        tmp_path, "s-a.json", [False, True, True], encoder_commit="1" * 40
-    )
-    single_treat = _arm(
-        tmp_path, "s-b.json", [True, True, True], encoder_commit="9" * 40
-    )
-    one = fold_encoder_track([single_base], [single_treat]).to_json()
+    cases = _cases(6)
+    a_out = [False, False, False, True, True, False]
+    b_out = [True, True, True, True, True, False]
+
+    def arm(prefix, outcome, commit, reps):
+        return [
+            _arm(
+                tmp_path,
+                f"{prefix}{r}.json",
+                outcome,
+                encoder_commit=commit,
+                cases=cases,
+            )
+            for r in range(reps)
+        ]
+
+    one = fold_encoder_track(
+        arm("a1-", a_out, "1" * 40, 1), arm("b1-", b_out, "9" * 40, 1)
+    ).to_json()
+    many = fold_encoder_track(
+        arm("a4-", a_out, "1" * 40, 4), arm("b4-", b_out, "9" * 40, 4)
+    ).to_json()
+    width = lambda d: d["difference_ci95"][1] - d["difference_ci95"][0]  # noqa: E731
+    assert many["difference_ci95"] == one["difference_ci95"]
+    assert width(many) >= width(one) > 0
+    assert many["unit_sign_test"]["p"] == one["unit_sign_test"]["p"]
+
+
+def test_p1_2_reviewer_cases_give_no_false_certainty(tmp_path):
     base = [
-        _arm(tmp_path, f"a{i}.json", [False, True, True], encoder_commit="1" * 40)
-        for i in range(4)
+        _arm(tmp_path, f"a{r}.json", [False] * 3, encoder_commit="1" * 40)
+        for r in range(2)
     ]
     treat = [
-        _arm(tmp_path, f"b{i}.json", [True, True, True], encoder_commit="9" * 40)
-        for i in range(4)
+        _arm(tmp_path, f"b{r}.json", [True] * 3, encoder_commit="9" * 40)
+        for r in range(2)
     ]
-    many = fold_encoder_track(base, treat).to_json()
-    # One fixed unit stays one fixed unit: the clustered interval still
-    # reaches zero, and the unit sign test is not significant.
-    assert many["difference_ci95"][0] <= 0.0
-    assert many["unit_sign_test"]["p"] == 1.0
-    assert many["difference"] == pytest.approx(one["difference"])
+    data = fold_encoder_track(base, treat).to_json()
+    assert data["unit_sign_test"]["p"] == pytest.approx(0.25)
+    assert data["difference_ci95"] is None  # 3 units: no interval, never [100%, 100%]
+    cases = _cases(1)
+    base = [
+        _arm(tmp_path, f"c{r}.json", [False], encoder_commit="1" * 40, cases=cases)
+        for r in range(2)
+    ]
+    treat = [
+        _arm(tmp_path, f"d{r}.json", [ok], encoder_commit="9" * 40, cases=cases)
+        for r, ok in enumerate([True, False])
+    ]
+    data = fold_encoder_track(base, treat).to_json()
+    assert data["difference_ci95"] is None and data["difference"] == 0.0
+    # Any printed interval is never zero-width when the sign test is not
+    # significant.
+    cases = _cases(6)
+    base = [
+        _arm(tmp_path, f"e{r}.json", [False] * 6, encoder_commit="1" * 40, cases=cases)
+        for r in range(2)
+    ]
+    treat = [
+        _arm(
+            tmp_path,
+            f"f{r}.json",
+            [True, True, False, False, False, False],
+            encoder_commit="9" * 40,
+            cases=cases,
+        )
+        for r in range(2)
+    ]
+    data = fold_encoder_track(base, treat).to_json()
+    assert data["unit_sign_test"]["p"] > 0.05
+    low, high = data["difference_ci95"]
+    assert high - low > 0 and low <= 0
 
 
 def test_p1_3_timeouts_count_as_failures_in_the_headline(tmp_path):
@@ -909,7 +993,7 @@ def test_p1_3_timeouts_count_as_failures_in_the_headline(tmp_path):
     assert data["treatment_pass_rate"] == pytest.approx(1 / 3)
     assert data["difference"] == pytest.approx(-1 / 3)
     assert data["broken"] == 2 and data["fixed"] == 1
-    assert data["conditional_on_artifact"]["pairs"] == 1
+    assert data["conditional_on_artifact"]["n"] == 1
 
 
 def test_p2_4_fact_ingestion_uses_the_full_board_admission(tmp_path):
@@ -1005,3 +1089,86 @@ def test_selector_fills_a_stratum_shortfall():
     )
     assert len(sample) == 5
     assert sum(1 for u in sample if u["document"] == "one-doc") == 2
+
+
+# -- review round 4 (Codex) regressions ----------------------------------------
+
+
+def _scored_arm(tmp_path, name, ok, *, encoder_commit, body_digest):
+    identity = board_tests._admission_comparison_identity()
+    identity["encoder"]["commit"] = encoder_commit
+    identity["source"]["body_sha256"] = body_digest
+    execution = _execution_identity(encoder_commit=encoder_commit)
+    execution["admission_score"] = {"enabled": True, "axiom_compose": None}
+    rows = board_tests._admission_comparison_rows("terra", identity)
+    if not ok:
+        for row in rows:
+            row["metrics"] = _metrics(ungrounded=1, covered=9)
+    payload = _with_run_id(
+        name,
+        lambda: _payload(
+            [("terra", "codex", "gpt-5.6-terra")], rows, execution_identity=execution
+        ),
+    )
+    return _write_payload(tmp_path, name, payload)
+
+
+def test_r4_p1_2_admission_bindings_must_match_across_arms(tmp_path):
+    base = _scored_arm(
+        tmp_path, "a.json", False, encoder_commit="1" * 40, body_digest="4" * 64
+    )
+    other_source = _scored_arm(
+        tmp_path, "b.json", True, encoder_commit="9" * 40, body_digest="6" * 64
+    )
+    with pytest.raises(EncoderTrackError, match="admission binding"):
+        fold_encoder_track([base], [other_source])
+    # Only the encoder part of the binding differs: the arms fold.
+    same_source = _scored_arm(
+        tmp_path, "c.json", True, encoder_commit="9" * 40, body_digest="4" * 64
+    )
+    assert fold_encoder_track([base], [same_source]).to_json()["fixed"] == 3
+
+
+def test_r4_p2_3_rates_and_difference_use_one_weighting(tmp_path):
+    base = [
+        _arm(tmp_path, "a0.json", [False, False, True], encoder_commit="1" * 40)
+    ] + [
+        _arm(
+            tmp_path,
+            f"a{r}.json",
+            [None, None, True],
+            encoder_commit="1" * 40,
+            complete=False,
+        )
+        for r in range(1, 4)
+    ]
+    treat = [
+        _arm(tmp_path, f"b{r}.json", [True, True, False], encoder_commit="9" * 40)
+        for r in range(4)
+    ]
+    data = fold_encoder_track(base, treat, allow_partial=True).to_json()
+    assert data["difference"] == pytest.approx(
+        data["treatment_pass_rate"] - data["baseline_pass_rate"], abs=1e-5
+    )
+    assert data["baseline_pass_rate"] == pytest.approx(1 / 3)
+    assert data["treatment_pass_rate"] == pytest.approx(2 / 3)
+
+
+def test_r4_p2_4_error_with_artifact_keeps_its_validation(tmp_path):
+    path = _arm(
+        tmp_path, "a.json", ["error-artifact", True, True], encoder_commit="1" * 40
+    )
+    payload = load_eval_suite_results(path)
+    rows = eval_suite_facts(
+        payload, lambda citation, _r: compute_tags(citation, None), run="x"
+    )
+    assert rows[0]["gate_pass"] is False
+    assert rows[0]["stage_generation"] == "pass"
+    assert rows[0]["stage_compile"] == "pass"
+    assert rows[0]["outcome"] == "encode_error_with_artifact"
+    base = _arm(tmp_path, "b.json", ["error-artifact"] * 3, encoder_commit="1" * 40)
+    treat = _arm(tmp_path, "c.json", [True] * 3, encoder_commit="9" * 40)
+    data = fold_encoder_track([base], [treat]).to_json()
+    assert data["fixed"] == 3
+    assert data["conditional_on_artifact"]["n"] == 3
+    assert data["no_artifact_cells"] == {"baseline": 0, "treatment": 0}

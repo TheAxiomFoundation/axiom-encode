@@ -25,24 +25,27 @@ dropped, because the eval output does not separate infrastructure failures
 from encoder failures. A second, labelled analysis is conditional on both
 arms producing an artifact.
 
-* One rep: the pairs are the units. Exact McNemar and the Newcombe paired
-  95% interval are valid.
-* More than one rep: a unit's reps are clustered. McNemar is reported but
-  marked invalid; the interval is a unit-level cluster bootstrap (seeded,
-  percentile) of the mean per-unit pass-rate difference; the sign test over
-  units is the test to read.
+Each unit is collapsed to one paired outcome per arm: pass when the unit
+passes in more than half of its paired reps (with one rep, its only
+outcome). Rates, the difference, exact McNemar and the Newcombe paired 95%
+interval are computed on those unit outcomes, so every unit weighs the same
+and reps can never narrow the interval. Below ``MIN_UNITS_FOR_INTERVAL``
+units the interval is "not supported". The primary test is the unit sign
+test on per-unit pass fractions. Cell-level counts are descriptive only.
+Admission bindings (source, context, engine, corpus, RuleSpec, options) must
+agree across every input of both arms; only their encoder part may differ.
 """
 
 from __future__ import annotations
 
 import copy
 import json
-import random
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
 
+from axiom_encode.harness.encodebench_facts import result_has_artifact
 from axiom_encode.harness.encodebench_stats import (
     PairedCounts,
     mcnemar_exact_p,
@@ -52,6 +55,9 @@ from axiom_encode.harness.encodebench_stats import (
 from axiom_encode.harness.eval_board import (
     EvalBoard,
     EvalBoardError,
+    _AdmissionIdentity,
+    _merge_admission_identities,
+    _payload_admission_scoring,
     _payload_execution_identity,
     _payload_runner_identities,
     fold_eval_board,
@@ -64,9 +70,9 @@ ENCODER_TRACK_SCHEMA = "axiom-encode/encodebench-encoder-track/v1"
 ENCODER_IDENTITY_KEY = "axiom_encode"
 #: Cells in which the encoder produced no scored artifact. They count as
 #: failures in the headline; the conditional analysis leaves their pairs out.
-NO_ARTIFACT_CELL_STATES = frozenset({"timeout", "error"})
-BOOTSTRAP_RESAMPLES = 2000
-BOOTSTRAP_SEED = 20261205
+ADMISSION_ENCODER_KEY = "encoder"
+#: Below this many units no interval is printed: "interval not supported".
+MIN_UNITS_FOR_INTERVAL = 5
 
 
 class EncoderTrackError(EvalBoardError):
@@ -81,6 +87,12 @@ class _ArmInput:
     rest_identity: Any
     runners: tuple[tuple[str, str, str], ...]
     run_key: str
+    admission_scored: bool
+    #: Admission identities per case with the encoder part removed: they must
+    #: agree across every input of both arms.
+    admission_identities: dict[int, _AdmissionIdentity]
+    #: (case index, runner) -> whether the result carries a bound artifact.
+    artifact: dict[tuple[int, str], bool]
 
 
 @dataclass
@@ -92,17 +104,19 @@ class EncoderTrackResult:
     treatment_encoder: Any
     runner: tuple[str, str, str]
     reps: int
-    units: int
-    counts: PairedCounts
-    conditional_counts: PairedCounts
-    difference: float
-    interval: tuple[float, float]
-    interval_method: str
+    #: Per unit: majority outcome per arm (pass in more than half of the
+    #: unit's paired reps). With one rep this is the unit's only outcome.
+    unit_counts: PairedCounts
+    interval: tuple[float, float] | None
     mcnemar_p: float
     unit_wins: int
     unit_losses: int
     unit_ties: int
     unit_sign_p: float
+    baseline_mean_pass: float
+    treatment_mean_pass: float
+    cell_counts: PairedCounts
+    conditional_counts: PairedCounts
     no_artifact_cells: dict[str, int] = field(default_factory=dict)
     unpaired: list[str] = field(default_factory=list)
     per_unit: list[dict[str, Any]] = field(default_factory=list)
@@ -110,7 +124,7 @@ class EncoderTrackResult:
     def to_json(self) -> dict[str, Any]:
         def counts_json(counts: PairedCounts) -> dict[str, Any]:
             return {
-                "pairs": counts.n,
+                "n": counts.n,
                 "both_pass": counts.both_pass,
                 "fixed": counts.fixed,
                 "broken": counts.broken,
@@ -118,6 +132,7 @@ class EncoderTrackResult:
             }
 
         name, backend, model = self.runner
+        units = self.unit_counts
         return {
             "schema": ENCODER_TRACK_SCHEMA,
             "suite": self.suite_name,
@@ -131,25 +146,45 @@ class EncoderTrackResult:
             },
             "runner": {"name": name, "backend": backend, "model": model},
             "reps": self.reps,
-            "units": self.units,
-            **counts_json(self.counts),
-            "baseline_pass_rate": round(self.counts.baseline_pass / self.counts.n, 6),
-            "treatment_pass_rate": round(self.counts.treatment_pass / self.counts.n, 6),
-            "difference": round(self.difference, 6),
-            "difference_ci95": [round(self.interval[0], 6), round(self.interval[1], 6)],
-            "interval_method": self.interval_method,
+            "units": units.n,
+            "estimand": (
+                "share of units that pass in a majority (more than half) of "
+                "their paired reps; every unit weighs the same"
+            ),
+            **{k: v for k, v in counts_json(units).items() if k != "n"},
+            "baseline_pass_rate": round(units.baseline_pass / units.n, 6),
+            "treatment_pass_rate": round(units.treatment_pass / units.n, 6),
+            "difference": round(units.difference, 6),
+            "difference_ci95": (
+                [round(self.interval[0], 6), round(self.interval[1], 6)]
+                if self.interval is not None
+                else None
+            ),
+            "interval_method": (
+                "Newcombe paired 95% interval on per-unit majority outcomes"
+                if self.interval is not None
+                else f"interval not supported (fewer than {MIN_UNITS_FOR_INTERVAL} units)"
+            ),
             "mcnemar_exact_p": round(self.mcnemar_p, 6),
-            # Pairs are independent units only with one rep.
-            "mcnemar_valid": self.reps == 1,
             "unit_sign_test": {
                 "wins": self.unit_wins,
                 "losses": self.unit_losses,
                 "ties": self.unit_ties,
                 "p": round(self.unit_sign_p, 6),
+                "basis": "per-unit pass fraction over paired reps",
+            },
+            "mean_unit_pass_fraction": {
+                "baseline": round(self.baseline_mean_pass, 6),
+                "treatment": round(self.treatment_mean_pass, 6),
+                "label": "descriptive; every unit weighs the same",
+            },
+            "cells": {
+                "label": "every paired cell (reps not collapsed); descriptive only",
+                **counts_json(self.cell_counts),
             },
             "no_artifact_cells": self.no_artifact_cells,
             "conditional_on_artifact": {
-                "label": "pairs where both arms produced an artifact; not the headline",
+                "label": "cells where both arms carry an artifact; not the headline",
                 **counts_json(self.conditional_counts),
             },
             "unpaired": self.unpaired,
@@ -174,7 +209,31 @@ def _arm_input(path: Path, *, allow_partial: bool) -> _ArmInput:
         for identity in _payload_runner_identities(payload, str(resolved))
     )
     run_key = json.dumps(payload["evidence"].get("run"), sort_keys=True)
-    return _ArmInput(str(resolved), board, encoder, rest, runners, run_key)
+    scored, identities = _payload_admission_scoring(payload, str(resolved))
+    stripped = {
+        index: _AdmissionIdentity(
+            {k: v for k, v in identity.value.items() if k != ADMISSION_ENCODER_KEY},
+            identity.missing_context_allowed,
+        )
+        for index, identity in identities.items()
+    }
+    artifact: dict[tuple[int, str], bool] = {}
+    for result in payload.get("results") or []:
+        case = result.get("eval_case") or {}
+        artifact[(case.get("index"), result.get("runner"))] = result_has_artifact(
+            result
+        )
+    return _ArmInput(
+        str(resolved),
+        board,
+        encoder,
+        rest,
+        runners,
+        run_key,
+        scored,
+        stripped,
+        artifact,
+    )
 
 
 def _check_arm(arm: list[_ArmInput], label: str) -> None:
@@ -214,6 +273,11 @@ def _check_comparable(reference: _ArmInput, other: _ArmInput) -> None:
             f"do not match {reference.source}; an encoder comparison holds the "
             "model fixed"
         )
+    if reference.admission_scored != other.admission_scored:
+        raise EncoderTrackError(
+            f"Not comparable: admission scoring presence in {other.source} "
+            f"does not match {reference.source}"
+        )
     if reference.rest_identity != other.rest_identity:
         raise EncoderTrackError(
             f"Not comparable: execution identity apart from the encoder differs "
@@ -221,21 +285,6 @@ def _check_comparable(reference: _ArmInput, other: _ArmInput) -> None:
             "RuleSpec roots, PolicyEngine runtime, budgets, timeouts or retry "
             "policy); only the encoder may differ"
         )
-
-
-def _cluster_bootstrap_interval(
-    differences: list[float],
-) -> tuple[float, float]:
-    """Seeded percentile bootstrap of the mean per-unit difference."""
-    rng = random.Random(BOOTSTRAP_SEED)
-    n = len(differences)
-    means = sorted(
-        sum(differences[rng.randrange(n)] for _ in range(n)) / n
-        for _ in range(BOOTSTRAP_RESAMPLES)
-    )
-    low = means[int(0.025 * BOOTSTRAP_RESAMPLES)]
-    high = means[int(0.975 * BOOTSTRAP_RESAMPLES) - 1]
-    return low, high
 
 
 def _classify(a_pass: bool, b_pass: bool) -> str:
@@ -305,25 +354,44 @@ def fold_encoder_track(
         seen_units[unit] = case.index
         unit_of[case.index] = unit
 
-    tally: Counter[str] = Counter()
+    merged: dict[int, _AdmissionIdentity] = {}
+    for arm_input in [*base, *treat]:
+        for index, identity in arm_input.admission_identities.items():
+            if index in merged:
+                combined = _merge_admission_identities(merged[index], identity)
+                if combined is None:
+                    raise EncoderTrackError(
+                        f"Not comparable: the admission binding of case #{index} "
+                        f"in {arm_input.source} differs (source, context, engine, "
+                        "corpus, RuleSpec or options); only the encoder may differ"
+                    )
+                identity = combined
+            merged[index] = identity
+
+    cells: Counter[str] = Counter()
     conditional: Counter[str] = Counter()
     per_unit: dict[str, list[int]] = {}
     unpaired: list[str] = []
     no_artifact: Counter[str] = Counter()
     for rep, (left, right) in enumerate(zip(base, treat), start=1):
         for case in reference.board.cases:
-            a = left.board.cells.get((case.index, runner))
-            b = right.board.cells.get((case.index, runner))
+            key = (case.index, runner)
+            a = left.board.cells.get(key)
+            b = right.board.cells.get(key)
             if a is None or b is None or "missing" in (a.state, b.state):
                 unpaired.append(f"rep {rep} unit {unit_of[case.index]}")
                 continue
-            no_artifact["baseline"] += int(a.state in NO_ARTIFACT_CELL_STATES)
-            no_artifact["treatment"] += int(b.state in NO_ARTIFACT_CELL_STATES)
+            a_artifact = left.artifact.get(key, False)
+            b_artifact = right.artifact.get(key, False)
+            no_artifact["baseline"] += int(not a_artifact)
+            no_artifact["treatment"] += int(not b_artifact)
+            # Headline: any non-pass cell (timeout and encode error included)
+            # is a failure.
             a_pass = a.state == "pass"
             b_pass = b.state == "pass"
             outcome = _classify(a_pass, b_pass)
-            tally[outcome] += 1
-            if not {a.state, b.state} & NO_ARTIFACT_CELL_STATES:
+            cells[outcome] += 1
+            if a_artifact and b_artifact:
                 conditional[outcome] += 1
             score = per_unit.setdefault(unit_of[case.index], [0, 0, 0])
             score[0] += int(a_pass)
@@ -338,23 +406,22 @@ def fold_encoder_track(
             both_fail=counter["both_fail"],
         )
 
-    counts = as_counts(tally)
-    if counts.n == 0:
+    if not per_unit:
         raise EncoderTrackError("The arms share no unit result to pair")
-    reps = len(base)
-    differences = [(b - a) / n for a, b, n in per_unit.values()]
-    difference = sum(differences) / len(differences)
-    if reps == 1:
-        interval = newcombe_paired_interval(counts)
-        method = "Newcombe paired 95% interval (one rep: units are the pairs)"
-    else:
-        interval = _cluster_bootstrap_interval(differences)
-        method = (
-            f"unit-level cluster bootstrap 95% percentile interval "
-            f"({BOOTSTRAP_RESAMPLES} resamples, seed {BOOTSTRAP_SEED})"
-        )
-    wins = sum(1 for a, b, _n in per_unit.values() if b > a)
-    losses = sum(1 for a, b, _n in per_unit.values() if a > b)
+    # One paired outcome per unit: the majority outcome over its paired reps
+    # (a half is not a majority). Reps can then never narrow the interval:
+    # identical reps give the one-rep outcome exactly.
+    units: Counter[str] = Counter()
+    for a, b, n in per_unit.values():
+        units[_classify(2 * a > n, 2 * b > n)] += 1
+    unit_counts = as_counts(units)
+    interval = (
+        newcombe_paired_interval(unit_counts)
+        if unit_counts.n >= MIN_UNITS_FOR_INTERVAL
+        else None
+    )
+    wins = sum(1 for a, b, n in per_unit.values() if b > a)
+    losses = sum(1 for a, b, n in per_unit.values() if a > b)
     return EncoderTrackResult(
         suite_name=reference.board.suite_name,
         baseline_sources=[arm.source for arm in base],
@@ -362,18 +429,19 @@ def fold_encoder_track(
         baseline_encoder=base[0].encoder_identity,
         treatment_encoder=treat[0].encoder_identity,
         runner=declared[runner],
-        reps=reps,
-        units=len(per_unit),
-        counts=counts,
-        conditional_counts=as_counts(conditional),
-        difference=difference,
+        reps=len(base),
+        unit_counts=unit_counts,
         interval=interval,
-        interval_method=method,
-        mcnemar_p=mcnemar_exact_p(counts.fixed, counts.broken),
+        mcnemar_p=mcnemar_exact_p(unit_counts.fixed, unit_counts.broken),
         unit_wins=wins,
         unit_losses=losses,
         unit_ties=len(per_unit) - wins - losses,
         unit_sign_p=sign_test_p(wins, losses),
+        baseline_mean_pass=sum(a / n for a, _b, n in per_unit.values()) / len(per_unit),
+        treatment_mean_pass=sum(b / n for _a, b, n in per_unit.values())
+        / len(per_unit),
+        cell_counts=as_counts(cells),
+        conditional_counts=as_counts(conditional),
         no_artifact_cells=dict(no_artifact),
         unpaired=unpaired,
         per_unit=[
@@ -391,45 +459,48 @@ def fold_encoder_track(
 def render_encoder_track_markdown(result: EncoderTrackResult) -> str:
     data = result.to_json()
     cond = data["conditional_on_artifact"]
+    ci = data["difference_ci95"]
+    interval = (
+        f"95% CI {ci[0]:+.1%} to {ci[1]:+.1%}; {data['interval_method']}"
+        if ci is not None
+        else data["interval_method"]
+    )
     lines = [
         f"# EncodeBench encoder-version track: {result.suite_name}",
         "",
         f"- Runner: {data['runner']['name']}={data['runner']['backend']}:"
         f"{data['runner']['model']}",
-        f"- Units: {data['units']}; reps per arm: {data['reps']}; "
-        f"paired cells: {data['pairs']}",
-        f"- Baseline pass: {data['baseline_pass_rate']:.1%}; "
-        f"treatment pass: {data['treatment_pass_rate']:.1%} (timeouts and "
-        "encode errors count as failures)",
-        f"- Difference (treatment - baseline): {data['difference']:+.1%} "
-        f"(95% CI {data['difference_ci95'][0]:+.1%} to "
-        f"{data['difference_ci95'][1]:+.1%}; {data['interval_method']})",
+        f"- Units: {data['units']}; reps per arm: {data['reps']}",
+        f"- Estimand: {data['estimand']}. Timeouts and encode errors count as "
+        "failures.",
+        f"- Baseline: {data['baseline_pass_rate']:.1%}; treatment: "
+        f"{data['treatment_pass_rate']:.1%}; difference "
+        f"{data['difference']:+.1%} ({interval})",
         "",
-        "| both pass | fixed | broken | both fail |",
+        "| units: both pass | fixed | broken | both fail |",
         "|---:|---:|---:|---:|",
         f"| {data['both_pass']} | {data['fixed']} | {data['broken']} | "
         f"{data['both_fail']} |",
         "",
-        f"Exact McNemar p = {data['mcnemar_exact_p']:.4f}"
-        + (
-            ""
-            if data["mcnemar_valid"]
-            else " (NOT valid: reps of one unit are clustered; read the unit sign test)"
-        ),
     ]
     sign = data["unit_sign_test"]
     lines.append(
-        f"Unit sign test: {sign['wins']} better, {sign['losses']} worse, "
-        f"{sign['ties']} tied; p = {sign['p']:.4f}"
+        f"Primary test, unit sign test (per-unit pass fraction): {sign['wins']} "
+        f"better, {sign['losses']} worse, {sign['ties']} tied; p = {sign['p']:.4f}"
     )
     lines.append(
-        f"No artifact (timeout or encode error): baseline "
-        f"{data['no_artifact_cells'].get('baseline', 0)}, treatment "
-        f"{data['no_artifact_cells'].get('treatment', 0)} cells"
+        f"Exact McNemar on per-unit majority outcomes: p = {data['mcnemar_exact_p']:.4f}"
+    )
+    mean = data["mean_unit_pass_fraction"]
+    lines.append(
+        f"Mean per-unit pass fraction (descriptive): baseline {mean['baseline']:.1%}, "
+        f"treatment {mean['treatment']:.1%}"
     )
     lines.append(
-        f"Conditional on both arms producing an artifact (not the headline): "
-        f"{cond['pairs']} pairs, fixed {cond['fixed']}, broken {cond['broken']}"
+        f"No artifact: baseline {data['no_artifact_cells'].get('baseline', 0)}, "
+        f"treatment {data['no_artifact_cells'].get('treatment', 0)} cells. "
+        f"Conditional on both arms carrying an artifact (not the headline): "
+        f"{cond['n']} cells, fixed {cond['fixed']}, broken {cond['broken']}"
     )
     if result.unpaired:
         lines.append(f"Unpaired (not run in one arm): {len(result.unpaired)}")
