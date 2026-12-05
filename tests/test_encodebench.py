@@ -1,0 +1,624 @@
+"""EncodeBench encoder track: stage table, tags, fact table, report, A/B fold.
+
+Synthetic fixtures only: no corpus text, no queue data, no model call.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+from collections import Counter
+from pathlib import Path
+
+import pytest
+
+from axiom_encode.checks import load_checks
+from axiom_encode.harness import encodebench_cli
+from axiom_encode.harness.encodebench_encoder_track import (
+    EncoderTrackError,
+    fold_encoder_track,
+    render_encoder_track_markdown,
+)
+from axiom_encode.harness.encodebench_facts import (
+    BLOCKING_STAGE_ORDER,
+    eval_suite_facts,
+    join_record_review,
+    queue_fact,
+)
+from axiom_encode.harness.encodebench_report import (
+    INSUFFICIENT,
+    ops_summary_row,
+    rate_cell,
+    separable_pairs,
+    slice_rates,
+    stage_shares,
+)
+from axiom_encode.harness.encodebench_stages import (
+    UNMAPPED,
+    report_only_stages,
+    stage_for_check,
+    stage_for_failure_key,
+    stage_for_message,
+    stage_table,
+    stages,
+)
+from axiom_encode.harness.encodebench_stats import (
+    PairedCounts,
+    mcnemar_exact_p,
+    newcombe_paired_interval,
+    sign_test_p,
+    wilson_interval,
+)
+from axiom_encode.harness.encodebench_tags import UNKNOWN, compute_tags
+from axiom_encode.harness.eval_board import load_eval_suite_results
+from tests.test_eval_board import (
+    CASE_IDENTITIES,
+    _execution_identity,
+    _metrics,
+    _payload,
+    _result,
+    _write_payload,
+)
+
+REPO = Path(__file__).resolve().parents[1]
+REGISTRY = REPO / "src" / "axiom_encode" / "data" / "check_registry.json"
+
+
+# -- stage table ---------------------------------------------------------------
+
+
+def _registry_checks() -> list[dict]:
+    return json.loads(REGISTRY.read_text())["checks"]
+
+
+def test_every_declared_check_has_exactly_one_stage():
+    """Fails when a new check id has no stage: add it to the stage table."""
+    valid = set(stages()) - {UNMAPPED}
+    missing = []
+    for check in _registry_checks():
+        stage = stage_for_check(check["id"], gate=check["gate"])
+        if stage not in valid:
+            missing.append(check["id"])
+    assert missing == [], (
+        "Place these check ids in src/axiom_encode/data/"
+        f"encodebench_check_stages.json: {missing}"
+    )
+    for check_id, check in load_checks().items():
+        assert stage_for_check(check_id, gate=check.gate) in valid, check_id
+
+
+def test_stage_table_names_no_stale_check_and_only_known_stages():
+    registry_ids = {check["id"] for check in _registry_checks()}
+    table = stage_table()
+    stale = sorted(set(table["checks"]) - registry_ids)
+    assert stale == []
+    valid = set(stages())
+    for section in (
+        "checks",
+        "message_categories",
+        "message_classes",
+        "message_class_prefixes",
+        "gate_rules",
+        "failure_key_gates",
+    ):
+        for key, stage in table[section].items():
+            assert stage in valid and stage != UNMAPPED, (section, key, stage)
+    assert report_only_stages() <= valid
+    assert set(BLOCKING_STAGE_ORDER) <= valid
+
+
+def test_workflow_checks_are_out_of_encoder_by_gate_rule():
+    workflow = [c for c in _registry_checks() if c["gate"] == "workflow"]
+    assert workflow
+    for check in workflow:
+        assert check["id"] not in stage_table()["checks"]
+        assert stage_for_check(check["id"], gate="workflow") == "out_of_encoder"
+
+
+@pytest.mark.parametrize(
+    ("key", "stage"),
+    [
+        ("ci:complete-source-unit:numeric-recall/value-unnamed", "values"),
+        ("ci:complete-source-unit:tests/exception-pair-missing", "tests"),
+        ("compile:compile:rules-engine/failed", "compile"),
+        ("ci:source-binding/unbound", "source_bound"),
+        ("numeric_occurrence:source_numeric_value_appears_time_s", "values"),
+        ("ci:embedded_scalar_literal_some_name", "values"),
+        ("ci:test_case_input_invalid_input_must", "tests"),
+        ("ci:fixture_execution", "tests"),
+        ("ci:proof:source-evidence/not-found", "proof"),
+        ("ci:proof:source-evidence/excerpt-required", "stating_text"),
+        ("generalist_review:any_free_text_finding", "reviewer"),
+        ("ci:never_seen_before_class", UNMAPPED),
+    ],
+)
+def test_failure_keys_map_to_stages(key, stage):
+    assert stage_for_failure_key(key) == stage
+
+
+def test_messages_map_by_category_then_class():
+    assert stage_for_message("[complete-source-unit:tests] no pair") == "tests"
+    assert (
+        stage_for_message("[importer-interface] name dropped") == "importer_interface"
+    )
+    assert (
+        stage_for_message("Ungrounded generated numeric literal 42 in rule x")
+        == "values"
+    )
+    assert stage_for_message("something nobody classifies") == UNMAPPED
+
+
+# -- tags ----------------------------------------------------------------------
+
+TABLE_TEXT = (
+    "Household size   Gross limit   Net limit\n"
+    "1   $1,696   $1,305\n"
+    "2   $2,292   $1,763\n"
+    "3   $2,888   $2,221\n"
+)
+
+
+def test_tags_from_path_and_text():
+    tags = compute_tags(
+        "us-xx/manual/agency/snap/page-1",
+        TABLE_TEXT,
+        programs=["snap"],
+        furniture_risk=0,
+        target_exists=False,
+    )
+    assert tags.jurisdiction == "us-xx"
+    assert tags.path_doc_class == "manual"
+    assert tags.doc_class == "table"
+    assert tags.program == "snap"
+    assert tags.money_values == 6
+    assert tags.table_shaped is True
+    assert tags.rule_form == "bracket_table"
+    assert "table_with_values" in tags.rule_form_signals
+    assert tags.risk_tier == "r0"
+    assert tags.size_tier == "s"
+    assert tags.role == "new_leaf"
+    assert tags.has_readers == UNKNOWN and tags.on_benefit_path == UNKNOWN
+
+
+def test_tags_phase_out_and_unknown_and_missing_text():
+    phase = compute_tags(
+        "us/statute/1/2/a",
+        "The credit is reduced by $50 for each $1,000 by which income exceeds $75,000.",
+    )
+    assert phase.rule_form == "phase_out"
+    assert phase.program == UNKNOWN
+    plain = compute_tags("us/regulation/1/2", "This part is reserved.")
+    assert plain.rule_form == UNKNOWN and plain.rule_forms == ()
+    missing = compute_tags("us/regulation/1/3", None, programs=["snap", "tanf"])
+    assert missing.text_available is False
+    assert missing.rule_form == UNKNOWN and missing.size_tier == UNKNOWN
+    assert missing.program == "multi"
+
+
+# -- queue facts ---------------------------------------------------------------
+
+
+def _queue_record(**overrides):
+    record = {
+        "schema": "axiom-encode-bulk/attempt/v1",
+        "run_name": "q01-synthetic",
+        "citation": "us-xx/manual/agency/snap/page-1",
+        "attempt": 1,
+        "encoder_version": "0.2.1",
+        "encoder_commit": "a" * 40,
+        "model": "model-x",
+        "corpus_ref": "c" * 40,
+        "outcome": "refused",
+        "status": "standalone_failed",
+        "compile": "yes",
+        "ci": "no",
+        "generalist_review": "absent",
+        "validation_failure_counts": {},
+        "model_attempt_index": 2,
+        "input_tokens": 100,
+        "output_tokens": 10,
+        "cache_read_tokens": 50,
+        "wall_s": 60.0,
+        "target_exists_in_policy_repo": False,
+    }
+    record.update(overrides)
+    return record
+
+
+def _tags(record):
+    return compute_tags(record["citation"], "Benefits are $10.", programs=["snap"])
+
+
+def test_queue_fact_locates_first_failed_stage():
+    record = _queue_record(
+        validation_failure_counts={
+            "ci:complete-source-unit:tests/exception-pair-missing": 1,
+            "ci:complete-source-unit:numeric-recall/value-unnamed": 2,
+        }
+    )
+    row = queue_fact(record, _tags(record))
+    assert row["stage_values"] == "fail"
+    assert row["stage_tests"] == "fail"
+    assert row["stage_structure"] == "pass"
+    assert row["first_failed_stage"] == "values"
+    assert row["gate_pass"] is False
+    assert row["stage_reviewer"] == "not_reached"
+    assert row["stage_stating_text"] == "not_measured"
+    assert row["model_attempts"] == 2 and row["wall_s"] == 60.0
+
+
+def test_queue_fact_compile_failure_leaves_later_stages_unreached():
+    record = _queue_record(
+        compile="no",
+        validation_failure_counts={"compile:compile:rules-engine/failed": 1},
+    )
+    row = queue_fact(record, _tags(record))
+    assert row["stage_compile"] == "fail"
+    assert row["stage_structure"] == "not_reached"
+    assert row["first_failed_stage"] == "compile"
+
+
+def test_queue_fact_clean_infra_and_unbound():
+    clean = _queue_record(
+        outcome="clean_candidate",
+        status="standalone_validated",
+        ci="yes",
+        generalist_review="yes",
+    )
+    row = queue_fact(clean, _tags(clean))
+    assert row["gate_pass"] is True and row["first_failed_stage"] is None
+    assert row["stage_reviewer"] == "pass"
+    infra = _queue_record(outcome="infra_error", status=None, infra_kind="setup")
+    row = queue_fact(infra, _tags(infra))
+    assert row["stage_infra"] == "fail" and row["first_failed_stage"] == "infra"
+    unbound = _queue_record(status="source_unbound")
+    row = queue_fact(unbound, _tags(unbound))
+    assert row["first_failed_stage"] == "source_bound"
+
+
+def test_queue_fact_keeps_unmapped_keys_visible():
+    record = _queue_record(validation_failure_counts={"ci:brand_new_untyped_class": 1})
+    row = queue_fact(record, _tags(record))
+    assert row["unmapped_keys"] == ["ci:brand_new_untyped_class"]
+    assert row["first_failed_stage"] == UNMAPPED
+
+
+def test_record_review_joins_only_the_named_attempt():
+    first = queue_fact(_queue_record(), _tags(_queue_record()))
+    second_record = _queue_record(attempt=2, outcome="clean_candidate")
+    second = queue_fact(second_record, _tags(second_record))
+    joined = join_record_review(
+        [first, second],
+        [
+            {
+                "unit": first["unit"],
+                "run": "q01-synthetic",
+                "attempt": 2,
+                "verdict": "failed",
+            }
+        ],
+    )
+    assert joined == 1
+    assert first["record_review"] == "not_reviewed"
+    assert second["record_review"] == "failed"
+    assert second["stage_record_review"] == "fail"
+
+
+# -- eval-suite facts ----------------------------------------------------------
+
+
+def test_eval_suite_facts_read_metrics(tmp_path):
+    bad = _metrics(ungrounded=1, covered=9)
+    bad["ci_pass"] = False
+    bad["ci_issues"] = ["[complete-source-unit:tests] no exception pair"]
+    results = [
+        _result("terra", CASE_IDENTITIES[0]),
+        _result("terra", CASE_IDENTITIES[1], metrics=bad),
+        _result(
+            "terra",
+            CASE_IDENTITIES[2],
+            success=False,
+            error="timed out",
+            metrics=None,
+            failure_kind="timeout",
+            timed_out=True,
+            timeout_stage="encoder",
+            timeout_reason="wall",
+            timeout_seconds=600,
+            timeout_attempts=1,
+        ),
+    ]
+    path = _write_payload(
+        tmp_path, "r.json", _payload([("terra", "codex", "gpt-5.6-terra")], results)
+    )
+    payload = load_eval_suite_results(path)
+    rows = eval_suite_facts(
+        payload, lambda citation, _r: compute_tags(citation, None), run="arm-a"
+    )
+    assert [r["gate_pass"] for r in rows] == [True, False, False]
+    assert rows[0]["first_failed_stage"] is None
+    assert rows[0]["stage_stating_text"] == "no_findings"
+    assert rows[1]["stage_values"] == "fail" and rows[1]["stage_tests"] == "fail"
+    assert rows[1]["first_failed_stage"] == "values"
+    assert rows[2]["stage_infra"] == "fail"
+    assert rows[0]["encoder_version"] == "0.2.1303"
+    assert rows[0]["corpus_ref"]
+
+
+# -- statistics ----------------------------------------------------------------
+
+
+def test_wilson_and_exact_tests():
+    low, high = wilson_interval(0, 10)
+    assert low == 0.0 and high == pytest.approx(0.2775, abs=1e-4)
+    low, high = wilson_interval(5, 10)
+    assert low == pytest.approx(0.2366, abs=1e-4)
+    assert high == pytest.approx(0.7634, abs=1e-4)
+    assert mcnemar_exact_p(0, 0) == 1.0
+    assert mcnemar_exact_p(0, 6) == pytest.approx(0.03125)
+    assert sign_test_p(5, 5) == 1.0
+
+
+def test_newcombe_paired_interval_contains_difference_and_is_symmetric():
+    counts = PairedCounts(both_pass=40, fixed=12, broken=3, both_fail=45)
+    low, high = newcombe_paired_interval(counts)
+    assert low < counts.difference < high
+    assert low > 0  # 12 vs 3 discordant at n=100 is a clear improvement
+    mirrored = PairedCounts(both_pass=40, fixed=3, broken=12, both_fail=45)
+    m_low, m_high = newcombe_paired_interval(mirrored)
+    assert m_low == pytest.approx(-high) and m_high == pytest.approx(-low)
+    none = PairedCounts(both_pass=50, fixed=0, broken=0, both_fail=50)
+    n_low, n_high = newcombe_paired_interval(none)
+    assert n_low < 0 < n_high
+
+
+# -- report --------------------------------------------------------------------
+
+
+def _fact(gate_pass, version, stage=None, review="not_reviewed"):
+    return {
+        "unit": f"u-{version}-{gate_pass}-{stage}",
+        "encoder_version": version,
+        "gate_pass": gate_pass,
+        "stage_infra": "pass",
+        "first_failed_stage": None if gate_pass else stage,
+        "record_review": review,
+        "reviewer": "not_run",
+        "model_attempts": 1,
+        "input_tokens": 10,
+        "output_tokens": 1,
+        "wall_s": 6.0,
+    }
+
+
+def test_small_cells_print_insufficient_data_and_no_ranking():
+    rows = [_fact(True, "a")] * 5 + [_fact(False, "a", "values")] * 5
+    rows += [_fact(True, "b")] * 30 + [_fact(False, "b", "tests")] * 10
+    cells = slice_rates(rows, ("encoder_version",), "gate_pass", min_n=20)
+    rendered = {cell.key: cell.render() for cell in cells}
+    assert rendered[("a",)].startswith(INSUFFICIENT)
+    assert "95% CI" in rendered[("b",)]
+    assert separable_pairs(cells) == []  # one sufficient cell: nothing to rank
+    shares = stage_shares(rows, ("encoder_version",))
+    assert shares[("a",)]["values"] == 5 and shares[("b",)]["tests"] == 10
+
+
+def test_separable_pairs_only_for_non_overlapping_intervals():
+    cells = [
+        rate_cell(("x",), 5, 100),
+        rate_cell(("y",), 60, 100),
+        rate_cell(("z",), 7, 100),
+    ]
+    pairs = {(a.key[0], b.key[0]) for a, b in separable_pairs(cells)}
+    assert pairs == {("x", "y"), ("y", "z")}
+
+
+def test_infra_rows_are_excluded_from_gate_rates():
+    infra = dict(_fact(False, "a", "infra"), stage_infra="fail")
+    cells = slice_rates([infra, _fact(True, "a")], (), "gate_pass", min_n=1)
+    assert cells[0].n == 1
+
+
+def test_ops_row_has_counts_interval_and_cost():
+    rows = [_fact(True, "a", review="passed")] * 10 + [_fact(True, "a")] * 15
+    rows += [_fact(False, "a", "values")] * 15
+    row = ops_summary_row(rows, suite="s", arm="a")
+    assert row["gate_pass"]["n"] == 40 and row["gate_pass"]["status"] == "ok"
+    assert row["record_review_pass"]["status"] == INSUFFICIENT
+    assert row["top_first_failed_stage"] == "values"
+    assert row["landed_units"] == 10 and row["tokens_per_landed_unit"] == 44
+    assert row["gate_passes"] == 25
+
+
+# -- encoder-version track -----------------------------------------------------
+
+RUNNER = ("terra", "codex", "gpt-5.6-terra")
+
+
+def _arm(
+    tmp_path, name, passes, *, encoder_commit, model="gpt-5.6-terra", identity=None
+):
+    results = []
+    for case, ok in zip(CASE_IDENTITIES, passes):
+        metrics = _metrics() if ok else _metrics(ungrounded=1, covered=9)
+        results.append(_result("terra", case, model=model, metrics=metrics))
+    execution = identity or _execution_identity(encoder_commit=encoder_commit)
+    payload = _payload(
+        [("terra", "codex", model)], results, execution_identity=execution
+    )
+    return _write_payload(tmp_path, name, payload)
+
+
+def test_encoder_track_pairs_cases(tmp_path):
+    base = _arm(tmp_path, "a.json", [True, False, False], encoder_commit="1" * 40)
+    treat = _arm(tmp_path, "b.json", [True, True, False], encoder_commit="9" * 40)
+    result = fold_encoder_track([base], [treat])
+    data = result.to_json()
+    assert (data["both_pass"], data["fixed"], data["broken"], data["both_fail"]) == (
+        1,
+        1,
+        0,
+        1,
+    )
+    assert data["difference"] == pytest.approx(1 / 3)
+    assert data["mcnemar_valid"] is True
+    assert data["case_sign_test"]["p"] is None
+    assert "fixed" in render_encoder_track_markdown(result)
+
+
+def test_encoder_track_refuses_same_encoder(tmp_path):
+    base = _arm(tmp_path, "a.json", [True, True, True], encoder_commit="1" * 40)
+    treat = _arm(tmp_path, "b.json", [True, True, True], encoder_commit="1" * 40)
+    with pytest.raises(EncoderTrackError, match="same encoder identity"):
+        fold_encoder_track([base], [treat])
+
+
+def test_encoder_track_refuses_a_different_model(tmp_path):
+    base = _arm(tmp_path, "a.json", [True] * 3, encoder_commit="1" * 40)
+    treat = _arm(
+        tmp_path, "b.json", [True] * 3, encoder_commit="9" * 40, model="gpt-5.6-sol"
+    )
+    with pytest.raises(EncoderTrackError, match="holds the model fixed"):
+        fold_encoder_track([base], [treat])
+
+
+def test_encoder_track_refuses_any_other_toolchain_difference(tmp_path):
+    other = _execution_identity(encoder_commit="9" * 40)
+    other["axiom_rules_engine"] = copy.deepcopy(other["axiom_rules_engine"])
+    other["axiom_rules_engine"]["commit"] = "4" * 40
+    base = _arm(tmp_path, "a.json", [True] * 3, encoder_commit="1" * 40)
+    treat = _arm(
+        tmp_path, "b.json", [True] * 3, encoder_commit="9" * 40, identity=other
+    )
+    with pytest.raises(EncoderTrackError, match="only the encoder may differ"):
+        fold_encoder_track([base], [treat])
+
+
+def test_encoder_track_with_reps_adds_case_sign_test(tmp_path):
+    base = [
+        _arm(tmp_path, f"a{i}.json", [False, False, True], encoder_commit="1" * 40)
+        for i in range(2)
+    ]
+    treat = [
+        _arm(tmp_path, f"b{i}.json", [True, True, True], encoder_commit="9" * 40)
+        for i in range(2)
+    ]
+    data = fold_encoder_track(base, treat).to_json()
+    assert data["reps"] == 2 and data["pairs"] == 6
+    assert data["mcnemar_valid"] is False
+    assert data["case_sign_test"]["wins"] == 2 and data["case_sign_test"]["ties"] == 1
+    with pytest.raises(EncoderTrackError, match="repetition counts"):
+        fold_encoder_track(base, treat[:1])
+
+
+# -- command -------------------------------------------------------------------
+
+
+def test_cli_facts_and_report_round_trip(tmp_path):
+    queue = tmp_path / "results.jsonl"
+    records = [
+        _queue_record(outcome="clean_candidate", status="standalone_validated"),
+        _queue_record(
+            citation="us-xx/manual/agency/snap/page-2",
+            validation_failure_counts={"ci:complete-source-unit:tests/no-suite": 1},
+        ),
+    ]
+    queue.write_text("".join(json.dumps(r) + "\n" for r in records))
+    programs = tmp_path / "programs.json"
+    programs.write_text(json.dumps({"us-xx/manual/agency/snap": ["snap"]}))
+    facts = tmp_path / "facts.jsonl"
+    assert (
+        encodebench_cli.main(
+            [
+                "facts",
+                "--queue-results",
+                str(queue),
+                "--programs-index",
+                str(programs),
+                "--out",
+                str(facts),
+            ]
+        )
+        == 0
+    )
+    rows = [json.loads(line) for line in facts.read_text().splitlines()]
+    assert [r["tag_program"] for r in rows] == ["snap", "snap"]
+    assert rows[1]["first_failed_stage"] == "tests"
+    report = tmp_path / "report.md"
+    ops = tmp_path / "ops.json"
+    assert (
+        encodebench_cli.main(
+            [
+                "report",
+                "--facts",
+                str(facts),
+                "--slice",
+                "tag_program",
+                "--out",
+                str(report),
+                "--ops-row",
+                str(ops),
+            ]
+        )
+        == 0
+    )
+    text = report.read_text()
+    assert INSUFFICIENT in text
+    assert json.loads(ops.read_text())["rows"] == 2
+
+
+def test_cli_encoder_track_refusal_exits_2(tmp_path, capsys):
+    base = _arm(tmp_path, "a.json", [True] * 3, encoder_commit="1" * 40)
+    code = encodebench_cli.main(
+        ["encoder-track", "--baseline", str(base), "--treatment", str(base)]
+    )
+    assert code == 2
+    assert "same encoder identity" in capsys.readouterr().err
+
+
+# -- US v0 suite proposal ------------------------------------------------------
+
+US_V0 = REPO / "benchmarks" / "encodebench_us_v0.yaml"
+US_V0_HOLDOUT = REPO / "benchmarks" / "encodebench_us_v0.holdout.txt"
+
+
+def _load_selector():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "select_encodebench_suite", REPO / "scripts" / "select_encodebench_suite.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_us_v0_manifest_loads_and_matches_its_holdout_list():
+    from axiom_encode.harness.evals import load_eval_suite_manifest
+
+    manifest = load_eval_suite_manifest(US_V0)
+    citations = sorted(case.corpus_citation_path for case in manifest.cases)
+    holdout = US_V0_HOLDOUT.read_text().splitlines()
+    assert citations == holdout
+    assert len(set(holdout)) == len(holdout)
+    assert manifest.gates.min_cases == len(manifest.cases)
+    assert all(case.mode == "cold" for case in manifest.cases)
+
+
+def test_selector_allocation_and_order_are_deterministic():
+    selector = _load_selector()
+    sizes = {("a",): 500, ("b",): 300, ("c",): 150, ("d",): 40, ("e",): 10}
+    allocation = selector.allocate(sizes, 20, floor_min_size=100)
+    assert sum(allocation.values()) == 20
+    assert all(allocation[key] >= 1 for key in [("a",), ("b",), ("c",)])
+    assert allocation[("a",)] > allocation[("b",)] > allocation[("c",)]
+    units = [{"citation": f"x/{i}", "document": f"d{i % 3}"} for i in range(30)]
+    first = selector.pick(units, 5, seed=7, group_of=lambda u: u["document"], cap=2)
+    again = selector.pick(
+        list(reversed(units)), 5, seed=7, group_of=lambda u: u["document"], cap=2
+    )
+    assert first == again
+    assert Counter(u["document"] for u in first).most_common(1)[0][1] <= 2
+    other = selector.pick(units, 5, seed=8, group_of=lambda u: u["document"], cap=2)
+    assert other != first
