@@ -1,4 +1,4 @@
-# Pack interface reference (draft, schema v1)
+# Pack interface reference (schema v1)
 
 A pack is a reviewed, target-scoped addition to the encoder. The core
 (prompt builder, validator, checks, signing) stays closed. A contributor
@@ -6,11 +6,11 @@ for a jurisdiction, a program, a document form or a language adds a pack,
 and the registry activates the pack only for the citation paths that it
 names.
 
-Status: the registry (`src/axiom_encode/pack_registry.py`) is in place. No
-pack exists, and no encoder code calls the registry. Every selection is
-empty, so no prompt, check or verdict changes. The first pack connects the
-registry to the prompt builder and to the completeness reader, and records
-the selection identity with the encoding.
+Status: the registry (`src/axiom_encode/pack_registry.py`) is in place and
+connected to the core through `src/axiom_encode/pack_runtime.py`. One pack
+ships: `tw` (Taiwanese law articles), the worked example at the end of this
+page. For every target that no pack covers, the selection is empty, and the
+prompt and the checks are those of a core without packs.
 
 ## Files
 
@@ -148,8 +148,33 @@ A reader that cannot read a text must return `unsupported`. It must not
 return `no-branches`, because that hides every branch from the completeness
 check. A reader returns data only; core checks compute the verdict.
 
-The function signature for each capability is fixed with the first pack
-that provides it, and is added to this page in that change.
+### Reader functions
+
+A reader module has these functions. The core calls no other name on it.
+
+| Function | Capability | Returns |
+|---|---|---|
+| `reads_path(corpus_citation_path) -> bool` | every reader | Whether the reader reads this unit. A pack prefix matches whole segments, so it can hold paths of a form that the reader does not read (`tw` holds articles and appendices). For a path that the reader does not read, the core reads the target as if no pack covered it. |
+| `read_structure(source_text, corpus_citation_path) -> ReaderResult` | `structure` | `branches` with a tuple of branch records (`path`, `kind`, `start`, `end`; the branch text is `source_text[start:end]`), `no-branches`, or `unsupported` with a reason. |
+| `read_source_citations(text, corpus_citation_path) -> ReaderResult` | `citation_grammar` | `branches` with the citations that a rule's `source:` string makes in the jurisdiction's form (`path`, `kind`, `abbreviated`), or `no-branches`. A string in another form is not an error, so this function does not return `unsupported`. |
+| `branch_citation(corpus_citation_path, path, kind) -> str \| None` | `branch_citation` | The citation of one branch in the jurisdiction's form. |
+| `branch_level_label(path, kind) -> str \| None` | `branch_citation` | The level names of one branch without the unit, for display beside the path form. |
+
+`reads_path` narrows a selection by the form of the path. It is not a way to
+skip a text: for a path that the reader reads, a text that the reader cannot
+read is `unsupported`.
+
+### What the core does with each state
+
+| State of `read_structure` | The core |
+|---|---|
+| `branches` | Uses the branches in every completeness check, as it uses the branches of its own reader. |
+| `no-branches` | Continues with no branches. |
+| `unsupported` | Refuses the unit with one finding, `complete-source-unit:structure/reader-unsupported`, and runs no other completeness check. The finding has the cause `validator`: no change to the artifact can clear it. |
+
+`recognize_source_structure` returns no branches for `no-branches` and for
+`unsupported`; only `analyze_complete_source_unit` tells them apart, and it
+does so before it reads the artifact.
 
 When two selected packs provide the same capability, one reader answers:
 `document-form` over `jurisdiction` over `program` over `language`, then
@@ -157,7 +182,35 @@ the longer matched prefix (a child over a parent). Two readers with equal
 precedence refuse the selection.
 
 The registry does not import a reader module. It validates the declaration
-only.
+only. `pack_runtime` imports the reader that a selection names
+(`axiom_encode.packs.<directory>.<module>`), once.
+
+## How the core uses packs
+
+`src/axiom_encode/pack_runtime.py` is the only core module that loads packs.
+The prompt builder and the completeness reader call it; they import no pack
+module.
+
+| Function | Use |
+|---|---|
+| `select_packs(path)` | The selection for a target. `None` for a value that is not the canonical spelling of a path (empty, outer space, outer `/`, an invalid segment): the core holds such values for callers with no path, and they get no pack. |
+| `pack_prompt_section(path)` | The "Pack guidance" section, or `""`. The prompt builder puts it after "Additional encoding guidance" and before "Minimal RuleSpec shape", thus after the core rules. |
+| `pack_reader(capability, path)` | The pack id and the reader module, or `None` when no selected pack reads the capability or the reader does not read the path. |
+| `read_with_pack(capability, function, path, ...)` | Calls a three-state reader function and checks that the result is a `ReaderResult`. |
+
+Fail closed. Each of these raises `PackError`, in the prompt builder before
+any model call and in the completeness reader before any verdict. None of
+them falls back to the core reader:
+
+- a pack that does not validate (one invalid pack refuses every target);
+- a pack that the core requires (`REQUIRED_PACK_IDS`) and that is not in the
+  wheel;
+- a reader module that does not import, or that lacks an interface function;
+- a reader function that returns something other than a `ReaderResult`, or a
+  `reads_path` that returns something other than a `bool`.
+
+The core requires a pack while core code still holds text that belongs to
+that pack. A wheel without the pack must not read as "no pack applies".
 
 ## Checks
 
@@ -185,9 +238,86 @@ changes its hash.
 | Change models, budgets, timeouts or backends | No field exists. |
 | Load from another repository or a URL | Packs ship inside the pinned encoder wheel. |
 
+## Worked example: the `tw` pack
+
+`src/axiom_encode/packs/tw/` is the first pack. It moved the Taiwan reader
+out of the core without a change to what the reader reads.
+
+```
+src/axiom_encode/packs/tw/
+  pack.yaml     id tw, type jurisdiction, prefix "tw", reader for all three capabilities
+  prompt.md     how to cover a definition paragraph and a delegation paragraph
+  reader.py     the article reader (項 by position, 款 and 目 by label; Chinese citations)
+  README.md     scope, drafting conventions, reader contract, limits
+```
+
+```yaml
+schema: axiom-encode/pack/v1
+id: tw
+type: jurisdiction
+version: 1
+selectors:
+  citation_prefixes: ["tw"]
+prompt:
+  file: prompt.md
+  max_chars: 1500
+reader:
+  module: reader
+  provides: [structure, citation_grammar, branch_citation]
+owners: ["<account-handle>"]
+```
+
+Selection. `tw/statute/j0040051/10-1` selects the pack. `twn/...`,
+`tw-x/...` and `TW/...` do not: the match is on whole segments and exact.
+
+Reader. `reads_path` is true only for an article path,
+`tw/<class>/<instrument>/<article>`. The three states of `read_structure`:
+
+| Source text | State |
+|---|---|
+| Three paragraphs (項), the second with two listed 款 | `branches`: `(1)`, `(2)`, `(2)(1)`, `(2)(2)`, `(3)` |
+| One paragraph and no list | `no-branches` |
+| A heading line, a table row, a list with no owner, a list that does not count from one, a character outside the allow-list | `unsupported`, with the reason |
+
+Before the pack, the reader returned the same empty result for the last two
+rows. A text that the reader could not read then passed the completeness
+check with no branch. Now the unit is refused.
+
+Prompt. The pack's `prompt.md` holds the one paragraph of drafting
+convention that was in the core's Taiwan checklist. The checklist itself
+(the branch rows and their citation strings) is still built by the core,
+from the reader's output, because it depends on the source text.
+
+Tests. `tests/test_tw_pack.py` covers selection, the three states, the
+prompt section and each fail-closed case. The reader's own tests
+(`tests/test_tw_*.py`) moved with it and did not change.
+
+## Proof that a pack change stays inside its targets
+
+A change that adds or changes a pack shows, in its pull request:
+
+1. `uv run python scripts/prompt_differential.py compare --base-ref origin/main --expect-changed <the pack's targets>`:
+   every other target's prompt is byte-identical
+   (`docs/prompt-differential.md`).
+2. `uv run python scripts/replay_us_failure_bundles.py snapshot --check` and
+   `ci --base-ref origin/main`: no finding of a stored candidate changes
+   (`docs/us-replay-benchmark.md`).
+3. Tests for the pack's selection, for each reader state, and for a missing
+   or broken pack.
+
+The replay holds candidates of United States sources only. A pack for
+another jurisdiction must bring its own reader tests; it gets no verdict
+proof from the replay for its own targets.
+
 ## Not yet in place
 
-- The call sites in the prompt builder and the completeness reader.
-- The record of the selection identity with each encoding.
+- The record of the selection identity with each encoding. The pack text is
+  in the recorded prompt hash, and the pack files are in the pinned encoder
+  version, but `PackSelection.identity()` is not yet written to the record.
+- A stop before the first model call for a text that the reader cannot
+  read. Today the unit is refused at validation.
+- Core text that belongs to the `tw` pack: the paragraph checklist of the
+  first prompt and one sentence of the retry hint. They are gated on the
+  `tw` reader.
 - The lint for pack prompt text, and the CODEOWNERS rules for `packs/`.
 - The contributor guide and the acceptance procedure.

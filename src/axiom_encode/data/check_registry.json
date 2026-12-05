@@ -170,6 +170,18 @@
       "why": "A complete-source encoding claims the whole unit. A branch that is neither encoded nor deferred is silently dropped law: the module computes a result the source does not support."
     },
     {
+      "category": "complete-source-unit:structure",
+      "cause": "validator",
+      "fix": "Do not change the artifact: no encoding of this text can pass. Extend the pack reader to read this text shape, with tests, or correct the ingested source text.",
+      "gate": "ci",
+      "id": "complete-source-unit:structure/reader-unsupported",
+      "requires": "When a pack reads the structure of a source unit, its reader reads the authoritative text and reports the branches, or that there are none.",
+      "severity": "important",
+      "site": "axiom_encode/harness/source_completeness.py:analyze_complete_source_unit",
+      "title": "The pack reader cannot read the structure of this source unit",
+      "why": "A reader that cannot read a text does not know its branches. If the unit went on, the completeness check would see no branch and would accept an encoding that drops every paragraph."
+    },
+    {
       "category": "complete-source-unit:t1170-evidence",
       "cause": "encoder_output",
       "fix": "Correct the complete source-bound module and companion, then rerun ordinary validation with the authenticated release and pinned engine. Keep source roles, exact provider lineage, and failed evidence intact.",
@@ -1430,6 +1442,6 @@
       "why": "A verifier switch may restate observed failures, but it cannot grant new waiver authority or change the policy bytes covered by that authority."
     }
   ],
-  "registry_sha256": "1f6051392fde087dd14df90561fb20d46c9d8aff08b7d8ebc91894c6bd6859b2",
+  "registry_sha256": "140902d68aa44d435f807ef9c097a1b032ae3edebb83a8cbf92dfcfc4b4bb2fd",
   "schema": "axiom-encode/check-registry/v1"
 }

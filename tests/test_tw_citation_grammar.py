@@ -105,7 +105,7 @@ def test_unresolvable_abbreviated_items_leave_the_string_unread(text):
     ],
 )
 def test_wrong_inheritance_is_refused_before_any_branch_check(text):
-    from axiom_encode.taiwan_article_structure import taiwan_source_citations
+    from axiom_encode.packs.tw.reader import taiwan_source_citations
 
     assert taiwan_source_citations(text, STATUTE) == ()
 

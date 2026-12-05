@@ -14,7 +14,7 @@ import pytest
 
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
-from axiom_encode.taiwan_article_structure import taiwan_source_citations
+from axiom_encode.packs.tw.reader import taiwan_source_citations
 
 STATUTE = "tw/statute/j0040051/10-1"
 
@@ -547,7 +547,7 @@ def test_a_numeral_run_followed_by_an_ideograph_stays_a_paragraph(paragraph):
 
 
 def sc_label_like(block: str) -> bool:
-    from axiom_encode.taiwan_article_structure import _is_label_like
+    from axiom_encode.packs.tw.reader import _is_label_like
 
     return _is_label_like(block)
 
