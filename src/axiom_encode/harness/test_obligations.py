@@ -110,11 +110,17 @@ def format_test_obligation_checklist(
     """The checklist for the first prompt, or ``""`` when there is no row.
 
     It renders only in complete-source mode, because the two checks run only
-    there. A unit with no pair condition and no formula branch gets the
-    empty string, so its prompt does not change.
+    there, and only for a United States citation path (`us/...`,
+    `us-xx/...`). A unit with no pair condition and no formula branch gets
+    the empty string, so its prompt does not change.
     """
 
     if not complete_source_unit or not corpus_citation_path:
+        return ""
+    # United States targets only. The two checks run for every jurisdiction,
+    # but the effect of the list is measured on United States units; another
+    # jurisdiction keeps its prompt until it is measured too.
+    if sc._US_CORPUS_CITATION_PATH.match(corpus_citation_path) is None:
         return ""
     obligations = source_test_obligations(source_text, corpus_citation_path)
     if not obligations.pair_conditions and not obligations.formula_branches:

@@ -250,6 +250,11 @@ def test_every_stored_witness_finding_names_a_computation_of_the_list():
         (CONDITION_SOURCE, REGULATION, False),
         (FORMULA_SOURCE, STATUTE, False),
         (CONDITION_SOURCE, "", True),
+        # Not a United States path: the list is not measured there.
+        (CONDITION_SOURCE, "uk/statute/2020/1/section/1", True),
+        (CONDITION_SOURCE, "de/statute/beispielg/1", True),
+        (CONDITION_SOURCE, "ca/policy/example/schedule-1", True),
+        (CONDITION_SOURCE, "usa/regulation/7/273/999", True),
         (CONDITION_SOURCE, None, True),
         ("", REGULATION, True),
         ("  \n", REGULATION, True),
@@ -259,6 +264,13 @@ def test_no_checklist_without_an_obligation_or_outside_complete_source_mode(
     source, citation, complete
 ):
     assert _checklist(source, citation, complete=complete) == ""
+
+
+def test_a_state_path_gets_the_checklist():
+    checklist = _checklist(CONDITION_SOURCE, "us-ny/regulation/18/387/14")
+
+    assert checklist.startswith(f"\n{OPENING}\n")
+    assert "us-ny/regulation/18/387/14" in checklist
 
 
 def test_a_us_manual_page_asks_for_no_pair_as_the_check_does():

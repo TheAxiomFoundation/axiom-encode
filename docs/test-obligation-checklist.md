@@ -22,7 +22,10 @@ and asserts a value that depends on it.
 
 The checklist is after the source text, beside the subparagraph coverage
 checklist. A unit with no row gets no text. Outside complete-source mode
-nothing is added.
+nothing is added. The checklist renders for United States citation paths
+only (`us/...`, `us-xx/...`). The two checks run for every jurisdiction,
+but the effect of the list is measured on United States units; another
+jurisdiction keeps its prompt until it is measured too.
 
 ## What it does not do
 
