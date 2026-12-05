@@ -370,8 +370,10 @@ def test_cli_verify_runs_needs_a_token(tmp_path, monkeypatch):
 def test_the_workflow_runs_the_module_on_every_body_change():
     workflow = yaml.safe_load((ROOT / ".github/workflows/pr-linkage.yml").read_text())
     triggers = workflow[True]  # PyYAML reads the `on:` key as True.
-    assert "pull_request" not in triggers
-    assert set(triggers["pull_request_target"]["types"]) >= {
+    # GitHub blocks pull_request_target on public repositories by default.
+    assert "pull_request_target" not in triggers
+    assert triggers["pull_request"]["branches"] == ["main"]
+    assert set(triggers["pull_request"]["types"]) >= {
         "opened",
         "edited",
         "synchronize",
@@ -492,15 +494,19 @@ def test_a_secondary_rate_limit_403_is_retried(monkeypatch):
 
 
 def test_the_workflow_runs_only_the_base_branch_checker():
-    # pull_request_target holds a token for the base repository, so no step
-    # may check out or run the pull request's code.
+    # The checker must be the base branch's copy, so no step may check out or
+    # run the pull request's code (github.sha is the merge commit here).
     text = (ROOT / ".github/workflows/pr-linkage.yml").read_text()
     workflow = yaml.safe_load(text)
     steps = workflow["jobs"]["linkage"]["steps"]
     checkouts = [step for step in steps if "uses" in step]
     assert len(checkouts) == 1
     assert "actions/checkout@" in checkouts[0]["uses"]
-    assert checkouts[0]["with"]["ref"] == "${{ github.sha }}"
+    assert (
+        checkouts[0]["with"]["ref"]
+        == "refs/heads/${{ github.event.pull_request.base.ref }}"
+    )
+    assert "github.sha" not in json.dumps(workflow)
     assert checkouts[0]["with"]["persist-credentials"] is False
     assert checkouts[0]["with"]["sparse-checkout"] == "src/axiom_encode/pr_linkage.py"
     assert workflow["permissions"] == {"contents": "read", "actions": "read"}
@@ -521,7 +527,7 @@ def test_the_workflow_runs_only_the_base_branch_checker():
     assert all(
         step.get("if")
         in (
-            "github.event_name == 'pull_request_target'",
+            "github.event_name == 'pull_request'",
             "github.event_name == 'merge_group'",
         )
         for step in steps
