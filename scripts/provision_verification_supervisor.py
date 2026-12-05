@@ -1656,18 +1656,22 @@ def _require_snapshot_version_bump(
             "refusing to provision: no committed encoder version bump is reachable "
             f"from {commit[:12]} (check the encoder out with full history)"
         )
-    changed = _hardened_git_text(
-        trusted_git,
-        git_dir,
-        home,
-        "diff",
-        "--name-only",
-        "--no-renames",
-        "--diff-filter=ACDMRT",
-        "-z",
-        version_commit,
-        commit,
-    ).split("\0")
+    changed = (
+        _hardened_git(
+            trusted_git,
+            git_dir,
+            home,
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "--diff-filter=ACDMRT",
+            "-z",
+            version_commit,
+            commit,
+        )
+        .decode("utf-8")
+        .split("\0")
+    )
     # Deletions and both sides of a move count, and -z keeps non-ASCII names
     # unquoted, so no encoder change escapes the prefix test (axiom-encode#2048).
     unversioned = sorted(
@@ -1898,10 +1902,10 @@ def _main_history_unversioned(
     """The two first-parent rules of version_provenance.main_history_changes
     (axiom-encode#2051 review), on the root-owned history.
 
-    A head below a version main already declared (or with a version that is
-    not numeric) needs a bump of the version files; so do encoder changes
-    after main first reached the head's version at another commit than the
-    bump found by the latest-bump rule.
+    If main declared a numeric version on its first-parent line, a nonnumeric
+    head or a head below the highest numeric declaration needs a bump of the
+    version files. Encoder changes after main first reached the head's version
+    at a different commit from the latest bump also need a bump.
     """
     history = _first_parent_pyproject_versions(trusted_git, git_dir, home, commit)
     current = _encoder_versions_at_ref(trusted_git, git_dir, home, commit).get(
@@ -1927,18 +1931,22 @@ def _main_history_unversioned(
             arrival = each
             break
     if arrival is not None and arrival != version_commit:
-        changed = _hardened_git_text(
-            trusted_git,
-            git_dir,
-            home,
-            "diff",
-            "--name-only",
-            "--no-renames",
-            "--diff-filter=ACDMRT",
-            "-z",
-            arrival,
-            commit,
-        ).split("\0")
+        changed = (
+            _hardened_git(
+                trusted_git,
+                git_dir,
+                home,
+                "diff",
+                "--name-only",
+                "--no-renames",
+                "--diff-filter=ACDMRT",
+                "-z",
+                arrival,
+                commit,
+            )
+            .decode("utf-8")
+            .split("\0")
+        )
         unversioned.update(
             path for path in changed if path and _is_encoder_versioned_path(path)
         )
