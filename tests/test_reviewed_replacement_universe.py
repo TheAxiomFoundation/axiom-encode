@@ -3213,3 +3213,22 @@ def test_d1_owned_on_one_tree_only_refuses(tools, real_engine, tmp_path):
         "us/statutes/9/s.yaml: has an owning ProgramSpec on one tree only"
         in (report["refusals"])
     )
+
+
+def test_d1_different_owners_on_the_two_trees_refuse(tools, real_engine, tmp_path):
+    # Program "two" owns s on both trees; on C the primary imports s, so the
+    # program that scopes the primary owns it too.
+    files = _d1_files("us:statutes/9/xp#p", "1", owners=("two",))
+    files["programs/us/one/fy-2026.yaml"] = BENEFIT_PROGRAM
+    importing = RATE.format(value="0.25").replace(
+        "rules:", "imports:\n  - us:statutes/9/s\nrules:"
+    )
+    b, c = _trees(tmp_path, files, {PRIMARY: importing})
+    report = _validate(tools, b, c, set())
+    report = universe.check_companion_tests(
+        real_engine.root, b, c, report, composer=tools.composer
+    )
+    assert any(
+        r.startswith("us/statutes/9/s.yaml: its owning ProgramSpecs differ")
+        for r in report["refusals"]
+    ), report["refusals"]
