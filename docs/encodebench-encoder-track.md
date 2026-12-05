@@ -178,8 +178,8 @@ re-encode reproduces the landed module's compared outputs" (truth source a).
 **Test-obligation strata.** The first A/B (cut 1) conditions its
 expectations on the validator's test obligations. Tagged with
 `source_test_obligations` (from the change that adds it), the suite has
-60 units with at least one exception-pair obligation (14% of the pool would
-give about 38 at random; the pool share is 26%) and 60 units with at least
+60 units with at least one exception-pair obligation (a random draw at the
+pool share of 26% would give about 39) and 60 units with at least
 one formula branch (pool share 28%). Both strata are above the minimum the
 A/B design asked for (40 and 30), so the selection was not changed.
 
