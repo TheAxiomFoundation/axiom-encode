@@ -116,6 +116,23 @@ _TABLE_CELL = re.compile(r"\s\|\s")
 _REFERENCE_CONTINUATION = re.compile(
     r"\s*(?:[,;)\]]|(?:of|through|and|or|to|in|under|and/or)\b)", re.IGNORECASE
 )
+# A continuation that reads as a cross-reference whatever the previous block
+# ends with: punctuation, a continuation word that is not in sentence case
+# (``(b) and (c)``, ``(c) OF THIS SECTION``), a continuation word followed by
+# another designation (``(b) And (c)``), or ``of this section``.
+_STRONG_CONTINUATION = re.compile(
+    r"\s*(?:[,;)\]]|(?P<word>of|through|and|or|to|in|under|and/or)\b"
+    r"(?:"
+    + _SP
+    + r"*\[?\(|"
+    + _SP
+    + r"+(?:this|that|such)"
+    + _SP
+    + r"+(?:section|part|subpart|chapter|title|paragraph|subparagraph)\b|"
+    + _SP
+    + r"*§)?)",
+    re.IGNORECASE,
+)
 # A previous block that lets a trailing note-like block be cut as a section
 # note: it ends a sentence and does not lead in to more text.
 _ENDS_PLAIN_SENTENCE = re.compile(r"[.?!][”’\"')\]]*\s*\Z")
@@ -388,6 +405,21 @@ def _raw_blocks(text: str) -> list[tuple[int, int]]:
     return spans
 
 
+def _strong_continuation(text: str, position: int, end: int) -> bool:
+    """Whether the text after a designation is a cross-reference whatever
+    precedes the block (a colon does not protect ``(b) and (c) of this
+    section``)."""
+
+    match = _STRONG_CONTINUATION.match(text, position, end)
+    if match is None:
+        return False
+    word = match.group("word")
+    if word is None or match.end() > match.end("word"):
+        return True
+    # A sentence-case word starts a sentence (``(1) In general.``).
+    return word != word.capitalize()
+
+
 def _layout(text: str) -> _Layout:
     """Blocks before the trailing section notes, with their certainty.
 
@@ -452,6 +484,7 @@ def _layout(text: str) -> _Layout:
                     _REFERENCE_CONTINUATION.match(text, chain_end, end)
                     and not previous.rstrip().endswith((".", ";", ":"))
                 )
+                or _strong_continuation(text, chain_end, end)
             )
             blocks.append(
                 _Block(
