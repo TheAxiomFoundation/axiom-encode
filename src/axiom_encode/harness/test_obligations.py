@@ -56,8 +56,21 @@ class TestObligations:
     formula_branches: tuple[sc.SourceStructureBranch, ...]
 
 
-@lru_cache(maxsize=8)
 def source_test_obligations(source_text: str, citation: str) -> TestObligations:
+    """Read the pair conditions and formula branches of a source unit.
+
+    See `_source_test_obligations`. Only a call with a citation path is
+    kept: without one, the readers take the scope of their caller, and the
+    result is not a function of the two arguments.
+    """
+
+    if not citation:
+        return _source_test_obligations.__wrapped__(source_text, citation)
+    return _source_test_obligations(source_text, citation)
+
+
+@lru_cache(maxsize=8)
+def _source_test_obligations(source_text: str, citation: str) -> TestObligations:
     """Read the pair conditions and formula branches of a source unit.
 
     The text is stripped and read in the scopes of the citation path, as
@@ -162,18 +175,21 @@ def format_test_obligation_checklist(
             "    cases, with exactly one input value different: the input that\n"
             "    controls this condition;\n"
             "  - that input is a direct local input of this module that the\n"
-            "    formula of the asserted output branches on. Name it with the\n"
-            "    words of the condition, and let `true` mean the condition as\n"
-            "    the source states it;\n"
+            "    formula of the asserted output branches on. For a condition on\n"
+            "    an amount, an age or a count, it is the numeric input, with one\n"
+            "    value on each side of the stated limit; do not put that test in\n"
+            "    a boolean input. For any other condition, it is a boolean input\n"
+            "    named with the words of the condition, where `true` means the\n"
+            "    condition as the source states it;\n"
             "  - in one case the condition holds, in the other it does not;\n"
             "  - both cases assert the principal output that the condition\n"
             "    affects, not only a helper. The rule of that output cites the\n"
             "    paragraph of the condition in `source:`, and the two asserted\n"
             "    values show the effect in the brackets.\n"
             "One pair serves one condition. Two conditions need two pairs, also\n"
-            "when one rule holds both. A condition that affects two principal\n"
-            "outputs needs a pair for each output. A source exception and a\n"
-            "source applicability condition (`if`, `only if`, `unless`,\n"
+            "when one rule holds both. A condition that governs several defined\n"
+            "terms needs a pair for the output of each term. A source exception\n"
+            "and a source applicability condition (`if`, `only if`, `unless`,\n"
             "`except`) both need a pair."
         )
     if obligations.formula_branches:
@@ -204,8 +220,8 @@ removed.
 {body}
 
 These cases are required in addition to the default number of cases in the
-test file rules; a unit with many rows needs many cases. A case that the
-test file already holds for a row needs no copy.
+test file rules; a unit with many rows needs many cases. On a retry, a case
+that the candidate test file already holds for a row needs no copy.
 An item in a branch that you list under `module.deferred_outputs` on an
 accepted ground needs no case. Assert only outputs that this module
 defines, and only values that follow from the source and the formula. This

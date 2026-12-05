@@ -115,7 +115,9 @@ def test_conditions_are_listed_with_citation_effect_and_excerpt():
     # What the witness logic also needs: a direct selector, named after the
     # condition, on a rule that cites the paragraph.
     assert "direct local input of this module that the formula" in text
-    assert "let `true` mean the condition as the source states it" in text
+    assert "where `true` means the condition as the source states it" in text
+    assert "one value on each side of the stated limit" in text
+    assert "do not put that test in a boolean input" in text
     assert "cites the paragraph of the condition in `source:`" in text
     assert "the same `output:` keys" in text
     # The cases come on top of the default case count of the test rules.
