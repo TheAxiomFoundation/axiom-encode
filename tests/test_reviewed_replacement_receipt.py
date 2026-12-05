@@ -232,6 +232,8 @@ class Replacement:
             ],
             "preexisting_failures": {"count": 0, "sha256": "a" * 64},
             "accepted_composed_compile_failures": [],
+            "unowned_composition_modules": [],
+            "composition_owners": [],
         }
         value.update(overrides)
         return value
@@ -728,6 +730,25 @@ def test_validator_identity_must_be_the_signer(tmp_path, switch_on):
         lambda b: b["cross_jurisdiction"]["preexisting_failures"].update(count=-1),
         lambda b: b["cross_jurisdiction"].update(preexisting_failures=[]),
         lambda b: b["cross_jurisdiction"].pop("accepted_composed_compile_failures"),
+        lambda b: b["cross_jurisdiction"].pop("unowned_composition_modules"),
+        lambda b: b["cross_jurisdiction"].pop("composition_owners"),
+        lambda b: b["cross_jurisdiction"].update(
+            unowned_composition_modules=["us/b.yaml", "us/a.yaml"]
+        ),
+        lambda b: b["cross_jurisdiction"].update(unowned_composition_modules=["/x"]),
+        lambda b: b["cross_jurisdiction"].update(
+            composition_owners=[{"path": "us/a.yaml", "owners": []}]
+        ),
+        lambda b: b["cross_jurisdiction"].update(
+            composition_owners=[
+                {"path": "us/a.yaml", "owners": ["programs/b.yaml", "programs/a.yaml"]}
+            ]
+        ),
+        lambda b: b["cross_jurisdiction"].update(
+            accepted_composed_compile_failures=[
+                {"path": "us/a.yaml", "owner": "../p", "diagnostic_sha256": "a" * 64}
+            ]
+        ),
         lambda b: b["cross_jurisdiction"].update(
             accepted_composed_compile_failures=[{"path": "us/x.yaml"}]
         ),

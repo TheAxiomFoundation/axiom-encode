@@ -678,12 +678,14 @@ def _report(status):
 def _fake_tests(monkeypatch, outcomes):
     calls = []
 
-    def fake(checkout, tree, module, composer=None):
+    def fake(checkout, tree, module, composer=None, owner=None):
         label = "base" if "base" in str(tree) else "candidate"
         calls.append(label)
         return outcomes[label]
 
     monkeypatch.setattr(universe, "run_companion_tests", fake)
+    # Not a composition module: no owners to look up.
+    monkeypatch.setattr(universe, "composition_owners", lambda *a, **k: None)
     return calls
 
 
@@ -2428,7 +2430,8 @@ def test_r3_2_a_composition_companion_runs_with_the_composer_and_refuses(
         composer=tools.composer,
     )
     assert any(
-        r.startswith("us/statutes/9/x.yaml: companion") for r in report["refusals"]
+        r.startswith("us/statutes/9/x.yaml under ") and "companion" in r
+        for r in report["refusals"]
     ), report["refusals"]
     # Worker processes receive the composer too and give the same outcome.
     pooled = universe.check_companion_tests(
@@ -2778,7 +2781,7 @@ outputs:
 """
 
 
-def test_r4_2_an_owner_the_resolver_cannot_find_is_a_composition_stage_refusal(
+def test_r4_2_an_owner_the_resolver_cannot_find_is_listed_as_unowned(
     tools, real_engine, tmp_path
 ):
     # The reviewer's input: an implicit-scope program the pinned composer
@@ -2807,10 +2810,11 @@ def test_r4_2_an_owner_the_resolver_cannot_find_is_a_composition_stage_refusal(
     report = universe.check_companion_tests(
         real_engine.root, b, c, report, composer=tools.composer
     )
-    assert any(
-        r.startswith("us/statutes/9/x.yaml: companion test errors")
-        for r in report["refusals"]
-    ), report["refusals"]
+    # Owner decision 2026-12-05 (D1): no owner on either tree is recorded
+    # as unowned, not validated; the executor's resolver is not asked to run
+    # its companion.
+    assert not any(r.startswith("us/statutes/9/x.yaml") for r in report["refusals"])
+    assert report["unowned_composition_modules"] == ["us/statutes/9/x.yaml"]
 
 
 def test_r4_2_a_composer_timeout_is_a_composition_stage_refusal(
@@ -2850,7 +2854,9 @@ def test_r4_2_a_composer_timeout_is_a_composition_stage_refusal(
         real_engine.root, b, c, report, composer=tools.composer
     )
     assert any(
-        r.startswith("us/statutes/9/x.yaml: companion test errors")
+        r.startswith(
+            "us/statutes/9/x.yaml under programs/us/x/fy-2026.yaml: companion test errors"
+        )
         for r in report["refusals"]
     ), report["refusals"]
 
@@ -2953,8 +2959,12 @@ def test_option_c_identical_composed_compile_failure_is_accepted_and_listed(
     assert report["accepted_composed_compile_failures"] == [
         {
             "path": "us/statutes/9/x.yaml",
+            "owner": "programs/us/x/fy-2026.yaml",
             "diagnostic_sha256": after["file_error_sha256"],
         }
+    ]
+    assert report["composition_owners"] == [
+        {"path": "us/statutes/9/x.yaml", "owners": ["programs/us/x/fy-2026.yaml"]}
     ]
 
 
@@ -3001,7 +3011,8 @@ def test_option_c_first_compile_on_c_needs_every_case_to_pass(
     assert bool(_x_refusals(report)) is refused, report["refusals"]
     if refused:
         assert _x_refusals(report) == [
-            "us/statutes/9/x.yaml: companion case x_case fails on C, where the "
+            "us/statutes/9/x.yaml under programs/us/x/fy-2026.yaml: companion case "
+            "x_case fails on C, where the "
             "composed program first compiles"
         ]
 
@@ -3028,8 +3039,16 @@ def test_option_c_the_binding_lists_the_accepted_failures():
         "refusals": [],
         "units": [],
         "accepted_composed_compile_failures": [
-            {"path": "us/b.yaml", "diagnostic_sha256": "b" * 64},
-            {"path": "us/a.yaml", "diagnostic_sha256": "a" * 64},
+            {
+                "path": "us/b.yaml",
+                "owner": "programs/p.yaml",
+                "diagnostic_sha256": "b" * 64,
+            },
+            {
+                "path": "us/a.yaml",
+                "owner": "programs/p.yaml",
+                "diagnostic_sha256": "a" * 64,
+            },
         ],
     }
     field = universe.binding_field(
@@ -3040,6 +3059,157 @@ def test_option_c_the_binding_lists_the_accepted_failures():
         declared={},
     )
     assert field["accepted_composed_compile_failures"] == [
-        {"path": "us/a.yaml", "diagnostic_sha256": "a" * 64},
-        {"path": "us/b.yaml", "diagnostic_sha256": "b" * 64},
+        {
+            "path": "us/a.yaml",
+            "owner": "programs/p.yaml",
+            "diagnostic_sha256": "a" * 64,
+        },
+        {
+            "path": "us/b.yaml",
+            "owner": "programs/p.yaml",
+            "diagnostic_sha256": "b" * 64,
+        },
     ]
+
+
+# --- Owner decision 2026-12-05 (D1): several owners, no owner ----------------------
+
+S_COMPOSITION = """\
+format: rulespec/v1
+module:
+  kind: composition
+  summary: A shared composition module.
+imports:
+  - us:statutes/9/xp
+rules: []
+"""
+S_TEST = """\
+- name: s_case
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input: {{}}
+  output:
+    {reference}: {value}
+"""
+OWNER_PROGRAM = """\
+program: us/{name}
+period: '2026'
+outputs:
+  - p
+scope:
+  federal:
+    - statutes/9/s
+{extra}"""
+
+
+def _d1_files(test_reference: str, test_value: str, *, owners=("one", "two")):
+    files = _base_files(
+        **{
+            "us/statutes/9/xp.yaml": X_PARAMETER,
+            "us/statutes/9/s.yaml": S_COMPOSITION,
+            "us/statutes/9/s.test.yaml": S_TEST.format(
+                reference=test_reference, value=test_value
+            ),
+        }
+    )
+    for name in owners:
+        extra = "    - statutes/1/rate\n" if name == "one" else ""
+        files[f"programs/us/{name}/fy-2026.yaml"] = OWNER_PROGRAM.format(
+            name=name, extra=extra
+        )
+    return files
+
+
+def _s_refusals(report):
+    return [r for r in report["refusals"] if r.startswith("us/statutes/9/s.yaml")]
+
+
+def test_d1_several_owners_all_pass(tools, real_engine, tmp_path):
+    files = _d1_files("us:statutes/9/xp#p", "1")
+    b, c = _trees(tmp_path, files, {PRIMARY: RATE.format(value="0.25") + "# c\n"})
+    assert universe.composition_owners(
+        real_engine.root, b, "us/statutes/9/s.yaml", tools.composer
+    ) == ["programs/us/one/fy-2026.yaml", "programs/us/two/fy-2026.yaml"]
+    report = _validate(tools, b, c, set())
+    report = universe.check_companion_tests(
+        real_engine.root, b, c, report, composer=tools.composer
+    )
+    assert _s_refusals(report) == [], report["refusals"]
+    assert report["composition_owners"] == [
+        {
+            "path": "us/statutes/9/s.yaml",
+            "owners": ["programs/us/one/fy-2026.yaml", "programs/us/two/fy-2026.yaml"],
+        }
+    ]
+    tests = _unit(report, "us/statutes/9/s.yaml")["tests"]
+    assert set(tests) == {
+        "programs/us/one/fy-2026.yaml",
+        "programs/us/two/fy-2026.yaml",
+    }
+    assert all(t["candidate"]["cases"] == {"0:s_case": "pass"} for t in tests.values())
+
+
+def test_d1_several_owners_one_owner_fails_on_c(tools, real_engine, tmp_path):
+    # Only owner "one" scopes the primary, so only its composed program
+    # computes demo_rate; the change 0.25 -> 0.3 fails the case under it.
+    files = _d1_files("us:statutes/1/rate#demo_rate", "0.25")
+    b, c = _trees(tmp_path, files, {PRIMARY: RATE.format(value="0.3")})
+    one = universe.run_companion_tests(
+        real_engine.root,
+        b,
+        "us/statutes/9/s.yaml",
+        tools.composer,
+        "programs/us/one/fy-2026.yaml",
+    )
+    assert one["cases"] == {"0:s_case": "pass"}, one
+    report = _validate(tools, b, c, {"demo_rate"})
+    report = universe.check_companion_tests(
+        real_engine.root, b, c, report, composer=tools.composer
+    )
+    refusals = _s_refusals(report)
+    assert any("under programs/us/one/fy-2026.yaml" in r for r in refusals), report[
+        "refusals"
+    ]
+    assert not any("under programs/us/two/fy-2026.yaml" in r for r in refusals)
+
+
+def test_d1_unowned_on_both_trees_is_listed_not_validated(tools, real_engine, tmp_path):
+    files = _d1_files("us:statutes/9/xp#p", "1", owners=())
+    b, c = _trees(tmp_path, files, {PRIMARY: RATE.format(value="0.25") + "# c\n"})
+    report = _validate(tools, b, c, set())
+    report = universe.check_companion_tests(
+        real_engine.root, b, c, report, composer=tools.composer
+    )
+    assert _s_refusals(report) == []
+    assert report["unowned_composition_modules"] == ["us/statutes/9/s.yaml"]
+    assert "tests" not in _unit(report, "us/statutes/9/s.yaml")
+
+
+def test_d1_owned_on_one_tree_only_refuses(tools, real_engine, tmp_path):
+    # The program scopes the primary; on C the primary imports s, so s enters
+    # the program's transitive scope on C only.
+    files = _d1_files("us:statutes/9/xp#p", "1", owners=())
+    files["programs/us/one/fy-2026.yaml"] = BENEFIT_PROGRAM
+    importing = RATE.format(value="0.25").replace(
+        "rules:", "imports:\n  - us:statutes/9/s\nrules:"
+    )
+    b, c = _trees(tmp_path, files, {PRIMARY: importing})
+    assert (
+        universe.composition_owners(
+            real_engine.root, b, "us/statutes/9/s.yaml", tools.composer
+        )
+        == []
+    )
+    assert "programs/us/one/fy-2026.yaml" in universe.composition_owners(
+        real_engine.root, c, "us/statutes/9/s.yaml", tools.composer
+    )
+    report = _validate(tools, b, c, set())
+    report = universe.check_companion_tests(
+        real_engine.root, b, c, report, composer=tools.composer
+    )
+    assert (
+        "us/statutes/9/s.yaml: has an owning ProgramSpec on one tree only"
+        in (report["refusals"])
+    )

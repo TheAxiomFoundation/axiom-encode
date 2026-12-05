@@ -302,6 +302,21 @@ target is the primary.
   path and diagnostic digest, in the report and in the receipt
   (`accepted_composed_compile_failures`).
 
+  **Owner decision 2026-12-05 (D1).** The lane finds a composition
+  module's owning ProgramSpecs on both trees with the pipeline's own owner
+  resolver. A module with several owners has its companion run under each
+  owner, each composed by the pinned composer, and every owner must satisfy
+  the rules above (an accepted identical composed-compile failure is listed
+  per owner; a first compile on C needs every case to pass under that
+  owner). The owners used are listed in the report and the receipt
+  (`composition_owners`). A module with no owner on either tree is accepted
+  and listed (`unowned_composition_modules`); an owner on one tree only, or
+  different owners on the two trees, refuses.
+
+  **Limit of unowned modules, in plain words.** An unowned composition
+  module is served by no program, and its companion test cannot run on
+  either tree. The lane records it and does not validate it.
+
   **Limit, in plain words.** For these composition modules an identical
   first failure can hide a second fault behind it. Their companion tests
   cannot run on either tree until the composed program compiles. Where a

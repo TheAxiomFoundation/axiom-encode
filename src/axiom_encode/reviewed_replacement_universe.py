@@ -1319,6 +1319,7 @@ def run_companion_tests(
     tree: Path,
     module: str,
     composer: Path | None = None,
+    owner: str | None = None,
 ) -> dict:
     """Per-case outcome of one module's companion test on one tree.
 
@@ -1430,6 +1431,15 @@ def run_companion_tests(
                 # failing stage is known from the code path: owner
                 # resolution, the composer, the composed compile.
                 with cli._rulespec_resolution_cache_scope():
+                    if owner is not None:
+                        # Owner decision 2026-12-05 (D1): a module with several
+                        # owning ProgramSpecs is composed under each one the
+                        # lane found (``composition_owners``); the pipeline's
+                        # own composer call is kept, with that one owner.
+                        chosen = (tree / owner,)
+                        pipeline._owning_program_specs = (  # type: ignore[method-assign]
+                            lambda _rules_file: chosen
+                        )
                     owners = pipeline._owning_program_specs(compile_file)
                     if len(owners) != 1:
                         return error(
@@ -1518,31 +1528,69 @@ print(json.dumps(universe._run_test_batch(payload)))
 """
 
 
-def _run_test_batch(payload: dict) -> list[dict]:
-    """Run one batch of companion tests in a worker process.
+def composition_owners(
+    validation_engine_checkout: Path,
+    tree: Path,
+    module: str,
+    composer: Path | None,
+) -> list[str] | None:
+    """The owning ProgramSpecs (tree paths) of a composition module, or None.
+
+    ``None`` for a module that is not a composition. Through the pipeline's
+    own owner resolver, as the executor resolves owners.
+    """
+    _require_enabled()
+    from . import cli
+    from .harness.validator_pipeline import ValidatorPipeline
+
+    tree = Path(tree).resolve()
+    payload = cli._safe_load_unique_keys((tree / module).read_text())
+    block = payload.get("module") if isinstance(payload, dict) else None
+    if not (isinstance(block, dict) and block.get("kind") == "composition"):
+        return None
+    pipeline = ValidatorPipeline(
+        policy_repo_path=tree / module.split("/", 1)[0],
+        axiom_rules_path=Path(validation_engine_checkout),
+        local_corpus_release=None,
+        enable_oracles=False,
+        axiom_compose_path=composer,
+    )
+    compile_file = cli._canonical_rulespec_compile_path(
+        tree / module, tree / module.split("/", 1)[0]
+    )
+    with cli._rulespec_resolution_cache_scope():
+        found = pipeline._owning_program_specs(compile_file)
+    return sorted(Path(item).resolve().relative_to(tree).as_posix() for item in found)
+
+
+def _run_job(checkout: Path, composer: Path | None, job: tuple) -> object:
+    kind, tree, module, owner = job
+    if kind == "owners":
+        return composition_owners(checkout, Path(tree), module, composer)
+    return run_companion_tests(checkout, Path(tree), module, composer, owner)
+
+
+def _run_test_batch(payload: dict) -> list:
+    """Run one batch of lane jobs (owner lookups, tests) in a worker process.
 
     The worker starts with its parent's switch state: the parent calls this
     only from ``check_companion_tests``, after ``_require_enabled``.
     """
     global UNIVERSE_VALIDATION_ENABLED
     UNIVERSE_VALIDATION_ENABLED = payload.get("enabled") is True  # type: ignore[misc]
+    composer = Path(payload["composer"]) if payload.get("composer") else None
     return [
-        run_companion_tests(
-            Path(payload["checkout"]),
-            Path(tree),
-            module,
-            Path(payload["composer"]) if payload.get("composer") else None,
-        )
-        for tree, module in payload["jobs"]
+        _run_job(Path(payload["checkout"]), composer, tuple(job))
+        for job in payload["jobs"]
     ]
 
 
 def _run_tests_in_workers(
     checkout: Path,
-    jobs: list[tuple[Path, str]],
+    jobs: list[tuple],
     workers: int,
     composer: Path | None,
-) -> list[dict]:
+) -> list:
     """Every job's result, in order, from batches in worker processes.
 
     The executor is bound by Python (its checkout audits stat every directory
@@ -1556,13 +1604,15 @@ def _run_tests_in_workers(
     package_root = str(Path(__file__).resolve().parent.parent)
     batches = [jobs[i : i + _TEST_BATCH] for i in range(0, len(jobs), _TEST_BATCH)]
 
-    def one(batch: list[tuple[Path, str]]) -> list[dict]:
+    def one(batch: list[tuple]) -> list:
         payload = {
             "enabled": enabled(),
             "package_root": package_root,
             "checkout": str(checkout),
             "composer": None if composer is None else str(composer),
-            "jobs": [[str(tree), module] for tree, module in batch],
+            "jobs": [
+                [kind, str(tree), module, owner] for kind, tree, module, owner in batch
+            ],
         }
         try:
             result = subprocess.run(
@@ -1588,6 +1638,79 @@ def _run_tests_in_workers(
 
     with ThreadPoolExecutor(max(1, workers)) as pool:
         return [item for chunk in pool.map(one, batches) for item in chunk]
+
+
+def _compare_companion(
+    report: dict,
+    accepted: list,
+    unit: dict,
+    owner: str | None,
+    before: dict | None,
+    after: dict,
+) -> None:
+    """The comparison of one module's companion test (under one owner)."""
+    path = unit["path"]
+    label = path if owner is None else f"{path} under {owner}"
+    if owner is None:
+        unit["tests"] = {"base": before, "candidate": after}
+    else:
+        unit.setdefault("tests", {})[owner] = {"base": before, "candidate": after}
+    if after["file_error"] is not None:
+        # An identical failure is accepted only for the stages where it is
+        # the module's own failure: its atomic compile, or (owner decision
+        # 2026-12-03, option C) the engine's compile of its composed program,
+        # both established by the code path. Owner resolution, the composer,
+        # a run failure, a setup error or a mixed pair refuse.
+        stage = after.get("file_error_stage")
+        if (
+            unit["status"] == "pre-existing-failure"
+            and before is not None
+            and stage in _ACCEPTED_IDENTICAL_STAGES
+            and before.get("file_error_stage") == stage
+            and before["file_error_sha256"] is not None
+            and before["file_error_sha256"] == after["file_error_sha256"]
+        ):
+            if stage == "composed-compile":
+                accepted.append(
+                    {
+                        "path": path,
+                        "owner": owner,
+                        "diagnostic_sha256": after["file_error_sha256"],
+                    }
+                )
+            return
+        report["refusals"].append(
+            f"{label}: companion test errors: {after['file_error']}"
+        )
+        return
+    if before is not None and before["file_error"] is not None:
+        if before.get("file_error_stage") == "composed-compile":
+            # First compile: the replacement repairs the composed program, so
+            # every companion case must run and pass on C.
+            for key, outcome in sorted(after["cases"].items()):
+                if outcome != "pass":
+                    report["refusals"].append(
+                        f"{label}: companion case {key.partition(':')[2]} fails "
+                        "on C, where the composed program first compiles"
+                    )
+            return
+        report["refusals"].append(
+            f"{label}: companion test errors on the base: {before['file_error']}"
+        )
+        return
+    if before is not None and set(before["cases"]) != set(after["cases"]):
+        report["refusals"].append(f"{label}: companion cases differ between trees")
+        return
+    for key, outcome in sorted(after["cases"].items()):
+        was = None if before is None else before["cases"].get(key)
+        name = key.partition(":")[2]
+        if outcome == "fail" and (was == "pass" or unit["status"] == "newly-compiles"):
+            report["refusals"].append(f"{label}: companion case {name} fails on C")
+        elif unit["status"] == "identical" and was != outcome:
+            report["refusals"].append(
+                f"{label}: companion case {name} changed from {was} to {outcome} "
+                "although the module's artifact is identical"
+            )
 
 
 def check_companion_tests(
@@ -1655,95 +1778,70 @@ def check_companion_tests(
             continue
         work.append(unit)
 
-    jobs = [
-        (tree, unit["path"])
+    def run_jobs(jobs: list[tuple]) -> list:
+        if workers <= 1:
+            return [_run_job(validation_engine_checkout, composer, job) for job in jobs]
+        return _run_tests_in_workers(
+            validation_engine_checkout, jobs, workers, composer
+        )
+
+    # Owners of every composition module on both trees (owner decision
+    # 2026-12-05, D1): a composition's companion runs under each owner.
+    owner_jobs = [
+        ("owners", tree, unit["path"], None)
         for unit in work
+        for tree in (base_tree, candidate_tree)
+    ]
+    owners = dict(
+        zip(((tree, path) for _k, tree, path, _o in owner_jobs), run_jobs(owner_jobs))
+    )
+    unowned = report.setdefault("unowned_composition_modules", [])
+    owner_record = report.setdefault("composition_owners", [])
+    runs: list[tuple[dict, str | None]] = []
+    for unit in work:
+        path = unit["path"]
+        on_base, on_candidate = (
+            owners[(base_tree, path)],
+            owners[(candidate_tree, path)],
+        )
+        if on_base is None and on_candidate is None:
+            runs.append((unit, None))
+            continue
+        if not on_base and not on_candidate:
+            # Served by no program on either tree: recorded, not validated.
+            unowned.append(path)
+            continue
+        if not on_base or not on_candidate:
+            report["refusals"].append(
+                f"{path}: has an owning ProgramSpec on one tree only"
+            )
+            continue
+        if on_base != on_candidate:
+            report["refusals"].append(
+                f"{path}: its owning ProgramSpecs differ between trees: "
+                f"{on_base} became {on_candidate}"
+            )
+            continue
+        owner_record.append({"path": path, "owners": list(on_candidate)})
+        runs.extend((unit, owner) for owner in on_candidate)
+
+    jobs = [
+        ("test", tree, unit["path"], owner)
+        for unit, owner in runs
         for tree in (
             (candidate_tree,)
             if unit["status"] == "newly-compiles"
             else (candidate_tree, base_tree)
         )
     ]
-    if workers <= 1:
-        results = [
-            run_companion_tests(validation_engine_checkout, tree, path, composer)
-            for tree, path in jobs
-        ]
-    else:
-        results = _run_tests_in_workers(
-            validation_engine_checkout, jobs, workers, composer
-        )
-    by_job = dict(zip(jobs, results))
-    outcomes = [
-        (
-            unit,
-            by_job.get((base_tree, unit["path"])),
-            by_job[(candidate_tree, unit["path"])],
-        )
-        for unit in work
-    ]
+    by_job = dict(
+        zip(((tree, path, owner) for _k, tree, path, owner in jobs), run_jobs(jobs))
+    )
     accepted = report.setdefault("accepted_composed_compile_failures", [])
-    for unit, before, after in outcomes:
-        path = unit["path"]
-        unit["tests"] = {"base": before, "candidate": after}
-        if after["file_error"] is not None:
-            # An identical failure is accepted only for the stages where it is
-            # the module's own failure: its atomic compile, or (owner decision
-            # 2026-12-03, option C) the engine's compile of its composed
-            # program, both established by the code path. Owner resolution,
-            # the composer, a run failure, a setup error or a mixed pair
-            # refuse.
-            stage = after.get("file_error_stage")
-            if (
-                unit["status"] == "pre-existing-failure"
-                and before is not None
-                and stage in _ACCEPTED_IDENTICAL_STAGES
-                and before.get("file_error_stage") == stage
-                and before["file_error_sha256"] is not None
-                and before["file_error_sha256"] == after["file_error_sha256"]
-            ):
-                if stage == "composed-compile":
-                    accepted.append(
-                        {
-                            "path": path,
-                            "diagnostic_sha256": after["file_error_sha256"],
-                        }
-                    )
-                continue
-            report["refusals"].append(
-                f"{path}: companion test errors: {after['file_error']}"
-            )
-            continue
-        if before is not None and before["file_error"] is not None:
-            if before.get("file_error_stage") == "composed-compile":
-                # First compile: the replacement repairs the composed program,
-                # so every companion case must run and pass on C.
-                for key, outcome in sorted(after["cases"].items()):
-                    if outcome != "pass":
-                        report["refusals"].append(
-                            f"{path}: companion case {key.partition(':')[2]} fails "
-                            "on C, where the composed program first compiles"
-                        )
-                continue
-            report["refusals"].append(
-                f"{path}: companion test errors on the base: {before['file_error']}"
-            )
-            continue
-        if before is not None and set(before["cases"]) != set(after["cases"]):
-            report["refusals"].append(f"{path}: companion cases differ between trees")
-            continue
-        for key, outcome in sorted(after["cases"].items()):
-            was = None if before is None else before["cases"].get(key)
-            name = key.partition(":")[2]
-            if outcome == "fail" and (
-                was == "pass" or unit["status"] == "newly-compiles"
-            ):
-                report["refusals"].append(f"{path}: companion case {name} fails on C")
-            elif unit["status"] == "identical" and was != outcome:
-                report["refusals"].append(
-                    f"{path}: companion case {name} changed from {was} to {outcome} "
-                    "although the module's artifact is identical"
-                )
+    for unit, owner in runs:
+        before = by_job.get((base_tree, unit["path"], owner))
+        after = by_job[(candidate_tree, unit["path"], owner)]
+        _compare_companion(report, accepted, unit, owner, before, after)
     report["passed"] = not report["refusals"]
     return report
 
@@ -2030,8 +2128,25 @@ def binding_field(
         # identical composed-compile failure was accepted, for reviewers.
         "accepted_composed_compile_failures": sorted(
             (
-                {"path": item["path"], "diagnostic_sha256": item["diagnostic_sha256"]}
+                {
+                    "path": item["path"],
+                    "owner": item["owner"],
+                    "diagnostic_sha256": item["diagnostic_sha256"],
+                }
                 for item in report.get("accepted_composed_compile_failures") or []
+            ),
+            key=lambda item: (item["path"], item["owner"]),
+        ),
+        # Owner decision 2026-12-05 (D1): composition modules served by no
+        # program on either tree (recorded, not validated), and the owners
+        # each owned composition module's companion ran under.
+        "unowned_composition_modules": sorted(
+            report.get("unowned_composition_modules") or []
+        ),
+        "composition_owners": sorted(
+            (
+                {"path": item["path"], "owners": sorted(item["owners"])}
+                for item in report.get("composition_owners") or []
             ),
             key=lambda item: item["path"],
         ),

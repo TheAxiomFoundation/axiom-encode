@@ -144,6 +144,8 @@ _WHOLE_TREE_KEYS: Final = frozenset(
         "dependents",
         "preexisting_failures",
         "accepted_composed_compile_failures",
+        "unowned_composition_modules",
+        "composition_owners",
     }
 )
 _READ_SET_KEYS: Final = frozenset({"sha256", "count"})
@@ -857,18 +859,54 @@ def _whole_tree_issues(value: object) -> list[str]:
         not isinstance(accepted, list)
         or not all(
             isinstance(item, dict)
-            and set(item) == {"path", "diagnostic_sha256"}
+            and set(item) == {"path", "owner", "diagnostic_sha256"}
             and _safe_repo_path(item["path"])
+            and _safe_repo_path(item["owner"])
             and _is_sha256(item["diagnostic_sha256"])
             for item in accepted
         )
-        or [item["path"] for item in accepted]
-        != sorted({item["path"] for item in accepted})
+        or [(item["path"], item["owner"]) for item in accepted]
+        != sorted({(item["path"], item["owner"]) for item in accepted})
     ):
         issues.append(
             ValidationIssue(
                 f"{label} accepted_composed_compile_failures is invalid",
                 check=CHECK_RECEIPT_SHAPE,
+            )
+        )
+    # Owner decision 2026-12-05 (D1): unowned composition modules and the
+    # owners each owned composition's companion ran under.
+    unowned = value["unowned_composition_modules"]
+    if (
+        not isinstance(unowned, list)
+        or not all(_safe_repo_path(item) for item in unowned)
+        or unowned != sorted(set(unowned))
+    ):
+        issues.append(
+            ValidationIssue(
+                f"{label} unowned_composition_modules is invalid",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
+    owners = value["composition_owners"]
+    if (
+        not isinstance(owners, list)
+        or not all(
+            isinstance(item, dict)
+            and set(item) == {"path", "owners"}
+            and _safe_repo_path(item["path"])
+            and isinstance(item["owners"], list)
+            and item["owners"]
+            and all(_safe_repo_path(owner) for owner in item["owners"])
+            and item["owners"] == sorted(set(item["owners"]))
+            for item in owners
+        )
+        or [item["path"] for item in owners]
+        != sorted({item["path"] for item in owners})
+    ):
+        issues.append(
+            ValidationIssue(
+                f"{label} composition_owners is invalid", check=CHECK_RECEIPT_SHAPE
             )
         )
     return issues
