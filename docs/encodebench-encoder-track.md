@@ -147,12 +147,46 @@ encoding passes a gold unit when a harness maps its outputs to the gold
 outputs and every case matches. The mapping step is a person's decision per
 unit and is recorded next to the gold file.
 
-## US suite proposal
+## US suite v0
 
-`benchmarks/encodebench_us_v0.yaml` is a proposed frozen suite (not run):
-120 never-tried units drawn by `scripts/select_encodebench_suite.py`
-(seeded, stratified by program family, document group, rule-form group and
-furniture-risk group) and 30 truth candidates (landed modules with a decided
-comparable oracle class; PolicyEngine agreement still to be confirmed).
-`benchmarks/encodebench_us_v0.holdout.txt` lists every suite citation; the
-landing queue must skip them so the suite stays unseen.
+`benchmarks/encodebench_us_v0.yaml` is the frozen US suite for the
+encoder-version track. Settings accepted by the owner on 2026-12-05:
+
+- every case runs cold with the complete-source-unit contract;
+- one runner, `sol=codex:gpt-6.1-sol`, the same in both arms;
+- the landing queue skips every suite citation
+  (`benchmarks/encodebench_us_v0.holdout.txt`), so the suite stays unseen;
+- a report cell needs at least 20 units.
+
+The suite has 149 units: 120 never-tried units drawn by
+`scripts/select_encodebench_suite.py` (seeded, stratified by program family,
+document group, rule-form group and furniture-risk group) and 29 truth units.
+
+**Truth units.** A candidate is a landed module with a decided exact
+`comparable:*` oracle class. Its landed module was compared with
+PolicyEngine-US 2.162.1 (commit 50af7fba) by the axiom-mappings parameter
+verifier, at the RuleSpec commit the classes were computed on. A candidate
+is a truth unit only when every decided comparable output was compared and
+agreed. Of the first 30 candidates, 13 agreed, 3 disagreed, 5 were only partly
+compared and 9 could not be compared (a `direct_variable` output needs a
+household run, or the output is a derived rule). Over all 223 candidates
+with a citation: 55 agree, 18 disagree, 26 partly compared, 53 not compared.
+The selector draws the first 30 eligible candidates in seeded order with at
+most 4 per jurisdiction; that cap leaves 29. A truth unit's metric is "the
+re-encode reproduces the landed module's compared outputs" (truth source a).
+
+**Test-obligation strata.** The first A/B (cut 1) conditions its
+expectations on the validator's test obligations. Tagged with
+`source_test_obligations` (from the change that adds it), the suite has
+60 units with at least one exception-pair obligation (14% of the pool would
+give about 38 at random; the pool share is 26%) and 60 units with at least
+one formula branch (pool share 28%). Both strata are above the minimum the
+A/B design asked for (40 and 30), so the selection was not changed.
+
+With 60 paired units, one rep, an exact two-sided McNemar test at 0.05, the
+power to detect a fall of the exception-pair-missing rate from 61% to 30% is
+0.90 if the two arms fail independently and 0.99 or more if the change
+mostly fixes and rarely breaks (2% broken). For formula-branch-unwitnessed
+falling from 76% to 45% the figures are 0.91 and 0.99 or more. These are
+powers to detect the fall, not to show that the new rate is under the
+target: at 60 units a 95% interval on a 30% rate is about 20% to 42%.
