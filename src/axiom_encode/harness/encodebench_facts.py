@@ -420,10 +420,11 @@ def join_record_review(
 
     ``verdict`` is ``passed``, ``failed`` or ``unavailable``. A run can hold
     several attempts of one unit, and an eval-suite run several runners; the
-    landing candidate is one row. ``attempt`` and ``runner`` narrow the match;
-    without ``attempt`` the highest attempt is taken. The match must be
-    exactly one row: a verdict that fits rows of two runners (or two rows of
-    one attempt) is refused as ambiguous, never assigned by row order.
+    landing candidate is one row. The runner is established first: the
+    verdict names it, or the run has rows of exactly one runner for that
+    unit; otherwise the verdict is refused. Only then is the attempt chosen
+    within that runner (the named attempt, or the highest). The match must
+    be exactly one row; it is never assigned by row order.
     Returns the number of rows joined. A row with no verdict keeps
     ``not_reviewed``: the record review covers landing candidates only.
     """
@@ -440,10 +441,21 @@ def join_record_review(
             row
         )
     joined = 0
+    reviewed: set[int] = set()
     for verdict in verdicts:
         candidates = rows_by_key.get((str(verdict["unit"]), str(verdict["run"])), [])
+        # Establish the runner first, then the attempt within that runner:
+        # a filter must never hide an ambiguity before it is checked.
+        runners = {r.get("runner") for r in candidates}
         runner = verdict.get("runner")
-        if runner is not None:
+        if runner is None:
+            if len(runners) > 1:
+                raise ValueError(
+                    f"Record-review verdict for {verdict['unit']!r} in run "
+                    f"{verdict['run']!r} names no runner, and the run has rows "
+                    f"of runners {sorted(str(r) for r in runners)}"
+                )
+        else:
             candidates = [r for r in candidates if r.get("runner") == runner]
         attempt = as_attempt(verdict.get("attempt"))
         if attempt is None and candidates:
@@ -456,11 +468,16 @@ def join_record_review(
         if len(matches) > 1:
             raise ValueError(
                 f"Record-review verdict for {verdict['unit']!r} in run "
-                f"{verdict['run']!r} matches {len(matches)} rows (runners "
-                f"{sorted({str(r.get('runner')) for r in matches})}); name the "
-                "runner and attempt"
+                f"{verdict['run']!r} matches {len(matches)} rows of one runner "
+                "and attempt; the input has duplicate rows"
             )
         row = matches[0]
+        if id(row) in reviewed:
+            raise ValueError(
+                f"Two record-review verdicts join the same row: "
+                f"{verdict['unit']!r} in run {verdict['run']!r}"
+            )
+        reviewed.add(id(row))
         value = str(verdict["verdict"])
         row["record_review"] = value
         row["stage_record_review"] = {"passed": "pass", "failed": "fail"}.get(

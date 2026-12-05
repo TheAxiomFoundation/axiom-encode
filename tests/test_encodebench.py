@@ -1208,7 +1208,7 @@ def test_r5_p2_record_review_join_needs_an_unambiguous_runner():
     )
     assert joined == 1
     assert [r["record_review"] for r in rows] == ["not_reviewed", "passed"]
-    with pytest.raises(ValueError, match="matches 2 rows"):
+    with pytest.raises(ValueError, match="names no runner"):
         join_record_review(rows, [{"unit": "u", "run": "r", "verdict": "failed"}])
 
 
@@ -1230,3 +1230,45 @@ def test_r5_interval_that_disagrees_with_the_exact_test_is_flagged(tmp_path):
     assert data["difference_ci95"][0] > 0 and data["mcnemar_exact_p"] > 0.05
     assert data["interval_excludes_zero_but_exact_test_not_significant"] is True
     assert "read the exact test" in render_encoder_track_markdown(result)
+
+
+# -- review round 6 (Codex) regressions ----------------------------------------
+
+
+@pytest.mark.parametrize("retried", ["model-a", "model-b"])
+def test_r6_unequal_retries_do_not_pick_a_runner(retried):
+    rows = []
+    for runner in ("model-a", "model-b"):
+        row = queue_fact(_queue_record(), _tags(_queue_record()))
+        row.update(
+            unit="u", run="r", runner=runner, attempt=2 if runner == retried else 1
+        )
+        rows.append(row)
+    with pytest.raises(ValueError, match="names no runner"):
+        join_record_review(rows, [{"unit": "u", "run": "r", "verdict": "passed"}])
+    with pytest.raises(ValueError, match="names no runner"):
+        join_record_review(
+            rows, [{"unit": "u", "run": "r", "attempt": 1, "verdict": "passed"}]
+        )
+    assert all(r["record_review"] == "not_reviewed" for r in rows)
+    other = "model-a" if retried == "model-b" else "model-b"
+    assert (
+        join_record_review(
+            rows, [{"unit": "u", "run": "r", "runner": other, "verdict": "passed"}]
+        )
+        == 1
+    )
+    assert {r["runner"]: r["record_review"] for r in rows}[other] == "passed"
+
+
+def test_r6_one_runner_defaults_to_its_latest_attempt_and_refuses_two_verdicts():
+    rows = []
+    for attempt in (1, 2):
+        row = queue_fact(_queue_record(), _tags(_queue_record()))
+        row.update(unit="u", run="r", runner="model-a", attempt=attempt)
+        rows.append(row)
+    verdict = {"unit": "u", "run": "r", "verdict": "failed"}
+    assert join_record_review(rows, [verdict]) == 1
+    assert [r["record_review"] for r in rows] == ["not_reviewed", "failed"]
+    with pytest.raises(ValueError, match="same row"):
+        join_record_review(rows, [verdict, dict(verdict, attempt=2)])

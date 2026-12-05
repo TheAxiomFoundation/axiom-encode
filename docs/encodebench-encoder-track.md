@@ -26,8 +26,10 @@ One row per (unit, encoder version, runner, attempt), JSON lines, schema
   explicit queue `compile: no` is a compile failure;
 - `first_failed_stage`, `outcome`, `gate_pass`, `failed_keys`,
   `unmapped_keys`;
-- verdicts: `reviewer`, `record_review` (joined to exactly one row by unit,
-  run, attempt and runner; an ambiguous verdict is refused),
+- verdicts: `reviewer`, `record_review` (joined to exactly one row: the
+  runner is settled first, named by the verdict or the only runner with rows
+  for that unit and run, then the attempt within it; an ambiguous verdict, or
+  two verdicts for one row, is refused),
   `oracle_class` (joined from an oracle-classification report);
 - cost: `model_attempts`, `input_tokens`, `output_tokens`,
   `cache_read_tokens`, `wall_s`.
