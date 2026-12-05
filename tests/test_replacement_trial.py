@@ -26,9 +26,16 @@ from axiom_encode.cli import (
 
 
 @pytest.fixture(autouse=True)
-def _run_log_env(monkeypatch):
-    # The trial sets the run-log directory for its process; restore it.
+def _trial_process_state(monkeypatch):
+    # A trial pins process state (environment, tempfile.tempdir, its database
+    # registry); restore all of it after each test.
+    import tempfile
+
     monkeypatch.delenv("AXIOM_ENCODE_RUN_LOG_DIR", raising=False)
+    monkeypatch.setattr(tempfile, "tempdir", tempfile.tempdir)
+    monkeypatch.setattr(trial, "_TRIAL_DATABASES", {})
+    with patch.dict(os.environ):
+        yield
 
 
 def _args(tmp_path: Path, **overrides) -> SimpleNamespace:
@@ -431,11 +438,54 @@ def test_run_logs_go_under_the_output_also_from_inside_the_checkout(
     assert run_log_dir(None) == args.output / "run-logs"
 
 
-def test_a_temporary_directory_inside_the_checkout_is_refused(tmp_path, monkeypatch):
+def test_a_temporary_directory_inside_the_checkout_is_refused_without_probing(
+    tmp_path, monkeypatch
+):
+    import tempfile
+
     args = _args(tmp_path)
-    monkeypatch.setenv("TMPDIR", str(args.policy_repo_path / "tmp"))
-    with pytest.raises(ValueError, match="temporary directory inside"):
+    inside = args.policy_repo_path / "tmp"
+    inside.mkdir()
+    monkeypatch.setenv("TMPDIR", str(inside))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    with patch("tempfile.gettempdir", side_effect=AssertionError("probe")):
+        with pytest.raises(ValueError, match="temporary directory inside"):
+            trial.check_replacement_trial_request(args)
+    assert list(inside.iterdir()) == []
+
+
+def test_the_temporary_directory_is_pinned_to_its_resolved_form(tmp_path, monkeypatch):
+    import tempfile
+
+    outside = tmp_path / "tmp-real"
+    outside.mkdir()
+    (tmp_path / "tmp-link").symlink_to(outside)
+    args = _args(tmp_path)
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "tmp-link"))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    trial.check_replacement_trial_request(args)
+    assert os.environ["TMPDIR"] == os.path.realpath(outside)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "CARGO_HOME",
+        "CARGO_TARGET_DIR",
+        "RUSTUP_HOME",
+        "XDG_CACHE_HOME",
+        "UV_CACHE_DIR",
+        "PIP_CACHE_DIR",
+        "GOCACHE",
+        "CODEX_HOME",
+    ],
+)
+def test_a_cache_location_inside_the_checkout_is_refused(tmp_path, monkeypatch, name):
+    args = _args(tmp_path)
+    monkeypatch.setenv(name, str(args.policy_repo_path / ".cache"))
+    with pytest.raises(ValueError, match=f"refuses {name} inside"):
         trial.check_replacement_trial_request(args)
+    assert os.environ.get(trial.REFUSE_ENGINE_BUILD_ENV) is None
 
 
 def test_a_home_directory_inside_the_checkout_is_refused(tmp_path, monkeypatch):
@@ -556,3 +606,121 @@ def test_local_run_sync_builds_no_row_for_a_trial():
         )
         is None
     )
+
+
+# -- auxiliary arguments (round 2) --------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "attribute",
+    ["axiom_rules_path", "corpus_path", "axiom_compose_path"],
+)
+def test_symlink_then_dotdot_auxiliary_path_into_the_checkout_is_refused(
+    tmp_path, attribute
+):
+    # <checkout>/link -> <tmp>/scratch/child. The lexical form of
+    # <checkout>/link/../engine is <checkout>/engine, its real form is
+    # <tmp>/scratch/engine. The trial checks and passes on the real form.
+    args = _args(tmp_path)
+    child = tmp_path / "scratch" / "child"
+    child.mkdir(parents=True)
+    (tmp_path / "scratch" / "engine").mkdir()
+    (args.policy_repo_path / "link").symlink_to(child)
+    (args.policy_repo_path / "engine").mkdir()
+    setattr(args, attribute, Path(f"{args.policy_repo_path}/link/../engine"))
+
+    trial.check_replacement_trial_request(args)
+
+    # The value a later component reads is the checked one, outside.
+    assert getattr(args, attribute) == Path(
+        os.path.realpath(tmp_path / "scratch" / "engine")
+    )
+
+
+@pytest.mark.parametrize(
+    "attribute",
+    ["axiom_rules_path", "corpus_path", "axiom_compose_path"],
+)
+def test_auxiliary_path_resolving_into_the_checkout_is_refused(tmp_path, attribute):
+    # <tmp>/scratch/link -> <checkout>/child: link/../engine is
+    # <checkout>/engine on disk although it reads as <tmp>/scratch/engine.
+    args = _args(tmp_path)
+    child = args.policy_repo_path / "child"
+    child.mkdir()
+    (args.policy_repo_path / "engine").mkdir()
+    (tmp_path / "scratch").mkdir()
+    (tmp_path / "scratch" / "link").symlink_to(child)
+    setattr(args, attribute, Path(f"{tmp_path}/scratch/link/../engine"))
+
+    with pytest.raises(ValueError, match="inside the RuleSpec checkout"):
+        trial.check_replacement_trial_request(args)
+
+
+def test_dependency_roots_are_replaced_by_their_resolved_form(tmp_path):
+    real = tmp_path / "rulespec-uk"
+    real.mkdir()
+    (tmp_path / "alias").symlink_to(real)
+    args = _args(tmp_path, rulespec_dependency_root=[tmp_path / "alias"])
+    trial.check_replacement_trial_request(args)
+    assert args.rulespec_dependency_root == [Path(os.path.realpath(real))]
+
+
+def test_a_trial_never_starts_a_pinned_engine_build(tmp_path):
+    from axiom_encode import engine_binding
+
+    args = _args(tmp_path)
+    trial.check_replacement_trial_request(args)
+    assert os.environ[trial.REFUSE_ENGINE_BUILD_ENV] == "1"
+
+    engine = tmp_path / "engine"
+    engine.mkdir()
+    (engine / ".git").mkdir()
+    pin = engine_binding.EnginePin(sha="a" * 40, source=Path("<test>"))
+    with (
+        patch.object(engine_binding, "_git_output", side_effect=["a" * 40, ""]),
+        patch.object(engine_binding, "_build_pinned_release_binary") as build,
+        patch("subprocess.run") as run,
+    ):
+        with pytest.raises(engine_binding.EngineBindingError, match="disabled"):
+            engine_binding.resolve_pinned_engine_binary(engine, pin)
+    build.assert_not_called()
+    run.assert_not_called()
+
+
+# -- database identity at the first insert (round 2) --------------------------
+
+
+def test_a_trial_run_carries_its_identity_from_the_first_insert(tmp_path):
+    from unittest.mock import MagicMock
+
+    from axiom_encode import supabase_sync
+    from axiom_encode.harness.encoding_db import EncodingDB, EncodingRun
+
+    args = _args(tmp_path)
+    trial.check_replacement_trial_request(args)
+    db = EncodingDB(args.db)
+    # The first insert, before any outcome is recorded (as in a crash or a
+    # bulk sync between log_run and the outcome update).
+    run = EncodingRun(citation="us/guidance/agency/table/page-1")
+    db.log_run(run)
+    stored = db.get_recent_runs(limit=1)[0]
+    assert trial.is_replacement_trial_run(stored)
+    with patch.object(supabase_sync, "upsert_encoding_run_payload") as upsert:
+        stats = supabase_sync.sync_all_runs(
+            args.db, "reviewer_agent", client=MagicMock()
+        )
+    upsert.assert_not_called()
+    assert stats["skipped_replacement_trials"] == 1
+    # A later outcome update without the key keeps the identity.
+    db.update_run_outcome(stored.id, {"status": "standalone_validated"})
+    assert trial.is_replacement_trial_run(db.get_recent_runs(limit=1)[0])
+
+
+def test_an_ordinary_database_is_not_stamped(tmp_path):
+    from axiom_encode.harness.encoding_db import EncodingDB, EncodingRun
+
+    args = _args(tmp_path)
+    trial.check_replacement_trial_request(args)
+    other = EncodingDB(tmp_path / "ordinary.db")
+    other.log_run(EncodingRun(citation="us/statute/1"))
+    assert not trial.is_replacement_trial_run(other.get_recent_runs(limit=1)[0])

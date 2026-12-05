@@ -21,16 +21,27 @@ Refusals, all before any write and before any model call
 * any write destination of the run that lies inside the RuleSpec checkout:
   the output directory, the database, the temporary directory (validation
   overlays, Codex temporary files), the home directory, a run-log directory
-  named by ``AXIOM_ENCODE_RUN_LOG_DIR``, and the corpus, engine, composer and
-  dependency checkouts (engine binding and corpus materialization write
-  there); and a checkout inside the output directory.
+  named by ``AXIOM_ENCODE_RUN_LOG_DIR``, the corpus, engine, composer and
+  dependency checkouts, and every build or cache location that a tool takes
+  from the environment (``CARGO_HOME``, ``CARGO_TARGET_DIR``, ``RUSTUP_HOME``,
+  ``XDG_*``, uv, pip, Go, Codex and npm caches, ``TEMP``, ``TMP``); and a
+  checkout inside the output directory.
 
 Every path is resolved once: ``~`` is expanded, then symlinks are resolved
-before ``..`` is collapsed (``os.path.realpath``). The resolved paths replace
-``args.policy_repo_path``, ``args.output`` and ``args.db``, so the guard and
-every later writer use the same path objects. The run-log directory is set to
+before ``..`` is collapsed (``os.path.realpath``). The resolved values replace
+the arguments that later components read (``policy_repo_path``, ``output``,
+``db``, ``corpus_path``, ``axiom_rules_path``, ``axiom_compose_path``,
+``rulespec_dependency_root``) and the environment they read (``TMPDIR``,
+``AXIOM_ENCODE_RUN_LOG_DIR``), so a guard and its writer cannot see different
+paths. The temporary directory is found without ``tempfile.gettempdir()``,
+which writes a probe file before any check could run. Run logs go to
 ``<output>/run-logs`` (also when the process runs inside the checkout, where
 the default run-log directory would be).
+
+A trial never builds the engine: it sets ``AXIOM_ENCODE_REFUSE_ENGINE_BUILD``,
+so the engine binding accepts only a binary that already carries a verified
+receipt for the pin and fails instead of running cargo. The composer is always
+an explicit executable and is never built.
 
 The marker (:func:`write_replacement_trial_marker`) is written at the root of
 the output directory immediately before the model call, after all
@@ -44,8 +55,10 @@ marker: it is a guard against accidental reuse, not a security boundary.
 The outcome (:func:`mark_replacement_trial_outcome`) is recorded with
 ``status: replacement_trial``, ``final_success: false`` and a
 ``replacement_trial`` record, also for a trial that the pre-encode gate
-blocks. ``supabase_sync`` and ``local_run_sync`` skip every run whose outcome
-carries that identity (:func:`is_replacement_trial_run`).
+blocks. ``EncodingDB`` stamps the trial identity into every run row of the
+trial database at its first insert, so no committed row lacks it.
+``supabase_sync`` and ``local_run_sync`` skip every run whose outcome carries
+that identity (:func:`is_replacement_trial_run`).
 
 A non-apply encode writes nothing to the checkout (validation copies it to a
 temporary overlay), writes no encoding manifest and produces no signing input.
@@ -65,6 +78,7 @@ from pathlib import Path
 from typing import Any
 
 __all__ = [
+    "REFUSE_ENGINE_BUILD_ENV",
     "REPLACEMENT_TRIAL_MARKER_FILE",
     "REPLACEMENT_TRIAL_RUN_LOG_DIR",
     "REPLACEMENT_TRIAL_SCHEMA",
@@ -74,6 +88,7 @@ __all__ = [
     "is_replacement_trial_run",
     "mark_replacement_trial_outcome",
     "refuse_replacement_trial_seed",
+    "replacement_trial_identity_for_database",
     "write_replacement_trial_marker",
 ]
 
@@ -83,6 +98,40 @@ REPLACEMENT_TRIAL_SCHEMA = "axiom-encode/replacement-trial/v1"
 REPLACEMENT_TRIAL_STATUS = "replacement_trial"
 
 _RUN_LOG_ENV = "AXIOM_ENCODE_RUN_LOG_DIR"
+# Read by ``engine_binding.resolve_pinned_engine_binary``: when set to "1",
+# a missing receipted binary fails instead of starting a pinned cargo build.
+REFUSE_ENGINE_BUILD_ENV = "AXIOM_ENCODE_REFUSE_ENGINE_BUILD"
+
+# Build and cache locations that tools choose from the environment. With no
+# engine build (REFUSE_ENGINE_BUILD_ENV) cargo and rustup never run; the
+# variables are still refused inside the checkout so that no tool of the run
+# (Codex CLI, Node, Python, Go, uv, pip) caches there.
+_TRIAL_CACHE_ENVIRONMENT: tuple[str, ...] = (
+    "CARGO_HOME",
+    "CARGO_TARGET_DIR",
+    "RUSTUP_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_RUNTIME_DIR",
+    "UV_CACHE_DIR",
+    "PIP_CACHE_DIR",
+    "PYTHONPYCACHEPREFIX",
+    "GOCACHE",
+    "GOMODCACHE",
+    "GOPATH",
+    "CODEX_HOME",
+    "NPM_CONFIG_CACHE",
+    "npm_config_cache",
+    "TEMP",
+    "TMP",
+)
+
+# Resolved database path -> trial identity, for every database this process
+# opened for a trial. ``EncodingDB`` stamps the identity into each run row at
+# its first insert.
+_TRIAL_DATABASES: dict[str, dict] = {}
 
 # Options that an apply, a signing lane or a later repair reads. A trial
 # refuses each one when it is set (not None, not False, not empty).
@@ -207,29 +256,82 @@ def check_replacement_trial_request(args: Any) -> None:
         raise ValueError(
             "encode --replacement-trial requires a --db path that does not exist"
         )
+    resolved_roots: dict[str, object] = {}
     for attribute, flag in _TRIAL_WRITABLE_ROOT_OPTIONS:
         value = getattr(args, attribute, None)
-        values = value if isinstance(value, (list, tuple)) else (value,)
-        for item in values:
-            if isinstance(item, (str, os.PathLike)):
-                _refuse_inside_checkout(_resolved(item), checkout, flag)
-    temporary = [tempfile.gettempdir()]
-    if os.environ.get("TMPDIR"):
-        temporary.append(os.environ["TMPDIR"])
-    for item in temporary:
-        _refuse_inside_checkout(_resolved(item), checkout, "the temporary directory")
+        if isinstance(value, (list, tuple)):
+            items = [_resolved(item) for item in value]
+            for item in items:
+                _refuse_inside_checkout(item, checkout, flag)
+            resolved_roots[attribute] = type(value)(items)
+        elif isinstance(value, (str, os.PathLike)):
+            item = _resolved(value)
+            _refuse_inside_checkout(item, checkout, flag)
+            resolved_roots[attribute] = item
+    temporary = _trial_temporary_directory()
+    _refuse_inside_checkout(temporary, checkout, "the temporary directory")
     _refuse_inside_checkout(_resolved(Path.home()), checkout, "the home directory")
     configured_run_log = os.environ.get(_RUN_LOG_ENV)
     if configured_run_log:
         _refuse_inside_checkout(
             _resolved(configured_run_log), checkout, f"{_RUN_LOG_ENV}"
         )
+    for name in _TRIAL_CACHE_ENVIRONMENT:
+        value = os.environ.get(name)
+        if value:
+            _refuse_inside_checkout(_resolved(value), checkout, name)
 
-    # From here on every reader and writer uses these exact paths.
+    # Every check passed. From here on every reader and writer uses these
+    # exact resolved values: the arguments and the environment are replaced.
     args.policy_repo_path = checkout
     args.output = output
     args.db = database
+    for attribute, value in resolved_roots.items():
+        setattr(args, attribute, value)
+    os.environ["TMPDIR"] = str(temporary)
+    if tempfile.tempdir is not None:
+        tempfile.tempdir = str(temporary)
     os.environ[_RUN_LOG_ENV] = str(output / REPLACEMENT_TRIAL_RUN_LOG_DIR)
+    # No pinned engine build: a trial binds an already receipted binary only.
+    os.environ[REFUSE_ENGINE_BUILD_ENV] = "1"
+    _TRIAL_DATABASES[str(database)] = {
+        "schema": REPLACEMENT_TRIAL_SCHEMA,
+        "replace_rulespec_path": Path(args.replace_rulespec_path).as_posix(),
+        "applies": False,
+    }
+
+
+def _trial_temporary_directory() -> Path:
+    """The temporary directory the run will use, found without probing it.
+
+    ``tempfile.gettempdir()`` writes a probe file into its first candidate, so
+    it is never called before the containment check. The already cached
+    ``tempfile.tempdir`` wins; otherwise ``TMPDIR``, ``TEMP``, ``TMP`` and the
+    platform directories are tried in ``tempfile``'s order (the current
+    directory is never a candidate).
+    """
+
+    if tempfile.tempdir is not None:
+        return _resolved(tempfile.tempdir)
+    candidates = [os.environ.get(name) for name in ("TMPDIR", "TEMP", "TMP")]
+    candidates += ["/tmp", "/var/tmp", "/usr/tmp"]
+    for candidate in candidates:
+        if candidate and os.path.isdir(os.path.expanduser(candidate)):
+            return _resolved(candidate)
+    raise ValueError("encode --replacement-trial found no temporary directory")
+
+
+def replacement_trial_identity_for_database(db_path: object) -> dict | None:
+    """The trial identity of a database this process opened for a trial."""
+
+    if not _TRIAL_DATABASES:
+        return None
+    try:
+        key = str(_resolved(db_path))
+    except (TypeError, ValueError, OSError):
+        return None
+    identity = _TRIAL_DATABASES.get(key)
+    return dict(identity) if identity is not None else None
 
 
 def write_replacement_trial_marker(args: Any) -> None:
