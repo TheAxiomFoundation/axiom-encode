@@ -269,48 +269,84 @@ def _chain_at(text: str, offset: int) -> tuple[tuple[int, str], ...]:
     return tuple(chain)
 
 
-class _QuoteState:
-    """Whether an offset lies inside a quotation, across the whole body.
+# Quotation families: marks of one family open and close one quotation.
+_QUOTE_FAMILY = {
+    "“": "double",
+    "”": "double",
+    "„": "double",
+    '"': "straight",
+    "″": "straight",
+    "‘": "single",
+    "’": "single",
+    "‚": "single",
+    "'": "single",
+    "′": "single",
+    "«": "angle",
+    "»": "angle",
+    "‹": "angle",
+    "›": "angle",
+}
+_ALWAYS_OPENS = frozenset("“„‘‚")
+# Primes are never a certain closing mark.
+_PRIMES = frozenset("′″")
+# Characters after which a mark can open a quotation.
+_OPENS_AFTER = frozenset("([{—–-/“„‘‚\"'«‹")
 
-    Double quotes: ``“`` opens and ``”`` closes (printed text repeats ``“`` at
-    each quoted paragraph, so an opening mark does not nest); ``"`` toggles.
-    Single quotes: ``‘`` opens; ``’`` closes unless it sits between letters
-    (an apostrophe); a straight ``'`` opens at the start of a word and closes
-    at the end of one while a single quotation is open.
+
+class _QuoteState:
+    """Whether an offset may lie inside a quotation, across the whole body.
+
+    Each family of marks keeps the set of states it may be in (open,
+    closed).  A mark that only opens adds "open"; a mark that only closes
+    sets "closed" when the reading is certain, and adds "closed" when the
+    mark may also be a plural possessive, a prime or a foot or inch mark
+    (``workers’``, ``5"``).  A mark that may open or close, a mark between spaces, and a
+    guillemet (whose direction depends on the language) make both states
+    possible.  An offset is inside a quotation when any family may be open,
+    so every quotation ambiguity counts as quoted text (invariant I1).
     """
 
     def __init__(self, text: str) -> None:
         self._offsets: list[int] = []
         self._open: list[bool] = []
-        curly = False
-        ascii_open = False
-        single = False
+        states = {family: frozenset({False}) for family in set(_QUOTE_FAMILY.values())}
         for index, char in enumerate(text):
+            family = _QUOTE_FAMILY.get(char)
+            if family is None:
+                continue
             before = text[index - 1] if index else " "
             after = text[index + 1] if index + 1 < len(text) else " "
-            if char == "“":
-                curly = True
-            elif char == "”":
-                curly = False
-            elif char == '"':
-                ascii_open = not ascii_open
-            elif char == "‘":
-                single = True
-            elif char == "’":
-                if before.isalnum() and after.isalnum():
-                    continue
-                single = False
-            elif char == "'":
-                if not before.isalnum() and after.isalnum():
-                    single = True
-                elif single and not after.isalnum():
-                    single = False
-                else:
-                    continue
-            else:
+            if before.isalnum() and after.isalnum():
+                # Inside a word: an apostrophe (``don’t``, ``O'Brien``).
                 continue
+            current = states[family]
+            can_open = (before.isspace() or before in _OPENS_AFTER) and not (
+                after.isspace()
+            )
+            can_close = not before.isspace() and not after.isalnum()
+            if family == "angle":
+                current = frozenset({True, False})
+            elif char in _ALWAYS_OPENS:
+                current = frozenset({True})
+            elif can_open and not can_close:
+                current = current | {True}
+            elif can_close and not can_open:
+                # A closing mark may also be a plural possessive
+                # (``workers’``), a prime, or a foot or inch mark (``5"``).
+                uncertain = (
+                    char in _PRIMES
+                    or (char in "’'" and before in "sS")
+                    or (char in "'\"" and before.isdigit())
+                )
+                if not uncertain:
+                    current = frozenset({False})
+                elif True in current:
+                    current = current | {False}
+            else:
+                current = frozenset({True, False})
+            states[family] = current
             self._offsets.append(index)
-            self._open.append(curly or ascii_open or single)
+            self._open.append(any(True in value for value in states.values()))
 
     def inside(self, offset: int) -> bool:
         index = bisect_left(self._offsets, offset)
