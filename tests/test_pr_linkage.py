@@ -507,6 +507,9 @@ def test_the_workflow_runs_only_the_base_branch_checker():
         == "refs/heads/${{ github.event.pull_request.base.ref }}"
     )
     assert "github.sha" not in json.dumps(workflow)
+    # Also the concurrency expression: a stale event name there would turn
+    # cancel-in-progress off without any failure.
+    assert "pull_request_target" not in json.dumps(workflow)
     assert checkouts[0]["with"]["persist-credentials"] is False
     assert checkouts[0]["with"]["sparse-checkout"] == "src/axiom_encode/pr_linkage.py"
     assert workflow["permissions"] == {"contents": "read", "actions": "read"}
@@ -532,6 +535,19 @@ def test_the_workflow_runs_only_the_base_branch_checker():
         )
         for step in steps
     )
+
+
+def test_no_workflow_triggers_on_pull_request_target():
+    # GitHub blocks pull_request_target on public repositories by default
+    # (enforced 2026-12-02): such a run ends as a startup failure with no
+    # jobs, so the check silently stops. Use pull_request and check out the
+    # base branch's copy of the checker instead.
+    for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
+        workflow = yaml.safe_load(path.read_text())
+        # PyYAML reads an unquoted `on:` key as True.
+        triggers = workflow[True] if True in workflow else workflow["on"]
+        names = [triggers] if isinstance(triggers, str) else list(triggers)
+        assert "pull_request_target" not in names, path.name
 
 
 def test_every_automation_that_opens_a_pull_request_here_writes_both_lines():
