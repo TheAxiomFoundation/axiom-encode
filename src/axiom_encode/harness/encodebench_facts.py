@@ -135,6 +135,8 @@ def _apply_validation_stages(
     *,
     compile_ran: bool,
     validation_ran: bool,
+    compile_result: str | None = None,
+    ci_failed: bool = False,
 ) -> None:
     """Fill the validator stages from the set of stages with a finding.
 
@@ -144,6 +146,11 @@ def _apply_validation_stages(
     """
     report_only = report_only_stages()
     if not validation_ran:
+        # No record that validation ran: still keep every recorded failure
+        # (and an explicit compile result); never infer a pass.
+        _mark_recorded(row, failed_stages)
+        if compile_result == "yes" and "compile" not in failed_stages:
+            row["stage_compile"] = "pass"
         return
     row["stage_generation"] = "pass"
     row["stage_source_bound"] = "fail" if "source_bound" in failed_stages else "pass"
@@ -153,6 +160,20 @@ def _apply_validation_stages(
             row[f"stage_{name}"] = "fail"
         else:
             row[f"stage_{name}"] = "pass" if compile_ran else "not_reached"
+    ci_stages = (
+        "source_bound",
+        "structure",
+        "values",
+        "proof",
+        "tests",
+        "oracle_contract",
+    )
+    if ci_failed and not any(name in failed_stages for name in ci_stages):
+        # CI refused but no finding places the refusal: the CI stages are
+        # not known to pass.
+        for name in ci_stages:
+            if row[f"stage_{name}"] == "pass":
+                row[f"stage_{name}"] = "not_measured"
     for name in report_only:
         if name in failed_stages:
             row[f"stage_{name}"] = "findings"
@@ -160,6 +181,16 @@ def _apply_validation_stages(
     # a finding of one is still a refusal and is located, not dropped.
     if "out_of_encoder" in failed_stages:
         row["stage_out_of_encoder"] = "fail"
+
+
+def _mark_recorded(row: dict[str, Any], failed_stages: set[str]) -> None:
+    """Mark every stage with a recorded finding, whatever else is known."""
+    report_only = report_only_stages()
+    for name in failed_stages:
+        if name in report_only:
+            row[f"stage_{name}"] = "findings"
+        elif f"stage_{name}" in row:
+            row[f"stage_{name}"] = "fail"
 
 
 def queue_fact(record: Mapping[str, Any], tags: UnitTags) -> dict[str, Any]:
@@ -202,8 +233,15 @@ def queue_fact(record: Mapping[str, Any], tags: UnitTags) -> dict[str, Any]:
         "cache_read_tokens": record.get("cache_read_tokens"),
         "wall_s": record.get("wall_s"),
     }
-    counts = record.get("validation_failure_counts") or {}
-    keys = sorted(counts) if isinstance(counts, dict) else []
+    counts = record.get("validation_failure_counts")
+    if counts is None:
+        counts = {}
+    if not isinstance(counts, dict):
+        raise ValueError(
+            f"Queue record {record.get('citation')!r} has malformed "
+            "validation_failure_counts"
+        )
+    keys = sorted(counts)
     failed_stages: set[str] = set()
     for key in keys:
         stage = stage_for_failure_key(key)
@@ -226,8 +264,10 @@ def queue_fact(record: Mapping[str, Any], tags: UnitTags) -> dict[str, Any]:
             row["stage_generation"] = "fail"
             for name in BLOCKING_STAGE_ORDER[2:]:
                 row[f"stage_{name}"] = "not_reached"
+            _mark_recorded(row, failed_stages)
         elif status == "source_unbound":
             row["stage_source_bound"] = "fail"
+            _mark_recorded(row, failed_stages)
         else:
             validation_ran = status in {"standalone_validated", "standalone_failed"}
             # An explicit compile result wins over inference from findings.
@@ -244,6 +284,8 @@ def queue_fact(record: Mapping[str, Any], tags: UnitTags) -> dict[str, Any]:
                 failed_stages,
                 compile_ran=compile_ran,
                 validation_ran=validation_ran,
+                compile_result=recorded_compile,
+                ci_failed=record.get("ci") == "no",
             )
     review = record.get("generalist_review")
     row["reviewer"] = {
@@ -268,13 +310,22 @@ def eval_suite_facts(
     run: str,
 ) -> list[dict[str, Any]]:
     """Fact rows from one loaded ``eval-suite`` results payload."""
-    identity = payload.get("evidence", {}).get("execution_identity") or {}
-    encoder = identity.get("axiom_encode") or {}
-    corpus = payload.get("evidence", {}).get("corpus") or {}
+    # Callers pass payloads admitted by ``load_admitted_eval_suites``; an
+    # absent identity is refused here too, never read as empty.
+    evidence = payload.get("evidence")
+    if not isinstance(evidence, Mapping):
+        raise ValueError(f"Eval-suite payload {run!r} carries no evidence")
+    identity = evidence.get("execution_identity")
+    encoder = identity.get("axiom_encode") if isinstance(identity, Mapping) else None
+    corpus = evidence.get("corpus")
+    if not isinstance(encoder, Mapping) or not isinstance(corpus, Mapping):
+        raise ValueError(
+            f"Eval-suite payload {run!r} lacks its encoder or corpus identity"
+        )
     rows: list[dict[str, Any]] = []
     for result in payload.get("results") or []:
         if not isinstance(result, Mapping):
-            continue
+            raise ValueError(f"Eval-suite payload {run!r} has a malformed row")
         citation = str(result.get("citation") or "")
         tags = tag_lookup(citation, result)
         metrics = (
@@ -346,21 +397,33 @@ def eval_suite_facts(
                 row["failed_keys"].append(key)
             if metrics.get("compile_pass") is not True:
                 failed_stages.add("compile")
-            if (metrics.get("ungrounded_numeric_count") or 0) > 0 or (
-                metrics.get("missing_source_numeric_occurrence_count") or 0
-            ) > 0:
-                failed_stages.add("values")
-            for record in metrics.get("source_statement_report") or []:
-                if isinstance(record, Mapping):
-                    failed_stages.add("stating_text")
-            for record in metrics.get("importer_interface_report") or []:
-                if isinstance(record, Mapping):
-                    failed_stages.add("importer_interface")
+            for count_field in (
+                "ungrounded_numeric_count",
+                "missing_source_numeric_occurrence_count",
+            ):
+                value = metrics.get(count_field)
+                if not isinstance(value, int) or isinstance(value, bool):
+                    raise ValueError(
+                        f"Eval-suite row {citation!r} has no integer {count_field}"
+                    )
+                if value > 0:
+                    failed_stages.add("values")
+            for report_field, stage_name in (
+                ("source_statement_report", "stating_text"),
+                ("importer_interface_report", "importer_interface"),
+            ):
+                for record in metrics.get(report_field) or []:
+                    if not isinstance(record, Mapping):
+                        raise ValueError(
+                            f"Eval-suite row {citation!r} has a malformed {report_field}"
+                        )
+                    failed_stages.add(stage_name)
             _apply_validation_stages(
                 row,
                 failed_stages,
                 compile_ran=metrics.get("compile_pass") is True,
                 validation_ran=True,
+                ci_failed=metrics.get("ci_pass") is not True,
             )
             for name in report_only_stages():
                 if row[f"stage_{name}"] == "not_measured":
@@ -464,6 +527,8 @@ def read_queue_records(
 def join_record_review(
     rows: Sequence[dict[str, Any]],
     verdicts: Iterable[Mapping[str, Any]],
+    *,
+    unjoined: list[Mapping[str, Any]] | None = None,
 ) -> int:
     """Set ``record_review`` from ``[{unit, run, attempt?, runner?, verdict}]``.
 
@@ -513,6 +578,9 @@ def join_record_review(
             r for r in candidates if (as_attempt(r.get("attempt")) or 0) == attempt
         ]
         if not matches:
+            # Visible to the caller, never silently dropped.
+            if unjoined is not None:
+                unjoined.append(verdict)
             continue
         if len(matches) > 1:
             raise ValueError(

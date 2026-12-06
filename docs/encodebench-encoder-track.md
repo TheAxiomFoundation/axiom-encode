@@ -131,8 +131,24 @@ arms** (from the producer: `evals.py`, `cli.py` eval-suite):
 | Context files the encoder builds, the prompt | encoder code: the variable under test |
 | Runner configuration and login (Codex home, Claude settings) | not recorded: always listed as an unverified input; the local A/B procedure holds them fixed |
 
-An input the fold cannot compare is a refusal, except the two listed as
-unverified, which the output names.
+An input the fold cannot compare is a refusal, except the inputs listed as
+unverified, which the output names. A row without a trace still needs its
+CLI binary: a missing trace does not prove the runner never ran. A scored
+input whose row carries no admission identity lists that case as unverified.
+
+**Absent fields.** No check is skipped because a field is absent:
+
+- refused: a missing suite manifest digest, encoder or corpus identity, a
+  malformed result row, a missing numeric-recall count, a malformed report
+  record, malformed queue failure counts, an unclassified queue outcome;
+- listed as unverified: an unrecorded local CLI binary (with the override),
+  an absent admission identity in a scored input, runner configuration;
+- evidence kept: a queue record with no validation status (database
+  fallback) keeps every recorded failure and an explicit compile result; a
+  timeout or unbound-source record keeps its recorded failures;
+- not read as a pass: a CI refusal that no finding places leaves the CI
+  stages `not_measured` (first failed stage `unlocated`); a record-review
+  verdict that joins no row is counted as unjoined.
 
 Statistics are per unit, and every unit weighs the same. Rep `i` of A pairs
 with rep `i` of B.

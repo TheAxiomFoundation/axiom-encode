@@ -127,7 +127,8 @@ def cmd_facts(args: argparse.Namespace) -> int:
     for source, payload in payloads:
         rows.extend(eval_suite_facts(payload, tag, run=source))
     reviews = _read_json(args.record_review) or []
-    joined = join_record_review(rows, reviews)
+    unjoined: list[Mapping[str, Any]] = []
+    joined = join_record_review(rows, reviews, unjoined=unjoined)
     oracle = _read_json(args.oracle_classes) or {}
     joined_oracle = join_oracle_classes(rows, oracle)
     with Path(args.out).open("w", encoding="utf-8") as handle:
@@ -141,6 +142,7 @@ def cmd_facts(args: argparse.Namespace) -> int:
                 "texts_found": len(texts),
                 "texts_wanted": len(wanted),
                 "record_review_joined": joined,
+                "record_review_unjoined": len(unjoined),
                 "oracle_joined": joined_oracle,
                 "unmapped_rows": sum(1 for r in rows if r["unmapped_keys"]),
             }

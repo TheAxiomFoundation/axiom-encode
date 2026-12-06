@@ -237,6 +237,16 @@ def _arm_input(path: Path, *, allow_partial: bool) -> _ArmInput:
         for identity in _payload_runner_identities(payload, str(resolved))
     )
     run_key = json.dumps(payload["evidence"].get("run"), sort_keys=True)
+    manifest_sha256 = payload["evidence"]["manifest"].get("content_sha256")
+    if not (
+        isinstance(manifest_sha256, str)
+        and len(manifest_sha256) == 64
+        and all(ch in "0123456789abcdef" for ch in manifest_sha256)
+    ):
+        raise EncoderTrackError(
+            f"{resolved} records no suite manifest digest; the manifest-level "
+            "generation inputs cannot be compared"
+        )
     scored, identities = _payload_admission_scoring(payload, str(resolved))
     stripped = {
         index: _AdmissionIdentity(
@@ -249,14 +259,16 @@ def _arm_input(path: Path, *, allow_partial: bool) -> _ArmInput:
     binaries: dict[str, set[tuple[str | None, str | None]]] = {}
     unrecorded: set[str] = set()
     for result in payload.get("results") or []:
-        if result.get("trace_sha256"):  # the runner generated on this row
-            runner_name = str(result.get("runner"))
-            if result.get("backend") == "codex" and result.get("codex_cli_sha256"):
-                binaries.setdefault(runner_name, set()).add(
-                    (result.get("codex_cli_version"), result.get("codex_cli_sha256"))
-                )
-            elif result.get("backend") in LOCAL_BINARY_BACKENDS:
-                unrecorded.add(runner_name)
+        # A row without a trace does not prove the runner never ran (an
+        # artifact write can fail after the call), so every row of a local
+        # CLI backend must record its binary, or the binary is unverified.
+        runner_name = str(result.get("runner"))
+        if result.get("backend") == "codex" and result.get("codex_cli_sha256"):
+            binaries.setdefault(runner_name, set()).add(
+                (result.get("codex_cli_version"), result.get("codex_cli_sha256"))
+            )
+        elif result.get("backend") in LOCAL_BINARY_BACKENDS:
+            unrecorded.add(runner_name)
         case = result.get("eval_case") or {}
         artifact[(case.get("index"), result.get("runner"))] = result_has_artifact(
             result
@@ -269,7 +281,7 @@ def _arm_input(path: Path, *, allow_partial: bool) -> _ArmInput:
         runners,
         run_key,
         _payload_case_identities(payload, str(resolved)),
-        str(payload["evidence"]["manifest"].get("content_sha256")),
+        manifest_sha256,
         binaries,
         unrecorded,
         scored,
@@ -423,7 +435,14 @@ def fold_encoder_track(
         unit_of[case.index] = unit
 
     merged: dict[int, _AdmissionIdentity] = {}
+    unbound_cases: set[int] = set()
     for arm_input in [*base, *treat]:
+        if arm_input.admission_scored:
+            # A scored row without an identity (not applicable to its
+            # backend) binds nothing: listed, never read as a match.
+            unbound_cases |= {case.index for case in reference.board.cases} - set(
+                arm_input.admission_identities
+            )
         for index, identity in arm_input.admission_identities.items():
             if index in merged:
                 combined = _merge_admission_identities(merged[index], identity)
@@ -516,6 +535,14 @@ def fold_encoder_track(
             *(
                 f"CLI binary of runner {name!r} (not recorded)"
                 for name in sorted(unrecorded)
+            ),
+            *(
+                [
+                    "admission binding of case(s) "
+                    f"{sorted(unbound_cases)} (absent in an admission-scored input)"
+                ]
+                if unbound_cases
+                else []
             ),
             "runner configuration and login outside the recorded identity "
             "(held fixed by the local A/B procedure, not by evidence)",

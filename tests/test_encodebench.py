@@ -52,7 +52,7 @@ from axiom_encode.harness.encodebench_stats import (
     wilson_interval,
 )
 from axiom_encode.harness.encodebench_tags import UNKNOWN, compute_tags
-from axiom_encode.harness.eval_board import load_eval_suite_results
+from axiom_encode.harness.eval_board import EvalBoardError, load_eval_suite_results
 from tests import test_eval_board as board_tests
 from tests.test_eval_board import (
     CASE_IDENTITIES,
@@ -1394,3 +1394,112 @@ def test_r7_p2_interrupted_is_infra_and_unknown_outcomes_are_refused(tmp_path):
     queue.write_text(json.dumps(odd) + "\n")
     with pytest.raises(ValueError, match="does not classify"):
         read_queue_records([queue])
+
+
+# -- review round 8 (Codex) regressions and the absent-field pass ---------------
+
+
+def _traceless_failures(payload):
+    """Rows like the producer's _suite_case_failure_results: no trace, no CLI."""
+    for row in payload["results"]:
+        row.update(
+            success=False,
+            error="[Errno 28] No space left on device",
+            failure_kind="error",
+            metrics=None,
+            output_file="",
+            generated_output_sha256=None,
+            trace_file="",
+            trace_sha256=None,
+            context_manifest_file="",
+            context_manifest_sha256=None,
+        )
+        row.pop("codex_cli_version", None)
+        row.pop("codex_cli_sha256", None)
+    board_tests._rebind_payload_results(payload)
+
+
+def test_r8_p1_traceless_rows_do_not_bypass_the_binary_guard(tmp_path):
+    cases = _cases(6)
+    base = _arm(
+        tmp_path,
+        "a.json",
+        [False] * 6,
+        encoder_commit="1" * 40,
+        cases=cases,
+        mutate=_traceless_failures,
+    )
+    treat = _arm(tmp_path, "b.json", [True] * 6, encoder_commit="9" * 40, cases=cases)
+    with pytest.raises(EncoderTrackError, match="not recorded"):
+        fold_encoder_track([base], [treat])
+    data = fold_encoder_track(
+        [base], [treat], allow_unrecorded_runner_binary=True
+    ).to_json()
+    assert any("CLI binary of runner 'terra'" in i for i in data["unverified_inputs"])
+
+
+def test_r8_p1_a_missing_manifest_digest_is_refused(tmp_path):
+    def drop_digest(payload):
+        from axiom_encode import cli
+
+        payload["evidence"]["manifest"]["content_sha256"] = None
+        evidence = dict(payload["evidence"])
+        evidence.pop("sha256", None)
+        payload["evidence"]["sha256"] = cli._eval_suite_json_sha256(evidence)
+
+    base = _arm(tmp_path, "a.json", [False] * 3, encoder_commit="1" * 40)
+    treat = _arm(
+        tmp_path, "b.json", [True] * 3, encoder_commit="9" * 40, mutate=drop_digest
+    )
+    with pytest.raises(EvalBoardError):
+        fold_encoder_track([base], [treat])
+
+
+def test_r8_p2_queue_db_fallback_keeps_recorded_failures():
+    record = _queue_record(
+        outcome="refused",
+        status=None,
+        compile="no",
+        validation_failure_counts={"compile:compile:rules-engine/failed": 1},
+    )
+    row = queue_fact(record, _tags(record))
+    assert row["stage_compile"] == "fail"
+    assert row["first_failed_stage"] == "compile"
+    other = _queue_record(
+        status=None,
+        compile="yes",
+        validation_failure_counts={"ci:complete-source-unit:tests/no-suite": 1},
+    )
+    row = queue_fact(other, _tags(other))
+    assert row["stage_tests"] == "fail" and row["stage_compile"] == "pass"
+    assert row["stage_values"] == "not_measured"
+
+
+def test_r8_ci_refusal_without_a_placed_finding_is_not_a_pass():
+    record = _queue_record(
+        status="standalone_failed", compile="yes", ci="no", validation_failure_counts={}
+    )
+    row = queue_fact(record, _tags(record))
+    assert (
+        row["stage_tests"] == "not_measured" and row["stage_values"] == "not_measured"
+    )
+    assert row["first_failed_stage"] == "unlocated"
+
+
+def test_r8_malformed_or_absent_fields_are_refused_or_visible(tmp_path):
+    bad = _queue_record(validation_failure_counts=["ci:x"])
+    with pytest.raises(ValueError, match="malformed"):
+        queue_fact(bad, _tags(_queue_record()))
+    path = _arm(tmp_path, "a.json", [True] * 3, encoder_commit="1" * 40)
+    payload = load_eval_suite_results(path)
+    del payload["results"][0]["metrics"]["ungrounded_numeric_count"]
+    with pytest.raises(ValueError, match="ungrounded_numeric_count"):
+        eval_suite_facts(payload, lambda c, _r: compute_tags(c, None), run="x")
+    rows = [queue_fact(_queue_record(), _tags(_queue_record()))]
+    unjoined = []
+    joined = join_record_review(
+        rows,
+        [{"unit": "no/such/unit", "run": "q01-synthetic", "verdict": "passed"}],
+        unjoined=unjoined,
+    )
+    assert joined == 0 and len(unjoined) == 1
