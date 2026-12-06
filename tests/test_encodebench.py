@@ -25,6 +25,7 @@ from axiom_encode.harness.encodebench_facts import (
     BLOCKING_STAGE_ORDER,
     eval_suite_facts,
     join_record_review,
+    load_admitted_eval_suites,
     queue_fact,
 )
 from axiom_encode.harness.encodebench_report import (
@@ -1007,7 +1008,6 @@ def test_p1_3_timeouts_count_as_failures_in_the_headline(tmp_path):
 
 
 def test_p2_4_fact_ingestion_uses_the_full_board_admission(tmp_path):
-    from axiom_encode.harness.encodebench_facts import load_admitted_eval_suites
     from axiom_encode.harness.eval_board import EvalBoardError
 
     good = _arm(tmp_path, "a.json", [True, True, True], encoder_commit="1" * 40)
@@ -1539,3 +1539,75 @@ def test_r9_p2_2_attempt_ordinal_is_not_summed():
         rows.append(queue_fact(record, _tags(record)))
     assert [r["model_attempt_index"] for r in rows] == [1, 2, 3]
     assert ops_summary_row(rows, suite="s", arm="a")["encode_invocations_total"] == 3
+
+
+# -- review round 10 (Codex) regressions ---------------------------------------
+
+
+def test_r10_skipped_reviews_are_not_counted_as_passes(tmp_path):
+    cases = _cases(20)
+    identity = _execution_identity(encoder_commit="1" * 40)
+    identity["skip_reviewers"] = True
+    results = [
+        _result(
+            "terra",
+            case,
+            model="gpt-5.6-terra",
+            metrics=_metrics(review_pass=True, review_score=None),
+        )
+        for case in cases
+    ]
+    payload = _with_run_id(
+        "skip.json",
+        lambda: _payload(
+            [("terra", "codex", "gpt-5.6-terra")],
+            results,
+            execution_identity=identity,
+            case_identities=cases,
+        ),
+    )
+    path = _write_payload(tmp_path, "skip.json", payload)
+    [(_source, admitted)] = load_admitted_eval_suites([path])
+    rows = eval_suite_facts(
+        admitted, lambda citation, _r: compute_tags(citation, None), run="x"
+    )
+    assert len(rows) == 20
+    assert {r["reviewer"] for r in rows} == {"skipped"}
+    assert {r["stage_reviewer"] for r in rows} == {"not_measured"}
+    assert slice_rates(rows, (), "reviewer_pass", min_n=1) == []
+    assert slice_rates(rows, (), "gate_pass", min_n=1)[0].successes == 20
+
+
+def test_r10_scoreless_review_placeholders_are_not_verdicts(tmp_path):
+    def placeholders(payload):
+        first, second, third = payload["results"]
+        first["metrics"]["generalist_review_score"] = None  # pass, no score
+        second["metrics"]["generalist_review_pass"] = False
+        second["metrics"]["generalist_review_score"] = None  # reviewer error
+        third["metrics"]["generalist_review_pass"] = False  # a real fail
+
+    path = _arm(
+        tmp_path, "a.json", [True] * 3, encoder_commit="1" * 40, mutate=placeholders
+    )
+    payload = load_eval_suite_results(path)
+    rows = eval_suite_facts(
+        payload, lambda citation, _r: compute_tags(citation, None), run="x"
+    )
+    assert [r["reviewer"] for r in rows] == ["not_run", "error", "fail"]
+    [cell] = slice_rates(rows, (), "reviewer_pass", min_n=1)
+    assert (cell.successes, cell.n) == (0, 1)
+
+
+def test_r10_fold_refuses_arms_whose_skip_options_differ(tmp_path):
+    skipped = _execution_identity(encoder_commit="9" * 40)
+    skipped["skip_reviewers"] = True
+    base = _arm(tmp_path, "a.json", [True] * 3, encoder_commit="1" * 40)
+    treat = _arm(
+        tmp_path, "b.json", [True] * 3, encoder_commit="9" * 40, identity=skipped
+    )
+    with pytest.raises(EncoderTrackError, match="only the encoder may differ"):
+        fold_encoder_track([base], [treat])
+    both = _execution_identity(encoder_commit="1" * 40)
+    both["skip_reviewers"] = True
+    base = _arm(tmp_path, "c.json", [True] * 3, encoder_commit="1" * 40, identity=both)
+    assert fold_encoder_track([base], [treat]).to_json()["units"] == 3

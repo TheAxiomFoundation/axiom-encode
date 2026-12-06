@@ -152,6 +152,26 @@ input whose row carries no admission identity lists that case as unverified.
   stages `not_measured` (first failed stage `unlocated`); a record-review
   verdict that joins no row is counted as unjoined.
 
+**Skip options and producer placeholders.** A step that did not run is never
+read as a pass. The eval board accepts exactly two optional keys in the
+eval-suite execution identity and refuses any other key, so this list is
+closed for eval-suite inputs:
+
+| Option or placeholder | What the producer records | Fact treatment |
+|---|---|---|
+| `skip_reviewers: true` (execution identity) | `generalist_review_pass: true`, no score, for every artifact | `reviewer: skipped`, `stage_reviewer: not_measured`; out of the reviewer-rate denominator |
+| reviewer pass with no score (no skip flag) | the same placeholder; the CLI reads it as skipped | `reviewer: not_run`; out of the denominator |
+| reviewer failure with no score | a reviewer that could not run or returned no review | `reviewer: error`; out of the denominator (as the queue's `error`) |
+| `admission_score` (execution identity) | an opt-in admission scorer; does not change the four gates | not read by the fact table; the fold requires the same scoring presence and bindings in both arms |
+| case `oracle: none` (manifest) | `policyengine_pass: null` | `stage_oracle: not_measured` |
+| compile, CI, numeric recall | always run in the eval-suite lane; no skip option | absent fields are refused (above) |
+| queue: reviewer placeholder (`reviewers_require_deterministic_pass` after a compile or CI refusal) | no score, so the CLI prints no review line; the queue records `absent` | `reviewer: not_run`, `stage_reviewer: not_reached` |
+| queue: `--skip-reviewers`, `--dry-run`, `--skip-help-preflight` | `--skip-reviewers` is not in the queue runner's flag allow-list; a dry run and the help preflight write no attempt records | nothing to ingest |
+
+The A/B fold compares the whole execution identity apart from the encoder,
+so two arms whose skip options differ (for example `skip_reviewers` in one
+arm only) are refused.
+
 Statistics are per unit, and every unit weighs the same. Rep `i` of A pairs
 with rep `i` of B.
 

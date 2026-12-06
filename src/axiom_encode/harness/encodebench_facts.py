@@ -333,6 +333,9 @@ def eval_suite_facts(
         raise ValueError(
             f"Eval-suite payload {run!r} lacks its encoder or corpus identity"
         )
+    skip_reviewers = identity.get("skip_reviewers", False)
+    if not isinstance(skip_reviewers, bool):
+        raise ValueError(f"Eval-suite payload {run!r} has a malformed skip_reviewers")
     rows: list[dict[str, Any]] = []
     for result in payload.get("results") or []:
         if not isinstance(result, Mapping):
@@ -441,16 +444,11 @@ def eval_suite_facts(
             for name in report_only_stages():
                 if row[f"stage_{name}"] == "not_measured":
                     row[f"stage_{name}"] = "no_findings"
-            review = metrics.get("generalist_review_pass")
-            row["reviewer"] = (
-                "pass" if review is True else "fail" if review is False else "not_run"
+            row["reviewer"] = _eval_reviewer_state(
+                metrics, skip_reviewers=skip_reviewers
             )
-            row["stage_reviewer"] = (
-                "pass"
-                if review is True
-                else "fail"
-                if review is False
-                else "not_measured"
+            row["stage_reviewer"] = {"pass": "pass", "fail": "fail"}.get(
+                row["reviewer"], "not_measured"
             )
             oracle = metrics.get("policyengine_pass")
             if oracle is not None:
@@ -469,6 +467,27 @@ def eval_suite_facts(
         row["first_failed_stage"] = _first_failed(row)
         rows.append(row)
     return rows
+
+
+def _eval_reviewer_state(metrics: Mapping[str, Any], *, skip_reviewers: bool) -> str:
+    """The generalist-review state of one eval-suite artifact.
+
+    A skipped reviewer is recorded by the producer as a placeholder pass with
+    no score (``skip_reviewers`` in the execution identity). The recorded
+    skip flag wins over the placeholder, and a pass without a score is read
+    as the placeholder too, the same way the CLI reads it. A failure without
+    a score is a reviewer that did not produce a review (``error``), not a
+    verdict. Only ``pass`` and ``fail`` enter the reviewer-rate denominator.
+    """
+    if skip_reviewers:
+        return "skipped"
+    review = metrics.get("generalist_review_pass")
+    score = metrics.get("generalist_review_score")
+    if review is True:
+        return "pass" if score is not None else "not_run"
+    if review is False:
+        return "fail" if score is not None else "error"
+    return "not_run"
 
 
 def load_admitted_eval_suites(
