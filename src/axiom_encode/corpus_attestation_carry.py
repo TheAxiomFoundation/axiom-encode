@@ -894,14 +894,14 @@ def run_corpus_attestation_carry(argv: Sequence[str]) -> int:
         help="signed release object JSON a manifest may attest (repeatable)",
     )
     parser.add_argument(
-        "--corpus-root",
+        "--corpus-path",
         type=Path,
         help="materialized corpus of --to-release",
     )
     parser.add_argument(
-        "--from-corpus-root",
+        "--from-corpus-path",
         type=Path,
-        help="materialized corpus of the attested releases (default: --corpus-root)",
+        help="materialized corpus of the attested releases (default: --corpus-path)",
     )
     parser.add_argument(
         "--public-key",
@@ -948,10 +948,10 @@ def run_corpus_attestation_carry(argv: Sequence[str]) -> int:
         return 2
     view_b: CorpusView | None = None
     views_a: dict[tuple[str, str], CorpusView] = {}
-    if args.corpus_root is not None:
-        from_root = args.from_corpus_root or args.corpus_root
+    if args.corpus_path is not None:
+        from_root = args.from_corpus_path or args.corpus_path
         try:
-            view_b = corpus_view(args.corpus_root, target, current_keys)
+            view_b = corpus_view(args.corpus_path, target, current_keys)
             for release in attested:
                 views_a[(release.name, release.content_sha256)] = corpus_view(
                     from_root, release, attested_keys
