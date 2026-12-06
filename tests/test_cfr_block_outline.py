@@ -968,3 +968,157 @@ def test_quoted_designation_never_opens_a_top_level_paragraph():
         with pytest.raises(CorpusSourceSliceError):
             _slice(body, path)
     _true_or_refused(body, "c", "(c) Z.")
+
+
+# --------------------------------------------------------------------------- #
+# Review round 5: each input returned a wrong span; each must now return the
+# true span or refuse, and so must its siblings.
+# --------------------------------------------------------------------------- #
+
+ROUND_5_DEFECTS = (
+    "(a)(1)(i)(A) First upper.\n\n(B) Second upper.\n\n"
+    "(2) Second italic numbered paragraph (first absent).\n\n"
+    "(i) Repeated Roman paragraph.\n\n(A) Its first upper child."
+)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        ROUND_5_DEFECTS,
+        # Three defects: one more repeat.
+        ROUND_5_DEFECTS.replace(
+            "(i) Repeated Roman paragraph.",
+            "(i) Repeated Roman paragraph.\n\n(i) Repeated again.",
+        ),
+    ],
+)
+def test_round_5_a_reading_that_needs_more_defects_still_counts(body):
+    # The true reading (an italic "(2)" with its first sibling absent, then a
+    # repeated "(i)") needs two printed defects; the wrong one needs none.
+    _true_or_refused(
+        body,
+        "a/1/i/B",
+        "(B) Second upper.\n\n(2) Second italic numbered paragraph (first absent).",
+    )
+    for path in ("a/1/i/B", "a/2", "a/1"):
+        with pytest.raises(CorpusSourceSliceError):
+            _slice(body, path)
+
+
+@pytest.mark.parametrize(
+    ("opening", "closing"),
+    [
+        ("‘The workers’ rights are protected.", "’"),  # review input
+        ("'(a) Applicants must apply.", "'"),  # review input
+        ("'The workers' rights are protected.", "'"),
+        ('"Use a 5" pipe. Then', '"'),
+        ("„Applicants must apply.", "“"),
+        ("«Applicants must apply.", "»"),
+        ("»Applicants must apply.", "«"),
+        ("‘Use x′ here.", "’"),
+        ("“Applicants must apply.", '"'),
+        ("’Applicants must apply.", "’"),
+        ("“[Applicants must apply.", "]”"),
+    ],
+)
+def test_round_5_every_quotation_ambiguity_is_quoted_text(opening, closing):
+    quoted = (
+        f"(a) The prescribed notice reads: {opening}\n\n(b) They may appeal.{closing}"
+    )
+    body = quoted + "\n\n(b) Actual paragraph."
+
+    _true_or_refused(body, "a", quoted)
+    with pytest.raises(CorpusSourceSliceError):
+        _slice(body, "a")
+
+
+def test_round_5_a_plural_possessive_outside_a_quotation_costs_nothing():
+    body = "(a) The workers’ rights.\n\n(b) The members' rights.\n\n(c) C."
+
+    assert _slice(body, "a") == "(a) The workers’ rights."
+    assert _slice(body, "b") == "(b) The members' rights."
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "What must I report? ",  # review input
+        "Report it! ",
+        "Reports; ",
+        "Reports – ",
+        "Reports -- ",
+        "“Reports.” ",
+        "Reports (general) ",
+        "Reports.",
+        "Reports:",
+        "Reports… ",
+    ],
+)
+def test_round_5_any_run_in_heading_end_offers_a_run_in(heading):
+    body = f"(a) {heading}(1)(i)(A) Income.\n\n(1) Wages.\n\n(2) Benefits.\n\n(b) Next."
+
+    _true_or_refused(body, "a/1", "(1)(i)(A) Income.\n\n(1) Wages.\n\n(2) Benefits.")
+    # "/a/2" does not exist in the printed hierarchy.
+    with pytest.raises(CorpusSourceSliceError):
+        _slice(body, "a/2")
+    assert _slice(body, "b") == "(b) Next."
+
+
+@pytest.mark.parametrize(
+    ("lead", "wrap"),
+    [
+        (":", " and (c) of this section."),  # review input
+        (";", " and (c) of this section."),
+        (".", " and (c) of this section."),
+        ("?", " and (c) of this section."),
+        ("—", " and (c) of this section."),
+        (":", " through (d) of this section."),
+        (":", ", (c), and (d)."),
+        (":", "–(d) of this section."),
+        (":", " — (d) of this section."),
+        (":", " And (c) of this section."),
+        (":", " Of this section."),
+        (":", " OF THIS SECTION."),
+    ],
+)
+def test_round_5_a_cross_reference_wrap_is_suspect_after_any_lead_in(lead, wrap):
+    head = f"(a) The applicable paragraphs are{lead}\n\n(b){wrap}"
+    body = head + "\n\n(b) Actual next paragraph.\n\n(c) Actual third paragraph."
+
+    _true_or_refused(body, "a", head)
+    with pytest.raises(CorpusSourceSliceError):
+        _slice(body, "a")
+
+
+def test_round_5_a_sentence_case_heading_after_a_colon_stays_a_paragraph():
+    body = "(a) The rules are:\n\n(1) In general. Text.\n\n(2) Other.\n\n(b) B."
+
+    assert _slice(body, "a/1") == "(1) In general. Text."
+
+
+@pytest.mark.parametrize(
+    ("lead", "note"),
+    [
+        ("The notice must reproduce the text below.", "Authority: X."),  # review
+        ("The notice must reproduce the text that follows.", "Authority: X."),
+        ("The notice must reproduce this statement.", "Editorial Note: X."),
+        ("The notice reads as shown.", "Effective Date Note: X."),
+        (
+            "The notice must end with the statement below.",
+            "For Federal Register citations affecting § 273.1, see the List.",
+        ),
+    ],
+)
+def test_round_5_no_wording_proves_a_trailing_note(lead, note):
+    body = f"(a) First.\n\n(b)(1) One.\n\n(2) {lead}\n\n{note}"
+
+    for path, truth in (
+        ("b", f"(b)(1) One.\n\n(2) {lead}\n\n{note}"),
+        ("b/2", f"(2) {lead}\n\n{note}"),
+    ):
+        _true_or_refused(body, path, truth)
+        with pytest.raises(CorpusSourceSliceError, match=NOTE_END):
+            _slice(body, path)
+    assert _slice(body, "b/1") == "(1) One."
+    assert _slice(body, "a") == "(a) First."
