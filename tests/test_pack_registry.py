@@ -1,7 +1,7 @@
 """The pack registry: schema, selection, load order, readers, identity.
 
 Every pack here is built in a temporary directory. The shipped registry has
-no packs, and one test pins that.
+one pack (`tw`), and one test pins that it selects nothing for other targets.
 """
 
 from __future__ import annotations
@@ -62,12 +62,13 @@ def _write_pack(
     return directory
 
 
-def test_shipped_registry_has_no_packs_and_selects_nothing():
+def test_shipped_registry_selects_nothing_outside_its_packs():
     shipped = load_registry()
-    assert shipped.packs == ()
+    assert [pack.id for pack in shipped.packs] == ["tw"]
     for path in (
         "us/statute/26/32",
-        "tw/statute/example/10",
+        "twn/statute/example/10",
+        "tw-x/statute/example/10",
         "uk/ukpga/2020/1",
         "us-la/statute/47:295",
         "us-co/regulation/10 CCR 2506-1/4.207.3",
@@ -559,7 +560,7 @@ def test_no_pack_directory_can_shadow_the_registry_module():
     assert Path(registry_module.__file__).resolve().parent == root.parent
     assert sorted(
         child.name for child in root.iterdir() if child.name != "__pycache__"
-    ) == ["__init__.py"]
+    ) == ["__init__.py", "tw"]
 
 
 @pytest.mark.parametrize(

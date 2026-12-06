@@ -7,7 +7,7 @@ import random
 import pytest
 
 from axiom_encode.harness import source_completeness as sc
-from axiom_encode.taiwan_article_structure import (
+from axiom_encode.packs.tw.reader import (
     _ALLOWED_RANGES,
     taiwan_text_is_clean,
 )

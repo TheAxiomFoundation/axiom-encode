@@ -9,7 +9,7 @@ import pytest
 
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
-from axiom_encode.taiwan_article_structure import taiwan_text_is_clean
+from axiom_encode.packs.tw.reader import taiwan_text_is_clean
 
 STATUTE = "tw/statute/j0040051/10-1"
 REGULATION = "tw/regulation/j0040062/9"
