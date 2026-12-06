@@ -56,8 +56,12 @@ import json
 import os
 import re
 import sys
-from collections.abc import Callable, Iterable, Mapping, Sequence
+import tomllib
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
+from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -790,16 +794,22 @@ def corpus_view(
 ) -> CorpusView:
     """Resolve through the encoder's resolvers over one local corpus."""
 
-    from axiom_encode.corpus_resolver import (
-        CorpusSourceNotFoundError,
-        LocalCorpusRelease,
-        resolve_local_corpus_source,
-    )
-    from axiom_encode.harness.evals import resolve_corpus_source_unit
+    from axiom_encode.corpus_resolver import LocalCorpusRelease
 
     local = LocalCorpusRelease(
         corpus_root, release.name, release.content_sha256, list(public_keys)
     )
+    return _view_of(local)
+
+
+def _view_of(local: Any) -> CorpusView:
+    """Resolve through the encoder's resolvers over one bound local release."""
+
+    from axiom_encode.corpus_resolver import (
+        CorpusSourceNotFoundError,
+        resolve_local_corpus_source,
+    )
+    from axiom_encode.harness.evals import resolve_corpus_source_unit
 
     def unit(requested: str) -> ResolvedUnitEvidence:
         resolved = resolve_corpus_source_unit(requested, local)
@@ -1026,3 +1036,235 @@ def run_corpus_attestation_carry(argv: Sequence[str]) -> int:
         }
     }
     return 1 if uncarried else 0
+
+
+# ---------------------------------------------------------------------------
+# Guard wiring (C1b). OFF unless the protected base of the RuleSpec repository
+# declares ``[workflow_toolchain] corpus_attestation_carry = "verified-carry"``.
+# ---------------------------------------------------------------------------
+
+GUARD_SWITCH_PATH = ".axiom/workflow-toolchain.toml"
+GUARD_SWITCH_KEY = "corpus_attestation_carry"
+GUARD_SWITCH_ON = "verified-carry"
+_GUARD_PIN_PATHS = frozenset({".axiom/toolchain.toml", GUARD_SWITCH_PATH})
+
+
+@dataclass
+class GuardCarry:
+    """One active carry: the base pin A, the pinned release B, both resolvers."""
+
+    repo_root: Path
+    attested: VerifiedCorpusReleaseObject
+    target: Any
+    view_a: CorpusView
+    view_b: CorpusView
+    report: dict[str, Any]
+
+
+_ACTIVE_GUARD_CARRY: ContextVar[GuardCarry | None] = ContextVar(
+    "axiom_encode_active_guard_carry", default=None
+)
+
+
+def guard_carry_switch_on(raw: bytes | None) -> bool:
+    """Whether workflow-toolchain bytes turn the carry on. Anything else is off."""
+
+    if raw is None:
+        return False
+    try:
+        table = tomllib.loads(raw.decode("utf-8")).get("workflow_toolchain")
+    except (UnicodeError, tomllib.TOMLDecodeError):
+        return False
+    return isinstance(table, dict) and table.get(GUARD_SWITCH_KEY) == GUARD_SWITCH_ON
+
+
+def _signed_created_at(raw: bytes, public_keys: Any) -> tuple[str, str, datetime]:
+    """Verify one release object and return its name, digest and signed time."""
+
+    payload = json.loads(raw)
+    if not isinstance(payload, dict):
+        raise CorpusReleaseObjectError("release object is not an object")
+    verified = verify_release_object(payload, public_key=public_keys)
+    created = payload["content"]["created_at"]
+    if not isinstance(created, str) or not created.endswith("Z"):
+        raise CorpusReleaseObjectError("release object has no UTC created_at")
+    moment = datetime.fromisoformat(created.removesuffix("Z") + "+00:00")
+    return verified.name, verified.content_sha256, moment
+
+
+def open_guard_carry(
+    repo_path: Path,
+    *,
+    base_ref: str,
+    local_corpus_release: Any,
+    changed: Sequence[str],
+    git_show: Callable[[Path, str, str], bytes | None],
+) -> tuple[GuardCarry | None, dict[str, Any] | None]:
+    """Return the active carry for one guard run and its report.
+
+    ``(None, None)`` when the protected base does not turn the switch on:
+    the guard then behaves exactly as without this module. ``(None, report)``
+    when the switch is on but a condition fails: today's refusal, with the
+    reason in the report.
+
+    The switch and the attested release A come from the protected base
+    commit, never from the change. A is admissible only when it is the pin of
+    the protected base, the change touches nothing but the two toolchain
+    files, A's release object verifies with the guard's own corpus trust root
+    (the keyring that verified B), and A was signed before B. Every failure
+    after the switch is on keeps today's refusal and is reported.
+    """
+
+    if not guard_carry_switch_on(git_show(repo_path, base_ref, GUARD_SWITCH_PATH)):
+        return None, None
+    report: dict[str, Any] = {
+        "switch": GUARD_SWITCH_ON,
+        "active": False,
+        "carried": [],
+        "refused": {},
+    }
+
+    def inactive(reason: str) -> tuple[None, dict[str, Any]]:
+        report["reason"] = reason
+        return None, report
+
+    from axiom_encode.toolchain import (
+        RuleSpecToolchainError,
+        parse_rulespec_toolchain_bytes,
+    )
+
+    changed_set = {Path(path).as_posix() for path in changed}
+    if not changed_set:
+        return inactive("the change is empty")
+    if not changed_set <= _GUARD_PIN_PATHS:
+        return inactive("the change touches files other than the corpus pin")
+    base_toolchain = git_show(repo_path, base_ref, ".axiom/toolchain.toml")
+    if base_toolchain is None:
+        return inactive("the protected base has no .axiom/toolchain.toml")
+    try:
+        base_pin = parse_rulespec_toolchain_bytes(base_toolchain, root=repo_path)
+    except RuleSpecToolchainError as exc:
+        return inactive(f"the protected base toolchain is invalid: {exc}")
+    target = local_corpus_release
+    name, content_sha256 = (
+        base_pin.corpus_release,
+        base_pin.corpus_release_content_sha256,
+    )
+    report["attested_release"] = name
+    report["target_release"] = target.name
+    if (name, content_sha256) == (target.name, target.content_sha256):
+        return inactive("the change does not move the corpus pin")
+    keys = (
+        [target.public_key]
+        if isinstance(target.public_key, str)
+        else list(target.public_key)
+    )
+    attested_file = Path(target.root) / "releases" / name / f"{content_sha256}.json"
+    try:
+        if attested_file.is_symlink() or not attested_file.is_file():
+            return inactive(f"no release object for the base pin {name}")
+        if attested_file.stat().st_size > _MAX_RELEASE_OBJECT_BYTES:
+            return inactive("the base pin release object is too large")
+        raw_a = attested_file.read_bytes()
+        a_name, a_sha256, a_created = _signed_created_at(raw_a, keys)
+        if (a_name, a_sha256) != (name, content_sha256):
+            return inactive("the base pin release object names another release")
+        _b_name, _b_sha256, b_created = _signed_created_at(
+            Path(target.release_object_path).read_bytes(), keys
+        )
+        if (_b_name, _b_sha256) != (target.name, target.content_sha256):
+            return inactive("the pinned release object changed while loading")
+        if not a_created < b_created:
+            return inactive("the base pin was not signed before the new pin")
+        attested = verify_release_object(json.loads(raw_a), public_key=keys)
+        view_a = corpus_view(Path(target.root), attested, keys)
+        view_b = _view_of(target)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return inactive(f"cannot verify the base pin release: {exc}")
+    report["active"] = True
+    return GuardCarry(Path(repo_path), attested, target, view_a, view_b, report), report
+
+
+@contextmanager
+def active_guard_carry(carry: GuardCarry | None) -> Iterator[None]:
+    token = _ACTIVE_GUARD_CARRY.set(carry)
+    try:
+        yield
+    finally:
+        _ACTIVE_GUARD_CARRY.reset(token)
+
+
+def guard_carry_accepts(
+    attestation: Mapping[str, Any],
+    holder: Mapping[str, Any],
+    *,
+    manifest_label: str,
+) -> bool:
+    """Whether the active guard carry admits this manifest's attestation.
+
+    False whenever no carry is active (the switch is off, or a condition of
+    ``open_guard_carry`` failed), when the attestation names another release
+    than the base pin, and for every verdict other than ``carried`` with
+    resolution checked in both materialized releases.
+    """
+
+    carry = _ACTIVE_GUARD_CARRY.get()
+    if carry is None:
+        return False
+    try:
+        if (
+            attestation.get("corpus_release"),
+            attestation.get("corpus_release_content_sha256"),
+        ) != (carry.attested.name, carry.attested.content_sha256):
+            verdict = CarryVerdict(
+                CarryStatus.NOT_IN_LINEAGE, ("not attested to the base pin",)
+            )
+        else:
+            cited, dependencies, problems = _bound_references(carry.repo_root, holder)
+            if problems:
+                verdict = CarryVerdict(CarryStatus.MALFORMED, problems)
+            else:
+                verdict = classify_attestation_carry(
+                    attestation,
+                    target=carry.target,
+                    attested_releases=[carry.attested],
+                    cited_paths=cited,
+                    dependency_paths=dependencies,
+                    view_a=carry.view_a,
+                    view_b=carry.view_b,
+                )
+    except Exception as exc:  # fail closed: keep today's refusal
+        verdict = CarryVerdict(CarryStatus.NOT_VERIFIABLE, (f"carry failed: {exc}",))
+    accepted = (
+        verdict.status is CarryStatus.CARRIED and verdict.resolution_checked is True
+    )
+    if accepted:
+        if manifest_label not in carry.report["carried"]:
+            carry.report["carried"].append(manifest_label)
+    else:
+        carry.report["refused"][manifest_label] = verdict.status.value
+    return accepted
+
+
+def guard_carry_report_text(report: Mapping[str, Any]) -> str:
+    """Plain-text form of the guard's carry report (count and full list)."""
+
+    carried = list(report.get("carried", []))
+    refused = dict(report.get("refused", {}))
+    lines = [
+        "Corpus attestation carry: "
+        + ("active" if report.get("active") else "inactive")
+        + (f" ({report['reason']})" if report.get("reason") else "")
+    ]
+    if report.get("active"):
+        lines.append(
+            f"Carried from {report.get('attested_release')} to "
+            f"{report.get('target_release')}: {len(carried)}; "
+            f"not carried: {len(refused)}"
+        )
+        lines.extend(f"- carried {label}" for label in carried)
+        lines.extend(
+            f"- not carried ({status}) {label}"
+            for label, status in sorted(refused.items())
+        )
+    return "\n".join(lines)
