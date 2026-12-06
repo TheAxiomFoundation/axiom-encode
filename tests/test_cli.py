@@ -7800,7 +7800,7 @@ class TestCmdValidate:
         args.json = False
 
         with patch(
-            "axiom_encode.cli.build_policyengine_candidate_report",
+            "axiom_encode.encoder_cli.build_policyengine_candidate_report",
             return_value={
                 "oracle": "policyengine",
                 "root": str(checkout),
@@ -7856,11 +7856,11 @@ class TestCmdValidate:
 
         with (
             patch(
-                "axiom_encode.cli._resolve_canonical_rulespec_checkout",
+                "axiom_encode.encoder_cli._resolve_canonical_rulespec_checkout",
                 return_value=checkout,
             ),
             patch(
-                "axiom_encode.cli.build_policyengine_cloud_queue_report",
+                "axiom_encode.encoder_cli.build_policyengine_cloud_queue_report",
                 return_value=report,
             ) as build_report,
             pytest.raises(SystemExit) as exc_info,
