@@ -3697,3 +3697,30 @@ def test_r7_engine_import_target_matches_the_engine():
         "statutes/1/rate.yaml",
     )
     assert universe.engine_import_target("us:/a/b/ ") == ("us", "a/b.yaml")
+
+
+def test_r7_collisions_after_case_and_unicode_folding_refuse(tmp_path, monkeypatch):
+    # Independent of the file system under test: a case-insensitive one
+    # cannot hold both names, so the walk is given them directly.
+    root = tmp_path / "t" / "rulespec-us"
+    root.mkdir(parents=True)
+    names = ["x.yaml", "X.yaml", "é.yaml", "é.yaml"]
+    monkeypatch.setattr(
+        universe.os,
+        "walk",
+        lambda top, followlinks=False: iter([(str(root / "us" / "a"), [], names)]),
+    )
+    problems = universe.path_issues(root)
+    assert sum("differ only in case or Unicode form" in p for p in problems) == 2
+
+
+def test_r7_a_quote_at_the_start_of_the_path_is_read_as_the_engine_reads_it(
+    tmp_path,
+):
+    assert universe.engine_import_target("us:'statutes/1/rate") == (
+        "us",
+        "statutes/1/rate.yaml",
+    )
+    b, _c = _trees(tmp_path, _base_files(), {})
+    with pytest.raises(universe.UniverseError, match="would read it differently"):
+        universe.engine_closure(b, ["us:'statutes/1/rate"])
