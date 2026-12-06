@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from axiom_encode import cli
+from axiom_encode import cli, encoder_cli
 from axiom_encode.engine_binding import (
     ENGINE_PIN_FIELD,
     EngineBindingError,
@@ -417,7 +417,8 @@ def test_cli_compile_threads_engine_ref_override(tmp_path, monkeypatch, capsys):
                 {"program": {"derived": []}},
             )
 
-    monkeypatch.setattr(cli, "ValidatorPipeline", _RecordingPipeline)
+    # ``compile`` lives in encoder_cli; patch the name it reads there.
+    monkeypatch.setattr(encoder_cli, "ValidatorPipeline", _RecordingPipeline)
     monkeypatch.setattr(
         sys,
         "argv",

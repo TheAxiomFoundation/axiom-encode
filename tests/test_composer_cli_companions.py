@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
-from axiom_encode import cli
+from axiom_encode import cli, encoder_cli
 from axiom_encode.harness import validator_pipeline
 from axiom_encode.harness.validator_pipeline import ValidatorPipeline
 
@@ -202,6 +202,14 @@ def test_cli_composer_reaches_pipeline(command, tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "_canonical_validation_checkout_root", lambda *a: root)
     monkeypatch.setattr(cli, "find_policy_repo_root", lambda *a: policy)
     monkeypatch.setattr(cli, "load_rulespec_local_corpus_release", lambda *a: object())
+    # ``compile`` lives in encoder_cli and reads these names there.
+    for name, value in (
+        ("ValidatorPipeline", capture),
+        ("find_policy_repo_root", lambda *a: policy),
+        ("load_rulespec_local_corpus_release", lambda *a: object()),
+    ):
+        if hasattr(encoder_cli, name):
+            monkeypatch.setattr(encoder_cli, name, value)
     handler = (
         cli._cmd_validation_waivers_fingerprint
         if command == "fingerprint"
