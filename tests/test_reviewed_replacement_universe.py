@@ -361,6 +361,13 @@ def test_r5_1_empty_scope_program_is_validated_not_skipped(tools, tmp_path):
     assert "programs/us-tn/empty/fy-2026.yaml" in units.programs
     report = _validate(tools, b, c, set())
     assert not report["passed"]
+    # The empty-scope program itself is composed, holds the primary and
+    # refuses; the ordinary demo program's refusal alone is not enough.
+    assert _unit(report, "programs/us-tn/empty/fy-2026.yaml")["holds_primary"]
+    assert any(
+        issue.startswith("programs/us-tn/empty/fy-2026.yaml: ")
+        for issue in report["refusals"]
+    ), report["refusals"]
 
 
 def test_r5_3_qualified_anchor_with_a_decoy_file(tools, tmp_path):
@@ -375,10 +382,13 @@ def test_r5_3_qualified_anchor_with_a_decoy_file(tools, tmp_path):
     b, c = _trees(tmp_path, files, {PRIMARY: RATE.format(value="0.3")})
     report = _validate(tools, b, c, set())
     assert not report["passed"]
+    # The composer resolves the qualified anchor to the real module, not the
+    # decoy: the program holds the primary and refuses on its own.
+    assert _unit(report, "programs/us-tn/demo/fy-2026.yaml")["holds_primary"]
     assert any(
-        "fy-2026.yaml" in issue and "undeclared" in issue
+        issue.startswith("programs/us-tn/demo/fy-2026.yaml: ") and "undeclared" in issue
         for issue in report["refusals"]
-    ) or any(item["status"] == "regression" for item in report["units"])
+    ), report["refusals"]
 
 
 def test_r5_4_program_id_with_whitespace_is_still_a_unit(tools, tmp_path):
@@ -388,6 +398,12 @@ def test_r5_4_program_id_with_whitespace_is_still_a_unit(tools, tmp_path):
     assert "programs/nz/demo/fy-2026.yaml" in universe.enumerate_units(b).programs
     report = _validate(tools, b, c, set())
     assert not report["passed"]
+    # The program under nz/ is composed and refuses on its own.
+    assert _unit(report, "programs/nz/demo/fy-2026.yaml")["holds_primary"]
+    assert any(
+        issue.startswith("programs/nz/demo/fy-2026.yaml: ")
+        for issue in report["refusals"]
+    ), report["refusals"]
 
 
 def test_r5_5_auto_gate_program_is_composed_by_the_real_composer(tools, tmp_path):
