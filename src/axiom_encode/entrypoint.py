@@ -30,28 +30,29 @@ def main() -> int | None:
     attach_signing_broker_from_environment()
 
     argv = sys.argv[1:]
-    if argv and argv[0] in {
+    dispatch_argv = argv[1:] if len(argv) >= 2 and argv[0] == "--" else argv
+    if dispatch_argv and dispatch_argv[0] in {
         "admission-registry",
         "engine-bind",
         "stage-signed-backfill",
     }:
         from axiom_encode.signing_cli import dispatch_signing_command
 
-        handled, result = dispatch_signing_command(argv)
+        handled, result = dispatch_signing_command(dispatch_argv)
         if handled:
             return result
-    if argv and argv[0] == "check-source-staleness":
+    if dispatch_argv and dispatch_argv[0] == "check-source-staleness":
         from axiom_encode.source_hash import run_check_source_staleness
 
-        return run_check_source_staleness(argv[1:])
-    if argv and argv[0] == "corpus-fetch":
+        return run_check_source_staleness(dispatch_argv[1:])
+    if dispatch_argv and dispatch_argv[0] == "corpus-fetch":
         from axiom_encode.corpus_materialize import run_corpus_fetch
 
-        return run_corpus_fetch(argv[1:])
-    if argv and argv[0] == "export-core-build-spec":
+        return run_corpus_fetch(dispatch_argv[1:])
+    if dispatch_argv and dispatch_argv[0] == "export-core-build-spec":
         from axiom_encode.core_export import run_export_core_build_spec
 
-        return run_export_core_build_spec(argv[1:])
+        return run_export_core_build_spec(dispatch_argv[1:])
     from axiom_encode.cli import main as cli_main
 
     return cli_main()

@@ -95,6 +95,9 @@ def test_runtime_attestation_rejects_directory(tmp_path: Path) -> None:
         ["engine-bind", "--help"],
         ["stage-signed-backfill", "--help"],
         ["admission-registry", "--help"],
+        ["--", "engine-bind", "--help"],
+        ["--", "stage-signed-backfill", "--help"],
+        ["--", "admission-registry", "--help"],
     ],
 )
 def test_entrypoint_dispatches_signing_commands_without_importing_cli(
@@ -118,6 +121,81 @@ def test_entrypoint_dispatches_signing_commands_without_importing_cli(
         check=False,
     )
     assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
+
+
+def test_entrypoint_executes_engine_bind_and_admission_registry_without_importing_cli(
+    tmp_path: Path,
+) -> None:
+    empty_dir = tmp_path / "empty"
+    empty_dir.mkdir()
+    for argv in (
+        [
+            "engine-bind",
+            "--axiom-rules-engine-path",
+            str(empty_dir),
+            "--pin",
+            "a" * 40,
+            "--no-build",
+        ],
+        ["admission-registry", "check", "--repo", str(empty_dir)],
+    ):
+        script = (
+            "import sys\n"
+            "from axiom_encode import entrypoint\n"
+            f"sys.argv = ['axiom-encode', *{argv!r}]\n"
+            "code = None\n"
+            "try:\n"
+            "    code = entrypoint.main()\n"
+            "except SystemExit as exc:\n"
+            "    code = exc.code\n"
+            "assert code == 1, f'expected exit 1, got {code}'\n"
+            "assert 'axiom_encode.cli' not in sys.modules, 'axiom_encode.cli was imported'\n"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", script],
+            env=_subprocess_env(),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
+
+
+def test_cli_engine_bind_preserves_resolve_pinned_engine_binary_monkeypatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from axiom_encode import cli
+
+    engine_dir = tmp_path / "axiom-rules-engine"
+    engine_dir.mkdir()
+    fake_bin = engine_dir / "axiom-rules-engine"
+    fake_bin.write_bytes(b"")
+    called: list[tuple[Path, str, bool]] = []
+
+    def _fake_resolve(root: Path, pin, *, allow_build: bool = True) -> Path:
+        called.append((root, pin.sha, allow_build))
+        return fake_bin
+
+    monkeypatch.setattr(cli, "resolve_pinned_engine_binary", _fake_resolve)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "axiom-encode",
+            "engine-bind",
+            "--axiom-rules-engine-path",
+            str(engine_dir),
+            "--pin",
+            "a" * 40,
+            "--no-build",
+        ],
+    )
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 0
+    assert called == [(engine_dir.resolve(), "a" * 40, False)]
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["binary"] == str(fake_bin)
 
 
 def test_entrypoint_runs_broker_checks_before_signing_cli_dispatch(
