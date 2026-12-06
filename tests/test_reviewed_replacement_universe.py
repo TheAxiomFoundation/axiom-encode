@@ -3536,3 +3536,164 @@ def test_r6_an_unresolvable_import_in_a_program_leaves_owners_unknown(
         "the composer did not compose programs/us/broken/fy-2026.yaml" in r
         for r in report["refusals"]
     ), report["refusals"]
+
+
+# --- Review round 7: paths and imports the tools would rewrite --------------------
+
+X_QUOTED_PARAMETER = X_PARAMETER.replace("X's parameter.", "A parameter.")
+X_EMPTY_COMPOSITION = """\
+format: rulespec/v1
+module:
+  kind: composition
+  summary: An empty composition module.
+rules: []
+"""
+DUPLICATE_CASES = """\
+- name: duplicate
+  input: {}
+  output: {}
+- name: duplicate
+  input: {}
+  output: {}
+"""
+P_PROGRAM_NO_SCOPE = """\
+program: us/x
+period: '2026'
+outputs:
+  - p
+"""
+
+
+def _quoted_files():
+    return _base_files(
+        **{
+            "us/statutes/9/x.yaml": X_EMPTY_COMPOSITION,
+            "us/statutes/9/x'.yaml": X_QUOTED_PARAMETER,
+            "us/statutes/9/x.test.yaml": DUPLICATE_CASES,
+            "programs/us/x/fy-2026.yaml": P_PROGRAM_NO_SCOPE,
+        }
+    )
+
+
+def test_r7_a_quoted_module_name_refuses_at_enumeration(tmp_path):
+    b, _c = _trees(tmp_path, _quoted_files(), {})
+    with pytest.raises(universe.UniverseError, match=r"us/statutes/9/x'\.yaml"):
+        universe.enumerate_units(b)
+
+
+def test_r7_the_composer_import_of_a_quoted_name_is_refused_by_the_closure(
+    tools, tmp_path, monkeypatch
+):
+    # The reviewer's reproduction with the enumeration rule off: the real
+    # composer generates ``us:us/statutes/9/x'``; the engine would read it
+    # as x.yaml, so the lane's closure refuses it and the program's owners
+    # are unknown instead of wrong.
+    b, _c = _trees(tmp_path, _quoted_files(), {})
+    monkeypatch.setattr(universe, "path_issues", lambda tree: [])
+    units = universe.enumerate_units(b)
+    work = b.parent / universe.WORK_DIRECTORY
+    work.mkdir(exist_ok=True)
+    result = universe.compile_program(
+        tools, b, "programs/us/x/fy-2026.yaml", work.resolve()
+    )
+    assert "us:us/statutes/9/x'" in result.composed_imports
+    assert result.loaded_modules is None
+    assert universe.engine_import_target("us:us/statutes/9/x'") == (
+        "us",
+        "us/statutes/9/x.yaml",
+    )
+    served, unknown = universe.served_modules(
+        {"programs/us/x/fy-2026.yaml": result},
+        universe.Units(units.modules, ("programs/us/x/fy-2026.yaml",)),
+        "us",
+    )
+    assert unknown == ["programs/us/x/fy-2026.yaml"]
+
+
+@pytest.mark.parametrize(
+    "name,reason",
+    [
+        ("us/statutes/9/x'.yaml", "quote"),
+        ('us/statutes/9/x".yaml', "quote"),
+        ("us/statutes/9/x`.yaml", "quote"),
+        ("us/statutes/9/x#y.yaml", "#"),
+        ("us/statutes/9/x\x07.yaml", "control character"),
+        ("us/statutes/9/x .yaml", "whitespace at a segment end"),
+        ("us/statutes/9/ x.yaml", "whitespace at a segment end"),
+        ("us/statutes/9 /x.yaml", "whitespace at a segment end"),
+        ("us/statutes/9/é.yaml", "Unicode form NFC"),
+        ("us/statutes/9/x.yaml.yaml", "YAML suffix"),
+        ("programs/us/x y'/fy-2026.yaml", "quote"),
+    ],
+)
+def test_r7_every_rewritable_path_form_refuses(tmp_path, name, reason):
+    root = tmp_path / "t" / "rulespec-us"
+    root.mkdir(parents=True)
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("rules: []\n")
+    problems = universe.path_issues(root)
+    assert any(reason in problem for problem in problems), problems
+
+
+def test_r7_paths_differing_only_in_case_refuse(tmp_path):
+    root = tmp_path / "t" / "rulespec-us"
+    (root / "us" / "a").mkdir(parents=True)
+    (root / "us" / "a" / "x.yaml").write_text("rules: []\n")
+    try:
+        (root / "us" / "a" / "X.yaml").write_text("rules: []\n")
+    except OSError:
+        pytest.skip("the file system cannot hold both names")
+    if len(list((root / "us" / "a").iterdir())) < 2:
+        pytest.skip("case-insensitive file system: one file only")
+    assert any("differ only in case" in p for p in universe.path_issues(root))
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "us-nh/regulations/he-w-700/He-W 704/04.yaml",  # inner space (on main)
+        "us-la/statutes/47:32.yaml",  # colon (on main)
+        "us/statutes/9/a–b.yaml",  # en dash (on main)
+        "us/statutes/9/50%.yaml",
+        "us/statutes/9/x..yaml",
+    ],
+)
+def test_r7_forms_no_tool_rewrites_are_allowed(tmp_path, name):
+    root = tmp_path / "t" / "rulespec-us"
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("rules: []\n")
+    assert universe.path_issues(root) == []
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "us:us/statutes/1/rate'",
+        'us:statutes/1/rate"',
+        " us:statutes/1/rate",
+        "us:statutes/1/rate ",
+        "us:/statutes/1/rate",
+        "us:statutes/1/rate/",
+        "us: statutes/1/rate",
+    ],
+)
+def test_r7_the_closure_refuses_an_import_the_engine_reads_differently(
+    tmp_path, target
+):
+    b, _c = _trees(tmp_path, _base_files(), {})
+    with pytest.raises(universe.UniverseError, match="would read it differently"):
+        universe.engine_closure(b, [target])
+
+
+def test_r7_engine_import_target_matches_the_engine():
+    assert universe.engine_import_target(" 'us:statutes/1/rate#x' ") == (
+        "us",
+        "statutes/1/rate.yaml",
+    )
+    assert universe.engine_import_target("us:statutes/1/rate.yaml") == (
+        "us",
+        "statutes/1/rate.yaml",
+    )
+    assert universe.engine_import_target("us:/a/b/ ") == ("us", "a/b.yaml")

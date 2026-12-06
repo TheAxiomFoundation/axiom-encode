@@ -94,6 +94,94 @@ def _is_jurisdiction(name: str) -> bool:
     return is_jurisdiction(name)
 
 
+# Characters the tools rewrite or split a reference on (review round 7). The
+# program engine (``rulespec.rs`` ``resolve_rulespec_import`` and
+# ``import_target_to_rulespec_path``) trims whitespace and the quotes ``'``
+# and ``"`` from both ends of an import, splits it at the first ``#`` (a
+# fragment) and at the first ``:`` (the prefix), trims whitespace and ``/``
+# from the path, trims whitespace and quotes again, and appends ``.yaml``
+# unless the path ends in ``.yaml`` or ``.yml``. The composer
+# (``core._target_for_repo_file``, ``_normalize_import``) builds a module's
+# key from its path without its last suffix and strips whitespace and ``/``
+# from the ends. Neither tool folds case, decodes percent-escapes or
+# normalizes Unicode; the file system may fold case or Unicode forms.
+_PATH_FORBIDDEN_CHARACTERS: Final = frozenset("'\"#`")
+
+
+def path_issues(tree: Path) -> list[str]:
+    """Paths under a jurisdiction or ``programs/`` that the tools would rewrite.
+
+    The exact character rule for a module, test or program path in the lane:
+    any Unicode character except the quotes ``'``, ``"`` and the backtick,
+    ``#``, control characters, and except whitespace at either end of a path
+    segment; the path is in Unicode form NFC; a module's name without
+    ``.yaml`` does not itself end in ``.yaml`` or ``.yml``; and no two files
+    of the tree are equal when case and Unicode form are folded (a
+    case-insensitive or normalizing file system would serve one for the
+    other). ``:`` inside a segment is allowed (the tools split at the first
+    ``:`` only, which is the prefix's); so are inner spaces, percent signs
+    and dots, which no tool rewrites.
+    """
+    import unicodedata
+
+    tree = Path(tree)
+    problems = []
+    folded: dict[str, str] = {}
+    for current, _directories, files in os.walk(tree, followlinks=False):
+        for name in files:
+            relative = (Path(current) / name).relative_to(tree).as_posix()
+            key = unicodedata.normalize("NFC", relative).casefold()
+            if key in folded:
+                problems.append(
+                    f"{relative} and {folded[key]} differ only in case or Unicode form"
+                )
+            folded[key] = relative
+            parts = relative.split("/")
+            if not (_is_jurisdiction(parts[0]) or parts[0] == PROGRAMS_ROOT):
+                continue
+            if len(parts) < 2:
+                continue
+            reasons = []
+            if unicodedata.normalize("NFC", relative) != relative:
+                reasons.append("is not in Unicode form NFC")
+            # The last segment also without its suffix: the composer keys a
+            # module by its path without ``.yaml``, and the engine trims that.
+            last = parts[-1].rsplit(".", 1)[0] if "." in parts[-1] else parts[-1]
+            for segment in [*parts, last]:
+                if _PATH_FORBIDDEN_CHARACTERS & set(segment):
+                    reasons.append("holds a quote, backtick or #")
+                if any(unicodedata.category(ch) == "Cc" for ch in segment):
+                    reasons.append("holds a control character")
+                if segment != segment.strip():
+                    reasons.append("has whitespace at a segment end")
+            stem = relative[: -len(".yaml")] if relative.endswith(".yaml") else ""
+            if stem.lower().endswith((".yaml", ".yml")):
+                reasons.append("names a module whose name ends in a YAML suffix")
+            if reasons:
+                problems.append(
+                    f"{relative}: the tools would rewrite its reference "
+                    f"({'; '.join(sorted(set(reasons)))})"
+                )
+    return problems
+
+
+def engine_import_target(raw: str) -> tuple[str, str]:
+    """(prefix, file path) of an import exactly as the program engine reads it.
+
+    ``rulespec.rs``: trim whitespace and quotes; cut at the first ``#``;
+    trim; split at the first ``:``; trim whitespace and ``/`` from the path;
+    trim whitespace and quotes again; append ``.yaml`` unless it ends in
+    ``.yaml`` or ``.yml``.
+    """
+    target = raw.strip().strip("'\"")
+    target = target.partition("#")[0].strip()
+    prefix, _, relative = target.partition(":")
+    relative = relative.strip().strip("/").strip().strip("'\"")
+    if not relative.endswith((".yaml", ".yml")):
+        relative += ".yaml"
+    return prefix, relative
+
+
 def enumerate_units(tree: Path) -> Units:
     """Every module and program of ``tree``, or refuse.
 
@@ -105,6 +193,12 @@ def enumerate_units(tree: Path) -> Units:
     mapping with a string ``program``), the files the publishing build
     discovers. Any other file under ``programs/`` refuses: the lane cannot
     say whether a composer or a later build reads it.
+
+    The path of every module, test and program must survive the tools'
+    reference normalization unchanged (``path_issues``): the composer turns
+    a module's file name into an import that the engine trims and splits, so
+    a name they would change could make the engine load another file than
+    the one the lane records (review round 7).
     """
     _require_enabled()
     import yaml
@@ -112,6 +206,9 @@ def enumerate_units(tree: Path) -> Units:
     root = Path(tree)
     modules: list[str] = []
     programs: list[str] = []
+    problems = path_issues(root)
+    if problems:
+        raise UniverseError("; ".join(problems[:20]))
     for current, directories, files in os.walk(root, followlinks=False):
         base = Path(current)
         for name in [*directories, *files]:
@@ -668,13 +765,28 @@ def engine_closure(tree: Path, roots: Iterable[str]) -> frozenset[str]:
         )
 
     def resolve(target: str) -> str:
-        reference = target.partition("#")[0].strip()
-        prefix, colon, relative = reference.partition(":")
-        relative = relative.strip().strip("/")
-        if not colon or not _is_jurisdiction(prefix) or not relative:
+        # Exactly the engine's reading of the import; an import the engine
+        # would read differently from its raw text refuses (composer-made
+        # imports included: they come from file names).
+        raw = target.partition("#")[0]
+        if ":" not in raw:
             raise UniverseError(f"import {target!r} is not a canonical reference")
-        if not relative.endswith((".yaml", ".yml")):
-            relative += ".yaml"
+        prefix, relative = engine_import_target(target)
+        if (
+            not _is_jurisdiction(prefix)
+            or not raw.partition(":")[2]
+            or f"{prefix}:{raw.partition(':')[2]}" != raw
+            or relative
+            != (
+                raw.partition(":")[2]
+                if raw.endswith((".yaml", ".yml"))
+                else raw.partition(":")[2] + ".yaml"
+            )
+        ):
+            raise UniverseError(
+                f"import {target!r} is not a canonical reference or the engine "
+                "would read it differently"
+            )
         legacy = (
             Path(relative)
             if tree.name == f"rulespec-{prefix}"

@@ -100,6 +100,21 @@ the raw materializer):
 1. a symlink, gitlink or non-regular entry anywhere;
 2. a YAML file under a jurisdiction with another suffix than `.yaml`, and
    any file under `programs/` that is not a `.yaml` ProgramSpec;
+2a. a path under a jurisdiction or `programs/` that the tools would rewrite
+   (review round 7). The composer turns a module's file name into an import
+   (`<country>:<path without .yaml>`), and the program engine trims
+   whitespace and the quotes `'` and `"` from an import's ends, splits it at
+   the first `#` and the first `:`, trims whitespace and `/` from the path,
+   and appends `.yaml` unless the path ends in `.yaml` or `.yml`. So a
+   module, test or program path may use any Unicode character except the
+   quotes `'`, `"` and the backtick, `#`, and control characters; no path
+   segment (and no file name without its suffix) may start or end with
+   whitespace; the path must be in Unicode form NFC; a module's name without
+   `.yaml` must not end in `.yaml` or `.yml`; and no two files of the tree
+   may be equal once case and Unicode form are folded (a case-insensitive or
+   normalizing file system would serve one for the other). Inner spaces,
+   `:` inside a segment, `%` and dots are allowed: no tool rewrites them.
+   On rulespec-us `1aaae575` no path is refused by this rule;
 3. a YAML file (any directory, `.yaml` or `.yml`, test files included)
    that does not parse, or that duplicates a key at its top level (a test
    file: at any level), because serde_yaml (the engines) refuses a duplicate
@@ -307,7 +322,9 @@ target is the primary.
   the program engine loads the module for that program's composed program:
   the closure of the composed program's imports, followed recursively
   through the tree's module files with the engine's own resolution (both
-  key forms, the engine's root order). The composer's imports alone are not
+  key forms, the engine's root order). Each import, the composer's own
+  included, is read exactly as the engine reads it (`engine_import_target`);
+  an import the engine would read differently from its raw text refuses. The composer's imports alone are not
   enough: it indexes modules under its corpus keys and can stop short of
   what the engine loads (review round 6). An import that resolves to no
   file, or to a file that is not a module, makes that program's closure
