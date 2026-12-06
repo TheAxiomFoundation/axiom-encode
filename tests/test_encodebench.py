@@ -38,6 +38,7 @@ from axiom_encode.harness.encodebench_report import (
 )
 from axiom_encode.harness.encodebench_stages import (
     UNMAPPED,
+    prevented_stages,
     report_only_stages,
     stage_for_check,
     stage_for_failure_key,
@@ -1786,3 +1787,124 @@ def test_r11_tests_outside_the_complete_unit_lane_are_not_assumed_to_run(tmp_pat
     assert other["stage_values"] == "fail"
     [clean] = _eval_rows(tmp_path, "c.json", [_metrics()], complete_source_unit=False)
     assert clean["stage_tests"] == "pass"
+
+
+# -- review round 12 (Codex) regressions ---------------------------------------
+
+SHORT_CIRCUITS = [
+    "RuleSpec validation target is not canonical: outside the repository",
+    "RuleSpec YAML read failed: gone",
+    "RuleSpec YAML artifacts are required.",
+    "a.yaml YAML parse failed: bad",
+]
+#: Findings the evaluator computes outside CI and appends after its issues.
+APPENDED = {
+    "none": (None, None),
+    "numeric_occurrence": (
+        "Source numeric value 42 appears 1 time(s), but only 0 named scalar "
+        "definition(s) with that value were found.",
+        "values",
+    ),
+    "ungrounded_numeric": (
+        "Ungrounded generated numeric literal 42 in rule x",
+        "values",
+    ),
+    "citation_slice": (
+        "Proof source path unsliceable: `a/b` cannot be sliced from its "
+        "parent provision",
+        "proof",
+    ),
+    "admin_aggregate": (
+        "Unsupported administrative aggregate entity: `n` is declared on "
+        "`Household`, but the authoritative source",
+        "structure",
+    ),
+    "policyengine_hint": (
+        "PolicyEngine hinted output `x` uses broad upstream placeholder(s)",
+        "oracle_contract",
+    ),
+}
+CI_STAGES = (
+    "source_bound",
+    "structure",
+    "values",
+    "proof",
+    "tests",
+    "oracle_contract",
+    "stating_text",
+    "importer_interface",
+)
+
+
+def test_r12_preflight_with_an_appended_numeric_finding(tmp_path):
+    [row] = _eval_rows(
+        tmp_path,
+        "a.json",
+        [
+            _ci_metrics(
+                [
+                    "RuleSpec YAML artifacts are required.",
+                    APPENDED["numeric_occurrence"][0],
+                ]
+            )
+        ],
+    )
+    assert row["stage_values"] == "fail"
+    assert row["stage_source_bound"] == "not_measured"
+    assert row["stage_stating_text"] == "not_measured"
+    assert row["stage_importer_interface"] == "not_measured"
+
+
+@pytest.mark.parametrize("short_circuit", SHORT_CIRCUITS)
+@pytest.mark.parametrize("appended", sorted(APPENDED))
+def test_r12_short_circuit_with_any_appended_finding(tmp_path, short_circuit, appended):
+    message, appended_stage = APPENDED[appended]
+    issues = [short_circuit] + ([message] if message else [])
+    [row] = _eval_rows(tmp_path, "a.json", [_ci_metrics(issues)])
+    expected_fail = {stage_for_message(short_circuit)}
+    if appended_stage:
+        expected_fail.add(appended_stage)
+    for name in CI_STAGES:
+        value = row[f"stage_{name}"]
+        if name in expected_fail:
+            assert value == "fail", (name, value)
+        else:
+            assert value in {"not_measured", "not_reached"}, (name, value)
+
+
+def test_r12_every_short_circuit_pattern_prevents_known_stages():
+    valid = set(stages()) - {UNMAPPED}
+    patterns = [p for p in stage_table()["message_patterns"] if p.get("prevents")]
+    assert len(patterns) == len(SHORT_CIRCUITS)
+    for pattern in patterns:
+        assert set(pattern["prevents"]) <= valid
+    for message, stage in APPENDED.values():
+        if message:
+            assert stage_for_message(message) == stage, message
+            assert prevented_stages(message) == frozenset()
+
+
+def test_r12_queue_short_circuit_key_with_appended_keys():
+    record = _queue_record(
+        compile="no",
+        validation_failure_counts={
+            "ci:rulespec_yaml_artifacts_are_required": 1,
+            "numeric_occurrence:source_numeric_value_appears_time_s": 1,
+        },
+    )
+    row = queue_fact(record, _tags(record))
+    assert row["stage_values"] == "fail"
+    for name in ("source_bound", "structure", "proof", "tests"):
+        assert row[f"stage_{name}"] in {"not_measured", "not_reached"}, name
+    record = _queue_record(
+        compile="yes",
+        validation_failure_counts={
+            "ci:rulespec_validation_target_is_not_canonical": 1,
+            "numeric_occurrence:source_numeric_value_appears_time_s": 1,
+        },
+    )
+    row = queue_fact(record, _tags(record))
+    assert row["stage_values"] == "fail"
+    assert row["stage_out_of_encoder"] == "fail"
+    for name in ("source_bound", "structure", "proof", "tests"):
+        assert row[f"stage_{name}"] == "not_measured", name

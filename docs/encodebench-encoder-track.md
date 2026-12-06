@@ -183,12 +183,28 @@ otherwise place them in `compile`. The skipped step is never read as a pass:
 | companion checks that gate execution (companion coverage, test input assignment, filing status as input, exception and zero-branch coverage, scoped execution pairs) | the companion cases | `tests: fail` |
 | a missing companion test file next to other CI findings, outside the complete-source-unit lane | the companion cases, silently (no `No tests found.`; `tests/no-suite` runs only in that lane) | eval rows without `require_complete_source_unit: true` and a CI refusal: `tests: not_measured` unless a finding places a tests failure; the queue always runs in the lane |
 | a compile finding inside CI (compile failed or returned no artifact) | the companion cases (they run only on a compiled payload) | `tests: not_reached` |
-| `RuleSpec validation target is not canonical`, `RuleSpec YAML read failed`, `RuleSpec YAML artifacts are required.`, a rules-file `YAML parse failed` as the only CI issue | every other CI check | the finding's stage fails (`out_of_encoder` or `compile`); every CI stage without a finding is `not_measured` or `not_reached`; report-only stages stay `not_measured`, not `no_findings` |
+| CI short circuit, anywhere in the issue list: `RuleSpec validation target is not canonical`, `RuleSpec YAML read failed`, `RuleSpec YAML artifacts are required.`, a rules-file `YAML parse failed` | every other CI check (the stages in the pattern's `prevents` list) | the finding's stage fails (`out_of_encoder` or `compile`); a failure appended from outside CI keeps its stage `fail`; every other prevented stage is `not_measured` or `not_reached`, never `pass` or `no_findings` |
 | PolicyEngine failure with no score (zero comparable evidence, or the oracle could not run) | the comparison | `stage_oracle: not_measured`; a scored failure is `fail` |
 | queue key `ci:schema` with a recorded compile pass | ambiguous: a rules-file schema finding or a malformed companion | not a compile failure; `tests: not_measured` unless a tests key places a failure; alone, the refusal is `unlocated` |
 
 The queue records no message text, so the patterns apply to eval-suite
-rows; queue keys use the class and check-id mappings.
+rows; queue keys use the class and check-id mappings, and a short-circuit
+pattern also names its class prefix for queue keys.
+
+The evaluator appends findings it computes outside CI after the CI issues,
+so a CI short circuit can be followed by other findings. These are measured
+independently of CI and keep their stage `fail`:
+
+| Appended finding (evaluator) | Stage |
+|---|---|
+| numeric recall (`Source numeric value ... appears ...`) | `values` |
+| numeric grounding (`Ungrounded generated numeric literal ...`) | `values` |
+| proof source path unsliceable | `proof` |
+| unsupported administrative aggregate entity | `structure` |
+| PolicyEngine hinted output composition | `oracle_contract` |
+
+The compile check (`compile_issues`, with amendment timing findings) is a
+separate list and is not affected by a CI short circuit.
 
 Statistics are per unit, and every unit weighs the same. Rep `i` of A pairs
 with rep `i` of B.

@@ -30,7 +30,8 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from axiom_encode.harness.encodebench_stages import (
     UNMAPPED,
-    is_ci_short_circuit,
+    prevented_stages,
+    prevented_stages_for_failure_key,
     report_only_stages,
     stage_for_failure_key,
     stage_for_message,
@@ -191,6 +192,16 @@ def _apply_validation_stages(
         row["stage_out_of_encoder"] = "fail"
 
 
+def _unmark_prevented(row: dict[str, Any], prevented: Iterable[str]) -> None:
+    """A stage a CI short circuit prevented is never a pass or clean report.
+
+    A failure (or finding) recorded independently of CI is kept.
+    """
+    for name in prevented:
+        if row.get(f"stage_{name}") in {"pass", "no_findings"}:
+            row[f"stage_{name}"] = "not_measured"
+
+
 def _mark_recorded(row: dict[str, Any], failed_stages: set[str]) -> None:
     """Mark every stage with a recorded finding, whatever else is known."""
     report_only = report_only_stages()
@@ -312,6 +323,10 @@ def queue_fact(record: Mapping[str, Any], tags: UnitTags) -> dict[str, Any]:
             )
             if unplaced_schema and row["stage_tests"] == "pass":
                 row["stage_tests"] = "not_measured"
+            prevented: set[str] = set()
+            for key in keys:
+                prevented |= prevented_stages_for_failure_key(key)
+            _unmark_prevented(row, prevented)
     review = record.get("generalist_review")
     row["reviewer"] = {
         "yes": "pass",
@@ -465,14 +480,16 @@ def eval_suite_facts(
                 # ``No tests found.``, no ``tests/no-suite``): the cases are
                 # not known to have run.
                 row["stage_tests"] = "not_measured"
-            ci_issues = [str(m) for m in metrics.get("ci_issues") or []]
-            ci_short_circuit = len(ci_issues) == 1 and is_ci_short_circuit(ci_issues[0])
-            if not ci_short_circuit:
-                # A report-only stage with no finding has no findings only
-                # when CI ran its checks.
-                for name in report_only_stages():
-                    if row[f"stage_{name}"] == "not_measured":
-                        row[f"stage_{name}"] = "no_findings"
+            for name in report_only_stages():
+                if row[f"stage_{name}"] == "not_measured":
+                    row[f"stage_{name}"] = "no_findings"
+            # A CI short circuit anywhere in the list (findings computed
+            # outside CI are appended after it) leaves every stage it
+            # prevented unmeasured; recorded failures are kept.
+            prevented: set[str] = set()
+            for message in metrics.get("ci_issues") or []:
+                prevented |= prevented_stages(str(message))
+            _unmark_prevented(row, prevented)
             row["reviewer"] = _eval_reviewer_state(
                 metrics, skip_reviewers=skip_reviewers
             )

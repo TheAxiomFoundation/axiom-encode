@@ -99,27 +99,38 @@ def stage_for_failure_key(key: str) -> str:
 
 
 @functools.lru_cache(maxsize=1)
-def _message_patterns() -> tuple[tuple[re.Pattern[str], str, bool], ...]:
+def _message_patterns() -> tuple[tuple[re.Pattern[str], str, frozenset[str]], ...]:
     return tuple(
         (
             re.compile(entry["pattern"]),
             entry["stage"],
-            bool(entry.get("ci_short_circuit")),
+            frozenset(entry.get("prevents", ())),
         )
         for entry in stage_table().get("message_patterns", [])
     )
 
 
-def is_ci_short_circuit(message: str) -> bool:
-    """True for a message after which CI ran no other check.
+def prevented_stages(message: str) -> frozenset[str]:
+    """Stages that did not run because of this message (a CI short circuit).
 
-    The producer returns it as the only CI issue (validation target not
-    canonical, RuleSpec YAML preflight); no CI stage is then measured.
+    The producer stops CI at the message (validation target not canonical,
+    RuleSpec YAML preflight); findings computed outside CI may still be
+    appended after it. Empty for every other message.
     """
-    return any(
-        short and pattern.search(message)
-        for pattern, _stage, short in _message_patterns()
-    )
+    for pattern, _stage, prevents in _message_patterns():
+        if pattern.search(message):
+            return prevents
+    return frozenset()
+
+
+def prevented_stages_for_failure_key(key: str) -> frozenset[str]:
+    """``prevented_stages`` for a queue ``<gate>:<class>`` key."""
+    _gate, _, rest = key.partition(":")
+    for entry in stage_table().get("message_patterns", []):
+        prefix = entry.get("class_prefix")
+        if prefix and rest.startswith(prefix):
+            return frozenset(entry.get("prevents", ()))
+    return frozenset()
 
 
 def stage_for_message(message: str) -> str:
