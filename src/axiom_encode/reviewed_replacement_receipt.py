@@ -25,11 +25,17 @@ the field only where the field adds a claim:
   validator identity). It needs no base, so it runs in every guard mode.
 - ``base_issues``: at the guard's base commit, the predecessor primary and
   companion have the recorded old digests, the owner census over the three
-  manifest layouts equals the recorded superseded owners, and the recorded
-  base is an ancestor of the guard's base.
-- ``head_issues``: no manifest layout other than the new canonical owner
-  names the path in the head tree, and every recorded dependent has its
-  recorded bytes.
+  manifest layouts equals the recorded superseded owners, the recorded base
+  is an ancestor of the guard's base, and the recorded base commit's read
+  set is the bound one.
+- ``installation_issues``: the installing head's read set (every tree entry
+  but the exact install paths) is the bound candidate read set, and the
+  guard's actual base has the bound base read set.
+  There is no dependent resolver: whole-tree validation
+  (``reviewed_replacement_universe``) compiled every module and program of
+  both trees, and any later change of a read path refuses installation.
+- ``persistent_issues``: no other owner layout names the path, and the
+  primary and companion keep their signed digests.
 
 See ``docs/local-reviewed-replacements.md``, "Slices 3-4".
 """
@@ -40,8 +46,10 @@ import hashlib
 import json
 import math
 import re
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 from typing import Callable, Final, Iterable, Mapping
+
+from .checks import ValidationIssue, declare_check
 
 # --- The switch. OFF. ---------------------------------------------------------
 #
@@ -53,7 +61,8 @@ REVIEWED_REPLACEMENT_RECEIPT_ENABLED: Final[bool] = False
 SWITCHED_OFF: Final = "reviewed replacement receipt is switched off"
 
 BINDING_FIELD: Final = "reviewed_replacement"
-BINDING_SCHEMA: Final = "axiom-encode/reviewed-rulespec-replacement/v1"
+BINDING_SCHEMA: Final = "axiom-encode/reviewed-rulespec-replacement/v2"
+WHOLE_TREE_SCHEMA: Final = "axiom-encode/reviewed-replacement-whole-tree/v1"
 # The tool of the manifest that carries the field. Equal to
 # ``cli.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL`` (a test pins it); defined
 # here so that this module does not import the CLI.
@@ -99,7 +108,7 @@ _BINDING_KEYS: Final = frozenset(
         "candidate",
         "admission_record_sha256",
         "replacement_check",
-        "dependents",
+        "cross_jurisdiction",
         "generator",
         "validator",
     }
@@ -123,11 +132,106 @@ _CHECK_KEYS: Final = frozenset(
         "added_exports",
     }
 )
-_DEPENDENT_KEYS: Final = frozenset({"path", "sha256", "kind", "companion_sha256"})
-_DEPENDENT_KINDS: Final = frozenset({"importer", "program", "co-scoped"})
+_WHOLE_TREE_KEYS: Final = frozenset(
+    {
+        "schema",
+        "base_read_set",
+        "candidate_read_set",
+        "tools",
+        "report_sha256",
+        "units",
+        "declared_names",
+        "dependents",
+        "preexisting_failures",
+        "accepted_composed_compile_failures",
+        "unowned_composition_modules",
+        "composition_owners",
+    }
+)
+_READ_SET_KEYS: Final = frozenset({"sha256", "count"})
+_TOOL_KEYS: Final = {
+    "validation_engine": frozenset({"commit", "sha256"}),
+    "program_engine": frozenset({"commit", "sha256"}),
+    "composer": frozenset({"commit", "package_tree_sha256", "launcher_sha256"}),
+}
+_DEPENDENT_KEYS: Final = frozenset(
+    {"path", "kind", "status", "base_artifact_sha256", "candidate_artifact_sha256"}
+)
+_DEPENDENT_KINDS: Final = frozenset({"module", "program"})
+_DEPENDENT_STATUSES: Final = frozenset({"identical", "changed", "newly-compiles"})
 _IGNORED_KEYS: Final = frozenset({"path", "sha256"})
 _GENERATOR_KEYS: Final = frozenset({"identity", "evidence_sha256"})
 _VALIDATOR_KEYS: Final = frozenset({"axiom_encode_version", "axiom_encode_commit"})
+
+
+_CHECK_WHY: Final = (
+    "A replacement receipt is the only authority that lets signed bytes of a "
+    "module already on main be replaced; any field that does not hold could "
+    "replace, revert or leave behind bytes that no validation covered."
+)
+_CHECK_FIX: Final = (
+    "Do not edit the receipt or the files it binds by hand: sign the "
+    "replacement again through promote-reviewed-candidate --replace on the "
+    "current main, so that admission, whole-tree validation and the receipt "
+    "describe the same trees."
+)
+_CHECK_SITE: Final = "axiom_encode/reviewed_replacement_receipt.py"
+CHECK_RECEIPT_SHAPE = declare_check(
+    "manifest:reviewed-replacement/shape",
+    title="Reviewed replacement receipt is malformed or disagrees with its manifest",
+    requires=(
+        "The reviewed_replacement field has the exact fields and values of its "
+        "schema, and the signed manifest around it names the same candidate "
+        "commit, applied files, owner path and validator."
+    ),
+    why=_CHECK_WHY,
+    fix=_CHECK_FIX,
+    cause="encoder_output",
+    gate="manifest",
+    site=f"{_CHECK_SITE}:binding_issues",
+)
+CHECK_RECEIPT_BASE = declare_check(
+    "manifest:reviewed-replacement/base",
+    title="Reviewed replacement receipt does not match the protected base",
+    requires=(
+        "At the guard's base, the predecessor bytes, the owner census and the "
+        "recorded base commit's read set are the ones the receipt binds, and "
+        "the recorded base is an ancestor of the guard's base."
+    ),
+    why=_CHECK_WHY,
+    fix=_CHECK_FIX,
+    cause="encoder_output",
+    gate="manifest",
+    site=f"{_CHECK_SITE}:base_issues",
+)
+CHECK_RECEIPT_INSTALLATION = declare_check(
+    "manifest:reviewed-replacement/installation",
+    title="The installing change differs from the validated candidate tree",
+    requires=(
+        "Every tree entry except the exact install paths is, in the "
+        "installing head, exactly the entry of the candidate tree that "
+        "whole-tree validation read, and ignored owner-position manifests are "
+        "unchanged."
+    ),
+    why=_CHECK_WHY,
+    fix=_CHECK_FIX,
+    cause="encoder_output",
+    gate="manifest",
+    site=f"{_CHECK_SITE}:installation_issues",
+)
+CHECK_RECEIPT_PERSISTENT = declare_check(
+    "manifest:reviewed-replacement/persistent",
+    title="An installed reviewed replacement no longer holds",
+    requires=(
+        "No owner manifest layout other than the receipt's names the replaced "
+        "module, and the module and its companion keep their signed digests."
+    ),
+    why=_CHECK_WHY,
+    fix=_CHECK_FIX,
+    cause="encoder_output",
+    gate="manifest",
+    site=f"{_CHECK_SITE}:persistent_issues",
+)
 
 
 class ReceiptError(ValueError):
@@ -230,7 +334,7 @@ def build_binding(
     declared_changes_sha256: str | None,
     removed_exports: Iterable[str],
     added_exports: Iterable[str] = (),
-    dependents: Iterable[Mapping[str, str]],
+    cross_jurisdiction: Mapping[str, object],
     generator: Mapping[str, str],
     axiom_encode_version: str,
     axiom_encode_commit: str,
@@ -271,9 +375,7 @@ def build_binding(
             "removed_exports": sorted(removed_exports),
             "added_exports": sorted(added_exports),
         },
-        "dependents": sorted(
-            (dict(item) for item in dependents), key=lambda item: item["path"]
-        ),
+        "cross_jurisdiction": json.loads(json.dumps(cross_jurisdiction)),
         "generator": dict(generator),
         "validator": {
             "axiom_encode_version": axiom_encode_version,
@@ -311,86 +413,167 @@ def _safe_repo_path(value: object) -> bool:
 def _shape_issues(binding: object) -> list[str]:
     """The field's own shape; no payload, base or head."""
     if not isinstance(binding, dict) or set(binding) != _BINDING_KEYS:
-        return ["reviewed_replacement does not have the exact v1 fields"]
+        return [
+            ValidationIssue(
+                "reviewed_replacement does not have the exact v1 fields",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        ]
     issues: list[str] = []
     if binding["schema"] != BINDING_SCHEMA:
-        issues.append(f"reviewed_replacement schema is not {BINDING_SCHEMA}")
+        issues.append(
+            ValidationIssue(
+                f"reviewed_replacement schema is not {BINDING_SCHEMA}",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
     if not isinstance(binding["repository"], str) or not _REPOSITORY.fullmatch(
         binding["repository"]
     ):
-        issues.append("reviewed_replacement repository is not a RuleSpec repository")
+        issues.append(
+            ValidationIssue(
+                "reviewed_replacement repository is not a RuleSpec repository",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
     if type(binding["pr"]) is not int or binding["pr"] <= 0:
-        issues.append("reviewed_replacement pr is not a positive number")
+        issues.append(
+            ValidationIssue(
+                "reviewed_replacement pr is not a positive number",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
     for key in ("base_commit", "candidate_commit"):
         if not _is_sha1(binding[key]):
-            issues.append(f"reviewed_replacement {key} is not an exact commit")
+            issues.append(
+                ValidationIssue(
+                    f"reviewed_replacement {key} is not an exact commit",
+                    check=CHECK_RECEIPT_SHAPE,
+                )
+            )
     if binding["base_commit"] == binding["candidate_commit"]:
-        issues.append("reviewed_replacement candidate equals its base")
+        issues.append(
+            ValidationIssue(
+                "reviewed_replacement candidate equals its base",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
     primary = binding["rulespec_path"]
     try:
         layouts = owner_layout_paths(primary)
     except ValueError:
-        issues.append("reviewed_replacement rulespec_path is not a primary path")
+        issues.append(
+            ValidationIssue(
+                "reviewed_replacement rulespec_path is not a primary path",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
         layouts = ()
     if not _safe_repo_path(primary):
-        issues.append("reviewed_replacement rulespec_path is not a safe path")
+        issues.append(
+            ValidationIssue(
+                "reviewed_replacement rulespec_path is not a safe path",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
 
     predecessor = binding["predecessor"]
     if not isinstance(predecessor, dict) or set(predecessor) != _PREDECESSOR_KEYS:
-        issues.append("reviewed_replacement predecessor does not have exact fields")
+        issues.append(
+            ValidationIssue(
+                "reviewed_replacement predecessor does not have exact fields",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
     else:
         if not _is_sha256(predecessor["primary_sha256"]):
-            issues.append("reviewed_replacement predecessor primary digest is invalid")
+            issues.append(
+                ValidationIssue(
+                    "reviewed_replacement predecessor primary digest is invalid",
+                    check=CHECK_RECEIPT_SHAPE,
+                )
+            )
         if predecessor["companion_sha256"] is not None and not _is_sha256(
             predecessor["companion_sha256"]
         ):
             issues.append(
-                "reviewed_replacement predecessor companion digest is invalid"
+                ValidationIssue(
+                    "reviewed_replacement predecessor companion digest is invalid",
+                    check=CHECK_RECEIPT_SHAPE,
+                )
             )
         owners = predecessor["superseded_manifests"]
         if not isinstance(owners, list):
-            issues.append("reviewed_replacement superseded_manifests is not a list")
+            issues.append(
+                ValidationIssue(
+                    "reviewed_replacement superseded_manifests is not a list",
+                    check=CHECK_RECEIPT_SHAPE,
+                )
+            )
         else:
             paths = []
             for index, owner in enumerate(owners):
                 if not isinstance(owner, dict) or set(owner) != _SUPERSEDED_KEYS:
                     issues.append(
-                        f"reviewed_replacement superseded_manifests[{index}] "
-                        "does not have exact fields"
+                        ValidationIssue(
+                            f"reviewed_replacement superseded_manifests[{index}] "
+                            "does not have exact fields",
+                            check=CHECK_RECEIPT_SHAPE,
+                        )
                     )
                     continue
                 paths.append(owner["path"])
                 if owner["path"] not in layouts:
                     issues.append(
-                        f"reviewed_replacement superseded owner {owner['path']!r} "
-                        "is not an owner layout of the path"
+                        ValidationIssue(
+                            f"reviewed_replacement superseded owner {owner['path']!r} "
+                            "is not an owner layout of the path",
+                            check=CHECK_RECEIPT_SHAPE,
+                        )
                     )
                 elif owner["layout"] != LAYOUTS[layouts.index(owner["path"])]:
                     issues.append(
-                        f"reviewed_replacement superseded owner {owner['path']} "
-                        "names the wrong layout"
+                        ValidationIssue(
+                            f"reviewed_replacement superseded owner {owner['path']} "
+                            "names the wrong layout",
+                            check=CHECK_RECEIPT_SHAPE,
+                        )
                     )
                 if not _is_sha256(owner["sha256"]):
                     issues.append(
-                        f"reviewed_replacement superseded owner digest is invalid "
-                        f"at index {index}"
+                        ValidationIssue(
+                            f"reviewed_replacement superseded owner digest is invalid "
+                            f"at index {index}",
+                            check=CHECK_RECEIPT_SHAPE,
+                        )
                     )
                 if not isinstance(owner["evidence"], str) or not (
                     0 < len(owner["evidence"]) <= 1000
                 ):
                     issues.append(
-                        f"reviewed_replacement superseded owner evidence is invalid "
-                        f"at index {index}"
+                        ValidationIssue(
+                            f"reviewed_replacement superseded owner evidence is invalid "
+                            f"at index {index}",
+                            check=CHECK_RECEIPT_SHAPE,
+                        )
                     )
             if paths != sorted(set(paths)):
                 issues.append(
-                    "reviewed_replacement superseded_manifests are not sorted "
-                    "and distinct"
+                    ValidationIssue(
+                        "reviewed_replacement superseded_manifests are not sorted "
+                        "and distinct",
+                        check=CHECK_RECEIPT_SHAPE,
+                    )
                 )
             ignored = predecessor["ignored_at_position"]
             ignored_paths = []
             if not isinstance(ignored, list):
-                issues.append("reviewed_replacement ignored_at_position is not a list")
+                issues.append(
+                    ValidationIssue(
+                        "reviewed_replacement ignored_at_position is not a list",
+                        check=CHECK_RECEIPT_SHAPE,
+                    )
+                )
             else:
                 for index, item in enumerate(ignored):
                     if (
@@ -400,8 +583,11 @@ def _shape_issues(binding: object) -> list[str]:
                         or not _is_sha256(item["sha256"])
                     ):
                         issues.append(
-                            "reviewed_replacement ignored_at_position"
-                            f"[{index}] is invalid"
+                            ValidationIssue(
+                                "reviewed_replacement ignored_at_position"
+                                f"[{index}] is invalid",
+                                check=CHECK_RECEIPT_SHAPE,
+                            )
                         )
                         continue
                     ignored_paths.append(item["path"])
@@ -409,36 +595,72 @@ def _shape_issues(binding: object) -> list[str]:
                     ignored_paths
                 ) & set(paths):
                     issues.append(
-                        "reviewed_replacement ignored_at_position is not sorted, "
-                        "distinct and disjoint from the superseded owners"
+                        ValidationIssue(
+                            "reviewed_replacement ignored_at_position is not sorted, "
+                            "distinct and disjoint from the superseded owners",
+                            check=CHECK_RECEIPT_SHAPE,
+                        )
                     )
 
     candidate = binding["candidate"]
     if not isinstance(candidate, dict) or set(candidate) != _CANDIDATE_KEYS:
-        issues.append("reviewed_replacement candidate does not have exact fields")
+        issues.append(
+            ValidationIssue(
+                "reviewed_replacement candidate does not have exact fields",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
     else:
         for key in _CANDIDATE_KEYS:
             if not _is_sha256(candidate[key]):
-                issues.append(f"reviewed_replacement candidate {key} is invalid")
+                issues.append(
+                    ValidationIssue(
+                        f"reviewed_replacement candidate {key} is invalid",
+                        check=CHECK_RECEIPT_SHAPE,
+                    )
+                )
         if (
             isinstance(predecessor, dict)
             and predecessor.get("primary_sha256") == candidate["primary_sha256"]
         ):
-            issues.append("reviewed_replacement does not change the primary bytes")
+            issues.append(
+                ValidationIssue(
+                    "reviewed_replacement does not change the primary bytes",
+                    check=CHECK_RECEIPT_SHAPE,
+                )
+            )
 
     if not _is_sha256(binding["admission_record_sha256"]):
-        issues.append("reviewed_replacement admission_record_sha256 is invalid")
+        issues.append(
+            ValidationIssue(
+                "reviewed_replacement admission_record_sha256 is invalid",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
     check = binding["replacement_check"]
     if not isinstance(check, dict) or set(check) != _CHECK_KEYS:
-        issues.append("reviewed_replacement replacement_check is not exact")
+        issues.append(
+            ValidationIssue(
+                "reviewed_replacement replacement_check is not exact",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
     else:
         if not _is_sha256(check["report_sha256"]):
-            issues.append("reviewed_replacement replacement_check report is invalid")
+            issues.append(
+                ValidationIssue(
+                    "reviewed_replacement replacement_check report is invalid",
+                    check=CHECK_RECEIPT_SHAPE,
+                )
+            )
         if check["declared_changes_sha256"] is not None and not _is_sha256(
             check["declared_changes_sha256"]
         ):
             issues.append(
-                "reviewed_replacement replacement_check declared changes is invalid"
+                ValidationIssue(
+                    "reviewed_replacement replacement_check declared changes is invalid",
+                    check=CHECK_RECEIPT_SHAPE,
+                )
             )
         for key in ("removed_exports", "added_exports"):
             names = check[key]
@@ -451,37 +673,20 @@ def _shape_issues(binding: object) -> list[str]:
                 )
             ):
                 issues.append(
-                    f"reviewed_replacement replacement_check {key} is invalid"
+                    ValidationIssue(
+                        f"reviewed_replacement replacement_check {key} is invalid",
+                        check=CHECK_RECEIPT_SHAPE,
+                    )
                 )
         if check["form"] != FORM_SAME_PATH:
             issues.append(
-                "reviewed_replacement replacement_check form is not same_path"
+                ValidationIssue(
+                    "reviewed_replacement replacement_check form is not same_path",
+                    check=CHECK_RECEIPT_SHAPE,
+                )
             )
 
-    dependents = binding["dependents"]
-    if not isinstance(dependents, list):
-        issues.append("reviewed_replacement dependents is not a list")
-    else:
-        dependent_paths = []
-        for index, item in enumerate(dependents):
-            if (
-                not isinstance(item, dict)
-                or set(item) != _DEPENDENT_KEYS
-                or not _safe_repo_path(item["path"])
-                or not _is_sha256(item["sha256"])
-                or item["kind"] not in _DEPENDENT_KINDS
-                or item["path"] == primary
-                or not (
-                    item["companion_sha256"] is None
-                    or _is_sha256(item["companion_sha256"])
-                )
-                or (item["kind"] == "program" and item["companion_sha256"] is not None)
-            ):
-                issues.append(f"reviewed_replacement dependents[{index}] is invalid")
-                continue
-            dependent_paths.append(item["path"])
-        if dependent_paths != sorted(set(dependent_paths)):
-            issues.append("reviewed_replacement dependents are not sorted and distinct")
+    issues.extend(_whole_tree_issues(binding["cross_jurisdiction"]))
 
     generator = binding["generator"]
     if (
@@ -491,7 +696,11 @@ def _shape_issues(binding: object) -> list[str]:
         or not _EVIDENCE.fullmatch(generator["identity"])
         or not _is_sha256(generator["evidence_sha256"])
     ):
-        issues.append("reviewed_replacement generator is invalid")
+        issues.append(
+            ValidationIssue(
+                "reviewed_replacement generator is invalid", check=CHECK_RECEIPT_SHAPE
+            )
+        )
     validator = binding["validator"]
     if (
         not isinstance(validator, dict)
@@ -500,14 +709,206 @@ def _shape_issues(binding: object) -> list[str]:
         or not validator["axiom_encode_version"]
         or not _is_sha1(validator["axiom_encode_commit"])
     ):
-        issues.append("reviewed_replacement validator is invalid")
+        issues.append(
+            ValidationIssue(
+                "reviewed_replacement validator is invalid", check=CHECK_RECEIPT_SHAPE
+            )
+        )
     elif isinstance(generator, dict) and generator.get("identity") in {
         "axiom-encode",
         TOOL,
     }:
         # The generator made the bytes; the central encoder validated and
         # signed them. One identity cannot stand for both.
-        issues.append("reviewed_replacement generator names the central validator")
+        issues.append(
+            ValidationIssue(
+                "reviewed_replacement generator names the central validator",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
+    return issues
+
+
+def _whole_tree_issues(value: object) -> list[str]:
+    """The exact shape of the ``cross_jurisdiction`` field."""
+    label = "reviewed_replacement cross_jurisdiction"
+    if not isinstance(value, dict) or set(value) != _WHOLE_TREE_KEYS:
+        return [
+            ValidationIssue(
+                f"{label} does not have the exact fields", check=CHECK_RECEIPT_SHAPE
+            )
+        ]
+    issues: list[str] = []
+    if value["schema"] != WHOLE_TREE_SCHEMA:
+        issues.append(
+            ValidationIssue(
+                f"{label} schema is not {WHOLE_TREE_SCHEMA}", check=CHECK_RECEIPT_SHAPE
+            )
+        )
+    for key in ("base_read_set", "candidate_read_set"):
+        item = value[key]
+        if (
+            not isinstance(item, dict)
+            or set(item) != _READ_SET_KEYS
+            or not _is_sha256(item["sha256"])
+            or type(item["count"]) is not int
+            or item["count"] <= 0
+        ):
+            issues.append(
+                ValidationIssue(f"{label} {key} is invalid", check=CHECK_RECEIPT_SHAPE)
+            )
+    tools = value["tools"]
+    if not isinstance(tools, dict) or set(tools) != set(_TOOL_KEYS):
+        issues.append(
+            ValidationIssue(
+                f"{label} tools do not have the exact fields", check=CHECK_RECEIPT_SHAPE
+            )
+        )
+    else:
+        for name, keys in _TOOL_KEYS.items():
+            tool = tools[name]
+            if (
+                not isinstance(tool, dict)
+                or set(tool) != keys
+                or not _is_sha1(tool["commit"])
+                or not all(_is_sha256(tool[key]) for key in keys - {"commit"})
+            ):
+                issues.append(
+                    ValidationIssue(
+                        f"{label} tool {name} is invalid", check=CHECK_RECEIPT_SHAPE
+                    )
+                )
+    if not _is_sha256(value["report_sha256"]):
+        issues.append(
+            ValidationIssue(
+                f"{label} report_sha256 is invalid", check=CHECK_RECEIPT_SHAPE
+            )
+        )
+    if type(value["units"]) is not int or value["units"] <= 0:
+        issues.append(
+            ValidationIssue(f"{label} units is invalid", check=CHECK_RECEIPT_SHAPE)
+        )
+    names = value["declared_names"]
+    if (
+        not isinstance(names, list)
+        or names != sorted(set(names))
+        or not all(isinstance(n, str) and _IDENTIFIER.fullmatch(n) for n in names)
+    ):
+        issues.append(
+            ValidationIssue(
+                f"{label} declared_names is invalid", check=CHECK_RECEIPT_SHAPE
+            )
+        )
+    dependents = value["dependents"]
+    if not isinstance(dependents, list):
+        issues.append(
+            ValidationIssue(
+                f"{label} dependents is not a list", check=CHECK_RECEIPT_SHAPE
+            )
+        )
+    else:
+        paths = []
+        for index, item in enumerate(dependents):
+            if (
+                not isinstance(item, dict)
+                or set(item) != _DEPENDENT_KEYS
+                or not _safe_repo_path(item["path"])
+                or item["kind"] not in _DEPENDENT_KINDS
+                or item["status"] not in _DEPENDENT_STATUSES
+                or not _is_sha256(item["candidate_artifact_sha256"])
+                or not (
+                    _is_sha256(item["base_artifact_sha256"])
+                    or (
+                        item["base_artifact_sha256"] is None
+                        and item["status"] == "newly-compiles"
+                    )
+                )
+            ):
+                issues.append(
+                    ValidationIssue(
+                        f"{label} dependents[{index}] is invalid",
+                        check=CHECK_RECEIPT_SHAPE,
+                    )
+                )
+                continue
+            paths.append(item["path"])
+        if paths != sorted(set(paths)):
+            issues.append(
+                ValidationIssue(
+                    f"{label} dependents are not sorted and distinct",
+                    check=CHECK_RECEIPT_SHAPE,
+                )
+            )
+    failures = value["preexisting_failures"]
+    if (
+        not isinstance(failures, dict)
+        or set(failures) != _READ_SET_KEYS
+        or not _is_sha256(failures["sha256"])
+        or type(failures["count"]) is not int
+        or failures["count"] < 0
+    ):
+        issues.append(
+            ValidationIssue(
+                f"{label} preexisting_failures is invalid", check=CHECK_RECEIPT_SHAPE
+            )
+        )
+    # Composition companions whose identical composed-compile failure was
+    # accepted (owner decision 2026-12-03, option C): listed for reviewers.
+    accepted = value["accepted_composed_compile_failures"]
+    if (
+        not isinstance(accepted, list)
+        or not all(
+            isinstance(item, dict)
+            and set(item) == {"path", "owner", "diagnostic_sha256"}
+            and _safe_repo_path(item["path"])
+            and _safe_repo_path(item["owner"])
+            and _is_sha256(item["diagnostic_sha256"])
+            for item in accepted
+        )
+        or [(item["path"], item["owner"]) for item in accepted]
+        != sorted({(item["path"], item["owner"]) for item in accepted})
+    ):
+        issues.append(
+            ValidationIssue(
+                f"{label} accepted_composed_compile_failures is invalid",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
+    # Owner decision 2026-12-05 (D1): unowned composition modules and the
+    # owners each owned composition's companion ran under.
+    unowned = value["unowned_composition_modules"]
+    if (
+        not isinstance(unowned, list)
+        or not all(_safe_repo_path(item) for item in unowned)
+        or unowned != sorted(set(unowned))
+    ):
+        issues.append(
+            ValidationIssue(
+                f"{label} unowned_composition_modules is invalid",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
+    owners = value["composition_owners"]
+    if (
+        not isinstance(owners, list)
+        or not all(
+            isinstance(item, dict)
+            and set(item) == {"path", "owners"}
+            and _safe_repo_path(item["path"])
+            and isinstance(item["owners"], list)
+            and item["owners"]
+            and all(_safe_repo_path(owner) for owner in item["owners"])
+            and item["owners"] == sorted(set(item["owners"]))
+            for item in owners
+        )
+        or [item["path"] for item in owners]
+        != sorted({item["path"] for item in owners})
+    ):
+        issues.append(
+            ValidationIssue(
+                f"{label} composition_owners is invalid", check=CHECK_RECEIPT_SHAPE
+            )
+        )
     return issues
 
 
@@ -523,23 +924,40 @@ def binding_issues(
     """
     _require_enabled()
     binding = payload.get(BINDING_FIELD)
-    issues = [f"{manifest_label} {issue}" for issue in _shape_issues(binding)]
+    issues = [
+        ValidationIssue(
+            f"{manifest_label} {issue}",
+            check=getattr(issue, "check", None) or CHECK_RECEIPT_SHAPE,
+        )
+        for issue in _shape_issues(binding)
+    ]
     if issues:
         return issues
     assert isinstance(binding, dict)
     primary = binding["rulespec_path"]
     companion = companion_path(primary)
     if payload.get("tool") != TOOL:
-        issues.append(f"{manifest_label} reviewed_replacement is on another tool")
+        issues.append(
+            ValidationIssue(
+                f"{manifest_label} reviewed_replacement is on another tool",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
     if manifest_path != owner_layout_paths(primary)[0]:
         issues.append(
-            f"{manifest_label} reviewed_replacement is not at the canonical "
-            f"owner path of {primary}"
+            ValidationIssue(
+                f"{manifest_label} reviewed_replacement is not at the canonical "
+                f"owner path of {primary}",
+                check=CHECK_RECEIPT_SHAPE,
+            )
         )
     if payload.get("reviewed_rulespec_ref") != binding["candidate_commit"]:
         issues.append(
-            f"{manifest_label} reviewed_replacement candidate commit differs "
-            "from reviewed_rulespec_ref"
+            ValidationIssue(
+                f"{manifest_label} reviewed_replacement candidate commit differs "
+                "from reviewed_rulespec_ref",
+                check=CHECK_RECEIPT_SHAPE,
+            )
         )
     applied = payload.get("applied_files")
     expected = {
@@ -548,8 +966,11 @@ def binding_issues(
     }
     if not isinstance(applied, list) or len(applied) != 2:
         issues.append(
-            f"{manifest_label} reviewed_replacement needs exactly the primary "
-            "and its companion as applied files"
+            ValidationIssue(
+                f"{manifest_label} reviewed_replacement needs exactly the primary "
+                "and its companion as applied files",
+                check=CHECK_RECEIPT_SHAPE,
+            )
         )
     else:
         found = {
@@ -559,8 +980,11 @@ def binding_issues(
         }
         if found != expected:
             issues.append(
-                f"{manifest_label} reviewed_replacement candidate digests differ "
-                "from its applied files"
+                ValidationIssue(
+                    f"{manifest_label} reviewed_replacement candidate digests differ "
+                    "from its applied files",
+                    check=CHECK_RECEIPT_SHAPE,
+                )
             )
     git = payload.get("axiom_encode_git")
     validator = binding["validator"]
@@ -570,16 +994,69 @@ def binding_issues(
         or git.get("commit") != validator["axiom_encode_commit"]
     ):
         issues.append(
-            f"{manifest_label} reviewed_replacement validator identity differs "
-            "from the signing encoder"
+            ValidationIssue(
+                f"{manifest_label} reviewed_replacement validator identity differs "
+                "from the signing encoder",
+                check=CHECK_RECEIPT_SHAPE,
+            )
         )
-    if any(item["path"] == companion for item in binding["dependents"]):
-        issues.append(f"{manifest_label} reviewed_replacement lists its companion")
     return issues
 
 
 # Reader callbacks: ``read`` returns (bytes or None when absent, issues).
 ReadBytes = Callable[[str], "tuple[bytes | None, list[str]]"]
+
+
+def install_paths(binding: Mapping[str, object]) -> frozenset[str]:
+    """The exact paths the install writes or deletes, from the binding.
+
+    The canonical owner path (written) and every superseded owner path
+    (deleted). These and only these are left out of a read set; every other
+    path, other manifests and ``.axiom`` files included, is bound.
+    """
+    primary = str(binding["rulespec_path"])
+    predecessor = binding["predecessor"]
+    assert isinstance(predecessor, dict)
+    return frozenset(
+        {owner_layout_paths(primary)[0]}
+        | {owner["path"] for owner in predecessor["superseded_manifests"]}
+    )
+
+
+def read_set(listing: bytes, install: frozenset[str]) -> dict:
+    """The digest of every entry of a tree except the install's own paths.
+
+    ``listing`` is the output of ``git ls-tree -r -l -z --full-tree
+    <commit>``, the command the writer already uses. Every entry counts
+    (mode, type, object id and size, so a symlink or a submodule changes
+    the digest) except the exact paths in ``install`` (``install_paths``).
+    Raises ``ValueError`` for a malformed listing.
+    """
+    entries = []
+    for record in listing.split(b"\0"):
+        if not record:
+            continue
+        meta, separator, raw_path = record.partition(b"\t")
+        fields = meta.split()
+        if separator != b"\t" or len(fields) != 4 or not raw_path:
+            raise ValueError(f"malformed tree entry: {record!r}")
+        try:
+            path = raw_path.decode("utf-8")
+        except UnicodeError as exc:
+            raise ValueError("tree entry path is not UTF-8") from exc
+        if path in install:
+            continue
+        entries.append(b" ".join(fields) + b"\t" + raw_path)
+    entries.sort(key=lambda item: item.partition(b"\t")[2])
+    paths = [item.partition(b"\t")[2] for item in entries]
+    if len(paths) != len(set(paths)):
+        raise ValueError("tree listing names a path twice")
+    if not entries:
+        raise ValueError("tree listing is empty")
+    return {
+        "sha256": _digest(b"\0".join(entries) + b"\0"),
+        "count": len(entries),
+    }
 
 
 def base_issues(
@@ -588,22 +1065,29 @@ def base_issues(
     manifest_label: str,
     read_base: ReadBytes,
     recorded_base_is_ancestor: bool,
+    installation_base_read_set: Callable[[], dict],
 ) -> list[str]:
     """Issues of the field against the guard's base commit.
 
     The predecessor primary and companion at the base have the recorded old
     digests; the owner census over the three manifest layouts at the base
     equals the recorded superseded owners, path for path and digest for
-    digest (a missing or an extra owner refuses); and the recorded base is
-    an ancestor of the guard's base (a merge queue may advance main, but
-    only without changing any of these bytes).
+    digest (a missing or an extra owner refuses); the recorded base is an
+    ancestor of the guard's base; and the read set of the guard's actual
+    base (the tree the change is installed onto) equals the bound base read
+    set. If main moved, a read path differs and installation refuses, so
+    installing the candidate can never revert a change that whole-tree
+    validation did not see.
     """
     _require_enabled()
     issues: list[str] = []
     if not recorded_base_is_ancestor:
         issues.append(
-            f"{manifest_label} reviewed_replacement base is stale: the recorded "
-            "base is not an ancestor of this change's base"
+            ValidationIssue(
+                f"{manifest_label} reviewed_replacement base is stale: the recorded "
+                "base is not an ancestor of this change's base",
+                check=CHECK_RECEIPT_BASE,
+            )
         )
     primary = str(binding["rulespec_path"])
     predecessor = binding["predecessor"]
@@ -613,12 +1097,18 @@ def base_issues(
         (companion_path(primary), predecessor["companion_sha256"], "companion"),
     ):
         raw, faults = read_base(path)
-        issues.extend(f"{manifest_label} {fault}" for fault in faults)
+        issues.extend(
+            ValidationIssue(f"{manifest_label} {fault}", check=CHECK_RECEIPT_BASE)
+            for fault in faults
+        )
         actual = None if raw is None else _digest(raw)
         if not faults and actual != expected:
             issues.append(
-                f"{manifest_label} reviewed_replacement predecessor {label} "
-                f"digest differs from the bytes of {path} at the base"
+                ValidationIssue(
+                    f"{manifest_label} reviewed_replacement predecessor {label} "
+                    f"digest differs from the bytes of {path} at the base",
+                    check=CHECK_RECEIPT_BASE,
+                )
             )
     recorded = {
         owner["path"]: owner["sha256"]
@@ -630,7 +1120,10 @@ def base_issues(
     census: dict[str, str] = {}
     for path in owner_layout_paths(primary):
         raw, faults = read_base(path)
-        issues.extend(f"{manifest_label} {fault}" for fault in faults)
+        issues.extend(
+            ValidationIssue(f"{manifest_label} {fault}", check=CHECK_RECEIPT_BASE)
+            for fault in faults
+        )
         if raw is not None:
             census[path] = _digest(raw)
     if census != recorded:
@@ -642,12 +1135,36 @@ def base_issues(
             if census[path] != recorded[path]
         )
         issues.append(
-            f"{manifest_label} reviewed_replacement superseded owners differ from "
-            "the base census"
-            + (f"; unrecorded {', '.join(missing)}" if missing else "")
-            + (f"; absent {', '.join(extra)}" if extra else "")
-            + (f"; changed {', '.join(changed)}" if changed else "")
+            ValidationIssue(
+                f"{manifest_label} reviewed_replacement superseded owners differ from "
+                "the base census"
+                + (f"; unrecorded {', '.join(missing)}" if missing else "")
+                + (f"; absent {', '.join(extra)}" if extra else "")
+                + (f"; changed {', '.join(changed)}" if changed else ""),
+                check=CHECK_RECEIPT_BASE,
+            )
         )
+    whole = binding["cross_jurisdiction"]
+    assert isinstance(whole, dict)
+    try:
+        actual_set = installation_base_read_set()
+    except (ValueError, OSError) as exc:
+        issues.append(
+            ValidationIssue(
+                f"{manifest_label} reviewed_replacement cannot read the "
+                f"installation base tree: {exc}",
+                check=CHECK_RECEIPT_BASE,
+            )
+        )
+    else:
+        if actual_set != whole["base_read_set"]:
+            issues.append(
+                ValidationIssue(
+                    f"{manifest_label} reviewed_replacement installation base "
+                    "differs from the validated base tree",
+                    check=CHECK_RECEIPT_BASE,
+                )
+            )
     return issues
 
 
@@ -657,17 +1174,16 @@ def persistent_issues(
     manifest_label: str,
     manifest_path: str,
     read_head: ReadBytes,
-    export_readers: Callable[[str], "dict[str, set[str]]"],
-    co_scope_names: Callable[[str], "dict[str, set[str]]"] | None = None,
 ) -> list[str]:
     """Invariants of an installed receipt, checked in every guard mode.
 
     No owner layout other than ``manifest_path`` names the primary (read
-    explicitly, changed or not); the primary and companion still have the
-    receipt's new digests; and no current module or program reads an export
-    that the receipt's declared removals removed, unless the current primary
-    defines that name again. Recorded dependent bytes are NOT persistent: a
-    later reviewed change of a dependent is legitimate.
+    explicitly, changed or not; a manifest recorded in
+    ``ignored_at_position`` may stay but must never name this module); and
+    the primary and companion still have the receipt's new digests. Nothing
+    else is persistent: every other file may change later through its own
+    reviewed change, which rulespec-us CI compiles and tests. The receipt
+    claims nothing about later trees.
     """
     _require_enabled()
     issues: list[str] = []
@@ -679,20 +1195,29 @@ def persistent_issues(
         if path == manifest_path:
             continue
         raw, faults = read_head(path)
-        issues.extend(f"{manifest_label} {fault}" for fault in faults)
+        issues.extend(
+            ValidationIssue(f"{manifest_label} {fault}", check=CHECK_RECEIPT_PERSISTENT)
+            for fault in faults
+        )
         if raw is None:
             continue
         if path not in ignored:
             issues.append(
-                f"{manifest_label} reviewed_replacement leaves superseded owner "
-                f"{path} in the head"
+                ValidationIssue(
+                    f"{manifest_label} reviewed_replacement leaves superseded owner "
+                    f"{path} in the head",
+                    check=CHECK_RECEIPT_PERSISTENT,
+                )
             )
         elif covers_pair(raw, path=path, primary=primary) is not False:
             # A manifest of another module may stand at this position, but
             # it must never name this module (or become unreadable).
             issues.append(
-                f"{manifest_label} reviewed_replacement manifest {path} at an "
-                "owner position now names this module or cannot be read"
+                ValidationIssue(
+                    f"{manifest_label} reviewed_replacement manifest {path} at an "
+                    "owner position now names this module or cannot be read",
+                    check=CHECK_RECEIPT_PERSISTENT,
+                )
             )
     candidate = binding["candidate"]
     assert isinstance(candidate, dict)
@@ -701,42 +1226,17 @@ def persistent_issues(
         (companion_path(primary), candidate["companion_sha256"]),
     ):
         raw, faults = read_head(path)
-        issues.extend(f"{manifest_label} {fault}" for fault in faults)
+        issues.extend(
+            ValidationIssue(f"{manifest_label} {fault}", check=CHECK_RECEIPT_PERSISTENT)
+            for fault in faults
+        )
         if not faults and (raw is None or _digest(raw) != expected):
             issues.append(
-                f"{manifest_label} reviewed_replacement {path} differs from its "
-                "signed digest"
-            )
-    check = binding["replacement_check"]
-    assert isinstance(check, dict)
-    removed = set(check["removed_exports"])
-    if removed:
-        try:
-            readers = export_readers(primary)
-        except (ValueError, OSError) as exc:
-            return issues + [
-                f"{manifest_label} reviewed_replacement cannot census the "
-                f"readers of {primary}: {exc}"
-            ]
-        for name in sorted(removed & set(readers)):
-            issues.append(
-                f"{manifest_label} reviewed_replacement removed export {name}, "
-                f"which {', '.join(sorted(readers[name]))} still read"
-            )
-    added = set(check["added_exports"])
-    if added and co_scope_names is not None:
-        try:
-            taken = co_scope_names(primary)
-        except (ValueError, OSError) as exc:
-            return issues + [
-                f"{manifest_label} reviewed_replacement cannot census the "
-                f"program scopes of {primary}: {exc}"
-            ]
-        for name in sorted(added & set(taken)):
-            issues.append(
-                f"{manifest_label} reviewed_replacement added export {name}, "
-                f"which {', '.join(sorted(taken[name]))} also define in a shared "
-                "program scope"
+                ValidationIssue(
+                    f"{manifest_label} reviewed_replacement {path} differs from its "
+                    "signed digest",
+                    check=CHECK_RECEIPT_PERSISTENT,
+                )
             )
     return issues
 
@@ -746,70 +1246,56 @@ def installation_issues(
     *,
     manifest_label: str,
     read_head: ReadBytes,
-    head_closure: Callable[[str], "list[dict]"],
+    head_read_set: Callable[[], dict],
 ) -> list[str]:
     """Assertions of the change that installs a receipt (PR or diff mode).
 
-    The complete dependent closure recomputed from the head tree (every
-    transitive importer and every scoping program, in every jurisdiction)
-    equals the recorded one, path and kind, and every recorded dependent has
-    its recorded bytes. A dependent added by main or by the same change
-    after signing therefore refuses until the replacement is signed again.
+    The read set of the installing head equals the bound candidate read set:
+    every path that whole-tree validation read has, in the head, exactly the
+    entry it had in the validated candidate tree. Only the owner manifest
+    directories are outside it. No dependent is recomputed: any change of any
+    read path after validation refuses, and the replacement is signed again.
+    Every manifest recorded in ``ignored_at_position`` is unchanged too.
     """
     _require_enabled()
     issues: list[str] = []
-    dependents = binding["dependents"]
-    assert isinstance(dependents, list)
+    whole = binding["cross_jurisdiction"]
+    assert isinstance(whole, dict)
     try:
-        closure = head_closure(str(binding["rulespec_path"]))
+        actual_set = head_read_set()
     except (ValueError, OSError) as exc:
         return [
-            f"{manifest_label} reviewed_replacement cannot recompute its "
-            f"dependents: {exc}"
+            ValidationIssue(
+                f"{manifest_label} reviewed_replacement cannot read the head tree: "
+                f"{exc}",
+                check=CHECK_RECEIPT_INSTALLATION,
+            )
         ]
-    recorded = {(item["path"], item["kind"]) for item in dependents}
-    current = {(item["path"], item["kind"]) for item in closure}
-    if recorded != current:
-        missing = sorted(f"{path} ({kind})" for path, kind in current - recorded)
-        extra = sorted(f"{path} ({kind})" for path, kind in recorded - current)
+    if actual_set != whole["candidate_read_set"]:
         issues.append(
-            f"{manifest_label} reviewed_replacement dependents differ from the "
-            "head closure"
-            + (f"; unrecorded {', '.join(missing)}" if missing else "")
-            + (f"; no longer dependent {', '.join(extra)}" if extra else "")
+            ValidationIssue(
+                f"{manifest_label} reviewed_replacement head differs from the "
+                "validated candidate tree outside the install paths",
+                check=CHECK_RECEIPT_INSTALLATION,
+            )
         )
-    for item in dependents:
-        raw, faults = read_head(item["path"])
-        issues.extend(f"{manifest_label} {fault}" for fault in faults)
-        if not faults and (raw is None or _digest(raw) != item["sha256"]):
-            issues.append(
-                f"{manifest_label} reviewed_replacement dependent {item['path']} "
-                "changed after validation"
-            )
-        if item["kind"] == "program":
-            continue
-        # Validation ran the dependent's companion tests too: a test added
-        # or changed after signing was never run against the new bytes.
-        companion = companion_path(item["path"])
-        raw, faults = read_head(companion)
-        issues.extend(f"{manifest_label} {fault}" for fault in faults)
-        if (
-            not faults
-            and (None if raw is None else _digest(raw)) != item["companion_sha256"]
-        ):
-            issues.append(
-                f"{manifest_label} reviewed_replacement dependent companion "
-                f"{companion} changed after validation"
-            )
     predecessor = binding["predecessor"]
     assert isinstance(predecessor, dict)
     for item in predecessor["ignored_at_position"]:
         raw, faults = read_head(item["path"])
-        issues.extend(f"{manifest_label} {fault}" for fault in faults)
+        issues.extend(
+            ValidationIssue(
+                f"{manifest_label} {fault}", check=CHECK_RECEIPT_INSTALLATION
+            )
+            for fault in faults
+        )
         if not faults and (raw is None or _digest(raw) != item["sha256"]):
             issues.append(
-                f"{manifest_label} reviewed_replacement ignored manifest "
-                f"{item['path']} changed in the installing change"
+                ValidationIssue(
+                    f"{manifest_label} reviewed_replacement ignored manifest "
+                    f"{item['path']} changed in the installing change",
+                    check=CHECK_RECEIPT_INSTALLATION,
+                )
             )
     return issues
 
@@ -838,327 +1324,6 @@ def covers_pair(raw: bytes, *, path: str, primary: str) -> bool | None:
         if entry.get("deleted") is not True:
             covered.add(prefix + entry["path"])
     return bool(covered & {primary, companion_path(primary)})
-
-
-# --- Dependents --------------------------------------------------------------
-
-
-def _program_jurisdiction(program: object, spec_relative: PurePosixPath) -> str:
-    name = program.get("program") if isinstance(program, dict) else None
-    if isinstance(name, str) and is_jurisdiction(name.split("/", 1)[0]):
-        return name.split("/", 1)[0]
-    return spec_relative.parts[1] if len(spec_relative.parts) > 2 else ""
-
-
-# --- The admissible shape of a replacement (first version) -------------------
-#
-# FAIL CLOSED. A first-version replacement is admissible only when all hold:
-#
-# 1. One module is replaced at its own path, with its companion.
-# 2. Every module that the traversal reaches (importers at any depth, and
-#    every module of a program scope that holds the primary, with its
-#    recursive imports) is a module file in a recognized jurisdiction that
-#    loads and parses; anything unresolved refuses. An import never resolves
-#    to "no imports".
-# 3. No importer at any depth is outside the primary's jurisdiction (overlay
-#    validation covers that jurisdiction only).
-# 4. No program of the primary's country lacks an explicit scope: the
-#    composer discovers such a program's modules itself, and the encoder
-#    cannot call that discovery, so it could include the primary unseen.
-# 5. No program whose resolved scope holds the primary reads (outputs,
-#    transformations) a rule name that the old or the new primary defines,
-#    and no other module of that scope reads one by bare name: overlay
-#    validation executes importers only, not programs ("unsupported program
-#    dependency").
-# 6. No added rule takes a name that a resolved scope already defines; no
-#    removed rule has a reader.
-# 7. Not a composition file; no dependent pins a proof-import hash of the
-#    primary (refused as supplemental changes by validation).
-
-
-def _load_module(repo: Path, path: str, rc) -> object:
-    """Load one reached module directly, or refuse."""
-    parts = path.split("/")
-    if (
-        len(parts) < 2
-        or not is_jurisdiction(parts[0])
-        or not path.endswith(".yaml")
-        or path.endswith(".test.yaml")
-    ):
-        raise rc.ReplacementCheckError(
-            f"reached module {path!r} is not in a recognized jurisdiction"
-        )
-    file = rc._Tree(repo).file(path)
-    if file is None:
-        raise rc.ReplacementCheckError(
-            f"reached module {path} is not a module file of the tree"
-        )
-    return rc._load_yaml(file, "module")
-
-
-def _imports_of(repo: Path, path: str, rc, cache: dict) -> set[str]:
-    """The module paths one module imports; every target must resolve."""
-    if path not in cache:
-        payload = _load_module(repo, path, rc)
-        targets = set()
-        for owner, module, _name in rc._import_targets(
-            payload, path.split("/", 1)[0], path
-        ):
-            if not is_jurisdiction(owner):
-                raise rc.ReplacementCheckError(
-                    f"{path} imports {owner}:{module}, whose jurisdiction is not "
-                    "recognized"
-                )
-            targets.add(f"{owner}/{module}.yaml")
-        cache[path] = targets
-    return cache[path]
-
-
-def _module_inventory(repo: Path) -> list[str]:
-    """Every module file under a recognized jurisdiction directory."""
-    paths = []
-    for top in sorted(repo.iterdir()):
-        if not top.is_dir() or top.is_symlink() or not is_jurisdiction(top.name):
-            continue
-        for file in sorted(top.rglob("*.yaml")):
-            if file.name.endswith(".test.yaml"):
-                continue
-            paths.append(file.relative_to(repo).as_posix())
-    return paths
-
-
-def resolved_program_scopes(
-    repo: Path, primary: str, cache: dict | None = None
-) -> list[tuple[str, dict, set[str]]]:
-    """Every program whose resolved scope holds ``primary``, or refuse.
-
-    The resolved scope of a program is its explicit scope entries plus every
-    module they import, recursively, each loaded directly. A program of the
-    primary's country without an explicit scope refuses (rule 4). Returns
-    (program path, spec, resolved modules). The ONE resolution used by the
-    dependent closure, the collision check, the removed-export census and
-    the program-dependency refusal, in the writer and in the guard. The
-    encoder has no composer scope resolver (axiom-compose is external).
-    """
-    from . import replacement_check as rc
-
-    repo = Path(repo)
-    cache = {} if cache is None else cache
-    country = primary.split("-", 1)[0].split("/", 1)[0]
-    programs_root = repo / "programs"
-    specs = sorted(programs_root.rglob("*.yaml")) if programs_root.is_dir() else []
-    result = []
-    for spec in specs:
-        program = rc._load_yaml(spec, "program spec")
-        relative = spec.relative_to(repo).as_posix()
-        if not isinstance(program, dict):
-            raise rc.ReplacementCheckError(f"program spec is not a mapping: {relative}")
-        rc._check_program_shape(program, relative)
-        jurisdiction = _program_jurisdiction(program, PurePosixPath(relative))
-        if not program.get("scope"):
-            if not jurisdiction or jurisdiction.split("-", 1)[0] == country:
-                raise rc.ReplacementCheckError(
-                    f"{relative} has no explicit scope; the composer discovers "
-                    "its modules, so it could include the replaced module"
-                )
-            continue
-        resolved: set[str] = set()
-        frontier = list(rc._program_scope_paths(program, spec, repo))
-        while frontier:
-            module = frontier.pop()
-            if module in resolved:
-                continue
-            resolved.add(module)
-            frontier.extend(_imports_of(repo, module, rc, cache))
-        if primary in resolved:
-            result.append((relative, program, resolved))
-    return result
-
-
-def unsupported_program_dependencies(
-    repo: Path, primary: str, names: Iterable[str]
-) -> list[str]:
-    """Rule 5: program-level readers of the primary's rule names.
-
-    ``names`` are the rule names of the old and the new primary. A program
-    whose resolved scope holds the primary and names one of them, or another
-    module of that scope (not an importer of the primary, which validation
-    executes) that reads one by bare name, is a dependency that overlay
-    validation does not execute.
-    """
-    from . import replacement_check as rc
-
-    repo = Path(repo)
-    names = set(names)
-    importers = {
-        item["path"]
-        for item in dependent_closure(repo, primary)
-        if item["kind"] == "importer"
-    }
-    refusals = []
-    for relative, program, resolved in resolved_program_scopes(repo, primary):
-        read = rc._program_read_names(program) & names
-        if read:
-            refusals.append(f"{relative} reads {', '.join(sorted(read))}")
-        for member in sorted(resolved - importers - {primary}):
-            payload = _load_module(repo, member, rc)
-            if not isinstance(payload, dict) or not isinstance(
-                payload.get("rules"), list
-            ):
-                continue
-            rules = rc._module_rules(payload, member)
-            read = (rc._formula_identifiers(rules) - set(rules)) & names
-            if read:
-                refusals.append(
-                    f"{member} (via {relative}) reads {', '.join(sorted(read))} "
-                    "by bare name"
-                )
-    return refusals
-
-
-def dependent_closure(repo: Path, primary: str) -> list[dict]:
-    """Every module and program that depends on ``primary`` in a tree.
-
-    Importers: the transitive importer closure over every module of every
-    recognized jurisdiction, each loaded and resolved (rule 2). Programs:
-    every program whose resolved scope (``resolved_program_scopes``) holds
-    ``primary``. Co-scoped: every other module of those resolved scopes.
-    Each entry has ``path``, ``kind`` (``importer``, ``program`` or
-    ``co-scoped``) and ``jurisdiction``. Raises ``ValueError`` (a refusal)
-    for anything it cannot load, parse or resolve.
-    """
-    from . import replacement_check as rc
-
-    repo = Path(repo)
-    cache: dict[str, set[str]] = {}
-    imports = {
-        path: _imports_of(repo, path, rc, cache) for path in _module_inventory(repo)
-    }
-    if primary not in imports:
-        raise rc.ReplacementCheckError(f"{primary} is not a module of the tree")
-    closure = {primary}
-    frontier = [primary]
-    while frontier:
-        target = frontier.pop()
-        for module, targets in imports.items():
-            if target in targets and module not in closure:
-                closure.add(module)
-                frontier.append(module)
-    entries = [
-        {"path": path, "kind": "importer", "jurisdiction": path.split("/", 1)[0]}
-        for path in sorted(closure - {primary})
-    ]
-    co_scoped: set[str] = set()
-    for relative, program, resolved in resolved_program_scopes(repo, primary, cache):
-        entries.append(
-            {
-                "path": relative,
-                "kind": "program",
-                "jurisdiction": _program_jurisdiction(program, PurePosixPath(relative)),
-            }
-        )
-        co_scoped.update(resolved)
-    for path in sorted(co_scoped - closure):
-        entries.append(
-            {"path": path, "kind": "co-scoped", "jurisdiction": path.split("/", 1)[0]}
-        )
-    return entries
-
-
-def foreign_dependents(primary: str, closure: Iterable[Mapping[str, str]]) -> list[str]:
-    """Dependents outside the primary's jurisdiction, at any depth.
-
-    Overlay validation covers the primary's jurisdiction only, so the writer
-    refuses these. A program is foreign when its ``program:`` id names
-    another jurisdiction; its ``programs/`` path says nothing about that.
-    """
-    jurisdiction = primary.split("/", 1)[0]
-    return sorted(
-        f"{item['path']} ({item['kind']}, {item['jurisdiction']})"
-        for item in closure
-        if item["jurisdiction"] != jurisdiction and item["kind"] != "co-scoped"
-    )
-
-
-def export_readers(repo: Path, primary: str) -> dict[str, set[str]]:
-    """{rule name of no current definition: readers} for ``primary``.
-
-    Readers are modules that import ``primary`` (a named import, or a whole
-    import whose formulas name the identifier) and programs that scope it
-    (every name the spec names). Names the current primary defines are left
-    out. Raises ``ValueError`` for anything it cannot parse or resolve.
-    """
-    from . import replacement_check as rc
-
-    repo = Path(repo)
-    jurisdiction, module = rc._anchor(primary)
-    current = repo / primary
-    defined = (
-        set(rc._module_rules(rc._load_yaml(current, "replaced module"), primary))
-        if current.is_file()
-        else set()
-    )
-    readers: dict[str, set[str]] = {}
-    for relative in _module_inventory(repo):
-        if relative == primary:
-            continue
-        payload = _load_module(repo, relative, rc)
-        targets = [
-            target
-            for target in rc._import_targets(
-                payload, relative.split("/", 1)[0], relative
-            )
-            if target[:2] == (jurisdiction, module)
-        ]
-        names = {name for *_, name in targets if name is not None}
-        if any(name is None for *_, name in targets) and isinstance(
-            payload.get("rules"), list
-        ):
-            rules = rc._module_rules(payload, relative)
-            names |= rc._formula_identifiers(rules) - set(rules)
-        for name in names:
-            readers.setdefault(name, set()).add(relative)
-    for relative, program, resolved in resolved_program_scopes(repo, primary):
-        for name in rc._program_read_names(program):
-            readers.setdefault(name, set()).add(relative)
-        # A module of the resolved scope reads by bare name what the
-        # composer binds.
-        for member in sorted(resolved - {primary}):
-            payload = _load_module(repo, member, rc)
-            if not isinstance(payload, dict) or not isinstance(
-                payload.get("rules"), list
-            ):
-                continue
-            rules = rc._module_rules(payload, member)
-            for name in rc._formula_identifiers(rules) - set(rules):
-                readers.setdefault(name, set()).add(f"{member} (via {relative})")
-    return {name: found for name, found in readers.items() if name not in defined}
-
-
-def co_scope_names(repo: Path, primary: str) -> dict[str, set[str]]:
-    """{name: definers} in every program scope that holds ``primary``.
-
-    The names that ``replacement_check`` treats as taken: transformations
-    of each scoping program and rules of each other module of its scope.
-    A rule the replacement added must not take one of them.
-    """
-    from . import replacement_check as rc
-
-    repo = Path(repo)
-    taken: dict[str, set[str]] = {}
-    for relative, program, resolved in resolved_program_scopes(repo, primary):
-        for name in rc._program_defined_names(program):
-            taken.setdefault(name, set()).add(relative)
-        for member in sorted(resolved - {primary}):
-            payload = _load_module(repo, member, rc)
-            if not isinstance(payload, dict) or not isinstance(
-                payload.get("rules"), list
-            ):
-                continue
-            rules = rc._module_rules(payload, member)
-            for name in rules:
-                taken.setdefault(name, set()).add(f"{member} (via {relative})")
-    return taken
 
 
 def strict_loads(raw: bytes) -> object:
