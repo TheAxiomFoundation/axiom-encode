@@ -800,6 +800,7 @@ jobs:
               ;;
             *)
               echo "AXIOM_PROGRAM_ENGINE_PROVISIONING must be exactly on or off" >&2
+              python axiom-encode/scripts/infra_issue.py record infra:parse-rulespec-pinned-program-engine-reference "AXIOM_PROGRAM_ENGINE_PROVISIONING must be exactly on or off" || true
               exit 1
               ;;
           esac
