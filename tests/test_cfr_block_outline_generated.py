@@ -95,6 +95,12 @@ STRATEGIES = [
     Strategy("upper-case-wrap", (2, 3, 9), (0, 1, 2), 3, "upperwrap"),
     Strategy("note-with-designation", (2, 3), (1, 2), 3, "notemarker"),
     Strategy("lead-in-note-text", (2, 3), (0, 1, 2), 3, "leadnote"),
+    # Review round 5 input classes.
+    Strategy("absent-first-and-repeats", (1, 2), (1, 2), 5, "absentrepeat"),
+    Strategy("possessive-quote", (2, 3, 9), (0, 1, 2), 3, "possessivequote"),
+    Strategy("run-in-punctuation", (1, 2, 3), (1, 2), 6, "runinpunct"),
+    Strategy("lead-in-wrap", (2, 3, 9), (0, 1, 2), 3, "leadwrap"),
+    Strategy("introduced-note", (2, 3, 9), (0, 1, 2), 3, "introducednote"),
 ]
 MIXED = (
     "quoted",
@@ -113,14 +119,27 @@ MIXED = (
     "upperwrap",
     "notemarker",
     "spacing",
+    "possessivequote",
+    "leadwrap",
 )
+# Run-in leads that end a heading in other ways than an em dash or a period
+# (review round 5): the lead includes its own spacing.
+RUN_IN_LEADS = ("? ", "! ", "; ", " – ", " -- ", ".” ", " (general) ", ".", ":")
 SEEDS = range(25)
 
 
 def build(rng: random.Random, strategy: Strategy) -> list[Node]:
     def make(level: int, prefix: tuple[str, ...], count: int) -> list[Node]:
         nodes = []
-        for ordinal in range(1, count + 1):
+        # A list whose first paragraph is absent from the printed text.
+        first = (
+            2
+            if strategy.decoration == "absentrepeat"
+            and level > 0
+            and rng.random() < 0.3
+            else 1
+        )
+        for ordinal in range(first, first + count):
             node = Node(prefix + (designation(KINDS[level], ordinal),), level)
             if level + 1 < strategy.max_depth:
                 node.children = make(level + 1, node.path, rng.choice(strategy.fanout))
@@ -129,7 +148,11 @@ def build(rng: random.Random, strategy: Strategy) -> list[Node]:
                 if roll < 0.2:
                     node.chained = True
                 elif roll < 0.45:
-                    node.run_in = rng.choice(("—", ". "))
+                    node.run_in = rng.choice(
+                        RUN_IN_LEADS
+                        if strategy.decoration == "runinpunct"
+                        else ("—", ". ")
+                    )
             nodes.append(node)
         return nodes
 
@@ -187,6 +210,11 @@ class Renderer:
             self.rest(node, skip_first=True)
             return
         sp = self.space()
+        if node.run_in in RUN_IN_LEADS and node.children:
+            self.emit(f"{sp}Heading{self.counter}{node.run_in}")
+            self.open(node.children[0])
+            self.rest(node, skip_first=True)
+            return
         if node.run_in and node.children:
             self.emit(f"{sp}Heading{self.counter}{node.run_in.rstrip()}")
             if self.uses("spacing"):
@@ -241,6 +269,31 @@ class Renderer:
             text += (
                 f"{sp}Replace{sp}with{sp}{o}Applicants{sp}must{sp}apply.\n\n"
                 f"({sibling}){sp}The{sp}agency{sp}must{sp}answer.{c}"
+            )
+            self.decorated = True
+        if self.uses("possessivequote") and self.rng.random() < 0.4:
+            o, c = self.rng.choice((("‘", "’"), ("'", "'"), ("“", "”")))
+            apostrophe = self.rng.choice(("’", "'"))
+            opener = self.rng.choice(("The", f"({sibling})"))
+            text += (
+                f"{sp}The{sp}notice{sp}reads:{sp}{o}{opener}{sp}workers{apostrophe}"
+                f"{sp}rights{sp}apply.\n\n({sibling}){sp}They{sp}may{sp}appeal.{c}"
+            )
+            self.decorated = True
+        if self.uses("leadwrap") and self.rng.random() < 0.4:
+            lead = self.rng.choice((":", ";", ".", "?", "—", ""))
+            wrap = self.rng.choice(
+                (
+                    f"{sp}and{sp}(c){sp}of{sp}this{sp}section.",
+                    f"{sp}through{sp}(d){sp}of{sp}this{sp}section.",
+                    f",{sp}(c),{sp}and{sp}(d).",
+                    f"{sp}OF{sp}THIS{sp}SECTION.",
+                    f"{sp}And{sp}(c){sp}of{sp}this{sp}section.",
+                    f"–(d){sp}of{sp}this{sp}section.",
+                )
+            )
+            text += (
+                f"{sp}The{sp}applicable{sp}paragraphs{sp}are{lead}\n\n({sibling}){wrap}"
             )
             self.decorated = True
         if self.uses("upperwrap") and self.rng.random() < 0.4:
@@ -318,8 +371,24 @@ def render(seed: int, strategy: Strategy):
             if proper_ancestor and node.start < offset < end:
                 end = offset
         node.end = end
-    if strategy.decoration in {"requirednote", "leadnote"}:
+    if strategy.decoration in {"requirednote", "leadnote", "introducednote"}:
         suffix = ":\n\nAuthority: This agency may collect data."
+        if strategy.decoration == "introducednote":
+            suffix = rng.choice(
+                (
+                    " The notice must reproduce the text below.\n\n",
+                    " The notice must reproduce the text that follows.\n\n",
+                    " The notice must reproduce this statement.\n\n",
+                    " The notice reads as shown.\n\n",
+                )
+            ) + rng.choice(
+                (
+                    "Authority: This agency may collect data.",
+                    "Editorial Note: This agency may collect data.",
+                    "Effective Date Note: This agency may collect data.",
+                    "For Federal Register citations affecting § 273.1, see the List.",
+                )
+            )
         if strategy.decoration == "leadnote":
             suffix = (
                 rng.choice(
@@ -340,6 +409,7 @@ def render(seed: int, strategy: Strategy):
         body += "\n\nFor Federal Register citations affecting § 273.1, see the List."
     if strategy.decoration in {
         "repeated",
+        "absentrepeat",
         "missing",
         "missingdeep",
         "missingrunin",
@@ -372,11 +442,32 @@ def render(seed: int, strategy: Strategy):
                 and (strategy.decoration != "missingdeep" or n.level >= 3)
                 and (strategy.decoration != "missingrunin" or n.run_in)
             ]
-        if candidates:
-            victim = rng.choice(candidates)
+        if strategy.decoration == "absentrepeat":
+            # A repeated designation repeats a printed sibling; relabelling
+            # the first printed child of a list whose first paragraph is
+            # absent would print a valid outline of another tree.
+            printed = {node.path for node in nodes}
+            candidates = [
+                n
+                for n in candidates
+                if n.level > 0
+                and n.path[:-1]
+                + (designation(KINDS[n.level], Renderer.ordinal(n) - 1),)
+                in printed
+            ]
+        # Absent first paragraphs plus repeated designations: up to two
+        # printed defects on top of the absent ones.
+        victims = (
+            rng.sample(candidates, min(len(candidates), rng.choice((1, 2))))
+            if strategy.decoration == "absentrepeat"
+            else [rng.choice(candidates)]
+            if candidates
+            else []
+        )
+        for victim in victims:
             label = f"({victim.path[-1]})"
             assert body[victim.start : victim.start + len(label)] == label
-            if strategy.decoration != "repeated":
+            if strategy.decoration not in {"repeated", "absentrepeat"}:
                 replacement = ""
             else:
                 kind = KINDS[victim.level]
@@ -389,13 +480,12 @@ def render(seed: int, strategy: Strategy):
                 )
                 replacement = f"({designation(kind, max(1, ordinal - 1))})"
             shift = len(replacement) - len(label)
-            body = (
-                body[: victim.start] + replacement + body[victim.start + len(label) :]
-            )
+            at = victim.start
+            body = body[:at] + replacement + body[at + len(label) :]
             for node in nodes:
-                if node.start > victim.start:
+                if node.start > at:
                     node.start += shift
-                if node.end > victim.start:
+                if node.end > at:
                     node.end += shift
     return body, nodes
 
@@ -455,6 +545,11 @@ def test_ci_seeds_cover_every_strategy_and_the_round_2_repro():
         "upper-case-wrap",
         "note-with-designation",
         "lead-in-note-text",
+        "absent-first-and-repeats",
+        "possessive-quote",
+        "run-in-punctuation",
+        "lead-in-wrap",
+        "introduced-note",
     ):
         assert required in names
     assert 24 in SEEDS

@@ -310,7 +310,10 @@ def test_repeated_designation_is_refused():
 
     with pytest.raises(CorpusSourceSliceError, match="occurs 2 times"):
         _slice(body, "a/2")
-    assert _slice(body, "a/3") == "(3) Three."
+    # The second "(2)" may be a misprinted "(3)", so "(3)" may be the fourth.
+    with pytest.raises(CorpusSourceSliceError, match="misprinted repeat"):
+        _slice(body, "a/3")
+    assert _slice(body, "a/1") == "(1) One."
 
 
 @pytest.mark.parametrize(
@@ -446,7 +449,9 @@ def test_equally_minimal_defect_readings_must_agree():
 
     with pytest.raises(CorpusSourceSliceError, match="ambiguous structural"):
         _slice(body, "h")
-    assert _slice(body, "j") == "(j) Actual tenth paragraph."
+    # A repeated "(i)" may be a misprinted "(j)", so "(j)" is not proven.
+    _true_or_refused(body, "j", "(j) Actual tenth paragraph.")
+    assert _slice(body, "g") == "(g) g."
 
 
 def test_wrapped_cross_reference_block_stays_text():

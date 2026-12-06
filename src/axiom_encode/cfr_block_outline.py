@@ -86,13 +86,14 @@ _ENDS_SENTENCE = re.compile(
 )
 _MARKER = re.compile(r"\[?\((?P<token>[A-Za-z0-9]{1,8})\)")
 # A run-in child follows its parent's heading on the same line.  Any
-# designation after a space or a dash may be one, whatever ends the heading
-# (``.``, ``:``, ``?``, ``!``, ``;``, a closing quotation mark or bracket, or
-# nothing); every candidate is only an alternative reading.  A designation
+# designation that does not follow a letter, a digit or another designation
+# may be one, whatever ends the heading (``.``, ``:``, ``?``, ``!``, ``;``,
+# a dash, a closing quotation mark or bracket, or nothing, with or without
+# a space); every candidate is only an alternative reading.  A designation
 # right after another one (``(b)(1)``) continues a chain, and a newline
 # starts a table row or a printed list line, which eCFR does not publish as
 # a paragraph.
-_RUN_IN_LEAD = re.compile(r"(?:(?<=" + _SP + r")|(?<=[—–-]))(?=\[?\()")
+_RUN_IN_LEAD = re.compile(r"(?<![\w)\]\n])(?=\[?\()")
 # An inline designation after a sentence or list boundary could be a
 # flattened sibling (``... text. (b) Heading.``, ``...; (ii) Funds``,
 # ``... report? (b)``): any sentence-final punctuation, closing marks after
@@ -117,11 +118,11 @@ _REFERENCE_CONTINUATION = re.compile(
     r"\s*(?:[,;)\]]|(?:of|through|and|or|to|in|under|and/or)\b)", re.IGNORECASE
 )
 # A continuation that reads as a cross-reference whatever the previous block
-# ends with: punctuation, a continuation word that is not in sentence case
+# ends with: punctuation or a dash (``(b), (c)``, ``(b)–(d)``), a continuation word that is not in sentence case
 # (``(b) and (c)``, ``(c) OF THIS SECTION``), a continuation word followed by
 # another designation (``(b) And (c)``), or ``of this section``.
 _STRONG_CONTINUATION = re.compile(
-    r"\s*(?:[,;)\]]|(?P<word>of|through|and|or|to|in|under|and/or)\b"
+    r"\s*(?:[,;)\]—–-]|(?P<word>of|through|and|or|to|in|under|and/or)\b"
     r"(?:"
     + _SP
     + r"*\[?\(|"
@@ -534,6 +535,7 @@ _Variant = tuple[
     tuple["_Node", ...],
     frozenset[int],
     frozenset[tuple[str, ...]],
+    int,
 ]
 
 
@@ -547,37 +549,46 @@ def _run_in_variants(
     """Every way to read run-in first children in one block.
 
     Each candidate is optional and every candidate at a level is an
-    alternative; a quoted candidate is uncertain.  A variant that leaves a
-    candidate untaken records its path as a *shadow*: a block elsewhere that
-    claims the same path is then not proven to be that paragraph.
+    alternative; a quoted candidate is uncertain.  A candidate is the first
+    child of the deepest open paragraph, or its second child when the first
+    is absent from the printed text (a printed defect, cost 1).  A variant
+    that leaves a candidate untaken records its path as a *shadow*: a block
+    elsewhere that claims the same path is then not proven to be that
+    paragraph.
     """
 
     variants: list[_Variant] = []
 
-    def extend(stack, nodes, position, taken, shadows):
+    def extend(stack, nodes, position, taken, shadows, cost):
         depth = len(stack)
-        candidates: list[tuple[tuple[int, str], ...]] = []
+        prefix = tuple(entry[1] for entry in stack)
+        candidates: list[tuple[int, tuple[tuple[int, str], ...]]] = []
         if depth < _MAX_DEPTH:
-            expected = _FIRST_TOKEN[_LEVEL_KINDS[depth]]
+            kind = _LEVEL_KINDS[depth]
             for lead in _RUN_IN_LEAD.finditer(text, position, end):
                 chain = _chain_at(text, lead.end())
-                if chain and chain[0][1] == expected:
-                    candidates.append(chain)
-        here = shadows
-        if candidates:
-            here = shadows | {tuple(entry[1] for entry in stack) + (expected,)}
-        variants.append((stack, nodes, taken, here))
+                if chain and _ordinal(chain[0][1], kind) in (1, 2):
+                    candidates.append((_ordinal(chain[0][1], kind), chain))
+        claimed = frozenset(prefix + (chain[0][1],) for _, chain in candidates)
+        variants.append((stack, nodes, taken, shadows | claimed, cost))
         if len(variants) > _MAX_RUN_IN_VARIANTS:
             raise _WalkLimitError
-        for chain in candidates:
+        for ordinal, chain in candidates:
             new_stack, new_nodes, new_taken = stack, nodes, set(taken)
-            for offset, token in chain:
+            added = ordinal - 1
+            for position_in_chain, (offset, token) in enumerate(chain):
                 level = len(new_stack)
-                if level >= _MAX_DEPTH or token != _FIRST_TOKEN[_LEVEL_KINDS[level]]:
+                chained = (
+                    _ordinal(token, _LEVEL_KINDS[level]) if level < _MAX_DEPTH else None
+                )
+                if chained not in (1, 2):
+                    # The rest of the chain stays text in this reading.
                     break
+                if position_in_chain:
+                    added += chained - 1
                 quoted = quotes.inside(offset)
                 inherited = quoted or (new_stack[-1][2] if new_stack else False)
-                new_stack = new_stack + ((1, token, inherited),)
+                new_stack = new_stack + ((chained, token, inherited),)
                 new_nodes = new_nodes + (
                     _Node(
                         path=tuple(entry[1] for entry in new_stack),
@@ -593,15 +604,11 @@ def _run_in_variants(
                 new_nodes,
                 chain[-1][0] + 1,
                 frozenset(new_taken),
-                shadows
-                | (
-                    {tuple(entry[1] for entry in stack) + (expected,)}
-                    if len(candidates) > 1
-                    else frozenset()
-                ),
+                shadows | (claimed if len(candidates) > 1 else frozenset()),
+                cost + added,
             )
 
-    extend(stack, (), start, frozenset(), frozenset())
+    extend(stack, (), start, frozenset(), frozenset(), 0)
     return variants
 
 
@@ -616,7 +623,8 @@ def _options(
 
     Ordinary readings: the first child of the deepest open paragraph or the
     next sibling of an open paragraph.  Printed defects cost 1: a missing
-    first child (``(ii)`` with no ``(i)``), a repeated designation, and an
+    first child (``(ii)`` with no ``(i)``), a repeated designation (read
+    either as printed or as a misprint of the next designation), and an
     unprinted intermediate paragraph (``(h)`` then ``(i)`` read as the Roman
     child of an omitted ``(h)(1)``; level ``depth + 1``).  Every reading is
     kept whatever it costs (invariant I2); the cost only decides whether the
@@ -638,7 +646,9 @@ def _options(
     for level in range(depth):
         ordinal = _ordinal(token, _LEVEL_KINDS[level])
         if ordinal is not None and ordinal == stack[level][0]:
+            # A repeated designation, or a misprint of the next one.
             options.append((level, ordinal, 1))
+            options.append((level, ordinal + 1, 1))
     return options
 
 
@@ -714,7 +724,13 @@ def _transitions(
                 continue
         else:
             base = stack[:level]
-        inherited = block.suspect or (base[level - 1][2] if level else False)
+        # A repeated designation may instead be a misprint of the next one,
+        # so the path of the paragraph it opens, and of everything below it,
+        # is not proven; nor is the end of a span that it closes.
+        misprint = cost > 0 and level < len(stack)
+        inherited = (
+            block.suspect or misprint or (base[level - 1][2] if level else False)
+        )
         new_stack = base + ((ordinal, first_token, inherited),)
         nodes = [
             _Node(
@@ -722,16 +738,22 @@ def _transitions(
                 start=first_offset,
                 level=level,
                 uncertain=inherited,
-                self_uncertain=block.suspect,
+                self_uncertain=block.suspect or misprint,
             )
         ]
         valid = True
         for offset, token in chain[1:]:
             depth = len(new_stack)
-            if depth >= _MAX_DEPTH or token != _FIRST_TOKEN[_LEVEL_KINDS[depth]]:
+            # A chained child is the first child, or the second when the
+            # first is absent from the printed text (cost 1).
+            chained = (
+                _ordinal(token, _LEVEL_KINDS[depth]) if depth < _MAX_DEPTH else None
+            )
+            if chained not in (1, 2):
                 valid = False
                 break
-            new_stack = new_stack + ((1, token, inherited),)
+            cost += chained - 1
+            new_stack = new_stack + ((chained, token, inherited),)
             nodes.append(
                 _Node(
                     path=tuple(entry[1] for entry in new_stack),
@@ -742,7 +764,7 @@ def _transitions(
             )
         if not valid:
             continue
-        for variant_stack, run_nodes, skip, run_shadows in _run_in_variants(
+        for variant_stack, run_nodes, skip, run_shadows, run_cost in _run_in_variants(
             text, layout.quotes, chain[-1][0] + 1, block.end, new_stack
         ):
             inline = _inline_siblings(
@@ -751,7 +773,7 @@ def _transitions(
             found.append(
                 (
                     variant_stack,
-                    _Edge(0, tuple(nodes) + run_nodes, inline, cost),
+                    _Edge(0, tuple(nodes) + run_nodes, inline, cost + run_cost),
                     shadows | run_shadows,
                 )
             )
@@ -999,7 +1021,8 @@ def slice_cfr_block_path(
         if node.uncertain:
             raise CfrBlockSliceRefusal(
                 f"structural marker path {label!r} rests on a designation that "
-                "may be quoted, cross-reference or table text"
+                "may be quoted, cross-reference or table text, or a misprinted "
+                "repeat"
             )
         for offset, level in edge.inline:
             if level <= node.level:
@@ -1028,7 +1051,7 @@ def slice_cfr_block_path(
                         raise CfrBlockSliceRefusal(
                             f"the designation that would end structural marker "
                             f"path {label!r} may be quoted, cross-reference or "
-                            "table text"
+                            "table text, or a misprinted repeat"
                         )
                     spans.add((node.start, boundary.start))
                     continue
