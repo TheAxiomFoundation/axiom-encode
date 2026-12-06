@@ -275,9 +275,19 @@ def test_added_scope_that_shadows_the_unit_is_refused(world):
 def test_tampered_attestation_is_refused(world):
     *_rest, holder = world
     carry, report = _open(world)
-    holder["source_attestation"]["source_sha256"] = "9" * 64
+    attestation = holder["source_attestation"]
+    attestation["source_sha256"] = "9" * 64
+    attestation["row"] = {**attestation["row"], "body_sha256": "9" * 64}
     assert _accepts(carry, holder) is False
     assert report["refused"]["m.json"] == CarryStatus.NOT_IN_LINEAGE.value
+
+
+def test_structurally_invalid_attestation_is_refused(world):
+    *_rest, holder = world
+    carry, report = _open(world)
+    holder["source_attestation"]["source_sha256"] = "9" * 64  # row disagrees
+    assert _accepts(carry, holder) is False
+    assert report["refused"]["m.json"] == CarryStatus.MALFORMED.value
 
 
 def test_attestation_to_another_release_is_refused(world):
