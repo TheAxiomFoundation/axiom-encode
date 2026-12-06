@@ -1,3 +1,7 @@
+## 0.2.2419
+
+- EncodeBench encoder-version track: staged fact table, sliced reports, paired A/B fold, US v0 suite (#2447)
+
 ## 0.2.2418
 
 - Report-only oracle class for each output of a module, from files alone (#2405)
