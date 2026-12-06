@@ -882,12 +882,22 @@ def _build_outline(text: str) -> CfrBlockOutline:
     )
 
 
+# Invariant I4: no wording proves that a note-like block after the last
+# paragraph is publisher apparatus and not text that the paragraph
+# introduces (``... reproduce the text below.``), so a span that would end
+# where the trailing notes are cut is refused.
+_NOTE_END_REFUSAL = (
+    "ends where trailing note-like text is cut; that text may belong to it"
+)
+
+
 def check_old_walk_slice(text: str, sliced: str) -> None:
     """Apply the block rules to a span that the older walk returned.
 
     Invariant I3: the span must occur once before the trailing notes, start
     at a certain block-start designation, end at a certain block-start
-    designation or at the trailing notes, not end in unlabeled text, and
+    designation or at the end of a body without trailing notes (I4), not
+    end in unlabeled text, and
     hold no inline designation after a sentence boundary.  Otherwise raise
     :class:`CfrBlockSliceRefusal`.
     """
@@ -923,6 +933,8 @@ def check_old_walk_slice(text: str, sliced: str) -> None:
         raise CfrBlockSliceRefusal(
             "older-walk span holds an inline designation after a sentence boundary"
         )
+    if following_start >= len(body) and layout.limit < len(text):
+        raise CfrBlockSliceRefusal(f"older-walk span {_NOTE_END_REFUSAL}")
 
 
 def slice_cfr_block_path(
@@ -1042,6 +1054,10 @@ def slice_cfr_block_path(
             "inside it, or an untaken run-in in its parent, may change it"
         )
     start, end = spans.pop()
+    if end == outline.limit and outline.limit < len(text):
+        raise CfrBlockSliceRefusal(
+            f"structural marker path {label!r} {_NOTE_END_REFUSAL}"
+        )
     sliced = text[start:end].strip()
     if not sliced:
         raise CfrBlockSliceRefusal(

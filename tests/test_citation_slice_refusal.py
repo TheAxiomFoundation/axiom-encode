@@ -62,7 +62,7 @@ SLICE_CASES = [
     pytest.param(
         INLINE_HEADING_BODY,
         f"{SECTION}/b/1",
-        "missing structural marker path",
+        "ambiguous structural target",
         id="missing-structural-marker",
     ),
     pytest.param(

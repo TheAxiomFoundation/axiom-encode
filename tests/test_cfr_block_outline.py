@@ -34,6 +34,7 @@ FIXTURE = (
     Path(__file__).parent / "fixtures" / "cfr_block_slicer" / "part_273_skeleton.json"
 )
 PART = "us/regulation/7/273"
+NOTE_END = "trailing note-like text is cut"
 SECTION = f"{PART}/1"
 
 
@@ -102,7 +103,7 @@ def test_part_273_skeleton_refusals_stay_few():
             continue
         assert _sha(sliced) == digest
         exact += 1
-    assert exact >= 308 and refused <= 18
+    assert exact >= 305 and refused <= 21
 
 
 # Arizona SNAP clean-form targets: exact first and last blocks of each slice.
@@ -189,12 +190,12 @@ def test_part_273_run_in_label_without_punctuation_is_refused():
 def test_part_273_section_note_stays_outside_the_last_paragraph():
     body = _skeleton()[f"{PART}/11"]["skeleton_body"]
 
-    sliced = _slice(body, "s/3", parent=f"{PART}/11")
-
-    assert sliced == "(3) Text 202."
-    assert "For Federal Register citations" not in _slice(
-        body, "s", parent=f"{PART}/11"
-    )
+    # The note is cut, and a span that would end at the cut is refused: no
+    # wording proves the note is not text that the paragraph introduces.
+    for path in ("s", "s/3"):
+        with pytest.raises(CorpusSourceSliceError, match=NOTE_END):
+            _slice(body, path, parent=f"{PART}/11")
+    assert _slice(body, "s/2", parent=f"{PART}/11").startswith("(2)")
 
 
 def test_part_273_table_rows_are_not_paragraph_markers():
@@ -323,7 +324,9 @@ def test_repeated_designation_is_refused():
 def test_section_notes_are_outside_every_paragraph(note):
     body = f"(a) First.\n\n(b) Second.\n\n{note}"
 
-    assert _slice(body, "b") == "(b) Second."
+    assert _slice(body, "a") == "(a) First."
+    with pytest.raises(CorpusSourceSliceError, match=NOTE_END):
+        _slice(body, "b")
 
 
 def test_absent_path_is_refused_without_legacy_guess():
@@ -377,7 +380,9 @@ def test_confirmed_old_walk_body_keeps_old_walk_without_its_notes(monkeypatch):
         frozenset({_sha(body)}),
     )
 
-    assert _slice(body, "c") == "(c) Charlie."
+    assert _slice(body, "a") == "(a) Alpha."
+    with pytest.raises(CorpusSourceSliceError, match=NOTE_END):
+        _slice(body, "c")
 
 
 def test_old_walk_confirmed_list_holds_only_part_273_8():
@@ -389,7 +394,8 @@ def test_old_walk_confirmed_list_holds_only_part_273_8():
 def test_flattened_body_never_sees_the_section_note():
     body = "(a) Alpha.\n\nEditorial Note: This is not paragraph (a)."
 
-    assert _slice(body, "a") == "(a) Alpha."
+    with pytest.raises(CorpusSourceSliceError, match=NOTE_END):
+        _slice(body, "a")
 
 
 # --------------------------------------------------------------------------- #
@@ -585,7 +591,12 @@ def test_inline_sibling_after_quote_or_before_chain_refuses(first):
     ],
 )
 def test_more_section_note_forms_stay_outside(note):
-    assert _slice(f"(a) A.\n\n(b) B.\n\n{note}", "b") == "(b) B."
+    body = f"(a) A.\n\n(b) B.\n\n{note}"
+
+    assert cfr_section_note_start(body) == body.index(note)
+    assert _slice(body, "a") == "(a) A."
+    with pytest.raises(CorpusSourceSliceError, match=NOTE_END):
+        _slice(body, "b")
 
 
 @pytest.mark.parametrize(
@@ -923,7 +934,8 @@ def test_trailing_note_after_a_lead_in_is_not_cut():
         assert cfr_section_note_start(body) is None
     plain = "(a) A.\n\n(b) B.\n\nAuthority: 7 U.S.C. 2011."
     assert cfr_section_note_start(plain) is not None
-    assert _slice(plain, "b") == "(b) B."
+    with pytest.raises(CorpusSourceSliceError, match=NOTE_END):
+        _slice(plain, "b")
 
 
 def test_apostrophes_do_not_open_quotations():
