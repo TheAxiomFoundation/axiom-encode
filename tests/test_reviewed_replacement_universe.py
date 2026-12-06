@@ -1628,11 +1628,14 @@ def test_r2_2_absolute_extends_is_read_by_the_engine_and_refused_by_the_scan(
     reference = f"extends: {targets['cache']}\n"
     b, c = _trees(tmp_path, _reader_files(reference), {})
     units = universe.enumerate_units(b)
-    # The hazard is real: the program engine follows the absolute path, the
-    # entries carry the in-tree module's id, and the origin check accepts them.
-    results = universe.run_tree(tools, b, units)
-    assert results["programs/us/reader/fy-2026.yaml"].ok
-    assert DECOY_MARKER in _artifacts_text(results)
+    # The hazard is real: the program engine follows the absolute path and
+    # the entries carry the in-tree module's id, so the origin check accepts
+    # them; the engine-closure cross-check (review round 6) catches them.
+    with pytest.raises(
+        universe.UniverseError,
+        match="outside the import closure the lane computed: us/policies/shared.yaml",
+    ):
+        universe.run_tree(tools, b, units)
     # The scan refuses the tree before any tool runs.
     assert any(
         "us/statutes/1/reader.yaml: declares an extends key" == p
@@ -2363,9 +2366,10 @@ def test_r3_1_an_escaped_extends_key_is_decoded_and_refused(tools, tmp_path):
     reference = f'"\\u0065xtends": {targets["cache"]}\n'
     b, _c = _trees(tmp_path, _reader_files(reference), {})
     units = universe.enumerate_units(b)
-    # The program engine decodes the key and reads the outside file.
-    results = universe.run_tree(tools, b, units)
-    assert DECOY_MARKER in _artifacts_text(results)
+    # The program engine decodes the key and reads the outside file; the
+    # engine-closure cross-check catches its entries.
+    with pytest.raises(universe.UniverseError, match="outside the import closure"):
+        universe.run_tree(tools, b, units)
     assert "us/statutes/1/reader.yaml: declares an extends key" in (
         universe.reference_issues(b, units)
     )
@@ -2927,9 +2931,21 @@ X_C_TEST = """\
 BROKEN_IMPORT = """\
 format: rulespec/v1
 module:
-  summary: Imports a module that does not exist.
-imports:
-  - us:statutes/9/{missing}
+  summary: Retired metadata the validation engine refuses ({missing}).
+  source_verification:
+    values: {{}}
+rules: []
+"""
+
+
+PLURAL_CITATIONS = """\
+format: rulespec/v1
+module:
+  summary: Retired plural citations the validation engine refuses.
+  source_verification:
+    corpus_citation_paths:
+      - us/statute/1/a
+      - us/statute/1/b
 rules: []
 """
 
@@ -2946,6 +2962,10 @@ def _option_c_files(*, broken_dependency: bool, test_value: str = "1") -> dict:
     )
     if broken_dependency:
         files["us/statutes/9/xbroken.yaml"] = BROKEN_IMPORT.format(missing="nowhere")
+    # Modules that exist (so every import resolves) but that the validation
+    # engine refuses: the composed compile fails with their names.
+    files["us/statutes/9/bad_b.yaml"] = BROKEN_IMPORT.format(missing="bad_b")
+    files["us/statutes/9/bad_c.yaml"] = PLURAL_CITATIONS
     return files
 
 
@@ -2987,9 +3007,9 @@ def test_option_c_different_composed_compile_diagnostics_refuse(
 ):
     # The primary's own broken import names another missing module on C.
     broken_b = RATE.format(value="0.25").replace(
-        "rules:", "imports:\n  - us:statutes/9/missing_b\nrules:"
+        "rules:", "imports:\n  - us:statutes/9/bad_b\nrules:"
     )
-    broken_c = broken_b.replace("missing_b", "missing_c")
+    broken_c = broken_b.replace("bad_b", "bad_c")
     files = _option_c_files(broken_dependency=False)
     files[PRIMARY] = broken_b
     b, c = _trees(tmp_path, files, {PRIMARY: broken_c})
@@ -3011,7 +3031,7 @@ def test_option_c_first_compile_on_c_needs_every_case_to_pass(
     tools, real_engine, tmp_path, value, refused
 ):
     broken = RATE.format(value="0.25").replace(
-        "rules:", "imports:\n  - us:statutes/9/missing_b\nrules:"
+        "rules:", "imports:\n  - us:statutes/9/bad_b\nrules:"
     )
     files = _option_c_files(broken_dependency=False, test_value=value)
     files[PRIMARY] = broken
@@ -3033,7 +3053,7 @@ def test_option_c_first_compile_on_c_needs_every_case_to_pass(
 
 def test_option_c_compiles_on_b_and_fails_on_c_refuses(tools, real_engine, tmp_path):
     broken = RATE.format(value="0.25").replace(
-        "rules:", "imports:\n  - us:statutes/9/missing_c\nrules:"
+        "rules:", "imports:\n  - us:statutes/9/bad_c\nrules:"
     )
     files = _option_c_files(broken_dependency=False)
     b, c = _trees(tmp_path, files, {PRIMARY: broken})
@@ -3327,23 +3347,27 @@ def test_r5_a_partial_resolver_owner_set_is_completed_by_the_composer(
     assert set(_unit(report, "us/statutes/9/x.yaml")["tests"]) == set(owners)
 
 
-def test_r5_served_modules_reads_the_composed_imports():
+def test_r5_served_modules_reads_the_engine_closure():
     units = universe.Units(
         modules=("us/statutes/9/x.yaml", "us-tn/statutes/1/tn.yaml"),
         programs=("programs/a.yaml", "programs/b.yaml", "programs/c.yaml"),
     )
     results = {
-        # The composer's own corpus key for a producer it found itself.
         "programs/a.yaml": universe.UnitResult(
-            True, None, "a" * 64, composed_imports=frozenset({"us:us/statutes/9/x"})
+            True, None, "a" * 64, loaded_modules=frozenset({"us/statutes/9/x.yaml"})
         ),
         "programs/b.yaml": universe.UnitResult(
             False,
             "compile: x",
             None,
-            composed_imports=frozenset({"us-tn:statutes/1/tn", "us:statutes/9/x"}),
+            loaded_modules=frozenset(
+                {"us-tn/statutes/1/tn.yaml", "us/statutes/9/x.yaml"}
+            ),
         ),
-        "programs/c.yaml": universe.UnitResult(False, "compose: x", None),
+        # Composed, but its closure could not be established.
+        "programs/c.yaml": universe.UnitResult(
+            False, "compile: x", None, composed_imports=frozenset({"us:a/b"})
+        ),
     }
     served, unknown = universe.served_modules(results, units, "us")
     assert served == {
@@ -3388,3 +3412,127 @@ def test_r5_a_program_the_composer_cannot_compose_leaves_owners_unknown(
         for r in report["refusals"]
     ), report["refusals"]
     assert report["unowned_composition_modules"] == []
+
+
+# --- Review round 6: owners from the engine's load closure ---------------------------
+
+Y_EMPTY = """\
+format: rulespec/v1
+module:
+  kind: composition
+  summary: An empty composition module.
+rules: []
+"""
+XP_IMPORTING_Y = """\
+format: rulespec/v1
+module:
+  summary: XP, importing Y.
+imports:
+  - us:statutes/9/y
+rules:
+  - name: p
+    kind: parameter
+    dtype: Rate
+    versions:
+      - effective_from: '2020-01-01'
+        formula: '1'
+"""
+Y_TEST = """\
+- name: y_case
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input: {}
+  output: {}
+"""
+
+
+def test_r6_an_owner_only_the_engine_closure_shows_counts(tools, real_engine, tmp_path):
+    # The reviewer's input: the implicit-scope program composes X, X imports
+    # XP, XP imports Y on B only. The composer's imports stop at XP; the
+    # engine loads Y on B. So the program owns Y on B only, which refuses.
+    xp = "us/statutes/9/xp.yaml"
+    files = _base_files(
+        **{
+            xp: XP_IMPORTING_Y,
+            "us/statutes/9/x.yaml": X_IMPLICIT,
+            "us/statutes/9/y.yaml": Y_EMPTY,
+            "us/statutes/9/y.test.yaml": Y_TEST,
+            "programs/us/x-implicit/fy-2026.yaml": X_IMPLICIT_PROGRAM,
+        }
+    )
+    b, c = _trees(tmp_path, files, {xp: X_PARAMETER})
+    units = universe.enumerate_units(b)
+    base = universe.run_tree(tools, b, units)
+    program = base["programs/us/x-implicit/fy-2026.yaml"]
+    assert not any("statutes/9/y" in item for item in program.composed_imports)
+    assert "us/statutes/9/y.yaml" in program.loaded_modules
+    candidate = universe.run_tree(tools, c, units)
+    assert "us/statutes/9/y.yaml" not in (
+        candidate["programs/us/x-implicit/fy-2026.yaml"].loaded_modules
+    )
+    report = universe.compare_trees(
+        base, candidate, units, primary=PRIMARY, declared={}
+    )
+    report = universe.check_companion_tests(
+        real_engine.root, b, c, report, composer=tools.composer
+    )
+    assert (
+        "us/statutes/9/y.yaml: has an owning ProgramSpec on one tree only"
+        in (report["refusals"])
+    ), report["refusals"]
+    assert report["unowned_composition_modules"] == []
+
+
+@pytest.mark.parametrize(
+    "target,expected",
+    [
+        ("us:statutes/1/rate", "us/statutes/1/rate.yaml"),
+        ("us:us/statutes/1/rate", "us/statutes/1/rate.yaml"),
+        ("us-tn:statutes/1/tn", "us-tn/statutes/1/tn.yaml"),
+        ("us:statutes/1/rate#demo_rate", "us/statutes/1/rate.yaml"),
+    ],
+)
+def test_r6_engine_closure_resolves_both_key_forms(tmp_path, target, expected):
+    b, _c = _trees(tmp_path, _base_files(), {})
+    closure = universe.engine_closure(b, [target])
+    assert expected in closure
+    if expected == "us-tn/statutes/1/tn.yaml":
+        # tn imports amount, amount imports rate: the closure follows them.
+        assert {"us/statutes/1/amount.yaml", "us/statutes/1/rate.yaml"} <= closure
+
+
+@pytest.mark.parametrize(
+    "target,message",
+    [
+        ("us:statutes/9/nowhere", "resolves to no file"),
+        ("statutes/1/rate", "not a canonical reference"),
+        ("us:programs/us-tn/demo/fy-2026", "not a module"),
+    ],
+)
+def test_r6_an_unresolvable_import_refuses(tmp_path, target, message):
+    b, _c = _trees(tmp_path, _base_files(), {})
+    with pytest.raises(universe.UniverseError, match=message):
+        universe.engine_closure(b, [target])
+
+
+def test_r6_an_unresolvable_import_in_a_program_leaves_owners_unknown(
+    tools, real_engine, tmp_path
+):
+    files = _d1_files("us:statutes/9/xp#p", "1", owners=("two",))
+    files["programs/us/broken/fy-2026.yaml"] = OWNER_PROGRAM.format(
+        name="broken", extra=""
+    ).replace("statutes/9/s", "statutes/9/nowhere")
+    b, c = _trees(tmp_path, files, {PRIMARY: RATE.format(value="0.25") + "# c\n"})
+    units = universe.enumerate_units(b)
+    base = universe.run_tree(tools, b, units)
+    assert base["programs/us/broken/fy-2026.yaml"].loaded_modules is None
+    report = _validate(tools, b, c, set())
+    report = universe.check_companion_tests(
+        real_engine.root, b, c, report, composer=tools.composer
+    )
+    assert any(
+        "the composer did not compose programs/us/broken/fy-2026.yaml" in r
+        for r in report["refusals"]
+    ), report["refusals"]

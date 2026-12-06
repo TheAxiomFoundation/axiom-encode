@@ -303,10 +303,16 @@ target is the primary.
   (`accepted_composed_compile_failures`).
 
   **Owner decision 2026-12-05 (D1).** The lane finds a composition
-  module's owning ProgramSpecs on both trees. Ownership comes from the
-  pinned composer: a program owns a module when its composed program (the
-  composer's dependency closure, written during the compile of every
-  program) imports it. The pipeline's resolver can add owners but never
+  module's owning ProgramSpecs on both trees. A program owns a module when
+  the program engine loads the module for that program's composed program:
+  the closure of the composed program's imports, followed recursively
+  through the tree's module files with the engine's own resolution (both
+  key forms, the engine's root order). The composer's imports alone are not
+  enough: it indexes modules under its corpus keys and can stop short of
+  what the engine loads (review round 6). An import that resolves to no
+  file, or to a file that is not a module, makes that program's closure
+  unknown, which refuses. After each program compile, every compiled
+  entry's origin module must be in that closure, or the lane refuses. The pipeline's resolver can add owners but never
   remove one; an owner only the composer shows is added and tested. Any
   ProgramSpec or module the resolver's loader cannot read refuses, and so
   does a program the composer did not compose: a read failure or a missing
@@ -315,8 +321,8 @@ target is the primary.
   the rules above (an accepted identical composed-compile failure is listed
   per owner; a first compile on C needs every case to pass under that
   owner). The owners used are listed in the report and the receipt
-  (`composition_owners`). A module that the composer imports into no
-  program and the resolver gives no owner, on either tree, is accepted and
+  (`composition_owners`). A module that no program loads and the resolver
+  gives no owner, on either tree, is accepted and
   listed (`unowned_composition_modules`); an owner on one tree only, or
   different owners on the two trees, refuses.
 

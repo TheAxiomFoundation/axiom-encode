@@ -448,6 +448,10 @@ class UnitResult:
     # dependency closure), when the composer succeeded; ``None`` otherwise.
     # The source of truth for which programs serve a module.
     composed_imports: frozenset[str] | None = field(default=None, compare=False)
+    # The module files the program engine loads for that composed program:
+    # the closure of its imports, resolved as the engine resolves them
+    # (``engine_closure``); ``None`` when it cannot be established.
+    loaded_modules: frozenset[str] | None = field(default=None, compare=False)
 
 
 def _clean_env(**extra: str) -> dict[str, str]:
@@ -564,6 +568,10 @@ def compile_program(tools: Tools, tree: Path, spec: str, work: Path) -> UnitResu
     if result.returncode != 0:
         return _failure("compose: ", result.stderr + result.stdout, tree, work)
     imports = _composed_imports(composed)
+    try:
+        loaded = engine_closure(tree, imports)
+    except UniverseError:
+        loaded = None
     output = work / "artifact.json"
     result = _run(
         [
@@ -585,8 +593,24 @@ def compile_program(tools: Tools, tree: Path, spec: str, work: Path) -> UnitResu
             None,
             error_sha256=failure.error_sha256,
             composed_imports=imports,
+            loaded_modules=loaded,
         )
     digest, data = _read_artifact(output)
+    if loaded is not None:
+        # Cross-check with the engine's own evidence: every compiled entry's
+        # origin module must be in the closure the lane computed.
+        origins = {
+            "{0}/{2}.yaml".format(*str(item.get("id")).partition("#")[0].partition(":"))
+            for kind in _ENTRY_KINDS
+            for item in data.get("program", {}).get(kind) or []
+            if isinstance(item, dict) and item.get("id") is not None
+        }
+        missing = sorted(origins - loaded)
+        if missing:
+            raise UniverseError(
+                f"{spec}: the engine compiled entries of modules outside the "
+                f"import closure the lane computed: {', '.join(missing[:10])}"
+            )
     return UnitResult(
         True,
         None,
@@ -594,7 +618,94 @@ def compile_program(tools: Tools, tree: Path, spec: str, work: Path) -> UnitResu
         data,
         composition_rules=_composed_rule_names(composed),
         composed_imports=imports,
+        loaded_modules=loaded,
     )
+
+
+_IMPORTS_CACHE: dict[tuple[str, int, int], object] = {}
+
+
+def _module_imports(path: Path) -> object:
+    """A module file's decoded top-level ``imports`` (cached by identity)."""
+    import yaml
+
+    status = path.stat()
+    key = (str(path), status.st_mtime_ns, status.st_size)
+    if key not in _IMPORTS_CACHE:
+        payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+        _IMPORTS_CACHE[key] = (
+            payload.get("imports") if isinstance(payload, dict) else None
+        )
+    return _IMPORTS_CACHE[key]
+
+
+def engine_closure(tree: Path, roots: Iterable[str]) -> frozenset[str]:
+    """The module files the program engine loads for these imports, or refuse.
+
+    The engine (``rulespec.rs`` ``load_rulespec_document_inner``) loads every
+    import of every loaded module, recursively; a canonical
+    ``<prefix>:<path>`` resolves to the first existing file among, in the
+    engine's order (``candidate_rule_repo_roots`` with the tree as the only
+    repository root): ``<tree>/<path>.yaml`` when the tree is named
+    ``rulespec-<prefix>`` (otherwise ``<tree>/rulespec-<prefix>/...``), then
+    ``<tree>/<prefix>/<path>.yaml``. The composer's own imports can stop
+    short of this closure (it indexes modules under its corpus keys), so the
+    closure is computed here from the module files. An import that resolves
+    to no file, to a file that is not a module unit of the tree, or that is
+    not a canonical reference refuses.
+    """
+    tree = Path(tree)
+
+    def is_module(path: str) -> bool:
+        # The rule of ``enumerate_units`` (symlinks and other suffixes were
+        # refused when the units were enumerated).
+        parts = path.split("/")
+        return (
+            len(parts) > 1
+            and _is_jurisdiction(parts[0])
+            and path.endswith(".yaml")
+            and not path.endswith(".test.yaml")
+        )
+
+    def resolve(target: str) -> str:
+        reference = target.partition("#")[0].strip()
+        prefix, colon, relative = reference.partition(":")
+        relative = relative.strip().strip("/")
+        if not colon or not _is_jurisdiction(prefix) or not relative:
+            raise UniverseError(f"import {target!r} is not a canonical reference")
+        if not relative.endswith((".yaml", ".yml")):
+            relative += ".yaml"
+        legacy = (
+            Path(relative)
+            if tree.name == f"rulespec-{prefix}"
+            else Path(f"rulespec-{prefix}") / relative
+        )
+        for candidate in (legacy, Path(prefix) / relative):
+            if (tree / candidate).is_file():
+                path = candidate.as_posix()
+                if not is_module(path):
+                    raise UniverseError(
+                        f"import {target!r} loads {path}, which is not a module"
+                    )
+                return path
+        raise UniverseError(f"import {target!r} resolves to no file of the tree")
+
+    loaded: set[str] = set()
+    pending = [resolve(item) for item in roots]
+    while pending:
+        path = pending.pop()
+        if path in loaded:
+            continue
+        loaded.add(path)
+        imports = _module_imports(tree / path)
+        if imports is None:
+            continue
+        if not isinstance(imports, list) or not all(
+            isinstance(item, str) for item in imports
+        ):
+            raise UniverseError(f"{path}: imports are malformed")
+        pending.extend(resolve(item) for item in imports)
+    return frozenset(loaded)
 
 
 def _composed_imports(composed: Path) -> frozenset[str]:
@@ -613,31 +724,25 @@ def _composed_imports(composed: Path) -> frozenset[str]:
 def served_modules(
     results: Mapping[str, "UnitResult"], units: "Units", country: str
 ) -> tuple[dict[str, list[str]], list[str]]:
-    """({module: programs whose composed program imports it}, unknown programs).
+    """({module: programs that load it}, programs with an unknown closure).
 
-    From the pinned composer's own output, not from a resolver: a program
-    serves a module when its composed ``imports`` name the module's target
-    (``<jurisdiction>:<path>``, or the composer's corpus key
-    ``<country>:<jurisdiction>/<path>`` for producers it found itself). A
-    program whose composer run failed has unknown imports and is listed.
+    A program serves every module the program engine loads for its composed
+    program (``UnitResult.loaded_modules``, the closure of the composer's
+    imports resolved as the engine resolves them), not only the modules the
+    composer's own ``imports`` name (review round 6). A program whose
+    composer run failed, or whose closure could not be established, is
+    listed as unknown. ``country`` is kept for callers; the closure already
+    holds tree paths.
     """
-    modules = set(units.modules)
     served: dict[str, list[str]] = {}
     unknown = []
     for program in units.programs:
-        imports = results[program].composed_imports
-        if imports is None:
+        loaded = results[program].loaded_modules
+        if loaded is None:
             unknown.append(program)
             continue
-        for target in imports:
-            prefix, _, relative = target.partition(":")
-            for candidate in (
-                f"{prefix}/{relative}.yaml",
-                f"{relative}.yaml" if prefix == country else None,
-            ):
-                if candidate in modules:
-                    served.setdefault(candidate, []).append(program)
-                    break
+        for module in loaded:
+            served.setdefault(module, []).append(program)
     return {key: sorted(value) for key, value in sorted(served.items())}, unknown
 
 
@@ -1921,7 +2026,8 @@ def check_companion_tests(
                 owner_inputs_ok = False
                 report["refusals"].append(
                     f"{label} tree: the composer did not compose "
-                    f"{', '.join(served[label]['unknown_programs'])}, so the "
+                    f"{', '.join(served[label]['unknown_programs'])} (or the "
+                    "lane could not resolve its engine load closure), so the "
                     "owners of composition modules are unknown"
                 )
     for unit in work:
