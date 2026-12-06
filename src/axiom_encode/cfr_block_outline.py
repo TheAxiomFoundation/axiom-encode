@@ -15,18 +15,22 @@ What the stored format does not guarantee, the walk treats as uncertain:
   table row (``(1) Apples | permitted``), or a list item inside an open
   quotation;
 * a run-in candidate may be quoted text or one of several candidates;
-* printed text can repeat a designation or omit a first child.
+* printed text can repeat a designation (or misprint the next one), omit a
+  first child, or omit an intermediate paragraph.
 
 The walk assigns every designation a level by the CFR cycle ``(a)`` / ``(1)``
-/ ``(i)`` / ``(A)`` / italic ``(1)`` / italic ``(i)`` and enumerates every
-complete reading of the section that needs the fewest printed defects,
-branching wherever a token fits more than one level, a run-in may or may not
-be a paragraph, or an uncertain block may be text.  A paragraph is returned
-only when every reading places it at the same span, no reading marks it or the
-designation that ends it uncertain, no inline designation could end it, and no
-unlabeled text after its last subparagraph could belong to an ancestor.
-Trailing section notes are outside every paragraph.  Every other case is a
-refusal with a reason; exceeding a bound is a refusal too.
+/ ``(i)`` / ``(A)`` / italic ``(1)`` / italic ``(i)`` and builds a layered
+graph of every complete reading of the section, whatever its number of
+printed defects, branching wherever a token fits more than one level, a
+run-in may or may not be a paragraph, or an uncertain block may be text.
+Equal stacks of open paragraphs share one node, so independent ambiguities
+do not multiply.  A paragraph is returned only when every reading places it
+at the same span, no reading marks it or the designation that ends it
+uncertain, no inline designation could end it, and no unlabeled text,
+quotation or untaken run-in leaves it unproven.  Trailing section notes are
+outside every paragraph, but a span that would end at them is refused.
+Every other case is a refusal with a reason; exceeding a bound is a refusal
+too.
 """
 
 from __future__ import annotations
