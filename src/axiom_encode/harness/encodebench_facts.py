@@ -65,9 +65,37 @@ BLOCKING_STAGE_ORDER = (
 UNLOCATED = "unlocated"
 ADVISORY_STAGES = ("reviewer", "record_review", "oracle")
 
-_QUEUE_INFRA_OUTCOMES = frozenset(
-    {"infra_error", "rate_limited", "timeout", "unknown", "incomplete_output"}
-)
+#: Every outcome the queue runner emits, classified as the runner itself
+#: does (its MODEL_OUTCOMES, NO_RESULT_OUTCOMES and NOTE_OUTCOMES):
+#: ``attempt`` an encoder attempt with a verdict (counted in rates);
+#: ``infra`` an attempt the runner repeats because the run, not the encoder,
+#: failed (left out of encoder rates);
+#: ``note`` a bookkeeping record with no encoder call (not a fact row).
+#: An outcome not listed here is refused, never guessed.
+QUEUE_OUTCOME_CLASSES: Mapping[str, str] = {
+    "clean_candidate": "attempt",
+    "deferred_module": "attempt",
+    "refused": "attempt",
+    "timeout": "attempt",
+    "unknown": "attempt",
+    "infra_error": "infra",
+    "rate_limited": "infra",
+    "interrupted": "infra",
+    "incomplete_output": "infra",
+    "already_cited_on_main": "note",
+    "review_retry_not_run": "note",
+}
+
+
+def queue_outcome_class(record: Mapping[str, Any]) -> str:
+    outcome = record.get("outcome")
+    if outcome not in QUEUE_OUTCOME_CLASSES:
+        raise ValueError(
+            f"Queue record {record.get('run_name')!r} / {record.get('citation')!r} "
+            f"has outcome {outcome!r}, which the fact table does not classify"
+        )
+    return QUEUE_OUTCOME_CLASSES[str(outcome)]
+
 
 TagLookup = Callable[[str, Mapping[str, Any]], UnitTags]
 
@@ -138,7 +166,13 @@ def queue_fact(record: Mapping[str, Any], tags: UnitTags) -> dict[str, Any]:
     """One fact row from one queue attempt record."""
     if record.get("schema") != QUEUE_ATTEMPT_SCHEMA:
         raise ValueError(f"Not a queue attempt record: {record.get('schema')!r}")
-    outcome = str(record.get("outcome") or UNKNOWN)
+    outcome_class = queue_outcome_class(record)
+    if outcome_class == "note":
+        raise ValueError(
+            f"Queue note {record.get('outcome')!r} is not an attempt; "
+            "read_queue_records leaves notes out"
+        )
+    outcome = str(record["outcome"])
     status = record.get("status")
     row: dict[str, Any] = {
         "schema": FACT_SCHEMA,
@@ -178,14 +212,21 @@ def queue_fact(record: Mapping[str, Any], tags: UnitTags) -> dict[str, Any]:
         else:
             failed_stages.add(stage)
     row["failed_keys"] = keys
-    if outcome in _QUEUE_INFRA_OUTCOMES or record.get("infra_kind"):
+    row["outcome_class"] = outcome_class
+    if outcome_class == "infra" or record.get("infra_kind"):
         row["stage_infra"] = "fail"
         row["gate_pass"] = False
         for name in BLOCKING_STAGE_ORDER[1:]:
             row[f"stage_{name}"] = "not_reached"
     else:
         row["stage_infra"] = "pass"
-        if status == "source_unbound":
+        if outcome == "timeout":
+            # The runner counts a timeout against the attempt budget: an
+            # encoder failure with no validated artifact.
+            row["stage_generation"] = "fail"
+            for name in BLOCKING_STAGE_ORDER[2:]:
+                row[f"stage_{name}"] = "not_reached"
+        elif status == "source_unbound":
             row["stage_source_bound"] = "fail"
         else:
             validation_ran = status in {"standalone_validated", "standalone_failed"}
@@ -382,11 +423,15 @@ def load_admitted_eval_suites(
     return admitted
 
 
-def read_queue_records(paths: Iterable[Path]) -> list[dict[str, Any]]:
+def read_queue_records(
+    paths: Iterable[Path], *, notes: list[dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
     """All attempt records of the given ``results.jsonl`` files.
 
     A record repeated across inputs (same run, unit and attempt) is refused:
-    it would count one attempt twice.
+    it would count one attempt twice. Bookkeeping notes (no encoder call) are
+    left out and appended to ``notes`` when given. An unclassified outcome is
+    refused.
     """
     records: list[dict[str, Any]] = []
     seen: set[tuple[Any, Any, Any]] = set()
@@ -398,6 +443,10 @@ def read_queue_records(paths: Iterable[Path]) -> list[dict[str, Any]]:
                     continue
                 record = json.loads(line)
                 if record.get("schema") == QUEUE_ATTEMPT_SCHEMA:
+                    if queue_outcome_class(record) == "note":
+                        if notes is not None:
+                            notes.append(record)
+                        continue
                     key = (
                         record.get("run_name"),
                         record.get("citation"),

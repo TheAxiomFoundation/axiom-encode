@@ -59,9 +59,18 @@ from tests.test_eval_board import (
     _execution_identity,
     _metrics,
     _payload,
-    _result,
     _write_payload,
 )
+
+CODEX_CLI = {"codex_cli_version": "0.99.0", "codex_cli_sha256": "c1" * 32}
+
+
+def _result(*args, **kwargs):
+    """A board-test result row that records its Codex CLI binary."""
+    row = board_tests._result(*args, **kwargs)
+    row.update(CODEX_CLI)
+    return row
+
 
 REPO = Path(__file__).resolve().parents[1]
 REGISTRY = REPO / "src" / "axiom_encode" / "data" / "check_registry.json"
@@ -1101,6 +1110,8 @@ def _scored_arm(tmp_path, name, ok, *, encoder_commit, body_digest):
     execution = _execution_identity(encoder_commit=encoder_commit)
     execution["admission_score"] = {"enabled": True, "axiom_compose": None}
     rows = board_tests._admission_comparison_rows("terra", identity)
+    for row in rows:
+        row.update(CODEX_CLI)
     if not ok:
         for row in rows:
             row["metrics"] = _metrics(ungrounded=1, covered=9)
@@ -1272,3 +1283,114 @@ def test_r6_one_runner_defaults_to_its_latest_attempt_and_refuses_two_verdicts()
     assert [r["record_review"] for r in rows] == ["not_reviewed", "failed"]
     with pytest.raises(ValueError, match="same row"):
         join_record_review(rows, [verdict, dict(verdict, attempt=2)])
+
+
+# -- review round 7 (Codex) regressions ----------------------------------------
+
+
+def _with_manifest_digest(digest):
+    """Re-bind a payload to another suite manifest (e.g. extra allow_context)."""
+
+    def mutate(payload):
+        from axiom_encode import cli
+
+        payload["evidence"]["manifest"]["content_sha256"] = digest
+        for row in payload["results"]:
+            row["admission"]["suite"]["manifest_content_sha256"] = digest
+        board_tests._rebind_payload_results(payload)
+        evidence = dict(payload["evidence"])
+        evidence.pop("sha256", None)
+        payload["evidence"]["sha256"] = cli._eval_suite_json_sha256(evidence)
+
+    return mutate
+
+
+def test_r7_p1_different_manifest_context_is_refused(tmp_path):
+    cases = _cases(6)
+    base = _arm(tmp_path, "a.json", [False] * 6, encoder_commit="1" * 40, cases=cases)
+    treat = _arm(
+        tmp_path,
+        "b.json",
+        [True] * 6,
+        encoder_commit="9" * 40,
+        cases=cases,
+        mutate=_with_manifest_digest("78" * 32),
+    )
+    with pytest.raises(EncoderTrackError, match="manifest bytes"):
+        fold_encoder_track([base], [treat])
+
+
+def test_r7_p1_runner_binary_must_be_recorded_and_equal(tmp_path, monkeypatch):
+    base = _arm(tmp_path, "a.json", [False] * 3, encoder_commit="1" * 40)
+    treat = _arm(tmp_path, "b.json", [True] * 3, encoder_commit="9" * 40)
+    data = fold_encoder_track([base], [treat]).to_json()
+    assert any("not by evidence" in item for item in data["unverified_inputs"])
+
+    def other_cli(payload):
+        for row in payload["results"]:
+            row["codex_cli_sha256"] = "c2" * 32
+        board_tests._rebind_payload_results(payload)
+
+    treat2 = _arm(
+        tmp_path, "c.json", [True] * 3, encoder_commit="9" * 40, mutate=other_cli
+    )
+    with pytest.raises(EncoderTrackError, match="different CLI binaries"):
+        fold_encoder_track([base], [treat2])
+
+    def no_cli(payload):
+        for row in payload["results"]:
+            row.pop("codex_cli_sha256")
+        board_tests._rebind_payload_results(payload)
+
+    treat3 = _arm(
+        tmp_path, "d.json", [True] * 3, encoder_commit="9" * 40, mutate=no_cli
+    )
+    with pytest.raises(EncoderTrackError, match="not recorded"):
+        fold_encoder_track([base], [treat3])
+    data = fold_encoder_track(
+        [base], [treat3], allow_unrecorded_runner_binary=True
+    ).to_json()
+    assert any("CLI binary of runner 'terra'" in i for i in data["unverified_inputs"])
+
+
+@pytest.mark.parametrize("note", ["already_cited_on_main", "review_retry_not_run"])
+def test_r7_p2_queue_notes_are_not_attempts(tmp_path, note):
+    from axiom_encode.harness.encodebench_facts import read_queue_records
+
+    queue = tmp_path / "results.jsonl"
+    clean = _queue_record(outcome="clean_candidate", status="standalone_validated")
+    note_record = _queue_record(outcome=note, attempt=0, status=None)
+    queue.write_text(json.dumps(clean) + "\n" + json.dumps(note_record) + "\n")
+    notes = []
+    records = read_queue_records([queue], notes=notes)
+    assert [r["outcome"] for r in records] == ["clean_candidate"]
+    assert [n["outcome"] for n in notes] == [note]
+    rows = [queue_fact(r, _tags(r)) for r in records]
+    cells = slice_rates(rows, (), "gate_pass", min_n=1)
+    assert (cells[0].successes, cells[0].n) == (1, 1)
+    with pytest.raises(ValueError, match="not an attempt"):
+        queue_fact(note_record, _tags(note_record))
+
+
+def test_r7_p2_interrupted_is_infra_and_unknown_outcomes_are_refused(tmp_path):
+    from axiom_encode.harness.encodebench_facts import (
+        QUEUE_OUTCOME_CLASSES,
+        read_queue_records,
+    )
+
+    interrupted = _queue_record(outcome="interrupted", status=None, infra_kind=None)
+    row = queue_fact(interrupted, _tags(interrupted))
+    assert row["stage_infra"] == "fail" and row["outcome_class"] == "infra"
+    assert slice_rates([row], (), "gate_pass", min_n=1) == []
+    timeout = _queue_record(outcome="timeout", status=None)
+    row = queue_fact(timeout, _tags(timeout))
+    assert row["outcome_class"] == "attempt"
+    assert row["first_failed_stage"] == "generation"
+    assert set(QUEUE_OUTCOME_CLASSES.values()) == {"attempt", "infra", "note"}
+    odd = _queue_record(outcome="something_new")
+    with pytest.raises(ValueError, match="does not classify"):
+        queue_fact(odd, _tags(odd))
+    queue = tmp_path / "results.jsonl"
+    queue.write_text(json.dumps(odd) + "\n")
+    with pytest.raises(ValueError, match="does not classify"):
+        read_queue_records([queue])

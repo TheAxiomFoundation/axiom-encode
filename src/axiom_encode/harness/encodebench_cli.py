@@ -109,7 +109,8 @@ def _tagger(
 
 
 def cmd_facts(args: argparse.Namespace) -> int:
-    records = read_queue_records(args.queue_results or [])
+    notes: list[dict[str, Any]] = []
+    records = read_queue_records(args.queue_results or [], notes=notes)
     payloads = load_admitted_eval_suites(
         args.eval_suite or [], allow_partial=args.allow_partial
     )
@@ -136,6 +137,7 @@ def cmd_facts(args: argparse.Namespace) -> int:
         json.dumps(
             {
                 "rows": len(rows),
+                "queue_notes_left_out": len(notes),
                 "texts_found": len(texts),
                 "texts_wanted": len(wanted),
                 "record_review_joined": joined,
@@ -208,6 +210,7 @@ def cmd_encoder_track(args: argparse.Namespace) -> int:
         args.treatment,
         allow_partial=args.allow_partial,
         runner=args.runner,
+        allow_unrecorded_runner_binary=args.allow_unrecorded_runner_binary,
     )
     if args.json_out:
         Path(args.json_out).write_text(
@@ -273,6 +276,11 @@ def build_parser() -> argparse.ArgumentParser:
     track.add_argument("--allow-partial", action="store_true")
     track.add_argument(
         "--runner", help="runner to compare when the suite declares several"
+    )
+    track.add_argument(
+        "--allow-unrecorded-runner-binary",
+        action="store_true",
+        help="fold although a local CLI binary is not recorded (listed as unverified)",
     )
     track.add_argument("--json-out", type=Path)
     track.add_argument("--markdown-out", type=Path)

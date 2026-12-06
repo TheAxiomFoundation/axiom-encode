@@ -115,6 +115,25 @@ two runs resolved it to the same unit. Admission bindings (source, frozen
 context, engine, corpus, RuleSpec, options) must agree across every input of
 both arms; only their encoder part may differ.
 
+**What reaches generation, and how the fold proves it is equal in both
+arms** (from the producer: `evals.py`, `cli.py` eval-suite):
+
+| Generation input | Evidence compared |
+|---|---|
+| Source text of each case | corpus release identity + complete case identities |
+| Suite-level `allow_context`, `mode`, `rulespec_dependency_roots`, per-case options (`allow_context`, `mode`, `oracle`, `policyengine_rule_hint`, `require_complete_source_unit`, `source_file`, `metadata_file`) | suite manifest bytes digest (`evidence.manifest.content_sha256`): must be equal |
+| RuleSpec roots, toolchain, waivers, PolicyEngine runtime, rules engine | normalized execution identity minus `axiom_encode` |
+| Runner backend and model | runner identities |
+| Runner timeouts, retry policy, case budget, reviewer switch, admission options | normalized execution identity |
+| Codex CLI binary | `codex_cli_version` / `codex_cli_sha256` on every generating row: one value per runner across all inputs |
+| Claude CLI binary | not recorded by the producer: refused unless `--allow-unrecorded-runner-binary`, then listed as unverified |
+| Admission bindings (source, frozen context, engine, corpus, RuleSpec, options) | merged across all inputs; only the `encoder` part may differ |
+| Context files the encoder builds, the prompt | encoder code: the variable under test |
+| Runner configuration and login (Codex home, Claude settings) | not recorded: always listed as an unverified input; the local A/B procedure holds them fixed |
+
+An input the fold cannot compare is a refusal, except the two listed as
+unverified, which the output names.
+
 Statistics are per unit, and every unit weighs the same. Rep `i` of A pairs
 with rep `i` of B.
 
@@ -142,9 +161,17 @@ with rep `i` of B.
   counts, are descriptive only.
 
 The fact table uses the same rule: an eval-suite timeout or no-artifact
-result fails the `generation` stage and counts in the gate-pass rate. Only
-the queue's own infra outcomes (infra error, rate limit, interrupted,
-unknown) are left out as infra.
+result fails the `generation` stage and counts in the gate-pass rate.
+
+Queue outcomes are classified as the queue runner classifies them; an
+outcome not in this list is refused:
+
+| Outcome | Class | In rates |
+|---|---|---|
+| `clean_candidate`, `deferred_module`, `refused` | attempt | yes |
+| `timeout`, `unknown` | attempt (the runner counts them against the attempt budget) | yes, as failures |
+| `infra_error`, `rate_limited`, `interrupted`, `incomplete_output` | infra (the runner repeats them) | no |
+| `already_cited_on_main`, `review_retry_not_run` | note (no encoder call) | not a fact row |
 
 Follow the local A/B process (design file first, three or more reps, paired
 arms started together, an accuracy audit of every pass that only one arm

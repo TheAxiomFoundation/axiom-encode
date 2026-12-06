@@ -34,6 +34,11 @@ units the interval is "not supported". The primary test is the unit sign
 test on per-unit pass fractions. Cell-level counts are descriptive only.
 Admission bindings (source, context, engine, corpus, RuleSpec, options) must
 agree across every input of both arms; only their encoder part may differ.
+The suite manifest bytes must be identical (they carry suite-level context,
+mode, dependency roots and per-case options, which case identities do not),
+and a runner must have run one recorded CLI binary in every input. A local
+CLI binary that is not recorded is a refusal unless
+``allow_unrecorded_runner_binary`` is set; it is then listed as unverified.
 """
 
 from __future__ import annotations
@@ -72,6 +77,10 @@ ENCODER_IDENTITY_KEY = "axiom_encode"
 #: Cells in which the encoder produced no scored artifact. They count as
 #: failures in the headline; the conditional analysis leaves their pairs out.
 ADMISSION_ENCODER_KEY = "encoder"
+#: Backends that run a local CLI binary. Codex rows record the binary's
+#: version and digest; a row of these backends without them cannot prove
+#: that both arms ran the same binary.
+LOCAL_BINARY_BACKENDS = frozenset({"codex", "claude"})
 #: Below this many units no interval is printed: "interval not supported".
 MIN_UNITS_FOR_INTERVAL = 5
 
@@ -90,6 +99,13 @@ class _ArmInput:
     run_key: str
     #: The complete persisted case identities, as eval-board compares them.
     case_identities: list[dict]
+    #: Digest of the suite manifest bytes: every manifest-level generation
+    #: input (allow_context, mode, dependency roots, per-case options).
+    manifest_sha256: str
+    #: runner -> recorded runner-binary identities of rows that generated.
+    runner_binaries: dict[str, set[tuple[str | None, str | None]]]
+    #: runners with a generating row whose binary identity is not recorded.
+    unrecorded_binaries: set[str]
     admission_scored: bool
     #: Admission identities per case with the encoder part removed: they must
     #: agree across every input of both arms.
@@ -122,6 +138,7 @@ class EncoderTrackResult:
     conditional_counts: PairedCounts
     no_artifact_cells: dict[str, int] = field(default_factory=dict)
     unpaired: list[str] = field(default_factory=list)
+    unverified_inputs: list[str] = field(default_factory=list)
     per_unit: list[dict[str, Any]] = field(default_factory=list)
 
     def to_json(self) -> dict[str, Any]:
@@ -198,6 +215,7 @@ class EncoderTrackResult:
                 **counts_json(self.conditional_counts),
             },
             "unpaired": self.unpaired,
+            "unverified_inputs": self.unverified_inputs,
             "per_unit": self.per_unit,
         }
 
@@ -228,7 +246,17 @@ def _arm_input(path: Path, *, allow_partial: bool) -> _ArmInput:
         for index, identity in identities.items()
     }
     artifact: dict[tuple[int, str], bool] = {}
+    binaries: dict[str, set[tuple[str | None, str | None]]] = {}
+    unrecorded: set[str] = set()
     for result in payload.get("results") or []:
+        if result.get("trace_sha256"):  # the runner generated on this row
+            runner_name = str(result.get("runner"))
+            if result.get("backend") == "codex" and result.get("codex_cli_sha256"):
+                binaries.setdefault(runner_name, set()).add(
+                    (result.get("codex_cli_version"), result.get("codex_cli_sha256"))
+                )
+            elif result.get("backend") in LOCAL_BINARY_BACKENDS:
+                unrecorded.add(runner_name)
         case = result.get("eval_case") or {}
         artifact[(case.get("index"), result.get("runner"))] = result_has_artifact(
             result
@@ -241,6 +269,9 @@ def _arm_input(path: Path, *, allow_partial: bool) -> _ArmInput:
         runners,
         run_key,
         _payload_case_identities(payload, str(resolved)),
+        str(payload["evidence"]["manifest"].get("content_sha256")),
+        binaries,
+        unrecorded,
         scored,
         stripped,
         artifact,
@@ -283,6 +314,13 @@ def _check_comparable(reference: _ArmInput, other: _ArmInput) -> None:
             f"do not match {reference.source}; an encoder comparison holds the "
             "model fixed"
         )
+    if reference.manifest_sha256 != other.manifest_sha256:
+        raise EncoderTrackError(
+            f"Not comparable: the suite manifest bytes of {other.source} differ "
+            f"from {reference.source}. Suite-level context, mode, dependency "
+            "roots and per-case options reach generation, and case identities "
+            "do not cover them; both arms must run the same manifest file"
+        )
     if reference.admission_scored != other.admission_scored:
         raise EncoderTrackError(
             f"Not comparable: admission scoring presence in {other.source} "
@@ -313,6 +351,7 @@ def fold_encoder_track(
     *,
     allow_partial: bool = False,
     runner: str | None = None,
+    allow_unrecorded_runner_binary: bool = False,
 ) -> EncoderTrackResult:
     """Pair two encoder arms of one suite run with one model."""
     base = [_arm_input(p, allow_partial=allow_partial) for p in baseline]
@@ -332,6 +371,25 @@ def fold_encoder_track(
     reference = base[0]
     for arm_input in [*base[1:], *treat]:
         _check_comparable(reference, arm_input)
+    binaries: dict[str, set[tuple[str | None, str | None]]] = {}
+    unrecorded: set[str] = set()
+    for arm_input in [*base, *treat]:
+        for name, values in arm_input.runner_binaries.items():
+            binaries.setdefault(name, set()).update(values)
+        unrecorded |= arm_input.unrecorded_binaries
+    for name, values in sorted(binaries.items()):
+        if len(values) > 1:
+            raise EncoderTrackError(
+                f"Not comparable: runner {name!r} ran different CLI binaries "
+                f"across the inputs ({sorted(values, key=str)})"
+            )
+    if unrecorded and not allow_unrecorded_runner_binary:
+        raise EncoderTrackError(
+            f"Not comparable: the CLI binary of runner(s) {sorted(unrecorded)} is "
+            "not recorded on a row that generated, so the arms cannot be shown "
+            "to share it. Pass allow_unrecorded_runner_binary to fold anyway; "
+            "the result then lists it as an unverified input"
+        )
     if base[0].encoder_identity == treat[0].encoder_identity:
         raise EncoderTrackError(
             "Both arms carry the same encoder identity; an encoder-version "
@@ -454,6 +512,14 @@ def fold_encoder_track(
         conditional_counts=as_counts(conditional),
         no_artifact_cells=dict(no_artifact),
         unpaired=unpaired,
+        unverified_inputs=[
+            *(
+                f"CLI binary of runner {name!r} (not recorded)"
+                for name in sorted(unrecorded)
+            ),
+            "runner configuration and login outside the recorded identity "
+            "(held fixed by the local A/B procedure, not by evidence)",
+        ],
         per_unit=[
             {
                 "unit": unit,
@@ -519,6 +585,8 @@ def render_encoder_track_markdown(result: EncoderTrackResult) -> str:
     )
     if result.unpaired:
         lines.append(f"Unpaired (not run in one arm): {len(result.unpaired)}")
+    for item in result.unverified_inputs:
+        lines.append(f"Unverified input: {item}")
     lines.append(
         "Truth source: validator acceptance (deterministic gate pass); it is "
         "evidence of correctness only on truth units."
