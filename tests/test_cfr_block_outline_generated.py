@@ -603,3 +603,20 @@ def test_invisible_chained_omission_is_a_known_limitation():
                 continue
             wrong += got != body[node.start : node.end].strip()
     assert wrong == 0
+
+
+# Seeds past the CI range that found wrong spans while round 5 was fixed: a
+# repeated designation that is a misprint of the next one, and a run-in
+# child whose first sibling is absent.
+ROUND_5_SEEDS = [
+    ("repeated", 460),
+    ("absent-first-and-repeats", 709),
+    ("absent-first-and-repeats", 830),
+    ("absent-first-and-repeats", 931),
+]
+
+
+@pytest.mark.parametrize(("name", "seed"), ROUND_5_SEEDS)
+def test_round_5_seeds_are_the_true_span_or_refused(name, seed):
+    strategy = next(s for s in STRATEGIES if s.name == name)
+    test_every_generated_path_is_the_true_span_or_refused(strategy, seed)

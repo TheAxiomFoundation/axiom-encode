@@ -1122,3 +1122,21 @@ def test_round_5_no_wording_proves_a_trailing_note(lead, note):
             _slice(body, path)
     assert _slice(body, "b/1") == "(1) One."
     assert _slice(body, "a") == "(a) First."
+
+
+@pytest.mark.parametrize("mark", ["?", "!"])
+def test_round_5_an_inline_designation_after_any_sentence_end_is_a_sibling(mark):
+    body = f"(a) First.\n\n(1) Is it one{mark} (2) Two.\n\n(b) Second."
+
+    with pytest.raises(CorpusSourceSliceError, match="end is not proven"):
+        _slice(body, "a/1")
+    assert _slice(body, "b") == "(b) Second."
+
+
+def test_round_5_an_inch_mark_does_not_close_a_quotation():
+    body = '(a) The notice reads: "Use a 5" pipe.\n\n(1) Then call."\n\n(b) Next.'
+
+    for path in ("a", "a/1"):
+        with pytest.raises(CorpusSourceSliceError):
+            _slice(body, path)
+    assert _slice(body, "b") == "(b) Next."
