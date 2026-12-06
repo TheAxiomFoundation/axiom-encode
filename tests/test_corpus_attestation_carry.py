@@ -1330,10 +1330,13 @@ def test_sha256_is_checked_before_the_format(tmp_path):
 def test_yml_files_and_imports_are_read(tmp_path):
     raw = _rulespec([UNIT_CITATION]) + b"imports:\n- us-az:policies/des/x/y#z\n"
     entry = _single_entry(tmp_path, raw, name="us/a.yml")
-    assert entry.problems == ()
     assert UNIT_CITATION in entry.cited_paths
-    # The import names no existing module, so validation looks nothing up.
-    assert entry.dependency_paths == ()
+    # The import names no module in this checkout. Validation with another
+    # checkout's dependency root could resolve it, so the entry is refused.
+    assert entry.problems == (
+        "applied file us/a.yml import 'us-az:policies/des/x/y#z' does not "
+        "resolve in the attested checkout",
+    )
 
 
 def test_bound_file_under_a_symlinked_directory_is_refused(tmp_path):
@@ -1724,6 +1727,13 @@ def test_import_lookups_equal_the_encoders(tmp_path, monkeypatch, root, imports)
         {"policies/b/stub.yaml": STUB, "policies/b/real.yaml": REAL},
     )
     expected = _encoder_lookups(content_root, content_root / "policies/a/m.yaml")
+    if "missing#" in imports or "regulations/" in imports:
+        (entry,) = iter_manifest_attestations(repo / ".axiom" / "encoding-manifests")
+        assert any(
+            "does not resolve in the attested checkout" in p for p in entry.problems
+        )
+        assert not expected, "validation makes no lookup without its dependency roots"
+        return
     results = []
     for cwd in (tmp_path, repo, content_root / "policies"):
         monkeypatch.chdir(cwd)
@@ -1734,7 +1744,7 @@ def test_import_lookups_equal_the_encoders(tmp_path, monkeypatch, root, imports)
     if "stub#" in imports:
         assert expected, "a stub import is a corpus lookup"
     else:
-        assert not expected, "a non-stub or missing module import is not"
+        assert not expected, "a non-stub module import is not"
 
 
 def test_a_stub_module_is_looked_up_by_its_own_path(tmp_path):
@@ -1836,3 +1846,12 @@ def test_an_import_the_encoder_refuses_as_unsafe_is_malformed(tmp_path):
     repo, _content_root = _import_repo(tmp_path, "rulespec-us/us", module, {})
     (entry,) = iter_manifest_attestations(repo / ".axiom" / "encoding-manifests")
     assert any("unsafe import" in item for item in entry.problems), entry.problems
+
+
+def test_an_import_that_resolves_only_in_another_checkout_does_not_carry(tmp_path):
+    # Review finding (2026-11-30): validation may resolve this import through
+    # --rulespec-dependency-root; the carry cannot see that root, so it refuses.
+    module = b"format: rulespec/v1\nimports:\n- policies/elsewhere/stub#a\nrules: []\n"
+    repo, _content_root = _import_repo(tmp_path, "rulespec-us/us", module, {})
+    (entry,) = iter_manifest_attestations(repo / ".axiom" / "encoding-manifests")
+    assert any("does not resolve" in item for item in entry.problems), entry.problems

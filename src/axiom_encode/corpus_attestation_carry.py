@@ -600,7 +600,10 @@ def encoder_import_corpus_lookups(
     (``_check_promoted_stub_file``). An import of a non-stub RuleSpec module is
     not a corpus lookup; that module's bytes are covered by the rule that a
     carrying pull request changes nothing but the corpus pin. Raises
-    ``ValueError`` for an import the encoder would refuse as unsafe.
+    ``ValueError`` for an import the encoder would refuse as unsafe and for an
+    import that does not resolve in the checkout (validation may resolve it in
+    another checkout's dependency root, whose corpus lookups this check cannot
+    see).
     """
 
     from axiom_encode.harness.dependency_stubs import (
@@ -632,7 +635,14 @@ def encoder_import_corpus_lookups(
             )
         except UnsafeRulespecContextPath as exc:
             raise ValueError(f"unsafe import {item!r}: {exc}") from exc
-        if target is None or not rulespec_file_has_stub_status(target):
+        if target is None:
+            # Validation may resolve it through a dependency root of another
+            # checkout (``--rulespec-dependency-root``), which this check does
+            # not see; refuse rather than skip its corpus lookups.
+            raise ValueError(
+                f"import {item!r} does not resolve in the attested checkout"
+            )
+        if not rulespec_file_has_stub_status(target):
             continue
         lookups.extend(
             _candidate_corpus_paths_for_import_target(
