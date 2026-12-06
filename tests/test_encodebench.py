@@ -1611,3 +1611,178 @@ def test_r10_fold_refuses_arms_whose_skip_options_differ(tmp_path):
     both["skip_reviewers"] = True
     base = _arm(tmp_path, "c.json", [True] * 3, encoder_commit="1" * 40, identity=both)
     assert fold_encoder_track([base], [treat]).to_json()["units"] == 3
+
+
+# -- review round 11 (Codex) regressions ---------------------------------------
+
+
+def _eval_rows(tmp_path, name, metrics_list, *, complete_source_unit=True):
+    """Admitted eval-suite fact rows, one per metrics dict (built pre-digest)."""
+    cases = _cases(len(metrics_list))
+    results = [
+        _result("terra", case, model="gpt-5.6-terra", metrics=metrics)
+        for case, metrics in zip(cases, metrics_list)
+    ]
+    if complete_source_unit:
+        for row in results:
+            row["require_complete_source_unit"] = True
+    payload = _with_run_id(
+        name,
+        lambda: _payload(
+            [("terra", "codex", "gpt-5.6-terra")],
+            results,
+            execution_identity=_execution_identity(encoder_commit="1" * 40),
+            case_identities=cases,
+        ),
+    )
+    path = _write_payload(tmp_path, name, payload)
+    [(_source, admitted)] = load_admitted_eval_suites([path])
+    return eval_suite_facts(
+        admitted, lambda citation, _r: compute_tags(citation, None), run="x"
+    )
+
+
+def _ci_metrics(issues, *, compile_pass=True, ungrounded=0, **kwargs):
+    metrics = _metrics(
+        compile_pass=compile_pass, ci_pass=False, ungrounded=ungrounded, **kwargs
+    )
+    metrics["ci_issues"] = list(issues)
+    return metrics
+
+
+def test_r11_malformed_companion_tests_never_read_as_passing(tmp_path):
+    with_value, alone = _eval_rows(
+        tmp_path,
+        "a.json",
+        [
+            _ci_metrics(
+                [
+                    "RuleSpec tests must be a YAML list of cases.",
+                    "Ungrounded generated numeric literal 42 in rule x",
+                ],
+                ungrounded=1,
+            ),
+            _ci_metrics(["RuleSpec tests must be a YAML list of cases."]),
+        ],
+    )
+    assert with_value["stage_compile"] == "pass"
+    assert with_value["stage_values"] == "fail"
+    assert with_value["stage_tests"] == "fail"
+    assert with_value["first_failed_stage"] == "values"
+    assert alone["stage_compile"] == "pass"
+    assert alone["stage_tests"] == "fail"
+    assert alone["first_failed_stage"] == "tests"
+
+
+def test_r11_every_not_run_message_is_placed_where_the_producer_means_it():
+    expected = {
+        "RuleSpec tests must be a YAML list of cases.": "tests",
+        "No tests found.": "tests",
+        "x.test.yaml YAML parse failed: bad": "tests",
+        "Filing status is a derived legal classification, not a factual "
+        "input: test case `t` assigns filing status via `k`.": "tests",
+        "Exception test coverage missing: `r` negates `i`": "tests",
+        "Zero branch test coverage missing: `n` has a formula branch": "tests",
+        "Incomplete fresh scoped execution/refusal pairs.": "tests",
+        "x.yaml YAML parse failed: bad": "compile",
+        "RuleSpec YAML read failed: gone": "compile",
+        "RuleSpec YAML artifacts are required.": "compile",
+        "RuleSpec validation target is not canonical: x": "out_of_encoder",
+    }
+    for message, stage in expected.items():
+        assert stage_for_message(message) == stage, message
+    for pattern in stage_table()["message_patterns"]:
+        assert pattern["stage"] in set(stages()) - {UNMAPPED}
+
+
+def test_r11_ci_preflight_measures_no_ci_stage(tmp_path):
+    [row] = _eval_rows(
+        tmp_path, "a.json", [_ci_metrics(["x.yaml YAML parse failed: bad"])]
+    )
+    assert row["stage_compile"] == "fail"
+    for name in ("structure", "values", "proof", "tests", "oracle_contract"):
+        assert row[f"stage_{name}"] in {"not_measured", "not_reached"}, name
+    for name in report_only_stages():
+        assert row[f"stage_{name}"] == "not_measured", name
+    [row] = _eval_rows(
+        tmp_path,
+        "b.json",
+        [_ci_metrics(["RuleSpec validation target is not canonical: x"])],
+    )
+    assert row["stage_compile"] == "pass"
+    for name in ("structure", "values", "proof", "tests", "oracle_contract"):
+        assert row[f"stage_{name}"] == "not_measured", name
+    for name in report_only_stages():
+        assert row[f"stage_{name}"] == "not_measured", name
+    assert row["first_failed_stage"] == "out_of_encoder"
+
+
+def test_r11_ci_compile_failure_leaves_tests_not_reached(tmp_path):
+    [row] = _eval_rows(
+        tmp_path,
+        "a.json",
+        [
+            _ci_metrics(
+                [
+                    "Axiom rules engine compile failed: boom",
+                    "Ungrounded generated numeric literal 42 in rule x",
+                ],
+                ungrounded=1,
+            )
+        ],
+    )
+    assert row["stage_compile"] == "fail"
+    assert row["stage_tests"] == "not_reached"
+
+
+def test_r11_scoreless_oracle_failure_is_not_measured(tmp_path):
+    def oracle(payload):
+        first, second, _third = payload["results"]
+        first["metrics"]["policyengine_pass"] = False  # zero comparable evidence
+        second["metrics"]["policyengine_pass"] = False
+        second["metrics"]["policyengine_score"] = 0.5  # a real disagreement
+
+    path = _arm(tmp_path, "a.json", [True] * 3, encoder_commit="1" * 40, mutate=oracle)
+    rows = eval_suite_facts(
+        load_eval_suite_results(path),
+        lambda citation, _r: compute_tags(citation, None),
+        run="x",
+    )
+    assert [r["stage_oracle"] for r in rows] == ["not_measured", "fail", "not_measured"]
+
+
+def test_r11_queue_schema_key_after_compile_pass_is_not_compile():
+    record = _queue_record(
+        compile="yes",
+        validation_failure_counts={
+            "ci:schema": 1,
+            "ci:source_numeric_value_appears_time_s": 1,
+        },
+    )
+    row = queue_fact(record, _tags(record))
+    assert row["stage_compile"] == "pass"
+    assert row["stage_tests"] == "not_measured"
+    assert "ci:schema" in row["failed_keys"]
+    alone = _queue_record(compile="yes", validation_failure_counts={"ci:schema": 1})
+    row = queue_fact(alone, _tags(alone))
+    assert row["stage_compile"] == "pass"
+    assert row["stage_tests"] == "not_measured"
+    assert row["first_failed_stage"] == "unlocated"
+    compile_no = _queue_record(
+        compile="no", validation_failure_counts={"compile:schema": 1, "ci:schema": 1}
+    )
+    row = queue_fact(compile_no, _tags(compile_no))
+    assert row["stage_compile"] == "fail"
+
+
+def test_r11_tests_outside_the_complete_unit_lane_are_not_assumed_to_run(tmp_path):
+    finding = _ci_metrics(
+        ["Ungrounded generated numeric literal 42 in rule x"], ungrounded=1
+    )
+    [lane] = _eval_rows(tmp_path, "a.json", [finding])
+    [other] = _eval_rows(tmp_path, "b.json", [finding], complete_source_unit=False)
+    assert lane["stage_tests"] == "pass"
+    assert other["stage_tests"] == "not_measured"
+    assert other["stage_values"] == "fail"
+    [clean] = _eval_rows(tmp_path, "c.json", [_metrics()], complete_source_unit=False)
+    assert clean["stage_tests"] == "pass"

@@ -119,7 +119,12 @@
     "import_resolution": "compile",
     "schema": "compile",
     "embedded_source": "source_bound",
-    "compile": "compile"
+    "compile": "compile",
+    "no_tests_found": "tests",
+    "filing_status_is_a_derived_legal": "tests",
+    "exception_test_coverage_missing_negates": "tests",
+    "zero_branch_test_coverage_missing_has": "tests",
+    "incomplete_fresh_scoped_pairs": "tests"
   },
   "message_class_prefixes": {
     "source_numeric_value_": "values",
@@ -141,6 +146,50 @@
     "temporal_dependency_coverage": "structure",
     "module_deferred_outputs": "structure",
     "anaphoric_scope_omitted": "structure",
-    "encoded_cross_reference_placeholder": "structure"
-  }
+    "encoded_cross_reference_placeholder": "structure",
+    "rulespec_validation_target_is_not_canonical": "out_of_encoder",
+    "rulespec_yaml_read_failed": "compile",
+    "rulespec_yaml_artifacts_are_required": "compile"
+  },
+  "message_patterns": [
+    {
+      "pattern": "^[^\\s]+\\.test\\.yaml YAML parse failed: ",
+      "stage": "tests",
+      "note": "companion test file unreadable; its cases did not run"
+    },
+    {
+      "pattern": "^RuleSpec tests must be a YAML list of cases\\.$",
+      "stage": "tests",
+      "note": "companion payload malformed; its cases did not run"
+    },
+    {
+      "pattern": "^No tests found\\.$",
+      "stage": "tests",
+      "note": "no companion cases; nothing ran"
+    },
+    {
+      "pattern": "^RuleSpec validation target is not canonical: ",
+      "stage": "out_of_encoder",
+      "ci_short_circuit": true,
+      "note": "CI stops before any check"
+    },
+    {
+      "pattern": "^RuleSpec YAML read failed: ",
+      "stage": "compile",
+      "ci_short_circuit": true,
+      "note": "CI preflight; no check ran"
+    },
+    {
+      "pattern": "^RuleSpec YAML artifacts are required\\.$",
+      "stage": "compile",
+      "ci_short_circuit": true,
+      "note": "CI preflight; no check ran"
+    },
+    {
+      "pattern": "^[^\\s]+\\.yaml YAML parse failed: ",
+      "stage": "compile",
+      "ci_short_circuit": true,
+      "note": "rules-file YAML preflight; no check ran"
+    }
+  ]
 }

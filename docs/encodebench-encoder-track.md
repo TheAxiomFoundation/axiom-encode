@@ -172,6 +172,24 @@ The A/B fold compares the whole execution identity apart from the encoder,
 so two arms whose skip options differ (for example `skip_reviewers` in one
 arm only) are refused.
 
+**Messages after which a later step did not run.** The producer skips a step
+after these findings. Listed message patterns (`message_patterns` in the
+stage table) are matched before the generic `schema` class, which would
+otherwise place them in `compile`. The skipped step is never read as a pass:
+
+| Finding | What did not run | Fact treatment |
+|---|---|---|
+| `<name>.test.yaml YAML parse failed`, `RuleSpec tests must be a YAML list of cases.`, `No tests found.` | the companion cases | `tests: fail` (the companion is the encoder's output) |
+| companion checks that gate execution (companion coverage, test input assignment, filing status as input, exception and zero-branch coverage, scoped execution pairs) | the companion cases | `tests: fail` |
+| a missing companion test file next to other CI findings, outside the complete-source-unit lane | the companion cases, silently (no `No tests found.`; `tests/no-suite` runs only in that lane) | eval rows without `require_complete_source_unit: true` and a CI refusal: `tests: not_measured` unless a finding places a tests failure; the queue always runs in the lane |
+| a compile finding inside CI (compile failed or returned no artifact) | the companion cases (they run only on a compiled payload) | `tests: not_reached` |
+| `RuleSpec validation target is not canonical`, `RuleSpec YAML read failed`, `RuleSpec YAML artifacts are required.`, a rules-file `YAML parse failed` as the only CI issue | every other CI check | the finding's stage fails (`out_of_encoder` or `compile`); every CI stage without a finding is `not_measured` or `not_reached`; report-only stages stay `not_measured`, not `no_findings` |
+| PolicyEngine failure with no score (zero comparable evidence, or the oracle could not run) | the comparison | `stage_oracle: not_measured`; a scored failure is `fail` |
+| queue key `ci:schema` with a recorded compile pass | ambiguous: a rules-file schema finding or a malformed companion | not a compile failure; `tests: not_measured` unless a tests key places a failure; alone, the refusal is `unlocated` |
+
+The queue records no message text, so the patterns apply to eval-suite
+rows; queue keys use the class and check-id mappings.
+
 Statistics are per unit, and every unit weighs the same. Rep `i` of A pairs
 with rep `i` of B.
 

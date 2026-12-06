@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import functools
 import json
+import re
 from importlib import resources
 from typing import Any, Mapping
 
@@ -97,11 +98,44 @@ def stage_for_failure_key(key: str) -> str:
     return stage_for_message_class(rest)
 
 
+@functools.lru_cache(maxsize=1)
+def _message_patterns() -> tuple[tuple[re.Pattern[str], str, bool], ...]:
+    return tuple(
+        (
+            re.compile(entry["pattern"]),
+            entry["stage"],
+            bool(entry.get("ci_short_circuit")),
+        )
+        for entry in stage_table().get("message_patterns", [])
+    )
+
+
+def is_ci_short_circuit(message: str) -> bool:
+    """True for a message after which CI ran no other check.
+
+    The producer returns it as the only CI issue (validation target not
+    canonical, RuleSpec YAML preflight); no CI stage is then measured.
+    """
+    return any(
+        short and pattern.search(message)
+        for pattern, _stage, short in _message_patterns()
+    )
+
+
 def stage_for_message(message: str) -> str:
-    """Stage of one validator message string from an ``eval-suite`` result."""
+    """Stage of one validator message string from an ``eval-suite`` result.
+
+    Listed message patterns win: they place the messages after which a
+    later step did not run (a malformed or missing companion test file,
+    the CI preflight) where the producer means them, before the generic
+    ``schema`` class would place them in ``compile``.
+    """
     from axiom_encode.checks import _CATEGORY_RE
     from axiom_encode.harness.evals import classify_validation_issue
 
+    for pattern, stage, _short in _message_patterns():
+        if pattern.search(message):
+            return stage
     match = _CATEGORY_RE.match(message)
     if match is not None:
         stage = stage_for_message_class(match.group(1))

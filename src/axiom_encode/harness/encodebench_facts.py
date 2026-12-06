@@ -30,6 +30,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from axiom_encode.harness.encodebench_stages import (
     UNMAPPED,
+    is_ci_short_circuit,
     report_only_stages,
     stage_for_failure_key,
     stage_for_message,
@@ -163,6 +164,10 @@ def _apply_validation_stages(
             row[f"stage_{name}"] = "fail"
         else:
             row[f"stage_{name}"] = "pass" if compile_ran else "not_reached"
+    if "compile" in failed_stages and row["stage_tests"] == "pass":
+        # Companion cases execute only on a compiled payload: after a
+        # compile failure the tests did not run.
+        row["stage_tests"] = "not_reached"
     ci_stages = (
         "source_bound",
         "structure",
@@ -250,7 +255,14 @@ def queue_fact(record: Mapping[str, Any], tags: UnitTags) -> dict[str, Any]:
         )
     keys = sorted(counts)
     failed_stages: set[str] = set()
+    # ``ci:schema`` is the class of both a rules-file schema finding and a
+    # malformed companion test file (whose cases then did not run). With a
+    # recorded compile pass it is not a compile failure, and the tests are
+    # not known to have run.
+    unplaced_schema = record.get("compile") == "yes" and "ci:schema" in counts
     for key in keys:
+        if unplaced_schema and key == "ci:schema":
+            continue
         stage = stage_for_failure_key(key)
         if stage == UNMAPPED:
             row["unmapped_keys"].append(key)
@@ -298,6 +310,8 @@ def queue_fact(record: Mapping[str, Any], tags: UnitTags) -> dict[str, Any]:
                 compile_result=recorded_compile,
                 ci_failed=record.get("ci") == "no",
             )
+            if unplaced_schema and row["stage_tests"] == "pass":
+                row["stage_tests"] = "not_measured"
     review = record.get("generalist_review")
     row["reviewer"] = {
         "yes": "pass",
@@ -441,9 +455,24 @@ def eval_suite_facts(
                 validation_ran=True,
                 ci_failed=metrics.get("ci_pass") is not True,
             )
-            for name in report_only_stages():
-                if row[f"stage_{name}"] == "not_measured":
-                    row[f"stage_{name}"] = "no_findings"
+            if (
+                metrics.get("ci_pass") is not True
+                and result.get("require_complete_source_unit") is not True
+                and row["stage_tests"] == "pass"
+            ):
+                # Outside the complete-source-unit lane a missing companion
+                # test file next to other CI findings is silent (no
+                # ``No tests found.``, no ``tests/no-suite``): the cases are
+                # not known to have run.
+                row["stage_tests"] = "not_measured"
+            ci_issues = [str(m) for m in metrics.get("ci_issues") or []]
+            ci_short_circuit = len(ci_issues) == 1 and is_ci_short_circuit(ci_issues[0])
+            if not ci_short_circuit:
+                # A report-only stage with no finding has no findings only
+                # when CI ran its checks.
+                for name in report_only_stages():
+                    if row[f"stage_{name}"] == "not_measured":
+                        row[f"stage_{name}"] = "no_findings"
             row["reviewer"] = _eval_reviewer_state(
                 metrics, skip_reviewers=skip_reviewers
             )
@@ -451,8 +480,16 @@ def eval_suite_facts(
                 row["reviewer"], "not_measured"
             )
             oracle = metrics.get("policyengine_pass")
-            if oracle is not None:
-                row["stage_oracle"] = "pass" if oracle is True else "fail"
+            if oracle is True:
+                row["stage_oracle"] = "pass"
+            elif oracle is False:
+                # A failure with no score is no comparison (zero comparable
+                # evidence, or the oracle could not run): not a verdict.
+                row["stage_oracle"] = (
+                    "fail"
+                    if metrics.get("policyengine_score") is not None
+                    else "not_measured"
+                )
             row["gate_pass"] = result_gate_pass(dict(result))
             if row["gate_pass"]:
                 row["outcome"] = "gate_pass"
