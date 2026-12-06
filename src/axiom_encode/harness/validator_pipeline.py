@@ -10268,17 +10268,6 @@ _CARDINAL_WORD_SEQUENCE = (
     )
     + r"))?"
 )
-_DATE_DECOMPOSITION_CUE_TOKENS = {
-    "date",
-    "birthday",
-    "anniversary",
-    "cutoff",
-    "effective",
-    "calendar",
-    "commencement",
-    "start",
-    "end",
-}
 
 
 @dataclass(frozen=True)
@@ -10889,28 +10878,6 @@ def _relative_source_fragment_to_usc_citation(
     if match:
         return f"{default_title} USC {default_section}{match.group('tail')}"
     return None
-
-
-def _source_metadata_sets_target_symbol(
-    source_metadata: dict[str, object] | None, symbol_name: str
-) -> bool:
-    """Return whether source metadata declares a `sets` relation for the symbol."""
-    if not isinstance(source_metadata, dict):
-        return False
-    relations = source_metadata.get("relations")
-    if not isinstance(relations, list):
-        return False
-
-    for relation in relations:
-        if not isinstance(relation, dict):
-            continue
-        if str(relation.get("relation", "")).lower() != "sets":
-            continue
-        target = str(relation.get("target", ""))
-        _, _, target_symbol = target.partition("#")
-        if target_symbol == symbol_name:
-            return True
-    return False
 
 
 def _source_metadata_jurisdiction(
@@ -43451,61 +43418,6 @@ class ValidatorPipeline:
 
         return issues
 
-    def _check_placeholder_fact_variables(self, rulespec_file: Path) -> list[str]:
-        """Flag local factual predicates encoded as constant/deferred placeholders."""
-        content = rulespec_file.read_text()
-        source_text = extract_embedded_source_text(content)
-        if not source_text:
-            return []
-        issues: list[str] = []
-        for block in self._extract_definition_blocks(content):
-            if block["dtype"] != "Boolean":
-                continue
-            if block["imports"]:
-                continue
-
-            status = str(block["status"] or "").lower()
-            constant_boolean = bool(block["constant_boolean"])
-            if not (constant_boolean or status == "deferred"):
-                continue
-            if _source_metadata_sets_target_symbol(self.source_metadata, block["name"]):
-                continue
-
-            issues.append(
-                "Placeholder fact variable: "
-                f"{block['name']} line {block['line']} is a source-stated factual predicate "
-                f"but is encoded as {'a constant boolean' if constant_boolean else '`status: deferred`'}; "
-                "expose it as a plain fact-shaped input or import a canonical definition instead"
-            )
-        return issues
-
-    def _check_except_where_carve_out_logic(self, rulespec_file: Path) -> list[str]:
-        """Flag carve-out branches that incorrectly treat the exception as satisfaction."""
-        content = rulespec_file.read_text()
-        source_text = extract_embedded_source_text(content)
-        if not source_text:
-            return []
-        if not re.search(
-            r"\bexcept where\b.+\bapplies\b",
-            source_text,
-            flags=re.IGNORECASE | re.DOTALL,
-        ):
-            return []
-
-        issues: list[str] = []
-        for block in self._extract_definition_blocks(content):
-            if block["dtype"] != "Boolean":
-                continue
-            for line_number, expression in self._iter_true_on_applies_patterns(
-                block["body_lines"]
-            ):
-                issues.append(
-                    "Carve-out logic inverted: "
-                    f"{block['name']} line {line_number} treats `{expression}` as automatically satisfied "
-                    "when an `except where ... applies` carve-out should displace this slice"
-                )
-        return issues
-
     def _check_embedded_scalar_literals(self, rulespec_file: Path) -> list[str]:
         """Flag substantive scalar literals embedded inside formulas."""
         issues: list[str] = []
@@ -43569,142 +43481,6 @@ class ValidatorPipeline:
                 values.setdefault(symbol, set()).update(imported_values[symbol])
         return values
 
-    def _check_decomposed_date_scalars(self, rulespec_file: Path) -> list[str]:
-        """Flag numeric year/month/day scalars derived from non-substantive date references."""
-        content = rulespec_file.read_text()
-        source_text = extract_embedded_source_text(content)
-        if not source_text:
-            return []
-        if not (
-            GROUNDING_DATE_PATTERN.search(source_text)
-            or _MONTH_NAME_PATTERN.search(source_text)
-        ):
-            return []
-
-        issues: list[str] = []
-        for occurrence in extract_named_scalar_occurrences(content):
-            tokens = set(occurrence.name.lower().split("_"))
-            if not (_DATE_DECOMPOSITION_CUE_TOKENS & tokens):
-                continue
-            if (
-                "year" in tokens
-                and occurrence.value.is_integer()
-                and 1900 <= occurrence.value <= 2100
-            ):
-                issues.append(
-                    "Decomposed date scalar: "
-                    f"{occurrence.name} line {occurrence.line} encodes calendar year "
-                    f"{int(occurrence.value)} as a numeric scalar; keep legal date references "
-                    "semantic instead of splitting them into year/month/day variables"
-                )
-            elif (
-                "month" in tokens
-                and occurrence.value.is_integer()
-                and 1 <= occurrence.value <= 12
-            ):
-                issues.append(
-                    "Decomposed date scalar: "
-                    f"{occurrence.name} line {occurrence.line} encodes calendar month "
-                    f"{int(occurrence.value)} as a numeric scalar; keep legal date references "
-                    "semantic instead of splitting them into year/month/day variables"
-                )
-            elif (
-                "day" in tokens
-                and occurrence.value.is_integer()
-                and 1 <= occurrence.value <= 31
-            ):
-                issues.append(
-                    "Decomposed date scalar: "
-                    f"{occurrence.name} line {occurrence.line} encodes calendar day "
-                    f"{int(occurrence.value)} as a numeric scalar; keep legal date references "
-                    "semantic instead of splitting them into year/month/day variables"
-                )
-        return issues
-
-    def _check_branch_specific_output_names(self, rulespec_file: Path) -> list[str]:
-        """Flag branch leaves whose principal output name drops the deepest branch token."""
-        content = rulespec_file.read_text()
-        source_text = extract_embedded_source_text(content)
-        if not source_text:
-            return []
-
-        expected_branch = self._extract_expected_branch_token(source_text)
-        if expected_branch is None:
-            return []
-
-        blocks = self._extract_definition_blocks(content)
-        if not blocks:
-            return []
-
-        principal_name = str(blocks[-1]["name"]).lower()
-        if self._name_contains_branch_token(principal_name, expected_branch):
-            return []
-
-        return [
-            "Branch-specific output name missing: "
-            f"source text targets branch ({expected_branch}), but the principal output "
-            f"`{principal_name}` does not encode that deepest branch token"
-        ]
-
-    def _check_function_style_variable_calls(self, rulespec_file: Path) -> list[str]:
-        """Flag variable references that incorrectly use function-call syntax."""
-        content = rulespec_file.read_text()
-        defined_symbols = set(self._extract_defined_symbols(content))
-        if not defined_symbols:
-            return []
-
-        issues: list[str] = []
-        for block in self._extract_definition_blocks(content):
-            for offset, line in enumerate(block["body_lines"], start=1):
-                stripped = line.strip()
-                if not stripped or stripped.endswith(":"):
-                    continue
-                for symbol in defined_symbols:
-                    if symbol == block["name"]:
-                        continue
-                    if re.search(rf"\b{re.escape(symbol)}\s*\(", stripped):
-                        issues.append(
-                            "Function-style variable reference: "
-                            f"{block['name']} line {block['line'] + offset} calls `{symbol}(...)`; "
-                            "reference RuleSpec variables by bare name instead of function-call syntax"
-                        )
-        return issues
-
-    def _check_exclusion_list_principal_outputs(self, rulespec_file: Path) -> list[str]:
-        """Flag exclusion-list leaves whose principal output collapses to a constant."""
-        content = rulespec_file.read_text()
-        source_text = extract_embedded_source_text(content)
-        if not source_text:
-            return []
-
-        normalized_source = " ".join(source_text.lower().split())
-        if (
-            "except the following which is not to be treated as qualifying income"
-            not in normalized_source
-        ):
-            return []
-
-        blocks = self._extract_definition_blocks(content)
-        if not blocks:
-            return []
-
-        principal = blocks[-1]
-        status = str(principal["status"] or "").lower()
-        if not principal["constant_boolean"] and status != "deferred":
-            return []
-
-        principal_name = str(principal["name"])
-        detail = (
-            "a constant boolean"
-            if principal["constant_boolean"]
-            else "`status: deferred`"
-        )
-        return [
-            "Exclusion-list leaf collapsed to placeholder output: "
-            f"`{principal_name}` encodes a qualifying-income exclusion branch as {detail}; "
-            "encode either the excluded amount itself or a fact-sensitive classification that changes with the source-stated subject/input"
-        ]
-
     def _extract_definition_blocks(self, content: str) -> list[dict[str, object]]:
         """Extract simple summaries of RuleSpec rules."""
         try:
@@ -43760,52 +43536,6 @@ class ValidatorPipeline:
                 }
             )
         return blocks
-
-    def _iter_true_on_applies_patterns(
-        self, body_lines: list[str]
-    ) -> list[tuple[int, str]]:
-        """Return `(line_number_offset, condition)` pairs for `if <applies>: true` branches."""
-        findings: list[tuple[int, str]] = []
-        for index, line in enumerate(body_lines):
-            inline_match = re.search(
-                r"\bif\s+([A-Za-z_]\w*applies[A-Za-z_0-9]*)\b[^:\n]*:\s*true\b",
-                line,
-                flags=re.IGNORECASE,
-            )
-            if inline_match:
-                findings.append((index + 1, inline_match.group(1)))
-                continue
-
-            branch_match = re.match(
-                r"^\s*if\s+([A-Za-z_]\w*applies[A-Za-z_0-9]*)\b[^:\n]*:\s*$",
-                line,
-                flags=re.IGNORECASE,
-            )
-            if not branch_match:
-                continue
-            if index + 1 >= len(body_lines):
-                continue
-            next_line = body_lines[index + 1].strip().lower()
-            if next_line == "true":
-                findings.append((index + 1, branch_match.group(1)))
-        return findings
-
-    def _extract_expected_branch_token(self, source_text: str) -> str | None:
-        """Return the deepest non-numeric structural branch token from source text."""
-        tokens: list[str] = []
-        for line in source_text.splitlines():
-            stripped = line.strip()
-            if not _STRUCTURAL_SOURCE_LINE_PATTERN.match(stripped):
-                continue
-            token = stripped.strip("()[] .").lower()
-            if token.isdigit():
-                continue
-            tokens.append(token)
-        return tokens[-1] if tokens else None
-
-    def _name_contains_branch_token(self, name: str, token: str) -> bool:
-        """Return True when a definition name encodes a structural branch token."""
-        return bool(re.search(rf"(?:^|_){re.escape(token)}(?:_|$)", name))
 
     def _collect_embedded_scalar_literals(
         self,
