@@ -30,6 +30,16 @@ def main() -> int | None:
     attach_signing_broker_from_environment()
 
     argv = sys.argv[1:]
+    if argv and argv[0] in {
+        "admission-registry",
+        "engine-bind",
+        "stage-signed-backfill",
+    }:
+        from axiom_encode.signing_cli import dispatch_signing_command
+
+        handled, result = dispatch_signing_command(argv)
+        if handled:
+            return result
     if argv and argv[0] == "check-source-staleness":
         from axiom_encode.source_hash import run_check_source_staleness
 
