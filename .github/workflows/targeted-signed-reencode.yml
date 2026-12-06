@@ -139,6 +139,14 @@ jobs:
       }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # The encode job takes the head-only decision from here; its own read of
+    # the variable can only add head-only, so an environment-level variable
+    # on production-signing cannot open what this job closed. The encoder
+    # commit below is only a candidate there: the encode job proves it with
+    # the candidate's own selector, and the provisioner proves it again.
+    outputs:
+      head_only: ${{ steps.encoder_head.outputs.head_only }}
+      encoder_commit: ${{ steps.encoder_head.outputs.encoder_commit }}
     steps:
       - name: Checkout axiom-encode
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -150,14 +158,33 @@ jobs:
 
       # The encoder version is assigned after merge (axiom-encode#2048), so
       # main can briefly hold encoder changes that no bump covers yet. The
-      # provisioner refuses that head inside the encode job, after the
-      # production-signing approval, and the budget below would count the run.
-      # Refusing it here skips the encode job instead: no approval is used and
-      # enforce_attempt_budget.py treats the run as neutral.
+      # encode job then signs from the newest versioned commit of main's
+      # first-parent history ("Select the versioned encoder commit"). When no
+      # such commit qualifies, the provisioner would refuse inside the encode
+      # job, after the production-signing approval, and the budget below would
+      # count the run. Refusing it here skips the encode job instead: no
+      # approval is used and enforce_attempt_budget.py treats the run as
+      # neutral. The same rule as the encode job's selection step.
+      # AXIOM_SIGNING_HEAD_ONLY fails closed: unset, empty or exactly `false`
+      # allow the newest versioned commit; any other value forces the head.
       - name: Refuse an encoder head that no version bump covers
+        id: encoder_head
+        env:
+          HEAD_ONLY_SETTING: ${{ vars.AXIOM_SIGNING_HEAD_ONLY }}
         run: |
-          python3 -I "$GITHUB_WORKSPACE/axiom-encode/src/axiom_encode/version_provenance.py" \
-            check --repo "$GITHUB_WORKSPACE/axiom-encode" --ref HEAD
+          set -euo pipefail
+          head_only=()
+          if [ -n "$HEAD_ONLY_SETTING" ] && [ "$HEAD_ONLY_SETTING" != "false" ]; then
+            head_only+=(--head-only)
+            echo "head_only=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "head_only=false" >> "$GITHUB_OUTPUT"
+          fi
+          encoder_commit="$(python3 -I "$GITHUB_WORKSPACE/axiom-encode/src/axiom_encode/version_provenance.py" \
+            signing-commit --repo "$GITHUB_WORKSPACE/axiom-encode" --ref "$GITHUB_SHA" \
+            ${head_only[@]+"${head_only[@]}"})"
+          echo "encoder_commit=$encoder_commit" >> "$GITHUB_OUTPUT"
+          echo "Encoder commit for this run: $encoder_commit (head $GITHUB_SHA)"
 
       # A reviewed-candidate promotion signs the candidate bytes as they are.
       # A primary without the source pin fails the protected binding check,
@@ -286,6 +313,13 @@ jobs:
     # fail-closed per-lane retry bounds, but allow enough wall time for all of
     # those bounded retries to finish.
     timeout-minutes: 240
+    env:
+      # The program engine (RuleSpec pin axiom_artifact_rules_engine_ref)
+      # compiles the programs that rulespec-us publishes. OFF: no step below
+      # that names it runs, and the runtime attestation is unchanged. Turning
+      # it on is a reviewed change of this line (docs/
+      # reviewed-replacement-cross-jurisdiction.md, "Engines").
+      AXIOM_PROGRAM_ENGINE_PROVISIONING: "off"
     steps:
       - name: Checkout axiom-encode
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -293,6 +327,103 @@ jobs:
           path: axiom-encode
           fetch-depth: 0
           persist-credentials: false
+
+      # The encoder version is assigned after merge (axiom-encode#2048). While
+      # the bump for the latest merges is pending, the run executes the newest
+      # versioned commit of main's first-parent history instead of the head.
+      # The selected commit carries this workflow file byte for byte, so the
+      # run is exactly a run of that commit; every later step uses its code,
+      # and the provisioner proves the choice again from root-owned history
+      # (--workflow-commit). A queue run keeps the old rule: its finalizer
+      # binds the signed artifact to the run head. A set AXIOM_SIGNING_HEAD_ONLY
+      # restores the old rule for every run, for example while a security fix
+      # waits for its bump; the attempt_budget job reads it once, and this job
+      # uses that decision and must reach the same commit. A skipped budget
+      # job (queue run) leaves no decision, which means head-only.
+      #
+      # This job also reads the variable itself, and may only add head-only
+      # with it: "Re-run failed jobs" keeps the budget job's outputs from the
+      # first attempt, so a switch set after that attempt must still apply.
+      # A re-run (run_attempt > 1) always signs from the head only.
+      #
+      # The budget job computed its commit with the head's selector, which is
+      # unversioned code when the head waits for its bump. Here that commit is
+      # only a candidate: it must be one of the 6 newest first-parent commits
+      # of the head (version_provenance.SIGNING_MAX_BEHIND + 1; a test keeps
+      # the numbers equal), and the selector that decides is the candidate's
+      # own stored version_provenance.py, read with cat-file to a file outside
+      # the checkout. So when the run signs from an older commit, no encoder
+      # source of the unversioned head executes in this job.
+      - name: Select the versioned encoder commit
+        env:
+          HEAD_ONLY: ${{ inputs.queue_id != '' || needs.attempt_budget.outputs.head_only != 'false' }}
+          HEAD_ONLY_SETTING: ${{ vars.AXIOM_SIGNING_HEAD_ONLY }}
+          BUDGET_ENCODER_COMMIT: ${{ needs.attempt_budget.outputs.encoder_commit }}
+        run: |
+          set -euo pipefail
+          test "$(git -C axiom-encode rev-parse HEAD)" = "$GITHUB_SHA"
+          head_only=()
+          reason=""
+          if [ "$HEAD_ONLY" != "false" ]; then
+            reason="a queue run, or the attempt-budget job's decision, signs only from the dispatched head"
+          fi
+          if [ -n "$HEAD_ONLY_SETTING" ] && [ "$HEAD_ONLY_SETTING" != "false" ]; then
+            reason="AXIOM_SIGNING_HEAD_ONLY is set: this run signs only from the dispatched head"
+          fi
+          if [ "${GITHUB_RUN_ATTEMPT:-}" != "1" ]; then
+            reason="a re-run (attempt ${GITHUB_RUN_ATTEMPT:-unknown}) signs only from the dispatched head"
+          fi
+          if [ -n "$reason" ]; then
+            head_only+=(--head-only)
+            echo "Head-only: $reason"
+          fi
+          refuse() {
+            echo "$1" >&2
+            python axiom-encode/scripts/infra_issue.py record infra:select-the-versioned-encoder-commit "$1" || true
+            exit 1
+          }
+          candidate="$GITHUB_SHA"
+          if [ -z "$reason" ] && [ -n "$BUDGET_ENCODER_COMMIT" ]; then
+            candidate="$BUDGET_ENCODER_COMMIT"
+          fi
+          if [[ ! "$candidate" =~ ^[0-9a-f]{40}$ ]]; then
+            refuse "the candidate encoder commit is not a full lowercase commit SHA"
+          fi
+          newest="$(git -C axiom-encode rev-list --first-parent --max-count=6 "$GITHUB_SHA")"
+          if ! grep -Fxq "$candidate" <<< "$newest"; then
+            refuse "the candidate encoder commit is not one of the 6 newest first-parent commits of the dispatched head"
+          fi
+          selector="$RUNNER_TEMP/signing-selector-$candidate.py"
+          rm -f "$selector"
+          if ! git -C axiom-encode cat-file blob \
+            "$candidate:src/axiom_encode/version_provenance.py" > "$selector"; then
+            refuse "the candidate encoder commit carries no version_provenance.py"
+          fi
+          if ! encoder_commit="$(python3 -I "$selector" \
+            signing-commit --repo axiom-encode --ref "$GITHUB_SHA" \
+            ${head_only[@]+"${head_only[@]}"})"; then
+            refuse "no versioned encoder commit can sign this run (${reason:-newest versioned commit refused})"
+          fi
+          rm -f "$selector"
+          if [[ ! "$encoder_commit" =~ ^[0-9a-f]{40}$ ]]; then
+            refuse "selected encoder commit is not a full lowercase commit SHA"
+          fi
+          if [ -n "$BUDGET_ENCODER_COMMIT" ] && [ "$BUDGET_ENCODER_COMMIT" != "$encoder_commit" ]; then
+            echo "Budget job encoder commit: $BUDGET_ENCODER_COMMIT; this job: $encoder_commit"
+            refuse "the attempt-budget job selected another encoder commit"
+          fi
+          if [ "$encoder_commit" != "$candidate" ]; then
+            refuse "the candidate encoder commit's own selector selects another commit"
+          fi
+          git -C axiom-encode merge-base --is-ancestor "$encoder_commit" "$GITHUB_SHA"
+          git -C axiom-encode -c advice.detachedHead=false checkout --quiet --detach "$encoder_commit"
+          test "$(git -C axiom-encode rev-parse HEAD)" = "$encoder_commit"
+          test -z "$(git -C axiom-encode status --porcelain --ignored --untracked-files=all)"
+          echo "AXIOM_ENCODER_COMMIT=$encoder_commit" >> "$GITHUB_ENV"
+          echo "Encoder commit for this run: $encoder_commit (head $GITHUB_SHA)"
+          if [ "$encoder_commit" != "$GITHUB_SHA" ]; then
+            echo "::notice::Signing from versioned encoder commit $encoder_commit; main head $GITHUB_SHA waits for its version bump."
+          fi
 
       - name: Validate country routing input
         env:
@@ -471,7 +602,7 @@ jobs:
         working-directory: axiom-encode
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$AXIOM_ENCODER_COMMIT"
           uv sync --no-config --locked --python 3.13 --extra api --no-dev
 
       - name: Preflight live reviewed PR promotion
@@ -485,6 +616,34 @@ jobs:
           axiom-encode/.venv/bin/python axiom-encode/scripts/prepare_reviewed_pr_promotion.py prepare \
             --repo "$RULESPEC_CHECKOUT" \
             --selector "$RUNNER_TEMP/reviewed-pr-selector.json"
+
+      # The review record switch (docs/reviewed-pr-promotion.md, "Review
+      # record"): the wrapper key "require_review_record": true of a promotion
+      # dispatch, parsed once, here. Every run writes "Review record required:
+      # yes|no" to its summary. The reader step and the supervised promotion
+      # both take this one value; the promotion refuses when its own parse of
+      # the wrapper disagrees.
+      - name: Decide the review record switch
+        id: review_record_switch
+        env:
+          DISPATCH_JSON: ${{ toJSON(inputs) }}
+        run: |
+          set -euo pipefail
+          axiom-encode/.venv/bin/python axiom-encode/scripts/read_promotion_review_records.py switch
+
+      # One anonymous read of the candidate pull request; no token; nothing
+      # is signed here. Skipped unless the switch is on.
+      - name: Read candidate review records
+        id: candidate_review_records
+        if: ${{ steps.review_record_switch.outputs.required == 'true' }}
+        env:
+          DISPATCH_JSON: ${{ toJSON(inputs) }}
+          RULESPEC_CHECKOUT: rulespec-${{ inputs.country }}
+        run: |
+          set -euo pipefail
+          axiom-encode/.venv/bin/python axiom-encode/scripts/read_promotion_review_records.py read \
+            --repo "$RULESPEC_CHECKOUT" \
+            --out-dir "$RUNNER_TEMP/promotion-review-records"
 
       - name: Verify immutable checkout identities
         env:
@@ -524,7 +683,8 @@ jobs:
             python axiom-encode/scripts/infra_issue.py record infra:verify-immutable-checkout-identities "GITHUB_SHA must be a full lowercase commit SHA" || true
             exit 1
           fi
-          test "$(git -C axiom-encode rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C axiom-encode rev-parse HEAD)" = "$AXIOM_ENCODER_COMMIT"
+          git -C axiom-encode merge-base --is-ancestor "$AXIOM_ENCODER_COMMIT" "$GITHUB_SHA"
           verify_checkout "rulespec-$COUNTRY" "$RULESPEC_REF" "$RULESPEC_CHECKOUT"
           verify_checkout axiom-corpus "$CORPUS_REF" axiom-corpus
           verify_checkout axiom-rules-engine "$RULES_ENGINE_REF" axiom-rules-engine
@@ -618,6 +778,62 @@ jobs:
           echo "enabled=true" >> "$GITHUB_OUTPUT"
           echo "ref=$compose_ref" >> "$GITHUB_OUTPUT"
 
+      - name: Parse RuleSpec-pinned program engine reference
+        id: program_engine_request
+        if: ${{ env.AXIOM_PROGRAM_ENGINE_PROVISIONING == 'on' }}
+        env:
+          RULESPEC_CHECKOUT: rulespec-${{ inputs.country }}
+        run: |
+          set -euo pipefail
+          program_engine_ref="$(python - "$RULESPEC_CHECKOUT/.axiom/workflow-toolchain.toml" <<'PY'
+          import pathlib
+          import re
+          import sys
+          import tomllib
+
+          # Required once provisioning is on: no file, table or key refuses.
+          path = pathlib.Path(sys.argv[1])
+          if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
+              raise SystemExit("workflow toolchain is not a regular file")
+          table = tomllib.loads(path.read_text()).get("workflow_toolchain")
+          value = table.get("axiom_artifact_rules_engine_ref") if isinstance(table, dict) else None
+          if not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{40}", value) is None:
+              raise SystemExit(
+                  "workflow toolchain must declare a full axiom_artifact_rules_engine_ref"
+              )
+          print(value)
+          PY
+          )"
+          echo "ref=$program_engine_ref" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout RuleSpec-pinned program engine
+        id: program_engine
+        if: ${{ env.AXIOM_PROGRAM_ENGINE_PROVISIONING == 'on' }}
+        env:
+          GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          PROGRAM_ENGINE_REF: ${{ steps.program_engine_request.outputs.ref }}
+        run: |
+          set -euo pipefail
+          test -n "$PROGRAM_ENGINE_REF"
+          gh repo clone TheAxiomFoundation/axiom-rules-engine axiom-program-rules-engine \
+            -- --no-checkout
+          git -C axiom-program-rules-engine checkout --detach "$PROGRAM_ENGINE_REF"
+          test "$(git -C axiom-program-rules-engine rev-parse HEAD)" = "$PROGRAM_ENGINE_REF"
+          test -z "$(git -C axiom-program-rules-engine status --porcelain)"
+          test "$(git -C axiom-program-rules-engine remote get-url origin)" = \
+            "https://github.com/TheAxiomFoundation/axiom-rules-engine.git"
+          # The published programs are compiled by the release/v0.1 line,
+          # which is not on main. Only these two engine branches may hold it.
+          git -C axiom-program-rules-engine fetch --no-tags origin \
+            "+refs/heads/main:refs/remotes/origin/main" \
+            "+refs/heads/release/v0.1:refs/remotes/origin/release/v0.1"
+          # Under set -e the list fails the step when neither branch holds it.
+          git -C axiom-program-rules-engine merge-base --is-ancestor \
+              "$PROGRAM_ENGINE_REF" refs/remotes/origin/main \
+            || git -C axiom-program-rules-engine merge-base --is-ancestor \
+              "$PROGRAM_ENGINE_REF" refs/remotes/origin/release/v0.1
+          echo "ref=$PROGRAM_ENGINE_REF" >> "$GITHUB_OUTPUT"
+
       - name: Set up Go 1.26.1
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
@@ -697,6 +913,19 @@ jobs:
             --axiom-rules-engine-path "$GITHUB_WORKSPACE/axiom-rules-engine" \
             --pin "$RULES_ENGINE_REF"
 
+      - name: Build and bind the program engine to its RuleSpec pin
+        if: ${{ env.AXIOM_PROGRAM_ENGINE_PROVISIONING == 'on' }}
+        env:
+          PROGRAM_ENGINE_REF: ${{ steps.program_engine.outputs.ref }}
+        run: |
+          set -euo pipefail
+          test -n "$PROGRAM_ENGINE_REF"
+          # engine-bind builds with cargo --locked, re-checks the clean checkout
+          # at the pin and writes the receipt that binds the binary's bytes.
+          axiom-encode/.venv/bin/python -m axiom_encode.entrypoint engine-bind \
+            --axiom-rules-engine-path "$GITHUB_WORKSPACE/axiom-program-rules-engine" \
+            --pin "$PROGRAM_ENGINE_REF"
+
       - name: Build protected axiom-compose runtime
         if: ${{ steps.axiom_compose.outputs.enabled == 'true' }}
         env:
@@ -742,7 +971,7 @@ jobs:
           from pathlib import Path
           from axiom_encode.producer_review_guidance import validate_workflow_guidance_input
           event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-          validate_workflow_guidance_input(event["inputs"], producer_commit=os.environ["GITHUB_SHA"])
+          validate_workflow_guidance_input(event["inputs"], producer_commit=os.environ["AXIOM_ENCODER_COMMIT"])
           PYGUIDANCE
 
       - name: Resolve registered reviewed repair request
@@ -1715,6 +1944,7 @@ jobs:
           TRUST_CORPUS_RELEASE_ROOT: ${{ vars.AXIOM_CORPUS_RELEASE_PUBLIC_KEY }}
           TRUST_RETIRED_CORPUS_RELEASE_ROOT: ${{ vars.AXIOM_CORPUS_RELEASE_RETIRED_PUBLIC_KEY }}
           LIVE_PR_ADMISSION: ${{ steps.reviewed_pr_admission.outputs.enabled }}
+          PROGRAM_ENGINE_REF: ${{ steps.program_engine.outputs.ref }}
         run: |
           CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-buildid=' \
             -o "$RUNNER_TEMP/axiom-encode-signing-supervisor" \
@@ -1731,6 +1961,10 @@ jobs:
           if [ "$LIVE_PR_ADMISSION" = "true" ]; then
             reviewed_pr_args+=(--reviewed-pr-selector "$RUNNER_TEMP/reviewed-pr-selector.json")
           fi
+          program_engine_args=()
+          if [ "$AXIOM_PROGRAM_ENGINE_PROVISIONING" = "on" ]; then
+            program_engine_args+=(--program-rules-engine-binary "$GITHUB_WORKSPACE/axiom-program-rules-engine/target/release/axiom-rules-engine" --program-rules-engine-commit "$PROGRAM_ENGINE_REF")
+          fi
           sudo .venv/bin/python scripts/provision_verification_supervisor.py \
             --destination /opt/axiom-verification \
             --supervisor "$RUNNER_TEMP/axiom-encode-signing-supervisor" \
@@ -1741,8 +1975,10 @@ jobs:
             --retired-corpus-release-root "$TRUST_RETIRED_CORPUS_RELEASE_ROOT" \
             --git /usr/bin/git \
             --encoder-git-root "$GITHUB_WORKSPACE/axiom-encode" \
-            --encoder-commit "$GITHUB_SHA" \
+            --encoder-commit "$AXIOM_ENCODER_COMMIT" \
+            --workflow-commit "$GITHUB_SHA" \
             --encoder-origin-repository github.com/TheAxiomFoundation/axiom-encode \
+            "${program_engine_args[@]}" \
             "${reviewed_pr_args[@]}"
           sudo install -o root -g root -m 0755 \
             "$RUNNER_TEMP/axiom-encode-apply-signer" \
@@ -2147,6 +2383,7 @@ jobs:
           CORPUS_REF: ${{ inputs.corpus_ref }}
           COUNTRY: ${{ inputs.country }}
           REVIEW_FINDING: ${{ inputs.review_finding }}
+          REVIEW_RECORD_REQUIRED: ${{ steps.review_record_switch.outputs.required }}
           REPAIR_CANDIDATE_PATH: ${{ steps.repair_candidate.outputs.path }}
           REPAIR_CANDIDATE_ROOT: ${{ steps.repair_candidate.outputs.root }}
           REPAIR_CANDIDATE_RULESPEC_SHA256: ${{ steps.repair_candidate.outputs.rulespec_sha256 }}
@@ -2973,6 +3210,21 @@ jobs:
               promotion_args+=(--axiom-compose-path \
                 /opt/axiom-compose-verification/axiom-compose)
             fi
+            # The wrapper key "require_review_record": true. The command
+            # then signs only when the file holds, for every unit, one passed
+            # review record bound to the exact bytes it signs. The switch is
+            # the one value of the step "Decide the review record switch".
+            # This step's own parse of the wrapper must give the same value:
+            # the test below stops the step, before any command is queued,
+            # when they differ.
+            review_record_required="$(jq -r \
+              '.promotion_review_record_required == true' \
+              <<< "$atomic_source_payload")"
+            test "$review_record_required" = "${REVIEW_RECORD_REQUIRED:-false}"
+            if [ "$review_record_required" = "true" ]; then
+              promotion_args+=(--require-review-record \
+                "$RUNNER_TEMP/promotion-review-records/candidate-review-records.json")
+            fi
             queue_operation command "${promotion_args[@]}"
             # A multi-unit promotion (docs/reviewed-pr-promotion.md, "Several
             # units in one candidate") names every unit in its one commit.
@@ -3614,7 +3866,8 @@ jobs:
             --slurpfile changes "$artifact/retired-source-metadata-changes.json" \
             --arg rulespec_base "$RULESPEC_REF" \
             --arg rulespec_generated_head "$(git -C "$RULESPEC_CHECKOUT" rev-parse HEAD)" \
-            --arg encoder_commit "$(git -C axiom-encode rev-parse HEAD)" \
+            --arg encoder_commit "$GITHUB_SHA" \
+            --arg executed_encoder_commit "$(git -C axiom-encode rev-parse HEAD)" \
             --arg corpus_commit "$(git -C axiom-corpus rev-parse HEAD)" \
             --arg rules_engine_commit "$(git -C axiom-rules-engine rev-parse HEAD)" \
             --arg workflow_run_id "$GITHUB_RUN_ID" \
@@ -3628,6 +3881,7 @@ jobs:
               rulespec_base: $rulespec_base,
               rulespec_generated_head: $rulespec_generated_head,
               encoder_commit: $encoder_commit,
+              executed_encoder_commit: $executed_encoder_commit,
               corpus_commit: $corpus_commit,
               rules_engine_commit: $rules_engine_commit,
               workflow_run_id: $workflow_run_id,
@@ -3748,7 +4002,7 @@ jobs:
           original_event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
           original_guidance_inputs = original_event["inputs"]
           primary_guidance_descriptor = validate_workflow_guidance_input(
-              original_guidance_inputs, producer_commit=os.environ["GITHUB_SHA"]
+              original_guidance_inputs, producer_commit=os.environ["AXIOM_ENCODER_COMMIT"]
           )
           guidance_guard_payload = None
           if primary_guidance_descriptor is not None:
@@ -5053,7 +5307,7 @@ jobs:
                       raise SystemExit("producer guidance packaging requires the sole primary target")
                   guidance_content = verify_packaged_producer_guidance(
                       original_inputs=original_guidance_inputs,
-                      producer_commit=os.environ["GITHUB_SHA"],
+                      producer_commit=os.environ["AXIOM_ENCODER_COMMIT"],
                       encoder_checkout=Path(os.environ["GITHUB_WORKSPACE"]) / "axiom-encode",
                       context_root=generated_root / "target",
                       manifest_path=relative_path.as_posix(),
@@ -5361,7 +5615,10 @@ jobs:
               ),
               "rulespec_base": os.environ["RULESPEC_REF"],
               "rulespec_generated_head": rev(os.environ["RULESPEC_CHECKOUT"]),
-              "encoder_commit": rev("axiom-encode"),
+              # The run head (the queue finalizer binds it to head_sha), and
+              # the versioned encoder commit that ran.
+              "encoder_commit": os.environ["GITHUB_SHA"],
+              "executed_encoder_commit": rev("axiom-encode"),
               "corpus_commit": rev("axiom-corpus"),
               "rules_engine_commit": rev("axiom-rules-engine"),
               "workflow_run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),
@@ -5477,8 +5734,20 @@ jobs:
           PR_BASE_BRANCH: ${{ inputs.pr_base_branch }}
           RULESPEC_CHECKOUT: rulespec-${{ inputs.country }}
           ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          REVIEW_RECORD_REQUIRED: ${{ steps.review_record_switch.outputs.required }}
         run: |
           set -euo pipefail
+          # The review record text of the lane pull request body, written
+          # here without a token: the publication step holds the repository
+          # token and reads this file as data only.
+          lane_review_record="$RUNNER_TEMP/lane-review-record.md"
+          if [ "${REVIEW_RECORD_REQUIRED:-false}" = "true" ]; then
+            test -s "$RUNNER_TEMP/promotion-review-records/candidate-review-records.md"
+            cp "$RUNNER_TEMP/promotion-review-records/candidate-review-records.md" \
+              "$lane_review_record"
+          else
+            printf '%s\n' 'Review record required: no' > "$lane_review_record"
+          fi
           workflow_python=(/opt/axiom-verification/python/bin/python -I)
           if [ ! -x "${workflow_python[0]}" ]; then
             workflow_python=("${AXIOM_TEST_PYTHON:-python}")
@@ -5615,6 +5884,14 @@ jobs:
             fi
             body="$(printf '%s\n' "$body" '' "Units (${PROMOTION_UNIT_COUNT}): \`${PROMOTION_UNITS}\`")"
           fi
+          # Every lane pull request states the review record switch. The
+          # text was written by the token-free step that prepared the branch
+          # (one line for "no"; the section with status, digests, findings,
+          # attempt and body digest for "yes"). This step only reads it as
+          # data; a missing file stops the publication.
+          review_record_section="$(jq -rRs '.' "$RUNNER_TEMP/lane-review-record.md")"
+          test -n "$review_record_section"
+          body="$(printf '%s\n' "$body" '' "$review_record_section")"
           gh auth setup-git
           git -C "$RULESPEC_CHECKOUT" -c core.hooksPath=/dev/null push \
             "https://github.com/${repo}.git" "HEAD:refs/heads/${branch}"
@@ -5803,6 +6080,10 @@ jobs:
             # evidence in the checksummed run artifact for later audit.
             cp /opt/axiom-verification/python/runtime-attestation.json \
               "$artifact/reviewed-pr-runtime-attestation.json"
+          fi
+          if [ -d "$RUNNER_TEMP/promotion-review-records" ]; then
+            # What the run read from the candidate pull request body, once.
+            cp "$RUNNER_TEMP/promotion-review-records/"* "$artifact/"
           fi
           (
             cd "$artifact"
@@ -6328,7 +6609,14 @@ jobs:
               "corpus_ref": os.environ["CORPUS_REF"],
               "country": os.environ["COUNTRY"],
               "dependent_citation": os.environ.get("DEPENDENT_CITATION") or None,
+              # The run head, which extract_repair_candidate.py binds to the
+              # repair run's head_sha. The encoder that ran is
+              # executed_encoder_commit: an older versioned main commit while
+              # the head waits for its bump, else the head; absent when the
+              # run failed before it chose one.
               "encoder_commit": os.environ["GITHUB_SHA"],
+              "executed_encoder_commit": os.environ.get("AXIOM_ENCODER_COMMIT")
+              or None,
               "existing_signed_imports_input": os.environ.get(
                   "EXISTING_SIGNED_IMPORTS_JSON", "[]"
               ),

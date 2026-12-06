@@ -1,0 +1,31 @@
+{
+  "schema": "axiom-encode/us-replay-fixture/v1",
+  "origin": "local-diagnostic",
+  "run_id": "local-435-554-flat-roman-20261127",
+  "citation": "us/regulation/42/435/554",
+  "module_path": "regulations/42-cfr/435/554.yaml",
+  "policy_prefix": "us",
+  "split": "visible",
+  "recorded_verdict": "rejected",
+  "encoder_commit": "bc391837f85d3ccd0549d320f59ff81532256ba7",
+  "encoder_tree": "cd5fb2fbd41d4de54b4fe67ee7576e555d4952e4",
+  "encoder_version": "0.2.2404",
+  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures tests/fixtures/us_replay_benchmark --jobs 1 --out /tmp/replay.json",
+  "input_origins": {
+    "candidate.yaml": "tests/fixtures/proof-roman-435-554/candidate.yaml",
+    "candidate.test.yaml": "tests/fixtures/proof-roman-435-554/candidate.test.yaml",
+    "source.txt": "tests/fixtures/proof-roman-435-554/source.txt"
+  },
+  "context_imports": {},
+  "context_origins": {},
+  "provider_git_blob_sha1": {},
+  "recorded_rules": [
+    "complete-source-unit:tests"
+  ],
+  "files": {
+    "candidate.test.yaml": "4c857345a8ced1b22987d71bbb0d4f768adbb508c4086d91408e4c5cf967e7e3",
+    "candidate.yaml": "94de586c68413c7a31898d55c2f36d6a93d59e1cb0343dcdbb4a97f240f19508",
+    "issues.json": "cb86a4592ae412ca9699daf46e9753494478aa217635ae9b15337bcbeda91d6d",
+    "source.txt": "1edf90a97135cdf21fb051c3cf55fbebff88b892480e70e0e601243e658e5751"
+  }
+}

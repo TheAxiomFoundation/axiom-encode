@@ -201,7 +201,10 @@ Hard requirements:
 - If the source has an ingested corpus provision, include exactly one
   `module.source_verification.corpus_citation_path`: the resolver-attested
   requested path. Never emit `corpus_citation_paths`. If executable logic needs
-  another legal source, import a separately attested RuleSpec or defer it.
+  another legal source, import a separately attested RuleSpec or defer it. The
+  one exception: a proof atom may quote a unit that this unit's text cites, as
+  evidence for a bound or an `else: 0` only (see the floor bullet); the quote
+  adds no executable logic.
 - Prefer the most authoritative supplied legal source for each atomic rule. If
   another source is needed, encode it as its own corpus-bound atomic module and
   import that module, or emit a typed deferral. Do not add source-audit metadata
@@ -213,10 +216,14 @@ Hard requirements:
   export. If you cannot build that proof, stop and emit a typed request such as
   `missing_source`, `bundle_expansion_request`, `corpus_defect`, or
   `segmentation_fix`.
-- For source-backed proof atoms, `source.corpus_citation_path` is sufficient.
-  Add `source.excerpt` only for numeric amounts, rates, dates, or necessary
-  disambiguation; keep excerpts short and do not quote long definitions or
-  institutional descriptions.
+- Every `derived` and `derived_relation` rule, and every `parameter` whose
+  formula computes, needs a source proof atom at `versions[i].formula` whose
+  `corpus_citation_path` is this module's unit and whose `source.excerpt`
+  quotes, verbatim and contiguous, the sentence of that unit that states the
+  rule. A citation path alone, or an `import` atom alone, does not support a
+  rule. Also quote the words of numeric amounts, rates and dates. Keep each
+  excerpt to the stating sentence; for two separate sentences use two atoms,
+  not `...`.
 - For imported proof support, put `import:` at the proof atom top level
   (for example `kind: import` plus `import.target: us:statutes/...#symbol`);
   do not put imported RuleSpec targets under `source:`. Import proof atoms must
@@ -1016,6 +1023,13 @@ _TESTS_PROTOCOL = """- Emit only RuleSpec YAML; use `.test.yaml` companions when
   sets the capped amount, not only in the at-limit case. Include a case with
   the amount exactly at the limit, and keep below-limit and above-limit cases,
   plus a negative-amount case when the clamp floors at zero.
+- For every `max(0, <local input>)` in a formula, add a companion case that
+  sets that input below zero (for example `-1`; zero does not exercise the
+  floor) and asserts the rule that holds the clamp and, when one exists, the
+  principal output that consumes it. Keep these cases when a retry rewrites the
+  tests. If guards in the formula prevent every below-zero input from reaching
+  the clamp, restate the formula or remove the redundant clamp instead of
+  adding a case.
 - Never turn an imported derived rule into a fabricated `#input.<same_rule_name>`
   key. For example, use
   `<jurisdiction>:<repo-path>#imported_judgment: holds` or `not_holds`, not
@@ -1250,6 +1264,10 @@ _TESTS_PROTOCOL = """- Emit only RuleSpec YAML; use `.test.yaml` companions when
 """
 
 _FORMULA_PROTOCOL = """- Put formulas under `versions: - effective_from: 'YYYY-MM-DD'` and `formula: |-`.
+- A formula that holds `: ` (every `if condition: value else: other`) must be a
+  `formula: |-` block scalar: put the whole expression on the next line,
+  indented deeper than `formula:`. Written on the `formula:` line itself, the
+  `: ` is read as a nested YAML mapping and the file does not parse.
 - Do not encode legal effective dates as `dtype: String` parameters or date
   literal formulas such as `2025-01-01`. Axiom formulas have no date literal type.
   Use `effective_from` metadata for version timing, or use a
@@ -1303,6 +1321,33 @@ _FORMULA_PROTOCOL = """- Put formulas under `versions: - effective_from: 'YYYY-M
   not change any rule about a difference, a subtraction, an income base,
   taxable income, an excess, or a cap: those keep the forms required above and
   below.
+- A `max(0, ...)` floor, any other `min`/`max` bound, and a conditional whose
+  fallback is `0` or `false` are rules too: write one only when a sentence of
+  the source states it (for example "the excess, if any", "but not below
+  zero", "not to exceed", "the lesser of", "no benefits shall be issued", "is
+  not eligible"), and quote that sentence as the `source.excerpt` of an atom of
+  the same rule. This takes precedence over the floor bullets and examples
+  above and below, with one exception: a zero floor that a validator demands
+  (an output named `taxable_income` or ending in `_taxable_income`; a benefit,
+  allotment, credit, deduction, allowance or subsidy output that subtracts an
+  income, contribution or reduction, including its income base inside `min`
+  and each rounding alternative) stays, and you quote the governing sentence
+  or definition that states it when one exists (for example a form line "if
+  zero or less, enter -0-"); such a floor without text is reported to the
+  owner, not refused. Otherwise, when the source states no bound, write no
+  floor or clamp. An `else: 0` is supported by a sentence that states the
+  zero outcome or restricts the amount to the condition's population and
+  shares a word with the condition; quote it on the same version's formula
+  atom, from this unit or a unit this module imports or this unit's text
+  cites (the citation case is the one exception to import-or-defer: the quote
+  is proof evidence only). For example, in the 7 USC 2017(a) module (whose
+  text cites "section 2014(d) and (e) of this title"), `if
+  household_participation_permitted: allotment else: 0` may quote 7 USC 2014(a) "Participation in the supplemental
+  nutrition assistance program shall be limited to those households whose
+  incomes"; whether such a restriction suffices is pending an owner decision.
+  When no sentence states or restricts it, do not write the conditional (the
+  formula syntax requires `else:`); encode the amount and the condition as
+  separate rules, or defer the gated output.
 - Taxpayer elections such as electing to itemize deductions are legitimate
   election-state inputs to the legal computation. Do not mark a taxable-income
   rule unsupported merely because the taxpayer could optimize that election
