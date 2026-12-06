@@ -71,6 +71,7 @@ from axiom_encode.corpus_release import (
     VerifiedCorpusReleaseObject,
     verify_release_object,
 )
+from axiom_encode.source_hash import RuleSpecScanError, _compose_bounded_yaml
 
 RELEASE_IDENTITY_FIELDS = (
     "corpus_release",
@@ -270,6 +271,14 @@ def classify_attestation_carry(
 
     if not isinstance(attestation, Mapping):
         return CarryVerdict(CarryStatus.MALFORMED, ("attestation is not an object",))
+    # The guard's own structure check, before any verdict: an attestation it
+    # would refuse (no requested citation, non-string release, ...) is never
+    # ``current`` or ``carried``.
+    from axiom_encode.cli import _source_attestation_structure_issues
+
+    structure = _source_attestation_structure_issues(dict(attestation))
+    if structure:
+        return CarryVerdict(CarryStatus.MALFORMED, tuple(structure))
     name = attestation.get("corpus_release")
     content_sha256 = attestation.get("corpus_release_content_sha256")
     selector_sha256 = attestation.get("corpus_release_selector_sha256")
@@ -525,7 +534,16 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def _citations(value: object, problems: list[str]) -> Iterable[str]:
+def _citations(
+    value: object, problems: list[str], seen: set[int] | None = None
+) -> Iterable[str]:
+    if seen is None:
+        seen = set()
+    if isinstance(value, (Mapping, list)):
+        # Shared aliases name one object; walk it once.
+        if id(value) in seen:
+            return
+        seen.add(id(value))
     if isinstance(value, Mapping):
         for key, item in value.items():
             if key == "corpus_citation_path":
@@ -539,10 +557,10 @@ def _citations(value: object, problems: list[str]) -> Iterable[str]:
                 else:
                     problems.append("corpus_citation_paths is not a list of strings")
             else:
-                yield from _citations(item, problems)
+                yield from _citations(item, problems, seen)
     elif isinstance(value, list):
         for item in value:
-            yield from _citations(item, problems)
+            yield from _citations(item, problems, seen)
 
 
 _RULESPEC_ROOT_RE = re.compile(r"(rulespec-[a-z]{2})/([a-z]{2}(?:-[a-z0-9_]+)*)")
@@ -697,8 +715,17 @@ def _bound_references(
             problems.append(f"applied file {path} differs from the manifest")
             continue
         try:
-            document = yaml.load(raw.decode("utf-8"), Loader=_UniqueLoader)
-        except (UnicodeError, yaml.YAMLError, RecursionError, _DuplicateKey) as exc:
+            text = raw.decode("utf-8")
+            # Refuses alias cycles and alias expansion before any value is built.
+            _compose_bounded_yaml(text, file_path)
+            document = yaml.load(text, Loader=_UniqueLoader)
+        except (
+            UnicodeError,
+            yaml.YAMLError,
+            RecursionError,
+            _DuplicateKey,
+            RuleSpecScanError,
+        ) as exc:
             problems.append(f"applied file {path} is not strict YAML: {exc}")
             continue
         local: list[str] = []
@@ -768,6 +795,18 @@ def iter_manifest_attestations(manifests_root: Path) -> Iterable[ManifestAttesta
             holder = payload.get(location) if location else payload
             if isinstance(holder, dict) and "source_attestation" in holder:
                 found = True
+                if location == "retired_manifest":
+                    # ``retire`` deletes the files and nests the old manifest;
+                    # the guard checks it with every nested entry deleted.
+                    holder = {
+                        **holder,
+                        "applied_files": [
+                            {"path": item["path"], "deleted": True}
+                            for item in holder.get("applied_files") or []
+                            if isinstance(item, Mapping)
+                            and isinstance(item.get("path"), str)
+                        ],
+                    }
                 cited, dependencies, problems = _bound_references(repo_root, holder)
                 if not isinstance(holder["source_attestation"], dict):
                     problems = ("source_attestation is not an object", *problems)
@@ -940,7 +979,17 @@ def run_corpus_attestation_carry(argv: Sequence[str]) -> int:
         print(f"corpus-attestation-carry: {exc}", file=sys.stderr)
         return 2
     manifests_root = args.rulespec_repo / ".axiom" / "encoding-manifests"
-    if manifests_root.is_symlink() or not manifests_root.is_dir():
+    if (
+        any(
+            part.is_symlink()
+            for part in (
+                args.rulespec_repo,
+                args.rulespec_repo / ".axiom",
+                manifests_root,
+            )
+        )
+        or not manifests_root.is_dir()
+    ):
         print(
             f"corpus-attestation-carry: no manifest directory at {manifests_root}",
             file=sys.stderr,
@@ -976,6 +1025,8 @@ def run_corpus_attestation_carry(argv: Sequence[str]) -> int:
                     attestation.get("corpus_release_content_sha256"),
                 )
                 if isinstance(attestation, Mapping)
+                and isinstance(attestation.get("corpus_release"), str)
+                and isinstance(attestation.get("corpus_release_content_sha256"), str)
                 else None
             )
             verdict = classify_attestation_carry(
@@ -992,6 +1043,7 @@ def run_corpus_attestation_carry(argv: Sequence[str]) -> int:
                 "manifest": entry.label,
                 "attested_release": attestation.get("corpus_release")
                 if isinstance(attestation, Mapping)
+                and isinstance(attestation.get("corpus_release"), str)
                 else None,
                 "status": verdict.status.value,
                 "resolution_checked": verdict.resolution_checked,

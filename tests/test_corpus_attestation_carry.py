@@ -90,32 +90,50 @@ def _rel(scope: tuple[str, str, str]) -> str:
     return "data/corpus/provisions/{}/{}/{}.jsonl".format(*scope)
 
 
+def _row(root: Path, scope, citation: str) -> dict:
+    """A row identity with every field the guard's structure check requires."""
+
+    jurisdiction, document_class, version = scope
+    digest = hashlib.sha256(_provisions_path(root, scope).read_bytes()).hexdigest()
+    return {
+        "provision_file": _rel(scope),
+        "provision_file_sha256": digest,
+        "record_id": f"{version}-0",
+        "citation_path": citation,
+        "jurisdiction": jurisdiction,
+        "document_class": document_class,
+        "version": version,
+        "source_path": f"sources/{jurisdiction}/{document_class}/{version}/s.xml",
+        "source_as_of": "2026-01-02",
+        "expression_date": "2026-01-01",
+        "line_number": 1,
+        "body_sha256": "a" * 64,
+    }
+
+
 def _attestation(root: Path, release, scope=UNIT, component_scope=None) -> dict:
-    path = _provisions_path(root, scope)
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    row = {"provision_file": _rel(scope), "provision_file_sha256": digest}
+    row = _row(root, scope, UNIT_CITATION)
     components = []
     if component_scope is not None:
-        component_digest = hashlib.sha256(
-            _provisions_path(root, component_scope).read_bytes()
-        ).hexdigest()
-        components.append(
-            {
-                "provision_file": _rel(component_scope),
-                "provision_file_sha256": component_digest,
-            }
-        )
+        component = _row(root, component_scope, "us/statute/7/2015")
+        component["body_sha256"] = "d" * 64
+        components.append(component)
     return {
         "corpus_release": release.name,
         "corpus_release_content_sha256": release.content_sha256,
         "corpus_release_selector_sha256": release.selector_sha256,
         "requested_corpus_citation_path": UNIT_CITATION,
-        "provision_file": _rel(scope),
-        "provision_file_sha256": digest,
+        "resolved_corpus_citation_path": UNIT_CITATION,
+        "corpus_source": "local",
+        "provision_file": row["provision_file"],
+        "provision_file_sha256": row["provision_file_sha256"],
         "row": row,
         "component_rows": components,
         "source_sha256": "a" * 64,
+        "resolved_text_sha256": "c" * 64,
         "generation_input_sha256": "b" * 64,
+        "source_as_of": "2026-01-02",
+        "expression_date": "2026-01-01",
         "rulespec_root": "rulespec-us/us",
     }
 
@@ -847,7 +865,11 @@ def test_real_resolver_carries_an_unaffected_unit(tmp_path):
     assert checked.resolution_checked is True
     assert checked.pair_gained_scopes == ("us/statute/2026-02-01-recovery",)
 
-    tampered = dict(attestation, source_sha256="9" * 64)
+    tampered = dict(
+        attestation,
+        source_sha256="9" * 64,
+        row={**attestation["row"], "body_sha256": "9" * 64},
+    )
     _plain, checked = _attack(
         tmp_path, tampered, [STATUTE_BASE], [STATUTE_BASE, STATUTE_ADDED]
     )
@@ -1855,3 +1877,136 @@ def test_an_import_that_resolves_only_in_another_checkout_does_not_carry(tmp_pat
     repo, _content_root = _import_repo(tmp_path, "rulespec-us/us", module, {})
     (entry,) = iter_manifest_attestations(repo / ".axiom" / "encoding-manifests")
     assert any("does not resolve" in item for item in entry.problems), entry.problems
+
+
+# --- Review of 2026-11-30, items 2-5 -----------------------------------------
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda a: a.pop("requested_corpus_citation_path"),
+        lambda a: a.update(requested_corpus_citation_path=""),
+        lambda a: a.update(corpus_source="remote"),
+        lambda a: a.update(resolved_text_sha256="nope"),
+    ],
+)
+def test_item2_structurally_invalid_attestation_is_never_current_or_carried(
+    base, mutate
+):
+    root, old = base
+    new = _signed(root, "carry-new", [UNIT, SIBLING, OTHER_PAIR])
+    for target in (old, new):  # current identity; carry without corpora
+        attestation = _attestation(root, old)
+        mutate(attestation)
+        verdict = _carry(attestation, target, old)
+        assert verdict.status is CarryStatus.MALFORMED, (target.name, verdict)
+
+
+def test_item2_list_valued_release_is_reported_not_a_crash(base, capsys):
+    root, old = base
+    attestation = _attestation(root, old)
+    attestation["corpus_release"] = [old.name]
+    repo = _manifest_repo(
+        root, {"bad.json": {"source_attestation": attestation, "applied_files": []}}
+    )
+    code = run_corpus_attestation_carry(
+        [
+            "--rulespec-repo",
+            str(repo),
+            "--to-release",
+            str(_release_file(root, old)),
+            "--from-release",
+            str(_release_file(root, old)),
+            "--corpus-path",
+            str(root),
+            "--public-key",
+            TEST_RELEASE_PUBLIC_KEY,
+            "--json",
+        ]
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert code == 1
+    (row,) = report["manifests"]
+    assert row["status"] == "malformed"
+    assert row["attested_release"] is None
+
+
+def test_item3_retirement_of_an_attested_manifest_is_read_like_the_guard(base):
+    root, old = base
+    attestation = _attestation(root, old)
+    repo = _manifest_repo(root, {})
+    module = _bind(repo, "us/a.yaml", _rulespec([UNIT_CITATION]))
+    (repo / "us/a.yaml").unlink()  # retire deletes the file
+    repo = _manifest_repo(
+        root,
+        {
+            "a.json": {
+                "applied_files": [{"path": "us/a.yaml", "deleted": True}],
+                "retired_manifest": {
+                    "source_attestation": attestation,
+                    "applied_files": [module],
+                },
+            }
+        },
+    )
+    (entry,) = iter_manifest_attestations(repo / ".axiom" / "encoding-manifests")
+    assert entry.label == "a.json#retired_manifest"
+    assert entry.problems == ()
+    assert entry.cited_paths == ()
+
+
+def test_item4_symlinked_axiom_directory_is_refused(base, tmp_path, capsys):
+    root, old = base
+    outside = _manifest_repo(
+        tmp_path / "outside",
+        {
+            "o.json": {
+                "source_attestation": _attestation(root, old),
+                "applied_files": [],
+            }
+        },
+    )
+    repo = tmp_path / "rulespec-us"
+    repo.mkdir()
+    (repo / ".axiom").symlink_to(outside / ".axiom")
+    code = run_corpus_attestation_carry(
+        [
+            "--rulespec-repo",
+            str(repo),
+            "--to-release",
+            str(_release_file(root, old)),
+            "--public-key",
+            TEST_RELEASE_PUBLIC_KEY,
+        ]
+    )
+    assert code == 2
+    assert "no manifest directory" in capsys.readouterr().err
+
+
+def test_item5_alias_cycle_is_malformed_not_a_crash(tmp_path):
+    entry = _single_entry(tmp_path, b"format: rulespec/v1\nnotes: &a [*a]\n")
+    assert any("is not strict YAML" in problem for problem in entry.problems), (
+        entry.problems
+    )
+
+
+def test_item5_shared_aliases_without_a_cycle_are_read(tmp_path):
+    lines = ["format: rulespec/v1", "a0: &a0 {corpus_citation_path: us/statute/1}"]
+    for index in range(1, 40):
+        lines.append(f"a{index}: &a{index} [*a{index - 1}, *a{index - 1}]")
+    entry = _single_entry(tmp_path, ("\n".join(lines) + "\n").encode())
+    if entry.problems:  # refused by the bounded composer: fails closed
+        assert any("is not strict YAML" in p for p in entry.problems)
+    else:
+        assert entry.cited_paths == ("us/statute/1",)
+
+
+def test_item5_shared_values_are_walked_once():
+    from axiom_encode.corpus_attestation_carry import _citations
+
+    shared = {"corpus_citation_path": "us/statute/1"}
+    value: object = shared
+    for _ in range(64):  # 2**64 paths if every alias were walked again
+        value = [value, value]
+    assert list(_citations(value, [])) == ["us/statute/1"]
