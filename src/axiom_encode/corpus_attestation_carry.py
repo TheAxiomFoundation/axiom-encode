@@ -22,13 +22,17 @@ release objects' signatures, and from them:
    ``source_verification``) and of every corpus path that validation looks up
    for the modules' imports (only imports of stub modules, and stub modules
    themselves, are corpus lookups), each provisions artifact that A held for the pair is in B at
-   the same sha256.
+   the same sha256. With both corpora (rule 4), a closed-pair file that
+   changed, left or was replaced is admitted instead when no row of it, in A
+   or in B, sits under the title of a reference (the first three citation
+   segments) or above one, and every reference resolves identically.
 4. Resolution in materialized corpora of both A and B: the unit, every cited
    path and every import candidate resolve identically in A and B (same
    route, same text, same rows in artifacts byte-identical in both); the
-   unit's A resolution equals the manifest's attestation; the unit has no
-   amendment documents and no amendment request; and no row of a closed-pair
-   artifact names a scope that B adds (a dormant row).
+   unit's A resolution equals the manifest's attestation; the unit's amendment
+   context (documents and request) is absent in both or identical in both, and
+   every amendment document resolves identically; and no row of an unchanged
+   closed-pair artifact names a scope that B adds (a dormant row).
 
 Rule 4 is mandatory when B adds a scope to any closed pair: an added scope can
 shadow a citation, re-split a section, add an amendment, activate a dormant
@@ -123,6 +127,11 @@ class ResolvedUnitEvidence:
     attestation: Mapping[str, Any]
     generation_input_sha256: str
     has_amendment_context: bool
+    # Everything the encoder reads besides the unit body: the discovered
+    # amendment documents (citation, title, date, metadata, body, tier, role)
+    # and the amendment request, in a canonical form; None when unknown.
+    amendment_context: str | None = None
+    amendment_citations: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -141,6 +150,8 @@ class CorpusView:
     unit: Callable[[str], ResolvedUnitEvidence]
     citation: Callable[[str], ResolvedCitationEvidence]
     row_scopes: Callable[[str], frozenset[str]]
+    # Citation paths of every row of one provisions file; None when unknown.
+    row_citations: Callable[[str], frozenset[str]] | None = None
 
 
 class CitationNotFound(ValueError):
@@ -357,9 +368,26 @@ def classify_attestation_carry(
         for path, digest in old_files.items()
         if _scope_pair(path) in closed_pairs
     )
-    for path, digest in closed_files:
-        if new_files.get(path) != digest:
-            reasons.append(f"closed-pair file {path} changed or left")
+    # A's closed-pair files that changed or left B. When there are any, B's
+    # closed-pair files that A does not hold byte-identically (successors and
+    # added scopes) are checked with them.
+    replaced_a = {
+        path for path, digest in closed_files if new_files.get(path) != digest
+    }
+    replaced = sorted(
+        replaced_a
+        | (
+            {
+                path
+                for path, digest in new_files.items()
+                if _scope_pair(path) in closed_pairs and old_files.get(path) != digest
+            }
+            if replaced_a
+            else set()
+        )
+    )
+    if replaced and (view_a is None or view_b is None):
+        reasons.extend(f"closed-pair file {path} changed or left" for path in replaced)
     if reasons:
         return CarryVerdict(CarryStatus.CONTEXT_CHANGED, tuple(reasons))
     gained = tuple(
@@ -438,11 +466,27 @@ def classify_attestation_carry(
             CarryStatus.UNIT_CHANGED,
             *(f"re-resolved {key} differs" for key in changed),
         )
+    amendment_citations: tuple[str, ...] = ()
     if unit_a.has_amendment_context or unit_b.has_amendment_context:
-        return checked(CarryStatus.CONTEXT_CHANGED, "the unit has amendment context")
+        # Admitted only when the encoder would read the same amendment context
+        # in both releases, and every amendment document resolves identically
+        # to rows in byte-identical files (checked with the cited paths below).
+        if (
+            unit_a.amendment_context is None
+            or unit_a.amendment_context != unit_b.amendment_context
+            or unit_a.amendment_citations != unit_b.amendment_citations
+            or not unit_a.amendment_citations
+        ):
+            return checked(
+                CarryStatus.CONTEXT_CHANGED,
+                "the unit's amendment context differs between the releases",
+            )
+        amendment_citations = unit_a.amendment_citations
 
     unverifiable: list[str] = []
-    references = [(path, False) for path in sorted(set(cited_paths))]
+    references = [
+        (path, False) for path in sorted(set(cited_paths) | set(amendment_citations))
+    ]
     references += [(path, True) for path in sorted(set(dependency_paths))]
     for reference, may_be_absent in references:
         outcomes = []
@@ -473,8 +517,37 @@ def classify_attestation_carry(
                     f"{reference} resolves to {path}, "
                     "which is not byte-identical in both releases"
                 )
+    if replaced:
+        reasons.extend(
+            _replaced_file_reasons(
+                replaced,
+                old_files=old_files,
+                new_files=new_files,
+                view_a=view_a,
+                view_b=view_b,
+                references=(
+                    requested,
+                    *(
+                        value
+                        for value in (attestation.get("resolved_corpus_citation_path"),)
+                        if isinstance(value, str)
+                    ),
+                    *(
+                        row.get("citation_path")
+                        for row in attestation.get("component_rows") or []
+                        if isinstance(row, Mapping)
+                        and isinstance(row.get("citation_path"), str)
+                    ),
+                    *cited_paths,
+                    *dependency_paths,
+                    *amendment_citations,
+                ),
+            )
+        )
     gained_set = set(gained)
     for path, _digest in closed_files:
+        if path in replaced:
+            continue
         dormant = sorted(view_b.row_scopes(path) & gained_set)
         if dormant:
             reasons.append(
@@ -486,6 +559,59 @@ def classify_attestation_carry(
     if unverifiable:
         return checked(CarryStatus.NOT_VERIFIABLE, *unverifiable)
     return checked(CarryStatus.CARRIED)
+
+
+def _title(citation: str) -> str:
+    """The first three segments: jurisdiction, document class, title or body."""
+
+    return "/".join(citation.split("/")[:3])
+
+
+def _replaced_file_reasons(
+    replaced: Sequence[str],
+    *,
+    old_files: Mapping[str, str],
+    new_files: Mapping[str, str],
+    view_a: CorpusView,
+    view_b: CorpusView,
+    references: Sequence[str],
+) -> list[str]:
+    """Why a replaced closed-pair file could affect what the unit reads.
+
+    Resolution identity of every reference is checked separately. On top of
+    that, no row of a replaced file (its A version and its B version) may sit
+    under the same title as a reference (same first three citation segments),
+    or be an ancestor of one: such a row could compose, shadow or re-split
+    what a reference reads in a later resolver or encoder.
+    """
+
+    refs = {ref for ref in references if isinstance(ref, str) and ref}
+    titles = {_title(ref) for ref in refs}
+    reasons: list[str] = []
+    for path in replaced:
+        for label, view, held in (("A", view_a, old_files), ("B", view_b, new_files)):
+            if path not in held:
+                continue
+            if view.row_citations is None:
+                reasons.append(f"{path}: its rows in {label} cannot be read")
+                continue
+            try:
+                rows = view.row_citations(path)
+            except (OSError, ValueError) as exc:
+                reasons.append(f"{path}: its rows in {label} cannot be read: {exc}")
+                continue
+            near = sorted(
+                row
+                for row in rows
+                if _title(row) in titles
+                or any(ref.startswith(row + "/") for ref in refs)
+            )
+            if near:
+                reasons.append(
+                    f"{path} changed and holds rows near a reference in {label}: "
+                    + ", ".join(near[:3])
+                )
+    return reasons
 
 
 @dataclass(frozen=True)
@@ -853,11 +979,23 @@ def corpus_view(
     def unit(requested: str) -> ResolvedUnitEvidence:
         resolved = resolve_corpus_source_unit(requested, local)
         body = resolved.body.replace("\r\n", "\n").replace("\r", "\n")
+        documents = tuple(resolved.amendment_documents)
         return ResolvedUnitEvidence(
             attestation=resolved.source_attestation,
             generation_input_sha256=hashlib.sha256(body.encode("utf-8")).hexdigest(),
-            has_amendment_context=bool(resolved.amendment_documents)
+            has_amendment_context=bool(documents)
             or resolved.amendment_request is not None,
+            amendment_context=json.dumps(
+                {
+                    "documents": [asdict(document) for document in documents],
+                    "request": resolved.amendment_request,
+                },
+                sort_keys=True,
+                default=repr,
+            ),
+            amendment_citations=tuple(
+                sorted({document.citation_path for document in documents})
+            ),
         )
 
     def citation(citation_path: str) -> ResolvedCitationEvidence:
@@ -883,6 +1021,27 @@ def corpus_view(
             text_sha256=hashlib.sha256(source.body.encode("utf-8")).hexdigest(),
         )
 
+    def _rows(provision_file: str) -> Iterable[dict[str, Any]]:
+        path = local.root / provision_file
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"provisions file is not readable: {provision_file}")
+        if path.stat().st_size > _MAX_PROVISIONS_BYTES:
+            raise ValueError(f"provisions file is too large: {provision_file}")
+        for line in path.read_bytes().splitlines():
+            if line.strip():
+                row = json.loads(line)
+                if isinstance(row, dict):
+                    yield row
+
+    def row_citations(provision_file: str) -> frozenset[str]:
+        found: set[str] = set()
+        for row in _rows(provision_file):
+            citation = row.get("citation_path")
+            if not isinstance(citation, str):
+                raise ValueError(f"{provision_file} has a row without a citation path")
+            found.add(citation)
+        return frozenset(found)
+
     def row_scopes(provision_file: str) -> frozenset[str]:
         path = local.root / provision_file
         if path.is_symlink() or not path.is_file():
@@ -904,7 +1063,12 @@ def corpus_view(
                 )
         return frozenset(scopes)
 
-    return CorpusView(unit=unit, citation=citation, row_scopes=row_scopes)
+    return CorpusView(
+        unit=unit,
+        citation=citation,
+        row_scopes=row_scopes,
+        row_citations=row_citations,
+    )
 
 
 def run_corpus_attestation_carry(argv: Sequence[str]) -> int:
