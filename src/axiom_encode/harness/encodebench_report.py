@@ -233,9 +233,9 @@ def ops_summary_row(
     landed = len({r.get("unit") for r in rows if r.get("record_review") == "passed"})
     gate_passes = sum(1 for r in rows if r.get("gate_pass"))  # rows (attempts)
     calls = [
-        r.get("model_attempts")
+        r.get("encode_invocations")
         for r in rows
-        if isinstance(r.get("model_attempts"), int)
+        if isinstance(r.get("encode_invocations"), int)
     ]
     tokens = [
         (r.get("input_tokens") or 0) + (r.get("output_tokens") or 0)
@@ -267,7 +267,7 @@ def ops_summary_row(
         "gate_pass": cell_json(gate),
         "record_review_pass": cell_json(review),
         "top_first_failed_stage": top_stage,
-        "model_attempts_total": sum(calls) if calls else None,
+        "encode_invocations_total": sum(calls) if calls else None,
         "tokens_total": sum(tokens) if tokens else None,
         "wall_hours_total": round(sum(wall) / 3600.0, 2) if wall else None,
         "gate_passes": gate_passes,

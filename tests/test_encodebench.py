@@ -256,7 +256,8 @@ def test_queue_fact_locates_first_failed_stage():
     assert row["gate_pass"] is False
     assert row["stage_reviewer"] == "not_reached"
     assert row["stage_stating_text"] == "not_measured"
-    assert row["model_attempts"] == 2 and row["wall_s"] == 60.0
+    assert row["encode_invocations"] == 1 and row["model_attempt_index"] == 2
+    assert row["wall_s"] == 60.0
 
 
 def test_queue_fact_compile_failure_leaves_later_stages_unreached():
@@ -399,7 +400,7 @@ def _fact(gate_pass, version, stage=None, review="not_reviewed", unit=None):
         "first_failed_stage": None if gate_pass else stage,
         "record_review": review,
         "reviewer": "not_run",
-        "model_attempts": 1,
+        "encode_invocations": 1,
         "input_tokens": 10,
         "output_tokens": 1,
         "wall_s": 6.0,
@@ -1503,3 +1504,38 @@ def test_r8_malformed_or_absent_fields_are_refused_or_visible(tmp_path):
         unjoined=unjoined,
     )
     assert joined == 0 and len(unjoined) == 1
+
+
+# -- review round 9 (Codex) regressions ----------------------------------------
+
+
+def test_r9_p2_1_incomplete_output_is_a_failed_attempt():
+    rows = []
+    for i in range(20):
+        clean = _queue_record(
+            citation=f"u/{i}", outcome="clean_candidate", status="standalone_validated"
+        )
+        rows.append(queue_fact(clean, _tags(clean)))
+        incomplete = _queue_record(
+            citation=f"v/{i}",
+            outcome="incomplete_output",
+            status="standalone_validated",
+            compile="yes",
+            ci="yes",
+        )
+        rows.append(queue_fact(incomplete, _tags(incomplete)))
+    cells = slice_rates(rows, (), "gate_pass", min_n=1)
+    assert (cells[0].successes, cells[0].n) == (20, 40)
+    row = rows[1]
+    assert row["outcome_class"] == "attempt" and row["stage_infra"] == "pass"
+    assert row["stage_compile"] == "pass" and row["stage_tests"] == "fail"
+    assert row["first_failed_stage"] == "tests"
+
+
+def test_r9_p2_2_attempt_ordinal_is_not_summed():
+    rows = []
+    for index in (1, 2, 3):
+        record = _queue_record(attempt=index, model_attempt_index=index)
+        rows.append(queue_fact(record, _tags(record)))
+    assert [r["model_attempt_index"] for r in rows] == [1, 2, 3]
+    assert ops_summary_row(rows, suite="s", arm="a")["encode_invocations_total"] == 3

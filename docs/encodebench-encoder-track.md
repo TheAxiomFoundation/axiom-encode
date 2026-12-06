@@ -31,8 +31,10 @@ One row per (unit, encoder version, runner, attempt), JSON lines, schema
   for that unit and run, then the attempt within it; an ambiguous verdict, or
   two verdicts for one row, is refused),
   `oracle_class` (joined from an oracle-classification report);
-- cost: `model_attempts`, `input_tokens`, `output_tokens`,
-  `cache_read_tokens`, `wall_s`.
+- cost: `encode_invocations` (a count: 1 per queue row, 1 + retries per
+  eval-suite case), `input_tokens`, `output_tokens`,
+  `cache_read_tokens`, `wall_s`. The queue's `model_attempt_index` is kept
+  as an ordinal (`model_attempt_index`) and never summed.
 
 ```bash
 python -m axiom_encode.harness.encodebench_cli facts \
@@ -179,15 +181,21 @@ with rep `i` of B.
 The fact table uses the same rule: an eval-suite timeout or no-artifact
 result fails the `generation` stage and counts in the gate-pass rate.
 
-Queue outcomes are classified as the queue runner classifies them; an
-outcome not in this list is refused:
+Queue outcomes are classified by the queue runner's own treatment: an
+outcome that consumes the per-unit attempt budget or ends the unit is an
+attempt, an outcome the runner repeats is infra, a record with no encoder
+call is a note. An outcome not in this table is refused.
 
-| Outcome | Class | In rates |
-|---|---|---|
-| `clean_candidate`, `deferred_module`, `refused` | attempt | yes |
-| `timeout`, `unknown` | attempt (the runner counts them against the attempt budget) | yes, as failures |
-| `infra_error`, `rate_limited`, `interrupted`, `incomplete_output` | infra (the runner repeats them) | no |
-| `already_cited_on_main`, `review_retry_not_run` | note (no encoder call) | not a fact row |
+| Outcome | Producer treatment (queue runner) | Class | In rates |
+|---|---|---|---|
+| `clean_candidate` | `CLEAN`, terminal result | attempt | yes |
+| `deferred_module` | `DEFERRED`, terminal result | attempt | yes |
+| `refused` | in `MODEL_OUTCOMES` (attempt budget) | attempt | yes, failure |
+| `timeout` | in `MODEL_OUTCOMES` | attempt | yes, failure |
+| `unknown` | in `MODEL_OUTCOMES` | attempt | yes, failure |
+| `incomplete_output` | added to `MODEL_OUTCOMES` by the parallel runner (validated, companion test file missing) | attempt | yes, failure at `tests` |
+| `infra_error`, `rate_limited`, `interrupted` | `NO_RESULT_OUTCOMES` (repeated) | infra | no |
+| `already_cited_on_main`, `review_retry_not_run` | `NOTE_OUTCOMES` (attempt 0, no encoder call) | note | not a fact row |
 
 Follow the local A/B process (design file first, three or more reps, paired
 arms started together, an accuracy audit of every pass that only one arm

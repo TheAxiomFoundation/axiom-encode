@@ -66,11 +66,14 @@ UNLOCATED = "unlocated"
 ADVISORY_STAGES = ("reviewer", "record_review", "oracle")
 
 #: Every outcome the queue runner emits, classified as the runner itself
-#: does (its MODEL_OUTCOMES, NO_RESULT_OUTCOMES and NOTE_OUTCOMES):
-#: ``attempt`` an encoder attempt with a verdict (counted in rates);
-#: ``infra`` an attempt the runner repeats because the run, not the encoder,
-#: failed (left out of encoder rates);
-#: ``note`` a bookkeeping record with no encoder call (not a fact row).
+#: treats it:
+#: ``attempt`` it consumes the per-unit attempt budget or ends the unit
+#: (``MODEL_OUTCOMES`` = refused, timeout, unknown, plus incomplete_output
+#: added by the parallel runner; clean_candidate and deferred_module are
+#: terminal results) and counts in rates;
+#: ``infra`` the runner repeats it (``NO_RESULT_OUTCOMES``) and it is left out
+#: of encoder rates;
+#: ``note`` a record with no encoder call (``NOTE_OUTCOMES``), not a fact row.
 #: An outcome not listed here is refused, never guessed.
 QUEUE_OUTCOME_CLASSES: Mapping[str, str] = {
     "clean_candidate": "attempt",
@@ -78,10 +81,10 @@ QUEUE_OUTCOME_CLASSES: Mapping[str, str] = {
     "refused": "attempt",
     "timeout": "attempt",
     "unknown": "attempt",
+    "incomplete_output": "attempt",
     "infra_error": "infra",
     "rate_limited": "infra",
     "interrupted": "infra",
-    "incomplete_output": "infra",
     "already_cited_on_main": "note",
     "review_retry_not_run": "note",
 }
@@ -227,7 +230,11 @@ def queue_fact(record: Mapping[str, Any], tags: UnitTags) -> dict[str, Any]:
         "reviewer": UNKNOWN,
         "record_review": "not_reviewed",
         "oracle_class": "not_measured",
-        "model_attempts": record.get("model_attempt_index"),
+        # One queue row is one encoder invocation. ``model_attempt_index``
+        # is the producer's cumulative ordinal of the model attempt for the
+        # unit; it is kept as an ordinal and never summed.
+        "encode_invocations": 1,
+        "model_attempt_index": record.get("model_attempt_index"),
         "input_tokens": record.get("input_tokens"),
         "output_tokens": record.get("output_tokens"),
         "cache_read_tokens": record.get("cache_read_tokens"),
@@ -279,6 +286,10 @@ def queue_fact(record: Mapping[str, Any], tags: UnitTags) -> dict[str, Any]:
                 and validation_ran
                 and "compile" not in failed_stages
             )
+            if outcome == "incomplete_output":
+                # The runner emits it only when validation passed and the
+                # companion test file is the one missing proof.
+                failed_stages.add("tests")
             _apply_validation_stages(
                 row,
                 failed_stages,
@@ -355,7 +366,9 @@ def eval_suite_facts(
             "reviewer": "not_run",
             "record_review": "not_reviewed",
             "oracle_class": "not_measured",
-            "model_attempts": 1 + int(result.get("retry_count") or 0),
+            # The case's own encode attempts (1 + its retries): a count.
+            "encode_invocations": 1 + int(result.get("retry_count") or 0),
+            "model_attempt_index": None,
             "input_tokens": result.get("input_tokens"),
             "output_tokens": result.get("output_tokens"),
             "cache_read_tokens": result.get("cache_read_tokens"),
