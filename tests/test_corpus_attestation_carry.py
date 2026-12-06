@@ -25,7 +25,10 @@ from axiom_encode.corpus_attestation_carry import (
     run_corpus_attestation_carry,
 )
 from axiom_encode.corpus_release import verify_release_object
-from axiom_encode.harness.evals import resolve_corpus_source_unit
+from axiom_encode.harness.evals import (
+    CorpusAmendmentDocument,
+    resolve_corpus_source_unit,
+)
 from tests.release_object_fixtures import (
     TEST_RELEASE_PUBLIC_KEY,
     bind_test_corpus_release,
@@ -90,32 +93,50 @@ def _rel(scope: tuple[str, str, str]) -> str:
     return "data/corpus/provisions/{}/{}/{}.jsonl".format(*scope)
 
 
+def _row(root: Path, scope, citation: str) -> dict:
+    """A row identity with every field the guard's structure check requires."""
+
+    jurisdiction, document_class, version = scope
+    digest = hashlib.sha256(_provisions_path(root, scope).read_bytes()).hexdigest()
+    return {
+        "provision_file": _rel(scope),
+        "provision_file_sha256": digest,
+        "record_id": f"{version}-0",
+        "citation_path": citation,
+        "jurisdiction": jurisdiction,
+        "document_class": document_class,
+        "version": version,
+        "source_path": f"sources/{jurisdiction}/{document_class}/{version}/s.xml",
+        "source_as_of": "2026-01-02",
+        "expression_date": "2026-01-01",
+        "line_number": 1,
+        "body_sha256": "a" * 64,
+    }
+
+
 def _attestation(root: Path, release, scope=UNIT, component_scope=None) -> dict:
-    path = _provisions_path(root, scope)
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    row = {"provision_file": _rel(scope), "provision_file_sha256": digest}
+    row = _row(root, scope, UNIT_CITATION)
     components = []
     if component_scope is not None:
-        component_digest = hashlib.sha256(
-            _provisions_path(root, component_scope).read_bytes()
-        ).hexdigest()
-        components.append(
-            {
-                "provision_file": _rel(component_scope),
-                "provision_file_sha256": component_digest,
-            }
-        )
+        component = _row(root, component_scope, "us/statute/7/2015")
+        component["body_sha256"] = "d" * 64
+        components.append(component)
     return {
         "corpus_release": release.name,
         "corpus_release_content_sha256": release.content_sha256,
         "corpus_release_selector_sha256": release.selector_sha256,
         "requested_corpus_citation_path": UNIT_CITATION,
-        "provision_file": _rel(scope),
-        "provision_file_sha256": digest,
+        "resolved_corpus_citation_path": UNIT_CITATION,
+        "corpus_source": "local",
+        "provision_file": row["provision_file"],
+        "provision_file_sha256": row["provision_file_sha256"],
         "row": row,
         "component_rows": components,
         "source_sha256": "a" * 64,
+        "resolved_text_sha256": "c" * 64,
         "generation_input_sha256": "b" * 64,
+        "source_as_of": "2026-01-02",
+        "expression_date": "2026-01-01",
         "rulespec_root": "rulespec-us/us",
     }
 
@@ -847,7 +868,11 @@ def test_real_resolver_carries_an_unaffected_unit(tmp_path):
     assert checked.resolution_checked is True
     assert checked.pair_gained_scopes == ("us/statute/2026-02-01-recovery",)
 
-    tampered = dict(attestation, source_sha256="9" * 64)
+    tampered = dict(
+        attestation,
+        source_sha256="9" * 64,
+        row={**attestation["row"], "body_sha256": "9" * 64},
+    )
     _plain, checked = _attack(
         tmp_path, tampered, [STATUTE_BASE], [STATUTE_BASE, STATUTE_ADDED]
     )
@@ -877,7 +902,19 @@ def test_real_resolver_refuses_a_cited_path_that_does_not_resolve(tmp_path):
     ("documents", "request_path", "expected"),
     [
         ((), None, False),
-        (("amending act",), None, True),
+        (
+            (
+                CorpusAmendmentDocument(
+                    citation_path="us/statute/9/1",
+                    title="amending act",
+                    expression_date=None,
+                    metadata={},
+                    body="amending words",
+                ),
+            ),
+            None,
+            True,
+        ),
         ((), "us/statute/7/2014/e", True),
     ],
 )
@@ -898,6 +935,7 @@ def test_corpus_view_reports_amendment_context(
     )
     evidence = corpus_view(root, old, [TEST_RELEASE_PUBLIC_KEY]).unit(UNIT_CITATION)
     assert evidence.has_amendment_context is expected
+    assert evidence.amendment_citations == tuple(d.citation_path for d in documents)
     assert evidence.generation_input_sha256 == (
         hashlib.sha256(b"unit\nwords").hexdigest()
     )
@@ -1855,3 +1893,363 @@ def test_an_import_that_resolves_only_in_another_checkout_does_not_carry(tmp_pat
     repo, _content_root = _import_repo(tmp_path, "rulespec-us/us", module, {})
     (entry,) = iter_manifest_attestations(repo / ".axiom" / "encoding-manifests")
     assert any("does not resolve" in item for item in entry.problems), entry.problems
+
+
+# --- Review of 2026-11-30, items 2-5 -----------------------------------------
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda a: a.pop("requested_corpus_citation_path"),
+        lambda a: a.update(requested_corpus_citation_path=""),
+        lambda a: a.update(corpus_source="remote"),
+        lambda a: a.update(resolved_text_sha256="nope"),
+    ],
+)
+def test_item2_structurally_invalid_attestation_is_never_current_or_carried(
+    base, mutate
+):
+    root, old = base
+    new = _signed(root, "carry-new", [UNIT, SIBLING, OTHER_PAIR])
+    for target in (old, new):  # current identity; carry without corpora
+        attestation = _attestation(root, old)
+        mutate(attestation)
+        verdict = _carry(attestation, target, old)
+        assert verdict.status is CarryStatus.MALFORMED, (target.name, verdict)
+
+
+def test_item2_list_valued_release_is_reported_not_a_crash(base, capsys):
+    root, old = base
+    attestation = _attestation(root, old)
+    attestation["corpus_release"] = [old.name]
+    repo = _manifest_repo(
+        root, {"bad.json": {"source_attestation": attestation, "applied_files": []}}
+    )
+    code = run_corpus_attestation_carry(
+        [
+            "--rulespec-repo",
+            str(repo),
+            "--to-release",
+            str(_release_file(root, old)),
+            "--from-release",
+            str(_release_file(root, old)),
+            "--corpus-path",
+            str(root),
+            "--public-key",
+            TEST_RELEASE_PUBLIC_KEY,
+            "--json",
+        ]
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert code == 1
+    (row,) = report["manifests"]
+    assert row["status"] == "malformed"
+    assert row["attested_release"] is None
+
+
+def test_item3_retirement_of_an_attested_manifest_is_read_like_the_guard(base):
+    root, old = base
+    attestation = _attestation(root, old)
+    repo = _manifest_repo(root, {})
+    module = _bind(repo, "us/a.yaml", _rulespec([UNIT_CITATION]))
+    (repo / "us/a.yaml").unlink()  # retire deletes the file
+    repo = _manifest_repo(
+        root,
+        {
+            "a.json": {
+                "applied_files": [{"path": "us/a.yaml", "deleted": True}],
+                "retired_manifest": {
+                    "source_attestation": attestation,
+                    "applied_files": [module],
+                },
+            }
+        },
+    )
+    (entry,) = iter_manifest_attestations(repo / ".axiom" / "encoding-manifests")
+    assert entry.label == "a.json#retired_manifest"
+    assert entry.problems == ()
+    assert entry.cited_paths == ()
+
+
+def test_item4_symlinked_axiom_directory_is_refused(base, tmp_path, capsys):
+    root, old = base
+    outside = _manifest_repo(
+        tmp_path / "outside",
+        {
+            "o.json": {
+                "source_attestation": _attestation(root, old),
+                "applied_files": [],
+            }
+        },
+    )
+    repo = tmp_path / "rulespec-us"
+    repo.mkdir()
+    (repo / ".axiom").symlink_to(outside / ".axiom")
+    code = run_corpus_attestation_carry(
+        [
+            "--rulespec-repo",
+            str(repo),
+            "--to-release",
+            str(_release_file(root, old)),
+            "--public-key",
+            TEST_RELEASE_PUBLIC_KEY,
+        ]
+    )
+    assert code == 2
+    assert "no manifest directory" in capsys.readouterr().err
+
+
+def test_item5_alias_cycle_is_malformed_not_a_crash(tmp_path):
+    entry = _single_entry(tmp_path, b"format: rulespec/v1\nnotes: &a [*a]\n")
+    assert any("is not strict YAML" in problem for problem in entry.problems), (
+        entry.problems
+    )
+
+
+def test_item5_shared_aliases_without_a_cycle_are_read(tmp_path):
+    lines = ["format: rulespec/v1", "a0: &a0 {corpus_citation_path: us/statute/1}"]
+    for index in range(1, 40):
+        lines.append(f"a{index}: &a{index} [*a{index - 1}, *a{index - 1}]")
+    entry = _single_entry(tmp_path, ("\n".join(lines) + "\n").encode())
+    if entry.problems:  # refused by the bounded composer: fails closed
+        assert any("is not strict YAML" in p for p in entry.problems)
+    else:
+        assert entry.cited_paths == ("us/statute/1",)
+
+
+def test_item5_shared_values_are_walked_once():
+    from axiom_encode.corpus_attestation_carry import _citations
+
+    shared = {"corpus_citation_path": "us/statute/1"}
+    value: object = shared
+    for _ in range(64):  # 2**64 paths if every alias were walked again
+        value = [value, value]
+    assert list(_citations(value, [])) == ["us/statute/1"]
+
+
+# --- Refinement (a): an amendment context identical in A and B ---------------
+
+AMEND_1 = ("us", "statute", "2026-01-10-amend")
+AMEND_2 = ("us", "statute", "2026-01-11-amend-r2")
+OTHER_TITLE_ADDED = ("us", "statute", "2026-02-02-title-9")
+
+
+def _amendment_rows(body: str) -> list[dict]:
+    return [
+        {
+            "citation_path": "us/statute/pl-119-99/sec-5",
+            "body": body,
+            "source_path": "sources/us/statute/pl/s.xml",
+            "metadata": {
+                "document_type": "amendment",
+                "amendment_targets": ["us/statute/7/2016"],
+            },
+        }
+    ]
+
+
+def _amended_unit(tmp_path: Path) -> dict:
+    _write_rows(
+        tmp_path,
+        STATUTE_BASE,
+        [{"citation_path": "us/statute/7/2016", "body": "The amount is $100."}],
+    )
+    _write_rows(tmp_path, AMEND_1, _amendment_rows("Strike $100, insert $500."))
+    attestation = _real_attestation(
+        tmp_path, [STATUTE_BASE, AMEND_1], "us/statute/7/2016"
+    )
+    return attestation
+
+
+def test_refinement_a_identical_amendment_context_carries(tmp_path):
+    attestation = _amended_unit(tmp_path)
+    _write_rows(
+        tmp_path, OTHER_TITLE_ADDED, [{"citation_path": "us/statute/9/1", "body": "x"}]
+    )
+    plain, checked = _attack(
+        tmp_path,
+        attestation,
+        [STATUTE_BASE, AMEND_1],
+        [STATUTE_BASE, AMEND_1, OTHER_TITLE_ADDED],
+    )
+    assert plain.status is CarryStatus.NOT_VERIFIABLE
+    assert checked.status is CarryStatus.CARRIED, checked
+    assert checked.resolution_checked is True
+    old = _signed(tmp_path, "rel-a", [STATUTE_BASE, AMEND_1])
+    unit = corpus_view(tmp_path, old, [TEST_RELEASE_PUBLIC_KEY]).unit(
+        "us/statute/7/2016"
+    )
+    assert unit.amendment_citations == ("us/statute/pl-119-99/sec-5",)
+
+
+def test_refinement_a_amendment_changed_in_b_is_refused(tmp_path):
+    attestation = _amended_unit(tmp_path)
+    _write_rows(tmp_path, AMEND_2, _amendment_rows("Strike $100, insert $900."))
+    plain, checked = _attack(
+        tmp_path, attestation, [STATUTE_BASE, AMEND_1], [STATUTE_BASE, AMEND_2]
+    )
+    assert plain.status is CarryStatus.CONTEXT_CHANGED
+    assert checked.status is not CarryStatus.CARRIED
+    assert checked.resolution_checked is True
+
+
+def test_refinement_a_amendment_added_in_b_is_refused(tmp_path):
+    _write_rows(
+        tmp_path,
+        STATUTE_BASE,
+        [{"citation_path": "us/statute/7/2016", "body": "The amount is $100."}],
+    )
+    attestation = _real_attestation(tmp_path, [STATUTE_BASE], "us/statute/7/2016")
+    _write_rows(tmp_path, AMEND_1, _amendment_rows("Strike $100, insert $500."))
+    _plain, checked = _attack(
+        tmp_path, attestation, [STATUTE_BASE], [STATUTE_BASE, AMEND_1]
+    )
+    assert checked.status is CarryStatus.CONTEXT_CHANGED
+    assert any("amendment context" in reason for reason in checked.reasons)
+
+
+def _amendment_views(attestation, a=("ctx", ("us/statute/9/1",)), b=None, b_cite=None):
+    """Synthetic views whose amendment citation resolves to the unchanged unit file."""
+
+    b = b or a
+    same = _cited(
+        ((attestation["provision_file"], attestation["provision_file_sha256"]),)
+    )
+
+    def view(context, citations, cite):
+        unit = dataclasses.replace(
+            _evidence(attestation, has_amendment_context=True),
+            amendment_context=context,
+            amendment_citations=citations,
+        )
+        return _view(unit, citations={path: cite or same for path in citations})
+
+    return view(*a, None), view(*b, b_cite)
+
+
+def test_refinement_a_synthetic_equal_context_carries(gained):
+    _root, old, new, attestation = gained
+    view_a, view_b = _amendment_views(attestation)
+    verdict = _carry(attestation, new, old, view_a=view_a, view_b=view_b)
+    assert verdict.status is CarryStatus.CARRIED, verdict
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        (("ctx", ("us/statute/9/1",)), ("other", ("us/statute/9/1",))),
+        ((None, ("us/statute/9/1",)), (None, ("us/statute/9/1",))),
+        (("ctx", ("us/statute/9/1",)), ("ctx", ("us/statute/9/2",))),
+        (("ctx", ()), ("ctx", ())),
+    ],
+)
+def test_refinement_a_requires_equal_known_context_and_documents(gained, a, b):
+    _root, old, new, attestation = gained
+    view_a, view_b = _amendment_views(attestation, a, b)
+    verdict = _carry(attestation, new, old, view_a=view_a, view_b=view_b)
+    assert verdict.status is CarryStatus.CONTEXT_CHANGED
+    assert any("amendment context" in reason for reason in verdict.reasons)
+
+
+def test_refinement_a_amendment_document_must_resolve_identically(gained):
+    _root, old, new, attestation = gained
+    other = _cited(
+        ((attestation["provision_file"], attestation["provision_file_sha256"]),),
+        text="other text",
+    )
+    view_a, view_b = _amendment_views(attestation, b_cite=other)
+    verdict = _carry(attestation, new, old, view_a=view_a, view_b=view_b)
+    assert verdict.status is CarryStatus.CONTEXT_CHANGED
+    assert any("resolves differently" in reason for reason in verdict.reasons)
+
+
+# --- Refinement (b): a replaced scope of the pair, other title ----------------
+
+OTHER_1 = ("us", "statute", "2026-01-20-title-42")
+OTHER_2 = ("us", "statute", "2026-01-21-title-42-r2")
+
+
+def _unit_with_other(tmp_path: Path, other_rows: list[dict]) -> dict:
+    _write_rows(
+        tmp_path, STATUTE_BASE, [{"citation_path": UNIT_CITATION, "body": "unit words"}]
+    )
+    _write_rows(tmp_path, OTHER_1, other_rows)
+    return _real_attestation(tmp_path, [STATUTE_BASE, OTHER_1], UNIT_CITATION)
+
+
+def test_refinement_b_replaced_scope_under_another_title_carries(tmp_path):
+    attestation = _unit_with_other(
+        tmp_path, [{"citation_path": "us/statute/42/1396a", "body": "old"}]
+    )
+    _write_rows(
+        tmp_path, OTHER_2, [{"citation_path": "us/statute/42/1396a", "body": "new"}]
+    )
+    plain, checked = _attack(
+        tmp_path, attestation, [STATUTE_BASE, OTHER_1], [STATUTE_BASE, OTHER_2]
+    )
+    assert plain.status is CarryStatus.CONTEXT_CHANGED
+    assert checked.status is CarryStatus.CARRIED, checked
+    assert checked.resolution_checked is True
+
+
+def test_refinement_b_replaced_scope_that_changes_the_unit_is_refused(tmp_path):
+    attestation = _unit_with_other(
+        tmp_path, [{"citation_path": "us/statute/42/1396a", "body": "old"}]
+    )
+    _write_rows(
+        tmp_path,
+        OTHER_2,
+        [
+            {"citation_path": "us/statute/42/1396a", "body": "new"},
+            {"citation_path": UNIT_CITATION, "body": "shadowing words"},
+        ],
+    )
+    _plain, checked = _attack(
+        tmp_path, attestation, [STATUTE_BASE, OTHER_1], [STATUTE_BASE, OTHER_2]
+    )
+    assert checked.status is not CarryStatus.CARRIED
+    assert checked.resolution_checked is True
+
+
+def test_refinement_b_replaced_scope_under_the_unit_title_is_refused(tmp_path):
+    attestation = _unit_with_other(
+        tmp_path, [{"citation_path": "us/statute/7/2099", "body": "old"}]
+    )
+    _write_rows(
+        tmp_path, OTHER_2, [{"citation_path": "us/statute/7/2099", "body": "new"}]
+    )
+    _plain, checked = _attack(
+        tmp_path,
+        attestation,
+        [STATUTE_BASE, OTHER_1],
+        [STATUTE_BASE, OTHER_2],
+        cited=[UNIT_CITATION],
+    )
+    assert checked.status is CarryStatus.CONTEXT_CHANGED
+    assert any("near a reference" in reason for reason in checked.reasons)
+
+
+def test_refinement_b_replaced_ancestor_row_is_refused(tmp_path):
+    attestation = _unit_with_other(
+        tmp_path, [{"citation_path": "us/statute/42/1", "body": "old"}]
+    )
+    _write_rows(
+        tmp_path,
+        OTHER_2,
+        [{"citation_path": "us/statute", "body": "a whole-class container"}],
+    )
+    _plain, checked = _attack(
+        tmp_path, attestation, [STATUTE_BASE, OTHER_1], [STATUTE_BASE, OTHER_2]
+    )
+    assert checked.status is not CarryStatus.CARRIED
+
+
+def test_refinement_b_unreadable_replaced_file_is_refused(gained):
+    root, old, _new, attestation = gained
+    new = _signed(root, "carry-new-2", [UNIT, OTHER_PAIR, ADDED])  # SIBLING left
+    unit = _evidence(attestation)
+    view = dataclasses.replace(_view(unit), row_citations=None)
+    verdict = _carry(attestation, new, old, view_a=view, view_b=view)
+    assert verdict.status is CarryStatus.CONTEXT_CHANGED
+    assert any("cannot be read" in reason for reason in verdict.reasons)
