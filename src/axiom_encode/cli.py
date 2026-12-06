@@ -594,6 +594,9 @@ from .runtime_attestation import (
     load_trusted_runtime_attestation as _load_trusted_runtime_attestation_impl,
 )
 from .runtime_attestation import (
+    load_trusted_runtime_attestation_document as _load_runtime_attestation_document_impl,
+)
+from .runtime_attestation import (
     runtime_attestation_path as _runtime_attestation_path_impl,
 )
 from .signing_broker import (
@@ -11274,8 +11277,7 @@ def cmd_promote_reviewed_candidate(args):
     )
     live_admission = None
     if os.environ.get(_TRUSTED_RUNTIME_ENV) == "1":
-        runtime = _load_trusted_runtime_attestation()
-        attestation = json.loads(Path(runtime["path"]).read_text())
+        runtime, attestation = _load_trusted_runtime_attestation_document()
         live_admission = attestation.get("reviewed_pr_admission")
         # The run's commit: the attested encoder commit, or the run head whose
         # newest versioned commit the provisioner proved it to be.
@@ -64125,6 +64127,19 @@ def _load_trusted_runtime_attestation() -> dict[str, str]:
     """Read and validate the root-written runtime attestation, or fail closed."""
 
     return _load_trusted_runtime_attestation_impl(path=_runtime_attestation_path())
+
+
+def _load_trusted_runtime_attestation_document() -> tuple[
+    dict[str, str], dict[str, object]
+]:
+    """The validated identity and the whole attestation from one bounded read.
+
+    For a consumer of a sibling member (the reviewed-PR admission, the program
+    engine): it validates that member from the same bytes, and never reopens
+    the attestation file.
+    """
+
+    return _load_runtime_attestation_document_impl(path=_runtime_attestation_path())
 
 
 def _live_axiom_encode_apply_commit() -> str | None:

@@ -1,9 +1,10 @@
-"""The program engine of the signing runtime (switched off in the workflow).
+"""The program engine of the signing runtime.
 
 Covers the provisioner's install and attestation of the engine at the
 RuleSpec pin ``axiom_artifact_rules_engine_ref``, the encoder's reader
-(``axiom_encode.program_engine``), and the workflow wiring that keeps every
-existing lane unchanged while ``AXIOM_PROGRAM_ENGINE_PROVISIONING`` is off.
+(``axiom_encode.program_engine``), and the workflow wiring: on only for a lane
+that declares the pin, the pin an ancestor of an allowed engine branch before
+the checkout, and every lane without the pin unchanged.
 """
 
 from __future__ import annotations
@@ -326,11 +327,9 @@ def provisioned(tmp_path, monkeypatch):
     attestation = provisioner._publish_runtime_attestation(
         runtime, OFFICIAL, "a" * 40, "9.9.9", "b" * 64, program_rules_engine=member
     )
+    # The real reader reads the real file: <sys.base_prefix>/runtime-attestation.json.
     monkeypatch.setattr(sys, "base_prefix", str(runtime))
     monkeypatch.setenv(cli._TRUSTED_RUNTIME_ENV, "1")
-    monkeypatch.setattr(
-        cli, "_load_trusted_runtime_attestation", lambda: {"path": str(attestation)}
-    )
     return opt, attestation, member
 
 
@@ -438,40 +437,245 @@ def test_nothing_imports_the_reader_yet():
     assert importers == []
 
 
+# --- The single bounded attestation reader ----------------------------------------
+
+
+def test_reader_reads_the_attestation_through_one_descriptor(provisioned, monkeypatch):
+    """One open of the attestation, by the shared reader; nothing reopens it."""
+    from axiom_encode import runtime_attestation
+
+    opened: list[str] = []
+    real_open = os.open
+
+    def spy(path, flags, *args, **kwargs):
+        if str(path).endswith("runtime-attestation.json"):
+            opened.append(str(path))
+            assert flags & os.O_NOFOLLOW and flags & os.O_NONBLOCK
+        return real_open(path, flags, *args, **kwargs)
+
+    reads: list[object] = []
+    real_reader = runtime_attestation.load_trusted_runtime_attestation_document
+
+    def counted(*args, **kwargs):
+        reads.append(args or kwargs)
+        return real_reader(*args, **kwargs)
+
+    monkeypatch.setattr(os, "open", spy)
+    monkeypatch.setattr(
+        runtime_attestation, "load_trusted_runtime_attestation_document", counted
+    )
+    monkeypatch.setattr(
+        Path,
+        "read_text",
+        lambda self, *a, **k: pytest.fail(f"reopened by path: {self}"),
+    )
+    monkeypatch.setattr(
+        Path,
+        "read_bytes",
+        lambda self, *a, **k: pytest.fail(f"reopened by path: {self}"),
+    )
+    program_engine.trusted_program_rules_engine(COMMIT)
+    assert len(opened) == 1
+    assert len(reads) == 1
+
+
+def test_reader_refuses_an_oversized_attestation(provisioned):
+    _opt, attestation, _member = provisioned
+    _rewrite(
+        attestation,
+        lambda payload: payload.update(padding="x" * (1024 * 1024)),
+    )
+    with pytest.raises(program_engine.ProgramEngineError, match="maximum size"):
+        program_engine.trusted_program_rules_engine(COMMIT)
+
+
+@pytest.mark.parametrize(
+    "document,match",
+    [
+        ("[]", "not a JSON object"),
+        ('"x"', "not a JSON object"),
+        ("{", "not valid JSON"),
+        ('{"schema": "other"}', "schema"),
+        (b"\xff\xfe", "unreadable"),
+    ],
+)
+def test_reader_refuses_an_attestation_of_the_wrong_shape(provisioned, document, match):
+    _opt, attestation, _member = provisioned
+    attestation.chmod(0o644)
+    if isinstance(document, bytes):
+        attestation.write_bytes(document)
+    else:
+        attestation.write_text(document)
+    with pytest.raises(program_engine.ProgramEngineError, match=match):
+        program_engine.trusted_program_rules_engine(COMMIT)
+
+
+def test_reader_refuses_an_attestation_without_a_valid_identity(provisioned):
+    _opt, attestation, _member = provisioned
+    _rewrite(attestation, lambda payload: payload["axiom_encode"].pop("commit"))
+    with pytest.raises(program_engine.ProgramEngineError, match="40-hex"):
+        program_engine.trusted_program_rules_engine(COMMIT)
+
+
+def test_reader_refuses_a_missing_attestation(provisioned):
+    _opt, attestation, _member = provisioned
+    attestation.unlink()
+    with pytest.raises(program_engine.ProgramEngineError, match="unreadable"):
+        program_engine.trusted_program_rules_engine(COMMIT)
+
+
+def test_reader_refuses_a_symlinked_attestation(provisioned, tmp_path):
+    _opt, attestation, _member = provisioned
+    target = tmp_path / "elsewhere.json"
+    target.write_bytes(attestation.read_bytes())
+    attestation.unlink()
+    attestation.symlink_to(target)
+    with pytest.raises(program_engine.ProgramEngineError, match="unreadable"):
+        program_engine.trusted_program_rules_engine(COMMIT)
+
+
+def test_reader_refuses_a_fifo_attestation_without_blocking(provisioned):
+    _opt, attestation, _member = provisioned
+    attestation.unlink()
+    os.mkfifo(attestation)
+    outcome = _bounded(lambda: program_engine.trusted_program_rules_engine(COMMIT))
+    assert isinstance(outcome, program_engine.ProgramEngineError)
+    assert "not a regular file" in str(outcome)
+
+
+def test_no_consumer_reopens_the_attestation_by_path():
+    """Every consumer reads the attestation through the one bounded reader.
+
+    ``runtime_attestation`` is the only module that opens the file; the
+    consumers that need a sibling member take the parsed document from the
+    same read instead of opening ``runtime["path"]`` again.
+    """
+    src = Path(program_engine.__file__).resolve().parent
+    cli_text = (src / "cli.py").read_text()
+    assert 'Path(runtime["path"]).read_text' not in cli_text
+    assert 'Path(attestation["path"]).read_text' not in cli_text
+    assert "_load_trusted_runtime_attestation_document()" in cli_text
+    engine_text = (src / "program_engine.py").read_text()
+    assert "load_trusted_runtime_attestation_document()" in engine_text
+    assert "json.loads" not in engine_text
+    openers = sorted(
+        path.relative_to(src).as_posix()
+        for path in src.rglob("*.py")
+        if '"runtime-attestation.json"' in path.read_text()
+    )
+    assert openers == ["runtime_attestation.py"]
+
+
 # --- Workflow wiring --------------------------------------------------------------
+
+GATE = "${{ steps.program_engine_request.outputs.enabled == 'true' }}"
+PARSE = "Parse RuleSpec-pinned program engine reference"
+CHECKOUT = "Checkout RuleSpec-pinned program engine"
+BIND = "Build and bind the program engine to its RuleSpec pin"
+PROVISION = "Provision protected signing supervisor"
+VERIFY = "Verify the attested program engine"
 
 
 def _encode_job() -> dict:
     return yaml.safe_load(WORKFLOW.read_text())["jobs"]["encode"]
 
 
-def test_program_engine_provisioning_ships_off():
-    assert _encode_job()["env"]["AXIOM_PROGRAM_ENGINE_PROVISIONING"] == "off"
+def _steps() -> dict:
+    return {step.get("name"): step for step in _encode_job()["steps"]}
 
 
-def test_every_program_engine_step_is_gated_by_the_switch():
-    gated = {
-        "Parse RuleSpec-pinned program engine reference",
-        "Checkout RuleSpec-pinned program engine",
-        "Build and bind the program engine to its RuleSpec pin",
-    }
-    steps = {step.get("name"): step for step in _encode_job()["steps"]}
-    for name in gated:
-        assert (
-            steps[name]["if"] == "${{ env.AXIOM_PROGRAM_ENGINE_PROVISIONING == 'on' }}"
-        )
+def _run_step(
+    script: str,
+    tmp_path: Path,
+    env: dict[str, str],
+    stubs: dict[str, str] | None = None,
+):
+    """Run one step's script under bash -e, as Actions does, with stub tools."""
+    import subprocess
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    python = bin_dir / "python"
+    python.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    python.chmod(0o755)
+    for name, body in (stubs or {}).items():
+        stub = bin_dir / name
+        stub.write_text("#!/bin/bash\n" + body)
+        stub.chmod(0o755)
+    output = tmp_path / "github_output"
+    output.write_text("")
+    result = subprocess.run(
+        ["bash", "-e", "-c", script],
+        cwd=tmp_path,
+        env={
+            "PATH": f"{bin_dir}:/usr/bin:/bin",
+            "GITHUB_OUTPUT": str(output),
+            "HOME": str(tmp_path),
+            **env,
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    outputs = dict(
+        line.split("=", 1) for line in output.read_text().splitlines() if "=" in line
+    )
+    return result, outputs
+
+
+def _parse(tmp_path: Path, switch: str, toolchain: str | None):
+    checkout = tmp_path / "rulespec-us"
+    checkout.mkdir()
+    if toolchain is not None:
+        _toolchain(checkout, toolchain)
+    return _run_step(
+        _steps()[PARSE]["run"],
+        tmp_path,
+        {
+            "AXIOM_PROGRAM_ENGINE_PROVISIONING": switch,
+            "RULESPEC_CHECKOUT": "rulespec-us",
+        },
+    )
+
+
+def test_program_engine_provisioning_is_on():
+    assert _encode_job()["env"]["AXIOM_PROGRAM_ENGINE_PROVISIONING"] == "on"
+
+
+def test_the_switch_is_read_once_and_every_step_reads_the_parse_output():
+    """Condition 2: one normalized reading; Actions and Bash cannot disagree."""
+    steps = _steps()
+    assert "if" not in steps[PARSE]
     for name, step in steps.items():
-        text = json.dumps(step)
-        if name in gated or name == "Provision protected signing supervisor":
+        if name == PARSE:
             continue
+        assert "AXIOM_PROGRAM_ENGINE_PROVISIONING" not in json.dumps(step), name
+    for name in (CHECKOUT, BIND, VERIFY):
+        assert steps[name]["if"] == GATE, name
+    provision = steps[PROVISION]
+    assert provision["env"]["PROGRAM_ENGINE_ENABLED"] == (
+        "${{ steps.program_engine_request.outputs.enabled }}"
+    )
+    assert "if" not in provision
+    gated = {PARSE, CHECKOUT, BIND, PROVISION, VERIFY}
+    for name, step in steps.items():
+        if name in gated:
+            continue
+        text = json.dumps(step)
         assert "program-rules-engine" not in text, name
         assert "program_engine" not in text, name
 
 
-def test_the_provisioner_gets_the_program_engine_only_when_on():
-    steps = {step.get("name"): step for step in _encode_job()["steps"]}
-    script = steps["Provision protected signing supervisor"]["run"]
-    guard = 'if [ "$AXIOM_PROGRAM_ENGINE_PROVISIONING" = "on" ]; then'
+def test_the_provisioner_gets_the_program_engine_only_when_enabled():
+    script = _steps()[PROVISION]["run"]
+    check = (
+        'test "$PROGRAM_ENGINE_ENABLED" = "true" || '
+        'test "$PROGRAM_ENGINE_ENABLED" = "false"'
+    )
+    guard = 'if [ "$PROGRAM_ENGINE_ENABLED" = "true" ]; then'
+    assert check in script
+    assert script.index(check) < script.index("program_engine_args=()")
     assert guard in script
     assert script.index("--program-rules-engine-binary") > script.index(guard)
     words = script.split()
@@ -480,35 +684,268 @@ def test_the_provisioner_gets_the_program_engine_only_when_on():
     assert words[position + 1 : position + 3] == ["\\", '"${reviewed_pr_args[@]}"']
 
 
+@pytest.mark.parametrize("value", ["", "on", "ON", "True", "yes", "1"])
+def test_the_provision_step_refuses_an_enabled_value_that_is_not_exact(tmp_path, value):
+    script = _steps()[PROVISION]["run"]
+    lines = script.splitlines()
+    start = next(i for i, line in enumerate(lines) if "PROGRAM_ENGINE_ENABLED" in line)
+    end = next(i for i, line in enumerate(lines) if line.strip() == "fi" and i > start)
+    fragment = "\n".join(lines[start : end + 1]) + (
+        '\nprintf "%s\\n" "${#program_engine_args[@]}"\n'
+    )
+    result, _ = _run_step(
+        fragment,
+        tmp_path,
+        {"PROGRAM_ENGINE_ENABLED": value, "PROGRAM_ENGINE_REF": COMMIT},
+    )
+    assert result.returncode != 0
+
+
+@pytest.mark.parametrize("value,count", [("false", "0"), ("true", "4")])
+def test_the_provision_array_is_empty_unless_enabled(tmp_path, value, count):
+    script = _steps()[PROVISION]["run"]
+    lines = script.splitlines()
+    start = next(i for i, line in enumerate(lines) if "PROGRAM_ENGINE_ENABLED" in line)
+    end = next(i for i, line in enumerate(lines) if line.strip() == "fi" and i > start)
+    fragment = "\n".join(lines[start : end + 1]) + (
+        '\nprintf "%s\\n" "${#program_engine_args[@]}"\n'
+    )
+    result, _ = _run_step(
+        fragment,
+        tmp_path,
+        {
+            "PROGRAM_ENGINE_ENABLED": value,
+            "PROGRAM_ENGINE_REF": COMMIT,
+            "GITHUB_WORKSPACE": str(tmp_path),
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == count
+
+
+# Condition 2: a lane that does not declare the pin runs as before.
+
+
+@pytest.mark.parametrize(
+    "toolchain",
+    [
+        None,
+        "",
+        "[workflow_toolchain]\n",
+        f'[workflow_toolchain]\naxiom_rules_engine_ref = "{COMMIT}"\n',
+        f'[other]\naxiom_artifact_rules_engine_ref = "{COMMIT}"\n',
+    ],
+)
+def test_a_lane_without_the_pin_is_not_enabled(tmp_path, toolchain):
+    result, outputs = _parse(tmp_path, "on", toolchain)
+    assert result.returncode == 0, result.stderr
+    assert outputs == {"enabled": "false", "ref": ""}
+
+
+def test_a_lane_without_the_axiom_directory_is_not_enabled(tmp_path):
+    result, outputs = _run_step(
+        _steps()[PARSE]["run"],
+        tmp_path,
+        {"AXIOM_PROGRAM_ENGINE_PROVISIONING": "on", "RULESPEC_CHECKOUT": "absent"},
+    )
+    assert result.returncode == 0, result.stderr
+    assert outputs == {"enabled": "false", "ref": ""}
+
+
+def test_a_lane_without_the_pin_accepts_what_the_compose_step_accepts(tmp_path):
+    """A symlinked toolchain without the pin: the compose step reads it, so must this."""
+    checkout = tmp_path / "rulespec-us"
+    (checkout / ".axiom").mkdir(parents=True)
+    real = tmp_path / "real.toml"
+    real.write_text(f'[workflow_toolchain]\naxiom_rules_engine_ref = "{COMMIT}"\n')
+    (checkout / ".axiom" / "workflow-toolchain.toml").symlink_to(real)
+    result, outputs = _run_step(
+        _steps()[PARSE]["run"],
+        tmp_path,
+        {"AXIOM_PROGRAM_ENGINE_PROVISIONING": "on", "RULESPEC_CHECKOUT": "rulespec-us"},
+    )
+    assert result.returncode == 0, result.stderr
+    assert outputs == {"enabled": "false", "ref": ""}
+
+
+@pytest.mark.parametrize(
+    "toolchain",
+    [
+        f'[workflow_toolchain]\naxiom_artifact_rules_engine_ref = "{COMMIT}"\n',
+        "not toml [",
+    ],
+)
+def test_switch_off_enables_no_lane_and_reads_nothing(tmp_path, toolchain):
+    result, outputs = _parse(tmp_path, "off", toolchain)
+    assert result.returncode == 0, result.stderr
+    assert outputs == {"enabled": "false", "ref": ""}
+
+
+@pytest.mark.parametrize("switch", ["", "ON", "On", "true", "1", "on "])
+def test_a_switch_that_is_not_exactly_on_or_off_fails(tmp_path, switch):
+    result, outputs = _parse(
+        tmp_path,
+        switch,
+        f'[workflow_toolchain]\naxiom_artifact_rules_engine_ref = "{COMMIT}"\n',
+    )
+    assert result.returncode != 0
+    assert "enabled" not in outputs
+
+
+def test_a_lane_that_declares_the_pin_is_enabled(tmp_path):
+    result, outputs = _parse(
+        tmp_path,
+        "on",
+        f'[workflow_toolchain]\naxiom_rules_engine_ref = "{"1" * 40}"\n'
+        f'axiom_artifact_rules_engine_ref = "{COMMIT}"\n',
+    )
+    assert result.returncode == 0, result.stderr
+    assert outputs == {"enabled": "true", "ref": COMMIT}
+
+
+@pytest.mark.parametrize(
+    "value",
+    ['"main"', f'"{COMMIT.upper()}"', f'"{COMMIT[:39]}"', '""', "7", "[]"],
+)
+def test_a_declared_malformed_pin_fails_closed(tmp_path, value):
+    result, outputs = _parse(
+        tmp_path,
+        "on",
+        f"[workflow_toolchain]\naxiom_artifact_rules_engine_ref = {value}\n",
+    )
+    assert result.returncode != 0
+    assert "enabled" not in outputs
+
+
+def test_a_declared_pin_in_a_symlinked_toolchain_fails_closed(tmp_path):
+    checkout = tmp_path / "rulespec-us"
+    (checkout / ".axiom").mkdir(parents=True)
+    real = tmp_path / "real.toml"
+    real.write_text(
+        f'[workflow_toolchain]\naxiom_artifact_rules_engine_ref = "{COMMIT}"\n'
+    )
+    (checkout / ".axiom" / "workflow-toolchain.toml").symlink_to(real)
+    result, outputs = _run_step(
+        _steps()[PARSE]["run"],
+        tmp_path,
+        {"AXIOM_PROGRAM_ENGINE_PROVISIONING": "on", "RULESPEC_CHECKOUT": "rulespec-us"},
+    )
+    assert result.returncode != 0
+    assert "enabled" not in outputs
+
+
+# Condition 1: the ancestor check runs before the detached checkout.
+
+_GIT_STUB = """\
+echo "git $*" >> "$CALLS"
+case "$*" in
+  *"remote get-url origin"*)
+    echo "https://github.com/TheAxiomFoundation/axiom-rules-engine.git" ;;
+  *"merge-base --is-ancestor"*"refs/remotes/origin/main"*)
+    exit "${MAIN_ANCESTOR:-1}" ;;
+  *"merge-base --is-ancestor"*"refs/remotes/origin/release/v0.1"*)
+    exit "${RELEASE_ANCESTOR:-1}" ;;
+  *"rev-parse HEAD"*) echo "$PROGRAM_ENGINE_REF" ;;
+  *"status --porcelain"*) ;;
+esac
+exit 0
+"""
+_GH_STUB = 'echo "gh $*" >> "$CALLS"\nexit 0\n'
+
+
+def _checkout(tmp_path: Path, **ancestors: str):
+    calls = tmp_path / "calls"
+    calls.write_text("")
+    result, outputs = _run_step(
+        _steps()[CHECKOUT]["run"],
+        tmp_path,
+        {"PROGRAM_ENGINE_REF": COMMIT, "CALLS": str(calls), **ancestors},
+        stubs={"git": _GIT_STUB, "gh": _GH_STUB},
+    )
+    return result, outputs, calls.read_text().splitlines()
+
+
+def test_a_pin_on_neither_branch_is_never_checked_out(tmp_path):
+    result, outputs, calls = _checkout(tmp_path)
+    assert result.returncode != 0
+    assert not any("checkout" in call and "clone" not in call for call in calls)
+    assert not any("rev-parse HEAD" in call for call in calls)
+    assert "ref" not in outputs
+    assert any("merge-base --is-ancestor" in call for call in calls)
+
+
+@pytest.mark.parametrize(
+    "ancestors",
+    [{"MAIN_ANCESTOR": "0"}, {"RELEASE_ANCESTOR": "0"}],
+)
+def test_the_ancestor_check_precedes_the_detached_checkout(tmp_path, ancestors):
+    result, outputs, calls = _checkout(tmp_path, **ancestors)
+    assert result.returncode == 0, result.stderr
+    assert outputs == {"ref": COMMIT}
+    order = [
+        next(i for i, call in enumerate(calls) if needle in call)
+        for needle in (
+            "gh repo clone",
+            "remote get-url origin",
+            "fetch --no-tags origin",
+            "merge-base --is-ancestor",
+            f"checkout --detach {COMMIT}",
+            "rev-parse HEAD",
+        )
+    ]
+    assert order == sorted(order)
+    detach = order[4]
+    passed = [i for i, call in enumerate(calls) if "merge-base --is-ancestor" in call]
+    assert max(passed) < detach
+    assert "--no-checkout" in calls[0]
+
+
 def test_program_engine_checkout_is_pinned_and_branch_bounded():
-    steps = {step.get("name"): step for step in _encode_job()["steps"]}
-    script = steps["Checkout RuleSpec-pinned program engine"]["run"]
+    script = _steps()[CHECKOUT]["run"]
     assert '"+refs/heads/main:refs/remotes/origin/main"' in script
     assert '"+refs/heads/release/v0.1:refs/remotes/origin/release/v0.1"' in script
     assert script.count("merge-base --is-ancestor") == 2
-    assert "refs/remotes/origin/main \\\n" in script
     assert "|| git -C axiom-program-rules-engine merge-base --is-ancestor" in script
     assert script.lstrip().startswith("set -euo pipefail")
+    assert script.count("checkout --detach") == 1
+    assert script.rindex("merge-base --is-ancestor") < script.index("checkout --detach")
+    assert script.index("fetch --no-tags") < script.index("merge-base --is-ancestor")
+    assert script.index("remote get-url origin") < script.index("checkout --detach")
     assert (
         'test "$(git -C axiom-program-rules-engine rev-parse HEAD)" = '
         '"$PROGRAM_ENGINE_REF"' in script
     )
-    parse = steps["Parse RuleSpec-pinned program engine reference"]["run"]
+    parse = _steps()[PARSE]["run"]
     assert "axiom_artifact_rules_engine_ref" in parse
-    bind = steps["Build and bind the program engine to its RuleSpec pin"]["run"]
+    bind = _steps()[BIND]["run"]
     assert "engine-bind" in bind and '--pin "$PROGRAM_ENGINE_REF"' in bind
 
 
 def test_bind_runs_after_the_encoder_is_installed_and_before_provisioning():
     names = [step.get("name") for step in _encode_job()["steps"]]
-    bind = names.index("Build and bind the program engine to its RuleSpec pin")
+    bind = names.index(BIND)
     assert names.index("Install encoder") < bind
-    assert bind < names.index("Provision protected signing supervisor")
-    assert names.index("Checkout RuleSpec-pinned program engine") < bind
+    assert bind < names.index(PROVISION)
+    assert names.index(CHECKOUT) < bind
+    assert names.index(PARSE) < names.index(CHECKOUT)
+    assert names.index("Parse RuleSpec-pinned axiom-compose reference") < names.index(
+        PARSE
+    )
 
 
-def test_provisioning_off_leaves_the_existing_engine_steps_unchanged():
-    steps = {step.get("name"): step for step in _encode_job()["steps"]}
+def test_the_first_activation_is_checked_by_the_runtime_reader():
+    names = [step.get("name") for step in _encode_job()["steps"]]
+    assert names.index(VERIFY) == names.index(PROVISION) + 1
+    script = _steps()[VERIFY]["run"]
+    assert script.lstrip().startswith("set -euo pipefail")
+    assert "AXIOM_ENCODE_TRUSTED_RUNTIME=1" in script
+    assert "/opt/axiom-verification/python/bin/python -I" in script
+    assert "trusted_program_rules_engine" in script
+    assert '"$PROGRAM_ENGINE_REF"' in script
+
+
+def test_provisioning_leaves_the_existing_engine_steps_unchanged():
+    steps = _steps()
     assert steps["Checkout axiom-rules-engine"]["with"]["ref"] == (
         "${{ inputs.rules_engine_ref }}"
     )

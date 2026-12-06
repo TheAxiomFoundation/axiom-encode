@@ -2044,8 +2044,11 @@ def test_promote_reviewed_candidate_changes_only_manifest(
 
     with (
         patch(
-            "axiom_encode.cli._load_trusted_runtime_attestation",
-            return_value={"path": str(runtime_attestation), "commit": "e" * 40},
+            "axiom_encode.cli._load_trusted_runtime_attestation_document",
+            side_effect=lambda: (
+                {"path": str(runtime_attestation), "commit": "e" * 40},
+                json.loads(runtime_attestation.read_text()),
+            ),
         ),
         patch("axiom_encode.reviewed_pr_admission.revalidate_admission") as live_check,
         patch(

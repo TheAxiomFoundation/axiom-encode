@@ -326,8 +326,11 @@ class Promotion:
             "identity_source": "trusted-runtime-attestation",
         }
         stubs = {
-            "_load_trusted_runtime_attestation": {
-                "return_value": {"path": str(runtime), "commit": "e" * 40}
+            "_load_trusted_runtime_attestation_document": {
+                "side_effect": lambda: (
+                    {"path": str(runtime), "commit": "e" * 40},
+                    json.loads(runtime.read_text()),
+                )
             },
             "_promotion_reviewed_rulespec_record_root": {"return_value": records},
             "_recover_apply_transaction": {},
