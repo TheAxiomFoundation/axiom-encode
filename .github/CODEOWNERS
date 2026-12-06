@@ -83,6 +83,19 @@
 /src/axiom_encode/signing_broker.py @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/_trusted_signing_bootstrap.py @PavelMakarchuk @MaxGhenis
 /tests/test_signing_cli_isolation.py @PavelMakarchuk @MaxGhenis
+# The boundary between the signing lane and the unprotected encoder CLI
+# (src/axiom_encode/encoder_cli.py is deliberately not listed). The test fails
+# when a signing-lane subcommand is registered or handled outside a protected
+# file, among other checks; see its docstring.
+/tests/test_cli_signing_boundary.py @PavelMakarchuk @MaxGhenis
+# Handlers of signing-lane subcommands that lived outside protected files:
+# apply-reviewed-repair (run by the signing workflow), notary-guard and
+# engine-pin-diff. The boundary test found them.
+/src/axiom_encode/reviewed_repair_patch.py @PavelMakarchuk @MaxGhenis
+/src/axiom_encode/notary/ @PavelMakarchuk @MaxGhenis
+/src/axiom_encode/engine_pin_diff.py @PavelMakarchuk @MaxGhenis
+# Signs eval evidence through the broker's eval capability.
+/src/axiom_encode/harness/eval_evidence.py @PavelMakarchuk @MaxGhenis
 /go.mod @PavelMakarchuk @MaxGhenis
 /go.sum @PavelMakarchuk @MaxGhenis
 

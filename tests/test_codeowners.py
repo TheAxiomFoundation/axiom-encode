@@ -101,6 +101,11 @@ REQUIRED_ENTRIES = (
     "/src/axiom_encode/rulespec_admission_registry.py",
     "/.github/workflows/validation-effect.yml",
     "/scripts/check_validation_effect.py",
+    "/tests/test_cli_signing_boundary.py",
+    "/src/axiom_encode/reviewed_repair_patch.py",
+    "/src/axiom_encode/notary/",
+    "/src/axiom_encode/engine_pin_diff.py",
+    "/src/axiom_encode/harness/eval_evidence.py",
 )
 
 Rule = tuple[int, str, frozenset[str]]
@@ -301,7 +306,7 @@ def test_every_entry_names_an_existing_path(tmp_path):
 def test_the_required_entries_are_present_with_both_owners():
     rules, problems = parse(_text())
     assert problems == []
-    assert len(REQUIRED_ENTRIES) == len(set(REQUIRED_ENTRIES)) == 42
+    assert len(REQUIRED_ENTRIES) == len(set(REQUIRED_ENTRIES)) == 47
     assert required_entry_problems(rules) == []
     kept = [rule for rule in rules if rule[1] != REQUIRED_ENTRIES[0]]
     assert required_entry_problems(kept) != []
