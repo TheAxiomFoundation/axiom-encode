@@ -874,3 +874,163 @@ def test_execution_tier_is_reached_and_its_fixed_reads_are_probed(tmp_path, engi
     )
     assert "execution adapters" in record.tiers
     assert set(adapter_fixed_paths()) & {p for _n, p in record.paths}
+
+
+def _synthetic(tmp_path):
+    from tests.test_corpus_attestation_carry import (
+        ADDED,
+        OTHER_PAIR,
+        SIBLING,
+        _attestation,
+        _evidence,
+        _view,
+        _write_scope,
+    )
+    from tests.test_corpus_attestation_carry import (
+        UNIT as UNIT_SCOPE,
+    )
+
+    _write_scope(tmp_path, UNIT_SCOPE, "us/statute/7/2014/e", "unit words")
+    _write_scope(tmp_path, SIBLING, "us/statute/7/2015", "sibling words")
+    _write_scope(tmp_path, OTHER_PAIR, "us/regulation/7/273/1", "other words")
+    old = _signed(tmp_path, "carry-old", [UNIT_SCOPE, SIBLING, OTHER_PAIR])
+    _write_scope(tmp_path, ADDED, "us/statute/7/2016", "added words")
+    new = _signed(tmp_path, "carry-new", [UNIT_SCOPE, SIBLING, OTHER_PAIR, ADDED])
+    attestation = _attestation(tmp_path, old)
+    return old, new, attestation, _evidence, _view
+
+
+def test_probe_compares_the_repealed_status(tmp_path):
+    import dataclasses
+
+    old, new, attestation, _evidence, _view = _synthetic(tmp_path)
+    unit = _evidence(attestation)
+    view_a = dataclasses.replace(_view(unit), repealed=lambda path: False)
+    view_b = dataclasses.replace(
+        _view(unit), repealed=lambda path: path == "us/statute/9/9/a"
+    )
+    verdict = classify_attestation_carry(
+        attestation,
+        target=new,
+        attested_releases=[old],
+        probe_paths=["us/statute/9/9/a"],
+        view_a=view_a,
+        view_b=view_b,
+    )
+    assert verdict.status is CarryStatus.CONTEXT_CHANGED
+    assert any("us/statute/9/9/a reads differently" in r for r in verdict.reasons)
+
+
+def test_adapter_fixed_rows_that_change_refuse_every_carry(tmp_path):
+
+    from axiom_encode.corpus_attestation_carry import ResolvedCitationEvidence
+
+    old, new, attestation, _evidence, _view = _synthetic(tmp_path)
+    unit = _evidence(attestation)
+    fixed = adapter_fixed_paths()[0]
+    present = ResolvedCitationEvidence((("data/x.jsonl", "0" * 64),), ("r",), "t")
+    view_b = _view(unit, citations={fixed: present})
+    verdict = classify_attestation_carry(
+        attestation,
+        target=new,
+        attested_releases=[old],
+        view_a=_view(unit),
+        view_b=view_b,
+    )
+    assert verdict.status is CarryStatus.CONTEXT_CHANGED
+    assert any(fixed in r for r in verdict.reasons)
+
+
+def test_whole_unit_object_must_be_identical(tmp_path):
+    import dataclasses
+
+    old, new, attestation, _evidence, _view = _synthetic(tmp_path)
+    unit = dataclasses.replace(_evidence(attestation), unit_digest="a")
+    verdict = classify_attestation_carry(
+        attestation,
+        target=new,
+        attested_releases=[old],
+        view_a=_view(unit),
+        view_b=_view(dataclasses.replace(unit, unit_digest="b")),
+    )
+    assert verdict.status is CarryStatus.UNIT_CHANGED
+    assert "re-resolved unit object differs" in verdict.reasons
+
+
+def test_cli_probes_the_derived_requested_row(tmp_path, capsys):
+    from axiom_encode.corpus_attestation_carry import run_corpus_attestation_carry
+    from tests.test_corpus_attestation_carry import _release_file
+
+    section = "us/statute/7/2014"
+    added = ("us", "statute", "2026-02-01-status")
+    _write_rows(
+        tmp_path,
+        STATUTE_BASE,
+        [
+            {
+                "citation_path": section,
+                "body": "(a) General rule.--Households qualify.\n(e) Standard deduction.--\n"
+                "(1) Repealed.\n(2) Amount.--The standard deduction shall be $198.",
+            }
+        ],
+    )
+    _write_rows(
+        tmp_path,
+        added,
+        [
+            {
+                "citation_path": section + "/e/1",
+                "body": "(1) Repealed.",
+                "metadata": {"status": "repealed"},
+            }
+        ],
+    )
+    attestation = _real_attestation(tmp_path, [STATUTE_BASE], section)
+    old = _signed(tmp_path, "rel-a", [STATUTE_BASE])
+    new = _signed(tmp_path, "rel-b", [STATUTE_BASE, added])
+    repo = _manifest_repo(tmp_path, {})
+    bound = _bind(
+        repo,
+        "us/statutes/7/2014/e/1.yaml",
+        (
+            "format: rulespec/v1\nmodule:\n  source_verification:\n"
+            f"    corpus_citation_path: {section}\nrules: []\n"
+        ).encode(),
+    )
+    repo = _manifest_repo(
+        tmp_path,
+        {"m.json": {"source_attestation": attestation, "applied_files": [bound]}},
+    )
+    run_corpus_attestation_carry(
+        [
+            "--rulespec-repo",
+            str(repo),
+            "--to-release",
+            str(_release_file(tmp_path, new)),
+            "--from-release",
+            str(_release_file(tmp_path, old)),
+            "--corpus-path",
+            str(tmp_path),
+            "--public-key",
+            TEST_RELEASE_PUBLIC_KEY,
+            "--json",
+        ]
+    )
+    (row,) = json.loads(capsys.readouterr().out)["manifests"]
+    assert row["status"] != "carried"
+    assert any(section + "/e/1" in reason for reason in row["reasons"]), json.dumps(row)
+
+
+def test_recorder_reports_buckets_and_reads_outside_the_closure(tmp_path):
+    release = _corpus(tmp_path)
+    with recording_corpus_reads() as record:
+        corpus_resolver._candidate_provision_files(
+            release=release,
+            jurisdiction="us",
+            document_class="guidance",
+            scopes=tuple(s for s in release.scopes if s.document_class == "guidance"),
+        )
+        corpus_resolver.resolve_local_corpus_source("us/regulation/7/273/9", release)
+    problems = check_record(record, {UNIT}, ("us", "statute"))
+    assert any("us/guidance opened by an unrecorded reader" in p for p in problems)
+    assert any("read not in the closure: us/regulation/7/273/9" in p for p in problems)
