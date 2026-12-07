@@ -2545,6 +2545,7 @@ rules:
     kind: data_relation
     data_relation:
       arity: 2
+      arguments: [Person, Household]
   - name: eligible
     kind: derived_relation
     derived_relation:

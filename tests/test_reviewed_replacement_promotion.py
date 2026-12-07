@@ -1314,3 +1314,110 @@ def test_r2_1_the_validated_candidate_is_the_installed_layout(
             assert raw == run.owners[path]
         else:
             assert raw is None, path
+
+
+def _tools_checkout(tmp_path: Path, program_commit: str, compose_commit) -> Path:
+    repo = tmp_path / "rulespec-us"
+    (repo / "us").mkdir(parents=True)
+    (repo / ".axiom").mkdir()
+    lines = [
+        "[workflow_toolchain]",
+        f'axiom_artifact_rules_engine_ref = "{program_commit}"',
+    ]
+    if compose_commit is not None:
+        lines.append(f'axiom_compose_ref = "{compose_commit}"')
+    (repo / ".axiom" / "workflow-toolchain.toml").write_text("\n".join(lines) + "\n")
+    return repo
+
+
+def _attested_launcher(tmp_path: Path, source: Path, commit: str) -> Path:
+    directory = tmp_path / "compose-runtime"
+    directory.mkdir()
+    launcher = directory / "axiom-compose"
+    launcher.write_bytes(source.read_bytes())
+    launcher.chmod(0o755)
+    (directory / universe.COMPOSER_ATTESTATION).write_text(
+        json.dumps(
+            {
+                "schema": universe.COMPOSER_ATTESTATION_SCHEMA,
+                "commit": commit,
+                "package_tree_sha256": "a" * 64,
+            }
+        )
+    )
+    return launcher
+
+
+def test_the_universe_tools_helper_binds_the_three_tools(
+    tmp_path, monkeypatch, real_engine, real_program_tools
+):
+    # Executes cli._reviewed_replacement_universe_tools (the writer tests
+    # stub it). The only stand-in is the trusted runtime's program-engine
+    # attestation, which exists only in the signing runtime: it returns the
+    # real program engine binary.
+    from axiom_encode import program_engine
+
+    monkeypatch.setattr(universe, "UNIVERSE_VALIDATION_ENABLED", True)
+    compose_commit = "c" * 40
+    program_commit = real_program_tools.program_engine_commit
+    repo = _tools_checkout(tmp_path, program_commit, compose_commit)
+    launcher = _attested_launcher(tmp_path, real_program_tools.composer, compose_commit)
+    requested = []
+    monkeypatch.setattr(
+        program_engine,
+        "trusted_program_rules_engine",
+        lambda commit: requested.append(commit) or real_program_tools.program_engine,
+    )
+    tools = cli._reviewed_replacement_universe_tools(
+        repo_path=repo,
+        jurisdiction="us",
+        axiom_rules_path=real_engine.root,
+        axiom_compose_path=launcher,
+    )
+    assert requested == [program_commit]
+    assert Path(tools.validation_engine).resolve() == real_engine.binary.resolve()
+    assert tools.program_engine == real_program_tools.program_engine
+    assert tools.composer == launcher
+    assert tools.validation_engine_checkout == real_engine.root
+    assert tools.identities["validation_engine"]["sha256"] == real_engine.sha256
+    assert tools.identities["program_engine"] == {
+        "commit": program_commit,
+        "sha256": hashlib.sha256(
+            real_program_tools.program_engine.read_bytes()
+        ).hexdigest(),
+    }
+    assert tools.identities["composer"] == {
+        "commit": compose_commit,
+        "package_tree_sha256": "a" * 64,
+        "launcher_sha256": hashlib.sha256(launcher.read_bytes()).hexdigest(),
+    }
+
+
+def test_the_universe_tools_helper_refuses_without_composer_or_pin(
+    tmp_path, monkeypatch, real_engine, real_program_tools
+):
+    from axiom_encode import program_engine
+
+    monkeypatch.setattr(universe, "UNIVERSE_VALIDATION_ENABLED", True)
+    monkeypatch.setattr(
+        program_engine,
+        "trusted_program_rules_engine",
+        lambda commit: real_program_tools.program_engine,
+    )
+    program_commit = real_program_tools.program_engine_commit
+    repo = _tools_checkout(tmp_path, program_commit, None)
+    with pytest.raises(ValueError, match="requires --axiom-compose-path"):
+        cli._reviewed_replacement_universe_tools(
+            repo_path=repo,
+            jurisdiction="us",
+            axiom_rules_path=real_engine.root,
+            axiom_compose_path=None,
+        )
+    launcher = _attested_launcher(tmp_path, real_program_tools.composer, "c" * 40)
+    with pytest.raises(ValueError, match="pins no axiom_compose_ref"):
+        cli._reviewed_replacement_universe_tools(
+            repo_path=repo,
+            jurisdiction="us",
+            axiom_rules_path=real_engine.root,
+            axiom_compose_path=launcher,
+        )
