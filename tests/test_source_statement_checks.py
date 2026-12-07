@@ -1231,6 +1231,38 @@ def test_reported_constructs_never_show_the_branch_placeholder(formula, expected
     assert not any("__axiom_branch" in text for text in found)
 
 
+@pytest.mark.parametrize("convention_mode", ["report", "off", "refuse"])
+def test_the_scope_sentence_follows_the_convention_floor_modes(
+    monkeypatch, convention_mode
+):
+    # The convention floor checks ship in "report": they do not ask for the
+    # floor, so the sentence must not say they may.
+    for mode_name in (
+        "NONNEGATIVE_FLOOR_TAXABLE_INCOME_MODE",
+        "NONNEGATIVE_FLOOR_AMOUNT_REDUCTION_MODE",
+        "NONNEGATIVE_FLOOR_INCOME_BASE_MODE",
+    ):
+        monkeypatch.setattr(validator_pipeline, mode_name, convention_mode)
+    payload = _module("max(0, a - b)", [_atom(STATED)], name="taxable_income")
+    (finding,) = [
+        i
+        for i in S.find_source_statement_issues(payload, source_texts=TEXTS)
+        if i.check == FLOOR
+    ]
+    asks = "may currently ask for this floor" in str(finding)
+    assert asks is (convention_mode == "refuse")
+    assert ("it reports and does not support the floor" in str(finding)) is not asks
+
+
+def test_the_convention_floor_checks_ship_in_report():
+    for mode_name in (
+        "NONNEGATIVE_FLOOR_TAXABLE_INCOME_MODE",
+        "NONNEGATIVE_FLOOR_AMOUNT_REDUCTION_MODE",
+        "NONNEGATIVE_FLOOR_INCOME_BASE_MODE",
+    ):
+        assert getattr(validator_pipeline, mode_name) == "report"
+
+
 NESTED_FORMULAS = [
     "if (if household_income < income_limit: 1 else: 0) == 1: allowance else: 0",
     "max(0, earned_income + (if eligible: bonus else: 0))",
