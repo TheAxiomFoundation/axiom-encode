@@ -12,7 +12,7 @@ from unittest.mock import patch
 import pytest
 import yaml
 
-from axiom_encode import cli
+from axiom_encode import cli, signing_lane
 from axiom_encode.harness import evals
 from axiom_encode.harness.admission import admission_identity, score_admission
 from axiom_encode.harness.eval_board import (
@@ -75,7 +75,7 @@ def test_claude_api_admission_is_not_applicable_before_staging(monkeypatch, tmp_
     monkeypatch.setattr(admission, "admission_identity", unexpected)
     monkeypatch.setattr(admission, "_original_artifact_layout", unexpected)
     monkeypatch.setattr(
-        cli,
+        signing_lane,
         "_validate_generated_encoding_candidate_in_policy_overlay_with_release",
         unexpected,
     )
@@ -556,7 +556,6 @@ def test_admission_eval_board_counts_prerequisites_separately(tmp_path):
 def test_admission_eval_board_counts_scorer_errors_separately(
     tmp_path, monkeypatch, admission_context
 ):
-    from axiom_encode import cli
     from axiom_encode.harness.admission import score_admission
 
     result, options = admission_context()
@@ -565,7 +564,7 @@ def test_admission_eval_board_counts_scorer_errors_separately(
         raise RuntimeError("injected production validation error")
 
     monkeypatch.setattr(
-        cli,
+        signing_lane,
         "_validate_generated_encoding_candidate_in_policy_overlay_with_release",
         scorer_error,
     )
@@ -902,9 +901,9 @@ def test_admission_frozen_context_preflight_refuses_before_production(
         manifest["source_metadata"]["source_attestation"] = result.source_attestation
         _write_frozen_manifest(result, manifest)
     with patch.object(
-        cli,
+        signing_lane,
         "_validate_generated_encoding_candidate_in_policy_overlay_with_release",
-        wraps=cli._validate_generated_encoding_candidate_in_policy_overlay_with_release,
+        wraps=signing_lane._validate_generated_encoding_candidate_in_policy_overlay_with_release,
     ) as production:
         try:
             score = _context_score(result, options)
@@ -955,9 +954,9 @@ def test_admission_frozen_manifest_artifacts_are_preflighted(
     elif mutation == "hash":
         artifact.write_text("Different frozen generation context\n")
     with patch.object(
-        cli,
+        signing_lane,
         "_validate_generated_encoding_candidate_in_policy_overlay_with_release",
-        wraps=cli._validate_generated_encoding_candidate_in_policy_overlay_with_release,
+        wraps=signing_lane._validate_generated_encoding_candidate_in_policy_overlay_with_release,
     ) as production:
         try:
             score = _context_score(result, options)
@@ -1003,9 +1002,9 @@ def test_admission_malformed_frozen_manifest_records_are_prerequisites(
     manifest[field] = value
     _write_frozen_manifest(result, manifest)
     with patch.object(
-        cli,
+        signing_lane,
         "_validate_generated_encoding_candidate_in_policy_overlay_with_release",
-        wraps=cli._validate_generated_encoding_candidate_in_policy_overlay_with_release,
+        wraps=signing_lane._validate_generated_encoding_candidate_in_policy_overlay_with_release,
     ) as production:
         score = _context_score(result, options)
     production.assert_not_called()
@@ -1023,11 +1022,11 @@ def test_admission_review_missing_resolver_manifest_probe_is_prerequisite(
         RuntimeError,
         match="Cannot read explicit source metadata from the eval context manifest",
     ):
-        cli._generated_result_source_metadata(result)
+        signing_lane._generated_result_source_metadata(result)
     with patch.object(
-        cli,
+        signing_lane,
         "_validate_generated_encoding_candidate_in_policy_overlay_with_release",
-        wraps=cli._validate_generated_encoding_candidate_in_policy_overlay_with_release,
+        wraps=signing_lane._validate_generated_encoding_candidate_in_policy_overlay_with_release,
     ) as production:
         score = _context_score(result, options)
     assert score.failure_kind == "prerequisite"
@@ -1077,9 +1076,9 @@ def test_admission_expected_suite_context_mismatch_is_prerequisite(
     expected = _expected_context(result, options)
     expected[field] = ["f" * 64] if field == "dependency_content_sha256" else "f" * 64
     with patch.object(
-        cli,
+        signing_lane,
         "_validate_generated_encoding_candidate_in_policy_overlay_with_release",
-        wraps=cli._validate_generated_encoding_candidate_in_policy_overlay_with_release,
+        wraps=signing_lane._validate_generated_encoding_candidate_in_policy_overlay_with_release,
     ) as production:
         score = _context_score(result, options, expected_context=expected)
     assert score.failure_kind == "prerequisite", score.issues
@@ -1126,9 +1125,9 @@ def test_admission_expected_dependency_digest_detects_changed_context(
     expected = _expected_context(result, options)
     assert len(expected["dependency_content_sha256"]) == 1
     with patch.object(
-        cli,
+        signing_lane,
         "_validate_generated_encoding_candidate_in_policy_overlay_with_release",
-        wraps=cli._validate_generated_encoding_candidate_in_policy_overlay_with_release,
+        wraps=signing_lane._validate_generated_encoding_candidate_in_policy_overlay_with_release,
     ) as production:
         baseline = _context_score(result, options, expected_context=expected)
         production.assert_called_once()
@@ -1158,9 +1157,9 @@ def test_admission_invalid_dependency_context_is_a_prerequisite(
     )
     options["rulespec_dependency_roots"] = (dependency,)
     with patch.object(
-        cli,
+        signing_lane,
         "_validate_generated_encoding_candidate_in_policy_overlay_with_release",
-        wraps=cli._validate_generated_encoding_candidate_in_policy_overlay_with_release,
+        wraps=signing_lane._validate_generated_encoding_candidate_in_policy_overlay_with_release,
     ) as production:
         score = _context_score(result, options)
     production.assert_not_called()
@@ -1179,9 +1178,9 @@ def test_admission_nameless_candidate_directory_is_refused_before_production(
     result.output_file = directory
     with (
         patch.object(
-            cli,
+            signing_lane,
             "_validate_generated_encoding_candidate_in_policy_overlay_with_release",
-            wraps=cli._validate_generated_encoding_candidate_in_policy_overlay_with_release,
+            wraps=signing_lane._validate_generated_encoding_candidate_in_policy_overlay_with_release,
         ) as production,
         _short_timeout(),
     ):
@@ -1240,9 +1239,9 @@ def test_admission_candidate_owned_source_binding_remains_candidate_failure(
     candidate.write_text(yaml.safe_dump(payload, sort_keys=False))
     original_bytes = candidate.read_bytes()
     with patch.object(
-        cli,
+        signing_lane,
         "_validate_generated_encoding_candidate_in_policy_overlay_with_release",
-        wraps=cli._validate_generated_encoding_candidate_in_policy_overlay_with_release,
+        wraps=signing_lane._validate_generated_encoding_candidate_in_policy_overlay_with_release,
     ) as production:
         score = _context_score(result, options)
     production.assert_called_once()
@@ -1273,9 +1272,9 @@ def test_admission_standalone_candidate_uses_canonical_citation_target(
         policy, excluded_directory_names=frozenset({".git"})
     )
     with patch.object(
-        cli,
+        signing_lane,
         "_validate_generated_encoding_candidate_in_policy_overlay_with_release",
-        wraps=cli._validate_generated_encoding_candidate_in_policy_overlay_with_release,
+        wraps=signing_lane._validate_generated_encoding_candidate_in_policy_overlay_with_release,
     ) as production:
         score = _context_score(result, options)
     production.assert_called_once()

@@ -25,6 +25,7 @@ import yaml
 import axiom_encode.cli as cli
 from axiom_encode import prepare_signed_backfill as helper
 from axiom_encode import reviewed_pr_admission as admission
+from axiom_encode import signing_lane
 from axiom_encode.harness.validator_pipeline import (
     _parse_rulespec_target,
     _resolve_rulespec_target_file,
@@ -488,7 +489,7 @@ def test_the_record_names_what_each_unit_was_isolated_from(tmp_path, monkeypatch
     """The command hides exactly the paths the record names."""
     names = ["a", "b", "e"]
     hidden_by_command = {}
-    real = cli._isolate_promotion_batch_overlay
+    real = signing_lane._isolate_promotion_batch_overlay
 
     def spy(overlay_repo, paths):
         present = {
@@ -504,7 +505,7 @@ def test_the_record_names_what_each_unit_was_isolated_from(tmp_path, monkeypatch
         assert set(hidden_by_command[unit]) <= present
         return real(overlay_repo, paths)
 
-    monkeypatch.setattr(cli, "_isolate_promotion_batch_overlay", spy)
+    monkeypatch.setattr(signing_lane, "_isolate_promotion_batch_overlay", spy)
     run, error = run_batch(tmp_path, {name: () for name in names}, monkeypatch)
     assert error is None
     record = helper.promotion_validation_record(
@@ -569,7 +570,7 @@ def test_a_linked_parent_directory_refuses_before_any_file_is_removed(tmp_path):
     inside.write_text("inside the overlay")
     (root / "us/statutes/7/2015").symlink_to(outside / "2015", target_is_directory=True)
     with pytest.raises(ValueError, match="outside the validation overlay"):
-        cli._isolate_promotion_batch_overlay(
+        signing_lane._isolate_promotion_batch_overlay(
             root,
             (Path("us/statutes/7/2014/a.yaml"), Path("us/statutes/7/2015/b.yaml")),
         )
@@ -586,7 +587,7 @@ def test_a_link_to_another_place_inside_the_overlay_also_refuses(tmp_path):
     kept.write_text("kept")
     (root / "us/alias").symlink_to(root / "us/real", target_is_directory=True)
     with pytest.raises(ValueError, match="outside the validation overlay"):
-        cli._isolate_promotion_batch_overlay(root, (Path("us/alias/b.yaml"),))
+        signing_lane._isolate_promotion_batch_overlay(root, (Path("us/alias/b.yaml"),))
     assert kept.read_text() == "kept"
 
 
@@ -596,5 +597,5 @@ def test_a_linked_overlay_root_is_resolved_and_contained(tmp_path):
     (real / "us/a.yaml").write_text("a")
     alias = tmp_path / "alias"
     alias.symlink_to(real, target_is_directory=True)
-    cli._isolate_promotion_batch_overlay(alias, (Path("us/a.yaml"),))
+    signing_lane._isolate_promotion_batch_overlay(alias, (Path("us/a.yaml"),))
     assert not (real / "us/a.yaml").exists() and real.is_dir()

@@ -2,11 +2,13 @@ from dataclasses import replace
 
 import pytest
 
+from axiom_encode import signing_lane
 from axiom_encode.notary.administration import build_genesis, build_transition
 from axiom_encode.notary.canonical import jcs_dumps, sha256_hex, strict_parse
 from axiom_encode.notary.chain import BOOTSTRAP_PATHS, InvalidChain, reconstruct
 from axiom_encode.notary.consumer import epoch_template
 from axiom_encode.notary.manifest import manifest_sha256
+from tests.signing_lane_patch import setattr_cli_and_lane
 
 from .chain_fixtures import Epoch
 from .test_verification import snapshot
@@ -224,8 +226,8 @@ def test_legacy_inventory_loads_authenticated_release_object_from_directory(
         seen.append(bound)
         return None, None, None, ["fixture manifest has no attestation"]
 
-    monkeypatch.setattr(
-        "axiom_encode.cli._load_verified_applied_encoding_manifest_payload", verify
+    setattr_cli_and_lane(
+        monkeypatch, "_load_verified_applied_encoding_manifest_payload", verify
     )
     assert (
         legacy_inventory(
@@ -248,11 +250,10 @@ def test_legacy_inventory_loads_authenticated_release_object_from_directory(
 def test_legacy_inventory_forwards_canonical_identity_to_real_v5_comparator(
     epoch, monkeypatch
 ):
-    from axiom_encode import cli
     from axiom_encode.notary.administration import legacy_inventory
 
     public = genesis_args(epoch)["expected_encoder_identity"]
-    legacy = public | {"repository": cli.APPLIED_ENCODING_OFFICIAL_REPOSITORY}
+    legacy = public | {"repository": signing_lane.APPLIED_ENCODING_OFFICIAL_REPOSITORY}
     payload = {
         "axiom_encode_version": public["version"],
         "axiom_encode_git": {"commit": public["commit"], "identity_source": "git"},
@@ -281,7 +282,7 @@ def test_legacy_inventory_forwards_canonical_identity_to_real_v5_comparator(
         # This isolates the adapter boundary using the REAL legacy identity
         # comparator, not a second implementation of its comparison. Other
         # signed-v5 requirements have their existing CLI contract tests.
-        issues = cli._model_apply_validation_execution_issues(
+        issues = signing_lane._model_apply_validation_execution_issues(
             payload,
             manifest_label="fixture",
             expected_waiver_set_sha256="d" * 64,
@@ -290,7 +291,9 @@ def test_legacy_inventory_forwards_canonical_identity_to_real_v5_comparator(
         seen.append(kwargs["expected_encoder_identity"])
         return payload if not issues else None, "", "f" * 64, issues
 
-    monkeypatch.setattr(cli, "_load_verified_applied_encoding_manifest_payload", verify)
+    setattr_cli_and_lane(
+        monkeypatch, "_load_verified_applied_encoding_manifest_payload", verify
+    )
     base = snapshot("a" * 40, {".axiom/encoding-manifests/fixture.json": b"{}"})
     result = legacy_inventory(
         base,

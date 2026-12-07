@@ -13,7 +13,8 @@ import json
 
 import pytest
 
-from axiom_encode import cli
+from axiom_encode import cli, signing_lane
+from tests.signing_lane_patch import setattr_cli_and_lane
 from tests.test_encoder_manifest_ancestry import (
     _expected,
     _identity,
@@ -26,7 +27,9 @@ from tests.test_encoder_manifest_ancestry import (
 def _running_code_is_the_verifier(monkeypatch):
     """Graph fixtures are not the running package; one test checks this."""
 
-    monkeypatch.setattr(cli, "_encoder_floor_running_issue", lambda _commit: None)
+    monkeypatch.setattr(
+        signing_lane, "_encoder_floor_running_issue", lambda _commit: None
+    )
 
 
 # graph: 0 base(main) <- 1 pin(main) <- 2 side; 3 merge(1, 2)(main) <- 4 head(main)
@@ -51,7 +54,7 @@ def _verifier(graph, floor: int | str | None):
 def test_floor_admits_floor_and_its_first_parent_main_descendants(
     graph, producer, accepted
 ):
-    issue = cli._encoder_producer_admission_issue(
+    issue = signing_lane._encoder_producer_admission_issue(
         _identity(graph.commits[producer]), _verifier(graph, FLOOR)
     )
     assert (issue is None) is accepted, issue
@@ -60,7 +63,7 @@ def test_floor_admits_floor_and_its_first_parent_main_descendants(
 def test_without_a_floor_an_older_producer_is_rejected_by_a_newer_verifier(graph):
     """This is the coupling that #2095 removes for encoder-main verifiers."""
 
-    issue = cli._encoder_producer_admission_issue(
+    issue = signing_lane._encoder_producer_admission_issue(
         _identity(graph.commits[FLOOR]), _verifier(graph, None)
     )
     assert issue is not None
@@ -69,16 +72,20 @@ def test_without_a_floor_an_older_producer_is_rejected_by_a_newer_verifier(graph
 
 def test_floor_bump_revokes_producers_below_it(graph):
     raised = _verifier(graph, 3)
-    assert cli._encoder_producer_admission_issue(_identity(graph.commits[1]), raised)
+    assert signing_lane._encoder_producer_admission_issue(
+        _identity(graph.commits[1]), raised
+    )
     assert (
-        cli._encoder_producer_admission_issue(_identity(graph.commits[3]), raised)
+        signing_lane._encoder_producer_admission_issue(
+            _identity(graph.commits[3]), raised
+        )
         is None
     )
 
 
 @pytest.mark.parametrize("floor", ["", "A" * 40, "a" * 39, "main"])
 def test_malformed_floor_fails_closed(graph, floor):
-    issue = cli._encoder_producer_admission_issue(
+    issue = signing_lane._encoder_producer_admission_issue(
         _identity(graph.commits[3]), _verifier(graph, floor)
     )
     assert issue is not None
@@ -86,7 +93,7 @@ def test_malformed_floor_fails_closed(graph, floor):
 
 
 def test_floor_argument_sets_the_floor_of_new_guard_identities(graph):
-    token = cli._ENCODER_PRODUCER_FLOOR.set(None)
+    token = signing_lane._ENCODER_PRODUCER_FLOOR.set(None)
     try:
         cli._apply_encoder_producer_floor_argument(
             argparse.Namespace(encoder_producer_floor=graph.commits[FLOOR])
@@ -94,7 +101,7 @@ def test_floor_argument_sets_the_floor_of_new_guard_identities(graph):
         identity = _expected(graph, pin=VERIFIER)
         assert identity.producer_floor == graph.commits[FLOOR]
         assert (
-            cli._encoder_producer_admission_issue(
+            signing_lane._encoder_producer_admission_issue(
                 _identity(graph.commits[FLOOR]), identity
             )
             is None
@@ -106,14 +113,14 @@ def test_floor_argument_sets_the_floor_of_new_guard_identities(graph):
                 argparse.Namespace(encoder_producer_floor="main")
             )
     finally:
-        cli._ENCODER_PRODUCER_FLOOR.reset(token)
+        signing_lane._ENCODER_PRODUCER_FLOOR.reset(token)
 
 
 @pytest.fixture
 def running_as(monkeypatch):
     def install(commit: str) -> None:
-        monkeypatch.setattr(
-            cli,
+        setattr_cli_and_lane(
+            monkeypatch,
             "_current_guard_encoder_execution_identity",
             lambda: _identity(commit, cli.__version__),
         )
@@ -127,7 +134,7 @@ def test_a_verifier_below_the_floor_admits_nothing(graph):
     old_verifier = _expected(graph, pin=1)
     old_verifier.producer_floor = graph.commits[3]
     for producer in (1, 3, 4):
-        assert cli._encoder_producer_admission_issue(
+        assert signing_lane._encoder_producer_admission_issue(
             _identity(graph.commits[producer]), old_verifier
         ), producer
 
@@ -135,18 +142,18 @@ def test_a_verifier_below_the_floor_admits_nothing(graph):
 def test_a_verifier_off_first_parent_main_admits_nothing(graph):
     side_verifier = _expected(graph, pin=2)
     side_verifier.producer_floor = graph.commits[1]
-    assert cli._encoder_producer_admission_issue(
+    assert signing_lane._encoder_producer_admission_issue(
         _identity(graph.commits[2]), side_verifier
     )
 
 
 def test_a_command_without_the_flag_clears_an_inherited_floor(graph):
-    token = cli._ENCODER_PRODUCER_FLOOR.set(graph.commits[FLOOR])
+    token = signing_lane._ENCODER_PRODUCER_FLOOR.set(graph.commits[FLOOR])
     try:
         cli._apply_encoder_producer_floor_argument(argparse.Namespace())
         assert _expected(graph, pin=VERIFIER).producer_floor is None
     finally:
-        cli._ENCODER_PRODUCER_FLOOR.reset(token)
+        signing_lane._ENCODER_PRODUCER_FLOOR.reset(token)
 
 
 def test_verifier_identity_rejects_other_running_code(identity_checkout, running_as):
@@ -200,23 +207,23 @@ def test_floored_admission_requires_the_running_code_to_be_the_verifier(
     graph, monkeypatch
 ):
     monkeypatch.undo()
-    monkeypatch.setattr(
-        cli,
+    setattr_cli_and_lane(
+        monkeypatch,
         "_current_guard_encoder_execution_identity",
         lambda: _identity(graph.commits[3]),
     )
     verifier = _verifier(graph, FLOOR)
-    issue = cli._encoder_producer_admission_issue(
+    issue = signing_lane._encoder_producer_admission_issue(
         _identity(graph.commits[FLOOR]), verifier
     )
     assert issue and "running encoder commit" in issue
-    monkeypatch.setattr(
-        cli,
+    setattr_cli_and_lane(
+        monkeypatch,
         "_current_guard_encoder_execution_identity",
         lambda: _identity(graph.commits[VERIFIER]),
     )
     assert (
-        cli._encoder_producer_admission_issue(
+        signing_lane._encoder_producer_admission_issue(
             _identity(graph.commits[FLOOR]), _verifier(graph, FLOOR)
         )
         is None
@@ -224,12 +231,12 @@ def test_floored_admission_requires_the_running_code_to_be_the_verifier(
 
 
 def test_a_floor_without_history_fails_closed(graph):
-    identity = cli._GuardEncoderIdentity(
+    identity = signing_lane._GuardEncoderIdentity(
         _identity(graph.commits[VERIFIER]),
         history_checkout=None,
         producer_floor=graph.commits[FLOOR],
     )
-    issue = cli._encoder_producer_admission_issue(
+    issue = signing_lane._encoder_producer_admission_issue(
         _identity(graph.commits[FLOOR]), identity
     )
     assert issue and "--expected-encoder-checkout" in issue
@@ -251,10 +258,10 @@ def test_a_below_floor_producer_keeps_the_pinned_issue_wording(graph):
     is inherited, not new.
     """
 
-    pinned = cli._encoder_producer_admission_issue(
+    pinned = signing_lane._encoder_producer_admission_issue(
         _identity(graph.commits[0]), _expected(graph, pin=FLOOR)
     )
-    floored = cli._encoder_producer_admission_issue(
+    floored = signing_lane._encoder_producer_admission_issue(
         _identity(graph.commits[0]), _verifier(graph, FLOOR)
     )
     assert pinned is not None

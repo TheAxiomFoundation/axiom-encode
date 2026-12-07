@@ -18,6 +18,7 @@ from axiom_encode import cli
 from axiom_encode import validation_waiver_partition as _waiver_partition
 from axiom_encode.harness import validator_pipeline
 from axiom_encode.validation_waiver_scope import WaiverAuditScope
+from tests.signing_lane_patch import setattr_cli_and_lane
 from tests.test_validation_waiver_audit_cli import (
     _audit_args,
     _bound_corpus,
@@ -146,7 +147,7 @@ def standalone_repo(tmp_path, monkeypatch):
     engine = _engine(tmp_path)
     corpus = _bound_corpus(tmp_path, root)
     _ScopeCheckingPipeline.scopes = []
-    monkeypatch.setattr(cli, "ValidatorPipeline", _ScopeCheckingPipeline)
+    setattr_cli_and_lane(monkeypatch, "ValidatorPipeline", _ScopeCheckingPipeline)
 
     def compile_stub(**kwargs):
         if "e-compile" in kwargs["program"].name:

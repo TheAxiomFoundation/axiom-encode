@@ -111,7 +111,7 @@ VERIFIER_RESTATE_PROTECTED_FILES_CHANGED = declare_check(
     ),
     cause="encoder_output",
     gate="ci",
-    site="axiom_encode/cli.py:_guard_manifest_waiver_set_identity",
+    site="axiom_encode/signing_lane.py:_guard_manifest_waiver_set_identity",
 )
 
 

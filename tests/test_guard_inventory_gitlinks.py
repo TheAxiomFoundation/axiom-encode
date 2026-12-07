@@ -7,8 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from axiom_encode import cli
+from axiom_encode import cli, signing_lane
 from scripts.provision_verification_supervisor import _install_trusted_git_wrapper
+from tests.signing_lane_patch import setattr_cli_and_lane
 from tests.test_cli import (
     TEST_PINNED_ENCODER_IDENTITY,
     _git,
@@ -27,8 +28,8 @@ class TestGuardInventoryGitlinks:
 
     @pytest.fixture(autouse=True)
     def _guard_identity(self, monkeypatch):
-        monkeypatch.setattr(
-            cli,
+        setattr_cli_and_lane(
+            monkeypatch,
             "_read_only_guard_encoder_execution_identity",
             lambda *_: TEST_PINNED_ENCODER_IDENTITY,
         )
@@ -165,7 +166,9 @@ class TestGuardInventoryGitlinks:
 
         self._assert_gitlink_refusal(issues, gitlink)
         with pytest.raises(RuntimeError) as discovery_refusal:
-            cli._git_guard_changed_files(tmp_path, base_ref=base_ref, head_ref="HEAD")
+            signing_lane._git_guard_changed_files(
+                tmp_path, base_ref=base_ref, head_ref="HEAD"
+            )
         self._assert_gitlink_refusal([str(discovery_refusal.value)], gitlink)
 
     @pytest.mark.parametrize("location", ["head", "immutable base", "index"])
@@ -210,7 +213,9 @@ class TestGuardInventoryGitlinks:
             "inventories must not be at, above, or inside submodules"
         ]
         with pytest.raises(RuntimeError) as discovery_refusal:
-            cli._git_guard_changed_files(tmp_path, base_ref=base_ref, head_ref="HEAD")
+            signing_lane._git_guard_changed_files(
+                tmp_path, base_ref=base_ref, head_ref="HEAD"
+            )
         assert str(discovery_refusal.value) == issues[0]
 
     @pytest.mark.parametrize(
@@ -295,7 +300,9 @@ class TestGuardInventoryGitlinks:
             return real_run(command, *args, **kwargs)
 
         monkeypatch.setattr(cli.subprocess, "run", record_run)
-        raw, issues = cli._guard_base_receipt_bytes(tmp_path, base_ref, relative)
+        raw, issues = signing_lane._guard_base_receipt_bytes(
+            tmp_path, base_ref, relative
+        )
         if case == "literal":
             assert (raw, issues) == (payload, [])
             assert any("cat-file" in command for command in commands)
@@ -353,7 +360,7 @@ class TestGuardInventoryGitlinks:
         self._stage_gitlink(tmp_path, gitlink)
         self._commit(tmp_path, "record unrelated nested checkout")
 
-        assert cli._git_guard_changed_files(
+        assert signing_lane._git_guard_changed_files(
             tmp_path, base_ref=base_ref, head_ref="HEAD"
         ) == [gitlink]
         for all_files in (False, True):

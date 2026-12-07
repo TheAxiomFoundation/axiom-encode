@@ -14,6 +14,7 @@ import axiom_encode.cli as cli
 from axiom_encode.constants import DEFAULT_MODEL, DEFAULT_OPENAI_ESCALATION_MODEL
 from axiom_encode.harness import evals
 from tests.eval_evidence_fixtures import install_test_eval_evidence_keys
+from tests.signing_lane_patch import setattr_cli_and_lane
 from tests.test_evals import (
     _fake_eval_result,
     _fake_source_runner,
@@ -148,13 +149,17 @@ def test_eval_commands_forward_skip_reviewers(monkeypatch, tmp_path, command):
         skip_reviewers=True,
     )
     monkeypatch.setattr(cli, "_effective_runner_specs", lambda runners, _args: runners)
-    monkeypatch.setattr(cli, "_rulespec_dependency_roots_from_args", lambda _: ())
+    setattr_cli_and_lane(
+        monkeypatch, "_rulespec_dependency_roots_from_args", lambda _: ()
+    )
     monkeypatch.setattr(cli, "_eval_policy_repo_for_citations", lambda *_: tmp_path)
     monkeypatch.setattr(
         cli, "_resolve_explicit_policy_repo_for_corpus_source", lambda *_: tmp_path
     )
-    monkeypatch.setattr(cli, "load_rulespec_local_corpus_release", lambda *_: object())
-    monkeypatch.setattr(cli, "resolve_corpus_source_unit", lambda *_: object())
+    setattr_cli_and_lane(
+        monkeypatch, "load_rulespec_local_corpus_release", lambda *_: object()
+    )
+    setattr_cli_and_lane(monkeypatch, "resolve_corpus_source_unit", lambda *_: object())
     monkeypatch.setattr(
         cli,
         "load_eval_suite_manifest",

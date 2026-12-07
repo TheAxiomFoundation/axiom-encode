@@ -16,7 +16,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from axiom_encode import cli, retired_apply
+from axiom_encode import cli, retired_apply, signing_lane
 from axiom_encode.retired_apply import (
     RetiredApplyInventory,
     retired_apply_admission_issue,
@@ -25,6 +25,7 @@ from axiom_encode.retired_apply import (
 from tests import test_retired_apply as _frozen_fixtures
 from tests import test_retired_apply_paths as _reader_fixtures
 from tests.scaling import assert_linear_growth, lowest_work
+from tests.signing_lane_patch import patch_cli_and_lane
 from tests.test_retired_apply import _git
 from tests.test_signing_broker import _base_protocol_status, _client_for_status
 
@@ -232,9 +233,9 @@ def test_guard_validates_and_copies_inventory_only_at_attach(frozen_repo):
         try:
             assert validate.call_count == 1  # Includes the validator's detached copy.
             with (
-                patch.object(cli, "get_signing_broker", return_value=client),
-                patch.object(
-                    cli, "_applied_encoding_manifest_verifier", return_value=client
+                patch.object(signing_lane, "get_signing_broker", return_value=client),
+                patch_cli_and_lane(
+                    "_applied_encoding_manifest_verifier", return_value=client
                 ),
             ):
                 previous_scope = None

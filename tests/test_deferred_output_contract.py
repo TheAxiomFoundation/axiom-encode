@@ -5,12 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from axiom_encode.cli import (
+from axiom_encode.cli import _parse_deferred_output_review_contract_json
+from axiom_encode.harness.evals import _format_required_deferred_output_contracts
+from axiom_encode.signing_lane import (
     _DeferredOutputReviewContract,
-    _parse_deferred_output_review_contract_json,
     _required_deferred_output_contract_issues,
 )
-from axiom_encode.harness.evals import _format_required_deferred_output_contracts
 
 OUTPUT = "us-la:statutes/47/295/a#individual_louisiana_income_tax_amount"
 REASON = (

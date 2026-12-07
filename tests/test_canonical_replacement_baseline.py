@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from axiom_encode import cli
+from axiom_encode import cli, signing_lane
 from axiom_encode.harness.evals import _format_validation_retry_candidate
 
 
@@ -87,14 +87,14 @@ def bound_pair(tmp_path):
 
 def test_exact_source_pair_and_changed_source_lane(tmp_path):
     target, companion, _, source = bound_pair(tmp_path)
-    baseline = cli._canonical_replacement_baseline(
+    baseline = signing_lane._canonical_replacement_baseline(
         tmp_path, target, companion, source_unit=source
     )
     assert baseline.context_role == "replacement_baseline"
     assert baseline.rulespec == target.read_text()
     source.body = "Changed authority"
     assert (
-        cli._canonical_replacement_baseline(
+        signing_lane._canonical_replacement_baseline(
             tmp_path, target, companion, source_unit=source
         )
         is None
@@ -107,14 +107,14 @@ def test_dirty_pair_refuses(tmp_path, which):
     path = {"policy": target, "tests": companion, "manifest": manifest}[which]
     path.write_text(path.read_text() + "\n")
     with pytest.raises(ValueError):
-        cli._canonical_replacement_baseline(
+        signing_lane._canonical_replacement_baseline(
             tmp_path, target, companion, source_unit=source
         )
 
 
 def test_full_prompt_is_truthful_and_not_truncated(tmp_path):
     target, companion, _, source = bound_pair(tmp_path)
-    baseline = cli._canonical_replacement_baseline(
+    baseline = signing_lane._canonical_replacement_baseline(
         tmp_path, target, companion, source_unit=source
     )
     from dataclasses import replace
@@ -144,7 +144,7 @@ def test_symlink_pair_refuses(tmp_path, which):
     path.unlink()
     path.symlink_to(copy)
     with pytest.raises(ValueError):
-        cli._canonical_replacement_baseline(
+        signing_lane._canonical_replacement_baseline(
             tmp_path, target, companion, source_unit=source
         )
 

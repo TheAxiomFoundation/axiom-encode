@@ -19,6 +19,7 @@ from axiom_encode.generalist_review_record import (
     review_evidence_digests,
 )
 from tests.generalist_review_fixtures import whole_review_coverage
+from tests.signing_lane_patch import patch_cli_and_lane
 from tests.test_cli import TestCmdEncode as _MigrationCases
 from tests.test_cli import (
     _pin_test_encoder_execution_identity as _pin_test_encoder_execution_identity,
@@ -135,14 +136,13 @@ def test_finalized_exact_dependents_refuse_required_review_before_signing(
             item.path: (checkout / item.path).read_bytes() for item in dependent_files
         }
         with (
-            patch.object(cli, "_recover_apply_transaction") as recover,
-            patch.object(
-                cli,
+            patch_cli_and_lane("_recover_apply_transaction") as recover,
+            patch_cli_and_lane(
                 "_require_applied_encoding_manifest_signer",
                 side_effect=_ReachedSignerBoundary,
             ) as acquire_signer,
             patch.object(cli, "_stage_signed_apply_manifest") as stage,
-            patch.object(cli, "_install_apply_transaction") as install,
+            patch_cli_and_lane("_install_apply_transaction") as install,
         ):
             expected = ReviewRequirementRefused if required else _ReachedSignerBoundary
             with pytest.raises(expected) as error:

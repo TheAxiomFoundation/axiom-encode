@@ -24,6 +24,7 @@ from axiom_encode import cli
 from axiom_encode.cli import main
 from axiom_encode.generalist_review_chunks import chunked_prompt_sha256
 from axiom_encode.harness import validator_pipeline
+from tests.signing_lane_patch import patch_cli_and_lane
 from tests.test_candidate_review_record import (
     COMPANION,
     RULE,
@@ -308,9 +309,9 @@ def test_a_passed_record_whose_calls_do_not_fit_is_refused(tmp_path, change):
 def run_create(tmp_path, repo, out, *, output, source_text, raise_in=None):
     (tmp_path / "corpus").mkdir(exist_ok=True)
     patches = [
-        patch("axiom_encode.cli.load_rulespec_local_corpus_release"),
-        patch(
-            "axiom_encode.cli.resolve_corpus_source_unit",
+        patch_cli_and_lane("load_rulespec_local_corpus_release"),
+        patch_cli_and_lane(
+            "resolve_corpus_source_unit",
             **(
                 {"side_effect": RuntimeError("corpus release signature is invalid")}
                 if raise_in == "source"
@@ -343,8 +344,8 @@ def run_create(tmp_path, repo, out, *, output, source_text, raise_in=None):
     ]
     if raise_in == "reviewer":
         patches.append(
-            patch(
-                "axiom_encode.cli._promotion_generalist_review",
+            patch_cli_and_lane(
+                "_promotion_generalist_review",
                 side_effect=RuntimeError("reviewer process crashed"),
             )
         )
@@ -438,7 +439,7 @@ def test_a_passed_review_with_a_text_outside_the_grammar_is_an_error_record(
         result.issues = ["[advisory] an unknown mark"]
         return record, result
 
-    with patch("axiom_encode.cli._promotion_generalist_review", unknown_mark):
+    with patch_cli_and_lane("_promotion_generalist_review", unknown_mark):
         code = run_create(
             tmp_path, promotion.repo, out, output=reply(), source_text=source_for(0)
         )

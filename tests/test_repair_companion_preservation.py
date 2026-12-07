@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from axiom_encode import signing_lane
 from axiom_encode.prepare_signed_backfill import (
     immutable_atomic_source_contract,
     repair_execution_metadata,
@@ -16,6 +17,7 @@ from axiom_encode.prepare_signed_backfill import (
     split_atomic_source_input,
 )
 from axiom_encode.repair_companion import preserved_companion_record
+from tests.signing_lane_patch import setattr_cli_and_lane
 
 
 @pytest.fixture
@@ -315,7 +317,9 @@ def test_packaging_checks_actual_signed_manifest_bytes(retained, monkeypatch, mu
         apply_private_key=TEST_APPLY_PRIVATE_KEY_B64,
         apply_public_key=TEST_APPLY_PUBLIC_KEY_B64,
     )
-    monkeypatch.setattr(cli, "_applied_encoding_manifest_verifier", lambda: broker)
+    setattr_cli_and_lane(
+        monkeypatch, "_applied_encoding_manifest_verifier", lambda: broker
+    )
     text = yaml.safe_dump(retained)
     record = {
         **preserved_companion_record(text, text),
@@ -342,7 +346,9 @@ def test_packaging_checks_actual_signed_manifest_bytes(retained, monkeypatch, mu
     elif mutation == "unsigned":
         del payload["signature"]
     elif mutation == "root":
-        monkeypatch.setattr(cli, "_applied_encoding_manifest_verifier", lambda: None)
+        setattr_cli_and_lane(
+            monkeypatch, "_applied_encoding_manifest_verifier", lambda: None
+        )
     raw = json.dumps(payload).encode()
     if mutation == "duplicate":
         raw = raw[:-1] + b', "tool": "axiom-encode encode --apply"}'
@@ -360,18 +366,18 @@ def test_packaging_checks_actual_signed_manifest_bytes(retained, monkeypatch, mu
 def test_guard_emits_preservation_only_after_all_checks_pass(
     tmp_path, monkeypatch, capsys, late_failure
 ):
-    from axiom_encode import cli, repair_companion
+    from axiom_encode import repair_companion
 
     repo = tmp_path / "rulespec-ca"
     repo.mkdir()
     expectation = ["ca/policy/example/step-3", "a" * 64, "b" * 64]
     evidence = {"verified": "exact"}
     called = []
-    monkeypatch.setattr(
-        cli, "_resolve_canonical_rulespec_checkout", lambda *a, **k: repo
+    setattr_cli_and_lane(
+        monkeypatch, "_resolve_canonical_rulespec_checkout", lambda *a, **k: repo
     )
-    monkeypatch.setattr(
-        cli,
+    setattr_cli_and_lane(
+        monkeypatch,
         "guard_generated_change_issues",
         lambda *a, **k: ["late unrelated failure"] if late_failure else [],
     )
@@ -391,7 +397,7 @@ def test_guard_emits_preservation_only_after_all_checks_pass(
         preserved_repair_companion=expectation,
     )
     with pytest.raises(SystemExit) as exit_info:
-        cli.cmd_guard_generated(args)
+        signing_lane.cmd_guard_generated(args)
     report = json.loads(capsys.readouterr().out)
     assert exit_info.value.code == int(late_failure)
     assert bool(called) is not late_failure

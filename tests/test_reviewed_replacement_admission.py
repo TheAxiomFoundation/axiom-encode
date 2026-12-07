@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 import pytest
 
 from axiom_encode import reviewed_replacement_admission as rra
+from axiom_encode import signing_lane
 from axiom_encode.legacy_replacement import (
     legacy_generated_manifest_issues,
     legacy_manual_manifest_issues,
@@ -31,6 +32,7 @@ from axiom_encode.reviewed_replacement_admission import (
     replacement_scope_issue,
     verify_replacement_candidate,
 )
+from tests.signing_lane_patch import setattr_cli_and_lane
 
 HEAD = "a" * 40
 BASE = "b" * 40
@@ -770,7 +772,6 @@ PARITY_PATHS = [
 
 @pytest.mark.parametrize("source", PARITY_PATHS)
 def test_owner_path_rules_equal_the_cli_function(source, monkeypatch):
-    from axiom_encode import cli
 
     asked = []
 
@@ -778,9 +779,9 @@ def test_owner_path_rules_equal_the_cli_function(source, monkeypatch):
         asked.append(args[-1])
         return b"listed" if args[-1] == asked[0] else b""
 
-    monkeypatch.setattr(cli, "_rulespec_migration_git_bytes", git_bytes)
-    monkeypatch.setattr(cli, "_rulespec_migration_base_blob", lambda *a: b"")
-    found = cli._legacy_replacement_base_manifest_path(
+    setattr_cli_and_lane(monkeypatch, "_rulespec_migration_git_bytes", git_bytes)
+    setattr_cli_and_lane(monkeypatch, "_rulespec_migration_base_blob", lambda *a: b"")
+    found = signing_lane._legacy_replacement_base_manifest_path(
         Path("."), BASE, PurePosixPath(source)
     )
     assert tuple(asked) == rra._owner_manifest_candidates(source)
@@ -789,10 +790,9 @@ def test_owner_path_rules_equal_the_cli_function(source, monkeypatch):
 
 @pytest.mark.parametrize("source", ["us/a.yaml", "/us/a/b.yaml", "us/../a/b.yaml"])
 def test_owner_path_rules_refuse_like_the_cli_function(source):
-    from axiom_encode import cli
 
     with pytest.raises(RuntimeError):
-        cli._legacy_replacement_base_manifest_path(
+        signing_lane._legacy_replacement_base_manifest_path(
             Path("."), BASE, PurePosixPath(source)
         )
     with pytest.raises(AdmissionError, match="canonical jurisdiction path"):

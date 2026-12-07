@@ -50,6 +50,7 @@ from tests.release_object_fixtures import (
     bind_test_corpus_release,
 )
 from tests.signing_broker_fixtures import SigningBrokerFixture
+from tests.signing_lane_patch import patch_cli_and_lane
 from tests.test_cli import TestCmdEncode as _TestCmdEncode
 
 ROOT = Path(__file__).parents[1]
@@ -1568,7 +1569,7 @@ def test_protected_supervisor_stages_authenticated_v8_exact_dependent_transactio
                 "axiom_encode.cli._manifest_census",
                 return_value={"unmanifested_paths": []},
             ),
-            patch("axiom_encode.cli.guard_generated_change_issues", return_value=[]),
+            patch_cli_and_lane("guard_generated_change_issues", return_value=[]),
             patch.object(
                 compatibility_backfill,
                 "authorized_changed_paths",

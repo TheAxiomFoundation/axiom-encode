@@ -6,11 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from axiom_encode.cli import (
-    _parse_deferred_output_review_contract_json,
-    _required_deferred_output_contract_issues,
-)
+from axiom_encode.cli import _parse_deferred_output_review_contract_json
 from axiom_encode.harness.evals import _format_required_test_case_contracts
+from axiom_encode.signing_lane import _required_deferred_output_contract_issues
 
 CITATION = "us-la/statute/47:294"
 RULESPEC_PATH = "us-la/statutes/47/294.yaml"

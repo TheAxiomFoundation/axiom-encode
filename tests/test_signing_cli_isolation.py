@@ -295,6 +295,11 @@ def test_entrypoint_executes_stage_signed_backfill_without_importing_cli(
 def test_entrypoint_signing_cli_set_matches_signing_cli_registry() -> None:
     assert set(signing_cli.SIGNING_CLI_COMMANDS) == {
         "admission-registry",
+        "apply-reviewed-repair",
         "engine-bind",
+        "guard-generated",
+        "migrate-retired-source-metadata",
+        "promote-reviewed-candidate",
+        "signed-import-inventory",
         "stage-signed-backfill",
     }

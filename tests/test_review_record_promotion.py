@@ -22,9 +22,10 @@ from unittest.mock import patch
 import pytest
 
 from axiom_encode import candidate_review_record as crr
-from axiom_encode import cli
+from axiom_encode import cli, signing_lane
 from axiom_encode import reviewed_pr_admission as admission
 from axiom_encode.cli import main
+from tests.signing_lane_patch import patch_cli_and_lane
 from tests.test_candidate_review_record import CLEAN, FAIL, PASS, make_record
 from tests.test_generalist_review_promotion import RULE_PATH, _Promotion
 from tests.test_multi_unit_promotion_cli import (
@@ -236,7 +237,7 @@ def test_a_candidate_changed_between_the_two_checks_is_refused(tmp_path):
     promotion.args.require_review_record = write_document(
         tmp_path, [unit_record(tmp_path, promotion)], promotion.ref
     )
-    real = cli._require_promotion_review_records
+    real = signing_lane._require_promotion_review_records
     calls = []
 
     def second_time_another_document(document, units, **kwargs):
@@ -247,7 +248,7 @@ def test_a_candidate_changed_between_the_two_checks_is_refused(tmp_path):
         return real(document, units, **kwargs)
 
     with patch(
-        "axiom_encode.cli._require_promotion_review_records",
+        "axiom_encode.signing_lane._require_promotion_review_records",
         side_effect=second_time_another_document,
     ):
         with pytest.raises(RuntimeError, match="no review record"):
@@ -274,7 +275,7 @@ def test_the_command_line_flag_is_off_unless_given():
         "c",
     ]
     seen = []
-    with patch("axiom_encode.cli.cmd_promote_reviewed_candidate", seen.append):
+    with patch("axiom_encode.signing_lane.cmd_promote_reviewed_candidate", seen.append):
         with patch.object(sys, "argv", base):
             main()
         with patch.object(sys, "argv", [*base, "--require-review-record", "/x/r.json"]):
@@ -385,8 +386,8 @@ def create(tmp_path, repo, out, *, output=CLEAN, extra=()):
     source = SimpleNamespace(body="authoritative source text\r\n")
     (tmp_path / "corpus").mkdir(exist_ok=True)
     with (
-        patch("axiom_encode.cli.load_rulespec_local_corpus_release"),
-        patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source),
+        patch_cli_and_lane("load_rulespec_local_corpus_release"),
+        patch_cli_and_lane("resolve_corpus_source_unit", return_value=source),
         patch(
             "axiom_encode.harness.validator_pipeline.run_claude_code",
             side_effect=lambda prompt, **_kwargs: (output, 0),

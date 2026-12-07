@@ -34,6 +34,7 @@ from axiom_encode.harness.evals import (
     run_model_eval,
 )
 from tests.release_object_fixtures import bind_test_corpus_release
+from tests.signing_lane_patch import patch_cli_and_lane
 
 _OVERLAY_ERROR = "repair overlay RuleSpec must be valid UTF-8 YAML"
 
@@ -313,8 +314,8 @@ rules:
     assert repaired.replace(f"sha256:{expected_hash}", "sha256:stale") == original
 
     rulespec_file.write_text(original)
-    with patch(
-        "axiom_encode.cli._repair_proof_import_hashes",
+    with patch_cli_and_lane(
+        "_repair_proof_import_hashes",
         return_value=(original.replace("fact * 2", "fact * 3"), 1),
     ):
         assert (

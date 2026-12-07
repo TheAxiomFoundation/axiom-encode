@@ -18,6 +18,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 import axiom_encode.cli as cli
+from axiom_encode import signing_lane
 from axiom_encode.harness.evals import resolve_corpus_source_unit
 from axiom_encode.retired_source_metadata import PLAN_SCHEMA, RECEIPT_DIR
 from tests.test_cli import TestGuardGenerated as _GuardFixtures
@@ -49,7 +50,7 @@ def _land(checkout, capsys, message="land migration"):
     report = migrate(checkout, capsys)
     git(checkout.repo, "add", ".")
     git(checkout.repo, "commit", "-m", message)
-    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    signing_lane._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
     return report, git(checkout.repo, "rev-parse", "HEAD")
 
 
@@ -130,7 +131,7 @@ def test_all_refuses_an_invalid_receipt_that_is_already_in_the_base(
     git(checkout.repo, "add", ".")
     git(checkout.repo, "commit", "-m", "receipt landed without the guard")
     base = git(checkout.repo, "rev-parse", "HEAD")
-    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    signing_lane._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
 
     issues = _guard(checkout, base_ref=base, all_files=True)
 
@@ -239,7 +240,7 @@ def test_second_migration_on_a_landed_one_is_its_own_transaction(checkout, capsy
     _set_plan(checkout, landing, [OTHER])
 
     second = migrate(checkout, capsys)
-    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    signing_lane._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
     assert second["receipt_path"] != first["receipt_path"]
 
     # Uncommitted and committed, the second transaction is admitted in every
@@ -247,7 +248,7 @@ def test_second_migration_on_a_landed_one_is_its_own_transaction(checkout, capsy
     assert _guard(checkout, base_ref=landing, changed_files=changed(second)) == []
     git(checkout.repo, "add", ".")
     git(checkout.repo, "commit", "-m", "land second migration")
-    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    signing_lane._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
     assert _guard(checkout, base_ref=landing) == []
     assert _guard(checkout, base_ref=landing, all_files=True) == []
 
@@ -284,7 +285,7 @@ def test_property_landed_receipt_verdicts(
     report, landing = checkout.landed
     git(checkout.repo, "reset", "--hard", landing)
     git(checkout.repo, "clean", "-fd")
-    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    signing_lane._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
     if later_change:
         _commit_unrelated_change(checkout)
     receipt = checkout.repo / report["receipt_path"]

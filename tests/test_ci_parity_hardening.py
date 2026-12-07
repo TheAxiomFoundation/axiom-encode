@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 import yaml
 
-from axiom_encode import ci_parity, toolchain
+from axiom_encode import ci_parity, signing_lane, toolchain
 from axiom_encode.ci_parity import (
     CliInvocation,
     DependencyMismatch,
@@ -383,8 +383,10 @@ def test_apply_manifest_and_eval_verifiers_use_the_local_roots() -> None:
     ):
         apply_key = cli._applied_encoding_manifest_verifier()
         eval_key = eval_evidence.load_eval_evidence_public_key_from_broker()
-    assert cli._raw_ed25519_public_key(apply_key) == base64.b64decode(APPLY_KEY)
-    assert cli._raw_ed25519_public_key(eval_key) == base64.b64decode(EVAL_KEY)
+    assert signing_lane._raw_ed25519_public_key(apply_key) == base64.b64decode(
+        APPLY_KEY
+    )
+    assert signing_lane._raw_ed25519_public_key(eval_key) == base64.b64decode(EVAL_KEY)
 
 
 def test_isolated_worker_receives_signing_roots_on_stdin(

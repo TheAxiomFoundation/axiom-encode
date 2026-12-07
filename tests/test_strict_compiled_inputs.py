@@ -9,10 +9,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from axiom_encode.cli import (
-    _complete_missing_local_test_inputs,
-    _try_repair_generated_test_input_assignments_for_apply,
-)
+from axiom_encode.cli import _try_repair_generated_test_input_assignments_for_apply
 from axiom_encode.harness.strict_compiled_inputs import (
     compiled_program_has_strict_input_reads,
 )
@@ -20,6 +17,7 @@ from axiom_encode.harness.validator_pipeline import (
     ValidatorPipeline,
     find_test_input_assignment_issues,
 )
+from axiom_encode.signing_lane import _complete_missing_local_test_inputs
 
 TARGET = "us:policies/example/lazy_inputs"
 

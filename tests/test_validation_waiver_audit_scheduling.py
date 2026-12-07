@@ -11,6 +11,7 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from axiom_encode import cli
+from tests.signing_lane_patch import patch_cli_and_lane
 from tests.test_validation_waiver_audit_parallel import _release_stub
 
 
@@ -65,10 +66,10 @@ def _simulate(modules, workers, *, fail=None):
 
     with (
         patch.dict(cli.os.environ, {cli._WAIVER_AUDIT_WORKERS_ENV: str(workers)}),
-        patch.object(
-            cli, "load_rulespec_local_corpus_release", return_value=_release_stub()
+        patch_cli_and_lane(
+            "load_rulespec_local_corpus_release", return_value=_release_stub()
         ),
-        patch.object(cli, "LocalCorpusRelease", return_value=_release_stub()),
+        patch_cli_and_lane("LocalCorpusRelease", return_value=_release_stub()),
         patch.object(cli, "_fingerprint_validation_waiver_modules", fingerprint),
         patch.object(cli.concurrent.futures, "ProcessPoolExecutor", CostPool),
     ):

@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 import axiom_encode.cli as cli
+from axiom_encode import signing_lane
 from axiom_encode.retired_source_metadata import (
     PLAN_SCHEMA,
     PLAN_SCHEMA_V2,
@@ -207,5 +208,5 @@ def test_v2_signed_transaction_cascade_and_tampered_receipt_fail_closed(
     assert receipt["schema_version"] == RECEIPT_SCHEMA_V2
     receipt["primaries"][0]["removed_source_urls"] = ["https://changed.invalid"]
     receipt_path.write_text(json.dumps(receipt))
-    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    signing_lane._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
     assert guard(checkout, changed(report))

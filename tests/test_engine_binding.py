@@ -18,6 +18,7 @@ from axiom_encode.engine_binding import (
     resolve_pinned_engine_binary,
     write_engine_binding_receipt,
 )
+from tests.signing_lane_patch import setattr_cli_and_lane
 
 _ZERO_SHA256 = "0" * 64
 
@@ -417,7 +418,7 @@ def test_cli_compile_threads_engine_ref_override(tmp_path, monkeypatch, capsys):
                 {"program": {"derived": []}},
             )
 
-    monkeypatch.setattr(cli, "ValidatorPipeline", _RecordingPipeline)
+    setattr_cli_and_lane(monkeypatch, "ValidatorPipeline", _RecordingPipeline)
     monkeypatch.setattr(
         sys,
         "argv",

@@ -19,7 +19,7 @@ import yaml
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from axiom_encode import cli
+from axiom_encode import cli, signing_lane
 from axiom_encode import generalist_review_record as record_module
 from axiom_encode.cli import (
     _APPLY_VALIDATION_SNAPSHOT_ATTR,
@@ -52,6 +52,7 @@ from axiom_encode.harness.evals import (
     EvalArtifactMetrics,
 )
 from tests.generalist_review_fixtures import whole_review_coverage
+from tests.signing_lane_patch import patch_cli_and_lane
 from tests.test_cli import (
     TEST_APPLY_SIGNING_BROKER,
     TEST_PINNED_ENCODER_IDENTITY,
@@ -2148,28 +2149,28 @@ def _write_manifest(
     if results is not None:
         results.append(result)
     with (
-        patch(
-            "axiom_encode.cli.load_rulespec_local_corpus_release",
+        patch_cli_and_lane(
+            "load_rulespec_local_corpus_release",
             return_value=object(),
         ),
         patch(
             "axiom_encode.cli._resolver_owned_manifest_source_attestation",
             return_value={"rulespec_root": "rulespec-us/us-sc"},
         ),
-        patch(
-            "axiom_encode.cli.verify_rulespec_validation_waiver_set",
+        patch_cli_and_lane(
+            "verify_rulespec_validation_waiver_set",
             return_value="b" * 64,
         ),
-        patch(
-            "axiom_encode.cli._target_uses_per_file_waiver_bindings",
+        patch_cli_and_lane(
+            "_target_uses_per_file_waiver_bindings",
             return_value=per_file,
         ),
         patch(
             "axiom_encode.cli._target_admits_generalist_review_record",
             return_value=admits_record,
         ),
-        patch(
-            "axiom_encode.cli._build_applied_manifest_file_waiver_bindings",
+        patch_cli_and_lane(
+            "_build_applied_manifest_file_waiver_bindings",
             return_value={"schema": "test", "files": []},
         ),
     ):
@@ -2397,7 +2398,7 @@ def test_manifest_for_a_pinned_or_held_verifier_keeps_todays_exact_shape(
     )
 
     assert GENERALIST_REVIEW_FIELD not in payload
-    assert frozenset(payload) == getattr(cli, fields)
+    assert frozenset(payload) == getattr(signing_lane, fields)
 
 
 @pytest.mark.parametrize(
@@ -2413,7 +2414,7 @@ def test_manifest_carries_the_record_on_either_waiver_shape(tmp_path, per_file, 
         tmp_path, per_file=per_file, admits_record=True, review_state=_bound_state()
     )
 
-    assert frozenset(payload) == getattr(cli, fields)
+    assert frozenset(payload) == getattr(signing_lane, fields)
     assert not [issue for issue in _schema_issues(payload) if "exact" in issue]
     assert not [
         issue for issue in _schema_issues(payload) if "generalist_review" in issue
@@ -2437,8 +2438,8 @@ def test_required_review_is_enforced_whether_or_not_the_record_is_written(
 
 def test_manifest_without_review_state_is_unchanged(tmp_path):
     for per_file, fields in (
-        (False, cli._MODEL_APPLY_MANIFEST_FIELDS),
-        (True, cli._MODEL_APPLY_PER_FILE_WAIVER_MANIFEST_FIELDS),
+        (False, signing_lane._MODEL_APPLY_MANIFEST_FIELDS),
+        (True, signing_lane._MODEL_APPLY_PER_FILE_WAIVER_MANIFEST_FIELDS),
     ):
         payload, _applied = _write_manifest(
             tmp_path / str(per_file), per_file=per_file, review_state=None
@@ -2531,20 +2532,20 @@ def test_reader_admits_the_record_and_still_admits_manifests_without_it(tmp_path
 
 
 def test_reader_variants_combine_review_and_companion_preservation():
-    variants = cli._APPLIED_MANIFEST_SCHEMA_VARIANTS
+    variants = signing_lane._APPLIED_MANIFEST_SCHEMA_VARIANTS
     record = {GENERALIST_REVIEW_FIELD}
     model_shapes = (
-        cli._MODEL_APPLY_MANIFEST_FIELDS,
-        cli._MODEL_APPLY_PER_FILE_WAIVER_MANIFEST_FIELDS,
-        cli._MODEL_APPLY_MANIFEST_FIELDS | record,
-        cli._MODEL_APPLY_PER_FILE_WAIVER_MANIFEST_FIELDS | record,
+        signing_lane._MODEL_APPLY_MANIFEST_FIELDS,
+        signing_lane._MODEL_APPLY_PER_FILE_WAIVER_MANIFEST_FIELDS,
+        signing_lane._MODEL_APPLY_MANIFEST_FIELDS | record,
+        signing_lane._MODEL_APPLY_PER_FILE_WAIVER_MANIFEST_FIELDS | record,
     )
     codex_shapes = (
-        cli._MODEL_APPLY_MANIFEST_FIELDS,
-        cli._MODEL_CODEX_APPLY_MANIFEST_FIELDS,
-        cli._MODEL_CODEX_APPLY_PER_FILE_WAIVER_MANIFEST_FIELDS,
-        cli._MODEL_CODEX_APPLY_MANIFEST_FIELDS | record,
-        cli._MODEL_CODEX_APPLY_PER_FILE_WAIVER_MANIFEST_FIELDS | record,
+        signing_lane._MODEL_APPLY_MANIFEST_FIELDS,
+        signing_lane._MODEL_CODEX_APPLY_MANIFEST_FIELDS,
+        signing_lane._MODEL_CODEX_APPLY_PER_FILE_WAIVER_MANIFEST_FIELDS,
+        signing_lane._MODEL_CODEX_APPLY_MANIFEST_FIELDS | record,
+        signing_lane._MODEL_CODEX_APPLY_PER_FILE_WAIVER_MANIFEST_FIELDS | record,
     )
     preservation = {"repair_companion_preservation"}
     assert variants["model"] == model_shapes + tuple(
@@ -2633,7 +2634,7 @@ def test_reader_refuses_a_pass_bound_to_a_file_the_manifest_does_not_apply(tmp_p
 
 
 def test_unreceipted_retirement_scan_knows_the_record_shapes():
-    classes = cli._UNRECEIPTED_RETIREMENT_MANIFEST_FIELD_CLASSES
+    classes = signing_lane._UNRECEIPTED_RETIREMENT_MANIFEST_FIELD_CLASSES
     for old, new in (
         ("_MODEL_APPLY_MANIFEST_FIELDS", "_MODEL_APPLY_REVIEW_RECORD_MANIFEST_FIELDS"),
         (
@@ -2650,8 +2651,8 @@ def test_unreceipted_retirement_scan_knows_the_record_shapes():
         ),
     ):
         old_classes, new_classes = (
-            classes[getattr(cli, old)],
-            classes[getattr(cli, new)],
+            classes[getattr(signing_lane, old)],
+            classes[getattr(signing_lane, new)],
         )
         assert new_classes[0] == old_classes[0]
         assert new_classes[1] == old_classes[1] | {GENERALIST_REVIEW_FIELD}
@@ -2947,10 +2948,10 @@ def test_styled_nonspecific_tag_type_change_cannot_bind(value, tmp_path):
         "source_sha256": "5" * 64,
     }
     with (
-        patch.object(
-            cli, "_generated_result_source_attestation", return_value=attestation
+        patch_cli_and_lane(
+            "_generated_result_source_attestation", return_value=attestation
         ),
-        patch.object(cli, "_source_attestation_structure_issues", return_value=[]),
+        patch_cli_and_lane("_source_attestation_structure_issues", return_value=[]),
     ):
         cli._stamp_generated_source_attestation_for_apply(
             SimpleNamespace(backend="openai"), rule
@@ -3218,11 +3219,11 @@ def test_apply_stamp_writes_these_exact_bytes(tmp_path, case):
         "source_sha256": STAMP_SHA,
     }
     with (
-        patch(
-            "axiom_encode.cli._generated_result_source_attestation",
+        patch_cli_and_lane(
+            "_generated_result_source_attestation",
             return_value=attestation,
         ),
-        patch("axiom_encode.cli._source_attestation_structure_issues", return_value=[]),
+        patch_cli_and_lane("_source_attestation_structure_issues", return_value=[]),
     ):
         cli._stamp_generated_source_attestation_for_apply(
             SimpleNamespace(backend="openai"), output_file
@@ -4210,7 +4211,7 @@ def _repaired_dependent_companion(tmp_path) -> str:
             )
         }
     )
-    changed = cli._remove_invalid_dependent_test_inputs(
+    changed = signing_lane._remove_invalid_dependent_test_inputs(
         overlay_repo=repo,
         relative_output=_PRIMARY,
         validations=[(dependent, validation)],

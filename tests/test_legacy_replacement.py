@@ -7,16 +7,12 @@ import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
 
 import pytest
 
 from axiom_encode.cli import (
-    _legacy_destination_manifest_claimants_at_base,
-    _legacy_metadata_reconciliation_bytes,
     _legacy_replacement_authoritative_map,
     _require_locked_legacy_replacement_base,
-    _resolve_legacy_replacement_contract,
 )
 from axiom_encode.legacy_replacement import (
     LEGACY_MANIFEST_SCHEMA,
@@ -40,6 +36,12 @@ from axiom_encode.legacy_replacement_overlay import (
     stage_legacy_replacement_overlay,
 )
 from axiom_encode.rulespec_path_migration import PlannedMove
+from axiom_encode.signing_lane import (
+    _legacy_destination_manifest_claimants_at_base,
+    _legacy_metadata_reconciliation_bytes,
+    _resolve_legacy_replacement_contract,
+)
+from tests.signing_lane_patch import patch_cli_and_lane
 
 
 def test_source_bound_dependent_requires_own_source_and_exact_primary_proof() -> None:
@@ -676,7 +678,7 @@ def test_contract_admits_generated_v1_unicode_path_with_relative_file_scope(
     tmp_path: Path,
 ) -> None:
     checkout, content_root, source = _generated_unicode_checkout(tmp_path)
-    with patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source):
+    with patch_cli_and_lane("resolve_corpus_source_unit", return_value=source):
         contract = _resolve_legacy_replacement_contract(
             source_raw=Path("us/statutes/42/1437c–1.yaml"),
             destination_raw=Path("us/statutes/42/1437c-1.yaml"),
@@ -707,7 +709,7 @@ def test_contract_absorbs_exact_unowned_canonical_destination_predecessor(
     _git(checkout, "add", ".")
     _git(checkout, "commit", "-qm", "unowned canonical predecessor")
 
-    with patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source):
+    with patch_cli_and_lane("resolve_corpus_source_unit", return_value=source):
         contract = _resolve_legacy_replacement_contract(
             source_raw=Path("us/statutes/42/1437c–1.yaml"),
             destination_raw=Path("us/statutes/42/1437c-1.yaml"),
@@ -811,7 +813,7 @@ def test_primary_move_with_destination_predecessor_reconciles_metadata(
     _git(checkout, "add", ".")
     _git(checkout, "commit", "-qm", "canonical predecessor metadata")
 
-    with patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source):
+    with patch_cli_and_lane("resolve_corpus_source_unit", return_value=source):
         contract = _resolve_legacy_replacement_contract(
             source_raw=Path(old_module),
             destination_raw=Path(new_module),
@@ -917,22 +919,22 @@ def test_contract_admits_cryptographically_verified_retained_successor(
         resolved_source=object(),
     )
     with (
-        patch(
-            "axiom_encode.cli.resolve_corpus_source_unit",
+        patch_cli_and_lane(
+            "resolve_corpus_source_unit",
             side_effect=lambda citation, _release: (
                 resolved_294 if citation.endswith("47:294") else source_unit
             ),
         ),
-        patch(
-            "axiom_encode.cli._applied_encoding_manifest_verifier",
+        patch_cli_and_lane(
+            "_applied_encoding_manifest_verifier",
             return_value=object(),
         ),
-        patch(
-            "axiom_encode.cli.verify_rulespec_validation_waiver_set",
+        patch_cli_and_lane(
+            "verify_rulespec_validation_waiver_set",
             return_value="f" * 64,
         ),
-        patch(
-            "axiom_encode.cli._load_verified_applied_encoding_manifest_payload",
+        patch_cli_and_lane(
+            "_load_verified_applied_encoding_manifest_payload",
             return_value=(
                 successor_payload,
                 "",
@@ -1088,7 +1090,7 @@ def test_canonical_destination_predecessor_rejects_owner_and_overlay_race(
     _git(checkout, "add", ".")
     _git(checkout, "commit", "-qm", "unowned canonical predecessor")
 
-    with patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source):
+    with patch_cli_and_lane("resolve_corpus_source_unit", return_value=source):
         contract = _resolve_legacy_replacement_contract(
             source_raw=Path("us/statutes/42/1437c–1.yaml"),
             destination_raw=Path("us/statutes/42/1437c-1.yaml"),
@@ -1127,7 +1129,7 @@ def test_canonical_destination_predecessor_rejects_owner_and_overlay_race(
     _git(checkout, "add", ".")
     _git(checkout, "commit", "-qm", "claim canonical predecessor")
     with (
-        patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source),
+        patch_cli_and_lane("resolve_corpus_source_unit", return_value=source),
         pytest.raises(ValueError, match="already manifest-owned"),
     ):
         _resolve_legacy_replacement_contract(
@@ -1157,7 +1159,7 @@ def test_canonical_destination_predecessor_rejects_malformed_manifest_candidate(
     _git(checkout, "commit", "-qm", "malformed destination claimant")
 
     with (
-        patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source),
+        patch_cli_and_lane("resolve_corpus_source_unit", return_value=source),
         pytest.raises(ValueError, match="ownership is unreadable"),
     ):
         _resolve_legacy_replacement_contract(
@@ -1321,7 +1323,7 @@ def test_contract_rejects_generated_v1_with_wrong_citation(tmp_path: Path) -> No
     _git(checkout, "commit", "-qm", "stale generated citation")
 
     with (
-        patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source),
+        patch_cli_and_lane("resolve_corpus_source_unit", return_value=source),
         pytest.raises(ValueError, match="citation is stale"),
     ):
         _resolve_legacy_replacement_contract(
@@ -1420,7 +1422,7 @@ def test_in_place_contract_admits_one_distinct_source_bound_proof_import(
     )
     _git(checkout, "add", ".")
     _git(checkout, "commit", "-qm", "source-bound dependent")
-    with patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source):
+    with patch_cli_and_lane("resolve_corpus_source_unit", return_value=source):
         contract = _resolve_legacy_replacement_contract(
             source_raw=primary,
             destination_raw=primary,
@@ -1444,7 +1446,7 @@ def test_contract_binds_in_place_plural_source_and_unmarked_v1(
 ) -> None:
     checkout, content_root, source = _in_place_legacy_checkout(tmp_path)
     relative = Path("us-me/policies/income_tax/pilot_liability_pipeline.yaml")
-    with patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source):
+    with patch_cli_and_lane("resolve_corpus_source_unit", return_value=source):
         contract = _resolve_legacy_replacement_contract(
             source_raw=relative,
             destination_raw=relative,
@@ -1479,7 +1481,7 @@ def test_arizona_in_place_historical_owner_layout_binds_contract_and_receipt(
         ".axiom/encoding-manifests/us-az/policies/income_tax/"
         "pilot_liability_pipeline.json"
     )
-    with patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source):
+    with patch_cli_and_lane("resolve_corpus_source_unit", return_value=source):
         contract = _resolve_legacy_replacement_contract(
             source_raw=primary,
             destination_raw=primary,
@@ -1550,7 +1552,7 @@ def test_in_place_historical_owner_layout_rejects_ambiguous_owners(
     _git(checkout, "add", ".")
     _git(checkout, "commit", "-qm", "ambiguous historical owners")
     with (
-        patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source),
+        patch_cli_and_lane("resolve_corpus_source_unit", return_value=source),
         pytest.raises(ValueError, match="exact tracked v1 HMAC ownership manifest"),
     ):
         _resolve_legacy_replacement_contract(
@@ -1594,7 +1596,7 @@ def test_contract_rejects_in_place_source_choice_outside_first_legacy_slot(
     source.citation_path = source.requested
     relative = Path("us-me/policies/income_tax/pilot_liability_pipeline.yaml")
     with (
-        patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source),
+        patch_cli_and_lane("resolve_corpus_source_unit", return_value=source),
         pytest.raises(ValueError, match="first historical source"),
     ):
         _resolve_legacy_replacement_contract(
@@ -1611,7 +1613,7 @@ def test_contract_rejects_missing_in_place_dependent(tmp_path: Path) -> None:
     checkout, content_root, source = _in_place_legacy_checkout(tmp_path)
     relative = Path("us-me/policies/income_tax/pilot_liability_pipeline.yaml")
     with (
-        patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source),
+        patch_cli_and_lane("resolve_corpus_source_unit", return_value=source),
         pytest.raises(ValueError, match="unique tracked 0644"),
     ):
         _resolve_legacy_replacement_contract(
@@ -1627,8 +1629,8 @@ def test_contract_rejects_missing_in_place_dependent(tmp_path: Path) -> None:
 
 def test_contract_binds_clean_head_and_exact_metadata_rewrite(tmp_path: Path) -> None:
     checkout, content_root, source = _legacy_checkout(tmp_path)
-    with patch(
-        "axiom_encode.cli.resolve_corpus_source_unit",
+    with patch_cli_and_lane(
+        "resolve_corpus_source_unit",
         return_value=source,
     ):
         contract = _resolve_legacy_replacement_contract(
@@ -1663,7 +1665,7 @@ def test_contract_rejects_protected_dependent_rewrite(tmp_path: Path) -> None:
     _git(checkout, "commit", "-qm", "dependent")
 
     with (
-        patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source),
+        patch_cli_and_lane("resolve_corpus_source_unit", return_value=source),
         pytest.raises(ValueError, match="protected-dependent reencode"),
     ):
         _resolve_legacy_replacement_contract(
@@ -1686,7 +1688,7 @@ def test_contract_binds_only_explicit_scheduled_dependent(tmp_path: Path) -> Non
     _git(checkout, "add", ".")
     _git(checkout, "commit", "-qm", "dependent")
 
-    with patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source):
+    with patch_cli_and_lane("resolve_corpus_source_unit", return_value=source):
         contract = _resolve_legacy_replacement_contract(
             source_raw=Path("us-la/statutes/47:32.yaml"),
             destination_raw=Path("us-la/statutes/47/32.yaml"),
@@ -1757,7 +1759,7 @@ def _add_exact_dependent(checkout: Path, content_root: Path) -> Path:
 
 
 def test_exact_dependent_source_verification_migration_preserves_full_history() -> None:
-    from axiom_encode.cli import (
+    from axiom_encode.signing_lane import (
         _migrate_legacy_exact_dependent_source_verification,
     )
 
@@ -1817,7 +1819,7 @@ def test_exact_dependent_source_verification_migration_preserves_full_history() 
 def test_exact_dependent_source_verification_migration_rejects_unbound_history(
     checked_paths: str,
 ) -> None:
-    from axiom_encode.cli import (
+    from axiom_encode.signing_lane import (
         _migrate_legacy_exact_dependent_source_verification,
     )
 
@@ -1841,7 +1843,7 @@ def test_exact_dependent_source_verification_migration_rejects_unbound_history(
 def test_exact_dependent_source_verification_migration_leaves_singular_unchanged() -> (
     None
 ):
-    from axiom_encode.cli import (
+    from axiom_encode.signing_lane import (
         _migrate_legacy_exact_dependent_source_verification,
     )
 
@@ -1870,7 +1872,7 @@ def test_exact_dependent_source_verification_migration_rejects_ambiguous_primary
     extra_verification: str,
     match: str,
 ) -> None:
-    from axiom_encode.cli import (
+    from axiom_encode.signing_lane import (
         _migrate_legacy_exact_dependent_source_verification,
     )
 
@@ -1894,7 +1896,7 @@ def test_exact_dependent_source_verification_migration_rejects_ambiguous_primary
 def test_exact_dependent_source_verification_migration_rejects_duplicate_history() -> (
     None
 ):
-    from axiom_encode.cli import (
+    from axiom_encode.signing_lane import (
         _migrate_legacy_exact_dependent_source_verification,
     )
 
@@ -1917,7 +1919,7 @@ def test_exact_dependent_source_verification_migration_rejects_duplicate_history
 
 
 def test_exact_dependent_source_verification_migration_keeps_singular_aliases() -> None:
-    from axiom_encode.cli import (
+    from axiom_encode.signing_lane import (
         _migrate_legacy_exact_dependent_source_verification,
     )
 
@@ -1965,7 +1967,7 @@ def test_exact_dependent_source_verification_migration_keeps_singular_aliases() 
 def test_exact_dependent_source_verification_migration_rejects_noop_duplicate_keys(
     raw: bytes,
 ) -> None:
-    from axiom_encode.cli import (
+    from axiom_encode.signing_lane import (
         _migrate_legacy_exact_dependent_source_verification,
     )
 
@@ -1974,7 +1976,7 @@ def test_exact_dependent_source_verification_migration_rejects_noop_duplicate_ke
 
 
 def test_exact_dependent_source_verification_migration_rejects_yaml_aliases() -> None:
-    from axiom_encode.cli import (
+    from axiom_encode.signing_lane import (
         _migrate_legacy_exact_dependent_source_verification,
     )
 
@@ -1996,7 +1998,7 @@ def test_exact_dependent_source_verification_migration_rejects_yaml_aliases() ->
 
 
 def test_exact_dependent_source_verification_migration_rejects_duplicate_keys() -> None:
-    from axiom_encode.cli import (
+    from axiom_encode.signing_lane import (
         _migrate_legacy_exact_dependent_source_verification,
     )
 
@@ -2025,7 +2027,7 @@ def test_contract_binds_exact_composite_dependent_to_clean_base(
     checkout, content_root, source = _legacy_checkout(tmp_path)
     dependent = _add_exact_dependent(checkout, content_root)
 
-    with patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source):
+    with patch_cli_and_lane("resolve_corpus_source_unit", return_value=source):
         contract = _resolve_legacy_replacement_contract(
             source_raw=Path("us-la/statutes/47:32.yaml"),
             destination_raw=Path("us-la/statutes/47/32.yaml"),
@@ -2101,7 +2103,7 @@ def test_contract_rejects_exact_dependent_primary_outside_signed_source(
     _git(checkout, "commit", "-qm", "reordered exact dependent source history")
 
     with (
-        patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source),
+        patch_cli_and_lane("resolve_corpus_source_unit", return_value=source),
         pytest.raises(ValueError, match="must match the signed replacement source"),
     ):
         _resolve_legacy_replacement_contract(
@@ -2131,7 +2133,7 @@ def test_contract_rejects_exact_dependent_without_v1_ownership(
     _git(checkout, "commit", "-qm", "forged ownership")
 
     with (
-        patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source),
+        patch_cli_and_lane("resolve_corpus_source_unit", return_value=source),
         pytest.raises(ValueError, match="not admissible"),
     ):
         _resolve_legacy_replacement_contract(
@@ -2155,7 +2157,7 @@ def test_contract_rejects_dirty_or_inexact_existing_destination(tmp_path: Path) 
     _git(checkout, "commit", "-qm", "destination collision")
 
     with (
-        patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source),
+        patch_cli_and_lane("resolve_corpus_source_unit", return_value=source),
         pytest.raises(ValueError, match="not an exact canonicalized source duplicate"),
     ):
         _resolve_legacy_replacement_contract(
@@ -2185,7 +2187,7 @@ def test_contract_rejects_untracked_checkout_influence(
     untracked.write_text("untrusted\n")
 
     with (
-        patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source),
+        patch_cli_and_lane("resolve_corpus_source_unit", return_value=source),
         pytest.raises(ValueError, match="exact clean HEAD"),
     ):
         _resolve_legacy_replacement_contract(
@@ -2202,7 +2204,7 @@ def test_locked_recheck_rejects_untracked_file_introduced_after_planning(
     tmp_path: Path,
 ) -> None:
     checkout, content_root, source = _legacy_checkout(tmp_path)
-    with patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source):
+    with patch_cli_and_lane("resolve_corpus_source_unit", return_value=source):
         contract = _resolve_legacy_replacement_contract(
             source_raw=Path("us-la/statutes/47:32.yaml"),
             destination_raw=Path("us-la/statutes/47/32.yaml"),
@@ -2761,7 +2763,7 @@ def _new_index_candidate(citation: str) -> bytes:
 def test_absent_canonical_index_uses_final_bytes_and_refinalizes(
     tmp_path: Path,
 ) -> None:
-    from axiom_encode.cli import _finalize_legacy_exact_dependents_from_overlay
+    from axiom_encode.signing_lane import _finalize_legacy_exact_dependents_from_overlay
 
     checkout, content_root, source = _legacy_checkout(tmp_path)
     index = checkout / ".axiom/index/provisions_to_rules.json"
@@ -2783,7 +2785,7 @@ def test_absent_canonical_index_uses_final_bytes_and_refinalizes(
     original_index = index.read_bytes()
     _git(checkout, "add", ".")
     _git(checkout, "commit", "-qm", "index with absent canonical destination")
-    with patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source):
+    with patch_cli_and_lane("resolve_corpus_source_unit", return_value=source):
         contract = _resolve_legacy_replacement_contract(
             source_raw=Path("us-la/statutes/47:32.yaml"),
             destination_raw=Path("us-la/statutes/47/32.yaml"),
@@ -2870,8 +2872,8 @@ def test_new_index_rejects_unauthorized_destination(module: str) -> None:
 def test_receipt_new_index_requires_exact_signed_primary(
     tmp_path: Path, mutation: str
 ) -> None:
-    from axiom_encode.cli import _signed_replacement_index_postimages
     from axiom_encode.corpus_resolver import UnsafeCorpusPathError
+    from axiom_encode.signing_lane import _signed_replacement_index_postimages
 
     destination = "us-la/statutes/47/32.yaml"
     path = tmp_path / destination
@@ -3026,7 +3028,7 @@ def test_in_place_contract_consumes_only_target_waiver(
     pending.write_text(f'pending:\n  "{relative.as_posix()}": keep\n')
     _git(checkout, "add", ".")
     _git(checkout, "commit", "-qm", "waivers")
-    with patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source):
+    with patch_cli_and_lane("resolve_corpus_source_unit", return_value=source):
         contract = _resolve_legacy_replacement_contract(
             source_raw=relative,
             destination_raw=relative,

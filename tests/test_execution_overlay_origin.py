@@ -10,7 +10,7 @@ from unittest.mock import Mock
 import pytest
 import yaml
 
-from axiom_encode import cli
+from axiom_encode import cli, signing_lane
 from axiom_encode.harness import evals
 from axiom_encode.harness import same_case_execution as e
 from axiom_encode.harness import validator_pipeline as v
@@ -18,6 +18,7 @@ from axiom_encode.legacy_replacement import (
     LegacyReplacementContract,
     LegacyReplacementFile,
 )
+from tests.signing_lane_patch import setattr_cli_and_lane
 from tests.test_evals import _write_test_corpus_release
 
 PIN = "a" * 40
@@ -470,14 +471,14 @@ def test_apply_overlay_forwards_pre_copy_origin_to_real_pipeline(
         runner="reviewed-candidate",
         backend="openai",
         model="reviewed-candidate-promotion-v1",
-        tool=cli.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
+        tool=signing_lane.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
         citation=CITATION,
         generation_prompt_sha256=None,
         trace_file=None,
         context_manifest_file=str(context),
         source_attestation=_complete_source_attestation(CITATION, source_sha256=sha),
     )
-    setattr(result, cli._REVIEWED_CANDIDATE_PROMOTION_ATTR, True)
+    setattr(result, signing_lane._REVIEWED_CANDIDATE_PROMOTION_ATTR, True)
     setattr(
         result, cli._IMMUTABLE_RULESPEC_SHA256_ATTR, e.digest(generated.read_bytes())
     )
@@ -495,10 +496,10 @@ def test_apply_overlay_forwards_pre_copy_origin_to_real_pipeline(
         result, cli._REPLACEMENT_OVERLAY_SCOPE_ATTR, replacement_scope == "canonical"
     )
     eligible = not stale_during_copy and replacement_scope == "ordinary"
-    capture_spy = Mock(wraps=cli.capture_execution_git_origin)
-    bind_spy = Mock(wraps=cli.bind_execution_overlay_origin)
-    monkeypatch.setattr(cli, "capture_execution_git_origin", capture_spy)
-    monkeypatch.setattr(cli, "bind_execution_overlay_origin", bind_spy)
+    capture_spy = Mock(wraps=signing_lane.capture_execution_git_origin)
+    bind_spy = Mock(wraps=signing_lane.bind_execution_overlay_origin)
+    monkeypatch.setattr(signing_lane, "capture_execution_git_origin", capture_spy)
+    monkeypatch.setattr(signing_lane, "bind_execution_overlay_origin", bind_spy)
     original_copy = cli._stage_apply_overlay_dependency_root
 
     def copy_then_change(*args, **kwargs):
@@ -506,7 +507,9 @@ def test_apply_overlay_forwards_pre_copy_origin_to_real_pipeline(
         if stale_during_copy:
             commit(staged.source)
 
-    monkeypatch.setattr(cli, "_stage_apply_overlay_dependency_root", copy_then_change)
+    setattr_cli_and_lane(
+        monkeypatch, "_stage_apply_overlay_dependency_root", copy_then_change
+    )
     observed = []
 
     def validate(pipeline, *, overlay_target, **kwargs):
@@ -522,25 +525,27 @@ def test_apply_overlay_forwards_pre_copy_origin_to_real_pipeline(
                 ).read_bytes() == generated.read_bytes()
         return [(overlay_target, SimpleNamespace(all_passed=True, results={}))]
 
-    monkeypatch.setattr(cli, "_validate_overlay_files", validate)
+    monkeypatch.setattr(signing_lane, "_validate_overlay_files", validate)
     # Isolate this staging test from signing/provenance transport. Existing
     # engine-binding suites exercise those separately; this test signs nothing.
-    monkeypatch.setattr(cli, "_pinned_apply_engine_binding", lambda *a: None)
+    setattr_cli_and_lane(monkeypatch, "_pinned_apply_engine_binding", lambda *a: None)
     monkeypatch.setattr(
-        cli, "_record_successful_apply_validation", lambda *a, **k: None
+        signing_lane, "_record_successful_apply_validation", lambda *a, **k: None
     )
-    ok, issues, _ = cli._validate_generated_encoding_in_policy_overlay_with_release(
-        result,
-        output_root=staged.tmp / "output",
-        policy_repo_path=staged.source / "ca",
-        axiom_rules_path=staged.tmp / "engine",
-        axiom_rules_engine_ref=PIN,
-        local_corpus_release=_write_test_corpus_release(
-            staged.tmp, [{"citation_path": CITATION, "body": BODY}]
-        ),
-        validate_dependents=False,
-        rulespec_dependency_roots=dependency_roots,
-        require_complete_source_unit=True,
+    ok, issues, _ = (
+        signing_lane._validate_generated_encoding_in_policy_overlay_with_release(
+            result,
+            output_root=staged.tmp / "output",
+            policy_repo_path=staged.source / "ca",
+            axiom_rules_path=staged.tmp / "engine",
+            axiom_rules_engine_ref=PIN,
+            local_corpus_release=_write_test_corpus_release(
+                staged.tmp, [{"citation_path": CITATION, "body": BODY}]
+            ),
+            validate_dependents=False,
+            rulespec_dependency_roots=dependency_roots,
+            require_complete_source_unit=True,
+        )
     )
     assert ok, issues
     assert observed == [eligible]

@@ -19,6 +19,7 @@ from tests.eval_evidence_fixtures import (
     TEST_APPLY_PUBLIC_KEY_B64,
 )
 from tests.signing_broker_fixtures import SigningBrokerFixture
+from tests.signing_lane_patch import setattr_cli_and_lane
 
 # ---------------------------------------------------------------------------
 # Pipeline spec / DAG
@@ -932,8 +933,8 @@ def test_build_manifest_index_reuses_one_receipt_proof_cache(tmp_path, monkeypat
             payload["run_id"] = "second-run"
         return payload, root_prefix, digest, issues
 
-    monkeypatch.setattr(
-        cli_module,
+    setattr_cli_and_lane(
+        monkeypatch,
         "_load_verified_applied_encoding_manifest_payload",
         counted_loader,
     )

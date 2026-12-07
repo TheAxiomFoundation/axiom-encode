@@ -35,6 +35,7 @@ from hypothesis import strategies as st
 
 from axiom_encode import cli
 from axiom_encode import validation_waiver_partition as partition
+from tests.signing_lane_patch import patch_cli_and_lane
 from tests.test_validation_waiver_audit_cli import (
     _audit_args,
     _entry,
@@ -851,8 +852,8 @@ def _run(paths, *, costs=None, workers=2, wait=None):
             patch.dict(os.environ, {cli._WAIVER_AUDIT_WORKERS_ENV: str(workers)})
         )
         stack.enter_context(
-            patch.object(
-                cli, "load_rulespec_local_corpus_release", return_value=_release_stub()
+            patch_cli_and_lane(
+                "load_rulespec_local_corpus_release", return_value=_release_stub()
             )
         )
         stack.enter_context(
@@ -950,8 +951,8 @@ def test_a_refused_submit_fails_only_after_every_module_is_accounted_for():
     stderr = io.StringIO()
     with (
         patch.dict(os.environ, {cli._WAIVER_AUDIT_WORKERS_ENV: "2"}),
-        patch.object(
-            cli, "load_rulespec_local_corpus_release", return_value=_release_stub()
+        patch_cli_and_lane(
+            "load_rulespec_local_corpus_release", return_value=_release_stub()
         ),
         patch.object(cli.concurrent.futures, "ProcessPoolExecutor", _RefusingPool),
         redirect_stderr(stderr),

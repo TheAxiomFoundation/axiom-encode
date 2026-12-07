@@ -13,6 +13,7 @@ import pytest
 
 from axiom_encode import cli
 from tests.release_object_fixtures import bind_test_corpus_release
+from tests.signing_lane_patch import patch_cli_and_lane
 
 TEST_CORPUS_RELEASE = "validation-waiver-test-release"
 
@@ -219,7 +220,7 @@ def test_fingerprint_reuses_pipeline_and_marks_missing_companion_explicit(
         (content_root / name).write_text("format: rulespec/v1\n")
     engine = _engine(tmp_path)
 
-    with patch.object(cli, "ValidatorPipeline", _FakePipeline):
+    with patch_cli_and_lane("ValidatorPipeline", _FakePipeline):
         results = cli._fingerprint_validation_waiver_modules(
             [Path("us/statutes/b.yaml"), Path("us/statutes/a.yaml")],
             root=root,
@@ -280,7 +281,7 @@ def test_fingerprint_boundary_reuses_nested_pipeline_admissions(tmp_path: Path):
             return _pipeline_result(passed=False)
 
     with (
-        patch.object(cli, "ValidatorPipeline", AdmissionPipeline),
+        patch_cli_and_lane("ValidatorPipeline", AdmissionPipeline),
         patch.object(validator_pipeline.os, "walk", side_effect=counting_walk),
     ):
         results = cli._fingerprint_validation_waiver_modules(
@@ -310,7 +311,7 @@ def test_fingerprint_passes_explicit_rulespec_dependency_roots(tmp_path: Path):
     dependency_root = tmp_path / "rulespec-uk"
     dependency_root.mkdir()
 
-    with patch.object(cli, "ValidatorPipeline", _FakePipeline):
+    with patch_cli_and_lane("ValidatorPipeline", _FakePipeline):
         cli._fingerprint_validation_waiver_modules(
             [Path("us/statutes/a.yaml")],
             root=root,
@@ -332,7 +333,7 @@ def test_validation_and_fingerprint_use_exact_content_roots(tmp_path: Path):
         modules.append(Path(relative))
     engine = _engine(tmp_path)
 
-    with patch.object(cli, "ValidatorPipeline", _FakePipeline):
+    with patch_cli_and_lane("ValidatorPipeline", _FakePipeline):
         cli._fingerprint_validation_waiver_modules(
             modules,
             root=root,
@@ -410,7 +411,7 @@ def test_independent_companion_matches_shared_test_command_root(tmp_path: Path):
         return {"cases": 0, "compiled": 1, "failures": []}
 
     with (
-        patch.object(cli, "ValidatorPipeline", _FakePipeline),
+        patch_cli_and_lane("ValidatorPipeline", _FakePipeline),
         patch.object(cli, "_execute_rulespec_test_file", side_effect=execute),
     ):
         cli._fingerprint_validation_waiver_modules(
@@ -435,7 +436,7 @@ def test_fingerprint_rejects_symlinked_companion(tmp_path: Path):
     module.with_name("module.test.yaml").symlink_to(target.name)
 
     with (
-        patch.object(cli, "ValidatorPipeline", _FakePipeline),
+        patch_cli_and_lane("ValidatorPipeline", _FakePipeline),
         pytest.raises(ValueError, match="must not be a symlink"),
     ):
         cli._fingerprint_validation_waiver_modules(
@@ -463,7 +464,7 @@ def test_companion_parse_failure_is_deterministic_and_paths_are_normalized(
         )
 
     with (
-        patch.object(cli, "ValidatorPipeline", _FakePipeline),
+        patch_cli_and_lane("ValidatorPipeline", _FakePipeline),
         patch.object(cli, "_execute_rulespec_test_file", side_effect=fail_parse),
     ):
         result = cli._fingerprint_validation_waiver_modules(
@@ -492,7 +493,7 @@ def test_unexpected_pipeline_exception_is_not_fingerprintable(tmp_path: Path):
     _FakePipeline.validate_error = RuntimeError("validator infrastructure broke")
 
     with (
-        patch.object(cli, "ValidatorPipeline", _FakePipeline),
+        patch_cli_and_lane("ValidatorPipeline", _FakePipeline),
         pytest.raises(RuntimeError, match="infrastructure broke"),
     ):
         cli._fingerprint_validation_waiver_modules(
@@ -513,7 +514,7 @@ def test_audit_times_failed_module_without_swallowing_exception(tmp_path, capsys
     engine = _engine(tmp_path)
     _FakePipeline.validate_error = RuntimeError("validator infrastructure broke")
     with (
-        patch.object(cli, "ValidatorPipeline", _FakePipeline),
+        patch_cli_and_lane("ValidatorPipeline", _FakePipeline),
         pytest.raises(RuntimeError, match="infrastructure broke"),
     ):
         cli._fingerprint_validation_waiver_modules(

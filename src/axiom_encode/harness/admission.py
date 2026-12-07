@@ -269,7 +269,7 @@ def _tool_identity(root: Path | None, binary_name: str) -> dict[str, object] | N
 
 
 def _policy_identity(root: Path) -> dict[str, object]:
-    from .. import cli
+    from .. import signing_lane
 
     checkout = subprocess.run(
         ["git", "-C", str(root), "rev-parse", "--show-toplevel"],
@@ -282,7 +282,7 @@ def _policy_identity(root: Path) -> dict[str, object]:
     for directory, directory_names, file_names in os.walk(
         checkout_root, followlinks=False
     ):
-        ignored = cli._apply_overlay_copy_ignore(
+        ignored = signing_lane._apply_overlay_copy_ignore(
             directory, directory_names + file_names
         )
         directory_names[:] = sorted(
@@ -555,7 +555,7 @@ def _preflight_frozen_context(
 ) -> None:
     """Check harness-owned inputs without consulting candidate provenance."""
 
-    from .. import cli
+    from .. import cli, signing_lane
 
     normalized_body = source.body.replace("\r\n", "\n").replace("\r", "\n")
     generation_digest = hashlib.sha256(normalized_body.encode("utf-8")).hexdigest()
@@ -600,7 +600,7 @@ def _preflight_frozen_context(
     try:
         context = json.loads(raw)
         # Reuse production's metadata shape and row-attestation equality checks.
-        metadata = cli._generated_result_source_metadata(result)
+        metadata = signing_lane._generated_result_source_metadata(result)
     except (UnicodeError, ValueError, RuntimeError, RecursionError) as exc:
         raise _FrozenContextError("invalid-context-manifest", str(exc)) from exc
     for key in ("source_metadata_file", "provision_metadata_file"):
@@ -807,11 +807,11 @@ def _original_artifact_layout(
 def _original_artifact_issue(layout: _OriginalArtifactLayout) -> str | None:
     """Production's artifact guard on the original paths; it may raise OSError."""
 
-    from .. import cli
+    from .. import signing_lane
 
     if not layout.candidate_name:
         return None
-    return cli._generated_artifact_guard_issue(
+    return signing_lane._generated_artifact_guard_issue(
         layout.candidate, layout.companion, layout.relative, layout.generated_root
     )
 
@@ -896,7 +896,7 @@ def score_admission(
     if str(getattr(result, "backend", "") or "").strip().lower() == "claude-api":
         return not_applicable_admission_result()
 
-    from .. import cli
+    from .. import cli, signing_lane
     from ..engine_binding import (
         _engine_binary_candidates,
         load_declared_engine_pin,
@@ -1154,7 +1154,7 @@ def score_admission(
             if companion.exists():
                 shutil.copyfile(companion, cli._rulespec_test_path(staged_candidate))
             ok, issues, _supplemental = (
-                cli._validate_generated_encoding_candidate_in_policy_overlay_with_release(
+                signing_lane._validate_generated_encoding_candidate_in_policy_overlay_with_release(
                     staged_result,
                     output_root=staged_root,
                     policy_repo_path=policy_repo_path,

@@ -11,6 +11,7 @@ import pytest
 
 from axiom_encode import cli
 from axiom_encode.validation_waiver_scope import WaiverAuditScope
+from tests.signing_lane_patch import patch_cli_and_lane
 from tests.test_validation_waiver_audit_cli import (
     _audit_args,
     _entry,
@@ -383,8 +384,7 @@ def test_incremental_ignores_mock_execution_arguments_and_does_not_admit_unused_
     document = audit_repo.root / "docs/guide.md"
     document.parent.mkdir()
     document.write_text("# Documentation\n", encoding="utf-8")
-    with patch.object(
-        cli,
+    with patch_cli_and_lane(
         "_resolve_optional_axiom_compose_path",
         side_effect=AssertionError("empty audit must not admit or execute a composer"),
     ):

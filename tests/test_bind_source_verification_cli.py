@@ -11,6 +11,7 @@ from unittest.mock import patch
 import pytest
 
 from axiom_encode import cli
+from tests.signing_lane_patch import patch_cli_and_lane
 from tests.test_evals import _write_test_source_unit
 
 CITATION = "us-zz/manual/unit/chapter/block-1"
@@ -42,8 +43,8 @@ def world(tmp_path):
         f"    corpus_citation_path: {CITATION}\n",
         f"    corpus_citation_path: {CITATION}\n    source_sha256: {pin}\n",
     )
-    with patch.object(
-        cli, "load_rulespec_local_corpus_release", return_value=release
+    with patch_cli_and_lane(
+        "load_rulespec_local_corpus_release", return_value=release
     ) as load:
         yield SimpleNamespace(
             repo=repo,

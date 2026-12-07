@@ -33,7 +33,12 @@ def main() -> int | None:
     dispatch_argv = argv[1:] if len(argv) >= 2 and argv[0] == "--" else argv
     if dispatch_argv and dispatch_argv[0] in {
         "admission-registry",
+        "apply-reviewed-repair",
         "engine-bind",
+        "guard-generated",
+        "migrate-retired-source-metadata",
+        "promote-reviewed-candidate",
+        "signed-import-inventory",
         "stage-signed-backfill",
     }:
         from axiom_encode.signing_cli import dispatch_signing_command

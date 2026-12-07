@@ -10,6 +10,7 @@ from axiom_encode.producer_review_guidance import (
     MAX_GUIDANCE_BYTES,
     read_producer_review_guidance,
 )
+from tests.signing_lane_patch import setattr_cli_and_lane
 
 CITATION = "ca/policy/example"
 SOURCE = "a" * 64
@@ -251,11 +252,11 @@ def test_protected_producer_binding_before_blob_read(make_repo, monkeypatch, mis
     checkout = dict(running)
     if mismatch:
         checkout[mismatch] = "wrong"
-    monkeypatch.setattr(
-        cli, "_current_guard_encoder_execution_identity", lambda: running
+    setattr_cli_and_lane(
+        monkeypatch, "_current_guard_encoder_execution_identity", lambda: running
     )
-    monkeypatch.setattr(
-        cli, "_read_only_guard_encoder_execution_identity", lambda p: checkout
+    setattr_cli_and_lane(
+        monkeypatch, "_read_only_guard_encoder_execution_identity", lambda p: checkout
     )
     source = SimpleNamespace(
         body=source_text,
@@ -301,11 +302,11 @@ def test_source_validation_failure_stops_guidance_read(monkeypatch, tmp_path):
         "commit": "a" * 40,
         "version": "test",
     }
-    monkeypatch.setattr(
-        cli, "_current_guard_encoder_execution_identity", lambda: identity
+    setattr_cli_and_lane(
+        monkeypatch, "_current_guard_encoder_execution_identity", lambda: identity
     )
-    monkeypatch.setattr(
-        cli, "_read_only_guard_encoder_execution_identity", lambda p: identity
+    setattr_cli_and_lane(
+        monkeypatch, "_read_only_guard_encoder_execution_identity", lambda p: identity
     )
 
     def reject(*args, **kwargs):
@@ -350,11 +351,11 @@ def test_guidance_requires_exact_source_scope(
         "commit": "a" * 40,
         "version": "test",
     }
-    monkeypatch.setattr(
-        cli, "_current_guard_encoder_execution_identity", lambda: identity
+    setattr_cli_and_lane(
+        monkeypatch, "_current_guard_encoder_execution_identity", lambda: identity
     )
-    monkeypatch.setattr(
-        cli, "_read_only_guard_encoder_execution_identity", lambda p: identity
+    setattr_cli_and_lane(
+        monkeypatch, "_read_only_guard_encoder_execution_identity", lambda p: identity
     )
     monkeypatch.setattr(evals, "_validate_corpus_source_unit", lambda *a, **kw: None)
 
@@ -421,7 +422,7 @@ def test_cli_guidance_modes_refused_before_signer(monkeypatch, override):
     def unexpected(*args, **kwargs):
         pytest.fail("signer must not open for unsupported guidance mode")
 
-    monkeypatch.setattr(cli, "_isolated_apply_manifest_signer", unexpected)
+    setattr_cli_and_lane(monkeypatch, "_isolated_apply_manifest_signer", unexpected)
     with pytest.raises(ValueError):
         cli._cmd_encode_under_current_trust(SimpleNamespace(**values))
 

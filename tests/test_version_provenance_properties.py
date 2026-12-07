@@ -48,7 +48,8 @@ import pytest
 from hypothesis import HealthCheck, example, given, note, settings
 from hypothesis import strategies as st
 
-from axiom_encode import cli, version_provenance
+from axiom_encode import signing_lane, version_provenance
+from tests.signing_lane_patch import setattr_cli_and_lane
 
 _SPEC = importlib.util.spec_from_file_location(
     "provision_verification_supervisor_for_properties",
@@ -68,7 +69,7 @@ _VERSIONS = st.lists(_VERSION_PART, min_size=1, max_size=4).map(".".join)
 @settings(max_examples=300, deadline=None)
 @given(version=_VERSIONS)
 def test_every_copy_reads_a_version_the_same_way(version: str):
-    expected = cli._parse_numeric_version(version)
+    expected = signing_lane._parse_numeric_version(version)
     assert version_provenance._numeric(version) == expected
     assert provisioner._parse_numeric_version(version) == expected
 
@@ -81,7 +82,7 @@ def test_every_copy_judges_an_increase_the_same_way(
     current: str | None, previous: str | None
 ):
     now, before = {"pyproject": current}, {"pyproject": previous}
-    expected = cli._axiom_encode_version_increased(now, before)
+    expected = signing_lane._axiom_encode_version_increased(now, before)
     assert version_provenance._increased(current, previous) is expected
     assert provisioner._encoder_version_increased(now, before) is expected
 
@@ -91,7 +92,7 @@ def test_every_copy_judges_an_increase_the_same_way(
 def test_a_version_is_never_an_increase_over_itself(version: str):
     same = {"pyproject": version}
     assert not version_provenance._increased(version, version)
-    assert not cli._axiom_encode_version_increased(same, same)
+    assert not signing_lane._axiom_encode_version_increased(same, same)
     assert not provisioner._encoder_version_increased(same, same)
 
 
@@ -130,17 +131,17 @@ def test_every_copy_extracts_one_version_from_a_file(text: str):
     for pattern, in_cli, in_provisioner in (
         (
             version_provenance._PYPROJECT_VERSION,
-            cli._extract_pyproject_version,
+            signing_lane._extract_pyproject_version,
             provisioner._extract_pyproject_version,
         ),
         (
             version_provenance._PACKAGE_VERSION,
-            cli._extract_package_init_version,
+            signing_lane._extract_package_init_version,
             provisioner._extract_package_init_version,
         ),
         (
             version_provenance._LOCK_VERSION,
-            cli._extract_uv_lock_version,
+            signing_lane._extract_uv_lock_version,
             provisioner._extract_uv_lock_version,
         ),
     ):
@@ -162,14 +163,14 @@ _PATHS = st.one_of(
 @given(path=_PATHS)
 def test_every_copy_counts_the_same_paths(path: str):
     expected = version_provenance.is_versioned_path(path)
-    assert cli._is_axiom_encode_versioned_path(path) is expected
+    assert signing_lane._is_axiom_encode_versioned_path(path) is expected
     assert provisioner._is_encoder_versioned_path(path) is expected
 
 
 def test_every_copy_watches_the_same_version_files():
     assert (
         tuple(version_provenance.VERSION_FILES)
-        == tuple(cli._AXIOM_ENCODE_VERSION_FILES)
+        == tuple(signing_lane._AXIOM_ENCODE_VERSION_FILES)
         == tuple(provisioner._ENCODER_VERSION_FILES)
     )
 
@@ -442,13 +443,13 @@ def _verdicts(repo: Path, home: Path) -> dict[str, _Verdict]:
         None if changed else version_provenance.latest_version_commit(repo),
     )
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(
-            cli,
+        setattr_cli_and_lane(
+            patch,
             "__version__",
             version_provenance.versions_at(repo, "HEAD")["pyproject"],
         )
         try:
-            accepted = cli._require_axiom_encode_version_provenance(repo)
+            accepted = signing_lane._require_axiom_encode_version_provenance(repo)
             guard = _Verdict(False, accepted["version_commit"])
         except RuntimeError:
             guard = _Verdict(True, None)

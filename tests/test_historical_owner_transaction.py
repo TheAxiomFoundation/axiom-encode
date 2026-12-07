@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from axiom_encode import cli
+from axiom_encode import cli, signing_lane
 
 
 def owner(tmp_path):
@@ -81,7 +81,7 @@ def test_verified_retirement_and_failed_install_rollback(tmp_path):
 def test_other_historical_surfaces_remain_refused(tmp_path, tail):
     root, _, _ = owner(tmp_path)
     with pytest.raises(RuntimeError, match="outside the canonical"):
-        cli._apply_transaction_target_relative_path(
+        signing_lane._apply_transaction_target_relative_path(
             root,
             root / ".axiom/encoding-manifests" / tail,
             historical_manifest_deletion=True,
@@ -136,7 +136,7 @@ def test_recovery_preserves_strict_historical_deletion_state(tmp_path, defect, s
     journal.write_text(
         json.dumps(
             {
-                "schema": cli._APPLY_TRANSACTION_SCHEMA,
+                "schema": signing_lane._APPLY_TRANSACTION_SCHEMA,
                 "state": state,
                 "entries": [entry],
                 "created_directories": [],

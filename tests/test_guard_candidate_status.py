@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from axiom_encode import cli
+from axiom_encode import cli, signing_lane
 from tests.test_cli import _bind_test_corpus_release, _git, _init_test_git_repo
 
 MODULE = "us/statutes/26/21.yaml"
@@ -52,7 +52,9 @@ def repo(tmp_path: Path) -> Path:
 
 
 def _report(repo: Path, base: str) -> dict:
-    return cli.guard_candidate_status_report(repo, base_ref=base, head_ref="HEAD")
+    return signing_lane.guard_candidate_status_report(
+        repo, base_ref=base, head_ref="HEAD"
+    )
 
 
 def _messages(report: dict) -> list[str]:
@@ -374,7 +376,8 @@ def test_invalid_change_sets_report_reasons(repo, case, expected_code, expected_
     assert matching, report["reasons"]
     assert {reason["code"] for reason in matching} == {expected_code}
     assert all(
-        reason["category"] == cli.GUARD_CANDIDATE_REASON_CATEGORIES[reason["code"]]
+        reason["category"]
+        == signing_lane.GUARD_CANDIDATE_REASON_CATEGORIES[reason["code"]]
         for reason in report["reasons"]
     )
 
@@ -420,7 +423,7 @@ def test_uncommitted_change_and_missing_base_are_invalid(repo):
     (repo / "scratch.txt").write_text("untracked\n")
 
     dirty = _report(repo, base)
-    no_base = cli.guard_candidate_status_report(repo, base_ref=None)
+    no_base = signing_lane.guard_candidate_status_report(repo, base_ref=None)
 
     assert dirty["status"] == "invalid"
     assert any("scratch.txt" in message for message in _messages(dirty))
@@ -582,20 +585,22 @@ def test_change_set_without_rulespec_is_not_classified_as_candidate(repo):
 
 
 def test_reason_codes_have_one_known_category():
-    assert set(cli.GUARD_CANDIDATE_REASON_CATEGORIES.values()) == {
+    assert set(signing_lane.GUARD_CANDIDATE_REASON_CATEGORIES.values()) == {
         "rulespec",
         "maintenance",
         "environment",
     }
     with pytest.raises(KeyError):
-        cli._guard_candidate_reason([], "free_text", "unknown codes are refused")
+        signing_lane._guard_candidate_reason(
+            [], "free_text", "unknown codes are refused"
+        )
 
 
 def test_git_work_does_not_grow_with_changed_paths(repo, monkeypatch):
     calls: list[tuple[str, ...]] = []
     kept: list[set[str]] = []
     real_run, real_popen = cli.subprocess.run, cli.subprocess.Popen
-    real_hash = cli._guard_candidate_hash_blobs
+    real_hash = signing_lane._guard_candidate_hash_blobs
 
     def run(command, *args, **kwargs):
         calls.append(tuple(command))
@@ -613,7 +618,7 @@ def test_git_work_does_not_grow_with_changed_paths(repo, monkeypatch):
 
     monkeypatch.setattr(cli.subprocess, "run", run)
     monkeypatch.setattr(cli.subprocess, "Popen", popen)
-    monkeypatch.setattr(cli, "_guard_candidate_hash_blobs", hash_blobs)
+    monkeypatch.setattr(signing_lane, "_guard_candidate_hash_blobs", hash_blobs)
 
     def count(files: int) -> tuple[int, dict]:
         base = _base(repo)
@@ -726,7 +731,9 @@ def test_guard_exit_code_and_issues_are_unchanged_by_flag(
     elif change == "merge_key_bomb":
         # Canary: a regression fails here, before the 1 KB module below can
         # exhaust memory (expanding its merge keys would need tens of GB).
-        assert cli._guard_candidate_citation(_merge_key_bomb(16).encode(), MODULE) == (
+        assert signing_lane._guard_candidate_citation(
+            _merge_key_bomb(16).encode(), MODULE
+        ) == (
             None,
             "YAML merge keys are not permitted in RuleSpec scans",
         )
@@ -747,7 +754,7 @@ def test_guard_exit_code_and_issues_are_unchanged_by_flag(
             candidate_status=candidate_status,
         )
         with pytest.raises(SystemExit) as exc_info:
-            cli.cmd_guard_generated(args)
+            signing_lane.cmd_guard_generated(args)
         return exc_info.value.code, capsys.readouterr().out
 
     plain_code, plain_out = run(False)
@@ -796,14 +803,14 @@ def test_report_failure_keeps_guard_output_and_report_shape(
             candidate_status=candidate_status,
         )
         with pytest.raises(SystemExit) as exc_info:
-            cli.cmd_guard_generated(args)
+            signing_lane.cmd_guard_generated(args)
         return exc_info.value.code, capsys.readouterr().out
 
     def broken(*_args, **_kwargs):
         raise LookupError("report bug")
 
     plain_code, plain_out = run(False)
-    monkeypatch.setattr(cli, "guard_candidate_status_report", broken)
+    monkeypatch.setattr(signing_lane, "guard_candidate_status_report", broken)
     flagged_code, flagged_out = run(True)
 
     assert flagged_code == plain_code == 1

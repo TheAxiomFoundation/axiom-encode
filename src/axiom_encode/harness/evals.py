@@ -11393,7 +11393,7 @@ def _apply_generated_eval_repairs(
     if any("mixes derived output entities" in str(issue) for issue in companion_issues):
         repairs.extend(
             f"mixed_entity:{name}"
-            for name in cli_helpers._repair_mixed_derived_entity_output_tests(
+            for name in _signing_lane()._repair_mixed_derived_entity_output_tests(
                 rules_file=rulespec_file,
                 test_file=test_file,
                 repo_path=policy_repo_root,
@@ -23186,3 +23186,11 @@ def _materialize_workspace_artifacts(
 
 def _slugify(value: str) -> str:
     return re.sub(r"[^a-zA-Z0-9._-]+", "-", value).strip("-") or "eval"
+
+
+def _signing_lane():
+    """Import ``axiom_encode.signing_lane`` lazily (it imports this module)."""
+
+    from axiom_encode import signing_lane
+
+    return signing_lane

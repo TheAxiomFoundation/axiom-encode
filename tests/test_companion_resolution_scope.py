@@ -7,6 +7,7 @@ import pytest
 
 from axiom_encode import cli, repo_routing
 from axiom_encode.harness import validator_pipeline as vp
+from tests.signing_lane_patch import setattr_cli_and_lane
 
 
 @pytest.fixture
@@ -14,21 +15,29 @@ def companion_command(monkeypatch, tmp_path):
     root = tmp_path / "rulespec-us" / "us"
     root.mkdir(parents=True)
     files = [root / "a.test.yaml", root / "b.test.yaml"]
-    monkeypatch.setattr(cli, "_resolve_explicit_existing_directory", lambda p, **kw: p)
-    monkeypatch.setattr(cli, "canonical_rulespec_root_identity", lambda p: "us")
+    setattr_cli_and_lane(
+        monkeypatch, "_resolve_explicit_existing_directory", lambda p, **kw: p
+    )
+    setattr_cli_and_lane(
+        monkeypatch, "canonical_rulespec_root_identity", lambda p: "us"
+    )
     monkeypatch.setattr(cli, "_discover_rulespec_test_files", lambda paths, **kw: paths)
     monkeypatch.setattr(
         cli, "_canonical_validation_checkout_root", lambda p: root.parent
     )
-    monkeypatch.setattr(cli, "find_policy_repo_root", lambda p: root)
-    monkeypatch.setattr(cli, "_resolve_optional_axiom_compose_path", lambda p: None)
-    monkeypatch.setattr(cli, "_rulespec_dependency_roots_from_args", lambda a: ())
+    setattr_cli_and_lane(monkeypatch, "find_policy_repo_root", lambda p: root)
+    setattr_cli_and_lane(
+        monkeypatch, "_resolve_optional_axiom_compose_path", lambda p: None
+    )
+    setattr_cli_and_lane(
+        monkeypatch, "_rulespec_dependency_roots_from_args", lambda a: ()
+    )
     pipeline = SimpleNamespace(
         _axiom_rules_binary=lambda: Path("engine"),
         _rulespec_engine_env=lambda: {},
         _rulespec_compile_roots=lambda: [root],
     )
-    monkeypatch.setattr(cli, "ValidatorPipeline", lambda **kw: pipeline)
+    setattr_cli_and_lane(monkeypatch, "ValidatorPipeline", lambda **kw: pipeline)
     return SimpleNamespace(
         root=root, paths=files, json=True, axiom_rules_path=root, corpus_path=None
     )

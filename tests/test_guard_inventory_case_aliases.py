@@ -12,9 +12,10 @@ import pytest
 from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
-from axiom_encode import cli
+from axiom_encode import cli, signing_lane
 from scripts.provision_verification_supervisor import _install_trusted_git_wrapper
 from tests.process_limits import HANG_TIMEOUT_SECONDS
+from tests.signing_lane_patch import patch_cli_and_lane, setattr_cli_and_lane
 from tests.test_cli import (
     TEST_PINNED_ENCODER_IDENTITY,
     _test_eval_evidence_keys,  # noqa: F401 -- installs authenticated fixture keys
@@ -72,8 +73,8 @@ class TestGuardInventoryCaseAliases:
 
     @pytest.fixture(autouse=True)
     def _guard_identity(self, monkeypatch):
-        monkeypatch.setattr(
-            cli,
+        setattr_cli_and_lane(
+            monkeypatch,
             "_read_only_guard_encoder_execution_identity",
             lambda *_: TEST_PINNED_ENCODER_IDENTITY,
         )
@@ -437,20 +438,18 @@ class TestGuardInventoryCaseAliases:
             self._stage_alias(repo, relative, base_ref)
             self._commit_alias(repo, relative, base_ref)
             with (
-                patch.object(
-                    cli,
+                patch_cli_and_lane(
                     "_load_verified_applied_encoding_manifest_payload",
                     wraps=cli._load_verified_applied_encoding_manifest_payload,
                 ) as manifests,
-                patch.object(
-                    cli,
+                patch_cli_and_lane(
                     "_load_verified_path_migration_receipt",
                     wraps=cli._load_verified_path_migration_receipt,
                 ) as migrations,
                 patch.object(
-                    cli,
+                    signing_lane,
                     "_guard_auxiliary_receipt_authentication_issues",
-                    wraps=cli._guard_auxiliary_receipt_authentication_issues,
+                    wraps=signing_lane._guard_auxiliary_receipt_authentication_issues,
                 ) as auxiliary,
             ):
                 issues = self._guard(

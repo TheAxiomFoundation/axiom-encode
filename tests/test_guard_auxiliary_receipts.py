@@ -4,11 +4,11 @@ import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
 
 import pytest
 
-from axiom_encode import cli
+from axiom_encode import cli, signing_lane
+from tests.signing_lane_patch import patch_cli_and_lane, setattr_cli_and_lane
 from tests.test_cli import (
     TEST_APPLY_SIGNING_BROKER,
     TEST_PINNED_ENCODER_IDENTITY,
@@ -34,8 +34,8 @@ class TestGuardAuxiliaryReceipts:
 
     @pytest.fixture(autouse=True)
     def _guard_identity(self, monkeypatch):
-        monkeypatch.setattr(
-            cli,
+        setattr_cli_and_lane(
+            monkeypatch,
             "_read_only_guard_encoder_execution_identity",
             lambda *_: TEST_PINNED_ENCODER_IDENTITY,
         )
@@ -147,8 +147,7 @@ class TestGuardAuxiliaryReceipts:
             receipt.rename(destination)
             changed.append(destination.relative_to(repo).as_posix())
 
-        with patch.object(
-            cli,
+        with patch_cli_and_lane(
             "_load_verified_applied_encoding_manifest_payload",
             wraps=cli._load_verified_applied_encoding_manifest_payload,
         ) as loaded:
@@ -246,7 +245,7 @@ class TestGuardAuxiliaryReceipts:
         _git(repo, "config", "user.name", "Test User")
         _git(repo, "add", ".")
         _git(repo, "commit", "-m", "record legacy and authenticated successor")
-        contract = cli._resolve_legacy_replacement_contract(
+        contract = signing_lane._resolve_legacy_replacement_contract(
             source_raw=source,
             destination_raw=destination,
             policy_checkout_path=repo,
@@ -269,10 +268,10 @@ class TestGuardAuxiliaryReceipts:
         )
         model["citation"] = "us/statute/26/1"
         model["validation_execution"]["schema"] = (
-            cli._APPLY_VALIDATION_EXECUTION_SCHEMA_V2
+            signing_lane._APPLY_VALIDATION_EXECUTION_SCHEMA_V2
         )
         model["validation_execution"]["rulespec_scope"] = (
-            cli._APPLY_VALIDATION_SCOPE_REPLACEMENT
+            signing_lane._APPLY_VALIDATION_SCOPE_REPLACEMENT
         )
         cli._sign_applied_encoding_manifest(model, TEST_APPLY_SIGNING_BROKER)
         model_path, model_raw, receipt_path, receipt_raw, linked = (
@@ -352,8 +351,7 @@ class TestGuardAuxiliaryReceipts:
             renamed = receipt.with_name("b" * 64 + ".json")
             receipt.rename(renamed)
             changed.append(renamed.relative_to(tmp_path).as_posix())
-        with patch.object(
-            cli,
+        with patch_cli_and_lane(
             "_load_verified_applied_encoding_manifest_payload",
             wraps=cli._load_verified_applied_encoding_manifest_payload,
         ) as loaded:

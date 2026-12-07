@@ -9,7 +9,8 @@ import pytest
 from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
-from axiom_encode import cli
+from axiom_encode import cli, signing_lane
+from tests.signing_lane_patch import patch_cli_and_lane, setattr_cli_and_lane
 from tests.test_cli import (
     TEST_PINNED_ENCODER_IDENTITY,
     _git,
@@ -71,8 +72,8 @@ class TestGuardInventoryProperty:
 
     @pytest.fixture(autouse=True)
     def _guard_identity(self, monkeypatch):
-        monkeypatch.setattr(
-            cli,
+        setattr_cli_and_lane(
+            monkeypatch,
             "_read_only_guard_encoder_execution_identity",
             lambda *_: TEST_PINNED_ENCODER_IDENTITY,
         )
@@ -243,20 +244,18 @@ class TestGuardInventoryProperty:
         # refuse opaque entries rather than pretending Git listed their files.
         assert cli._git_changed_files(repo, base_ref=base_ref, head_ref="HEAD")
         with (
-            patch.object(
-                cli,
+            patch_cli_and_lane(
                 "_load_verified_applied_encoding_manifest_payload",
                 wraps=cli._load_verified_applied_encoding_manifest_payload,
             ) as manifests,
-            patch.object(
-                cli,
+            patch_cli_and_lane(
                 "_load_verified_path_migration_receipt",
                 wraps=cli._load_verified_path_migration_receipt,
             ) as migrations,
             patch.object(
-                cli,
+                signing_lane,
                 "_guard_auxiliary_receipt_authentication_issues",
-                wraps=cli._guard_auxiliary_receipt_authentication_issues,
+                wraps=signing_lane._guard_auxiliary_receipt_authentication_issues,
             ) as auxiliary,
         ):
             issues = cli.guard_generated_change_issues(
