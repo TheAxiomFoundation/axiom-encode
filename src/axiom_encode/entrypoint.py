@@ -13,14 +13,11 @@ import sys
 
 
 def main() -> int | None:
-    # Supervised runs start Python with -I, which ignores PYTHONUNBUFFERED, so
-    # stdout on a pipe is block-buffered; flush progress lines as they happen.
-    from axiom_encode.encode_timing import line_buffer_stdout
-
-    line_buffer_stdout()
-    # This must run before importing ``axiom_encode.cli``. Production private
-    # keys remain inside external signers; the mutable Python process that can
-    # later launch model subprocesses receives only a confined broker capability.
+    # This must run before any other statement here and before importing
+    # ``axiom_encode.cli``. Production private keys remain inside external
+    # signers; the mutable Python process that can later launch model
+    # subprocesses receives only a confined broker capability.
+    # tests/test_cli_signing_boundary.py pins this order.
     from axiom_encode.signing_broker import (
         attach_signing_broker_from_environment,
         reject_direct_private_signing_environment,
@@ -29,7 +26,23 @@ def main() -> int | None:
     reject_direct_private_signing_environment()
     attach_signing_broker_from_environment()
 
+    # Supervised runs start Python with -I, which ignores PYTHONUNBUFFERED, so
+    # stdout on a pipe is block-buffered; flush progress lines as they happen.
+    from axiom_encode.encode_timing import line_buffer_stdout
+
+    line_buffer_stdout()
+
     argv = sys.argv[1:]
+    if argv and argv[0] in {
+        "admission-registry",
+        "engine-bind",
+        "stage-signed-backfill",
+    }:
+        from axiom_encode.signing_cli import dispatch_signing_command
+
+        handled, result = dispatch_signing_command(argv)
+        if handled:
+            return result
     if argv and argv[0] == "check-source-staleness":
         from axiom_encode.source_hash import run_check_source_staleness
 
