@@ -630,6 +630,44 @@ The targeted workflow selects this mode with an exact
 repair, dependency, migration, and queue inputs must be empty. Pull-request
 publication remains limited to an allowlisted reviewed-head/base-branch pair.
 
+## Program engine (switched off)
+
+rulespec-us pins two engines in `.axiom/workflow-toolchain.toml`.
+`axiom_rules_engine_ref` validates modules. `axiom_artifact_rules_engine_ref`
+compiles the composed programs that rulespec-us publishes and the API serves.
+The validation engine cannot compile every published program, so a check of
+what is served needs the program engine too
+(`reviewed-replacement-cross-jurisdiction.md`, "Engines").
+
+The provisioner takes `--program-rules-engine-binary` and
+`--program-rules-engine-commit`, together or not at all, and only with an
+attested encoder snapshot. Before anything is staged, it reads the binary and
+its `engine-bind` receipt (non-blocking, no symlink, regular files only,
+bounded) and requires the receipt to name that commit and the binary's exact
+bytes. After staging, it writes those verified bytes to
+`<destination>/python/program-rules-engine/axiom-rules-engine` (mode 0555),
+inside the runtime prefix that the supervisor validates at every start
+(`validateTrustedTree`: root ownership, no group or other write, no setuid,
+setgid or sticky bit, no writable ACL, no symlink, no special file, trusted
+ancestors). It hashes the copy again; a failure removes the new directory.
+It records `program_rules_engine: {commit, sha256, path}` in
+`runtime-attestation.json`. Without the arguments, the attestation has no
+new member.
+
+`axiom_encode.program_engine` reads the member back. It requires the trusted
+runtime, the commit equal to the RuleSpec pin, the fixed path inside the
+runtime prefix, and the recorded digest of the bytes there now. It rechecks
+the supervisor's rules on the engine and its directory (owner, no group or
+other write, no setuid, setgid or sticky bit, no symlink). It returns the
+path: the unprivileged encoder cannot change a root-owned file between the
+check and the exec. Nothing calls it yet.
+
+`targeted-signed-reencode.yml` has the steps that read the pin, check out the
+engine (reachable from engine `main` or `release/v0.1` only, because the
+current pin is on `release/v0.1`), build and bind it, and pass it to the
+provisioner. The job variable `AXIOM_PROGRAM_ENGINE_PROVISIONING` is `off`, so
+none of these steps runs. Turning it on is a reviewed change of that line.
+
 ## Platform hardening
 
 Linux and macOS set the core limit to zero. Linux sets

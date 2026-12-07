@@ -201,6 +201,11 @@ from .dependency_stubs import (
 )
 from .encoding_db import EncodingDB, ReviewResult, ReviewResults
 from .eval_evidence import scrub_attestation_signing_keys
+from .importer_interface import (
+    ImporterInterface,
+    RemovalRecord,
+    run_importer_interface_check,
+)
 from .policyengine_runtime import (
     PolicyEngineRuntime,
     PolicyEngineRuntimeError,
@@ -238,6 +243,13 @@ from .source_completeness import (
     collect_artifact_numeric_bindings,
     manual_outcome_exception_advice,
     source_states_stated_conversion_result,
+)
+from .source_statement_checks import (
+    SourceStatementTimeout,
+    bounded_report,
+    find_source_statement_issues,
+    partition_source_statement_issues,
+    source_statement_checks_refuse,
 )
 from .start_date_evidence import (
     StartDateEvidence,
@@ -38261,6 +38273,9 @@ class ValidatorPipeline:
         existing_target_oracle_contract: ExistingTargetOracleContract | None = None,
         axiom_rules_engine_ref: str | None = None,
         execution_overlay_origin: ExecutionOverlayOrigin | None = None,
+        importer_interface: ImporterInterface | None = None,
+        importer_interface_record: RemovalRecord | None = None,
+        importer_interface_record_error: str | None = None,
     ):
         self.policy_repo_path = Path(policy_repo_path)
         self.execution_overlay_origin = execution_overlay_origin
@@ -38296,6 +38311,24 @@ class ValidatorPipeline:
                 "ExistingTargetOracleContract"
             )
         self.existing_target_oracle_contract = existing_target_oracle_contract
+        if importer_interface is not None and not isinstance(
+            importer_interface, ImporterInterface
+        ):
+            raise TypeError("importer_interface must be an ImporterInterface")
+        # The names that readers on the base tree use from the replaced
+        # module (`importer_interface.py`); None when this is not a
+        # replacement. Its findings are blocking only in "refuse" mode.
+        self.importer_interface = importer_interface
+        if importer_interface_record is not None and not isinstance(
+            importer_interface_record, RemovalRecord
+        ):
+            raise TypeError("importer_interface_record must be a RemovalRecord")
+        # A reviewed removal record owned by the harness (never read from the
+        # candidate); it waives the removals and interface changes it names.
+        self.importer_interface_record = importer_interface_record
+        # Why the harness's record could not be used (it then waives
+        # nothing); reported in "report" mode, blocking in "refuse" mode.
+        self.importer_interface_record_error = importer_interface_record_error
         self._validation_temporary_roots: list[Path] = []
         self.enable_oracles = enable_oracles
         self.oracle_validators = (
@@ -41480,6 +41513,47 @@ class ValidatorPipeline:
             )
         )
         issues.extend(proof_issues)
+        # Stating-text checks (source_statement_checks): a finding of a check
+        # in "refuse" mode is a blocking CI issue; one in "report" mode is
+        # recorded only in `details["source_statement_report"]` and changes
+        # neither `passed`, `issues`, `error` nor the reviewer's input.
+        statement_report: list[dict[str, Any]] = []
+        statement_report_truncated: dict[str, int] = {}
+        statement_report_error: str | None = None
+        refused_statement_issues: list[Any] = []
+        # One check-timeout entry per rule whose work budget was spent.
+        statement_timeouts: list[str] = []
+        try:
+            refused_statement_issues, reported_statement_issues = (
+                partition_source_statement_issues(
+                    find_source_statement_issues(
+                        content,
+                        source_texts=proof_source_texts,
+                        timeouts=statement_timeouts,
+                    )
+                )
+            )
+            statement_report, statement_report_truncated = bounded_report(
+                [*reported_statement_issues, *statement_timeouts]
+            )
+        except SourceStatementTimeout as exc:
+            # A budget overrun is recorded, never a hang or a refusal.
+            refused_statement_issues = []
+            statement_report, statement_report_truncated = bounded_report(
+                [
+                    *partition_source_statement_issues(exc.issues)[1],
+                    *statement_timeouts,
+                    f"[source-statement:check-timeout] Module: {exc}.",
+                ]
+            )
+            statement_report_error = f"check-timeout: {exc}"[:400]
+        except Exception as exc:
+            if source_statement_checks_refuse():
+                raise
+            refused_statement_issues = []
+            statement_report, statement_report_truncated = [], {}
+            statement_report_error = f"{type(exc).__name__}: {exc}"[:400]
+        issues.extend(refused_statement_issues)
         issues.extend(find_structured_scale_parameter_issues(content))
         issues.extend(find_versioned_derived_formula_issues(content))
         issues.extend(find_local_dependency_temporal_coverage_issues(content))
@@ -41489,6 +41563,17 @@ class ValidatorPipeline:
                 self.existing_target_oracle_contract,
             )
         )
+        # Importer interface (importer_interface.py): in "report" mode the
+        # findings go only to `details["importer_interface_report"]`.
+        refused_importer_issues, importer_interface_report = (
+            run_importer_interface_check(
+                content,
+                getattr(self, "importer_interface", None),
+                record=getattr(self, "importer_interface_record", None),
+                record_error=getattr(self, "importer_interface_record_error", None),
+            )
+        )
+        issues.extend(refused_importer_issues)
         issues.extend(
             find_upstream_placement_issues(
                 content,
@@ -41760,11 +41845,37 @@ class ValidatorPipeline:
                 duration_ms=duration,
                 error=issues[0] if issues else None,
                 raw_output=raw_output,
-                details=(
-                    {"manual_outcome_exception_advice": list(manual_advice)}
-                    if manual_advice
-                    else {}
-                ),
+                details={
+                    **(
+                        {"manual_outcome_exception_advice": list(manual_advice)}
+                        if manual_advice
+                        else {}
+                    ),
+                    **(
+                        {"importer_interface_report": importer_interface_report}
+                        if importer_interface_report
+                        else {}
+                    ),
+                    **(
+                        {"source_statement_report": statement_report}
+                        if statement_report
+                        else {}
+                    ),
+                    **(
+                        {
+                            "source_statement_report_truncated": (
+                                statement_report_truncated
+                            )
+                        }
+                        if statement_report_truncated
+                        else {}
+                    ),
+                    **(
+                        {"source_statement_report_error": statement_report_error}
+                        if statement_report_error
+                        else {}
+                    ),
+                },
                 advisory_issues=advisory_issues,
             )
         finally:
