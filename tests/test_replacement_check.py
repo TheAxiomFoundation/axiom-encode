@@ -1143,3 +1143,100 @@ def test_registry_the_check_cannot_parse_is_refused(unread_repo, tmp_path):
     (unread_repo / "known-validation-gaps.yaml").write_text("a: 1\na: 2\n")
     with pytest.raises(ReplacementCheckError, match="registry file"):
         check_replacement(unread_repo, OLD, split_files(tmp_path))
+
+
+# --- Formulas are lexed like the engine (one test per call site) ----------
+#
+# The old scan stripped quoted strings before comments, so an apostrophe in a
+# comment opened a "string" that swallowed the code after it.
+
+COMMENTED = "# reader's note\n{code}\n# taxpayer's note"
+
+
+def test_whole_module_importer_read_is_found_past_comment_apostrophes(repo, tmp_path):
+    write(
+        repo / "us-az/policies/des/other/user.yaml",
+        module(
+            rule("uses_ece", COMMENTED.format(code="ece and something_else")),
+            imports=["us-az:policies/des/ece/expanded"],
+        ),
+    )
+    rules = [item for item in old_rules() if item["name"] != "ece"]
+    report = check_replacement(
+        repo, OLD, {OLD: candidate(tmp_path, rules)}, record(tmp_path, removed=["ece"])
+    )
+    assert "us-az/policies/des/other/user.yaml" in report["readers"]["ece"]
+
+
+def test_program_bound_input_is_found_past_comment_apostrophes(repo, tmp_path):
+    commented = [
+        old_rules()[0],
+        rule(
+            "within_limit",
+            COMMENTED.format(code="gross_income <= limit_rate * fpl_amount"),
+        ),
+        *old_rules()[2:],
+    ]
+    write(repo / OLD, module(*commented))
+    report = check_replacement(repo, OLD, {OLD: candidate(tmp_path, commented)})
+    assert report["program_bound_inputs"] == {
+        "programs/us-az/snap/fy-2026.yaml": ["gross_income"]
+    }
+
+
+def test_co_scoped_reader_is_found_past_comment_apostrophes(repo, tmp_path):
+    write(
+        repo / "us-az/policies/des/ece/member.yaml",
+        module(rule("member_rule", COMMENTED.format(code="within_limit or x"))),
+    )
+    rules = [item for item in old_rules() if item["name"] != "within_limit"]
+    report = check_replacement(
+        repo,
+        OLD,
+        {OLD: candidate(tmp_path, rules)},
+        record(tmp_path, removed=["within_limit"]),
+    )
+    assert (
+        "us-az/policies/des/ece/member.yaml (via programs/us-az/snap/fy-2026.yaml)"
+        in report["readers"]["within_limit"]
+    )
+
+
+def test_binding_named_only_in_a_comment_is_dropped(repo, tmp_path):
+    rules = [
+        old_rules()[0],
+        rule(
+            "within_limit",
+            "# was: gross_income <= limit\nhousehold_gross <= limit_rate * fpl_amount",
+        ),
+        *old_rules()[2:],
+    ]
+    report = check_replacement(
+        repo,
+        OLD,
+        {OLD: candidate(tmp_path, rules)},
+        record(tmp_path, [("within_limit", "0001-01-01")]),
+    )
+    assert codes(report) == ["program_binding_dropped"]
+
+
+def test_qualified_reference_outside_formulas_is_still_read(repo, tmp_path):
+    write(
+        repo / "us-az/policies/des/other/user.yaml",
+        module(
+            {
+                "name": "restates_ece",
+                "kind": "source_relation",
+                "source_relation": {
+                    "type": "restates",
+                    "target": "us-az:policies/des/ece/expanded#ece",
+                },
+            },
+            imports=["us-az:policies/des/ece/expanded"],
+        ),
+    )
+    rules = [item for item in old_rules() if item["name"] != "ece"]
+    report = check_replacement(
+        repo, OLD, {OLD: candidate(tmp_path, rules)}, record(tmp_path, removed=["ece"])
+    )
+    assert "us-az/policies/des/other/user.yaml" in report["readers"]["ece"]

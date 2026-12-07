@@ -190,11 +190,8 @@ from .encode_timing import (
     timed_phase,
 )
 from .engine_binding import (
-    ENGINE_PIN_FIELD,
     EngineBindingError,
     EnginePin,
-    engine_binding_receipt_path,
-    load_declared_engine_pin,
     require_engine_ref_sha,
     resolve_pinned_engine_binary,
 )
@@ -378,6 +375,7 @@ from .harness.validator_pipeline import (
     find_tax_filing_status_local_input_issues,
     find_unused_import_issues,
     find_zero_branch_test_coverage_issues,
+    nonnegative_floor_repair_enabled,
     numeric_value_is_grounded,
     repair_nonnegative_amount_reductions,
     repair_source_table_band_scalar_parameters,
@@ -524,6 +522,13 @@ from .proof_hash_migration import (
     render_proof_hash_cascade_plan,
 )
 from .repair_candidate_contract import FAILED_ENCODE_CANDIDATE_MAX_ISSUES_BYTES
+from .replacement_trial import (
+    check_replacement_trial_request,
+    is_replacement_trial,
+    mark_replacement_trial_outcome,
+    refuse_replacement_trial_seed,
+    write_replacement_trial_marker,
+)
 from .repo_routing import (
     _rulespec_routing_cache_scope,
     canonical_rulespec_repo_name,
@@ -583,12 +588,49 @@ from .rulespec_path_migration import (
     rewrite_exact_references,
     rulespec_identity,
 )
+from .runtime_attestation import (
+    _RUNTIME_ATTESTATION_FILENAME as _RUNTIME_ATTESTATION_FILENAME,
+)
+from .runtime_attestation import (
+    _RUNTIME_ATTESTATION_SCHEMA as _RUNTIME_ATTESTATION_SCHEMA,
+)
+from .runtime_attestation import (
+    _TRUSTED_RUNTIME_ENV,
+    APPLIED_ENCODING_OFFICIAL_REPOSITORY,
+)
+from .runtime_attestation import (
+    load_trusted_runtime_attestation as _load_trusted_runtime_attestation_impl,
+)
+from .runtime_attestation import (
+    load_trusted_runtime_attestation_document as _load_trusted_runtime_attestation_document_impl,
+)
+from .runtime_attestation import (
+    runtime_attestation_path as _runtime_attestation_path_impl,
+)
 from .signing_broker import (
     _SIGNATURE_DOMAIN_PREFIX,
     SigningBroker,
     SigningBrokerError,
     get_signing_broker,
     reject_direct_private_signing_environment,
+)
+from .signing_cli import (
+    cmd_admission_registry,
+    register_admission_registry_parser,
+    register_engine_bind_parser,
+    register_stage_signed_backfill_parser,
+)
+from .signing_cli import (
+    cmd_engine_bind as _cmd_engine_bind_impl,
+)
+from .signing_cli import (
+    cmd_stage_signed_backfill as _cmd_stage_signed_backfill_impl,
+)
+from .signing_cli import (
+    resolve_canonical_rulespec_checkout as _resolve_canonical_rulespec_checkout,
+)
+from .signing_cli import (
+    resolve_explicit_existing_directory as _resolve_explicit_existing_directory,
 )
 from .toolchain import (
     VALIDATION_WAIVER_SET_PATH,
@@ -646,16 +688,9 @@ _UNRECEIPTED_RETIREMENT_RECEIPT_DIRS = (
     *_GUARD_PROVENANCE_RECEIPT_DIRS,
     Path(RETIRED_SOURCE_METADATA_RECEIPT_DIR),
 )
-APPLIED_ENCODING_OFFICIAL_REPOSITORY = "github.com/TheAxiomFoundation/axiom-encode"
-# Trusted-runtime attestation (encode#1147): the git-free, root-provisioned
-# cross-repo apply-identity source that EXTENDS main's checkout binding. When the
-# signing supervisor sets AXIOM_ENCODE_TRUSTED_RUNTIME=1, _apply_encoder_execution_identity
-# sources the encoder identity from the root-written runtime-attestation.json and
-# byte-binds the running package to its recorded tree hash. See
-# _attestation_encoder_execution_identity.
-_TRUSTED_RUNTIME_ENV = "AXIOM_ENCODE_TRUSTED_RUNTIME"
-_RUNTIME_ATTESTATION_FILENAME = "runtime-attestation.json"
-_RUNTIME_ATTESTATION_SCHEMA = "axiom-encode/trusted-runtime-attestation/v1"
+# Trusted-runtime attestation (encode#1147): constants and loader live in
+# ``axiom_encode.runtime_attestation`` and are re-exported here for callers
+# and monkeypatch-based tests.
 # The provenance mode recorded on every applied manifest identity (contract c).
 APPLY_IDENTITY_SOURCE_GITHUB_SHA = "github-sha"
 APPLY_IDENTITY_SOURCE_GIT = "git"
@@ -1165,24 +1200,6 @@ _PATH_MIGRATION_LIVE_FILE_FIELDS = frozenset({"path", "sha256"})
 _PATH_MIGRATION_DELETED_FILE_FIELDS = frozenset({"path", "deleted"})
 
 
-def _resolve_explicit_existing_directory(raw_path: Path, *, label: str) -> Path:
-    """Return one caller-supplied directory without following symlink authority."""
-
-    raw = Path(os.path.abspath(Path(raw_path).expanduser()))
-    cursor = Path(raw.anchor)
-    for part in raw.parts[1:]:
-        cursor /= part
-        if cursor.is_symlink():
-            raise ValueError(f"{label} path contains a symlink: {raw}")
-    try:
-        resolved = raw.resolve(strict=True)
-    except OSError as exc:
-        raise ValueError(f"{label} path does not exist: {raw}") from exc
-    if not resolved.is_dir():
-        raise ValueError(f"{label} path is not a directory: {raw}")
-    return resolved
-
-
 def _resolve_optional_axiom_compose_path(raw_path: object) -> Path | None:
     """Resolve an explicitly supplied composer executable, when present."""
 
@@ -1224,22 +1241,6 @@ def _load_policyengine_runtime_for_rulespec_roots(
         runtime.assert_matches_rulespec_root(root)
     runtime.assert_unchanged()
     return runtime
-
-
-def _resolve_canonical_rulespec_checkout(
-    raw_path: Path,
-    *,
-    label: str = "RuleSpec checkout",
-) -> Path:
-    """Resolve one explicitly authorized canonical country checkout."""
-
-    checkout = _resolve_explicit_existing_directory(raw_path, label=label)
-    if not is_composition_policy_repo_root(checkout):
-        raise ValueError(
-            f"{label} must be the exact canonical rulespec-<country> checkout; "
-            f"got {checkout}"
-        )
-    return checkout
 
 
 def _resolve_explicit_policy_repo_for_corpus_source(
@@ -3049,28 +3050,7 @@ def main():
         help="dry-run writes nothing (default); shadow writes a neutral check run",
     )
 
-    admission_registry_parser = subparsers.add_parser(
-        "admission-registry",
-        help=(
-            "Export or check the reviewed admissions registry of a RuleSpec "
-            "repository (.axiom/admissions)"
-        ),
-    )
-    admission_registry_sub = admission_registry_parser.add_subparsers(
-        dest="admission_registry_command", required=True
-    )
-    registry_export_parser = admission_registry_sub.add_parser(
-        "export",
-        help="Export the registry of one exact protected commit from Git objects",
-    )
-    registry_export_parser.add_argument("--repo", type=Path, required=True)
-    registry_export_parser.add_argument("--commit", required=True)
-    registry_export_parser.add_argument("--output", type=Path, required=True)
-    registry_check_parser = admission_registry_sub.add_parser(
-        "check",
-        help="Check a RuleSpec checkout's working-tree registry (for its own PR CI)",
-    )
-    registry_check_parser.add_argument("--repo", type=Path, required=True)
+    register_admission_registry_parser(subparsers)
 
     verifier_identity_parser = subparsers.add_parser(
         "verifier-identity",
@@ -3149,20 +3129,7 @@ def main():
         ),
     )
 
-    stage_signed_backfill_parser = subparsers.add_parser(
-        "stage-signed-backfill",
-        help=(
-            "Reverify and stage exactly the signed RuleSpec publication set "
-            "under a protected signing broker"
-        ),
-    )
-    stage_signed_backfill_parser.add_argument(
-        "--repo",
-        type=Path,
-        required=True,
-        help="Exact canonical rulespec-<country> checkout to stage",
-    )
-    _add_required_corpus_path_argument(stage_signed_backfill_parser)
+    register_stage_signed_backfill_parser(subparsers)
 
     refresh_applied_manifest_parser = subparsers.add_parser(
         "refresh-applied-manifest",
@@ -3867,41 +3834,7 @@ def main():
     _add_rulespec_dependency_root_argument(compile_parser)
 
     # engine-bind command
-    engine_bind_parser = subparsers.add_parser(
-        "engine-bind",
-        help=(
-            "Verify (and build on demand) an axiom-rules-engine binary "
-            "against a declared engine pin, writing a binding receipt"
-        ),
-    )
-    engine_bind_parser.add_argument(
-        "--axiom-rules-engine-path",
-        dest="axiom_rules_path",
-        metavar="AXIOM_RULES_ENGINE_PATH",
-        type=Path,
-        required=True,
-        help="Exact axiom-rules-engine checkout (no sibling discovery)",
-    )
-    engine_bind_pin_source = engine_bind_parser.add_mutually_exclusive_group(
-        required=True
-    )
-    engine_bind_pin_source.add_argument(
-        "--policy-repo",
-        type=Path,
-        help=(
-            "Policy repo whose .axiom/toolchain.toml declares the "
-            f"{ENGINE_PIN_FIELD} engine pin"
-        ),
-    )
-    engine_bind_pin_source.add_argument(
-        "--pin",
-        help="Full 40-hex axiom-rules-engine commit SHA to bind against",
-    )
-    engine_bind_parser.add_argument(
-        "--no-build",
-        action="store_true",
-        help="Fail instead of building when no receipted binary matches the pin",
-    )
+    register_engine_bind_parser(subparsers)
 
     # encode command - run the current RuleSpec generation path
     encode_parser = subparsers.add_parser(
@@ -4216,6 +4149,16 @@ def main():
             "companion, and legacy manifest bytes atomically at either the same "
             "canonical path or its unique normalized path, and emit only signed v5 "
             "replacement provenance."
+        ),
+    )
+    encode_parser.add_argument(
+        "--replacement-trial",
+        action="store_true",
+        help=(
+            "Without --apply, run a --replace-rulespec-path encode as a local "
+            "trial: nothing is written to the RuleSpec checkout, and the output "
+            "is marked so that --repair-candidate-root refuses it. See "
+            "axiom_encode.replacement_trial."
         ),
     )
     encode_parser.add_argument(
@@ -8320,46 +8263,12 @@ def cmd_compile(args):
 
 def cmd_engine_bind(args):
     """Bind an engine binary to a declared pin and write its binding receipt."""
-    try:
-        engine_root = _resolve_explicit_existing_directory(
-            args.axiom_rules_path,
-            label="Axiom rules engine",
-        )
-        if args.pin is not None:
-            pin = EnginePin(
-                sha=require_engine_ref_sha(args.pin, description="--pin"),
-                source=Path("<cli>"),
-            )
-        else:
-            policy_repo = _resolve_explicit_existing_directory(
-                args.policy_repo,
-                label="RuleSpec checkout",
-            )
-            pin = load_declared_engine_pin(policy_repo)
-            if pin is None:
-                raise EngineBindingError(
-                    f"No [toolchain].{ENGINE_PIN_FIELD} engine pin is declared "
-                    f"at or above: {policy_repo}"
-                )
-        binary = resolve_pinned_engine_binary(
-            engine_root,
-            pin,
-            allow_build=not args.no_build,
-        )
-    except (ValueError, OSError) as e:
-        print(f"Engine binding failed: {e}", file=sys.stderr)
-        sys.exit(1)
-    print(
-        json.dumps(
-            {
-                "binary": str(binary),
-                "engine_commit": pin.sha,
-                "receipt": str(engine_binding_receipt_path(binary)),
-            },
-            indent=2,
-        )
+
+    return _cmd_engine_bind_impl(
+        args,
+        resolve_directory=_resolve_explicit_existing_directory,
+        resolve_binary=resolve_pinned_engine_binary,
     )
-    sys.exit(0)
 
 
 def cmd_log(args):
@@ -10575,13 +10484,11 @@ def guard_candidate_status_report(
 
 def cmd_stage_signed_backfill(args):
     """Stage only the live paths authorized by signed apply evidence."""
-    from .prepare_signed_backfill import stage_authorized_changes
 
-    repo_path = _resolve_canonical_rulespec_checkout(
-        args.repo,
-        label="RuleSpec checkout",
+    return _cmd_stage_signed_backfill_impl(
+        args,
+        resolver=_resolve_canonical_rulespec_checkout,
     )
-    stage_authorized_changes(repo_path, corpus_root=Path(args.corpus_path))
 
 
 def _historical_manifest_refresh_inputs(
@@ -11433,8 +11340,7 @@ def cmd_promote_reviewed_candidate(args):
     )
     live_admission = None
     if os.environ.get(_TRUSTED_RUNTIME_ENV) == "1":
-        runtime = _load_trusted_runtime_attestation()
-        attestation = json.loads(Path(runtime["path"]).read_text())
+        runtime, attestation = _load_trusted_runtime_attestation_document()
         live_admission = attestation.get("reviewed_pr_admission")
         # The run's commit: the attested encoder commit, or the run head whose
         # newest versioned commit the provisioner proved it to be.
@@ -36385,30 +36291,6 @@ def _encoder_git_history_admission_issue(
     return None
 
 
-def cmd_admission_registry(args) -> int:
-    """Export a protected registry, or check a checkout's registry files."""
-
-    from . import rulespec_admission_registry as registry_module
-
-    try:
-        if args.admission_registry_command == "export":
-            registry = registry_module.export_registry(
-                args.repo, args.commit, args.output
-            )
-        else:
-            registry = registry_module.check_working_tree_registry(args.repo)
-    except (OSError, ValueError) as exc:
-        print(f"admission-registry: {exc}", file=sys.stderr)
-        return 1
-    print(
-        f"admission registry {registry.country} at {registry.commit}: "
-        f"{len(registry.coverage_exemptions)} coverage exemptions"
-    )
-    # Recorded in check output so a result names the registry it used.
-    print(f"admission registry digest: {registry.digest}")
-    return 0
-
-
 VERIFIER_IDENTITY_SCHEMA = "axiom-encode/verifier-identity/v1"
 VERIFIER_MODE_ENCODER_MAIN = "encoder-main-changed-files"
 
@@ -36655,6 +36537,7 @@ def cmd_encode(args):
             "encoding until the encoding rule changes"
         )
     _encode_requires_review(args)
+    check_replacement_trial_request(args)
     local_roots = _local_verification_encode_roots(args)
     if local_roots is None:
         return _cmd_encode_under_current_trust(args)
@@ -37220,6 +37103,7 @@ def _load_initial_validation_retry_candidate(
         raise ValueError("encode repair candidate SHA-256 values must be lowercase hex")
 
     generated_root = Path(os.path.abspath(Path(raw_root)))
+    refuse_replacement_trial_seed(generated_root)
     relative_output = Path(raw_relative_output)
     if (
         relative_output.is_absolute()
@@ -40721,7 +40605,7 @@ def _resolve_encode_replacement_target(
             "encode --replace-legacy-rulespec-path and "
             "--replace-rulespec-path must be supplied together"
         )
-    if getattr(args, "apply", False) is not True:
+    if getattr(args, "apply", False) is not True and not is_replacement_trial(args):
         raise ValueError("encode --replace-rulespec-path requires --apply")
     if getattr(args, "mode", None) != "repo-augmented":
         raise ValueError(
@@ -41508,6 +41392,7 @@ def _record_pre_encode_gate_block(
             "pre_encode_gate": gate.to_dict(),
         }
     )
+    mark_replacement_trial_outcome(args, outcome)
     db_path = getattr(args, "db", DEFAULT_DB)
     run = EncodingRun(
         citation=str(args.citation),
@@ -41777,6 +41662,7 @@ def _run_encode_attempt(
         # precedent excerpt. This does not set initial_retry_candidate, so it can
         # never activate the accept-valid-retry-candidate generation shortcut.
         validation_retry_candidate = getattr(replacement_target, "baseline", None)
+    write_replacement_trial_marker(args)
     results = run_model_eval(
         citations=[args.citation],
         runner_specs=[runner],
@@ -41964,6 +41850,7 @@ def _run_encode_attempt(
     outcome = _initial_encode_outcome(result, apply_requested=apply_requested)
     if not apply_requested:
         _record_encode_source_binding(result, outcome)
+        mark_replacement_trial_outcome(args, outcome)
     if (
         replacement_target is not None
         and replacement_target.retired_source_admission is not None
@@ -58839,6 +58726,8 @@ def _try_repair_generated_nonnegative_floors_for_apply(
     issues: list[str],
 ) -> list[str]:
     """Apply deterministic nonnegative-floor repairs to the generated candidate."""
+    if not nonnegative_floor_repair_enabled():
+        return []
     if not _only_pending_nonnegative_amount_reduction_issues(issues):
         return []
 
@@ -64301,89 +64190,23 @@ def _apply_validation_execution_identity(
 def _runtime_attestation_path() -> Path:
     """Return the attestation path inside this interpreter's own prefix."""
 
-    return Path(sys.base_prefix) / _RUNTIME_ATTESTATION_FILENAME
+    return _runtime_attestation_path_impl()
 
 
 def _load_trusted_runtime_attestation() -> dict[str, str]:
-    """Read and validate the root-written runtime attestation, or fail closed.
+    """Read and validate the root-written runtime attestation, or fail closed."""
 
-    Every failure raises so a present marker can never silently degrade to a
-    weaker identity. Unknown sibling members (reserved for encode#1158) are
-    tolerated for forward compatibility.
-    """
+    return _load_trusted_runtime_attestation_impl(path=_runtime_attestation_path())
 
-    path = _runtime_attestation_path()
-    try:
-        raw = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise RuntimeError(
-            "Cannot apply generated RuleSpec: the trusted-runtime marker is set "
-            f"but the runtime attestation is unreadable at {path}: {exc}"
-        ) from exc
-    try:
-        payload = json.loads(raw)
-    except (json.JSONDecodeError, ValueError) as exc:
-        raise RuntimeError(
-            f"Cannot apply generated RuleSpec: the runtime attestation at {path} "
-            f"is not valid JSON: {exc}"
-        ) from exc
-    if not isinstance(payload, dict):
-        raise RuntimeError(
-            f"Cannot apply generated RuleSpec: the runtime attestation at {path} "
-            "is not a JSON object"
-        )
-    if payload.get("schema") != _RUNTIME_ATTESTATION_SCHEMA:
-        raise RuntimeError(
-            "Cannot apply generated RuleSpec: the runtime attestation schema "
-            f"{payload.get('schema')!r} is not {_RUNTIME_ATTESTATION_SCHEMA!r}"
-        )
-    provisioned_at = payload.get("provisioned_at")
-    if not isinstance(provisioned_at, str) or not provisioned_at:
-        raise RuntimeError(
-            "Cannot apply generated RuleSpec: the runtime attestation is missing "
-            "a provisioned_at timestamp"
-        )
-    encoder = payload.get("axiom_encode")
-    if not isinstance(encoder, dict):
-        raise RuntimeError(
-            "Cannot apply generated RuleSpec: the runtime attestation lacks an "
-            "axiom_encode identity object"
-        )
-    origin_repository = encoder.get("origin_repository")
-    commit = encoder.get("commit")
-    version = encoder.get("version")
-    package_tree_sha256 = encoder.get("package_tree_sha256")
-    if origin_repository != APPLIED_ENCODING_OFFICIAL_REPOSITORY:
-        raise RuntimeError(
-            "Cannot apply generated RuleSpec: the runtime attestation origin "
-            f"{origin_repository!r} is not {APPLIED_ENCODING_OFFICIAL_REPOSITORY!r}"
-        )
-    if not isinstance(commit, str) or re.fullmatch(r"[0-9a-f]{40}", commit) is None:
-        raise RuntimeError(
-            "Cannot apply generated RuleSpec: the runtime attestation commit "
-            f"{commit!r} is not a full 40-hex Git SHA"
-        )
-    if not isinstance(version, str) or not version:
-        raise RuntimeError(
-            "Cannot apply generated RuleSpec: the runtime attestation is missing "
-            "the attested encoder version"
-        )
-    if (
-        not isinstance(package_tree_sha256, str)
-        or re.fullmatch(r"[0-9a-f]{64}", package_tree_sha256) is None
-    ):
-        raise RuntimeError(
-            "Cannot apply generated RuleSpec: the runtime attestation "
-            "package_tree_sha256 is not a 64-hex digest"
-        )
-    return {
-        "origin_repository": origin_repository,
-        "commit": commit,
-        "provisioned_at": provisioned_at,
-        "version": version,
-        "package_tree_sha256": package_tree_sha256,
-        "path": str(path),
-    }
+
+def _load_trusted_runtime_attestation_document() -> tuple[
+    dict[str, str], dict[str, Any]
+]:
+    """Read and validate the attestation identity and full JSON from one read."""
+
+    return _load_trusted_runtime_attestation_document_impl(
+        path=_runtime_attestation_path()
+    )
 
 
 def _live_axiom_encode_apply_commit() -> str | None:
