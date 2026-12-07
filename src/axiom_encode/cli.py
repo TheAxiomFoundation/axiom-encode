@@ -27102,61 +27102,168 @@ def guard_generated_change_issues(
     }
     carry, report = None, None
     if base_ref is not None and not retrospective and producer_guidance_request is None:
-        carry, report = _open_guard_attestation_carry(
-            Path(repo_path).resolve(),
-            corpus_path=Path(corpus_path),
-            base_ref=base_ref,
-            head_ref=head_ref,
-        )
+        try:
+            carry, report = _open_guard_attestation_carry(
+                repo_path,
+                corpus_path=corpus_path,
+                base_ref=base_ref,
+                head_ref=head_ref,
+            )
+        except Exception:  # the preliminary carry read never changes the guard
+            carry, report = None, None
     if report is not None and attestation_carry_report is not None:
         attestation_carry_report.update(report)
     if carry is None:
         return _guard_generated_change_issues(repo_path, **kwargs)
     with _attestation_carry.active_guard_carry(carry):
         issues = _guard_generated_change_issues(repo_path, **kwargs)
+    _attestation_carry.settle_guard_carry_report(carry.report, issues)
     if attestation_carry_report is not None:
         attestation_carry_report.update(carry.report)
     return issues
 
 
+# Git configuration for every Git read of the carry: no fsmonitor, no stat
+# shortcuts, no ignored submodules, no attribute or hook files. The
+# environment drops ambient GIT_* routing and global and system config.
+_CARRY_GIT_CONFIG = (
+    *_GUARD_CANDIDATE_WORKTREE_GIT_CONFIG,
+    "-c",
+    "diff.ignoreSubmodules=none",
+    "-c",
+    "status.showUntrackedFiles=all",
+    "-c",
+    f"core.attributesFile={os.devnull}",
+    "-c",
+    f"core.hooksPath={os.devnull}",
+)
+_CARRY_REGULAR_MODES = frozenset({"100644", "100755"})
+
+
+def _carry_git(repo_path: Path, *arguments: str) -> bytes:
+    with _rulespec_migration_clean_ambient_git():
+        return _rulespec_migration_git_bytes(repo_path, *_CARRY_GIT_CONFIG, *arguments)
+
+
+def _carry_protected_blob(repo_path: Path, commit: str, path: str) -> bytes | None:
+    """Bytes of one regular file at a commit, from the tree object; None if absent."""
+
+    listing = _carry_git(repo_path, "ls-tree", "-z", "--full-tree", commit, "--", path)
+    entries = [entry for entry in listing.split(b"\0") if entry]
+    if not entries:
+        return None
+    if len(entries) != 1:
+        raise ValueError(f"ambiguous protected file {path}")
+    metadata, name = entries[0].split(b"\t", 1)
+    mode, kind, oid = metadata.decode("ascii").split(" ")
+    if (
+        name.decode("utf-8") != path
+        or kind != "blob"
+        or mode not in _CARRY_REGULAR_MODES
+    ):
+        raise ValueError(f"protected file {path} is not a regular blob")
+    return _carry_git(repo_path, "cat-file", "blob", oid)
+
+
+def _carry_change_paths(repo_path: Path, base: str, head: str) -> list[str]:
+    """Paths changed from base to head, compared as tree objects.
+
+    Independent of Git configuration and attributes: submodules are never
+    ignored, renames are not folded, and the working tree must equal head
+    (tracked and untracked). A gitlink, a symlink, a mode or type change, or
+    a dirty working tree raises.
+    """
+
+    raw = _carry_git(
+        repo_path,
+        "diff-tree",
+        "-r",
+        "-z",
+        "--raw",
+        "--no-renames",
+        "--no-ext-diff",
+        "--ignore-submodules=none",
+        base,
+        head,
+    )
+    fields = raw.split(b"\0")
+    paths: list[str] = []
+    index = 0
+    while index < len(fields) and fields[index]:
+        metadata = fields[index].decode("ascii")
+        path = fields[index + 1].decode("utf-8")
+        index += 2
+        old_mode, new_mode, _old, _new, status = metadata.lstrip(":").split(" ")
+        modes = {old_mode, new_mode} - {"000000"}
+        if status not in {"A", "M", "D"} or not modes <= _CARRY_REGULAR_MODES:
+            raise ValueError(
+                f"unsupported change {status} {old_mode}->{new_mode} {path}"
+            )
+        if old_mode != "000000" and new_mode != "000000" and old_mode != new_mode:
+            raise ValueError(f"mode change {old_mode}->{new_mode} {path}")
+        paths.append(path)
+    status = _carry_git(
+        repo_path,
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--ignore-submodules=none",
+        "--untracked-files=all",
+    )
+    if status.strip(b"\0"):
+        raise ValueError("the working tree differs from the head commit")
+    return sorted(paths)
+
+
 def _open_guard_attestation_carry(
     repo_path: Path, *, corpus_path: Path, base_ref: str, head_ref: str
 ) -> tuple[_attestation_carry.GuardCarry | None, dict[str, object] | None]:
-    """Open the carry when the protected base turns it on; (None, None) when off."""
+    """Open the carry when the protected base turns it on; (None, None) when off.
 
-    if not _attestation_carry.guard_carry_switch_on(
-        _git_show_bytes(repo_path, base_ref, _attestation_carry.GUARD_SWITCH_PATH)
-    ):
-        return None, None
+    The refs are validated first, exactly as the guard validates them; any
+    failure before the switch is known to be on means off, so the guard then
+    runs and reports exactly as without the carry.
+    """
+
     try:
+        repo_path = Path(repo_path).resolve()
         frozen_base, frozen_head = _resolve_guard_git_refs(
             repo_path, base_ref=base_ref, head_ref=head_ref
         )
-        changed = _git_guard_changed_files(
-            repo_path, base_ref=frozen_base, head_ref=frozen_head
+        if frozen_base is None:
+            return None, None
+        raw = _carry_protected_blob(
+            repo_path, frozen_base, _attestation_carry.GUARD_SWITCH_PATH
         )
+    except Exception:
+        return None, None
+    state = _attestation_carry.guard_carry_switch_state(raw)
+    if state == "off":
+        return None, None
+
+    def inactive(reason: str) -> tuple[None, dict[str, object]]:
+        return None, {
+            "switch": _attestation_carry.GUARD_SWITCH_ON,
+            "active": False,
+            "reason": reason,
+        }
+
+    if state != "on":
+        return inactive("the protected base switch is unreadable")
+    try:
+        changed = _carry_change_paths(repo_path, frozen_base, frozen_head)
         local_corpus_release = load_rulespec_local_corpus_release(
-            repo_path, corpus_path
+            repo_path, Path(corpus_path)
         )
-    except (OSError, ValueError, RuntimeError) as exc:
-        return None, {
-            "switch": _attestation_carry.GUARD_SWITCH_ON,
-            "active": False,
-            "reason": f"cannot inspect the change: {exc}",
-        }
-    if frozen_base is None:
-        return None, {
-            "switch": _attestation_carry.GUARD_SWITCH_ON,
-            "active": False,
-            "reason": "no protected base commit",
-        }
-    return _attestation_carry.open_guard_carry(
-        repo_path,
-        base_ref=frozen_base,
-        local_corpus_release=local_corpus_release,
-        changed=changed,
-        git_show=_git_show_bytes,
-    )
+        return _attestation_carry.open_guard_carry(
+            repo_path,
+            base_ref=frozen_base,
+            local_corpus_release=local_corpus_release,
+            changed=changed,
+            git_show=_carry_protected_blob,
+        )
+    except Exception as exc:
+        return inactive(f"cannot inspect the change: {type(exc).__name__}: {exc}")
 
 
 def _guard_generated_change_issues(

@@ -1292,16 +1292,74 @@ _ACTIVE_GUARD_CARRY: ContextVar[GuardCarry | None] = ContextVar(
 )
 
 
+_MAX_SWITCH_BYTES = 64 * 1024
+
+
+def guard_carry_switch_state(raw: bytes | None) -> str:
+    """``on``, ``off`` or ``unreadable`` for workflow-toolchain bytes.
+
+    Never raises. Absent bytes, an absent key or any other value is ``off``.
+    Bytes that name the key but cannot be read (too large, not UTF-8 TOML,
+    too deeply nested) are ``unreadable``: the carry is refused, the guard
+    still runs.
+    """
+
+    if raw is None:
+        return "off"
+    named = GUARD_SWITCH_KEY.encode() in raw
+    if len(raw) > _MAX_SWITCH_BYTES:
+        return "unreadable" if named else "off"
+    try:
+        table = tomllib.loads(raw.decode("utf-8")).get("workflow_toolchain")
+    except Exception:  # RecursionError, decoding and TOML errors
+        return "unreadable" if named else "off"
+    if isinstance(table, dict) and table.get(GUARD_SWITCH_KEY) == GUARD_SWITCH_ON:
+        return "on"
+    return "off"
+
+
 def guard_carry_switch_on(raw: bytes | None) -> bool:
     """Whether workflow-toolchain bytes turn the carry on. Anything else is off."""
 
-    if raw is None:
-        return False
-    try:
-        table = tomllib.loads(raw.decode("utf-8")).get("workflow_toolchain")
-    except (UnicodeError, tomllib.TOMLDecodeError):
-        return False
-    return isinstance(table, dict) and table.get(GUARD_SWITCH_KEY) == GUARD_SWITCH_ON
+    return guard_carry_switch_state(raw) == "on"
+
+
+def _embeds_attestation(value: object, *, top: bool = True) -> bool:
+    """Whether a manifest nests another signed manifest with an attestation."""
+
+    if isinstance(value, Mapping):
+        if not top and "source_attestation" in value:
+            return True
+        return any(
+            _embeds_attestation(item, top=False)
+            for key, item in value.items()
+            if not (top and key == "source_attestation")
+        )
+    if isinstance(value, list):
+        return any(_embeds_attestation(item, top=False) for item in value)
+    return False
+
+
+EMBEDDED_ATTESTATION = "embedded-attestation"
+OTHER_ISSUES = "carried-with-other-issues"
+
+
+def settle_guard_carry_report(report: dict[str, Any], issues: Sequence[object]) -> None:
+    """Keep ``carried`` for manifests the guard passed; move the others.
+
+    A manifest whose identity checks were skipped but which still has another
+    guard issue is listed under ``carried_with_other_issues``, never as carried.
+    """
+
+    texts = [str(issue) for issue in issues]
+    carried, other = [], []
+    for label in report.get("carried", []):
+        if any(text.startswith(label + " ") for text in texts):
+            other.append(label)
+        else:
+            carried.append(label)
+    report["carried"] = carried
+    report["carried_with_other_issues"] = other
 
 
 def _signed_created_at(raw: bytes, public_keys: Any) -> tuple[str, str, datetime]:
@@ -1437,6 +1495,11 @@ def guard_carry_accepts(
     carry = _ACTIVE_GUARD_CARRY.get()
     if carry is None:
         return False
+    if _embeds_attestation(holder):
+        # A retirement or replacement nests a signed manifest whose own
+        # identity checks the guard runs elsewhere; no carry for either.
+        carry.report["refused"][manifest_label] = EMBEDDED_ATTESTATION
+        return False
     try:
         if (
             attestation.get("corpus_release"),
@@ -1489,6 +1552,10 @@ def guard_carry_report_text(report: Mapping[str, Any]) -> str:
             f"not carried: {len(refused)}"
         )
         lines.extend(f"- carried {label}" for label in carried)
+        lines.extend(
+            f"- carried, other issues remain {label}"
+            for label in report.get("carried_with_other_issues", [])
+        )
         lines.extend(
             f"- not carried ({status}) {label}"
             for label, status in sorted(refused.items())

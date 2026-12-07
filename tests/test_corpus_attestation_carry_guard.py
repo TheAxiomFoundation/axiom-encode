@@ -603,10 +603,10 @@ def test_wrapper_with_base_switch_activates_the_carry(world, monkeypatch):
     monkeypatch.setattr(
         cli, "_resolve_guard_git_refs", lambda *_a, **_k: ("base", "HEAD")
     )
-    monkeypatch.setattr(cli, "_git_guard_changed_files", lambda *_a, **_k: [TOOLCHAIN])
+    monkeypatch.setattr(cli, "_carry_change_paths", lambda *_a, **_k: [TOOLCHAIN])
     monkeypatch.setattr(
         cli,
-        "_git_show_bytes",
+        "_carry_protected_blob",
         _git_show({WORKFLOW: SWITCH.encode(), TOOLCHAIN: _toolchain(old)}),
     )
 
@@ -639,11 +639,11 @@ def test_wrapper_reports_an_inactive_carry(world, monkeypatch):
         cli, "_resolve_guard_git_refs", lambda *_a, **_k: ("base", "HEAD")
     )
     monkeypatch.setattr(
-        cli, "_git_guard_changed_files", lambda *_a, **_k: [TOOLCHAIN, "us/x.yaml"]
+        cli, "_carry_change_paths", lambda *_a, **_k: [TOOLCHAIN, "us/x.yaml"]
     )
     monkeypatch.setattr(
         cli,
-        "_git_show_bytes",
+        "_carry_protected_blob",
         _git_show({WORKFLOW: SWITCH.encode(), TOOLCHAIN: _toolchain(old)}),
     )
     seen = []
@@ -728,7 +728,16 @@ class TestGuardEndToEnd:
         )
         return _git(repo, "rev-parse", "HEAD")
 
-    def _build(self, tmp_path: Path, *, switch: bool, new_body: str = "words"):
+    def _build(
+        self,
+        tmp_path: Path,
+        *,
+        switch: bool,
+        new_body: str = "words",
+        workflow_extra: str = "",
+        before_base=None,
+        with_pin=None,
+    ):
         from tests.test_cli import TEST_VALIDATION_WAIVER_TEXT, _signed_manifest_payload
 
         corpus = tmp_path / "axiom-corpus"
@@ -753,7 +762,7 @@ class TestGuardEndToEnd:
         workflow = '[workflow_toolchain]\naxiom_encode_ref = "' + "a" * 40 + '"\n'
         if switch:
             workflow += f'corpus_attestation_carry = "{GUARD_SWITCH_ON}"\n'
-        (repo / WORKFLOW).write_text(workflow)
+        (repo / WORKFLOW).write_text(workflow + workflow_extra)
         unit = resolve_corpus_source_unit(citation, old)
         attestation = dict(unit.source_attestation)
         attestation["generation_input_sha256"] = attestation["resolved_text_sha256"]
@@ -785,11 +794,15 @@ class TestGuardEndToEnd:
             )
             + "\n"
         )
+        if before_base is not None:
+            before_base(repo)
         base = self._commit(repo, "base")
         if new_body != "words":
             _write(corpus, self.SCOPE, [{"citation_path": citation, "body": new_body}])
         new = _release(corpus, "rel-b", [self.SCOPE], NEW)
         (repo / TOOLCHAIN).write_text(toolchain(new))
+        if with_pin is not None:
+            with_pin(repo)
         self._commit(repo, "re-pin")
         return repo, corpus, base
 
@@ -900,3 +913,226 @@ def test_command_prints_the_carry_report_only_when_the_switch_is_on(
         if filled:
             assert "- carried a.json" in out
             assert "- not carried (unit-changed) b.json" in out
+
+
+GITLINK_A = "1" * 40
+GITLINK_B = "2" * 40
+
+
+def _gitlink(sha):
+    def add(repo):
+        (repo / ".gitmodules").write_text(
+            '[submodule "fixture"]\n\tpath = vendor/fixture\n'
+            "\turl = https://example.invalid/fixture.git\n\tignore = all\n"
+        )
+        _git(
+            repo, "update-index", "--add", "--cacheinfo", f"160000,{sha},vendor/fixture"
+        )
+
+    return add
+
+
+class TestReviewR1(TestGuardEndToEnd):
+    """Review of #2452 at 2b4db5259 (P1-1, P1-2, P2-3)."""
+
+    # Do not re-run the inherited end-to-end tests here.
+    test_switch_off_keeps_the_five_identity_issues = None
+    test_switch_on_carries_the_unchanged_manifest = None
+    test_switch_on_refuses_a_changed_unit = None
+    test_change_beyond_the_pin_keeps_today_s_refusal = None
+
+    def _commit(self, repo, message):
+        # ``git add -A`` would stage the gitlink path as a directory; keep the index.
+        _git(repo, "add", "--all", "--", ".", ":(exclude)vendor/fixture")
+        _git(
+            repo,
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@e",
+            "commit",
+            "-q",
+            "-m",
+            message,
+        )
+        return _git(repo, "rev-parse", "HEAD")
+
+    # P1-1 ------------------------------------------------------------------
+
+    def test_p1_1_ignored_submodule_update_beside_the_pin_refuses_the_carry(
+        self, tmp_path
+    ):
+        repo, corpus, base = self._build(
+            tmp_path,
+            switch=True,
+            before_base=_gitlink(GITLINK_A),
+            with_pin=_gitlink(GITLINK_B),
+        )
+        _git(repo, "config", "diff.ignoreSubmodules", "all")
+        # The guard's own changed-file listing does not see the gitlink.
+        assert "vendor/fixture" not in cli._git_changed_files(
+            repo, base_ref=base, head_ref="HEAD"
+        )
+        with pytest.raises(ValueError, match="vendor/fixture"):
+            cli._carry_change_paths(repo, base, _git(repo, "rev-parse", "HEAD"))
+        report: dict = {}
+        issues = self._guard(repo, corpus, base, report)
+        assert report["active"] is False
+        assert "vendor/fixture" in report["reason"]
+        assert len(self._identity(issues)) == 5
+
+    @pytest.mark.parametrize(
+        "change", ["mode", "symlink", "untracked", "dirty", "attributes"]
+    )
+    def test_p1_1_change_proof_is_independent_of_config_and_attributes(
+        self, tmp_path, change
+    ):
+        repo, corpus, base = self._build(tmp_path, switch=True)
+        head = _git(repo, "rev-parse", "HEAD")
+        if change == "mode":
+            (repo / TOOLCHAIN).chmod(0o755)
+            self._commit(repo, "mode")
+        elif change == "symlink":
+            (repo / "link").symlink_to(TOOLCHAIN)
+            self._commit(repo, "link")
+        elif change == "untracked":
+            (repo / "stray.yaml").write_text("x: 1\n")
+        elif change == "dirty":
+            (repo / "known-validation-gaps.yaml").write_text("changed: 1\n")
+        else:
+            (repo / ".gitattributes").write_text("* -diff\n")
+            self._commit(repo, "attributes")
+        head = _git(repo, "rev-parse", "HEAD")
+        try:
+            paths = cli._carry_change_paths(repo, base, head)
+        except ValueError:
+            return
+        assert not set(paths) <= {TOOLCHAIN, WORKFLOW}, paths
+
+    def test_p1_1_switch_is_read_from_the_tree_object_only(self, tmp_path):
+        repo, _corpus, base = self._build(tmp_path, switch=True)
+        _git(repo, "config", "core.attributesFile", str(tmp_path / "attrs"))
+        (tmp_path / "attrs").write_text("*.toml filter=evil\n")
+        _git(repo, "config", "filter.evil.smudge", "false")
+        raw = cli._carry_protected_blob(repo, base, WORKFLOW)
+        assert _attestation_switch(raw) == "on"
+        assert cli._carry_protected_blob(repo, base, "absent.toml") is None
+
+    # P1-2 ------------------------------------------------------------------
+
+    @staticmethod
+    def _outcome(function, *args, **kwargs):
+        try:
+            return ("result", function(*args, **kwargs))
+        except BaseException as exc:  # noqa: BLE001 - compared, not swallowed
+            return ("raised", type(exc).__name__, str(exc))
+
+    @pytest.mark.parametrize(
+        ("base_ref", "head_ref", "extra"),
+        [
+            ("bad\x00ref", "HEAD", {}),
+            ("-x", "HEAD", {}),
+            ("", "HEAD", {}),
+            ("no-such-ref", "HEAD", {}),
+            (None, "bad\x00ref", {}),
+            ("BASE", "no-such-ref", {}),
+            ("BASE", "HEAD", {"retrospective": True}),
+            ("BASE", "HEAD", {"producer_guidance_records": []}),
+            ("BASE", "HEAD", {"all_files": True}),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "workflow_extra",
+        [
+            "",
+            "unused = " + "[" * 1000 + "]" * 1000 + "\n",
+            "unused = 'x'\n" + "# padding\n" * 7000,
+        ],
+    )
+    def test_p1_2_switch_absent_is_identical_to_main(
+        self, tmp_path, base_ref, head_ref, extra, workflow_extra
+    ):
+        repo, corpus, base = self._build(
+            tmp_path, switch=False, workflow_extra=workflow_extra
+        )
+        base_ref = base if base_ref == "BASE" else base_ref
+        kwargs = {
+            "corpus_path": corpus,
+            "base_ref": base_ref,
+            "head_ref": head_ref,
+            **extra,
+        }
+        report: dict = {}
+        wrapped = self._outcome(
+            cli.guard_generated_change_issues,
+            repo,
+            attestation_carry_report=report,
+            **kwargs,
+        )
+        unwrapped = self._outcome(cli._guard_generated_change_issues, repo, **kwargs)
+        assert wrapped == unwrapped
+        assert report == {}
+
+    def test_p1_2_unreadable_switch_refuses_the_carry_not_the_guard(self, tmp_path):
+        nested = "[" * 1000 + "]" * 1000
+        repo, corpus, base = self._build(
+            tmp_path,
+            switch=False,
+            workflow_extra=f'corpus_attestation_carry = "{GUARD_SWITCH_ON}"\n'
+            f"unused = {nested}\n",
+        )
+        report: dict = {}
+        issues = self._guard(repo, corpus, base, report)
+        assert report["active"] is False
+        assert "unreadable" in report["reason"]
+        assert issues == cli._guard_generated_change_issues(
+            repo, corpus_path=corpus, base_ref=base, all_files=True
+        )
+
+    # P2-3 ------------------------------------------------------------------
+
+    def test_p2_3_manifest_that_nests_an_attestation_is_never_carried(self, world):
+        *_rest, holder = world
+        carry, report = _open(world)
+        nested = {
+            **holder,
+            "retired_manifest": {
+                "source_attestation": holder["source_attestation"],
+                "applied_files": holder["applied_files"],
+            },
+        }
+        assert _accepts(carry, nested, "r.json") is False
+        assert report["refused"]["r.json"] == carry_module.EMBEDDED_ATTESTATION
+        assert "r.json" not in report["carried"]
+
+    def test_p2_3_carried_manifest_with_another_issue_is_not_listed_as_carried(self):
+        report = {"carried": ["a.json", "b.json"], "refused": {}}
+        carry_module.settle_guard_carry_report(
+            report, ["a.json validation_waiver_set_sha256 does not match", "ab.json x"]
+        )
+        assert report["carried"] == ["b.json"]
+        assert report["carried_with_other_issues"] == ["a.json"]
+
+
+def _attestation_switch(raw):
+    return carry_module.guard_carry_switch_state(raw)
+
+
+@pytest.mark.parametrize(
+    ("raw", "state"),
+    [
+        (None, "off"),
+        (b"unused = " + b"[" * 1000 + b"]" * 1000, "off"),
+        (b"[workflow_toolchain]\nunused = 'x'\n" + b"#" * 70000, "off"),
+        (b"\xff corpus_attestation_carry", "unreadable"),
+        (b"corpus_attestation_carry = " + b"[" * 1000 + b"]" * 1000, "unreadable"),
+        (
+            b"[workflow_toolchain]\ncorpus_attestation_carry = 'verified-carry'\n"
+            + b"#" * 70000,
+            "unreadable",
+        ),
+        (SWITCH.encode(), "on"),
+    ],
+)
+def test_p1_2_switch_state_never_raises(raw, state):
+    assert carry_module.guard_carry_switch_state(raw) == state
