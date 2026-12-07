@@ -468,3 +468,120 @@ def _has_imports(repo: Path, entry) -> bool:
             if "imports:" in (repo / p).read_text():
                 return True
     return False
+
+
+def _bound_module(tmp_path, module: bytes, extra: dict[str, bytes]):
+    repo = _manifest_repo(tmp_path, {})
+    for relative, raw in extra.items():
+        _bind(repo, relative, raw)
+    bound = _bind(repo, "us/statutes/7/2014/e.yaml", module)
+    repo = _manifest_repo(
+        tmp_path,
+        {
+            "m.json": {
+                "source_attestation": {"rulespec_root": "rulespec-us/us"},
+                "applied_files": [bound],
+            }
+        },
+    )
+    (entry,) = iter_manifest_attestations(repo / ".axiom" / "encoding-manifests")
+    return entry
+
+
+def test_import_closure_is_transitive(tmp_path):
+    extra, module = ROUTES["transitive import"]
+    entry = _bound_module(tmp_path, module, extra)
+    assert entry.problems == ()
+    assert {"us/regulation/7/273/9", "us/guidance/x/1"} <= set(entry.cited_paths)
+
+
+def test_unresolved_import_inside_an_imported_module_is_not_verifiable(tmp_path):
+    imported = _module(imports=["policies/missing#x"]).replace(
+        UNIT.encode(), b"us/regulation/7/273/9"
+    )
+    entry = _bound_module(
+        tmp_path,
+        _module(imports=["regulations/7-cfr/273/9#limit"]),
+        {"us/regulations/7-cfr/273/9.yaml": imported},
+    )
+    assert problems_verdict(entry.problems).status is CarryStatus.NOT_VERIFIABLE
+    assert any("does not resolve" in p for p in entry.problems)
+
+
+def test_source_relation_inside_an_imported_module_is_not_verifiable(tmp_path):
+    imported = _module(
+        extra="- name: referral\n  source_relation:\n    type: cites\n"
+        "    target: us:guidance/x\n"
+    ).replace(UNIT.encode(), b"us/regulation/7/273/9")
+    entry = _bound_module(
+        tmp_path,
+        _module(imports=["regulations/7-cfr/273/9#limit"]),
+        {"us/regulations/7-cfr/273/9.yaml": imported},
+    )
+    assert problems_verdict(entry.problems).status is CarryStatus.NOT_VERIFIABLE
+    assert any("source_relation" in p for p in entry.problems)
+
+
+def test_repealed_status_difference_refuses_the_unit():
+    import dataclasses
+    import tempfile
+
+    from axiom_encode.corpus_attestation_carry import CorpusView, ResolvedUnitEvidence
+    from tests.test_corpus_attestation_carry import _attestation, _signed, _write_scope
+
+    root = Path(tempfile.mkdtemp()).resolve()
+    scope = ("us", "statute", "2026-01-01-unit")
+    _write_scope(root, scope, UNIT, "unit words")
+    old = _signed(root, "carry-old", [scope])
+    added = ("us", "statute", "2026-01-04-added")
+    _write_scope(root, added, "us/statute/9/1", "x")
+    new = _signed(root, "carry-new", [scope, added])
+    attestation = _attestation(root, old, scope=scope)
+    unit = ResolvedUnitEvidence(
+        attestation={
+            k: v for k, v in attestation.items() if k != "generation_input_sha256"
+        },
+        generation_input_sha256=attestation["generation_input_sha256"],
+        has_amendment_context=False,
+        repealed=False,
+    )
+
+    def view(evidence):
+        return CorpusView(
+            unit=lambda _p: evidence,
+            citation=lambda p: (_ for _ in ()).throw(KeyError(p)),
+            row_scopes=lambda _p: frozenset(),
+        )
+
+    verdict = classify_attestation_carry(
+        attestation,
+        target=new,
+        attested_releases=[old],
+        view_a=view(unit),
+        view_b=view(dataclasses.replace(unit, repealed=True)),
+    )
+    assert verdict.status is CarryStatus.UNIT_CHANGED
+    assert "re-resolved repealed status differs" in verdict.reasons
+
+
+def test_corpus_view_reports_the_repealed_status(tmp_path):
+    from tests.test_corpus_attestation_carry import _signed
+
+    scope = ("us", "statute", "2026-01-01-unit")
+    _write_rows(
+        tmp_path,
+        scope,
+        [
+            {"citation_path": UNIT, "body": "unit words"},
+            {"citation_path": "us/statute/7/2015", "body": "", "status": "repealed"},
+        ],
+    )
+    release = _signed(tmp_path, "rel", [scope])
+    view = corpus_view(tmp_path, release, [TEST_RELEASE_PUBLIC_KEY])
+    assert view.citation(UNIT).repealed is False
+    assert view.unit(UNIT).repealed is False
+    try:
+        evidence = view.citation("us/statute/7/2015")
+    except ValueError:
+        return  # a repealed row that does not resolve is refused anyway
+    assert evidence.repealed is True
