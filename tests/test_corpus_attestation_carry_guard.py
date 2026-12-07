@@ -1136,3 +1136,44 @@ def _attestation_switch(raw):
 )
 def test_p1_2_switch_state_never_raises(raw, state):
     assert carry_module.guard_carry_switch_state(raw) == state
+
+
+def test_p2_3_wrapper_moves_a_carried_manifest_with_another_issue(world, monkeypatch):
+    corpus, old, new, repo, holder = world
+    monkeypatch.setattr(cli, "load_rulespec_local_corpus_release", lambda *_a: new)
+    monkeypatch.setattr(
+        cli, "_resolve_guard_git_refs", lambda *_a, **_k: ("base", "HEAD")
+    )
+    monkeypatch.setattr(cli, "_carry_change_paths", lambda *_a, **_k: [TOOLCHAIN])
+    monkeypatch.setattr(
+        cli,
+        "_carry_protected_blob",
+        _git_show({WORKFLOW: SWITCH.encode(), TOOLCHAIN: _toolchain(old)}),
+    )
+
+    def inner(repo_path, **kwargs):
+        for label in ("us/a.json", "us/b.json"):
+            assert guard_carry_accepts(
+                holder["source_attestation"], holder, manifest_label=label
+            )
+        return ["us/a.json validation_waiver_set_sha256 does not match"]
+
+    monkeypatch.setattr(cli, "_guard_generated_change_issues", inner)
+    report: dict = {}
+    cli.guard_generated_change_issues(
+        repo, corpus_path=corpus, base_ref="base", attestation_carry_report=report
+    )
+    assert report["carried"] == ["us/b.json"]
+    assert report["carried_with_other_issues"] == ["us/a.json"]
+
+
+def test_p1_1_switch_file_that_is_not_a_regular_blob_is_refused(tmp_path):
+    repo = tmp_path / "rulespec-us"
+    (repo / ".axiom").mkdir(parents=True)
+    _git(repo, "init", "-q")
+    (repo / ".axiom" / "target.toml").write_text(SWITCH)
+    (repo / WORKFLOW).symlink_to("target.toml")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q", "-m", "b")
+    with pytest.raises(ValueError, match="not a regular blob"):
+        cli._carry_protected_blob(repo, "HEAD", WORKFLOW)
