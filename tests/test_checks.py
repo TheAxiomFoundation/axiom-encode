@@ -54,8 +54,9 @@ WORKFLOW = REPO / ".github" / "workflows" / "targeted-signed-reencode.yml"
 #: number when you convert sites to declared checks; never raise it. A new
 #: validator issue is a ``ValidationIssue`` from a ``declare_check`` check.
 #: (680 = 648 at this check's start plus 32 sites #1835, #1989 and #1969 added
-#: to main before it merged.)
-UNTYPED_ISSUE_APPEND_BASELINE = 678
+#: to main before it merged; 675 after the three convention nonnegative-floor
+#: findings became declared checks.)
+UNTYPED_ISSUE_APPEND_BASELINE = 675
 
 #: ``echo ... >&2`` + ``exit 1`` refusals in the targeted re-encode workflow
 #: that record no infra issue (the hardened steps after the signing supervisor
@@ -72,6 +73,7 @@ TYPED_ISSUE_FACTORIES = frozenset(
         "_rules_engine_compile_crashed_issue",
         "_out_of_scope_issue",
         "_source_binding_issue",
+        "_nonnegative_floor_issue",
     }
 )
 
