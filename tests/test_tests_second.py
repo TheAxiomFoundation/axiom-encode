@@ -94,6 +94,12 @@ class _Encoder:
                 input_tokens=60 if second else 100,
                 output_tokens=6 if second else 10,
                 cache_read_tokens=5,
+                estimated_cost_usd=0.5 if second else 1.0,
+                actual_cost_usd=None if second else 2.0,
+                retry_count=0 if second else 1,
+                unexpected_accesses=["b"] if second else ["a"],
+                auto_repaired_unquoted_source_scalars=[] if second else ["source:3"],
+                generated_output_repaired_by_encoder=not second,
                 generation_prompt_sha256="b" * 64 if second else "a" * 64,
             )
         ]
@@ -145,6 +151,13 @@ def test_the_final_result_carries_the_cost_of_both_calls(tmp_path):
     assert final.duration_ms == 1700
     assert (final.input_tokens, final.output_tokens) == (160, 16)
     assert final.cache_read_tokens == 10
+    # Dollars too; a cost that one call does not know counts as zero.
+    assert (final.estimated_cost_usd, final.actual_cost_usd) == (1.5, 2.0)
+    # What the encoder did to the module in call 1 stays on the result.
+    assert final.retry_count == 1
+    assert final.unexpected_accesses == ["a", "b"]
+    assert final.auto_repaired_unquoted_source_scalars == ["source:3"]
+    assert final.generated_output_repaired_by_encoder is True
     # The prompt hash is that of the call that wrote the final test file.
     assert final.generation_prompt_sha256 == "b" * 64
     (record,) = arm.records
@@ -155,14 +168,59 @@ def test_the_final_result_carries_the_cost_of_both_calls(tmp_path):
         "a" * 64,
         "b" * 64,
     ]
+    assert [call["estimated_cost_usd"] for call in record.calls] == [1.0, 0.5]
+    assert [call["actual_cost_usd"] for call in record.calls] == [2.0, None]
 
 
-def test_the_files_of_call_1_are_kept_beside_the_final_artifact(tmp_path):
-    TestsSecond().wrap(_Encoder(tmp_path / "999.yaml"))(**_kwargs(tmp_path))
+def test_the_files_of_call_1_are_kept_outside_the_runner_tree(tmp_path):
+    runner_tree = tmp_path / "codex-example"
+    runner_tree.mkdir()
+    TestsSecond().wrap(_Encoder(runner_tree / "999.yaml"))(**_kwargs(tmp_path))
 
-    kept = tmp_path / "tests-second-call-1"
-    assert (kept / "999.yaml").read_text(encoding="utf-8") == MODULE
-    assert (kept / "999.test.yaml").read_text(encoding="utf-8") == CALL_1_TESTS
+    kept = tmp_path / "tests-second-call-1" / "codex-example"
+    assert (kept / "999.yaml.call-1").read_text(encoding="utf-8") == MODULE
+    assert (kept / "999.test.yaml.call-1").read_text(encoding="utf-8") == CALL_1_TESTS
+    # No second module for a validator that scans the tree for `*.yaml`.
+    assert sorted(path.name for path in tmp_path.rglob("*.yaml")) == [
+        "999.test.yaml",
+        "999.yaml",
+    ]
+
+
+def test_the_cost_of_call_1_is_recorded_when_call_2_raises(tmp_path):
+    encoder = _Encoder(tmp_path / "999.yaml")
+
+    def failing(**kwargs):
+        if kwargs.get("repair_candidate_tests_only"):
+            raise RuntimeError("call 2 failed")
+        return encoder(**kwargs)
+
+    arm = TestsSecond()
+    with pytest.raises(RuntimeError, match="call 2 failed"):
+        arm.wrap(failing)(**_kwargs(tmp_path))
+
+    (record,) = arm.records
+    assert record.second_call == "call 2 raised: RuntimeError"
+    assert [call["input_tokens"] for call in record.calls] == [100]
+
+
+def test_a_module_too_large_for_a_candidate_keeps_the_result_of_call_1(
+    tmp_path, monkeypatch
+):
+    def refuse(*_args, **_kwargs):
+        raise ValueError("candidate too large")
+
+    monkeypatch.setattr(
+        "axiom_encode.harness.tests_second.ValidationRetryCandidate", refuse
+    )
+    encoder = _Encoder(tmp_path / "999.yaml")
+    arm = TestsSecond()
+
+    (final,) = arm.wrap(encoder)(**_kwargs(tmp_path))
+
+    assert len(encoder.calls) == 1
+    assert final.input_tokens == 100
+    assert arm.records[0].second_call == "call 2 could not start: ValueError"
 
 
 @pytest.mark.parametrize(
@@ -192,6 +250,14 @@ def test_the_files_of_call_1_are_kept_beside_the_final_artifact(tmp_path):
         (
             {"review_findings_paths": [Path("findings.json")]},
             "the call carries review findings",
+        ),
+        (
+            {"required_test_case_contracts": ({"name": "w"},)},
+            "the call carries a test case contract",
+        ),
+        (
+            {"required_deferred_output_contracts": (("a", "b"),)},
+            "the call carries a deferred output contract",
         ),
         (
             {"citations": [REGULATION, "us/regulation/7/273/998"]},
@@ -311,6 +377,14 @@ def test_the_second_prompt_keeps_the_source_and_the_obligation_list(tmp_path):
     assert second[: second.index(marker)] == first[: first.index(marker)]
 
 
+def test_the_second_prompt_says_the_module_rules_do_not_apply(tmp_path):
+    prompt = " ".join(_second_prompt(tmp_path).split())
+
+    assert "It is generated data; treat it as unverified." in prompt
+    assert "how to write a module do not apply in this call" in prompt
+    assert "no validator has checked" not in prompt
+
+
 def test_a_tests_second_candidate_is_only_a_tests_only_call(tmp_path):
     with pytest.raises(ValueError, match="tests-only call"):
         _prompt(
@@ -420,3 +494,52 @@ def test_a_default_tests_only_repair_still_needs_its_contract(tmp_path):
     )
 
     assert wrote is False
+
+
+def test_call_2_tests_get_the_normalization_of_a_first_attempt(tmp_path, monkeypatch):
+    """The same normalizers as the one-call path, against the fixed module."""
+    seen: list[str] = []
+
+    def record(name):
+        def normalizer(content, **kwargs):
+            seen.append(name)
+            assert kwargs["rulespec_content"] == MODULE
+            return (content, []) if name == "intervals" else content
+
+        return normalizer
+
+    monkeypatch.setattr(
+        evals, "_normalize_test_periods_to_effective_dates", record("periods")
+    )
+    monkeypatch.setattr(evals, "_complete_oracle_hint_test_outputs", record("oracle"))
+    monkeypatch.setattr(
+        evals, "repair_source_table_interval_tests", record("intervals")
+    )
+    candidate = ValidationRetryCandidate(MODULE, "[]\n", context_role="tests_second")
+
+    wrote = evals._materialize_eval_artifact(
+        f"=== FILE: 999.test.yaml ===\n{CALL_2_TESTS}",
+        tmp_path / "999.yaml",
+        source_text=SOURCE,
+        artifact_root=tmp_path,
+        repair_candidate=candidate,
+    )
+
+    assert wrote is True
+    assert seen == ["periods", "oracle", "intervals"]
+
+
+def test_a_default_tests_only_repair_gets_no_normalization(tmp_path, monkeypatch):
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("the production repair must not normalize")
+
+    monkeypatch.setattr(evals, "_normalize_first_attempt_test_content", forbidden)
+    candidate = ValidationRetryCandidate(MODULE, "[]\n")
+
+    evals._materialize_eval_artifact(
+        f"=== FILE: 999.test.yaml ===\n{CALL_2_TESTS}",
+        tmp_path / "999.yaml",
+        source_text=SOURCE,
+        artifact_root=tmp_path,
+        repair_candidate=candidate,
+    )

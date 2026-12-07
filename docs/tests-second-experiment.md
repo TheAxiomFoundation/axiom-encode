@@ -29,10 +29,25 @@ arm.records  # one record per unit: both calls' tokens and wall time
 ```
 
 The wrapped function returns one result for the final artifact: the module
-of call 1 with the tests of call 2. Its token counts and its duration are
-the sums of both calls. `records` holds the two calls apart, with the
-prompt hash of each. The module and tests of call 1 are copied to
-`tests-second-call-1/` beside the final files before call 2 writes.
+of call 1 with the tests of call 2. Its token counts, its dollar costs and
+its duration are the sums of both calls. `records` holds the two calls
+apart, with the prompt hash, the trace hash and the output hash of each.
+
+Before call 2 writes, the module, the tests, the trace and the context
+manifest of call 1 are copied to
+`<output root>/tests-second-call-1/<runner>/`, each under its name plus
+`.call-1`. The copies are outside the tree of the runner and are not
+`.yaml` files, so no validator reads them as a second module.
+
+Conditions for a run:
+
+- **Escalation off** (`--no-escalation`). With escalation on, the encode
+  command retries a failed attempt with a candidate and feedback. The
+  helper passes such a retry through with no second call, but the retry
+  rewrites the module and the tests, so the final artifact is no longer
+  "module of call 1, tests of call 2".
+- **No `--apply`.** The helper is for verification-only runs.
+- One citation and one runner for each call, as the encode command gives.
 
 ## One attempt, two calls
 
@@ -40,9 +55,17 @@ prompt hash of each. The module and tests of call 1 are copied to
   It never sees a finding of a validator, so the pair is one generation
   attempt, not a repair loop.
 - A call that already is a retry or a repair gets no second call: one that
-  carries a candidate, validation feedback, review findings, producer
-  guidance or a legacy replacement, or sets a repair flag. The record says
-  why.
+  carries a candidate, validation feedback, a review contract (required
+  test cases or deferred outputs), review findings, producer guidance or a
+  legacy replacement, or sets a repair flag. The record says why.
+- "Two calls" is the normal case, not a maximum. When an answer holds no
+  usable artifact, the harness sends its existing re-prompt one time, for
+  call 1 and for call 2 alike. That re-prompt asks for the file again and
+  holds no validator finding. A call 2 answer that holds a module, prose,
+  or YAML without the file marker causes it.
+- If call 2 fails after that re-prompt too, the unit fails: the result has
+  no output file and the harness removes the final module and tests. Only
+  the copy of call 1 remains.
 - Call 2 cannot change the module. An answer that holds a module file is
   refused, as in the production tests-only repair.
 - If call 1 writes no module, there is no call 2.
@@ -53,7 +76,7 @@ prompt hash of each. The module and tests of call 1 are copied to
 |---|---|
 | `ValidationRetryCandidate.context_role` | New value `tests_second`. The default stays `rejected`. |
 | Prompt of a tests-only call with that role | A neutral frame ("Module to test") in place of the repair frame; no earlier tests; no "preserve every case" rule. |
-| `_materialize_tests_only_repair_artifact` | With that role, and only when the candidate's test list is empty, the returned test file is taken whole. |
+| `_materialize_tests_only_repair_artifact` | With that role, and only when the candidate's test list is empty, the returned test file is taken whole, after the test normalization of an ordinary first attempt (`_normalize_first_attempt_test_content`: periods, oracle-hint outputs, table intervals, indexed-parameter outputs), against the fixed module. |
 
 Every prompt and every path without the role is unchanged: the first
 prompt, the retry prompt and the production tests-only repair, whose
@@ -64,9 +87,15 @@ contract-bound preservation rule still applies.
 - The source text, its checklists and the stable prefix of the prompt are
   the same in both calls. Call 2 has no coverage index and no two-file
   bundle.
-- In a tests-only call the harness runs no artifact repair after
-  generation. A one-call encode does. So the tests of call 2 are scored as
-  the model wrote them.
+- The test file of call 2 gets the same normalization before it is
+  written as the test file of a one-call encode. One difference stays: in
+  a tests-only call the harness runs no artifact repair **after
+  validation** (`allow_artifact_repairs` is off, because such a repair
+  can change the module). A one-call encode can get those repairs. State
+  this difference with the result.
+- The result of the unit carries the trace, the context manifest and the
+  prompt hash of call 2, and the output hash of the module that call 1
+  wrote. The record of call 1 has its own hashes.
 - Cost: two model calls for each unit. Compare cost per gate-pass unit,
   not only the pass rate.
 - Call 2 cannot fix a defect of the module. The expected gain is on the
