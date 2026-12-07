@@ -26,6 +26,14 @@ from types import MappingProxyType
 from typing import AbstractSet, Any, Literal, TypeVar
 
 from axiom_encode.bare_structure import bare_outline, slice_bare_path
+from axiom_encode.cfr_block_outline import (
+    CfrBlockSliceRefusal,
+    CfrNoBlockReading,
+    cfr_block_outline,
+    cfr_section_note_start,
+    check_old_walk_slice,
+    slice_cfr_block_path,
+)
 from axiom_encode.corpus_materialize import (
     CorpusMaterializationError,
     corpus_uses_lock_files,
@@ -2445,6 +2453,42 @@ def _slice_parent_body(text: str, *, requested_path: str, resolved_path: str) ->
             raise CorpusSourceSliceError(
                 f"Cannot establish legal hierarchy depth for parent {resolved_path!r}"
             )
+        old_walk_section_body: str | None = None
+        if not ancestor_fragments and resolved_parts[1] == "regulation":
+            try:
+                block_outline = cfr_block_outline(text)
+            except CfrNoBlockReading as exc:
+                if _sha256_text(text) not in _OLD_WALK_CONFIRMED_CFR_SECTION_SHA256:
+                    raise CorpusSourceSliceError(
+                        f"Could not isolate {requested_path!r} from active "
+                        f"parent {resolved_path!r}; {exc}"
+                    ) from exc
+                block_outline = None
+                old_walk_section_body = text
+            except CfrBlockSliceRefusal as exc:
+                raise CorpusSourceSliceError(
+                    f"Could not isolate {requested_path!r} from active "
+                    f"parent {resolved_path!r}; {exc}"
+                ) from exc
+            if block_outline is None:
+                # The older walk runs only on the bodies listed below, never
+                # sees the trailing section notes, and its span must pass the
+                # block rules (check_old_walk_slice) before it is returned.
+                note_start = cfr_section_note_start(text)
+                if note_start is not None:
+                    text = text[:note_start]
+            else:
+                # A section body in the eCFR block layout has a complete
+                # reading; its verdict is final, never a fallback guess.
+                try:
+                    return slice_cfr_block_path(
+                        text, hierarchical_fragments, outline=block_outline
+                    )
+                except CfrBlockSliceRefusal as exc:
+                    raise CorpusSourceSliceError(
+                        f"Could not isolate {requested_path!r} from active "
+                        f"parent {resolved_path!r}; {exc}"
+                    ) from exc
         parser_ancestor_options = _legal_ancestor_parse_options(
             text,
             ancestor_fragments,
@@ -2484,14 +2528,17 @@ def _slice_parent_body(text: str, *, requested_path: str, resolved_path: str) ->
                     f"Ambiguous retained parent-marker representation for "
                     f"{requested_path!r}"
                 )
+            if old_walk_section_body is not None:
+                try:
+                    check_old_walk_slice(old_walk_section_body, successful_slice)
+                except CfrBlockSliceRefusal as exc:
+                    raise CorpusSourceSliceError(
+                        f"Could not isolate {requested_path!r} from active "
+                        f"parent {resolved_path!r}; {exc}"
+                    ) from exc
             return successful_slice
         if errors:
             raise errors[0]
-        pinned_slice = _pinned_cfr_273_11_c_slice(
-            text, requested_path=requested_path, resolved_path=resolved_path
-        )
-        if pinned_slice is not None:
-            return pinned_slice
         missing = "/".join(fragments)
         raise CorpusSourceSliceError(
             f"Could not isolate {requested_path!r} from active parent "
@@ -2518,44 +2565,15 @@ def _slice_parent_body(text: str, *, requested_path: str, resolved_path: str) ->
     return sliced.strip()
 
 
-_PINNED_CFR_273_11_PARENT_SHA256 = (
-    "6808e0468eac7a775882c2abf9218c810347ba9edcddaa5c0c58dc694fe3dbce"
+# eCFR section bodies in the block layout that have no complete block reading
+# (printed defects beyond what the block walk admits) but on which every slice
+# of the older walk was checked against the publisher-confirmed eCFR paragraph
+# spans: 7 CFR 273.8 in release us-rulespec-2026-10-29-ecfr-section-text (46
+# of its 98 eCFR paragraph ids slice and equal the publisher span; 52 refuse).
+# Any other such body refuses instead of falling back to the older walk.
+_OLD_WALK_CONFIRMED_CFR_SECTION_SHA256 = frozenset(
+    {"c56b9dc05eb4a908259ef34f52313a71690d76e9b822519ef8e55beae9252c3e"}
 )
-
-
-def _pinned_cfr_273_11_c_slice(
-    text: str, *, requested_path: str, resolved_path: str
-) -> str | None:
-    """Recover one independently checked parent span without generalizing ambiguity."""
-
-    if (
-        requested_path != "us/regulation/7/273/11/c"
-        or resolved_path != "us/regulation/7/273/11"
-        or hashlib.sha256(text.encode("utf-8")).hexdigest()
-        != _PINNED_CFR_273_11_PARENT_SHA256
-    ):
-        return None
-    c_heading = re.compile(
-        r"(?m)^\(c\) Treatment of income and resources of certain "
-        r"nonhousehold members\."
-    )
-    d_heading = re.compile(
-        r"(?m)^\(d\) Treatment of income and resources of other "
-        r"nonhousehold members\."
-    )
-    c_matches = tuple(c_heading.finditer(text))
-    d_matches = tuple(d_heading.finditer(text))
-    if len(c_matches) != 1 or len(d_matches) != 1:
-        raise CorpusSourceSliceError(
-            "Pinned 7 CFR 273.11(c) source has ambiguous structural boundaries"
-        )
-    start = c_matches[0].start()
-    end = d_matches[0].start()
-    if not 0 < start < end < len(text):
-        raise CorpusSourceSliceError(
-            "Pinned 7 CFR 273.11(c) source has invalid structural order"
-        )
-    return text[start:end].strip()
 
 
 def _us_legal_hierarchy_fragments(

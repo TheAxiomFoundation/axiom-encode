@@ -3,7 +3,10 @@
 Subcommands hosted here are dispatched directly from
 :mod:`axiom_encode.entrypoint` before :mod:`axiom_encode.cli` is imported,
 narrowing the code executed by signing-lane commands as the signing boundary
-is factored out of ``cli.py``.
+is factored out of ``cli.py``. Note: ``stage-signed-backfill`` avoids
+importing ``cli.py`` for standard staging; legacy-replacement staging paths in
+``prepare_signed_backfill.py`` still lazily import legacy helpers from
+``cli.py`` until PR 2 extracts those shared helpers.
 """
 
 from __future__ import annotations
@@ -114,11 +117,24 @@ def register_engine_bind_parser(subparsers: argparse._SubParsersAction) -> None:
     configure_engine_bind_parser(parser)
 
 
-def cmd_engine_bind(args: argparse.Namespace) -> None:
+def cmd_engine_bind(
+    args: argparse.Namespace,
+    *,
+    resolve_directory: Callable[..., Path] | None = None,
+    resolve_binary: Callable[..., Path] | None = None,
+) -> None:
     """Bind an engine binary to a declared pin and write its binding receipt."""
 
+    dir_resolver = (
+        resolve_explicit_existing_directory
+        if resolve_directory is None
+        else resolve_directory
+    )
+    binary_resolver = (
+        resolve_pinned_engine_binary if resolve_binary is None else resolve_binary
+    )
     try:
-        engine_root = resolve_explicit_existing_directory(
+        engine_root = dir_resolver(
             args.axiom_rules_path,
             label="Axiom rules engine",
         )
@@ -128,7 +144,7 @@ def cmd_engine_bind(args: argparse.Namespace) -> None:
                 source=Path("<cli>"),
             )
         else:
-            policy_repo = resolve_explicit_existing_directory(
+            policy_repo = dir_resolver(
                 args.policy_repo,
                 label="RuleSpec checkout",
             )
@@ -138,7 +154,7 @@ def cmd_engine_bind(args: argparse.Namespace) -> None:
                     f"No [toolchain].{ENGINE_PIN_FIELD} engine pin is declared "
                     f"at or above: {policy_repo}"
                 )
-        binary = resolve_pinned_engine_binary(
+        binary = binary_resolver(
             engine_root,
             pin,
             allow_build=not args.no_build,
@@ -162,13 +178,7 @@ def cmd_engine_bind(args: argparse.Namespace) -> None:
 def run_engine_bind(argv: Sequence[str]) -> int | None:
     """Standalone entrypoint for ``axiom-encode engine-bind``."""
 
-    parser = argparse.ArgumentParser(
-        prog="axiom-encode engine-bind",
-        description=(
-            "Verify (and build on demand) an axiom-rules-engine binary "
-            "against a declared engine pin, writing a binding receipt"
-        ),
-    )
+    parser = argparse.ArgumentParser(prog="axiom-encode engine-bind")
     configure_engine_bind_parser(parser)
     args = parser.parse_args(list(argv))
     cmd_engine_bind(args)
@@ -224,13 +234,7 @@ def cmd_stage_signed_backfill(
 def run_stage_signed_backfill(argv: Sequence[str]) -> int:
     """Standalone entrypoint for ``axiom-encode stage-signed-backfill``."""
 
-    parser = argparse.ArgumentParser(
-        prog="axiom-encode stage-signed-backfill",
-        description=(
-            "Reverify and stage exactly the signed RuleSpec publication set "
-            "under a protected signing broker"
-        ),
-    )
+    parser = argparse.ArgumentParser(prog="axiom-encode stage-signed-backfill")
     configure_stage_signed_backfill_parser(parser)
     args = parser.parse_args(list(argv))
     cmd_stage_signed_backfill(args)
@@ -295,13 +299,7 @@ def cmd_admission_registry(args: argparse.Namespace) -> int:
 def run_admission_registry(argv: Sequence[str]) -> int:
     """Standalone entrypoint for ``axiom-encode admission-registry``."""
 
-    parser = argparse.ArgumentParser(
-        prog="axiom-encode admission-registry",
-        description=(
-            "Export or check the reviewed admissions registry of a RuleSpec "
-            "repository (.axiom/admissions)"
-        ),
-    )
+    parser = argparse.ArgumentParser(prog="axiom-encode admission-registry")
     configure_admission_registry_parser(parser)
     args = parser.parse_args(list(argv))
     return cmd_admission_registry(args)

@@ -1,6 +1,6 @@
 """Trusted-runtime attestation loading without importing ``axiom_encode.cli``.
 
-This module is the single ``CODEOWNERS``-protected reader for
+This module is the shared ``CODEOWNERS``-protected reader for
 ``runtime-attestation.json`` written by ``provision_verification_supervisor.py``
 inside the root-owned verification runtime prefix.
 """
@@ -56,17 +56,10 @@ def _read_bounded_regular_text(path: Path, *, max_bytes: int) -> str:
     return raw.decode("utf-8")
 
 
-def load_trusted_runtime_attestation_document(
-    path: Path | None = None,
-) -> tuple[dict[str, str], dict[str, Any]]:
-    """Read and validate the attestation from one bounded regular descriptor.
+def read_bounded_attestation_json(path: Path) -> dict[str, Any]:
+    """Read and parse one attestation JSON object from a bounded regular file."""
 
-    Returns ``(summary, payload)`` where ``summary`` is the validated
-    ``axiom_encode`` identity record and ``payload`` is the full parsed JSON
-    object from the exact same descriptor read.
-    """
-
-    target = runtime_attestation_path() if path is None else Path(path)
+    target = Path(path)
     try:
         raw = _read_bounded_regular_text(target, max_bytes=_MAX_ATTESTATION_BYTES)
     except (OSError, UnicodeDecodeError) as exc:
@@ -86,6 +79,21 @@ def load_trusted_runtime_attestation_document(
             f"Cannot apply generated RuleSpec: the runtime attestation at {target} "
             "is not a JSON object"
         )
+    return payload
+
+
+def load_trusted_runtime_attestation_document(
+    path: Path | None = None,
+) -> tuple[dict[str, str], dict[str, Any]]:
+    """Read and validate the attestation from one bounded regular descriptor.
+
+    Returns ``(summary, payload)`` where ``summary`` is the validated
+    ``axiom_encode`` identity record and ``payload`` is the full parsed JSON
+    object from the exact same descriptor read.
+    """
+
+    target = runtime_attestation_path() if path is None else Path(path)
+    payload = read_bounded_attestation_json(target)
     if payload.get("schema") != RUNTIME_ATTESTATION_SCHEMA:
         raise RuntimeError(
             "Cannot apply generated RuleSpec: the runtime attestation schema "

@@ -250,7 +250,17 @@ class Run:
 
     def __call__(self, monkeypatch):
         runtime = self.tmp_path / "runtime-attestation.json"
-        attestation = {"reviewed_pr_admission": self.live}
+        attestation = {
+            "schema": "axiom-encode/trusted-runtime-attestation/v1",
+            "provisioned_at": "2026-12-04T00:00:00Z",
+            "axiom_encode": {
+                "origin_repository": APPLIED_ENCODING_OFFICIAL_REPOSITORY,
+                "commit": "e" * 40,
+                "version": AXIOM_ENCODE_TEST_VERSION,
+                "package_tree_sha256": "f" * 64,
+            },
+            "reviewed_pr_admission": self.live,
+        }
         if self.attested_workflow_commit is not None:
             attestation["workflow_commit"] = self.attested_workflow_commit
         runtime.write_text(json.dumps(attestation))
@@ -268,12 +278,7 @@ class Run:
             "identity_source": "trusted-runtime-attestation",
         }
         stubs = {
-            "_load_trusted_runtime_attestation_document": {
-                "side_effect": lambda: (
-                    {"path": str(runtime), "commit": "e" * 40},
-                    json.loads(runtime.read_text()),
-                )
-            },
+            "_runtime_attestation_path": {"return_value": runtime},
             "_promotion_reviewed_rulespec_record_root": {"return_value": records},
             "_recover_apply_transaction": {},
             "load_rulespec_local_corpus_release": {"return_value": object()},
