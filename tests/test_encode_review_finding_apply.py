@@ -422,6 +422,10 @@ def test_finding_blocks_a_noop_after_the_overlay(
     assert outcome["final_success"] is False
     detail = outcome["apply_error"]
     assert detail.startswith(PREFIX)
+    assert (
+        outcome["validation_issues"]["issues"][0]["check"]
+        == "review-finding:unaddressed"
+    )
     assert "replaced module" in detail
     assert "mandatory" in detail
     assert "module.deferred_outputs" in detail
@@ -434,6 +438,58 @@ def test_finding_blocks_a_noop_after_the_overlay(
     attempt.apply.assert_not_called()
     attempt.signer.apply_ed25519_sign.assert_not_called()
     assert attempt.target.read_text(encoding="utf-8") == BASE_RULESPEC
+
+
+def test_plan_capture_failure_preserves_typed_final_findings(
+    run_encode_apply, monkeypatch
+):
+    capture = Mock(
+        side_effect=RuntimeError("The planned bytes changed after validation")
+    )
+    monkeypatch.setattr(cli, "_snapshot_bound_apply_plan", capture)
+
+    def validate(result, *, validation_observer, **_kwargs):
+        validation = SimpleNamespace(
+            all_passed=True,
+            results={
+                "compile": SimpleNamespace(passed=True, details={"input_catalog": []})
+            },
+        )
+        validation_observer([(Path(result.output_file), validation)])
+        return True, [], {}
+
+    rulespec = (
+        BASE_RULESPEC
+        + """\
+inputs:
+  - name: unread_flag
+    entity: Person
+    dtype: Judgment
+    period: Year
+"""
+    )
+    attempt = run_encode_apply(
+        rulespec,
+        BASE_CASES,
+        replaced_rulespec=BASE_RULESPEC,
+        replaced_tests=BASE_CASES,
+        validate=validate,
+    )
+
+    assert attempt.exit_code == 1
+    outcome = attempt.run.outcome
+    assert outcome["status"] == "apply_blocked_validation"
+    assert outcome["unread_inputs"] == ["unread_flag"]
+    records = outcome["validation_issues"]["issues"]
+    assert [record["check"] for record in records] == [
+        "apply-plan:validation-binding",
+        "rulespec:unread-input",
+    ]
+    assert records[0]["subject"]["module"] == RELATIVE_OUTPUT.as_posix()
+    assert "The planned bytes changed after validation" in outcome["apply_error"]
+    capture.assert_called_once()
+    attempt.apply.assert_not_called()
+    attempt.signer.apply_ed25519_sign.assert_not_called()
 
 
 @pytest.mark.parametrize("change", ["formula", "deferred-output", "removed-case"])
@@ -464,6 +520,61 @@ def test_finding_allows_a_changed_pair(run_encode_apply, change):
     assert comparison["baseline_sha256"] != comparison["candidate_sha256"]
     assert comparison["added_deferred_output"] is (change == "deferred-output")
     attempt.apply.assert_called_once()
+
+
+def test_finding_allows_deferred_reason_repair_with_commented_empty_companion(
+    run_encode_apply,
+):
+    replaced = """\
+format: rulespec/v1
+module:
+  status: deferred
+  source_verification:
+    corpus_citation_path: us/statute/26/1/j/2
+  deferred_outputs:
+    - output: us:statutes/26/1/j/2#sample_amount
+      reason: A missing dependency prevents calculation.
+rules: []
+"""
+    new_reason = "The cited source does not provide the amount."
+    candidate = replaced.replace(
+        "A missing dependency prevents calculation.", new_reason
+    )
+
+    def setup(policy_root):
+        (policy_root / RELATIVE_OUTPUT).with_suffix(".test.yaml").chmod(0o444)
+
+    def validate(path, *, skip_reviewers):
+        companion = path.with_suffix(".test.yaml").read_bytes()
+        assert yaml.safe_load(companion) == []
+        ci = SimpleNamespace(
+            companion_actuals=validator_pipeline.RuleSpecCompanionActuals(
+                companion_sha256=hashlib.sha256(companion).hexdigest(),
+                compare_output=Mock(),
+            )
+        )
+        return SimpleNamespace(all_passed=True, results={"ci": ci})
+
+    attempt = run_encode_apply(
+        candidate,
+        None,
+        replaced_rulespec=replaced,
+        replaced_tests="# The deferred module has no executable cases.\n[]\n",
+        canonical_baseline=False,
+        finding_text="Cite the actual reason for deferring the sample amount.\n",
+        signed=True,
+        setup=setup,
+        validate=validate,
+    )
+
+    assert attempt.exit_code == 0, attempt.run.outcome
+    assert attempt.run.outcome["status"] == "apply_applied"
+    comparison = attempt.run.outcome["review_finding_noop"]
+    assert comparison["baseline_sha256"] != comparison["candidate_sha256"]
+    assert comparison["added_deferred_output"] is False
+    module = yaml.safe_load(attempt.target.read_bytes())["module"]
+    assert module["deferred_outputs"][0]["reason"] == new_reason
+    assert attempt.target.with_suffix(".test.yaml").read_bytes() == b"[]\n"
 
 
 @pytest.mark.parametrize("change", ["human-ruling", "summary-only"])
@@ -1081,3 +1192,124 @@ def test_empty_companion_plan_uses_captured_rulespec_bytes(tmp_path, monkeypatch
 
     assert plan == {RELATIVE_OUTPUT: BASE_RULESPEC.encode()}
     assert not wrote_empty
+
+
+def test_review_finding_refuses_primary_swapped_during_overlay_staging(
+    run_encode_apply, tmp_path, monkeypatch
+):
+    rulespec = BASE_RULESPEC.replace("formula: '12'", "formula: '0.0'")
+    generated_root = tmp_path / "out"
+    copy2 = cli.shutil.copy2
+    staged_actuals = []
+
+    def copy_with_transient_formula(source, destination, **kwargs):
+        source = Path(source)
+        if (
+            not source.is_relative_to(generated_root)
+            or source.name != RELATIVE_OUTPUT.name
+        ):
+            return copy2(source, destination, **kwargs)
+        original = source.read_bytes()
+        payload = yaml.safe_load(original)
+        version = payload["rules"][0]["versions"][0]
+        assert version["formula"] == "0.0"
+        version["formula"] = "2e-18"
+        source.write_text(yaml.safe_dump(payload))
+        try:
+            return copy2(source, destination, **kwargs)
+        finally:
+            source.write_bytes(original)
+
+    pipeline = cli.ValidatorPipeline(
+        policy_repo_path=tmp_path / "rulespec-us",
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        local_corpus_release=None,
+        enable_oracles=False,
+    )
+
+    def validate(path, *, skip_reviewers):
+        rule = yaml.safe_load(path.read_bytes())["rules"][0]
+        value = float(rule["versions"][0]["formula"])
+        staged_actuals.append(value)
+        companion = path.with_suffix(".test.yaml").read_bytes()
+        case = yaml.safe_load(companion)[0]
+        actual = {
+            "kind": "scalar",
+            "value": pipeline._rulespec_expected_scalar_value(value),
+        }
+        assert (
+            pipeline._compare_rulespec_output(
+                case_name=case["name"],
+                output_name="sample_amount",
+                expected_value=case["output"]["sample_amount"],
+                actual_output=actual,
+            )
+            is None
+        )
+        actuals = validator_pipeline.RuleSpecCompanionActuals(
+            companion_sha256=hashlib.sha256(companion).hexdigest(),
+            compare_output=pipeline._compare_rulespec_output,
+            outputs={(1, "sample_amount"): actual},
+        )
+        return SimpleNamespace(
+            all_passed=True, results={"ci": SimpleNamespace(companion_actuals=actuals)}
+        )
+
+    def cases(value):
+        return yaml.safe_dump(
+            [{"name": "sample", "period": 2026, "output": {"sample_amount": value}}]
+        )
+
+    sign_manifest = Mock(wraps=cli._stage_signed_apply_manifest)
+    monkeypatch.setattr(cli.shutil, "copy2", copy_with_transient_formula)
+    monkeypatch.setattr(cli, "_stage_signed_apply_manifest", sign_manifest)
+    attempt = run_encode_apply(
+        rulespec,
+        cases(1e-18),
+        replaced_rulespec=rulespec,
+        replaced_tests=cases(0.0),
+        signed=True,
+        validate=validate,
+    )
+
+    assert staged_actuals == [2e-18]
+    assert attempt.exit_code == 1, attempt.run.outcome
+    assert attempt.run.outcome["status"] == "apply_blocked_validation"
+    assert "planned bytes do not match" in attempt.run.outcome["apply_error"]
+    sign_manifest.assert_not_called()
+    attempt.apply.assert_not_called()
+    assert attempt.target.read_text() == rulespec
+    assert attempt.target.with_suffix(".test.yaml").read_text() == cases(0.0)
+
+
+@pytest.mark.parametrize("final_deferred", [True, False], ids=["add", "omit"])
+def test_empty_companion_plan_uses_snapshot_bound_supplemental_primary(
+    tmp_path, final_deferred
+):
+    deferred = "module: {status: deferred, deferred_outputs: [amount]}\nrules: []\n"
+    primary, transient = (
+        (deferred, BASE_RULESPEC) if final_deferred else (BASE_RULESPEC, deferred)
+    )
+    output = tmp_path / "generated.yaml"
+    output.write_text(transient)
+    supplemental = {RELATIVE_OUTPUT: primary}
+    snapshot = _validation_file_bindings(
+        ("# before summary restoration\n" + primary).encode(), None, supplemental
+    )
+    result = SimpleNamespace()
+    setattr(result, cli._APPLY_VALIDATION_SNAPSHOT_ATTR, snapshot)
+
+    plan, wrote_empty = cli._snapshot_bound_apply_plan(
+        result,
+        output_file=output,
+        relative_output=RELATIVE_OUTPUT,
+        supplemental_files=supplemental,
+    )
+
+    expected = {RELATIVE_OUTPUT: primary.encode()}
+    if final_deferred:
+        expected[RELATIVE_OUTPUT.with_suffix(".test.yaml")] = (
+            cli.EMPTY_DEFERRED_COMPANION_TEST
+        )
+    assert plan == expected
+    assert wrote_empty is final_deferred

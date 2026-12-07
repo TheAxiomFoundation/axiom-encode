@@ -1,6 +1,18 @@
 {
   "checks": [
     {
+      "category": "apply-plan:validation-binding",
+      "cause": "validator",
+      "fix": "Rerun overlay validation and apply with candidate files that remain readable and unchanged.",
+      "gate": "overlay",
+      "id": "apply-plan:validation-binding",
+      "requires": "The planned primary pair matches the successful validation snapshot.",
+      "severity": "important",
+      "site": "axiom_encode/encode_apply_checks.py:apply_plan_capture_issue",
+      "title": "Apply plan cannot be bound to validated artifacts",
+      "why": "Review findings must be evaluated on the same bytes that apply installs."
+    },
+    {
       "category": "compile:rules-engine",
       "cause": "infra",
       "fix": "Check the engine binding (`axiom-encode engine-bind`), the `AXIOM_RULES_ENGINE_*` environment and the runner; retry the validation without changing the RuleSpec.",
@@ -1418,6 +1430,6 @@
       "why": "A verifier switch may restate observed failures, but it cannot grant new waiver authority or change the policy bytes covered by that authority."
     }
   ],
-  "registry_sha256": "078328f4cec61948b90f3bfb3061abf0528889962eb7d6f300ed31a407981d72",
+  "registry_sha256": "463e9c6cd58122d5ebe98caa5e8700693119b1d13bbf02ea30ea4d822efdd580",
   "schema": "axiom-encode/check-registry/v1"
 }

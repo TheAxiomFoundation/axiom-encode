@@ -179,7 +179,11 @@ from .corpus_resolver import (
     split_proof_evidence_text,
     validate_corpus_release_name,
 )
-from .encode_apply_checks import review_finding_noop, unread_input_issue
+from .encode_apply_checks import (
+    apply_plan_capture_issue,
+    review_finding_noop,
+    unread_input_issue,
+)
 from .encode_timing import (
     PHASE_APPLY_REPAIR,
     PHASE_APPLY_WRITE,
@@ -36781,7 +36785,7 @@ def _planned_generalist_review_bytes(
         relative_output = _canonical_apply_relative_path(
             _relative_generated_output_path(result, output_root=output_root)
         )
-        planned, wrote_empty = _planned_apply_file_bytes(
+        planned, _ = _planned_apply_file_bytes(
             output_file,
             relative_output=relative_output,
             supplemental_files=dict(supplemental_files or {}),
@@ -36791,7 +36795,6 @@ def _planned_generalist_review_bytes(
                 result,
                 planned,
                 relative_output=relative_output,
-                wrote_empty_companion_test=wrote_empty,
             )
     except (OSError, RuntimeError, ValueError):
         return {}, None
@@ -45051,7 +45054,7 @@ def _run_encode_attempt(
                     )
                     if outcome["summary_whitespace_restored"]:
                         print("  apply=summary_whitespace_restored")
-                    final_issues = []
+                    review_issue = None
                     if review_findings_paths and replacement_target is not None:
                         try:
                             apply_plan = _snapshot_bound_apply_plan(
@@ -45061,22 +45064,26 @@ def _run_encode_attempt(
                                 supplemental_files=supplemental_files,
                             )
                         except (OSError, RuntimeError, ValueError) as exc:
-                            final_issues.append(str(exc))
+                            review_issue = apply_plan_capture_issue(
+                                exc, module_path=relative_output.as_posix()
+                            )
                         else:
-                            record, issue = _encode_apply_review_finding_noop(
+                            record, review_issue = _encode_apply_review_finding_noop(
                                 replacement_target,
                                 relative_output=relative_output,
                                 planned=apply_plan[0],
                                 companion_actuals=companion_actuals,
                             )
                             outcome["review_finding_noop"] = record
-                            if issue is not None:
-                                final_issues.append(issue)
+                    unread_issue = None
                     if unread_input_record is not None:
                         names, unread_issue = unread_input_record
                         outcome["unread_inputs"] = names
-                        if unread_issue is not None:
-                            final_issues.append(unread_issue)
+                    final_issues = [
+                        issue
+                        for issue in (review_issue, unread_issue)
+                        if issue is not None
+                    ]
                     if final_issues:
                         can_apply = False
                         apply_issues = final_issues
@@ -65177,6 +65184,7 @@ def _build_apply_validation_snapshot(
     supplemental_files: Mapping[Path, str],
     local_corpus_release: LocalCorpusRelease,
     validation_execution_identity: Mapping[str, object],
+    validated_primary_sha256: str | None = None,
 ) -> dict[str, object]:
     """Hash the exact artifacts and identities admitted by overlay validation."""
 
@@ -65203,15 +65211,17 @@ def _build_apply_validation_snapshot(
         "exists": test_file.is_file(),
         "sha256": _sha256_file(test_file) if test_file.is_file() else None,
     }
-    supplemental_snapshot = [
-        {
-            "path": _canonical_apply_relative_path(path).as_posix(),
-            "sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
-        }
-        for path, content in sorted(
-            supplemental_files.items(), key=lambda item: Path(item[0]).as_posix()
-        )
-    ]
+    supplemental_snapshot = []
+    has_supplemental_primary = False
+    for path, content in sorted(
+        supplemental_files.items(), key=lambda item: Path(item[0]).as_posix()
+    ):
+        path = _canonical_apply_relative_path(path)
+        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        if path == canonical_relative_output:
+            has_supplemental_primary = True
+            digest = validated_primary_sha256 or digest
+        supplemental_snapshot.append({"path": path.as_posix(), "sha256": digest})
     legacy_replacement = _result_legacy_replacement_contract(result)
     if legacy_replacement is not None and not isinstance(
         legacy_replacement,
@@ -65235,7 +65245,13 @@ def _build_apply_validation_snapshot(
         "corpus_release_selector_sha256": local_corpus_release.selector_sha256,
         "output": {
             "path": str(output_file.resolve()),
-            "sha256": _sha256_file(output_file),
+            # When a supplemental primary is installed, the generation artifact
+            # still has its own provenance digest in the signed manifest.
+            "sha256": (
+                _sha256_file(output_file)
+                if has_supplemental_primary or validated_primary_sha256 is None
+                else validated_primary_sha256
+            ),
         },
         "test": test_snapshot,
         "context_manifest": _apply_evidence_file_snapshot(
@@ -65399,6 +65415,7 @@ def _record_successful_apply_validation(
     axiom_rules_engine_ref: str | None = None,
     expected_engine_binding: Mapping[str, str] | None = None,
     rulespec_dependency_roots: Sequence[Path] = (),
+    validated_primary_sha256: str | None = None,
 ) -> None:
     """Persist the exact successful overlay boundary on the in-memory result."""
 
@@ -65424,6 +65441,7 @@ def _record_successful_apply_validation(
             supplemental_files=supplemental_files,
             local_corpus_release=local_corpus_release,
             validation_execution_identity=execution,
+            validated_primary_sha256=validated_primary_sha256,
         ),
     )
 
@@ -65571,23 +65589,14 @@ def _planned_apply_file_bytes(
 ) -> tuple[dict[Path, bytes], bool]:
     """Materialize the exact validated bytes to install under one content root."""
 
-    output = output_file.read_bytes()
-    planned: dict[Path, bytes] = {
-        _canonical_apply_relative_path(relative_output): output
-    }
+    canonical_output = _canonical_apply_relative_path(relative_output)
+    planned = {canonical_output: output_file.read_bytes()}
     test_source = _rulespec_test_path(output_file)
-    relative_test = _rulespec_test_path(relative_output)
-    wrote_empty_companion_test = False
+    relative_test = _rulespec_test_path(canonical_output)
     if test_source.is_file():
-        planned[_canonical_apply_relative_path(relative_test)] = (
-            test_source.read_bytes()
-        )
-    elif _needs_empty_deferred_companion_test(output_file, content=output):
-        planned[_canonical_apply_relative_path(relative_test)] = (
-            EMPTY_DEFERRED_COMPANION_TEST
-        )
-        wrote_empty_companion_test = True
+        planned[relative_test] = test_source.read_bytes()
 
+    supplemental_bytes: dict[Path, bytes] = {}
     roots = tuple(sorted(RULESPEC_ATOMIC_MODULE_ROOTS))
     for raw_path, content in supplemental_files.items():
         path = _canonical_apply_relative_path(raw_path)
@@ -65597,7 +65606,20 @@ def _planned_apply_file_bytes(
             )
         if not isinstance(content, str):
             raise RuntimeError(f"Supplemental apply content is not text: {path}")
-        planned[path] = content.encode("utf-8")
+        supplemental_bytes[path] = content.encode("utf-8")
+
+    wrote_empty_companion_test = False
+    if (
+        relative_test not in planned
+        and relative_test not in supplemental_bytes
+        and _needs_empty_deferred_companion_test(
+            output_file,
+            content=supplemental_bytes.get(canonical_output, planned[canonical_output]),
+        )
+    ):
+        planned[relative_test] = EMPTY_DEFERRED_COMPANION_TEST
+        wrote_empty_companion_test = True
+    planned.update(supplemental_bytes)
     return planned, wrote_empty_companion_test
 
 
@@ -65606,7 +65628,6 @@ def _require_planned_apply_bytes_match_validation_snapshot(
     planned: Mapping[Path, bytes],
     *,
     relative_output: Path,
-    wrote_empty_companion_test: bool,
 ) -> None:
     """Reject bytes captured during a swap-and-restore after validation."""
 
@@ -65638,11 +65659,6 @@ def _require_planned_apply_bytes_match_validation_snapshot(
         if not isinstance(test_sha256, str):
             raise RuntimeError("Apply validation snapshot lacks companion test digest")
         expected[relative_test] = test_sha256
-    elif wrote_empty_companion_test:
-        expected[relative_test] = hashlib.sha256(
-            EMPTY_DEFERRED_COMPANION_TEST
-        ).hexdigest()
-
     for item in supplemental:
         if not isinstance(item, dict):
             raise RuntimeError(
@@ -65660,6 +65676,14 @@ def _require_planned_apply_bytes_match_validation_snapshot(
         _canonical_apply_relative_path(path): hashlib.sha256(raw).hexdigest()
         for path, raw in planned.items()
     }
+    # Only the digest-verified primary can imply a synthesized companion.
+    if (
+        relative_test not in expected
+        and actual.get(canonical_output) == expected[canonical_output]
+        and (empty := empty_deferred_companion_test(planned[canonical_output]))
+        is not None
+    ):
+        expected[relative_test] = hashlib.sha256(empty).hexdigest()
     if actual != expected:
         raise RuntimeError(
             "Cannot apply generated RuleSpec: planned bytes do not match the "
@@ -65683,7 +65707,6 @@ def _snapshot_bound_apply_plan(
         result,
         planned,
         relative_output=relative_output,
-        wrote_empty_companion_test=wrote_empty_companion_test,
     )
     return planned, wrote_empty_companion_test
 
@@ -67875,7 +67898,6 @@ def _apply_generated_encoding_result(
         result,
         planned,
         relative_output=relative_output,
-        wrote_empty_companion_test=wrote_empty_companion_test,
     )
     manifest_relative, manifest_bytes = _stage_signed_apply_manifest(
         result,
@@ -69236,11 +69258,6 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                 f"jurisdiction root: {overlay_content_root}"
             )
         overlay_target = overlay_content_root / relative_output
-        if legacy_replacement is None:
-            overlay_target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(output_file, overlay_target)
-            if output_test.exists():
-                shutil.copy2(output_test, _rulespec_test_path(overlay_target))
         if legacy_replacement is not None:
             expected_relative = Path(*legacy_replacement.destination.parts[1:])
             if relative_output != expected_relative:
@@ -69297,10 +69314,12 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                 )
             except _LegacyReplacementOverlayError as exc:
                 return False, [str(exc)], {}
-            overlay_target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(output_file, overlay_target)
-            if output_test.exists():
-                shutil.copy2(output_test, _rulespec_test_path(overlay_target))
+        overlay_target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(output_file, overlay_target)
+        overlay_test = _rulespec_test_path(overlay_target)
+        generated_companion = output_test.exists()
+        if generated_companion:
+            shutil.copy2(output_test, overlay_test)
         if not validate_dependents:
             _suppress_rulespec_ancestor_targets_for_subsection_overlay(
                 overlay_content_root,
@@ -69418,12 +69437,43 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
             supplemental_files[
                 _relative_to_rulespec_apply_content_root(path, overlay_content_root)
             ] = path.read_bytes().decode("utf-8")
-        validations = _validate_overlay_files(
-            pipeline,
-            dependent_pipeline=dependent_pipeline,
-            overlay_target=overlay_target,
-            dependents=dependents,
-        )
+
+        relative_test = _rulespec_test_path(relative_output)
+        validated_primary_sha256 = None
+        synthesized_companion = False
+        retained_companion = None
+
+        def validate_overlay() -> list[tuple[Path, object]]:
+            nonlocal validated_primary_sha256, synthesized_companion, retained_companion
+            if record_apply_snapshot:
+                # Capture the private overlay input for this run, including any
+                # repairs or summary restoration since the previous validation.
+                primary = overlay_target.read_bytes()
+                validated_primary_sha256 = hashlib.sha256(primary).hexdigest()
+                if not generated_companion and relative_test not in supplemental_files:
+                    # Evaluate the companion that apply will install. Keep the
+                    # retained suite available if a later repair changes status.
+                    empty = empty_deferred_companion_test(primary)
+                    if empty is not None and not synthesized_companion:
+                        if overlay_test.is_file():
+                            retained_companion = overlay_test.read_bytes()
+                            overlay_test.unlink()
+                        overlay_test.write_bytes(empty)
+                        synthesized_companion = True
+                    elif empty is None and synthesized_companion:
+                        if retained_companion is None:
+                            overlay_test.unlink()
+                        else:
+                            overlay_test.write_bytes(retained_companion)
+                        synthesized_companion = False
+            return _validate_overlay_files(
+                pipeline,
+                dependent_pipeline=dependent_pipeline,
+                overlay_target=overlay_target,
+                dependents=dependents,
+            )
+
+        validations = validate_overlay()
         for _ in range(_APPLY_OVERLAY_VALIDATION_REPAIR_LIMIT):
             # The admission scorer observes intermediate failures. Signed
             # apply only needs the final successful validation below.
@@ -69499,12 +69549,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                                     path, overlay_content_root
                                 )
                             ] = path.read_bytes().decode("utf-8")
-                    validations = _validate_overlay_files(
-                        pipeline,
-                        dependent_pipeline=dependent_pipeline,
-                        overlay_target=overlay_target,
-                        dependents=dependents,
-                    )
+                    validations = validate_overlay()
                 if all(validation.all_passed for _, validation in validations):
                     contract_issues = _required_deferred_output_contract_issues(
                         overlay_target,
@@ -69601,6 +69646,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                             axiom_rules_engine_ref=axiom_rules_engine_ref,
                             expected_engine_binding=expected_engine_binding,
                             rulespec_dependency_roots=rulespec_dependency_roots,
+                            validated_primary_sha256=validated_primary_sha256,
                         )
                         setattr(
                             result,
@@ -69626,12 +69672,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                             path, overlay_content_root
                         )
                     ] = path.read_bytes().decode("utf-8")
-                validations = _validate_overlay_files(
-                    pipeline,
-                    dependent_pipeline=dependent_pipeline,
-                    overlay_target=overlay_target,
-                    dependents=dependents,
-                )
+                validations = validate_overlay()
                 continue
             restatement_repairs = (
                 _repair_generated_restatement_source_relation_for_apply(
@@ -69651,12 +69692,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                             test_path, overlay_content_root
                         )
                     ] = test_path.read_text()
-                validations = _validate_overlay_files(
-                    pipeline,
-                    dependent_pipeline=dependent_pipeline,
-                    overlay_target=overlay_target,
-                    dependents=dependents,
-                )
+                validations = validate_overlay()
                 continue
             upstream_placement_repairs = _repair_upstream_placement_duplicate_imports(
                 rules_file=overlay_target,
@@ -69673,12 +69709,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                             test_path, overlay_content_root
                         )
                     ] = test_path.read_text()
-                validations = _validate_overlay_files(
-                    pipeline,
-                    dependent_pipeline=dependent_pipeline,
-                    overlay_target=overlay_target,
-                    dependents=dependents,
-                )
+                validations = validate_overlay()
                 continue
             imported_collision_repairs = _repair_imported_rule_name_collisions(
                 rules_file=overlay_target,
@@ -69695,12 +69726,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                             test_path, overlay_content_root
                         )
                     ] = test_path.read_text()
-                validations = _validate_overlay_files(
-                    pipeline,
-                    dependent_pipeline=dependent_pipeline,
-                    overlay_target=overlay_target,
-                    dependents=dependents,
-                )
+                validations = validate_overlay()
                 continue
             mixed_scalar_repairs = _repair_mixed_scalar_output_tests(
                 rules_file=overlay_target,
@@ -69715,12 +69741,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                         test_path, overlay_content_root
                     )
                 ] = test_path.read_text()
-                validations = _validate_overlay_files(
-                    pipeline,
-                    dependent_pipeline=dependent_pipeline,
-                    overlay_target=overlay_target,
-                    dependents=dependents,
-                )
+                validations = validate_overlay()
                 continue
             future_effective_repairs = _repair_future_effective_output_tests(
                 rules_file=overlay_target,
@@ -69735,12 +69756,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                         test_path, overlay_content_root
                     )
                 ] = test_path.read_text()
-                validations = _validate_overlay_files(
-                    pipeline,
-                    dependent_pipeline=dependent_pipeline,
-                    overlay_target=overlay_target,
-                    dependents=dependents,
-                )
+                validations = validate_overlay()
                 continue
             mixed_derived_entity_repairs = _repair_mixed_derived_entity_output_tests(
                 rules_file=overlay_target,
@@ -69755,12 +69771,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                         test_path, overlay_content_root
                     )
                 ] = test_path.read_text()
-                validations = _validate_overlay_files(
-                    pipeline,
-                    dependent_pipeline=dependent_pipeline,
-                    overlay_target=overlay_target,
-                    dependents=dependents,
-                )
+                validations = validate_overlay()
                 continue
             target_validation = next(
                 (
@@ -69783,12 +69794,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                         target_test_path, overlay_content_root
                     )
                 ] = target_test_path.read_text()
-                validations = _validate_overlay_files(
-                    pipeline,
-                    dependent_pipeline=dependent_pipeline,
-                    overlay_target=overlay_target,
-                    dependents=dependents,
-                )
+                validations = validate_overlay()
                 continue
             if (
                 target_validation is not None
@@ -69798,12 +69804,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                 )
             ):
                 supplemental_files[relative_output] = overlay_target.read_text()
-                validations = _validate_overlay_files(
-                    pipeline,
-                    dependent_pipeline=dependent_pipeline,
-                    overlay_target=overlay_target,
-                    dependents=dependents,
-                )
+                validations = validate_overlay()
                 continue
             if (
                 target_validation is not None
@@ -69817,12 +69818,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                         target_test_path, overlay_content_root
                     )
                 ] = target_test_path.read_text()
-                validations = _validate_overlay_files(
-                    pipeline,
-                    dependent_pipeline=dependent_pipeline,
-                    overlay_target=overlay_target,
-                    dependents=dependents,
-                )
+                validations = validate_overlay()
                 continue
             if target_validation is not None and _complete_missing_imported_test_inputs(
                 rules_file=overlay_target,
@@ -69835,12 +69831,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                         target_test_path, overlay_content_root
                     )
                 ] = target_test_path.read_text()
-                validations = _validate_overlay_files(
-                    pipeline,
-                    dependent_pipeline=dependent_pipeline,
-                    overlay_target=overlay_target,
-                    dependents=dependents,
-                )
+                validations = validate_overlay()
                 continue
             if target_validation is not None:
                 zero_branch_issues = _zero_branch_coverage_issues_for_files(
@@ -69872,12 +69863,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                             target_test_path, overlay_content_root
                         )
                     ] = target_test_path.read_text()
-                    validations = _validate_overlay_files(
-                        pipeline,
-                        dependent_pipeline=dependent_pipeline,
-                        overlay_target=overlay_target,
-                        dependents=dependents,
-                    )
+                    validations = validate_overlay()
                     continue
             actionable_validations = [
                 (validated_file, validation)
@@ -69900,12 +69886,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                             path, overlay_content_root
                         )
                     ] = path.read_text()
-                validations = _validate_overlay_files(
-                    pipeline,
-                    dependent_pipeline=dependent_pipeline,
-                    overlay_target=overlay_target,
-                    dependents=dependents,
-                )
+                validations = validate_overlay()
                 continue
             removed_unknown_outputs = _remove_unknown_dependent_test_outputs(
                 overlay_repo=overlay_content_root,
@@ -69919,12 +69900,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                             path, overlay_content_root
                         )
                     ] = path.read_text()
-                validations = _validate_overlay_files(
-                    pipeline,
-                    dependent_pipeline=dependent_pipeline,
-                    overlay_target=overlay_target,
-                    dependents=dependents,
-                )
+                validations = validate_overlay()
                 continue
             removed_cross_module_outputs = _remove_cross_module_dependent_test_outputs(
                 overlay_repo=overlay_content_root,
@@ -69938,12 +69914,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                             path, overlay_content_root
                         )
                     ] = path.read_text()
-                validations = _validate_overlay_files(
-                    pipeline,
-                    dependent_pipeline=dependent_pipeline,
-                    overlay_target=overlay_target,
-                    dependents=dependents,
-                )
+                validations = validate_overlay()
                 continue
             changed_tests = _complete_missing_dependent_test_inputs(
                 overlay_repo=overlay_content_root,
@@ -69956,12 +69927,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                 supplemental_files[
                     _relative_to_rulespec_apply_content_root(path, overlay_content_root)
                 ] = path.read_text()
-            validations = _validate_overlay_files(
-                pipeline,
-                dependent_pipeline=dependent_pipeline,
-                overlay_target=overlay_target,
-                dependents=dependents,
-            )
+            validations = validate_overlay()
         if validation_observer is not None:
             validation_observer(validations)
         issues: list[str] = []

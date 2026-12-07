@@ -43,6 +43,16 @@ _UNREAD_INPUT = declare_check(
     gate="overlay",
     site="axiom_encode/encode_apply_checks.py:unread_input_issue",
 )
+_APPLY_PLAN_VALIDATION_BINDING = declare_check(
+    "apply-plan:validation-binding",
+    title="Apply plan cannot be bound to validated artifacts",
+    requires="The planned primary pair matches the successful validation snapshot.",
+    why="Review findings must be evaluated on the same bytes that apply installs.",
+    fix="Rerun overlay validation and apply with candidate files that remain readable and unchanged.",
+    cause="validator",
+    gate="overlay",
+    site="axiom_encode/encode_apply_checks.py:apply_plan_capture_issue",
+)
 
 
 def _named_items(items: object, key: str) -> list[dict[str, Any]]:
@@ -273,4 +283,12 @@ def unread_input_issue(
         subject=IssueSubject(module=module_path, field="inputs"),
         expected="compiled request names for the declared inputs",
         found=list(names) if names is not None else "input catalog unavailable",
+    )
+
+
+def apply_plan_capture_issue(error: Exception, *, module_path: str) -> ValidationIssue:
+    return ValidationIssue(
+        f"[{_APPLY_PLAN_VALIDATION_BINDING.category}] {error}",
+        check=_APPLY_PLAN_VALIDATION_BINDING,
+        subject=IssueSubject(module=module_path),
     )
