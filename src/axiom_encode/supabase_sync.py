@@ -37,12 +37,18 @@ TELEMETRY_SCHEMA = "telemetry"
 #   apply_manifest - reconstructed from a signed applied-rulespec manifest
 #                    committed in a rulespec repo (real applied encoding;
 #                    session-level telemetry was not captured)
+#   local_batch    - a real `encode --no-sync` attempt of a local batch run,
+#                    synced afterwards from the finished run folder by
+#                    `python -m axiom_encode.local_run_sync` (no GitHub
+#                    Actions run, no PR; see docs/local-run-telemetry-sync.md)
+LOCAL_BATCH_DATA_SOURCE = "local_batch"
 VALID_DATA_SOURCES = {
     "reviewer_agent",
     "ci_only",
     "mock",
     "manual_estimate",
     "apply_manifest",
+    LOCAL_BATCH_DATA_SOURCE,
 }
 
 APPLY_MANIFEST_DIR = Path(".axiom") / "encoding-manifests"
@@ -152,8 +158,30 @@ def sync_run_to_supabase(
             f"data_source must be one of {valid_sources}, got: {data_source}"
         )
 
+    from .replacement_trial import is_replacement_trial_run
+
+    if is_replacement_trial_run(run):
+        # A local replacement trial is never a production run.
+        return False
+
     if client is None:
         client = get_supabase_client()
+
+    data = encoding_run_payload(run, data_source, github_run=github_run)
+    return upsert_encoding_run_payload(client, data)
+
+
+def encoding_run_payload(
+    run: "EncodingRun",
+    data_source: str,
+    *,
+    github_run: Optional[Mapping[str, object]] = None,
+) -> dict:
+    """The ``encodings.encoding_runs`` row for ``run``; builds it, sends nothing."""
+    if data_source not in VALID_DATA_SOURCES:
+        raise ValueError(
+            f"data_source must be one of {VALID_DATA_SOURCES}, got: {data_source}"
+        )
 
     # Convert to Supabase format
     encoder_version = getattr(run, "axiom_encode_version", "") or ""
@@ -248,7 +276,11 @@ def sync_run_to_supabase(
 
     if run.review_results:
         data["scores"] = _review_results_to_scores(run.review_results)
+    return data
 
+
+def upsert_encoding_run_payload(client: Client, data: dict) -> bool:
+    """Upsert one ``encodings.encoding_runs`` row; True when the row was written."""
     # Retry with column groups removed only when Supabase reports an unknown
     # column (a schema that predates a migration). Drops accumulate down the
     # ladder because migrations apply in order: a remote still missing the
@@ -276,11 +308,11 @@ def sync_run_to_supabase(
         if dropped:
             omitted = [key for key in dropped if key in data]
             print(
-                f"Synced run {run.id} without {'/'.join(omitted)} "
+                f"Synced run {data.get('id')} without {'/'.join(omitted)} "
                 f"after Supabase rejected them: {last_error}"
             )
         return len(result.data) > 0
-    print(f"Error syncing run {run.id}: {last_error}")
+    print(f"Error syncing run {data.get('id')}: {last_error}")
     return False
 
 
@@ -419,10 +451,17 @@ def sync_all_runs(
     db = EncodingDB(db_path)
     runs = db.get_recent_runs(limit=1000)  # Get all runs
 
+    from .replacement_trial import is_replacement_trial_run
+
     synced = 0
     failed = 0
+    skipped_replacement_trials = 0
 
     for run in runs:
+        if is_replacement_trial_run(run):
+            # A local replacement trial is never a production run.
+            skipped_replacement_trials += 1
+            continue
         if sync_run_to_supabase(run, data_source, client):
             synced += 1
         else:
@@ -432,6 +471,7 @@ def sync_all_runs(
         "total": len(runs),
         "synced": synced,
         "failed": failed,
+        "skipped_replacement_trials": skipped_replacement_trials,
     }
 
 

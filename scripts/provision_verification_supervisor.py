@@ -14,12 +14,27 @@ The static passes below make that outcome reachable and durable:
 * Source prefix: a system/FHS prefix, a prefix outside ``--require-prefix-under``,
   one exceeding the file cap, or one whose tree escapes itself via a symlink is
   refused BEFORE any copy.
-* Startup code: every ``.pth``/``._pth``/``.egg-link``/``pyvenv.cfg``/
-  ``pybuilddir.txt``/``__editable__*`` path-configuration carrier, the canonical
-  stdlib ``pythonXY[t].zip``, and every importable ``sitecustomize``/
-  ``usercustomize`` form (module, package dir, ``.pyc``, extension module) is
-  purged AFTER the staged site-packages swap, so the launcher's ``-I``
-  (site-enabled) start executes none of them.
+* Startup code: AFTER the staged site-packages swap, every entry, file or
+  directory, named like a startup carrier is purged anywhere in the tree, with
+  names matched in any case (the default macOS file system ignores case, so
+  ``PYTHON3.13._PTH`` is honored there): ``.pth``/``._pth``/``.egg-link``/
+  ``pyvenv.cfg``/``pybuilddir.txt``/``__editable__*`` and every importable
+  ``sitecustomize``/``usercustomize`` form (module, package dir, ``.pyc``,
+  extension module). Any ``python3*.zip`` entry, file or directory, directly
+  in the runtime's ``lib/``, ``lib64/`` or ``PLATLIBDIR`` directory is purged
+  too: that is the stdlib zip slot ``sys.path`` lists first. The purge also
+  removes any ``Modules`` entry, in any case, in the prefix root or a library
+  directory, and any ``lib`` or ``lib64`` entry inside a library directory:
+  some builds take the prefix root as the interpreter's directory, where
+  ``Modules/Setup.local`` marks a build tree, and CPython 3.14.0 starts its
+  prefix search in ``lib/``. The provisioned interpreter's own directory then
+  keeps only regular files, none named ``Modules``: a directory beside the
+  interpreter (``bin/lib``, ``bin/Lib``) or a ``bin/Modules`` directory moves the
+  stdlib that path configuration finds, and an interpreter at the prefix root
+  is refused. Neither the launcher's ``-I`` (site-enabled) start nor the
+  supervisor's ``-I -S`` start therefore meets any of these forms, and the
+  supervisor refuses them again in the finished tree (in ``lib/`` and
+  ``lib64/`` for the zip slot).
 * Run paths: every copied ELF whose ``DT_RPATH``/``DT_RUNPATH`` (read via
   ``patchelf --print-rpath``) escapes the runtime after per-object ``$ORIGIN``
   expansion — requiring both lexical and symlink-resolved containment — is
@@ -205,16 +220,82 @@ def _stage_runtime_tree(
     )
     shutil.rmtree(target_site_packages)
     shutil.copytree(site_packages.resolve(strict=True), target_site_packages)
-    # CPython puts the canonical stdlib zip on sys.path unconditionally (even
-    # when absent), and -I still lets `site` import modules — including
-    # sitecustomize — from it. Its name/dir vary with PLATLIBDIR (lib vs lib64)
-    # and the free-threaded ABI ("t" suffix, e.g. python313t.zip), so match the
-    # version-prefixed zip anywhere in the copied tree; the full lib/ tree we
-    # copied makes it redundant.
-    zip_glob = f"python{sys.version_info.major}{sys.version_info.minor}*.zip"
-    for stdlib_zip in runtime.rglob(zip_glob):
-        if stdlib_zip.is_file():
-            stdlib_zip.unlink()
+    _purge_stdlib_zip_slots(runtime)
+    _purge_startup_carriers(runtime)
+    _purge_path_configuration_markers(runtime)
+
+
+def _remove_entry(path: Path) -> None:
+    if path.is_symlink() or not path.is_dir():
+        path.unlink()
+    else:
+        shutil.rmtree(path)
+
+
+def _purge_stdlib_zip_slots(runtime: Path) -> None:
+    """Remove whatever fills the stdlib zip slot of each library directory.
+
+    CPython puts ``<prefix>/<PLATLIBDIR>/python3XY[t].zip`` on sys.path
+    unconditionally (even when absent), during path configuration, so it is
+    searched under ``-I -S`` too and before any trusted code runs. Both
+    zipimport (a zip file) and the path finder (a plain directory of that
+    name) import from it. The name varies with the free-threaded ABI (``t``)
+    and the directory with PLATLIBDIR (lib vs lib64), so remove every
+    ``python3*.zip`` entry, file or directory, in any case (``str.casefold``),
+    directly in each candidate library directory. The full lib/ tree we copied
+    makes a stdlib zip redundant; the same name elsewhere is a plain data file.
+    """
+    for library_name in sorted({"lib", "lib64", sys.platlibdir}):
+        library = runtime / library_name
+        if library.is_symlink() or not library.is_dir():
+            continue
+        for entry in sorted(library.iterdir()):
+            name = entry.name.casefold()
+            if name.startswith("python3") and name.endswith(".zip"):
+                _remove_entry(entry)
+
+
+def _purge_path_configuration_markers(runtime: Path) -> None:
+    """Remove the build-tree and nested library entries path configuration reads.
+
+    Path configuration takes ``<directory>/Modules/Setup.local`` as the mark of
+    a build tree in the directory it treats as the interpreter's, and then
+    moves sys.prefix to the build's configured prefix. macOS
+    builds that derive that directory from libpython's location (CPython
+    3.13.13 and 3.14.4, for example) take the prefix root, and some builds
+    (3.14.0) start their prefix search in libpython's own directory, where a
+    nested ``lib/lib/python3XY.zip`` or ``lib/lib/python3.X/os.py`` moves
+    sys.prefix to ``lib/``. Remove every ``Modules`` entry, in any case, from
+    the prefix root and from each library directory, and every ``lib`` or
+    ``lib64`` entry from each library directory. The real ``Setup.local``
+    under ``lib/python3.X/config-*/`` stays. Names compare with
+    ``str.casefold``, which maps U+017F LATIN SMALL LETTER LONG S to ``s``:
+    the default macOS file system resolves ``Modules`` to a name spelled with
+    it, and ``str.lower`` leaves it unchanged.
+    """
+    library_names = sorted({"lib", "lib64", sys.platlibdir})
+    nested_names = {"modules", *(name.casefold() for name in library_names)}
+    for directory, forbidden in [
+        (runtime, {"modules"}),
+        *((runtime / name, nested_names) for name in library_names),
+    ]:
+        if directory.is_symlink() or not directory.is_dir():
+            continue
+        for entry in sorted(directory.iterdir()):
+            if entry.name.casefold() in forbidden:
+                _remove_entry(entry)
+
+
+def _purge_startup_carriers(root: Path) -> None:
+    """Remove every startup carrier under ``root``, file or directory.
+
+    Patterns match in any case: a wildcard glob is case-sensitive by default
+    on POSIX, so ``EVIL.PTH`` and ``PYTHON3.13._PTH`` would survive it, and path
+    configuration's open of ``bin/python3.13._pth`` finds the latter on the
+    default macOS file system, which ignores case. The case-insensitive match
+    (``re.IGNORECASE``) also takes U+017F LATIN SMALL LETTER LONG S for ``s``
+    and U+212A KELVIN SIGN for ``k``, as that file system does.
+    """
     # Materialize every match BEFORE deleting: rglob is a lazy walker, and
     # rmtree-ing a directory it has yielded but not yet descended into would
     # make the walk fail. Collect first, then delete, guarding against a path
@@ -223,7 +304,7 @@ def _stage_runtime_tree(
         {
             match
             for pattern in _FORBIDDEN_STARTUP_GLOBS
-            for match in runtime.rglob(pattern)
+            for match in root.rglob(pattern, case_sensitive=False)
         }
     )
     for forbidden in doomed:
@@ -232,6 +313,34 @@ def _stage_runtime_tree(
         elif forbidden.is_dir():
             # `sitecustomize/` as a package directory is importable too.
             shutil.rmtree(forbidden)
+
+
+def _purge_interpreter_directory(runtime: Path, interpreter: Path) -> None:
+    """Keep only regular files, none named ``Modules``, beside the interpreter.
+
+    On Linux and on some macOS builds (CPython 3.13.9 and 3.14.0, for example),
+    path configuration searches for the stdlib landmark starting at the
+    interpreter's own directory, so a ``bin/lib/python3.X`` tree moves
+    sys.prefix to bin/, and it takes ``bin/Modules/Setup.local`` as the mark of
+    a build tree. Both act under ``-I -S``. A POSIX install keeps only
+    executables and scripts in bin/, and the supervisor refuses any other
+    entry there. An interpreter at the prefix root has lib/ beside it, so
+    refuse that layout rather than purge the runtime's own directories.
+    ``Modules`` matches in any case, under ``str.casefold``.
+    """
+    interpreter_directory = interpreter.parent
+    if interpreter_directory == runtime:
+        raise SystemExit(
+            f"refusing to provision: the interpreter {interpreter} sits at the "
+            "prefix root; it must sit in a directory of its own, such as bin/"
+        )
+    for entry in sorted(interpreter_directory.iterdir()):
+        if (
+            entry.is_symlink()
+            or not entry.is_file()
+            or entry.name.casefold() == "modules"
+        ):
+            _remove_entry(entry)
 
 
 # gABI: $ORIGIN / ${ORIGIN}; a bare $ORIGIN token ends at a non-identifier
@@ -1547,18 +1656,22 @@ def _require_snapshot_version_bump(
             "refusing to provision: no committed encoder version bump is reachable "
             f"from {commit[:12]} (check the encoder out with full history)"
         )
-    changed = _hardened_git_text(
-        trusted_git,
-        git_dir,
-        home,
-        "diff",
-        "--name-only",
-        "--no-renames",
-        "--diff-filter=ACDMRT",
-        "-z",
-        version_commit,
-        commit,
-    ).split("\0")
+    changed = (
+        _hardened_git(
+            trusted_git,
+            git_dir,
+            home,
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "--diff-filter=ACDMRT",
+            "-z",
+            version_commit,
+            commit,
+        )
+        .decode("utf-8")
+        .split("\0")
+    )
     # Deletions and both sides of a move count, and -z keeps non-ASCII names
     # unquoted, so no encoder change escapes the prefix test (axiom-encode#2048).
     unversioned = sorted(
@@ -1789,10 +1902,10 @@ def _main_history_unversioned(
     """The two first-parent rules of version_provenance.main_history_changes
     (axiom-encode#2051 review), on the root-owned history.
 
-    A head below a version main already declared (or with a version that is
-    not numeric) needs a bump of the version files; so do encoder changes
-    after main first reached the head's version at another commit than the
-    bump found by the latest-bump rule.
+    If main declared a numeric version on its first-parent line, a nonnumeric
+    head or a head below the highest numeric declaration needs a bump of the
+    version files. Encoder changes after main first reached the head's version
+    at a different commit from the latest bump also need a bump.
     """
     history = _first_parent_pyproject_versions(trusted_git, git_dir, home, commit)
     current = _encoder_versions_at_ref(trusted_git, git_dir, home, commit).get(
@@ -1818,18 +1931,22 @@ def _main_history_unversioned(
             arrival = each
             break
     if arrival is not None and arrival != version_commit:
-        changed = _hardened_git_text(
-            trusted_git,
-            git_dir,
-            home,
-            "diff",
-            "--name-only",
-            "--no-renames",
-            "--diff-filter=ACDMRT",
-            "-z",
-            arrival,
-            commit,
-        ).split("\0")
+        changed = (
+            _hardened_git(
+                trusted_git,
+                git_dir,
+                home,
+                "diff",
+                "--name-only",
+                "--no-renames",
+                "--diff-filter=ACDMRT",
+                "-z",
+                arrival,
+                commit,
+            )
+            .decode("utf-8")
+            .split("\0")
+        )
         unversioned.update(
             path for path in changed if path and _is_encoder_versioned_path(path)
         )
@@ -2073,19 +2190,124 @@ def _overlay_encoder_package(runtime: Path, package: Path) -> Path:
     shutil.copytree(package, target, symlinks=True)
     # The attested tree carries no startup hooks, but re-run the purge over it so
     # the same guarantee the staged tree got also covers the overlaid package.
-    doomed = sorted(
-        {
-            match
-            for pattern in _FORBIDDEN_STARTUP_GLOBS
-            for match in target.rglob(pattern)
-        }
-    )
-    for forbidden in doomed:
-        if forbidden.is_symlink() or forbidden.is_file():
-            forbidden.unlink()
-        elif forbidden.is_dir():
-            shutil.rmtree(forbidden)
+    _purge_startup_carriers(target)
     return target
+
+
+PROGRAM_RULES_ENGINE_DIRECTORY = "program-rules-engine"
+PROGRAM_RULES_ENGINE_BINARY = "axiom-rules-engine"
+_ENGINE_BINDING_RECEIPT_SUFFIX = ".provenance.json"
+_MAX_PROGRAM_ENGINE_BYTES = 512 * 1024 * 1024
+_MAX_ENGINE_RECEIPT_BYTES = 64 * 1024
+
+
+def _read_regular_file(path: Path, *, max_bytes: int, label: str) -> bytes:
+    """Bytes of one regular file, bounded, without blocking or following a link.
+
+    Opened ``O_NONBLOCK | O_NOFOLLOW``, so a FIFO or a device cannot block
+    the provision before the descriptor is checked; anything but a regular
+    file refuses before a byte is read.
+    """
+
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as exc:
+        raise SystemExit(
+            f"refusing to provision: cannot open {label} {path}: {exc}"
+        ) from exc
+    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        os.close(descriptor)
+        raise SystemExit(f"refusing to provision: {label} is not a regular file")
+    with os.fdopen(descriptor, "rb") as stream:
+        raw = stream.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise SystemExit(f"refusing to provision: {label} exceeds its byte bound")
+    return raw
+
+
+def _verify_program_rules_engine(binary: Path, commit: str) -> tuple[bytes, str]:
+    """The program engine's bytes and sha256, verified before anything is staged.
+
+    The program engine (``axiom_artifact_rules_engine_ref``) compiles the
+    composed programs that rulespec-us publishes; the validation engine cannot
+    compile all of them (see ``docs/reviewed-replacement-cross-jurisdiction.md``,
+    "Engines"). The binary must carry the ``engine-bind`` receipt that names
+    ``commit`` and the binary's exact sha256. The bytes read here are the bytes
+    installed later: the source path is not read again.
+    """
+
+    if re.fullmatch(r"[0-9a-f]{40}", commit) is None:
+        raise SystemExit(
+            "refusing to provision: --program-rules-engine-commit must be a full "
+            "lowercase 40-hex commit"
+        )
+    raw = _read_regular_file(
+        binary, max_bytes=_MAX_PROGRAM_ENGINE_BYTES, label="program engine"
+    )
+    digest = hashlib.sha256(raw).hexdigest()
+    receipt_raw = _read_regular_file(
+        binary.with_name(binary.name + _ENGINE_BINDING_RECEIPT_SUFFIX),
+        max_bytes=_MAX_ENGINE_RECEIPT_BYTES,
+        label="program engine receipt",
+    )
+    try:
+        receipt = json.loads(receipt_raw.decode("utf-8"))
+    except (UnicodeError, ValueError) as exc:
+        raise SystemExit(
+            f"refusing to provision: the program engine receipt is not JSON: {exc}"
+        ) from exc
+    if (
+        not isinstance(receipt, dict)
+        or receipt.get("engine_commit") != commit
+        or receipt.get("binary_sha256") != digest
+    ):
+        raise SystemExit(
+            "refusing to provision: the program engine receipt does not bind "
+            "this commit and these binary bytes"
+        )
+    return raw, digest
+
+
+def _install_program_rules_engine(
+    runtime: Path, raw: bytes, digest: str, commit: str
+) -> dict[str, str]:
+    """Install verified engine bytes inside the protected runtime tree.
+
+    ``<runtime>/program-rules-engine/axiom-rules-engine``: the runtime prefix
+    is the tree the signing supervisor validates at every start
+    (``validateTrustedTree``: root ownership of every entry and ancestor, no
+    group or other write, no setuid, setgid or sticky bit, no writable ACL,
+    no symlink, no special file), so the engine needs no second trust policy.
+    The copy is hashed again; any failure removes the new directory.
+    """
+
+    directory = runtime / PROGRAM_RULES_ENGINE_DIRECTORY
+    if directory.exists() or directory.is_symlink():
+        raise SystemExit(f"refusing to provision: {directory} already exists")
+    directory.mkdir(mode=0o755)
+    try:
+        installed = directory / PROGRAM_RULES_ENGINE_BINARY
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(installed, flags, 0o555)
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(installed, 0o555)
+        copied = _read_regular_file(
+            installed,
+            max_bytes=_MAX_PROGRAM_ENGINE_BYTES,
+            label="installed program engine",
+        )
+        if hashlib.sha256(copied).hexdigest() != digest:
+            raise SystemExit(
+                "refusing to provision: the installed program engine differs"
+            )
+    except BaseException:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise
+    return {"commit": commit, "sha256": digest, "path": str(installed)}
 
 
 def _publish_runtime_attestation(
@@ -2097,6 +2319,7 @@ def _publish_runtime_attestation(
     codex_cli: dict[str, str] | None = None,
     reviewed_pr_admission: dict | None = None,
     workflow_commit: str | None = None,
+    program_rules_engine: dict[str, str] | None = None,
 ) -> Path:
     """Atomically publish the attestation into a root-owned prefix, fail-closed.
 
@@ -2140,6 +2363,10 @@ def _publish_runtime_attestation(
         # run signs from the newest versioned commit below an unversioned main
         # head; a run-scoped admission names this commit.
         attestation["workflow_commit"] = workflow_commit
+    if program_rules_engine is not None:
+        # Only when the run provisions it: without it the attestation is
+        # byte-for-byte what it was before this member existed.
+        attestation["program_rules_engine"] = dict(program_rules_engine)
     payload = json.dumps(attestation, indent=2, sort_keys=True) + "\n"
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     if hasattr(os, "O_NOFOLLOW"):
@@ -2375,7 +2602,14 @@ def provision(
     retired_apply_inventory_path: Path | None = None,
     reviewed_pr_selector: Path | None = None,
     workflow_commit: str | None = None,
+    program_rules_engine_binary: Path | None = None,
+    program_rules_engine_commit: str | None = None,
 ) -> None:
+    if (program_rules_engine_binary is None) != (program_rules_engine_commit is None):
+        raise SystemExit(
+            "refusing to provision: --program-rules-engine-binary and "
+            "--program-rules-engine-commit must be supplied together or not at all"
+        )
     if any(not root.strip() for root in retired_corpus_release_roots):
         raise SystemExit(
             "refusing to provision: retired corpus release roots must not be empty"
@@ -2406,6 +2640,20 @@ def provision(
             "refusing to provision: --workflow-commit requires an attested encoder "
             "snapshot"
         )
+    if program_rules_engine_binary is not None and not provision_encoder:
+        raise SystemExit(
+            "refusing to provision: a program engine is recorded only in the "
+            "runtime attestation, which requires an attested encoder snapshot"
+        )
+    # Every new input is verified before anything is staged, so a refused
+    # engine leaves no partial destination behind.
+    verified_program_engine = (
+        _verify_program_rules_engine(
+            program_rules_engine_binary, str(program_rules_engine_commit)
+        )
+        if program_rules_engine_binary is not None
+        else None
+    )
     if (
         any(arg is not None for arg in encoder_attestation_args)
         and not provision_encoder
@@ -2454,6 +2702,7 @@ def provision(
         runtime = destination / "python"
         _stage_runtime_tree(source_runtime, runtime, site_packages)
         interpreter = runtime / source_interpreter.relative_to(source_runtime)
+        _purge_interpreter_directory(runtime, interpreter)
         # copytree created a fresh prefix. A previously provisioned source can
         # carry a broker with its old interpreter path, an old attestation and
         # the old encoder's reviewed RuleSpec records; none of them belongs to
@@ -2507,6 +2756,15 @@ def provision(
             f"#!{interpreter} -I\nraise SystemExit('launcher executed')\n"
         )
         launcher.chmod(0o755)
+        program_rules_engine = None
+        if program_rules_engine_binary is not None:
+            assert program_rules_engine_commit is not None
+            assert verified_program_engine is not None
+            program_rules_engine = _install_program_rules_engine(
+                runtime,
+                *verified_program_engine,
+                str(program_rules_engine_commit),
+            )
         trust = destination / "signing-trust-roots.json"
         trust.write_text(json.dumps(trust_payload, sort_keys=True) + "\n")
         trust.chmod(0o644)
@@ -2524,6 +2782,7 @@ def provision(
                 codex_cli,
                 reviewed_pr_admission,
                 workflow_commit,
+                program_rules_engine,
             )
         shutil.copy2(supervisor, destination / "axiom-encode-signing-supervisor")
         (destination / "axiom-encode-signing-supervisor").chmod(0o755)
@@ -2632,6 +2891,21 @@ def _argument_parser() -> argparse.ArgumentParser:
         "carries the same signing workflow. Recorded in runtime-attestation.json. "
         "Requires --encoder-commit.",
     )
+    parser.add_argument(
+        "--program-rules-engine-binary",
+        type=Path,
+        default=None,
+        help="Engine binary built and bound (engine-bind receipt beside it) at "
+        "the RuleSpec pin axiom_artifact_rules_engine_ref, which compiles the "
+        "published programs. Copied root-owned under the destination and "
+        "recorded in runtime-attestation.json. Requires "
+        "--program-rules-engine-commit and an attested encoder.",
+    )
+    parser.add_argument(
+        "--program-rules-engine-commit",
+        default=None,
+        help="Full 40-hex commit of --program-rules-engine-binary.",
+    )
     return parser
 
 
@@ -2660,4 +2934,9 @@ if __name__ == "__main__":
         args.retired_apply_inventory,
         args.reviewed_pr_selector,
         args.workflow_commit,
+        # Not resolved: a symlink must reach the no-follow open and refuse.
+        args.program_rules_engine_binary.absolute()
+        if args.program_rules_engine_binary is not None
+        else None,
+        args.program_rules_engine_commit,
     )

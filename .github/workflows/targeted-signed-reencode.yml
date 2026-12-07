@@ -313,6 +313,13 @@ jobs:
     # fail-closed per-lane retry bounds, but allow enough wall time for all of
     # those bounded retries to finish.
     timeout-minutes: 240
+    env:
+      # The program engine (RuleSpec pin axiom_artifact_rules_engine_ref)
+      # compiles the programs that rulespec-us publishes. OFF: no step below
+      # that names it runs, and the runtime attestation is unchanged. Turning
+      # it on is a reviewed change of this line (docs/
+      # reviewed-replacement-cross-jurisdiction.md, "Engines").
+      AXIOM_PROGRAM_ENGINE_PROVISIONING: "off"
     steps:
       - name: Checkout axiom-encode
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -771,6 +778,62 @@ jobs:
           echo "enabled=true" >> "$GITHUB_OUTPUT"
           echo "ref=$compose_ref" >> "$GITHUB_OUTPUT"
 
+      - name: Parse RuleSpec-pinned program engine reference
+        id: program_engine_request
+        if: ${{ env.AXIOM_PROGRAM_ENGINE_PROVISIONING == 'on' }}
+        env:
+          RULESPEC_CHECKOUT: rulespec-${{ inputs.country }}
+        run: |
+          set -euo pipefail
+          program_engine_ref="$(python - "$RULESPEC_CHECKOUT/.axiom/workflow-toolchain.toml" <<'PY'
+          import pathlib
+          import re
+          import sys
+          import tomllib
+
+          # Required once provisioning is on: no file, table or key refuses.
+          path = pathlib.Path(sys.argv[1])
+          if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
+              raise SystemExit("workflow toolchain is not a regular file")
+          table = tomllib.loads(path.read_text()).get("workflow_toolchain")
+          value = table.get("axiom_artifact_rules_engine_ref") if isinstance(table, dict) else None
+          if not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{40}", value) is None:
+              raise SystemExit(
+                  "workflow toolchain must declare a full axiom_artifact_rules_engine_ref"
+              )
+          print(value)
+          PY
+          )"
+          echo "ref=$program_engine_ref" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout RuleSpec-pinned program engine
+        id: program_engine
+        if: ${{ env.AXIOM_PROGRAM_ENGINE_PROVISIONING == 'on' }}
+        env:
+          GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          PROGRAM_ENGINE_REF: ${{ steps.program_engine_request.outputs.ref }}
+        run: |
+          set -euo pipefail
+          test -n "$PROGRAM_ENGINE_REF"
+          gh repo clone TheAxiomFoundation/axiom-rules-engine axiom-program-rules-engine \
+            -- --no-checkout
+          git -C axiom-program-rules-engine checkout --detach "$PROGRAM_ENGINE_REF"
+          test "$(git -C axiom-program-rules-engine rev-parse HEAD)" = "$PROGRAM_ENGINE_REF"
+          test -z "$(git -C axiom-program-rules-engine status --porcelain)"
+          test "$(git -C axiom-program-rules-engine remote get-url origin)" = \
+            "https://github.com/TheAxiomFoundation/axiom-rules-engine.git"
+          # The published programs are compiled by the release/v0.1 line,
+          # which is not on main. Only these two engine branches may hold it.
+          git -C axiom-program-rules-engine fetch --no-tags origin \
+            "+refs/heads/main:refs/remotes/origin/main" \
+            "+refs/heads/release/v0.1:refs/remotes/origin/release/v0.1"
+          # Under set -e the list fails the step when neither branch holds it.
+          git -C axiom-program-rules-engine merge-base --is-ancestor \
+              "$PROGRAM_ENGINE_REF" refs/remotes/origin/main \
+            || git -C axiom-program-rules-engine merge-base --is-ancestor \
+              "$PROGRAM_ENGINE_REF" refs/remotes/origin/release/v0.1
+          echo "ref=$PROGRAM_ENGINE_REF" >> "$GITHUB_OUTPUT"
+
       - name: Set up Go 1.26.1
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
@@ -849,6 +912,19 @@ jobs:
           axiom-encode/.venv/bin/python -m axiom_encode.entrypoint engine-bind \
             --axiom-rules-engine-path "$GITHUB_WORKSPACE/axiom-rules-engine" \
             --pin "$RULES_ENGINE_REF"
+
+      - name: Build and bind the program engine to its RuleSpec pin
+        if: ${{ env.AXIOM_PROGRAM_ENGINE_PROVISIONING == 'on' }}
+        env:
+          PROGRAM_ENGINE_REF: ${{ steps.program_engine.outputs.ref }}
+        run: |
+          set -euo pipefail
+          test -n "$PROGRAM_ENGINE_REF"
+          # engine-bind builds with cargo --locked, re-checks the clean checkout
+          # at the pin and writes the receipt that binds the binary's bytes.
+          axiom-encode/.venv/bin/python -m axiom_encode.entrypoint engine-bind \
+            --axiom-rules-engine-path "$GITHUB_WORKSPACE/axiom-program-rules-engine" \
+            --pin "$PROGRAM_ENGINE_REF"
 
       - name: Build protected axiom-compose runtime
         if: ${{ steps.axiom_compose.outputs.enabled == 'true' }}
@@ -1868,6 +1944,7 @@ jobs:
           TRUST_CORPUS_RELEASE_ROOT: ${{ vars.AXIOM_CORPUS_RELEASE_PUBLIC_KEY }}
           TRUST_RETIRED_CORPUS_RELEASE_ROOT: ${{ vars.AXIOM_CORPUS_RELEASE_RETIRED_PUBLIC_KEY }}
           LIVE_PR_ADMISSION: ${{ steps.reviewed_pr_admission.outputs.enabled }}
+          PROGRAM_ENGINE_REF: ${{ steps.program_engine.outputs.ref }}
         run: |
           CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-buildid=' \
             -o "$RUNNER_TEMP/axiom-encode-signing-supervisor" \
@@ -1884,6 +1961,10 @@ jobs:
           if [ "$LIVE_PR_ADMISSION" = "true" ]; then
             reviewed_pr_args+=(--reviewed-pr-selector "$RUNNER_TEMP/reviewed-pr-selector.json")
           fi
+          program_engine_args=()
+          if [ "$AXIOM_PROGRAM_ENGINE_PROVISIONING" = "on" ]; then
+            program_engine_args+=(--program-rules-engine-binary "$GITHUB_WORKSPACE/axiom-program-rules-engine/target/release/axiom-rules-engine" --program-rules-engine-commit "$PROGRAM_ENGINE_REF")
+          fi
           sudo .venv/bin/python scripts/provision_verification_supervisor.py \
             --destination /opt/axiom-verification \
             --supervisor "$RUNNER_TEMP/axiom-encode-signing-supervisor" \
@@ -1897,6 +1978,7 @@ jobs:
             --encoder-commit "$AXIOM_ENCODER_COMMIT" \
             --workflow-commit "$GITHUB_SHA" \
             --encoder-origin-repository github.com/TheAxiomFoundation/axiom-encode \
+            "${program_engine_args[@]}" \
             "${reviewed_pr_args[@]}"
           sudo install -o root -g root -m 0755 \
             "$RUNNER_TEMP/axiom-encode-apply-signer" \

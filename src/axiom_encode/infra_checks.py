@@ -358,6 +358,24 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "`.axiom/workflow-toolchain.toml`.",
     ),
     (
+        "Parse RuleSpec-pinned program engine reference",
+        "The RuleSpec program engine pin cannot be read",
+        "`.axiom/workflow-toolchain.toml` at `rulespec_ref` is a regular file "
+        "whose `axiom_artifact_rules_engine_ref` is a full lowercase commit SHA.",
+        _SETUP_WHY,
+        "Dispatch with a `rulespec_ref` whose workflow toolchain pins the "
+        "program engine, or correct the pin in the RuleSpec repository.",
+    ),
+    (
+        "Checkout RuleSpec-pinned program engine",
+        "The pinned program engine checkout failed",
+        "axiom-rules-engine holds the pinned commit on `main` or "
+        "`release/v0.1`, and the checkout is clean at it.",
+        _SETUP_WHY,
+        "Check `axiom_artifact_rules_engine_ref` in the RuleSpec repository's "
+        "`.axiom/workflow-toolchain.toml`.",
+    ),
+    (
         "Install uv",
         "The uv installation failed",
         "The runner can install the pinned uv release.",
@@ -418,6 +436,15 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "The built rules engine checkout is exactly the commit in `rules_engine_ref`.",
         _SETUP_WHY,
         "Check the `rules_engine_ref` input and dispatch again.",
+    ),
+    (
+        "Build and bind the program engine to its RuleSpec pin",
+        "The program engine is not bound to its pin",
+        "The program engine checkout builds with `cargo --locked` and its "
+        "binary carries the engine-binding receipt for the pinned commit.",
+        _SETUP_WHY,
+        "Read the step's log: a crates outage needs a retry; a build failure "
+        "of the pinned commit needs a new pin in the RuleSpec repository.",
     ),
     (
         "Build protected axiom-compose runtime",

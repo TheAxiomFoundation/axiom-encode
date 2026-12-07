@@ -24,7 +24,7 @@ from collections import Counter, defaultdict
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from statistics import mean
 from typing import Any, Callable, Iterable, Iterator, Literal, Mapping, Sequence
 
@@ -163,7 +163,19 @@ from axiom_encode.toolchain import (
 )
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
+from ..replacement_check import _load_yaml as load_replacement_record_yaml
 from .amendment_timing import amendment_timing_issues
+from .context_budget import (
+    CONTEXT_INTERFACE_KIND,
+    MAX_EVAL_CONTEXT_FILES,
+    MAX_EVAL_CONTEXT_FULL_MODULE_CHARS,
+    MAX_EVAL_CONTEXT_TOTAL_CHARS,
+    ContextBudgetDecision,
+    ContextBudgetEntry,
+    ContextPriority,
+    plan_context_budget,
+    render_context_module_interface_checked,
+)
 from .coverage_index import format_coverage_index
 from .dependency_stubs import (
     ResolvedCanonicalConcept,
@@ -190,6 +202,22 @@ from .eval_prompt_surface import (
     render_single_amount_row_guidance,
     render_uk_legislation_guidance,
 )
+from .importer_interface import (
+    CONTEXT_FILE_NAME as IMPORTER_INTERFACE_FILE_NAME,
+)
+from .importer_interface import (
+    MODE_OFF as IMPORTER_INTERFACE_MODE_OFF,
+)
+from .importer_interface import (
+    ImporterInterface,
+    cached_importer_interface,
+    importer_interface_mode,
+    load_removal_record,
+    render_importer_interface_text,
+)
+from .importer_interface import (
+    RemovalRecord as ImporterInterfaceRemovalRecord,
+)
 from .observability import emit_eval_result, extract_reasoning_output_tokens
 from .policyengine_runtime import (
     POLICYENGINE_RUNTIME_PIN_PATH,
@@ -206,6 +234,7 @@ from .source_completeness import (
     complete_source_numeric_recall_occurrences,
     mask_armenian_amendment_history,
     mask_example_cross_references,
+    recognize_source_structure,
 )
 from .start_date_evidence import (
     is_manual_citation,
@@ -225,6 +254,7 @@ from .validator_pipeline import (
     _numeric_profile_for_citation_path,
     _parse_rulespec_target,
     _resolve_rulespec_target_file,
+    _rulespec_rule_names_from_file,
     _source_text_looks_like_table,
     build_existing_target_oracle_contract,
     evaluate_numeric_grounding_values_scoped,
@@ -514,7 +544,20 @@ def rulemaking_explicit_output_required_message(
 _CLAUDE_DEFAULT_TIMEOUT_SECONDS = 1800
 _CODEX_DEFAULT_TIMEOUT_SECONDS = 600
 _CODEX_DEFAULT_IDLE_TIMEOUT_SECONDS = 300
-_CODEX_LONG_SOURCE_CHAR_THRESHOLD = 40_000
+# Source length from which Codex gets the long wall and idle limits. Codex
+# `exec --json` emits no event while the model writes its final answer (the
+# answer arrives as one `agent_message` when it is complete), so the whole
+# answer must fit inside the idle limit. Evidence (900 successful Codex encodes
+# under ~/axiom-encode-bulk/runs, 2026-11, gpt-6.1-sol, reasoning low): output
+# runs at 44-49 tokens/s (p50 44.3, p99 48.5); output tokens grow with source
+# length (r = 0.63; fit 1,242 + 2.15 tokens per source character, p95 residual
+# +2,503), not with prompt length (r = 0.21) or numbers in the source (0.22).
+# At 4,000 source characters the p95 answer is about 12,300 tokens, about
+# 275 s at 45 tokens/s: the 300 s idle limit. The largest successful answer
+# was 12,268 tokens (source 2,812 characters). 7 CFR 273.1 (13,770
+# characters, predicted about 31,000 tokens or about 690 s) was stopped twice
+# by the 300 s idle limit while the model wrote its answer (2026-12-01).
+_CODEX_LONG_SOURCE_CHAR_THRESHOLD = 4_000
 _CODEX_LONG_SOURCE_TIMEOUT_SECONDS = 1800
 _CODEX_LONG_SOURCE_IDLE_TIMEOUT_SECONDS = 900
 _EVAL_CASE_DEFAULT_TIMEOUT_SECONDS = 3600
@@ -1023,6 +1066,17 @@ class EvalArtifactMetrics:
     # the whole message. They never decide ``ci_pass`` and are never in
     # ``ci_issues``; the reviewer sees them as warnings to examine.
     advisory_issues: list[dict[str, object]] = field(default_factory=list)
+    # Findings of the importer-interface check (``importer_interface.py``)
+    # in "report" mode: recorded only; they never decide ``ci_pass`` and are
+    # not shown to the reviewer or the model.
+    importer_interface_report: list[dict[str, object]] = field(default_factory=list)
+    # ``validation-issue/v2`` records of the stating-text checks in "report"
+    # mode (``harness/source_statement_checks.py``). Recorded only: they
+    # never decide ``ci_pass``, are never in ``ci_issues`` and are not shown
+    # to the reviewer or the model.
+    source_statement_report: list[dict[str, object]] = field(default_factory=list)
+    # Findings left out of ``source_statement_report`` by its bounds, per check.
+    source_statement_report_truncated: dict[str, int] = field(default_factory=dict)
 
 
 _VALIDATION_ISSUE_CLASSIFIERS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -1190,6 +1244,14 @@ def _eval_context_file_manifest_payload(item: EvalContextFile) -> dict[str, obje
     return payload
 
 
+@dataclass(frozen=True)
+class SiblingModuleRuleNames:
+    """Rule names that one other module in the target's directory defines."""
+
+    import_path: str
+    names: tuple[str, ...]
+
+
 @dataclass
 class EvalWorkspace:
     """Prepared workspace bundle for an eval run."""
@@ -1206,6 +1268,21 @@ class EvalWorkspace:
     context_files: list[EvalContextFile] = field(default_factory=list)
     review_findings_files: list[EvalContextFile] = field(default_factory=list)
     policy_prefix: str | None = None
+    sibling_module_rule_names: tuple[SiblingModuleRuleNames, ...] = ()
+    # Context files the budget withheld from the model (dropped, or given in
+    # interface form). Their real bytes are kept outside the model's
+    # workspace, under `withheld_context_root`, so the eval root still gets
+    # every import the selectors chose.
+    withheld_context_root: Path | None = None
+    withheld_context_files: list[EvalContextFile] = field(default_factory=list)
+    # Every input file written into the workspace for the model, measured:
+    # (workspace path, characters, role); see
+    # `_eval_workspace_input_accounting`.
+    input_accounting: tuple[tuple[str, int, str], ...] = ()
+    # `importer-interface.txt`: the names that readers on the base tree use
+    # from the existing target (`importer_interface.py`); None when the unit
+    # replaces no module that other modules read.
+    importer_interface_text: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1452,6 +1529,12 @@ class EvalResult:
                 data["metrics"].pop("manual_outcome_exception_advice", None)
             if not self.metrics.advisory_issues:
                 data["metrics"].pop("advisory_issues", None)
+            if not self.metrics.importer_interface_report:
+                data["metrics"].pop("importer_interface_report", None)
+            if not self.metrics.source_statement_report:
+                data["metrics"].pop("source_statement_report", None)
+            if not self.metrics.source_statement_report_truncated:
+                data["metrics"].pop("source_statement_report_truncated", None)
         return _bind_eval_result_payload(data)
 
 
@@ -5588,7 +5671,14 @@ _REVIEWER_DEPENDENT_METRIC_FIELDS = (
 # (an advisory failure records no advice). A persisted row and its fresh
 # revalidation may therefore differ only in advice; that must not refuse a
 # resume. The persisted advice stays in the row as recorded.
-_ADVISORY_METRIC_FIELDS = ("manual_outcome_exception_advice",)
+_ADVISORY_METRIC_FIELDS = (
+    "manual_outcome_exception_advice",
+    # Computed from the base tree at evaluation time, which can move between
+    # a persisted row and its revalidation; it never decides a verdict.
+    "importer_interface_report",
+    "source_statement_report",
+    "source_statement_report_truncated",
+)
 
 
 def _reviewer_independent_metrics(
@@ -6517,6 +6607,15 @@ def _eval_result_from_payload(
                 metrics_payload.get("manual_outcome_exception_advice") or []
             ),
             advisory_issues=list(metrics_payload.get("advisory_issues") or []),
+            importer_interface_report=list(
+                metrics_payload.get("importer_interface_report") or []
+            ),
+            source_statement_report=list(
+                metrics_payload.get("source_statement_report") or []
+            ),
+            source_statement_report_truncated=dict(
+                metrics_payload.get("source_statement_report_truncated") or {}
+            ),
             embedded_source_present=bool(
                 metrics_payload.get("embedded_source_present", False)
             ),
@@ -7196,6 +7295,12 @@ def prepare_eval_workspace(
     source_text_file = workspace_root / "source.txt"
     generation_input = source_text.replace("\r\n", "\n").replace("\r", "\n")
     source_text_file.write_text(generation_input)
+    # Every file this function writes for the model, with its role: one list
+    # that the context budget and `EvalWorkspace.input_accounting` both read
+    # (`_eval_workspace_input_accounting`). Context files are added after
+    # the budget; `context-manifest.json` is bookkeeping (it repeats inputs
+    # listed here) and is written last.
+    workspace_inputs: list[tuple[str, str]] = [("source.txt", "source")]
     generation_input_bytes = source_text_file.read_bytes()
     source_metadata = dict(source_metadata_payload or {})
     forbidden_identity_fields = {
@@ -7223,6 +7328,7 @@ def prepare_eval_workspace(
         source_metadata_file.write_text(
             json.dumps(source_metadata, indent=2, sort_keys=True) + "\n"
         )
+        workspace_inputs.append(("source-metadata.json", "required"))
 
     provision_metadata_file: Path | None = None
     rendered_context = _render_injected_context(
@@ -7232,6 +7338,7 @@ def prepare_eval_workspace(
     if provision_metadata_text:
         provision_metadata_file = workspace_root / "provision-metadata.txt"
         provision_metadata_file.write_text(provision_metadata_text + "\n")
+        workspace_inputs.append(("provision-metadata.txt", "required"))
 
     review_findings_files: list[EvalContextFile] = []
     review_findings_evidence: list[dict[str, object]] = []
@@ -7302,6 +7409,9 @@ def prepare_eval_workspace(
         )
 
     context_files: list[EvalContextFile] = []
+    # Parallel to `context_files`: each file's budget priority and, for a
+    # companion test, the index of its module (`_enforce_eval_context_budget`).
+    context_priorities: list[tuple[ContextPriority, int | None]] = []
     context_root = workspace_root / "context"
     for index, (document, rendered_document) in enumerate(
         zip(
@@ -7325,6 +7435,7 @@ def prepare_eval_workspace(
                 citation_path=document.citation_path,
             )
         )
+        context_priorities.append((ContextPriority.FIXED, None))
     context_corpus_root = _repo_augmented_context_root(axiom_rules_path)
     target_rel = (
         Path(target_relative_output)
@@ -7340,6 +7451,7 @@ def prepare_eval_workspace(
                 workspace_root=workspace_root,
             )
         )
+        context_priorities.append((ContextPriority.FIXED, None))
     for resolved_concept in resolve_canonical_concepts_from_text(
         source_text,
         axiom_rules_path,
@@ -7352,6 +7464,7 @@ def prepare_eval_workspace(
             policy_root=context_corpus_root,
         )
         context_files.append(context_item)
+        context_priorities.append((ContextPriority.FIXED, None))
         companion_item = _materialize_resolved_canonical_concept_companion_test(
             context_item=context_item,
             resolved_concept=resolved_concept,
@@ -7360,26 +7473,29 @@ def prepare_eval_workspace(
         )
         if companion_item is not None:
             context_files.append(companion_item)
+            context_priorities.append((ContextPriority.TEST, len(context_files) - 2))
 
+    sibling_module_rule_names: tuple[SiblingModuleRuleNames, ...] = ()
     if mode == "repo-augmented":
+        sibling_module_rule_names = _same_directory_sibling_rule_names(
+            target_rel, context_corpus_root
+        )
         selected = _auto_select_context_files(citation, context_corpus_root)
-        selected.extend(
-            _select_child_fragment_context_files(citation, context_corpus_root)
-        )
-        selected.extend(
-            _select_same_section_subsection_context_files(
+        precedent_paths = list(selected)
+        cited_paths: list[Path] = [
+            *_select_child_fragment_context_files(citation, context_corpus_root),
+            *_select_same_section_subsection_context_files(
                 citation,
                 source_text,
                 context_corpus_root,
-            )
-        )
-        selected.extend(
-            _select_cross_section_context_files(
+            ),
+            *_select_cross_section_context_files(
                 citation,
                 source_text,
                 context_corpus_root,
-            )
-        )
+            ),
+        ]
+        selected.extend(cited_paths)
         explicit_context_paths: set[Path] = set()
         for extra_path in extra_context_paths or []:
             path = Path(extra_path)
@@ -7390,6 +7506,9 @@ def prepare_eval_workspace(
                 _reject_composition_spec_eval_context(path)
                 selected.append(path)
                 explicit_context_paths.add(path)
+                cited_paths.append(path)
+        # The cited-section selection keeps its base, so a unit gets the same
+        # cited modules as before; the own-section modules come after it.
         cited_cfr_modules = _select_cited_cfr_section_context_files(
             citation,
             source_text,
@@ -7398,14 +7517,32 @@ def prepare_eval_workspace(
             target_rel=target_rel,
             explicit_context_paths=explicit_context_paths,
         )
+        own_section_modules = _select_own_cfr_section_context_files(
+            citation,
+            source_text,
+            context_corpus_root,
+            base_selected=[*selected, *cited_cfr_modules],
+            target_rel=target_rel,
+            explicit_context_paths=explicit_context_paths,
+        )
         cited_cfr_tests = _cited_cfr_context_added_tests(
             context_corpus_root,
             base_selected=selected,
-            cited_modules=cited_cfr_modules,
+            cited_modules=[*cited_cfr_modules, *own_section_modules],
             target_rel=target_rel,
             explicit_context_paths=explicit_context_paths,
         )
         selected.extend(cited_cfr_modules)
+        selected.extend(own_section_modules)
+        cited_paths.extend(cited_cfr_modules)
+        cited_paths.extend(own_section_modules)
+        selector_priorities = _context_selector_priorities(
+            precedent_paths=precedent_paths,
+            cited_paths=cited_paths,
+            policy_root=context_corpus_root,
+            target_rel=target_rel,
+        )
+        module_indexes: dict[Path, int] = {}
 
         expanded_context = [
             (path, kind)
@@ -7435,47 +7572,117 @@ def prepare_eval_workspace(
                     kind=kind,
                 )
             )
+            context_priorities.append(
+                _expanded_context_priority(
+                    source_path,
+                    kind,
+                    selector_priorities=selector_priorities,
+                    module_indexes=module_indexes,
+                )
+            )
+            if not source_path.name.endswith(RULESPEC_TEST_FILE_SUFFIX):
+                module_indexes[_rulespec_test_path(source_path).resolve()] = (
+                    len(context_files) - 1
+                )
+
+    workspace_inputs.extend(
+        (item.workspace_path, "required") for item in review_findings_files
+    )
+    importer_interface_text: str | None = None
+    if target_rel is not None and any(
+        item.kind == "existing_target" for item in context_files
+    ):
+        interface = _existing_target_importer_interface(context_corpus_root, target_rel)
+        importer_interface_text = (
+            render_importer_interface_text(interface) if interface else ""
+        ) or None
+    if importer_interface_text is not None:
+        (workspace_root / IMPORTER_INTERFACE_FILE_NAME).write_text(
+            importer_interface_text
+        )
+        workspace_inputs.append((IMPORTER_INTERFACE_FILE_NAME, "required"))
+
+    def manifest_text(
+        manifest_context: list[EvalContextFile],
+        manifest_budget_record: dict[str, object] | None,
+    ) -> str:
+        manifest_payload: dict[str, object] = {
+            "citation": citation,
+            "mode": mode,
+            "policy_prefix": jurisdiction_prefix(context_corpus_root),
+            "source_text_file": str(source_text_file.relative_to(workspace_root)),
+            "source_metadata_file": (
+                str(source_metadata_file.relative_to(workspace_root))
+                if source_metadata_file is not None
+                else None
+            ),
+            "source_metadata": source_metadata,
+            "provision_metadata_file": (
+                str(provision_metadata_file.relative_to(workspace_root))
+                if provision_metadata_file is not None
+                else None
+            ),
+            "context_files": [
+                _eval_context_file_manifest_payload(item) for item in manifest_context
+            ],
+            "review_findings_files": review_findings_evidence,
+        }
+        if producer_review_guidance is not None:
+            guidance = producer_review_guidance
+            manifest_payload["producer_review_guidance"] = {
+                "producer_commit": guidance.producer_commit,
+                "path": guidance.path,
+                "blob_sha256": guidance.blob_sha256,
+                "size_bytes": guidance.size_bytes,
+                "citation": guidance.citation,
+                "source_sha256": guidance.source_sha256,
+                "content_sha256": guidance.content_sha256,
+            }
+        if review_contract is not None:
+            manifest_payload["review_contract"] = dict(review_contract)
+        if importer_interface_text is not None:
+            manifest_payload["importer_interface_file"] = IMPORTER_INTERFACE_FILE_NAME
+        if rendered_context.dropped_amendment_documents:
+            manifest_payload["dropped_amendment_documents"] = list(
+                rendered_context.dropped_amendment_documents
+            )
+        if manifest_budget_record is not None:
+            manifest_payload["context_budget"] = manifest_budget_record
+        return json.dumps(manifest_payload, indent=2, sort_keys=True)
+
+    withheld_context_root = workspace_root.parent / "withheld-context"
+    context_files, withheld_context_files, context_budget_record = (
+        _enforce_eval_context_budget(
+            workspace_root=workspace_root,
+            withheld_root=withheld_context_root,
+            context_files=context_files,
+            context_priorities=context_priorities,
+            citation=citation,
+            source_text=source_text,
+            # Review findings and producer guidance are required inputs: the
+            # model must read them, so they take their share first.
+            required_input_chars=sum(
+                chars
+                for _path, chars, role in _eval_workspace_input_accounting(
+                    workspace_root, workspace_inputs
+                )
+                if role == "required"
+            ),
+            required_input_files=sum(
+                1 for _path, role in workspace_inputs if role == "required"
+            ),
+            manifest_size=lambda visible, record: len(manifest_text(visible, record)),
+        )
+    )
 
     manifest_file = workspace_root / "context-manifest.json"
-    manifest_payload: dict[str, object] = {
-        "citation": citation,
-        "mode": mode,
-        "policy_prefix": jurisdiction_prefix(context_corpus_root),
-        "source_text_file": str(source_text_file.relative_to(workspace_root)),
-        "source_metadata_file": (
-            str(source_metadata_file.relative_to(workspace_root))
-            if source_metadata_file is not None
-            else None
-        ),
-        "source_metadata": source_metadata,
-        "provision_metadata_file": (
-            str(provision_metadata_file.relative_to(workspace_root))
-            if provision_metadata_file is not None
-            else None
-        ),
-        "context_files": [
-            _eval_context_file_manifest_payload(item) for item in context_files
-        ],
-        "review_findings_files": review_findings_evidence,
-    }
-    if producer_review_guidance is not None:
-        guidance = producer_review_guidance
-        manifest_payload["producer_review_guidance"] = {
-            "producer_commit": guidance.producer_commit,
-            "path": guidance.path,
-            "blob_sha256": guidance.blob_sha256,
-            "size_bytes": guidance.size_bytes,
-            "citation": guidance.citation,
-            "source_sha256": guidance.source_sha256,
-            "content_sha256": guidance.content_sha256,
-        }
-    if review_contract is not None:
-        manifest_payload["review_contract"] = dict(review_contract)
-    if rendered_context.dropped_amendment_documents:
-        manifest_payload["dropped_amendment_documents"] = list(
-            rendered_context.dropped_amendment_documents
-        )
-    manifest_file.write_text(json.dumps(manifest_payload, indent=2, sort_keys=True))
+    manifest_file.write_text(manifest_text(context_files, context_budget_record))
+    workspace_inputs.append(("context-manifest.json", "manifest"))
+    seen_context_paths: set[str] = set()
+    for item in context_files:
+        if item.workspace_path not in seen_context_paths:
+            seen_context_paths.add(item.workspace_path)
+            workspace_inputs.append((item.workspace_path, "context"))
 
     return EvalWorkspace(
         root=workspace_root,
@@ -7485,11 +7692,40 @@ def prepare_eval_workspace(
         source_metadata=source_metadata,
         provision_metadata_file=provision_metadata_file,
         provision_metadata_text=provision_metadata_text or None,
+        importer_interface_text=importer_interface_text,
         amendment_documents=rendered_context.amendment_documents,
         dropped_amendment_documents=rendered_context.dropped_amendment_documents,
         context_files=context_files,
         review_findings_files=review_findings_files,
         policy_prefix=jurisdiction_prefix(context_corpus_root),
+        sibling_module_rule_names=sibling_module_rule_names,
+        withheld_context_root=(
+            withheld_context_root if withheld_context_files else None
+        ),
+        withheld_context_files=withheld_context_files,
+        input_accounting=_eval_workspace_input_accounting(
+            workspace_root, workspace_inputs
+        ),
+    )
+
+
+def _eval_workspace_input_accounting(
+    workspace_root: Path, workspace_inputs: Sequence[tuple[str, str]]
+) -> tuple[tuple[str, int, str], ...]:
+    """Measure each listed workspace input: (path, characters, role).
+
+    Roles: `source` (the unit's text; not part of the context budget, which
+    bounds what is added to it), `required` (source metadata, provision
+    metadata, review findings, producer guidance: never withheld, taken from
+    the budget first) and `context` (files the budget planned).
+    """
+    return tuple(
+        (
+            path,
+            len((workspace_root / path).read_bytes().decode("utf-8", errors="replace")),
+            role,
+        )
+        for path, role in workspace_inputs
     )
 
 
@@ -8142,6 +8378,586 @@ def _materialize_resolved_canonical_concept_companion_test(
     )
 
 
+_SIBLING_RULE_NAME_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_SIBLING_IMPORT_PATH_PATTERN = re.compile(r"[A-Za-z0-9_.:/-]+")
+
+
+def _natural_file_name_key(name: str) -> tuple[tuple[int, int, str], ...]:
+    """Order `block-2` before `block-10`: ASCII digit runs compare as numbers."""
+    return tuple(
+        (0, int(part), "") if part.isascii() and part.isdigit() else (1, 0, part)
+        for part in re.split(r"([0-9]+)", name)
+        if part
+    )
+
+
+def _same_directory_sibling_rule_names(
+    target_rel: Path | None,
+    policy_root: Path,
+) -> tuple[SiblingModuleRuleNames, ...]:
+    """List the rule names that other modules in the target's directory define.
+
+    The scope and the name set are those of the validator's sibling rule name
+    collision check (``find_sibling_rule_name_collision_issues``): every other
+    non-test module in the target's directory of this checkout, and every
+    named entry under its ``rules``. Three things are left out: a symlinked
+    module, and, because their text goes into a prompt, a name that is not a
+    plain identifier and a module whose import path has other characters than
+    a path has. The list
+    is advice for the prompt. The validator stays the gate, so an unreadable
+    directory gives an empty list.
+
+    The modules are in order of distance from the target in the natural order
+    of the file names (`block-4` and `block-6` come first for `block-5`), so
+    a bounded list keeps the neighbouring units of the document.
+    """
+    if target_rel is None:
+        return ()
+    target_path = policy_root / target_rel
+    try:
+        target_parent = validate_rulespec_context_directory(
+            target_path.parent,
+            policy_root,
+        )
+    except UnsafeRulespecContextPath:
+        return ()
+    if target_parent is None:
+        return ()
+
+    target_key = _natural_file_name_key(target_path.name)
+    modules = sorted(
+        (
+            sibling
+            for sibling in target_parent.glob("*.yaml")
+            if not sibling.name.endswith(".test.yaml")
+            and sibling.name != target_path.name
+        ),
+        key=lambda sibling: (_natural_file_name_key(sibling.name), sibling.name),
+    )
+    before = sum(
+        1 for sibling in modules if _natural_file_name_key(sibling.name) < target_key
+    )
+    # Position `before` is where the target stands among its siblings.
+    by_distance = sorted(
+        enumerate(modules),
+        key=lambda item: (
+            before - item[0] if item[0] < before else item[0] - before + 1,
+            item[0],
+        ),
+    )
+
+    inventory: list[SiblingModuleRuleNames] = []
+    for _position, sibling in by_distance:
+        if sibling.is_symlink() or not sibling.is_file():
+            continue
+        names = tuple(
+            sorted(
+                name
+                for name in _rulespec_rule_names_from_file(sibling)
+                if _SIBLING_RULE_NAME_PATTERN.fullmatch(name)
+            )
+        )
+        if not names:
+            continue
+        try:
+            import_path = _context_import_target(
+                sibling,
+                _context_import_relative_target(sibling, policy_root),
+            )
+        except UnsafeRulespecContextPath:
+            continue
+        if not _SIBLING_IMPORT_PATH_PATTERN.fullmatch(import_path):
+            continue
+        inventory.append(SiblingModuleRuleNames(import_path=import_path, names=names))
+    return tuple(inventory)
+
+
+def _context_selector_priorities(
+    *,
+    precedent_paths: Sequence[Path],
+    cited_paths: Sequence[Path],
+    policy_root: Path,
+    target_rel: Path | None,
+) -> dict[Path, ContextPriority]:
+    """Return the budget priority of each selected module, by resolved path.
+
+    Modules that the unit's text cites are CITED; same-directory precedents
+    are PRECEDENT; the direct imports of the existing target and of the cited
+    modules are DIRECT_IMPORT. A module that several selectors chose takes the
+    highest of their priorities. Modules not in the map are OTHER.
+    """
+    priorities: dict[Path, ContextPriority] = {}
+
+    def assign(path: Path, priority: ContextPriority) -> None:
+        resolved = path.resolve()
+        priorities[resolved] = min(priorities.get(resolved, priority), priority)
+
+    for path in precedent_paths:
+        assign(path, ContextPriority.PRECEDENT)
+    for path in cited_paths:
+        assign(path, ContextPriority.CITED)
+    importers = list(cited_paths)
+    if target_rel is not None and (policy_root / target_rel).is_file():
+        importers.append(policy_root / target_rel)
+    for path in importers:
+        if not _is_under_root(path, policy_root):
+            continue
+        try:
+            dependencies = _resolve_context_imports(path, policy_root)
+        except (OSError, ValueError, UnsafeRulespecContextPath):
+            # `_expand_context_files` reports an unsafe import; the priority
+            # map only orders files and must not fail first.
+            continue
+        for dependency in dependencies:
+            assign(dependency, ContextPriority.DIRECT_IMPORT)
+    return priorities
+
+
+def _expanded_context_priority(
+    source_path: Path,
+    kind: str,
+    *,
+    selector_priorities: Mapping[Path, ContextPriority],
+    module_indexes: Mapping[Path, int],
+) -> tuple[ContextPriority, int | None]:
+    """Return the budget priority of one expanded context file."""
+    resolved = source_path.resolve()
+    if kind == "existing_target":
+        return ContextPriority.FIXED, None
+    if kind.endswith("_test_context"):
+        return ContextPriority.TEST, module_indexes.get(resolved)
+    return selector_priorities.get(resolved, ContextPriority.OTHER), None
+
+
+# Interface views live in their own tree, which only the budget writes: the
+# view of `context/<path>.yaml` is `context-views/<path>.yaml/interface.txt`.
+# No other workspace input is written under `context-views/`, and the view
+# tree mirrors the context tree with each module file turned into a
+# directory, so a view path cannot equal, or be equivalent on a case- or
+# Unicode-insensitive filesystem to, any file or directory of the workspace
+# or any other view: two views collide only if their modules' paths do,
+# and the filesystem already holds those modules apart.
+_CONTEXT_VIEW_ROOT = "context-views"
+_CONTEXT_VIEW_FILE_NAME = "interface.txt"
+
+
+def _context_interface_view_path(workspace_path: str) -> Path:
+    """Return the workspace path of the interface view of one context module."""
+    relative = PurePosixPath(workspace_path).relative_to("context")
+    return Path(_CONTEXT_VIEW_ROOT, *relative.parts, _CONTEXT_VIEW_FILE_NAME)
+
+
+def _cited_paragraph_paths_by_section(
+    citation: str, source_text: str
+) -> dict[tuple[str, str, str], tuple[tuple[str, ...], ...]]:
+    """Return the cited paragraph paths of each CFR section the unit cites."""
+    groups = list(_cited_cfr_sections_for_unit(citation, source_text))
+    own_section = _own_cfr_section_reference_group(citation, source_text)
+    if own_section is not None:
+        groups.append(own_section)
+    paths: dict[tuple[str, str, str], tuple[tuple[str, ...], ...]] = {}
+    for group in groups:
+        paths[group.section_key] = (
+            *paths.get(group.section_key, ()),
+            *group.fragment_paths,
+        )
+    return paths
+
+
+def _enforce_eval_context_budget(
+    *,
+    workspace_root: Path,
+    withheld_root: Path,
+    context_files: list[EvalContextFile],
+    context_priorities: Sequence[tuple[ContextPriority, int | None]],
+    citation: str,
+    source_text: str,
+    required_input_chars: int = 0,
+    required_input_files: int = 0,
+    manifest_size: (
+        Callable[[list[EvalContextFile], dict[str, object] | None], int] | None
+    ) = None,
+) -> tuple[list[EvalContextFile], list[EvalContextFile], dict[str, object] | None]:
+    """Own the final context set: enforce the total context budget.
+
+    ``manifest_size(visible_context, budget_record)`` returns the size of the
+    `context-manifest.json` a plan would write; when given, the manifest's
+    characters and file slot are reserved like a required input, and the
+    record says ``manifest_chars``.
+
+    Required inputs outside the context list (review findings, producer
+    guidance; ``required_input_chars`` and ``required_input_files``) take
+    their share of the budget first. They are never withheld: when they alone
+    exceed the budget, every optional file is withheld and the manifest
+    record says ``required_inputs_over_budget``.
+
+    Every file that entered the workspace as context, whatever selector
+    proposed it, including transitive imports and companion tests, counts
+    against ``MAX_EVAL_CONTEXT_TOTAL_CHARS`` characters and
+    ``MAX_EVAL_CONTEXT_FILES`` files. ``plan_context_budget`` decides, in the
+    priority order existing target (and harness-resolved items) > modules
+    the text cites > their direct imports > same-directory precedents >
+    everything else > companion tests, which files stay in full, which cited
+    or directly imported modules are given in interface form, and which are
+    dropped.
+
+    A withheld file is moved out of the model's workspace to the same
+    relative path under ``withheld_root``; `_hydrate_eval_root` still copies
+    its real bytes into the eval root, so imports and proof hashes resolve to
+    the real module. An interface view is written to its own tree
+    (`_context_interface_view_path`), with kind `implementation_interface`,
+    the real
+    `source_path` and the real import path, so the prompt lists the hash of
+    the real module.
+
+    Returns the context files the model sees (original order), the withheld
+    files, and the manifest record (None when nothing was withheld, so a
+    workspace within the budget is byte-identical to one without it).
+    """
+    entry_of_item: list[int] = []
+    entry_items: list[int] = []
+    first_item_by_path: dict[str, int] = {}
+    entries: list[ContextBudgetEntry] = []
+    for index, item in enumerate(context_files):
+        earlier = first_item_by_path.get(item.workspace_path)
+        if earlier is not None:
+            # Two items for one copied file: the file is planned once.
+            entry_of_item.append(entry_of_item[earlier])
+            continue
+        first_item_by_path[item.workspace_path] = index
+        priority, module_item = context_priorities[index]
+        chars = len(
+            (workspace_root / item.workspace_path)
+            .read_bytes()
+            .decode("utf-8", errors="replace")
+        )
+        entries.append(
+            ContextBudgetEntry(
+                chars=chars,
+                priority=priority,
+                module_index=(
+                    entry_of_item[module_item] if module_item is not None else None
+                ),
+            )
+        )
+        entry_of_item.append(len(entries) - 1)
+        entry_items.append(index)
+
+    referenced: dict[tuple[str, str, str], tuple[tuple[str, ...], ...]] = {}
+    referenced_loaded = False
+    interfaces: dict[int, str | None] = {}
+
+    render_errors: dict[int, str] = {}
+
+    def interface_text(entry_index: int) -> str | None:
+        nonlocal referenced, referenced_loaded
+        if entry_index in interfaces:
+            return interfaces[entry_index]
+        item = context_files[entry_items[entry_index]]
+        rendered: str | None = None
+        full_hash = _context_file_hash(item.source_path)
+        if (
+            item.import_path is not None
+            and full_hash is not None
+            and item.workspace_path.startswith("context/")
+            and item.workspace_path.endswith(RULESPEC_FILE_SUFFIX)
+            and not item.workspace_path.endswith(RULESPEC_TEST_FILE_SUFFIX)
+        ):
+            # Rendering is advice: any failure of one module's view (a read
+            # or decoding error included) drops that module, recorded as
+            # `view-render-error`, and the plan goes on.
+            try:
+                if not referenced_loaded:
+                    referenced = _cited_paragraph_paths_by_section(
+                        citation, source_text
+                    )
+                    referenced_loaded = True
+                match = _CFR_CONTEXT_IMPORT_PATH_RE.match(item.import_path)
+                section_key = (
+                    (match.group("title"), match.group("part"), match.group("section"))
+                    if match is not None
+                    else None
+                )
+                rendered, error = render_context_module_interface_checked(
+                    (workspace_root / item.workspace_path).read_text(encoding="utf-8"),
+                    import_path=item.import_path,
+                    full_sha256=full_hash,
+                    section_key=section_key[1:] if section_key is not None else None,
+                    referenced_fragment_paths=(
+                        referenced.get(section_key, ()) if section_key else ()
+                    ),
+                )
+            except Exception as exc:  # noqa: BLE001 - never abort the plan
+                rendered, error = None, type(exc).__name__
+            if error is not None:
+                render_errors[entry_index] = error
+        interfaces[entry_index] = rendered
+        return rendered
+
+    def interface_chars(entry_index: int) -> int | None:
+        rendered = interface_text(entry_index)
+        return len(rendered) if rendered is not None else None
+
+    def manifest_bound(
+        size: Callable[[list[EvalContextFile], dict[str, object] | None], int],
+    ) -> int:
+        """An upper bound of the manifest any plan of these candidates writes."""
+        longest_reason = max(
+            (
+                f"{reason}; interface {blocked}"
+                for reason in (
+                    "module_exceeds_full_text_cap",
+                    "total_chars_budget",
+                    "file_count_budget",
+                )
+                for blocked in (
+                    "total_chars_budget",
+                    "file_count_budget",
+                    "no_interface",
+                )
+            ),
+            key=len,
+        )
+        big = 10**15  # longer than any count or size a record holds
+        listed: list[EvalContextFile] = []
+        records: list[dict[str, object]] = []
+        for index, item in enumerate(context_files):
+            variants = [item]
+            view_path: Path | None = None
+            if item.workspace_path.startswith(
+                "context/"
+            ) and item.workspace_path.endswith(RULESPEC_FILE_SUFFIX):
+                view_path = _context_interface_view_path(item.workspace_path)
+                variants.append(
+                    EvalContextFile(
+                        source_path=item.source_path,
+                        workspace_path=str(view_path),
+                        import_path=item.import_path,
+                        kind=CONTEXT_INTERFACE_KIND,
+                        label=item.label,
+                        citation_path=item.citation_path,
+                    )
+                )
+            listed.append(
+                max(
+                    variants,
+                    key=lambda variant: len(
+                        json.dumps(
+                            _eval_context_file_manifest_payload(variant), indent=2
+                        )
+                    ),
+                )
+            )
+            if first_item_by_path[item.workspace_path] != index:
+                continue
+            entry = entries[entry_of_item[index]]
+            record: dict[str, object] = {
+                "workspace_path": item.workspace_path,
+                "kind": item.kind,
+                "priority": entry.priority.name.lower(),
+                "chars": big,
+                "sha256": _context_file_hash(str(workspace_root / item.workspace_path)),
+                "action": "interface",
+                "reason": longest_reason,
+            }
+            if item.import_path is not None:
+                record["import_path"] = item.import_path
+            if view_path is not None:
+                record["interface_path"] = str(view_path)
+                record["interface_chars"] = big
+            records.append(record)
+        bound_record: dict[str, object] = {
+            "max_total_chars": MAX_EVAL_CONTEXT_TOTAL_CHARS,
+            "max_files": MAX_EVAL_CONTEXT_FILES,
+            "max_full_module_chars": MAX_EVAL_CONTEXT_FULL_MODULE_CHARS,
+            "candidate_files": big,
+            "candidate_chars": big,
+            "kept_files": big,
+            "kept_chars": big,
+            "withheld": records,
+            "fixed_over_budget": True,
+            "required_input_chars": big,
+            "required_input_files": big,
+            "required_inputs_over_budget": False,
+            "manifest_chars": big,
+        }
+        return size(listed, bound_record)
+
+    def outcome(
+        manifest_chars: int,
+    ) -> tuple[
+        list[ContextBudgetDecision],
+        list[EvalContextFile],
+        list[EvalContextFile],
+        dict[str, object] | None,
+    ]:
+        """Plan with the manifest's share reserved; touch no file."""
+        reserved_chars = required_input_chars + manifest_chars
+        reserved_files = required_input_files + (1 if manifest_size else 0)
+        decisions = plan_context_budget(
+            entries,
+            interface_chars=interface_chars,
+            reserved_chars=reserved_chars,
+            reserved_files=reserved_files,
+        )
+        required_over_budget = (
+            reserved_chars > MAX_EVAL_CONTEXT_TOTAL_CHARS
+            or reserved_files > MAX_EVAL_CONTEXT_FILES
+        )
+        # FIXED files are always kept; when they (with the required inputs)
+        # go over the budget, the manifest says so though nothing is withheld.
+        fixed_over_budget = (
+            reserved_chars
+            + sum(e.chars for e in entries if e.priority == ContextPriority.FIXED)
+            > MAX_EVAL_CONTEXT_TOTAL_CHARS
+            or reserved_files
+            + sum(1 for e in entries if e.priority == ContextPriority.FIXED)
+            > MAX_EVAL_CONTEXT_FILES
+        )
+        if (
+            all(decision.action == "full" for decision in decisions)
+            and not required_over_budget
+            and not fixed_over_budget
+        ):
+            return decisions, context_files, [], None
+        visible: list[EvalContextFile] = []
+        withheld: list[EvalContextFile] = []
+        withheld_records: list[dict[str, object]] = []
+        for index, item in enumerate(context_files):
+            entry_index = entry_of_item[index]
+            decision = decisions[entry_index]
+            if decision.action == "full":
+                visible.append(item)
+                continue
+            withheld.append(item)
+            if first_item_by_path[item.workspace_path] != index:
+                continue
+            record: dict[str, object] = {
+                "workspace_path": item.workspace_path,
+                "kind": item.kind,
+                "priority": entries[entry_index].priority.name.lower(),
+                "chars": entries[entry_index].chars,
+                "sha256": _context_file_hash(str(workspace_root / item.workspace_path)),
+                "action": decision.action,
+                "reason": decision.reason,
+            }
+            if item.import_path is not None:
+                record["import_path"] = item.import_path
+            if decision.action == "dropped" and entry_index in render_errors:
+                record["reason"] = "view-render-error"
+            if decision.action == "interface":
+                rendered = interfaces[entry_index]
+                assert rendered is not None
+                interface_relative = _context_interface_view_path(item.workspace_path)
+                record["interface_path"] = str(interface_relative)
+                record["interface_chars"] = len(rendered)
+                visible.append(
+                    EvalContextFile(
+                        source_path=item.source_path,
+                        workspace_path=str(interface_relative),
+                        import_path=item.import_path,
+                        kind=CONTEXT_INTERFACE_KIND,
+                        label=item.label,
+                        citation_path=item.citation_path,
+                    )
+                )
+            withheld_records.append(record)
+        kept_chars = 0
+        for entry, decision in zip(entries, decisions, strict=True):
+            if decision.action == "full":
+                kept_chars += entry.chars
+            elif decision.action == "interface":
+                kept_chars += decision.interface_chars or 0
+        record_payload: dict[str, object] = {
+            "max_total_chars": MAX_EVAL_CONTEXT_TOTAL_CHARS,
+            "max_files": MAX_EVAL_CONTEXT_FILES,
+            "max_full_module_chars": MAX_EVAL_CONTEXT_FULL_MODULE_CHARS,
+            "candidate_files": len(entries),
+            "candidate_chars": sum(entry.chars for entry in entries),
+            "kept_files": sum(1 for d in decisions if d.action != "dropped"),
+            "kept_chars": kept_chars,
+            "withheld": withheld_records,
+        }
+        if fixed_over_budget:
+            record_payload["fixed_over_budget"] = True
+        if required_input_chars or required_input_files or manifest_size:
+            record_payload["required_input_chars"] = required_input_chars
+            record_payload["required_input_files"] = required_input_files
+            record_payload["required_inputs_over_budget"] = required_over_budget
+        if manifest_size:
+            record_payload["manifest_chars"] = manifest_chars
+        return decisions, visible, withheld, record_payload
+
+    # The manifest repeats the inputs (metadata, findings) and lists the
+    # context it holds, so its size depends on the plan:
+    # 1. Reserve the manifest that keeps every candidate (no budget record).
+    #    If that plan keeps every candidate, that is exactly the manifest
+    #    written, so a workspace within the budget is unchanged.
+    # 2. Otherwise measure the manifest each plan would write and plan again
+    #    with that share, while the share grows; at most one round per
+    #    candidate file plus two.
+    # 3. If that has not settled, reserve an upper bound of any manifest a
+    #    plan can write (`manifest_bound`) and plan once: every plan's
+    #    manifest fits that reserve, so this always ends within the budget
+    #    (or with the overflow recorded). Nothing here raises.
+    manifest_chars = 0
+    if manifest_size is None:
+        decisions, visible, withheld, record_payload = outcome(manifest_chars)
+    else:
+        manifest_chars = manifest_size(context_files, None)
+        decisions, visible, withheld, record_payload = outcome(manifest_chars)
+        settled = record_payload is None
+        for _round in range(0 if settled else len(entries) + 2):
+            measured = manifest_size(visible, record_payload)
+            if measured <= manifest_chars:
+                settled = True
+                break
+            manifest_chars = measured
+            decisions, visible, withheld, record_payload = outcome(manifest_chars)
+        if not settled:
+            manifest_chars = manifest_bound(manifest_size)
+            decisions, visible, withheld, record_payload = outcome(manifest_chars)
+            if manifest_size(visible, record_payload) > manifest_chars:
+                # Not reachable by the bound's construction; keep the budget
+                # by withholding every optional file rather than failing.
+                manifest_chars = MAX_EVAL_CONTEXT_TOTAL_CHARS + 1
+                decisions, visible, withheld, record_payload = outcome(manifest_chars)
+    if record_payload is None:
+        return context_files, [], None
+
+    moved_parents: set[Path] = set()
+    for index, item in enumerate(context_files):
+        decision = decisions[entry_of_item[index]]
+        if (
+            decision.action == "full"
+            or first_item_by_path[item.workspace_path] != index
+        ):
+            continue
+        workspace_file = workspace_root / item.workspace_path
+        withheld_file = withheld_root / item.workspace_path
+        withheld_file.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(workspace_file, withheld_file)
+        moved_parents.add(workspace_file.parent)
+    context_dir = (workspace_root / "context").resolve()
+    for parent in sorted(moved_parents, key=lambda p: len(p.parts), reverse=True):
+        current = parent.resolve()
+        while current != context_dir and context_dir in current.parents:
+            if not current.is_dir() or any(current.iterdir()):
+                break
+            current.rmdir()
+            current = current.parent
+    for index, item in enumerate(context_files):
+        entry_index = entry_of_item[index]
+        if (
+            decisions[entry_index].action == "interface"
+            and first_item_by_path[item.workspace_path] == index
+        ):
+            path = workspace_root / _context_interface_view_path(item.workspace_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(interfaces[entry_index] or "", encoding="utf-8")
+    return visible, withheld, record_payload
+
+
 def _auto_select_context_files(citation: str, policy_root: Path) -> list[Path]:
     """Best-effort auto-context selection for target files and nearby precedent."""
     selected: list[Path] = []
@@ -8600,19 +9416,23 @@ def _cfr_provision_context_modules(
 def _cfr_section_group_context_modules(
     policy_root: Path,
     group: _CitedCfrSectionGroup,
+    *,
+    exclude: Path | None = None,
 ) -> list[Path]:
     """Return at most 4 modules for one cited section, cited paragraphs first.
 
     For each cited paragraph (source order) the most specific existing path
-    with live modules comes first; then the section's own live modules. A
-    `status: deferred` or empty section file is kept only when no live module
-    exists for the section.
+    with live modules comes first; then the section's own live modules.
+    `exclude` (the unit's own module) is never returned. A `status: deferred`
+    or empty section file is kept only when the section has no other live
+    module than `exclude`.
     """
     modules: list[Path] = []
+    excluded = exclude.resolve() if exclude is not None else None
 
     def add(paths: list[Path]) -> None:
         for path in paths:
-            if path not in modules:
+            if path not in modules and path.resolve() != excluded:
                 modules.append(path)
 
     def relative_path(fragments: tuple[str, ...]) -> Path | None:
@@ -8632,6 +9452,7 @@ def _cfr_section_group_context_modules(
             if relative is None:
                 continue
             live, _provision = _cfr_provision_context_modules(policy_root, relative)
+            live = [path for path in live if path.resolve() != excluded]
             if live:
                 add(live)
                 break
@@ -8643,7 +9464,7 @@ def _cfr_section_group_context_modules(
         )
         add(live)
     if not modules and section_file is not None:
-        modules.append(section_file)
+        add([section_file])
     return modules[:_MAX_CITED_CFR_CONTEXT_MODULES_PER_SECTION]
 
 
@@ -8685,7 +9506,28 @@ def _select_cited_cfr_section_context_files(
     and the next one is tried. Companion tests of the added modules are not
     copied (`_cited_cfr_context_added_tests`), so they do not count.
     """
-    candidates = _cited_cfr_context_candidates(citation, source_text, policy_root)
+    return _context_candidates_within_added_bound(
+        _cited_cfr_context_candidates(citation, source_text, policy_root),
+        policy_root,
+        base_selected=base_selected,
+        target_rel=target_rel,
+        explicit_context_paths=explicit_context_paths,
+        max_added_files=_MAX_CITED_CFR_CONTEXT_ADDED_FILES,
+        max_added_chars=_MAX_CITED_CFR_CONTEXT_ADDED_CHARS,
+    )
+
+
+def _context_candidates_within_added_bound(
+    candidates: list[Path],
+    policy_root: Path,
+    *,
+    base_selected: list[Path],
+    target_rel: Path | None,
+    explicit_context_paths: set[Path] | None,
+    max_added_files: int,
+    max_added_chars: int,
+) -> list[Path]:
+    """Keep each candidate whose expanded context fits the added bound."""
     if not candidates:
         return []
 
@@ -8709,12 +9551,193 @@ def _select_cited_cfr_section_context_files(
             if not path.name.endswith(RULESPEC_TEST_FILE_SUFFIX)
         }
         added_chars = sum(len(path.read_text()) for path in added)
-        if (
-            len(added) <= _MAX_CITED_CFR_CONTEXT_ADDED_FILES
-            and added_chars <= _MAX_CITED_CFR_CONTEXT_ADDED_CHARS
-        ):
+        if len(added) <= max_added_files and added_chars <= max_added_chars:
             accepted.append(candidate)
     return accepted
+
+
+# References from a CFR unit to other paragraphs of its own section. One
+# closed form: `paragraph(s) (x)(y)` or a list of such paths joined by `,`,
+# `and`, `or`, `through` or `to` (range endpoints only), followed by `of this
+# section`. The keyword, the connectors and the suffix ignore case; markers
+# are ASCII letters and digits and keep their case.
+#
+# The first item of a list is a full path and must start with a lower-case
+# letter. A later item is read against the CFR marker order (letter, digit,
+# lower-case roman numeral, upper-case letter, digit, roman numeral): it is a
+# full path when its markers fit that order from the first level, and it
+# continues the item before it at each depth where its markers fit and that
+# item has the leading markers to lend. `(d)(4)(i) and (5)` reads `(d)(5)`;
+# `(h)(1)(i)(A) through (i)(3)` reads `(i)(3)`. When more than one reading
+# fits, every reading is kept, the one at the depth of the last marker of the
+# item before it first: `(c)(1)(i) and (v)` reads `(c)(1)(v)` and then `(v)`.
+# An item with no reading is dropped. A second reading only adds a path; under
+# the four-module bound its module can take the place of a later reference.
+#
+# A `§ P.S(x)` citation of the unit's own section with paragraph fragments is
+# read too. Paragraph references come first in source order, then the `§`
+# citations. Not read: a paragraph reference without `of this section`,
+# `subparagraph`, `clause`, and a reference to a paragraph inside the unit
+# itself. Each path is re-parsed by the corpus resolver.
+_OWN_SECTION_PARAGRAPH_PATH = r"(?:\([A-Za-z0-9]{1,8}\))+"
+_OWN_SECTION_PARAGRAPH_REFERENCE_RE = re.compile(
+    r"\b(?i:paragraphs?)\s+"
+    rf"(?P<items>{_OWN_SECTION_PARAGRAPH_PATH}"
+    r"(?:\s*(?:,\s*(?:(?i:and|or)\s+)?|\s(?i:and|or|through|to)\s+)"
+    rf"{_OWN_SECTION_PARAGRAPH_PATH})*)"
+    r"\s+(?i:of\s+this\s+section)\b"
+)
+_OWN_SECTION_PARAGRAPH_PATH_RE = re.compile(_OWN_SECTION_PARAGRAPH_PATH)
+_OWN_SECTION_MARKER_RE = re.compile(r"\(([A-Za-z0-9]{1,8})\)")
+_OWN_SECTION_MARKER_LEVEL_RES = (
+    re.compile(r"[a-z]+"),
+    re.compile(r"[0-9]+"),
+    re.compile(r"[ivxlc]+"),
+    re.compile(r"[A-Z]+"),
+    re.compile(r"[0-9]+"),
+    re.compile(r"[ivxlc]+"),
+)
+# Bounds for the own-section context. At most 16 referenced paragraph paths
+# (list items are read one at a time, and reading and resolver checks stop at
+# the sixteenth accepted path) and 4 modules: modules of referenced
+# paragraphs first, then the section file and its live subdirectory modules.
+# After transitive expansion the feature adds at most 16 files and 96,000
+# characters. A companion test that only these modules bring in is not
+# copied; one that another selector already brought in stays. The character
+# bound is larger than the cited-section bound because a section file is the
+# only module many sections have: measured on rulespec-us main, 7 CFR 273.10
+# expands to 50,670 characters and 7 CFR 273.9 to 65,656.
+_MAX_OWN_SECTION_REFERENCE_PATHS = 16
+_MAX_OWN_SECTION_CONTEXT_ADDED_FILES = 16
+_MAX_OWN_SECTION_CONTEXT_ADDED_CHARS = 96_000
+
+
+def _own_section_markers_fit(markers: tuple[str, ...], depth: int) -> bool:
+    """Return whether `markers` fit the CFR marker order from `depth` on."""
+    if depth + len(markers) > len(_OWN_SECTION_MARKER_LEVEL_RES):
+        return False
+    return all(
+        _OWN_SECTION_MARKER_LEVEL_RES[depth + index].fullmatch(marker) is not None
+        for index, marker in enumerate(markers)
+    )
+
+
+def _own_section_reference_list_paths(
+    items: Iterable[tuple[str, ...]],
+) -> Iterator[tuple[str, ...]]:
+    """Yield the full paragraph path, or paths, of each item of one list."""
+    previous: tuple[str, ...] | None = None
+    for item in items:
+        readings: list[tuple[str, ...]] = []
+        if previous is None:
+            if _OWN_SECTION_MARKER_LEVEL_RES[0].fullmatch(item[0]) is not None:
+                readings.append(item)
+        else:
+            tail = len(previous) - len(item)
+            depths = [tail] if tail > 0 else []
+            depths.append(0)
+            depths.extend(
+                depth for depth in range(len(previous) - 1, 0, -1) if depth != tail
+            )
+            for depth in depths:
+                if _own_section_markers_fit(item, depth):
+                    readings.append((*previous[:depth], *item))
+        if not readings:
+            continue
+        previous = readings[0]
+        yield from readings
+
+
+def _own_cfr_section_reference_group(
+    citation: str,
+    source_text: str,
+) -> _CitedCfrSectionGroup | None:
+    """Return the paragraphs of the unit's own section that the source cites.
+
+    `None` when the unit is not a US CFR provision or cites no paragraph of
+    its section outside itself.
+    """
+    unit_key = _us_cfr_unit_section_key(citation)
+    if unit_key is None:
+        return None
+    unit_fragments = tuple(
+        _corpus_resolver.normalize_corpus_identifier(citation).split("/")[5:]
+    )
+    paths: list[tuple[str, ...]] = []
+
+    def add(fragments: tuple[str, ...]) -> bool:
+        """Record one path; return whether the path bound is reached."""
+        if (
+            fragments
+            and fragments not in paths
+            and fragments[: len(unit_fragments)] != unit_fragments
+        ):
+            cited = _CitedCfrSection(*unit_key, fragments=fragments)
+            try:
+                resolver_path = _corpus_resolver.normalize_corpus_identifier(
+                    cited.label
+                )
+            except (_corpus_resolver.CorpusResolutionError, ValueError):
+                resolver_path = None
+            if resolver_path == cited.corpus_citation_path(len(fragments)):
+                paths.append(fragments)
+        return len(paths) >= _MAX_OWN_SECTION_REFERENCE_PATHS
+
+    def read() -> None:
+        for reference in _OWN_SECTION_PARAGRAPH_REFERENCE_RE.finditer(source_text):
+            items = (
+                tuple(_OWN_SECTION_MARKER_RE.findall(item.group(0)))
+                for item in _OWN_SECTION_PARAGRAPH_PATH_RE.finditer(
+                    source_text, reference.start("items"), reference.end("items")
+                )
+            )
+            for path in _own_section_reference_list_paths(items):
+                if add(path):
+                    return
+        for cited in _iter_cited_cfr_sections(source_text, unit_key[0]):
+            if cited.section_key == unit_key and add(cited.fragments):
+                return
+
+    read()
+    if not paths:
+        return None
+    return _CitedCfrSectionGroup(*unit_key, fragment_paths=tuple(paths))
+
+
+def _select_own_cfr_section_context_files(
+    citation: str,
+    source_text: str,
+    policy_root: Path,
+    *,
+    base_selected: list[Path],
+    target_rel: Path | None,
+    explicit_context_paths: set[Path] | None = None,
+) -> list[Path]:
+    """Select modules of the unit's own CFR section that its source refers to.
+
+    A unit that says `as calculated in paragraph (e)(1) of this section` gets
+    the live modules at that paragraph's path, or at its nearest ancestor
+    paragraph that has any, and then the section file and its live
+    subdirectory modules, so the encoder can import the value instead of
+    declaring a new input. The unit's own module is never selected.
+    """
+    group = _own_cfr_section_reference_group(citation, source_text)
+    if group is None:
+        return []
+    candidates = _cfr_section_group_context_modules(
+        policy_root,
+        group,
+        exclude=policy_root / target_rel if target_rel is not None else None,
+    )
+    return _context_candidates_within_added_bound(
+        candidates,
+        policy_root,
+        base_selected=base_selected,
+        target_rel=target_rel,
+        explicit_context_paths=explicit_context_paths,
+        max_added_files=_MAX_OWN_SECTION_CONTEXT_ADDED_FILES,
+        max_added_chars=_MAX_OWN_SECTION_CONTEXT_ADDED_CHARS,
+    )
 
 
 def _cited_cfr_context_added_tests(
@@ -9152,6 +10175,7 @@ def evaluate_artifact(
     replacement_overlay_scope: bool = False,
     axiom_compose_path: Path | None = None,
     axiom_rules_engine_ref: str | None = None,
+    importer_interface_record_path: Path | None = None,
 ) -> EvalArtifactMetrics:
     """Evaluate an artifact inside one exact named corpus release."""
 
@@ -9192,6 +10216,11 @@ def evaluate_artifact(
             amendment_documents=amendment_documents,
             legacy_replacement=legacy_replacement,
             replacement_overlay_scope=replacement_overlay_scope,
+            **(
+                {"importer_interface_record_path": importer_interface_record_path}
+                if importer_interface_record_path is not None
+                else {}
+            ),
         )
 
 
@@ -9339,6 +10368,85 @@ def _eval_existing_target_oracle_contract(
     )
 
 
+def _existing_target_importer_interface(
+    policy_root: Path, relative_target: Path
+) -> ImporterInterface | None:
+    """The importer interface of ``<jurisdiction>/<relative_target>``.
+
+    ``policy_root`` is the jurisdiction directory of a RuleSpec checkout; the
+    readers are scanned in the whole checkout (its parent). None when the
+    mode is ``off``, when the target is not a regular file, or when no reader
+    uses it.
+    """
+
+    if importer_interface_mode() == IMPORTER_INTERFACE_MODE_OFF:
+        return None
+    root = Path(policy_root).resolve()
+    # The builder looks the target up strictly: an absent target gives an
+    # empty interface, a lookup that fails for another reason (for example
+    # a directory without list permission) gives an unavailable one.
+    # Cached per base snapshot: the workspace and every evaluation and
+    # repair of one target against one base share one scan.
+    interface = cached_importer_interface(
+        root.parent, f"{root.name}/{Path(relative_target).as_posix()}"
+    )
+    return None if interface.empty else interface
+
+
+def _eval_existing_target_importer_interface(
+    rulespec_file: Path,
+    policy_repo_root: Path,
+) -> ImporterInterface | None:
+    """Bind the existing canonical target's importer interface, when any."""
+
+    relative_target = _relative_rulespec_source_path(rulespec_file)
+    if relative_target is None:
+        return None
+    return _existing_target_importer_interface(policy_repo_root, relative_target)
+
+
+def _eval_importer_interface_record(
+    record_path: Path | None,
+    interface: ImporterInterface | None,
+    *,
+    rulespec_file: Path,
+    policy_repo_root: Path,
+) -> tuple[ImporterInterfaceRemovalRecord | None, str | None]:
+    """Load the harness's reviewed removal record: ``(record, error)``.
+
+    The record is a ``replacement-behavior-change/v1`` file that the harness
+    supplies; it must not live in the RuleSpec checkout or next to the
+    candidate, where an encode can write. This never raises: a record that
+    cannot be used (wrong place, malformed, another module, or no importer
+    interface to apply it to) gives ``(None, reason)``. The check then
+    reports the reason in "report" mode and refuses in "refuse" mode, and the
+    record waives nothing. In "off" mode the record is not read.
+    """
+
+    if record_path is None or importer_interface_mode() == IMPORTER_INTERFACE_MODE_OFF:
+        return None, None
+    try:
+        path = Path(record_path).resolve()
+        for owned_by_encode in (
+            Path(policy_repo_root).resolve().parent,
+            Path(rulespec_file).resolve().parent,
+        ):
+            if path.is_relative_to(owned_by_encode):
+                return None, (
+                    "the record must be harness-owned, not inside the RuleSpec "
+                    "checkout or the candidate's directory"
+                )
+        if interface is None or interface.unavailable is not None:
+            return None, "the target has no importer interface to apply it to"
+        payload = load_replacement_record_yaml(path, "removal record")
+        return load_removal_record(payload, interface.path), None
+    except Exception as exc:  # noqa: BLE001 - record handling never raises here
+        # Any failure is a reason: reported in "report" mode, a blocking
+        # finding in "refuse" mode, never an exception out of evaluation.
+        reason = str(exc) or type(exc).__name__
+        return None, reason.replace(str(Path(record_path)), "<record>")[:400]
+
+
 def _eval_execution_git_origin(
     *,
     policy_repo_root: Path,
@@ -9380,6 +10488,9 @@ def _eval_validator_pipeline(
     legacy_replacement: LegacyReplacementContract | None = None,
     replacement_overlay_scope: bool = False,
     axiom_rules_engine_ref: str | None = None,
+    importer_interface: ImporterInterface | None = None,
+    importer_interface_record: ImporterInterfaceRemovalRecord | None = None,
+    importer_interface_record_error: str | None = None,
 ) -> ValidatorPipeline:
     """Build the one validation pipeline used to evaluate and to repair."""
 
@@ -9425,6 +10536,21 @@ def _eval_validator_pipeline(
             document.citation_path: document.body for document in amendment_documents
         },
         existing_target_oracle_contract=existing_target_oracle_contract,
+        **(
+            {"importer_interface": importer_interface}
+            if importer_interface is not None
+            else {}
+        ),
+        **(
+            {"importer_interface_record": importer_interface_record}
+            if importer_interface_record is not None
+            else {}
+        ),
+        **(
+            {"importer_interface_record_error": importer_interface_record_error}
+            if importer_interface_record_error is not None
+            else {}
+        ),
     )
 
 
@@ -9448,10 +10574,22 @@ def _evaluate_artifact_in_scope(
     replacement_overlay_scope: bool = False,
     axiom_compose_path: Path | None = None,
     axiom_rules_engine_ref: str | None = None,
+    importer_interface_record_path: Path | None = None,
 ) -> EvalArtifactMetrics:
     """Evaluate one RuleSpec artifact with deterministic checks plus optional oracles."""
     existing_target_oracle_contract = _eval_existing_target_oracle_contract(
         rulespec_file, policy_repo_root
+    )
+    importer_interface = _eval_existing_target_importer_interface(
+        rulespec_file, policy_repo_root
+    )
+    importer_interface_record, importer_interface_record_error = (
+        _eval_importer_interface_record(
+            importer_interface_record_path,
+            importer_interface,
+            rulespec_file=rulespec_file,
+            policy_repo_root=policy_repo_root,
+        )
     )
     execution_git_origin = _eval_execution_git_origin(
         policy_repo_root=policy_repo_root,
@@ -9487,6 +10625,9 @@ def _evaluate_artifact_in_scope(
             execution_git_origin=execution_git_origin,
             legacy_replacement=legacy_replacement,
             replacement_overlay_scope=replacement_overlay_scope,
+            importer_interface=importer_interface,
+            importer_interface_record=importer_interface_record,
+            importer_interface_record_error=importer_interface_record_error,
         )
         report_phase(PHASE_VALIDATE)
         compile_result = pipeline._run_compile_check(validation_file)
@@ -9824,6 +10965,15 @@ def _evaluate_artifact_in_scope(
             ci_result.details.get("manual_outcome_exception_advice") or []
         ),
         advisory_issues=ci_advisory_records,
+        importer_interface_report=list(
+            ci_result.details.get("importer_interface_report") or []
+        ),
+        source_statement_report=list(
+            ci_result.details.get("source_statement_report") or []
+        ),
+        source_statement_report_truncated=dict(
+            ci_result.details.get("source_statement_report_truncated") or {}
+        ),
         embedded_source_present=bool(embedded_source),
         grounded_numeric_count=sum(1 for item in grounding_metrics if item.grounded),
         ungrounded_numeric_count=sum(
@@ -12953,14 +14103,24 @@ import or re-export that exact canonical concept instead of duplicating it local
             target_file_name=target_file_name,
             target_ref_prefix=target_ref_prefix,
         )
+        sibling_rule_name_inventory_section = (
+            _format_same_directory_rule_name_inventory(
+                workspace.sibling_module_rule_names,
+                rulespec_context_files,
+            )
+        )
         cited_context_imports_section = _format_cited_context_import_guidance(
             source_text,
             rulespec_context_files,
+            target_ref_prefix=target_ref_prefix,
+            withheld_context_files=workspace.withheld_context_files,
         )
         cited_regulation_context_section = _format_cited_regulation_context_guidance(
             corpus_citation_path or citation,
             source_text,
             rulespec_context_files,
+            target_ref_prefix=target_ref_prefix,
+            withheld_context_files=workspace.withheld_context_files,
         )
         excluded_child_context_section = _format_excluded_child_context_guidance(
             source_text,
@@ -12989,11 +14149,12 @@ import or re-export that exact canonical concept instead of duplicating it local
             _format_cycle_prone_context_import_guidance(
                 rulespec_context_files,
                 target_ref_prefix=target_ref_prefix,
+                withheld_context_files=workspace.withheld_context_files,
             )
         )
         existing_target_contract_section = _format_existing_target_contract_guidance(
             rulespec_context_files
-        )
+        ) + _format_importer_interface_guidance(workspace.importer_interface_text)
         existing_target_invalid_input_section = (
             _format_existing_target_invalid_input_guidance(rulespec_context_files)
         )
@@ -13002,6 +14163,9 @@ import or re-export that exact canonical concept instead of duplicating it local
         )
         existing_target_valid_input_section = (
             _format_existing_target_valid_input_guidance(rulespec_context_files)
+        )
+        existing_target_compatibility_line = _existing_target_compatibility_line(
+            workspace.importer_interface_text
         )
         context_section = f"""
 Context mode: `{mode}`.
@@ -13013,7 +14177,7 @@ Context files are precedent and dependency context, not independent legal author
 {existing_target_invalid_input_section}
 {existing_target_validation_section}
 {existing_target_valid_input_section}
-{branch_child_naming_section}
+{branch_child_naming_section}{sibling_rule_name_inventory_section}
 {cited_context_imports_section}{cited_regulation_context_section}
 {excluded_child_context_section}
 {unavailable_cited_context_section}
@@ -13041,7 +14205,7 @@ Import and context rules:
   import target must use exactly `us:statutes/26/24/h#some_output`, not
   `statutes/26/24/h#some_output`.
 - In formulas, reference imported exports by their bare local rule name after adding an `imports:` entry; never write an absolute `us:...#rule_name` reference inside a formula.
-- Treat copied current target files as context, not as general backward compatibility contracts. You may drop, rename, rebuild, or defer existing executable rules, tests, imports, and local factual inputs when the source text, schema, canonical imports, or validation guardrails require a cleaner encoding, except for surfaces explicitly listed above under `Exact-oracle replacement contract`.
+{existing_target_compatibility_line}
 - An exact-oracle replacement contract is a narrow registry-owned exception: preserve its valid mapped names/public shapes and the listed valid explicit inputs while repairing their implementation. Prefix/fallback mappings and invalid legacy inputs create no preservation contract.
 - Never preserve, rename, or recreate a legacy local input if it conflicts with the current no-placeholder, no-bare-friendly-name, filing-status, temporal, import, or source-grounding rules. If an existing output cannot be represented faithfully without such a local input, defer that executable surface or leave it out of executable formulas.
 - When source text cites a section or subsection and a copied context file for
@@ -13204,6 +14368,7 @@ Test file rules:
 - Never assign an imported module's computed `#rule_name` output in `input:`. If this file imports that rule, the compiled program computes it. To make an imported output true, false, or equal a value, mirror the imported file's companion test pattern by setting its underlying `#input.<fact>` and `#relation.<name>` keys.
 - When a test is meant to exercise a threshold, cap, or boundary on an imported derived output, do not assume one upstream raw input equals that imported output. First compute the imported formula from the upstream inputs you set; if the upstream formula has deductions, rates, or offsets that make the exact boundary awkward, choose clearly below/above-boundary inputs instead of an exact boundary case.
 - When a cap is encoded in its own derived rule because the provision also has a comparison gate, assert that cap rule's output, and the output of any derived rule that computes the capped amount, in every companion case that sets the capped amount, not only in the at-limit case. Include a case with the amount exactly at the limit, and keep below-limit and above-limit cases, plus a negative-amount case when the clamp floors at zero.
+- For every `max(0, <local input>)` in a formula, add a companion case that sets that input below zero (for example `-1`; zero does not exercise the floor) and asserts the rule that holds the clamp and, when one exists, the principal output that consumes it. Keep these cases when a retry rewrites the tests. If guards in the formula prevent every below-zero input from reaching the clamp, restate the formula or remove the redundant clamp instead of adding a case.
 - Never turn an imported derived rule into a fabricated `#input.<same_rule_name>` key. For example, use `<jurisdiction>:<repo-path>#imported_judgment: holds` or `not_holds`, not `<jurisdiction>:<repo-path>#input.imported_judgment`.
 - Do not invent `#input` keys for imported files. Use only the bare fact names that the imported file's formulas actually reference, or mirror the imported file's companion `.test.yaml` input pattern when it is supplied in context. If that imported output is driven by an upstream structural relation, set the upstream `#relation.<name>` rows used by the companion test instead of creating a local input under the imported file.
 - A `#relation.<name>` input value must be a YAML list of row mappings. Never use a scalar row such as `- true`. Bad: `<jurisdiction>:<repo-path>#relation.member_of_household: [- true]`. Good: `<jurisdiction>:<repo-path>#relation.member_of_household:` followed by `- <jurisdiction>:<repo-path>#input.member_has_required_status: true`.
@@ -13404,6 +14569,14 @@ Preferred principal output:
 """
 
     guidance_parts = [render_uk_legislation_guidance()]
+    guidance_parts.append(
+        _format_branchless_unit_deferral_guidance(
+            source_text,
+            corpus_citation_path,
+            complete_source_unit=require_complete_source_unit,
+            resolved_text_sha256=_workspace_resolved_text_sha256(workspace),
+        )
+    )
     if _source_identifier_requests_percentage_rate_boundary(citation, source_text):
         guidance_parts.append(render_rate_only_source_boundary_guidance())
     if _is_single_amount_table_slice(source_text):
@@ -13439,11 +14612,18 @@ Preferred principal output:
         corpus_citation_path,
         complete_source_unit=require_complete_source_unit,
     )
+    taiwan_paragraph_checklist = _format_taiwan_paragraph_checklist(
+        source_text,
+        corpus_citation_path,
+        complete_source_unit=require_complete_source_unit,
+        attested_resolved_text_sha256=_taiwan_checklist_attested_sha256(workspace),
+        attested_corpus_citation_path=_taiwan_checklist_attested_path(workspace),
+    )
     inline_source = f"""
 === BEGIN SOURCE.TXT ===
 {source_text}
 === END SOURCE.TXT ===
-{subparagraph_coverage_checklist}"""
+{subparagraph_coverage_checklist}{taiwan_paragraph_checklist}"""
     corpus_source_section = ""
     corpus_rulespec_requirement = ""
     if corpus_citation_path:
@@ -13649,7 +14829,9 @@ RuleSpec requirements:
 {corpus_rulespec_requirement.rstrip()}
 - Prefer the most authoritative supplied legal source for each atomic rule. If
   another source is needed, encode it as its own corpus-bound atomic module and
-  import that module, or emit a typed deferral. Do not add source-audit metadata
+  import that module, or emit a typed deferral. The one exception: a proof atom may
+  quote a unit that this unit's text cites, as evidence for a bound or an
+  `else: 0` only; the quote adds no executable logic. Do not add source-audit metadata
   to `module.source_verification`; its only fields are the singular
   `corpus_citation_path` and optional `source_sha256` pin.
 - Include `module.proof_validation.required: true` and add
@@ -13657,10 +14839,18 @@ RuleSpec requirements:
   `derived_relation` rule. Each atom must point to release-bound corpus source
   text or an explicit imported RuleSpec export supporting that rule's
   formula/value.
-- For source-backed proof atoms, `source.corpus_citation_path` is sufficient.
-  Add `source.excerpt` only for numeric amounts, rates, dates, or necessary
-  disambiguation; keep excerpts short and do not quote long definitions or
-  institutional descriptions.
+- Write every `metadata.proof.atoms` entry in YAML block style, one key per
+  line. Do not write an atom as a flow mapping (`- {{path: ..., kind: ...}}`):
+  an unquoted `path` such as `versions[0].formula` inside `{{...}}` is a YAML
+  syntax error and the whole file is refused.
+- Every `derived` and `derived_relation` rule, and every `parameter` whose
+  formula computes, needs a source proof atom at `versions[i].formula` whose
+  `corpus_citation_path` is this module's unit and whose `source.excerpt`
+  quotes, verbatim and contiguous, the sentence of that unit that states the
+  rule. A citation path alone, or an `import` atom alone, does not support a
+  rule. Also quote the words of numeric amounts, rates and dates. Keep each
+  excerpt to the stating sentence; for two separate sentences use two atoms,
+  not `...`.
 - For imported proof support, put `import:` at the proof atom top level
   (for example `kind: import` plus `import.target: us:statutes/...#symbol`);
   do not put imported RuleSpec targets under `source:`. Import proof atoms must
@@ -14086,6 +15276,7 @@ RuleSpec requirements:
 - Do not create derived `dtype: Boolean` helper rules with logical formulas. Use `dtype: Judgment` for derived legal predicates, or leave simple local facts as factual `{target_ref_prefix + "#input.<fact>" if target_ref_prefix else "<jurisdiction>:<path>#input.<fact>"}` keys consumed by formulas and tests.
 - Use `unit: USD`, `unit: GBP`, or another explicit unit for money outputs when the source states a currency.
 - Put each rule's formulas under `versions: - effective_from: 'YYYY-MM-DD'` and `formula: |-`.
+- A formula that holds `: ` (every `if condition: value else: other`) must be a `formula: |-` block scalar: put the whole expression on the next line, indented deeper than `formula:`. Written on the `formula:` line itself, the `: ` is read as a nested YAML mapping and the file does not parse.
 - Do not encode legal effective dates as `dtype: String` parameters or date
   literal formulas such as `2025-01-01`. Axiom formulas have no date literal type.
   Use `effective_from` metadata for version timing, or use a
@@ -14107,16 +15298,14 @@ RuleSpec requirements:
   include trailing commas in calls such as `min(a, b)` or `max(0, x)`, and do
   not write tuple-style expressions.
 - Supported scalar functions are `min(...)`, `max(...)`, `floor(x)`, and `ceil(x)`. Do not use Python-only functions such as `round(...)`; express nearest-multiple rounding as `floor((x / multiple) + 0.5) * multiple` for nonnegative amounts.
-- Benefit, allotment, credit, deduction, allowance, and subsidy formulas must never emit negative money. When subtracting an income, contribution, or other reduction from a maximum amount, floor the result with `max(0, ...)` before applying downstream minimum-benefit or issuance branches. When a nonnegative credit, deduction, allowance, subsidy, or benefit is a percentage of `min(income, cap)` or similar, floor the income base at zero: use `rate * min(max(0, earned_income), cap)`, not `rate * min(earned_income, cap)`.
-- Outputs named `taxable_income` or ending in `_taxable_income` must also never be negative. Wrap the final selected branch at zero, including both sides of conditionals: use `if condition: max(0, branch_a) else: max(0, branch_b)`, not `if condition: branch_a else: branch_b`.
-- A single source-stated amount or a bare input that a rule returns as its result (not a difference, not an operand of the floor rules above, and not the cap clamp or excess forms below) gets no zero floor of its own: do not wrap it in `max(0, ...)` unless the source states a floor for it ("not less than zero", "but not below zero", "cannot be negative") or the existing encoding of the same rule already has one. If the rule returns that amount, return it without a floor, e.g. `if amount_qualifies: stated_amount else: 0`, not `if amount_qualifies: max(0, stated_amount) else: 0`. This bullet does not change any rule about a difference, a subtraction, an income base, taxable income, an excess, or a cap: those keep the forms required above and below.
+- A `max(0, ...)` floor, any other `min`/`max` bound, and a conditional whose fallback is `0` or `false` are rules too: write one only when a sentence of the source states it (for example "the excess, if any", "but not below zero", "not to exceed", "the lesser of", "no benefits shall be issued", "is not eligible"), and quote that sentence as the `source.excerpt` of an atom of the same rule. When the source states no bound, write no floor or clamp. A rule's name never calls for a floor: a benefit, allotment, credit, deduction, allowance, subsidy or taxable-income amount that the source's arithmetic can make negative stays as computed, e.g. `maximum_allotment - household_contribution`, not `max(0, maximum_allotment - household_contribution)`, unless a sentence states the floor. The same holds for a returned amount, an income base inside `min(...)`, and each branch of a conditional. An `else: 0` is supported by a sentence that states the zero outcome or restricts the amount to the condition's population and shares a word with the condition; quote it on the same version's formula atom, from this unit or a unit this module imports or this unit's text cites (the citation case is the one exception to import-or-defer: the quote is proof evidence only). For example, in the 7 USC 2017(a) module (whose text cites "section 2014(d) and (e) of this title"), `if household_participation_permitted: allotment else: 0` may quote 7 USC 2014(a) "Participation in the supplemental nutrition assistance program shall be limited to those households whose incomes"; whether such a restriction suffices is pending an owner decision. When no sentence states or restricts it, do not write the conditional (the formula syntax requires `else:`); encode the amount and the condition as separate rules, or defer the gated output.
 - Taxpayer elections such as electing to itemize deductions are legitimate
   election-state inputs to the legal computation. Do not mark a taxable-income
   rule unsupported merely because the taxpayer could optimize that election
   outside the core RuleSpec runtime; encode the statutory branches keyed by the
   election fact, and let oracle/comparison harnesses run multiple scenarios when
   they need optimization.
-- If that reduction has rounding alternatives, every branch must be floored: use `if round_up: max(0, maximum - ceil(reduction)) else: max(0, floor(maximum - reduction))`, never `if round_up: maximum - ceil(reduction) else: floor(maximum - reduction)`.
+- When the source states a floor on an amount that has rounding alternatives, apply the stated floor in every branch: use `if round_up: max(0, maximum - ceil(reduction)) else: max(0, floor(maximum - reduction))`, not a floor on one branch only.
 - US tax filing status is a derived legal classification, not a downstream
   boundary fact. Do not create local `#input.filing_status` facts in a rule or
   test. Encode the upstream filing-status source first, then import its absolute
@@ -14197,7 +15386,7 @@ RuleSpec requirements:
   exceed") applies to an amount and the same provision also has a comparison
   condition (a gate such as a distance, age, date, or count test), encode the
   capped amount in its own `kind: derived` rule whose formula is only the
-  clamp, e.g. `min(max(0, amount), cap)`, with no comparison, and reference
+  clamp, e.g. `min(amount, cap)`, with no comparison, and reference
   that rule from the gated principal formula, e.g.
   `if gate_measure > gate_threshold: capped_amount else: 0`. Do not put a
   comparison gate and the cap `min(...)` in one formula. If the capped amount
@@ -14519,6 +15708,19 @@ def _workspace_corpus_citation_path(workspace: EvalWorkspace) -> str | None:
     return citation_path or None
 
 
+def _workspace_resolved_text_sha256(workspace: EvalWorkspace) -> str | None:
+    source_metadata = workspace.source_metadata
+    if not isinstance(source_metadata, dict):
+        return None
+    attestation = source_metadata.get("source_attestation")
+    if not isinstance(attestation, dict):
+        return None
+    # The digest of the resolved unit text (the slice that the prompt and the
+    # check read); `source_sha256` is the stored parent body.
+    value = attestation.get("resolved_text_sha256")
+    return value if isinstance(value, str) and value else None
+
+
 def _build_eval_prompt(
     citation: str,
     mode: EvalMode,
@@ -14591,6 +15793,74 @@ def _source_identifier_requests_percentage_rate_boundary(
     if not parts or parts[-1].lower() != "rate":
         return False
     return bool(re.search(r"(?i)(?:\bper\s+cent\b|\bpercent(?:age)?\b|%)", source_text))
+
+
+def _format_branchless_unit_deferral_guidance(
+    source_text: str,
+    corpus_citation_path: str | None,
+    *,
+    complete_source_unit: bool,
+    resolved_text_sha256: str | None,
+) -> str:
+    """Tell the first prompt that the source reader finds no branch in this unit.
+
+    The complete-source deferral check binds a `module.deferred_outputs` reason
+    to the text of the branch that `output` names. When the reader
+    (`recognize_source_structure`, the same call the check makes) finds no
+    branch in the unit, a branch-rooted entry names no text and is refused. The
+    refusal explains that, but only after a failed attempt; this states the
+    same fact before the first one. It changes no verdict.
+
+    The reader runs here on the workspace text, in which `\r\n` and a bare
+    `\r` are already `\n`; the check reads the resolver's body. The guidance
+    is given only when the workspace text is byte-equal to the resolved unit text
+    (`source_attestation.resolved_text_sha256`), so both readers see the same
+    text.
+    """
+
+    if not complete_source_unit or not corpus_citation_path or not source_text.strip():
+        return ""
+    if (
+        not resolved_text_sha256
+        or hashlib.sha256(source_text.encode("utf-8")).hexdigest()
+        != resolved_text_sha256
+    ):
+        return ""
+    # Statute and regulation units only. A manual, form or guidance unit has a
+    # `policies/` target that the deferral check does not anchor to the unit
+    # path, so a module-root entry there defers one output, not every paragraph
+    # (see the manual-sentence deferral rules); this text would be wrong for it.
+    parts = [part for part in corpus_citation_path.strip("/").split("/") if part]
+    if len(parts) < 2 or parts[1] not in {"statute", "regulation"}:
+        return ""
+    # The completeness check strips the body before it reads the structure
+    # (`analyze_complete_source_unit`); read the same text here.
+    source_text = source_text.strip()
+    try:
+        branches = recognize_source_structure(
+            source_text, corpus_citation_path=corpus_citation_path
+        )
+    except Exception:
+        return ""
+    if any(branch.path for branch in branches):
+        return ""
+    # The subparagraph checklist uses another reader. When it lists items, it
+    # already tells the model how to account for each one; say nothing here.
+    from .validator_pipeline import _high_signal_top_level_subparagraphs
+
+    if _high_signal_top_level_subparagraphs(source_text):
+        return ""
+    return (
+        "- The source reader finds no branch labels in this source unit. A "
+        "`module.deferred_outputs` reason is bound to the text of the branch "
+        "that `output` names, so an entry whose `output` path adds a paragraph "
+        "or item segment below the unit path names no text that the reader "
+        "holds and is refused. A paragraph that states no executable rule of "
+        "its own (for example, one that only directs an authority to issue "
+        "rules) needs no `module.deferred_outputs` entry. Root an entry at the "
+        "source unit only when the whole unit waits on an external dependency "
+        "that the source text cites; a unit-root entry defers every paragraph."
+    )
 
 
 def _format_subparagraph_coverage_checklist(
@@ -14693,6 +15963,175 @@ Subparagraphs requiring action:
 """
 
 
+def _taiwan_checklist_attested_sha256(workspace: EvalWorkspace) -> str | None:
+    """The attested digest of the resolved unit text, if any.
+
+    `resolved_text_sha256` is the digest of the unit slice that the prompt and
+    the completeness check read. `source_sha256` is the stored parent body; for
+    a unit sliced out of a larger body the two differ.
+    """
+
+    source_metadata = workspace.source_metadata
+    if not isinstance(source_metadata, dict):
+        return None
+    attestation = source_metadata.get("source_attestation")
+    if not isinstance(attestation, dict):
+        return None
+    value = attestation.get("resolved_text_sha256")
+    return value if isinstance(value, str) and value else None
+
+
+def _taiwan_checklist_attested_path(workspace: EvalWorkspace) -> str | None:
+    """The requested citation path exactly as attested, not stripped.
+
+    `_workspace_corpus_citation_path` strips it; the Taiwan checklist gates on
+    the raw value so that `" tw/..."` (not a Taiwanese path) gets nothing.
+    """
+
+    source_metadata = workspace.source_metadata
+    if not isinstance(source_metadata, dict):
+        return None
+    attestation = source_metadata.get("source_attestation")
+    if not isinstance(attestation, dict):
+        return None
+    value = attestation.get("requested_corpus_citation_path")
+    return value if isinstance(value, str) else None
+
+
+def _format_taiwan_paragraph_checklist(
+    source_text: str,
+    corpus_citation_path: str | None,
+    *,
+    complete_source_unit: bool,
+    attested_resolved_text_sha256: str | None,
+    attested_corpus_citation_path: str | None,
+) -> str:
+    """List a Taiwanese article's 項 (with their 款 and 目) for the first prompt.
+
+    The complete-source check requires every branch that
+    `recognize_source_structure` reads to be cited by a rule or precisely
+    deferred. For a `tw/...` unit the reader numbers the unlabelled 項 by
+    position, so the model cannot see the branches in the text. This states
+    them, with the exact citation string that `_paths_from_source_reference`
+    reads, before the first attempt. It changes no verdict.
+
+    The text is read only when it is byte-equal to the attested resolved unit
+    text (`resolved_text_sha256`), and it is
+    stripped first, as `analyze_complete_source_unit` does, so this reader and
+    the check see the same branches.
+    """
+
+    from axiom_encode.taiwan_article_structure import is_taiwan_article_path
+
+    if (
+        not complete_source_unit
+        or not corpus_citation_path
+        or not is_taiwan_article_path(corpus_citation_path)
+        or attested_corpus_citation_path != corpus_citation_path
+        or not attested_resolved_text_sha256
+        or hashlib.sha256(source_text.encode("utf-8")).hexdigest()
+        != attested_resolved_text_sha256
+    ):
+        return ""
+    from axiom_encode.taiwan_article_structure import (
+        TAIWAN_LEVEL_KINDS,
+        TAIWAN_LEVEL_NAMES,
+        taiwan_chinese_citation,
+    )
+
+    from .source_completeness import (
+        _branch_reason_citation_form,
+        _taiwan_branch_citation,
+        recognize_source_structure,
+    )
+    from .validator_pipeline import _compact_source_excerpt
+
+    unit = corpus_citation_path.strip().rstrip("/")
+    branches = [
+        branch
+        for branch in recognize_source_structure(
+            source_text.strip(), corpus_citation_path=unit
+        )
+        if branch.path
+    ]
+    if not branches:
+        return ""
+    rows = []
+    for index, branch in enumerate(branches):
+        citation = _branch_reason_citation_form(unit, branch)
+        if citation is None:
+            return ""
+        level = _taiwan_branch_citation(unit, branch).partition(" [")[2].rstrip("]")
+        indent = "  " * len(branch.path)
+        # A branch's own text, up to its first listed child.
+        own_text = branch.text
+        if index + 1 < len(branches) and len(branches[index + 1].path) > len(
+            branch.path
+        ):
+            own_text = branch.text[: branches[index + 1].start - branch.start]
+        excerpt = _compact_source_excerpt(own_text, limit=60)
+        chinese = taiwan_chinese_citation(unit, branch.path, branch.kind)
+        forms = f"`{citation}` or `{chinese}`" if chinese else f"`{citation}`"
+        rows.append(f"{indent}- {forms} ({level}): {excerpt}")
+    top_level = [branch for branch in branches if len(branch.path) == 1]
+    # Level names come from the branch kinds: in an article with one 項 the
+    # 款 are the top level, so `(1)(3)` is 第1款第3目 there, 第1項第3款 elsewhere.
+    top_name = TAIWAN_LEVEL_NAMES[TAIWAN_LEVEL_KINDS.index(top_level[0].kind)]
+    if top_name == "項":
+        structure_text = (
+            f"The source reader numbers this article's {len(top_level)} unlabelled\n"
+            "paragraphs (項) by position and reads their 款 and 目."
+        )
+    else:
+        structure_text = (
+            "This article has one paragraph (項), so its "
+            f"{len(top_level)} {top_name} are the top\n"
+            f"level and are cited without the 項 (第N條第K{top_name})."
+        )
+    first = _branch_reason_citation_form(unit, top_level[0])
+    second = _branch_reason_citation_form(unit, top_level[-1])
+    nested = next((branch for branch in branches if len(branch.path) >= 2), None)
+    nested_text = ""
+    if nested is not None:
+        nested_form = _branch_reason_citation_form(unit, nested)
+        nested_level = _taiwan_branch_citation(unit, nested).partition(" [")[2]
+        nested_text = (
+            f" A nested path names one branch: `{nested_form}` is "
+            f"{nested_level.rstrip(']')}."
+        )
+    rows_text = "\n".join(rows)
+    return f"""
+=== BEGIN TAIWAN PARAGRAPH COVERAGE CHECKLIST ===
+{structure_text} Each 款 and 目 is listed under the branch
+that contains it. As for every
+jurisdiction, each branch below must be covered by EITHER
+  (a) a rule that cites it: copy one of its exact citation strings (the path
+      form or the Chinese form) into that rule's `source:` field (a proof atom
+      whose `source.excerpt` is verbatim text of that branch also covers it), OR
+  (b) a `module.deferred_outputs` entry whose `reason` names an exact missing
+      dependency that the text of that branch itself cites. In a `reason`,
+      cite the paragraph in the path form; the Chinese form is read in
+      `source:` only.
+Prefer (a). A rule that relies on several branches lists every full citation
+string in its one `source:` field, separated by commas, for example
+`source: {first}, {second}`. Write each citation in full: a bare `(3)` after a
+comma cites nothing, and a Chinese citation must name this article (`第1項` or
+`前項` alone is not read, nor one after another law's name).{nested_text}
+`corpus_citation_path` stays `{unit}` in every field that has it.
+
+A definition paragraph (…所稱…，指…) and a delegation paragraph (…由…定之。 or
+…另定之。) state no executable rule of their own. Cover each one by citing it in
+the `source:` of the rule that uses the defined term or the delegated detail.
+Do not write a `module.deferred_outputs` entry for them: such a paragraph
+names no missing dependency, so no `reason` wording is accepted for it, the
+entry is refused, and the paragraph stays uncovered.
+
+Branches requiring coverage:
+{rows_text}
+=== END TAIWAN PARAGRAPH COVERAGE CHECKLIST ===
+"""
+
+
 def render_rate_only_source_boundary_guidance() -> str:
     return """
 Rate-only source boundary:
@@ -14751,6 +16190,16 @@ def _format_context_file_listing(
     context_hash = _context_file_hash(item.source_path)
     hash_detail = f"; context hash `{context_hash}`" if context_hash else ""
     export_detail = _context_file_export_detail(item)
+    if item.kind == CONTEXT_INTERFACE_KIND:
+        # An abridged view: the hash and the exports are those of the real
+        # module (`source_path`), not of the view's bytes.
+        return (
+            f"- inspect `{item.workspace_path}`; import target `{item.import_path}`"
+            f"{hash_detail}{export_detail}{details}{kind}; abridged interface view "
+            "of a module too large for the context budget: import only the exact "
+            "rule names it shows, and cite the listed context hash (the hash of "
+            "the full module) in import proof atoms"
+        )
     if item.import_path is None:
         return (
             f"- inspect `{item.workspace_path}`{hash_detail}{details}{kind}; "
@@ -15064,6 +16513,53 @@ Existing target executable surfaces:
     )
 
 
+_EXISTING_TARGET_COMPATIBILITY_LINE = (
+    "- Treat copied current target files as context, not as general backward "
+    "compatibility contracts. You may drop, rename, rebuild, or defer existing "
+    "executable rules, tests, imports, and local factual inputs when the source "
+    "text, schema, canonical imports, or validation guardrails require a cleaner "
+    "encoding, except for surfaces explicitly listed above under "
+    "`Exact-oracle replacement contract`."
+)
+
+
+def _existing_target_compatibility_line(importer_interface_text: str | None) -> str:
+    """The compatibility bullet; it names the importer interface when one exists.
+
+    Without an importer interface the bullet is byte-identical to the one
+    before the interface existed.
+    """
+
+    if not importer_interface_text:
+        return _EXISTING_TARGET_COMPATIBILITY_LINE
+    return (
+        _EXISTING_TARGET_COMPATIBILITY_LINE.removesuffix(".")
+        + f" and the names listed in `{IMPORTER_INTERFACE_FILE_NAME}` under "
+        "`Importer interface`. Keep each of those names with its listed "
+        "interface when the source text states it; when the source text does "
+        "not state one, leave it out and do not invent a rule for it."
+    )
+
+
+def _format_importer_interface_guidance(text: str | None) -> str:
+    """The importer interface section; empty when no reader uses the target."""
+
+    if not text:
+        return ""
+    return f"""
+Importer interface (`./{IMPORTER_INTERFACE_FILE_NAME}`, computed from the base tree):
+Other modules and programs read the names below from this module. Each listed
+name is a compatibility contract; the note above that existing names are not
+compatibility contracts does not apply to it. Keep each listed name with its
+listed interface when the source text states it. Never write a rule that the
+source text does not state to keep a name: leave the name out, and the harness
+reports the readers to fix.
+=== BEGIN {IMPORTER_INTERFACE_FILE_NAME} ===
+{text.rstrip()}
+=== END {IMPORTER_INTERFACE_FILE_NAME} ===
+"""
+
+
 def _format_existing_target_invalid_input_guidance(
     context_files: list[EvalContextFile],
 ) -> str:
@@ -15229,19 +16725,39 @@ def _format_cycle_prone_context_import_guidance(
     context_files: list[EvalContextFile],
     *,
     target_ref_prefix: str | None,
+    withheld_context_files: Sequence[EvalContextFile] = (),
 ) -> str:
-    """Return context imports that would cycle back into the current target."""
+    """Return context imports that would cycle back into the current target.
+
+    Withheld modules (the eval root holds them) are checked as well, and a
+    visible module whose imports reach the target only through a withheld
+    module is named too. Without withheld files the list is unchanged.
+    """
     if not target_ref_prefix:
         return ""
     blocked: list[str] = []
-    for item in context_files:
+    listed: set[str | None] = set()
+    for item in [*context_files, *withheld_context_files]:
         if item.kind == "existing_target":
             continue
+        if item in withheld_context_files and item.import_path in listed:
+            continue
         if _context_file_imports_target(item.source_path, target_ref_prefix):
+            listed.add(item.import_path)
             blocked.append(
                 f"- `{item.import_path}` already imports `{target_ref_prefix}`; "
                 "do not import it from this target"
             )
+    for import_path in sorted(
+        _context_import_paths_reaching_target_via_withheld(
+            context_files, withheld_context_files, target_ref_prefix
+        )
+        - listed
+    ):
+        blocked.append(
+            f"- `{import_path}` reaches `{target_ref_prefix}` through its imports; "
+            "do not import it from this target"
+        )
     if not blocked:
         return ""
     return """
@@ -15805,13 +17321,99 @@ Sibling export naming for this target:
 """
 
 
+# Most directories hold a few modules. A few hold hundreds (a whole statute
+# title or manual chapter in one directory), so the prompt list has a bound.
+_SIBLING_RULE_NAME_INVENTORY_LIMIT = 300
+
+
+def _format_same_directory_rule_name_inventory(
+    inventory: Sequence[SiblingModuleRuleNames],
+    context_files: list[EvalContextFile],
+) -> str:
+    """Tell the encoder which rule names the target's directory already holds.
+
+    Validation rejects a rule whose name equals a rule name of another module
+    in the same directory. The copied context holds only a few of those
+    modules, so the encoder gets the names of all of them before it writes.
+    """
+    if not inventory:
+        return ""
+
+    copied_keys = {
+        key
+        for item in context_files
+        if item.import_path
+        for key in [_context_import_path_key(item.import_path)]
+        if key is not None
+    }
+    lines: list[str] = []
+    listed_names = 0
+    omitted_names = 0
+    omitted_modules = 0
+    for item in inventory:
+        if listed_names + len(item.names) > _SIBLING_RULE_NAME_INVENTORY_LIMIT:
+            omitted_modules += 1
+            omitted_names += len(item.names)
+            continue
+        listed_names += len(item.names)
+        copied = (
+            " (copied context file)"
+            if _context_import_path_key(item.import_path) in copied_keys
+            else ""
+        )
+        names = ", ".join(f"`{name}`" for name in item.names)
+        lines.append(f"  - `{item.import_path}`{copied}: {names}")
+
+    omitted_note = ""
+    if omitted_modules:
+        omitted_note = (
+            f"\n- The list holds at most {_SIBLING_RULE_NAME_INVENTORY_LIMIT} "
+            f"names, nearest modules first, and a module that does not fit is "
+            f"left out: {omitted_names} more names in {omitted_modules} more "
+            "modules of this directory are not shown. Validation checks those "
+            "names too."
+        )
+    listing = "\n".join(lines) if lines else "  - (no module is shown)"
+
+    return f"""
+Rule names that other modules in this target's directory already define:
+- These modules encode other units stored in the same directory. Validation
+  rejects this file when one of its rules has exactly the same name as a rule
+  of one of them (`Sibling rule name collision`).
+{listing}{omitted_note}
+- Do not give any rule in this file a name from this list. Name each rule
+  for the condition, amount or outcome that this source unit itself states.
+- If this source unit restates a rule that a listed module already defines
+  and that module is a copied context file, import the rule from that module
+  and do not define it again. An instruction in this prompt that forbids an
+  import from that file (for example an import cycle) comes first.
+- If that module is not a copied context file, you cannot confirm that its
+  rule is the same rule. Do not import it. Encode what this source unit
+  states, under names that are not in this list.
+"""
+
+
 def _format_cited_context_import_guidance(
     source_text: str,
     context_files: list[EvalContextFile],
+    *,
+    target_ref_prefix: str | None = None,
+    withheld_context_files: Sequence[EvalContextFile] = (),
 ) -> str:
-    """Highlight copied context files directly cited by the source text."""
+    """Highlight copied context files directly cited by the source text.
+
+    When the context budget withheld files, a cited module whose imports
+    reach the target only through a withheld module is not listed: the eval
+    root holds the withheld module, so importing the cited one is a cycle.
+    Without withheld files the guidance is unchanged.
+    """
+    cycle_through_withheld = _context_import_paths_reaching_target_via_withheld(
+        context_files, withheld_context_files, target_ref_prefix
+    )
     lines: list[str] = []
     for item in context_files:
+        if item.import_path in cycle_through_withheld:
+            continue
         citation = _import_target_to_statute_citation(item.import_path)
         if citation is None:
             continue
@@ -15881,17 +17483,42 @@ def _format_cited_regulation_context_guidance(
     citation: str,
     source_text: str,
     context_files: list[EvalContextFile],
+    *,
+    target_ref_prefix: str | None = None,
+    withheld_context_files: Sequence[EvalContextFile] = (),
 ) -> str:
-    """List exports and input slots of copied modules for cited CFR sections."""
+    """List exports and input slots of copied modules for cited CFR sections.
+
+    The unit's own module (kind `existing_target`) is not listed. When
+    `target_ref_prefix` is given, a copied module whose imports reach the
+    target, directly or through other copied modules, is not listed either:
+    an import of it from the unit is a cycle. Reachability follows the
+    withheld modules too (the eval root holds their real bytes), so a module
+    whose path to the target runs through a withheld module is not listed.
+    """
     cited_labels = {
         group.section_key: group.label
         for group in _cited_cfr_sections_for_unit(citation, source_text)
     }
+    own_section = _own_cfr_section_reference_group(citation, source_text)
+    if own_section is not None:
+        cited_labels[own_section.section_key] = (
+            f"{own_section.label} (paragraphs of this section)"
+        )
     if not cited_labels:
         return ""
     lines: list[str] = []
+    reaching_target = (
+        _context_import_paths_reaching_target(
+            [*context_files, *withheld_context_files], target_ref_prefix
+        )
+        if target_ref_prefix
+        else set()
+    )
     for item in context_files:
-        if item.kind.endswith("_test_context"):
+        if item.kind.endswith("_test_context") or item.kind == "existing_target":
+            continue
+        if item.import_path in reaching_target:
             continue
         match = _CFR_CONTEXT_IMPORT_PATH_RE.match(item.import_path or "")
         if match is None:
@@ -17146,6 +18773,67 @@ def _context_file_imported_symbols(payload: dict[str, object]) -> set[str]:
     return symbols
 
 
+def _context_file_import_modules(source_path: str) -> set[str]:
+    """Return the module part of each import of a RuleSpec context file."""
+    try:
+        payload = yaml.safe_load(Path(source_path).read_text())
+    except (OSError, yaml.YAMLError, TypeError, ValueError):
+        return set()
+    if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
+        return set()
+    imports = payload.get("imports")
+    if not isinstance(imports, list):
+        return set()
+    return {item.split("#", 1)[0] for item in imports if isinstance(item, str)}
+
+
+def _context_import_paths_reaching_target(
+    context_files: list[EvalContextFile],
+    target_ref_prefix: str,
+) -> set[str]:
+    """Return copied modules whose imports reach the target module.
+
+    A module reaches the target when it imports it, or imports a copied
+    module that reaches it. Only copied context files are followed.
+    """
+    graph = {
+        item.import_path: _context_file_import_modules(item.source_path)
+        for item in context_files
+        if item.import_path and not item.kind.endswith("_test_context")
+    }
+    reaching = {path for path, imports in graph.items() if target_ref_prefix in imports}
+    changed = True
+    while changed:
+        changed = False
+        for path, imports in graph.items():
+            if path not in reaching and imports & reaching:
+                reaching.add(path)
+                changed = True
+    return reaching
+
+
+def _context_import_paths_reaching_target_via_withheld(
+    context_files: Sequence[EvalContextFile],
+    withheld_context_files: Sequence[EvalContextFile],
+    target_ref_prefix: str | None,
+) -> set[str]:
+    """Visible modules that reach the target only through withheld modules.
+
+    Empty when nothing was withheld, so guidance for a workspace within the
+    context budget does not change.
+    """
+    if not target_ref_prefix or not withheld_context_files:
+        return set()
+    visible = list(context_files)
+    visible_paths = {item.import_path for item in visible if item.import_path}
+    return (
+        _context_import_paths_reaching_target(
+            [*visible, *withheld_context_files], target_ref_prefix
+        )
+        & visible_paths
+    ) - _context_import_paths_reaching_target(visible, target_ref_prefix)
+
+
 def _context_file_imports_target(source_path: str, target_ref_prefix: str) -> bool:
     try:
         payload = yaml.safe_load(Path(source_path).read_text())
@@ -17460,7 +19148,20 @@ def _hydrate_eval_root(
             return
         _secure_atomic_eval_write(eval_root, target_relative, source_raw)
 
-    for item in workspace.context_files:
+    # The model saw `context_files`; the budget moved the real bytes of the
+    # files it withheld under `withheld_context_root`. The eval root gets the
+    # real bytes of both, never an interface view.
+    hydration_items = [
+        (workspace.root, item)
+        for item in workspace.context_files
+        if item.kind != CONTEXT_INTERFACE_KIND
+    ]
+    if workspace.withheld_context_root is not None:
+        hydration_items.extend(
+            (workspace.withheld_context_root, item)
+            for item in workspace.withheld_context_files
+        )
+    for item_root, item in hydration_items:
         workspace_path = Path(item.workspace_path)
         if not workspace_path.parts or workspace_path.parts[0] != "context":
             continue
@@ -17470,7 +19171,7 @@ def _hydrate_eval_root(
         target_relative = _import_target_to_path(item.import_path)
         if target_relative in protected:
             continue
-        source = workspace.root / workspace_path
+        source = item_root / workspace_path
         prefix = _import_target_prefix(item.import_path)
         if prefix and prefix != workspace.policy_prefix:
             # Cross-authority imports resolve only through explicitly declared
@@ -17707,6 +19408,7 @@ def _run_codex_prompt_eval(
     timeout_stage = None
     timeout_reason = None
     triggering_timeout_seconds: float | None = None
+    last_activity_age_seconds: float | None = None
     with (
         # A seekable file, not a pipe: nothing has to feed the child while the
         # wait loop below polls it, so a full pipe cannot block the timeouts.
@@ -17763,6 +19465,7 @@ def _run_codex_prompt_eval(
             timeout_stage = "case_budget" if case_budget_triggered else "encoder"
             timeout_reason = "wall" if case_budget_triggered else backend_timeout_reason
             triggering_timeout_seconds = float(exc.timeout)
+            last_activity_age_seconds = getattr(exc, "last_activity_age_seconds", None)
             process.kill()
             process.wait()
         else:
@@ -17866,7 +19569,12 @@ def _run_codex_prompt_eval(
         final_text = ""
         error = "Eval case budget timed out"
     elif timed_out and not error and not final_text:
-        error = "Codex eval timed out"
+        error = _codex_timeout_error(
+            timeout_reason=timeout_reason,
+            timeout_seconds=triggering_timeout_seconds,
+            last_activity_age_seconds=last_activity_age_seconds,
+            events=events,
+        )
 
     if (
         process.returncode != 0
@@ -17903,6 +19611,52 @@ def _run_codex_prompt_eval(
         timeout_reason=timeout_reason,
         timeout_seconds=triggering_timeout_seconds if timed_out else None,
         timeout_attempts=1 if timed_out else 0,
+    )
+
+
+def _codex_timeout_error(
+    *,
+    timeout_reason: str | None,
+    timeout_seconds: float | None,
+    last_activity_age_seconds: float | None,
+    events: Sequence[Mapping[str, object]],
+) -> str:
+    """Say which Codex limit stopped the run, and what the model did last.
+
+    The idle clock restarts on any change of Codex's output files; Codex
+    `exec --json` writes nothing while the model writes its final answer, so
+    "idle" can mean a stalled backend or an answer longer than the limit.
+    """
+    limit = (
+        f"{timeout_reason} limit {timeout_seconds:.0f} s"
+        if timeout_reason and timeout_seconds is not None
+        else "limit"
+    )
+    last_event = "no event"
+    if events:
+        payload = events[-1]
+        item = payload.get("item")
+        item_type = item.get("type") if isinstance(item, Mapping) else None
+        last_event = f"last event `{payload.get('type')}`" + (
+            f" ({item_type})" if item_type else ""
+        )
+    # The clock restarts on any change of Codex's output files (an event or
+    # other stdout/stderr output); events carry no timestamps.
+    age = (
+        f"; last output activity {last_activity_age_seconds:.0f} s before the stop"
+        if last_activity_age_seconds is not None
+        else ""
+    )
+    commands = sum(
+        1
+        for payload in events
+        if payload.get("type") == "item.completed"
+        and isinstance(payload.get("item"), Mapping)
+        and payload["item"].get("type") == "command_execution"
+    )
+    return (
+        f"Codex eval timed out: {limit}; {last_event}{age}; "
+        f"{len(events)} events, {commands} completed commands, no final answer"
     )
 
 
@@ -18106,12 +19860,14 @@ def _wait_for_codex_process(
         if now - start >= timeout:
             error = subprocess.TimeoutExpired(process.args, timeout)
             error.timeout_reason = "wall"
+            error.last_activity_age_seconds = now - last_activity_at
             raise error
         completed = process.poll() is not None
         now = time.monotonic()
         if now - start >= timeout:
             error = subprocess.TimeoutExpired(process.args, timeout)
             error.timeout_reason = "wall"
+            error.last_activity_age_seconds = now - last_activity_at
             raise error
         if completed:
             return False
@@ -18129,6 +19885,7 @@ def _wait_for_codex_process(
                 process.wait()
             error = subprocess.TimeoutExpired(process.args, max_idle_seconds)
             error.timeout_reason = "idle"
+            error.last_activity_age_seconds = now - last_activity_at
             raise error
 
         if last_message_file.exists():
@@ -19785,6 +21542,11 @@ def _normalize_nonannual_test_period_value(
             return period
         if re.fullmatch(r"\d{4}-\d{2}", period):
             if period == effective_date.strftime("%Y-%m"):
+                if granularity is None and effective_date.day == 1:
+                    # No rule declares a period, and the month starts on the
+                    # effective date, so it resolves the same version as the
+                    # day. A bare ISO day is a form the validator refuses.
+                    return period
                 return effective_date.isoformat()
             return period
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", period):
