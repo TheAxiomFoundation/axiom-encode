@@ -1726,3 +1726,25 @@ def test_p3_2_imported_module_that_is_not_the_head_blob_is_refused(world):
     )
     assert _accepts(carry, holder, "j.json") is False
     assert report["refused"]["j.json"] == carry_module.HEAD_TREE_MISMATCH
+
+
+def test_guard_passes_the_derived_probe_paths(world, monkeypatch):
+    *_rest, holder = world
+    carry, report = _open(world)
+    # B adds a row at this path; A has none: the probe must refuse the carry.
+    monkeypatch.setattr(
+        carry_module,
+        "_derived_requested_paths",
+        lambda citations, rules_file: {"us/statute/7/2016"},
+    )
+    assert _accepts(carry, holder, "probe.json") is False
+    assert report["refused"]["probe.json"] == CarryStatus.CONTEXT_CHANGED.value
+
+
+def test_guard_site_passes_the_parsed_manifest_hash():
+    import inspect
+
+    source = inspect.getsource(cli._load_verified_applied_encoding_manifest_payload)
+    call = source[source.index("_attestation_carry.guard_carry_accepts(") :]
+    call = call[: call.index("):")]
+    assert "manifest_sha256=manifest_sha256" in call
