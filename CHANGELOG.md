@@ -1,3 +1,7 @@
+## 0.2.2421
+
+- Protect entrypoint.py and extract signing CLI and runtime attestation from cli.py (#2442)
+
 ## 0.2.2420
 
 - Stop inserting unstated zero floors; convention floor demands report only (#2412)
