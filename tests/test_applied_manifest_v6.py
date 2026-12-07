@@ -438,10 +438,19 @@ def test_a_manifest_not_labelled_v6_is_judged_the_same_on_and_off(
     assert results[False]["toolchain-pin-shaped"][0] is False
 
 
-def test_v6_hooks_are_reached_only_through_the_label():
-    """Every reference to the v6 module in cli.py goes through the label."""
+def _cli_and_lane_source() -> str:
+    """cli.py and signing_lane.py, where the reader moved (one parseable text)."""
 
-    source = cli.Path(cli.__file__).read_text()
+    package = cli.Path(cli.__file__).parent
+    return "\n".join(
+        (package / name).read_text() for name in ("cli.py", "signing_lane.py")
+    )
+
+
+def test_v6_hooks_are_reached_only_through_the_label():
+    """Every reference to the v6 module in cli.py/signing_lane.py goes through the label."""
+
+    source = _cli_and_lane_source()
     uses = {
         line.strip().split("_manifest_v6.")[1].split("(")[0].split(")")[0].split()[0]
         for line in source.splitlines()
@@ -461,7 +470,7 @@ def test_v6_hooks_are_reached_only_through_the_label():
 
 
 def test_no_writer_emits_v6():
-    source = cli.Path(cli.__file__).read_text()
+    source = _cli_and_lane_source()
     assert '"schema_version": _manifest_v6' not in source
     assert "MANIFEST_SCHEMA_V6" not in source
     assert cli.APPLIED_ENCODING_MANIFEST_SCHEMA == "axiom-encode/applied-rulespec/v5"
@@ -599,7 +608,7 @@ def test_historical_verification_follows_the_switch(monkeypatch, promotion, swit
 
 
 def test_exactly_two_readers_pass_admit_v6():
-    tree = ast.parse(cli.Path(cli.__file__).read_text())
+    tree = ast.parse(_cli_and_lane_source())
     passing = set()
     calls = 0
     for function in ast.walk(tree):

@@ -164,7 +164,11 @@ class _Promotion:
         }
         with ExitStack() as stack:
             for target, kwargs in patches.items():
-                stack.enter_context(patch(target, **kwargs))
+                if target.startswith("axiom_encode.cli."):
+                    name = target.removeprefix("axiom_encode.cli.")
+                    stack.enter_context(patch_cli_and_lane(name, **kwargs))
+                else:
+                    stack.enter_context(patch(target, **kwargs))
             signer = stack.enter_context(
                 patch_cli_and_lane("_isolated_apply_manifest_signer")
             )

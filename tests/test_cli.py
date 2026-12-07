@@ -3540,7 +3540,10 @@ def test_apply_encoder_identity_rejects_same_version_runtime_code_tampering(
     (runtime_package / "cli.py").write_text(
         (runtime_package / "cli.py").read_text() + "\nTAMPERED = True\n"
     )
-    monkeypatch.setattr("axiom_encode.cli.__file__", str(runtime_package / "cli.py"))
+    # The package identity is read relative to signing_lane.py.
+    monkeypatch.setattr(
+        "axiom_encode.signing_lane.__file__", str(runtime_package / "signing_lane.py")
+    )
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setenv("GITHUB_WORKSPACE", str(workspace))
     monkeypatch.setenv("GITHUB_SHA", commit)

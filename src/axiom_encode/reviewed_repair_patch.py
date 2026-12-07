@@ -1134,8 +1134,8 @@ def apply_reviewed_repair(args) -> None:
     import tempfile
     from datetime import datetime, timezone
 
+    from . import concepts as concept_registry
     from . import signing_lane as c
-    from .concepts import load_concept_registry, validate_generated_against_registry
     from .corpus_resolver import read_bounded_regular_file
     from .prepare_signed_backfill import (
         immutable_atomic_source_contract,
@@ -1322,9 +1322,9 @@ def apply_reviewed_repair(args) -> None:
         c._enforce_no_apply_collision(source_file=generated, target_file=repo / target)
         # Ordinary apply may auto-repair companion references. Registered
         # postimages are immutable: validate the same registry without repair.
-        registry_issues = validate_generated_against_registry(
+        registry_issues = concept_registry.validate_generated_against_registry(
             [generated, generated_tests],
-            load_concept_registry(),
+            concept_registry.load_concept_registry(),
             apply_anchor=c._relative_output_to_anchor(
                 relative, policy_repo_path=content_root
             ),

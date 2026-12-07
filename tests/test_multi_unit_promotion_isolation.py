@@ -392,7 +392,7 @@ class Promotion:
         }
         with contextlib.ExitStack() as stack:
             for name, kwargs in stubs.items():
-                stack.enter_context(patch(f"axiom_encode.cli.{name}", **kwargs))
+                stack.enter_context(patch_cli_and_lane(name, **kwargs))
             stack.enter_context(
                 patch("axiom_encode.reviewed_pr_admission.revalidate_admission")
             )

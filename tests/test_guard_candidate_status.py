@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from axiom_encode import cli, signing_lane
+from tests.signing_lane_patch import setattr_cli_and_lane
 from tests.test_cli import _bind_test_corpus_release, _git, _init_test_git_repo
 
 MODULE = "us/statutes/26/21.yaml"
@@ -702,7 +703,7 @@ def test_report_does_no_corpus_engine_or_broker_work(repo, monkeypatch):
         "_guard_manifest_waiver_set_identity",
         "guard_generated_change_issues",
     ):
-        monkeypatch.setattr(cli, name, forbidden)
+        setattr_cli_and_lane(monkeypatch, name, forbidden)
     base = _base(repo)
     _candidate(repo)
     _commit(repo, "candidate")

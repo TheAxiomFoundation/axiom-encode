@@ -31,23 +31,33 @@ def setattr_cli_and_lane(
 
 
 class patch_cli_and_lane:  # noqa: N801 - used like mock.patch
-    """``mock.patch("axiom_encode.cli.<name>", ...)`` mirrored onto ``signing_lane``."""
+    """``mock.patch`` of ``<name>`` on ``cli``, mirrored onto ``signing_lane``.
+
+    A name only one of the two modules binds is patched there alone.
+    """
 
     def __init__(self, name: str, *args: Any, **kwargs: Any) -> None:
+        owners = [module for module in _MODULES if hasattr(module, name)]
+        if not owners:
+            raise AttributeError(f"neither cli nor signing_lane binds {name!r}")
         self._name = name
-        self._first = mock.patch(f"axiom_encode.cli.{name}", *args, **kwargs)
-        self._second: Any = None
+        self._first_module = owners[0]
+        self._mirrors = owners[1:]
+        self._first = mock.patch.object(owners[0], name, *args, **kwargs)
+        self._second: list[Any] = []
 
     def __enter__(self) -> Any:
         value = self._first.__enter__()
-        self._second = mock.patch.object(
-            signing_lane, self._name, getattr(cli, self._name)
-        )
-        self._second.__enter__()
+        current = getattr(self._first_module, self._name)
+        for module in self._mirrors:
+            patcher = mock.patch.object(module, self._name, current)
+            patcher.__enter__()
+            self._second.append(patcher)
         return value
 
     def __exit__(self, *exc_info: Any) -> Any:
-        self._second.__exit__(*exc_info)
+        while self._second:
+            self._second.pop().__exit__(*exc_info)
         return self._first.__exit__(*exc_info)
 
     def start(self) -> Any:

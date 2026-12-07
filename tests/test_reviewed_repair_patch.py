@@ -708,7 +708,9 @@ def test_command_preserves_validation_and_transaction_boundaries(
     monkeypatch.setattr(patch, "REVIEWED_REPAIR_PATCHES", {"fixture": registration})
     monkeypatch.setattr(patch, "load_registered_patch", lambda *_: package)
     calls = []
-    real_registry_validation = c.validate_generated_against_registry
+    from axiom_encode import concepts as concept_registry
+
+    real_registry_validation = concept_registry.validate_generated_against_registry
 
     def registry_validation(files, registry, **kwargs):
         calls.append("registry")
@@ -719,9 +721,11 @@ def test_command_preserves_validation_and_transaction_boundaries(
             return ["fixture blocked canonical concept"]
         return issues
 
-    monkeypatch.setattr(c, "validate_generated_against_registry", registry_validation)
     monkeypatch.setattr(
-        c,
+        concept_registry, "validate_generated_against_registry", registry_validation
+    )
+    monkeypatch.setattr(
+        concept_registry,
         "auto_repair_test_yaml_canonical_violations",
         lambda *a, **k: pytest.fail("Registered bytes must not be auto-repaired"),
     )
