@@ -54,6 +54,7 @@ from pathlib import Path
 from typing import Any, Optional, TextIO
 
 from .harness.encoding_db import RUN_COLUMNS, EncodingDB, EncodingRun
+from .replacement_trial import is_replacement_trial_run
 from .supabase_sync import (
     ENCODINGS_SCHEMA,
     LOCAL_BATCH_DATA_SOURCE,
@@ -365,7 +366,13 @@ def origin_record(run_name: str, encoder_run_id: str, attempt: dict) -> dict:
 def build_row(
     run_name: str, attempt: dict, run: EncodingRun, *, synced_at: datetime
 ) -> Optional[dict]:
-    """The remote row of one attempt, before scrubbing; None without a UTC time."""
+    """The remote row of one attempt, before scrubbing.
+
+    None without a UTC time, and None for a local replacement trial, which is
+    never a production run.
+    """
+    if is_replacement_trial_run(run):
+        return None
     finished_at = attempt_finished_at(run, attempt)
     if finished_at is None:
         return None
@@ -550,6 +557,10 @@ def plan_sync(
                 continue
             if not isinstance(citation, str) or run.citation != citation:
                 plan.skipped["citation_mismatch"] += 1
+                continue
+            if is_replacement_trial_run(run):
+                # A local replacement trial is never a production run.
+                plan.skipped["replacement_trial"] += 1
                 continue
             row = build_row(run_name, attempt, run, synced_at=synced_at)
             if row is None:

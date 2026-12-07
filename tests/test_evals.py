@@ -155,6 +155,30 @@ _TEST_POLICYENGINE_RUNTIME_IDENTITY_SHA256 = hashlib.sha256(
 ).hexdigest()
 
 
+class _EveryBody:
+    def __contains__(self, item: object) -> bool:
+        return True
+
+
+@pytest.fixture
+def old_walk_for_unread_bodies(monkeypatch):
+    """Route section bodies the block walk cannot read to the bare old walk.
+
+    These tests pin the old walk's own disambiguation on synthetic section
+    fragments (for example a body that starts at "(d)"). Outside tests such a
+    body is refused unless its digest is on the confirmed list, and every
+    old-walk span must then pass ``check_old_walk_slice``; both gates are
+    lifted here so the old walk is tested by itself.
+    """
+
+    monkeypatch.setattr(
+        corpus_resolver, "_OLD_WALK_CONFIRMED_CFR_SECTION_SHA256", _EveryBody()
+    )
+    monkeypatch.setattr(
+        corpus_resolver, "check_old_walk_slice", lambda text, sliced: None
+    )
+
+
 def _test_policyengine_runtime(country: str = "us") -> PolicyEngineRuntime:
     root = Path(f"/tmp/policyengine-{country}")
     identity = {
@@ -4551,6 +4575,7 @@ def test_resolve_corpus_source_unit_parses_bare_cfr_citation(tmp_path):
     )
 
 
+@pytest.mark.usefixtures("old_walk_for_unread_bodies")
 def test_resolve_corpus_source_unit_ignores_cfr_through_references(tmp_path):
     citation = "us/regulation/42/435/601"
     corpus_release = _write_test_corpus_release(
@@ -5236,6 +5261,7 @@ class TestCorpusSourceResolution:
         assert source.citation_path == "us/statute/7/2015"
         assert source.body == "(C) Student exemption states 20 hours."
 
+    @pytest.mark.usefixtures("old_walk_for_unread_bodies")
     def test_resolves_nested_cfr_child_path_to_sliced_section_provision(self, tmp_path):
         corpus_release = _write_test_corpus_release(
             tmp_path,
@@ -16320,7 +16346,7 @@ class TestEvalPrompt:
     ):
         from axiom_encode.prompts.encoder import _FORMULA_PROTOCOL
 
-        start = "- A single source-stated amount or a bare input that a rule returns"
+        start = "- A `max(0, ...)` floor, any other `min`/`max` bound, and a"
         begin = _FORMULA_PROTOCOL.index(start)
         end = _FORMULA_PROTOCOL.index("\n- ", begin)
         rule = " ".join(_FORMULA_PROTOCOL[begin:end].split())
@@ -16346,19 +16372,21 @@ class TestEvalPrompt:
             ).split()
         )
 
-        # The eval prompt carries the same rule as the encoder prompt, after
-        # the floors that the validators require.
-        assert "unless the source states a floor for it" in rule
-        assert "If the rule returns that amount, return it without a floor" in rule
-        assert rule.endswith(
-            "an excess, or a cap: those keep the forms required above and below."
-        )
-        assert "`if amount_qualifies: stated_amount else: 0`" in rule
+        # The eval prompt carries the same single floor rule as the encoder
+        # prompt, and no bullet asks for a floor from a rule's name.
+        assert "write one only when a sentence of the source states it" in rule
+        assert "A rule's name never calls for a floor" in rule
+        assert "an income base inside `min(...)`" in rule
         assert rule in prompt
-        assert prompt.index("Wrap the final selected branch at zero") < prompt.index(
-            rule
-        )
-        assert "must never emit negative money" in prompt
+        assert prompt.count("A rule's name never calls for a floor") == 1
+        for removed in (
+            "must never emit negative money",
+            "Wrap the final selected branch at zero",
+            "every branch must be floored",
+            "This takes precedence over the floor bullets",
+            "min(max(0, amount), cap)",
+        ):
+            assert removed not in prompt, removed
 
     def test_build_eval_prompt_carries_block_scalar_and_below_zero_clamp_rules(
         self, tmp_path
@@ -17607,9 +17635,10 @@ rules:
         assert "round the" in prompt
         assert "increase before adding it to the base amount" in prompt
         assert "17300, not 17325" in prompt
-        assert "Outputs named `taxable_income`" in prompt
-        assert "if condition: max(0, branch_a) else: max(0, branch_b)" in prompt
-        assert "rate * min(max(0, earned_income), cap)" in prompt
+        assert "Outputs named `taxable_income`" not in prompt
+        assert "if condition: max(0, branch_a) else: max(0, branch_b)" not in prompt
+        assert "rate * min(max(0, earned_income), cap)" not in prompt
+        assert "A rule's name never calls for a floor" in prompt
         assert "says a value is determined `in accordance with section X`" in prompt
         assert "do not invent `import` statements or `imports:` blocks" in prompt
         assert "Importing a child rate or threshold is not enough" in prompt
@@ -18141,7 +18170,7 @@ rules:
 
         assert "Target-specific schema limit" not in prompt
         assert "Taxpayer elections such as electing to itemize deductions" in prompt
-        assert "Outputs named `taxable_income`" in prompt
+        assert "Outputs named `taxable_income`" not in prompt
 
     def test_build_eval_prompt_scopes_partial_extent_to_target_paragraph(
         self, tmp_path
