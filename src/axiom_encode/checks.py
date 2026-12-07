@@ -301,7 +301,7 @@ def committed_registry_text(checks: Sequence[Mapping[str, Any]] | None = None) -
     pretty-printed entry per check. It has no encoder version and no
     ``registry_sha256``: those change with every version bump or check change,
     and a line that every check PR rewrites makes any two of them conflict.
-    Two PRs that add checks at different places in the sorted list merge
+    Two PRs that add checks at non-adjacent places in the sorted list merge
     cleanly. The digest of the committed entries is
     ``registry_digest(json.loads(text)["checks"])``.
     """

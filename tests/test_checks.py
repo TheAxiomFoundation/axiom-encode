@@ -266,7 +266,10 @@ def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
         capture_output=True,
         text=True,
         env={
-            **os.environ,
+            # Drop every inherited GIT_* variable: GIT_DIR, GIT_WORK_TREE or
+            # GIT_INDEX_FILE (set by a git hook or a wrapper) would override
+            # `-C` and aim these commands at the real repository.
+            **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_AUTHOR_NAME": "test",
