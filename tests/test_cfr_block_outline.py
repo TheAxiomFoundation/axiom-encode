@@ -1140,3 +1140,89 @@ def test_round_5_an_inch_mark_does_not_close_a_quotation():
         with pytest.raises(CorpusSourceSliceError):
             _slice(body, path)
     assert _slice(body, "b") == "(b) Next."
+
+
+# --------------------------------------------------------------------------- #
+# Known limits (owner override 2026-12-06): review round 6 found six classes
+# of constructed bodies for which the slicer can return a wrong span.  The
+# owner accepted them for this PR.  Each test is a strict expected failure:
+# it fails while the limit exists and flips once a fix lands.
+# --------------------------------------------------------------------------- #
+
+
+def _known_limit(reason: str):
+    return pytest.mark.xfail(
+        strict=True, reason=f"Known limit, owner override 2026-12-06: {reason}"
+    )
+
+
+def _refused(body: str, path: str) -> bool:
+    try:
+        _slice(body, path)
+    except CorpusSourceSliceError:
+        return True
+    return False
+
+
+@_known_limit("a parenthetical heading hides printed run-in ancestors")
+def test_known_limit_parenthetical_heading_hides_run_in():
+    body = (
+        "(a) Required reports (annual)(1)(i)(A) Income.\n\n(1) Wages.\n\n"
+        "(2) Benefits.\n\n(b) Next."
+    )
+
+    _true_or_refused(body, "a/1", "(1)(i)(A) Income.\n\n(1) Wages.\n\n(2) Benefits.")
+    assert _refused(body, "a/2")
+
+
+@_known_limit("a run-in that begins at the third child is not read")
+def test_known_limit_run_in_at_the_third_child():
+    body = (
+        "(a) Requirements. (3)(i)(A) Upper paragraph.\n\n"
+        "(1) First italic paragraph.\n\n(2) Second italic paragraph.\n\n(b) Next."
+    )
+
+    assert _refused(body, "a/1")
+    assert _refused(body, "a/2")
+
+
+@_known_limit("a nested quotation loses the still-open outer quotation")
+def test_known_limit_nested_quotation_closes_the_outer_one():
+    body = (
+        "(a) The prescribed statement is: “The official said, ‘The term "
+        "“eligible” includes you.’\n\n(1) You may appeal.”\n\n"
+        "(b) Actual second paragraph."
+    )
+
+    assert _refused(body, "a/1")
+
+
+@_known_limit("a curly measurement mark (12”, 5’) closes a quotation")
+def test_known_limit_curly_measurement_mark_closes_a_quotation():
+    body = (
+        "(a) The notice reads: “The sign must be 12” high.\n\n"
+        "(1) The sign must be displayed.”\n\n(b) Actual paragraph."
+    )
+
+    assert _refused(body, "a/1")
+
+
+@_known_limit("a wrapped cross-reference after a colon (above, below, hereof)")
+def test_known_limit_other_cross_reference_wrap_after_a_colon():
+    head = (
+        "(a) Among the paragraphs discussed above:\n\n"
+        "(b) applies to applications received before January 1."
+    )
+    body = head + "\n\n(b) Actual second paragraph.\n\n(c) Third paragraph."
+
+    _true_or_refused(body, "a", head)
+
+
+@_known_limit("a table whose first row has one cell reads as a paragraph")
+def test_known_limit_table_with_a_one_cell_first_row():
+    body = (
+        "(a) The following table applies:\n\n(1) Fruit categories.\n"
+        "(2) Apples | permitted.\n(3) Pears | forbidden.\n\n(b) Other rules."
+    )
+
+    assert _refused(body, "a/1")

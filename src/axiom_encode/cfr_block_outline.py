@@ -31,6 +31,25 @@ quotation or untaken run-in leaves it unproven.  Trailing section notes are
 outside every paragraph, but a span that would end at them is refused.
 Every other case is a refusal with a reason; exceeding a bound is a refusal
 too.
+
+Known limits (owner override 2026-12-06).  For a body of one of these shapes
+the slicer can return a wrong span; each is a strict expected-failure test:
+
+* the label of a chained parent omitted (``(2)(i) ...`` printed as
+  ``(i) ...``), accepted earlier;
+* a parenthetical heading before printed run-ins (``Reports (annual)(1)``);
+* a run-in that begins at the third child, the first two absent;
+* a nested quotation whose inner close clears the still-open outer one;
+* a curly measurement mark (``12”``, ``5’``) read as a closing quotation mark;
+* a cross-reference wrapped after a colon with other wording (``above``,
+  ``below``, ``hereof``);
+* a table whose first row has one cell, read as a paragraph.
+
+Every case is a constructed input.  None occurs in the 2,615 publisher
+paragraph ids of 7 CFR part 273 (2,212 exact, 402 refused, 0 mismatches) or
+in the 45 Arizona targets.  The resolver prefers a publisher-confirmed corpus
+paragraph row where one exists, as for 7 CFR part 273, so the slicer is the
+fallback only for sections without such rows.
 """
 
 from __future__ import annotations
