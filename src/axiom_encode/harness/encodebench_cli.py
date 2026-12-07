@@ -238,6 +238,7 @@ def cmd_encoder_track(args: argparse.Namespace) -> int:
             allow_unrecorded_runner_binary=args.allow_unrecorded_runner_binary,
             allow_partial=args.allow_partial,
             suite_manifest=args.suite_manifest,
+            allow_no_suite_manifest=args.no_suite_manifest,
         )
     else:
         if args.suite_manifest:
@@ -251,7 +252,9 @@ def cmd_encoder_track(args: argparse.Namespace) -> int:
         )
     if args.site_run_out:
         record = site_run_record(
-            result, publish_local_unsigned=args.publish_local_unsigned
+            result,
+            publish_local_unsigned=args.publish_local_unsigned,
+            allow_no_suite_manifest=args.no_suite_manifest,
         )
         Path(args.site_run_out).write_text(
             json.dumps(record, indent=2) + "\n", encoding="utf-8"
@@ -344,6 +347,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="(--input local) suite manifest: its bytes must match the records' "
         "digest and its cases the records' units",
+    )
+    track.add_argument(
+        "--no-suite-manifest",
+        action="store_true",
+        help="(--input local) fold without --suite-manifest; the headline says "
+        "the units are unchecked",
     )
     track.add_argument("--json-out", type=Path)
     track.add_argument(

@@ -87,6 +87,8 @@ MIN_UNITS_FOR_INTERVAL = 5
 #: evidence; local A/B attempt records are unsigned local measurements.
 SIGNED_EVIDENCE = "signed-eval-suite"
 LOCAL_UNSIGNED_EVIDENCE = "local-unsigned"
+#: Cell states left out of the pairing (listed as unpaired).
+EXCLUDED_STATES = frozenset({"missing", "infra", "incomplete"})
 
 
 class EncoderTrackError(EvalBoardError):
@@ -144,6 +146,9 @@ class EncoderTrackResult:
     unpaired: list[str] = field(default_factory=list)
     unverified_inputs: list[str] = field(default_factory=list)
     evidence: str = SIGNED_EVIDENCE
+    #: Whether the units were checked against the suite manifest (always
+    #: for eval-suite inputs, whose signed coverage claim binds the cases).
+    suite_manifest_checked: bool = True
     per_unit: list[dict[str, Any]] = field(default_factory=list)
 
     def to_json(self) -> dict[str, Any]:
@@ -161,6 +166,7 @@ class EncoderTrackResult:
         return {
             "schema": ENCODER_TRACK_SCHEMA,
             "evidence": self.evidence,
+            "suite_manifest_checked": self.suite_manifest_checked,
             "suite": self.suite_name,
             "baseline": {
                 "sources": self.baseline_sources,
@@ -513,8 +519,10 @@ class Cell:
     """One paired-fold cell: a unit in one rep of one arm.
 
     ``state`` is ``pass``, ``fail`` (timeouts and encode errors included),
-    ``missing`` (not run) or ``infra`` (an infrastructure failure, excluded
-    and listed, never a pass or a failure).
+    ``missing`` (not run), ``infra`` (no measured attempt: only
+    infrastructure failures) or ``incomplete`` (no pass and fewer measured
+    attempts than the budget). The last three are excluded and listed,
+    never a pass or a failure.
     """
 
     state: str
@@ -549,11 +557,11 @@ def score_encoder_track(
         for unit in units:
             a = left.get(unit, Cell("missing"))
             b = right.get(unit, Cell("missing"))
-            if {a.state, b.state} & {"missing", "infra"}:
+            if {a.state, b.state} & EXCLUDED_STATES:
                 reasons = [
                     f"{label} {cell.state}"
                     for label, cell in (("baseline", a), ("treatment", b))
-                    if cell.state in {"missing", "infra"}
+                    if cell.state in EXCLUDED_STATES
                 ]
                 unpaired.append(f"rep {rep} unit {unit} ({', '.join(reasons)})")
                 continue
@@ -654,7 +662,12 @@ def render_encoder_track_markdown(result: EncoderTrackResult) -> str:
         f"{data['runner']['model']}",
         f"- Units: {data['units']}; reps per arm: {data['reps']}; "
         f"unpaired (excluded): {len(data['unpaired'])}"
-        + (" (PARTIAL RUN)" if data["unpaired"] else ""),
+        + (" (PARTIAL RUN)" if data["unpaired"] else "")
+        + (
+            ""
+            if data["suite_manifest_checked"]
+            else "; units NOT checked against a suite manifest"
+        ),
         f"- Estimand: {data['estimand']}. Timeouts and encode errors count as "
         "failures.",
         f"- Baseline: {data['baseline_pass_rate']:.1%}; treatment: "

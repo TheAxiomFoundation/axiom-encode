@@ -44,6 +44,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -74,6 +75,11 @@ LOCAL_ATTEMPT_SCHEMA_RESOURCE = "data/encodebench_local_attempt.schema.json"
 EXIT_STATUSES = ("ok", "refused", "error", "timeout", "infra")
 REVIEWER_STATUSES = ("pass", "fail", "error", "not_run", "skipped")
 ORACLE_STATUSES = ("pass", "fail", "not_measured")
+
+#: Unicode categories refused in identifiers: controls, format characters
+#: (zero-width and directional marks), separators other than an ASCII
+#: space, private use and unassigned code points.
+_INVISIBLE_CATEGORIES = frozenset({"Cc", "Cf", "Co", "Cn", "Zs", "Zl", "Zp"})
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _HEX40 = re.compile(r"^[0-9a-f]{40}$")
@@ -209,6 +215,12 @@ def _str(
         return
     if not isinstance(value, str) or not value.strip():
         raise _fail(where, "must be a non-empty string")
+    if not free_text and any(
+        unicodedata.category(ch) in _INVISIBLE_CATEGORIES for ch in value if ch != " "
+    ):
+        raise _fail(where, "must not contain control, format or invisible characters")
+    if not free_text and unicodedata.normalize("NFC", value) != value:
+        raise _fail(where, "must be in Unicode NFC form")
     if not free_text and value != value.strip():
         raise _fail(where, "must not start or end with whitespace")
 
@@ -380,10 +392,20 @@ def validate_local_attempt(record: Any) -> None:
         raise _fail("validation", f"is required on a {status!r} exit")
     if validation is not None:
         _validate_validation(validation, context, artifact)
-        if status == "ok" and not _validation_clean(validation):
-            raise _fail("exit.status", "'ok' needs compile, CI and grounding to pass")
-        if status == "refused" and _validation_clean(validation):
-            raise _fail("exit.status", "'refused' needs a recorded refusal")
+        oracle_required = context["oracle"] == "policyengine"
+        oracle_refused = oracle_required and validation["oracle"]["status"] != "pass"
+        if status == "ok" and (not _validation_clean(validation) or oracle_refused):
+            raise _fail(
+                "exit.status",
+                "'ok' needs compile, CI and grounding to pass (and the oracle, "
+                "when context.oracle is policyengine)",
+            )
+        if status == "refused" and _validation_clean(validation) and not oracle_refused:
+            raise _fail(
+                "exit.status",
+                "'refused' needs a recorded refusal (a compile, CI or grounding "
+                "failure, or a required oracle that did not pass)",
+            )
     timing = _obj(record["timing"], _TIMING, "timing")
     _str(timing["started_at"], "timing.started_at")
     try:
@@ -571,10 +593,14 @@ def read_local_run(path: Path) -> LocalRun:
 
 
 def _check_attempt_sequences(run: LocalRun) -> None:
-    """Attempts of a unit and runner are 1..n once each; none follow a pass.
+    """Order and number the attempts of each unit and runner (file order).
 
-    A passing attempt ends the unit: a later attempt (a retry, an infra
-    failure) cannot replace it, so it is refused rather than read.
+    The file is append-only, so its line order is the invocation order.
+    Measured attempts (every exit but ``infra``) are numbered 1..k in that
+    order, k <= ``attempt_budget``. An infrastructure failure does not use
+    the budget: it carries the ordinal of the measured attempt it was
+    trying to make (measured so far + 1). Nothing may follow a passing
+    (``ok``) attempt.
     """
     attempts: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for record in run.records:
@@ -582,21 +608,38 @@ def _check_attempt_sequences(run: LocalRun) -> None:
             key = (record["unit"]["citation"], record["runner"]["name"])
             attempts.setdefault(key, []).append(record)
     for (unit, runner), records in attempts.items():
-        records.sort(key=lambda r: r["attempt"])
-        numbers = [r["attempt"] for r in records]
-        if numbers != list(range(1, len(numbers) + 1)):
-            raise LocalAttemptError(
-                f"{run.source}: attempts of unit {unit!r} (runner {runner!r}) "
-                f"are {numbers}; they must be numbered 1..n once each (a "
-                "repeated record would count one attempt twice)"
-            )
-        for record in records[:-1]:
-            if record["exit"]["status"] == "ok":
+        measured = 0
+        passed_at: int | None = None
+        for record in records:
+            if passed_at is not None:
                 raise LocalAttemptError(
                     f"{run.source}: unit {unit!r} (runner {runner!r}) has an "
-                    f"attempt after its passing attempt {record['attempt']}; a "
-                    "pass ends the unit"
+                    f"attempt after its passing attempt {passed_at}; a pass "
+                    "ends the unit"
                 )
+            expected = measured + 1
+            if record["attempt"] != expected:
+                kind = (
+                    "infra attempt"
+                    if record["exit"]["status"] == "infra"
+                    else "attempt"
+                )
+                raise LocalAttemptError(
+                    f"{run.source}: unit {unit!r} (runner {runner!r}): {kind} "
+                    f"numbered {record['attempt']}, expected {expected}. Measured "
+                    "attempts are numbered 1..k in file order; an infra attempt "
+                    "carries the number of the measured attempt it was trying "
+                    "to make (a repeated record would count one attempt twice)"
+                )
+            if record["exit"]["status"] != "infra":
+                measured += 1
+                if records_passed(record):
+                    passed_at = record["attempt"]
+
+
+def records_passed(record: Mapping[str, Any]) -> bool:
+    """Whether an attempt record passed (an ``ok`` exit)."""
+    return record["exit"]["status"] == "ok"
 
 
 # -- fold ----------------------------------------------------------------------
@@ -644,8 +687,14 @@ def local_record_as_eval_result(record: Mapping[str, Any]) -> dict[str, Any]:
         "runner": record["runner"]["name"],
         "backend": record["runner"]["backend"],
         "model": record["runner"]["model"],
-        "success": status in {"ok", "refused"},
-        "error": exit_["error"],
+        # As eval-suite: a refused candidate is not a success, and its
+        # refusal is the row's error.
+        "success": status == "ok",
+        "error": (
+            "Generated RuleSpec was refused by validation"
+            if status == "refused"
+            else exit_["error"]
+        ),
         "timed_out": status == "timeout",
         "failure_kind": {
             "refused": "validation",
@@ -672,28 +721,31 @@ def local_record_as_eval_result(record: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _attempts_by_unit(run: LocalRun, runner: str) -> dict[str, list[dict[str, Any]]]:
-    """Attempt records of one runner per unit, in attempt order."""
+    """Attempt records of one runner per unit, in file (invocation) order."""
     attempts: dict[str, list[dict[str, Any]]] = {}
     for record in run.records:
         if record["kind"] == "attempt" and record["runner"]["name"] == runner:
             attempts.setdefault(record["unit"]["citation"], []).append(record)
-    for records in attempts.values():
-        records.sort(key=lambda r: r["attempt"])
-    return attempts
+    return attempts  # file order: the invocation order
 
 
-def unit_cell(records: Sequence[Mapping[str, Any]]) -> Cell:
+def unit_cell(records: Sequence[Mapping[str, Any]], *, budget: int) -> Cell:
     """The paired-fold cell of a unit from its attempts in one run.
 
-    The cell is the last attempt that is not an infrastructure failure: an
-    infra attempt after encoder failures neither hides those failures nor
-    counts as one. A unit whose attempts are all infra is an ``infra`` cell
-    (excluded and listed). An attempt after a pass is refused on reading.
+    Infrastructure failures use no budget and are not measurements. The
+    unit passes when its last measured attempt passes; it fails only when
+    it used the whole ``budget`` of measured attempts without a pass.
+    Fewer measured attempts without a pass (an early stop, a rate-limit
+    burst) is an ``incomplete`` cell, and no measured attempt at all an
+    ``infra`` cell: both are partial, excluded and listed, never a failure.
     """
     measured = [r for r in records if r["exit"]["status"] != "infra"]
     if not measured:
         return Cell("infra")
-    return local_cell(measured[-1])
+    last = local_cell(measured[-1])
+    if last.state != "pass" and len(measured) < budget:
+        return Cell("incomplete", last.artifact)
+    return last
 
 
 def local_cell(record: Mapping[str, Any]) -> Cell:
@@ -732,6 +784,7 @@ def fold_local_encoder_track(
     allow_unrecorded_runner_binary: bool = False,
     allow_partial: bool = False,
     suite_manifest: Path | None = None,
+    allow_no_suite_manifest: bool = False,
 ) -> EncoderTrackResult:
     """Pair two arms of local A/B attempt records (``evidence: local-unsigned``).
 
@@ -740,8 +793,18 @@ def fold_local_encoder_track(
     partial: refused unless ``allow_partial``, as on the ``eval-suite``
     path; with it, the unpaired cells are listed. ``suite_manifest`` checks
     the manifest bytes against the records' digest and the units against
-    the manifest's cases.
+    the manifest's cases. It is required: without it a unit missing from
+    both arms is invisible, so the fold refuses unless
+    ``allow_no_suite_manifest``; the result then says so in its headline
+    and cannot be published.
     """
+    if suite_manifest is None and not allow_no_suite_manifest:
+        raise EncoderTrackError(
+            "A local fold needs the suite manifest (suite_manifest / "
+            "--suite-manifest): without it a unit missing from both arms is "
+            "not seen. Pass allow_no_suite_manifest (--no-suite-manifest) to "
+            "fold without it; the headline then says the units are unchecked"
+        )
     base = [read_local_run(p) for p in baseline]
     treat = [read_local_run(p) for p in treatment]
     if not base or not treat:
@@ -866,6 +929,7 @@ def fold_local_encoder_track(
             "lists it as an unverified input"
         )
     units = sorted(reference.units, key=lambda u: reference.units[u][0])
+    budget = json.loads(next(iter(contexts)))["attempt_budget"]
     not_in_records: list[str] = []
     if suite_manifest is not None:
         name, digest, suite_units = read_suite_manifest(suite_manifest)
@@ -892,7 +956,10 @@ def fold_local_encoder_track(
         for run in (left, right):
             attempts = _attempts_by_unit(run, runner)
             sides.append(
-                {unit: unit_cell(records) for unit, records in attempts.items()}
+                {
+                    unit: unit_cell(records, budget=budget)
+                    for unit, records in attempts.items()
+                }
             )
         rep_cells.append((sides[0], sides[1]))
     partial = list(not_in_records)
@@ -900,7 +967,7 @@ def fold_local_encoder_track(
         for label, side in (("baseline", left), ("treatment", right)):
             for unit in units:
                 state = side.get(unit, Cell("missing")).state
-                if state in {"missing", "infra"}:
+                if state in {"missing", "infra", "incomplete"}:
                     partial.append(f"rep {rep} {label} unit {unit} ({state})")
     if partial and not allow_partial:
         raise EncoderTrackError(
@@ -938,6 +1005,7 @@ def fold_local_encoder_track(
             ),
         ],
     )
+    result.suite_manifest_checked = suite_manifest is not None
     result.unpaired.extend(
         f"suite unit {unit} (no record in any run)" for unit in not_in_records
     )
@@ -1045,7 +1113,10 @@ def read_local_runs(paths: Iterable[Path]) -> list[LocalRun]:
 
 
 def site_run_record(
-    result: EncoderTrackResult, *, publish_local_unsigned: bool = False
+    result: EncoderTrackResult,
+    *,
+    publish_local_unsigned: bool = False,
+    allow_no_suite_manifest: bool = False,
 ) -> dict[str, Any]:
     """The run file for the public board, with its evidence level.
 
@@ -1054,6 +1125,11 @@ def site_run_record(
     evidence level, never presented as signed evidence.
     """
     data = result.to_json()
+    if not data["suite_manifest_checked"] and not allow_no_suite_manifest:
+        raise EncoderTrackError(
+            "Refusing to publish a run whose units were not checked against "
+            "a suite manifest; pass allow_no_suite_manifest to publish it"
+        )
     if data["evidence"] == LOCAL_UNSIGNED_EVIDENCE and not publish_local_unsigned:
         raise EncoderTrackError(
             "Refusing to publish a local-unsigned run; pass "

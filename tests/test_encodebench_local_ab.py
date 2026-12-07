@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from axiom_encode.harness import encodebench_cli
+from axiom_encode.harness import encodebench_cli, encodebench_local_ab
 from axiom_encode.harness.encodebench_encoder_track import (
     EncoderTrackError,
     fold_encoder_track,
@@ -25,7 +25,6 @@ from axiom_encode.harness.encodebench_local_ab import (
     LOCAL_ATTEMPT_SCHEMA_RESOURCE,
     RECORD_OBJECT_KEYS,
     LocalAttemptError,
-    fold_local_encoder_track,
     local_attempt_facts,
     read_local_run,
     site_run_record,
@@ -41,6 +40,13 @@ from tests.test_encodebench import (
     _with_manifest_digest,
 )
 from tests.test_eval_board import _execution_identity
+
+
+def fold_local_encoder_track(*args, **kwargs):
+    """The local fold; tests without a manifest say so explicitly."""
+    kwargs.setdefault("allow_no_suite_manifest", "suite_manifest" not in kwargs)
+    return encodebench_local_ab.fold_local_encoder_track(*args, **kwargs)
+
 
 COMMIT_A = "1" * 40
 COMMIT_B = "9" * 40
@@ -75,7 +81,7 @@ def _context(**overrides) -> dict:
         "require_complete_source_unit": True,
         "skip_reviewers": False,
         "reasoning_effort": "high",
-        "attempt_budget": 3,
+        "attempt_budget": 1,
         "case_timeout_seconds": 1800,
     }
     context.update(overrides)
@@ -434,7 +440,7 @@ def test_both_paths_give_the_same_statistics(tmp_path):
 
 def test_local_duplicate_units_are_refused(tmp_path):
     first = _record(1)
-    other_identity = _record(1, attempt=2)
+    other_identity = _record(1)
     other_identity["unit"]["source_sha256"] = "99" * 32
     path = _write(tmp_path, "a.json", [first, other_identity])
     with pytest.raises(LocalAttemptError, match="two identities"):
@@ -447,27 +453,41 @@ def test_local_duplicate_units_are_refused(tmp_path):
 
 
 def test_local_attempt_ordinals_pick_the_last_and_refuse_gaps(tmp_path):
+    budget2 = _context(attempt_budget=2)
     base_records = [
-        _record(1, outcome=False, attempt=1),
-        _record(1, outcome=True, attempt=2),
+        _record(1, outcome=False, attempt=1, context=budget2),
+        _record(1, outcome=True, attempt=2, context=budget2),
     ]
     base = _write(tmp_path, "a.json", base_records)
     treat = _write(
         tmp_path,
         "b.json",
-        [_record(1, outcome=False, run_id="run-b1", arm="B", commit=COMMIT_B)],
+        [
+            _record(
+                1,
+                outcome=False,
+                run_id="run-b1",
+                arm="B",
+                commit=COMMIT_B,
+                attempt=n,
+                context=budget2,
+            )
+            for n in (1, 2)
+        ],
     )
     data = fold_local_encoder_track([base], [treat]).to_json()
     assert data["broken"] == 1  # the last attempt of the baseline passed
-    gap = _write(tmp_path, "c.json", [_record(1, attempt=2, run_id="run-c")])
-    with pytest.raises(LocalAttemptError, match="numbered 1..n"):
+    gap = _write(
+        tmp_path, "c.json", [_record(1, attempt=2, run_id="run-c", context=budget2)]
+    )
+    with pytest.raises(LocalAttemptError, match="expected 1"):
         read_local_run(gap)
     twice = _write(
         tmp_path,
         "d.json",
-        [_record(1, outcome=False, run_id="run-d")] * 2,
+        [_record(1, outcome=False, run_id="run-d", context=budget2)] * 2,
     )
-    with pytest.raises(LocalAttemptError, match="numbered 1..n"):
+    with pytest.raises(LocalAttemptError, match="expected 2"):
         read_local_run(twice)
     run = read_local_run(base)
     rows = local_attempt_facts(run, _tag)
@@ -479,27 +499,124 @@ def test_local_attempt_ordinals_pick_the_last_and_refuse_gaps(tmp_path):
 
 @pytest.mark.parametrize("after", ["infra", False, True, "timeout"])
 def test_review_p1_no_attempt_may_follow_a_pass(tmp_path, after):
-    records = [_record(1), _record(1, attempt=2, outcome=after)]
+    budget3 = _context(attempt_budget=3)
+    records = [
+        _record(1, context=budget3),
+        _record(1, attempt=2, outcome=after, context=budget3),
+    ]
     with pytest.raises(LocalAttemptError, match="a pass ends the unit"):
         read_local_run(_write(tmp_path, "a.json", records))
 
 
-def test_review_p1_cell_is_the_last_non_infra_attempt(tmp_path):
-    failed_then_infra = [
-        _record(1, outcome=False, attempt=1),
-        _record(1, outcome="infra", attempt=2),
-    ] + [_record(i) for i in (2, 3)]
-    only_infra = [_record(1, outcome="infra")] + [_record(i) for i in (2, 3)]
+def _arm_records(arm, commit, run_id, outcomes_per_unit, budget):
+    """Records of units 1..n; each unit's outcomes in invocation order.
+
+    Measured attempts are numbered 1..k; an infra attempt carries the number
+    of the measured attempt it was trying to make.
+    """
+    context = _context(attempt_budget=budget)
+    records = []
+    for unit, outcomes in enumerate(outcomes_per_unit, start=1):
+        measured = 0
+        for outcome in outcomes:
+            records.append(
+                _record(
+                    unit,
+                    outcome=outcome,
+                    run_id=run_id,
+                    arm=arm,
+                    commit=commit,
+                    attempt=measured + 1,
+                    context=context,
+                )
+            )
+            if outcome not in ("infra", "note"):
+                measured += 1
+    return records
+
+
+def test_review2_p1_infra_uses_no_budget_and_short_units_are_partial(tmp_path):
+    # Reproduction: budget 3; baseline refused, refused, ok on every unit;
+    # treatment refused then two rate-limit failures. That is no regression.
+    base = _write(
+        tmp_path,
+        "a.json",
+        _arm_records("A", COMMIT_A, "a", [[False, False, True]] * 5, budget=3),
+    )
     treat = _write(
         tmp_path,
         "b.json",
-        [_record(i, run_id="run-b", arm="B", commit=COMMIT_B) for i in (1, 2, 3)],
+        _arm_records("B", COMMIT_B, "b", [[False, "infra", "infra"]] * 5, budget=3),
+    )
+    with pytest.raises(EncoderTrackError, match="partial"):
+        fold_local_encoder_track([base], [treat])
+    with pytest.raises(EncoderTrackError, match="no unit result"):
+        fold_local_encoder_track([base], [treat], allow_partial=True)
+    # Infra retried within the budget: the measured attempts still count.
+    retried = _write(
+        tmp_path,
+        "c.json",
+        _arm_records(
+            "B", COMMIT_B, "c", [[False, "infra", False, False]] * 5, budget=3
+        ),
+    )
+    data = fold_local_encoder_track([base], [retried]).to_json()
+    assert data["broken"] == 5 and data["unpaired"] == []
+
+
+def test_review2_p1_early_stop_is_partial_not_a_failure(tmp_path):
+    base = _write(
+        tmp_path,
+        "a.json",
+        _arm_records(
+            "A", COMMIT_A, "a", [[False]] + [[False, False, False]] * 4, budget=3
+        ),
+    )
+    treat = _write(
+        tmp_path,
+        "b.json",
+        _arm_records("B", COMMIT_B, "b", [[False, False, True]] * 5, budget=3),
+    )
+    with pytest.raises(EncoderTrackError, match="partial"):
+        fold_local_encoder_track([base], [treat])
+    result = fold_local_encoder_track([base], [treat], allow_partial=True)
+    assert result.unpaired == [
+        f"rep 1 unit {_unit(1)['citation']} (baseline incomplete)"
+    ]
+    assert result.to_json()["fixed"] == 4
+
+
+def test_review2_p2_budget_one_can_retry_an_infra_attempt(tmp_path):
+    records = _arm_records("A", COMMIT_A, "a", [["infra", True]], budget=1)
+    run = read_local_run(_write(tmp_path, "a.json", records))
+    assert [r["attempt"] for r in run.records] == [1, 1]
+    treat = _write(
+        tmp_path, "b.json", _arm_records("B", COMMIT_B, "b", [[False]], budget=1)
     )
     data = fold_local_encoder_track(
-        [_write(tmp_path, "a.json", failed_then_infra)], [treat]
+        [_write(tmp_path, "c.json", records)], [treat]
     ).to_json()
+    assert data["broken"] == 1
+
+
+def test_review_p1_cell_is_the_last_non_infra_attempt(tmp_path):
+    base = _write(
+        tmp_path,
+        "a.json",
+        _arm_records(
+            "A", COMMIT_A, "a", [[False, "infra", False], [True], [True]], budget=2
+        ),
+    )
+    treat = _write(
+        tmp_path, "b.json", _arm_records("B", COMMIT_B, "b", [[True]] * 3, budget=2)
+    )
+    data = fold_local_encoder_track([base], [treat]).to_json()
     assert data["units"] == 3 and data["fixed"] == 1 and data["unpaired"] == []
-    only = _write(tmp_path, "c.json", [{**r, "run_id": "run-c"} for r in only_infra])
+    only = _write(
+        tmp_path,
+        "c.json",
+        _arm_records("A", COMMIT_A, "c", [["infra"], [True], [True]], budget=2),
+    )
     with pytest.raises(EncoderTrackError, match="partial"):
         fold_local_encoder_track([only], [treat])
     data = fold_local_encoder_track([only], [treat], allow_partial=True).to_json()
@@ -815,8 +932,12 @@ def test_local_evidence_is_shown_and_not_published_by_default(tmp_path):
         in render_encoder_track_markdown(result)
     )
     with pytest.raises(EncoderTrackError, match="publish_local_unsigned"):
-        site_run_record(result)
-    record = site_run_record(result, publish_local_unsigned=True)
+        site_run_record(result, allow_no_suite_manifest=True)
+    with pytest.raises(EncoderTrackError, match="suite manifest"):
+        site_run_record(result, publish_local_unsigned=True)
+    record = site_run_record(
+        result, publish_local_unsigned=True, allow_no_suite_manifest=True
+    )
     assert record["evidence"] == "local-unsigned"
     assert record["label"].startswith("local run")
     signed = fold_encoder_track(
@@ -836,6 +957,7 @@ def test_cli_local_track_facts_and_report(tmp_path):
             "encoder-track",
             "--input",
             "local",
+            "--no-suite-manifest",
             "--baseline",
             str(base),
             "--treatment",
@@ -852,6 +974,7 @@ def test_cli_local_track_facts_and_report(tmp_path):
             "encoder-track",
             "--input",
             "local",
+            "--no-suite-manifest",
             "--baseline",
             str(base),
             "--treatment",
@@ -913,6 +1036,93 @@ def test_review_p2_exit_code_matches_the_status(outcome, code, accepted):
             validate_local_attempt(record)
 
 
+def _schema():
+    return json.loads(
+        resources.files("axiom_encode")
+        .joinpath(LOCAL_ATTEMPT_SCHEMA_RESOURCE)
+        .read_text(encoding="utf-8")
+    )
+
+
+def _schema_errors(instance, node=None, root=None, path="$"):
+    """Errors of ``instance`` against the record schema (no dependency).
+
+    Implements the draft 2020-12 keywords the schema uses: $ref (local),
+    type, const, enum, pattern, minLength, minimum, maximum,
+    exclusiveMinimum, required, properties, additionalProperties false,
+    items, oneOf, allOf, not, if/then/else.
+    """
+    import re as _re
+
+    root = root or _schema()
+    node = root if node is None else node
+    errors: list[str] = []
+    if "$ref" in node:
+        target = root
+        for part in node["$ref"].removeprefix("#/").split("/"):
+            target = target[part]
+        errors += _schema_errors(instance, target, root, path)
+    kinds = {
+        "object": lambda v: isinstance(v, dict),
+        "array": lambda v: isinstance(v, list),
+        "string": lambda v: isinstance(v, str),
+        "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
+        "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
+        "boolean": lambda v: isinstance(v, bool),
+        "null": lambda v: v is None,
+    }
+    if "type" in node:
+        types = node["type"] if isinstance(node["type"], list) else [node["type"]]
+        if not any(kinds[t](instance) for t in types):
+            return [f"{path}: type"]
+    if "const" in node and instance != node["const"]:
+        errors.append(f"{path}: const")
+    if "enum" in node and instance not in node["enum"]:
+        errors.append(f"{path}: enum")
+    if isinstance(instance, str):
+        if "pattern" in node and not _re.search(node["pattern"], instance):
+            errors.append(f"{path}: pattern")
+        if len(instance) < node.get("minLength", 0):
+            errors.append(f"{path}: minLength")
+    if kinds["number"](instance):
+        if "minimum" in node and instance < node["minimum"]:
+            errors.append(f"{path}: minimum")
+        if "maximum" in node and instance > node["maximum"]:
+            errors.append(f"{path}: maximum")
+        if "exclusiveMinimum" in node and instance <= node["exclusiveMinimum"]:
+            errors.append(f"{path}: exclusiveMinimum")
+    if isinstance(instance, dict):
+        for key in node.get("required", []):
+            if key not in instance:
+                errors.append(f"{path}: required {key}")
+        properties = node.get("properties", {})
+        for key, value in instance.items():
+            if key in properties:
+                errors += _schema_errors(value, properties[key], root, f"{path}.{key}")
+            elif node.get("additionalProperties") is False:
+                errors.append(f"{path}: additional {key}")
+    if isinstance(instance, list) and "items" in node:
+        for index, item in enumerate(instance):
+            errors += _schema_errors(item, node["items"], root, f"{path}[{index}]")
+    if "oneOf" in node:
+        valid = [
+            b for b in node["oneOf"] if not _schema_errors(instance, b, root, path)
+        ]
+        if len(valid) != 1:
+            errors.append(f"{path}: oneOf ({len(valid)} match)")
+    for branch in node.get("allOf", []):
+        errors += _schema_errors(instance, branch, root, path)
+    if "not" in node and not _schema_errors(instance, node["not"], root, path):
+        errors.append(f"{path}: not")
+    if "if" in node:
+        if not _schema_errors(instance, node["if"], root, path):
+            if "then" in node:
+                errors += _schema_errors(instance, node["then"], root, path)
+        elif "else" in node:
+            errors += _schema_errors(instance, node["else"], root, path)
+    return errors
+
+
 SCHEMA_ACCEPTS_VALIDATOR_REFUSES = {
     "ok with an unclean validation": lambda r: r["validation"].update(ci_pass=False),
     "attempt over budget": lambda r: r.update(attempt=5),
@@ -927,15 +1137,9 @@ SCHEMA_ACCEPTS_VALIDATOR_REFUSES = {
 
 @pytest.mark.parametrize("case", sorted(SCHEMA_ACCEPTS_VALIDATOR_REFUSES))
 def test_review_p2_the_validator_is_the_authority(case):
-    jsonschema = pytest.importorskip("jsonschema")
-    schema = json.loads(
-        resources.files("axiom_encode")
-        .joinpath(LOCAL_ATTEMPT_SCHEMA_RESOURCE)
-        .read_text(encoding="utf-8")
-    )
     record = _record(1)
     SCHEMA_ACCEPTS_VALIDATOR_REFUSES[case](record)
-    assert not list(jsonschema.Draft202012Validator(schema).iter_errors(record))
+    assert not _schema_errors(record)
     with pytest.raises(LocalAttemptError):
         validate_local_attempt(record)
 
@@ -1069,15 +1273,98 @@ def test_review_p3_local_rows_are_never_pooled_with_other_evidence(tmp_path):
 
 
 def test_review_p2_schema_accepts_every_valid_record_and_its_if_then_rules():
-    jsonschema = pytest.importorskip("jsonschema")
-    schema = json.loads(
-        resources.files("axiom_encode")
-        .joinpath(LOCAL_ATTEMPT_SCHEMA_RESOURCE)
-        .read_text(encoding="utf-8")
-    )
-    validator = jsonschema.Draft202012Validator(schema)
     for outcome in (True, False, "timeout", "error-artifact", "infra", "note"):
-        assert not list(validator.iter_errors(_record(1, outcome=outcome))), outcome
+        assert not _schema_errors(_record(1, outcome=outcome)), outcome
     record = _record(1)
     record["exit"]["code"] = 1
-    assert list(validator.iter_errors(record))
+    assert _schema_errors(record)
+    record = _record(1, outcome="timeout")
+    record["artifact"]["tests_sha256"] = "dd" * 32
+    assert _schema_errors(record)
+
+
+def test_the_schema_evaluator_agrees_with_jsonschema_when_installed():
+    jsonschema = pytest.importorskip("jsonschema")
+    validator = jsonschema.Draft202012Validator(_schema())
+    cases = [_record(1, outcome=o) for o in (True, False, "timeout", "infra", "note")]
+    for mutate in SCHEMA_ACCEPTS_VALIDATOR_REFUSES.values():
+        record = _record(1)
+        mutate(record)
+        cases.append(record)
+    bad = _record(1)
+    bad["exit"]["code"] = 1
+    cases.append(bad)
+    for record in cases:
+        assert bool(_schema_errors(record)) == bool(list(validator.iter_errors(record)))
+
+
+# -- re-review: manifest requirement, oracle refusal, invisible characters ----
+
+
+def test_review2_p2_the_suite_manifest_is_required_unless_waived(tmp_path):
+    base = _local_arm(tmp_path, "a.json", [False] * 3, COMMIT_A)
+    treat = _local_arm(tmp_path, "b.json", [True] * 3, COMMIT_B)
+    with pytest.raises(EncoderTrackError, match="needs the suite manifest"):
+        encodebench_local_ab.fold_local_encoder_track([base], [treat])
+    result = encodebench_local_ab.fold_local_encoder_track(
+        [base], [treat], allow_no_suite_manifest=True
+    )
+    assert result.to_json()["suite_manifest_checked"] is False
+    headline = render_encoder_track_markdown(result).splitlines()[:6]
+    assert any(
+        "units NOT checked against a suite manifest" in line for line in headline
+    )
+    code = encodebench_cli.main(
+        [
+            "encoder-track",
+            "--input",
+            "local",
+            "--baseline",
+            str(base),
+            "--treatment",
+            str(treat),
+        ]
+    )
+    assert code == 2
+
+
+def test_review2_p3_a_required_oracle_refusal_is_refused_not_ok(tmp_path):
+    oracle = _context(oracle="policyengine")
+    refused = _record(
+        1, outcome=False, context=oracle, validation=_validation(clean=True)
+    )
+    refused["validation"]["oracle"] = {"status": "fail", "score": 0.4}
+    validate_local_attempt(refused)  # clean compile/CI, oracle did not pass
+    run = read_local_run(_write(tmp_path, "a.json", [refused]))
+    [row] = local_attempt_facts(run, _tag)
+    assert row["gate_pass"] is False and row["outcome"] == "refused"
+    ok = _record(1, context=oracle)
+    ok["validation"]["oracle"] = {"status": "not_measured", "score": None}
+    with pytest.raises(LocalAttemptError, match="'ok' needs"):
+        validate_local_attempt(ok)
+    ok["validation"]["oracle"] = {"status": "pass", "score": 0.9}
+    validate_local_attempt(ok)
+    plain = _record(1, outcome=False, validation=_validation(clean=True))
+    with pytest.raises(LocalAttemptError, match="'refused' needs"):
+        validate_local_attempt(plain)
+
+
+@pytest.mark.parametrize(
+    "citation",
+    [
+        "uk/statute/ukpga/2007/3/1​",  # zero-width space (Cf)
+        "uk/statute/ukpga/2007/3/ 1",  # no-break space (Zs)
+        "uk/statute/ukpga/2007/3/1\u0007",  # control (Cc)
+        "uk/statute/ukpga/2007/3/‮1",  # right-to-left override (Cf)
+        "uk/statute/café/1",  # e + combining acute: not NFC
+    ],
+)
+def test_review2_p3_invisible_or_unnormalized_citations_are_refused(citation):
+    record = _record(1)
+    record["unit"]["citation"] = citation
+    with pytest.raises(LocalAttemptError, match="unit.citation"):
+        validate_local_attempt(record)
+    run_id = _record(1)
+    run_id["run_id"] = "run​-a1"
+    with pytest.raises(LocalAttemptError, match="run_id"):
+        validate_local_attempt(run_id)
