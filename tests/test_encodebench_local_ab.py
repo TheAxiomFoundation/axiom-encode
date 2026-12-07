@@ -550,7 +550,7 @@ def test_review2_p1_infra_uses_no_budget_and_short_units_are_partial(tmp_path):
     )
     with pytest.raises(EncoderTrackError, match="partial"):
         fold_local_encoder_track([base], [treat])
-    with pytest.raises(EncoderTrackError, match="no unit result"):
+    with pytest.raises(EncoderTrackError, match="no measured unit"):
         fold_local_encoder_track([base], [treat], allow_partial=True)
     # Infra retried within the budget: the measured attempts still count.
     retried = _write(
@@ -1399,3 +1399,44 @@ def test_review3_zero_floor_findings_are_located_in_structure(message):
     from axiom_encode.harness.encodebench_stages import stage_for_message
 
     assert stage_for_message(message) == "structure"
+
+
+def test_review3_p2_excluding_incomplete_cells_reports_the_worst_case(tmp_path):
+    # Reproduction: budget 3. Baseline passes units 1-3 and exhausts 4-5;
+    # treatment refuses once and hits infra on units 1, 2, 3 and 5, passes 4.
+    a = _arm_records(
+        "A",
+        COMMIT_A,
+        "a",
+        [[True], [True], [True], [False] * 3, [False] * 3],
+        budget=3,
+    )
+    b = _arm_records(
+        "B",
+        COMMIT_B,
+        "b",
+        [[False, "infra"]] * 3 + [[True]] + [[False, "infra"]],
+        budget=3,
+    )
+    base, treat = _write(tmp_path, "a.json", a), _write(tmp_path, "b.json", b)
+    with pytest.raises(EncoderTrackError, match="partial"):
+        fold_local_encoder_track([base], [treat])
+    result = fold_local_encoder_track([base], [treat], allow_partial=True)
+    data = result.to_json()
+    assert (data["units"], data["fixed"], data["broken"]) == (1, 1, 0)
+    worst = data["worst_case_incomplete_as_fail"]
+    assert worst["incomplete_cells"] == 4
+    # Had the treatment finished failing: fixed 1 (unit 4), broken 3 (1-3).
+    assert (worst["units"], worst["fixed"], worst["broken"]) == (5, 1, 3)
+    assert worst["difference"] == pytest.approx(-0.4)
+    assert worst["unit_sign_test"]["wins"] == 1
+    assert worst["unit_sign_test"]["losses"] == 3
+    headline = render_encoder_track_markdown(result).splitlines()[:8]
+    assert any("favours the arm that has them" in line for line in headline)
+    assert any(line.startswith("- Worst case, incomplete counted") for line in headline)
+    # infra and missing cells carry no outcome: no worst case for them.
+    only_infra = _arm_records("B", COMMIT_B, "c", [["infra"]] + [[True]] * 4, budget=3)
+    data = fold_local_encoder_track(
+        [base], [_write(tmp_path, "c.json", only_infra)], allow_partial=True
+    ).to_json()
+    assert data["worst_case_incomplete_as_fail"] is None

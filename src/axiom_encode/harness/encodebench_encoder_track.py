@@ -149,6 +149,11 @@ class EncoderTrackResult:
     #: Whether the units were checked against the suite manifest (always
     #: for eval-suite inputs, whose signed coverage claim binds the cases).
     suite_manifest_checked: bool = True
+    #: Set when ``incomplete`` cells were excluded: the same statistics with
+    #: every incomplete cell counted as a failure. Excluding them is
+    #: outcome-dependent (an incomplete unit has not passed yet), so it
+    #: favours the arm that has them; the worst case bounds that.
+    worst_case: dict[str, Any] | None = None
     per_unit: list[dict[str, Any]] = field(default_factory=list)
 
     def to_json(self) -> dict[str, Any]:
@@ -167,6 +172,7 @@ class EncoderTrackResult:
             "schema": ENCODER_TRACK_SCHEMA,
             "evidence": self.evidence,
             "suite_manifest_checked": self.suite_manifest_checked,
+            "worst_case_incomplete_as_fail": self.worst_case,
             "suite": self.suite_name,
             "baseline": {
                 "sources": self.baseline_sources,
@@ -588,7 +594,70 @@ def score_encoder_track(
             both_fail=counter["both_fail"],
         )
 
+    worst_case: dict[str, Any] | None = None
+    incomplete = sum(
+        1
+        for left, right in rep_cells
+        for side in (left, right)
+        for cell in side.values()
+        if cell.state == "incomplete"
+    )
+    if incomplete:
+        as_fail = [
+            tuple(
+                {
+                    unit: Cell("fail", cell.artifact)
+                    if cell.state == "incomplete"
+                    else cell
+                    for unit, cell in side.items()
+                }
+                for side in pair
+            )
+            for pair in rep_cells
+        ]
+        worst = score_encoder_track(
+            evidence=evidence,
+            suite_name=suite_name,
+            units=units,
+            rep_cells=as_fail,  # type: ignore[arg-type]
+            baseline_sources=baseline_sources,
+            treatment_sources=treatment_sources,
+            baseline_encoder=baseline_encoder,
+            treatment_encoder=treatment_encoder,
+            runner=runner,
+            unverified_inputs=[],
+        ).to_json()
+        worst_case = {
+            "label": (
+                "every incomplete cell (no pass, budget not used up) counted as "
+                "a failure; the headline excludes them, which favours the arm "
+                "that has them"
+            ),
+            "incomplete_cells": incomplete,
+            **{
+                key: worst[key]
+                for key in (
+                    "units",
+                    "both_pass",
+                    "fixed",
+                    "broken",
+                    "both_fail",
+                    "baseline_pass_rate",
+                    "treatment_pass_rate",
+                    "difference",
+                    "difference_ci95",
+                    "mcnemar_exact_p",
+                    "unit_sign_test",
+                )
+            },
+        }
     if not per_unit:
+        if worst_case is not None:
+            raise EncoderTrackError(
+                "The arms share no measured unit to pair; counting the "
+                f"{incomplete} incomplete cell(s) as failures would give "
+                f"difference {worst_case['difference']:+.1%}"
+            )
         raise EncoderTrackError("The arms share no unit result to pair")
     # One paired outcome per unit: the majority outcome over its paired reps
     # (a half is not a majority). Reps can then never narrow the interval:
@@ -628,6 +697,7 @@ def score_encoder_track(
         unpaired=unpaired,
         unverified_inputs=unverified_inputs,
         evidence=evidence,
+        worst_case=worst_case,
         per_unit=[
             {
                 "unit": unit,
@@ -649,6 +719,7 @@ def render_encoder_track_markdown(result: EncoderTrackResult) -> str:
         if ci is not None
         else data["interval_method"]
     )
+    worst = data["worst_case_incomplete_as_fail"]
     lines = [
         f"# EncodeBench encoder-version track: {result.suite_name}",
         "",
@@ -667,12 +738,30 @@ def render_encoder_track_markdown(result: EncoderTrackResult) -> str:
             ""
             if data["suite_manifest_checked"]
             else "; units NOT checked against a suite manifest"
+        )
+        + (
+            f"; {worst['incomplete_cells']} incomplete cell(s) excluded: this "
+            "favours the arm that has them (worst case below)"
+            if worst is not None
+            else ""
         ),
         f"- Estimand: {data['estimand']}. Timeouts and encode errors count as "
         "failures.",
         f"- Baseline: {data['baseline_pass_rate']:.1%}; treatment: "
         f"{data['treatment_pass_rate']:.1%}; difference "
         f"{data['difference']:+.1%} ({interval})",
+        *(
+            [
+                f"- Worst case, incomplete counted as failures: units "
+                f"{worst['units']}; baseline {worst['baseline_pass_rate']:.1%}; "
+                f"treatment {worst['treatment_pass_rate']:.1%}; difference "
+                f"{worst['difference']:+.1%}; fixed {worst['fixed']}, broken "
+                f"{worst['broken']}; sign test p = "
+                f"{worst['unit_sign_test']['p']:.4f}"
+            ]
+            if worst is not None
+            else []
+        ),
         "",
         "| units: both pass | fixed | broken | both fail |",
         "|---:|---:|---:|---:|",
