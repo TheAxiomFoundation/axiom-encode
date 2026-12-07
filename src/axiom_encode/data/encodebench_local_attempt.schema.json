@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "axiom-encode/encodebench-local-attempt/v1",
   "title": "EncodeBench local A/B attempt record v1",
-  "description": "One unit attempt (or a note: no encoder call) of a local encode run, written by the local A/B runner, one JSON object per line, one file per run of one arm. Unsigned local measurement. Cross-field rules (validate_local_attempt in harness/encodebench_local_ab.py) also apply: attempt <= attempt_budget; exit.infra_kind set exactly for infra; exit.error set for error/timeout/infra and null for ok/refused; validation present exactly when artifact.rulespec_sha256 is set, required for ok/refused, null for infra; ok needs compile and CI pass and zero ungrounded numerics, refused needs a refusal; ci_pass true needs no CI or numeric finding; compile_issues empty exactly when compile passed; companion_tests.present agrees with artifact.tests_sha256; reviewer score set exactly for pass/fail; reviewer skipped exactly when context.skip_reviewers; oracle not_measured has no score and is the only state when context.oracle is none.",
+  "description": "STRUCTURAL schema of one local A/B attempt record: keys, types, enums and a few if/then rules. It is not the authority: validate_local_attempt (harness/encodebench_local_ab.py) is, and it refuses records this schema accepts. One JSON object per line, one file per run of one arm. Unsigned local measurement. Validator-only rules: attempt <= attempt_budget; exit.error set for error/timeout/infra and null for ok/refused; validation present exactly when artifact.rulespec_sha256 is set (required for ok/refused, null for infra); ok needs compile and CI pass and zero ungrounded numerics, refused needs a refusal; ci_pass true needs no CI or numeric finding; compile_issues empty exactly when compile passed; companion_tests.present agrees with artifact.tests_sha256; reviewer score (0-10) set exactly for pass/fail; reviewer skipped exactly when context.skip_reviewers; oracle score (0-1) set exactly unless not_measured, and not_measured when context.oracle is none; identifiers carry no surrounding whitespace and citations no whitespace; started_at is ISO 8601 with an offset. Run-level rules (read_local_run): one run_id and arm per file; one identity per citation; case index, case name and source digest each name one unit; attempts numbered 1..n per unit and runner; no attempt after an ok attempt.",
   "type": "object",
   "$defs": {
     "suite": {
@@ -37,12 +37,12 @@
       "properties": {
         "citation": {
           "type": "string",
-          "minLength": 1,
+          "pattern": "^\\S+$",
           "description": "canonical corpus citation path"
         },
         "case_index": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 1
         },
         "case_name": {
           "type": "string",
@@ -211,7 +211,9 @@
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "minimum": -2147483648,
+          "maximum": 2147483647
         },
         "error": {
           "type": [
@@ -227,7 +229,92 @@
           ],
           "minLength": 1
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "ok"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "code": {
+                "const": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "refused"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "code": {
+                "type": "integer",
+                "not": {
+                  "const": 0
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "error",
+                  "timeout",
+                  "infra"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "code": {
+                "not": {
+                  "const": 0
+                }
+              },
+              "error": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "infra"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "infra_kind": {
+                "type": "string"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "infra_kind": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
     },
     "artifact": {
       "type": "object",
@@ -250,6 +337,20 @@
             "null"
           ],
           "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "if": {
+        "properties": {
+          "rulespec_sha256": {
+            "type": "null"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "tests_sha256": {
+            "type": "null"
+          }
         }
       }
     },

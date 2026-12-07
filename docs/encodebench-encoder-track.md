@@ -292,7 +292,10 @@ public board shows local runs is an owner decision.
 `src/axiom_encode/data/encodebench_local_attempt.schema.json`; validator
 `validate_local_attempt`). One JSON object per line; one file is one run
 (`run_id`) of one arm. Every field is required (`null` where allowed) and
-unknown fields are refused.
+unknown fields are refused. The JSON schema is structural (keys, types,
+enums and the exit-code and digest if/then rules); `validate_local_attempt`
+and `read_local_run` are the authority and refuse records the schema
+accepts.
 
 | Field | Content |
 |---|---|
@@ -300,12 +303,12 @@ unknown fields are refused.
 | `kind` | `attempt` (one encoder invocation) or `note` (no encoder call; `note` gives the reason, `attempt` is null, no later fields) |
 | `suite.name`, `suite.manifest_sha256` | suite name and the digest of the manifest bytes |
 | `arm`, `run_id` | arm label; one id per run (rep) |
-| `unit` | `citation` (canonical corpus citation path), `case_index`, `case_name`, `source_sha256` (source text given to the encoder), `generation_context_sha256` (every other generation input outside the encoder: context files, precedents, options) |
+| `unit` | `citation` (canonical corpus citation path, no whitespace), `case_index` (1-based manifest position), `case_name`, `source_sha256` (source text given to the encoder), `generation_context_sha256` (every other generation input outside the encoder: context files, precedents, options) |
 | `attempt` | attempt ordinal of the unit in the run, 1..`attempt_budget` |
 | `encoder` | `commit` (40 hex), `version`, `worktree_clean` |
 | `runner` | `name`, `backend`, `model`, `cli_version`, `cli_sha256` (both null when not recorded) |
 | `context` | `corpus_release`, `corpus_sha256`, `rules_engine_commit`, `policy_repo_commit`, `mode`, `oracle` (`none` or `policyengine`), `require_complete_source_unit`, `skip_reviewers`, `reasoning_effort`, `attempt_budget`, `case_timeout_seconds` |
-| `exit` | `status` (`ok`, `refused`, `error`, `timeout`, `infra`), `code`, `error`, `infra_kind` |
+| `exit` | `status` (`ok`, `refused`, `error`, `timeout`, `infra`), `code` (`0` for `ok`; non-zero for `refused`: 1 under the local wrapper, 2 under the signing supervisor; non-zero or null for `error`, `timeout`, `infra`), `error`, `infra_kind` |
 | `artifact` | `rulespec_sha256`, `tests_sha256` of the produced files (null when none) |
 | `validation` | null exactly when there is no artifact; otherwise `compile_pass`, `compile_issues`, `ci_pass`, `ci_issues` (each finding `{message, check}`, the check id when recorded; CI issues include the findings the evaluator appends, in producer order), `ungrounded_numeric_count`, `source_numeric_occurrence_count`, `missing_source_numeric_occurrence_count`, `source_statement_report`, `importer_interface_report`, `companion_tests` (`present`, `case_count`), `reviewer` (`status` `pass`/`fail`/`error`/`not_run`/`skipped`, `score`), `oracle` (`status` `pass`/`fail`/`not_measured`, `score`) |
 | `timing` | `started_at`, `wall_seconds` |
@@ -319,8 +322,12 @@ when compile passed; a reviewer score exists exactly for `pass`/`fail`;
 `skipped` exactly when `context.skip_reviewers`; an oracle failure has a
 score (no comparison is `not_measured`); `oracle` is `not_measured` when the
 context has no oracle; `companion_tests.present` agrees with
-`artifact.tests_sha256`; `error`, `timeout` and `infra` exits describe the
-error, and only `infra` has an `infra_kind`.
+`artifact.tests_sha256`, and a tests digest needs the RuleSpec digest;
+`error`, `timeout` and `infra` exits describe the error, and only `infra`
+has an `infra_kind`; the exit code matches the status (above); reviewer
+scores are 0 to 10 and oracle scores 0 to 1; identifiers carry no
+surrounding whitespace; `started_at` is ISO 8601 with an offset. Within a
+file, a case index, a case name and a source digest each name one unit.
 
 **What the fold enforces** (the same rules as the `eval-suite` path):
 
@@ -333,9 +340,12 @@ error, and only `infra` has an `infra_kind`.
 | one model, one runner | equal runner sets (name, backend, model); several runners need `--runner` |
 | same CLI binary | one (`cli_version`, `cli_sha256`) per runner across all attempts; an unrecorded Codex or Claude binary is refused unless `--allow-unrecorded-runner-binary` (then listed as unverified) |
 | equal reps | the same number of runs per arm; rep `i` pairs with rep `i` |
-| attempts | numbered 1..n once each per unit and runner in a run (a repeated record is refused); the last attempt is the unit's cell; facts count `encode_invocations` 1 per attempt and keep `model_attempt_index` as an ordinal |
+| attempts | numbered 1..n once each per unit and runner in a run (a repeated record is refused); no attempt may follow an `ok` attempt (a pass ends the unit; refused on reading); facts count `encode_invocations` 1 per attempt and keep `model_attempt_index` as an ordinal |
+| the unit's cell | the last attempt that is not `infra`: an infra attempt after encoder failures neither hides them nor counts as one; a unit whose attempts are all `infra` is an infra cell |
 | failures | an `error` or `timeout` exit is a failure, also without an artifact; the gate is `eval_board.result_gate_pass` on the converted row |
-| infra and notes | an `infra` last attempt is excluded and listed as unpaired (`infra`); a unit with only notes is listed as unpaired (`missing`); notes are not fact rows |
+| partial runs | a cell without a measured result (only notes, only infra attempts, or a suite unit with no record) makes the run partial: refused unless `--allow-partial`, as on the `eval-suite` path; with it the cells are listed as unpaired and the Markdown headline shows `unpaired (excluded): n (PARTIAL RUN)` |
+| suite manifest | optional `--suite-manifest`: the manifest bytes must hash to `suite.manifest_sha256` and its name match; every record unit must be a manifest case with the same index and name; manifest cases without records are partial cells |
+| evidence pooling | `facts` refuses `--local-attempts` together with queue or eval-suite inputs; `report` and the `/ops` row refuse rows that mix local-unsigned with any other evidence level |
 | stage rules | fact rows use the `eval-suite` row rules (skip options, not-run messages, short circuits, appended findings); a recorded check id places a finding unless a not-run message pattern places it; a recorded companion test file lets the tests stage pass outside the complete-source-unit lane |
 
 The statistics, the output schema and the per-unit table are those of the
@@ -352,7 +362,8 @@ CLI binary digest and version of the runner it invoked, and writes the
 artifact digests of the files the encode produced. A reviewer that did not
 run is `not_run` (or `skipped` with `--skip-reviewers`), never a pass; the
 `encode` command's placeholder review after a compile or CI refusal (a pass
-with no score) is `not_run`. The console summary of `encode` does not carry
+with no score) is `not_run`. Stop a unit at its first `ok` attempt, and
+write one note for every suite unit that was not run. The console summary of `encode` does not carry
 the issue lists, so the runner reads them from the result (for example the
 `--emit-final-rejected-candidate` issues file or the in-process result), not
 from the printed lines.

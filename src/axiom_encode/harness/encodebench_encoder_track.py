@@ -652,7 +652,9 @@ def render_encoder_track_markdown(result: EncoderTrackResult) -> str:
         ),
         f"- Runner: {data['runner']['name']}={data['runner']['backend']}:"
         f"{data['runner']['model']}",
-        f"- Units: {data['units']}; reps per arm: {data['reps']}",
+        f"- Units: {data['units']}; reps per arm: {data['reps']}; "
+        f"unpaired (excluded): {len(data['unpaired'])}"
+        + (" (PARTIAL RUN)" if data["unpaired"] else ""),
         f"- Estimand: {data['estimand']}. Timeouts and encode errors count as "
         "failures.",
         f"- Baseline: {data['baseline_pass_rate']:.1%}; treatment: "

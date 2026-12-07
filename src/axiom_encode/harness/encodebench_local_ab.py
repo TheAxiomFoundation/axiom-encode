@@ -41,9 +41,11 @@ Fold rules (the same as the ``eval-suite`` path):
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -199,11 +201,16 @@ def _obj(value: Any, keys: set[str], where: str) -> Mapping[str, Any]:
     return value
 
 
-def _str(value: Any, where: str, *, nullable: bool = False) -> None:
+def _str(
+    value: Any, where: str, *, nullable: bool = False, free_text: bool = False
+) -> None:
+    """A non-empty string; identifiers carry no surrounding whitespace."""
     if value is None and nullable:
         return
-    if not isinstance(value, str) or not value:
+    if not isinstance(value, str) or not value.strip():
         raise _fail(where, "must be a non-empty string")
+    if not free_text and value != value.strip():
+        raise _fail(where, "must not start or end with whitespace")
 
 
 def _hex(value: Any, pattern: re.Pattern[str], where: str, *, nullable=False) -> None:
@@ -220,16 +227,27 @@ def _int(value: Any, where: str, *, minimum: int = 0, nullable=False) -> None:
         raise _fail(where, f"must be an integer >= {minimum}")
 
 
-def _number(value: Any, where: str, *, positive=False, nullable=False) -> None:
+def _number(
+    value: Any,
+    where: str,
+    *,
+    positive=False,
+    nullable=False,
+    maximum: float | None = None,
+) -> None:
     if value is None and nullable:
         return
     if (
         not isinstance(value, (int, float))
         or isinstance(value, bool)
+        or value != value  # NaN
+        or value in (float("inf"), float("-inf"))
         or value < 0
         or (positive and value <= 0)
+        or (maximum is not None and value > maximum)
     ):
-        raise _fail(where, "must be a non-negative number")
+        bound = f" and <= {maximum}" if maximum is not None else ""
+        raise _fail(where, f"must be a finite non-negative number{bound}")
 
 
 def _bool(value: Any, where: str) -> None:
@@ -242,7 +260,7 @@ def _findings(value: Any, where: str) -> None:
         raise _fail(where, "must be a list")
     for index, finding in enumerate(value):
         item = _obj(finding, _FINDING, f"{where}[{index}]")
-        _str(item["message"], f"{where}[{index}].message")
+        _str(item["message"], f"{where}[{index}].message", free_text=True)
         _str(item["check"], f"{where}[{index}].check", nullable=True)
 
 
@@ -270,7 +288,9 @@ def validate_local_attempt(record: Any) -> None:
     _str(record["run_id"], "run_id")
     unit = _obj(record["unit"], _UNIT, "unit")
     _str(unit["citation"], "unit.citation")
-    _int(unit["case_index"], "unit.case_index")
+    if any(ch.isspace() for ch in unit["citation"]):
+        raise _fail("unit.citation", "a canonical citation path has no whitespace")
+    _int(unit["case_index"], "unit.case_index", minimum=1)
     _str(unit["case_name"], "unit.case_name")
     _hex(unit["source_sha256"], _HEX64, "unit.source_sha256")
     _hex(unit["generation_context_sha256"], _HEX64, "unit.generation_context_sha256")
@@ -305,7 +325,7 @@ def validate_local_attempt(record: Any) -> None:
     if kind == "note":
         if record["attempt"] is not None:
             raise _fail("attempt", "must be null on a note (no encoder call)")
-        _str(record["note"], "note")
+        _str(record["note"], "note", free_text=True)
         return
     if record["note"] is not None:
         raise _fail("note", "must be null on an attempt")
@@ -317,7 +337,20 @@ def validate_local_attempt(record: Any) -> None:
     if status not in EXIT_STATUSES:
         raise _fail("exit.status", f"must be one of {EXIT_STATUSES}")
     _int(exit_["code"], "exit.code", minimum=-(2**31), nullable=True)
-    _str(exit_["error"], "exit.error", nullable=True)
+    if exit_["code"] is not None and exit_["code"] > 2**31 - 1:
+        raise _fail("exit.code", "must fit a 32-bit exit status")
+    code = exit_["code"]
+    if status == "ok" and code != 0:
+        raise _fail("exit.code", "must be 0 on an 'ok' exit")
+    if status == "refused" and (code is None or code == 0):
+        raise _fail(
+            "exit.code",
+            "must be non-zero on a 'refused' exit (1 under the local wrapper, "
+            "2 under the signing supervisor)",
+        )
+    if status in {"error", "timeout", "infra"} and code == 0:
+        raise _fail("exit.code", f"must be non-zero or null on a {status!r} exit")
+    _str(exit_["error"], "exit.error", nullable=True, free_text=True)
     _str(exit_["infra_kind"], "exit.infra_kind", nullable=True)
     if (status == "infra") != (exit_["infra_kind"] is not None):
         raise _fail("exit.infra_kind", "is set exactly when exit.status is 'infra'")
@@ -329,6 +362,11 @@ def validate_local_attempt(record: Any) -> None:
     _hex(artifact["rulespec_sha256"], _HEX64, "artifact.rulespec_sha256", nullable=True)
     _hex(artifact["tests_sha256"], _HEX64, "artifact.tests_sha256", nullable=True)
     has_artifact = artifact["rulespec_sha256"] is not None
+    if artifact["tests_sha256"] is not None and not has_artifact:
+        raise _fail(
+            "artifact.tests_sha256",
+            "a companion test digest needs the RuleSpec artifact digest",
+        )
     validation = record["validation"]
     if status == "infra" and validation is not None:
         raise _fail("validation", "must be null after an infrastructure failure")
@@ -348,6 +386,12 @@ def validate_local_attempt(record: Any) -> None:
             raise _fail("exit.status", "'refused' needs a recorded refusal")
     timing = _obj(record["timing"], _TIMING, "timing")
     _str(timing["started_at"], "timing.started_at")
+    try:
+        started = datetime.fromisoformat(timing["started_at"].replace("Z", "+00:00"))
+    except ValueError:
+        raise _fail("timing.started_at", "must be an ISO 8601 time") from None
+    if started.tzinfo is None:
+        raise _fail("timing.started_at", "must carry a UTC offset")
     _number(timing["wall_seconds"], "timing.wall_seconds")
     tokens = _obj(record["tokens"], _TOKENS, "tokens")
     for key in ("input", "output", "cache_read"):
@@ -421,7 +465,7 @@ def _validate_validation(
     if reviewer["status"] not in REVIEWER_STATUSES:
         raise _fail("validation.reviewer.status", f"must be one of {REVIEWER_STATUSES}")
     if reviewer["status"] in {"pass", "fail"}:
-        _number(reviewer["score"], "validation.reviewer.score")
+        _number(reviewer["score"], "validation.reviewer.score", maximum=10)
     elif reviewer["score"] is not None:
         raise _fail("validation.reviewer.score", "is null unless the review ran")
     if (reviewer["status"] == "skipped") != context["skip_reviewers"]:
@@ -436,7 +480,7 @@ def _validate_validation(
         if oracle["score"] is not None:
             raise _fail("validation.oracle.score", "is null when not measured")
     else:
-        _number(oracle["score"], "validation.oracle.score")
+        _number(oracle["score"], "validation.oracle.score", maximum=1)
     if context["oracle"] == "none" and oracle["status"] != "not_measured":
         raise _fail("validation.oracle.status", "needs an oracle in context")
 
@@ -494,6 +538,8 @@ def read_local_run(path: Path) -> LocalRun:
         records,
     )
     by_index: dict[int, str] = {}
+    by_name: dict[str, str] = {}
+    by_source: dict[str, str] = {}
     for record in records:
         unit = record["unit"]
         identity = (
@@ -509,13 +555,48 @@ def read_local_run(path: Path) -> LocalRun:
                 "(case, source or generation context); a suite lists each "
                 "canonical unit once"
             )
-        other = by_index.setdefault(unit["case_index"], unit["citation"])
-        if other != unit["citation"]:
-            raise LocalAttemptError(
-                f"{resolved}: case #{unit['case_index']} names two units "
-                f"({other!r}, {unit['citation']!r})"
-            )
+        for seen, key, label in (
+            (by_index, unit["case_index"], "case #"),
+            (by_name, unit["case_name"], "case name "),
+            (by_source, unit["source_sha256"], "source digest "),
+        ):
+            other = seen.setdefault(key, unit["citation"])
+            if other != unit["citation"]:
+                raise LocalAttemptError(
+                    f"{resolved}: {label}{key} names two units ({other!r}, "
+                    f"{unit['citation']!r}); one source unit is one suite unit"
+                )
+    _check_attempt_sequences(run)
     return run
+
+
+def _check_attempt_sequences(run: LocalRun) -> None:
+    """Attempts of a unit and runner are 1..n once each; none follow a pass.
+
+    A passing attempt ends the unit: a later attempt (a retry, an infra
+    failure) cannot replace it, so it is refused rather than read.
+    """
+    attempts: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for record in run.records:
+        if record["kind"] == "attempt":
+            key = (record["unit"]["citation"], record["runner"]["name"])
+            attempts.setdefault(key, []).append(record)
+    for (unit, runner), records in attempts.items():
+        records.sort(key=lambda r: r["attempt"])
+        numbers = [r["attempt"] for r in records]
+        if numbers != list(range(1, len(numbers) + 1)):
+            raise LocalAttemptError(
+                f"{run.source}: attempts of unit {unit!r} (runner {runner!r}) "
+                f"are {numbers}; they must be numbered 1..n once each (a "
+                "repeated record would count one attempt twice)"
+            )
+        for record in records[:-1]:
+            if record["exit"]["status"] == "ok":
+                raise LocalAttemptError(
+                    f"{run.source}: unit {unit!r} (runner {runner!r}) has an "
+                    f"attempt after its passing attempt {record['attempt']}; a "
+                    "pass ends the unit"
+                )
 
 
 # -- fold ----------------------------------------------------------------------
@@ -591,25 +672,32 @@ def local_record_as_eval_result(record: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _attempts_by_unit(run: LocalRun, runner: str) -> dict[str, list[dict[str, Any]]]:
+    """Attempt records of one runner per unit, in attempt order."""
     attempts: dict[str, list[dict[str, Any]]] = {}
     for record in run.records:
-        if record["kind"] != "attempt" or record["runner"]["name"] != runner:
-            continue
-        attempts.setdefault(record["unit"]["citation"], []).append(record)
-    for unit, records in attempts.items():
-        numbers = sorted(r["attempt"] for r in records)
-        if numbers != list(range(1, len(numbers) + 1)):
-            raise EncoderTrackError(
-                f"{run.source}: attempts of unit {unit!r} are {numbers}; they "
-                "must be numbered 1..n once each (a repeated record would count "
-                "one attempt twice)"
-            )
+        if record["kind"] == "attempt" and record["runner"]["name"] == runner:
+            attempts.setdefault(record["unit"]["citation"], []).append(record)
+    for records in attempts.values():
         records.sort(key=lambda r: r["attempt"])
     return attempts
 
 
+def unit_cell(records: Sequence[Mapping[str, Any]]) -> Cell:
+    """The paired-fold cell of a unit from its attempts in one run.
+
+    The cell is the last attempt that is not an infrastructure failure: an
+    infra attempt after encoder failures neither hides those failures nor
+    counts as one. A unit whose attempts are all infra is an ``infra`` cell
+    (excluded and listed). An attempt after a pass is refused on reading.
+    """
+    measured = [r for r in records if r["exit"]["status"] != "infra"]
+    if not measured:
+        return Cell("infra")
+    return local_cell(measured[-1])
+
+
 def local_cell(record: Mapping[str, Any]) -> Cell:
-    """The paired-fold cell of a unit's last attempt."""
+    """The paired-fold cell of one attempt record."""
     if record["exit"]["status"] == "infra":
         return Cell("infra")
     result = local_record_as_eval_result(record)
@@ -619,14 +707,41 @@ def local_cell(record: Mapping[str, Any]) -> Cell:
     )
 
 
+def read_suite_manifest(path: Path) -> tuple[str, str, dict[str, tuple[int, str]]]:
+    """Suite name, manifest digest and units (citation -> case index, name)."""
+    from axiom_encode.harness.evals import load_eval_suite_manifest
+
+    raw = Path(path).read_bytes()
+    manifest = load_eval_suite_manifest(Path(path))
+    units: dict[str, tuple[int, str]] = {}
+    for index, case in enumerate(manifest.cases, start=1):
+        citation = case.corpus_citation_path or case.citation
+        if not citation or citation in units:
+            raise EncoderTrackError(
+                f"Suite manifest {path} case #{index} has no citation or repeats one"
+            )
+        units[citation] = (index, case.name)
+    return manifest.name, hashlib.sha256(raw).hexdigest(), units
+
+
 def fold_local_encoder_track(
     baseline: Sequence[Path],
     treatment: Sequence[Path],
     *,
     runner: str | None = None,
     allow_unrecorded_runner_binary: bool = False,
+    allow_partial: bool = False,
+    suite_manifest: Path | None = None,
 ) -> EncoderTrackResult:
-    """Pair two arms of local A/B attempt records (``evidence: local-unsigned``)."""
+    """Pair two arms of local A/B attempt records (``evidence: local-unsigned``).
+
+    A unit without a measured result in some run (only notes, only infra
+    attempts, or absent from the suite manifest's list) makes the runs
+    partial: refused unless ``allow_partial``, as on the ``eval-suite``
+    path; with it, the unpaired cells are listed. ``suite_manifest`` checks
+    the manifest bytes against the records' digest and the units against
+    the manifest's cases.
+    """
     base = [read_local_run(p) for p in baseline]
     treat = [read_local_run(p) for p in treatment]
     if not base or not treat:
@@ -751,16 +866,50 @@ def fold_local_encoder_track(
             "lists it as an unverified input"
         )
     units = sorted(reference.units, key=lambda u: reference.units[u][0])
+    not_in_records: list[str] = []
+    if suite_manifest is not None:
+        name, digest, suite_units = read_suite_manifest(suite_manifest)
+        if (name, digest) != reference.suite:
+            raise EncoderTrackError(
+                f"Suite manifest {suite_manifest} (name {name!r}, digest "
+                f"{digest}) does not match the records' suite {reference.suite}"
+            )
+        for unit in units:
+            expected = suite_units.get(unit)
+            if expected is None:
+                raise EncoderTrackError(
+                    f"Unit {unit!r} is not a case of the suite manifest"
+                )
+            if expected != reference.units[unit][:2]:
+                raise EncoderTrackError(
+                    f"Unit {unit!r} records case {reference.units[unit][:2]}, "
+                    f"the manifest says {expected}"
+                )
+        not_in_records = sorted(set(suite_units) - set(units))
     rep_cells: list[tuple[dict[str, Cell], dict[str, Cell]]] = []
     for left, right in zip(base, treat):
         sides = []
         for run in (left, right):
             attempts = _attempts_by_unit(run, runner)
             sides.append(
-                {unit: local_cell(records[-1]) for unit, records in attempts.items()}
+                {unit: unit_cell(records) for unit, records in attempts.items()}
             )
         rep_cells.append((sides[0], sides[1]))
-    return score_encoder_track(
+    partial = list(not_in_records)
+    for rep, (left, right) in enumerate(rep_cells, start=1):
+        for label, side in (("baseline", left), ("treatment", right)):
+            for unit in units:
+                state = side.get(unit, Cell("missing")).state
+                if state in {"missing", "infra"}:
+                    partial.append(f"rep {rep} {label} unit {unit} ({state})")
+    if partial and not allow_partial:
+        raise EncoderTrackError(
+            f"The local runs are partial: {len(partial)} cell(s) without a "
+            f"measured result (first: {partial[0]}). Finish the runs or pass "
+            "allow_partial (--allow-partial) to fold what exists; the unpaired "
+            "cells are then listed"
+        )
+    result = score_encoder_track(
         evidence=LOCAL_UNSIGNED_EVIDENCE,
         suite_name=reference.suite[0],
         units=units,
@@ -780,8 +929,19 @@ def fold_local_encoder_track(
             "the artifact, the validation result or the toolchain)",
             "runner configuration and login outside the recorded identity "
             "(held fixed by the local A/B procedure, not by evidence)",
+            *(
+                []
+                if suite_manifest is not None
+                else [
+                    "suite manifest bytes (not given: units checked only between runs)"
+                ]
+            ),
         ],
     )
+    result.unpaired.extend(
+        f"suite unit {unit} (no record in any run)" for unit in not_in_records
+    )
+    return result
 
 
 # -- fact table ----------------------------------------------------------------

@@ -40,10 +40,10 @@ from axiom_encode.harness.encodebench_local_ab import (
 )
 from axiom_encode.harness.encodebench_report import (
     DEFAULT_MIN_N,
-    evidence_levels,
     ops_summary_row,
     render_rate_table,
     render_stage_table,
+    require_unpooled_evidence,
     slice_rates,
     stage_fail_rates,
     stage_shares,
@@ -123,6 +123,11 @@ def cmd_facts(args: argparse.Namespace) -> int:
         args.eval_suite or [], allow_partial=args.allow_partial
     )
     local_runs = read_local_runs(args.local_attempts or [])
+    if local_runs and (records or payloads):
+        raise ValueError(
+            "Local A/B attempt records are unsigned; build their fact table "
+            "apart from queue or eval-suite inputs (never pooled)"
+        )
     wanted = {str(r.get("citation")) for r in records}
     for run in local_runs:
         wanted.update(r["unit"]["citation"] for r in run.records)
@@ -174,7 +179,7 @@ def cmd_report(args: argparse.Namespace) -> int:
     lines = [
         f"# EncodeBench report: {args.title}",
         "",
-        f"Evidence: {', '.join(evidence_levels(rows)) or 'none'}",
+        f"Evidence: {', '.join(require_unpooled_evidence(rows)) or 'none'}",
         "",
     ]
     if args.preamble:
@@ -226,15 +231,17 @@ def cmd_report(args: argparse.Namespace) -> int:
 
 def cmd_encoder_track(args: argparse.Namespace) -> int:
     if args.input == "local":
-        if args.allow_partial:
-            raise ValueError("--allow-partial applies to eval-suite inputs only")
         result = fold_local_encoder_track(
             args.baseline,
             args.treatment,
             runner=args.runner,
             allow_unrecorded_runner_binary=args.allow_unrecorded_runner_binary,
+            allow_partial=args.allow_partial,
+            suite_manifest=args.suite_manifest,
         )
     else:
+        if args.suite_manifest:
+            raise ValueError("--suite-manifest applies to --input local only")
         result = fold_encoder_track(
             args.baseline,
             args.treatment,
@@ -331,6 +338,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--allow-unrecorded-runner-binary",
         action="store_true",
         help="fold although a local CLI binary is not recorded (listed as unverified)",
+    )
+    track.add_argument(
+        "--suite-manifest",
+        type=Path,
+        help="(--input local) suite manifest: its bytes must match the records' "
+        "digest and its cases the records' units",
     )
     track.add_argument("--json-out", type=Path)
     track.add_argument(

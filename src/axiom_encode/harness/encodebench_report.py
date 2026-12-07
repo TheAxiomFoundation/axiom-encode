@@ -234,6 +234,21 @@ def evidence_levels(rows: Sequence[Row]) -> list[str]:
     )
 
 
+def require_unpooled_evidence(rows: Sequence[Row]) -> list[str]:
+    """Refuse rows that would pool local-unsigned with other evidence.
+
+    Unsigned local measurements never share a rate with signed or queue
+    rows; build and report them separately.
+    """
+    levels = evidence_levels(rows)
+    if "local-unsigned" in levels and len(levels) > 1:
+        raise ValueError(
+            f"Rows mix evidence levels {levels}; local-unsigned rows are never "
+            "pooled with other evidence. Report each level separately"
+        )
+    return levels
+
+
 def ops_summary_row(
     rows: Sequence[Row],
     *,
@@ -242,6 +257,7 @@ def ops_summary_row(
     min_n: int = DEFAULT_MIN_N,
 ) -> dict[str, Any]:
     """One summary row for axiom.org /ops (no new dashboard)."""
+    require_unpooled_evidence(rows)
     gate = slice_rates(rows, (), "gate_pass", min_n=min_n)
     review = slice_rates(rows, (), "record_review_pass", min_n=min_n)
     stages = stage_shares(rows, ())
