@@ -1490,6 +1490,5 @@
       "why": "A verifier switch may restate observed failures, but it cannot grant new waiver authority or change the policy bytes covered by that authority."
     }
   ],
-  "registry_sha256": "6bba0f5d6be4dee1f2ded89d86762ded690b7f9d554a897a376959b94a1bc6ab",
   "schema": "axiom-encode/check-registry/v1"
 }
