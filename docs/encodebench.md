@@ -154,6 +154,12 @@ policyengine-uk runtime path, then setting `oracle: policyengine` on the
 three oracle-candidate cases) should land as one revision, as
 `encodebench_uk_v2` if v1 boards are still accumulating runners.
 
+## Encoder track
+
+To compare two encoder versions (same model, same units), slice results by
+tag and pipeline stage, or read the landing queue's attempt records the same
+way, see [`encodebench-encoder-track.md`](encodebench-encoder-track.md).
+
 ## Relation to existing instruments
 
 - The refresh/seed/repair suites in `benchmarks/` are bulk-readiness gates:
