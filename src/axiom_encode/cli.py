@@ -36790,13 +36790,11 @@ def _planned_generalist_review_bytes(
     *,
     output_root: Path,
     supplemental_files: Mapping[Path, str] | None,
-    require_validated: bool = False,
 ) -> tuple[dict[Path, bytes], Path | None]:
-    """The apply plan as the review record sees it, before anything is written.
+    """The signed apply coverage as the review record sees it.
 
-    Includes the candidate, its companion (including a synthesized empty
-    companion), and every supplemental file. An unreadable plan cannot
-    receive review credit.
+    Includes the candidate, its generated, synthesized or retained companion,
+    and every supplemental file. An unreadable plan cannot receive review credit.
     """
 
     try:
@@ -36810,12 +36808,15 @@ def _planned_generalist_review_bytes(
             supplemental_files=dict(supplemental_files or {}),
             synthesize_empty_companion=_apply_plan_synthesizes_empty_companion(result),
         )
-        if require_validated:
+        if isinstance(getattr(result, _APPLY_VALIDATION_SNAPSHOT_ATTR, None), dict):
             _require_planned_apply_bytes_match_validation_snapshot(
                 result,
                 planned,
                 relative_output=relative_output,
             )
+        planned = _apply_files_with_retained_companion(
+            result, planned, relative_output=relative_output
+        )
     except (OSError, RuntimeError, ValueError):
         return {}, None
     return planned, relative_output
@@ -36829,7 +36830,9 @@ def _planned_review_files(
 ) -> tuple[list[AppliedPair], list[tuple[str, str]], str | None]:
     """Digest every planned file and identify the path of the reviewed pair."""
     planned, relative_output = _planned_generalist_review_bytes(
-        result, output_root=output_root, supplemental_files=supplemental_files
+        result,
+        output_root=output_root,
+        supplemental_files=supplemental_files,
     )
     pairs = [
         applied_pair(
@@ -36847,7 +36850,7 @@ def _planned_review_files(
     return pairs, files, relative_output.as_posix() if relative_output else None
 
 
-def _review_apply_with_restored_summary(
+def _review_validated_apply_pair(
     result,
     *,
     output_root: Path,
@@ -36855,12 +36858,13 @@ def _review_apply_with_restored_summary(
     source_text: str,
     cwd: Path,
 ) -> GeneralistReviewState:
-    """Replace the earlier verdict with a review of the restored, validated pair."""
+    """Review the validated pair when apply differs from standalone review."""
+    if not isinstance(getattr(result, _APPLY_VALIDATION_SNAPSHOT_ATTR, None), dict):
+        return GeneralistReviewState(required=True)
     planned, relative_output = _planned_generalist_review_bytes(
         result,
         output_root=output_root,
         supplemental_files=supplemental_files,
-        require_validated=True,
     )
     if relative_output is None:
         return GeneralistReviewState(required=True)
@@ -45140,8 +45144,11 @@ def _run_encode_attempt(
                     # Overlay validation can add repaired dependents; the
                     # reviewer never read them, also not one whose bytes
                     # equal a reviewed file. Each planned path is listed.
-                    if review_state.required and outcome["summary_whitespace_restored"]:
-                        review_state = _review_apply_with_restored_summary(
+                    if review_state.required and (
+                        outcome["summary_whitespace_restored"]
+                        or _apply_retained_companion_sha256(result) is not None
+                    ):
+                        review_state = _review_validated_apply_pair(
                             result,
                             output_root=args.output,
                             supplemental_files=supplemental_files,
@@ -64400,6 +64407,7 @@ def _stamp_matching_supplemental_source_attestations(
 
 
 _APPLY_VALIDATION_SNAPSHOT_ATTR = "_axiom_apply_validation_snapshot"
+_APPLY_VALIDATED_RETAINED_COMPANION_ATTR = "_axiom_apply_validated_retained_companion"
 
 
 def _canonical_apply_relative_path(raw_path: Path) -> Path:
@@ -65212,6 +65220,7 @@ def _build_apply_validation_snapshot(
     validation_execution_identity: Mapping[str, object],
     validated_primary_sha256: str | None = None,
     synthesized_empty_companion: bool | None = None,
+    retained_companion_sha256: str | None = None,
 ) -> dict[str, object]:
     """Hash the exact artifacts and identities admitted by overlay validation."""
 
@@ -65299,6 +65308,8 @@ def _build_apply_validation_snapshot(
     }
     if synthesized_empty_companion is not None:
         snapshot["synthesized_empty_companion"] = synthesized_empty_companion
+    if retained_companion_sha256 is not None:
+        snapshot["retained_companion_sha256"] = retained_companion_sha256
     if legacy_replacement is not None:
         snapshot["legacy_replacement"] = {
             "base_commit": legacy_replacement.base_commit,
@@ -65446,6 +65457,8 @@ def _record_successful_apply_validation(
     rulespec_dependency_roots: Sequence[Path] = (),
     validated_primary_sha256: str | None = None,
     synthesized_empty_companion: bool | None = None,
+    uses_overlay_companion: bool = False,
+    validated_retained_companion: bytes | None = None,
 ) -> None:
     """Persist the exact successful overlay boundary on the in-memory result."""
 
@@ -65460,21 +65473,58 @@ def _record_successful_apply_validation(
         execution.get("axiom_rules_engine_binding") != expected_engine_binding
     ):
         raise RuntimeError("Engine binding changed during overlay validation")
-    setattr(
+    relative_test = _rulespec_test_path(relative_output)
+    retained_companion_sha256 = None
+    if uses_overlay_companion and not synthesized_empty_companion:
+        legacy_replacement = _result_legacy_replacement_contract(result)
+        is_deleted = isinstance(legacy_replacement, _LegacyReplacementContract) and any(
+            item.path == _rulespec_test_path(legacy_replacement.destination)
+            for item in legacy_replacement.deleted_files
+        )
+        if not is_deleted:
+            retained_companion_sha256 = (
+                hashlib.sha256(validated_retained_companion).hexdigest()
+                if validated_retained_companion is not None
+                else None
+            )
+            policy_content_files = execution.get("policy_content_files")
+            if not isinstance(policy_content_files, dict):
+                raise RuntimeError(
+                    "Apply validation snapshot lacks original file identities"
+                )
+            if (
+                policy_content_files.get(relative_test.as_posix())
+                != retained_companion_sha256
+            ):
+                raise RuntimeError(
+                    f"Retained companion test changed during overlay validation: {relative_test}"
+                )
+    snapshot = _build_apply_validation_snapshot(
         result,
-        _APPLY_VALIDATION_SNAPSHOT_ATTR,
-        _build_apply_validation_snapshot(
-            result,
-            output_root=output_root,
-            policy_repo_path=policy_repo_path,
-            relative_output=relative_output,
-            supplemental_files=supplemental_files,
-            local_corpus_release=local_corpus_release,
-            validation_execution_identity=execution,
-            validated_primary_sha256=validated_primary_sha256,
-            synthesized_empty_companion=synthesized_empty_companion,
-        ),
+        output_root=output_root,
+        policy_repo_path=policy_repo_path,
+        relative_output=relative_output,
+        supplemental_files=supplemental_files,
+        local_corpus_release=local_corpus_release,
+        validation_execution_identity=execution,
+        validated_primary_sha256=validated_primary_sha256,
+        synthesized_empty_companion=synthesized_empty_companion,
+        retained_companion_sha256=retained_companion_sha256,
     )
+    test = snapshot.get("test")
+    if uses_overlay_companion and (
+        not isinstance(test, dict) or test.get("exists") is not False
+    ):
+        raise RuntimeError(
+            f"Generated companion test appeared during overlay validation: {relative_test}"
+        )
+    setattr(result, _APPLY_VALIDATION_SNAPSHOT_ATTR, snapshot)
+    if retained_companion_sha256 is not None:
+        setattr(
+            result,
+            _APPLY_VALIDATED_RETAINED_COMPANION_ATTR,
+            validated_retained_companion,
+        )
 
 
 def _apply_snapshot_engine_ref(execution: Mapping[str, object]) -> str | None:
@@ -65539,6 +65589,7 @@ def _require_unchanged_successful_apply_validation(
             rulespec_dependency_roots=tuple(Path(path) for path in dependency_roots),
         ),
         synthesized_empty_companion=expected.get("synthesized_empty_companion"),
+        retained_companion_sha256=expected.get("retained_companion_sha256"),
     )
     if actual != expected:
         raise RuntimeError(
@@ -65754,6 +65805,36 @@ def _snapshot_bound_apply_plan(
         relative_output=relative_output,
     )
     return planned, wrote_empty_companion_test
+
+
+def _apply_retained_companion_sha256(result) -> str | None:
+    snapshot = getattr(result, _APPLY_VALIDATION_SNAPSHOT_ATTR, None)
+    return (
+        snapshot.get("retained_companion_sha256")
+        if isinstance(snapshot, dict)
+        else None
+    )
+
+
+def _apply_files_with_retained_companion(
+    result,
+    planned: dict[Path, bytes],
+    *,
+    relative_output: Path,
+) -> dict[Path, bytes]:
+    """Add the validated retained companion to coverage without planning a write."""
+    digest = _apply_retained_companion_sha256(result)
+    if digest is None:
+        return planned
+    relative_test = _rulespec_test_path(relative_output)
+    if relative_test in planned:
+        raise RuntimeError("A retained companion cannot also be a planned write")
+    raw = getattr(result, _APPLY_VALIDATED_RETAINED_COMPANION_ATTR, None)
+    if not isinstance(raw, bytes) or hashlib.sha256(raw).hexdigest() != digest:
+        raise RuntimeError(
+            f"Retained companion {relative_test} does not match overlay validation"
+        )
+    return planned | {relative_test: raw}
 
 
 def _planned_manifest_source_verifications(
@@ -67573,6 +67654,7 @@ def _require_apply_post_install_closure(
         synthesized_empty_companion=expected_snapshot.get(
             "synthesized_empty_companion"
         ),
+        retained_companion_sha256=expected_snapshot.get("retained_companion_sha256"),
     )
     if artifact_snapshot != expected_snapshot:
         raise RuntimeError(
@@ -67948,13 +68030,18 @@ def _apply_generated_encoding_result(
         planned,
         relative_output=relative_output,
     )
+    manifest_files = _apply_files_with_retained_companion(
+        result,
+        planned,
+        relative_output=relative_output,
+    )
     manifest_relative, manifest_bytes = _stage_signed_apply_manifest(
         result,
         output_root=output_root,
         content_root=content_root,
         corpus_path=corpus_path,
         relative_output=relative_output,
-        planned=planned,
+        planned=manifest_files,
         run_id=run_id,
         signing_broker=signing_broker,
         axiom_encode_git=axiom_encode_git,
@@ -67972,7 +68059,7 @@ def _apply_generated_encoding_result(
         manifest_bytes,
         output_root=output_root,
         content_root=content_root,
-        planned=planned,
+        planned=manifest_files,
         run_id=run_id,
         signing_broker=signing_broker,
         axiom_encode_git=axiom_encode_git,
@@ -68002,7 +68089,7 @@ def _apply_generated_encoding_result(
             contract=legacy_replacement,
             checkout_root=checkout_root,
             content_root=content_root,
-            planned=planned,
+            planned=manifest_files,
             model_manifest_relative=manifest_relative,
             model_manifest_bytes=model_manifest_bytes,
             signing_broker=signing_broker,
@@ -68116,7 +68203,7 @@ def _apply_generated_encoding_result(
         expected_originals[checkout_root / receipt_relative] = None
     new_manifest_applied_files = {
         (Path(content_root.name) / relative_path).as_posix()
-        for relative_path in planned
+        for relative_path in manifest_files
     }
 
     def pre_install_check() -> None:
@@ -68142,7 +68229,7 @@ def _apply_generated_encoding_result(
             model_manifest_bytes,
             output_root=output_root,
             content_root=content_root,
-            planned=planned,
+            planned=manifest_files,
             run_id=run_id,
             signing_broker=signing_broker,
             axiom_encode_git=axiom_encode_git,
@@ -68428,7 +68515,7 @@ def _write_applied_encoding_manifest(
     allow_shrink: bool = False,
     review_record_gate_root: Path | None = None,
 ) -> Path:
-    """Record that live RuleSpec files were installed by the encoder."""
+    """Sign the validated RuleSpec files covered by this apply."""
     content_root = _rulespec_apply_content_root(policy_repo_path, relative_output)
     manifest_root, manifest_relative_output = _resolve_applied_manifest_placement(
         content_root=content_root,
@@ -69038,6 +69125,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
     """
     amendment_documents = copy.deepcopy(tuple(amendment_documents))
     setattr(result, _APPLY_VALIDATION_SNAPSHOT_ATTR, None)
+    vars(result).pop(_APPLY_VALIDATED_RETAINED_COMPANION_ATTR, None)
     replaced_summary = None
     summary_whitespace_restored = False
     if record_apply_snapshot:
@@ -69502,16 +69590,19 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
 
         relative_test = _rulespec_test_path(relative_output)
         validated_primary_sha256 = None
+        validated_retained_companion = None
         synthesized_companion = None
         retained_companion = None
 
         def validate_overlay() -> list[tuple[Path, object]]:
-            nonlocal validated_primary_sha256, synthesized_companion, retained_companion
+            nonlocal validated_primary_sha256, validated_retained_companion
+            nonlocal synthesized_companion, retained_companion
             if record_apply_snapshot:
                 # Capture the private overlay input for this run, including any
                 # repairs or summary restoration since the previous validation.
                 primary = overlay_target.read_bytes()
                 validated_primary_sha256 = hashlib.sha256(primary).hexdigest()
+                validated_retained_companion = None
                 if not generated_companion and relative_test not in supplemental_files:
                     # Evaluate the companion that apply will install. Keep the
                     # retained suite available if a later repair changes status.
@@ -69534,6 +69625,8 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                             else:
                                 overlay_test.write_bytes(retained_companion)
                         synthesized_companion = None
+                    if not synthesized_companion and overlay_test.is_file():
+                        validated_retained_companion = overlay_test.read_bytes()
             return _validate_overlay_files(
                 pipeline,
                 dependent_pipeline=dependent_pipeline,
@@ -69703,24 +69796,40 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                     if apply_validation_observer is not None:
                         apply_validation_observer(validations, pipeline)
                     if record_apply_snapshot:
-                        _record_successful_apply_validation(
-                            result,
-                            output_root=output_root,
-                            policy_repo_path=policy_repo_path,
-                            relative_output=relative_output,
-                            supplemental_files=supplemental_files,
-                            local_corpus_release=local_corpus_release,
-                            axiom_rules_path=axiom_rules_path,
-                            axiom_rules_engine_ref=axiom_rules_engine_ref,
-                            expected_engine_binding=expected_engine_binding,
-                            rulespec_dependency_roots=rulespec_dependency_roots,
-                            validated_primary_sha256=validated_primary_sha256,
-                            synthesized_empty_companion=(
-                                synthesized_companion
-                                if relative_test not in supplemental_files
-                                else None
-                            ),
-                        )
+                        try:
+                            _record_successful_apply_validation(
+                                result,
+                                output_root=output_root,
+                                policy_repo_path=policy_repo_path,
+                                relative_output=relative_output,
+                                supplemental_files=supplemental_files,
+                                local_corpus_release=local_corpus_release,
+                                axiom_rules_path=axiom_rules_path,
+                                axiom_rules_engine_ref=axiom_rules_engine_ref,
+                                expected_engine_binding=expected_engine_binding,
+                                rulespec_dependency_roots=rulespec_dependency_roots,
+                                validated_primary_sha256=validated_primary_sha256,
+                                synthesized_empty_companion=(
+                                    synthesized_companion
+                                    if relative_test not in supplemental_files
+                                    else None
+                                ),
+                                uses_overlay_companion=(
+                                    not generated_companion
+                                    and relative_test not in supplemental_files
+                                ),
+                                validated_retained_companion=validated_retained_companion,
+                            )
+                        except (OSError, RuntimeError, ValueError) as exc:
+                            return (
+                                False,
+                                [
+                                    apply_plan_capture_issue(
+                                        exc, module_path=relative_output.as_posix()
+                                    )
+                                ],
+                                {},
+                            )
                         setattr(
                             result,
                             _SUMMARY_WHITESPACE_RESTORED_ATTR,

@@ -14,7 +14,10 @@ from hypothesis import strategies as st
 
 from axiom_encode import __version__, cli
 from axiom_encode.encode_apply_checks import review_finding_noop
-from axiom_encode.generalist_review_record import review_evidence_digests
+from axiom_encode.generalist_review_record import (
+    empty_deferred_companion_test,
+    review_evidence_digests,
+)
 from axiom_encode.harness import validator_pipeline
 from axiom_encode.harness.encoding_db import EncodingDB
 from axiom_encode.harness.evals import (
@@ -232,6 +235,13 @@ def run_encode_apply(tmp_path, monkeypatch):
             context.write_text(manifest, encoding="utf-8")
             metrics = None
             if require_review:
+                module = output.read_bytes()
+                companion = output.with_suffix(".test.yaml")
+                companion_bytes = (
+                    companion.read_bytes()
+                    if companion.is_file()
+                    else empty_deferred_companion_test(module)
+                )
                 metrics = EvalArtifactMetrics(
                     compile_pass=True,
                     compile_issues=[],
@@ -249,8 +259,8 @@ def run_encode_apply(tmp_path, monkeypatch):
                     metrics,
                     GENERALIST_REVIEW_EVIDENCE_ATTR,
                     _review_evidence(
-                        output.read_bytes(),
-                        output.with_suffix(".test.yaml").read_bytes(),
+                        module,
+                        companion_bytes,
                         source_unit.body.encode(),
                         passed=True,
                     ),
@@ -577,18 +587,8 @@ rules: []
     assert attempt.target.with_suffix(".test.yaml").read_bytes() == b"[]\n"
 
 
-@pytest.mark.parametrize(
-    ("generated_tests", "retained_output_resolves", "status"),
-    [
-        (None, False, "apply_blocked_validation"),
-        (None, True, "apply_applied"),
-        ("[]\n", False, "apply_applied"),
-    ],
-    ids=["unresolved-case", "runnable-case", "explicit-empty-suite"],
-)
-def test_fallback_deferred_replacement_preserves_executable_companion(
-    run_encode_apply, tmp_path, generated_tests, retained_output_resolves, status
-):
+@pytest.fixture
+def fallback_deferred_replacement(tmp_path):
     candidate = yaml.safe_load(BASE_RULESPEC)
     candidate["module"].update(
         status="deferred",
@@ -607,21 +607,15 @@ def test_fallback_deferred_replacement_preserves_executable_companion(
   output:
     sample_amount: 12
 """
-    parameters = (
-        [
+    parameter = {
+        "name": "sample_amount",
+        "versions": [
             {
-                "name": "sample_amount",
-                "versions": [
-                    {
-                        "effective_from": "2026-01-01",
-                        "values": {"0": {"kind": "integer", "value": "12"}},
-                    }
-                ],
+                "effective_from": "2026-01-01",
+                "values": {"0": {"kind": "integer", "value": "12"}},
             }
-        ]
-        if retained_output_resolves
-        else []
-    )
+        ],
+    }
     pipeline = cli.ValidatorPipeline(
         policy_repo_path=tmp_path / "rulespec-us",
         axiom_rules_path=tmp_path / "axiom-rules-engine",
@@ -629,8 +623,9 @@ def test_fallback_deferred_replacement_preserves_executable_companion(
         enable_oracles=False,
     )
 
-    def validate(path, *, skip_reviewers):
+    def validate(path, *, skip_reviewers, retained_output_resolves=True):
         cases = yaml.safe_load(path.with_suffix(".test.yaml").read_bytes())
+        parameters = [parameter] if retained_output_resolves else []
         issues = pipeline._run_rulespec_test_cases(
             rules_file=path,
             compiled_path=path.with_suffix(".json"),
@@ -640,11 +635,41 @@ def test_fallback_deferred_replacement_preserves_executable_companion(
         ci = validator_pipeline.ValidationResult("ci", not issues, issues=issues)
         return SimpleNamespace(all_passed=ci.passed, results={"ci": ci})
 
+    return SimpleNamespace(
+        rulespec=yaml.safe_dump(candidate), tests=retained_tests, validate=validate
+    )
+
+
+@pytest.mark.parametrize(
+    ("generated_tests", "retained_output_resolves", "status"),
+    [
+        (None, False, "apply_blocked_validation"),
+        (None, True, "apply_applied"),
+        ("[]\n", False, "apply_applied"),
+    ],
+    ids=["unresolved-case", "runnable-case", "explicit-empty-suite"],
+)
+def test_fallback_deferred_replacement_preserves_executable_companion(
+    run_encode_apply,
+    fallback_deferred_replacement,
+    generated_tests,
+    retained_output_resolves,
+    status,
+):
+    replacement = fallback_deferred_replacement
+
+    def validate(path, *, skip_reviewers):
+        return replacement.validate(
+            path,
+            skip_reviewers=skip_reviewers,
+            retained_output_resolves=retained_output_resolves,
+        )
+
     attempt = run_encode_apply(
-        yaml.safe_dump(candidate),
+        replacement.rulespec,
         generated_tests,
         replaced_rulespec=BASE_RULESPEC,
-        replaced_tests=retained_tests,
+        replaced_tests=replacement.tests,
         canonical_baseline=False,
         finding=not retained_output_resolves,
         signed=True,
@@ -654,12 +679,120 @@ def test_fallback_deferred_replacement_preserves_executable_companion(
     outcome = attempt.run.outcome
     assert outcome["status"] == status, outcome
     assert attempt.target.with_suffix(".test.yaml").read_text() == (
-        retained_tests if generated_tests is None else generated_tests
+        replacement.tests if generated_tests is None else generated_tests
     )
     if status == "apply_blocked_validation":
         assert "output `sample_amount` is not a compiled" in outcome["apply_error"]
         attempt.apply.assert_not_called()
         assert attempt.target.read_text() == BASE_RULESPEC
+
+
+def test_retained_companion_changed_during_overlay_validation_blocks_signing(
+    run_encode_apply, fallback_deferred_replacement, monkeypatch, tmp_path
+):
+    replacement = fallback_deferred_replacement
+    live = (tmp_path / "rulespec-us" / "us" / RELATIVE_OUTPUT).with_suffix(".test.yaml")
+    changed_tests = replacement.tests.replace("sample_amount: 12", "sample_amount: 13")
+
+    def validate(path, *, skip_reviewers):
+        live.write_text(changed_tests, encoding="utf-8")
+        assert path.with_suffix(".test.yaml").read_text() == replacement.tests
+        result = replacement.validate(path, skip_reviewers=skip_reviewers)
+        assert result.all_passed
+        return result
+
+    sign = Mock(wraps=TEST_APPLY_SIGNING_BROKER.apply_ed25519_sign)
+    monkeypatch.setattr(TEST_APPLY_SIGNING_BROKER, "apply_ed25519_sign", sign)
+    attempt = run_encode_apply(
+        replacement.rulespec,
+        None,
+        replaced_rulespec=BASE_RULESPEC,
+        replaced_tests=replacement.tests,
+        canonical_baseline=False,
+        finding=False,
+        signed=True,
+        validate=validate,
+    )
+
+    sign.assert_not_called()
+    assert attempt.exit_code == 1, attempt.run.outcome
+    assert attempt.run.outcome["status"] == "apply_blocked_validation"
+    assert "Retained companion test changed" in attempt.run.outcome["apply_error"]
+    assert attempt.target.read_text() == BASE_RULESPEC
+    assert live.read_text() == changed_tests
+
+
+def test_required_review_binds_the_validated_retained_companion(
+    run_encode_apply, fallback_deferred_replacement, monkeypatch
+):
+    replacement = fallback_deferred_replacement
+    validated = []
+    reviewed = []
+
+    def validate(path, *, skip_reviewers):
+        validated.append(
+            (path.read_bytes(), path.with_suffix(".test.yaml").read_bytes())
+        )
+        result = replacement.validate(path, skip_reviewers=skip_reviewers)
+        assert result.all_passed
+        return result
+
+    def review(path, *, review_source, cwd):
+        pair = (path.read_bytes(), path.with_suffix(".test.yaml").read_bytes())
+        reviewed.append(pair)
+        return validator_pipeline.ValidationResult(
+            validator_name="generalist-reviewer",
+            passed=True,
+            score=9.0,
+            prompt_sha256="b" * 64,
+            details={
+                "review_evidence": _review_evidence(
+                    *pair, review_source.text.encode(), passed=True
+                )
+            },
+        )
+
+    monkeypatch.setattr(validator_pipeline, "run_generalist_review", review)
+    monkeypatch.setattr(cli, "_target_admits_generalist_review_record", lambda _: True)
+    attempt = run_encode_apply(
+        replacement.rulespec,
+        None,
+        replaced_rulespec=BASE_RULESPEC,
+        replaced_tests=replacement.tests,
+        canonical_baseline=False,
+        finding=False,
+        signed=True,
+        require_review=True,
+        validate=validate,
+    )
+
+    outcome = attempt.run.outcome
+    assert outcome["status"] == "apply_applied", outcome
+    [(module, companion)] = reviewed
+    assert reviewed == validated[-1:]
+    assert module == attempt.target.read_bytes()
+    live = attempt.target.with_suffix(".test.yaml")
+    assert companion == replacement.tests.encode() == live.read_bytes()
+    assert str(live) not in outcome["applied_files"]
+
+    checkout = attempt.policy_root.parent
+    relative = attempt.target.relative_to(checkout)
+    manifest = json.loads(
+        (
+            checkout / ".axiom/encoding-manifests" / relative.with_suffix(".json")
+        ).read_bytes()
+    )
+    record = outcome["generalist_review"]
+    assert record == manifest["generalist_review"]
+    assert record["status"] == "passed"
+    assert record["required"] is True
+    for field, raw in (("rulespec_sha256", module), ("test_sha256", companion)):
+        assert record["reviewed"][field] == hashlib.sha256(raw).hexdigest()
+        assert record["applied"][field] == record["reviewed"][field]
+    assert {
+        "path": live.relative_to(checkout).as_posix(),
+        "sha256": record["applied"]["test_sha256"],
+    } in manifest["applied_files"]
 
 
 @pytest.mark.parametrize("change", ["human-ruling", "summary-only"])
