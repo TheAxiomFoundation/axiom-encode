@@ -21490,7 +21490,7 @@ _install_apply_transaction(
         script = f"""
 import os
 from pathlib import Path
-import axiom_encode.cli as cli
+import axiom_encode.signing_lane as cli
 checkout = Path({str(checkout)!r})
 first = Path({str(first)!r})
 second = Path({str(second)!r})
@@ -21530,7 +21530,7 @@ cli._install_apply_transaction(
         script = f"""
 import os
 from pathlib import Path
-import axiom_encode.cli as cli
+import axiom_encode.signing_lane as cli
 checkout = Path({str(checkout)!r})
 first = Path({str(first)!r})
 second = Path({str(second)!r})
@@ -21570,7 +21570,7 @@ cli._install_apply_transaction(
         script = f"""
 import os
 from pathlib import Path
-import axiom_encode.cli as cli
+import axiom_encode.signing_lane as cli
 checkout = Path({str(checkout)!r})
 target = Path({str(target)!r})
 def kill_before_committed_cleanup(_transaction_dir):
