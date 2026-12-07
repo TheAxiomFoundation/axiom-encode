@@ -379,6 +379,7 @@ from .harness.validator_pipeline import (
     find_tax_filing_status_local_input_issues,
     find_unused_import_issues,
     find_zero_branch_test_coverage_issues,
+    nonnegative_floor_repair_enabled,
     numeric_value_is_grounded,
     repair_nonnegative_amount_reductions,
     repair_source_table_band_scalar_parameters,
@@ -525,6 +526,13 @@ from .proof_hash_migration import (
     render_proof_hash_cascade_plan,
 )
 from .repair_candidate_contract import FAILED_ENCODE_CANDIDATE_MAX_ISSUES_BYTES
+from .replacement_trial import (
+    check_replacement_trial_request,
+    is_replacement_trial,
+    mark_replacement_trial_outcome,
+    refuse_replacement_trial_seed,
+    write_replacement_trial_marker,
+)
 from .repo_routing import (
     _rulespec_routing_cache_scope,
     canonical_rulespec_repo_name,
@@ -4200,6 +4208,16 @@ def main():
             "companion, and legacy manifest bytes atomically at either the same "
             "canonical path or its unique normalized path, and emit only signed v5 "
             "replacement provenance."
+        ),
+    )
+    encode_parser.add_argument(
+        "--replacement-trial",
+        action="store_true",
+        help=(
+            "Without --apply, run a --replace-rulespec-path encode as a local "
+            "trial: nothing is written to the RuleSpec checkout, and the output "
+            "is marked so that --repair-candidate-root refuses it. See "
+            "axiom_encode.replacement_trial."
         ),
     )
     encode_parser.add_argument(
@@ -37647,6 +37665,7 @@ def cmd_encode(args):
             "encoding until the encoding rule changes"
         )
     _encode_requires_review(args)
+    check_replacement_trial_request(args)
     local_roots = _local_verification_encode_roots(args)
     if local_roots is None:
         return _cmd_encode_under_current_trust(args)
@@ -38212,6 +38231,7 @@ def _load_initial_validation_retry_candidate(
         raise ValueError("encode repair candidate SHA-256 values must be lowercase hex")
 
     generated_root = Path(os.path.abspath(Path(raw_root)))
+    refuse_replacement_trial_seed(generated_root)
     relative_output = Path(raw_relative_output)
     if (
         relative_output.is_absolute()
@@ -41728,7 +41748,7 @@ def _resolve_encode_replacement_target(
             "encode --replace-legacy-rulespec-path and "
             "--replace-rulespec-path must be supplied together"
         )
-    if getattr(args, "apply", False) is not True:
+    if getattr(args, "apply", False) is not True and not is_replacement_trial(args):
         raise ValueError("encode --replace-rulespec-path requires --apply")
     if getattr(args, "mode", None) != "repo-augmented":
         raise ValueError(
@@ -42515,6 +42535,7 @@ def _record_pre_encode_gate_block(
             "pre_encode_gate": gate.to_dict(),
         }
     )
+    mark_replacement_trial_outcome(args, outcome)
     db_path = getattr(args, "db", DEFAULT_DB)
     run = EncodingRun(
         citation=str(args.citation),
@@ -42784,6 +42805,7 @@ def _run_encode_attempt(
         # precedent excerpt. This does not set initial_retry_candidate, so it can
         # never activate the accept-valid-retry-candidate generation shortcut.
         validation_retry_candidate = getattr(replacement_target, "baseline", None)
+    write_replacement_trial_marker(args)
     results = run_model_eval(
         citations=[args.citation],
         runner_specs=[runner],
@@ -42971,6 +42993,7 @@ def _run_encode_attempt(
     outcome = _initial_encode_outcome(result, apply_requested=apply_requested)
     if not apply_requested:
         _record_encode_source_binding(result, outcome)
+        mark_replacement_trial_outcome(args, outcome)
     if (
         replacement_target is not None
         and replacement_target.retired_source_admission is not None
@@ -59846,6 +59869,8 @@ def _try_repair_generated_nonnegative_floors_for_apply(
     issues: list[str],
 ) -> list[str]:
     """Apply deterministic nonnegative-floor repairs to the generated candidate."""
+    if not nonnegative_floor_repair_enabled():
+        return []
     if not _only_pending_nonnegative_amount_reduction_issues(issues):
         return []
 

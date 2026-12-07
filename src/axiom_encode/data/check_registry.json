@@ -302,6 +302,42 @@
       "why": "Companion tests are the executed evidence that the encoding behaves as the source says. A source-stated output, branch, boundary, exception or rounding rule without a test can be wrong without any gate noticing."
     },
     {
+      "category": "convention:nonnegative-floor",
+      "cause": "encoder_output",
+      "fix": "If a sentence of the text states the floor ('but not below zero', 'if any', 'if the result is negative, enter 0'), write `max(0, ...)` and quote that sentence in a `source` atom of the rule. If no sentence states it, leave the amount as the text computes it, negative included.",
+      "gate": "ci",
+      "id": "convention:nonnegative-floor/amount-reduction-demanded",
+      "requires": "A derived numeric rule whose name has an allotment, benefit, credit, deduction, allowance, subsidy or phased_in token, and whose result subtracts an income-, contribution- or reduction-named term from a maximum, wraps that result in `max(0, ...)`.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:find_nonnegative_amount_reduction_issues",
+      "title": "Zero floor demanded on a reduced benefit amount by convention",
+      "why": "The floor is demanded by the rule's name and the shape of its formula, not by the text. A floor the text does not state is a hand-written rule: it changes the result whenever the unfloored amount is negative."
+    },
+    {
+      "category": "convention:nonnegative-floor",
+      "cause": "encoder_output",
+      "fix": "If a sentence of the text states the floor ('but not below zero', 'if any', 'if the result is negative, enter 0'), write `max(0, ...)` and quote that sentence in a `source` atom of the rule. If no sentence states it, leave the amount as the text computes it, negative included.",
+      "gate": "ci",
+      "id": "convention:nonnegative-floor/income-base-demanded",
+      "requires": "A derived numeric rule whose name has an allotment, benefit, credit, deduction, allowance, subsidy or phased_in token floors each income, earnings or wages term inside `min(...)` at zero.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:find_nonnegative_amount_reduction_issues",
+      "title": "Zero floor demanded on an income base inside min() by convention",
+      "why": "The floor is demanded by the rule's name and the shape of its formula, not by the text. A floor the text does not state is a hand-written rule: it changes the result whenever the unfloored amount is negative."
+    },
+    {
+      "category": "convention:nonnegative-floor",
+      "cause": "encoder_output",
+      "fix": "If a sentence of the text states the floor ('but not below zero', 'if any', 'if the result is negative, enter 0'), write `max(0, ...)` and quote that sentence in a `source` atom of the rule. If no sentence states it, leave the amount as the text computes it, negative included.",
+      "gate": "ci",
+      "id": "convention:nonnegative-floor/taxable-income-demanded",
+      "requires": "A derived numeric rule named `taxable_income` or `<prefix>_taxable_income` floors every result branch at zero.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:find_nonnegative_amount_reduction_issues",
+      "title": "Zero floor demanded on taxable income by convention",
+      "why": "The floor is demanded by the rule's name and the shape of its formula, not by the text. A floor the text does not state is a hand-written rule: it changes the result whenever the unfloored amount is negative."
+    },
+    {
       "category": "deferred-outputs",
       "cause": "encoder_output",
       "fix": "Write the deferred output under the module's own RuleSpec target, the prefix that its companion tests use, and add `#<output>`. Manual, guidance, policy and form sources are encoded under `policies/`, not `manuals/` or `forms/`.",
@@ -1478,6 +1514,6 @@
       "why": "A verifier switch may restate observed failures, but it cannot grant new waiver authority or change the policy bytes covered by that authority."
     }
   ],
-  "registry_sha256": "06e0df4926c0b211a4f6780eea4f0c0ebc707df298eaecab51378434e5ce67e5",
+  "registry_sha256": "d6c9fefecc067e4b764b4b08144d9ee01467bda6a656fbf2d9c1369185f4cd4a",
   "schema": "axiom-encode/check-registry/v1"
 }
