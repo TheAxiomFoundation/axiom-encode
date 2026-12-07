@@ -370,11 +370,19 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "program engine, or correct the pin in the RuleSpec repository.",
     ),
     (
+        "Fetch RuleSpec-pinned program engine",
+        "The program engine repository cannot be fetched",
+        "axiom-rules-engine clones without a checkout from its canonical "
+        "origin, and its `main` and `release/v0.1` branches fetch.",
+        _SETUP_WHY,
+        _READ_LOG_FIX,
+    ),
+    (
         "Checkout RuleSpec-pinned program engine",
         "The pinned program engine checkout failed",
         "axiom-rules-engine holds the pinned commit on `main` or "
-        "`release/v0.1` before it is checked out, and the checkout is clean "
-        "at it.",
+        "`release/v0.1` before it is checked out (a git error is a "
+        "failure, not a missing commit), and the checkout is clean at it.",
         _SETUP_WHY,
         "Check `axiom_artifact_rules_engine_ref` in the RuleSpec repository's "
         "`.axiom/workflow-toolchain.toml`.",

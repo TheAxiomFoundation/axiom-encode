@@ -572,6 +572,7 @@ def test_no_package_consumer_reopens_the_attestation_by_path():
 
 GATE = "${{ steps.program_engine_request.outputs.enabled == 'true' }}"
 PARSE = "Parse RuleSpec-pinned program engine reference"
+FETCH = "Fetch RuleSpec-pinned program engine"
 CHECKOUT = "Checkout RuleSpec-pinned program engine"
 BIND = "Build and bind the program engine to its RuleSpec pin"
 PROVISION = "Provision protected signing supervisor"
@@ -653,14 +654,14 @@ def test_the_switch_is_read_once_and_every_step_reads_the_parse_output():
         if name == PARSE:
             continue
         assert "AXIOM_PROGRAM_ENGINE_PROVISIONING" not in json.dumps(step), name
-    for name in (CHECKOUT, BIND, VERIFY):
+    for name in (FETCH, CHECKOUT, BIND, VERIFY):
         assert steps[name]["if"] == GATE, name
     provision = steps[PROVISION]
     assert provision["env"]["PROGRAM_ENGINE_ENABLED"] == (
         "${{ steps.program_engine_request.outputs.enabled }}"
     )
     assert "if" not in provision
-    gated = {PARSE, CHECKOUT, BIND, PROVISION, VERIFY}
+    gated = {PARSE, FETCH, CHECKOUT, BIND, PROVISION, VERIFY}
     for name, step in steps.items():
         if name in gated:
             continue
@@ -842,7 +843,9 @@ _GIT_STUB = """\
 echo "git $*" >> "$CALLS"
 case "$*" in
   *"remote get-url origin"*)
-    echo "https://github.com/TheAxiomFoundation/axiom-rules-engine.git" ;;
+    echo "https://github.com/TheAxiomFoundation/axiom-rules-engine.git"
+    exit "${ORIGIN_STATUS:-0}" ;;
+  *"fetch --no-tags origin"*) exit "${FETCH_STATUS:-0}" ;;
   *"merge-base --is-ancestor"*"refs/remotes/origin/main"*)
     exit "${MAIN_ANCESTOR:-1}" ;;
   *"merge-base --is-ancestor"*"refs/remotes/origin/release/v0.1"*)
@@ -856,15 +859,43 @@ _GH_STUB = 'echo "gh $*" >> "$CALLS"\nexit 0\n'
 
 
 def _checkout(tmp_path: Path, **ancestors: str):
+    """Run the fetch step, then (as Actions does) the checkout step if it passed."""
     calls = tmp_path / "calls"
     calls.write_text("")
-    result, outputs = _run_step(
-        _steps()[CHECKOUT]["run"],
-        tmp_path,
-        {"PROGRAM_ENGINE_REF": COMMIT, "CALLS": str(calls), **ancestors},
-        stubs={"git": _GIT_STUB, "gh": _GH_STUB},
-    )
+    steps = _steps()
+    env = {"PROGRAM_ENGINE_REF": COMMIT, "CALLS": str(calls), **ancestors}
+    stubs = {"git": _GIT_STUB, "gh": _GH_STUB}
+    result, outputs = _run_step(steps[FETCH]["run"], tmp_path, env, stubs=stubs)
+    if result.returncode == 0:
+        result, outputs = _run_step(steps[CHECKOUT]["run"], tmp_path, env, stubs=stubs)
     return result, outputs, calls.read_text().splitlines()
+
+
+@pytest.mark.parametrize("failing", ["ORIGIN_STATUS", "FETCH_STATUS"])
+def test_a_failing_fetch_never_reaches_the_checkout_step(tmp_path, failing):
+    result, outputs, calls = _checkout(tmp_path, MAIN_ANCESTOR="0", **{failing: "128"})
+    assert result.returncode != 0
+    assert "ref" not in outputs
+    assert not any("merge-base" in call for call in calls)
+    assert not any("checkout --detach" in call for call in calls)
+
+
+def test_only_the_fetch_step_holds_the_repository_token():
+    """The checkout step reads git exit statuses, so it must run without it."""
+    steps = _steps()
+    names = [step.get("name") for step in _encode_job()["steps"]]
+    assert names.index(CHECKOUT) == names.index(FETCH) + 1
+    assert "AXIOM_REPO_TOKEN" in steps[FETCH]["env"]["GH_TOKEN"]
+    assert "GH_TOKEN" not in steps[CHECKOUT]["env"]
+    assert "secrets." not in json.dumps(steps[CHECKOUT])
+    fetch = steps[FETCH]["run"]
+    checkout = steps[CHECKOUT]["run"]
+    commands = "\n".join(
+        line for line in checkout.splitlines() if not line.strip().startswith("#")
+    )
+    for network in ("gh ", " fetch", "clone"):
+        assert network not in commands, network
+    assert "merge-base" not in fetch and "checkout --detach" not in fetch
 
 
 def test_a_pin_on_neither_branch_is_never_checked_out(tmp_path):
@@ -932,9 +963,18 @@ def test_a_git_error_after_the_checkout_fails_closed(tmp_path, failing):
 
 
 def test_program_engine_checkout_is_pinned_and_branch_bounded():
+    fetch = _steps()[FETCH]["run"]
+    assert fetch.lstrip().startswith("set -euo pipefail")
+    assert "-- --no-checkout" in fetch
+    assert '"+refs/heads/main:refs/remotes/origin/main"' in fetch
+    assert '"+refs/heads/release/v0.1:refs/remotes/origin/release/v0.1"' in fetch
+    assert fetch.index("remote get-url origin") < fetch.index("fetch --no-tags")
+    assert 'test "$(' not in fetch
+    assert (
+        'origin_url="$(git -C axiom-program-rules-engine remote get-url origin)"'
+        in fetch
+    )
     script = _steps()[CHECKOUT]["run"]
-    assert '"+refs/heads/main:refs/remotes/origin/main"' in script
-    assert '"+refs/heads/release/v0.1:refs/remotes/origin/release/v0.1"' in script
     assert (
         script.count("git -C axiom-program-rules-engine merge-base --is-ancestor") == 1
     )
@@ -948,8 +988,6 @@ def test_program_engine_checkout_is_pinned_and_branch_bounded():
     assert script.lstrip().startswith("set -euo pipefail")
     assert script.count("checkout --detach") == 1
     assert script.rindex("merge-base --is-ancestor") < script.index("checkout --detach")
-    assert script.index("fetch --no-tags") < script.index("merge-base --is-ancestor")
-    assert script.index("remote get-url origin") < script.index("checkout --detach")
     # No git call sits inside `test "$(...)"`, where its status is lost.
     assert 'test "$(' not in script
     assert 'head="$(git -C axiom-program-rules-engine rev-parse HEAD)"' in script
@@ -966,7 +1004,7 @@ def test_bind_runs_after_the_encoder_is_installed_and_before_provisioning():
     assert names.index("Install encoder") < bind
     assert bind < names.index(PROVISION)
     assert names.index(CHECKOUT) < bind
-    assert names.index(PARSE) < names.index(CHECKOUT)
+    assert names.index(PARSE) < names.index(FETCH) < names.index(CHECKOUT)
     assert names.index("Parse RuleSpec-pinned axiom-compose reference") < names.index(
         PARSE
     )

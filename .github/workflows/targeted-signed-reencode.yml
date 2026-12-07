@@ -848,15 +848,17 @@ jobs:
           echo "enabled=true" >> "$GITHUB_OUTPUT"
           echo "ref=$program_engine_ref" >> "$GITHUB_OUTPUT"
 
-      - name: Checkout RuleSpec-pinned program engine
-        id: program_engine
+      # Two steps: only the network part holds the repository token. The
+      # ancestor and clean-tree checks need the exit status of git, which the
+      # restricted grammar of token steps cannot read
+      # (tests/test_targeted_repo_token_boundary.py), and they need no token.
+      - name: Fetch RuleSpec-pinned program engine
+        id: program_engine_fetch
         if: ${{ steps.program_engine_request.outputs.enabled == 'true' }}
         env:
           GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN }}
-          PROGRAM_ENGINE_REF: ${{ steps.program_engine_request.outputs.ref }}
         run: |
           set -euo pipefail
-          test -n "$PROGRAM_ENGINE_REF"
           gh repo clone TheAxiomFoundation/axiom-rules-engine axiom-program-rules-engine \
             -- --no-checkout
           # Each git output is assigned before it is compared: an assignment
@@ -870,8 +872,17 @@ jobs:
           git -C axiom-program-rules-engine fetch --no-tags origin \
             "+refs/heads/main:refs/remotes/origin/main" \
             "+refs/heads/release/v0.1:refs/remotes/origin/release/v0.1"
-          # The pin is an ancestor of one of them BEFORE anything is checked
-          # out: a commit outside both lines never reaches the work tree.
+
+      - name: Checkout RuleSpec-pinned program engine
+        id: program_engine
+        if: ${{ steps.program_engine_request.outputs.enabled == 'true' }}
+        env:
+          PROGRAM_ENGINE_REF: ${{ steps.program_engine_request.outputs.ref }}
+        run: |
+          set -euo pipefail
+          test -n "$PROGRAM_ENGINE_REF"
+          # The pin is an ancestor of one of the fetched lines BEFORE anything
+          # is checked out: a commit outside both never reaches the work tree.
           # merge-base --is-ancestor exits 0 (ancestor) or 1 (not an
           # ancestor); any other status is a git error and fails the step,
           # even when the other branch would hold the pin.

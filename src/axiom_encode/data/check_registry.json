@@ -547,7 +547,7 @@
       "fix": "Check `axiom_artifact_rules_engine_ref` in the RuleSpec repository's `.axiom/workflow-toolchain.toml`.",
       "gate": "workflow",
       "id": "infra:checkout-rulespec-pinned-program-engine",
-      "requires": "axiom-rules-engine holds the pinned commit on `main` or `release/v0.1` before it is checked out, and the checkout is clean at it.",
+      "requires": "axiom-rules-engine holds the pinned commit on `main` or `release/v0.1` before it is checked out (a git error is a failure, not a missing commit), and the checkout is clean at it.",
       "severity": "important",
       "site": ".github/workflows/targeted-signed-reencode.yml:Checkout RuleSpec-pinned program engine",
       "title": "The pinned program engine checkout failed",
@@ -684,6 +684,18 @@
       "site": ".github/workflows/targeted-signed-reencode.yml:Fetch pinned signed corpus release object",
       "title": "The pinned corpus release cannot be fetched or verified",
       "why": "Encoding reads source text only from the signed release; without it the run has no authenticated source."
+    },
+    {
+      "category": "infra:fetch-rulespec-pinned-program-engine",
+      "cause": "infra",
+      "fix": "Read the step's log for the exact refusal, correct that, and dispatch again.",
+      "gate": "workflow",
+      "id": "infra:fetch-rulespec-pinned-program-engine",
+      "requires": "axiom-rules-engine clones without a checkout from its canonical origin, and its `main` and `release/v0.1` branches fetch.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Fetch RuleSpec-pinned program engine",
+      "title": "The program engine repository cannot be fetched",
+      "why": "The run builds its tools and checkouts from pinned revisions before the model runs. Nothing was encoded, so the encoder output is not at fault."
     },
     {
       "category": "infra:finalize-signed-re-encode-artifact-checksums",
@@ -1478,6 +1490,6 @@
       "why": "A verifier switch may restate observed failures, but it cannot grant new waiver authority or change the policy bytes covered by that authority."
     }
   ],
-  "registry_sha256": "81c7bcae17d5a894145e6fbf935fab4b3ebb0364e9d6fd8e51d3cfe34f520f15",
+  "registry_sha256": "6bba0f5d6be4dee1f2ded89d86762ded690b7f9d554a897a376959b94a1bc6ab",
   "schema": "axiom-encode/check-registry/v1"
 }

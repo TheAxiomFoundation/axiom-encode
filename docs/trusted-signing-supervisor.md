@@ -692,17 +692,22 @@ check and the exec. No module of the package calls it yet.
    fails nowhere it did not fail before. A declared pin must be a full
    lowercase commit in a regular, unlinked file. Every later step reads this
    step's `enabled` output, never the variable.
-2. "Checkout RuleSpec-pinned program engine" clones without a checkout,
-   checks the origin, fetches engine `main` and `release/v0.1`, and requires
-   the pin to be an ancestor of one of them before `git checkout --detach`.
-   Only status 1 of `git merge-base --is-ancestor` means "not an ancestor";
-   any other non-zero status is a git error and fails the step, also when
-   the other branch holds the pin. Each git output is assigned to a variable
-   before it is compared, so a failing `git` call fails the step.
-3. "Build and bind the program engine to its RuleSpec pin" runs `engine-bind`.
-4. "Provision protected signing supervisor" passes the two provisioner
+2. "Fetch RuleSpec-pinned program engine" clones without a checkout,
+   checks the origin, and fetches engine `main` and `release/v0.1`. It is the
+   only program-engine step that holds the repository token, so it stays
+   inside the restricted shell grammar of token steps
+   (`tests/test_targeted_repo_token_boundary.py`).
+3. "Checkout RuleSpec-pinned program engine" runs without the token. It
+   requires the pin to be an ancestor of one of the fetched branches before
+   `git checkout --detach`. Only status 1 of `git merge-base --is-ancestor`
+   means "not an ancestor"; any other non-zero status is a git error and
+   fails the step, also when the other branch holds the pin. Each git output
+   is assigned to a variable before it is compared, so a failing `git` call
+   fails the step.
+4. "Build and bind the program engine to its RuleSpec pin" runs `engine-bind`.
+5. "Provision protected signing supervisor" passes the two provisioner
    options only when `enabled` is `true`.
-5. "Verify the attested program engine" runs the runtime's own reader
+6. "Verify the attested program engine" runs the runtime's own reader
    (`trusted_program_rules_engine`) on the provisioned runtime and prints the
    attested path.
 
