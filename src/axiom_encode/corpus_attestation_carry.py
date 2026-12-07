@@ -132,6 +132,8 @@ class ResolvedUnitEvidence:
     # and the amendment request, in a canonical form; None when unknown.
     amendment_context: str | None = None
     amendment_citations: tuple[str, ...] = ()
+    # local_corpus_row_is_repealed for the requested path; None when not read.
+    repealed: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -141,6 +143,8 @@ class ResolvedCitationEvidence:
     files: tuple[tuple[str, str], ...]
     route: tuple[str, ...] = ()
     text_sha256: str = ""
+    # local_corpus_row_is_repealed for the path; None when not read.
+    repealed: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -152,6 +156,21 @@ class CorpusView:
     row_scopes: Callable[[str], frozenset[str]]
     # Citation paths of every row of one provisions file; None when unknown.
     row_citations: Callable[[str], frozenset[str]] | None = None
+
+
+class UnverifiableReference(ValueError):
+    """A read the carry cannot model or see; the entry is ``not-verifiable``."""
+
+
+NOT_VERIFIABLE_PREFIX = "not-verifiable: "
+
+
+def problems_verdict(problems: Sequence[str]) -> "CarryVerdict":
+    """``not-verifiable`` when every problem is unverifiable, else ``malformed``."""
+
+    if problems and all(NOT_VERIFIABLE_PREFIX in problem for problem in problems):
+        return CarryVerdict(CarryStatus.NOT_VERIFIABLE, tuple(problems))
+    return CarryVerdict(CarryStatus.MALFORMED, tuple(problems))
 
 
 class CitationNotFound(ValueError):
@@ -461,6 +480,8 @@ def classify_attestation_carry(
     )
     if unit_a.generation_input_sha256 != unit_b.generation_input_sha256:
         changed.append("generation_input_sha256")
+    if unit_a.repealed != unit_b.repealed:
+        changed.append("repealed status")
     if changed:
         return checked(
             CarryStatus.UNIT_CHANGED,
@@ -779,7 +800,7 @@ def encoder_import_corpus_lookups(
             # Validation may resolve it through a dependency root of another
             # checkout (``--rulespec-dependency-root``), which this check does
             # not see; refuse rather than skip its corpus lookups.
-            raise ValueError(
+            raise UnverifiableReference(
                 f"import {item!r} does not resolve in the attested checkout"
             )
         if not rulespec_file_has_stub_status(target):
@@ -790,6 +811,94 @@ def encoder_import_corpus_lookups(
             )
         )
     return tuple(sorted(set(lookups)))
+
+
+_MAX_IMPORT_CLOSURE = 512
+
+
+def _has_source_relation(value: object) -> bool:
+    stack = [value]
+    seen: set[int] = set()
+    while stack:
+        item = stack.pop()
+        if isinstance(item, (Mapping, list)):
+            if id(item) in seen:  # shared aliases: walk once
+                continue
+            seen.add(id(item))
+        if isinstance(item, Mapping):
+            if "source_relation" in item:
+                return True
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    return False
+
+
+def imported_module_citations(
+    module_file: Path, content_root: Path, text: str
+) -> tuple[str, ...]:
+    """Every corpus citation of every module the module imports, transitively.
+
+    The validator reads the proof atoms and interpretation citations of each
+    directly imported module (``_complete_source_unit_import_bindings`` and
+    ``_complete_source_import_proof_context``), whether or not it is a stub.
+    Imports are resolved exactly as ``ValidatorPipeline`` resolves them (no
+    dependency roots); the closure is transitive, which is a superset. An
+    import that does not resolve, an imported module that is not strict
+    RuleSpec YAML or that has a ``source_relation``, or a closure larger than
+    the bound raises ``UnverifiableReference``.
+    """
+
+    from axiom_encode.harness.validator_pipeline import (
+        ValidatorPipeline,
+        _resolve_rulespec_import_file_static,
+    )
+
+    content_root = content_root.resolve()
+    seen: set[Path] = set()
+    found: set[str] = set()
+    stack = [(module_file.resolve(), text)]
+    while stack:
+        current, current_text = stack.pop()
+        for item in ValidatorPipeline._extract_import_items(None, current_text):  # type: ignore[arg-type]
+            target = _resolve_rulespec_import_file_static(
+                item,
+                rules_file=current,
+                policy_repo_path=content_root,
+                rulespec_dependency_roots=(),
+            )
+            if target is None:
+                raise UnverifiableReference(
+                    f"import {item!r} does not resolve in the attested checkout"
+                )
+            target = target.resolve()
+            if target in seen:
+                continue
+            seen.add(target)
+            if len(seen) > _MAX_IMPORT_CLOSURE:
+                raise UnverifiableReference("the import closure is too large")
+            if target.stat().st_size > _MAX_RULESPEC_BYTES:
+                raise UnverifiableReference(f"imported {target.name} is too large")
+            raw = target.read_text(encoding="utf-8")
+            try:
+                _compose_bounded_yaml(raw, target)
+                document = yaml.load(raw, Loader=_UniqueLoader)
+            except Exception as exc:
+                raise UnverifiableReference(
+                    f"imported {target.name} is not strict YAML: {exc}"
+                ) from exc
+            if _has_source_relation(document):
+                raise UnverifiableReference(
+                    f"imported {target.name} has a source_relation"
+                )
+            problems: list[str] = []
+            found.update(_citations(document, problems))
+            if problems:
+                raise UnverifiableReference(
+                    f"imported {target.name}: " + "; ".join(problems)
+                )
+            stack.append((target, raw))
+    return tuple(sorted(found))
 
 
 def _bound_references(
@@ -870,13 +979,29 @@ def _bound_references(
         else:
             citations.update(_citations(document, local))
             try:
+                if _has_source_relation(document):
+                    # collect_referral_context resolves the target module's
+                    # source_verification; the carry does not model it.
+                    raise UnverifiableReference("has a source_relation")
                 dependencies.update(
                     encoder_import_corpus_lookups(
                         file_path, content_root, raw.decode("utf-8")
                     )
                 )
+                citations.update(
+                    imported_module_citations(
+                        file_path, content_root, raw.decode("utf-8")
+                    )
+                )
+            except UnverifiableReference as exc:
+                local.append(NOT_VERIFIABLE_PREFIX + str(exc))
             except ValueError as exc:
                 local.append(str(exc))
+            except Exception as exc:  # any other resolver failure: unverifiable
+                local.append(
+                    f"{NOT_VERIFIABLE_PREFIX}import resolution failed: "
+                    f"{type(exc).__name__}: {exc}"
+                )
         problems.extend(f"applied file {path} {problem}" for problem in local)
     return tuple(sorted(citations)), tuple(sorted(dependencies)), tuple(problems)
 
@@ -996,6 +1121,7 @@ def corpus_view(
             amendment_citations=tuple(
                 sorted({document.citation_path for document in documents})
             ),
+            repealed=_repealed(requested),
         )
 
     def citation(citation_path: str) -> ResolvedCitationEvidence:
@@ -1019,7 +1145,19 @@ def corpus_view(
                 str(source.slice_required),
             ),
             text_sha256=hashlib.sha256(source.body.encode("utf-8")).hexdigest(),
+            repealed=_repealed(citation_path),
         )
+
+    def _repealed(citation_path: str) -> bool:
+        # The validator's status read (_requested_corpus_row_is_repealed).
+        from axiom_encode.corpus_resolver import local_corpus_row_is_repealed
+
+        try:
+            return bool(local_corpus_row_is_repealed(citation_path, local))
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError(f"repealed status unreadable: {exc}") from exc
 
     def _rows(provision_file: str) -> Iterable[dict[str, Any]]:
         path = local.root / provision_file
@@ -1179,7 +1317,7 @@ def run_corpus_attestation_carry(argv: Sequence[str]) -> int:
     for entry in iter_manifest_attestations(manifests_root):
         attestation = entry.attestation
         if entry.problems:
-            verdict = CarryVerdict(CarryStatus.MALFORMED, entry.problems)
+            verdict = problems_verdict(entry.problems)
         elif attestation is None:
             verdict = CarryVerdict(CarryStatus.NO_ATTESTATION)
         else:

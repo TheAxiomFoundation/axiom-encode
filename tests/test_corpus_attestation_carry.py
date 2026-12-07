@@ -1372,8 +1372,8 @@ def test_yml_files_and_imports_are_read(tmp_path):
     # The import names no module in this checkout. Validation with another
     # checkout's dependency root could resolve it, so the entry is refused.
     assert entry.problems == (
-        "applied file us/a.yml import 'us-az:policies/des/x/y#z' does not "
-        "resolve in the attested checkout",
+        "applied file us/a.yml not-verifiable: import 'us-az:policies/des/x/y#z' "
+        "does not resolve in the attested checkout",
     )
 
 
