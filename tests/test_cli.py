@@ -1941,6 +1941,14 @@ def test_promote_reviewed_candidate_changes_only_manifest(
         runtime_attestation.write_text(
             json.dumps(
                 {
+                    "schema": "axiom-encode/trusted-runtime-attestation/v1",
+                    "provisioned_at": "2026-12-04T00:00:00Z",
+                    "axiom_encode": {
+                        "origin_repository": "github.com/TheAxiomFoundation/axiom-encode",
+                        "commit": "e" * 40,
+                        "version": AXIOM_ENCODE_TEST_VERSION,
+                        "package_tree_sha256": "f" * 64,
+                    },
                     "reviewed_pr_admission": {
                         "workflow_commit": "e" * 40,
                         "selector": {
@@ -1969,7 +1977,7 @@ def test_promote_reviewed_candidate_changes_only_manifest(
                             if admission == "live-unknown-basis"
                             else {}
                         ),
-                    }
+                    },
                 }
             )
         )
@@ -2044,8 +2052,8 @@ def test_promote_reviewed_candidate_changes_only_manifest(
 
     with (
         patch(
-            "axiom_encode.cli._load_trusted_runtime_attestation",
-            return_value={"path": str(runtime_attestation), "commit": "e" * 40},
+            "axiom_encode.cli._runtime_attestation_path",
+            return_value=runtime_attestation,
         ),
         patch("axiom_encode.reviewed_pr_admission.revalidate_admission") as live_check,
         patch(

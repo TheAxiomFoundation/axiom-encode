@@ -1,6 +1,6 @@
 """Trusted-runtime attestation loading without importing ``axiom_encode.cli``.
 
-This module is the single ``CODEOWNERS``-protected reader for
+This module is the shared ``CODEOWNERS``-protected reader for
 ``runtime-attestation.json`` written by ``provision_verification_supervisor.py``
 inside the root-owned verification runtime prefix.
 """
