@@ -348,6 +348,8 @@ def test_a_retry_prompt_holds_the_same_block_once(tmp_path):
         (0.05, "0.05"),
         (0.0000125, "0.0000125"),
         (40.0, "40"),
+        (1e15, "1000000000000000"),
+        (1e17, "100000000000000000"),
     ],
 )
 def test_a_value_is_printed_with_every_digit_and_no_exponent(value, text):
@@ -472,3 +474,30 @@ def test_a_number_inside_a_reference_gets_a_row_without_a_place():
                     + " (inside a reference or citation of the source; place not shown)"
                 ) in block
     assert without_place >= 1
+
+
+def test_a_tiny_value_has_no_exponent_and_no_trailing_dot():
+    text = format_counted_value(1.25e-11)
+
+    assert "e" not in text
+    assert not text.endswith(".")
+    assert float(text) == 1.25e-11
+
+
+def test_a_digit_run_with_no_finite_value_does_not_stop_the_prompt():
+    source = "(a) The fee is $" + "1" * 400 + " and the charge is $40.\n"
+
+    checklist = _checklist(source, REGULATION)
+
+    assert "value inf" not in checklist
+    assert "value 40: `" in checklist
+
+
+def test_a_failure_while_a_row_is_rendered_gives_no_block(monkeypatch, capsys):
+    def broken(*_args, **_kwargs):
+        raise OverflowError("row failure")
+
+    monkeypatch.setattr("axiom_encode.harness.named_value_obligations._row", broken)
+
+    assert _checklist(LIMIT_SOURCE, REGULATION) == ""
+    assert "named_value_checklist=skipped:OverflowError" in capsys.readouterr().out

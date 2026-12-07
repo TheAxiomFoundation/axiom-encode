@@ -24,6 +24,7 @@ helper already holds is not missing.
 from __future__ import annotations
 
 import functools
+import math
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -88,7 +89,8 @@ def _source_counted_values(source_text: str, citation: str) -> tuple[CountedValu
     for occurrence in occurrences:
         grouped.setdefault(float(occurrence.value), []).append(occurrence)
     counted = []
-    for value in sorted(grouped):
+    # A digit run too long for a number has no finite value; it gets no row.
+    for value in sorted(value for value in grouped if math.isfinite(value)):
         items = grouped[value]
         spans = tuple(
             sorted(
@@ -110,10 +112,12 @@ def format_counted_value(value: float) -> str:
     print (`1.23457e+06`) would name a value that fails them.
     """
 
-    if value == int(value) and abs(value) < 1e15:
+    if value.is_integer():
         return str(int(value))
     text = f"{value:.15g}"
-    return f"{value:.10f}".rstrip("0") if "e" in text else text
+    if "e" in text:
+        text = f"{value:.15f}".rstrip("0").rstrip(".")
+    return text
 
 
 def _row(number: int, counted: CountedValue, source_text: str) -> str:
@@ -161,18 +165,19 @@ def format_named_value_checklist(
         return ""
     try:
         counted = source_counted_values(source_text, corpus_citation_path)
+        stripped = source_text.strip()
+        rows = [
+            _row(number, item, stripped)
+            for number, item in enumerate(counted[:_MAX_VALUES], start=1)
+        ]
     except Exception as error:  # noqa: BLE001 - guidance only, see below
-        # The block is guidance. A failure of the reading here must not stop
-        # the prompt: the checks read the source again on the candidate.
+        # The block is guidance. A failure of the reading or of a row here
+        # must not stop the prompt: the checks read the source again on the
+        # candidate.
         print(f"  named_value_checklist=skipped:{type(error).__name__}")
         return ""
     if not counted:
         return ""
-    stripped = source_text.strip()
-    rows = [
-        _row(number, item, stripped)
-        for number, item in enumerate(counted[:_MAX_VALUES], start=1)
-    ]
     cut = len(counted) > _MAX_VALUES
     if cut:
         rows.append(
