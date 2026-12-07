@@ -1348,6 +1348,7 @@ class TestReviewR2(TestGuardEndToEnd):
         self._manifest(repo, old, "us/statute/26/2", "2")
         _git(repo, "config", "core.worktree", str(clean))
         wrapped, unwrapped, report = self._both(repo, corpus, base)
+        assert not report.get("active")
         assert self._second_identity(wrapped) == self._second_identity(unwrapped)
         assert ".axiom/encoding-manifests/us/statutes/26/2.json" not in report.get(
             "carried", []
@@ -1427,11 +1428,16 @@ class TestReviewR2(TestGuardEndToEnd):
     def test_p3_4_other_callers_never_open_the_carry(self, tmp_path, monkeypatch):
         repo, corpus, base, _h2, _old = self._world(tmp_path)
 
-        def refuse(*_a, **_k):
-            raise AssertionError("the carry was opened")
-
-        monkeypatch.setattr(cli, "_open_guard_attestation_carry", refuse)
+        opened = []
+        monkeypatch.setattr(
+            cli,
+            "_open_guard_attestation_carry",
+            lambda *_a, **_k: opened.append(1) or (None, None),
+        )
         cli.guard_generated_change_issues(repo, corpus_path=corpus, base_ref=base)
+        assert opened == []
+        _carry_guard(repo, corpus_path=corpus, base_ref=base)
+        assert opened == [1]
         source = __import__("inspect").getsource(
             cli._ensure_no_unmanifested_preexisting_rulespec_changes
         )
@@ -1594,3 +1600,56 @@ def test_deeply_nested_manifest_is_refused_not_a_crash(world):
     nested = {**holder, "notes": deep}
     assert _accepts(carry, nested, "deep.json") is False
     assert report["refused"]["deep.json"] == carry_module.EMBEDDED_ATTESTATION
+
+
+class TestSkipWorktree(TestReviewR2):
+    """skip-worktree hides a changed tracked file from git status."""
+
+    test_control_the_pinned_manifest_carries = None
+    test_p1_a_head_ref_other_than_head_refuses_the_carry = None
+    test_p1_b_ignored_untracked_manifest_refuses_the_carry = None
+    test_p1_b_gitignored_manifest_refuses_the_carry = None
+    test_p1_b_core_worktree_redirect_refuses_the_carry = None
+    test_p1_b_replace_ref_does_not_hide_a_change = None
+    test_include_if_config_cannot_weaken_the_reader = None
+    test_head_tree_binding_refuses_a_manifest_that_is_not_the_head_blob = None
+    test_p3_2_oversize_switch_blob_is_not_read = None
+    test_p3_4_other_callers_never_open_the_carry = None
+    test_switch_off_differential_more_cases = None
+
+    def test_manifest_hidden_by_skip_worktree_is_not_carried(self, tmp_path):
+        repo, corpus, base, _h2, old = self._world(tmp_path)
+        label = ".axiom/encoding-manifests/us/statutes/26/1.json"
+        # Re-sign the manifest on disk for another module text, hidden from status.
+        _git(repo, "update-index", "--skip-worktree", label, "us/statutes/26/1.yaml")
+        self._manifest(repo, old, "us/statute/26/2", "1")
+        assert _git(repo, "status", "--porcelain") == ""
+        wrapped, unwrapped, report = self._both(repo, corpus, base)
+        assert label not in report.get("carried", [])
+        assert report["refused"][label] == carry_module.HEAD_TREE_MISMATCH
+        assert wrapped == unwrapped
+
+    def test_toolchain_hidden_by_skip_worktree_refuses_the_carry(self, tmp_path):
+        repo, corpus, base, _h2, _old = self._world(tmp_path)
+        _git(repo, "update-index", "--skip-worktree", WORKFLOW)
+        (repo / WORKFLOW).write_text((repo / WORKFLOW).read_text() + "# local\n")
+        assert _git(repo, "status", "--porcelain") == ""
+        wrapped, unwrapped, report = self._both(repo, corpus, base)
+        assert report["active"] is False
+        assert "differs from the head commit" in report["reason"]
+        assert wrapped == unwrapped
+
+
+def test_deleted_entry_present_in_the_head_tree_is_refused(world):
+    *_rest, repo, holder = world
+    carry, report = _open(world)
+    (repo / "us/statutes/7/old.yaml").write_text("format: rulespec/v1\n")
+    holder = {
+        **holder,
+        "applied_files": [
+            *holder["applied_files"],
+            {"path": "us/statutes/7/old.yaml", "deleted": True},
+        ],
+    }
+    assert _accepts(carry, holder, "d.json") is False
+    assert report["refused"]["d.json"] == carry_module.HEAD_TREE_MISMATCH
