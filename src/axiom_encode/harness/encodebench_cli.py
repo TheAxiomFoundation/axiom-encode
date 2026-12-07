@@ -5,9 +5,10 @@
     python -m axiom_encode.harness.encodebench_cli encoder-track ...
 
 ``facts`` builds the fact table (JSON lines) from queue ``results.jsonl``
-files and/or ``eval-suite`` outputs. ``report`` cuts it into sliced tables
+files, ``eval-suite`` outputs and/or local A/B attempt record files. ``report`` cuts it into sliced tables
 and one ``/ops`` summary row. ``encoder-track`` pairs two encoder arms of one
-suite. These commands live outside ``axiom-encode``'s ``cli.py`` on purpose;
+suite, from ``eval-suite`` outputs or (``--input local``) from local A/B
+attempt records. These commands live outside ``axiom-encode``'s ``cli.py`` on purpose;
 they read local files and write only the paths given.
 """
 
@@ -31,11 +32,18 @@ from axiom_encode.harness.encodebench_facts import (
     queue_fact,
     read_queue_records,
 )
+from axiom_encode.harness.encodebench_local_ab import (
+    fold_local_encoder_track,
+    local_attempt_facts,
+    read_local_runs,
+    site_run_record,
+)
 from axiom_encode.harness.encodebench_report import (
     DEFAULT_MIN_N,
     ops_summary_row,
     render_rate_table,
     render_stage_table,
+    require_unpooled_evidence,
     slice_rates,
     stage_fail_rates,
     stage_shares,
@@ -114,7 +122,15 @@ def cmd_facts(args: argparse.Namespace) -> int:
     payloads = load_admitted_eval_suites(
         args.eval_suite or [], allow_partial=args.allow_partial
     )
+    local_runs = read_local_runs(args.local_attempts or [])
+    if local_runs and (records or payloads):
+        raise ValueError(
+            "Local A/B attempt records are unsigned; build their fact table "
+            "apart from queue or eval-suite inputs (never pooled)"
+        )
     wanted = {str(r.get("citation")) for r in records}
+    for run in local_runs:
+        wanted.update(r["unit"]["citation"] for r in run.records)
     for _source, payload in payloads:
         wanted.update(str(r.get("citation")) for r in payload.get("results") or [])
     texts = (
@@ -126,6 +142,8 @@ def cmd_facts(args: argparse.Namespace) -> int:
     rows = [queue_fact(r, tag(str(r.get("citation")), r)) for r in records]
     for source, payload in payloads:
         rows.extend(eval_suite_facts(payload, tag, run=source))
+    for run in local_runs:
+        rows.extend(local_attempt_facts(run, tag))
     reviews = _read_json(args.record_review) or []
     unjoined: list[Mapping[str, Any]] = []
     joined = join_record_review(rows, reviews, unjoined=unjoined)
@@ -158,7 +176,12 @@ def read_facts(path: Path) -> list[dict[str, Any]]:
 
 def cmd_report(args: argparse.Namespace) -> int:
     rows = read_facts(args.facts)
-    lines = [f"# EncodeBench report: {args.title}", ""]
+    lines = [
+        f"# EncodeBench report: {args.title}",
+        "",
+        f"Evidence: {', '.join(require_unpooled_evidence(rows)) or 'none'}",
+        "",
+    ]
     if args.preamble:
         lines += [Path(args.preamble).read_text(encoding="utf-8").rstrip(), ""]
     lines += render_rate_table(
@@ -207,13 +230,35 @@ def cmd_report(args: argparse.Namespace) -> int:
 
 
 def cmd_encoder_track(args: argparse.Namespace) -> int:
-    result = fold_encoder_track(
-        args.baseline,
-        args.treatment,
-        allow_partial=args.allow_partial,
-        runner=args.runner,
-        allow_unrecorded_runner_binary=args.allow_unrecorded_runner_binary,
-    )
+    if args.input == "local":
+        result = fold_local_encoder_track(
+            args.baseline,
+            args.treatment,
+            runner=args.runner,
+            allow_unrecorded_runner_binary=args.allow_unrecorded_runner_binary,
+            allow_partial=args.allow_partial,
+            suite_manifest=args.suite_manifest,
+            allow_no_suite_manifest=args.no_suite_manifest,
+        )
+    else:
+        if args.suite_manifest:
+            raise ValueError("--suite-manifest applies to --input local only")
+        result = fold_encoder_track(
+            args.baseline,
+            args.treatment,
+            allow_partial=args.allow_partial,
+            runner=args.runner,
+            allow_unrecorded_runner_binary=args.allow_unrecorded_runner_binary,
+        )
+    if args.site_run_out:
+        record = site_run_record(
+            result,
+            publish_local_unsigned=args.publish_local_unsigned,
+            allow_no_suite_manifest=args.no_suite_manifest,
+        )
+        Path(args.site_run_out).write_text(
+            json.dumps(record, indent=2) + "\n", encoding="utf-8"
+        )
     if args.json_out:
         Path(args.json_out).write_text(
             json.dumps(result.to_json(), indent=2) + "\n", encoding="utf-8"
@@ -237,6 +282,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--queue-results", nargs="*", type=Path, help="queue results.jsonl files"
     )
     facts.add_argument("--eval-suite", nargs="*", type=Path, help="eval-suite outputs")
+    facts.add_argument(
+        "--local-attempts",
+        nargs="*",
+        type=Path,
+        help="local A/B attempt record files (one run of one arm each; unsigned)",
+    )
     facts.add_argument(
         "--corpus-provisions", type=Path, help="corpus provisions tree (read-only)"
     )
@@ -273,6 +324,13 @@ def build_parser() -> argparse.ArgumentParser:
     report.set_defaults(func=cmd_report)
 
     track = sub.add_parser("encoder-track", help="pair two encoder arms of one suite")
+    track.add_argument(
+        "--input",
+        choices=("eval-suite", "local"),
+        default="eval-suite",
+        help="eval-suite outputs (signed) or local A/B attempt record files "
+        "(unsigned; the result carries evidence: local-unsigned)",
+    )
     track.add_argument("--baseline", nargs="+", type=Path, required=True)
     track.add_argument("--treatment", nargs="+", type=Path, required=True)
     track.add_argument("--allow-partial", action="store_true")
@@ -284,7 +342,28 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="fold although a local CLI binary is not recorded (listed as unverified)",
     )
+    track.add_argument(
+        "--suite-manifest",
+        type=Path,
+        help="(--input local) suite manifest: its bytes must match the records' "
+        "digest and its cases the records' units",
+    )
+    track.add_argument(
+        "--no-suite-manifest",
+        action="store_true",
+        help="(--input local) fold without --suite-manifest; the headline says "
+        "the units are unchecked",
+    )
     track.add_argument("--json-out", type=Path)
+    track.add_argument(
+        "--site-run-out", type=Path, help="write the public-board run file"
+    )
+    track.add_argument(
+        "--publish-local-unsigned",
+        action="store_true",
+        help="allow a local-unsigned run in the public-board run file, labelled "
+        "as a local run (default off: refused)",
+    )
     track.add_argument("--markdown-out", type=Path)
     track.set_defaults(func=cmd_encoder_track)
     return parser

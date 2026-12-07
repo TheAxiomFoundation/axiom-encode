@@ -83,6 +83,12 @@ ADMISSION_ENCODER_KEY = "encoder"
 LOCAL_BINARY_BACKENDS = frozenset({"codex", "claude"})
 #: Below this many units no interval is printed: "interval not supported".
 MIN_UNITS_FOR_INTERVAL = 5
+#: Trust level of a fold's inputs. ``eval-suite`` outputs carry signed
+#: evidence; local A/B attempt records are unsigned local measurements.
+SIGNED_EVIDENCE = "signed-eval-suite"
+LOCAL_UNSIGNED_EVIDENCE = "local-unsigned"
+#: Cell states left out of the pairing (listed as unpaired).
+EXCLUDED_STATES = frozenset({"missing", "infra", "incomplete"})
 
 
 class EncoderTrackError(EvalBoardError):
@@ -139,6 +145,15 @@ class EncoderTrackResult:
     no_artifact_cells: dict[str, int] = field(default_factory=dict)
     unpaired: list[str] = field(default_factory=list)
     unverified_inputs: list[str] = field(default_factory=list)
+    evidence: str = SIGNED_EVIDENCE
+    #: Whether the units were checked against the suite manifest (always
+    #: for eval-suite inputs, whose signed coverage claim binds the cases).
+    suite_manifest_checked: bool = True
+    #: Set when ``incomplete`` cells were excluded: the same statistics with
+    #: every incomplete cell counted as a failure. Excluding them is
+    #: outcome-dependent (an incomplete unit has not passed yet), so it
+    #: favours the arm that has them; the worst case bounds that.
+    worst_case: dict[str, Any] | None = None
     per_unit: list[dict[str, Any]] = field(default_factory=list)
 
     def to_json(self) -> dict[str, Any]:
@@ -155,6 +170,9 @@ class EncoderTrackResult:
         units = self.unit_counts
         return {
             "schema": ENCODER_TRACK_SCHEMA,
+            "evidence": self.evidence,
+            "suite_manifest_checked": self.suite_manifest_checked,
+            "worst_case_incomplete_as_fail": self.worst_case,
             "suite": self.suite_name,
             "baseline": {
                 "sources": self.baseline_sources,
@@ -455,82 +473,34 @@ def fold_encoder_track(
                 identity = combined
             merged[index] = identity
 
-    cells: Counter[str] = Counter()
-    conditional: Counter[str] = Counter()
-    per_unit: dict[str, list[int]] = {}
-    unpaired: list[str] = []
-    no_artifact: Counter[str] = Counter()
-    for rep, (left, right) in enumerate(zip(base, treat), start=1):
-        for case in reference.board.cases:
-            key = (case.index, runner)
-            a = left.board.cells.get(key)
-            b = right.board.cells.get(key)
-            if a is None or b is None or "missing" in (a.state, b.state):
-                unpaired.append(f"rep {rep} unit {unit_of[case.index]}")
-                continue
-            a_artifact = left.artifact.get(key, False)
-            b_artifact = right.artifact.get(key, False)
-            no_artifact["baseline"] += int(not a_artifact)
-            no_artifact["treatment"] += int(not b_artifact)
-            # Headline: any non-pass cell (timeout and encode error included)
-            # is a failure.
-            a_pass = a.state == "pass"
-            b_pass = b.state == "pass"
-            outcome = _classify(a_pass, b_pass)
-            cells[outcome] += 1
-            if a_artifact and b_artifact:
-                conditional[outcome] += 1
-            score = per_unit.setdefault(unit_of[case.index], [0, 0, 0])
-            score[0] += int(a_pass)
-            score[1] += int(b_pass)
-            score[2] += 1
-
-    def as_counts(counter: Counter[str]) -> PairedCounts:
-        return PairedCounts(
-            both_pass=counter["both_pass"],
-            fixed=counter["fixed"],
-            broken=counter["broken"],
-            both_fail=counter["both_fail"],
-        )
-
-    if not per_unit:
-        raise EncoderTrackError("The arms share no unit result to pair")
-    # One paired outcome per unit: the majority outcome over its paired reps
-    # (a half is not a majority). Reps can then never narrow the interval:
-    # identical reps give the one-rep outcome exactly.
-    units: Counter[str] = Counter()
-    for a, b, n in per_unit.values():
-        units[_classify(2 * a > n, 2 * b > n)] += 1
-    unit_counts = as_counts(units)
-    interval = (
-        newcombe_paired_interval(unit_counts)
-        if unit_counts.n >= MIN_UNITS_FOR_INTERVAL
-        else None
-    )
-    wins = sum(1 for a, b, n in per_unit.values() if b > a)
-    losses = sum(1 for a, b, n in per_unit.values() if a > b)
-    return EncoderTrackResult(
+    rep_cells: list[tuple[dict[str, Cell], dict[str, Cell]]] = []
+    for left, right in zip(base, treat):
+        sides = []
+        for arm_input in (left, right):
+            side: dict[str, Cell] = {}
+            for case in reference.board.cases:
+                key = (case.index, runner)
+                cell = arm_input.board.cells.get(key)
+                state = (
+                    "missing"
+                    if cell is None or cell.state == "missing"
+                    else ("pass" if cell.state == "pass" else "fail")
+                )
+                side[unit_of[case.index]] = Cell(
+                    state, arm_input.artifact.get(key, False)
+                )
+            sides.append(side)
+        rep_cells.append((sides[0], sides[1]))
+    return score_encoder_track(
+        evidence=SIGNED_EVIDENCE,
         suite_name=reference.board.suite_name,
+        units=[unit_of[case.index] for case in reference.board.cases],
+        rep_cells=rep_cells,
         baseline_sources=[arm.source for arm in base],
         treatment_sources=[arm.source for arm in treat],
         baseline_encoder=base[0].encoder_identity,
         treatment_encoder=treat[0].encoder_identity,
         runner=declared[runner],
-        reps=len(base),
-        unit_counts=unit_counts,
-        interval=interval,
-        mcnemar_p=mcnemar_exact_p(unit_counts.fixed, unit_counts.broken),
-        unit_wins=wins,
-        unit_losses=losses,
-        unit_ties=len(per_unit) - wins - losses,
-        unit_sign_p=sign_test_p(wins, losses),
-        baseline_mean_pass=sum(a / n for a, _b, n in per_unit.values()) / len(per_unit),
-        treatment_mean_pass=sum(b / n for _a, b, n in per_unit.values())
-        / len(per_unit),
-        cell_counts=as_counts(cells),
-        conditional_counts=as_counts(conditional),
-        no_artifact_cells=dict(no_artifact),
-        unpaired=unpaired,
         unverified_inputs=[
             *(
                 f"CLI binary of runner {name!r} (not recorded)"
@@ -547,6 +517,187 @@ def fold_encoder_track(
             "runner configuration and login outside the recorded identity "
             "(held fixed by the local A/B procedure, not by evidence)",
         ],
+    )
+
+
+@dataclass(frozen=True)
+class Cell:
+    """One paired-fold cell: a unit in one rep of one arm.
+
+    ``state`` is ``pass``, ``fail`` (timeouts and encode errors included),
+    ``missing`` (not run), ``infra`` (no measured attempt: only
+    infrastructure failures) or ``incomplete`` (no pass and fewer measured
+    attempts than the budget). The last three are excluded and listed,
+    never a pass or a failure.
+    """
+
+    state: str
+    artifact: bool = False
+
+
+def score_encoder_track(
+    *,
+    evidence: str,
+    suite_name: str,
+    units: Sequence[str],
+    rep_cells: Sequence[tuple[dict[str, Cell], dict[str, Cell]]],
+    baseline_sources: list[str],
+    treatment_sources: list[str],
+    baseline_encoder: Any,
+    treatment_encoder: Any,
+    runner: tuple[str, str, str],
+    unverified_inputs: list[str],
+) -> EncoderTrackResult:
+    """The paired statistics of both input paths (one implementation).
+
+    ``rep_cells[i]`` holds rep ``i`` of the baseline and of the treatment,
+    keyed by canonical unit. A pair with a ``missing`` or ``infra`` cell is
+    listed as unpaired and left out; every other non-pass cell is a failure.
+    """
+    cells: Counter[str] = Counter()
+    conditional: Counter[str] = Counter()
+    per_unit: dict[str, list[int]] = {}
+    unpaired: list[str] = []
+    no_artifact: Counter[str] = Counter()
+    for rep, (left, right) in enumerate(rep_cells, start=1):
+        for unit in units:
+            a = left.get(unit, Cell("missing"))
+            b = right.get(unit, Cell("missing"))
+            if {a.state, b.state} & EXCLUDED_STATES:
+                reasons = [
+                    f"{label} {cell.state}"
+                    for label, cell in (("baseline", a), ("treatment", b))
+                    if cell.state in EXCLUDED_STATES
+                ]
+                unpaired.append(f"rep {rep} unit {unit} ({', '.join(reasons)})")
+                continue
+            no_artifact["baseline"] += int(not a.artifact)
+            no_artifact["treatment"] += int(not b.artifact)
+            # Headline: any non-pass cell (timeout and encode error included)
+            # is a failure.
+            a_pass = a.state == "pass"
+            b_pass = b.state == "pass"
+            outcome = _classify(a_pass, b_pass)
+            cells[outcome] += 1
+            if a.artifact and b.artifact:
+                conditional[outcome] += 1
+            score = per_unit.setdefault(unit, [0, 0, 0])
+            score[0] += int(a_pass)
+            score[1] += int(b_pass)
+            score[2] += 1
+
+    def as_counts(counter: Counter[str]) -> PairedCounts:
+        return PairedCounts(
+            both_pass=counter["both_pass"],
+            fixed=counter["fixed"],
+            broken=counter["broken"],
+            both_fail=counter["both_fail"],
+        )
+
+    worst_case: dict[str, Any] | None = None
+    incomplete = sum(
+        1
+        for left, right in rep_cells
+        for side in (left, right)
+        for cell in side.values()
+        if cell.state == "incomplete"
+    )
+    if incomplete:
+        as_fail = [
+            tuple(
+                {
+                    unit: Cell("fail", cell.artifact)
+                    if cell.state == "incomplete"
+                    else cell
+                    for unit, cell in side.items()
+                }
+                for side in pair
+            )
+            for pair in rep_cells
+        ]
+        worst = score_encoder_track(
+            evidence=evidence,
+            suite_name=suite_name,
+            units=units,
+            rep_cells=as_fail,  # type: ignore[arg-type]
+            baseline_sources=baseline_sources,
+            treatment_sources=treatment_sources,
+            baseline_encoder=baseline_encoder,
+            treatment_encoder=treatment_encoder,
+            runner=runner,
+            unverified_inputs=[],
+        ).to_json()
+        worst_case = {
+            "label": (
+                "every incomplete cell (no pass, budget not used up) counted as "
+                "a failure; the headline excludes them, which favours the arm "
+                "that has them"
+            ),
+            "incomplete_cells": incomplete,
+            **{
+                key: worst[key]
+                for key in (
+                    "units",
+                    "both_pass",
+                    "fixed",
+                    "broken",
+                    "both_fail",
+                    "baseline_pass_rate",
+                    "treatment_pass_rate",
+                    "difference",
+                    "difference_ci95",
+                    "mcnemar_exact_p",
+                    "unit_sign_test",
+                )
+            },
+        }
+    if not per_unit:
+        if worst_case is not None:
+            raise EncoderTrackError(
+                "The arms share no measured unit to pair; counting the "
+                f"{incomplete} incomplete cell(s) as failures would give "
+                f"difference {worst_case['difference']:+.1%}"
+            )
+        raise EncoderTrackError("The arms share no unit result to pair")
+    # One paired outcome per unit: the majority outcome over its paired reps
+    # (a half is not a majority). Reps can then never narrow the interval:
+    # identical reps give the one-rep outcome exactly.
+    unit_outcomes: Counter[str] = Counter()
+    for a, b, n in per_unit.values():
+        unit_outcomes[_classify(2 * a > n, 2 * b > n)] += 1
+    unit_counts = as_counts(unit_outcomes)
+    interval = (
+        newcombe_paired_interval(unit_counts)
+        if unit_counts.n >= MIN_UNITS_FOR_INTERVAL
+        else None
+    )
+    wins = sum(1 for a, b, n in per_unit.values() if b > a)
+    losses = sum(1 for a, b, n in per_unit.values() if a > b)
+    return EncoderTrackResult(
+        suite_name=suite_name,
+        baseline_sources=baseline_sources,
+        treatment_sources=treatment_sources,
+        baseline_encoder=baseline_encoder,
+        treatment_encoder=treatment_encoder,
+        runner=runner,
+        reps=len(rep_cells),
+        unit_counts=unit_counts,
+        interval=interval,
+        mcnemar_p=mcnemar_exact_p(unit_counts.fixed, unit_counts.broken),
+        unit_wins=wins,
+        unit_losses=losses,
+        unit_ties=len(per_unit) - wins - losses,
+        unit_sign_p=sign_test_p(wins, losses),
+        baseline_mean_pass=sum(a / n for a, _b, n in per_unit.values()) / len(per_unit),
+        treatment_mean_pass=sum(b / n for _a, b, n in per_unit.values())
+        / len(per_unit),
+        cell_counts=as_counts(cells),
+        conditional_counts=as_counts(conditional),
+        no_artifact_cells=dict(no_artifact),
+        unpaired=unpaired,
+        unverified_inputs=unverified_inputs,
+        evidence=evidence,
+        worst_case=worst_case,
         per_unit=[
             {
                 "unit": unit,
@@ -568,17 +719,49 @@ def render_encoder_track_markdown(result: EncoderTrackResult) -> str:
         if ci is not None
         else data["interval_method"]
     )
+    worst = data["worst_case_incomplete_as_fail"]
     lines = [
         f"# EncodeBench encoder-version track: {result.suite_name}",
         "",
+        f"- Evidence: {data['evidence']}"
+        + (
+            " (unsigned local measurement: not verified by signed evidence)"
+            if data["evidence"] == LOCAL_UNSIGNED_EVIDENCE
+            else ""
+        ),
         f"- Runner: {data['runner']['name']}={data['runner']['backend']}:"
         f"{data['runner']['model']}",
-        f"- Units: {data['units']}; reps per arm: {data['reps']}",
+        f"- Units: {data['units']}; reps per arm: {data['reps']}; "
+        f"unpaired (excluded): {len(data['unpaired'])}"
+        + (" (PARTIAL RUN)" if data["unpaired"] else "")
+        + (
+            ""
+            if data["suite_manifest_checked"]
+            else "; units NOT checked against a suite manifest"
+        )
+        + (
+            f"; {worst['incomplete_cells']} incomplete cell(s) excluded: this "
+            "favours the arm that has them (worst case below)"
+            if worst is not None
+            else ""
+        ),
         f"- Estimand: {data['estimand']}. Timeouts and encode errors count as "
         "failures.",
         f"- Baseline: {data['baseline_pass_rate']:.1%}; treatment: "
         f"{data['treatment_pass_rate']:.1%}; difference "
         f"{data['difference']:+.1%} ({interval})",
+        *(
+            [
+                f"- Worst case, incomplete counted as failures: units "
+                f"{worst['units']}; baseline {worst['baseline_pass_rate']:.1%}; "
+                f"treatment {worst['treatment_pass_rate']:.1%}; difference "
+                f"{worst['difference']:+.1%}; fixed {worst['fixed']}, broken "
+                f"{worst['broken']}; sign test p = "
+                f"{worst['unit_sign_test']['p']:.4f}"
+            ]
+            if worst is not None
+            else []
+        ),
         "",
         "| units: both pass | fixed | broken | both fail |",
         "|---:|---:|---:|---:|",
