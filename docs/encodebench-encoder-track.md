@@ -9,8 +9,11 @@ EncodeBench has three tracks on one fact table:
 | `encoder-version` | Is encoder B better than encoder A, same model, same units? | `encodebench_cli encoder-track` (new) |
 
 The encoder track also reads the landing queue's attempt records, so the
-queue and a suite run are reported the same way. Nothing here calls a model
-or the network.
+queue and a suite run are reported the same way. Signed `eval-suite` outputs
+run only where the eval signing broker is attached (the hosted signing
+workflow); a local encoder A/B uses unsigned local A/B attempt records
+instead ([Local A/B input](#local-ab-input-unsigned)). Nothing here calls a
+model or the network.
 
 ## Fact table
 
@@ -254,6 +257,105 @@ call is a note. An outcome not in this table is refused.
 Follow the local A/B process (design file first, three or more reps, paired
 arms started together, an accuracy audit of every pass that only one arm
 has).
+
+## Local A/B input (unsigned)
+
+`eval-suite` needs a signing broker with the `eval_ed25519` capability,
+which only the hosted signing workflow has (see
+[`encodebench.md`](encodebench.md)). A local encoder A/B therefore runs the
+`encode` command per unit, through the installed trusted runtime or a
+verification-only wrapper around a source checkout, and the runner writes
+one **local A/B attempt record** per unit attempt. The fold reads two sets
+of these files with the same statistics, guards and output schema as the
+`eval-suite` path (`score_encoder_track` is shared):
+
+```bash
+python -m axiom_encode.harness.encodebench_cli encoder-track --input local \
+  --baseline a-r1.jsonl a-r2.jsonl a-r3.jsonl \
+  --treatment b-r1.jsonl b-r2.jsonl b-r3.jsonl \
+  --json-out ab.json --markdown-out ab.md
+python -m axiom_encode.harness.encodebench_cli facts \
+  --local-attempts a-r1.jsonl b-r1.jsonl --out facts.jsonl
+```
+
+**Trust.** The records are unsigned local measurements: nothing binds the
+artifact, the validation result or the toolchain to signed evidence. Every
+fold of them carries `evidence: "local-unsigned"`; the Markdown output, the
+fact rows (`evidence` column), the sliced report (`Evidence:` line) and the
+`/ops` row show it. `encoder-track --site-run-out` writes the public-board
+run file; a local-unsigned run is refused there unless
+`--publish-local-unsigned` is given, and is then labelled "local run
+(unsigned local measurement)". The switch is off by default; whether the
+public board shows local runs is an owner decision.
+
+**The record** (`axiom-encode/encodebench-local-attempt/v1`; JSON schema
+`src/axiom_encode/data/encodebench_local_attempt.schema.json`; validator
+`validate_local_attempt`). One JSON object per line; one file is one run
+(`run_id`) of one arm. Every field is required (`null` where allowed) and
+unknown fields are refused.
+
+| Field | Content |
+|---|---|
+| `schema`, `evidence` | the schema id; always `local-unsigned` |
+| `kind` | `attempt` (one encoder invocation) or `note` (no encoder call; `note` gives the reason, `attempt` is null, no later fields) |
+| `suite.name`, `suite.manifest_sha256` | suite name and the digest of the manifest bytes |
+| `arm`, `run_id` | arm label; one id per run (rep) |
+| `unit` | `citation` (canonical corpus citation path), `case_index`, `case_name`, `source_sha256` (source text given to the encoder), `generation_context_sha256` (every other generation input outside the encoder: context files, precedents, options) |
+| `attempt` | attempt ordinal of the unit in the run, 1..`attempt_budget` |
+| `encoder` | `commit` (40 hex), `version`, `worktree_clean` |
+| `runner` | `name`, `backend`, `model`, `cli_version`, `cli_sha256` (both null when not recorded) |
+| `context` | `corpus_release`, `corpus_sha256`, `rules_engine_commit`, `policy_repo_commit`, `mode`, `oracle` (`none` or `policyengine`), `require_complete_source_unit`, `skip_reviewers`, `reasoning_effort`, `attempt_budget`, `case_timeout_seconds` |
+| `exit` | `status` (`ok`, `refused`, `error`, `timeout`, `infra`), `code`, `error`, `infra_kind` |
+| `artifact` | `rulespec_sha256`, `tests_sha256` of the produced files (null when none) |
+| `validation` | null exactly when there is no artifact; otherwise `compile_pass`, `compile_issues`, `ci_pass`, `ci_issues` (each finding `{message, check}`, the check id when recorded; CI issues include the findings the evaluator appends, in producer order), `ungrounded_numeric_count`, `source_numeric_occurrence_count`, `missing_source_numeric_occurrence_count`, `source_statement_report`, `importer_interface_report`, `companion_tests` (`present`, `case_count`), `reviewer` (`status` `pass`/`fail`/`error`/`not_run`/`skipped`, `score`), `oracle` (`status` `pass`/`fail`/`not_measured`, `score`) |
+| `timing` | `started_at`, `wall_seconds` |
+| `tokens` | `input`, `output`, `cache_read` (null when unknown) |
+
+Cross-field rules make a record self-consistent, so no absent or
+contradictory field can read as a pass: `ok` needs compile and CI to pass
+and zero ungrounded numerics; `refused` needs a recorded refusal; `ci_pass`
+true needs no CI and no numeric finding; compile issues are empty exactly
+when compile passed; a reviewer score exists exactly for `pass`/`fail`;
+`skipped` exactly when `context.skip_reviewers`; an oracle failure has a
+score (no comparison is `not_measured`); `oracle` is `not_measured` when the
+context has no oracle; `companion_tests.present` agrees with
+`artifact.tests_sha256`; `error`, `timeout` and `infra` exits describe the
+error, and only `infra` has an `infra_kind`.
+
+**What the fold enforces** (the same rules as the `eval-suite` path):
+
+| Rule | Local input |
+|---|---|
+| one input is one rep; no repeats | one `run_id` and one `arm` per file; a file or run id given twice is refused |
+| same suite and manifest-level context | equal `suite.name` and `suite.manifest_sha256` in every input |
+| same units | equal unit set and unit identity (case, source digest, generation-context digest) in every input; a citation with two identities or a case index with two units is refused |
+| only the encoder differs | one `context` value in every record of both arms; one encoder (commit, version) per arm, clean worktree, different commits across arms |
+| one model, one runner | equal runner sets (name, backend, model); several runners need `--runner` |
+| same CLI binary | one (`cli_version`, `cli_sha256`) per runner across all attempts; an unrecorded Codex or Claude binary is refused unless `--allow-unrecorded-runner-binary` (then listed as unverified) |
+| equal reps | the same number of runs per arm; rep `i` pairs with rep `i` |
+| attempts | numbered 1..n once each per unit and runner in a run (a repeated record is refused); the last attempt is the unit's cell; facts count `encode_invocations` 1 per attempt and keep `model_attempt_index` as an ordinal |
+| failures | an `error` or `timeout` exit is a failure, also without an artifact; the gate is `eval_board.result_gate_pass` on the converted row |
+| infra and notes | an `infra` last attempt is excluded and listed as unpaired (`infra`); a unit with only notes is listed as unpaired (`missing`); notes are not fact rows |
+| stage rules | fact rows use the `eval-suite` row rules (skip options, not-run messages, short circuits, appended findings); a recorded check id places a finding unless a not-run message pattern places it; a recorded companion test file lets the tests stage pass outside the complete-source-unit lane |
+
+The statistics, the output schema and the per-unit table are those of the
+`eval-suite` path; the tests run the comparability guards over both inputs.
+
+**What the local runner must write.** One record per unit attempt, and one
+`note` record for every suite unit it did not run, so that every input lists
+the full unit set. The runner computes `source_sha256` and
+`generation_context_sha256` before the encode, reads the validation fields
+from the encode result (`EvalResult` metrics: `compile_pass`,
+`compile_issues`, `ci_pass`, `ci_issues`, the numeric counts, the reports,
+`generalist_review_pass`/`score`, `policyengine_pass`/`score`), records the
+CLI binary digest and version of the runner it invoked, and writes the
+artifact digests of the files the encode produced. A reviewer that did not
+run is `not_run` (or `skipped` with `--skip-reviewers`), never a pass; the
+`encode` command's placeholder review after a compile or CI refusal (a pass
+with no score) is `not_run`. The console summary of `encode` does not carry
+the issue lists, so the runner reads them from the result (for example the
+`--emit-final-rejected-candidate` issues file or the in-process result), not
+from the printed lines.
 
 ## Truth sources
 

@@ -214,6 +214,26 @@ def render_stage_table(
     return lines
 
 
+#: Evidence level of rows that carry no ``evidence`` column, by input.
+INPUT_EVIDENCE = {
+    "eval-suite": "signed-eval-suite",
+    "queue": "queue records (unsigned)",
+}
+
+
+def evidence_levels(rows: Sequence[Row]) -> list[str]:
+    """The distinct evidence levels of the rows (shown on every report)."""
+    return sorted(
+        {
+            str(
+                r.get("evidence")
+                or INPUT_EVIDENCE.get(str(r.get("input")), r.get("input"))
+            )
+            for r in rows
+        }
+    )
+
+
 def ops_summary_row(
     rows: Sequence[Row],
     *,
@@ -261,6 +281,7 @@ def ops_summary_row(
     return {
         "schema": "axiom-encode/encodebench-ops-row/v1",
         "suite": suite,
+        "evidence": evidence_levels(rows),
         "arm": arm,
         "rows": len(rows),
         "units": len({r.get("unit") for r in rows}),
