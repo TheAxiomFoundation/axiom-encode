@@ -34,6 +34,12 @@ release objects' signatures, and from them:
    every amendment document resolves identically; and no row of an unchanged
    closed-pair artifact names a scope that B adds (a dormant row).
 
+Only a verdict ``carried`` with ``resolution_checked: true`` is a carry proof
+(the guard accepts nothing else). Without both corpora the classifier checks
+rules 1 to 3 only: it does not compare the unit object, the derived probe
+paths or the execution adapters' fixed rows, so a ``carried`` with
+``resolution_checked: false`` is a triage result, not a proof.
+
 Rule 4 is mandatory when B adds a scope to any closed pair: an added scope can
 shadow a citation, re-split a section, add an amendment, activate a dormant
 row or add a descendant to a composed container, all without changing an
@@ -315,6 +321,45 @@ def _plain(value: object, depth: int = 0) -> object:
             **{key: _plain(item, depth + 1) for key, item in vars(value).items()},
         }
     return repr(value)
+
+
+# The release identity of a resolved unit, by key: the only values allowed to
+# differ between two releases whose unit resolves identically.
+_UNIT_IDENTITY_KEYS = {
+    ("resolved_source",): (
+        "release_name",
+        "release_content_sha256",
+        "release_selector_sha256",
+    ),
+    ("resolved_source", "selected_record"): (
+        "release_name",
+        "release_content_sha256",
+        "release_selector_sha256",
+    ),
+    ("source_attestation",): RELEASE_IDENTITY_FIELDS,
+}
+
+
+def unit_object_digest(resolved: Any) -> str:
+    """Digest of the whole resolved unit with only its release identity masked.
+
+    The nine identity fields are masked by key; any other value, including a
+    body or metadata string that happens to contain a release name or digest,
+    is kept, so a change there changes the digest.
+    """
+
+    plain = _plain(resolved)
+    if isinstance(plain, dict):
+        for path, keys in _UNIT_IDENTITY_KEYS.items():
+            node: object = plain
+            for step in path:
+                node = node.get(step) if isinstance(node, dict) else None
+            if isinstance(node, dict):
+                for key in keys:
+                    if key in node:
+                        node[key] = "<release identity>"
+    text = json.dumps(plain, sort_keys=True, default=repr)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def adapter_fixed_paths() -> tuple[str, ...]:
@@ -1246,7 +1291,7 @@ def _view_of(local: Any) -> CorpusView:
                 sorted({document.citation_path for document in documents})
             ),
             repealed=_repealed(requested),
-            unit_digest=_unit_digest(resolved),
+            unit_digest=unit_object_digest(resolved),
         )
 
     def citation(citation_path: str) -> ResolvedCitationEvidence:
@@ -1272,18 +1317,6 @@ def _view_of(local: Any) -> CorpusView:
             text_sha256=hashlib.sha256(source.body.encode("utf-8")).hexdigest(),
             repealed=_repealed(citation_path),
         )
-
-    def _unit_digest(resolved: Any) -> str:
-        text = json.dumps(_plain(resolved), sort_keys=True, default=repr)
-        for value, mask in (
-            (str(local.provisions_root), "<provisions-root>"),
-            (str(local.root), "<corpus-root>"),
-            (local.selector_sha256, "<selector>"),
-            (local.content_sha256, "<content>"),
-            (local.name, "<release>"),
-        ):
-            text = text.replace(value, mask)
-        return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
     def _repealed(citation_path: str) -> bool:
         # The validator's status read (_requested_corpus_row_is_repealed).

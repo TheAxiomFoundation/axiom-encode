@@ -19,9 +19,17 @@ What this proves, exactly:
   Which tiers ran is recorded (compile, CI, the execution adapters'
   ``eligible_adapters``, ``collect_referral_context``); a tier that did not
   run is reported as not exercised for that module, never as covered.
-* Not covered: reviewers, oracles (off in signing validation of these
-  modules' lanes is not assumed: oracles are outside this proof), and any
-  tier a module does not reach.
+* Not covered: reviewers, oracles (outside this proof), and any tier a
+  module does not reach. Coverage is proved per tier reached: a reader that
+  only a tier no fixture or sampled manifest reaches is not exercised.
+* Limit of the bucket check: it is per (jurisdiction, document class) pair.
+  A future unlisted reader that reads provisions of a pair an attributed
+  read already opened is not distinguished from that read.
+* The proof depends on running with the real engine: in CI, the
+  real-engine job (which runs these tests with ``AXIOM_REQUIRE_REAL_ENGINE=1``)
+  must stay a required check; locally, ``AXIOM_RULES_ENGINE_REF`` must be set
+  so the fixture binds the pinned engine (without the engine these tests
+  skip, which proves nothing).
 
 Each recorded path must be a reference of the classifier (cited paths, import
 lookups and the import closure, unit, components, amendment documents) or a
@@ -1034,3 +1042,37 @@ def test_recorder_reports_buckets_and_reads_outside_the_closure(tmp_path):
     problems = check_record(record, {UNIT}, ("us", "statute"))
     assert any("us/guidance opened by an unrecorded reader" in p for p in problems)
     assert any("read not in the closure: us/regulation/7/273/9" in p for p in problems)
+
+
+def test_unit_digest_masks_the_release_identity_by_key_only():
+    from types import SimpleNamespace
+
+    from axiom_encode.corpus_attestation_carry import unit_object_digest
+
+    def unit(name, body):
+        identity = {
+            "release_name": name,
+            "release_content_sha256": name + "-content",
+            "release_selector_sha256": name + "-selector",
+        }
+        return SimpleNamespace(
+            body=body,
+            resolved_source=SimpleNamespace(
+                **identity, selected_record=SimpleNamespace(**identity)
+            ),
+            source_attestation={
+                "corpus_release": name,
+                "corpus_release_content_sha256": name + "-content",
+                "corpus_release_selector_sha256": name + "-selector",
+            },
+        )
+
+    # Only the identity differs: the same digest.
+    assert unit_object_digest(unit("rel-a", "text")) == unit_object_digest(
+        unit("rel-b", "text")
+    )
+    # A body that names the release differs between A and B: another digest,
+    # so the unit is not carried (substring masking would have hidden it).
+    assert unit_object_digest(unit("rel-a", "see rel-a")) != unit_object_digest(
+        unit("rel-b", "see rel-b")
+    )
