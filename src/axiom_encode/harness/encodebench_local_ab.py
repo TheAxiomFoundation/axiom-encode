@@ -300,8 +300,15 @@ def validate_local_attempt(record: Any) -> None:
     _str(record["run_id"], "run_id")
     unit = _obj(record["unit"], _UNIT, "unit")
     _str(unit["citation"], "unit.citation")
-    if any(ch.isspace() for ch in unit["citation"]):
-        raise _fail("unit.citation", "a canonical citation path has no whitespace")
+    if "  " in unit["citation"] or any(
+        ch.isspace() and ch != " " for ch in unit["citation"]
+    ):
+        # A canonical citation may hold single ASCII spaces (for example
+        # "7 AAC 45.400"); it must equal the manifest's citation byte for byte.
+        raise _fail(
+            "unit.citation",
+            "a canonical citation path holds only single ASCII spaces",
+        )
     _int(unit["case_index"], "unit.case_index", minimum=1)
     _str(unit["case_name"], "unit.case_name")
     _hex(unit["source_sha256"], _HEX64, "unit.source_sha256")

@@ -303,7 +303,7 @@ accepts.
 | `kind` | `attempt` (one encoder invocation) or `note` (no encoder call; `note` gives the reason, `attempt` is null, no later fields) |
 | `suite.name`, `suite.manifest_sha256` | suite name and the digest of the manifest bytes |
 | `arm`, `run_id` | arm label; one id per run (rep) |
-| `unit` | `citation` (canonical corpus citation path, no whitespace), `case_index` (1-based manifest position), `case_name`, `source_sha256` (source text given to the encoder), `generation_context_sha256` (every other generation input outside the encoder: context files, precedents, options) |
+| `unit` | `citation` (canonical corpus citation path, byte for byte as in the suite manifest; single internal ASCII spaces allowed, as in `7 AAC 45.400`; no leading, trailing or repeated spaces), `case_index` (1-based manifest position), `case_name`, `source_sha256` (source text given to the encoder), `generation_context_sha256` (every other generation input outside the encoder: context files, precedents, options) |
 | `attempt` | ordinal of the measured attempt, 1..`attempt_budget`; an `infra` attempt uses no budget and carries the ordinal of the measured attempt it was trying to make. The file's line order is the invocation order |
 | `encoder` | `commit` (40 hex), `version`, `worktree_clean` |
 | `runner` | `name`, `backend`, `model`, `cli_version`, `cli_sha256` (both null when not recorded) |
@@ -456,3 +456,19 @@ mostly fixes and rarely breaks (2% broken). For formula-branch-unwitnessed
 falling from 76% to 45% the figures are 0.91 and 0.99 or more. These are
 powers to detect the fall, not to show that the new rate is under the
 target: at 60 units a 95% interval on a 30% rate is about 20% to 42%.
+
+**Known properties of US suite v0** (recorded, not changed; inputs for the
+v1 suite design):
+
+- The suite leans to high furniture risk. Of the 120 sampled units, 73 come
+  from the `r1plus` furniture-risk strata and 47 from `r0` (selection
+  header). Over all 149 units the furniture-risk index gives 77 `r1plus`,
+  50 `r0` and 22 without a score (mostly truth units).
+- Its base gate-pass rate in cold mode is therefore low. In the first 20
+  real attempts (smoke run, 2026-12-06) no unit passed, and 13 failed
+  first at `values` (numeric recall).
+- So the gate-pass headline has little power on this suite. The
+  stage-level comparisons (stage fail rates, first failed stage) and the
+  stratum comparisons carry the information; read them first.
+- For v1: balance the furniture-risk strata, or report the gate-pass
+  headline per stratum, so that the headline can move.

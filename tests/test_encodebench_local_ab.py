@@ -1160,7 +1160,8 @@ def test_review_p2_schema_states_the_validator_is_the_authority():
 
 
 @pytest.mark.parametrize(
-    "citation", [" ", " uk/statute/x", "uk/statute/x ", "uk/statute/x y"]
+    "citation",
+    [" ", " uk/statute/x", "uk/statute/x ", "uk/statute/x  y", "uk/statute/x\ty"],
 )
 def test_review_p3_whitespace_citations_are_refused(citation):
     record = _record(1)
@@ -1368,3 +1369,33 @@ def test_review2_p3_invisible_or_unnormalized_citations_are_refused(citation):
     run_id["run_id"] = "run​-a1"
     with pytest.raises(LocalAttemptError, match="run_id"):
         validate_local_attempt(run_id)
+
+
+def test_review3_every_us_v0_citation_is_recordable_and_matchable(tmp_path):
+    from axiom_encode.harness.evals import load_eval_suite_manifest
+
+    manifest = Path(__file__).resolve().parents[1] / "benchmarks/encodebench_us_v0.yaml"
+    cases = load_eval_suite_manifest(manifest).cases
+    assert any(" " in (c.corpus_citation_path or "") for c in cases)
+    positions = list(range(1, len(cases) + 1))
+    base = _manifest_records(tmp_path, manifest, positions, "A", COMMIT_A, "a")
+    treat = _manifest_records(tmp_path, manifest, positions, "B", COMMIT_B, "b")
+    data = fold_local_encoder_track([base], [treat], suite_manifest=manifest).to_json()
+    assert data["units"] == len(cases) == 149
+    assert data["unpaired"] == [] and data["suite_manifest_checked"] is True
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Nonnegative amount reduction missing floor: `sapn_benefit` subtracts an "
+        "income/contribution-style reduction from a maximum amount but does not "
+        "floor the result at zero.",
+        "Nonnegative amount income base missing floor: `n` uses an income, "
+        "earnings, or wages base inside `min(...)` without flooring that base.",
+    ],
+)
+def test_review3_zero_floor_findings_are_located_in_structure(message):
+    from axiom_encode.harness.encodebench_stages import stage_for_message
+
+    assert stage_for_message(message) == "structure"

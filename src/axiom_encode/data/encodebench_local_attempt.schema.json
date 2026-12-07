@@ -37,8 +37,8 @@
       "properties": {
         "citation": {
           "type": "string",
-          "pattern": "^\\S+$",
-          "description": "canonical corpus citation path"
+          "pattern": "^\\S+( \\S+)*$",
+          "description": "canonical corpus citation path, byte for byte as in the suite manifest; single internal ASCII spaces allowed"
         },
         "case_index": {
           "type": "integer",
