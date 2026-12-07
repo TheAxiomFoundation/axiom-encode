@@ -859,7 +859,11 @@ jobs:
           test -n "$PROGRAM_ENGINE_REF"
           gh repo clone TheAxiomFoundation/axiom-rules-engine axiom-program-rules-engine \
             -- --no-checkout
-          test "$(git -C axiom-program-rules-engine remote get-url origin)" = \
+          # Each git output is assigned before it is compared: an assignment
+          # keeps git's exit status under set -e, a substitution inside
+          # `test` does not.
+          origin_url="$(git -C axiom-program-rules-engine remote get-url origin)"
+          test "$origin_url" = \
             "https://github.com/TheAxiomFoundation/axiom-rules-engine.git"
           # The published programs are compiled by the release/v0.1 line,
           # which is not on main. Only these two engine branches may hold it.
@@ -868,14 +872,37 @@ jobs:
             "+refs/heads/release/v0.1:refs/remotes/origin/release/v0.1"
           # The pin is an ancestor of one of them BEFORE anything is checked
           # out: a commit outside both lines never reaches the work tree.
-          # Under set -e the list fails the step when neither branch holds it.
-          git -C axiom-program-rules-engine merge-base --is-ancestor \
-              "$PROGRAM_ENGINE_REF" refs/remotes/origin/main \
-            || git -C axiom-program-rules-engine merge-base --is-ancestor \
-              "$PROGRAM_ENGINE_REF" refs/remotes/origin/release/v0.1
+          # merge-base --is-ancestor exits 0 (ancestor) or 1 (not an
+          # ancestor); any other status is a git error and fails the step,
+          # even when the other branch would hold the pin.
+          pin_on_branch() {
+            local status=0
+            git -C axiom-program-rules-engine merge-base --is-ancestor \
+              "$PROGRAM_ENGINE_REF" "$1" || status=$?
+            case "$status" in
+              0) return 0 ;;
+              1) return 1 ;;
+              *)
+                echo "git merge-base --is-ancestor failed for $1 with status $status" >&2
+                python axiom-encode/scripts/infra_issue.py record infra:checkout-rulespec-pinned-program-engine "git merge-base --is-ancestor failed for $1 with status $status" || true
+                exit 1
+                ;;
+            esac
+          }
+          if pin_on_branch refs/remotes/origin/main; then
+            :
+          elif pin_on_branch refs/remotes/origin/release/v0.1; then
+            :
+          else
+            echo "program engine pin $PROGRAM_ENGINE_REF is on neither main nor release/v0.1" >&2
+            python axiom-encode/scripts/infra_issue.py record infra:checkout-rulespec-pinned-program-engine "program engine pin $PROGRAM_ENGINE_REF is on neither main nor release/v0.1" || true
+            exit 1
+          fi
           git -C axiom-program-rules-engine checkout --detach "$PROGRAM_ENGINE_REF"
-          test "$(git -C axiom-program-rules-engine rev-parse HEAD)" = "$PROGRAM_ENGINE_REF"
-          test -z "$(git -C axiom-program-rules-engine status --porcelain)"
+          head="$(git -C axiom-program-rules-engine rev-parse HEAD)"
+          test "$head" = "$PROGRAM_ENGINE_REF"
+          tree_status="$(git -C axiom-program-rules-engine status --porcelain)"
+          test -z "$tree_status"
           echo "ref=$PROGRAM_ENGINE_REF" >> "$GITHUB_OUTPUT"
 
       - name: Set up Go 1.26.1

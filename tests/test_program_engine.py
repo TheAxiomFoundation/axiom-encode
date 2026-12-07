@@ -543,12 +543,14 @@ def test_reader_refuses_a_fifo_attestation_without_blocking(provisioned):
     assert "not a regular file" in str(outcome)
 
 
-def test_no_consumer_reopens_the_attestation_by_path():
-    """Every consumer reads the attestation through the one bounded reader.
+def test_no_package_consumer_reopens_the_attestation_by_path():
+    """Every package consumer reads the attestation through the bounded reader.
 
-    ``runtime_attestation`` is the only module that opens the file; the
-    consumers that need a sibling member take the parsed document from the
-    same read instead of opening ``runtime["path"]`` again.
+    ``runtime_attestation`` is the only package module that opens the file;
+    the consumers that need a sibling member take the parsed document from the
+    same read instead of opening ``runtime["path"]`` again. This scans the
+    package only: the readers outside it (``scripts/`` and workflow ``cp``
+    steps) are listed in ``docs/trusted-signing-supervisor.md``.
     """
     src = Path(program_engine.__file__).resolve().parent
     cli_text = (src / "cli.py").read_text()
@@ -845,8 +847,8 @@ case "$*" in
     exit "${MAIN_ANCESTOR:-1}" ;;
   *"merge-base --is-ancestor"*"refs/remotes/origin/release/v0.1"*)
     exit "${RELEASE_ANCESTOR:-1}" ;;
-  *"rev-parse HEAD"*) echo "$PROGRAM_ENGINE_REF" ;;
-  *"status --porcelain"*) ;;
+  *"rev-parse HEAD"*) echo "$PROGRAM_ENGINE_REF"; exit "${HEAD_STATUS:-0}" ;;
+  *"status --porcelain"*) exit "${PORCELAIN_STATUS:-0}" ;;
 esac
 exit 0
 """
@@ -900,21 +902,58 @@ def test_the_ancestor_check_precedes_the_detached_checkout(tmp_path, ancestors):
     assert "--no-checkout" in calls[0]
 
 
+@pytest.mark.parametrize(
+    "ancestors",
+    [
+        # A git error on main fails even when release/v0.1 holds the pin.
+        {"MAIN_ANCESTOR": "128", "RELEASE_ANCESTOR": "0"},
+        {"MAIN_ANCESTOR": "128"},
+        {"MAIN_ANCESTOR": "1", "RELEASE_ANCESTOR": "128"},
+        {"MAIN_ANCESTOR": "2", "RELEASE_ANCESTOR": "0"},
+        {"MAIN_ANCESTOR": "1", "RELEASE_ANCESTOR": "129"},
+    ],
+)
+def test_a_git_error_in_the_ancestor_check_fails_closed(tmp_path, ancestors):
+    """Only status 1 means "not an ancestor"; any other failure stops the step."""
+    result, outputs, calls = _checkout(tmp_path, **ancestors)
+    assert result.returncode != 0
+    assert "ref" not in outputs
+    assert not any("checkout --detach" in call for call in calls)
+    assert not any("rev-parse HEAD" in call for call in calls)
+    assert "failed for refs/remotes/origin/" in result.stderr
+
+
+@pytest.mark.parametrize("failing", ["HEAD_STATUS", "PORCELAIN_STATUS"])
+def test_a_git_error_after_the_checkout_fails_closed(tmp_path, failing):
+    """A failing `rev-parse` or `status` is not read as a match or a clean tree."""
+    result, outputs, _calls = _checkout(tmp_path, MAIN_ANCESTOR="0", **{failing: "128"})
+    assert result.returncode != 0
+    assert "ref" not in outputs
+
+
 def test_program_engine_checkout_is_pinned_and_branch_bounded():
     script = _steps()[CHECKOUT]["run"]
     assert '"+refs/heads/main:refs/remotes/origin/main"' in script
     assert '"+refs/heads/release/v0.1:refs/remotes/origin/release/v0.1"' in script
-    assert script.count("merge-base --is-ancestor") == 2
-    assert "|| git -C axiom-program-rules-engine merge-base --is-ancestor" in script
+    assert (
+        script.count("git -C axiom-program-rules-engine merge-base --is-ancestor") == 1
+    )
+    assert "if pin_on_branch refs/remotes/origin/main; then" in script
+    assert "elif pin_on_branch refs/remotes/origin/release/v0.1; then" in script
+    # Status 1 alone means "not an ancestor"; every other status exits.
+    lines = [line.strip() for line in script.splitlines()]
+    assert "0) return 0 ;;" in lines
+    assert "1) return 1 ;;" in lines
+    assert "*)" in lines
     assert script.lstrip().startswith("set -euo pipefail")
     assert script.count("checkout --detach") == 1
     assert script.rindex("merge-base --is-ancestor") < script.index("checkout --detach")
     assert script.index("fetch --no-tags") < script.index("merge-base --is-ancestor")
     assert script.index("remote get-url origin") < script.index("checkout --detach")
-    assert (
-        'test "$(git -C axiom-program-rules-engine rev-parse HEAD)" = '
-        '"$PROGRAM_ENGINE_REF"' in script
-    )
+    # No git call sits inside `test "$(...)"`, where its status is lost.
+    assert 'test "$(' not in script
+    assert 'head="$(git -C axiom-program-rules-engine rev-parse HEAD)"' in script
+    assert 'test "$head" = "$PROGRAM_ENGINE_REF"' in script
     parse = _steps()[PARSE]["run"]
     assert "axiom_artifact_rules_engine_ref" in parse
     bind = _steps()[BIND]["run"]

@@ -657,9 +657,25 @@ new member.
 `axiom_encode.program_engine` reads the member back. It reads the attestation
 once, through `axiom_encode.runtime_attestation`, the single bounded reader of
 that file (one non-blocking, no-follow descriptor of a regular file, at most
-1 MiB, identity validated and document parsed from that one read). Every
-consumer of the attestation uses that reader; none reopens the file. It
-requires the trusted runtime, the commit equal to the RuleSpec pin, the fixed path inside the
+1 MiB, identity validated and document parsed from that one read).
+
+In the package, the three readers of the attestation use that reader and do
+not reopen the file: the encoder identity
+(`cli._load_trusted_runtime_attestation`), the reviewed-PR admission in
+`promote-reviewed-candidate` (`cli._load_trusted_runtime_attestation_document`),
+and `program_engine.trusted_program_rules_engine`. A test fails if another
+package module names the file. Readers outside the package do not use it:
+
+- `scripts/prepare_reviewed_pr_promotion.py verify-publication` (workflow
+  step "Recheck live reviewed PR authorization before publication") parses
+  the file with an unbounded `json.loads(Path.read_text())`;
+- the step "Finalize signed re-encode artifact checksums" copies it with `cp`
+  into the run artifact;
+- `issue233-canada-source-diagnostic.yml` copies it with `cp` into its
+  report, and `provision-selftest.yml` reads the file it provisioned to
+  check it.
+
+`trusted_program_rules_engine` requires the trusted runtime, the commit equal to the RuleSpec pin, the fixed path inside the
 runtime prefix, and the recorded digest of the bytes there now. It rechecks
 the supervisor's rules on the engine and its directory (owner, no group or
 other write, no setuid, setgid or sticky bit, no symlink). It returns the
@@ -679,6 +695,10 @@ check and the exec. No module of the package calls it yet.
 2. "Checkout RuleSpec-pinned program engine" clones without a checkout,
    checks the origin, fetches engine `main` and `release/v0.1`, and requires
    the pin to be an ancestor of one of them before `git checkout --detach`.
+   Only status 1 of `git merge-base --is-ancestor` means "not an ancestor";
+   any other non-zero status is a git error and fails the step, also when
+   the other branch holds the pin. Each git output is assigned to a variable
+   before it is compared, so a failing `git` call fails the step.
 3. "Build and bind the program engine to its RuleSpec pin" runs `engine-bind`.
 4. "Provision protected signing supervisor" passes the two provisioner
    options only when `enabled` is `true`.
