@@ -107,6 +107,9 @@ from axiom_encode.printed_source_rows import (
     PrintedRowStructure,
     recognize_printed_rows,
 )
+from axiom_encode.rulespec_citation_paths import (
+    _source_identifier_to_relative_rulespec_path,
+)
 from axiom_encode.statute import (
     CitationParts,
     normalize_rulespec_path_segment,
@@ -10848,9 +10851,18 @@ def _deferral_anchor_bases(corpus_citation_path: str) -> tuple[str, ...]:
     deferrals at that module root, so completeness accepts it too; otherwise
     one deferral can satisfy at most one of the two coverage gates. The last
     entry is the root retry advice should name.
+
+    A manual or form unit is the same case: its corpus-shaped root
+    (`<jurisdiction>:manuals/...`, `.../forms/...`) is no RuleSpec module
+    root, the deferred-output target check refuses any output under it, and
+    the generation prompt names the module's own target instead
+    (`_manual_or_form_module_target`). That one target is accepted too.
     """
 
     base = _rulespec_target_base(corpus_citation_path)
+    module_target = _manual_or_form_module_target(corpus_citation_path)
+    if module_target is not None:
+        return tuple(dict.fromkeys((base, module_target)))
     jurisdiction, _, remainder = base.partition(":")
     root, _, tail = remainder.partition("/")
     title, _, rest = tail.partition("/")
@@ -10861,6 +10873,121 @@ def _deferral_anchor_bases(corpus_citation_path: str) -> tuple[str, ...]:
         segments = [*segments[:-1], *(part for part in segments[-1].split(".") if part)]
     module_root = "/".join([f"us:regulations/{title}-cfr", *segments])
     return tuple(dict.fromkeys((base, module_root)))
+
+
+def _manual_or_form_module_target(corpus_citation_path: str) -> str | None:
+    """Return the module's own RuleSpec target of a manual or form unit.
+
+    Manual and form units are encoded under `policies/`
+    (`us/manual/ssa/poms/si/01320.430/block-19` lives at
+    `us:policies/ssa/poms/si/01320.430/block-19`). This is the exact module
+    path of the unit, never a wider `policies/` prefix. ``None`` for every
+    other document class and for a path that has no module path.
+    """
+
+    parts = [part for part in corpus_citation_path.strip("/").split("/") if part]
+    if len(parts) < 3 or parts[1] not in {"manual", "form"}:
+        return None
+    try:
+        relative = _source_identifier_to_relative_rulespec_path(corpus_citation_path)
+    except ValueError:
+        return None
+    return f"{parts[0]}:{relative.with_suffix('').as_posix()}"
+
+
+# A numbered reference to another manual section, as manuals print it: an
+# upper-case series label of two to six letters, at most one more upper-case
+# token, and a number with at least one `.` or `-` separator
+# (`SI 02006.001`, `OAR 461-140-0296`, `PM 22-03-02`, `MSOM ICFT16 003.001`).
+# A title without a number (`mileage standard`) is not a reference.
+_MANUAL_REFERENCE = re.compile(
+    r"(?<![A-Za-z0-9])[A-Z]{2,6}(?: [A-Z][A-Z0-9]{1,9})? "
+    r"\d[0-9A-Za-z]*(?:[.-]\d[0-9A-Za-z]*)+(?![0-9A-Za-z])(?![.-]\d)"
+)
+_MANUAL_REFERENCE_YEAR_SPAN = re.compile(r"(?:19|20)\d\d-(?:(?:19|20)\d\d|\d\d)")
+# The whole reason, nothing before or after it: the missing-dependency wording
+# of the required shape, around one or more references. No sentence end inside.
+_MANUAL_REFERENCE_REASON = re.compile(
+    r"Cannot be computed until (?P<dependency>[^\n]{1,200}?) (?:is|are) encoded\."
+)
+
+
+def _manual_references(text: str) -> tuple[str, ...]:
+    """Return the numbered manual references in ``text``, in reading order."""
+
+    return tuple(
+        match.group(0)
+        for match in _MANUAL_REFERENCE.finditer(text)
+        if not _MANUAL_REFERENCE_YEAR_SPAN.fullmatch(match.group(0).rsplit(" ", 1)[1])
+    )
+
+
+def _reason_names_source_printed_manual_reference(
+    reason: str,
+    source_scope_text: str,
+    *,
+    corpus_citation_path: str,
+) -> bool:
+    """Bind a manual or form deferral to a reference its own text prints.
+
+    Closed and positive, for manual and form units only:
+    1. the whole reason is `Cannot be computed until <dependency> is encoded.`;
+    2. the dependency holds at least one numbered reference
+       (`_MANUAL_REFERENCE`), and none is the unit's own section;
+    3. every reference of the reason occurs verbatim in the deferred scope
+       text (white space folded);
+    4. the sentences of the scope that hold no such reference state no
+       explicit computation. One reference on a page does not defer another
+       computation of that page.
+
+    Anything else stays refused: a reason that says what the text does not
+    state, a title without a number, a reference the text does not print.
+    """
+
+    if _manual_or_form_module_target(corpus_citation_path) is None:
+        return False
+    folded_reason = " ".join(reason.split())
+    shape = _MANUAL_REFERENCE_REASON.fullmatch(folded_reason)
+    if shape is None:
+        return False
+    dependency = shape.group("dependency")
+    # A sentence end inside the dependency is free text around the reference.
+    masked_dependency = _MANUAL_REFERENCE.sub(" ", dependency)
+    if re.search(r"[.!?;:]", masked_dependency):
+        return False
+    references = _manual_references(dependency)
+    if not references:
+        return False
+    unit_segments = {
+        part.lower() for part in corpus_citation_path.strip("/").split("/") if part
+    }
+    if any(
+        token.lower() in unit_segments
+        for reference in references
+        for token in reference.split(" ")
+        if any(character.isdigit() for character in token)
+    ):
+        return False
+    scope = " ".join(source_scope_text.split())
+    printed = set(_manual_references(scope))
+    if not all(reference in printed for reference in references):
+        return False
+
+    # Sentences of the scope; a period inside a reference does not end one.
+    masked = list(scope)
+    for match in _MANUAL_REFERENCE.finditer(scope):
+        for position in range(match.start(), match.end()):
+            if masked[position] == ".":
+                masked[position] = " "
+    masked_scope = "".join(masked)
+    remainder: list[str] = []
+    for sentence in re.finditer(r"[^.!?;•]+(?:[.!?;•]+|$)", masked_scope):
+        text = scope[sentence.start() : sentence.end()]
+        if not any(reference in text for reference in references):
+            remainder.append(text)
+    return not source_states_explicit_computation(
+        " ".join(remainder), corpus_citation_path=corpus_citation_path
+    )
 
 
 IMPRECISE_DEFERRAL_PENDING_BRANCHES = re.compile(
@@ -11094,6 +11221,10 @@ def _deferred_coverage(
                         found=output_path,
                     )
                 )
+            # Any other output is left unread, as before. Completeness does
+            # not know the module's file target: a module can have a file name
+            # that differs from the citation leaf (also in a manual unit), so
+            # an output outside the anchors is not proof of a wrong root.
             continue
         reason = str(record.get("reason") or "").strip()
         blocked_by = record.get("blocked_by")
@@ -11176,6 +11307,11 @@ def _deferred_coverage(
                     reason,
                     candidate_scope_text,
                     path=candidate_path,
+                    corpus_citation_path=corpus_citation_path,
+                )
+                or _reason_names_source_printed_manual_reference(
+                    reason,
+                    candidate_scope_text,
                     corpus_citation_path=corpus_citation_path,
                 )
             )

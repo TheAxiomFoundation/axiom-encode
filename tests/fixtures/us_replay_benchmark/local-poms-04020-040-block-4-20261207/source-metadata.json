@@ -1,0 +1,33 @@
+{
+  "source_attestation": {
+    "component_rows": [],
+    "corpus_release": "us-rulespec-2026-10-29-ecfr-section-text",
+    "corpus_release_content_sha256": "063457c68fec0dbcc2c35cd58c633e7a48e130b119926c70492f831f2ab2aacf",
+    "corpus_release_selector_sha256": "444c008bdf2afeb149d9f392f0ad64d86f460f2ba69aebc8861f37d87bd48bcb",
+    "corpus_source": "local",
+    "expression_date": "2022-03-29",
+    "generation_input_sha256": "ba9a6afffef61cbfb9e696b696f1dac09fa3661f206d72e976bb25fe08c23779",
+    "provision_file": "data/corpus/provisions/us/manual/2026-09-13-ssi-poms-si-remainder.jsonl",
+    "provision_file_sha256": "4e9a56bc1dc294c8f7076104ed991ba9045249dfc62c551cb685dee000714472",
+    "requested_corpus_citation_path": "us/manual/ssa/poms/si/04020.040/block-4",
+    "resolved_corpus_citation_path": "us/manual/ssa/poms/si/04020.040/block-4",
+    "resolved_text_sha256": "ba9a6afffef61cbfb9e696b696f1dac09fa3661f206d72e976bb25fe08c23779",
+    "row": {
+      "body_sha256": "ba9a6afffef61cbfb9e696b696f1dac09fa3661f206d72e976bb25fe08c23779",
+      "citation_path": "us/manual/ssa/poms/si/04020.040/block-4",
+      "document_class": "manual",
+      "expression_date": "2022-03-29",
+      "jurisdiction": "us",
+      "line_number": 6472,
+      "provision_file": "data/corpus/provisions/us/manual/2026-09-13-ssi-poms-si-remainder.jsonl",
+      "provision_file_sha256": "4e9a56bc1dc294c8f7076104ed991ba9045249dfc62c551cb685dee000714472",
+      "record_id": "efd3be8f-715b-5575-89f4-db0d2cabb5e9",
+      "source_as_of": "2026-09-13",
+      "source_path": "sources/us/manual/2026-09-13-ssi-poms-si-remainder/official-documents/ssa-poms-si-04020-040.html",
+      "version": "2026-09-13-ssi-poms-si-remainder"
+    },
+    "rulespec_root": "<local-run-root>/rulespec-us/us",
+    "source_as_of": "2026-09-13",
+    "source_sha256": "ba9a6afffef61cbfb9e696b696f1dac09fa3661f206d72e976bb25fe08c23779"
+  }
+}

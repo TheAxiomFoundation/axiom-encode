@@ -1,0 +1,36 @@
+{
+  "schema": "axiom-encode/us-replay-fixture/v1",
+  "origin": "local-diagnostic",
+  "run_id": "local-poms-04020-040-block-4-20261207",
+  "citation": "us/manual/ssa/poms/si/04020.040/block-4",
+  "module_path": "us/policies/ssa/poms/si/04020.040/block-4.yaml",
+  "policy_prefix": "us",
+  "split": "visible",
+  "recorded_verdict": "rejected",
+  "encoder_commit": "a946c71ffc1aef4e548c7b47fa34623c3627cbaf",
+  "encoder_tree": "bb5d2694a06bf5a81448349715a8f6b32394c451",
+  "encoder_version": "0.2.2418",
+  "local_run_id": "run-2026-12-07-A2-r1",
+  "runner": "codex-gpt-6.1-sol",
+  "replay_commit": "ca1fb26e12bb8032c9e54ba2cbdf1504dd5044dc",
+  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures tests/fixtures/us_replay_benchmark --out /tmp/replay.json",
+  "note": "Unsigned local EncodeBench attempt (one model call, no retry). The attempt wrote no companion test file (the module has no rule); candidate.test.yaml is an empty list. issues.json holds the offline replay at replay_commit, before the module target became a deferral anchor for manual units.",
+  "context_imports": {},
+  "context_origins": {},
+  "provider_git_blob_sha1": {},
+  "recorded_rules": [
+    "complete-source-unit:formula-output"
+  ],
+  "files": {
+    "candidate.yaml": "a2cfd5a95f26d769e57b1246b4cb1bb7e49afa57ae287de92d850dcf2516b5cd",
+    "candidate.test.yaml": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+    "source.txt": "ba9a6afffef61cbfb9e696b696f1dac09fa3661f206d72e976bb25fe08c23779",
+    "source-metadata.json": "19a92ae35024b2b4cd2ebde96f30bf12025b5795979d5afe31f31d69e352b098",
+    "issues.json": "5e8dd0423c125be3933cc16683146b0232a3bc8b6e6f9caba58a7ac4f25c70cb"
+  },
+  "input_origins": {
+    "candidate.yaml": "tests/fixtures/manual_reference_deferral/poms-04020-040-block-4/candidate.yaml",
+    "candidate.test.yaml": "tests/fixtures/manual_reference_deferral/poms-04020-040-block-4/candidate.test.yaml",
+    "source.txt": "tests/fixtures/manual_reference_deferral/poms-04020-040-block-4/source.txt"
+  }
+}
