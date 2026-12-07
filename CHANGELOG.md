@@ -1,3 +1,9 @@
+## 0.2.2420
+
+- Stop inserting unstated zero floors; convention floor demands report only (#2412)
+- Let a replacement encode run as a local trial that writes nothing to the checkout (#2444)
+- Slice eCFR paragraphs by a whole-section outline; refuse instead of a wrong span (#2418)
+
 ## 0.2.2419
 
 - EncodeBench encoder-version track: staged fact table, sliced reports, paired A/B fold, US v0 suite (#2447)
