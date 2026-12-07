@@ -127,19 +127,46 @@ def _git_show(files: dict[str, bytes | None]):
     return show
 
 
+def _carry_guard(*args, **kwargs):
+    """The guard as guard-generated calls it: the carry may be opened."""
+
+    return cli.guard_generated_change_issues(
+        *args, allow_attestation_carry=True, **kwargs
+    )
+
+
+def _filesystem_head(repo: Path):
+    """A head-tree reader for synthetic checkouts: the files as they are."""
+
+    def read(path: str):
+        file = repo / path
+        return file.read_bytes() if file.is_file() else None
+
+    return read
+
+
 def _open(world, *, switch=SWITCH.encode(), base_pin=None, changed=(TOOLCHAIN,)):
     corpus, old, new, repo, _holder = world
     files = {WORKFLOW: switch, TOOLCHAIN: _toolchain(base_pin or old)}
-    return open_guard_carry(
+    carry, report = open_guard_carry(
         repo,
         base_ref="base",
         local_corpus_release=new,
         changed=list(changed),
         git_show=_git_show(files),
     )
+    if carry is not None:
+        carry.head_blob = _filesystem_head(carry.repo_root)
+    if carry is not None:
+        carry.head_blob = _filesystem_head(repo)
+    return carry, report
 
 
 def _accepts(carry, holder, label="m.json") -> bool:
+    if carry is not None:
+        manifest = carry.repo_root / label
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text(json.dumps(holder))
     with active_guard_carry(carry):
         return guard_carry_accepts(
             holder["source_attestation"], holder, manifest_label=label
@@ -223,6 +250,8 @@ def test_changed_unit_is_refused(world):
         changed=[TOOLCHAIN],
         git_show=_git_show({WORKFLOW: SWITCH.encode(), TOOLCHAIN: _toolchain(old)}),
     )
+    if carry is not None:
+        carry.head_blob = _filesystem_head(carry.repo_root)
     # A's release object still names the old bytes, so A cannot resolve.
     assert _accepts(carry, holder) is False
     assert report["carried"] == []
@@ -236,13 +265,16 @@ def test_changed_unit_is_refused(world):
 def _carry_to(world, new_scopes, name="rel-c"):
     corpus, old, _new, repo, _holder = world
     new = _release(corpus, name, new_scopes, NEW)
-    return open_guard_carry(
+    carry, report = open_guard_carry(
         repo,
         base_ref="base",
         local_corpus_release=new,
         changed=[TOOLCHAIN],
         git_show=_git_show({WORKFLOW: SWITCH.encode(), TOOLCHAIN: _toolchain(old)}),
     )
+    if carry is not None:
+        carry.head_blob = _filesystem_head(repo)
+    return carry, report
 
 
 def test_dropped_unit_scope_is_refused(world):
@@ -304,7 +336,7 @@ def test_bound_file_that_differs_is_refused(world):
     (repo / "us/statutes/7/2014.yaml").write_text("format: rulespec/v1\n")
     carry, report = _open(world)
     assert _accepts(carry, holder) is False
-    assert report["refused"]["m.json"] == CarryStatus.MALFORMED.value
+    assert report["refused"]["m.json"] == carry_module.HEAD_TREE_MISMATCH
 
 
 def test_cited_path_that_does_not_resolve_is_refused(world):
@@ -379,6 +411,8 @@ def test_invalid_base_toolchain_is_not_a_carry(world):
         changed=[TOOLCHAIN],
         git_show=_git_show({WORKFLOW: SWITCH.encode(), TOOLCHAIN: b"[toolchain]\n"}),
     )
+    if carry is not None:
+        carry.head_blob = _filesystem_head(carry.repo_root)
     assert carry is None and "invalid" in report["reason"]
     carry, report = open_guard_carry(
         repo,
@@ -387,6 +421,8 @@ def test_invalid_base_toolchain_is_not_a_carry(world):
         changed=[TOOLCHAIN],
         git_show=_git_show({WORKFLOW: SWITCH.encode()}),
     )
+    if carry is not None:
+        carry.head_blob = _filesystem_head(carry.repo_root)
     assert carry is None and "no .axiom/toolchain.toml" in report["reason"]
 
 
@@ -461,6 +497,8 @@ def test_base_release_not_signed_before_the_new_pin_is_refused(world, created_at
         changed=[TOOLCHAIN],
         git_show=_git_show({WORKFLOW: SWITCH.encode(), TOOLCHAIN: _toolchain(later)}),
     )
+    if carry is not None:
+        carry.head_blob = _filesystem_head(carry.repo_root)
     assert carry is None and "signed before" in report["reason"]
 
 
@@ -495,6 +533,8 @@ def test_pinned_release_object_must_still_name_the_pin(world):
         changed=[TOOLCHAIN],
         git_show=_git_show({WORKFLOW: SWITCH.encode(), TOOLCHAIN: _toolchain(old)}),
     )
+    if carry is not None:
+        carry.head_blob = _filesystem_head(carry.repo_root)
     assert carry is None and "changed while loading" in report["reason"]
 
 
@@ -536,7 +576,7 @@ def test_wrapper_without_switch_calls_the_guard_unchanged(tmp_path, monkeypatch)
     monkeypatch.setattr(cli, "_guard_generated_change_issues", inner)
     report: dict = {}
     for base_ref in (None, "HEAD"):
-        assert cli.guard_generated_change_issues(
+        assert _carry_guard(
             repo,
             corpus_path=tmp_path,
             base_ref=base_ref,
@@ -590,7 +630,7 @@ def test_wrapper_ignores_a_switch_set_only_at_head(tmp_path, monkeypatch):
         ),
     )
     report: dict = {}
-    cli.guard_generated_change_issues(
+    _carry_guard(
         repo, corpus_path=tmp_path, base_ref=base, attestation_carry_report=report
     )
     assert seen == [None] and report == {}
@@ -599,16 +639,13 @@ def test_wrapper_ignores_a_switch_set_only_at_head(tmp_path, monkeypatch):
 def test_wrapper_with_base_switch_activates_the_carry(world, monkeypatch):
     corpus, old, new, repo, holder = world
     seen = []
-    monkeypatch.setattr(cli, "load_rulespec_local_corpus_release", lambda *_a: new)
+    prepared = _open(world)
     monkeypatch.setattr(
-        cli, "_resolve_guard_git_refs", lambda *_a, **_k: ("base", "HEAD")
+        cli, "_open_guard_attestation_carry", lambda *_a, **_k: prepared
     )
-    monkeypatch.setattr(cli, "_carry_change_paths", lambda *_a, **_k: [TOOLCHAIN])
-    monkeypatch.setattr(
-        cli,
-        "_carry_protected_blob",
-        _git_show({WORKFLOW: SWITCH.encode(), TOOLCHAIN: _toolchain(old)}),
-    )
+    (repo / "us/m.json").parent.mkdir(parents=True, exist_ok=True)
+    for label in ("us/m.json", "us/a.json", "us/b.json"):
+        (repo / label).write_text(json.dumps(holder))
 
     def inner(repo_path, **kwargs):
         seen.append(
@@ -621,7 +658,7 @@ def test_wrapper_with_base_switch_activates_the_carry(world, monkeypatch):
     monkeypatch.setattr(cli, "_guard_generated_change_issues", inner)
     report: dict = {}
     assert (
-        cli.guard_generated_change_issues(
+        _carry_guard(
             repo, corpus_path=corpus, base_ref="base", attestation_carry_report=report
         )
         == []
@@ -634,17 +671,10 @@ def test_wrapper_with_base_switch_activates_the_carry(world, monkeypatch):
 
 def test_wrapper_reports_an_inactive_carry(world, monkeypatch):
     corpus, old, new, repo, _holder = world
-    monkeypatch.setattr(cli, "load_rulespec_local_corpus_release", lambda *_a: new)
-    monkeypatch.setattr(
-        cli, "_resolve_guard_git_refs", lambda *_a, **_k: ("base", "HEAD")
-    )
-    monkeypatch.setattr(
-        cli, "_carry_change_paths", lambda *_a, **_k: [TOOLCHAIN, "us/x.yaml"]
-    )
     monkeypatch.setattr(
         cli,
-        "_carry_protected_blob",
-        _git_show({WORKFLOW: SWITCH.encode(), TOOLCHAIN: _toolchain(old)}),
+        "_open_guard_attestation_carry",
+        lambda *_a, **_k: _open(world, changed=(TOOLCHAIN, "us/x.yaml")),
     )
     seen = []
     monkeypatch.setattr(
@@ -655,7 +685,7 @@ def test_wrapper_reports_an_inactive_carry(world, monkeypatch):
         ),
     )
     report: dict = {}
-    assert cli.guard_generated_change_issues(
+    assert _carry_guard(
         repo, corpus_path=corpus, base_ref="base", attestation_carry_report=report
     ) == ["x"]
     assert seen == [None]
@@ -671,9 +701,7 @@ def test_retrospective_and_guidance_runs_never_open_the_carry(world, monkeypatch
         cli, "_open_guard_attestation_carry", lambda *a, **k: opened.append(1)
     )
     monkeypatch.setattr(cli, "_guard_generated_change_issues", lambda *a, **k: [])
-    cli.guard_generated_change_issues(
-        corpus, corpus_path=corpus, base_ref="base", retrospective=True
-    )
+    _carry_guard(corpus, corpus_path=corpus, base_ref="base", retrospective=True)
     assert opened == []
 
 
@@ -807,7 +835,7 @@ class TestGuardEndToEnd:
         return repo, corpus, base
 
     def _guard(self, repo, corpus, base, report=None):
-        return cli.guard_generated_change_issues(
+        return _carry_guard(
             repo,
             corpus_path=corpus,
             base_ref=base,
@@ -1073,7 +1101,7 @@ class TestReviewR1(TestGuardEndToEnd):
         assert wrapped == unwrapped
         assert report == {}
 
-    def test_p1_2_unreadable_switch_refuses_the_carry_not_the_guard(self, tmp_path):
+    def test_p1_2_unparseable_switch_is_off_and_the_guard_unchanged(self, tmp_path):
         nested = "[" * 1000 + "]" * 1000
         repo, corpus, base = self._build(
             tmp_path,
@@ -1083,8 +1111,7 @@ class TestReviewR1(TestGuardEndToEnd):
         )
         report: dict = {}
         issues = self._guard(repo, corpus, base, report)
-        assert report["active"] is False
-        assert "unreadable" in report["reason"]
+        assert report == {}  # P3-1: only a parsed switch counts
         assert issues == cli._guard_generated_change_issues(
             repo, corpus_path=corpus, base_ref=base, all_files=True
         )
@@ -1124,12 +1151,12 @@ def _attestation_switch(raw):
         (None, "off"),
         (b"unused = " + b"[" * 1000 + b"]" * 1000, "off"),
         (b"[workflow_toolchain]\nunused = 'x'\n" + b"#" * 70000, "off"),
-        (b"\xff corpus_attestation_carry", "unreadable"),
-        (b"corpus_attestation_carry = " + b"[" * 1000 + b"]" * 1000, "unreadable"),
+        (b"\xff corpus_attestation_carry", "off"),
+        (b"corpus_attestation_carry = " + b"[" * 1000 + b"]" * 1000, "off"),
         (
             b"[workflow_toolchain]\ncorpus_attestation_carry = 'verified-carry'\n"
             + b"#" * 70000,
-            "unreadable",
+            "off",
         ),
         (SWITCH.encode(), "on"),
     ],
@@ -1140,16 +1167,13 @@ def test_p1_2_switch_state_never_raises(raw, state):
 
 def test_p2_3_wrapper_moves_a_carried_manifest_with_another_issue(world, monkeypatch):
     corpus, old, new, repo, holder = world
-    monkeypatch.setattr(cli, "load_rulespec_local_corpus_release", lambda *_a: new)
+    prepared = _open(world)
     monkeypatch.setattr(
-        cli, "_resolve_guard_git_refs", lambda *_a, **_k: ("base", "HEAD")
+        cli, "_open_guard_attestation_carry", lambda *_a, **_k: prepared
     )
-    monkeypatch.setattr(cli, "_carry_change_paths", lambda *_a, **_k: [TOOLCHAIN])
-    monkeypatch.setattr(
-        cli,
-        "_carry_protected_blob",
-        _git_show({WORKFLOW: SWITCH.encode(), TOOLCHAIN: _toolchain(old)}),
-    )
+    (repo / "us/m.json").parent.mkdir(parents=True, exist_ok=True)
+    for label in ("us/m.json", "us/a.json", "us/b.json"):
+        (repo / label).write_text(json.dumps(holder))
 
     def inner(repo_path, **kwargs):
         for label in ("us/a.json", "us/b.json"):
@@ -1160,7 +1184,7 @@ def test_p2_3_wrapper_moves_a_carried_manifest_with_another_issue(world, monkeyp
 
     monkeypatch.setattr(cli, "_guard_generated_change_issues", inner)
     report: dict = {}
-    cli.guard_generated_change_issues(
+    _carry_guard(
         repo, corpus_path=corpus, base_ref="base", attestation_carry_report=report
     )
     assert report["carried"] == ["us/b.json"]
@@ -1177,3 +1201,396 @@ def test_p1_1_switch_file_that_is_not_a_regular_blob_is_refused(tmp_path):
     _git(repo, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q", "-m", "b")
     with pytest.raises(ValueError, match="not a regular blob"):
         cli._carry_protected_blob(repo, "HEAD", WORKFLOW)
+
+
+class TestReviewR2(TestGuardEndToEnd):
+    """Re-review of #2452 at 4d2be2d6f: the proof is about Git objects, the
+    guard reads the filesystem; nothing outside the proven change may carry."""
+
+    test_switch_off_keeps_the_five_identity_issues = None
+    test_switch_on_carries_the_unchanged_manifest = None
+    test_switch_on_refuses_a_changed_unit = None
+    test_change_beyond_the_pin_keeps_today_s_refusal = None
+
+    def _manifest(self, repo, old, citation, rel):
+        from tests.test_cli import _signed_manifest_payload
+
+        unit = resolve_corpus_source_unit(citation, old)
+        att = dict(unit.source_attestation)
+        att["generation_input_sha256"] = att["resolved_text_sha256"]
+        att["rulespec_root"] = "rulespec-us/us"
+        rule = repo / f"us/statutes/26/{rel}.yaml"
+        rule.parent.mkdir(parents=True, exist_ok=True)
+        rule.write_text(
+            "format: rulespec/v1\nmodule:\n  source_verification:\n"
+            f"    corpus_citation_path: {citation}\n"
+            f"    source_sha256: {att['source_sha256']}\nrules: []\n"
+        )
+        m = repo / f".axiom/encoding-manifests/us/statutes/26/{rel}.json"
+        m.parent.mkdir(parents=True, exist_ok=True)
+        m.write_text(
+            json.dumps(
+                _signed_manifest_payload(
+                    {
+                        "schema_version": cli.APPLIED_ENCODING_MANIFEST_SCHEMA,
+                        "backend": "codex",
+                        "source_attestation": att,
+                        "applied_files": [
+                            {
+                                "path": f"us/statutes/26/{rel}.yaml",
+                                "sha256": hashlib.sha256(rule.read_bytes()).hexdigest(),
+                            }
+                        ],
+                    }
+                )
+            )
+            + "\n"
+        )
+        return m
+
+    def _world(self, tmp_path):
+        from tests.test_cli import TEST_VALIDATION_WAIVER_TEXT
+
+        corpus = tmp_path / "axiom-corpus"
+        rows = [
+            {"citation_path": "us/statute/26/1", "body": "words"},
+            {"citation_path": "us/statute/26/2", "body": "more"},
+        ]
+        _write(corpus, self.SCOPE, rows)
+        old = _release(corpus, "rel-a", [self.SCOPE], OLD)
+        repo = tmp_path / "rulespec-us"
+        (repo / ".axiom").mkdir(parents=True)
+        _git(repo, "init", "-q")
+        (repo / "known-validation-gaps.yaml").write_text(TEST_VALIDATION_WAIVER_TEXT)
+        waiver = hashlib.sha256(TEST_VALIDATION_WAIVER_TEXT.encode()).hexdigest()
+
+        def tc(r):
+            return (
+                "[toolchain]\n"
+                f'axiom_corpus_release = "{r.name}"\n'
+                f'axiom_corpus_release_content_sha256 = "{r.content_sha256}"\n'
+                f'validation_waiver_set_sha256 = "{waiver}"\n'
+            )
+
+        (repo / TOOLCHAIN).write_text(tc(old))
+        (repo / WORKFLOW).write_text(
+            '[workflow_toolchain]\naxiom_encode_ref = "'
+            + "a" * 40
+            + f'"\ncorpus_attestation_carry = "{GUARD_SWITCH_ON}"\n'
+        )
+        self._manifest(repo, old, "us/statute/26/1", "1")
+        base = self._commit(repo, "base")
+        new = _release(corpus, "rel-b", [self.SCOPE], NEW)
+        (repo / TOOLCHAIN).write_text(tc(new))
+        h2 = self._commit(repo, "re-pin")
+        return repo, corpus, base, h2, old
+
+    def _both(self, repo, corpus, base, head_ref="HEAD"):
+        report: dict = {}
+        wrapped = _carry_guard(
+            repo,
+            corpus_path=corpus,
+            base_ref=base,
+            head_ref=head_ref,
+            all_files=True,
+            attestation_carry_report=report,
+        )
+        unwrapped = cli._guard_generated_change_issues(
+            repo, corpus_path=corpus, base_ref=base, head_ref=head_ref, all_files=True
+        )
+        return wrapped, unwrapped, report
+
+    def _second_identity(self, issues):
+        return [
+            i for i in issues if "us/statutes/26/2.json" in i and "does not match" in i
+        ]
+
+    def test_control_the_pinned_manifest_carries(self, tmp_path):
+        repo, corpus, base, _h2, _old = self._world(tmp_path)
+        wrapped, unwrapped, report = self._both(repo, corpus, base)
+        assert report["active"] is True
+        assert report["carried"] == [".axiom/encoding-manifests/us/statutes/26/1.json"]
+        assert len(self._identity(unwrapped)) == 5 and self._identity(wrapped) == []
+
+    def test_p1_a_head_ref_other_than_head_refuses_the_carry(self, tmp_path):
+        repo, corpus, base, h2, old = self._world(tmp_path)
+        self._manifest(repo, old, "us/statute/26/2", "2")
+        self._commit(repo, "extra manifest attested to A")
+        wrapped, unwrapped, report = self._both(repo, corpus, base, head_ref=h2)
+        assert report["active"] is False
+        assert "not the checked-out HEAD" in report["reason"]
+        assert wrapped == unwrapped
+
+    def test_p1_b_ignored_untracked_manifest_refuses_the_carry(self, tmp_path):
+        repo, corpus, base, _h2, old = self._world(tmp_path)
+        self._manifest(repo, old, "us/statute/26/2", "2")
+        (repo / ".git/info/exclude").write_text(
+            "us/statutes/26/2.yaml\n.axiom/encoding-manifests/us/statutes/26/2.json\n"
+        )
+        assert _git(repo, "status", "--porcelain") == ""
+        wrapped, unwrapped, report = self._both(repo, corpus, base)
+        assert report["active"] is False
+        assert "untracked or ignored" in report["reason"]
+        assert wrapped == unwrapped
+
+    def test_p1_b_gitignored_manifest_refuses_the_carry(self, tmp_path):
+        repo, corpus, base, _h2, old = self._world(tmp_path)
+        self._manifest(repo, old, "us/statute/26/2", "2")
+        (repo / ".gitignore").write_text("2.yaml\n2.json\n.gitignore\n")
+        wrapped, unwrapped, report = self._both(repo, corpus, base)
+        assert report["active"] is False
+        assert wrapped == unwrapped
+
+    def test_p1_b_core_worktree_redirect_refuses_the_carry(self, tmp_path):
+        repo, corpus, base, _h2, old = self._world(tmp_path)
+        clean = tmp_path / "clean"
+        _git(repo, "worktree", "add", "-q", "--detach", str(clean), "HEAD")
+        self._manifest(repo, old, "us/statute/26/2", "2")
+        _git(repo, "config", "core.worktree", str(clean))
+        wrapped, unwrapped, report = self._both(repo, corpus, base)
+        assert self._second_identity(wrapped) == self._second_identity(unwrapped)
+        assert ".axiom/encoding-manifests/us/statutes/26/2.json" not in report.get(
+            "carried", []
+        )
+
+    def test_p1_b_replace_ref_does_not_hide_a_change(self, tmp_path):
+        repo, corpus, base, h2, old = self._world(tmp_path)
+        self._manifest(repo, old, "us/statute/26/2", "2")
+        h3 = self._commit(repo, "extra")
+        _git(repo, "replace", h3, h2)
+        wrapped, unwrapped, report = self._both(repo, corpus, base)
+        assert report["active"] is False
+        assert wrapped == unwrapped
+
+    def test_include_if_config_cannot_weaken_the_reader(self, tmp_path):
+        repo, corpus, base, _h2, old = self._world(tmp_path)
+        evil = tmp_path / "evil.gitconfig"
+        evil.write_text(
+            "[diff]\n\tignoreSubmodules = all\n[status]\n\tshowUntrackedFiles = no\n"
+            f"[core]\n\tworktree = {tmp_path / 'elsewhere'}\n\texcludesFile = {tmp_path / 'ex'}\n"
+        )
+        (tmp_path / "ex").write_text("*\n")
+        (tmp_path / "elsewhere").mkdir()
+        _git(repo, "config", f"includeIf.gitdir:{repo}/.git.path", str(evil))
+        self._manifest(repo, old, "us/statute/26/2", "2")
+        head = _git(repo, "rev-parse", "HEAD")
+        with pytest.raises(ValueError):
+            cli._carry_change_paths(repo, base, head)
+        wrapped, unwrapped, report = self._both(repo, corpus, base)
+        assert report["active"] is False
+        assert wrapped == unwrapped
+
+    def test_head_tree_binding_refuses_a_manifest_that_is_not_the_head_blob(
+        self, tmp_path
+    ):
+        repo, corpus, base, _h2, _old = self._world(tmp_path)
+        carry, report = None, None
+        prepared = cli._open_guard_attestation_carry(
+            repo, corpus_path=corpus, base_ref=base, head_ref="HEAD"
+        )
+        carry, report = prepared
+        assert carry is not None
+        label = ".axiom/encoding-manifests/us/statutes/26/1.json"
+        holder = json.loads((repo / label).read_text())
+        real = carry.head_blob
+        carry.head_blob = lambda path: b"other" if path == label else real(path)
+        with active_guard_carry(carry):
+            assert not guard_carry_accepts(
+                holder["source_attestation"], holder, manifest_label=label
+            )
+        assert report["refused"][label] == carry_module.HEAD_TREE_MISMATCH
+        carry.head_blob = lambda path: None if path.endswith(".yaml") else real(path)
+        with active_guard_carry(carry):
+            assert not guard_carry_accepts(
+                holder["source_attestation"], holder, manifest_label=label
+            )
+
+    # P3 --------------------------------------------------------------------
+
+    def test_p3_2_oversize_switch_blob_is_not_read(self, tmp_path, monkeypatch):
+        repo, corpus, base, _h2, _old = self._world(tmp_path)
+        _git(repo, "checkout", "-q", base)
+        (repo / WORKFLOW).write_text((repo / WORKFLOW).read_text() + "# pad\n" * 20000)
+        big_base = self._commit(repo, "big switch")
+        calls = []
+        real = cli._carry_git
+        monkeypatch.setattr(
+            cli, "_carry_git", lambda r, *a: calls.append(a) or real(r, *a)
+        )
+        report: dict = {}
+        _carry_guard(
+            repo, corpus_path=corpus, base_ref=big_base, attestation_carry_report=report
+        )
+        assert report == {}
+        assert not any(call[0] == "cat-file" for call in calls)
+
+    def test_p3_4_other_callers_never_open_the_carry(self, tmp_path, monkeypatch):
+        repo, corpus, base, _h2, _old = self._world(tmp_path)
+
+        def refuse(*_a, **_k):
+            raise AssertionError("the carry was opened")
+
+        monkeypatch.setattr(cli, "_open_guard_attestation_carry", refuse)
+        cli.guard_generated_change_issues(repo, corpus_path=corpus, base_ref=base)
+        source = __import__("inspect").getsource(
+            cli._ensure_no_unmanifested_preexisting_rulespec_changes
+        )
+        assert "allow_attestation_carry" not in source
+
+    # Switch-off differential: the reviewer's 17 cases ----------------------
+
+    @pytest.mark.parametrize(
+        "case",
+        [
+            "bare",
+            "shallow",
+            "detached",
+            "toolchain_dir",
+            "toolchain_symlink",
+            "toolchain_missing",
+            "workflow_non_utf8",
+            "workflow_dir",
+            "tree_ref",
+            "tag_ref",
+            "msg_ref",
+            "reflog_ref",
+            "big_comment_key",
+            "nonutf8_key",
+            "worktree_missing",
+            "head_none",
+            "replace_ref",
+        ],
+    )
+    def test_switch_off_differential_more_cases(self, tmp_path, case):
+        import subprocess
+
+        repo, corpus, base, h2, old = self._world(tmp_path)
+        _git(repo, "checkout", "-q", base)
+        (repo / WORKFLOW).write_text(
+            '[workflow_toolchain]\naxiom_encode_ref = "' + "a" * 40 + '"\n'
+        )
+        base = self._commit(repo, "base-off")
+        _git(repo, "checkout", "-q", h2, "--", TOOLCHAIN)
+        h2 = self._commit(repo, "pin")
+        head_ref = "HEAD"
+        base_ref = base
+        target = repo
+        if case == "bare":
+            target = tmp_path / "bare.git"
+            _git(tmp_path, "clone", "-q", "--bare", str(repo), str(target))
+        elif case == "shallow":
+            target = tmp_path / "shallow"
+            subprocess.run(
+                ["git", "clone", "-q", "--depth", "1", f"file://{repo}", str(target)],
+                check=True,
+            )
+        elif case == "detached":
+            _git(repo, "checkout", "-q", "--detach", "HEAD")
+        elif case == "toolchain_dir":
+            (repo / TOOLCHAIN).unlink()
+            (repo / TOOLCHAIN).mkdir()
+        elif case == "toolchain_symlink":
+            (repo / TOOLCHAIN).rename(repo / ".axiom/t2.toml")
+            (repo / TOOLCHAIN).symlink_to("t2.toml")
+        elif case == "toolchain_missing":
+            (repo / TOOLCHAIN).unlink()
+        elif case in (
+            "workflow_non_utf8",
+            "big_comment_key",
+            "nonutf8_key",
+            "workflow_dir",
+        ):
+            _git(repo, "checkout", "-q", base)
+            if case == "workflow_non_utf8":
+                (repo / WORKFLOW).write_bytes(b"\xff\xfe junk")
+            elif case == "big_comment_key":
+                (repo / WORKFLOW).write_text(
+                    '[workflow_toolchain]\naxiom_encode_ref = "'
+                    + "a" * 40
+                    + '"\n# corpus_attestation_carry is not used here\n'
+                    + "#" * 70000
+                    + "\n"
+                )
+            elif case == "nonutf8_key":
+                (repo / WORKFLOW).write_bytes(
+                    b"[workflow_toolchain]\n# corpus_attestation_carry \xff\n"
+                )
+            else:
+                (repo / WORKFLOW).unlink()
+                (repo / WORKFLOW).mkdir()
+                (repo / WORKFLOW / "x").write_text("x")
+            base_ref = self._commit(repo, "base-variant")
+            _git(repo, "checkout", "-q", h2, "--", TOOLCHAIN)
+            self._commit(repo, "pin2")
+        elif case == "tree_ref":
+            base_ref = base + "^{tree}"
+        elif case == "tag_ref":
+            _git(
+                repo,
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@e",
+                "tag",
+                "-a",
+                "-m",
+                "t",
+                "basetag",
+                base,
+            )
+            base_ref = "basetag"
+        elif case == "msg_ref":
+            base_ref = ":/base-off"
+        elif case == "reflog_ref":
+            base_ref = "HEAD@{1}"
+        elif case == "worktree_missing":
+            target = tmp_path / "nope"
+        elif case == "head_none":
+            head_ref = None
+        elif case == "replace_ref":
+            _git(repo, "replace", h2, base)
+        report: dict = {}
+        wrapped = TestReviewR1._outcome(
+            _carry_guard,
+            target,
+            corpus_path=corpus,
+            base_ref=base_ref,
+            head_ref=head_ref,
+            all_files=True,
+            attestation_carry_report=report,
+        )
+        unwrapped = TestReviewR1._outcome(
+            cli._guard_generated_change_issues,
+            target,
+            corpus_path=corpus,
+            base_ref=base_ref,
+            head_ref=head_ref,
+            all_files=True,
+        )
+        assert wrapped == unwrapped
+        assert report == {}
+
+
+def test_p3_3_issue_about_an_applied_file_moves_the_manifest():
+    report = {"carried": ["m.json", "n.json"], "refused": {}}
+    carry_module.settle_guard_carry_report(
+        report,
+        ["us/a.yaml is not bound by a signed manifest", "us/ab.yaml x"],
+        {"m.json": ("us/a.yaml",), "n.json": ("us/b.yaml",)},
+    )
+    assert report["carried"] == ["n.json"]
+    assert report["carried_with_other_issues"] == ["m.json"]
+    assert report["guard_passed"] is False
+
+
+def test_deeply_nested_manifest_is_refused_not_a_crash(world):
+    *_rest, holder = world
+    carry, report = _open(world)
+    deep: dict = {}
+    node = deep
+    for _ in range(500):
+        node["x"] = {}
+        node = node["x"]
+    nested = {**holder, "notes": deep}
+    assert _accepts(carry, nested, "deep.json") is False
+    assert report["refused"]["deep.json"] == carry_module.EMBEDDED_ATTESTATION

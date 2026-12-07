@@ -64,7 +64,7 @@ import tomllib
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
@@ -1285,6 +1285,10 @@ class GuardCarry:
     view_a: CorpusView
     view_b: CorpusView
     report: dict[str, Any]
+    # Bytes of a regular file in the checked-out head commit's tree, or None.
+    head_blob: Callable[[str], bytes | None] | None = None
+    # Applied paths of every manifest the carry decided on, for the report.
+    applied: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 _ACTIVE_GUARD_CARRY: ContextVar[GuardCarry | None] = ContextVar(
@@ -1292,27 +1296,25 @@ _ACTIVE_GUARD_CARRY: ContextVar[GuardCarry | None] = ContextVar(
 )
 
 
-_MAX_SWITCH_BYTES = 64 * 1024
+MAX_SWITCH_BYTES = 64 * 1024
+_MAX_EMBED_DEPTH = 64
 
 
 def guard_carry_switch_state(raw: bytes | None) -> str:
-    """``on``, ``off`` or ``unreadable`` for workflow-toolchain bytes.
+    """``on`` or ``off`` for workflow-toolchain bytes; never raises.
 
-    Never raises. Absent bytes, an absent key or any other value is ``off``.
-    Bytes that name the key but cannot be read (too large, not UTF-8 TOML,
-    too deeply nested) are ``unreadable``: the carry is refused, the guard
-    still runs.
+    Only a parsed ``[workflow_toolchain] corpus_attestation_carry =
+    "verified-carry"`` is ``on``. Anything that cannot be parsed (too large,
+    not UTF-8, not TOML, too deeply nested) is ``off``, whatever its comments
+    say, so the guard then runs and reports exactly as without the carry.
     """
 
-    if raw is None:
+    if raw is None or len(raw) > MAX_SWITCH_BYTES:
         return "off"
-    named = GUARD_SWITCH_KEY.encode() in raw
-    if len(raw) > _MAX_SWITCH_BYTES:
-        return "unreadable" if named else "off"
     try:
         table = tomllib.loads(raw.decode("utf-8")).get("workflow_toolchain")
     except Exception:  # RecursionError, decoding and TOML errors
-        return "unreadable" if named else "off"
+        return "off"
     if isinstance(table, dict) and table.get(GUARD_SWITCH_KEY) == GUARD_SWITCH_ON:
         return "on"
     return "off"
@@ -1324,42 +1326,114 @@ def guard_carry_switch_on(raw: bytes | None) -> bool:
     return guard_carry_switch_state(raw) == "on"
 
 
-def _embeds_attestation(value: object, *, top: bool = True) -> bool:
-    """Whether a manifest nests another signed manifest with an attestation."""
+def _embeds_attestation(holder: object) -> bool:
+    """Whether a manifest nests another signed manifest with an attestation.
 
-    if isinstance(value, Mapping):
-        if not top and "source_attestation" in value:
+    Iterative and bounded: a manifest nested deeper than the bound counts as
+    embedding one (refused), never as a crash.
+    """
+
+    stack: list[tuple[object, int]] = [
+        (item, 1)
+        for key, item in (holder.items() if isinstance(holder, Mapping) else ())
+        if key != "source_attestation"
+    ]
+    while stack:
+        value, depth = stack.pop()
+        if depth > _MAX_EMBED_DEPTH:
             return True
-        return any(
-            _embeds_attestation(item, top=False)
-            for key, item in value.items()
-            if not (top and key == "source_attestation")
-        )
-    if isinstance(value, list):
-        return any(_embeds_attestation(item, top=False) for item in value)
+        if isinstance(value, Mapping):
+            if "source_attestation" in value:
+                return True
+            stack.extend((item, depth + 1) for item in value.values())
+        elif isinstance(value, list):
+            stack.extend((item, depth + 1) for item in value)
     return False
 
 
 EMBEDDED_ATTESTATION = "embedded-attestation"
+HEAD_TREE_MISMATCH = "not-in-head-tree"
+_MAX_BOUND_BYTES = 16 * 1024 * 1024
+
+
+def _head_tree_binding_problem(
+    carry: GuardCarry, manifest_label: str, holder: Mapping[str, Any]
+) -> str | None:
+    """Why the files the guard read for this manifest are not the head tree's.
+
+    The carry's change proof is about Git objects; the guard reads the
+    filesystem. A manifest is carried only when its own bytes and every
+    applied file are the head commit's blobs (deleted entries absent from
+    both), so nothing outside the proven change can be carried.
+    """
+
+    if carry.head_blob is None:
+        return "no head tree reader"
+    root = carry.repo_root
+    manifest = root / manifest_label
+    if manifest.is_symlink() or not manifest.is_file():
+        return f"{manifest_label} is not a regular file"
+    if carry.head_blob(manifest_label) != manifest.read_bytes():
+        return f"{manifest_label} is not the head tree's blob"
+    applied = holder.get("applied_files")
+    if not isinstance(applied, list):
+        return "no applied_files list"
+    paths: list[str] = []
+    for item in applied:
+        path = item.get("path") if isinstance(item, Mapping) else None
+        if not isinstance(path, str):
+            return "an applied file has no path"
+        paths.append(path)
+        if item.get("deleted") is True:
+            if carry.head_blob(path) is not None or os.path.lexists(root / path):
+                return f"deleted {path} is present"
+            continue
+        blob = carry.head_blob(path)
+        if blob is None or hashlib.sha256(blob).hexdigest() != item.get("sha256"):
+            return f"{path} is not the head tree's blob"
+        file_path = root / path
+        if file_path.is_symlink() or not file_path.is_file():
+            return f"{path} is not a regular file"
+        if file_path.read_bytes() != blob:
+            return f"{path} differs from the head tree"
+    carry.applied[manifest_label] = tuple(paths)
+    return None
+
+
 OTHER_ISSUES = "carried-with-other-issues"
 
 
-def settle_guard_carry_report(report: dict[str, Any], issues: Sequence[object]) -> None:
-    """Keep ``carried`` for manifests the guard passed; move the others.
+def _names(text: str, path: str) -> bool:
+    """Whether an issue text names a path as a whole token."""
 
-    A manifest whose identity checks were skipped but which still has another
-    guard issue is listed under ``carried_with_other_issues``, never as carried.
+    return re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w./-])", text) is not None
+
+
+def settle_guard_carry_report(
+    report: dict[str, Any],
+    issues: Sequence[object],
+    applied: Mapping[str, Sequence[str]] | None = None,
+) -> None:
+    """Keep ``carried`` only for manifests the guard passed.
+
+    A carried manifest is moved to ``carried_with_other_issues`` when any
+    guard issue names it or one of its applied files. ``guard_passed`` says
+    whether the guard returned no issue at all; a ``carried`` list is never
+    a statement that the guard passed.
     """
 
     texts = [str(issue) for issue in issues]
+    applied = applied or {}
     carried, other = [], []
     for label in report.get("carried", []):
-        if any(text.startswith(label + " ") for text in texts):
+        names = (label, *applied.get(label, ()))
+        if any(_names(text, name) for name in names for text in texts):
             other.append(label)
         else:
             carried.append(label)
     report["carried"] = carried
     report["carried_with_other_issues"] = other
+    report["guard_passed"] = not texts
 
 
 def _signed_created_at(raw: bytes, public_keys: Any) -> tuple[str, str, datetime]:
@@ -1495,10 +1569,18 @@ def guard_carry_accepts(
     carry = _ACTIVE_GUARD_CARRY.get()
     if carry is None:
         return False
-    if _embeds_attestation(holder):
-        # A retirement or replacement nests a signed manifest whose own
-        # identity checks the guard runs elsewhere; no carry for either.
-        carry.report["refused"][manifest_label] = EMBEDDED_ATTESTATION
+    try:
+        if _embeds_attestation(holder):
+            # A retirement or replacement nests a signed manifest whose own
+            # identity checks the guard runs elsewhere; no carry for either.
+            carry.report["refused"][manifest_label] = EMBEDDED_ATTESTATION
+            return False
+        unbound = _head_tree_binding_problem(carry, manifest_label, holder)
+        if unbound is not None:
+            carry.report["refused"][manifest_label] = HEAD_TREE_MISMATCH
+            return False
+    except Exception:  # fail closed: keep today's refusal
+        carry.report["refused"][manifest_label] = HEAD_TREE_MISMATCH
         return False
     try:
         if (

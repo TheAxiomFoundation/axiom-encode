@@ -9866,6 +9866,7 @@ def cmd_guard_generated(args):
         repo_path,
         corpus_path=Path(args.corpus_path),
         attestation_carry_report=attestation_carry_report,
+        allow_attestation_carry=True,
         base_ref=args.base_ref,
         head_ref=args.head_ref,
         roots=roots,
@@ -27079,6 +27080,7 @@ def guard_generated_change_issues(
     producer_guidance_request: ProducerGuidanceVerificationRequest | None = None,
     producer_guidance_records: list[dict[str, object]] | None = None,
     attestation_carry_report: dict[str, object] | None = None,
+    allow_attestation_carry: bool = False,
 ) -> list[str]:
     """Return issues for changes not bound to the signed local release.
 
@@ -27101,7 +27103,12 @@ def guard_generated_change_issues(
         "producer_guidance_records": producer_guidance_records,
     }
     carry, report = None, None
-    if base_ref is not None and not retrospective and producer_guidance_request is None:
+    if (
+        allow_attestation_carry
+        and base_ref is not None
+        and not retrospective
+        and producer_guidance_request is None
+    ):
         try:
             carry, report = _open_guard_attestation_carry(
                 repo_path,
@@ -27117,7 +27124,7 @@ def guard_generated_change_issues(
         return _guard_generated_change_issues(repo_path, **kwargs)
     with _attestation_carry.active_guard_carry(carry):
         issues = _guard_generated_change_issues(repo_path, **kwargs)
-    _attestation_carry.settle_guard_carry_report(carry.report, issues)
+    _attestation_carry.settle_guard_carry_report(carry.report, issues, carry.applied)
     if attestation_carry_report is not None:
         attestation_carry_report.update(carry.report)
     return issues
@@ -27141,21 +27148,45 @@ _CARRY_REGULAR_MODES = frozenset({"100644", "100755"})
 
 
 def _carry_git(repo_path: Path, *arguments: str) -> bytes:
+    # core.worktree on the command line beats any repository or included
+    # config, so worktree queries inspect the checkout the guard reads.
     with _rulespec_migration_clean_ambient_git():
-        return _rulespec_migration_git_bytes(repo_path, *_CARRY_GIT_CONFIG, *arguments)
+        return _rulespec_migration_git_bytes(
+            repo_path,
+            *_CARRY_GIT_CONFIG,
+            "-c",
+            f"core.worktree={Path(repo_path).resolve()}",
+            *arguments,
+        )
 
 
-def _carry_protected_blob(repo_path: Path, commit: str, path: str) -> bytes | None:
-    """Bytes of one regular file at a commit, from the tree object; None if absent."""
+_CARRY_MAX_BLOB_BYTES = 16 * 1024 * 1024
 
-    listing = _carry_git(repo_path, "ls-tree", "-z", "--full-tree", commit, "--", path)
+
+def _carry_protected_blob(
+    repo_path: Path,
+    commit: str,
+    path: str,
+    *,
+    max_bytes: int = _CARRY_MAX_BLOB_BYTES,
+) -> bytes | None:
+    """Bytes of one regular file at a commit, from the tree object; None if absent.
+
+    The size comes from the tree listing and is checked before the blob is read.
+    """
+
+    listing = _carry_git(
+        repo_path, "ls-tree", "-z", "-l", "--full-tree", commit, "--", path
+    )
     entries = [entry for entry in listing.split(b"\0") if entry]
     if not entries:
         return None
     if len(entries) != 1:
         raise ValueError(f"ambiguous protected file {path}")
     metadata, name = entries[0].split(b"\t", 1)
-    mode, kind, oid = metadata.decode("ascii").split(" ")
+    mode, kind, oid, size = metadata.decode("ascii").split()
+    if not size.isdigit() or int(size) > max_bytes:
+        raise ValueError(f"protected file {path} is larger than {max_bytes} bytes")
     if (
         name.decode("utf-8") != path
         or kind != "blob"
@@ -27212,6 +27243,15 @@ def _carry_change_paths(repo_path: Path, base: str, head: str) -> list[str]:
     )
     if status.strip(b"\0"):
         raise ValueError("the working tree differs from the head commit")
+    # Ignored files too: no exclude file or .gitignore can hide a file the
+    # guard reads. Only RuleSpec-shaped files and .axiom are relevant.
+    others = _carry_git(repo_path, "ls-files", "--others", "-z", "--", ".")
+    for entry in others.split(b"\0"):
+        name = entry.decode("utf-8", errors="replace")
+        if name and (
+            name.startswith(".axiom/") or name.endswith((".yaml", ".yml", ".json"))
+        ):
+            raise ValueError(f"untracked or ignored file {name}")
     return sorted(paths)
 
 
@@ -27233,7 +27273,10 @@ def _open_guard_attestation_carry(
         if frozen_base is None:
             return None, None
         raw = _carry_protected_blob(
-            repo_path, frozen_base, _attestation_carry.GUARD_SWITCH_PATH
+            repo_path,
+            frozen_base,
+            _attestation_carry.GUARD_SWITCH_PATH,
+            max_bytes=_attestation_carry.MAX_SWITCH_BYTES,
         )
     except Exception:
         return None, None
@@ -27248,20 +27291,44 @@ def _open_guard_attestation_carry(
             "reason": reason,
         }
 
-    if state != "on":
-        return inactive("the protected base switch is unreadable")
     try:
-        changed = _carry_change_paths(repo_path, frozen_base, frozen_head)
+        top = _carry_git(repo_path, "rev-parse", "--show-toplevel").strip()
+        if Path(top.decode("utf-8")).resolve() != repo_path:
+            return inactive("the checkout is not the top of its Git work tree")
+        head_commit = (
+            _carry_git(repo_path, "rev-parse", "--verify", "HEAD^{commit}")
+            .strip()
+            .decode("ascii")
+        )
+        if frozen_head != head_commit:
+            return inactive("the head ref is not the checked-out HEAD")
+        changed = _carry_change_paths(repo_path, frozen_base, head_commit)
+        for relative in (
+            ".axiom/toolchain.toml",
+            _attestation_carry.GUARD_SWITCH_PATH,
+        ):
+            on_disk = repo_path / relative
+            blob = _carry_protected_blob(repo_path, head_commit, relative)
+            if (blob is None) != (not on_disk.exists()) or (
+                blob is not None
+                and (on_disk.is_symlink() or on_disk.read_bytes() != blob)
+            ):
+                return inactive(f"{relative} differs from the head commit")
         local_corpus_release = load_rulespec_local_corpus_release(
             repo_path, Path(corpus_path)
         )
-        return _attestation_carry.open_guard_carry(
+        carry, report = _attestation_carry.open_guard_carry(
             repo_path,
             base_ref=frozen_base,
             local_corpus_release=local_corpus_release,
             changed=changed,
             git_show=_carry_protected_blob,
         )
+        if carry is not None:
+            carry.head_blob = lambda path: _carry_protected_blob(
+                repo_path, head_commit, path
+            )
+        return carry, report
     except Exception as exc:
         return inactive(f"cannot inspect the change: {type(exc).__name__}: {exc}")
 
