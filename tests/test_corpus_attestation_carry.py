@@ -2105,8 +2105,12 @@ def test_refinement_a_amendment_added_in_b_is_refused(tmp_path):
     _plain, checked = _attack(
         tmp_path, attestation, [STATUTE_BASE], [STATUTE_BASE, AMEND_1]
     )
-    assert checked.status is CarryStatus.CONTEXT_CHANGED
-    assert any("amendment context" in reason for reason in checked.reasons)
+    # The amendment documents are part of the unit object the encoder gets.
+    assert checked.status in {CarryStatus.CONTEXT_CHANGED, CarryStatus.UNIT_CHANGED}
+    assert any(
+        "amendment context" in reason or "unit object" in reason
+        for reason in checked.reasons
+    )
 
 
 def _amendment_views(attestation, a=("ctx", ("us/statute/9/1",)), b=None, b_cite=None):

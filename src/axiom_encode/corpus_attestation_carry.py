@@ -138,6 +138,9 @@ class ResolvedUnitEvidence:
     amendment_citations: tuple[str, ...] = ()
     # local_corpus_row_is_repealed for the requested path; None when not read.
     repealed: bool | None = None
+    # Digest of the whole resolved unit object the encoder receives (body,
+    # metadata, rows, amendments, request) with the release identity masked.
+    unit_digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -160,6 +163,8 @@ class CorpusView:
     row_scopes: Callable[[str], frozenset[str]]
     # Citation paths of every row of one provisions file; None when unknown.
     row_citations: Callable[[str], frozenset[str]] | None = None
+    # local_corpus_row_is_repealed at any path; None when unknown.
+    repealed: Callable[[str], bool] | None = None
 
 
 class UnverifiableReference(ValueError):
@@ -282,6 +287,69 @@ def _without_identity(attestation: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _plain(value: object, depth: int = 0) -> object:
+    """A JSON-ready copy of a resolved object (dataclasses, mappings, sequences)."""
+
+    import dataclasses as _dataclasses
+
+    if depth > 64:
+        raise ValueError("resolved object is nested too deeply")
+    if _dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {
+            "__type__": type(value).__name__,
+            **{
+                item.name: _plain(getattr(value, item.name), depth + 1)
+                for item in _dataclasses.fields(value)
+            },
+        }
+    if isinstance(value, Mapping):
+        return {str(key): _plain(item, depth + 1) for key, item in value.items()}
+    if isinstance(value, (list, tuple, frozenset, set)):
+        items = [_plain(item, depth + 1) for item in value]
+        return sorted(items, key=repr) if isinstance(value, (set, frozenset)) else items
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if hasattr(value, "__dict__"):
+        return {
+            "__type__": type(value).__name__,
+            **{key: _plain(item, depth + 1) for key, item in vars(value).items()},
+        }
+    return repr(value)
+
+
+def adapter_fixed_paths() -> tuple[str, ...]:
+    """Corpus paths the execution tier's adapters read for any module.
+
+    ``scoped_execution.eligible_adapters`` resolves each adapter's fixed
+    parent and guide rows whatever the module cites.
+    """
+
+    from axiom_encode.harness import capital_gift_capture, investment_adjustment_capture
+
+    paths: set[str] = set()
+    for module in (capital_gift_capture, investment_adjustment_capture):
+        paths.update((module.PARENT, module.GUIDE))
+    return tuple(sorted(paths))
+
+
+def _probe(view: CorpusView, path: str) -> tuple[object, ...]:
+    """Every outcome a validator read at ``path`` can see, as one value."""
+
+    try:
+        resolved: object = view.citation(path)
+    except CitationNotFound:
+        resolved = "absent"
+    except Exception as exc:  # the same refusal in both releases is equal
+        resolved = f"error: {type(exc).__name__}"
+    if view.repealed is None:
+        return (resolved, "status unknown")
+    try:
+        status: object = view.repealed(path)
+    except Exception as exc:
+        status = f"error: {type(exc).__name__}"
+    return (resolved, status)
+
+
 def classify_attestation_carry(
     attestation: Mapping[str, Any],
     *,
@@ -291,6 +359,7 @@ def classify_attestation_carry(
     dependency_paths: Sequence[str] = (),
     view_a: CorpusView | None = None,
     view_b: CorpusView | None = None,
+    probe_paths: Sequence[str] = (),
 ) -> CarryVerdict:
     """Decide whether one source attestation carries to ``target``.
 
@@ -486,6 +555,8 @@ def classify_attestation_carry(
         changed.append("generation_input_sha256")
     if unit_a.repealed != unit_b.repealed:
         changed.append("repealed status")
+    if unit_a.unit_digest != unit_b.unit_digest:
+        changed.append("unit object")
     if changed:
         return checked(
             CarryStatus.UNIT_CHANGED,
@@ -569,6 +640,12 @@ def classify_attestation_carry(
                 ),
             )
         )
+    # Paths a validator read can reach without citing them: the requested row
+    # derived from a bound file's scope, and the execution adapters' fixed
+    # rows. Every outcome (text, absence, refusal, status) must be equal.
+    for probe in sorted(set(probe_paths) | set(adapter_fixed_paths())):
+        if _probe(view_a, probe) != _probe(view_b, probe):
+            reasons.append(f"{probe} reads differently in the two releases")
     gained_set = set(gained)
     for path, _digest in closed_files:
         if path in replaced:
@@ -648,6 +725,9 @@ class ManifestAttestation:
     cited_paths: tuple[str, ...] = ()
     dependency_paths: tuple[str, ...] = ()
     problems: tuple[str, ...] = ()
+    # Paths the validator derives from a bound file (requested row of a file's
+    # sub-paragraph scope); compared as probes, may be absent in both.
+    probe_paths: tuple[str, ...] = ()
 
 
 class _DuplicateKey(ValueError):
@@ -820,6 +900,24 @@ def encoder_import_corpus_lookups(
 _MAX_IMPORT_CLOSURE = 512
 
 
+def _derived_requested_paths(citations: Iterable[str], rules_file: Path) -> set[str]:
+    """Requested rows the validator derives from a file's sub-paragraph scope.
+
+    ``_requested_corpus_citation_path`` (with no requested source, as plain
+    ``validate`` runs) appends the rules file's sub-paragraph scope to a cited
+    path; that row's text and repealed status are read.
+    """
+
+    from axiom_encode.harness.validator_pipeline import _requested_corpus_citation_path
+
+    derived: set[str] = set()
+    for citation in citations:
+        path = _requested_corpus_citation_path(citation, None, rules_file=rules_file)
+        if path and path != citation:
+            derived.add(path)
+    return derived
+
+
 def _has_source_relation(value: object) -> bool:
     stack = [value]
     seen: set[int] = set()
@@ -915,6 +1013,7 @@ def _bound_references(
     repo_root: Path,
     holder: Mapping[str, Any],
     visited: list[tuple[Path, str]] | None = None,
+    probes: set[str] | None = None,
 ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
     """Return the citations, import candidates and problems of bound YAML files."""
 
@@ -989,7 +1088,10 @@ def _bound_references(
         elif not file_path.resolve().is_relative_to(content_root):
             local.append(f"is outside the attested content root {content_root.name}")
         else:
-            citations.update(_citations(document, local))
+            own = set(_citations(document, local))
+            citations.update(own)
+            if probes is not None:
+                probes.update(_derived_requested_paths(own, file_path))
             try:
                 if _has_source_relation(document):
                     # collect_referral_context resolves the target module's
@@ -1070,7 +1172,10 @@ def iter_manifest_attestations(manifests_root: Path) -> Iterable[ManifestAttesta
                             and isinstance(item.get("path"), str)
                         ],
                     }
-                cited, dependencies, problems = _bound_references(repo_root, holder)
+                probes: set[str] = set()
+                cited, dependencies, problems = _bound_references(
+                    repo_root, holder, probes=probes
+                )
                 if not isinstance(holder["source_attestation"], dict):
                     problems = ("source_attestation is not an object", *problems)
                 yield ManifestAttestation(
@@ -1079,6 +1184,7 @@ def iter_manifest_attestations(manifests_root: Path) -> Iterable[ManifestAttesta
                     cited,
                     dependencies,
                     problems,
+                    tuple(sorted(probes)),
                 )
         if not found:
             yield ManifestAttestation(relative, None)
@@ -1140,6 +1246,7 @@ def _view_of(local: Any) -> CorpusView:
                 sorted({document.citation_path for document in documents})
             ),
             repealed=_repealed(requested),
+            unit_digest=_unit_digest(resolved),
         )
 
     def citation(citation_path: str) -> ResolvedCitationEvidence:
@@ -1165,6 +1272,18 @@ def _view_of(local: Any) -> CorpusView:
             text_sha256=hashlib.sha256(source.body.encode("utf-8")).hexdigest(),
             repealed=_repealed(citation_path),
         )
+
+    def _unit_digest(resolved: Any) -> str:
+        text = json.dumps(_plain(resolved), sort_keys=True, default=repr)
+        for value, mask in (
+            (str(local.provisions_root), "<provisions-root>"),
+            (str(local.root), "<corpus-root>"),
+            (local.selector_sha256, "<selector>"),
+            (local.content_sha256, "<content>"),
+            (local.name, "<release>"),
+        ):
+            text = text.replace(value, mask)
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
     def _repealed(citation_path: str) -> bool:
         # The validator's status read (_requested_corpus_row_is_repealed).
@@ -1224,6 +1343,7 @@ def _view_of(local: Any) -> CorpusView:
         citation=citation,
         row_scopes=row_scopes,
         row_citations=row_citations,
+        repealed=_repealed,
     )
 
 
@@ -1357,6 +1477,7 @@ def run_corpus_attestation_carry(argv: Sequence[str]) -> int:
                 dependency_paths=entry.dependency_paths,
                 view_a=views_a.get(key) if key else None,
                 view_b=view_b,
+                probe_paths=entry.probe_paths,
             )
         rows.append(
             {
@@ -1774,15 +1895,16 @@ def guard_carry_accepts(
             )
         else:
             visited: list[tuple[Path, str]] = []
+            probes: set[str] = set()
             cited, dependencies, problems = _bound_references(
-                carry.repo_root, holder, visited
+                carry.repo_root, holder, visited, probes
             )
             unbound_import = _imported_binding_problem(carry, visited)
             if unbound_import is not None:
                 carry.report["refused"][manifest_label] = HEAD_TREE_MISMATCH
                 return False
             if problems:
-                verdict = CarryVerdict(CarryStatus.MALFORMED, problems)
+                verdict = problems_verdict(problems)
             else:
                 verdict = classify_attestation_carry(
                     attestation,
@@ -1792,6 +1914,7 @@ def guard_carry_accepts(
                     dependency_paths=dependencies,
                     view_a=carry.view_a,
                     view_b=carry.view_b,
+                    probe_paths=tuple(sorted(probes)),
                 )
     except Exception as exc:  # fail closed: keep today's refusal
         verdict = CarryVerdict(CarryStatus.NOT_VERIFIABLE, (f"carry failed: {exc}",))
