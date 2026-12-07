@@ -177,7 +177,7 @@ def test_the_files_of_call_1_are_kept_outside_the_runner_tree(tmp_path):
     runner_tree.mkdir()
     TestsSecond().wrap(_Encoder(runner_tree / "999.yaml"))(**_kwargs(tmp_path))
 
-    kept = tmp_path / "tests-second-call-1" / "codex-example"
+    kept = tmp_path / "tests-second-call-1" / "codex-example" / "999"
     assert (kept / "999.yaml.call-1").read_text(encoding="utf-8") == MODULE
     assert (kept / "999.test.yaml.call-1").read_text(encoding="utf-8") == CALL_1_TESTS
     # No second module for a validator that scans the tree for `*.yaml`.
@@ -529,17 +529,34 @@ def test_call_2_tests_get_the_normalization_of_a_first_attempt(tmp_path, monkeyp
     assert seen == ["periods", "oracle", "intervals"]
 
 
-def test_a_default_tests_only_repair_gets_no_normalization(tmp_path, monkeypatch):
+def test_a_default_tests_only_repair_is_not_normalized_and_needs_its_contract(
+    tmp_path, monkeypatch
+):
     def forbidden(*_args, **_kwargs):
         raise AssertionError("the production repair must not normalize")
 
     monkeypatch.setattr(evals, "_normalize_first_attempt_test_content", forbidden)
     candidate = ValidationRetryCandidate(MODULE, "[]\n")
 
-    evals._materialize_eval_artifact(
+    wrote = evals._materialize_eval_artifact(
         f"=== FILE: 999.test.yaml ===\n{CALL_2_TESTS}",
         tmp_path / "999.yaml",
         source_text=SOURCE,
         artifact_root=tmp_path,
         repair_candidate=candidate,
     )
+
+    # A new case without a contract is refused, as before the experiment.
+    assert wrote is False
+    assert not (tmp_path / "999.test.yaml").exists()
+
+
+def test_two_units_with_the_same_module_name_keep_separate_copies(tmp_path):
+    for section in ("a", "b"):
+        folder = tmp_path / "codex-example" / "regulations" / section
+        folder.mkdir(parents=True)
+        TestsSecond().wrap(_Encoder(folder / "999.yaml"))(**_kwargs(tmp_path))
+
+    kept = tmp_path / "tests-second-call-1" / "codex-example" / "regulations"
+    assert (kept / "a" / "999" / "999.yaml.call-1").is_file()
+    assert (kept / "b" / "999" / "999.yaml.call-1").is_file()

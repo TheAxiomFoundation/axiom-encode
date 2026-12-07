@@ -35,8 +35,8 @@ apart, with the prompt hash, the trace hash and the output hash of each.
 
 Before call 2 writes, the module, the tests, the trace and the context
 manifest of call 1 are copied to
-`<output root>/tests-second-call-1/<runner>/`, each under its name plus
-`.call-1`. The copies are outside the tree of the runner and are not
+`<output root>/tests-second-call-1/<runner>/<module path without suffix>/`,
+each under its name plus `.call-1`. The copies are outside the tree of the runner and are not
 `.yaml` files, so no validator reads them as a second module.
 
 Conditions for a run:
@@ -96,7 +96,7 @@ contract-bound preservation rule still applies.
 - The result of the unit carries the trace, the context manifest and the
   prompt hash of call 2, and the output hash of the module that call 1
   wrote. The record of call 1 has its own hashes.
-- Cost: two model calls for each unit. Compare cost per gate-pass unit,
+- Cost: at least two model calls for each unit. Compare cost per gate-pass unit,
   not only the pass rate.
 - Call 2 cannot fix a defect of the module. The expected gain is on the
   tests checks only.

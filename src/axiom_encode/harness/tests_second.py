@@ -215,18 +215,24 @@ def _pass_through_reason(args: tuple[Any, ...], kwargs: dict[str, Any]) -> str |
 def _keep_call_1_files(result: EvalResult, output_root: object) -> None:
     """Copy what call 1 wrote, before call 2 writes over it.
 
-    The copies go to `<output root>/tests-second-call-1/<runner>/`, outside
-    the tree of the runner that validation reads, and their names do not end
-    in `.yaml`. Without an output root they go beside the module, still
+    The copies go to `<output root>/tests-second-call-1/<runner>/<module
+    path without suffix>/`, outside the tree of the runner that validation
+    reads, and their names do not end in `.yaml`. Without an output root they go beside the module, still
     under the other suffix.
     """
 
     module_file = Path(result.output_file)
-    keep = (
-        Path(output_root) / _CALL_1_COPY_DIR / result.runner
-        if isinstance(output_root, (str, Path))
-        else module_file.parent / _CALL_1_COPY_DIR
-    )
+    if isinstance(output_root, (str, Path)):
+        runner_tree = Path(output_root) / result.runner
+        try:
+            unit = module_file.relative_to(runner_tree).with_suffix("")
+        except ValueError:
+            unit = Path(module_file.stem)
+        # One directory for each unit: two units can have a module of the
+        # same name, and every unit has a `context-manifest.json`.
+        keep = Path(output_root) / _CALL_1_COPY_DIR / result.runner / unit
+    else:
+        keep = module_file.parent / _CALL_1_COPY_DIR / module_file.stem
     keep.mkdir(parents=True, exist_ok=True)
     sources = [module_file, _rulespec_test_path(module_file)]
     sources.extend(
