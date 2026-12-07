@@ -839,7 +839,10 @@ def _has_source_relation(value: object) -> bool:
 
 
 def imported_module_citations(
-    module_file: Path, content_root: Path, text: str
+    module_file: Path,
+    content_root: Path,
+    text: str,
+    visited: list[tuple[Path, str]] | None = None,
 ) -> tuple[str, ...]:
     """Every corpus citation of every module the module imports, transitively.
 
@@ -883,7 +886,10 @@ def imported_module_citations(
                 raise UnverifiableReference("the import closure is too large")
             if target.stat().st_size > _MAX_RULESPEC_BYTES:
                 raise UnverifiableReference(f"imported {target.name} is too large")
-            raw = target.read_text(encoding="utf-8")
+            raw_bytes = target.read_bytes()
+            if visited is not None:
+                visited.append((target, hashlib.sha256(raw_bytes).hexdigest()))
+            raw = raw_bytes.decode("utf-8")
             try:
                 _compose_bounded_yaml(raw, target)
                 document = yaml.load(raw, Loader=_UniqueLoader)
@@ -906,7 +912,9 @@ def imported_module_citations(
 
 
 def _bound_references(
-    repo_root: Path, holder: Mapping[str, Any]
+    repo_root: Path,
+    holder: Mapping[str, Any],
+    visited: list[tuple[Path, str]] | None = None,
 ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
     """Return the citations, import candidates and problems of bound YAML files."""
 
@@ -994,7 +1002,7 @@ def _bound_references(
                 )
                 citations.update(
                     imported_module_citations(
-                        file_path, content_root, raw.decode("utf-8")
+                        file_path, content_root, raw.decode("utf-8"), visited
                     )
                 )
             except UnverifiableReference as exc:
@@ -1490,12 +1498,36 @@ def _embeds_attestation(holder: object) -> bool:
 
 
 EMBEDDED_ATTESTATION = "embedded-attestation"
+CARRIED_MEANING = (
+    "release-identity checks satisfied by the verified carry; "
+    "not a statement that the manifest is valid"
+)
 HEAD_TREE_MISMATCH = "not-in-head-tree"
 _MAX_BOUND_BYTES = 16 * 1024 * 1024
 
 
+def _imported_binding_problem(
+    carry: GuardCarry, visited: Sequence[tuple[Path, str]]
+) -> str | None:
+    """Why an imported module the closure read is not the head tree's blob."""
+
+    root = carry.repo_root.resolve()
+    for path, digest in visited:
+        try:
+            relative = path.resolve().relative_to(root).as_posix()
+        except ValueError:
+            return f"imported {path} is outside the checkout"
+        blob = carry.head_blob(relative) if carry.head_blob else None
+        if blob is None or hashlib.sha256(blob).hexdigest() != digest:
+            return f"imported {relative} is not the head tree's blob"
+    return None
+
+
 def _head_tree_binding_problem(
-    carry: GuardCarry, manifest_label: str, holder: Mapping[str, Any]
+    carry: GuardCarry,
+    manifest_label: str,
+    holder: Mapping[str, Any],
+    manifest_sha256: str | None = None,
 ) -> str | None:
     """Why the files the guard read for this manifest are not the head tree's.
 
@@ -1508,11 +1540,19 @@ def _head_tree_binding_problem(
     if carry.head_blob is None:
         return "no head tree reader"
     root = carry.repo_root
-    manifest = root / manifest_label
-    if manifest.is_symlink() or not manifest.is_file():
-        return f"{manifest_label} is not a regular file"
-    if carry.head_blob(manifest_label) != manifest.read_bytes():
-        return f"{manifest_label} is not the head tree's blob"
+    manifest_blob = carry.head_blob(manifest_label)
+    if manifest_blob is None:
+        return f"{manifest_label} is not in the head tree"
+    if manifest_sha256 is not None:
+        # The bytes the guard parsed, not a second read of the file.
+        if hashlib.sha256(manifest_blob).hexdigest() != manifest_sha256:
+            return f"{manifest_label} is not the head tree's blob"
+    else:
+        manifest = root / manifest_label
+        if manifest.is_symlink() or not manifest.is_file():
+            return f"{manifest_label} is not a regular file"
+        if manifest_blob != manifest.read_bytes():
+            return f"{manifest_label} is not the head tree's blob"
     applied = holder.get("applied_files")
     if not isinstance(applied, list):
         return "no applied_files list"
@@ -1572,6 +1612,7 @@ def settle_guard_carry_report(
     report["carried"] = carried
     report["carried_with_other_issues"] = other
     report["guard_passed"] = not texts
+    report["carried_meaning"] = CARRIED_MEANING
 
 
 def _signed_created_at(raw: bytes, public_keys: Any) -> tuple[str, str, datetime]:
@@ -1695,6 +1736,7 @@ def guard_carry_accepts(
     holder: Mapping[str, Any],
     *,
     manifest_label: str,
+    manifest_sha256: str | None = None,
 ) -> bool:
     """Whether the active guard carry admits this manifest's attestation.
 
@@ -1713,7 +1755,9 @@ def guard_carry_accepts(
             # identity checks the guard runs elsewhere; no carry for either.
             carry.report["refused"][manifest_label] = EMBEDDED_ATTESTATION
             return False
-        unbound = _head_tree_binding_problem(carry, manifest_label, holder)
+        unbound = _head_tree_binding_problem(
+            carry, manifest_label, holder, manifest_sha256
+        )
         if unbound is not None:
             carry.report["refused"][manifest_label] = HEAD_TREE_MISMATCH
             return False
@@ -1729,7 +1773,14 @@ def guard_carry_accepts(
                 CarryStatus.NOT_IN_LINEAGE, ("not attested to the base pin",)
             )
         else:
-            cited, dependencies, problems = _bound_references(carry.repo_root, holder)
+            visited: list[tuple[Path, str]] = []
+            cited, dependencies, problems = _bound_references(
+                carry.repo_root, holder, visited
+            )
+            unbound_import = _imported_binding_problem(carry, visited)
+            if unbound_import is not None:
+                carry.report["refused"][manifest_label] = HEAD_TREE_MISMATCH
+                return False
             if problems:
                 verdict = CarryVerdict(CarryStatus.MALFORMED, problems)
             else:
@@ -1766,6 +1817,9 @@ def guard_carry_report_text(report: Mapping[str, Any]) -> str:
         + (f" ({report['reason']})" if report.get("reason") else "")
     ]
     if report.get("active"):
+        if "guard_passed" in report:
+            lines.append("Guard passed: " + ("yes" if report["guard_passed"] else "no"))
+        lines.append(f"'carried' means: {CARRIED_MEANING}")
         lines.append(
             f"Carried from {report.get('attested_release')} to "
             f"{report.get('target_release')}: {len(carried)}; "

@@ -27261,6 +27261,19 @@ def _carry_change_paths(repo_path: Path, base: str, head: str) -> list[str]:
     )
     if status.strip(b"\0"):
         raise ValueError("the working tree differs from the head commit")
+    # Index flags hide changed tracked files from status: skip-worktree
+    # ("S"), assume-unchanged (lowercase tag), and sparse checkout.
+    for entry in _carry_git(repo_path, "ls-files", "-v", "-z").split(b"\0"):
+        if entry and (entry[:1] == b"S" or entry[:1].islower()):
+            raise ValueError(
+                "index flag hides a file: "
+                + entry[2:].decode("utf-8", errors="replace")
+            )
+    sparse = _carry_git(
+        repo_path, "config", "--bool", "--default", "false", "core.sparseCheckout"
+    )
+    if sparse.strip() != b"false":
+        raise ValueError("sparse checkout is active")
     # Ignored files too: no exclude file or .gitignore can hide a file the
     # guard reads. Only RuleSpec-shaped files and .axiom are relevant.
     others = _carry_git(repo_path, "ls-files", "--others", "-z", "--", ".")
@@ -35448,7 +35461,10 @@ def _load_verified_applied_encoding_manifest_payload(
     if isinstance(
         source_attestation, dict
     ) and not _attestation_carry.guard_carry_accepts(
-        source_attestation, payload, manifest_label=manifest_label
+        source_attestation,
+        payload,
+        manifest_label=manifest_label,
+        manifest_sha256=manifest_sha256,
     ):
         toolchain = load_rulespec_toolchain(repo_path)
         if source_attestation.get("corpus_release") != toolchain.corpus_release:

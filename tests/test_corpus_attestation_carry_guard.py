@@ -1625,8 +1625,8 @@ class TestSkipWorktree(TestReviewR2):
         self._manifest(repo, old, "us/statute/26/2", "1")
         assert _git(repo, "status", "--porcelain") == ""
         wrapped, unwrapped, report = self._both(repo, corpus, base)
-        assert label not in report.get("carried", [])
-        assert report["refused"][label] == carry_module.HEAD_TREE_MISMATCH
+        assert report["active"] is False
+        assert "index flag hides a file" in report["reason"]
         assert wrapped == unwrapped
 
     def test_toolchain_hidden_by_skip_worktree_refuses_the_carry(self, tmp_path):
@@ -1636,8 +1636,35 @@ class TestSkipWorktree(TestReviewR2):
         assert _git(repo, "status", "--porcelain") == ""
         wrapped, unwrapped, report = self._both(repo, corpus, base)
         assert report["active"] is False
-        assert "differs from the head commit" in report["reason"]
+        assert "index flag hides a file" in report["reason"]
         assert wrapped == unwrapped
+
+    def test_p3_1_assume_unchanged_refuses_the_carry(self, tmp_path):
+        repo, corpus, base, _h2, _old = self._world(tmp_path)
+        _git(repo, "update-index", "--assume-unchanged", "us/statutes/26/1.yaml")
+        wrapped, unwrapped, report = self._both(repo, corpus, base)
+        assert report["active"] is False
+        assert "index flag hides a file" in report["reason"]
+        assert wrapped == unwrapped
+
+    def test_p3_1_sparse_checkout_refuses_the_carry(self, tmp_path):
+        repo, corpus, base, _h2, _old = self._world(tmp_path)
+        _git(repo, "config", "core.sparseCheckout", "true")
+        wrapped, unwrapped, report = self._both(repo, corpus, base)
+        assert report["active"] is False
+        assert "sparse checkout" in report["reason"]
+        assert wrapped == unwrapped
+
+    def test_p3_4_text_says_what_carried_means(self, tmp_path):
+        repo, corpus, base, _h2, _old = self._world(tmp_path)
+        _wrapped, _unwrapped, report = self._both(repo, corpus, base)
+        assert report["carried_meaning"] == carry_module.CARRIED_MEANING
+        text = guard_carry_report_text(report)
+        expected = "yes" if report["guard_passed"] else "no"
+        assert f"Guard passed: {expected}" in text
+        failed = dict(report, guard_passed=False)
+        assert "Guard passed: no" in guard_carry_report_text(failed)
+        assert "not a statement that the manifest is valid" in text
 
 
 def test_deleted_entry_present_in_the_head_tree_is_refused(world):
@@ -1653,3 +1680,49 @@ def test_deleted_entry_present_in_the_head_tree_is_refused(world):
     }
     assert _accepts(carry, holder, "d.json") is False
     assert report["refused"]["d.json"] == carry_module.HEAD_TREE_MISMATCH
+
+
+def test_p3_3_binding_uses_the_hash_of_the_parsed_bytes(world):
+    *_rest, holder = world
+    carry, report = _open(world)
+    raw = json.dumps(holder).encode()
+    (carry.repo_root / "p.json").write_bytes(raw)
+    with active_guard_carry(carry):
+        assert guard_carry_accepts(
+            holder["source_attestation"],
+            holder,
+            manifest_label="p.json",
+            manifest_sha256=hashlib.sha256(raw).hexdigest(),
+        )
+        # The guard parsed other bytes than the head blob: refused, even
+        # though the file on disk equals the head blob.
+        assert not guard_carry_accepts(
+            holder["source_attestation"],
+            holder,
+            manifest_label="p.json",
+            manifest_sha256="0" * 64,
+        )
+    assert report["refused"]["p.json"] == carry_module.HEAD_TREE_MISMATCH
+
+
+def test_p3_2_imported_module_that_is_not_the_head_blob_is_refused(world):
+    *_rest, repo, holder = world
+    imported = repo / "us/statutes/9/1.yaml"
+    imported.parent.mkdir(parents=True, exist_ok=True)
+    imported.write_text("format: rulespec/v1\nmodule:\n  summary: x\nrules: []\n")
+    module = repo / holder["applied_files"][0]["path"]
+    raw = module.read_bytes().replace(
+        b"format: rulespec/v1\n",
+        b"format: rulespec/v1\nimports:\n- statutes/9/1#x\n",
+        1,
+    )
+    module.write_bytes(raw)
+    holder["applied_files"][0]["sha256"] = hashlib.sha256(raw).hexdigest()
+    carry, report = _open(world)
+    assert _accepts(carry, holder, "i.json") is True  # control: head = disk
+    real = carry.head_blob
+    carry.head_blob = lambda path: (
+        b"other" if path == "us/statutes/9/1.yaml" else real(path)
+    )
+    assert _accepts(carry, holder, "j.json") is False
+    assert report["refused"]["j.json"] == carry_module.HEAD_TREE_MISMATCH
