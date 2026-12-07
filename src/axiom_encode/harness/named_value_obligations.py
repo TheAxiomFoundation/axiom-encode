@@ -17,8 +17,8 @@ prompt of a unit.
 
 The list is generation guidance. It is not a validation result, and it
 changes no check, no scope and no verdict. The checks can ask for less than
-the list: a number that an imported scalar, a deferred output or a
-source-backed rounding helper already holds is not missing.
+the list: a number that an imported scalar or a source-backed rounding
+helper already holds is not missing.
 """
 
 from __future__ import annotations
@@ -41,7 +41,6 @@ class CountedValue:
     """One number that numeric recall counts, with where the source states it."""
 
     value: float
-    alternative_values: tuple[float, ...]
     count: int
     # Source spans (in the stripped source text) of its occurrences, in order.
     spans: tuple[tuple[int, int], ...]
@@ -100,22 +99,24 @@ def _source_counted_values(source_text: str, citation: str) -> tuple[CountedValu
                 }
             )
         )
-        alternatives = tuple(
-            sorted(
-                {
-                    float(alternative)
-                    for item in items
-                    for alternative in getattr(item, "alternative_values", ())
-                }
-                - {value}
-            )
-        )
-        counted.append(CountedValue(value, alternatives, len(items), spans))
+        counted.append(CountedValue(value, len(items), spans))
     return tuple(counted)
 
 
+def format_counted_value(value: float) -> str:
+    """The number with every digit that a parameter needs, and no exponent.
+
+    The checks compare with a tolerance of one millionth, so a shortened
+    print (`1.23457e+06`) would name a value that fails them.
+    """
+
+    if value == int(value) and abs(value) < 1e15:
+        return str(int(value))
+    text = f"{value:.15g}"
+    return f"{value:.10f}".rstrip("0") if "e" in text else text
+
+
 def _row(number: int, counted: CountedValue, source_text: str) -> str:
-    alternatives = "".join(f" (or {value:g})" for value in counted.alternative_values)
     times = "" if counted.count == 1 else f", {counted.count} times"
     places = "; ".join(
         "`"
@@ -128,8 +129,14 @@ def _row(number: int, counted: CountedValue, source_text: str) -> str:
         if len(counted.spans) > _MAX_PLACES
         else ""
     )
-    where = f": {places}{more}" if places else ""
-    return f"  - N{number} value {counted.value:g}{alternatives}{times}{where}"
+    # The reading counts some numbers inside a reference that the source
+    # tokenizer reads whole; those have no place of their own.
+    where = (
+        f": {places}{more}"
+        if places
+        else " (inside a reference or citation of the source; place not shown)"
+    )
+    return f"  - N{number} value {format_counted_value(counted.value)}{times}{where}"
 
 
 def format_named_value_checklist(
@@ -152,7 +159,13 @@ def format_named_value_checklist(
     # units, and another jurisdiction keeps its prompt until it is measured.
     if sc._US_CORPUS_CITATION_PATH.match(corpus_citation_path) is None:
         return ""
-    counted = source_counted_values(source_text, corpus_citation_path)
+    try:
+        counted = source_counted_values(source_text, corpus_citation_path)
+    except Exception as error:  # noqa: BLE001 - guidance only, see below
+        # The block is guidance. A failure of the reading here must not stop
+        # the prompt: the checks read the source again on the candidate.
+        print(f"  named_value_checklist=skipped:{type(error).__name__}")
+        return ""
     if not counted:
         return ""
     stripped = source_text.strip()
@@ -160,32 +173,44 @@ def format_named_value_checklist(
         _row(number, item, stripped)
         for number, item in enumerate(counted[:_MAX_VALUES], start=1)
     ]
-    if len(counted) > _MAX_VALUES:
+    cut = len(counted) > _MAX_VALUES
+    if cut:
         rows.append(
-            f"  - ({len(counted) - _MAX_VALUES} more values are not listed here; "
-            "the full source remains authoritative.)"
+            f"  - ({len(counted) - _MAX_VALUES} more values are counted and not "
+            "listed here; the full source remains authoritative.)"
         )
     rows_text = "\n".join(rows)
+    outside = (
+        "This list is cut. Every other amount, rate and threshold of the source\n"
+        "is counted too, also when it is not shown above."
+        if cut
+        else "A number that is not in the list needs no parameter for this check: the\n"
+        "validator read it as a locator (a citation, a section or page number, a\n"
+        "list marker)."
+    )
     return f"""
 === BEGIN NAMED VALUE CHECKLIST ===
-The validator counts the numbers below in the source text above. For a
-module that encodes anything, it requires each value to be the value of at
-least one named scalar. The check is per value: one named scalar with the
-value is enough for every place of that value, and a value with none fails.
+The validator counts the numbers below in the source text above. It
+requires each value to be the value of at least one named scalar. The count
+is per value: a value that no named scalar holds fails. This is what the
+count requires; the rule on distinct named scalars for one value in
+different legal roles still applies.
 
 Numbers that the validator counts ({len(counted)}):
 {rows_text}
 
-What counts as a named scalar: a `kind: parameter` rule whose version
-`formula:` is that number, with a name that says what the number is in the
-source. A number written only inside another formula, in `module.summary`,
-in a test or in a proof excerpt does not count.
-What is not in the list is not counted: the validator read it as a locator
-(a citation, a section or page number, a list marker). Do not write a
-parameter for such a number.
-A number in the list is not always a legal value. Give a number only the
-meaning that the source states. Do not invent a legal role, a unit or a
-rule for a number in order to name it; a number whose role the source does
-not state stays without a parameter.
+What counts as a named scalar: a rule whose version `formula:` is that
+number, normally a `kind: parameter` with a name that says what the number
+is in the source; or a key or a cell of an indexed parameter's `values:`.
+For a table, use the indexed form of the table rule below, not one scalar
+parameter for each cell. A number written only inside a longer formula, in
+`module.summary`, in a test or in a proof excerpt does not count.
+{outside}
+Some listed numbers are labels that the reading did not remove: a footnote
+mark, a heading, form, section or public-law number, a citation. Do not
+write a parameter for a label; the validator then refuses the unit, and
+that is the correct result. Every other listed number (an amount, a rate, a
+threshold, an age, a count, a duration, a period) needs its named scalar,
+with the meaning that the source sentence gives it and no other.
 === END NAMED VALUE CHECKLIST ===
 """

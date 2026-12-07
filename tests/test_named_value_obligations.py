@@ -24,6 +24,7 @@ from axiom_encode.harness import validator_pipeline as vp
 from axiom_encode.harness.evals import EvalWorkspace
 from axiom_encode.harness.named_value_obligations import (
     _MAX_VALUES,
+    format_counted_value,
     format_named_value_checklist,
     source_counted_values,
 )
@@ -103,11 +104,14 @@ def test_counted_numbers_are_listed_with_their_place():
     ]
     assert "Numbers that the validator counts (2):" in checklist
     text = _normalized(checklist)
-    assert "a `kind: parameter` rule whose version `formula:` is that number" in text
-    assert "one named scalar with the value is enough" in text
-    # The guard against naming for the sake of the check.
-    assert "Do not invent a legal role, a unit or a rule for a number" in text
-    assert "Do not write a parameter for such a number" in text
+    assert "a value that no named scalar holds fails" in text
+    assert "a key or a cell of an indexed parameter's `values:`" in text
+    # The count rule does not replace the rule on distinct legal roles.
+    assert "different legal roles still applies" in text
+    assert "A number that is not in the list needs no parameter for this check" in text
+    # The guard against naming a label for the sake of the check.
+    assert "Do not write a parameter for a label" in text
+    assert "an age, a count, a duration, a period) needs its named scalar" in text
 
 
 def test_a_locator_number_is_not_listed():
@@ -244,9 +248,13 @@ def test_long_lists_are_bounded_and_say_so():
     assert len(rows) == _MAX_VALUES
     assert f"Numbers that the validator counts ({len(counted)}):" in checklist
     assert (
-        f"  - ({len(counted) - _MAX_VALUES} more values are not listed here; "
-        "the full source remains authoritative.)"
+        f"  - ({len(counted) - _MAX_VALUES} more values are counted and not "
+        "listed here; the full source remains authoritative.)"
     ) in checklist
+    # A cut list must not say that an unlisted number is not counted.
+    text = _normalized(checklist)
+    assert "This list is cut. Every other amount, rate and threshold" in text
+    assert "is not in the list needs no parameter" not in text
 
 
 def test_a_backtick_in_the_source_does_not_close_the_excerpt():
@@ -326,3 +334,141 @@ def test_a_retry_prompt_holds_the_same_block_once(tmp_path):
     assert first.count(block) == 1
     assert retry.count(block) == 1
     assert retry[: retry.index(block)] == first[: first.index(block)]
+
+
+# --- Values are printed in a form that passes the checks -----------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        (1234567.0, "1234567"),
+        (1000000.0, "1000000"),
+        (12345.67, "12345.67"),
+        (0.05, "0.05"),
+        (0.0000125, "0.0000125"),
+        (40.0, "40"),
+    ],
+)
+def test_a_value_is_printed_with_every_digit_and_no_exponent(value, text):
+    assert format_counted_value(value) == text
+    assert float(text) == value
+
+
+def test_a_fraction_is_printed_within_the_tolerance_of_the_checks():
+    text = format_counted_value(1 / 3)
+
+    assert "e" not in text
+    assert abs(float(text) - 1 / 3) < 1e-9
+
+
+def test_large_and_fractional_amounts_keep_their_digits_in_the_row():
+    source = "(a) The cap is $1,234,567 and the fee is $12,345.67 for a year.\n"
+    checklist = _checklist(source, REGULATION)
+
+    assert "  - N1 value 12345.67: `" in checklist
+    assert "  - N2 value 1234567: `" in checklist
+    assert "e+" not in checklist
+
+
+# --- The list against the check itself -----------------------------------------
+
+
+def _numeric_recall_values(module: str, source: str) -> set[str]:
+    profile = vp._numeric_profile_for_citation_path(REGULATION)
+    analysis = sc.analyze_complete_source_unit(
+        module,
+        source,
+        corpus_citation_path=REGULATION,
+        test_cases=[],
+        extract_numeric_occurrences=functools.partial(
+            vp.extract_typed_numeric_inventory_occurrences_from_text, profile=profile
+        ),
+        extract_named_scalars=vp.extract_named_scalar_occurrences,
+        numeric_value_is_grounded=vp.numeric_value_is_grounded,
+    )
+    return {
+        match.group(1)
+        for issue in analysis.issues
+        if (
+            match := re.search(
+                r"numeric value (\S+) has no named scalar representation", str(issue)
+            )
+        )
+    }
+
+
+def _module(values: dict[str, float]) -> str:
+    rules = "".join(
+        f"""  - name: {name}
+    kind: parameter
+    dtype: Money
+    unit: USD
+    source: {REGULATION}
+    versions:
+      - effective_from: '0001-01-01'
+        formula: {value}
+"""
+        for name, value in values.items()
+    )
+    return f"""format: rulespec/v1
+module:
+  summary: Example benefit.
+  source_verification:
+    corpus_citation_path: {REGULATION}
+rules:
+{rules}"""
+
+
+def test_a_candidate_that_names_the_listed_values_has_no_numeric_recall_finding():
+    listed = [item.value for item in source_counted_values(LIMIT_SOURCE, REGULATION)]
+    named = {
+        f"example_value_{index}": float(format_counted_value(value))
+        for index, value in enumerate(listed)
+    }
+
+    assert _numeric_recall_values(_module(named), LIMIT_SOURCE) == set()
+
+
+def test_a_candidate_that_leaves_one_listed_value_out_fails_on_that_value():
+    assert _numeric_recall_values(_module({"income_limit": 1000}), LIMIT_SOURCE) == {
+        "250"
+    }
+    # A number that the list does not hold is never demanded.
+    assert "9" not in _numeric_recall_values(_module({"unrelated": 7}), LIMIT_SOURCE)
+
+
+def test_a_failure_of_the_reading_gives_no_block_and_does_not_raise(
+    monkeypatch, capsys
+):
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("reader failure")
+
+    monkeypatch.setattr(
+        "axiom_encode.harness.named_value_obligations.source_counted_values", broken
+    )
+
+    assert _checklist(LIMIT_SOURCE, REGULATION) == ""
+    assert "named_value_checklist=skipped:RuntimeError" in capsys.readouterr().out
+
+
+def test_a_number_inside_a_reference_gets_a_row_without_a_place():
+    """Fixture rows whose place the source tokenizer reads as one reference."""
+    snapshot = json.loads((FIXTURES / "snapshot.json").read_text(encoding="utf-8"))
+    without_place = 0
+    for run_id, case in sorted(snapshot["cases"].items()):
+        source = (FIXTURES / run_id / "source.txt").read_text(encoding="utf-8")
+        citation = case["citation"]
+        if sc._US_CORPUS_CITATION_PATH.match(citation) is None:
+            continue
+        counted = source_counted_values(source, citation)
+        block = _checklist(source, citation)
+        for item in counted[:_MAX_VALUES]:
+            if not item.spans:
+                without_place += 1
+                assert (
+                    f"value {format_counted_value(item.value)}"
+                    + ("" if item.count == 1 else f", {item.count} times")
+                    + " (inside a reference or citation of the source; place not shown)"
+                ) in block
+    assert without_place >= 1
