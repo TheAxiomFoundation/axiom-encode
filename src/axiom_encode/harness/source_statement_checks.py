@@ -37,10 +37,11 @@ imports, or a unit the module's own text cites (see
 Each check has a mode, read at call time: ``"off"`` produces nothing,
 ``"report"`` produces findings that the CI step records apart from its issues
 (they change no verdict), and ``"refuse"`` makes them blocking CI issues.
-``FLOOR_UNSTATED_MODE`` must not move to ``"refuse"`` while the
-name-scoped nonnegative-floor checks of the validator pipeline still demand
-a floor (PR #2412 makes them report-only): one check would refuse the
-floor and the other its absence.
+``FLOOR_UNSTATED_MODE`` must not move to ``"refuse"`` while a name-scoped
+nonnegative-floor check of the validator pipeline
+(``convention:nonnegative-floor/*``) is in ``"refuse"``: one check would
+refuse the floor and the other its absence. Those checks ship in
+``"report"`` (owner decision of 2026-12-01).
 
 The constructs come from the formula parser the encoder already uses
 (``source_completeness._first_formula_branch_node`` for conditionals and
@@ -2530,6 +2531,7 @@ def _rule_issues(
             in_scope = construct.kind == CONSTRUCT_ZERO_FLOOR and (
                 rule_in_nonnegative_floor_scope(rule)
             )
+            convention_refuses = in_scope and _a_convention_floor_check_refuses()
             yield ValidationIssue(
                 f"[proof:operator-support/floor-unstated] Rule `{name}` "
                 f"versions[{version}] has a {construct.kind} "
@@ -2545,8 +2547,14 @@ def _rule_issues(
                 f"that formula states. Excerpts examined: {examined}. "
                 "Quote the sentence that states the bound, or remove it."
                 + (
-                    " A convention check may currently ask for this floor; see "
-                    "convention:nonnegative-floor/*."
+                    (
+                        " A convention check may currently ask for this floor; "
+                        "see convention:nonnegative-floor/*."
+                        if convention_refuses
+                        else " A convention check (convention:nonnegative-floor/*)"
+                        " names this floor by the rule's name only; it reports"
+                        " and does not support the floor."
+                    )
                     if in_scope
                     else ""
                 ),
@@ -2622,6 +2630,36 @@ def _condition_tokens(
             _spend(budget, 1 + len(formulas_by_name[identifier]))
             parts.append(_formula_identifiers(formulas_by_name[identifier]))
     return _tokens(" ".join(parts)) - _GENERIC_TOKENS
+
+
+def _a_convention_floor_check_refuses() -> bool:
+    """Whether a ``convention:nonnegative-floor/*`` check refuses (call time)."""
+    from . import validator_pipeline as vp  # imported late: vp imports this module
+
+    return any(
+        vp.nonnegative_floor_check_mode(check.id) == MODE_REFUSE
+        for check in (
+            vp.CHECK_NONNEGATIVE_FLOOR_TAXABLE_INCOME,
+            vp.CHECK_NONNEGATIVE_FLOOR_AMOUNT_REDUCTION,
+            vp.CHECK_NONNEGATIVE_FLOOR_INCOME_BASE,
+        )
+    )
+
+
+def rule_zero_floor_statement(
+    rule: Mapping[str, Any],
+    *,
+    source_texts: Mapping[str, str | None] | None,
+) -> tuple[str | None, tuple[str, ...]]:
+    """The phrase that states a zero floor in the rule's own excerpts, if any.
+
+    Returns the first allow-listed ``zero-floor`` phrase found in a verbatim
+    excerpt of the rule's ``source`` atoms (the test of
+    ``proof:operator-support/floor-unstated``), and those excerpts.
+    """
+    excerpts, _path_only, _imports = _rule_excerpts(rule, source_texts=source_texts)
+    stating = tuple(item.text for item in excerpts if item.verbatim)
+    return stating_phrase(CONSTRUCT_ZERO_FLOOR, stating), stating
 
 
 def partition_source_statement_issues(
