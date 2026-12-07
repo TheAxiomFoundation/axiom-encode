@@ -577,6 +577,91 @@ rules: []
     assert attempt.target.with_suffix(".test.yaml").read_bytes() == b"[]\n"
 
 
+@pytest.mark.parametrize(
+    ("generated_tests", "retained_output_resolves", "status"),
+    [
+        (None, False, "apply_blocked_validation"),
+        (None, True, "apply_applied"),
+        ("[]\n", False, "apply_applied"),
+    ],
+    ids=["unresolved-case", "runnable-case", "explicit-empty-suite"],
+)
+def test_fallback_deferred_replacement_preserves_executable_companion(
+    run_encode_apply, tmp_path, generated_tests, retained_output_resolves, status
+):
+    candidate = yaml.safe_load(BASE_RULESPEC)
+    candidate["module"].update(
+        status="deferred",
+        deferred_outputs=[
+            {
+                "output": f"us:{RELATIVE_OUTPUT.with_suffix('')}#{rule['name']}",
+                "reason": "The cited source does not provide the amount.",
+            }
+            for rule in candidate["rules"]
+        ],
+    )
+    candidate["rules"] = []
+    retained_tests = """\
+- name: sample
+  period: {period_kind: tax_year, start: '2026-01-01', end: '2026-12-31'}
+  output:
+    sample_amount: 12
+"""
+    parameters = (
+        [
+            {
+                "name": "sample_amount",
+                "versions": [
+                    {
+                        "effective_from": "2026-01-01",
+                        "values": {"0": {"kind": "integer", "value": "12"}},
+                    }
+                ],
+            }
+        ]
+        if retained_output_resolves
+        else []
+    )
+    pipeline = cli.ValidatorPipeline(
+        policy_repo_path=tmp_path / "rulespec-us",
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        local_corpus_release=None,
+        enable_oracles=False,
+    )
+
+    def validate(path, *, skip_reviewers):
+        cases = yaml.safe_load(path.with_suffix(".test.yaml").read_bytes())
+        issues = pipeline._run_rulespec_test_cases(
+            rules_file=path,
+            compiled_path=path.with_suffix(".json"),
+            compiled_payload={"program": {"parameters": parameters}},
+            cases=cases,
+        )
+        ci = validator_pipeline.ValidationResult("ci", not issues, issues=issues)
+        return SimpleNamespace(all_passed=ci.passed, results={"ci": ci})
+
+    attempt = run_encode_apply(
+        yaml.safe_dump(candidate),
+        generated_tests,
+        replaced_rulespec=BASE_RULESPEC,
+        replaced_tests=retained_tests,
+        canonical_baseline=False,
+        finding=not retained_output_resolves,
+        signed=True,
+        validate=validate,
+    )
+
+    outcome = attempt.run.outcome
+    assert outcome["status"] == status, outcome
+    assert attempt.target.with_suffix(".test.yaml").read_text() == (
+        retained_tests if generated_tests is None else generated_tests
+    )
+    if status == "apply_blocked_validation":
+        assert "output `sample_amount` is not a compiled" in outcome["apply_error"]
+        attempt.apply.assert_not_called()
+        assert attempt.target.read_text() == BASE_RULESPEC
+
+
 @pytest.mark.parametrize("change", ["human-ruling", "summary-only"])
 def test_finding_allows_a_module_metadata_repair(run_encode_apply, change):
     replaced = yaml.safe_load(BASE_RULESPEC)

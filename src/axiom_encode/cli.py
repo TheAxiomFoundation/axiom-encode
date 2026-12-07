@@ -36808,6 +36808,7 @@ def _planned_generalist_review_bytes(
             output_file,
             relative_output=relative_output,
             supplemental_files=dict(supplemental_files or {}),
+            synthesize_empty_companion=_apply_plan_synthesizes_empty_companion(result),
         )
         if require_validated:
             _require_planned_apply_bytes_match_validation_snapshot(
@@ -65210,6 +65211,7 @@ def _build_apply_validation_snapshot(
     local_corpus_release: LocalCorpusRelease,
     validation_execution_identity: Mapping[str, object],
     validated_primary_sha256: str | None = None,
+    synthesized_empty_companion: bool | None = None,
 ) -> dict[str, object]:
     """Hash the exact artifacts and identities admitted by overlay validation."""
 
@@ -65295,6 +65297,8 @@ def _build_apply_validation_snapshot(
         ),
         "replacement_overlay_scope": replacement_overlay_scope,
     }
+    if synthesized_empty_companion is not None:
+        snapshot["synthesized_empty_companion"] = synthesized_empty_companion
     if legacy_replacement is not None:
         snapshot["legacy_replacement"] = {
             "base_commit": legacy_replacement.base_commit,
@@ -65441,6 +65445,7 @@ def _record_successful_apply_validation(
     expected_engine_binding: Mapping[str, str] | None = None,
     rulespec_dependency_roots: Sequence[Path] = (),
     validated_primary_sha256: str | None = None,
+    synthesized_empty_companion: bool | None = None,
 ) -> None:
     """Persist the exact successful overlay boundary on the in-memory result."""
 
@@ -65467,6 +65472,7 @@ def _record_successful_apply_validation(
             local_corpus_release=local_corpus_release,
             validation_execution_identity=execution,
             validated_primary_sha256=validated_primary_sha256,
+            synthesized_empty_companion=synthesized_empty_companion,
         ),
     )
 
@@ -65532,6 +65538,7 @@ def _require_unchanged_successful_apply_validation(
             relative_output=relative_output,
             rulespec_dependency_roots=tuple(Path(path) for path in dependency_roots),
         ),
+        synthesized_empty_companion=expected.get("synthesized_empty_companion"),
     )
     if actual != expected:
         raise RuntimeError(
@@ -65611,6 +65618,7 @@ def _planned_apply_file_bytes(
     *,
     relative_output: Path,
     supplemental_files: Mapping[Path, str],
+    synthesize_empty_companion: bool = True,
 ) -> tuple[dict[Path, bytes], bool]:
     """Materialize the exact validated bytes to install under one content root."""
 
@@ -65635,7 +65643,8 @@ def _planned_apply_file_bytes(
 
     wrote_empty_companion_test = False
     if (
-        relative_test not in planned
+        synthesize_empty_companion
+        and relative_test not in planned
         and relative_test not in supplemental_bytes
         and _needs_empty_deferred_companion_test(
             output_file,
@@ -65646,6 +65655,15 @@ def _planned_apply_file_bytes(
         wrote_empty_companion_test = True
     planned.update(supplemental_bytes)
     return planned, wrote_empty_companion_test
+
+
+def _apply_plan_synthesizes_empty_companion(result) -> bool:
+    """Use the overlay's decision when planning a validated apply."""
+    snapshot = getattr(result, _APPLY_VALIDATION_SNAPSHOT_ATTR, None)
+    return (
+        not isinstance(snapshot, dict)
+        or snapshot.get("synthesized_empty_companion", True) is True
+    )
 
 
 def _require_planned_apply_bytes_match_validation_snapshot(
@@ -65701,9 +65719,10 @@ def _require_planned_apply_bytes_match_validation_snapshot(
         _canonical_apply_relative_path(path): hashlib.sha256(raw).hexdigest()
         for path, raw in planned.items()
     }
-    # Only the digest-verified primary can imply a synthesized companion.
+    # Use the digest-verified primary and the final overlay's synthesis decision.
     if (
-        relative_test not in expected
+        _apply_plan_synthesizes_empty_companion(result)
+        and relative_test not in expected
         and actual.get(canonical_output) == expected[canonical_output]
         and (empty := empty_deferred_companion_test(planned[canonical_output]))
         is not None
@@ -65727,6 +65746,7 @@ def _snapshot_bound_apply_plan(
         output_file,
         relative_output=relative_output,
         supplemental_files=supplemental_files,
+        synthesize_empty_companion=_apply_plan_synthesizes_empty_companion(result),
     )
     _require_planned_apply_bytes_match_validation_snapshot(
         result,
@@ -67550,6 +67570,9 @@ def _require_apply_post_install_closure(
         supplemental_files=supplemental_files,
         local_corpus_release=final_release,
         validation_execution_identity=expected_execution,
+        synthesized_empty_companion=expected_snapshot.get(
+            "synthesized_empty_companion"
+        ),
     )
     if artifact_snapshot != expected_snapshot:
         raise RuntimeError(
@@ -67910,6 +67933,7 @@ def _apply_generated_encoding_result(
             output_file,
             relative_output=relative_output,
             supplemental_files=supplemental_files,
+            synthesize_empty_companion=_apply_plan_synthesizes_empty_companion(result),
         )
     )
     immutable_issue = _immutable_planned_rulespec_digest_issue(
@@ -68191,6 +68215,19 @@ def _needs_empty_deferred_companion_test(
     except OSError:
         return False
     return empty_deferred_companion_test(content) is not None
+
+
+def _is_empty_companion_suite(content: bytes | None) -> bool:
+    """Recognize absent and empty suites using the validator's YAML shapes."""
+    if content is None:
+        return True
+    try:
+        payload = _safe_load_unique_keys(content.decode("utf-8"))
+    except (yaml.YAMLError, ValueError, RecursionError):
+        return False
+    if isinstance(payload, dict):
+        return payload.get("cases") == []
+    return payload in (None, "", [])
 
 
 def _resolver_attestation_for_manifest_source(
@@ -69465,7 +69502,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
 
         relative_test = _rulespec_test_path(relative_output)
         validated_primary_sha256 = None
-        synthesized_companion = False
+        synthesized_companion = None
         retained_companion = None
 
         def validate_overlay() -> list[tuple[Path, object]]:
@@ -69480,17 +69517,23 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                     # retained suite available if a later repair changes status.
                     empty = empty_deferred_companion_test(primary)
                     if empty is not None and not synthesized_companion:
-                        if overlay_test.is_file():
-                            retained_companion = overlay_test.read_bytes()
-                            overlay_test.unlink()
-                        overlay_test.write_bytes(empty)
-                        synthesized_companion = True
-                    elif empty is None and synthesized_companion:
-                        if retained_companion is None:
-                            overlay_test.unlink()
-                        else:
-                            overlay_test.write_bytes(retained_companion)
-                        synthesized_companion = False
+                        retained_companion = (
+                            overlay_test.read_bytes() if overlay_test.exists() else None
+                        )
+                        synthesized_companion = _is_empty_companion_suite(
+                            retained_companion
+                        )
+                        if synthesized_companion:
+                            if retained_companion is not None:
+                                overlay_test.unlink()
+                            overlay_test.write_bytes(empty)
+                    elif empty is None:
+                        if synthesized_companion:
+                            if retained_companion is None:
+                                overlay_test.unlink()
+                            else:
+                                overlay_test.write_bytes(retained_companion)
+                        synthesized_companion = None
             return _validate_overlay_files(
                 pipeline,
                 dependent_pipeline=dependent_pipeline,
@@ -69672,6 +69715,11 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                             expected_engine_binding=expected_engine_binding,
                             rulespec_dependency_roots=rulespec_dependency_roots,
                             validated_primary_sha256=validated_primary_sha256,
+                            synthesized_empty_companion=(
+                                synthesized_companion
+                                if relative_test not in supplemental_files
+                                else None
+                            ),
                         )
                         setattr(
                             result,

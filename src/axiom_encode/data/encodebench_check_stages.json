@@ -31,6 +31,7 @@
     "oracle": "oracle"
   },
   "checks": {
+    "apply-plan:validation-binding": "out_of_encoder",
     "compile:rules-engine/crashed": "compile",
     "compile:rules-engine/failed": "compile",
     "complete-source-unit:deferral/branch-dropped-from-output": "structure",
@@ -79,6 +80,8 @@
     "proof:source-evidence/out-of-scope": "proof",
     "proof:source-evidence/path-unsliceable": "proof",
     "repair:companion-preservation": "out_of_encoder",
+    "review-finding:unaddressed": "structure",
+    "rulespec:unread-input": "structure",
     "source-binding/unbound": "source_bound",
     "tests:scoped-execution/incomplete": "tests",
     "tests:scoped-refusal/context-unbound": "tests",
