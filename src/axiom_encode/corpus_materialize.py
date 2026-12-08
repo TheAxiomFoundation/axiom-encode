@@ -41,9 +41,10 @@ broke off or ended before its Content-Length) raises
 :class:`RetryPolicy` asks those sources, and only those, again, a bounded
 number of times with backoff, within one time budget per run. A source that
 supplied bytes that do not verify (wrong sha256, more bytes than the release
-lists, or, from a local cache or git, fewer), answered absent, or failed any
-other way is never asked again for that artifact, so a retry can only ever
-place bytes that hash to the release.
+lists, or fewer from a local cache, from git, or from an R2 response that
+declared no length), answered absent, or failed any other way is never asked
+again for that artifact, so a retry can only ever place bytes that hash to the
+release.
 """
 
 from __future__ import annotations
@@ -185,12 +186,16 @@ class RetryPolicy:
             raise ValueError("RetryPolicy.attempts must be an integer of at least 1")
         for name in ("base_delay", "max_delay", "budget"):
             value = getattr(self, name)
-            if (
-                not isinstance(value, int | float)
-                or isinstance(value, bool)
-                or not math.isfinite(value)
-                or value < 0
-            ):
+            try:
+                valid = (
+                    isinstance(value, int | float)
+                    and not isinstance(value, bool)
+                    and math.isfinite(value)
+                    and value >= 0
+                )
+            except OverflowError:  # an int too large for a float
+                valid = False
+            if not valid:
                 raise ValueError(
                     f"RetryPolicy.{name} must be a finite number of at least 0"
                 )
@@ -1858,8 +1863,9 @@ class R2ObjectSource:
     :class:`TransientSourceError`, as it does for a body that breaks off or
     ends before its Content-Length. Any other HTTP error, and a
     Content-Length other than the release's byte count, is final; a body
-    longer than the release lists, or short with no Content-Length, streams
-    on for the placement to refuse.
+    longer than the release lists, or short with no Content-Length or with
+    chunked framing (which http.client checks itself), streams on for the
+    placement to refuse.
     """
 
     label = "r2"
@@ -1931,8 +1937,14 @@ class R2ObjectSource:
                     f"object holds {length} bytes but the release lists "
                     f"{artifact.byte_count}"
                 )
-            # A declared length equals the release's byte count by now.
-            declared = artifact.byte_count if length is not None else None
+            # A declared length equals the release's byte count by now. A
+            # chunked body is framed by its chunks, not by Content-Length, and
+            # http.client raises IncompleteRead itself when they break off, so
+            # a chunked body that ends short arrived whole: wrong bytes.
+            chunked = getattr(response, "chunked", False) is True
+            declared = (
+                artifact.byte_count if length is not None and not chunked else None
+            )
             return _iter_network_body(response, declared)
         # Only retryable statuses and failed requests get here.
         raise TransientSourceError(failure)
