@@ -1,3 +1,9 @@
+## 0.2.2424
+
+- Activate the program engine for lanes that declare its pin (three conditions from #2423) (#2450)
+- Read a manual or form unit's deferral at the module target, without coverage credit (fail closed) (#2465)
+- Add a dry-run check that a signed source attestation carries to a newer corpus release (C1, step 1) (#2348)
+
 ## 0.2.2423
 
 - Reviewed replacement lane: receipt, guard, writer and whole-tree validation (supersedes #2408) (#2424)
