@@ -29657,11 +29657,17 @@ def _guard_owner_rollback_issues(
         base_tree_cache[base] = _guard_base_receipt_tree(repo_path, base)
     tree = base_tree_cache[base]
     if tree.issue:
-        return [f"{path} {tree.issue}" for path in sorted(changed_manifests)]
+        return [
+            ValidationIssue(f"{path} {tree.issue}", check=_OWNER_ROLLBACK_CHECK)
+            for path in sorted(changed_manifests)
+        ]
 
     claim_index, index_issue = _guard_base_manifest_claim_index(repo_path, tree)
     if index_issue:
-        return [f"{path} {index_issue}" for path in sorted(changed_manifests)]
+        return [
+            ValidationIssue(f"{path} {index_issue}", check=_OWNER_ROLLBACK_CHECK)
+            for path in sorted(changed_manifests)
+        ]
     now = datetime.now(timezone.utc)
 
     def base_object_id(path: str) -> str | None:
@@ -30076,7 +30082,12 @@ def _guard_single_signed_owner_issues(
     except SigningBrokerError as exc:
         return [str(exc)]
     if not verifier:
-        return ["A protected signing broker is required to count signed owners"]
+        return [
+            ValidationIssue(
+                "A protected signing broker is required to count signed owners",
+                check=_SINGLE_SIGNED_OWNER_CHECK,
+            )
+        ]
     signed: dict[str, bool] = {}
 
     def is_signed(path: str) -> bool:
