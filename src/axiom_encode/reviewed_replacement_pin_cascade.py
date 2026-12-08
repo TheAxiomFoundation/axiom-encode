@@ -205,7 +205,7 @@ def _require_enabled() -> None:
         raise PinCascadeError([ValidationIssue(SWITCHED_OFF, check=CHECK_PIN_CASCADE)])
 
 
-def _issue(message: str, *, module: str | None = None, rule: str | None = None):
+def _cascade_issue(message: str, *, module: str | None = None, rule: str | None = None):
     from .checks import IssueSubject
 
     return ValidationIssue(
@@ -215,7 +215,7 @@ def _issue(message: str, *, module: str | None = None, rule: str | None = None):
     )
 
 
-def _semantic_issue(message: str, *, module: str, rule: str | None, finding: str):
+def _pin_semantic_issue(message: str, *, module: str, rule: str | None, finding: str):
     from .checks import IssueSubject
 
     return ValidationIssue(
@@ -224,6 +224,10 @@ def _semantic_issue(message: str, *, module: str, rule: str | None, finding: str
         subject=IssueSubject(module=module, rule=rule),
         found=finding,
     )
+
+
+def _refresh_issue(label: str, message: str) -> ValidationIssue:
+    return ValidationIssue(f"{label} {message}", check=CHECK_PIN_REFRESH)
 
 
 def _sha256(raw: bytes) -> str:
@@ -321,12 +325,16 @@ def load_module(raw: bytes, path: str) -> object:
         data, duplicates = _load_yaml_with_duplicates(raw.decode("utf-8"))
     except Exception as exc:  # yaml.YAMLError, UnicodeError, RecursionError
         raise PinCascadeError(
-            [_issue(f"{path} cannot be read for proof-import pins: {exc}", module=path)]
+            [
+                _cascade_issue(
+                    f"{path} cannot be read for proof-import pins: {exc}", module=path
+                )
+            ]
         ) from exc
     if duplicates:
         raise PinCascadeError(
             [
-                _issue(
+                _cascade_issue(
                     f"{path} repeats the mapping key {duplicates[0][1]!r}; "
                     "the engines refuse a duplicate key",
                     module=path,
@@ -382,11 +390,11 @@ def _exact_pins(raw: bytes, path: str) -> list[_Pin]:
         nodes = _proof_import_scalar_nodes(raw.decode("utf-8"))
     except (ValueError, UnicodeError, RecursionError) as exc:
         raise PinCascadeError(
-            [_issue(f"cannot scan proof imports in {path}: {exc}", module=path)]
+            [_cascade_issue(f"cannot scan proof imports in {path}: {exc}", module=path)]
         ) from exc
     except Exception as exc:  # yaml.YAMLError
         raise PinCascadeError(
-            [_issue(f"cannot scan proof imports in {path}: {exc}", module=path)]
+            [_cascade_issue(f"cannot scan proof imports in {path}: {exc}", module=path)]
         ) from exc
     pins = []
     for target_node, hash_node in nodes:
@@ -601,12 +609,20 @@ def derive_cascade(
 
     if not is_module_path(primary) or primary not in base_files:
         raise PinCascadeError(
-            [_issue(f"{primary} is not a module of the base tree", module=primary)]
+            [
+                _cascade_issue(
+                    f"{primary} is not a module of the base tree", module=primary
+                )
+            ]
         )
     tree = _Tree(base_files)
     if new_primary == tree.files[primary]:
         raise PinCascadeError(
-            [_issue("a replacement must change the primary bytes", module=primary)]
+            [
+                _cascade_issue(
+                    "a replacement must change the primary bytes", module=primary
+                )
+            ]
         )
     level = {primary: 0}
     queue = [primary]
@@ -628,7 +644,7 @@ def derive_cascade(
             exact = [pin for pin in tree.exact(importer) if pin.target_path == changed]
             if len(exact) != len(named):
                 issues.append(
-                    _issue(
+                    _cascade_issue(
                         f"{importer} pins {changed} in {len(named)} place(s), "
                         f"{len(exact)} of them in rules[].metadata.proof.atoms; a "
                         "pin anywhere else cannot be refreshed byte-exactly",
@@ -662,7 +678,7 @@ def derive_cascade(
         for other in sorted(changed_paths - {primary}):
             if _names_target(item, other):
                 issues.append(
-                    _issue(
+                    _cascade_issue(
                         f"the replacement {primary} pins {other}, which its own "
                         "pin cascade changes; that pin would go stale",
                         module=primary,
@@ -696,11 +712,15 @@ def derive_cascade(
         )
     except ValueError as exc:
         raise PinCascadeError(
-            [_issue(f"the pin cascade of {primary} has no fixed point: {exc}")]
+            [_cascade_issue(f"the pin cascade of {primary} has no fixed point: {exc}")]
         ) from exc
     if final[primary] != new_primary:
         raise PinCascadeError(
-            [_issue("the pin cascade rewrote the replacement itself", module=primary)]
+            [
+                _cascade_issue(
+                    "the pin cascade rewrote the replacement itself", module=primary
+                )
+            ]
         )
 
     pinners = []
@@ -715,7 +735,11 @@ def derive_cascade(
             new_hash = pin_hash(final[pin.target_path])
             if new_hash == pin.declared:
                 raise PinCascadeError(
-                    [_issue(f"{path} line {pin.line} keeps its hash", module=path)]
+                    [
+                        _cascade_issue(
+                            f"{path} line {pin.line} keeps its hash", module=path
+                        )
+                    ]
                 )
             text = (
                 text[: pin.start]
@@ -735,7 +759,7 @@ def derive_cascade(
         if after != final[path] or after == before:
             raise PinCascadeError(
                 [
-                    _issue(
+                    _cascade_issue(
                         f"the pin cascade changed {path} outside its proof hashes",
                         module=path,
                     )
@@ -812,24 +836,26 @@ def _canonical(value: object) -> object:
 def _rules_by_name(payload: object, path: str) -> dict[str, dict]:
     if not isinstance(payload, dict):
         raise PinCascadeError(
-            [_issue(f"{path} is not a RuleSpec mapping", module=path)]
+            [_cascade_issue(f"{path} is not a RuleSpec mapping", module=path)]
         )
     rules = payload.get("rules")
     if rules is None:
         return {}
     if not isinstance(rules, list):
-        raise PinCascadeError([_issue(f"{path} rules is not a list", module=path)])
+        raise PinCascadeError(
+            [_cascade_issue(f"{path} rules is not a list", module=path)]
+        )
     named: dict[str, dict] = {}
     for item in rules:
         name = item.get("name") if isinstance(item, dict) else None
         if not isinstance(name, str) or not name:
             raise PinCascadeError(
-                [_issue(f"{path} has a rule without a name", module=path)]
+                [_cascade_issue(f"{path} has a rule without a name", module=path)]
             )
         if name in named:
             raise PinCascadeError(
                 [
-                    _issue(
+                    _cascade_issue(
                         f"{path} defines the rule {name} twice", module=path, rule=name
                     )
                 ]
@@ -992,7 +1018,9 @@ def semantic_issues(
     guarded: list[Guarded] = []
     for importer, target in cascade.importers:
         if target not in new_bytes:
-            issues.append(_issue(f"{target} is not a changed file of the cascade"))
+            issues.append(
+                _cascade_issue(f"{target} is not a changed file of the cascade")
+            )
             continue
         old_payload = tree.decoded(target)
         new_payload = load_module(new_bytes[target], target)
@@ -1014,7 +1042,7 @@ def semantic_issues(
         )
         if names and _module_level(old_payload) != _module_level(new_payload):
             issues.append(
-                _semantic_issue(
+                _pin_semantic_issue(
                     f"{importer} imports from {target}, whose module-level "
                     "definition (imports, inputs or a non-descriptive module "
                     "field) changes",
@@ -1028,7 +1056,7 @@ def semantic_issues(
             after = new_rules.get(name)
             if before is None:
                 issues.append(
-                    _semantic_issue(
+                    _pin_semantic_issue(
                         f"{importer} pins {target}#{name}, which the base module "
                         "does not define",
                         module=importer,
@@ -1039,7 +1067,7 @@ def semantic_issues(
                 continue
             if after is None:
                 issues.append(
-                    _semantic_issue(
+                    _pin_semantic_issue(
                         f"{importer} imports {target}#{name}, which the "
                         "replacement removes",
                         module=importer,
@@ -1052,7 +1080,7 @@ def semantic_issues(
                 continue
             for finding in _rule_findings(before, after):
                 issues.append(
-                    _semantic_issue(
+                    _pin_semantic_issue(
                         f"{importer} imports {target}#{name}, whose {finding} "
                         "changes in the replacement",
                         module=importer,
@@ -1098,7 +1126,7 @@ def candidate_issues(
     others = set(changed_paths) - set(admitted_paths)
     for path in sorted(others - expected):
         issues.append(
-            _issue(
+            _cascade_issue(
                 f"the candidate changes {path}, which is not in the derived pin "
                 f"cascade of {cascade.primary}",
                 module=path,
@@ -1106,7 +1134,7 @@ def candidate_issues(
         )
     for path in sorted(expected - others):
         issues.append(
-            _issue(
+            _cascade_issue(
                 f"the candidate does not refresh {path}, which pins a changed file "
                 "(the cascade is incomplete)",
                 module=path,
@@ -1118,7 +1146,7 @@ def candidate_issues(
         raw = candidate_bytes(pinner.path)
         if raw is None or raw != pinner.after:
             issues.append(
-                _issue(
+                _cascade_issue(
                     f"the candidate bytes of {pinner.path} are not the derived pin "
                     "refresh (sha256 "
                     f"{None if raw is None else _sha256(raw)} instead of "
@@ -1145,7 +1173,7 @@ def closure_issues(candidate_files: Mapping[str, bytes], cascade: Cascade) -> li
         raw = tree.files.get(path)
         if raw is None or _sha256(raw) != digest:
             issues.append(
-                _issue(
+                _cascade_issue(
                     f"{path} does not hold its derived bytes in the tree", module=path
                 )
             )
@@ -1167,7 +1195,7 @@ def closure_issues(candidate_files: Mapping[str, bytes], cascade: Cascade) -> li
                 continue
             if len(exact) != len(named):
                 issues.append(
-                    _issue(
+                    _cascade_issue(
                         f"{importer} pins {target} outside rules[].metadata.proof.atoms",
                         module=importer,
                     )
@@ -1179,7 +1207,7 @@ def closure_issues(candidate_files: Mapping[str, bytes], cascade: Cascade) -> li
                 if (importer, target, pin.line, pin.declared) in recorded:
                     continue
                 issues.append(
-                    _issue(
+                    _cascade_issue(
                         f"{importer} line {pin.line} pins {target} with a hash that "
                         "is neither its candidate bytes nor a recorded pre-existing "
                         "stale pin",
@@ -1272,7 +1300,7 @@ def pinner_validate_issues(
             )
             continue
         issues.append(
-            _issue(
+            _cascade_issue(
                 f"{pinner}: Proof import hash mismatch for {target_path} after the "
                 f"pin refresh (rule {index}, declared {declared})",
                 module=pinner,
@@ -1315,7 +1343,7 @@ def _safe_repo_path(value: object) -> bool:
 
 def rewrite_shape_issues(rewrites: object, label: str) -> list[str]:
     if not isinstance(rewrites, list) or not rewrites:
-        return [_issue(f"{label} rewrites is not a non-empty list")]
+        return [_cascade_issue(f"{label} rewrites is not a non-empty list")]
     issues = []
     lines = []
     for index, item in enumerate(rewrites):
@@ -1333,11 +1361,11 @@ def rewrite_shape_issues(rewrites: object, label: str) -> list[str]:
             or _PIN_HASH.fullmatch(item["old_hash"]) is None
             or item["old_hash"] == item["new_hash"]
         ):
-            issues.append(_issue(f"{label} rewrites[{index}] is invalid"))
+            issues.append(_cascade_issue(f"{label} rewrites[{index}] is invalid"))
             continue
         lines.append(item["line"])
     if lines != sorted(lines):
-        issues.append(_issue(f"{label} rewrites are not in line order"))
+        issues.append(_cascade_issue(f"{label} rewrites are not in line order"))
     return issues
 
 
@@ -1418,7 +1446,9 @@ _RECORD_KEYS: Final = frozenset(
 
 def _pinners_shape_issues(pinners: object, label: str) -> tuple[list[str], list[str]]:
     if not isinstance(pinners, list) or not pinners:
-        return [_issue(f"{label} pin_cascade pinners is not a non-empty list")], []
+        return [
+            _cascade_issue(f"{label} pin_cascade pinners is not a non-empty list")
+        ], []
     issues = []
     paths = []
     for index, item in enumerate(pinners):
@@ -1436,7 +1466,9 @@ def _pinners_shape_issues(pinners: object, label: str) -> tuple[list[str], list[
             or _SHA256.fullmatch(item["after_sha256"]) is None
             or item["before_sha256"] == item["after_sha256"]
         ):
-            issues.append(_issue(f"{label} pin_cascade pinners[{index}] is invalid"))
+            issues.append(
+                _cascade_issue(f"{label} pin_cascade pinners[{index}] is invalid")
+            )
             continue
         issues.extend(
             rewrite_shape_issues(item["rewrites"], f"{label} pinner {item['path']}")
@@ -1444,7 +1476,7 @@ def _pinners_shape_issues(pinners: object, label: str) -> tuple[list[str], list[
         paths.append(item["path"])
     if paths != sorted(set(paths)):
         issues.append(
-            _issue(f"{label} pin_cascade pinners are not sorted and distinct")
+            _cascade_issue(f"{label} pin_cascade pinners are not sorted and distinct")
         )
     return issues, paths
 
@@ -1455,18 +1487,20 @@ def _owners_shape_issues(
     from .reviewed_replacement_receipt import LAYOUTS, owner_layout_paths
 
     if not isinstance(owners, list):
-        return [_issue(f"{label} pin_cascade owners is not a list")]
+        return [_cascade_issue(f"{label} pin_cascade owners is not a list")]
     issues = []
     seen = []
     for index, item in enumerate(owners):
         if not isinstance(item, dict) or set(item) != _OWNER_ENTRY_KEYS:
-            issues.append(_issue(f"{label} pin_cascade owners[{index}] is invalid"))
+            issues.append(
+                _cascade_issue(f"{label} pin_cascade owners[{index}] is invalid")
+            )
             continue
         try:
             layouts = owner_layout_paths(item["pinner_path"])
         except (ValueError, TypeError):
             issues.append(
-                _issue(f"{label} pin_cascade owners[{index}] names no module")
+                _cascade_issue(f"{label} pin_cascade owners[{index}] names no module")
             )
             continue
         seen.append(item["pinner_path"])
@@ -1475,7 +1509,9 @@ def _owners_shape_issues(
             not isinstance(companion, str) or _SHA256.fullmatch(companion) is None
         ):
             issues.append(
-                _issue(f"{label} pin_cascade owners[{index}] companion is invalid")
+                _cascade_issue(
+                    f"{label} pin_cascade owners[{index}] companion is invalid"
+                )
             )
         superseded = item["superseded_manifests"]
         if not isinstance(superseded, list) or not all(
@@ -1490,7 +1526,9 @@ def _owners_shape_issues(
             for owner in superseded
         ):
             issues.append(
-                _issue(f"{label} pin_cascade owners[{index}] superseded is invalid")
+                _cascade_issue(
+                    f"{label} pin_cascade owners[{index}] superseded is invalid"
+                )
             )
             continue
         ignored = item["ignored_at_position"]
@@ -1503,7 +1541,9 @@ def _owners_shape_issues(
             for entry in ignored
         ):
             issues.append(
-                _issue(f"{label} pin_cascade owners[{index}] ignored is invalid")
+                _cascade_issue(
+                    f"{label} pin_cascade owners[{index}] ignored is invalid"
+                )
             )
             continue
         superseded_paths = [owner["path"] for owner in superseded]
@@ -1515,11 +1555,15 @@ def _owners_shape_issues(
             or layouts[0] in ignored_paths
         ):
             issues.append(
-                _issue(f"{label} pin_cascade owners[{index}] census is not exact")
+                _cascade_issue(
+                    f"{label} pin_cascade owners[{index}] census is not exact"
+                )
             )
     if seen != pinner_paths:
         issues.append(
-            _issue(f"{label} pin_cascade owners do not name exactly the pinners")
+            _cascade_issue(
+                f"{label} pin_cascade owners do not name exactly the pinners"
+            )
         )
     return issues
 
@@ -1527,10 +1571,12 @@ def _owners_shape_issues(
 def cascade_record_issues(record: object, label: str) -> list[str]:
     """The exact shape of the receipt's ``pin_cascade`` (no tree needed)."""
     if not isinstance(record, dict) or set(record) != _RECORD_KEYS:
-        return [_issue(f"{label} pin_cascade does not have the exact fields")]
+        return [_cascade_issue(f"{label} pin_cascade does not have the exact fields")]
     issues = []
     if record["schema"] != CASCADE_SCHEMA:
-        issues.append(_issue(f"{label} pin_cascade schema is not {CASCADE_SCHEMA}"))
+        issues.append(
+            _cascade_issue(f"{label} pin_cascade schema is not {CASCADE_SCHEMA}")
+        )
     pinner_issues, paths = _pinners_shape_issues(record["pinners"], label)
     issues.extend(pinner_issues)
     issues.extend(_owners_shape_issues(record["owners"], label, paths))
@@ -1550,7 +1596,9 @@ def cascade_record_issues(record: object, label: str) -> list[str]:
         and item["declared_hash"] != item["base_target_hash"]
         for item in stale
     ):
-        issues.append(_issue(f"{label} pin_cascade preexisting_stale is invalid"))
+        issues.append(
+            _cascade_issue(f"{label} pin_cascade preexisting_stale is invalid")
+        )
     guarded = record["guarded"]
     if not isinstance(guarded, list) or not all(
         isinstance(item, dict)
@@ -1563,7 +1611,7 @@ def cascade_record_issues(record: object, label: str) -> list[str]:
         and all(isinstance(name, str) for name in item["names"])
         for item in guarded
     ):
-        issues.append(_issue(f"{label} pin_cascade guarded is invalid"))
+        issues.append(_cascade_issue(f"{label} pin_cascade guarded is invalid"))
     neutral = record["neutral"]
     if (
         not isinstance(neutral, list)
@@ -1579,7 +1627,9 @@ def cascade_record_issues(record: object, label: str) -> list[str]:
         or [item["path"] for item in neutral] != paths
     ):
         issues.append(
-            _issue(f"{label} pin_cascade neutral does not cover exactly the pinners")
+            _cascade_issue(
+                f"{label} pin_cascade neutral does not cover exactly the pinners"
+            )
         )
     return issues
 
@@ -1672,48 +1722,93 @@ def pin_refresh_shape_issues(binding: object) -> list[str]:
     """The exact shape of one pin-refresh binding."""
     from .reviewed_replacement_receipt import LAYOUTS, owner_layout_paths
 
-    def issue(message: str) -> ValidationIssue:
-        return ValidationIssue(
-            f"reviewed_replacement_pin_refresh {message}", check=CHECK_PIN_REFRESH
-        )
-
     if not isinstance(binding, dict) or set(binding) != _REFRESH_KEYS:
-        return [issue("does not have the exact fields")]
+        return [
+            _refresh_issue(
+                "reviewed_replacement_pin_refresh", "does not have the exact fields"
+            )
+        ]
     issues = []
     if binding["schema"] != PIN_REFRESH_SCHEMA:
-        issues.append(issue(f"schema is not {PIN_REFRESH_SCHEMA}"))
+        issues.append(
+            _refresh_issue(
+                "reviewed_replacement_pin_refresh",
+                f"schema is not {PIN_REFRESH_SCHEMA}",
+            )
+        )
     if not isinstance(binding["repository"], str) or not _REPOSITORY.fullmatch(
         binding["repository"]
     ):
-        issues.append(issue("repository is not a RuleSpec repository"))
+        issues.append(
+            _refresh_issue(
+                "reviewed_replacement_pin_refresh",
+                "repository is not a RuleSpec repository",
+            )
+        )
     if type(binding["pr"]) is not int or binding["pr"] <= 0:
-        issues.append(issue("pr is not a positive number"))
+        issues.append(
+            _refresh_issue(
+                "reviewed_replacement_pin_refresh", "pr is not a positive number"
+            )
+        )
     for key in ("base_commit", "candidate_commit"):
         if not isinstance(binding[key], str) or not _SHA1.fullmatch(binding[key]):
-            issues.append(issue(f"{key} is not an exact commit"))
+            issues.append(
+                _refresh_issue(
+                    "reviewed_replacement_pin_refresh", f"{key} is not an exact commit"
+                )
+            )
     try:
         receipt_path = owner_layout_paths(binding["replacement_path"])[0]
         layouts = owner_layout_paths(binding["pinner_path"])
     except (ValueError, TypeError):
-        return issues + [issue("replacement_path or pinner_path is not a module path")]
+        return issues + [
+            _refresh_issue(
+                "reviewed_replacement_pin_refresh",
+                "replacement_path or pinner_path is not a module path",
+            )
+        ]
     if binding["replacement_receipt_path"] != receipt_path:
-        issues.append(issue("replacement_receipt_path is not the receipt's owner path"))
+        issues.append(
+            _refresh_issue(
+                "reviewed_replacement_pin_refresh",
+                "replacement_receipt_path is not the receipt's owner path",
+            )
+        )
     if binding["pinner_path"] == binding["replacement_path"] or not is_module_path(
         binding["pinner_path"]
     ):
-        issues.append(issue("pinner_path is not another module"))
+        issues.append(
+            _refresh_issue(
+                "reviewed_replacement_pin_refresh", "pinner_path is not another module"
+            )
+        )
     if type(binding["level"]) is not int or binding["level"] < 1:
-        issues.append(issue("level is not a positive number"))
+        issues.append(
+            _refresh_issue(
+                "reviewed_replacement_pin_refresh", "level is not a positive number"
+            )
+        )
     for key in ("before_sha256", "after_sha256"):
         if not isinstance(binding[key], str) or not _SHA256.fullmatch(binding[key]):
-            issues.append(issue(f"{key} is invalid"))
+            issues.append(
+                _refresh_issue("reviewed_replacement_pin_refresh", f"{key} is invalid")
+            )
     if binding["before_sha256"] == binding["after_sha256"]:
-        issues.append(issue("does not change the pinner bytes"))
+        issues.append(
+            _refresh_issue(
+                "reviewed_replacement_pin_refresh", "does not change the pinner bytes"
+            )
+        )
     if binding["companion_sha256"] is not None and (
         not isinstance(binding["companion_sha256"], str)
         or not _SHA256.fullmatch(binding["companion_sha256"])
     ):
-        issues.append(issue("companion_sha256 is invalid"))
+        issues.append(
+            _refresh_issue(
+                "reviewed_replacement_pin_refresh", "companion_sha256 is invalid"
+            )
+        )
     issues.extend(
         ValidationIssue(str(item), check=CHECK_PIN_REFRESH)
         for item in rewrite_shape_issues(
@@ -1723,7 +1818,11 @@ def pin_refresh_shape_issues(binding: object) -> list[str]:
     owners = binding["superseded_manifests"]
     owner_paths = []
     if not isinstance(owners, list):
-        issues.append(issue("superseded_manifests is not a list"))
+        issues.append(
+            _refresh_issue(
+                "reviewed_replacement_pin_refresh", "superseded_manifests is not a list"
+            )
+        )
     else:
         for index, owner in enumerate(owners):
             if (
@@ -1736,11 +1835,21 @@ def pin_refresh_shape_issues(binding: object) -> list[str]:
                 or not isinstance(owner["evidence"], str)
                 or not _EVIDENCE.fullmatch(owner["evidence"])
             ):
-                issues.append(issue(f"superseded_manifests[{index}] is invalid"))
+                issues.append(
+                    _refresh_issue(
+                        "reviewed_replacement_pin_refresh",
+                        f"superseded_manifests[{index}] is invalid",
+                    )
+                )
                 continue
             owner_paths.append(owner["path"])
         if owner_paths != sorted(set(owner_paths)):
-            issues.append(issue("superseded_manifests are not sorted and distinct"))
+            issues.append(
+                _refresh_issue(
+                    "reviewed_replacement_pin_refresh",
+                    "superseded_manifests are not sorted and distinct",
+                )
+            )
     ignored = binding["ignored_at_position"]
     ignored_paths = []
     if not isinstance(ignored, list) or not all(
@@ -1751,14 +1860,21 @@ def pin_refresh_shape_issues(binding: object) -> list[str]:
         and _SHA256.fullmatch(item["sha256"])
         for item in ignored
     ):
-        issues.append(issue("ignored_at_position is invalid"))
+        issues.append(
+            _refresh_issue(
+                "reviewed_replacement_pin_refresh", "ignored_at_position is invalid"
+            )
+        )
     else:
         ignored_paths = [item["path"] for item in ignored]
         if ignored_paths != sorted(set(ignored_paths)) or set(ignored_paths) & set(
             owner_paths
         ):
             issues.append(
-                issue("ignored_at_position is not sorted, distinct and disjoint")
+                _refresh_issue(
+                    "reviewed_replacement_pin_refresh",
+                    "ignored_at_position is not sorted, distinct and disjoint",
+                )
             )
     validator = binding["validator"]
     if (
@@ -1769,7 +1885,9 @@ def pin_refresh_shape_issues(binding: object) -> list[str]:
         or not isinstance(validator["axiom_encode_commit"], str)
         or not _SHA1.fullmatch(validator["axiom_encode_commit"])
     ):
-        issues.append(issue("validator is invalid"))
+        issues.append(
+            _refresh_issue("reviewed_replacement_pin_refresh", "validator is invalid")
+        )
     return issues
 
 
@@ -1836,9 +1954,6 @@ def pin_refresh_issues(
     _require_enabled()
     from .reviewed_replacement_receipt import owner_layout_paths
 
-    def issue(message: str) -> ValidationIssue:
-        return ValidationIssue(f"{manifest_label} {message}", check=CHECK_PIN_REFRESH)
-
     binding = payload.get(PIN_REFRESH_FIELD)
     issues = [
         ValidationIssue(f"{manifest_label} {item}", check=CHECK_PIN_REFRESH)
@@ -1849,10 +1964,13 @@ def pin_refresh_issues(
     assert isinstance(binding, dict)
     pinner = binding["pinner_path"]
     if payload.get("tool") != PIN_REFRESH_TOOL:
-        issues.append(issue("pin refresh is on another tool"))
+        issues.append(_refresh_issue(manifest_label, "pin refresh is on another tool"))
     if manifest_path != owner_layout_paths(pinner)[0]:
         issues.append(
-            issue(f"pin refresh is not at the canonical owner path of {pinner}")
+            _refresh_issue(
+                manifest_label,
+                f"pin refresh is not at the canonical owner path of {pinner}",
+            )
         )
     expected = {pinner: binding["after_sha256"]}
     if binding["companion_sha256"] is not None:
@@ -1869,7 +1987,10 @@ def pin_refresh_issues(
     )
     if found is None or len(found) != len(applied) or found != expected:
         issues.append(
-            issue("pin refresh applied files are not the pinner and its companion")
+            _refresh_issue(
+                manifest_label,
+                "pin refresh applied files are not the pinner and its companion",
+            )
         )
     git = payload.get("axiom_encode_git")
     validator = binding["validator"]
@@ -1878,7 +1999,11 @@ def pin_refresh_issues(
         or not isinstance(git, dict)
         or git.get("commit") != validator["axiom_encode_commit"]
     ):
-        issues.append(issue("pin refresh validator differs from the signing encoder"))
+        issues.append(
+            _refresh_issue(
+                manifest_label, "pin refresh validator differs from the signing encoder"
+            )
+        )
     receipt = read_receipt_binding(binding["replacement_receipt_path"])
     listed = None
     if isinstance(receipt, dict):
@@ -1907,34 +2032,45 @@ def pin_refresh_issues(
         "rewrites": binding["rewrites"],
     }:
         issues.append(
-            issue(
+            _refresh_issue(
+                manifest_label,
                 "pin refresh is not listed, with the same digests and rewrites, in "
-                f"the replacement receipt at {binding['replacement_receipt_path']}"
+                f"the replacement receipt at {binding['replacement_receipt_path']}",
             )
         )
     before, faults = read_recorded_base(binding["base_commit"], pinner)
-    issues.extend(issue(fault) for fault in faults)
+    issues.extend(_refresh_issue(manifest_label, fault) for fault in faults)
     if not faults:
         if before is None or _sha256(before) != binding["before_sha256"]:
             issues.append(
-                issue(f"{pinner} at the recorded base is not the bound before bytes")
+                _refresh_issue(
+                    manifest_label,
+                    f"{pinner} at the recorded base is not the bound before bytes",
+                )
             )
         else:
             try:
                 replayed = replay_pin_refresh(before, binding["rewrites"])
             except PinCascadeError as exc:
-                issues.extend(issue(str(item)) for item in exc.issues)
+                issues.extend(
+                    _refresh_issue(manifest_label, str(item)) for item in exc.issues
+                )
             else:
                 if _sha256(replayed) != binding["after_sha256"]:
                     issues.append(
-                        issue(
-                            f"{pinner} base bytes and rewrites do not replay to the signed digest"
+                        _refresh_issue(
+                            manifest_label,
+                            f"{pinner} base bytes and rewrites do not replay to the signed digest",
                         )
                     )
     head, faults = read_head(pinner)
-    issues.extend(issue(fault) for fault in faults)
+    issues.extend(_refresh_issue(manifest_label, fault) for fault in faults)
     if not faults and (head is None or _sha256(head) != binding["after_sha256"]):
-        issues.append(issue(f"{pinner} differs from its signed pin refresh"))
+        issues.append(
+            _refresh_issue(
+                manifest_label, f"{pinner} differs from its signed pin refresh"
+            )
+        )
     return issues
 
 

@@ -929,7 +929,7 @@ def replacement_admission_record(
     if pin_cascade is not None:
         if not _cascade_enabled():
             raise AdmissionError("reviewed replacement pin cascade is switched off")
-        problems = pin_cascade_record_issues(pin_cascade, rulespec_path)
+        problems = pin_cascade_record_problems(pin_cascade, rulespec_path)
         if problems:
             raise AdmissionError("; ".join(problems))
     record = {
@@ -972,7 +972,7 @@ _CASCADE_IGNORED_KEYS: Final = frozenset(
 _EVIDENCE_TEXT = re.compile(r"[A-Za-z0-9._:/@+=; -]{1,1000}")
 
 
-def pin_cascade_record_issues(record: object, primary: str) -> list[str]:
+def pin_cascade_record_problems(record: object, primary: str) -> list[str]:
     """The exact shape of a v3 record's ``pin_cascade``."""
     from . import reviewed_replacement_pin_cascade as pin_cascade
 
