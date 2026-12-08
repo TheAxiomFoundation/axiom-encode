@@ -192,7 +192,9 @@ def test_only_the_writer_imports_the_module():
         if path.name != "reviewed_replacement_universe.py"
         and pattern.search(path.read_text())
     )
-    assert importers == ["cli.py"]
+    # The pin cascade (switched off on main) reads its YAML loader and the
+    # engines' import reading from here, only inside its own entry points.
+    assert importers == ["cli.py", "reviewed_replacement_pin_cascade.py"]
 
 
 # --- Enumeration (no resolver) ------------------------------------------------------

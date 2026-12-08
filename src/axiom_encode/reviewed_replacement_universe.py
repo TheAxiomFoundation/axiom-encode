@@ -2354,6 +2354,70 @@ def proof_import_pins(tree: Path, units: Units, primary: str) -> list[str]:
     return found
 
 
+def _tree_module_bytes(tree: Path, units: Units) -> dict[str, bytes]:
+    return {module: (Path(tree) / module).read_bytes() for module in units.modules}
+
+
+def pin_cascade_neutrality(
+    tools: Tools,
+    base_tree: Path,
+    candidate_tree: Path,
+    candidate: Mapping[str, UnitResult],
+    cascade,
+) -> tuple[list[dict], list[str]]:
+    """Each refreshed pinner compiles exactly as it does with its stale pin.
+
+    The pin refresh must change nothing the engine sees (``metadata.proof``
+    is an ignored side channel). Each pinner is compiled once more on the
+    candidate tree, at the same tree path, with its base bytes (the stale
+    pins) in place of the refreshed bytes; the outcome (artifact digest, or
+    the labelled failure) must equal the candidate's. The refreshed bytes
+    are restored and checked afterwards.
+    """
+    _require_enabled()
+    candidate_tree = Path(candidate_tree).resolve()
+    entries = []
+    refusals = []
+    restored: dict[Path, bytes] = {}
+    try:
+        for pinner in cascade.pinners:
+            target = candidate_tree / pinner.path
+            if target.read_bytes() != pinner.after:
+                raise UniverseError(f"{pinner.path} is not the refreshed pinner")
+            restored[target] = pinner.after
+            target.write_bytes((Path(base_tree) / pinner.path).read_bytes())
+        for pinner in cascade.pinners:
+            with tempfile.TemporaryDirectory(
+                prefix="pin-neutral-", dir=candidate_tree.parent / WORK_DIRECTORY
+            ) as temporary:
+                stale = compile_module(
+                    tools, candidate_tree, pinner.path, Path(temporary).resolve()
+                )
+            fresh = candidate[pinner.path]
+            outcome = (
+                f"artifact:{fresh.artifact_sha256}"
+                if fresh.ok
+                else f"failure:{fresh.error_sha256}"
+            )
+            if (stale.ok, stale.artifact_sha256, stale.error_sha256) != (
+                fresh.ok,
+                fresh.artifact_sha256,
+                fresh.error_sha256,
+            ):
+                refusals.append(
+                    f"{pinner.path}: the pin refresh changes what the validation "
+                    "engine compiles"
+                )
+            entries.append({"path": pinner.path, "outcome": outcome})
+    finally:
+        for target, raw in restored.items():
+            target.write_bytes(raw)
+    for target, raw in restored.items():
+        if target.read_bytes() != raw:
+            raise UniverseError(f"{target.name} could not be restored")
+    return entries, refusals
+
+
 def validate_replacement(
     tools: Tools,
     base_tree: Path,
@@ -2362,13 +2426,26 @@ def validate_replacement(
     primary: str,
     declared: Mapping[str, Permission],
     workers: int,
+    pin_cascade=None,
 ) -> dict:
     """Every stage on both trees; the report, refusals included.
 
     Both trees must have exactly the same units: a replacement changes the
     bytes of one primary and its companion, never which files exist.
+
+    ``pin_cascade`` (a ``reviewed_replacement_pin_cascade.Cascade``) is given
+    only while the pin cascade switch is on. Then the blanket refusal of a
+    pinned primary is replaced by the cascade's closure check on the
+    candidate tree (every pin of a changed file is fresh or a recorded
+    pre-existing stale pin), and each refreshed pinner must compile exactly
+    as with its stale pins and pass the CI ``validate`` pin check.
     """
     _require_enabled()
+    if pin_cascade is not None:
+        from . import reviewed_replacement_pin_cascade as _pin_cascade
+
+        if not _pin_cascade.enabled():
+            raise UniverseError(_pin_cascade.SWITCHED_OFF)
     if tools.validation_engine_checkout is None:
         raise UniverseError("the validation engine checkout is not bound")
     # Tools embed the absolute tree path in names they write (a file name
@@ -2399,9 +2476,27 @@ def validate_replacement(
         raise UniverseError("the candidate tree has other units than the base tree")
     if primary not in units.modules:
         raise UniverseError(f"{primary} is not a module of the tree")
-    pinned = proof_import_pins(candidate_tree, units, primary)
-    if pinned:
-        raise UniverseError("; ".join(pinned))
+    if pin_cascade is None:
+        pinned = proof_import_pins(candidate_tree, units, primary)
+        if pinned:
+            raise UniverseError("; ".join(pinned))
+    else:
+        base_files = _tree_module_bytes(base_tree, units)
+        candidate_files = _tree_module_bytes(candidate_tree, units)
+        closure = _pin_cascade.closure_issues(candidate_files, pin_cascade)
+        if closure:
+            raise UniverseError("; ".join(str(item) for item in closure))
+        changed = sorted(
+            module
+            for module in units.modules
+            if base_files[module] != candidate_files[module]
+        )
+        expected = sorted({primary, *(item.path for item in pin_cascade.pinners)})
+        if changed != expected:
+            raise UniverseError(
+                "the candidate tree changes other modules than the primary and its "
+                f"pin cascade: {', '.join(sorted(set(changed) ^ set(expected)))}"
+            )
     # Trusted inputs (design section 4.0): before any tool runs, every file
     # any tool can read must be a module of the tree, on both trees.
     for label, tree in (("base", base_tree), ("candidate", candidate_tree)):
@@ -2423,7 +2518,24 @@ def validate_replacement(
         composer=tools.composer,
         workers=workers,
     )
-    return recheck_determinism(tools, base_tree, candidate_tree, report)
+    report = recheck_determinism(tools, base_tree, candidate_tree, report)
+    if pin_cascade is not None:
+        neutral, refusals = pin_cascade_neutrality(
+            tools, base_tree, candidate_tree, candidate, pin_cascade
+        )
+        for entry in neutral:
+            issues, unrelated = _pin_cascade.pinner_validate_issues(
+                entry["path"],
+                candidate_files=candidate_files,
+                base_files=base_files,
+                cascade=pin_cascade,
+            )
+            refusals.extend(str(item) for item in issues)
+            entry["unrelated_stale_pins"] = len(unrelated)
+        report["pin_cascade"] = {"neutral": neutral}
+        report["refusals"].extend(refusals)
+        report["passed"] = not report["refusals"]
+    return report
 
 
 def binding_field(

@@ -435,6 +435,16 @@ def test_nothing_imports_the_module():
             text = text.replace(gated, "").replace(
                 "_replacement_admission.REVIEWED_REPLACEMENT_ENABLED", ""
             )
+        elif path.name == "reviewed_replacement_pin_cascade.py":
+            # It reads this switch only, inside ``enabled()``, after its own
+            # switch (off on main) has already returned False.
+            from axiom_encode import reviewed_replacement_pin_cascade as pc
+
+            enabled = inspect.getsource(pc.enabled)
+            assert enabled.index("if not switch_on():") < enabled.index(
+                "reviewed_replacement_admission"
+            )
+            text = text.replace(enabled, "")
         elif path.name == "reviewed_replacement_receipt.py":
             assert "import" not in "".join(
                 line
