@@ -49,6 +49,7 @@ PROTECTED_SIGNING_MODULES = (
     "signing_cli.py",
     "signing_lane.py",
     "signing_maintenance.py",
+    "eval_lane.py",
     "gate_lane.py",
     "runtime_attestation.py",
     "engine_binding.py",
@@ -77,6 +78,12 @@ MOVED_COMMANDS = (
     "oracle-coverage",
     "checks",
     "test",
+    "eval",
+    "eval-source",
+    "eval-suite",
+    "eval-suite-revalidate",
+    "eval-suite-report",
+    "eval-suite-archive",
 )
 ALL_SIGNING_CLI_COMMANDS = (
     *MOVED_COMMANDS,

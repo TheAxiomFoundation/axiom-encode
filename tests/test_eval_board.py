@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from axiom_encode import cli
+from axiom_encode import eval_lane
 from axiom_encode.harness import eval_board as eval_board_module
 from axiom_encode.harness.eval_board import (
     SUPPORTED_EXECUTION_IDENTITY_SCHEMA,
@@ -494,14 +494,14 @@ def _payload(
     # digest over itself minus the digest field.
     results = [
         (
-            {**row, "result_sha256": cli._eval_suite_json_sha256(row)}
+            {**row, "result_sha256": eval_lane._eval_suite_json_sha256(row)}
             if isinstance(row, dict) and "result_sha256" not in row
             else row
         )
         for row in bound_results
     ]
     if results_sha256 is None:
-        results_sha256 = cli._eval_suite_json_sha256(results)
+        results_sha256 = eval_lane._eval_suite_json_sha256(results)
     completed_cases = len(
         {
             result["eval_case"]["index"]
@@ -521,7 +521,7 @@ def _payload(
     if coverage_overrides:
         coverage.update(coverage_overrides)
     evidence = {
-        "schema": cli._EVAL_SUITE_EVIDENCE_SCHEMA,
+        "schema": eval_lane._EVAL_SUITE_EVIDENCE_SCHEMA,
         "manifest": manifest_identity,
         "run": copy.deepcopy(RUN_IDENTITY),
         "corpus": corpus_identity,
@@ -529,7 +529,7 @@ def _payload(
         "execution_identity": execution_identity,
         "execution_identity_sha256": execution_identity_sha256,
     }
-    evidence["sha256"] = cli._eval_suite_json_sha256(evidence)
+    evidence["sha256"] = eval_lane._eval_suite_json_sha256(evidence)
     if evidence_overrides:
         evidence.update(evidence_overrides)
     return {
@@ -561,8 +561,8 @@ def _rebind_payload_results(payload):
 
     for row in payload["results"]:
         row.pop("result_sha256", None)
-        row["result_sha256"] = cli._eval_suite_json_sha256(row)
-    payload["coverage"]["results_sha256"] = cli._eval_suite_json_sha256(
+        row["result_sha256"] = eval_lane._eval_suite_json_sha256(row)
+    payload["coverage"]["results_sha256"] = eval_lane._eval_suite_json_sha256(
         payload["results"]
     )
 
@@ -580,13 +580,14 @@ def _bind_result_to_rulespec_root(payload, row_index, root):
 
 
 def test_supported_schema_matches_producer():
-    assert SUPPORTED_RESULTS_SCHEMA == cli._EVAL_SUITE_RESULTS_SCHEMA
+    assert SUPPORTED_RESULTS_SCHEMA == eval_lane._EVAL_SUITE_RESULTS_SCHEMA
     assert SUPPORTED_RESULTS_SCHEMA == "axiom-encode/eval-suite-results/v6"
     assert (
         SUPPORTED_EXECUTION_IDENTITY_SCHEMA == "axiom-encode/eval-execution-identity/v3"
     )
     assert (
-        eval_board_module.SUPPORTED_EVIDENCE_SCHEMA == cli._EVAL_SUITE_EVIDENCE_SCHEMA
+        eval_board_module.SUPPORTED_EVIDENCE_SCHEMA
+        == eval_lane._EVAL_SUITE_EVIDENCE_SCHEMA
     )
 
 
@@ -598,7 +599,7 @@ def test_canonical_digest_matches_both_producer_functions():
     }
     board_digest = eval_board_module._canonical_json_sha256(sample)
     assert board_digest == evals_canonical_json_sha256(sample)
-    assert board_digest == cli._eval_suite_json_sha256(sample)
+    assert board_digest == eval_lane._eval_suite_json_sha256(sample)
 
 
 def test_real_producer_identity_matches_consumer_contract():
@@ -1835,7 +1836,9 @@ def test_fold_refuses_malformed_run_identity_even_when_rows_match(
     for row in payload["results"]:
         row["admission"]["run"] = copy.deepcopy(bad_run)
     payload["evidence"].pop("sha256")
-    payload["evidence"]["sha256"] = cli._eval_suite_json_sha256(payload["evidence"])
+    payload["evidence"]["sha256"] = eval_lane._eval_suite_json_sha256(
+        payload["evidence"]
+    )
     _rebind_payload_results(payload)
     path = _write_payload(tmp_path, "malformed-run.json", payload)
 
@@ -2311,7 +2314,7 @@ def test_fold_refuses_malformed_runner_declarations(tmp_path):
     del payload["evidence"]["effective_runner_identities"][0]["backend"]
     unsigned = dict(payload["evidence"])
     unsigned.pop("sha256", None)
-    payload["evidence"]["sha256"] = cli._eval_suite_json_sha256(unsigned)
+    payload["evidence"]["sha256"] = eval_lane._eval_suite_json_sha256(unsigned)
     path = _write_payload(tmp_path, "no-backend.json", payload)
     with pytest.raises(EvalBoardError, match="without a\nvalid backend|valid backend"):
         fold_eval_board([path])

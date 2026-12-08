@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from axiom_encode import eval_lane
 from axiom_encode.checks import load_checks
 from axiom_encode.harness import encodebench_cli
 from axiom_encode.harness.encodebench_encoder_track import (
@@ -1294,7 +1295,6 @@ def _with_manifest_digest(digest):
     """Re-bind a payload to another suite manifest (e.g. extra allow_context)."""
 
     def mutate(payload):
-        from axiom_encode import cli
 
         payload["evidence"]["manifest"]["content_sha256"] = digest
         for row in payload["results"]:
@@ -1302,7 +1302,7 @@ def _with_manifest_digest(digest):
         board_tests._rebind_payload_results(payload)
         evidence = dict(payload["evidence"])
         evidence.pop("sha256", None)
-        payload["evidence"]["sha256"] = cli._eval_suite_json_sha256(evidence)
+        payload["evidence"]["sha256"] = eval_lane._eval_suite_json_sha256(evidence)
 
     return mutate
 
@@ -1442,12 +1442,11 @@ def test_r8_p1_traceless_rows_do_not_bypass_the_binary_guard(tmp_path):
 
 def test_r8_p1_a_missing_manifest_digest_is_refused(tmp_path):
     def drop_digest(payload):
-        from axiom_encode import cli
 
         payload["evidence"]["manifest"]["content_sha256"] = None
         evidence = dict(payload["evidence"])
         evidence.pop("sha256", None)
-        payload["evidence"]["sha256"] = cli._eval_suite_json_sha256(evidence)
+        payload["evidence"]["sha256"] = eval_lane._eval_suite_json_sha256(evidence)
 
     base = _arm(tmp_path, "a.json", [False] * 3, encoder_commit="1" * 40)
     treat = _arm(

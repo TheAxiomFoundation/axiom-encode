@@ -8,7 +8,7 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from axiom_encode import cli
+from axiom_encode import eval_lane
 from axiom_encode.harness import evals
 from tests.eval_evidence_fixtures import install_test_eval_evidence_keys
 from tests.test_evals import (
@@ -207,7 +207,7 @@ def test_resume_reruns_credit_exhausted_case(tmp_path, monkeypatch, interrupt_re
         )
         ledger = tmp_path / "out/suite-results.jsonl"
         recorded = ledger.read_bytes()
-        verified = cli._load_verified_eval_suite_artifacts(
+        verified = eval_lane._load_verified_eval_suite_artifacts(
             output_root=options["output_root"],
             manifest=manifest,
             effective_runners=manifest.runners,

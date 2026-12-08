@@ -502,7 +502,7 @@ def test_the_audits_own_timing_line_parses_back_exactly(path, milliseconds):
     ticks = iter([1000.0, 1000.0 + milliseconds / 1000])
     stderr = io.StringIO()
     with (
-        patch.object(cli.time, "perf_counter", lambda: next(ticks)),
+        patch.object(gate_lane.time, "perf_counter", lambda: next(ticks)),
         redirect_stderr(stderr),
         gate_lane._validation_waiver_module_timing(path, enabled=True),
     ):

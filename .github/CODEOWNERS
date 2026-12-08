@@ -85,6 +85,7 @@
 /src/axiom_encode/signing_cli.py @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/signing_lane.py @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/signing_maintenance.py @PavelMakarchuk @MaxGhenis
+/src/axiom_encode/eval_lane.py @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/gate_lane.py @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/reviewed_repair_patch.py @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/engine_binding.py @PavelMakarchuk @MaxGhenis

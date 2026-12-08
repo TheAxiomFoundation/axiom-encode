@@ -11,10 +11,11 @@ from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
 import axiom_encode.cli as cli
+from axiom_encode import eval_lane
 from axiom_encode.constants import DEFAULT_MODEL, DEFAULT_OPENAI_ESCALATION_MODEL
 from axiom_encode.harness import evals
 from tests.eval_evidence_fixtures import install_test_eval_evidence_keys
-from tests.signing_lane_patch import setattr_cli_and_lane
+from tests.signing_lane_patch import patch_cli_and_lane, setattr_cli_and_lane
 from tests.test_evals import (
     _fake_eval_result,
     _fake_source_runner,
@@ -148,25 +149,35 @@ def test_eval_commands_forward_skip_reviewers(monkeypatch, tmp_path, command):
         policyengine_rule_hint=None,
         skip_reviewers=True,
     )
-    monkeypatch.setattr(cli, "_effective_runner_specs", lambda runners, _args: runners)
+    setattr_cli_and_lane(
+        monkeypatch, "_effective_runner_specs", lambda runners, _args: runners
+    )
     setattr_cli_and_lane(
         monkeypatch, "_rulespec_dependency_roots_from_args", lambda _: ()
     )
-    monkeypatch.setattr(cli, "_eval_policy_repo_for_citations", lambda *_: tmp_path)
-    monkeypatch.setattr(
-        cli, "_resolve_explicit_policy_repo_for_corpus_source", lambda *_: tmp_path
+    setattr_cli_and_lane(
+        monkeypatch, "_eval_policy_repo_for_citations", lambda *_: tmp_path
+    )
+    setattr_cli_and_lane(
+        monkeypatch,
+        "_resolve_explicit_policy_repo_for_corpus_source",
+        lambda *_: tmp_path,
     )
     setattr_cli_and_lane(
         monkeypatch, "load_rulespec_local_corpus_release", lambda *_: object()
     )
     setattr_cli_and_lane(monkeypatch, "resolve_corpus_source_unit", lambda *_: object())
-    monkeypatch.setattr(
-        cli,
+    setattr_cli_and_lane(
+        monkeypatch,
         "load_eval_suite_manifest",
         lambda _: SimpleNamespace(runners=["codex:gpt-test"], cases=[]),
     )
-    monkeypatch.setattr(cli, "_eval_suite_corpus_release", lambda *_, **__: object())
-    monkeypatch.setattr(cli, "_eval_suite_policyengine_runtime", lambda *_: None)
+    setattr_cli_and_lane(
+        monkeypatch, "_eval_suite_corpus_release", lambda *_, **__: object()
+    )
+    setattr_cli_and_lane(
+        monkeypatch, "_eval_suite_policyengine_runtime", lambda *_: None
+    )
 
     class RunReached(Exception):
         pass
@@ -180,7 +191,7 @@ def test_eval_commands_forward_skip_reviewers(monkeypatch, tmp_path, command):
     setattr_cli_and_lane(monkeypatch, run_name, run)
 
     with pytest.raises(RunReached):
-        getattr(cli, f"cmd_{command}")(args)
+        getattr(eval_lane, f"cmd_{command}")(args)
 
     assert run.call_args.kwargs["skip_reviewers"] is True
 
@@ -192,26 +203,28 @@ def test_suite_verification_recovers_persisted_reviewer_state(
     identity = {"skip_reviewers": persisted_skip}
     state = {
         "execution_identity": identity,
-        "execution_identity_sha256": cli._eval_suite_execution_identity_sha256(
+        "execution_identity_sha256": eval_lane._eval_suite_execution_identity_sha256(
             identity
         ),
     }
-    monkeypatch.setattr(
-        cli,
+    setattr_cli_and_lane(
+        monkeypatch,
         "_read_eval_suite_artifact_bytes",
         lambda *_args, **_kwargs: json.dumps(state).encode(),
     )
-    monkeypatch.setattr(cli, "_build_eval_suite_manifest_identity", lambda _: {})
-    monkeypatch.setattr(cli, "_eval_suite_rulespec_roots", lambda *_: ())
+    setattr_cli_and_lane(
+        monkeypatch, "_build_eval_suite_manifest_identity", lambda _: {}
+    )
+    setattr_cli_and_lane(monkeypatch, "_eval_suite_rulespec_roots", lambda *_: ())
 
     class IdentityReached(Exception):
         pass
 
     build = Mock(side_effect=IdentityReached)
-    monkeypatch.setattr(cli, "_build_eval_suite_execution_identity", build)
+    setattr_cli_and_lane(monkeypatch, "_build_eval_suite_execution_identity", build)
 
     with pytest.raises(IdentityReached):
-        cli._load_verified_eval_suite_artifacts(
+        eval_lane._load_verified_eval_suite_artifacts(
             output_root=tmp_path,
             manifest=SimpleNamespace(cases=[]),
             effective_runners=["codex:gpt-test"],
@@ -230,19 +243,21 @@ def test_suite_verification_rejects_nonboolean_reviewer_state(monkeypatch, tmp_p
     identity = {"skip_reviewers": 1}
     state = {
         "execution_identity": identity,
-        "execution_identity_sha256": cli._eval_suite_execution_identity_sha256(
+        "execution_identity_sha256": eval_lane._eval_suite_execution_identity_sha256(
             identity
         ),
     }
-    monkeypatch.setattr(
-        cli,
+    setattr_cli_and_lane(
+        monkeypatch,
         "_read_eval_suite_artifact_bytes",
         lambda *_args, **_kwargs: json.dumps(state).encode(),
     )
-    monkeypatch.setattr(cli, "_build_eval_suite_manifest_identity", lambda _: {})
-    monkeypatch.setattr(cli, "_eval_suite_rulespec_roots", lambda *_: ())
-    monkeypatch.setattr(
-        cli,
+    setattr_cli_and_lane(
+        monkeypatch, "_build_eval_suite_manifest_identity", lambda _: {}
+    )
+    setattr_cli_and_lane(monkeypatch, "_eval_suite_rulespec_roots", lambda *_: ())
+    setattr_cli_and_lane(
+        monkeypatch,
         "_build_eval_suite_execution_identity",
         Mock(
             side_effect=AssertionError(
@@ -252,7 +267,7 @@ def test_suite_verification_rejects_nonboolean_reviewer_state(monkeypatch, tmp_p
     )
 
     with pytest.raises(ValueError, match="skip_reviewers.*boolean"):
-        cli._load_verified_eval_suite_artifacts(
+        eval_lane._load_verified_eval_suite_artifacts(
             output_root=tmp_path,
             manifest=SimpleNamespace(cases=[]),
             effective_runners=["codex:gpt-test"],
@@ -316,10 +331,10 @@ def test_revalidation_preserves_verified_reviewer_setting_in_signed_evidence(
             effective_settings.append(skip_reviewers)
             return result.metrics
 
-        with patch.object(cli, "evaluate_artifact", side_effect=evaluate):
+        with patch_cli_and_lane("evaluate_artifact", side_effect=evaluate):
             for _ in range(revalidation_count):
                 with pytest.raises(SystemExit) as stopped:
-                    cli.cmd_eval_suite_revalidate(args)
+                    eval_lane.cmd_eval_suite_revalidate(args)
                 assert stopped.value.code == 0
                 state = json.loads((output / "suite-run.json").read_text())
                 assert state["execution_identity"] == identity
@@ -350,24 +365,28 @@ def test_eval_suite_verification_receives_current_reviewer_state(monkeypatch, tm
         output=tmp_path / "out",
         skip_reviewers=True,
     )
-    monkeypatch.setattr(
-        cli,
+    setattr_cli_and_lane(
+        monkeypatch,
         "load_eval_suite_manifest",
         lambda _: SimpleNamespace(runners=["codex:gpt-test"], cases=[]),
     )
-    monkeypatch.setattr(cli, "_eval_suite_corpus_release", lambda *_, **__: object())
-    monkeypatch.setattr(cli, "_eval_suite_policyengine_runtime", lambda *_: None)
-    monkeypatch.setattr(cli, "_load_eval_suite_run_state", lambda *_: {})
-    monkeypatch.setattr(cli, "run_eval_suite", Mock(return_value=[]))
+    setattr_cli_and_lane(
+        monkeypatch, "_eval_suite_corpus_release", lambda *_, **__: object()
+    )
+    setattr_cli_and_lane(
+        monkeypatch, "_eval_suite_policyengine_runtime", lambda *_: None
+    )
+    setattr_cli_and_lane(monkeypatch, "_load_eval_suite_run_state", lambda *_: {})
+    setattr_cli_and_lane(monkeypatch, "run_eval_suite", Mock(return_value=[]))
 
     class VerificationReached(Exception):
         pass
 
     verify = Mock(side_effect=VerificationReached)
-    monkeypatch.setattr(cli, "_load_verified_eval_suite_artifacts", verify)
+    setattr_cli_and_lane(monkeypatch, "_load_verified_eval_suite_artifacts", verify)
 
     with pytest.raises(VerificationReached):
-        cli.cmd_eval_suite(args)
+        eval_lane.cmd_eval_suite(args)
 
     assert verify.call_args.kwargs["skip_reviewers"] is True
 
@@ -413,18 +432,22 @@ def test_eval_suite_reports_context_overflow_as_infrastructure(
         mean_estimated_cost_usd=None,
         gate_results=[],
     )
-    monkeypatch.setattr(cli, "load_eval_suite_manifest", lambda _: manifest)
-    monkeypatch.setattr(
-        cli,
+    setattr_cli_and_lane(monkeypatch, "load_eval_suite_manifest", lambda _: manifest)
+    setattr_cli_and_lane(
+        monkeypatch,
         "_eval_suite_corpus_release",
         lambda *_, **__: SimpleNamespace(name="synthetic-release"),
     )
-    monkeypatch.setattr(cli, "_eval_suite_policyengine_runtime", lambda *_: None)
-    monkeypatch.setattr(cli, "_load_eval_suite_run_state", lambda *_: {})
-    monkeypatch.setattr(cli, "_suite_auto_resume_reason", lambda *_, **__: None)
-    monkeypatch.setattr(cli, "run_eval_suite", Mock(return_value=[result]))
-    monkeypatch.setattr(
-        cli,
+    setattr_cli_and_lane(
+        monkeypatch, "_eval_suite_policyengine_runtime", lambda *_: None
+    )
+    setattr_cli_and_lane(monkeypatch, "_load_eval_suite_run_state", lambda *_: {})
+    setattr_cli_and_lane(
+        monkeypatch, "_suite_auto_resume_reason", lambda *_, **__: None
+    )
+    setattr_cli_and_lane(monkeypatch, "run_eval_suite", Mock(return_value=[result]))
+    setattr_cli_and_lane(
+        monkeypatch,
         "_load_verified_eval_suite_artifacts",
         lambda **_: {
             "results": [result],
@@ -432,15 +455,17 @@ def test_eval_suite_reports_context_overflow_as_infrastructure(
             "run_state": {},
         },
     )
-    monkeypatch.setattr(cli, "summarize_readiness", lambda *_: summary)
-    monkeypatch.setattr(
-        cli, "_build_eval_suite_payload", lambda **_: {"all_ready": False}
+    setattr_cli_and_lane(monkeypatch, "summarize_readiness", lambda *_: summary)
+    setattr_cli_and_lane(
+        monkeypatch, "_build_eval_suite_payload", lambda **_: {"all_ready": False}
     )
-    monkeypatch.setattr(cli, "_eval_suite_summary_payload", lambda payload: payload)
-    monkeypatch.setattr(cli, "_atomic_write_eval_suite_artifact", Mock())
+    setattr_cli_and_lane(
+        monkeypatch, "_eval_suite_summary_payload", lambda payload: payload
+    )
+    setattr_cli_and_lane(monkeypatch, "_atomic_write_eval_suite_artifact", Mock())
 
     with pytest.raises(SystemExit) as stopped:
-        cli.cmd_eval_suite(args)
+        eval_lane.cmd_eval_suite(args)
 
     assert stopped.value.code == 1
     output = capsys.readouterr().out

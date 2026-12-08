@@ -2104,6 +2104,569 @@ def run_test(argv: Sequence[str]) -> None:
     run_test_args(args)
 
 
+# Model-eval subcommands whose implementation lives in ``eval_lane``. Parsers
+# copied argument for argument from ``cli.main`` (registered there through
+# ``register_*``); ``entrypoint.main`` runs them through ``run_*`` without
+# importing ``axiom_encode.cli``.
+
+
+def configure_eval_parser(parser: argparse.ArgumentParser) -> None:
+    """Attach ``eval`` arguments to ``parser``."""
+
+    from .eval_lane import (
+        DEFAULT_GPT_RUNNER,
+        _add_gpt_backend_argument,
+    )
+    from .gate_lane import (
+        _add_complete_source_unit_argument,
+    )
+    from .signing_lane import (
+        _add_rulespec_dependency_root_argument,
+    )
+
+    parser.add_argument("citations", nargs="+", help="Citation(s) to encode")
+    parser.add_argument(
+        "--runner",
+        action="append",
+        default=[],
+        help=f"Runner spec [name=]backend:model. Defaults to claude:opus and {DEFAULT_GPT_RUNNER}",
+    )
+    _add_gpt_backend_argument(parser)
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=Path("/tmp/axiom_encode-evals"),
+        help="Directory for eval artifacts and traces",
+    )
+    parser.add_argument(
+        "--corpus-path",
+        type=Path,
+        required=True,
+        help="Canonical axiom-corpus checkout bound by the RuleSpec toolchain",
+    )
+    parser.add_argument(
+        "--axiom-rules-engine-path",
+        dest="axiom_rules_path",
+        metavar="AXIOM_RULES_ENGINE_PATH",
+        type=Path,
+        required=True,
+        help="Exact axiom-rules-engine checkout (no sibling discovery)",
+    )
+    parser.add_argument(
+        "--policy-repo-path",
+        type=Path,
+        required=True,
+        help="Exact canonical rulespec-<country> checkout (no discovery)",
+    )
+    parser.add_argument(
+        "--mode",
+        choices=["cold", "repo-augmented"],
+        default="repo-augmented",
+        help="Whether the eval gets only source text or a logged bundle of repo precedent files",
+    )
+    parser.add_argument(
+        "--allow-context",
+        action="append",
+        default=[],
+        help="Extra file path to copy into the repo-augmented eval workspace (repeatable)",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON summary",
+    )
+    parser.add_argument(
+        "--skip-reviewers",
+        action="store_true",
+        help="Skip LLM reviewer checks after deterministic validation",
+    )
+    _add_complete_source_unit_argument(parser)
+    _add_rulespec_dependency_root_argument(parser)
+
+
+def register_eval_parser(subparsers: argparse._SubParsersAction) -> None:
+    """Register the ``eval`` subparser on a parent CLI parser."""
+
+    parser = subparsers.add_parser(
+        "eval", help="Compare model runners on one or more citations"
+    )
+    configure_eval_parser(parser)
+
+
+def run_eval_args(args: argparse.Namespace) -> None:
+    """Run ``eval`` on parsed arguments (also ``cli.main``'s dispatch)."""
+
+    from .eval_lane import cmd_eval
+
+    cmd_eval(args)
+
+
+def run_eval(argv: Sequence[str]) -> None:
+    """Standalone entrypoint for ``axiom-encode eval``."""
+
+    args = _parse_standalone("eval", configure_eval_parser, argv)
+    run_eval_args(args)
+
+
+def configure_eval_source_parser(parser: argparse.ArgumentParser) -> None:
+    """Attach ``eval-source`` arguments to ``parser``."""
+
+    from .eval_lane import (
+        DEFAULT_GPT_RUNNER,
+        _add_gpt_backend_argument,
+    )
+    from .gate_lane import (
+        _add_complete_source_unit_argument,
+    )
+    from .signing_lane import (
+        _add_rulespec_dependency_root_argument,
+    )
+
+    parser.add_argument(
+        "corpus_citation_path",
+        help="Corpus citation path for the authoritative source unit",
+    )
+    parser.add_argument(
+        "--runner",
+        action="append",
+        default=[],
+        help=f"Runner spec [name=]backend:model. Defaults to claude:opus and {DEFAULT_GPT_RUNNER}",
+    )
+    _add_gpt_backend_argument(parser)
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=Path("/tmp/axiom_encode-evals"),
+        help="Directory for eval artifacts and traces",
+    )
+    parser.add_argument(
+        "--axiom-rules-engine-path",
+        dest="axiom_rules_path",
+        metavar="AXIOM_RULES_ENGINE_PATH",
+        type=Path,
+        required=True,
+        help="Exact axiom-rules-engine checkout (no sibling discovery)",
+    )
+    parser.add_argument(
+        "--corpus-path",
+        type=Path,
+        required=True,
+        help="Canonical axiom-corpus checkout bound by the RuleSpec toolchain",
+    )
+    parser.add_argument(
+        "--policy-repo-path",
+        type=Path,
+        required=True,
+        help="Exact canonical rulespec-<country> checkout (no discovery)",
+    )
+    parser.add_argument(
+        "--mode",
+        choices=["cold", "repo-augmented"],
+        default="repo-augmented",
+        help="Whether the eval gets only source text or a logged bundle of explicit precedent files",
+    )
+    parser.add_argument(
+        "--allow-context",
+        action="append",
+        default=[],
+        help="Extra file path to copy into the repo-augmented eval workspace (repeatable)",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON summary",
+    )
+    parser.add_argument(
+        "--skip-reviewers",
+        action="store_true",
+        help="Skip LLM reviewer checks after deterministic validation",
+    )
+    parser.add_argument(
+        "--policyengine-rule-hint",
+        dest="policyengine_rule_hint",
+        default=None,
+        help="Canonical rule name to use as the PolicyEngine oracle target for this source slice",
+    )
+    _add_complete_source_unit_argument(parser)
+    _add_rulespec_dependency_root_argument(parser)
+
+
+def register_eval_source_parser(subparsers: argparse._SubParsersAction) -> None:
+    """Register the ``eval-source`` subparser on a parent CLI parser."""
+
+    parser = subparsers.add_parser(
+        "eval-source",
+        help="Compare model runners on one corpus-backed source unit",
+    )
+    configure_eval_source_parser(parser)
+
+
+def run_eval_source_args(args: argparse.Namespace) -> None:
+    """Run ``eval-source`` on parsed arguments (also ``cli.main``'s dispatch)."""
+
+    from .eval_lane import cmd_eval_source
+
+    cmd_eval_source(args)
+
+
+def run_eval_source(argv: Sequence[str]) -> None:
+    """Standalone entrypoint for ``axiom-encode eval-source``."""
+
+    args = _parse_standalone("eval-source", configure_eval_source_parser, argv)
+    run_eval_source_args(args)
+
+
+def configure_eval_suite_parser(parser: argparse.ArgumentParser) -> None:
+    """Attach ``eval-suite`` arguments to ``parser``."""
+
+    from .gate_lane import (
+        _add_policyengine_runtime_root_argument,
+    )
+
+    parser.add_argument(
+        "manifest",
+        type=Path,
+        help="Path to a YAML manifest describing the benchmark suite",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=Path("/tmp/axiom_encode-suite-evals"),
+        help="Directory for suite artifacts and traces",
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Resume a partially completed suite in the same output directory",
+    )
+    parser.add_argument(
+        "--auto-resume-attempts",
+        type=int,
+        default=0,
+        help="Retry and resume a suite after unexpected failures up to this many times",
+    )
+    parser.add_argument(
+        "--auto-resume-delay-seconds",
+        type=int,
+        default=5,
+        help="Seconds to wait before an automatic eval-suite resume attempt",
+    )
+    parser.add_argument(
+        "--corpus-path",
+        type=Path,
+        required=True,
+        help="Canonical axiom-corpus checkout bound by the RuleSpec toolchain",
+    )
+    parser.add_argument(
+        "--axiom-rules-engine-path",
+        dest="axiom_rules_path",
+        metavar="AXIOM_RULES_ENGINE_PATH",
+        type=Path,
+        required=True,
+        help="Exact axiom-rules-engine checkout (no sibling discovery)",
+    )
+    parser.add_argument(
+        "--policy-repo-path",
+        type=Path,
+        required=True,
+        help="Exact RuleSpec country checkout containing every suite jurisdiction",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON summary",
+    )
+    parser.add_argument(
+        "--skip-reviewers",
+        action="store_true",
+        help=(
+            "Skip LLM reviewer checks after deterministic validation; "
+            "repeat this flag when resuming a suite created with it"
+        ),
+    )
+    parser.add_argument(
+        "--admission-score",
+        action="store_true",
+        help="Record production admission beside the four readiness gates",
+    )
+    parser.add_argument(
+        "--axiom-compose-path",
+        type=Path,
+        help="Exact axiom-compose executable for admission of compositions",
+    )
+    _add_policyengine_runtime_root_argument(parser)
+
+
+def register_eval_suite_parser(subparsers: argparse._SubParsersAction) -> None:
+    """Register the ``eval-suite`` subparser on a parent CLI parser."""
+
+    parser = subparsers.add_parser(
+        "eval-suite",
+        help="Run a manifest-driven benchmark suite and evaluate readiness gates",
+    )
+    configure_eval_suite_parser(parser)
+
+
+def run_eval_suite_args(args: argparse.Namespace) -> None:
+    """Run ``eval-suite`` on parsed arguments (also ``cli.main``'s dispatch)."""
+
+    from .eval_lane import cmd_eval_suite
+
+    cmd_eval_suite(args)
+
+
+def run_eval_suite(argv: Sequence[str]) -> None:
+    """Standalone entrypoint for ``axiom-encode eval-suite``."""
+
+    args = _parse_standalone("eval-suite", configure_eval_suite_parser, argv)
+    run_eval_suite_args(args)
+
+
+def configure_eval_suite_revalidate_parser(parser: argparse.ArgumentParser) -> None:
+    """Attach ``eval-suite-revalidate`` arguments to ``parser``."""
+
+    from .gate_lane import (
+        _add_policyengine_runtime_root_argument,
+    )
+
+    parser.add_argument(
+        "source_output",
+        type=Path,
+        help="Path to an existing eval-suite output directory containing suite-results.jsonl",
+    )
+    parser.add_argument(
+        "--manifest",
+        type=Path,
+        default=None,
+        help="Optional manifest override (defaults to the manifest path recorded in suite-run.json)",
+    )
+    parser.add_argument(
+        "--axiom-rules-engine-path",
+        dest="axiom_rules_path",
+        metavar="AXIOM_RULES_ENGINE_PATH",
+        type=Path,
+        required=True,
+        help="Exact axiom-rules-engine checkout (no sibling discovery)",
+    )
+    parser.add_argument(
+        "--policy-repo-path",
+        type=Path,
+        required=True,
+        help="Exact RuleSpec country checkout containing every suite jurisdiction",
+    )
+    parser.add_argument(
+        "--corpus-path",
+        type=Path,
+        required=True,
+        help="Canonical axiom-corpus checkout bound by the RuleSpec toolchain",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON summary",
+    )
+    _add_policyengine_runtime_root_argument(parser)
+
+
+def register_eval_suite_revalidate_parser(
+    subparsers: argparse._SubParsersAction,
+) -> None:
+    """Register the ``eval-suite-revalidate`` subparser on a parent CLI parser."""
+
+    parser = subparsers.add_parser(
+        "eval-suite-revalidate",
+        help="Re-run validators for an existing eval-suite output without regenerating artifacts",
+    )
+    configure_eval_suite_revalidate_parser(parser)
+
+
+def run_eval_suite_revalidate_args(args: argparse.Namespace) -> None:
+    """Run ``eval-suite-revalidate`` on parsed arguments (also ``cli.main``'s dispatch)."""
+
+    from .eval_lane import cmd_eval_suite_revalidate
+
+    cmd_eval_suite_revalidate(args)
+
+
+def run_eval_suite_revalidate(argv: Sequence[str]) -> None:
+    """Standalone entrypoint for ``axiom-encode eval-suite-revalidate``."""
+
+    args = _parse_standalone(
+        "eval-suite-revalidate", configure_eval_suite_revalidate_parser, argv
+    )
+    run_eval_suite_revalidate_args(args)
+
+
+def configure_eval_suite_report_parser(parser: argparse.ArgumentParser) -> None:
+    """Attach ``eval-suite-report`` arguments to ``parser``."""
+
+    from .gate_lane import (
+        _add_policyengine_runtime_root_argument,
+    )
+
+    parser.add_argument(
+        "result_json",
+        type=Path,
+        help="Canonical results.json inside a complete eval-suite output directory",
+    )
+    parser.add_argument(
+        "--axiom-rules-engine-path",
+        dest="axiom_rules_path",
+        metavar="AXIOM_RULES_ENGINE_PATH",
+        type=Path,
+        required=True,
+        help="Exact axiom-rules-engine checkout used to revalidate result verdicts",
+    )
+    parser.add_argument(
+        "--policy-repo-path",
+        type=Path,
+        required=True,
+        help="Exact RuleSpec country checkout used to revalidate result verdicts",
+    )
+    parser.add_argument(
+        "--corpus-path",
+        type=Path,
+        required=True,
+        help="Canonical axiom-corpus checkout bound by the RuleSpec toolchain",
+    )
+    parser.add_argument(
+        "--left-runner",
+        default=None,
+        help="Runner name to treat as the left column (defaults to first runner in the payload)",
+    )
+    parser.add_argument(
+        "--right-runner",
+        default=None,
+        help="Runner name to treat as the right column (defaults to second runner in the payload)",
+    )
+    parser.add_argument(
+        "--markdown-out",
+        type=Path,
+        default=None,
+        help="Optional path to write the rendered Markdown report",
+    )
+    parser.add_argument(
+        "--csv-out",
+        type=Path,
+        default=None,
+        help="Optional path to write a case-level comparison CSV",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON summary instead of Markdown",
+    )
+    _add_policyengine_runtime_root_argument(parser)
+
+
+def register_eval_suite_report_parser(subparsers: argparse._SubParsersAction) -> None:
+    """Register the ``eval-suite-report`` subparser on a parent CLI parser."""
+
+    parser = subparsers.add_parser(
+        "eval-suite-report",
+        help="Render a paper-ready comparison report from eval-suite JSON output",
+    )
+    configure_eval_suite_report_parser(parser)
+
+
+def run_eval_suite_report_args(args: argparse.Namespace) -> None:
+    """Run ``eval-suite-report`` on parsed arguments (also ``cli.main``'s dispatch)."""
+
+    from .eval_lane import cmd_eval_suite_report
+
+    cmd_eval_suite_report(args)
+
+
+def run_eval_suite_report(argv: Sequence[str]) -> None:
+    """Standalone entrypoint for ``axiom-encode eval-suite-report``."""
+
+    args = _parse_standalone(
+        "eval-suite-report", configure_eval_suite_report_parser, argv
+    )
+    run_eval_suite_report_args(args)
+
+
+def configure_eval_suite_archive_parser(parser: argparse.ArgumentParser) -> None:
+    """Attach ``eval-suite-archive`` arguments to ``parser``."""
+
+    from .gate_lane import (
+        _add_policyengine_runtime_root_argument,
+    )
+
+    parser.add_argument(
+        "source_output",
+        type=Path,
+        help="Path to an eval-suite output directory containing suite-run.json",
+    )
+    parser.add_argument(
+        "--archive-root",
+        type=Path,
+        default=None,
+        help=(
+            "Destination root for archived suite outputs "
+            "(defaults to AXIOM_ENCODE_EVAL_ARCHIVE_ROOT or ./artifacts/eval-suites)"
+        ),
+    )
+    parser.add_argument(
+        "--name",
+        default=None,
+        help="Optional archive directory name (defaults to the source directory name)",
+    )
+    parser.add_argument(
+        "--axiom-rules-engine-path",
+        dest="axiom_rules_path",
+        metavar="AXIOM_RULES_ENGINE_PATH",
+        type=Path,
+        required=True,
+        help="Exact axiom-rules-engine checkout (no sibling discovery)",
+    )
+    parser.add_argument(
+        "--policy-repo-path",
+        type=Path,
+        required=True,
+        help="Exact RuleSpec country checkout containing every suite jurisdiction",
+    )
+    parser.add_argument(
+        "--corpus-path",
+        type=Path,
+        required=True,
+        help="Canonical axiom-corpus checkout bound by the RuleSpec toolchain",
+    )
+    _add_policyengine_runtime_root_argument(parser)
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable archive metadata",
+    )
+
+
+def register_eval_suite_archive_parser(subparsers: argparse._SubParsersAction) -> None:
+    """Register the ``eval-suite-archive`` subparser on a parent CLI parser."""
+
+    parser = subparsers.add_parser(
+        "eval-suite-archive",
+        help="Copy an eval-suite output tree into the durable local archive registry",
+    )
+    configure_eval_suite_archive_parser(parser)
+
+
+def run_eval_suite_archive_args(args: argparse.Namespace) -> None:
+    """Run ``eval-suite-archive`` on parsed arguments (also ``cli.main``'s dispatch)."""
+
+    from .eval_lane import cmd_eval_suite_archive
+
+    cmd_eval_suite_archive(args)
+
+
+def run_eval_suite_archive(argv: Sequence[str]) -> None:
+    """Standalone entrypoint for ``axiom-encode eval-suite-archive``."""
+
+    args = _parse_standalone(
+        "eval-suite-archive", configure_eval_suite_archive_parser, argv
+    )
+    run_eval_suite_archive_args(args)
+
+
 def _parse_standalone(
     command: str,
     configure: Callable[[argparse.ArgumentParser], None],
@@ -2133,6 +2696,12 @@ SIGNING_CLI_COMMANDS: Mapping[str, Callable[[Sequence[str]], int | None]] = (
             "bind-source-verification": run_bind_source_verification,
             "checks": run_checks,
             "engine-bind": run_engine_bind,
+            "eval": run_eval,
+            "eval-source": run_eval_source,
+            "eval-suite": run_eval_suite,
+            "eval-suite-archive": run_eval_suite_archive,
+            "eval-suite-report": run_eval_suite_report,
+            "eval-suite-revalidate": run_eval_suite_revalidate,
             "guard-generated": run_guard_generated,
             "manifest-census": run_manifest_census,
             "migrate-retired-source-metadata": run_migrate_retired_source_metadata,

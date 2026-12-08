@@ -35,7 +35,7 @@ from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
 from axiom_encode import __version__ as AXIOM_ENCODE_TEST_VERSION
-from axiom_encode import signing_lane, signing_maintenance
+from axiom_encode import eval_lane, gate_lane, signing_lane, signing_maintenance
 from axiom_encode.cli import (
     _IMMUTABLE_RULESPEC_SHA256_ATTR,
     _PRESERVED_COMPANION_TESTS_ATTR,
@@ -51,8 +51,6 @@ from axiom_encode.cli import (
     _applied_encoding_manifest_verifier,
     _applied_manifest_paths_for_files,
     _apply_generated_encoding_result,
-    _build_eval_suite_payload,
-    _build_eval_suite_report,
     _changed_manifest_group_files,
     _closest_exact_source_excerpt,
     _collapse_additive_versioned_derived_formulas,
@@ -63,11 +61,8 @@ from axiom_encode.cli import (
     _current_guard_encoder_execution_identity,
     _declared_rule_subsection_source_text,
     _default_generated_test_input_value,
-    _effective_runner_specs,
     _ensure_no_unmanifested_preexisting_rulespec_changes,
     _ensure_rulespec_import,
-    _eval_suite_json_sha256,
-    _eval_suite_summary_payload,
     _exact_source_excerpt_candidates,
     _execute_rulespec_test_file,
     _factual_input_appears_numeric,
@@ -79,7 +74,6 @@ from axiom_encode.cli import (
     _import_base_to_repo_file,
     _inline_medicaid_magi_income_helpers,
     _insert_false_input_default,
-    _install_eval_suite_revalidation_transaction,
     _load_verified_applied_encoding_manifest_payload,
     _local_factual_input_names_from_rules_content,
     _log_eval_session,
@@ -143,7 +137,6 @@ from axiom_encode.cli import (
     _resolve_encode_replacement_target,
     _resolve_explicit_policy_repo_for_corpus_source,
     _resolve_required_import_rulespec_paths,
-    _rewrite_gpt_runner_backend,
     _rewrite_import_output_test_input_refs,
     _rewrite_judgment_conditional_formulas,
     _rewrite_judgment_numeric_comparisons,
@@ -202,15 +195,10 @@ from axiom_encode.cli import (
     _try_repair_generated_upstream_placement_duplicates_for_apply,
     _unit_scoped_person_definition_issue_names,
     _unit_scoped_person_definition_issue_units,
-    _validated_eval_suite_report_payload,
     cmd_calibration,
     cmd_cloud_queue,
     cmd_compile,
     cmd_encode,
-    cmd_eval_suite,
-    cmd_eval_suite_archive,
-    cmd_eval_suite_report,
-    cmd_eval_suite_revalidate,
     cmd_interval_table_audit,
     cmd_inventory,
     cmd_log,
@@ -246,6 +234,20 @@ from axiom_encode.corpus_resolver import (
     LocalCorpusRelease,
     UnsafeCorpusPathError,
     normalize_corpus_identifier,
+)
+from axiom_encode.eval_lane import (
+    _build_eval_suite_payload,
+    _build_eval_suite_report,
+    _effective_runner_specs,
+    _eval_suite_json_sha256,
+    _eval_suite_summary_payload,
+    _install_eval_suite_revalidation_transaction,
+    _rewrite_gpt_runner_backend,
+    _validated_eval_suite_report_payload,
+    cmd_eval_suite,
+    cmd_eval_suite_archive,
+    cmd_eval_suite_report,
+    cmd_eval_suite_revalidate,
 )
 from axiom_encode.gate_lane import (
     _canonical_rulespec_compile_path,
@@ -4377,7 +4379,7 @@ class TestMain:
                 "/tmp/rulespec-us",
             ],
         ):
-            with patch("axiom_encode.cli.cmd_eval") as mock_cmd:
+            with patch_cli_and_lane("cmd_eval") as mock_cmd:
                 main()
                 mock_cmd.assert_called_once()
 
@@ -4396,7 +4398,7 @@ class TestMain:
                 "/tmp/rulespec-us",
             ],
         ):
-            with patch("axiom_encode.cli.cmd_eval_source") as mock_cmd:
+            with patch_cli_and_lane("cmd_eval_source") as mock_cmd:
                 main()
                 mock_cmd.assert_called_once()
 
@@ -4417,7 +4419,7 @@ class TestMain:
                 "/tmp/rulespec-us",
             ],
         ):
-            with patch("axiom_encode.cli.cmd_eval_source") as mock_cmd:
+            with patch_cli_and_lane("cmd_eval_source") as mock_cmd:
                 main()
                 mock_cmd.assert_called_once()
 
@@ -4487,7 +4489,7 @@ class TestMain:
                     "/tmp/rulespec-us",
                 ],
             ):
-                with patch("axiom_encode.cli.cmd_eval_suite") as mock_cmd:
+                with patch_cli_and_lane("cmd_eval_suite") as mock_cmd:
                     main()
                     mock_cmd.assert_called_once()
 
@@ -4538,7 +4540,7 @@ class TestMain:
                     "/tmp/axiom-corpus",
                 ],
             ):
-                with patch("axiom_encode.cli.cmd_eval_suite_report") as mock_cmd:
+                with patch_cli_and_lane("cmd_eval_suite_report") as mock_cmd:
                     main()
                     mock_cmd.assert_called_once()
 
@@ -4558,7 +4560,7 @@ class TestMain:
                     tmpdir,
                 ],
             ):
-                with patch("axiom_encode.cli.cmd_eval_suite_archive") as mock_cmd:
+                with patch_cli_and_lane("cmd_eval_suite_archive") as mock_cmd:
                     main()
                     mock_cmd.assert_called_once()
 
@@ -4659,7 +4661,6 @@ class TestMain:
 
 
 def test_eval_citations_require_one_canonical_policy_content_root(tmp_path):
-    import axiom_encode.cli as cli_module
 
     authorized_root = tmp_path / "rulespec-us"
     federal = authorized_root / "us"
@@ -4668,14 +4669,14 @@ def test_eval_citations_require_one_canonical_policy_content_root(tmp_path):
     california.mkdir()
 
     assert (
-        cli_module._eval_policy_repo_for_citations(
+        eval_lane._eval_policy_repo_for_citations(
             ["us/statute/7/2014", "us/statute/7/2017"],
             authorized_root,
         )
         == federal
     )
     with pytest.raises(ValueError, match="cannot span multiple RuleSpec content roots"):
-        cli_module._eval_policy_repo_for_citations(
+        eval_lane._eval_policy_repo_for_citations(
             ["us/statute/7/2014", "us-ca/regulation/example"],
             authorized_root,
         )
@@ -4694,8 +4695,9 @@ class TestCmdEvalSuite:
             content_sha256="5" * 64,
             selector_sha256="4" * 64,
         )
-        monkeypatch.setattr(
-            "axiom_encode.cli._eval_suite_corpus_release",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "_eval_suite_corpus_release",
             lambda *_args, **_kwargs: fake_release,
         )
 
@@ -4765,19 +4767,19 @@ class TestCmdEvalSuite:
         )
 
         with (
-            patch("axiom_encode.cli.load_eval_suite_manifest") as mock_load,
-            patch(
-                "axiom_encode.cli.run_eval_suite", return_value=[fake_result]
+            patch_cli_and_lane("load_eval_suite_manifest") as mock_load,
+            patch_cli_and_lane(
+                "run_eval_suite", return_value=[fake_result]
             ) as mock_run,
-            patch(
-                "axiom_encode.cli._load_verified_eval_suite_artifacts",
+            patch_cli_and_lane(
+                "_load_verified_eval_suite_artifacts",
                 side_effect=lambda **kwargs: _fake_verified_eval_suite_artifacts(
                     manifest=kwargs["manifest"],
                     effective_runners=kwargs["effective_runners"],
                     results=[fake_result],
                 ),
             ),
-            patch("axiom_encode.cli.summarize_readiness", return_value=fake_summary),
+            patch_cli_and_lane("summarize_readiness", return_value=fake_summary),
         ):
             mock_load.return_value.name = "Readiness"
             mock_load.return_value.path = manifest_file
@@ -4872,19 +4874,19 @@ class TestCmdEvalSuite:
         )
 
         with (
-            patch("axiom_encode.cli.load_eval_suite_manifest") as mock_load,
-            patch(
-                "axiom_encode.cli.run_eval_suite", return_value=[fake_result]
+            patch_cli_and_lane("load_eval_suite_manifest") as mock_load,
+            patch_cli_and_lane(
+                "run_eval_suite", return_value=[fake_result]
             ) as mock_run,
-            patch(
-                "axiom_encode.cli._load_verified_eval_suite_artifacts",
+            patch_cli_and_lane(
+                "_load_verified_eval_suite_artifacts",
                 side_effect=lambda **kwargs: _fake_verified_eval_suite_artifacts(
                     manifest=kwargs["manifest"],
                     effective_runners=kwargs["effective_runners"],
                     results=[fake_result],
                 ),
             ),
-            patch("axiom_encode.cli.summarize_readiness", return_value=fake_summary),
+            patch_cli_and_lane("summarize_readiness", return_value=fake_summary),
         ):
             mock_load.return_value.name = "Readiness"
             mock_load.return_value.path = manifest_file
@@ -4970,21 +4972,21 @@ class TestCmdEvalSuite:
         )
 
         with (
-            patch("axiom_encode.cli.load_eval_suite_manifest") as mock_load,
-            patch(
-                "axiom_encode.cli.run_eval_suite",
+            patch_cli_and_lane("load_eval_suite_manifest") as mock_load,
+            patch_cli_and_lane(
+                "run_eval_suite",
                 side_effect=[RuntimeError("boom"), [fake_result]],
             ) as mock_run,
-            patch(
-                "axiom_encode.cli._load_verified_eval_suite_artifacts",
+            patch_cli_and_lane(
+                "_load_verified_eval_suite_artifacts",
                 side_effect=lambda **kwargs: _fake_verified_eval_suite_artifacts(
                     manifest=kwargs["manifest"],
                     effective_runners=kwargs["effective_runners"],
                     results=[fake_result],
                 ),
             ),
-            patch("axiom_encode.cli.summarize_readiness", return_value=fake_summary),
-            patch("axiom_encode.cli.time.sleep") as mock_sleep,
+            patch_cli_and_lane("summarize_readiness", return_value=fake_summary),
+            patch("axiom_encode.eval_lane.time.sleep") as mock_sleep,
         ):
             mock_load.return_value.name = "Readiness"
             mock_load.return_value.path = manifest_file
@@ -5105,13 +5107,13 @@ class TestCmdEvalSuite:
             return [fake_result]
 
         with (
-            patch("axiom_encode.cli.load_eval_suite_manifest") as mock_load,
-            patch(
-                "axiom_encode.cli.run_eval_suite",
+            patch_cli_and_lane("load_eval_suite_manifest") as mock_load,
+            patch_cli_and_lane(
+                "run_eval_suite",
                 side_effect=fake_run_eval_suite,
             ) as mock_run,
-            patch(
-                "axiom_encode.cli._load_verified_eval_suite_artifacts",
+            patch_cli_and_lane(
+                "_load_verified_eval_suite_artifacts",
                 side_effect=lambda **kwargs: _fake_verified_eval_suite_artifacts(
                     manifest=kwargs["manifest"],
                     effective_runners=kwargs["effective_runners"],
@@ -5120,8 +5122,8 @@ class TestCmdEvalSuite:
                     status="failed",
                 ),
             ),
-            patch("axiom_encode.cli.summarize_readiness", return_value=fake_summary),
-            patch("axiom_encode.cli.time.sleep") as mock_sleep,
+            patch_cli_and_lane("summarize_readiness", return_value=fake_summary),
+            patch("axiom_encode.eval_lane.time.sleep") as mock_sleep,
         ):
             mock_load.return_value.name = "Readiness"
             mock_load.return_value.path = manifest_file
@@ -5192,7 +5194,6 @@ class TestCmdEvalSuite:
         self,
         tmp_path,
     ):
-        import axiom_encode.cli as cli_module
         from axiom_encode.harness.evals import (
             _build_eval_suite_execution_identity,
             _eval_suite_execution_identity_sha256,
@@ -5230,20 +5231,20 @@ class TestCmdEvalSuite:
         )
 
         with (
-            patch(
-                "axiom_encode.cli._build_eval_suite_manifest_identity",
+            patch_cli_and_lane(
+                "_build_eval_suite_manifest_identity",
                 return_value={},
             ),
-            patch(
-                "axiom_encode.cli._eval_suite_rulespec_roots",
+            patch_cli_and_lane(
+                "_eval_suite_rulespec_roots",
                 return_value=(),
             ),
-            patch(
-                "axiom_encode.cli._build_eval_suite_execution_identity",
+            patch_cli_and_lane(
+                "_build_eval_suite_execution_identity",
                 return_value=persisted_identity,
             ) as mock_build_identity,
-            patch(
-                "axiom_encode.cli._load_eval_suite_resume_state",
+            patch_cli_and_lane(
+                "_load_eval_suite_resume_state",
                 return_value=(
                     "12345678-1234-4234-8234-123456789abc",
                     "2026-07-25T12:00:00+00:00",
@@ -5252,7 +5253,7 @@ class TestCmdEvalSuite:
                 ),
             ),
         ):
-            verified = cli_module._load_verified_eval_suite_artifacts(
+            verified = eval_lane._load_verified_eval_suite_artifacts(
                 output_root=output_root,
                 manifest=manifest,
                 effective_runners=["codex:gpt-5.4"],
@@ -5564,8 +5565,8 @@ class TestCmdEvalSuiteReport:
         args.policy_repo_path.mkdir()
         args.corpus_path.mkdir()
 
-        with patch(
-            "axiom_encode.cli._load_verified_eval_suite_archive_payload",
+        with patch_cli_and_lane(
+            "_load_verified_eval_suite_archive_payload",
             side_effect=lambda source_output, **_kwargs: (
                 _validated_eval_suite_report_payload(
                     json.loads((source_output / "results.json").read_text()),
@@ -5588,8 +5589,8 @@ class TestCmdEvalSuiteReport:
         original_generated_bytes = generated_path.read_bytes()
         generated_path.write_bytes(original_generated_bytes + b"\nmutated\n")
         with (
-            patch(
-                "axiom_encode.cli._load_verified_eval_suite_archive_payload",
+            patch_cli_and_lane(
+                "_load_verified_eval_suite_archive_payload",
                 side_effect=lambda source_output, **_kwargs: (
                     _validated_eval_suite_report_payload(
                         json.loads((source_output / "results.json").read_text()),
@@ -5615,8 +5616,8 @@ class TestCmdEvalSuiteReport:
         )
         result_json.write_text(json.dumps(tampered_runner_evidence))
         with (
-            patch(
-                "axiom_encode.cli._load_verified_eval_suite_archive_payload",
+            patch_cli_and_lane(
+                "_load_verified_eval_suite_archive_payload",
                 side_effect=lambda source_output, **_kwargs: (
                     _validated_eval_suite_report_payload(
                         json.loads((source_output / "results.json").read_text()),
@@ -5636,8 +5637,8 @@ class TestCmdEvalSuiteReport:
         payload["results"].pop()
         result_json.write_text(json.dumps(payload))
         with (
-            patch(
-                "axiom_encode.cli._load_verified_eval_suite_archive_payload",
+            patch_cli_and_lane(
+                "_load_verified_eval_suite_archive_payload",
                 side_effect=lambda source_output, **_kwargs: (
                     _validated_eval_suite_report_payload(
                         json.loads((source_output / "results.json").read_text()),
@@ -5764,12 +5765,12 @@ class TestCmdEvalSuiteRevalidate:
         )
 
         with (
-            patch(
-                "axiom_encode.cli._eval_suite_corpus_release",
+            patch_cli_and_lane(
+                "_eval_suite_corpus_release",
                 return_value=release,
             ),
-            patch(
-                "axiom_encode.cli._load_verified_eval_suite_artifacts",
+            patch_cli_and_lane(
+                "_load_verified_eval_suite_artifacts",
                 side_effect=ValueError(
                     "Cannot resume eval suite: corpus release identity differs"
                 ),
@@ -6072,16 +6073,16 @@ class TestCmdEvalSuiteRevalidate:
         )
 
         with (
-            patch(
-                "axiom_encode.cli._eval_suite_corpus_release",
+            patch_cli_and_lane(
+                "_eval_suite_corpus_release",
                 return_value=corpus_release,
             ),
-            patch(
-                "axiom_encode.cli._eval_suite_policyengine_runtime",
+            patch_cli_and_lane(
+                "_eval_suite_policyengine_runtime",
                 return_value=SimpleNamespace(assert_unchanged=lambda: None),
             ),
-            patch(
-                "axiom_encode.cli._load_verified_eval_suite_artifacts",
+            patch_cli_and_lane(
+                "_load_verified_eval_suite_artifacts",
                 side_effect=lambda **kwargs: _fake_verified_eval_suite_artifacts(
                     manifest=kwargs["manifest"],
                     effective_runners=kwargs["effective_runners"],
@@ -6125,10 +6126,10 @@ class TestCmdEvalSuiteRevalidate:
                     ),
                 ),
             ),
-            patch(
-                "axiom_encode.cli.evaluate_artifact", return_value=fresh_metrics
+            patch_cli_and_lane(
+                "evaluate_artifact", return_value=fresh_metrics
             ) as mock_eval,
-            patch("axiom_encode.cli.summarize_readiness", return_value=summary),
+            patch_cli_and_lane("summarize_readiness", return_value=summary),
         ):
             with pytest.raises(SystemExit) as exc_info:
                 cmd_eval_suite_revalidate(args)
@@ -6262,7 +6263,6 @@ class TestCmdEvalSuiteArchive:
         assert "indirect" in capsys.readouterr().out
 
     def test_archive_snapshot_rejects_unreferenced_regular_file(self, tmp_path):
-        import axiom_encode.cli as cli_module
 
         source_output = tmp_path / "source"
         source_output.mkdir()
@@ -6276,7 +6276,7 @@ class TestCmdEvalSuiteArchive:
         (source_output / "unreferenced-secret.txt").write_text("do not archive\n")
 
         with pytest.raises(ValueError, match="unreferenced file"):
-            cli_module._snapshot_verified_eval_suite_archive_files(
+            eval_lane._snapshot_verified_eval_suite_archive_files(
                 source_output,
                 {"results": []},
             )
@@ -6302,8 +6302,8 @@ class TestCmdEvalSuiteArchive:
         )
 
         with (
-            patch(
-                "axiom_encode.cli._load_verified_eval_suite_archive_payload"
+            patch_cli_and_lane(
+                "_load_verified_eval_suite_archive_payload"
             ) as mock_verify,
             pytest.raises(SystemExit) as exc_info,
         ):
@@ -6316,7 +6316,6 @@ class TestCmdEvalSuiteArchive:
     def test_archive_admission_requires_complete_live_identity_verification(
         self, tmp_path, monkeypatch
     ):
-        import axiom_encode.cli as cli_module
 
         source_output = tmp_path / "source"
         source_output.mkdir()
@@ -6401,14 +6400,14 @@ class TestCmdEvalSuiteArchive:
         monkeypatch.delenv(EVAL_EVIDENCE_PRIVATE_KEY_ENV, raising=False)
 
         with (
-            patch("axiom_encode.cli.load_eval_suite_manifest", return_value=manifest),
-            patch("axiom_encode.cli._eval_suite_corpus_release") as mock_release,
-            patch(
-                "axiom_encode.cli._load_verified_eval_suite_artifacts",
+            patch_cli_and_lane("load_eval_suite_manifest", return_value=manifest),
+            patch_cli_and_lane("_eval_suite_corpus_release") as mock_release,
+            patch_cli_and_lane(
+                "_load_verified_eval_suite_artifacts",
                 return_value=verified,
             ) as mock_verify,
         ):
-            admitted = cli_module._load_verified_eval_suite_archive_payload(
+            admitted = eval_lane._load_verified_eval_suite_archive_payload(
                 source_output,
                 axiom_rules_path=axiom_rules_path,
                 policy_repo_path=policy_repo_path,
@@ -6443,7 +6442,7 @@ class TestCmdEvalSuiteArchive:
                     json.dumps(_eval_suite_summary_payload(candidate)) + "\n"
                 )
                 with pytest.raises(ValueError, match=expected_error):
-                    cli_module._load_verified_eval_suite_archive_payload(
+                    eval_lane._load_verified_eval_suite_archive_payload(
                         source_output,
                         axiom_rules_path=axiom_rules_path,
                         policy_repo_path=policy_repo_path,
@@ -6457,7 +6456,7 @@ class TestCmdEvalSuiteArchive:
 
             Path(result["trace_file"]).unlink()
             with pytest.raises(ValueError, match="could not safely load"):
-                cli_module._load_verified_eval_suite_archive_payload(
+                eval_lane._load_verified_eval_suite_archive_payload(
                     source_output,
                     axiom_rules_path=axiom_rules_path,
                     policy_repo_path=policy_repo_path,
@@ -6490,8 +6489,8 @@ class TestCmdEvalSuiteArchive:
         )
 
         with (
-            patch(
-                "axiom_encode.cli._load_verified_eval_suite_archive_payload",
+            patch_cli_and_lane(
+                "_load_verified_eval_suite_archive_payload",
                 side_effect=ValueError("results ledger identity differs"),
             ),
             pytest.raises(SystemExit) as exc_info,
@@ -6524,16 +6523,16 @@ class TestCmdEvalSuiteArchive:
         )
 
         with (
-            patch(
-                "axiom_encode.cli._load_verified_eval_suite_archive_payload",
+            patch_cli_and_lane(
+                "_load_verified_eval_suite_archive_payload",
                 side_effect=[{}, ValueError("copied run identity differs")],
             ) as mock_verify,
-            patch(
-                "axiom_encode.cli._rewrite_archived_eval_suite_json_files",
+            patch_cli_and_lane(
+                "_rewrite_archived_eval_suite_json_files",
                 return_value=[],
             ),
-            patch(
-                "axiom_encode.cli._snapshot_verified_eval_suite_archive_files",
+            patch_cli_and_lane(
+                "_snapshot_verified_eval_suite_archive_files",
                 return_value={Path("suite-run.json"): b"{}\n"},
             ),
             pytest.raises(SystemExit) as exc_info,
@@ -6576,16 +6575,16 @@ class TestCmdEvalSuiteArchive:
         )
 
         with (
-            patch(
-                "axiom_encode.cli._load_verified_eval_suite_archive_payload",
+            patch_cli_and_lane(
+                "_load_verified_eval_suite_archive_payload",
                 return_value={},
             ),
-            patch(
-                "axiom_encode.cli._snapshot_verified_eval_suite_archive_files",
+            patch_cli_and_lane(
+                "_snapshot_verified_eval_suite_archive_files",
                 return_value={Path("suite-run.json"): b"{}\n"},
             ),
-            patch(
-                "axiom_encode.cli._rewrite_archived_eval_suite_json_files",
+            patch_cli_and_lane(
+                "_rewrite_archived_eval_suite_json_files",
                 return_value=[],
             ),
             pytest.raises(SystemExit) as exc_info,
@@ -6603,7 +6602,6 @@ class TestCmdEvalSuiteArchive:
         tmp_path,
         capsys,
     ):
-        import axiom_encode.cli as cli_module
 
         source_output = tmp_path / "source"
         source_output.mkdir()
@@ -6624,7 +6622,7 @@ class TestCmdEvalSuiteArchive:
             corpus_path=corpus_path,
             json=False,
         )
-        real_fsync_tree = cli_module._fsync_eval_suite_archive_tree
+        real_fsync_tree = eval_lane._fsync_eval_suite_archive_tree
 
         def inject_destination(staging_dir):
             real_fsync_tree(staging_dir)
@@ -6633,20 +6631,20 @@ class TestCmdEvalSuiteArchive:
             (raced_destination / "sentinel.txt").write_text("owned elsewhere\n")
 
         with (
-            patch(
-                "axiom_encode.cli._load_verified_eval_suite_archive_payload",
+            patch_cli_and_lane(
+                "_load_verified_eval_suite_archive_payload",
                 return_value={},
             ),
-            patch(
-                "axiom_encode.cli._snapshot_verified_eval_suite_archive_files",
+            patch_cli_and_lane(
+                "_snapshot_verified_eval_suite_archive_files",
                 return_value={Path("suite-run.json"): b"{}\n"},
             ),
-            patch(
-                "axiom_encode.cli._rewrite_archived_eval_suite_json_files",
+            patch_cli_and_lane(
+                "_rewrite_archived_eval_suite_json_files",
                 return_value=[],
             ),
-            patch(
-                "axiom_encode.cli._fsync_eval_suite_archive_tree",
+            patch_cli_and_lane(
+                "_fsync_eval_suite_archive_tree",
                 side_effect=inject_destination,
             ),
             pytest.raises(SystemExit) as exc_info,
@@ -6899,8 +6897,8 @@ class TestCmdEvalSuiteArchive:
             json=False,
         )
 
-        with patch(
-            "axiom_encode.cli._load_verified_eval_suite_archive_payload",
+        with patch_cli_and_lane(
+            "_load_verified_eval_suite_archive_payload",
             return_value=current_payload,
         ) as mock_verify:
             cmd_eval_suite_archive(args)
@@ -6996,10 +6994,9 @@ class TestCmdValidate:
             tmp_path / "rulespec-us",
             self.corpus_path,
         )
-        import axiom_encode.cli as cli_module
 
         self.strict_policyengine_runtime_loader = (
-            cli_module._load_policyengine_runtime_for_rulespec_roots
+            gate_lane._load_policyengine_runtime_for_rulespec_roots
         )
         self.policyengine_runtime = SimpleNamespace(
             canonical_identity=lambda: dict(TEST_POLICYENGINE_RUNTIME_IDENTITY),
@@ -14653,7 +14650,7 @@ class TestCmdEncode:
     ):
         args = self._make_args(tmp_path, corpus_body=".")
 
-        with patch("axiom_encode.cli.run_model_eval") as model_call:
+        with patch_cli_and_lane("run_model_eval") as model_call:
             with patch.dict(os.environ, {}, clear=True):
                 with pytest.raises(SystemExit) as exc_info:
                     cmd_encode(args)
@@ -14698,7 +14695,7 @@ class TestCmdEncode:
     def test_encode_pre_encode_gate_blocks_a_repealed_target(self, tmp_path):
         args = self._make_args(tmp_path, corpus_metadata={"status": "repealed"})
 
-        with patch("axiom_encode.cli.run_model_eval") as model_call:
+        with patch_cli_and_lane("run_model_eval") as model_call:
             with patch.dict(os.environ, {}, clear=True):
                 with pytest.raises(SystemExit) as exc_info:
                     cmd_encode(args)
@@ -14741,7 +14738,7 @@ class TestCmdEncode:
             pre_encode_gate="report",
         )
 
-        with patch("axiom_encode.cli.run_model_eval") as model_call:
+        with patch_cli_and_lane("run_model_eval") as model_call:
             with patch.dict(os.environ, {}, clear=True):
                 with pytest.raises(InvalidActiveCorpusSourceError, match="repealed"):
                     cmd_encode(args)
@@ -14806,7 +14803,7 @@ class TestCmdEncode:
         )
 
         with (
-            patch("axiom_encode.cli.run_model_eval") as model_call,
+            patch_cli_and_lane("run_model_eval") as model_call,
             patch.dict(os.environ, {}, clear=True),
         ):
             with pytest.raises(Exception, match="axiom_rules_engine_ref"):
@@ -14830,7 +14827,7 @@ class TestCmdEncode:
         args = self._make_args(tmp_path, axiom_rules_engine_ref="a" * 40, **overrides)
 
         with (
-            patch("axiom_encode.cli.run_model_eval") as model_call,
+            patch_cli_and_lane("run_model_eval") as model_call,
             patch.dict(os.environ, {}, clear=True),
         ):
             with pytest.raises(EngineBindingError, match="engine checkout HEAD"):
@@ -14844,7 +14841,7 @@ class TestCmdEncode:
         args = self._make_args(tmp_path, corpus_body=".", axiom_rules_engine_ref=pin)
 
         with (
-            patch("axiom_encode.cli.run_model_eval") as model_call,
+            patch_cli_and_lane("run_model_eval") as model_call,
             patch_cli_and_lane("_pinned_apply_engine_binding") as bind,
             patch.dict(os.environ, {}, clear=True),
         ):
@@ -14874,7 +14871,7 @@ class TestCmdEncode:
         )
 
         with (
-            patch("axiom_encode.cli.run_model_eval") as model_call,
+            patch_cli_and_lane("run_model_eval") as model_call,
             patch_cli_and_lane(
                 "resolve_corpus_source_unit", side_effect=refusal
             ) as resolve,
@@ -14897,7 +14894,7 @@ class TestCmdEncode:
         args.axiom_rules_path = tmp_path / "missing-rules-engine"
 
         with (
-            patch("axiom_encode.cli.run_model_eval") as model_call,
+            patch_cli_and_lane("run_model_eval") as model_call,
             patch_cli_and_lane("load_rulespec_local_corpus_release") as load,
             patch.dict(os.environ, {}, clear=True),
         ):
@@ -15189,9 +15186,7 @@ class TestCmdEncode:
         )
 
     def _run_encode(self, args, result):
-        with patch(
-            "axiom_encode.cli.run_model_eval", return_value=[result]
-        ) as mock_run:
+        with patch_cli_and_lane("run_model_eval", return_value=[result]) as mock_run:
             with patch.dict(
                 os.environ,
                 {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
@@ -15266,7 +15261,7 @@ class TestCmdEncode:
 
         applied_file = args.policy_repo_path / "us/statutes/26/1/j/2.yaml"
         with (
-            patch("axiom_encode.cli.run_model_eval", side_effect=generate) as mock_run,
+            patch_cli_and_lane("run_model_eval", side_effect=generate) as mock_run,
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=validate,
@@ -15312,7 +15307,7 @@ class TestCmdEncode:
         args = self._make_args(tmp_path, apply=True, axiom_rules_engine_ref=pin)
         with (
             patch_cli_and_lane("_isolated_apply_manifest_signer") as signer,
-            patch("axiom_encode.cli.run_model_eval") as generate,
+            patch_cli_and_lane("run_model_eval") as generate,
         ):
             with pytest.raises(
                 ValueError,
@@ -15341,7 +15336,7 @@ class TestCmdEncode:
                 "_pinned_apply_engine_binding",
                 wraps=cli_module._pinned_apply_engine_binding,
             ) as binding,
-            patch("axiom_encode.cli.run_model_eval") as generate,
+            patch_cli_and_lane("run_model_eval") as generate,
         ):
             with pytest.raises(
                 ValueError,
@@ -15388,7 +15383,7 @@ class TestCmdEncode:
             "us/rulemaking/federal-register/2026-02-25/2026-03832",
         )
         with (
-            patch("axiom_encode.cli.run_model_eval") as generate,
+            patch_cli_and_lane("run_model_eval") as generate,
             patch.dict(
                 os.environ,
                 {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
@@ -15454,7 +15449,7 @@ class TestCmdEncode:
             self._FR_CITATION,
         )
         with (
-            patch("axiom_encode.cli.run_model_eval") as generate,
+            patch_cli_and_lane("run_model_eval") as generate,
             patch.dict(
                 os.environ,
                 {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
@@ -15493,7 +15488,7 @@ class TestCmdEncode:
             args, "policies/cbp/annex-ii-page-1-part.yaml", f"{page_1}/part-a"
         )
         with (
-            patch("axiom_encode.cli.run_model_eval") as generate,
+            patch_cli_and_lane("run_model_eval") as generate,
             patch.dict(
                 os.environ,
                 {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
@@ -15513,7 +15508,7 @@ class TestCmdEncode:
     ):
         args = self._make_args(tmp_path, citation=self._FR_CITATION)
         with (
-            patch("axiom_encode.cli.run_model_eval") as generate,
+            patch_cli_and_lane("run_model_eval") as generate,
             patch.dict(
                 os.environ,
                 {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
@@ -15545,7 +15540,7 @@ class TestCmdEncode:
             pass
 
         with (
-            patch("axiom_encode.cli.run_model_eval", side_effect=_Stop) as generate,
+            patch_cli_and_lane("run_model_eval", side_effect=_Stop) as generate,
             patch.dict(
                 os.environ,
                 {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
@@ -15687,7 +15682,7 @@ class TestCmdEncode:
             return [result]
 
         with (
-            patch("axiom_encode.cli.run_model_eval", side_effect=generate) as run,
+            patch_cli_and_lane("run_model_eval", side_effect=generate) as run,
             patch_cli_and_lane("_isolated_apply_manifest_signer") as signer,
             patch_cli_and_lane("_recover_apply_transaction") as recover,
             patch.dict(
@@ -15749,7 +15744,7 @@ class TestCmdEncode:
         args = self._make_trial_args(tmp_path, apply=True)
         before = self._tree_digest(args.policy_repo_path)
 
-        with patch("axiom_encode.cli.run_model_eval") as generate:
+        with patch_cli_and_lane("run_model_eval") as generate:
             with pytest.raises(ValueError, match="cannot be used with --apply"):
                 cmd_encode(args)
 
@@ -15764,7 +15759,7 @@ class TestCmdEncode:
         run_logs = args.policy_repo_path / "us" / ".axiom" / "run-logs"
 
         with (
-            patch("axiom_encode.cli.run_model_eval") as generate,
+            patch_cli_and_lane("run_model_eval") as generate,
             patch.dict(
                 os.environ,
                 {
@@ -15784,7 +15779,7 @@ class TestCmdEncode:
     def test_encode_replacement_trial_refuses_an_existing_database(self, tmp_path):
         args = self._make_trial_args(tmp_path)
         EncodingDB(args.db)
-        with patch("axiom_encode.cli.run_model_eval") as generate:
+        with patch_cli_and_lane("run_model_eval") as generate:
             with pytest.raises(ValueError, match="--db path that does not exist"):
                 cmd_encode(args)
         generate.assert_not_called()
@@ -15801,7 +15796,7 @@ class TestCmdEncode:
         before = self._tree_digest(args.policy_repo_path)
 
         with (
-            patch("axiom_encode.cli.run_model_eval") as generate,
+            patch_cli_and_lane("run_model_eval") as generate,
             patch.dict(
                 os.environ,
                 {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
@@ -15851,7 +15846,7 @@ class TestCmdEncode:
             return [result]
 
         with (
-            patch("axiom_encode.cli.run_model_eval", side_effect=generate),
+            patch_cli_and_lane("run_model_eval", side_effect=generate),
             patch(
                 "axiom_encode.cli._capture_validation_retry_candidate",
                 return_value=ValidationRetryCandidate(
@@ -15879,7 +15874,7 @@ class TestCmdEncode:
         args.replacement_trial = False
 
         with (
-            patch("axiom_encode.cli.run_model_eval") as generate,
+            patch_cli_and_lane("run_model_eval") as generate,
             patch.dict(
                 os.environ,
                 {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
@@ -15921,7 +15916,7 @@ class TestCmdEncode:
                     relative_output=explicit, context_paths=()
                 ),
             ),
-            patch("axiom_encode.cli.run_model_eval", side_effect=_Stop) as generate,
+            patch_cli_and_lane("run_model_eval", side_effect=_Stop) as generate,
             patch.dict(
                 os.environ,
                 {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
@@ -15947,7 +15942,7 @@ class TestCmdEncode:
             pass
 
         with (
-            patch("axiom_encode.cli.run_model_eval", side_effect=_Stop) as generate,
+            patch_cli_and_lane("run_model_eval", side_effect=_Stop) as generate,
             patch.dict(
                 os.environ,
                 {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
@@ -16230,7 +16225,7 @@ class TestCmdEncode:
             ]
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], {}),
@@ -16376,7 +16371,7 @@ class TestCmdEncode:
 
         with (
             patch("axiom_encode.cli.report_phase") as mock_report_phase,
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch.dict(os.environ, TEST_APPLY_SIGNING_ENV, clear=True),
             pytest.raises(SystemExit) as exc_info,
         ):
@@ -16395,7 +16390,7 @@ class TestCmdEncode:
 
         with (
             patch.object(LiveRunTelemetry, "finish") as mock_finish,
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch.dict(os.environ, TEST_APPLY_SIGNING_ENV, clear=True),
             pytest.raises(SystemExit) as exc_info,
         ):
@@ -16419,7 +16414,7 @@ class TestCmdEncode:
 
         with (
             patch.object(LiveRunTelemetry, "finish") as mock_finish,
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.cli.first_typed_check_id", return_value="some:check"
             ) as mock_rule,
@@ -16617,7 +16612,7 @@ class TestCmdEncode:
         result = self._make_eval_result(True)
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch.dict(
                 os.environ,
                 {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
@@ -16652,7 +16647,7 @@ class TestCmdEncode:
         result = self._make_eval_result(True)
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch.dict(
                 os.environ,
                 {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
@@ -16685,7 +16680,7 @@ class TestCmdEncode:
         (tmp_path / "baseline").mkdir()
         baseline_args = self._make_args(tmp_path / "baseline", backend="codex")
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch.dict(
                 os.environ,
                 {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
@@ -16707,8 +16702,8 @@ class TestCmdEncode:
 
         args = self._make_args(tmp_path, backend="codex")
         with (
-            patch(
-                "axiom_encode.cli.run_model_eval",
+            patch_cli_and_lane(
+                "run_model_eval",
                 side_effect=RuntimeError("model backend exploded"),
             ),
             patch.dict(
@@ -17015,7 +17010,7 @@ rules:
             return [args.policy_repo_path / "us/statutes/26/1/j/2.yaml"]
 
         with (
-            patch("axiom_encode.cli.run_model_eval", side_effect=generate) as model,
+            patch_cli_and_lane("run_model_eval", side_effect=generate) as model,
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=validate,
@@ -17091,7 +17086,7 @@ rules:
 
         applied_file = args.policy_repo_path / contract.rulespec_path
         with (
-            patch("axiom_encode.cli.run_model_eval", side_effect=generate) as mock_run,
+            patch_cli_and_lane("run_model_eval", side_effect=generate) as mock_run,
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=validate,
@@ -17190,7 +17185,7 @@ rules:
 
         applied_file = args.policy_repo_path / contract.rulespec_path
         with (
-            patch("axiom_encode.cli.run_model_eval", side_effect=generate) as mock_run,
+            patch_cli_and_lane("run_model_eval", side_effect=generate) as mock_run,
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=validate,
@@ -17410,7 +17405,7 @@ rules:
             return [result]
 
         with (
-            patch("axiom_encode.cli.run_model_eval", side_effect=generate) as model,
+            patch_cli_and_lane("run_model_eval", side_effect=generate) as model,
             pytest.raises(SystemExit) as exc_info,
         ):
             cmd_encode(args)
@@ -18194,7 +18189,7 @@ rules:
             repair_candidate_tests_sha256=expected_tests_sha256,
         )
 
-        with patch("axiom_encode.cli.run_model_eval") as model_call:
+        with patch_cli_and_lane("run_model_eval") as model_call:
             with pytest.raises(ValueError, match=message):
                 cmd_encode(args)
 
@@ -18246,7 +18241,7 @@ rules:
             repair_candidate_tests_sha256=tests_sha256,
         )
 
-        with patch("axiom_encode.cli.run_model_eval") as model_call:
+        with patch_cli_and_lane("run_model_eval") as model_call:
             with pytest.raises(ValueError, match=message):
                 cmd_encode(args)
 
@@ -18373,7 +18368,7 @@ rules:
         )
 
         with (
-            patch("axiom_encode.cli.run_model_eval") as mock_run,
+            patch_cli_and_lane("run_model_eval") as mock_run,
             pytest.raises(
                 ValueError,
                 match="GPT escalation model with --backend claude",
@@ -18489,7 +18484,7 @@ rules:
         Path(result.output_file).write_text("format: rulespec/v1\nrules: []\n")
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=RuntimeError("validator interrupted"),
@@ -18633,7 +18628,7 @@ rules:
             "was not found."
         )
         with (
-            patch("axiom_encode.cli.run_model_eval") as mock_run,
+            patch_cli_and_lane("run_model_eval") as mock_run,
             patch(
                 "axiom_encode.cli.codex_auth_error",
                 return_value=auth_message,
@@ -18655,7 +18650,7 @@ rules:
             "attached trusted signing broker"
         )
         with (
-            patch("axiom_encode.cli.run_model_eval") as mock_run,
+            patch_cli_and_lane("run_model_eval") as mock_run,
             patch_cli_and_lane(
                 "_require_applied_encoding_manifest_signer",
                 side_effect=RuntimeError(signing_error),
@@ -18712,7 +18707,7 @@ rules:
             return [args.policy_repo_path / "us/statutes/26/1.yaml"]
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], {}),
@@ -18733,8 +18728,8 @@ rules:
         """Positive: a passing preflight lets the codex-default encode proceed."""
         args = self._make_args(tmp_path, backend="codex")
         with (
-            patch(
-                "axiom_encode.cli.run_model_eval",
+            patch_cli_and_lane(
+                "run_model_eval",
                 return_value=[self._make_eval_result(True)],
             ) as mock_run,
             patch("axiom_encode.cli.codex_auth_error", return_value=None),
@@ -18761,8 +18756,8 @@ rules:
 
         args = self._make_args(tmp_path, backend=backend)
         with (
-            patch(
-                "axiom_encode.cli.run_model_eval",
+            patch_cli_and_lane(
+                "run_model_eval",
                 return_value=[self._make_eval_result(True)],
             ) as mock_run,
             patch(
@@ -18805,7 +18800,7 @@ rules:
         )
 
         with (
-            patch("axiom_encode.cli.run_model_eval") as mock_run,
+            patch_cli_and_lane("run_model_eval") as mock_run,
             pytest.raises(ValueError, match="does not contain.*us-ks"),
         ):
             cmd_encode(args)
@@ -18927,7 +18922,7 @@ rules:
         result = self._make_eval_result(True)
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch.dict(
                 os.environ,
                 {
@@ -18967,7 +18962,7 @@ rules:
         result = self._make_eval_result(True)
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch.dict(
                 os.environ,
                 {
@@ -19012,7 +19007,7 @@ rules:
         result = self._make_eval_result(True)
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch.dict(
                 os.environ,
                 {
@@ -23927,7 +23922,7 @@ rules: []
         result = self._make_eval_result(True)
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(
@@ -24055,7 +24050,7 @@ rules: []
                 "resolve_corpus_source_unit",
                 return_value=source_unit,
             ),
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch_cli_and_lane(
                 "_run_generated_encoding_overlay_validation",
                 return_value=(
@@ -24171,7 +24166,7 @@ rules: []
             )
         applied_file = args.policy_repo_path / "statutes/26/63.yaml"
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], dict(supplemental_files or {})),
@@ -24772,7 +24767,7 @@ rules:
         applied_file = args.policy_repo_path / "statutes/26/63.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(
@@ -24858,7 +24853,7 @@ rules:
                 "NONNEGATIVE_FLOOR_REPAIR_ENABLED",
                 True,
             ),
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -24958,7 +24953,7 @@ rules: []
         )
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], {}),
@@ -25043,7 +25038,7 @@ rules: []
         applied_file = args.policy_repo_path / "regulations/7-cfr/273/10.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[(False, [issue], {}), (True, [], {})],
@@ -25307,7 +25302,7 @@ rules: []
         )
         applied_file = args.policy_repo_path / "regulations/7-cfr/273/10.yaml"
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[(False, [issue], {}), (True, [], {})],
@@ -25358,7 +25353,7 @@ rules: []
         applied_file = args.policy_repo_path / "statutes/26/3201.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -25428,7 +25423,7 @@ rules: []
         applied_file = args.policy_repo_path / "statutes/26/3241/d.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -25505,7 +25500,7 @@ rules: []
         applied_file = args.policy_repo_path / "regulations/7-cfr/275/24/b/3/i.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -25578,7 +25573,7 @@ rules:
         applied_file = args.policy_repo_path / "statutes/42/426.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -25668,7 +25663,7 @@ rules: []
         applied_file = args.policy_repo_path / "statutes/26/3121/t.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], {}),
@@ -25771,7 +25766,7 @@ rules: []
         applied_file = args.policy_repo_path / "statutes/26/3121/t.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], {}),
@@ -25827,7 +25822,7 @@ module:
         applied_file = args.policy_repo_path / "statutes/26/3201.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -30968,7 +30963,7 @@ rules:
         applied_file = args.policy_repo_path / "statutes/39/39-22-123.5.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], {}),
@@ -31105,7 +31100,7 @@ rules:
                 "axiom_encode.cli._resolve_encode_producer_review_guidance",
                 return_value=guidance,
             ),
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -31197,7 +31192,7 @@ rules:
         )
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -31273,7 +31268,7 @@ rules:
         )
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -31354,7 +31349,7 @@ rules:
         )
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(False, [kind_issue], {}),
@@ -31424,7 +31419,7 @@ rules:
         )
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(False, [kind_issue], {}),
@@ -31496,7 +31491,7 @@ rules:
         )
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[(False, [kind_issue], {}), (True, [], {})],
@@ -31581,7 +31576,7 @@ rules:
         )
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -31667,7 +31662,7 @@ rules:
         )
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -32896,7 +32891,7 @@ rules:
         applied_file = args.policy_repo_path / "statutes/26/1401/a.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch.dict(sys.modules, {"policyengine_us": object()}),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
@@ -34390,7 +34385,7 @@ rules:
         applied_file = args.policy_repo_path / "statutes/26/213.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -34816,7 +34811,7 @@ rules:
         applied_file = args.policy_repo_path / "statutes/26/24.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -34971,7 +34966,7 @@ rules:
         applied_file = args.policy_repo_path / "statutes/7/2014/e.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -35099,7 +35094,7 @@ rules:
         applied_file = args.policy_repo_path / "statutes/26/151.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -35297,7 +35292,7 @@ rules:
         applied_file = args.policy_repo_path / "statutes/26/151.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -35417,7 +35412,7 @@ rules:
         applied_file = args.policy_repo_path / "statutes/26/151.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -35555,7 +35550,7 @@ rules:
         )
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -35678,7 +35673,7 @@ rules:
         applied_file = policy_repo / "regulations/10-ccr-2506-1/4.203.3.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -35791,7 +35786,7 @@ rules:
         applied_file = args.policy_repo_path / "statutes/26/151.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -35976,7 +35971,7 @@ rules:
         applied_file = policy_repo / "regulations/10-ccr-2506-1/4.205.32.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], {}),
@@ -36180,7 +36175,7 @@ rules:
             return True, [], {}
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=validate_after_repair,
@@ -36263,7 +36258,7 @@ rules:
         applied_file = args.policy_repo_path / "statutes/26/1402/b.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -36366,7 +36361,7 @@ rules:
         applied_file = args.policy_repo_path / "statutes/26/1402/b.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -36573,7 +36568,7 @@ rules:
         unrelated_issue = "statutes/26/24.yaml: ci: dependent failed"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -36849,7 +36844,7 @@ rules:
         applied_file = policy_repo / "regulations/10-ccr-2506-1/4.400.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -37007,7 +37002,7 @@ rules:
         applied_file = policy_repo / "regulations/18-nycrr/387/14/a/5.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -37128,7 +37123,7 @@ rules:
         applied_file = policy_repo / "statutes/ukpga/2007/3/23.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -37287,7 +37282,7 @@ rules:
             patch(
                 "axiom_encode.cli._rulespec_companion_test_failures", return_value=[]
             ),
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -38466,7 +38461,7 @@ rules:
         applied_file = args.policy_repo_path / "statutes/26/3402/k.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -38574,7 +38569,7 @@ rules:
         applied_file = args.policy_repo_path / "statutes/26/36B.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -38724,7 +38719,7 @@ rules:
         applied_file = args.policy_repo_path / "statutes/26/151.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -38975,7 +38970,7 @@ rules: []
         applied_file = args.policy_repo_path / "statutes/26/63/f.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -39077,7 +39072,7 @@ rules:
         applied_file = policy_repo / "regulations/10-ccr-2506-1/4.801.4.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -39176,7 +39171,7 @@ rules: []
         applied_file = args.policy_repo_path / "us/statutes/26/199A.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -39285,7 +39280,7 @@ rules:
         applied_file = args.policy_repo_path / "statutes/26/63/f.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -39410,7 +39405,7 @@ rules:
         applied_file = args.policy_repo_path / "statutes/26/3121/a/1.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -39750,7 +39745,7 @@ rules:
         applied_file = args.policy_repo_path / "statutes/26/6012.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
@@ -39869,7 +39864,7 @@ rules:
         applied_file = args.policy_repo_path / "regulations/example.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], {}),
@@ -39928,7 +39923,7 @@ rules: []
         applied_file = args.policy_repo_path / "statutes/42/426.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], {}),
@@ -39989,7 +39984,7 @@ rules:
         applied_file = args.policy_repo_path / "statutes/42/426.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], {}),
@@ -40396,9 +40391,9 @@ rules:
                 "resolve_corpus_source_unit",
                 return_value=source_unit,
             ),
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
-            patch(
-                "axiom_encode.cli._amendment_documents_visible_in_context_manifest"
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
+            patch_cli_and_lane(
+                "_amendment_documents_visible_in_context_manifest"
             ) as amendment_visibility,
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
@@ -40457,7 +40452,7 @@ rules:
         result.output_file = str(output_file)
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch_cli_and_lane("run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(
@@ -40508,7 +40503,7 @@ rules:
         applied_file = args.policy_repo_path / "regulations/example.yaml"
 
         with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]) as model,
+            patch_cli_and_lane("run_model_eval", return_value=[result]) as model,
             patch(
                 "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], {}),

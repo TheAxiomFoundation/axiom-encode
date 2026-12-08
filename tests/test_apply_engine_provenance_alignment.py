@@ -194,7 +194,7 @@ def test_native_attempt_mismatch_precedes_generation_and_signing(engines, tmp_pa
         axiom_rules_path=checkout,
     )
     signer = MagicMock(spec=cli.SigningBroker)
-    with patch.object(cli, "run_model_eval") as generate:
+    with patch_cli_and_lane("run_model_eval") as generate:
         with pytest.raises(
             signing_lane.EngineBindingError, match="binding revision must match.*HEAD"
         ):

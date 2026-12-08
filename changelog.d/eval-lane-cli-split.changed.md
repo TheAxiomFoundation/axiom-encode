@@ -1,0 +1,1 @@
+Move the model-eval commands (eval, eval-source, eval-suite, eval-suite-revalidate, eval-suite-report, eval-suite-archive) out of cli.py into the protected eval_lane module, dispatched by the entrypoint without importing cli.py.
