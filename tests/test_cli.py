@@ -47017,7 +47017,9 @@ class TestGuardGenerated:
             assert rider_issue.subject.field == "changed_paths"
             assert rider_issue.found == "us/regulations/example.yaml"
 
-    def _corpus_release_repin_repo(self, repo, *, base_has_entry=True):
+    def _corpus_release_repin_repo(
+        self, repo, *, base_has_entry=True, base_release_content_sha256="b" * 64
+    ):
         relative = "us/regulations/example.yaml"
         rule = repo / relative
         self._source_backed_rule(rule)
@@ -47061,7 +47063,9 @@ class TestGuardGenerated:
         _git(repo, "commit", "-m", "staged waiver at the target release")
         same_release_ref = _git(repo, "rev-parse", "HEAD").stdout.strip()
 
-        _write_test_rulespec_toolchain(repo, release_content_sha256="b" * 64)
+        _write_test_rulespec_toolchain(
+            repo, release_content_sha256=base_release_content_sha256
+        )
         _git(repo, "add", ".axiom/toolchain.toml")
         _git(repo, "commit", "-m", "pin previous corpus release")
         base_ref = _git(repo, "rev-parse", "HEAD").stdout.strip()
@@ -47139,7 +47143,9 @@ class TestGuardGenerated:
         issues = self._guard_corpus_release_repin(tmp_path, base_ref)
         (issue,) = issues
         assert isinstance(issue, ValidationIssue)
-        assert issue.check == f"validation-waivers:corpus-release-repin/{expected_check}"
+        assert (
+            issue.check == f"validation-waivers:corpus-release-repin/{expected_check}"
+        )
         assert issue.subject.module == path
 
     @pytest.mark.parametrize(
@@ -47151,7 +47157,9 @@ class TestGuardGenerated:
         ],
         ids=["rulespec", "manifest", "receipt"],
     )
-    def test_guard_refuses_corpus_release_repin_riders_in_all_mode(self, tmp_path, rider):
+    def test_guard_refuses_corpus_release_repin_riders_in_all_mode(
+        self, tmp_path, rider
+    ):
         from axiom_encode.checks import ValidationIssue
 
         base_ref, _, _, consumed = self._corpus_release_repin_repo(tmp_path)
@@ -47189,6 +47197,52 @@ class TestGuardGenerated:
         (issue,) = self._guard_corpus_release_repin(tmp_path, base_ref)
         assert isinstance(issue, ValidationIssue)
         assert issue.check == "validation-waivers:corpus-release-repin/invalid-ledger"
+
+    def test_guard_refuses_uncommitted_release_revert_during_corpus_release_repin(
+        self, tmp_path
+    ):
+        from axiom_encode.checks import ValidationIssue
+        from tests.release_object_fixtures import write_test_release_object
+
+        # Both releases must actually exist so the guard reaches waiver checks.
+        def release_digest(commit):
+            return write_test_release_object(
+                self.corpus_path,
+                TEST_CORPUS_RELEASE_NAME,
+                [("us", "statute", TEST_CORPUS_VERSION)],
+                git_commit=commit,
+            )
+
+        base_ref, _, _, consumed = self._corpus_release_repin_repo(
+            tmp_path, base_release_content_sha256=release_digest("b" * 40)
+        )
+        self._write_repin_waiver(tmp_path, consumed)
+        _git(tmp_path, "add", ".")
+        _git(tmp_path, "commit", "-m", "consume pending waiver")
+        assert self._guard_corpus_release_repin(tmp_path, base_ref) == []
+
+        # Keep the consumed ledger and its digest, but vary the checkout release.
+        # The explicit example restores the exact protected-base release.
+        @given(
+            corpus_commit=st.text(
+                alphabet="0123456789abcdef", min_size=40, max_size=40
+            ).filter(lambda commit: commit != "a" * 40)
+        )
+        @example(corpus_commit="b" * 40)
+        @settings(max_examples=4, database=None, deadline=None)
+        def check_release_binding(corpus_commit):
+            _write_test_rulespec_toolchain(
+                tmp_path, release_content_sha256=release_digest(corpus_commit)
+            )
+            (issue,) = self._guard_corpus_release_repin(tmp_path, base_ref)
+            assert isinstance(issue, ValidationIssue)
+            assert (
+                issue.check
+                == "validation-waivers:corpus-release-repin/release-not-moved"
+            )
+            assert issue.subject.field == ".axiom/toolchain.toml"
+
+        check_release_binding()
 
     def _retirement_manifest(
         self,

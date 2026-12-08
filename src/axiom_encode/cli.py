@@ -31717,7 +31717,9 @@ def _guard_manifest_waiver_set_identity(
             )
         else:
             transition = "corpus release re-pin"
-            rider_check = _validation_waivers.CORPUS_RELEASE_REPIN_PROTECTED_FILES_CHANGED
+            rider_check = (
+                _validation_waivers.CORPUS_RELEASE_REPIN_PROTECTED_FILES_CHANGED
+            )
             git_head = head_ref or "HEAD"
             head_toolchain = _git_show_bytes(repo_path, git_head, toolchain_path) or b""
             head_bytes = _git_show_bytes(repo_path, git_head, waiver_path) or b""
@@ -31744,7 +31746,9 @@ def _guard_manifest_waiver_set_identity(
                     working_release = load_rulespec_corpus_release_pin(repo_path)
                 except ValueError:
                     working_release = None
-                head_release = _validation_waivers.corpus_release_identity(head_toolchain)
+                head_release = _validation_waivers.corpus_release_identity(
+                    head_toolchain
+                )
                 if head_release != working_release:
                     transition_issues.append(
                         ValidationIssue(

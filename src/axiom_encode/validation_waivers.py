@@ -713,7 +713,9 @@ def corpus_release_identity(raw: bytes | None) -> tuple[str, str] | None:
     return toolchain.corpus_release, toolchain.corpus_release_content_sha256
 
 
-def corpus_release_moves(base_toolchain: bytes | None, head_toolchain: bytes | None) -> bool:
+def corpus_release_moves(
+    base_toolchain: bytes | None, head_toolchain: bytes | None
+) -> bool:
     """Require two valid toolchains with different corpus release identities."""
     base_release = corpus_release_identity(base_toolchain)
     head_release = corpus_release_identity(head_toolchain)

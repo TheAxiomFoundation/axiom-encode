@@ -826,8 +826,12 @@ def test_corpus_release_repin_byte_predicate_accepts_either_identity_change(
             "release-not-moved",
             id="too-deep-base-toml",
         ),
-        pytest.param(2, b"validate_failures: []", "invalid-ledger", id="bad-base-ledger"),
-        pytest.param(3, b"validate_failures: []", "invalid-ledger", id="bad-head-ledger"),
+        pytest.param(
+            2, b"validate_failures: []", "invalid-ledger", id="bad-base-ledger"
+        ),
+        pytest.param(
+            3, b"validate_failures: []", "invalid-ledger", id="bad-head-ledger"
+        ),
         pytest.param(
             3, _valid_yaml().encode(), "invalid-consumption", id="inexact-consumption"
         ),
