@@ -21101,6 +21101,338 @@ def _blank_titled_reference_list(match: re.Match[str]) -> str:
     return "".join(kept)
 
 
+# ---------------------------------------------------------------------------
+# Structural locator reader for complete-source numeric recall (US).
+#
+# Each rule is a positive structure that shows a number identifies a place
+# (a page, a section, a citation, a form, an address or a telephone line),
+# never a word list of things that are not amounts. A rule blanks only the
+# digits of the numbers it names, in place. Every other occurrence of the same
+# value keeps its demand: typed recall demands a value while one unmasked
+# occurrence remains, and the occurrence count is positional. Every shape
+# also passes `_us_locator_is_bound` over the span of its numbers (no
+# currency, sign, operator or dash before; no `%`, unit or quantity word, or
+# continuing digits after).
+#
+#  1. Page edge (unit path ends `/page-<N>`): on the first or last line of the
+#     text, the number N itself, followed by `of <M>` (M >= N, both blanked)
+#     and then a capitalized word, `|`, `)` or the line end; by `| Page`
+#     (also letter-spaced `| P a g e`); or by a `<Word> Date:` label. On the
+#     first line, a leading chapter number C in `C <Title> N C.<n>` too.
+#  2. Manual running header and its headings: the first line
+#     `<CAPITALS> MANUAL, SECTION <S> <N> <Title> ...` blanks S and each N
+#     that heads a title. Only on such a page, a line `<N> <Title>`
+#     (optionally ending in a `MM/DD/YY` revision date) is a heading when the
+#     header names the same `<N> <Title>`, or when the line repeats and one
+#     copy carries the revision date. A repeated row of a table on a page
+#     without that header keeps its demand.
+#  3. Manual code (us-il manuals): `PM` or `WAG` and `NN-NN-NN` (optionally
+#     `-x`), the Illinois policy memo and worker's action guide designators.
+#  4. Citations with a reporter or code token: `<v> N.J.R. <p>(<x>)`;
+#     `<t> CMR <nnn>.<nnn>`; `§ <t>:<c>-<s>.<n>`;
+#     `Public Act <ga>-<nnnn>`; an Illinois bill footer
+#     `LRB<ga> <nnnnn> <ABC> <nnnnn> <x>`; `Subpart <n>. <Capital>`; the year
+#     in the title of an Act, `<Capitalized words> Act, <19xx|20xx>`;
+#     `passage <nnnn>.<nn>` and a line that opens with that same number.
+#  5. Form and release designators: `item <n> of [the] <SERIES>-<nnnn>`;
+#     `<L>-<nnn[n]>` before `application` or `form`; `Release Number: NN-NN`;
+#     on the first line, `BPB <yyyy>-<nnn>` and the page date after it.
+#  6. Addresses: `Suite <n>`; `<n> <N|S|E|W|North|...> <Name> <Street|Avenue|
+#     Square|...>`.
+#  7. Telephone: `1-8XX-NNN-NNNN` or `-LLLL`, and a parenthesised four-digit
+#     number right after it when it spells the letters on a keypad.
+#  8. Numbered list labels: `<a>.<b>. <Capital>` that opens a line, when a
+#     sibling label `<a>.<b+1>.` or `<a>.<b-1>.` of the same shape exists.
+# ---------------------------------------------------------------------------
+_STRUCTURAL_PAGE_PATH = re.compile(r"/page-(?P<page>[1-9][0-9]{0,4})$")
+_STRUCTURAL_TITLE = r"[A-Z][A-Za-z()'’,&/-]*(?:[ \t]+[A-Za-z()'’,&/-]+){0,12}"
+_STRUCTURAL_RUNNING_HEADER = re.compile(
+    r"\A[ \t]*[A-Z][A-Z ]*MANUAL,[ \t]+SECTION[ \t]+(?P<section>[0-9]{4})"
+    r"(?P<entries>(?:[ \t]+[0-9]{4}[ \t]+" + _STRUCTURAL_TITLE + r")+)[ \t]*$",
+    re.MULTILINE,
+)
+_STRUCTURAL_HEADER_ENTRY = re.compile(
+    r"(?P<number>[0-9]{4})[ \t]+(?P<title>[A-Z](?:(?![0-9]{4}[ \t])[^0-9\n])*)"
+)
+_STRUCTURAL_HEADING_LINE = re.compile(
+    r"^(?P<number>[0-9]{4})[ \t]+(?P<title>" + _STRUCTURAL_TITLE + r")"
+    r"(?:[ \t]+[0-9]{2}/[0-9]{2}/[0-9]{2,4})?[ \t]*$",
+    re.MULTILINE,
+)
+_STRUCTURAL_SHAPES: tuple[tuple[str | None, re.Pattern[str]], ...] = (
+    # 3. Illinois manual codes.
+    (
+        r"us-il/manual/",
+        re.compile(
+            r"(?<![A-Za-z0-9])(?:PM|WAG)[ \t]+(?P<n1>[0-9]{2}-[0-9]{2}-[0-9]{2})"
+            r"(?:-[a-z])?(?![A-Za-z0-9-])"
+        ),
+    ),
+    # 4. Citations with a reporter or code token.
+    (
+        None,
+        re.compile(
+            r"(?<![0-9.$])(?P<n1>[0-9]{1,3})[ \t]+N\.J\.R\.[ \t]+(?P<n2>[0-9]{1,5})"
+            r"\([a-z]\)"
+        ),
+    ),
+    (
+        None,
+        re.compile(r"(?<![0-9.$])(?P<n1>[0-9]{3})[ \t]+CMR[ \t]+[0-9]{3}\.[0-9]{3}"),
+    ),
+    (
+        None,
+        re.compile(
+            r"§[ \t]*[0-9]{1,2}:[0-9]{1,3}-(?P<n1>[0-9]{1,2}\.[0-9]{1,3})(?![0-9.])"
+        ),
+    ),
+    (None, re.compile(r"\bPublic[ \t]+Act[ \t]+(?P<n1>[0-9]{2,3}-[0-9]{4})(?![0-9])")),
+    (
+        None,
+        re.compile(
+            r"\bLRB(?P<n1>[0-9]{3})[ \t]+(?P<n2>[0-9]{5})[ \t]+[A-Z]{3}[ \t]+"
+            r"(?P<n3>[0-9]{5})[ \t]+[a-z]\b"
+        ),
+    ),
+    (None, re.compile(r"\bSubpart[ \t]+(?P<n1>[0-9]{1,3})\.(?=[ \t]+[A-Z])")),
+    (
+        None,
+        re.compile(
+            r"\b(?:[A-Z][a-z]+[ \t]+){1,5}Act,[ \t]+(?P<n1>(?:19|20)[0-9]{2})(?![0-9])"
+        ),
+    ),
+    # 5. Form and release designators.
+    (
+        None,
+        re.compile(
+            r"\bitem[ \t]+(?P<n1>[0-9]{1,3})[ \t]+of[ \t]+(?:the[ \t]+)?"
+            r"[A-Z]{2,4}-[0-9]{2,4}\b"
+        ),
+    ),
+    (
+        None,
+        re.compile(
+            r"(?<![A-Za-z0-9-])[A-Z]-(?P<n1>[0-9]{3,4})[ \t]+(?:application|form)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        None,
+        re.compile(r"\bRelease[ \t]+Number:[ \t]*(?P<n1>[0-9]{2}-[0-9]{2})(?![0-9-])"),
+    ),
+    # 6. Addresses.
+    (None, re.compile(r"\bSuite[ \t]+(?P<n1>[0-9]{1,5})(?![0-9.,]?[0-9])")),
+    (
+        None,
+        re.compile(
+            r"(?<![0-9.$,])(?P<n1>[0-9]{1,5})[ \t]+(?:[NSEW]|North|South|East|West)"
+            r"[ \t]+(?:[A-Z][a-z]+[ \t]+){1,3}(?:Street|Avenue|Square|Road|"
+            r"Boulevard|Drive|Lane|Place|Way)\b"
+        ),
+    ),
+)
+_STRUCTURAL_PHONE = re.compile(
+    r"(?<![0-9-])(?P<n1>1-8(?:00|88|77|66|55|44|33)-[0-9]{3}-)(?P<tail>[0-9]{4}|[A-Z]{4})"
+    r"(?![A-Za-z0-9])(?:[ \t]*\((?P<keypad>[0-9]{4})\))?"
+)
+_STRUCTURAL_KEYPAD = {
+    **dict.fromkeys("ABC", "2"),
+    **dict.fromkeys("DEF", "3"),
+    **dict.fromkeys("GHI", "4"),
+    **dict.fromkeys("JKL", "5"),
+    **dict.fromkeys("MNO", "6"),
+    **dict.fromkeys("PQRS", "7"),
+    **dict.fromkeys("TUV", "8"),
+    **dict.fromkeys("WXYZ", "9"),
+}
+_STRUCTURAL_LIST_LABEL = re.compile(
+    r"^(?P<label>(?P<major>[1-9][0-9]?)\.(?P<minor>[1-9][0-9]?))\.[ \t]+[A-Z]",
+    re.MULTILINE,
+)
+_STRUCTURAL_PASSAGE = re.compile(
+    r"\bpassage[ \t]+(?P<n1>[0-9]{4}\.[0-9]{2,4})(?![0-9])"
+)
+_STRUCTURAL_BULLETIN = re.compile(
+    r"\bBPB[ \t]+(?P<n1>[0-9]{4}-[0-9]{3})(?:[ \t]+(?P<n2>[0-9]{1,2}-[0-9]{1,2}-[0-9]{4}))?"
+    r"[ \t]*$"
+)
+
+
+def _structural_digit_spans(text: str, start: int, end: int) -> list[tuple[int, int]]:
+    """The digit runs inside `text[start:end]`, in text positions."""
+
+    return [
+        (start + match.start(), start + match.end())
+        for match in re.finditer(r"[0-9]+", text[start:end])
+    ]
+
+
+def _structural_title_ok(title: str) -> bool:
+    """A heading title: capitalized, no digit, money, percent or quantity word."""
+
+    return (
+        bool(re.match(r"[A-Z]", title))
+        and not re.search(r"[0-9$%]", title)
+        and re.search(_US_MANUAL_QUANTITY_WORD, title) is None
+    )
+
+
+def _us_structural_locator_spans(
+    text: str, *, corpus_citation_path: str
+) -> tuple[tuple[int, int], ...]:
+    """Digit spans of the structural locator shapes (see the rules above)."""
+
+    if not _US_CORPUS_CITATION_PATH.match(corpus_citation_path):
+        return ()
+    found: list[tuple[int, int]] = []
+
+    def take(start: int, end: int) -> None:
+        if start < end and not _us_locator_is_bound(text, start, end):
+            found.extend(_structural_digit_spans(text, start, end))
+
+    def take_groups(match: re.Match[str], names: Sequence[str]) -> None:
+        spans = [match.span(name) for name in names if match.group(name) is not None]
+        if spans:
+            # One guard over the whole shape: from its first character to its
+            # last number, so a hyphen inside the shape never binds it.
+            if not _us_locator_is_bound(text, match.start(), spans[-1][1]):
+                for start, end in spans:
+                    found.extend(_structural_digit_spans(text, start, end))
+
+    for scope, pattern in _STRUCTURAL_SHAPES:
+        if scope is not None and not corpus_citation_path.startswith(scope):
+            continue
+        for match in pattern.finditer(text):
+            take_groups(
+                match,
+                [name for name in ("n1", "n2", "n3") if name in pattern.groupindex],
+            )
+    # 7. Telephone lines.
+    for match in _STRUCTURAL_PHONE.finditer(text):
+        names = ["n1", "tail"] if match.group("tail").isdigit() else ["n1"]
+        keypad = match.group("keypad")
+        tail = match.group("tail")
+        if keypad is not None and not tail.isdigit():
+            if (
+                "".join(_STRUCTURAL_KEYPAD.get(letter, "?") for letter in tail)
+                == keypad
+            ):
+                names.append("keypad")
+        take_groups(match, names)
+    # 4. A passage reference and the heading line that opens with it.
+    passages = {match.group("n1") for match in _STRUCTURAL_PASSAGE.finditer(text)}
+    for match in _STRUCTURAL_PASSAGE.finditer(text):
+        take_groups(match, ["n1"])
+    for number in passages:
+        for match in re.finditer(
+            r"^" + re.escape(number) + r"(?=[ \t]+[A-Z][a-z])", text, re.MULTILINE
+        ):
+            take(*match.span())
+    # 8. Numbered list labels with a sibling label.
+    labels = list(_STRUCTURAL_LIST_LABEL.finditer(text))
+    present = {(int(m.group("major")), int(m.group("minor"))) for m in labels}
+    for match in labels:
+        major, minor = int(match.group("major")), int(match.group("minor"))
+        if (major, minor + 1) in present or (major, minor - 1) in present:
+            take(*match.span("label"))
+    # 2. Manual running header and repeated headings.
+    header = _STRUCTURAL_RUNNING_HEADER.match(text)
+    header_entries: set[str] = set()
+    if header is not None:
+        spans = [header.span("section")]
+        entries_start = header.start("entries")
+        for entry in _STRUCTURAL_HEADER_ENTRY.finditer(header.group("entries")):
+            title = entry.group("title").strip()
+            if not _structural_title_ok(title):
+                spans = []
+                break
+            header_entries.add(f"{entry.group('number')} {title}")
+            spans.append(
+                (
+                    entries_start + entry.start("number"),
+                    entries_start + entry.end("number"),
+                )
+            )
+        for start, end in spans:
+            take(start, end)
+    headings = list(_STRUCTURAL_HEADING_LINE.finditer(text))
+    keys = Counter(
+        f"{m.group('number')} {' '.join(m.group('title').split())}" for m in headings
+    )
+    dated = {
+        f"{m.group('number')} {' '.join(m.group('title').split())}"
+        for m in headings
+        if re.search(r"[0-9]{2}/[0-9]{2}/[0-9]{2,4}[ \t]*$", m.group(0))
+    }
+    for match in headings:
+        key = f"{match.group('number')} {' '.join(match.group('title').split())}"
+        if not _structural_title_ok(match.group("title")):
+            continue
+        if header is None:
+            continue
+        if any(entry.startswith(key) for entry in header_entries) or (
+            keys[key] > 1 and key in dated
+        ):
+            take(*match.span("number"))
+    # 1. Page edge.
+    page = _STRUCTURAL_PAGE_PATH.search(corpus_citation_path)
+    if page is not None:
+        number = page.group("page")
+        stripped = text.rstrip()
+        first_end = text.find("\n")
+        first_end = len(text) if first_end < 0 else first_end
+        last_start = stripped.rfind("\n") + 1
+        edges = [(0, first_end)]
+        if last_start > first_end:
+            edges.append((last_start, len(stripped)))
+        for line_start, line_end in edges:
+            line = text[line_start:line_end]
+            for match in re.finditer(
+                r"(?<![0-9A-Za-z.$,/-])" + number + r"(?![0-9A-Za-z%,/-]|\.[0-9])", line
+            ):
+                rest = line[match.end() :]
+                of = re.match(
+                    r"[ \t]+of[ \t]+(?P<total>[0-9]{1,4})"
+                    r"(?=[ \t]+[A-Z]{2,}\b|[ \t]*(?:\||\)|$))",
+                    rest,
+                )
+                chapter = re.match(
+                    r"\A[ \t]*(?P<chapter>[1-9][0-9]?)[ \t]+[A-Z][^0-9\n]{0,60}?[ \t]+$",
+                    line[: match.start()],
+                )
+                spans = [(line_start + match.start(), line_start + match.end())]
+                if of is not None and int(of.group("total")) >= int(number):
+                    spans.append(
+                        (
+                            line_start + match.end() + of.start("total"),
+                            line_start + match.end() + of.end("total"),
+                        )
+                    )
+                elif chapter is not None and re.match(
+                    r"[ \t]+" + chapter.group("chapter") + r"\.[0-9]", rest
+                ):
+                    spans.append(
+                        (
+                            line_start + chapter.start("chapter"),
+                            line_start + chapter.end("chapter"),
+                        )
+                    )
+                elif not re.match(
+                    r"[ \t]*(?:\|[ \t]*P[ \t]?a[ \t]?g[ \t]?e\b|[A-Z][a-z]+[ \t]+Date:)",
+                    rest,
+                ):
+                    continue
+                if not _us_locator_is_bound(
+                    text, min(a for a, _ in spans), max(b for _, b in spans)
+                ):
+                    found.extend(spans)
+        # 5. The bulletin and its page date on the first line.
+        bulletin = _STRUCTURAL_BULLETIN.search(text, 0, first_end)
+        if bulletin is not None:
+            take_groups(bulletin, ["n1", "n2"])
+    return tuple(sorted(set(found)))
+
+
 def authoritative_numeric_recall_text(
     source_text: str,
     *,
@@ -21120,6 +21452,13 @@ def authoritative_numeric_recall_text(
     mask = _mask_numeric_spans if _source_map is None else _source_map.mask
     source_text = _without_us_manual_locators(
         source_text, corpus_citation_path=corpus_citation_path
+    )
+    # Before the other US locator masks, so each shape reads the source text.
+    source_text = mask(
+        source_text,
+        _us_structural_locator_spans(
+            source_text, corpus_citation_path=corpus_citation_path
+        ),
     )
     source_text = mask(
         source_text,

@@ -1,0 +1,516 @@
+"""Structural locator shapes in complete-source numeric recall (US sources).
+
+`_us_structural_locator_spans` blanks the digits of a number only when a
+positive structure shows that the number locates text: a page edge, a manual
+running header or repeated heading, an Illinois manual code, a citation with a
+reporter or code token, a form or release designator, an address, a
+telephone line, a numbered list label with a sibling, or an example label.
+
+Each rule has one positive case (main demands the number; the rule releases
+it in both readings: typed recall and the encode eval's positional
+occurrence count) and one negative case (a look-alike, mostly a real amount,
+that both readings still demand). The double-use cases state one number
+once as a locator and once as an amount: the amount keeps its demand.
+
+All source text in this file is synthetic.
+"""
+
+from __future__ import annotations
+
+import functools
+
+import pytest
+import yaml
+
+from axiom_encode.harness import source_completeness as sc
+from axiom_encode.harness.validator_pipeline import (
+    extract_named_scalar_occurrences,
+    extract_typed_numeric_inventory_occurrences_from_text,
+    extract_typed_numeric_occurrences_from_text,
+    numeric_value_is_grounded,
+)
+
+PREFIX = "[complete-source-unit:numeric-recall] Authoritative corpus numeric value "
+MANUAL = "us-zz/manual/agency/food-manual/block-3"
+IL = "us-il/manual/dhs/csmm/10001/block-1"
+REG = "us-zz/regulation/agency/10-1/10-1-2"
+POLICY_MANUAL = "us-zz/policy/agency/tea/manual/2024/page-5"
+
+
+def _extractor():
+    return functools.partial(
+        extract_typed_numeric_inventory_occurrences_from_text, profile="legacy"
+    )
+
+
+def _occurrence_values(source: str, citation: str) -> set[float]:
+    # Rounded as typed recall prints a value (`:g`), so both readings compare.
+    return {
+        float(f"{float(occurrence.value):g}")
+        for occurrence in sc.complete_source_numeric_recall_occurrences(
+            source,
+            corpus_citation_path=citation,
+            extract_numeric_occurrences=_extractor(),
+        )
+    }
+
+
+def _typed_recall(source: str, citation: str) -> set[float]:
+    candidate = yaml.safe_dump({"format": "rulespec/v1", "module": {}, "rules": []})
+    issues = sc.analyze_complete_source_unit(
+        candidate,
+        source,
+        corpus_citation_path=citation,
+        test_cases=[],
+        extract_numeric_occurrences=_extractor(),
+        extract_numeric_grounding_occurrences=functools.partial(
+            extract_typed_numeric_occurrences_from_text, profile="legacy"
+        ),
+        extract_named_scalars=extract_named_scalar_occurrences,
+        numeric_value_is_grounded=numeric_value_is_grounded,
+    ).issues
+    return {
+        float(issue[len(PREFIX) :].split(" ", 1)[0])
+        for issue in issues
+        if issue.startswith(PREFIX)
+    }
+
+
+def _readings(source: str, citation: str) -> tuple[set[float], set[float]]:
+    return _typed_recall(source, citation), _occurrence_values(source, citation)
+
+
+def _main_readings(monkeypatch, source: str, citation: str):
+    with monkeypatch.context() as patch:
+        patch.setattr(sc, "_us_structural_locator_spans", lambda text, **_: ())
+        return _readings(source, citation)
+
+
+# (rule, citation, source, released value)
+RELEASED = [
+    pytest.param(
+        "page edge: N of M",
+        "us-zz/manual/agency/manual/page-10",
+        "ABC 100 10 of 18 INTRODUCTION BPB 2026-014 5-1-2026\n\nThe fee is $25.",
+        18.0,
+        id="page-of-total",
+    ),
+    pytest.param(
+        "page edge: | Page",
+        "us-zz/manual/agency/plan/page-42",
+        "42 | P a g e State Plan\n\nThe fee is $25.",
+        42.0,
+        id="page-pipe-page",
+    ),
+    pytest.param(
+        "page edge: Date label",
+        "us-zz/policy/agency/plan/page-69",
+        "The state assures it will report.\n\nEffective Date: 69 Approval Date:",
+        69.0,
+        id="page-effective-date-label",
+    ),
+    pytest.param(
+        "page edge: chapter number",
+        "us-zz/manual/agency/handbook/page-360",
+        "8 Appendix 360 8.1.3 Deductions\n\nThe deduction is $209.",
+        8.0,
+        id="page-chapter-number",
+    ),
+    pytest.param(
+        "page edge: bulletin",
+        "us-zz/manual/agency/manual/page-10",
+        "ABC 100 10 of 18 INTRODUCTION BPB 2026-014 5-1-2026\n\nThe fee is $25.",
+        2026.0,
+        id="page-bulletin-and-date",
+    ),
+    pytest.param(
+        "running header",
+        POLICY_MANUAL,
+        "TEST ASSISTANCE POLICY MANUAL, SECTION 7000 5000 Termination of Aid "
+        "5100 Extended Services (ES)\n\nA family must cooperate.",
+        5100.0,
+        id="running-header-entry",
+    ),
+    pytest.param(
+        "repeated heading",
+        POLICY_MANUAL,
+        "TEST ASSISTANCE POLICY MANUAL, SECTION 4000 4100 Work Rules\n\n"
+        "4154 Cooperation with Review\n\n4154 Cooperation with Review 07/01/99\n\n"
+        "A family must cooperate.",
+        4154.0,
+        id="repeated-heading",
+    ),
+    pytest.param(
+        "Illinois manual code",
+        IL,
+        "See PM 22-03-07-j for the rule. The fee is $25.",
+        7.0,
+        id="illinois-policy-memo-code",
+    ),
+    pytest.param(
+        "N.J.R. citation",
+        REG,
+        "History. See: 29 N.J.R. 3729(a). The fee is $25.",
+        29.0,
+        id="register-citation",
+    ),
+    pytest.param(
+        "CMR citation",
+        REG,
+        "A person who meets the provisions of 106 CMR 704.335 gets $25.",
+        106.0,
+        id="cmr-title",
+    ),
+    pytest.param(
+        "section sign citation",
+        REG,
+        "Page 1 § 10:90-4.13 Sanctions apply. The fee is $25.",
+        4.13,
+        id="section-sign-path",
+    ),
+    pytest.param(
+        "Public Act",
+        REG,
+        "Enrolled LRB104 20255 HLH 33706 b Public Act 104-0468",
+        20255.0,
+        id="bill-footer",
+    ),
+    pytest.param(
+        "Public Act",
+        REG,
+        "The fee is $25. Public Act 104-0468",
+        104.0,
+        id="public-act-number",
+    ),
+    pytest.param(
+        "Subpart",
+        MANUAL,
+        "Policy Manual Subpart 15. Arkansas Program pays $25.",
+        15.0,
+        id="subpart-heading",
+    ),
+    pytest.param(
+        "Act title year",
+        MANUAL,
+        "The Consolidated Appropriations Act, 2023 (the Omnibus) ended the $25 fee.",
+        2023.0,
+        id="act-title-year",
+    ),
+    pytest.param(
+        "passage",
+        MANUAL,
+        "Refer to passage 2640.0509 for proof. The fee is $25.",
+        2640.05,
+        id="passage-reference",
+    ),
+    pytest.param(
+        "form item",
+        MANUAL,
+        "Use documentation of item 34 of the SSA-831-U3, the form. The fee is $25.",
+        34.0,
+        id="form-item",
+    ),
+    pytest.param(
+        "form designator",
+        MANUAL,
+        'Copy of "filed" I-589 application for Asylum. The fee is $25.',
+        589.0,
+        id="form-designator",
+    ),
+    pytest.param(
+        "release number",
+        MANUAL,
+        "The fee is $25.\n\nThis page last updated in Release Number: 25-01 "
+        "Release Date: 04/09/2025",
+        1.0,
+        id="release-number",
+    ),
+    pytest.param(
+        "address: suite",
+        MANUAL,
+        "Write to Washington Square Suite 150 Lansing. The fee is $25.",
+        150.0,
+        id="address-suite",
+    ),
+    pytest.param(
+        "address: street",
+        MANUAL,
+        "Write to Office 210 N Washington Square. The fee is $25.",
+        210.0,
+        id="address-street",
+    ),
+    pytest.param(
+        "telephone",
+        IL,
+        "Call the Help Line at 1-800-678-LINK (5465) or write. The fee is $25.",
+        5465.0,
+        id="telephone-keypad",
+    ),
+    pytest.param(
+        "list label",
+        "us-zz/policy/agency/plan/page-3",
+        "10.1. Annual Reports. The state assures.\n\n10.2. The state assures.\n\n"
+        "The fee is $25.",
+        10.1,
+        id="list-label-with-sibling",
+    ),
+]
+
+# (rule, citation, source, value that must still be demanded)
+KEPT = [
+    pytest.param(
+        "page edge",
+        "us-zz/manual/agency/manual/page-218",
+        "Benefit by Household Size 6691 - 6693\n\n217 6694\n\n218",
+        218.0,
+        id="table-cell-equal-to-page-index",
+    ),
+    pytest.param(
+        "page edge",
+        "us-zz/manual/agency/manual/page-10",
+        "10 of 18 children qualify.\n\nThe fee is $25.",
+        18.0,
+        id="count-of-total-in-prose",
+    ),
+    pytest.param(
+        "page edge",
+        "us-zz/manual/agency/manual/page-10",
+        "The limit is $10 | Page break\n\nThe fee is $25.",
+        10.0,
+        id="amount-before-pipe",
+    ),
+    pytest.param(
+        "repeated heading",
+        POLICY_MANUAL,
+        "4154 Cooperation with Review\n\nA family must cooperate.",
+        4154.0,
+        id="heading-not-repeated",
+    ),
+    pytest.param(
+        "repeated heading",
+        POLICY_MANUAL,
+        "1500 Dollars Maximum\n\n1500 Dollars Maximum\n\nThe household pays it.",
+        1500.0,
+        id="heading-with-quantity-word",
+    ),
+    pytest.param(
+        "Illinois manual code",
+        IL,
+        "Use 10-01-08 for all cases that require it.",
+        8.0,
+        id="date-without-designator",
+    ),
+    pytest.param(
+        "Illinois manual code",
+        "us-zz/manual/agency/food-manual/block-1",
+        "See PM 22-03-07-j for the rule.",
+        7.0,
+        id="designator-outside-illinois",
+    ),
+    pytest.param(
+        "N.J.R. citation",
+        REG,
+        "The fee is $29 N.J.R. 3729(a).",
+        29.0,
+        id="register-shape-after-currency",
+    ),
+    pytest.param(
+        "CMR citation",
+        REG,
+        "The grant is $106 CMR 704.335.",
+        106.0,
+        id="cmr-shape-after-currency",
+    ),
+    pytest.param(
+        "section sign citation",
+        REG,
+        "The rate is 4.13 for each child.",
+        4.13,
+        id="dotted-amount-without-section-sign",
+    ),
+    pytest.param(
+        "bill footer",
+        REG,
+        "The cap is 20255 HLH 33706 b.",
+        20255.0,
+        id="footer-shape-without-lrb",
+    ),
+    pytest.param(
+        "Public Act",
+        REG,
+        "Act within 104 days of notice.",
+        104.0,
+        id="days-after-act",
+    ),
+    pytest.param(
+        "Subpart",
+        MANUAL,
+        "Under Subpart 15 the limit is 15 days.",
+        15.0,
+        id="subpart-without-heading",
+    ),
+    pytest.param(
+        "Act title year",
+        MANUAL,
+        "Under the Relief Act, 2023 dollars are counted.",
+        2023.0,
+        id="act-year-before-unit-word",
+    ),
+    pytest.param(
+        "passage",
+        MANUAL,
+        "A passage of 2640.05 dollars is counted.",
+        2640.05,
+        id="passage-without-number",
+    ),
+    pytest.param(
+        "form item",
+        MANUAL,
+        "Use item 34 of the list for $25.",
+        34.0,
+        id="item-of-a-list",
+    ),
+    pytest.param(
+        "form designator",
+        MANUAL,
+        "The 589 application fee is charged.",
+        589.0,
+        id="number-before-application",
+    ),
+    pytest.param(
+        "release number",
+        MANUAL,
+        "Number: 25-01 of the children.",
+        1.0,
+        id="number-without-release-label",
+    ),
+    pytest.param(
+        "address: suite",
+        MANUAL,
+        "Each suite costs $150 a month.",
+        150.0,
+        id="amount-for-a-suite",
+    ),
+    pytest.param(
+        "address: street",
+        MANUAL,
+        "Pay 210 North Carolina families first.",
+        210.0,
+        id="count-before-place-name",
+    ),
+    pytest.param(
+        "telephone",
+        IL,
+        "Call 1-800-678-LINK (5466) or write.",
+        5466.0,
+        id="parenthesised-number-that-does-not-spell",
+    ),
+    pytest.param(
+        "list label",
+        "us-zz/policy/agency/plan/page-3",
+        "10.1. Annual Reports. The state assures.\n\nThe fee is $25.",
+        10.1,
+        id="list-label-without-sibling",
+    ),
+]
+
+KEPT += [
+    pytest.param(
+        "repeated heading",
+        POLICY_MANUAL,
+        "Benefit amounts, in dollars:\n\n1000 Monthly Allowance\n1000 Monthly Allowance",
+        1000.0,
+        id="repeated-table-row-without-running-header",
+    ),
+    pytest.param(
+        "repeated heading",
+        POLICY_MANUAL,
+        "4154 Cooperation with Review\n\n4154 Cooperation with Review 07/01/99\n\n"
+        "A family must cooperate.",
+        4154.0,
+        id="dated-repeated-line-without-running-header",
+    ),
+    pytest.param(
+        "Arkansas Code of Rules title (left to main's own shape)",
+        REG,
+        "Arkansas Program 20 CAR § 503-1501. Arkansas Program pays $25.",
+        20.0,
+        id="car-title-mid-line",
+    ),
+    pytest.param(
+        "example label (left to main's example reading)",
+        MANUAL,
+        "Example 7: Mr. A receives $25.",
+        7.0,
+        id="example-label",
+    ),
+]
+
+# One number, twice: once a locator, once an amount (same digits).
+DOUBLE_USE = [
+    pytest.param(
+        "us-zz/manual/agency/plan/page-150",
+        "150 | P a g e State Plan\n\nThe limit is $150.",
+        150.0,
+        id="page-number-and-amount",
+    ),
+    pytest.param(
+        POLICY_MANUAL,
+        "TEST ASSISTANCE POLICY MANUAL, SECTION 4000 4100 Work Rules\n\n"
+        "4154 Cooperation with Review\n\n4154 Cooperation with Review 07/01/99\n\n"
+        "The limit is $4154.",
+        4154.0,
+        id="heading-number-and-amount",
+    ),
+    pytest.param(
+        MANUAL,
+        "Write to Washington Square Suite 150 Lansing. The limit is $150.",
+        150.0,
+        id="suite-number-and-amount",
+    ),
+    pytest.param(
+        IL,
+        "See PM 22-03-07-j. Pay it within 7 days.",
+        7.0,
+        id="code-segment-and-period",
+    ),
+]
+
+
+@pytest.mark.parametrize(("rule", "citation", "source", "value"), RELEASED)
+def test_rule_releases_the_locator(monkeypatch, rule, citation, source, value):
+    main_typed, main_occurrences = _main_readings(monkeypatch, source, citation)
+    assert value in main_typed and value in main_occurrences, rule
+    typed, occurrences = _readings(source, citation)
+    assert value not in typed, rule
+    assert value not in occurrences, rule
+    # The amount of the sentence keeps its demand.
+    if "$25" in source:
+        assert 25.0 in typed and 25.0 in occurrences
+
+
+@pytest.mark.parametrize(("rule", "citation", "source", "value"), KEPT)
+def test_look_alike_keeps_its_demand(monkeypatch, rule, citation, source, value):
+    main_typed, main_occurrences = _main_readings(monkeypatch, source, citation)
+    typed, occurrences = _readings(source, citation)
+    assert value in main_typed and value in main_occurrences, rule
+    assert value in typed and value in occurrences, rule
+
+
+@pytest.mark.parametrize(("citation", "source", "value"), DOUBLE_USE)
+def test_double_use_keeps_the_amount(citation, source, value):
+    typed, occurrences = _readings(source, citation)
+    assert value in typed
+    assert value in occurrences
+
+
+def test_rules_are_inert_outside_us_sources():
+    source = "Write to Washington Square Suite 150 Lansing. Example 7: it."
+    assert sc._us_structural_locator_spans(source, corpus_citation_path="uk/x/y") == ()
+
+
+def test_only_digits_are_blanked():
+    source = "See: 29 N.J.R. 3729(a), then Example 7: it."
+    spans = sc._us_structural_locator_spans(source, corpus_citation_path=REG)
+    assert spans
+    assert all(source[start:end].isdigit() for start, end in spans)
