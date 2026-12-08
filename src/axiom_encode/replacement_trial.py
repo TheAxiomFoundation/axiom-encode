@@ -38,8 +38,9 @@ which writes a probe file before any check could run. Run logs go to
 ``<output>/run-logs`` (also when the process runs inside the checkout, where
 the default run-log directory would be).
 
-A trial requires ``sys.dont_write_bytecode`` (``PYTHONDONTWRITEBYTECODE=1``;
-the supervised runtime sets it). Python writes bytecode while it imports, before
+A trial requires ``sys.dont_write_bytecode``. The signing supervisor starts
+the trusted Python with ``-I -S -B``; ``-I`` ignores
+``PYTHONDONTWRITEBYTECODE=1``, so only ``-B`` sets it there. Python writes bytecode while it imports, before
 any check of this module runs, so the guarantee that nothing is written to the
 checkout holds only for invocations that meet this precondition. A
 non-compliant invocation is refused, but Python may already have written
@@ -248,7 +249,8 @@ def check_replacement_trial_request(args: Any) -> None:
         # run, so the only safe form is a process that never writes it.
         raise ValueError(
             "encode --replacement-trial requires a process that writes no "
-            "Python bytecode; start it with PYTHONDONTWRITEBYTECODE=1"
+            "Python bytecode; start it with -B, or with "
+            "PYTHONDONTWRITEBYTECODE=1 when it does not run with -I"
         )
     if getattr(args, "db", None) is None:
         raise ValueError("encode --replacement-trial requires --db")

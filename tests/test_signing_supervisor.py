@@ -223,6 +223,8 @@ def main():
     result = {
         \"isolated\": sys.flags.isolated,
         \"no_site\": sys.flags.no_site,
+        \"dont_write_bytecode\": sys.dont_write_bytecode,
+        \"dont_write_bytecode_flag\": sys.flags.dont_write_bytecode,
         \"package_origin\": __import__(\"axiom_encode\").__file__,
         \"sys_path\": sys.path,
         \"environment\": dict(os.environ),
@@ -1315,6 +1317,9 @@ def test_compiled_supervisor_uses_isolated_direct_runtime_and_domain_signatures(
     result = json.loads(completed.stdout)
     assert result["isolated"] == 1
     assert result["no_site"] == 1
+    # -I ignores PYTHONDONTWRITEBYTECODE; only the supervisor's -B sets these.
+    assert result["dont_write_bytecode"] is True
+    assert result["dont_write_bytecode_flag"] == 1
     assert Path(result["package_origin"]) == trusted_python_runtime[2] / "__init__.py"
     assert result["capabilities"] == ["apply_ed25519", "eval_ed25519"]
     for name in (
@@ -1366,6 +1371,160 @@ def test_compiled_supervisor_uses_isolated_direct_runtime_and_domain_signatures(
             b64decode(result["apply_signature"]),
             SIGNATURE_DOMAIN + b"eval_ed25519\0compiled-apply-boundary",
         )
+
+
+_START_FLAGS_PATTERN = re.compile(
+    r"^var trustedPythonStartFlags = \[\]string\{(?P<flags>[^}]*)\}$", re.MULTILINE
+)
+_TRIAL_PRECONDITION_PROGRAM = """
+import importlib.util, json, sys, types
+spec = importlib.util.spec_from_file_location("replacement_trial", sys.argv[1])
+trial = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(trial)
+args = types.SimpleNamespace(
+    replacement_trial=True,
+    replace_rulespec_path="us/policies/example.yaml",
+    mode="repo-augmented",
+    sync=False,
+    db=None,
+)
+try:
+    trial.check_replacement_trial_request(args)
+    refusal = None
+except ValueError as error:
+    refusal = str(error)
+print(json.dumps({
+    "dont_write_bytecode": sys.dont_write_bytecode,
+    "refusal": refusal,
+}))
+"""
+
+
+def _supervisor_python_start_flags() -> list[str]:
+    """Return the interpreter options exactly as the supervisor's Go source has them."""
+
+    source = (ROOT / SUPERVISOR_PACKAGE / "main.go").read_text()
+    matches = _START_FLAGS_PATTERN.findall(source)
+    assert len(matches) == 1, "main.go must define trustedPythonStartFlags once"
+    flags = re.findall(r'"([^"\\]*)"', matches[0])
+    assert flags and len(flags) == matches[0].count(",") + 1
+    return flags
+
+
+def _replacement_trial_precondition(flags: list[str]) -> dict[str, object]:
+    # The supervisor's child environment also carries PYTHONDONTWRITEBYTECODE=1;
+    # -I must make Python ignore it, so only an interpreter option can count.
+    completed = subprocess.run(
+        [
+            sys.executable,
+            *flags,
+            "-c",
+            _TRIAL_PRECONDITION_PROGRAM,
+            str(ROOT / "src/axiom_encode/replacement_trial.py"),
+        ],
+        env={"PYTHONDONTWRITEBYTECODE": "1", "LANG": "C.UTF-8"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(completed.stdout)
+
+
+def test_supervisor_python_start_mode_admits_a_replacement_trial() -> None:
+    flags = _supervisor_python_start_flags()
+    assert {"-I", "-S", "-B"} <= set(flags)
+
+    result = _replacement_trial_precondition(flags)
+
+    assert result["dont_write_bytecode"] is True
+    # Past the bytecode precondition: the next precondition is the missing --db.
+    assert result["refusal"] == "encode --replacement-trial requires --db"
+
+
+def test_an_isolated_start_without_b_still_refuses_a_replacement_trial() -> None:
+    flags = _supervisor_python_start_flags()
+    flags.remove("-B")
+
+    result = _replacement_trial_precondition(flags)
+
+    assert result["dont_write_bytecode"] is False
+    assert "writes no Python bytecode" in str(result["refusal"])
+
+
+@pytest.mark.parametrize("drop_b", [True, False])
+def test_trusted_bootstrap_requires_the_no_bytecode_start(
+    trusted_python_runtime: tuple[Path, Path, Path], drop_b: bool
+) -> None:
+    interpreter, runtime_root, package_root = trusted_python_runtime
+    flags = _supervisor_python_start_flags()
+    if drop_b:
+        flags.remove("-B")
+    completed = subprocess.run(
+        [
+            str(interpreter),
+            *flags,
+            str(package_root / "_trusted_signing_bootstrap.py"),
+            "--runtime-root",
+            str(runtime_root),
+            "--package-root",
+            str(package_root),
+            "--import-root",
+            str(package_root.parent),
+            "--",
+            "--help",
+        ],
+        env={"PYTHONDONTWRITEBYTECODE": "1", "LANG": "C.UTF-8"},
+        capture_output=True,
+        text=True,
+        timeout=HANG_TIMEOUT_SECONDS,
+    )
+
+    assert completed.returncode != 0
+    assert "exact -I -S isolation" not in completed.stderr
+    if drop_b:
+        assert "must start with -B" in completed.stderr
+    else:
+        # Preflight passed; only the absent broker stops this start.
+        assert "must start with -B" not in completed.stderr
+        assert "broker" in completed.stderr.lower()
+
+
+def test_compiled_supervisor_admits_a_real_replacement_trial_precondition(
+    signing_supervisor: Path,
+    trusted_real_cli_runtime: tuple[Path, Path, Path],
+    tmp_path: Path,
+) -> None:
+    apply_public, _apply_key = _keypair(b"\xab" * 32)
+    eval_public, _eval_key = _keypair(b"\xcd" * 32)
+    completed = _invoke(
+        signing_supervisor,
+        trusted_real_cli_runtime,
+        _launcher(tmp_path, trusted_real_cli_runtime),
+        _trust_config(tmp_path, apply_public, eval_public),
+        [],
+        command_args=(
+            "encode",
+            "us/statute/7/2014",
+            "--mode",
+            "repo-augmented",
+            "--replace-rulespec-path",
+            "us/policies/example.yaml",
+            "--replacement-trial",
+            "--no-sync",
+            "--policy-repo-path",
+            str(tmp_path / "rulespec"),
+            "--corpus-path",
+            str(tmp_path / "corpus"),
+            "--axiom-rules-engine-path",
+            str(tmp_path / "engine"),
+        ),
+    )
+
+    output = completed.stdout + completed.stderr
+    assert completed.returncode != 0
+    assert "writes no Python bytecode" not in output
+    # The checkout check runs after the bytecode check: the trial got past it.
+    assert "encode --replacement-trial requires an existing checkout" in output
 
 
 def test_python_startup_rejects_corpus_public_root_environment() -> None:
