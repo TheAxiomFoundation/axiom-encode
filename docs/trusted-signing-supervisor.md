@@ -73,7 +73,7 @@ ligature spelling of either name, and CPython never imports it.
   `.egg-link`, any name starting with `__editable__`, and `sitecustomize` or
   `usercustomize` with or without an extension (`.py`, `.pyc`, an extension
   module, a package directory). Path configuration reads `._pth`,
-  `pybuilddir.txt`, and `pyvenv.cfg` even under `-I -S`. `site` reads the
+  `pybuilddir.txt`, and `pyvenv.cfg` even under `-I -S -B`. `site` reads the
   `.pth` files (`__editable__*.pth` among them) and `sitecustomize` in any
   site-enabled start, such as the launcher's `-I` shebang, and `usercustomize`
   in a start that enables the user site. The supervisor also refuses
@@ -86,7 +86,7 @@ ligature spelling of either name, and CPython never imports it.
   ancestor that holds a zip file found above the root becomes `sys.prefix`.
   `sys.path` lists `<prefix>/lib/python3XY[t].zip` first even when it does
   not exist, and CPython imports from a zip file or a directory of that
-  name under `-I -S`.
+  name under `-I -S -B`.
   Above the runtime root, a directory of that name leaves `sys.prefix` alone,
   because the search looks for a file; the supervisor refuses it as a guard.
   The same name deeper in the tree is an ordinary data file.
