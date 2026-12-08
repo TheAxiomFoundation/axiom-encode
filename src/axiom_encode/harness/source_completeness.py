@@ -3188,6 +3188,10 @@ def complete_source_numeric_recall_occurrences(
         for start, end in exempt_source_spans
         for position in range(start, end)
     }
+    structural = _us_structural_locator_positions(
+        source_text, corpus_citation_path=corpus_citation_path
+    )
+    exempt |= structural
     source_map = _NumericRecallSourceMap(list(range(len(source_text))))
     with (
         _us_manual_prose_scope(corpus_citation_path),
@@ -3253,6 +3257,8 @@ def complete_source_numeric_recall_occurrences(
     added = []
     for occurrence in demanded:
         span = source_map.source_span(occurrence.start, occurrence.end)
+        if _structural_locator_occurrence(source_text, span, structural):
+            continue
         if span is not None and (
             all(position in exempt for position in range(*span))
             or any(
@@ -9363,6 +9369,9 @@ def _analyze_rulespec_payload(
         )
     )
     covered_source_values = len(source_occurrences) - len(unrepresented_occurrences)
+    structural_locators = _us_structural_locator_positions(
+        source_text, corpus_citation_path=corpus_citation_path
+    )
     missing_source_values: list[float] = []
     missing_occurrences: list[NumericOccurrenceLike] = []
     for occurrence in unrepresented_occurrences:
@@ -9378,6 +9387,10 @@ def _analyze_rulespec_payload(
             covered_source_values += 1
             continue
         raw_span = recall_map.source_span(occurrence.start, occurrence.end)
+        if _structural_locator_occurrence(source_text, raw_span, structural_locators):
+            # A structural locator (see `_us_structural_locator_spans`).
+            covered_source_values += 1
+            continue
         if local_relation_context is not None:
             from .local_relation_source_evidence import (
                 prior_form_year_occurrence,
@@ -21106,10 +21119,12 @@ def _blank_titled_reference_list(match: re.Match[str]) -> str:
 #
 # Each rule is a positive structure that shows a number identifies a place
 # (a page, a section, a citation, a form, an address or a telephone line),
-# never a word list of things that are not amounts. A rule blanks only the
-# digits of the numbers it names, in place. Every other occurrence of the same
-# value keeps its demand: typed recall demands a value while one unmasked
-# occurrence remains, and the occurrence count is positional. Every shape
+# never a word list of things that are not amounts. The recall text is never
+# changed: both readings drop, by position, only an occurrence whose digits all
+# lie in a shape (`_us_structural_locator_positions`), so the reader can only
+# remove demands and never hides context that another recognizer reads. Every
+# other occurrence of the same value keeps its demand: typed recall demands a
+# value while one occurrence remains. Every shape
 # also passes `_us_locator_is_bound` over the span of its numbers (no
 # currency, sign, operator or dash before; no `%`, unit or quantity word, or
 # continuing digits after).
@@ -21117,19 +21132,21 @@ def _blank_titled_reference_list(match: re.Match[str]) -> str:
 #  1. Page edge (unit path ends `/page-<N>`): on the first or last line of the
 #     text, the number N itself. N opens the line or follows only a short
 #     page label (`BEM 100`) and is followed by `of <M>` (M >= N, both
-#     blanked; then a capital word, `|`, `)` or the line end, and no unit or
-#     quantity word on the rest of the line), by `| Page` (also letter-spaced
+#     released; then `|`, `)` or the line end, or a capital word after a
+#     page label; no unit or quantity word on the rest of the line: `36 of 36
+#     ABAWD` keeps its demand), by `| Page` (also letter-spaced
 #     `| P a g e`) or by a `<Word> Date:` label; or N follows `Date:` and a
 #     `<Word> Date:` label follows N. On the first line, a leading chapter
 #     number C in `C <Title> N C.<n>` (a title without digits or quantity
 #     words) too.
 #  2. Manual running header and its headings: the first line
-#     `<CAPITALS> MANUAL, SECTION <S> <N> <Title> ...` blanks S and each N
+#     `<CAPITALS> MANUAL, SECTION <S> <N> <Title> ...` releases S and each N
 #     that heads a title. Only on such a page, a line `<N> <Title>`
 #     (optionally ending in a `MM/DD/YY` revision date) is a heading when the
-#     header names the same `<N> <Title>`, or when the line repeats and one
-#     copy carries the revision date. A repeated row of a table on a page
-#     without that header keeps its demand.
+#     header names the same `<N> <Title>`, or when the line repeats, one copy
+#     carries the revision date and N continues a header number (`4100` owns
+#     `4154`). No title may name an amount (`Gross Income Standard`,
+#     `Resource Limit`). A repeated row of a table keeps its demand.
 #  3. Manual code (us-il manuals): `PM` or `WAG` and `NN-NN-NN` (optionally
 #     `-x`), the Illinois policy memo and worker's action guide designators.
 #  4. Citations with a reporter or code token: `<v> N.J.R. <p>(<x>)`;
@@ -21277,14 +21294,40 @@ def _structural_digit_spans(text: str, start: int, end: int) -> list[tuple[int, 
     ]
 
 
+_STRUCTURAL_POLICY_TITLE_WORD = re.compile(
+    r"(?i)\b(?:amounts?|standards?|limits?|rates?|income|benefits?|allowances?|"
+    r"deductions?|disregards?|maximums?|minimums?|grants?|payments?|thresholds?|"
+    r"caps?|fees?|levels?|allotments?)\b"
+)
+
+
 def _structural_title_ok(title: str) -> bool:
-    """A heading title: capitalized, no digit, money, percent or quantity word."""
+    """A heading title: capitalized; no digit, money, percent or quantity word;
+    no word that names an amount (`Gross Income Standard`, `Resource Limit`)."""
 
     return (
         bool(re.match(r"[A-Z]", title))
         and not re.search(r"[0-9$%]", title)
         and re.search(_US_MANUAL_QUANTITY_WORD, title) is None
+        and _STRUCTURAL_POLICY_TITLE_WORD.search(title) is None
     )
+
+
+def _structural_number_in_family(number: str, others: Iterable[str]) -> bool:
+    """Whether a section number continues another section number of the page:
+    one of the same length whose digits before its trailing zeros open it
+    (`4100` owns `4154`, `5000` owns `5100`)."""
+
+    for other in others:
+        stem = other.rstrip("0")
+        if (
+            other != number
+            and len(other) == len(number)
+            and stem
+            and number.startswith(stem)
+        ):
+            return True
+    return False
 
 
 def _us_structural_locator_spans(
@@ -21304,8 +21347,11 @@ def _us_structural_locator_spans(
         spans = [match.span(name) for name in names if match.group(name) is not None]
         if spans:
             # One guard over the whole shape: from its first character to its
-            # last number, so a hyphen inside the shape never binds it.
-            if not _us_locator_is_bound(text, match.start(), spans[-1][1]):
+            # last number (a hyphen inside the shape never binds it), and again
+            # after the whole shape (`29 N.J.R. 3729(a) dollars` is bound).
+            if not _us_locator_is_bound(
+                text, match.start(), spans[-1][1]
+            ) and not _us_locator_is_bound(text, match.start(), match.end()):
                 for start, end in spans:
                     found.extend(_structural_digit_spans(text, start, end))
 
@@ -21348,7 +21394,9 @@ def _us_structural_locator_spans(
     # 2. Manual running header and repeated headings.
     header = _STRUCTURAL_RUNNING_HEADER.match(text)
     header_entries: set[str] = set()
+    header_numbers: list[str] = []
     if header is not None:
+        header_numbers.append(header.group("section"))
         spans = [header.span("section")]
         entries_start = header.start("entries")
         for entry in _STRUCTURAL_HEADER_ENTRY.finditer(header.group("entries")):
@@ -21356,6 +21404,7 @@ def _us_structural_locator_spans(
             if not _structural_title_ok(title):
                 spans = []
                 break
+            header_numbers.append(entry.group("number"))
             header_entries.add(f"{entry.group('number')} {title}")
             spans.append(
                 (
@@ -21380,8 +21429,12 @@ def _us_structural_locator_spans(
             continue
         if header is None:
             continue
+        # A heading number fits the page's section numbering: the header
+        # names the same heading, or the number continues a header number.
         if any(entry.startswith(key) for entry in header_entries) or (
-            keys[key] > 1 and key in dated
+            keys[key] > 1
+            and key in dated
+            and _structural_number_in_family(match.group("number"), header_numbers)
         ):
             take(*match.span("number"))
     # 1. Page edge.
@@ -21417,10 +21470,17 @@ def _us_structural_locator_spans(
                     before,
                 )
                 spans = [(line_start + match.start(), line_start + match.end())]
+                labelled = bool(before.strip())
                 if (
                     opens
                     and of is not None
                     and int(of.group("total")) >= int(number)
+                    # Without a page label (`BEM 100`), `N of M` must end the
+                    # line or meet `|` or `)`: `36 of 36 ABAWD` is a count.
+                    and (
+                        labelled
+                        or re.match(r"[ \t]*(?:\||\)|$)", rest[of.end() :]) is not None
+                    )
                     and re.search(
                         _US_MANUAL_QUANTITY_WORD + "|" + _RECALL_UNIT_WORD + r"\b", rest
                     )
@@ -21468,6 +21528,42 @@ def _us_structural_locator_spans(
     return tuple(sorted(set(found)))
 
 
+def _us_structural_locator_positions(
+    source_text: str, *, corpus_citation_path: str
+) -> frozenset[int]:
+    """Digit positions of the structural locator shapes in `source_text`.
+
+    The shapes never change the recall text: blanking them there hides the
+    context that other recognizers read (`106 CMR 366.310`, `77 Forsyth
+    Street SW, Suite 112`) and can turn a number into a new demand. Both
+    readings instead drop, by position, an occurrence whose digits all lie in
+    these positions, so the shapes can only remove demands.
+    """
+
+    return frozenset(
+        position
+        for start, end in _us_structural_locator_spans(
+            source_text, corpus_citation_path=corpus_citation_path
+        )
+        for position in range(start, end)
+    )
+
+
+def _structural_locator_occurrence(
+    source_text: str, span: tuple[int, int] | None, positions: frozenset[int]
+) -> bool:
+    """Whether every digit of the source occurrence at `span` is a locator digit."""
+
+    if span is None or not positions:
+        return False
+    digits = [
+        position
+        for position in range(*span)
+        if 0 <= position < len(source_text) and source_text[position].isdigit()
+    ]
+    return bool(digits) and all(position in positions for position in digits)
+
+
 def authoritative_numeric_recall_text(
     source_text: str,
     *,
@@ -21487,13 +21583,6 @@ def authoritative_numeric_recall_text(
     mask = _mask_numeric_spans if _source_map is None else _source_map.mask
     source_text = _without_us_manual_locators(
         source_text, corpus_citation_path=corpus_citation_path
-    )
-    # Before the other US locator masks, so each shape reads the source text.
-    source_text = mask(
-        source_text,
-        _us_structural_locator_spans(
-            source_text, corpus_citation_path=corpus_citation_path
-        ),
     )
     source_text = mask(
         source_text,

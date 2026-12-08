@@ -19,6 +19,7 @@ All source text in this file is synthetic.
 from __future__ import annotations
 
 import functools
+from collections import Counter
 
 import pytest
 import yaml
@@ -533,6 +534,109 @@ KEPT += [
         id="act-without-a-capitalized-name-word",
     ),
 ]
+
+# Review round 2: amounts that look like page furniture or headings.
+KEPT += [
+    pytest.param(
+        "page edge: N of M without a page label",
+        _page(36),
+        "36 of 36 ABAWD\n\nThe fee is $25.",
+        36.0,
+        id="count-of-months-equal-to-page-index",
+    ),
+    pytest.param(
+        "heading: title names an amount",
+        POLICY_MANUAL,
+        "TEST ASSISTANCE POLICY MANUAL, SECTION 4000 4100 Work Rules\n\n"
+        "1850 Gross Income Standard\n1850 Gross Income Standard 07/01/99\n",
+        1850.0,
+        id="dated-heading-with-amount-title",
+    ),
+    pytest.param(
+        "heading: outside the section numbering",
+        POLICY_MANUAL,
+        "TEST ASSISTANCE POLICY MANUAL, SECTION 4000 4100 Work Rules\n\n"
+        "1730 Cooperation with Review\n1730 Cooperation with Review 07/01/99\n",
+        1730.0,
+        id="dated-heading-outside-section-family",
+    ),
+    pytest.param(
+        "running header: entry names an amount",
+        POLICY_MANUAL,
+        "TEST ASSISTANCE POLICY MANUAL, SECTION 7000 5000 Termination of Aid "
+        "1500 Maximum Grant\n\nThe grant is paid monthly.",
+        1500.0,
+        id="header-entry-with-amount-title",
+    ),
+]
+
+KEPT += [
+    pytest.param(
+        "N.J.R. citation before a unit word",
+        REG,
+        "The grant is 29 N.J.R. 3729(a) dollars.",
+        29.0,
+        id="register-shape-before-unit-word",
+    ),
+]
+
+# Inventory review: shapes next to an existing recognizer. The reader never
+# changes the recall text, so it can only remove demands.
+MONOTONIC = [
+    pytest.param(
+        "us-ma/regulation/106-cmr/364/120",
+        "A household that receives a Notice of Expiration, as discussed in "
+        "Section 106 CMR 366.310, shall not be subject to proration.",
+        id="cmr-citation-read-by-main",
+    ),
+    pytest.param(
+        "us-ms/manual/mdhs/snap-policy-manual/part-14/1.12",
+        "Complaints go to the Regional Office, Food and Nutrition Services, "
+        "77 Forsyth Street SW, Suite 112, Atlanta, GA 30303-3427.",
+        id="address-read-by-main",
+    ),
+]
+
+
+def _occurrence_multiset(source: str, citation: str):
+    return Counter(
+        (occurrence.start, occurrence.end, float(occurrence.value))
+        for occurrence in sc.complete_source_numeric_recall_occurrences(
+            source,
+            corpus_citation_path=citation,
+            extract_numeric_occurrences=_extractor(),
+        )
+    )
+
+
+def _all_cases():
+    for group in (RELEASED, KEPT):
+        for param in group:
+            _rule, citation, source, _value = param.values
+            yield citation, source
+    for param in DOUBLE_USE + MONOTONIC:
+        yield param.values[0], param.values[1]
+
+
+@pytest.mark.parametrize(("citation", "source"), MONOTONIC)
+def test_inventory_shape_gains_no_demand(monkeypatch, citation, source):
+    with monkeypatch.context() as patch:
+        patch.setattr(sc, "_us_structural_locator_spans", lambda text, **_: ())
+        main_occurrences = _occurrence_multiset(source, citation)
+        main_typed = _typed_recall(source, citation)
+    assert not _occurrence_multiset(source, citation) - main_occurrences
+    assert _typed_recall(source, citation) <= main_typed
+
+
+def test_reader_only_removes_demands(monkeypatch):
+    for citation, source in _all_cases():
+        with monkeypatch.context() as patch:
+            patch.setattr(sc, "_us_structural_locator_spans", lambda text, **_: ())
+            main_occurrences = _occurrence_multiset(source, citation)
+            main_typed = _typed_recall(source, citation)
+        assert not _occurrence_multiset(source, citation) - main_occurrences, source
+        assert _typed_recall(source, citation) <= main_typed, source
+
 
 # One number, twice: once a locator, once an amount (same digits).
 DOUBLE_USE = [
