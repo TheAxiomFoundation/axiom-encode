@@ -35,6 +35,7 @@
     "compile:rules-engine/failed": "compile",
     "complete-source-unit:deferral/branch-dropped-from-output": "structure",
     "complete-source-unit:deferral/computation-deferred": "structure",
+    "complete-source-unit:deferral/manual-unit-uncredited": "structure",
     "complete-source-unit:deferral/non-source-root": "structure",
     "complete-source-unit:deferral/reason-imprecise": "structure",
     "complete-source-unit:effective-date/start-unsupported": "values",
@@ -60,6 +61,9 @@
     "convention:nonnegative-floor/income-base-demanded": "structure",
     "convention:nonnegative-floor/taxable-income-demanded": "structure",
     "deferred-outputs/target-not-absolute": "structure",
+    "guard:owner/old-layout": "out_of_encoder",
+    "guard:owner/rollback": "out_of_encoder",
+    "guard:owner/single-signed": "out_of_encoder",
     "importer-interface/binding-dropped": "importer_interface",
     "importer-interface/name-changed": "importer_interface",
     "importer-interface/name-removed": "importer_interface",
@@ -70,6 +74,10 @@
     "manifest:generalist-review/verdict": "out_of_encoder",
     "manifest:reviewed-repair/binding": "out_of_encoder",
     "manifest:reviewed-repair/lineage": "out_of_encoder",
+    "manifest:reviewed-replacement/base": "out_of_encoder",
+    "manifest:reviewed-replacement/installation": "out_of_encoder",
+    "manifest:reviewed-replacement/persistent": "out_of_encoder",
+    "manifest:reviewed-replacement/shape": "out_of_encoder",
     "producer-guidance:manifest-binding": "out_of_encoder",
     "producer-guidance:primary-manifest": "out_of_encoder",
     "proof:operator-support/default-unstated": "stating_text",
@@ -154,7 +162,8 @@
     "rulespec_yaml_read_failed": "compile",
     "rulespec_yaml_artifacts_are_required": "compile",
     "unsupported_administrative_aggregate_entity": "structure",
-    "policyengine_hinted_output": "oracle_contract"
+    "policyengine_hinted_output": "oracle_contract",
+    "nonnegative_amount_reduction_missing_floor": "structure"
   },
   "message_patterns": [
     {

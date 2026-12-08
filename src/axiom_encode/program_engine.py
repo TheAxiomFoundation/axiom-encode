@@ -13,7 +13,9 @@ installs it root-owned inside the runtime prefix (the tree the signing
 supervisor validates) and records it in the runtime attestation (member
 ``program_rules_engine``). This module reads it back.
 
-NOTHING CALLS THIS MODULE YET. It changes no existing lane.
+No module of the package imports this one yet. The signing workflow calls
+``trusted_program_rules_engine`` once after provisioning, in the lanes that
+declare the pin, to check that the runtime it built attests the engine.
 """
 
 from __future__ import annotations
@@ -26,6 +28,8 @@ import sys
 import tomllib
 from pathlib import Path
 from typing import Final
+
+from . import runtime_attestation
 
 TOOLCHAIN_FILE: Final = Path(".axiom/workflow-toolchain.toml")
 TOOLCHAIN_TABLE: Final = "workflow_toolchain"
@@ -115,28 +119,25 @@ def trusted_program_rules_engine(expected_commit: str) -> Path:
     """The attested program engine binary at ``expected_commit``, or refuse.
 
     Requires the trusted runtime (the attestation the provisioner wrote, read
-    through ``cli._load_trusted_runtime_attestation``). The member must name
+    once through ``runtime_attestation.load_trusted_runtime_attestation_document``,
+    the single bounded reader of that file). The member must name
     exactly ``expected_commit``, the fixed install path beside the runtime
     prefix, and the sha256 of the bytes that are there now. The binary must
     not be writable by group or others.
     """
 
-    import json
-
-    from . import cli
-
     if _SHA1.fullmatch(str(expected_commit)) is None:
         raise ProgramEngineError("expected program engine commit is not a full SHA")
-    if os.environ.get(cli._TRUSTED_RUNTIME_ENV) != "1":
+    if os.environ.get(runtime_attestation.TRUSTED_RUNTIME_ENV) != "1":
         raise ProgramEngineError("the program engine requires the trusted runtime")
-    runtime = cli._load_trusted_runtime_attestation()
-    raw, _status = _read_regular(
-        Path(runtime["path"]), max_bytes=1024 * 1024, label="runtime attestation"
-    )
+    # The one bounded reader: the identity is validated and the member parsed
+    # from the same single read of one descriptor; nothing reopens the file.
     try:
-        attestation = json.loads(raw.decode("utf-8"))
-    except (UnicodeError, ValueError) as exc:
-        raise ProgramEngineError(f"runtime attestation is not JSON: {exc}") from exc
+        _identity, attestation = (
+            runtime_attestation.load_trusted_runtime_attestation_document()
+        )
+    except RuntimeError as exc:
+        raise ProgramEngineError(f"runtime attestation refused: {exc}") from exc
     member = (
         attestation.get(ATTESTATION_MEMBER) if isinstance(attestation, dict) else None
     )
