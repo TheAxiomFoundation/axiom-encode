@@ -147,10 +147,14 @@ class RetryPolicy:
     included; 1 turns retrying off. Before retry ``n`` (1 for the second pass)
     it waits a random time between half and all of
     ``min(max_delay, base_delay * 2 ** (n - 1))`` seconds. ``budget`` bounds,
-    in seconds of ``clock``, how long one materialization keeps retrying,
-    counted from its first wait: after that no artifact waits or retries
-    again, so a long outage adds at most about ``budget`` and one pass to a
-    whole run, not that much per artifact.
+    in seconds of ``clock``, how long one outage keeps a materialization
+    retrying. The outage's window opens at the first wait after a transient
+    failure; once it has run out no artifact waits or retries again, so a long
+    outage adds at most about ``budget`` and one pass to a whole run, not that
+    much per artifact. The window closes, and the next transient failure
+    opens a new one, when a source that failed transiently in it places an
+    artifact: that source has recovered. A different source placing other
+    artifacts meanwhile (a cache during an R2 outage) does not close it.
     """
 
     attempts: int = 3
@@ -167,11 +171,27 @@ class RetryPolicy:
 
 
 class _RetryBudget:
-    """One materialization's retry clock, shared by all of its artifacts."""
+    """One materialization's retry clock, shared by all of its artifacts.
+
+    Sources are named by their position in the opened source list.
+    """
 
     def __init__(self, policy: RetryPolicy):
         self.policy = policy
         self._deadline: float | None = None
+        self._failing: set[int] = set()
+
+    def failed(self, source: int) -> None:
+        """Note that ``source`` failed transiently in the current outage."""
+
+        self._failing.add(source)
+
+    def placed(self, source: int) -> None:
+        """Close the outage window if ``source`` failed transiently in it."""
+
+        if source in self._failing:
+            self._failing.clear()
+            self._deadline = None
 
     def wait(self, retry: int) -> bool:
         """Wait before retry ``retry``; False when no retry is left to make."""
@@ -551,6 +571,7 @@ def _materialize_one(
                     reasons[index] = f"{source.label}: {exc}"
                     if isinstance(exc, TransientSourceError):
                         transient.append(index)
+                        budget.failed(index)
                     continue
                 if chunks is None:
                     reasons[index] = f"{source.label}: absent"
@@ -563,10 +584,12 @@ def _materialize_one(
                     reasons[index] = f"{source.label}: {exc}"
                     if isinstance(exc, TransientSourceError):
                         transient.append(index)
+                        budget.failed(index)
                     continue
                 finally:
                     descriptors[0] = parent.fd
                 settled = True
+                budget.placed(index)
                 if placed:
                     report.materialized[artifact.path] = source.label
                     report.bytes_materialized += artifact.byte_count

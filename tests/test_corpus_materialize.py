@@ -3160,11 +3160,12 @@ class ScriptedSource:
         return iter([payload])
 
 
-def _policy(**kwargs):
-    """A RetryPolicy on a fake clock that its waits advance; returns the waits."""
+def _policy(now: list[float] | None = None, **kwargs):
+    """A RetryPolicy on a fake clock (``now[0]``) that its waits advance;
+    returns the policy and the list of its waits."""
 
     waits: list[float] = []
-    now = [0.0]
+    now = [0.0] if now is None else now
 
     def sleep(seconds: float) -> None:
         waits.append(seconds)
@@ -3317,6 +3318,92 @@ def test_the_retry_budget_is_shared_by_every_artifact_of_a_run(tmp_path):
     assert sum(waits) <= 10.0
     assert [source.calls[art.sha256] for art in artifacts] == [3, 1, 1, 1, 1]
     assert report.retried == {artifacts[0].path: 2}
+
+
+class TickingSource(ScriptedSource):
+    """A ScriptedSource whose every request takes ``seconds`` of the clock."""
+
+    def __init__(self, label, scripts, now: list[float], seconds: float):
+        super().__init__(label, scripts)
+        self.now = now
+        self.seconds = seconds
+
+    def open(self, artifact):
+        self.now[0] += self.seconds
+        return super().open(artifact)
+
+
+def _paths(count: int) -> list[tuple[VerifiedReleaseArtifact, bytes]]:
+    payloads = [f"row {index}\n".encode() for index in range(count)]
+    return [
+        (_artifact(f"data/corpus/provisions/j{i}/statute/v{i}.jsonl", data), data)
+        for i, data in enumerate(payloads)
+    ]
+
+
+def test_a_blip_long_after_a_recovered_one_is_still_retried(tmp_path):
+    """Download time between two isolated failures does not use up the window:
+    a source that recovers closes it."""
+
+    pairs = _paths(3)
+    _write_locks(tmp_path, {art.path: data for art, data in pairs})
+    now = [0.0]
+    source = TickingSource(
+        "r2",
+        {art.sha256: (data, ["transient", "correct"]) for art, data in pairs},
+        now,
+        seconds=100.0,  # far longer than the 60 s window
+    )
+    retry, waits = _policy(now)
+
+    report = cm.materialize_release_artifacts(
+        tmp_path, [art for art, _ in pairs], sources=_factory(source), retry=retry
+    )
+
+    assert report.ok and len(report.materialized) == 3
+    assert waits == [4.0, 4.0, 4.0]
+    assert report.retried == {art.path: 1 for art, _ in pairs}
+
+
+@pytest.mark.parametrize("r2_recovers", [False, True])
+def test_another_source_placing_does_not_reopen_retries_in_an_outage(
+    tmp_path, r2_recovers
+):
+    """During an R2 outage a cache that serves other artifacts does not end the
+    outage; R2 serving one does."""
+
+    (a0, d0), (a1, d1), (a2, d2) = _paths(3)
+    _write_locks(tmp_path, {a0.path: d0, a1.path: d1, a2.path: d2})
+    cache = ScriptedSource(
+        "cache",
+        {
+            a0.sha256: (d0, ["absent"]),
+            a1.sha256: (d1, ["absent" if r2_recovers else "correct"]),
+            a2.sha256: (d2, ["absent"]),
+        },
+    )
+    r2 = ScriptedSource(
+        "r2",
+        {
+            a0.sha256: (d0, ["transient"]),
+            a1.sha256: (d1, ["correct"]),
+            a2.sha256: (d2, ["transient"]),
+        },
+    )
+    retry, waits = _policy(attempts=10, budget=10.0)
+
+    report = cm.materialize_release_artifacts(
+        tmp_path, [a0, a1, a2], sources=_factory(cache, r2), retry=retry
+    )
+
+    assert report.materialized == {a1.path: "r2" if r2_recovers else "cache"}
+    assert set(report.failed) == {a0.path, a2.path}
+    if r2_recovers:
+        assert waits == [4.0, 6.0, 4.0, 6.0]
+        assert r2.calls[a2.sha256] == 3
+    else:
+        assert waits == [4.0, 6.0]
+        assert r2.calls[a2.sha256] == 1
 
 
 def test_retry_delays_back_off_with_jitter_up_to_the_cap():
