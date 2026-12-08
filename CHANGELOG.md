@@ -1,3 +1,11 @@
+## 0.2.2424
+
+- Refuse rollback replay and a stale old-layout owner in guard-generated (#2413)
+- Let the guard accept a verified carried source attestation on a corpus pin move (switch off by default; stacked on #2348) (#2452)
+- Activate the program engine for lanes that declare its pin (three conditions from #2423) (#2450)
+- Read a manual or form unit's deferral at the module target, without coverage credit (fail closed) (#2465)
+- Add a dry-run check that a signed source attestation carries to a newer corpus release (C1, step 1) (#2348)
+
 ## 0.2.2423
 
 - Reviewed replacement lane: receipt, guard, writer and whole-tree validation (supersedes #2408) (#2424)
