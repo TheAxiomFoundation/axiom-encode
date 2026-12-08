@@ -1180,8 +1180,9 @@ def _iter_network_body(handle: BinaryIO, declared: int | None) -> Iterator[bytes
     return short, without raising, when the peer closes early, so a failure
     there lost at most part of a body of the right size. With any other
     framing, a read can fail while http.client holds bytes the placement never
-    sees, more than the release lists among them (a whole oversized chunk, or
-    a close-delimited buffer), so a broken read is final for this source. A
+    sees, more than the release lists among them (up to one read's worth,
+    from one or more chunks or a close-delimited buffer), so a broken read is
+    final for this source. A
     short body with no declared length is left to the placement, which
     refuses it as bytes that do not match the release, as it does a body
     longer than the release lists.
@@ -1950,9 +1951,10 @@ class R2ObjectSource:
                 )
             # A declared length equals the release's byte count by now. A
             # chunked body is framed by its chunks, not by Content-Length:
-            # http.client may hold a whole chunk, of any size, when the next
-            # one breaks off, and it takes a cut that leaves a chunk-size line
-            # reading 0 for the last chunk. So a chunked body counts as
+            # when a read breaks off, http.client may hold up to one read's
+            # worth of it, from one or more chunks, unseen, and it takes a cut
+            # that leaves a chunk-size line reading 0 for the last chunk. So a
+            # chunked body counts as
             # undeclared: breaking off is final, and ending short is refused
             # as wrong bytes.
             chunked = getattr(response, "chunked", False) is True

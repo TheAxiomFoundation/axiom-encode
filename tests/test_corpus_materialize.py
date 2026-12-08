@@ -3604,7 +3604,8 @@ def test_r2_failures_are_transient_only_where_asking_again_can_help():
     assert broken.closed
     # With no Content-Length, or with chunked framing, the client may have
     # held bytes the placement never saw, so a broken read is final.
-    for undeclared in (Broken(data), type("C", (Broken,), {"chunked": True})(data)):
+    chunked = type("Chunked", (Broken,), {"chunked": True})
+    for undeclared in (Broken(data), chunked(data, str(len(data)))):
         with pytest.raises(
             cm.SourceError, match="read failed: IncompleteRead"
         ) as raised:
@@ -3662,6 +3663,17 @@ def test_r2_reads_a_real_http_client_responses_framing():
         cm.SourceError, match=r"IncompleteRead\(12 bytes read\)"
     ) as raised:
         fetch(oversized)
+    assert not isinstance(raised.value, cm.TransientSourceError)
+    # The same, with a Content-Length that matches the release: http.client
+    # frames by the chunks and ignores it, so the break is still final.
+    both = _http_response(
+        b"Content-Length: 11\r\nTransfer-Encoding: chunked\r\n",
+        b"c\r\n" + data + b"!\r\n",
+    )
+    with pytest.raises(
+        cm.SourceError, match=r"IncompleteRead\(12 bytes read\)"
+    ) as raised:
+        fetch(both)
     assert not isinstance(raised.value, cm.TransientSourceError)
 
 
