@@ -1,3 +1,7 @@
+## 0.2.2426
+
+- Start the trusted Python without bytecode writes so a replacement trial can run (#2481)
+
 ## 0.2.2425
 
 - Allow exact waiver transitions during corpus release re-pins (#2470)
