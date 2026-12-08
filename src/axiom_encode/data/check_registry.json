@@ -51,6 +51,18 @@
     {
       "category": "complete-source-unit:deferral",
       "cause": "encoder_output",
+      "fix": "Remove the deferral and encode the output, with the result of the cited dependency as a local input.",
+      "gate": "ci",
+      "id": "complete-source-unit:deferral/manual-unit-uncredited",
+      "requires": "A manual or form unit encodes each output from the facts and values its source states; it does not defer an output.",
+      "severity": "important",
+      "site": "axiom_encode/harness/source_completeness.py:_deferred_coverage",
+      "title": "Deferral in a manual or form unit gets no coverage credit",
+      "why": "The dependency readers accept a reason when the deferred text cites the dependency. They do not check that the text states nothing else, so a credited deferral can hide a computation or a condition that the same text states."
+    },
+    {
+      "category": "complete-source-unit:deferral",
+      "cause": "encoder_output",
       "fix": "Rewrite `module.deferred_outputs[N].output` to the canonical source anchor shown as expected, keeping the `#<output>` fragment.",
       "gate": "ci",
       "id": "complete-source-unit:deferral/non-source-root",
