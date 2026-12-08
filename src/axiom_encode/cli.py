@@ -27994,12 +27994,17 @@ def _open_guard_attestation_carry(
     if state == "off":
         return None, None
 
+    ledger_changed = False
+
     def inactive(reason: str) -> tuple[None, dict[str, object]]:
-        return None, {
+        report: dict[str, object] = {
             "switch": _attestation_carry.GUARD_SWITCH_ON,
             "active": False,
             "reason": reason,
         }
+        if ledger_changed:
+            report["ledger_transition"] = reason
+        return None, report
 
     try:
         top = _carry_git(repo_path, "rev-parse", "--show-toplevel").strip()
@@ -28013,16 +28018,29 @@ def _open_guard_attestation_carry(
         if frozen_head != head_commit:
             return inactive("the head ref is not the checked-out HEAD")
         changed = _carry_change_paths(repo_path, frozen_base, head_commit)
-        for relative in (
+        waiver_path = _validation_waivers.DEFAULT_WAIVER_PATH
+        ledger_changed = waiver_path in changed
+        protected_paths = (
             ".axiom/toolchain.toml",
             _attestation_carry.GUARD_SWITCH_PATH,
-        ):
+        )
+        if ledger_changed:
+            protected_paths += (waiver_path,)
+        for relative in protected_paths:
             on_disk = repo_path / relative
             blob = _carry_protected_blob(repo_path, head_commit, relative)
-            if (blob is None) != (not on_disk.exists()) or (
-                blob is not None
-                and (on_disk.is_symlink() or on_disk.read_bytes() != blob)
-            ):
+            if blob is None:
+                matches_head = not on_disk.exists()
+            else:
+                try:
+                    live_blob = read_bounded_regular_file(
+                        repo_path, on_disk, label=relative, max_bytes=len(blob)
+                    )
+                except UnsafeCorpusPathError:
+                    matches_head = False
+                else:
+                    matches_head = live_blob == blob
+            if not matches_head:
                 return inactive(f"{relative} differs from the head commit")
         local_corpus_release = load_rulespec_local_corpus_release(
             repo_path, Path(corpus_path)
@@ -28030,6 +28048,7 @@ def _open_guard_attestation_carry(
         carry, report = _attestation_carry.open_guard_carry(
             repo_path,
             base_ref=frozen_base,
+            head_ref=head_commit,
             local_corpus_release=local_corpus_release,
             changed=changed,
             git_show=_carry_protected_blob,
