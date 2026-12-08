@@ -1185,3 +1185,54 @@ def test_superseded_claims_need_the_exact_digest(switch_on):
         pc.superseded_claims(dict(payload, tool="other"), {canonical: ("1" * 64, [])})
         == []
     )
+
+
+def test_readers_need_only_this_switch_and_the_receipt_switch(switch_on, monkeypatch):
+    """Readers first (the lane's rollout order): the guard can verify a pin
+    refresh before the writer, admission and whole-tree switches are on."""
+    tree = base_tree()
+    cascade = pc.derive_cascade(tree, PRIMARY, metadata_only())
+    binding = _binding(cascade)
+    monkeypatch.setattr(admission, "REVIEWED_REPLACEMENT_ENABLED", False)
+    monkeypatch.setattr(universe, "UNIVERSE_VALIDATION_ENABLED", False)
+    assert pc.readers_enabled() is True and pc.enabled() is False
+    assert (
+        pc.pin_refresh_issues(
+            _payload(binding),
+            manifest_label="m",
+            manifest_path=receipt.owner_layout_paths(PINNER)[0],
+            read_head=lambda path: (
+                {PINNER: cascade.pinner(PINNER).after}.get(path),
+                [],
+            ),
+            read_recorded_base=lambda commit, path: (tree[PINNER], []),
+        )
+        == []
+    )
+    with pytest.raises(pc.PinCascadeError, match="switched off"):
+        pc.derive_cascade(tree, PRIMARY, metadata_only())
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", False)
+    assert pc.readers_enabled() is False
+    with pytest.raises(pc.PinCascadeError, match="switched off"):
+        pc.superseded_claims({}, {})
+
+
+def test_switched_off_a_pin_refresh_manifest_gets_todays_refusals(
+    switch_on, monkeypatch
+):
+    """With the readers off, the tool is unknown, exactly as on main."""
+    import axiom_encode.cli as cli
+
+    tree = base_tree()
+    cascade = pc.derive_cascade(tree, PRIMARY, metadata_only())
+    payload = dict(
+        _payload(_binding(cascade)), schema_version="axiom-encode/applied-rulespec/v5"
+    )
+    monkeypatch.setattr(pc, "PIN_CASCADE_ENABLED", False)
+    assert cli._applied_manifest_exact_schema_issues(payload, manifest_label="m") == []
+    execution = cli._applied_manifest_tool_execution_issues(
+        payload, manifest_label="m", expected_encoder_identity={}
+    )
+    assert execution[0] == "m has no allowlisted tool/backend contract"
+    assert not any("pin refresh" in issue for issue in execution)
+    assert cli._applied_manifest_counts_as_generated(payload) is False

@@ -29002,7 +29002,7 @@ def _guard_reviewed_replacement_issues(
         if (
             isinstance(payload, dict)
             and _pin_cascade.PIN_REFRESH_FIELD in payload
-            and _pin_cascade.enabled()
+            and _pin_cascade.readers_enabled()
         ):
             issues.extend(
                 _guard_pin_refresh_issues(
@@ -30198,7 +30198,7 @@ def _guard_changed_manifest_coverage_issues(
             ):
                 replacement_claimants[base_path].append(manifest_path)
                 claimants.append(manifest_path)
-        if _pin_cascade.enabled():
+        if _pin_cascade.readers_enabled():
             # A pin refresh supersedes its pinner's recorded owners the same
             # way, and is fully verified below before it authenticates them.
             for base_path in _pin_cascade.superseded_claims(payload, replacement_bases):
@@ -32767,7 +32767,7 @@ def _applied_manifest_counts_as_generated(payload: dict, *, depth: int = 0) -> b
             return isinstance(prior, dict) and _applied_manifest_counts_as_generated(
                 prior, depth=depth + 1
             )
-    if tool == APPLIED_ENCODING_PIN_REFRESH_TOOL and _pin_cascade.enabled():
+    if tool == APPLIED_ENCODING_PIN_REFRESH_TOOL and _pin_cascade.readers_enabled():
         # The owner of a pinner after a reviewed replacement: the lane's
         # design basis (2026-12-01) makes the base bytes the authority and a
         # prior owner of any class evidence only, as for the primary.
@@ -32890,7 +32890,7 @@ def _applied_manifest_source_attestation_issues(
         RETIRED_SOURCE_METADATA_TOOL,
     }:
         return []
-    if tool == APPLIED_ENCODING_PIN_REFRESH_TOOL and _pin_cascade.enabled():
+    if tool == APPLIED_ENCODING_PIN_REFRESH_TOOL and _pin_cascade.readers_enabled():
         # Derived bytes: the replay binding is the provenance.
         return []
     backend = _normalized_manifest_backend(payload)
@@ -33767,7 +33767,7 @@ def _applied_manifest_tool_execution_issues(
         return issues
     if backend is None:
         applied_files = payload.get("applied_files")
-        if tool == APPLIED_ENCODING_PIN_REFRESH_TOOL and _pin_cascade.enabled():
+        if tool == APPLIED_ENCODING_PIN_REFRESH_TOOL and _pin_cascade.readers_enabled():
             if (
                 not isinstance(applied_files, list)
                 or not applied_files
@@ -34087,7 +34087,7 @@ def _applied_manifest_exact_schema_issues(
         backend is None
         and tool == APPLIED_ENCODING_PIN_REFRESH_TOOL
         and not v6
-        and _pin_cascade.enabled()
+        and _pin_cascade.readers_enabled()
     ):
         expected_fields = _PIN_REFRESH_MANIFEST_FIELDS
         expected_item_fields = _MODEL_APPLIED_FILE_FIELDS
@@ -37842,7 +37842,7 @@ def _load_verified_applied_encoding_manifest_payload(
                     check=_replacement_receipt.CHECK_RECEIPT_SHAPE,
                 )
             )
-    if tool == APPLIED_ENCODING_PIN_REFRESH_TOOL and _pin_cascade.enabled():
+    if tool == APPLIED_ENCODING_PIN_REFRESH_TOOL and _pin_cascade.readers_enabled():
         issues.extend(
             _pin_refresh_manifest_issues(
                 repo_path,

@@ -966,7 +966,7 @@ def test_every_cli_pin_cascade_use_is_behind_its_switch():
         return any(
             isinstance(sub, ast.Call)
             and isinstance(sub.func, ast.Attribute)
-            and sub.func.attr == "enabled"
+            and sub.func.attr in {"enabled", "readers_enabled"}
             and isinstance(sub.func.value, ast.Name)
             and sub.func.value.id == "_pin_cascade"
             for sub in ast.walk(node)
@@ -985,7 +985,7 @@ def test_every_cli_pin_cascade_use_is_behind_its_switch():
             isinstance(node, ast.Attribute)
             and isinstance(node.value, ast.Name)
             and node.value.id == "_pin_cascade"
-            and node.attr != "enabled"
+            and node.attr not in {"enabled", "readers_enabled"}
         )
         calls_helper = (
             isinstance(node, ast.Call)

@@ -579,9 +579,11 @@ composition files (#1723), and the generalist review (not run yet).
 ### 10.1 Pin cascade (switched off)
 
 `src/axiom_encode/reviewed_replacement_pin_cascade.py` holds
-`PIN_CASCADE_ENABLED = False`. It has effect only while the three lane
-switches are also on. Switched off, rule 7 above holds unchanged: the
-whole-tree validation refuses a primary that any module pins.
+`PIN_CASCADE_ENABLED = False`. The readers (the guard and the manifest
+readers of a pin refresh) need it and the receipt switch; the admission, the
+writer and whole-tree validation need it and all three lane switches.
+Switched off, rule 7 above holds unchanged: the whole-tree validation
+refuses a primary that any module pins.
 
 **What a pin is.** A proof atom `import: {target: <module>#<name>, hash:
 sha256:<file>}` certifies that the pinner's proof was checked against exact

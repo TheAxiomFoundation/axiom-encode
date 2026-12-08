@@ -1,11 +1,12 @@
 """The proof-pin cascade of a reviewed same-path replacement.
 
 INACTIVE. ``PIN_CASCADE_ENABLED`` is ``False``. While it is not exactly
-``True``, or while any of the three switches of the replacement lane
-(``REVIEWED_REPLACEMENT_ENABLED``, ``REVIEWED_REPLACEMENT_RECEIPT_ENABLED``,
-``UNIVERSE_VALIDATION_ENABLED``) is not exactly ``True``, every public entry
-point below refuses, and the lane keeps its blanket refusal of a primary that
-another module pins (``reviewed_replacement_universe.proof_import_pins``).
+``True`` every public entry point below refuses, and the lane keeps its
+blanket refusal of a primary that another module pins
+(``reviewed_replacement_universe.proof_import_pins``). The readers of an
+installed pin refresh also need ``REVIEWED_REPLACEMENT_RECEIPT_ENABLED``
+(``readers_enabled``); the derivation, admission and whole-tree entry points
+need all three switches of the replacement lane as well (``enabled``).
 
 The problem. A proof atom ``import: {target: <module>#<name>, hash: sha256:<h>}``
 pins the exact bytes of the module that the pinner imports a value or a name
@@ -198,6 +199,27 @@ def enabled() -> bool:
         and receipt.enabled()
         and universe.enabled()
     )
+
+
+def readers_enabled() -> bool:
+    """The readers' gate: this switch and the receipt switch, exactly on.
+
+    The guard and the manifest readers verify an installed pin refresh with
+    only these two, as the receipt readers need only the receipt switch; the
+    writer, the admission and whole-tree validation need all four
+    (``enabled``). So the readers can be switched on, and the guard pin
+    moved, before any pin refresh is signed (the lane's rollout order).
+    """
+    if not switch_on():
+        return False
+    from . import reviewed_replacement_receipt as receipt
+
+    return receipt.enabled()
+
+
+def _require_readers() -> None:
+    if not readers_enabled():
+        raise PinCascadeError([ValidationIssue(SWITCHED_OFF, check=CHECK_PIN_CASCADE)])
 
 
 def _require_enabled() -> None:
@@ -1981,7 +2003,7 @@ def pin_refresh_issues(
     transaction's coherence with its receipt is an installation check
     (``pin_refresh_receipt_issues``).
     """
-    _require_enabled()
+    _require_readers()
     from .reviewed_replacement_receipt import owner_layout_paths
 
     binding = payload.get(PIN_REFRESH_FIELD)
@@ -2083,7 +2105,7 @@ def pin_refresh_receipt_issues(
     ``pin_cascade`` lists this pinner with the same level, digests and
     rewrites.
     """
-    _require_enabled()
+    _require_readers()
     pinner = binding["pinner_path"]
     issues: list[str] = []
     receipt = read_receipt_binding(binding["replacement_receipt_path"])
@@ -2127,7 +2149,7 @@ def pin_refresh_base_issues(
     binding: Mapping, *, manifest_label: str, read_base: ReadBytes
 ) -> list[str]:
     """At installation: the pinner's owner census at the base is the bound one."""
-    _require_enabled()
+    _require_readers()
     from .reviewed_replacement_receipt import owner_layout_paths
 
     recorded = {
@@ -2159,7 +2181,7 @@ def pin_refresh_persistent_issues(
     binding: Mapping, *, manifest_label: str, manifest_path: str, read_head: ReadBytes
 ) -> list[str]:
     """No owner layout other than the pin refresh's names the pinner."""
-    _require_enabled()
+    _require_readers()
     from .reviewed_replacement_receipt import covers_pair, owner_layout_paths
 
     pinner = binding["pinner_path"]
@@ -2210,7 +2232,7 @@ def superseded_claims(
     payload: Mapping[str, object], replacement_bases: Mapping[str, tuple]
 ) -> list[str]:
     """Base owners of a pinner that this pin-refresh manifest supersedes."""
-    _require_enabled()
+    _require_readers()
     if payload.get("tool") != PIN_REFRESH_TOOL:
         return []
     binding = payload.get(PIN_REFRESH_FIELD)

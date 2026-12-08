@@ -423,7 +423,9 @@ def _pin_cascade_admitted(binding: object) -> bool:
     from . import reviewed_replacement_pin_cascade as pin_cascade
 
     return (
-        isinstance(binding, dict) and "pin_cascade" in binding and pin_cascade.enabled()
+        isinstance(binding, dict)
+        and "pin_cascade" in binding
+        and pin_cascade.readers_enabled()
     )
 
 
