@@ -10976,6 +10976,12 @@ CHECK_DEFERRAL_NON_SOURCE_ROOT = declare_check(
     gate="ci",
     site=_SITE_DEFERRED_COVERAGE,
 )
+_MANUAL_UNIT_DEFERRAL_ADVICE = (
+    "Encode the output from the facts and values that this source states, "
+    "with the result of any provision it refers to as a local input, and "
+    "remove the deferral. A more exact `reason` does not help: no deferral "
+    "is credited in a manual or form unit."
+)
 CHECK_DEFERRAL_MANUAL_UNIT_UNCREDITED = declare_check(
     "complete-source-unit:deferral/manual-unit-uncredited",
     title="Deferral in a manual or form unit gets no coverage credit",
@@ -11389,10 +11395,8 @@ def _deferred_coverage(
                     "[complete-source-unit:deferral] "
                     f"`module.deferred_outputs[{index}]` defers "
                     f"(`{rendered_path}`) of a manual or form unit. A deferral "
-                    "gets no coverage credit in a manual or form unit: encode "
-                    "the output from the facts and values that this source "
-                    "states, with the cited dependency's result as a local "
-                    "input, and remove the deferral.",
+                    "gets no coverage credit in a manual or form unit. "
+                    f"{_MANUAL_UNIT_DEFERRAL_ADVICE}",
                     check=CHECK_DEFERRAL_MANUAL_UNIT_UNCREDITED,
                     subject=IssueSubject(
                         citation=corpus_citation_path,
@@ -11409,14 +11413,21 @@ def _deferred_coverage(
             branch_label = path[0] if path else "source unit"
             rendered_path = "/".join(path) or "<source-unit>"
             unread_branch_note = _unread_deferral_branch_note(path, branches)
-            retry_shape = _imprecise_deferral_retry_shape(
-                corpus_citation_path=corpus_citation_path,
-                path=display_path or path,
-                reason=reason,
-                # A citation "required in `reason`" would mislead for a branch
-                # the reader did not find.
-                branch_is_read=not unread_branch_note,
-            )
+            if output_anchor == uncredited_anchor:
+                # No reason earns credit at this target, so the required
+                # reason shape would send the retry to
+                # `CHECK_DEFERRAL_MANUAL_UNIT_UNCREDITED`.
+                retry_shape = _MANUAL_UNIT_DEFERRAL_ADVICE
+                unread_branch_note = ""
+            else:
+                retry_shape = _imprecise_deferral_retry_shape(
+                    corpus_citation_path=corpus_citation_path,
+                    path=display_path or path,
+                    reason=reason,
+                    # A citation "required in `reason`" would mislead for a
+                    # branch the reader did not find.
+                    branch_is_read=not unread_branch_note,
+                )
             issues.append(
                 ValidationIssue(
                     "[complete-source-unit:deferral] "

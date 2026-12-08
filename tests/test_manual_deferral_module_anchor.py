@@ -121,6 +121,55 @@ def test_an_empty_or_imprecise_reason_is_refused_at_the_module_target(reason):
     assert issues[0].subject.field == "module.deferred_outputs[0].reason"
 
 
+def test_the_imprecise_finding_of_a_manual_unit_tells_the_model_to_encode():
+    """The retry text must not show a reason shape that earns no credit."""
+
+    (issue,) = _coverage("x")[1]
+    assert issue.check == sc.CHECK_DEFERRAL_REASON_IMPRECISE.id
+    assert issue.startswith(
+        "[complete-source-unit:deferral] `module.deferred_outputs[0]` identifies "
+        "source branch (source unit) (`<source-unit>`) but its deferral does not "
+        "name an exact missing dependency, input, or runtime capability.\n"
+    )
+    assert sc._MANUAL_UNIT_DEFERRAL_ADVICE in issue
+    assert "remove the deferral" in issue
+    assert "Required shape" not in issue
+    assert "Cannot be computed until" not in issue
+    assert "U.S.C." not in issue
+    # The precise case gives the same direction.
+    (uncredited,) = _coverage(USC_REASON, source=USC_SOURCE)[1]
+    assert sc._MANUAL_UNIT_DEFERRAL_ADVICE in uncredited
+
+    # The `manuals/` root keeps the general retry text.
+    (at_manuals,) = _coverage(
+        "x", output="us:manuals/ssa/poms/si/01320.430/block-19#screen_entry"
+    )[1]
+    assert "Required shape" in at_manuals
+
+
+def test_the_imprecise_finding_of_a_statute_unit_is_unchanged():
+    citation = "us/statute/26/24/c"
+    source = "(1) The term qualifying child has the meaning given in section 152(c)."
+    (issue,) = _coverage(
+        "x",
+        output="us:statutes/26/24/c/1#ctc_qualifying_child",
+        source=source,
+        citation=citation,
+    )[1]
+    assert issue.check == sc.CHECK_DEFERRAL_REASON_IMPRECISE.id
+    expected = (
+        "[complete-source-unit:deferral] `module.deferred_outputs[0]` identifies "
+        "source branch (1) (`1`) but its deferral does not name an exact missing "
+        "dependency, input, or runtime capability.\n"
+        + sc._imprecise_deferral_retry_shape(
+            corpus_citation_path=citation, path=("1",), reason="x"
+        )
+    )
+    assert issue == expected
+    assert "Required shape" in issue
+    assert sc._MANUAL_UNIT_DEFERRAL_ADVICE not in issue
+
+
 def test_an_imprecise_reason_gets_the_same_finding_at_both_roots():
     manuals_root = "us:manuals/ssa/poms/si/01320.430/block-19#screen_entry"
     at_target = _coverage("x")
