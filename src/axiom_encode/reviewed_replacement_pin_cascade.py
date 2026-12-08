@@ -1,0 +1,2040 @@
+"""The proof-pin cascade of a reviewed same-path replacement.
+
+INACTIVE. ``PIN_CASCADE_ENABLED`` is ``False``. While it is not exactly
+``True``, or while any of the three switches of the replacement lane
+(``REVIEWED_REPLACEMENT_ENABLED``, ``REVIEWED_REPLACEMENT_RECEIPT_ENABLED``,
+``UNIVERSE_VALIDATION_ENABLED``) is not exactly ``True``, every public entry
+point below refuses, and the lane keeps its blanket refusal of a primary that
+another module pins (``reviewed_replacement_universe.proof_import_pins``).
+
+The problem. A proof atom ``import: {target: <module>#<name>, hash: sha256:<h>}``
+pins the exact bytes of the module that the pinner imports a value or a name
+from. Replacing that module makes the pin stale: the engines ignore proof
+metadata, but the CI ``validate`` stage reports ``Proof import hash mismatch``
+for the pinner forever. A replacement that changes no value the pinner
+imports can refresh the pin in the same signed transaction.
+
+This module is pure. It derives the cascade from the base bytes and the new
+primary bytes only; no caller supplies it. It holds:
+
+- ``derive_cascade``: every module of the base tree that pins a changed file
+  (the primary, then transitively every pinner whose own bytes change), and
+  for each the exact new bytes, where only the ``hash:`` value of the proof
+  import atoms that target a changed file differs (proved by re-derivation
+  and a whole-file comparison). A pin whose declared hash is not the base
+  hash of its target is pre-existing stale: it is never touched, and it is
+  recorded.
+- ``semantic_issues``: the reason the pin exists. A pin is refreshed only
+  when every name the pinner imports from the changed file keeps its
+  meaning: the same kind, type, unit, indexing, interface and the same
+  definitions and dates for every effective period. Compared on the parsed
+  YAML, not on compiled artifacts (the old roots do not compile under the
+  validation engine).
+- ``candidate_issues`` and ``closure_issues``: a candidate tree carries
+  exactly the derived cascade, byte for byte, and no module of the
+  candidate tree holds a pin of a changed file that is neither fresh nor a
+  recorded pre-existing stale pin.
+- the shape and replay of the per-pinner pin-refresh binding that the signed
+  pin-refresh manifest carries, for the guard.
+
+See ``docs/reviewed-replacement-cross-jurisdiction.md``, section 10.1.
+"""
+
+from __future__ import annotations
+
+import datetime
+import hashlib
+import re
+from collections import defaultdict
+from dataclasses import dataclass, field
+from pathlib import PurePosixPath
+from typing import Callable, Final, Iterable, Mapping, Sequence
+
+from .checks import ValidationIssue, declare_check
+
+# --- The switch. OFF. ---------------------------------------------------------
+#
+# A constant on encoder main, read at call time: no environment variable, CLI
+# flag, dispatch input or repository setting turns it. Turning it on is a
+# reviewed change of this line, and it has effect only while the three
+# switches of the replacement lane are also exactly ``True``.
+PIN_CASCADE_ENABLED: Final[bool] = False
+SWITCHED_OFF: Final = "reviewed replacement pin cascade is switched off"
+
+CASCADE_SCHEMA: Final = "axiom-encode/reviewed-replacement-pin-cascade/v1"
+PIN_REFRESH_FIELD: Final = "reviewed_replacement_pin_refresh"
+PIN_REFRESH_SCHEMA: Final = "axiom-encode/reviewed-replacement-pin-refresh/v1"
+# The tool of the signed manifest that owns one refreshed pinner. Equal to
+# ``cli.APPLIED_ENCODING_PIN_REFRESH_TOOL`` (a test pins it).
+PIN_REFRESH_TOOL: Final = "axiom-encode promote-reviewed-candidate pin-refresh"
+LOCAL_HASH: Final = "sha256:local"
+
+# Positive allow-lists: the only parsed fields that may differ between the
+# old and the new bytes of a changed file without changing what a pinner
+# imports from it. Every other field, a field that no list here knows
+# included, is compared.
+DESCRIPTIVE_RULE_FIELDS: Final = frozenset({"metadata", "source"})
+DESCRIPTIVE_MODULE_FIELDS: Final = frozenset(
+    {"summary", "source_verification", "source_claims"}
+)
+# Rule fields that make up a name's interface (what an importer binds to).
+INTERFACE_RULE_FIELDS: Final = (
+    "kind",
+    "dtype",
+    "unit",
+    "indexed_by",
+    "entity",
+    "period",
+)
+# Version fields that date a definition.
+VERSION_DATE_FIELDS: Final = ("effective_from", "effective_to", "from", "to")
+
+FINDING_REMOVED: Final = "removed"
+FINDING_UNKNOWN: Final = "not-in-base"
+FINDING_INTERFACE: Final = "interface"
+FINDING_REDATED: Final = "re-dated"
+FINDING_VALUE: Final = "value"
+FINDING_DEFINITION: Final = "definition"
+FINDING_MODULE: Final = "module"
+FINDING_UNREADABLE: Final = "unreadable"
+FINDINGS: Final = frozenset(
+    {
+        FINDING_REMOVED,
+        FINDING_UNKNOWN,
+        FINDING_INTERFACE,
+        FINDING_REDATED,
+        FINDING_VALUE,
+        FINDING_DEFINITION,
+        FINDING_MODULE,
+        FINDING_UNREADABLE,
+    }
+)
+
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_PIN_HASH = re.compile(r"sha256:[0-9a-f]{64}")
+_SHA1 = re.compile(r"[0-9a-f]{40}")
+_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_REPOSITORY = re.compile(r"TheAxiomFoundation/rulespec-[a-z]{2}")
+_EVIDENCE = re.compile(r"[A-Za-z0-9._:/@+=; -]{1,1000}")
+
+_CHECK_WHY: Final = (
+    "A proof-import pin certifies that the pinner's proof was checked against "
+    "exact bytes of the module it imports from. A pin refreshed without that "
+    "module keeping the meaning of every imported name would make the pinner's "
+    "proof claim false while CI reports it as current."
+)
+_CHECK_FIX: Final = (
+    "Do not edit pins by hand. Put exactly the derived pin rewrites in the "
+    "candidate, keep every imported name's meaning, or give the pinner its own "
+    "reviewed unit; then admit and sign the replacement again on current main."
+)
+_CHECK_SITE: Final = "axiom_encode/reviewed_replacement_pin_cascade.py"
+CHECK_PIN_CASCADE = declare_check(
+    "manifest:reviewed-replacement/pin-cascade",
+    title="Reviewed replacement pin cascade is not the derived, complete cascade",
+    requires=(
+        "Every module that pins a changed file is in the cascade or holds only "
+        "a recorded pre-existing stale pin, and each refreshed pinner differs "
+        "from its base bytes only in the hash values that the cascade derives."
+    ),
+    why=_CHECK_WHY,
+    fix=_CHECK_FIX,
+    cause="encoder_output",
+    gate="manifest",
+    site=f"{_CHECK_SITE}:derive_cascade",
+)
+CHECK_PIN_SEMANTICS = declare_check(
+    "manifest:reviewed-replacement/pin-semantics",
+    title="A pinned name changes meaning in a reviewed replacement",
+    requires=(
+        "Every name a pinner imports from a changed file exists on both sides "
+        "with the same kind, type, unit, indexing, definitions and dates."
+    ),
+    why=_CHECK_WHY,
+    fix=_CHECK_FIX,
+    cause="encoder_output",
+    gate="manifest",
+    site=f"{_CHECK_SITE}:semantic_issues",
+)
+CHECK_PIN_REFRESH = declare_check(
+    "manifest:reviewed-replacement/pin-refresh",
+    title="A pin-refresh manifest does not replay to its pinner's bytes",
+    requires=(
+        "The pin-refresh binding is exact, its base pinner bytes plus its "
+        "recorded rewrites give the signed bytes, and the replacement receipt "
+        "of the same transaction lists the pinner with the same digests."
+    ),
+    why=_CHECK_WHY,
+    fix=_CHECK_FIX,
+    cause="encoder_output",
+    gate="manifest",
+    site=f"{_CHECK_SITE}:pin_refresh_issues",
+)
+
+
+class PinCascadeError(ValueError):
+    """The cascade cannot be derived or admitted. Carries typed issues."""
+
+    def __init__(self, issues: Sequence[str]):
+        self.issues = list(issues)
+        super().__init__("; ".join(str(issue) for issue in self.issues))
+
+
+def switch_on() -> bool:
+    """True only when this module's own switch is exactly ``True``."""
+    return PIN_CASCADE_ENABLED is True
+
+
+def enabled() -> bool:
+    """True only when this switch and the three lane switches are exactly on."""
+    if not switch_on():
+        return False
+    from . import reviewed_replacement_admission as admission
+    from . import reviewed_replacement_receipt as receipt
+    from . import reviewed_replacement_universe as universe
+
+    return (
+        admission.REVIEWED_REPLACEMENT_ENABLED is True
+        and receipt.enabled()
+        and universe.enabled()
+    )
+
+
+def _require_enabled() -> None:
+    if not enabled():
+        raise PinCascadeError([ValidationIssue(SWITCHED_OFF, check=CHECK_PIN_CASCADE)])
+
+
+def _issue(message: str, *, module: str | None = None, rule: str | None = None):
+    from .checks import IssueSubject
+
+    return ValidationIssue(
+        message,
+        check=CHECK_PIN_CASCADE,
+        subject=IssueSubject(module=module, rule=rule),
+    )
+
+
+def _semantic_issue(message: str, *, module: str, rule: str | None, finding: str):
+    from .checks import IssueSubject
+
+    return ValidationIssue(
+        message,
+        check=CHECK_PIN_SEMANTICS,
+        subject=IssueSubject(module=module, rule=rule),
+        found=finding,
+    )
+
+
+def _sha256(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def pin_hash(raw: bytes) -> str:
+    """The proof-import hash of a file's exact bytes."""
+    return "sha256:" + _sha256(raw)
+
+
+# --- Paths and targets --------------------------------------------------------
+
+
+def _is_jurisdiction(name: str) -> bool:
+    from .reviewed_replacement_receipt import is_jurisdiction
+
+    return is_jurisdiction(name)
+
+
+def is_module_path(path: str) -> bool:
+    """A module unit as whole-tree validation enumerates it.
+
+    A ``*.yaml`` that is not a ``*.test.yaml``, under a top-level directory
+    that the encoder recognizes as a jurisdiction, at any depth.
+    """
+    parts = path.split("/")
+    return (
+        len(parts) > 1
+        and _is_jurisdiction(parts[0])
+        and path.endswith(".yaml")
+        and not path.endswith(".test.yaml")
+    )
+
+
+def target_of(path: str) -> str:
+    """``us/statutes/7/2017/a.yaml`` -> ``us:statutes/7/2017/a``."""
+    jurisdiction, _, rest = path.partition("/")
+    return f"{jurisdiction}:{rest.removesuffix('.yaml')}"
+
+
+def companion_of(path: str) -> str:
+    return path.removesuffix(".yaml") + ".test.yaml"
+
+
+def pin_target_path(target: object) -> tuple[str | None, str | None]:
+    """(module path, fragment) of a proof-import target, as CI resolves it.
+
+    The CI ``validate`` stage (``find_proof_import_hash_consistency_issues``)
+    parses a target with ``_parse_rulespec_target``; the monorepo path is the
+    prefix directory joined with the parsed relative path, as
+    ``proof_hash_migration`` resolves it. ``(None, None)`` when it does not
+    parse.
+    """
+    from .harness.validator_pipeline import _parse_rulespec_target
+
+    if not isinstance(target, str):
+        return None, None
+    reference = _parse_rulespec_target(target)
+    if reference is None:
+        return None, None
+    path = (
+        PurePosixPath(reference.prefix) / reference.relative_path.as_posix()
+    ).as_posix()
+    return path, reference.symbol
+
+
+def _names_target(target: object, path: str) -> bool:
+    """Whether a decoded ``import.target`` names the module at ``path``.
+
+    Two readings, either suffices: the lane's own rule
+    (``proof_import_pins``: the raw text starts with ``<target>#``) and the
+    CI reading (``pin_target_path``). So a target that only one of them
+    resolves still counts.
+    """
+    if not isinstance(target, str):
+        return False
+    if target.startswith(target_of(path) + "#"):
+        return True
+    return pin_target_path(target)[0] == path
+
+
+# --- Reading -----------------------------------------------------------------
+
+
+def load_module(raw: bytes, path: str) -> object:
+    """Parse one module as the lane does: PyYAML safe loading, no duplicate key.
+
+    serde_yaml (both engines) refuses a duplicated mapping key where PyYAML
+    keeps the last one, so a duplicate refuses here too.
+    """
+    from .reviewed_replacement_universe import _load_yaml_with_duplicates
+
+    try:
+        data, duplicates = _load_yaml_with_duplicates(raw.decode("utf-8"))
+    except Exception as exc:  # yaml.YAMLError, UnicodeError, RecursionError
+        raise PinCascadeError(
+            [_issue(f"{path} cannot be read for proof-import pins: {exc}", module=path)]
+        ) from exc
+    if duplicates:
+        raise PinCascadeError(
+            [
+                _issue(
+                    f"{path} repeats the mapping key {duplicates[0][1]!r}; "
+                    "the engines refuse a duplicate key",
+                    module=path,
+                )
+            ]
+        )
+    return data
+
+
+def _import_targets(node: object) -> Iterable[object]:
+    """Every ``import.target`` value at any nesting depth of a decoded module.
+
+    The lane's rule (``proof_import_pins``): a mapping with an ``import``
+    mapping that has a ``target``. No structure decides which places count.
+    """
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, dict):
+            imported = current.get("import")
+            if isinstance(imported, dict) and "target" in imported:
+                yield imported.get("target")
+            stack.extend(current.values())
+        elif isinstance(current, list):
+            stack.extend(current)
+
+
+@dataclass(frozen=True)
+class _Pin:
+    """One proof-import atom found by the exact scanner, with its hash span."""
+
+    importer: str
+    target: str
+    target_path: str
+    fragment: str | None
+    declared: str
+    line: int
+    start: int
+    end: int
+    style: str | None
+
+
+def _exact_pins(raw: bytes, path: str) -> list[_Pin]:
+    """The proof-import atoms of ``rules[].metadata.proof.atoms`` with spans.
+
+    ``proof_hash_migration._proof_import_scalar_nodes`` is the scanner every
+    existing cascade uses: it refuses aliases, anchors and merge keys around
+    a non-local pin, so each hash has exactly one span in the file.
+    """
+    from .proof_hash_migration import _proof_import_scalar_nodes
+
+    try:
+        nodes = _proof_import_scalar_nodes(raw.decode("utf-8"))
+    except (ValueError, UnicodeError, RecursionError) as exc:
+        raise PinCascadeError(
+            [_issue(f"cannot scan proof imports in {path}: {exc}", module=path)]
+        ) from exc
+    except Exception as exc:  # yaml.YAMLError
+        raise PinCascadeError(
+            [_issue(f"cannot scan proof imports in {path}: {exc}", module=path)]
+        ) from exc
+    pins = []
+    for target_node, hash_node in nodes:
+        target = target_node.value.strip()
+        target_path, fragment = pin_target_path(target)
+        if target_path is None:
+            continue
+        pins.append(
+            _Pin(
+                importer=path,
+                target=target,
+                target_path=target_path,
+                fragment=fragment,
+                declared=hash_node.value.strip(),
+                line=hash_node.start_mark.line + 1,
+                start=hash_node.start_mark.index,
+                end=hash_node.end_mark.index,
+                style=hash_node.style,
+            )
+        )
+    return pins
+
+
+class _Tree:
+    """Lazy, cached reads of one tree's module bytes."""
+
+    def __init__(self, files: Mapping[str, bytes]):
+        self.files = {path: raw for path, raw in files.items() if is_module_path(path)}
+        self._decoded: dict[str, object] = {}
+        self._exact: dict[str, list[_Pin]] = {}
+
+    def decoded(self, path: str) -> object:
+        if path not in self._decoded:
+            self._decoded[path] = load_module(self.files[path], path)
+        return self._decoded[path]
+
+    def exact(self, path: str) -> list[_Pin]:
+        if path not in self._exact:
+            self._exact[path] = _exact_pins(self.files[path], path)
+        return self._exact[path]
+
+    def may_name(self, path: str, target: str) -> bool:
+        """A cheap, sound pre-filter: only literal text or an escape can name it.
+
+        A decoded string can hold the target only if the raw bytes hold it
+        literally, or through a YAML escape (a backslash). A folded line
+        break turns into a space, which no target contains.
+        """
+        raw = self.files[path]
+        return target_of(target).encode("utf-8") in raw or b"\\" in raw
+
+    def pinners_of(self, target: str) -> dict[str, list[object]]:
+        """{module: [decoded targets naming ``target``]} by the lane's rule."""
+        found: dict[str, list[object]] = {}
+        for path in sorted(self.files):
+            if path == target or not self.may_name(path, target):
+                continue
+            named = [
+                item
+                for item in _import_targets(self.decoded(path))
+                if _names_target(item, target)
+            ]
+            if named:
+                found[path] = named
+        return found
+
+
+# --- Derivation ---------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Rewrite:
+    """One refreshed pin: its line, its target and the old and new hash."""
+
+    line: int
+    target: str
+    target_path: str
+    old_hash: str
+    new_hash: str
+
+    def record(self) -> dict:
+        return {
+            "line": self.line,
+            "new_hash": self.new_hash,
+            "old_hash": self.old_hash,
+            "target": self.target,
+            "target_path": self.target_path,
+        }
+
+
+@dataclass(frozen=True)
+class StalePin:
+    """A pin of a changed file that was already stale on the base. Untouched."""
+
+    importer_path: str
+    target: str
+    target_path: str
+    line: int
+    declared_hash: str
+    base_target_hash: str
+
+    def record(self) -> dict:
+        return {
+            "base_target_hash": self.base_target_hash,
+            "declared_hash": self.declared_hash,
+            "importer_path": self.importer_path,
+            "line": self.line,
+            "target": self.target,
+            "target_path": self.target_path,
+        }
+
+
+@dataclass(frozen=True)
+class Pinner:
+    """One module whose bytes the cascade changes: only its pin hashes."""
+
+    path: str
+    level: int
+    before_sha256: str
+    after_sha256: str
+    after: bytes = field(repr=False)
+    rewrites: tuple[Rewrite, ...]
+
+    def record(self) -> dict:
+        return {
+            "after_sha256": self.after_sha256,
+            "before_sha256": self.before_sha256,
+            "level": self.level,
+            "path": self.path,
+            "rewrites": [item.record() for item in self.rewrites],
+        }
+
+
+@dataclass(frozen=True)
+class Guarded:
+    """What the semantic guard compared for one (importer, changed file)."""
+
+    importer_path: str
+    target_path: str
+    whole_module: bool
+    names: tuple[str, ...]
+
+    def record(self) -> dict:
+        return {
+            "importer_path": self.importer_path,
+            "names": list(self.names),
+            "target_path": self.target_path,
+            "whole_module": self.whole_module,
+        }
+
+
+@dataclass(frozen=True)
+class Cascade:
+    """The derived cascade of one replacement."""
+
+    primary: str
+    old_primary_sha256: str
+    new_primary_sha256: str
+    pinners: tuple[Pinner, ...]
+    stale: tuple[StalePin, ...]
+    # Every (importer, changed file) pair, eligible or stale: what the
+    # semantic guard must compare.
+    importers: tuple[tuple[str, str], ...]
+
+    @property
+    def changed(self) -> dict[str, str]:
+        """{changed path: new sha256}: the primary and every pinner."""
+        result = {self.primary: self.new_primary_sha256}
+        result.update({item.path: item.after_sha256 for item in self.pinners})
+        return result
+
+    def pinner(self, path: str) -> Pinner | None:
+        return next((item for item in self.pinners if item.path == path), None)
+
+    def pinner_records(self) -> list[dict]:
+        return [item.record() for item in self.pinners]
+
+    def stale_records(self) -> list[dict]:
+        return [item.record() for item in self.stale]
+
+
+def derive_cascade(
+    base_files: Mapping[str, bytes], primary: str, new_primary: bytes
+) -> Cascade:
+    """The complete pin cascade of replacing ``primary`` with ``new_primary``.
+
+    ``base_files`` maps every module path of the base tree to its exact
+    bytes (other paths are ignored). Derived from these bytes alone:
+
+    1. Breadth first from the primary: every module that pins a changed file
+       by target, at any nesting depth (the lane's rule). Each such pin must
+       be a ``rules[].metadata.proof.atoms`` import atom that the exact
+       scanner finds, or the cascade refuses: a pin elsewhere cannot be
+       rewritten byte-exactly.
+    2. A pin whose declared hash is the base hash of its target is refreshed.
+       Any other pin of a changed file is pre-existing stale: never touched,
+       recorded. A module with at least one refreshed pin changes, so the
+       modules that pin it are visited next (depth 2 and more).
+    3. The new hashes are the fixed point of
+       ``proof_hash_migration._resolve_base_bound_cascade``; a cycle refuses.
+    4. Each pinner's new bytes are rebuilt independently from its base bytes
+       by splicing only the hash spans; any other difference refuses.
+    5. The new primary must not pin a file of its own cascade: that pin
+       would go stale with no file left to refresh it.
+    """
+    _require_enabled()
+    from .proof_hash_migration import (
+        _ProofImportScan,
+        _render_scalar,
+        _resolve_base_bound_cascade,
+    )
+
+    if not is_module_path(primary) or primary not in base_files:
+        raise PinCascadeError(
+            [_issue(f"{primary} is not a module of the base tree", module=primary)]
+        )
+    tree = _Tree(base_files)
+    if new_primary == tree.files[primary]:
+        raise PinCascadeError(
+            [_issue("a replacement must change the primary bytes", module=primary)]
+        )
+    level = {primary: 0}
+    queue = [primary]
+    eligible: list[_Pin] = []
+    stale: list[StalePin] = []
+    importers: set[tuple[str, str]] = set()
+    issues: list[str] = []
+    index = 0
+    while index < len(queue):
+        changed = queue[index]
+        index += 1
+        base_hash = pin_hash(tree.files[changed])
+        for importer, named in sorted(tree.pinners_of(changed).items()):
+            if importer == primary:
+                # The replaced bytes are not the installed bytes; the new
+                # primary is checked below.
+                continue
+            importers.add((importer, changed))
+            exact = [pin for pin in tree.exact(importer) if pin.target_path == changed]
+            if len(exact) != len(named):
+                issues.append(
+                    _issue(
+                        f"{importer} pins {changed} in {len(named)} place(s), "
+                        f"{len(exact)} of them in rules[].metadata.proof.atoms; a "
+                        "pin anywhere else cannot be refreshed byte-exactly",
+                        module=importer,
+                    )
+                )
+                continue
+            fresh = [pin for pin in exact if pin.declared == base_hash]
+            for pin in exact:
+                if pin.declared != base_hash:
+                    stale.append(
+                        StalePin(
+                            importer_path=importer,
+                            target=pin.target,
+                            target_path=changed,
+                            line=pin.line,
+                            declared_hash=pin.declared,
+                            base_target_hash=base_hash,
+                        )
+                    )
+            eligible.extend(fresh)
+            if fresh and importer not in level:
+                level[importer] = level[changed] + 1
+                queue.append(importer)
+    if issues:
+        raise PinCascadeError(issues)
+    changed_paths = set(level)
+    # The new primary may not pin a file of its own cascade.
+    new_decoded = load_module(new_primary, primary)
+    for item in _import_targets(new_decoded):
+        for other in sorted(changed_paths - {primary}):
+            if _names_target(item, other):
+                issues.append(
+                    _issue(
+                        f"the replacement {primary} pins {other}, which its own "
+                        "pin cascade changes; that pin would go stale",
+                        module=primary,
+                    )
+                )
+    if issues:
+        raise PinCascadeError(issues)
+
+    module_bytes = {primary: new_primary}
+    module_bytes.update({path: tree.files[path] for path in changed_paths - {primary}})
+    scans = [
+        _ProofImportScan(
+            importer_path=pin.importer,
+            target=pin.target,
+            target_path=pin.target_path,
+            line=pin.line,
+            declared_hash=pin.declared,
+            base_target_hash=pin.declared,
+            current_target_hash=pin_hash(module_bytes[pin.target_path]),
+            start_index=pin.start,
+            end_index=pin.end,
+            scalar_style=pin.style,
+        )
+        for pin in eligible
+    ]
+    try:
+        final = _resolve_base_bound_cascade(
+            module_bytes=dict(module_bytes),
+            candidates=scans,
+            current_target_bytes=dict(tree.files),
+        )
+    except ValueError as exc:
+        raise PinCascadeError(
+            [_issue(f"the pin cascade of {primary} has no fixed point: {exc}")]
+        ) from exc
+    if final[primary] != new_primary:
+        raise PinCascadeError(
+            [_issue("the pin cascade rewrote the replacement itself", module=primary)]
+        )
+
+    pinners = []
+    by_importer: dict[str, list[_Pin]] = defaultdict(list)
+    for pin in eligible:
+        by_importer[pin.importer].append(pin)
+    for path in sorted(changed_paths - {primary}):
+        before = tree.files[path]
+        text = before.decode("utf-8")
+        rewrites = []
+        for pin in sorted(by_importer[path], key=lambda item: item.start, reverse=True):
+            new_hash = pin_hash(final[pin.target_path])
+            if new_hash == pin.declared:
+                raise PinCascadeError(
+                    [_issue(f"{path} line {pin.line} keeps its hash", module=path)]
+                )
+            text = (
+                text[: pin.start]
+                + _render_scalar(new_hash, pin.style)
+                + text[pin.end :]
+            )
+            rewrites.append(
+                Rewrite(
+                    line=pin.line,
+                    target=pin.target,
+                    target_path=pin.target_path,
+                    old_hash=pin.declared,
+                    new_hash=new_hash,
+                )
+            )
+        after = text.encode("utf-8")
+        if after != final[path] or after == before:
+            raise PinCascadeError(
+                [
+                    _issue(
+                        f"the pin cascade changed {path} outside its proof hashes",
+                        module=path,
+                    )
+                ]
+            )
+        pinners.append(
+            Pinner(
+                path=path,
+                level=level[path],
+                before_sha256=_sha256(before),
+                after_sha256=_sha256(after),
+                after=after,
+                rewrites=tuple(sorted(rewrites, key=lambda item: item.line)),
+            )
+        )
+    return Cascade(
+        primary=primary,
+        old_primary_sha256=_sha256(tree.files[primary]),
+        new_primary_sha256=_sha256(new_primary),
+        pinners=tuple(pinners),
+        stale=tuple(
+            sorted(
+                set(stale),
+                key=lambda item: (item.importer_path, item.line, item.target_path),
+            )
+        ),
+        importers=tuple(sorted(importers)),
+    )
+
+
+# --- The semantic guard ------------------------------------------------------
+
+
+def _canonical(value: object) -> object:
+    """A tagged, hashable form in which only equal YAML values are equal.
+
+    Python compares ``True == 1 == 1.0`` and JSON folds an integer mapping
+    key into a string; neither may make two different values equal here.
+    A date and its ISO text are one value (a quoted and an unquoted date in
+    YAML load differently and mean the same date).
+    """
+    if isinstance(value, bool):
+        return ("bool", value)
+    if isinstance(value, int):
+        return ("int", value)
+    if isinstance(value, float):
+        return ("float", repr(value))
+    if isinstance(value, datetime.datetime):
+        return ("datetime", value.isoformat())
+    if isinstance(value, datetime.date):
+        return ("str", value.isoformat())
+    if isinstance(value, str):
+        return ("str", value)
+    if value is None:
+        return ("null",)
+    if isinstance(value, list):
+        return ("list", tuple(_canonical(item) for item in value))
+    if isinstance(value, dict):
+        return (
+            "map",
+            tuple(
+                sorted(
+                    (
+                        (_canonical(key), _canonical(item))
+                        for key, item in value.items()
+                    ),
+                    key=repr,
+                )
+            ),
+        )
+    return ("other", type(value).__name__, repr(value))
+
+
+def _rules_by_name(payload: object, path: str) -> dict[str, dict]:
+    if not isinstance(payload, dict):
+        raise PinCascadeError(
+            [_issue(f"{path} is not a RuleSpec mapping", module=path)]
+        )
+    rules = payload.get("rules")
+    if rules is None:
+        return {}
+    if not isinstance(rules, list):
+        raise PinCascadeError([_issue(f"{path} rules is not a list", module=path)])
+    named: dict[str, dict] = {}
+    for item in rules:
+        name = item.get("name") if isinstance(item, dict) else None
+        if not isinstance(name, str) or not name:
+            raise PinCascadeError(
+                [_issue(f"{path} has a rule without a name", module=path)]
+            )
+        if name in named:
+            raise PinCascadeError(
+                [
+                    _issue(
+                        f"{path} defines the rule {name} twice", module=path, rule=name
+                    )
+                ]
+            )
+        named[name] = item
+    return named
+
+
+def _semantic_part(rule: Mapping) -> dict:
+    return {
+        key: value for key, value in rule.items() if key not in DESCRIPTIVE_RULE_FIELDS
+    }
+
+
+def _strings(node: object) -> Iterable[str]:
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, str):
+            yield current
+        elif isinstance(current, dict):
+            stack.extend(current.keys())
+            stack.extend(current.values())
+        elif isinstance(current, list):
+            stack.extend(current)
+
+
+def _module_level(payload: Mapping) -> object:
+    """Everything outside ``rules`` that is not on the descriptive allow-list."""
+    rest = {
+        key: value for key, value in payload.items() if key not in {"rules", "module"}
+    }
+    module = payload.get("module")
+    if isinstance(module, dict):
+        rest["module"] = {
+            key: value
+            for key, value in module.items()
+            if key not in DESCRIPTIVE_MODULE_FIELDS
+        }
+    elif "module" in payload:
+        rest["module"] = module
+    return _canonical(rest)
+
+
+def _imports_whole_module(payload: object, target_path: str) -> bool:
+    """Whether a module's top-level ``imports`` bring in ``target_path`` whole.
+
+    The engines read a top-level import as the whole module (the program
+    engine cuts any ``#`` fragment off, ``engine_import_target``), so every
+    exported name is imported. Anything that is not a list of strings is read
+    as importing the whole module.
+    """
+    from .reviewed_replacement_universe import engine_import_target
+
+    if not isinstance(payload, dict) or "imports" not in payload:
+        return False
+    imports = payload.get("imports")
+    if not isinstance(imports, list) or not all(
+        isinstance(item, str) for item in imports
+    ):
+        return True
+    for item in imports:
+        prefix, relative = engine_import_target(item)
+        if f"{prefix}/{relative}" == target_path:
+            return True
+    return False
+
+
+def _redated(before: Mapping, after: Mapping) -> bool:
+    def dates(rule: Mapping) -> object:
+        versions = rule.get("versions")
+        if not isinstance(versions, list):
+            return _canonical(versions)
+        return tuple(
+            tuple(
+                _canonical(version.get(key)) if isinstance(version, dict) else None
+                for key in VERSION_DATE_FIELDS
+            )
+            for version in versions
+        )
+
+    return dates(before) != dates(after)
+
+
+def _rule_findings(before: Mapping, after: Mapping) -> list[str]:
+    """The finding kinds of one name whose semantic part differs."""
+    old, new = _semantic_part(before), _semantic_part(after)
+    findings = []
+    if any(
+        _canonical(old.get(key)) != _canonical(new.get(key))
+        for key in INTERFACE_RULE_FIELDS
+    ):
+        findings.append(FINDING_INTERFACE)
+    if _redated(old, new):
+        findings.append(FINDING_REDATED)
+    elif _canonical(old.get("versions")) != _canonical(new.get("versions")):
+        findings.append(FINDING_VALUE)
+    others = (set(old) | set(new)) - set(INTERFACE_RULE_FIELDS) - {"versions"}
+    if any(_canonical(old.get(key)) != _canonical(new.get(key)) for key in others):
+        findings.append(FINDING_DEFINITION)
+    return findings
+
+
+def imported_names(
+    importer_payload: object,
+    importer_named_targets: Iterable[object],
+    target_path: str,
+    target_rules: Mapping[str, Mapping],
+) -> tuple[bool, set[str]]:
+    """(whole module, names) that an importer takes from ``target_path``.
+
+    The fragments of its pins, every name of the module when a top-level
+    import brings the module in whole, then closed over the names those
+    rules read inside the module: a name is read when it appears as an
+    identifier in a non-descriptive field of a rule already in the set, so
+    a pinned derived rule brings in the table it computes from.
+    """
+    names: set[str] = set()
+    for target in importer_named_targets:
+        if isinstance(target, str):
+            fragment = target.strip().strip("'\"").partition("#")[2].strip()
+            if fragment:
+                names.add(fragment)
+    whole = _imports_whole_module(importer_payload, target_path)
+    if whole:
+        names |= set(target_rules)
+    pending = [name for name in names if name in target_rules]
+    while pending:
+        name = pending.pop()
+        for text in _strings(_semantic_part(target_rules[name])):
+            for word in _IDENTIFIER.findall(text):
+                if word in target_rules and word not in names:
+                    names.add(word)
+                    pending.append(word)
+    return whole, names
+
+
+def semantic_issues(
+    base_files: Mapping[str, bytes],
+    cascade: Cascade,
+    *,
+    new_primary: bytes,
+) -> tuple[list[str], list[Guarded]]:
+    """The semantic guard over every (importer, changed file) of a cascade.
+
+    For each importer that pins a changed file, fresh or stale: the names it
+    imports (``imported_names``) must keep their meaning between the base
+    bytes and the new bytes of the changed file. Allowed to differ are only
+    the fields on the descriptive allow-lists. Any other difference of an
+    imported name, its removal, or a change of the module-level definition
+    (imports, inputs, non-descriptive module fields) refuses with a typed
+    finding naming the importer and the name. Added names are allowed: no
+    importer could read them before.
+    """
+    _require_enabled()
+    tree = _Tree(base_files)
+    new_bytes = {cascade.primary: new_primary}
+    new_bytes.update({item.path: item.after for item in cascade.pinners})
+    issues: list[str] = []
+    guarded: list[Guarded] = []
+    for importer, target in cascade.importers:
+        if target not in new_bytes:
+            issues.append(_issue(f"{target} is not a changed file of the cascade"))
+            continue
+        old_payload = tree.decoded(target)
+        new_payload = load_module(new_bytes[target], target)
+        old_rules = _rules_by_name(old_payload, target)
+        new_rules = _rules_by_name(new_payload, target)
+        named = [
+            item
+            for item in _import_targets(tree.decoded(importer))
+            if _names_target(item, target)
+        ]
+        whole, names = imported_names(tree.decoded(importer), named, target, old_rules)
+        guarded.append(
+            Guarded(
+                importer_path=importer,
+                target_path=target,
+                whole_module=whole,
+                names=tuple(sorted(names)),
+            )
+        )
+        if names and _module_level(old_payload) != _module_level(new_payload):
+            issues.append(
+                _semantic_issue(
+                    f"{importer} imports from {target}, whose module-level "
+                    "definition (imports, inputs or a non-descriptive module "
+                    "field) changes",
+                    module=importer,
+                    rule=None,
+                    finding=FINDING_MODULE,
+                )
+            )
+        for name in sorted(names):
+            before = old_rules.get(name)
+            after = new_rules.get(name)
+            if before is None:
+                issues.append(
+                    _semantic_issue(
+                        f"{importer} pins {target}#{name}, which the base module "
+                        "does not define",
+                        module=importer,
+                        rule=name,
+                        finding=FINDING_UNKNOWN,
+                    )
+                )
+                continue
+            if after is None:
+                issues.append(
+                    _semantic_issue(
+                        f"{importer} imports {target}#{name}, which the "
+                        "replacement removes",
+                        module=importer,
+                        rule=name,
+                        finding=FINDING_REMOVED,
+                    )
+                )
+                continue
+            if _canonical(_semantic_part(before)) == _canonical(_semantic_part(after)):
+                continue
+            for finding in _rule_findings(before, after):
+                issues.append(
+                    _semantic_issue(
+                        f"{importer} imports {target}#{name}, whose {finding} "
+                        "changes in the replacement",
+                        module=importer,
+                        rule=name,
+                        finding=finding,
+                    )
+                )
+    return issues, guarded
+
+
+def admit_cascade(
+    base_files: Mapping[str, bytes], primary: str, new_primary: bytes
+) -> tuple[Cascade, list[Guarded]]:
+    """Derive the cascade and run the semantic guard; refuse on any finding."""
+    cascade = derive_cascade(base_files, primary, new_primary)
+    issues, guarded = semantic_issues(base_files, cascade, new_primary=new_primary)
+    if issues:
+        raise PinCascadeError(issues)
+    return cascade, guarded
+
+
+# --- Candidate and closure checks --------------------------------------------
+
+
+def candidate_issues(
+    cascade: Cascade,
+    *,
+    changed_paths: Iterable[str],
+    candidate_bytes: Callable[[str], bytes | None],
+    admitted_paths: Iterable[str],
+) -> list[str]:
+    """The candidate carries exactly the derived cascade, byte for byte.
+
+    ``changed_paths`` are the paths whose entry differs between the base and
+    the candidate; ``admitted_paths`` the ones the replacement itself may
+    change (primary, companion, derived index). Every other changed path
+    must be a pinner of the cascade, and every pinner must be changed, with
+    exactly the derived bytes (a whole-file comparison).
+    """
+    _require_enabled()
+    issues = []
+    expected = {item.path for item in cascade.pinners}
+    others = set(changed_paths) - set(admitted_paths)
+    for path in sorted(others - expected):
+        issues.append(
+            _issue(
+                f"the candidate changes {path}, which is not in the derived pin "
+                f"cascade of {cascade.primary}",
+                module=path,
+            )
+        )
+    for path in sorted(expected - others):
+        issues.append(
+            _issue(
+                f"the candidate does not refresh {path}, which pins a changed file "
+                "(the cascade is incomplete)",
+                module=path,
+            )
+        )
+    for pinner in cascade.pinners:
+        if pinner.path not in others:
+            continue
+        raw = candidate_bytes(pinner.path)
+        if raw is None or raw != pinner.after:
+            issues.append(
+                _issue(
+                    f"the candidate bytes of {pinner.path} are not the derived pin "
+                    "refresh (sha256 "
+                    f"{None if raw is None else _sha256(raw)} instead of "
+                    f"{pinner.after_sha256})",
+                    module=pinner.path,
+                )
+            )
+    return issues
+
+
+def closure_issues(candidate_files: Mapping[str, bytes], cascade: Cascade) -> list[str]:
+    """No module of the candidate tree holds a pin of a changed file that is wrong.
+
+    In place of the blanket ``proof_import_pins`` refusal, with the switch
+    on: every pin, at any nesting depth, of every changed file (the primary
+    and every pinner) in every module of the candidate tree is either fresh
+    (it names the file's candidate bytes) or exactly a recorded pre-existing
+    stale pin. The changed files themselves must hold the derived bytes.
+    """
+    _require_enabled()
+    tree = _Tree(candidate_files)
+    issues = []
+    for path, digest in sorted(cascade.changed.items()):
+        raw = tree.files.get(path)
+        if raw is None or _sha256(raw) != digest:
+            issues.append(
+                _issue(
+                    f"{path} does not hold its derived bytes in the tree", module=path
+                )
+            )
+    if issues:
+        return issues
+    recorded = {
+        (item.importer_path, item.target_path, item.line, item.declared_hash)
+        for item in cascade.stale
+    }
+    for target in sorted(cascade.changed):
+        fresh = pin_hash(tree.files[target])
+        for importer, named in sorted(tree.pinners_of(target).items()):
+            try:
+                exact = [
+                    pin for pin in tree.exact(importer) if pin.target_path == target
+                ]
+            except PinCascadeError as exc:
+                issues.extend(exc.issues)
+                continue
+            if len(exact) != len(named):
+                issues.append(
+                    _issue(
+                        f"{importer} pins {target} outside rules[].metadata.proof.atoms",
+                        module=importer,
+                    )
+                )
+                continue
+            for pin in exact:
+                if pin.declared == fresh:
+                    continue
+                if (importer, target, pin.line, pin.declared) in recorded:
+                    continue
+                issues.append(
+                    _issue(
+                        f"{importer} line {pin.line} pins {target} with a hash that "
+                        "is neither its candidate bytes nor a recorded pre-existing "
+                        "stale pin",
+                        module=importer,
+                    )
+                )
+    return issues
+
+
+def _pin_mismatches(
+    pinner_bytes: bytes, pinner: str, files: Mapping[str, bytes]
+) -> set[tuple[str, int, str]]:
+    """(target path, rule index, declared hash) of every mismatching pin.
+
+    The rule of the CI ``validate`` stage
+    (``find_proof_import_hash_consistency_issues``): every proof import atom
+    of ``rules[].metadata.proof`` (or ``rules[].proof``) names its target's
+    exact file hash, ``sha256:local`` for the module itself. A target that is
+    not in ``files`` counts as a mismatch here (CI would skip it silently).
+    """
+    payload = load_module(pinner_bytes, pinner)
+    rules = payload.get("rules") if isinstance(payload, dict) else None
+    found = set()
+    for index, rule in enumerate(rules if isinstance(rules, list) else []):
+        if not isinstance(rule, dict):
+            continue
+        metadata = rule.get("metadata")
+        proof = (
+            metadata.get("proof")
+            if isinstance(metadata, dict) and isinstance(metadata.get("proof"), dict)
+            else rule.get("proof")
+        )
+        atoms = proof.get("atoms") if isinstance(proof, dict) else None
+        for atom in atoms if isinstance(atoms, list) else []:
+            if not isinstance(atom, dict) or not isinstance(atom.get("import"), dict):
+                continue
+            target = str(atom["import"].get("target") or "").strip()
+            declared = str(atom["import"].get("hash") or "").strip()
+            target_path, _fragment = pin_target_path(target)
+            if target_path is None:
+                continue
+            if target_path == pinner:
+                expected = LOCAL_HASH
+            elif target_path in files:
+                expected = pin_hash(files[target_path])
+            else:
+                found.add((target_path, index, declared))
+                continue
+            if declared != expected:
+                found.add((target_path, index, declared))
+    return found
+
+
+def pinner_validate_issues(
+    pinner: str,
+    *,
+    candidate_files: Mapping[str, bytes],
+    base_files: Mapping[str, bytes],
+    cascade: Cascade,
+) -> tuple[list[str], list[dict]]:
+    """The CI ``validate`` pin check of one pinner after the refresh.
+
+    After the refresh no pin of a changed file may mismatch, except a
+    recorded pre-existing stale pin; a pin of an unchanged file may mismatch
+    only exactly as it did on the base (an unrelated pre-existing stale pin,
+    returned for the record). Anything else refuses.
+    """
+    _require_enabled()
+    after = _pin_mismatches(candidate_files[pinner], pinner, candidate_files)
+    before = _pin_mismatches(base_files[pinner], pinner, base_files)
+    changed = set(cascade.changed)
+    recorded = {
+        (item.target_path, item.declared_hash)
+        for item in cascade.stale
+        if item.importer_path == pinner
+    }
+    issues = []
+    unrelated = []
+    for target_path, index, declared in sorted(after):
+        if target_path in changed:
+            if (target_path, declared) in recorded:
+                continue
+        elif (target_path, index, declared) in before:
+            unrelated.append(
+                {
+                    "declared_hash": declared,
+                    "rule_index": index,
+                    "target_path": target_path,
+                }
+            )
+            continue
+        issues.append(
+            _issue(
+                f"{pinner}: Proof import hash mismatch for {target_path} after the "
+                f"pin refresh (rule {index}, declared {declared})",
+                module=pinner,
+            )
+        )
+    return issues, unrelated
+
+
+# --- The cascade record ------------------------------------------------------
+
+
+_REWRITE_KEYS: Final = frozenset(
+    {"line", "target", "target_path", "old_hash", "new_hash"}
+)
+_STALE_KEYS: Final = frozenset(
+    {
+        "importer_path",
+        "target",
+        "target_path",
+        "line",
+        "declared_hash",
+        "base_target_hash",
+    }
+)
+_GUARDED_KEYS: Final = frozenset(
+    {"importer_path", "target_path", "whole_module", "names"}
+)
+
+
+def _safe_repo_path(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= 512
+        and value.isascii()
+        and not value.startswith("/")
+        and PurePosixPath(value).as_posix() == value
+        and not any(part in {"", ".", ".."} for part in value.split("/"))
+    )
+
+
+def rewrite_shape_issues(rewrites: object, label: str) -> list[str]:
+    if not isinstance(rewrites, list) or not rewrites:
+        return [_issue(f"{label} rewrites is not a non-empty list")]
+    issues = []
+    lines = []
+    for index, item in enumerate(rewrites):
+        if (
+            not isinstance(item, dict)
+            or set(item) != _REWRITE_KEYS
+            or type(item["line"]) is not int
+            or item["line"] <= 0
+            or not isinstance(item["target"], str)
+            or not 0 < len(item["target"]) <= 600
+            or not _safe_repo_path(item["target_path"])
+            or not isinstance(item["old_hash"], str)
+            or not isinstance(item["new_hash"], str)
+            or _PIN_HASH.fullmatch(item["new_hash"]) is None
+            or _PIN_HASH.fullmatch(item["old_hash"]) is None
+            or item["old_hash"] == item["new_hash"]
+        ):
+            issues.append(_issue(f"{label} rewrites[{index}] is invalid"))
+            continue
+        lines.append(item["line"])
+    if lines != sorted(lines):
+        issues.append(_issue(f"{label} rewrites are not in line order"))
+    return issues
+
+
+_OWNER_ENTRY_KEYS: Final = frozenset(
+    {"pinner_path", "companion_sha256", "superseded_manifests", "ignored_at_position"}
+)
+_NEUTRAL_KEYS: Final = frozenset({"path", "outcome", "unrelated_stale_pins"})
+_OUTCOME = re.compile(r"(?:artifact|failure):[0-9a-f]{64}")
+
+
+def owner_entry(
+    pinner_path: str,
+    *,
+    companion_sha256: str | None,
+    superseded_manifests: Iterable[Mapping[str, str]],
+    ignored_at_position: Iterable[Mapping[str, str]],
+) -> dict:
+    """One pinner's owner census as the receipt binds it."""
+    return {
+        "companion_sha256": companion_sha256,
+        "ignored_at_position": sorted(
+            (
+                {"path": item["path"], "sha256": item["sha256"]}
+                for item in ignored_at_position
+            ),
+            key=lambda item: item["path"],
+        ),
+        "pinner_path": pinner_path,
+        "superseded_manifests": sorted(
+            (
+                {
+                    "evidence": item["evidence"],
+                    "layout": item["layout"],
+                    "path": item["path"],
+                    "sha256": item["sha256"],
+                }
+                for item in superseded_manifests
+            ),
+            key=lambda item: item["path"],
+        ),
+    }
+
+
+def cascade_record(
+    cascade: Cascade,
+    guarded: Sequence[Guarded],
+    *,
+    owners: Sequence[Mapping],
+    neutral: Sequence[Mapping],
+) -> dict:
+    """The receipt's ``pin_cascade`` field.
+
+    The derived pinners, the pre-existing stale pins, what the semantic guard
+    compared, each pinner's superseded owner census, and each pinner's
+    compiled outcome, identical with and without the refresh.
+    """
+    return {
+        "guarded": sorted(
+            (item.record() for item in guarded),
+            key=lambda item: (item["importer_path"], item["target_path"]),
+        ),
+        "neutral": sorted(
+            (dict(item) for item in neutral), key=lambda item: item["path"]
+        ),
+        "owners": sorted(
+            (dict(item) for item in owners), key=lambda item: item["pinner_path"]
+        ),
+        "pinners": cascade.pinner_records(),
+        "preexisting_stale": cascade.stale_records(),
+        "schema": CASCADE_SCHEMA,
+    }
+
+
+_RECORD_KEYS: Final = frozenset(
+    {"schema", "pinners", "preexisting_stale", "guarded", "owners", "neutral"}
+)
+
+
+def _pinners_shape_issues(pinners: object, label: str) -> tuple[list[str], list[str]]:
+    if not isinstance(pinners, list) or not pinners:
+        return [_issue(f"{label} pin_cascade pinners is not a non-empty list")], []
+    issues = []
+    paths = []
+    for index, item in enumerate(pinners):
+        if (
+            not isinstance(item, dict)
+            or set(item)
+            != {"path", "level", "before_sha256", "after_sha256", "rewrites"}
+            or not _safe_repo_path(item["path"])
+            or not is_module_path(item["path"])
+            or type(item["level"]) is not int
+            or item["level"] < 1
+            or not isinstance(item["before_sha256"], str)
+            or _SHA256.fullmatch(item["before_sha256"]) is None
+            or not isinstance(item["after_sha256"], str)
+            or _SHA256.fullmatch(item["after_sha256"]) is None
+            or item["before_sha256"] == item["after_sha256"]
+        ):
+            issues.append(_issue(f"{label} pin_cascade pinners[{index}] is invalid"))
+            continue
+        issues.extend(
+            rewrite_shape_issues(item["rewrites"], f"{label} pinner {item['path']}")
+        )
+        paths.append(item["path"])
+    if paths != sorted(set(paths)):
+        issues.append(
+            _issue(f"{label} pin_cascade pinners are not sorted and distinct")
+        )
+    return issues, paths
+
+
+def _owners_shape_issues(
+    owners: object, label: str, pinner_paths: list[str]
+) -> list[str]:
+    from .reviewed_replacement_receipt import LAYOUTS, owner_layout_paths
+
+    if not isinstance(owners, list):
+        return [_issue(f"{label} pin_cascade owners is not a list")]
+    issues = []
+    seen = []
+    for index, item in enumerate(owners):
+        if not isinstance(item, dict) or set(item) != _OWNER_ENTRY_KEYS:
+            issues.append(_issue(f"{label} pin_cascade owners[{index}] is invalid"))
+            continue
+        try:
+            layouts = owner_layout_paths(item["pinner_path"])
+        except (ValueError, TypeError):
+            issues.append(
+                _issue(f"{label} pin_cascade owners[{index}] names no module")
+            )
+            continue
+        seen.append(item["pinner_path"])
+        companion = item["companion_sha256"]
+        if companion is not None and (
+            not isinstance(companion, str) or _SHA256.fullmatch(companion) is None
+        ):
+            issues.append(
+                _issue(f"{label} pin_cascade owners[{index}] companion is invalid")
+            )
+        superseded = item["superseded_manifests"]
+        if not isinstance(superseded, list) or not all(
+            isinstance(owner, dict)
+            and set(owner) == _SUPERSEDED_KEYS
+            and owner["path"] in layouts
+            and owner["layout"] == LAYOUTS[layouts.index(owner["path"])]
+            and isinstance(owner["sha256"], str)
+            and _SHA256.fullmatch(owner["sha256"]) is not None
+            and isinstance(owner["evidence"], str)
+            and _EVIDENCE.fullmatch(owner["evidence"]) is not None
+            for owner in superseded
+        ):
+            issues.append(
+                _issue(f"{label} pin_cascade owners[{index}] superseded is invalid")
+            )
+            continue
+        ignored = item["ignored_at_position"]
+        if not isinstance(ignored, list) or not all(
+            isinstance(entry, dict)
+            and set(entry) == {"path", "sha256"}
+            and entry["path"] in layouts[1:]
+            and isinstance(entry["sha256"], str)
+            and _SHA256.fullmatch(entry["sha256"]) is not None
+            for entry in ignored
+        ):
+            issues.append(
+                _issue(f"{label} pin_cascade owners[{index}] ignored is invalid")
+            )
+            continue
+        superseded_paths = [owner["path"] for owner in superseded]
+        ignored_paths = [entry["path"] for entry in ignored]
+        if (
+            superseded_paths != sorted(set(superseded_paths))
+            or ignored_paths != sorted(set(ignored_paths))
+            or set(superseded_paths) & set(ignored_paths)
+            or layouts[0] in ignored_paths
+        ):
+            issues.append(
+                _issue(f"{label} pin_cascade owners[{index}] census is not exact")
+            )
+    if seen != pinner_paths:
+        issues.append(
+            _issue(f"{label} pin_cascade owners do not name exactly the pinners")
+        )
+    return issues
+
+
+def cascade_record_issues(record: object, label: str) -> list[str]:
+    """The exact shape of the receipt's ``pin_cascade`` (no tree needed)."""
+    if not isinstance(record, dict) or set(record) != _RECORD_KEYS:
+        return [_issue(f"{label} pin_cascade does not have the exact fields")]
+    issues = []
+    if record["schema"] != CASCADE_SCHEMA:
+        issues.append(_issue(f"{label} pin_cascade schema is not {CASCADE_SCHEMA}"))
+    pinner_issues, paths = _pinners_shape_issues(record["pinners"], label)
+    issues.extend(pinner_issues)
+    issues.extend(_owners_shape_issues(record["owners"], label, paths))
+    stale = record["preexisting_stale"]
+    if not isinstance(stale, list) or not all(
+        isinstance(item, dict)
+        and set(item) == _STALE_KEYS
+        and _safe_repo_path(item["importer_path"])
+        and _safe_repo_path(item["target_path"])
+        and isinstance(item["target"], str)
+        and type(item["line"]) is int
+        and item["line"] > 0
+        and isinstance(item["declared_hash"], str)
+        and len(item["declared_hash"]) <= 200
+        and isinstance(item["base_target_hash"], str)
+        and _PIN_HASH.fullmatch(item["base_target_hash"]) is not None
+        and item["declared_hash"] != item["base_target_hash"]
+        for item in stale
+    ):
+        issues.append(_issue(f"{label} pin_cascade preexisting_stale is invalid"))
+    guarded = record["guarded"]
+    if not isinstance(guarded, list) or not all(
+        isinstance(item, dict)
+        and set(item) == _GUARDED_KEYS
+        and _safe_repo_path(item["importer_path"])
+        and _safe_repo_path(item["target_path"])
+        and isinstance(item["whole_module"], bool)
+        and isinstance(item["names"], list)
+        and item["names"] == sorted(set(item["names"]))
+        and all(isinstance(name, str) for name in item["names"])
+        for item in guarded
+    ):
+        issues.append(_issue(f"{label} pin_cascade guarded is invalid"))
+    neutral = record["neutral"]
+    if (
+        not isinstance(neutral, list)
+        or not all(
+            isinstance(item, dict)
+            and set(item) == _NEUTRAL_KEYS
+            and isinstance(item["outcome"], str)
+            and _OUTCOME.fullmatch(item["outcome"]) is not None
+            and type(item["unrelated_stale_pins"]) is int
+            and item["unrelated_stale_pins"] >= 0
+            for item in neutral
+        )
+        or [item["path"] for item in neutral] != paths
+    ):
+        issues.append(
+            _issue(f"{label} pin_cascade neutral does not cover exactly the pinners")
+        )
+    return issues
+
+
+def record_matches(record: Mapping, cascade: Cascade) -> bool:
+    """Whether recorded pinners equal the derived ones, field for field."""
+    return list(record.get("pinners") or []) == cascade.pinner_records()
+
+
+# --- The pin-refresh binding (one signed manifest per pinner) -----------------
+
+
+_REFRESH_KEYS: Final = frozenset(
+    {
+        "schema",
+        "repository",
+        "pr",
+        "base_commit",
+        "candidate_commit",
+        "replacement_path",
+        "replacement_receipt_path",
+        "pinner_path",
+        "level",
+        "before_sha256",
+        "after_sha256",
+        "companion_sha256",
+        "rewrites",
+        "superseded_manifests",
+        "ignored_at_position",
+        "validator",
+    }
+)
+_SUPERSEDED_KEYS: Final = frozenset({"path", "sha256", "layout", "evidence"})
+
+
+def build_pin_refresh_binding(
+    *,
+    repository: str,
+    pr: int,
+    base_commit: str,
+    candidate_commit: str,
+    replacement_path: str,
+    pinner: Mapping,
+    companion_sha256: str | None,
+    superseded_manifests: Iterable[Mapping[str, str]],
+    ignored_at_position: Iterable[Mapping[str, str]],
+    axiom_encode_version: str,
+    axiom_encode_commit: str,
+) -> dict:
+    """The ``reviewed_replacement_pin_refresh`` field of one pinner's manifest."""
+    _require_enabled()
+    from .reviewed_replacement_receipt import owner_layout_paths
+
+    binding = {
+        "schema": PIN_REFRESH_SCHEMA,
+        "repository": repository,
+        "pr": pr,
+        "base_commit": base_commit,
+        "candidate_commit": candidate_commit,
+        "replacement_path": replacement_path,
+        "replacement_receipt_path": owner_layout_paths(replacement_path)[0],
+        "pinner_path": pinner["path"],
+        "level": pinner["level"],
+        "before_sha256": pinner["before_sha256"],
+        "after_sha256": pinner["after_sha256"],
+        "companion_sha256": companion_sha256,
+        "rewrites": [dict(item) for item in pinner["rewrites"]],
+        "superseded_manifests": sorted(
+            (dict(item) for item in superseded_manifests), key=lambda item: item["path"]
+        ),
+        "ignored_at_position": sorted(
+            (
+                {"path": item["path"], "sha256": item["sha256"]}
+                for item in ignored_at_position
+            ),
+            key=lambda item: item["path"],
+        ),
+        "validator": {
+            "axiom_encode_version": axiom_encode_version,
+            "axiom_encode_commit": axiom_encode_commit,
+        },
+    }
+    problems = pin_refresh_shape_issues(binding)
+    if problems:
+        raise PinCascadeError(problems)
+    return binding
+
+
+def pin_refresh_shape_issues(binding: object) -> list[str]:
+    """The exact shape of one pin-refresh binding."""
+    from .reviewed_replacement_receipt import LAYOUTS, owner_layout_paths
+
+    def issue(message: str) -> ValidationIssue:
+        return ValidationIssue(
+            f"reviewed_replacement_pin_refresh {message}", check=CHECK_PIN_REFRESH
+        )
+
+    if not isinstance(binding, dict) or set(binding) != _REFRESH_KEYS:
+        return [issue("does not have the exact fields")]
+    issues = []
+    if binding["schema"] != PIN_REFRESH_SCHEMA:
+        issues.append(issue(f"schema is not {PIN_REFRESH_SCHEMA}"))
+    if not isinstance(binding["repository"], str) or not _REPOSITORY.fullmatch(
+        binding["repository"]
+    ):
+        issues.append(issue("repository is not a RuleSpec repository"))
+    if type(binding["pr"]) is not int or binding["pr"] <= 0:
+        issues.append(issue("pr is not a positive number"))
+    for key in ("base_commit", "candidate_commit"):
+        if not isinstance(binding[key], str) or not _SHA1.fullmatch(binding[key]):
+            issues.append(issue(f"{key} is not an exact commit"))
+    try:
+        receipt_path = owner_layout_paths(binding["replacement_path"])[0]
+        layouts = owner_layout_paths(binding["pinner_path"])
+    except (ValueError, TypeError):
+        return issues + [issue("replacement_path or pinner_path is not a module path")]
+    if binding["replacement_receipt_path"] != receipt_path:
+        issues.append(issue("replacement_receipt_path is not the receipt's owner path"))
+    if binding["pinner_path"] == binding["replacement_path"] or not is_module_path(
+        binding["pinner_path"]
+    ):
+        issues.append(issue("pinner_path is not another module"))
+    if type(binding["level"]) is not int or binding["level"] < 1:
+        issues.append(issue("level is not a positive number"))
+    for key in ("before_sha256", "after_sha256"):
+        if not isinstance(binding[key], str) or not _SHA256.fullmatch(binding[key]):
+            issues.append(issue(f"{key} is invalid"))
+    if binding["before_sha256"] == binding["after_sha256"]:
+        issues.append(issue("does not change the pinner bytes"))
+    if binding["companion_sha256"] is not None and (
+        not isinstance(binding["companion_sha256"], str)
+        or not _SHA256.fullmatch(binding["companion_sha256"])
+    ):
+        issues.append(issue("companion_sha256 is invalid"))
+    issues.extend(
+        ValidationIssue(str(item), check=CHECK_PIN_REFRESH)
+        for item in rewrite_shape_issues(
+            binding["rewrites"], "reviewed_replacement_pin_refresh"
+        )
+    )
+    owners = binding["superseded_manifests"]
+    owner_paths = []
+    if not isinstance(owners, list):
+        issues.append(issue("superseded_manifests is not a list"))
+    else:
+        for index, owner in enumerate(owners):
+            if (
+                not isinstance(owner, dict)
+                or set(owner) != _SUPERSEDED_KEYS
+                or owner["path"] not in layouts
+                or owner["layout"] != LAYOUTS[layouts.index(owner["path"])]
+                or not isinstance(owner["sha256"], str)
+                or not _SHA256.fullmatch(owner["sha256"])
+                or not isinstance(owner["evidence"], str)
+                or not _EVIDENCE.fullmatch(owner["evidence"])
+            ):
+                issues.append(issue(f"superseded_manifests[{index}] is invalid"))
+                continue
+            owner_paths.append(owner["path"])
+        if owner_paths != sorted(set(owner_paths)):
+            issues.append(issue("superseded_manifests are not sorted and distinct"))
+    ignored = binding["ignored_at_position"]
+    ignored_paths = []
+    if not isinstance(ignored, list) or not all(
+        isinstance(item, dict)
+        and set(item) == {"path", "sha256"}
+        and item["path"] in layouts[1:]
+        and isinstance(item["sha256"], str)
+        and _SHA256.fullmatch(item["sha256"])
+        for item in ignored
+    ):
+        issues.append(issue("ignored_at_position is invalid"))
+    else:
+        ignored_paths = [item["path"] for item in ignored]
+        if ignored_paths != sorted(set(ignored_paths)) or set(ignored_paths) & set(
+            owner_paths
+        ):
+            issues.append(
+                issue("ignored_at_position is not sorted, distinct and disjoint")
+            )
+    validator = binding["validator"]
+    if (
+        not isinstance(validator, dict)
+        or set(validator) != {"axiom_encode_version", "axiom_encode_commit"}
+        or not isinstance(validator["axiom_encode_version"], str)
+        or not validator["axiom_encode_version"]
+        or not isinstance(validator["axiom_encode_commit"], str)
+        or not _SHA1.fullmatch(validator["axiom_encode_commit"])
+    ):
+        issues.append(issue("validator is invalid"))
+    return issues
+
+
+def replay_pin_refresh(before: bytes, rewrites: Sequence[Mapping]) -> bytes:
+    """The pinner bytes after its recorded rewrites, rebuilt from its base bytes.
+
+    Each recorded rewrite must name, at its line, exactly one exact-scanner
+    pin with its target and old hash; only that hash span is replaced. Any
+    mismatch refuses.
+    """
+    from .proof_hash_migration import _render_scalar
+
+    pins = _exact_pins(before, "pinner")
+    text = before.decode("utf-8")
+    used = set()
+    spans = []
+    for item in rewrites:
+        matches = [
+            pin
+            for pin in pins
+            if pin.line == item["line"]
+            and pin.target == item["target"]
+            and pin.target_path == item["target_path"]
+            and pin.declared == item["old_hash"]
+        ]
+        if len(matches) != 1 or matches[0].start in used:
+            raise PinCascadeError(
+                [
+                    ValidationIssue(
+                        f"rewrite at line {item['line']} does not name exactly one "
+                        "base pin",
+                        check=CHECK_PIN_REFRESH,
+                    )
+                ]
+            )
+        used.add(matches[0].start)
+        spans.append((matches[0], item["new_hash"]))
+    for pin, new_hash in sorted(spans, key=lambda pair: pair[0].start, reverse=True):
+        text = text[: pin.start] + _render_scalar(new_hash, pin.style) + text[pin.end :]
+    return text.encode("utf-8")
+
+
+ReadBytes = Callable[[str], "tuple[bytes | None, list[str]]"]
+
+
+def pin_refresh_issues(
+    payload: Mapping[str, object],
+    *,
+    manifest_label: str,
+    manifest_path: str,
+    read_head: ReadBytes,
+    read_receipt_binding: Callable[[str], "Mapping | None"],
+    read_recorded_base: Callable[[str, str], "tuple[bytes | None, list[str]]"],
+) -> list[str]:
+    """Every check of one pin-refresh manifest that needs no guard base.
+
+    The binding is exact; the manifest sits at the pinner's canonical owner
+    path; its applied files are the pinner (new digest) and its companion
+    when it has one; the replacement receipt at the bound path carries a
+    ``pin_cascade`` that lists this pinner with the same digests and
+    rewrites; and the base pinner bytes, read at the recorded base commit,
+    replay through the rewrites to the signed digest.
+    """
+    _require_enabled()
+    from .reviewed_replacement_receipt import owner_layout_paths
+
+    def issue(message: str) -> ValidationIssue:
+        return ValidationIssue(f"{manifest_label} {message}", check=CHECK_PIN_REFRESH)
+
+    binding = payload.get(PIN_REFRESH_FIELD)
+    issues = [
+        ValidationIssue(f"{manifest_label} {item}", check=CHECK_PIN_REFRESH)
+        for item in pin_refresh_shape_issues(binding)
+    ]
+    if issues:
+        return issues
+    assert isinstance(binding, dict)
+    pinner = binding["pinner_path"]
+    if payload.get("tool") != PIN_REFRESH_TOOL:
+        issues.append(issue("pin refresh is on another tool"))
+    if manifest_path != owner_layout_paths(pinner)[0]:
+        issues.append(
+            issue(f"pin refresh is not at the canonical owner path of {pinner}")
+        )
+    expected = {pinner: binding["after_sha256"]}
+    if binding["companion_sha256"] is not None:
+        expected[companion_of(pinner)] = binding["companion_sha256"]
+    applied = payload.get("applied_files")
+    found = (
+        {
+            item.get("path"): item.get("sha256")
+            for item in applied
+            if isinstance(item, dict) and set(item) == {"path", "sha256"}
+        }
+        if isinstance(applied, list)
+        else None
+    )
+    if found is None or len(found) != len(applied) or found != expected:
+        issues.append(
+            issue("pin refresh applied files are not the pinner and its companion")
+        )
+    git = payload.get("axiom_encode_git")
+    validator = binding["validator"]
+    if (
+        payload.get("axiom_encode_version") != validator["axiom_encode_version"]
+        or not isinstance(git, dict)
+        or git.get("commit") != validator["axiom_encode_commit"]
+    ):
+        issues.append(issue("pin refresh validator differs from the signing encoder"))
+    receipt = read_receipt_binding(binding["replacement_receipt_path"])
+    listed = None
+    if isinstance(receipt, dict):
+        cascade = receipt.get("pin_cascade")
+        if (
+            receipt.get("rulespec_path") == binding["replacement_path"]
+            and receipt.get("base_commit") == binding["base_commit"]
+            and receipt.get("candidate_commit") == binding["candidate_commit"]
+            and receipt.get("repository") == binding["repository"]
+            and receipt.get("pr") == binding["pr"]
+            and isinstance(cascade, dict)
+        ):
+            listed = next(
+                (
+                    item
+                    for item in cascade.get("pinners") or []
+                    if isinstance(item, dict) and item.get("path") == pinner
+                ),
+                None,
+            )
+    if listed is None or listed != {
+        "path": pinner,
+        "level": binding["level"],
+        "before_sha256": binding["before_sha256"],
+        "after_sha256": binding["after_sha256"],
+        "rewrites": binding["rewrites"],
+    }:
+        issues.append(
+            issue(
+                "pin refresh is not listed, with the same digests and rewrites, in "
+                f"the replacement receipt at {binding['replacement_receipt_path']}"
+            )
+        )
+    before, faults = read_recorded_base(binding["base_commit"], pinner)
+    issues.extend(issue(fault) for fault in faults)
+    if not faults:
+        if before is None or _sha256(before) != binding["before_sha256"]:
+            issues.append(
+                issue(f"{pinner} at the recorded base is not the bound before bytes")
+            )
+        else:
+            try:
+                replayed = replay_pin_refresh(before, binding["rewrites"])
+            except PinCascadeError as exc:
+                issues.extend(issue(str(item)) for item in exc.issues)
+            else:
+                if _sha256(replayed) != binding["after_sha256"]:
+                    issues.append(
+                        issue(
+                            f"{pinner} base bytes and rewrites do not replay to the signed digest"
+                        )
+                    )
+    head, faults = read_head(pinner)
+    issues.extend(issue(fault) for fault in faults)
+    if not faults and (head is None or _sha256(head) != binding["after_sha256"]):
+        issues.append(issue(f"{pinner} differs from its signed pin refresh"))
+    return issues
+
+
+def pin_refresh_base_issues(
+    binding: Mapping, *, manifest_label: str, read_base: ReadBytes
+) -> list[str]:
+    """At installation: the pinner's owner census at the base is the bound one."""
+    _require_enabled()
+    from .reviewed_replacement_receipt import owner_layout_paths
+
+    recorded = {
+        item["path"]: item["sha256"]
+        for item in [*binding["superseded_manifests"], *binding["ignored_at_position"]]
+    }
+    census = {}
+    issues = []
+    for path in owner_layout_paths(binding["pinner_path"]):
+        raw, faults = read_base(path)
+        issues.extend(
+            ValidationIssue(f"{manifest_label} {fault}", check=CHECK_PIN_REFRESH)
+            for fault in faults
+        )
+        if raw is not None:
+            census[path] = _sha256(raw)
+    if census != recorded:
+        issues.append(
+            ValidationIssue(
+                f"{manifest_label} pin refresh superseded owners differ from the "
+                "base census of its pinner",
+                check=CHECK_PIN_REFRESH,
+            )
+        )
+    return issues
+
+
+def pin_refresh_persistent_issues(
+    binding: Mapping, *, manifest_label: str, manifest_path: str, read_head: ReadBytes
+) -> list[str]:
+    """No owner layout other than the pin refresh's names the pinner."""
+    _require_enabled()
+    from .reviewed_replacement_receipt import covers_pair, owner_layout_paths
+
+    pinner = binding["pinner_path"]
+    ignored = {item["path"] for item in binding["ignored_at_position"]}
+    issues = []
+    for path in owner_layout_paths(pinner):
+        if path == manifest_path:
+            continue
+        raw, faults = read_head(path)
+        issues.extend(
+            ValidationIssue(f"{manifest_label} {fault}", check=CHECK_PIN_REFRESH)
+            for fault in faults
+        )
+        if raw is None:
+            continue
+        if (
+            path not in ignored
+            or covers_pair(raw, path=path, primary=pinner) is not False
+        ):
+            issues.append(
+                ValidationIssue(
+                    f"{manifest_label} pin refresh leaves owner {path} of {pinner} "
+                    "in the head",
+                    check=CHECK_PIN_REFRESH,
+                )
+            )
+    return issues
+
+
+def install_paths(record: Mapping | None) -> frozenset[str]:
+    """The owner paths a cascade writes (canonical) or deletes (superseded).
+
+    Read from the receipt's ``pin_cascade`` owner census, one entry per
+    pinner: its canonical owner path and every superseded owner path.
+    """
+    if not isinstance(record, Mapping):
+        return frozenset()
+    from .reviewed_replacement_receipt import owner_layout_paths
+
+    paths = set()
+    for item in record.get("owners") or []:
+        paths.add(owner_layout_paths(item["pinner_path"])[0])
+        paths.update(owner["path"] for owner in item["superseded_manifests"])
+    return frozenset(paths)
+
+
+def superseded_claims(
+    payload: Mapping[str, object], replacement_bases: Mapping[str, tuple]
+) -> list[str]:
+    """Base owners of a pinner that this pin-refresh manifest supersedes."""
+    _require_enabled()
+    if payload.get("tool") != PIN_REFRESH_TOOL:
+        return []
+    binding = payload.get(PIN_REFRESH_FIELD)
+    if pin_refresh_shape_issues(binding):
+        return []
+    assert isinstance(binding, dict)
+    claimed = []
+    for owner in binding["superseded_manifests"]:
+        base = replacement_bases.get(owner["path"])
+        if base and base[0] == owner["sha256"]:
+            claimed.append(owner["path"])
+    return claimed
