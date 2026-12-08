@@ -382,7 +382,7 @@ class Writer:
         )
         setattr(
             result,
-            cli._APPLY_VALIDATION_SNAPSHOT_ATTR,
+            signing_lane._APPLY_VALIDATION_SNAPSHOT_ATTR,
             {
                 "manifest_validation_execution": {
                     "schema": "axiom-encode/apply-validation-execution/v2"
@@ -439,7 +439,7 @@ class Writer:
             if not (tools / "git").exists():
                 _install_trusted_git_wrapper(tools, Path(sys.executable), Path(GIT))
             monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
-        self._real_sign = cli._sign_applied_encoding_manifest
+        self._real_sign = signing_lane._sign_applied_encoding_manifest
         stubs = {
             "_load_trusted_runtime_attestation": {
                 "return_value": {"path": str(runtime), "commit": "e" * 40}
@@ -569,7 +569,7 @@ def test_replacement_supersedes_every_owner(tmp_path, monkeypatch, situation, to
     )
     assert binding["generator"] == run.generator
     assert binding["validator"]["axiom_encode_commit"] == "b" * 40
-    assert not cli._applied_encoding_manifest_signature_issue(
+    assert not signing_lane._applied_encoding_manifest_signature_issue(
         payload, TEST_APPLY_SIGNING_BROKER
     )
     expected = {(" M " if CANONICAL in run.owners else "?? ") + CANONICAL} | {

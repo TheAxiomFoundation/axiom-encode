@@ -1641,7 +1641,7 @@ def run_companion_tests(
     _require_enabled()
     import yaml
 
-    from . import cli
+    from . import gate_lane
     from .harness.validator_pipeline import ValidatorPipeline
 
     tree = Path(tree).resolve()
@@ -1677,7 +1677,7 @@ def run_companion_tests(
             }
 
         try:
-            cases = cli._load_rulespec_test_cases(test_file)
+            cases = gate_lane._load_rulespec_test_cases(test_file)
             # Exactly as the executor names a case: its name, or case_<index>.
             names = [
                 str(
@@ -1694,9 +1694,11 @@ def run_companion_tests(
                     "cases": {},
                 }
             # The same file, decoded the same way, as the executor decides on.
-            program_file = cli._rulespec_program_for_test_file(test_file)
-            compile_file = cli._canonical_rulespec_compile_path(program_file, root)
-            payload = cli._safe_load_unique_keys(compile_file.read_text())
+            program_file = gate_lane._rulespec_program_for_test_file(test_file)
+            compile_file = gate_lane._canonical_rulespec_compile_path(
+                program_file, root
+            )
+            payload = gate_lane._safe_load_unique_keys(compile_file.read_text())
             module_block = payload.get("module") if isinstance(payload, dict) else None
             composition = (
                 isinstance(module_block, dict)
@@ -1716,7 +1718,7 @@ def run_companion_tests(
                 # The pipeline's composition path, one step at a time, so the
                 # failing stage is known from the code path: owner
                 # resolution, the composer, the composed compile.
-                with cli._rulespec_resolution_cache_scope():
+                with gate_lane._rulespec_resolution_cache_scope():
                     if owner is not None:
                         # Owner decision 2026-12-05 (D1): a module with several
                         # owning ProgramSpecs is composed under each one the
@@ -1744,7 +1746,7 @@ def run_companion_tests(
                 program = composed_file
             # The executor's own compile, run by the lane so that its failure
             # is known to be the module's (or its composed program's).
-            compiled = cli.run_rulespec_compile(
+            compiled = gate_lane.run_rulespec_compile(
                 binary=binary,
                 program=program,
                 rulespec_roots=roots,
@@ -1763,8 +1765,8 @@ def run_companion_tests(
                 compiled_path,
                 json.loads(compiled_path.read_text()),
             )
-            with cli._rulespec_resolution_cache_scope():
-                result = cli._execute_rulespec_test_file(
+            with gate_lane._rulespec_resolution_cache_scope():
+                result = gate_lane._execute_rulespec_test_file(
                     test_file,
                     binary=binary,
                     pipeline=pipeline,
@@ -1825,14 +1827,14 @@ def owner_input_issues(tree: Path) -> list[str]:
     failure refuses (review round 5).
     """
     _require_enabled()
-    from . import cli
+    from . import gate_lane
 
     tree = Path(tree)
     units = enumerate_units(tree)
     problems = []
     for relative in (*units.programs, *units.modules):
         try:
-            cli._safe_load_unique_keys((tree / relative).read_text())
+            gate_lane._safe_load_unique_keys((tree / relative).read_text())
         except Exception as exc:  # noqa: BLE001 - any read failure refuses
             problems.append(
                 f"{relative}: the owner resolver cannot read it: {str(exc)[:200]}"
@@ -1852,11 +1854,11 @@ def composition_owners(
     own owner resolver, as the executor resolves owners.
     """
     _require_enabled()
-    from . import cli
+    from . import gate_lane
     from .harness.validator_pipeline import ValidatorPipeline
 
     tree = Path(tree).resolve()
-    payload = cli._safe_load_unique_keys((tree / module).read_text())
+    payload = gate_lane._safe_load_unique_keys((tree / module).read_text())
     block = payload.get("module") if isinstance(payload, dict) else None
     if not (isinstance(block, dict) and block.get("kind") == "composition"):
         return None
@@ -1867,10 +1869,10 @@ def composition_owners(
         enable_oracles=False,
         axiom_compose_path=composer,
     )
-    compile_file = cli._canonical_rulespec_compile_path(
+    compile_file = gate_lane._canonical_rulespec_compile_path(
         tree / module, tree / module.split("/", 1)[0]
     )
-    with cli._rulespec_resolution_cache_scope():
+    with gate_lane._rulespec_resolution_cache_scope():
         found = pipeline._owning_program_specs(compile_file)
     return sorted(Path(item).resolve().relative_to(tree).as_posix() for item in found)
 

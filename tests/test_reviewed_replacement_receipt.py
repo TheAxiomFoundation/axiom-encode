@@ -241,7 +241,7 @@ class Replacement:
 
     def payload(self, binding: dict | None = None) -> dict:
         payload = {
-            "schema_version": cli.APPLIED_ENCODING_MANIFEST_SCHEMA,
+            "schema_version": signing_lane.APPLIED_ENCODING_MANIFEST_SCHEMA,
             "generated_at": "2026-01-02T03:04:05+00:00",
             "tool": signing_lane.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
             "axiom_encode_version": "0.2.9999",
@@ -265,7 +265,7 @@ class Replacement:
             "validation_execution": {},
             receipt.BINDING_FIELD: binding if binding is not None else self.binding(),
         }
-        cli._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
+        signing_lane._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
         return payload
 
     def install(self, payload: dict, *, keep: tuple[str, ...] = ()) -> None:
@@ -310,7 +310,7 @@ def test_only_exact_true_turns_it_on(monkeypatch, value):
 
 def test_tool_and_layouts_equal_the_existing_readers():
     assert receipt.TOOL == signing_lane.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL
-    assert receipt.MANIFEST_DIR == cli.APPLIED_ENCODING_MANIFEST_DIR.as_posix()
+    assert receipt.MANIFEST_DIR == signing_lane.APPLIED_ENCODING_MANIFEST_DIR.as_posix()
     for primary in (PRIMARY, "us/statutes/7/2015/f.yaml", "nz/acts/a/b/c.yaml"):
         assert receipt.owner_layout_paths(
             primary
@@ -327,10 +327,14 @@ def test_switch_off_schema_refuses_with_the_existing_error(tmp_path, switch_on):
     case = Replacement(tmp_path, "v1-manual")
     payload = case.payload()
     receipt.REVIEWED_REPLACEMENT_RECEIPT_ENABLED = False  # monkeypatch restores
-    off = cli._applied_manifest_exact_schema_issues(payload, manifest_label="m")
+    off = signing_lane._applied_manifest_exact_schema_issues(
+        payload, manifest_label="m"
+    )
     other = dict(payload)
     other["unrelated_field"] = other.pop(receipt.BINDING_FIELD)
-    baseline = cli._applied_manifest_exact_schema_issues(other, manifest_label="m")
+    baseline = signing_lane._applied_manifest_exact_schema_issues(
+        other, manifest_label="m"
+    )
     assert off == [
         issue.replace("unrelated_field", receipt.BINDING_FIELD) for issue in baseline
     ]
@@ -340,25 +344,36 @@ def test_switch_off_schema_refuses_with_the_existing_error(tmp_path, switch_on):
 def test_switch_on_schema_admits_the_field(tmp_path, switch_on):
     case = Replacement(tmp_path, "v1-manual")
     payload = case.payload()
-    assert cli._applied_manifest_exact_schema_issues(payload, manifest_label="m") == []
+    assert (
+        signing_lane._applied_manifest_exact_schema_issues(payload, manifest_label="m")
+        == []
+    )
     without = dict(payload)
     del without[receipt.BINDING_FIELD]
-    assert cli._applied_manifest_exact_schema_issues(without, manifest_label="m") == []
+    assert (
+        signing_lane._applied_manifest_exact_schema_issues(without, manifest_label="m")
+        == []
+    )
     # The field is admitted only on the reviewed-candidate contract.
-    model = dict(payload, backend="openai", tool=cli.APPLIED_ENCODING_MODEL_TOOL)
-    assert cli._applied_manifest_exact_schema_issues(model, manifest_label="m")
+    model = dict(
+        payload, backend="openai", tool=signing_lane.APPLIED_ENCODING_MODEL_TOOL
+    )
+    assert signing_lane._applied_manifest_exact_schema_issues(model, manifest_label="m")
 
 
 def test_signature_covers_the_receipt(tmp_path, switch_on):
     case = Replacement(tmp_path, "v1-manual")
     payload = case.payload()
-    assert cli._applied_manifest_exact_schema_issues(payload, manifest_label="m") == []
-    assert not cli._applied_encoding_manifest_signature_issue(
+    assert (
+        signing_lane._applied_manifest_exact_schema_issues(payload, manifest_label="m")
+        == []
+    )
+    assert not signing_lane._applied_encoding_manifest_signature_issue(
         payload, TEST_APPLY_SIGNING_BROKER
     )
     tampered = copy.deepcopy(payload)
     tampered[receipt.BINDING_FIELD]["predecessor"]["superseded_manifests"] = []
-    assert cli._applied_encoding_manifest_signature_issue(
+    assert signing_lane._applied_encoding_manifest_signature_issue(
         tampered, TEST_APPLY_SIGNING_BROKER
     )
 
@@ -654,7 +669,7 @@ def test_receipt_candidate_other_than_reviewed_ref_refuses(tmp_path, switch_on):
     case = Replacement(tmp_path, "v1-manual")
     payload = case.payload()
     payload["reviewed_rulespec_ref"] = "f" * 40
-    cli._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
+    signing_lane._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
     case.install(payload)
     assert any("differs from reviewed_rulespec_ref" in i for i in case.guard())
 
@@ -785,7 +800,7 @@ def test_superseded_claims_need_the_recorded_digest(tmp_path, switch_on):
     assert receipt.superseded_claims(payload, bases) == sorted(owners)
     bases[JURISDICTION] = ("0" * 64, ["fails"])
     assert receipt.superseded_claims(payload, bases) == [CANONICAL]
-    other_tool = dict(payload, tool=cli.APPLIED_ENCODING_MODEL_TOOL)
+    other_tool = dict(payload, tool=signing_lane.APPLIED_ENCODING_MODEL_TOOL)
     assert receipt.superseded_claims(other_tool, bases) == []
 
 
@@ -1054,7 +1069,7 @@ def test_escaped_receipt_key_is_still_a_receipt(tmp_path, switch_on):
 def test_escaped_receipt_on_another_tool_refuses(tmp_path, switch_on):
     case = Replacement(tmp_path, "v1-manual")
     payload = case.payload()
-    payload["tool"] = cli.APPLIED_ENCODING_MODEL_TOOL
+    payload["tool"] = signing_lane.APPLIED_ENCODING_MODEL_TOOL
     case.install(payload)
     case.write(CANONICAL, escaped(case.read(CANONICAL)))
     assert any("receipt on another tool" in i for i in full_tree(case))
