@@ -1,3 +1,7 @@
+## 0.2.2422
+
+- EncodeBench: paired A/B from unsigned local encode records (#2454)
+
 ## 0.2.2421
 
 - Drop the digest line from the committed check registry (#2460)
