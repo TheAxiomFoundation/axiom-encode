@@ -4,10 +4,10 @@
  "totals": {
   "cases": 67,
   "clean": 19,
-  "issues": 2743,
+  "issues": 2746,
   "rules": {
    "complete-source-unit:declaration-collision": 2,
-   "complete-source-unit:deferral": 179,
+   "complete-source-unit:deferral": 182,
    "complete-source-unit:formula-output": 791,
    "complete-source-unit:numeric-recall": 416,
    "complete-source-unit:schedule-n-evidence": 19,
@@ -580,12 +580,16 @@
   "36667433580": {
    "citation": "us-wa/manual/dshs/eaz/esa-applications-assistance-expedited-service-basic-food/block-5",
    "control": false,
-   "issues": 1,
+   "issues": 4,
    "rules": {
+    "complete-source-unit:deferral": 3,
     "complete-source-unit:numeric-recall": 1
    },
    "error": null,
    "findings": [
+    "[complete-source-unit:deferral] `module.deferred_outputs[0]` identifies source branch (source unit) (`<source-unit>`) but its deferral does not name an exact missing dependency, input, or runtime capability.\nEncode the output from the facts and values that this source states, with the result of any provision it refers to as a local input, and remove the deferral. A more exact `reason` does not help: no deferral is credited in a manual or form unit.",
+    "[complete-source-unit:deferral] `module.deferred_outputs[1]` identifies source branch (source unit) (`<source-unit>`) but its deferral does not name an exact missing dependency, input, or runtime capability.\nEncode the output from the facts and values that this source states, with the result of any provision it refers to as a local input, and remove the deferral. A more exact `reason` does not help: no deferral is credited in a manual or form unit.",
+    "[complete-source-unit:deferral] `module.deferred_outputs[2]` identifies source branch (source unit) (`<source-unit>`) but its deferral does not name an exact missing dependency, input, or runtime capability.\nEncode the output from the facts and values that this source states, with the result of any provision it refers to as a local input, and remove the deferral. A more exact `reason` does not help: no deferral is credited in a manual or form unit.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 60 has no named scalar representation. `module.summary` is not consulted. First source location of 60: character (code point) offsets 5751:5753 in source.txt, us-wa/manual/dshs/eaz/esa-applications-assistance-expedited-service-basic-food/block-5 [source unit]: `... turns in the postponed verification untimely, but before the 60th day after the date of application, refer to WAC 388-406-0055 ...`. The displayed text is only a bounded locator; copy any proof excerpt verbatim from `source.txt`."
    ]
   },

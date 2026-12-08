@@ -233,7 +233,7 @@ def _steps(workflows: dict[str, dict]):
 
 PROGRAM_ENGINE_ARGS_DEFINITION = (
     "program_engine_args=()",
-    'if [ "$AXIOM_PROGRAM_ENGINE_PROVISIONING" = "on" ]; then',
+    'if [ "$PROGRAM_ENGINE_ENABLED" = "true" ]; then',
     "program_engine_args+=(--program-rules-engine-binary "
     '"$GITHUB_WORKSPACE/axiom-program-rules-engine/target/release/axiom-rules-engine" '
     '--program-rules-engine-commit "$PROGRAM_ENGINE_REF")',
@@ -2196,7 +2196,7 @@ def test_staging_step_fails_when_the_build_backends_cannot_be_exported(
             '--program-rules-engine-commit "$PROGRAM_ENGINE_REF" --unknown value)',
         ),
         (
-            'if [ "$AXIOM_PROGRAM_ENGINE_PROVISIONING" = "on" ]; then',
+            'if [ "$PROGRAM_ENGINE_ENABLED" = "true" ]; then',
             "if true; then",
         ),
     ],

@@ -53,6 +53,12 @@ def main() -> int | None:
         from axiom_encode.core_export import run_export_core_build_spec
 
         return run_export_core_build_spec(dispatch_argv[1:])
+    if dispatch_argv and dispatch_argv[0] == "corpus-attestation-carry":
+        from axiom_encode.corpus_attestation_carry import (
+            run_corpus_attestation_carry,
+        )
+
+        return run_corpus_attestation_carry(dispatch_argv[1:])
     from axiom_encode.cli import main as cli_main
 
     return cli_main()

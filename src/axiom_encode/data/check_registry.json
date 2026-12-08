@@ -51,6 +51,18 @@
     {
       "category": "complete-source-unit:deferral",
       "cause": "encoder_output",
+      "fix": "Remove the deferral and encode the output, with the result of the cited dependency as a local input.",
+      "gate": "ci",
+      "id": "complete-source-unit:deferral/manual-unit-uncredited",
+      "requires": "A manual or form unit encodes each output from the facts and values its source states; it does not defer an output.",
+      "severity": "important",
+      "site": "axiom_encode/harness/source_completeness.py:_deferred_coverage",
+      "title": "Deferral in a manual or form unit gets no coverage credit",
+      "why": "The dependency readers accept a reason when the deferred text cites the dependency. They do not check that the text states nothing else, so a credited deferral can hide a computation or a condition that the same text states."
+    },
+    {
+      "category": "complete-source-unit:deferral",
+      "cause": "encoder_output",
       "fix": "Rewrite `module.deferred_outputs[N].output` to the canonical source anchor shown as expected, keeping the `#<output>` fragment.",
       "gate": "ci",
       "id": "complete-source-unit:deferral/non-source-root",
@@ -350,6 +362,42 @@
       "why": "A deferral records which output is still missing so that a later encode can supply it. A target outside the RuleSpec module roots names no module, so nobody can find or close the gap."
     },
     {
+      "category": "guard:owner",
+      "cause": "encoder_output",
+      "fix": "Delete the stale old-layout owner record in the same change, or repair it so it can be read for coverage.",
+      "gate": "guard-generated",
+      "id": "guard:owner/old-layout",
+      "requires": "No jurisdiction-layout or historical-root owner record that covers the touched module, unless a verified owner binds it as its predecessor.",
+      "severity": "important",
+      "site": "axiom_encode/cli.py:_guard_old_layout_owner_issues",
+      "title": "No stale old-layout owner beside a module the change touches",
+      "why": "A stale record in an old layout leaves two owner records for one file and blocks a later legacy replacement of that module."
+    },
+    {
+      "category": "guard:owner",
+      "cause": "encoder_output",
+      "fix": "Sign the change again with the current encoder (a fresh encode, refresh or retirement); never restore an older signed owner manifest by hand.",
+      "gate": "guard-generated",
+      "id": "guard:owner/rollback",
+      "requires": "A new or changed owner manifest whose signed generated_at is later than every signature-verified base owner of the files it lists, at any path.",
+      "severity": "important",
+      "site": "axiom_encode/cli.py:_guard_owner_rollback_issues",
+      "title": "A new owner manifest must be signed after every owner it displaces",
+      "why": "An older signed manifest restored over a newer one, or copied to another manifest path, would roll a module back to superseded bytes without a new signature."
+    },
+    {
+      "category": "guard:owner",
+      "cause": "encoder_output",
+      "fix": "Keep exactly one owner manifest for the file: delete the stale copy or move the claim into the owner that the change writes.",
+      "gate": "guard-generated",
+      "id": "guard:owner/single-signed",
+      "requires": "At most one signed owner manifest that lists a touched protected RuleSpec file as live.",
+      "severity": "important",
+      "site": "axiom_encode/cli.py:_guard_single_signed_owner_issues",
+      "title": "One signed owner manifest per RuleSpec file",
+      "why": "Two signed owners of one file leave the guard to pick one record of provenance and let a stale record survive beside the current one."
+    },
+    {
       "category": "importer-interface",
       "cause": "encoder_output",
       "fix": "Read the listed name again (as an input of this module) where the source text uses it.",
@@ -547,7 +595,7 @@
       "fix": "Check `axiom_artifact_rules_engine_ref` in the RuleSpec repository's `.axiom/workflow-toolchain.toml`.",
       "gate": "workflow",
       "id": "infra:checkout-rulespec-pinned-program-engine",
-      "requires": "axiom-rules-engine holds the pinned commit on `main` or `release/v0.1`, and the checkout is clean at it.",
+      "requires": "axiom-rules-engine holds the pinned commit on `main` or `release/v0.1` before it is checked out (a git error is a failure, not a missing commit), and the checkout is clean at it.",
       "severity": "important",
       "site": ".github/workflows/targeted-signed-reencode.yml:Checkout RuleSpec-pinned program engine",
       "title": "The pinned program engine checkout failed",
@@ -686,6 +734,18 @@
       "why": "Encoding reads source text only from the signed release; without it the run has no authenticated source."
     },
     {
+      "category": "infra:fetch-rulespec-pinned-program-engine",
+      "cause": "infra",
+      "fix": "Read the step's log for the exact refusal, correct that, and dispatch again.",
+      "gate": "workflow",
+      "id": "infra:fetch-rulespec-pinned-program-engine",
+      "requires": "axiom-rules-engine clones without a checkout from its canonical origin, and its `main` and `release/v0.1` branches fetch.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Fetch RuleSpec-pinned program engine",
+      "title": "The program engine repository cannot be fetched",
+      "why": "The run builds its tools and checkouts from pinned revisions before the model runs. Nothing was encoded, so the encoder output is not at fault."
+    },
+    {
       "category": "infra:finalize-signed-re-encode-artifact-checksums",
       "cause": "infra",
       "fix": "Read the step's log for the exact refusal, correct that, and dispatch again.",
@@ -799,7 +859,7 @@
       "fix": "Dispatch with a `rulespec_ref` whose workflow toolchain pins the program engine, or correct the pin in the RuleSpec repository.",
       "gate": "workflow",
       "id": "infra:parse-rulespec-pinned-program-engine-reference",
-      "requires": "`.axiom/workflow-toolchain.toml` at `rulespec_ref` is a regular file whose `axiom_artifact_rules_engine_ref` is a full lowercase commit SHA.",
+      "requires": "`AXIOM_PROGRAM_ENGINE_PROVISIONING` is exactly `on` or `off`, and a `.axiom/workflow-toolchain.toml` at `rulespec_ref` that declares `axiom_artifact_rules_engine_ref` is a regular file whose value is a full lowercase commit SHA. A lane that does not declare it skips the program engine.",
       "severity": "important",
       "site": ".github/workflows/targeted-signed-reencode.yml:Parse RuleSpec-pinned program engine reference",
       "title": "The RuleSpec program engine pin cannot be read",
@@ -1214,6 +1274,18 @@
       "why": "The step publishes verified changes. The encode itself finished; a failure here means no pull request or no signed artifact for this run."
     },
     {
+      "category": "infra:verify-the-attested-program-engine",
+      "cause": "infra",
+      "fix": "Read the step's log for the exact refusal, correct that, and dispatch again.",
+      "gate": "workflow",
+      "id": "infra:verify-the-attested-program-engine",
+      "requires": "The runtime attestation, read by its single bounded reader, records the program engine at the RuleSpec pin, at its fixed path inside the runtime prefix, root-owned and not writable by others, with the digest of the installed bytes.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Verify the attested program engine",
+      "title": "The protected runtime does not attest the program engine",
+      "why": "Signing runs only inside a root-owned runtime built from the reviewed encoder commit. Nothing was encoded, so the encoder output is not at fault."
+    },
+    {
       "category": "manifest:generalist-review",
       "cause": "encoder_output",
       "fix": "Do not edit a signed manifest. Run encode --apply again so the encoder writes and signs the record itself.",
@@ -1272,6 +1344,54 @@
       "site": "axiom_encode/cli.py:_load_verified_applied_encoding_manifest_payload",
       "title": "Reviewed repair reconstruction failed",
       "why": "A valid signature alone does not prove the repair came from the authorized seed and patch."
+    },
+    {
+      "category": "manifest:reviewed-replacement",
+      "cause": "encoder_output",
+      "fix": "Do not edit the receipt or the files it binds by hand: sign the replacement again through promote-reviewed-candidate --replace on the current main, so that admission, whole-tree validation and the receipt describe the same trees.",
+      "gate": "manifest",
+      "id": "manifest:reviewed-replacement/base",
+      "requires": "At the guard's base, the predecessor bytes, the owner census and the recorded base commit's read set are the ones the receipt binds, and the recorded base is an ancestor of the guard's base.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_replacement_receipt.py:base_issues",
+      "title": "Reviewed replacement receipt does not match the protected base",
+      "why": "A replacement receipt is the only authority that lets signed bytes of a module already on main be replaced; any field that does not hold could replace, revert or leave behind bytes that no validation covered."
+    },
+    {
+      "category": "manifest:reviewed-replacement",
+      "cause": "encoder_output",
+      "fix": "Do not edit the receipt or the files it binds by hand: sign the replacement again through promote-reviewed-candidate --replace on the current main, so that admission, whole-tree validation and the receipt describe the same trees.",
+      "gate": "manifest",
+      "id": "manifest:reviewed-replacement/installation",
+      "requires": "Every tree entry except the exact install paths is, in the installing head, exactly the entry of the candidate tree that whole-tree validation read, and ignored owner-position manifests are unchanged.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_replacement_receipt.py:installation_issues",
+      "title": "The installing change differs from the validated candidate tree",
+      "why": "A replacement receipt is the only authority that lets signed bytes of a module already on main be replaced; any field that does not hold could replace, revert or leave behind bytes that no validation covered."
+    },
+    {
+      "category": "manifest:reviewed-replacement",
+      "cause": "encoder_output",
+      "fix": "Do not edit the receipt or the files it binds by hand: sign the replacement again through promote-reviewed-candidate --replace on the current main, so that admission, whole-tree validation and the receipt describe the same trees.",
+      "gate": "manifest",
+      "id": "manifest:reviewed-replacement/persistent",
+      "requires": "No owner manifest layout other than the receipt's names the replaced module, and the module and its companion keep their signed digests.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_replacement_receipt.py:persistent_issues",
+      "title": "An installed reviewed replacement no longer holds",
+      "why": "A replacement receipt is the only authority that lets signed bytes of a module already on main be replaced; any field that does not hold could replace, revert or leave behind bytes that no validation covered."
+    },
+    {
+      "category": "manifest:reviewed-replacement",
+      "cause": "encoder_output",
+      "fix": "Do not edit the receipt or the files it binds by hand: sign the replacement again through promote-reviewed-candidate --replace on the current main, so that admission, whole-tree validation and the receipt describe the same trees.",
+      "gate": "manifest",
+      "id": "manifest:reviewed-replacement/shape",
+      "requires": "The reviewed_replacement field has the exact fields and values of its schema, and the signed manifest around it names the same candidate commit, applied files, owner path and validator.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_replacement_receipt.py:binding_issues",
+      "title": "Reviewed replacement receipt is malformed or disagrees with its manifest",
+      "why": "A replacement receipt is the only authority that lets signed bytes of a module already on main be replaced; any field that does not hold could replace, revert or leave behind bytes that no validation covered."
     },
     {
       "category": "producer-guidance:manifest-binding",
