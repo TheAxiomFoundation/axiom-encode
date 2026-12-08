@@ -141,14 +141,14 @@ RELEASED = [
     pytest.param(
         "spaced-header-page",
         SC,
-        "S N A P M A N U A L\n\n263 adjustment of the claim. The fee is $25.",
+        "S N A P M A N U A L\n\n263\n\nThe claim is adjusted. The fee is $25.",
         263.0,
         id="page-after-letter-spaced-header",
     ),
     pytest.param(
         "contents-leader",
         IA,
-        "Reapplications .......... 34 Deactivating a Card .......... 35 "
+        "Table of Contents\nReapplications .......... 34 Deactivating a Card .......... 35 "
         "Handling Complaints ....... 38\n\nThe fee is $25.",
         35.0,
         id="dotted-contents-leader",
@@ -391,21 +391,88 @@ KEPT = [
     pytest.param(
         "contents-leader",
         IA,
-        "Shelter .......... 194 Rent .......... 357 Food .......... 75",
+        "Table of Contents\nShelter .......... 194 Rent .......... 357 Food .......... 75",
         357.0,
         id="leader-numbers-decrease",
     ),
     pytest.param(
         "contents-leader",
         IA,
-        "Shelter .......... 34 Rent .......... 35",
+        "Table of Contents\nShelter .......... 34 Rent .......... 35",
         35.0,
         id="two-leaders-are-not-contents",
     ),
     pytest.param(
         "contents-leader",
         IA,
-        "Shelter .......... 34 Rent .......... 35 days Food .......... 38",
+        "Table of Contents\nHousehold of one .......... 291\nHousehold of two .......... 535"
+        "\nHousehold of three .......... 766",
+        535.0,
+        id="contents-title-names-a-household-size",
+    ),
+    pytest.param(
+        "contents-leader",
+        IA,
+        "Reapplications .......... 34 Deactivating a Card .......... 35 Complaints ....... 38",
+        35.0,
+        id="leaders-without-a-contents-cue",
+    ),
+    pytest.param(
+        "list-marker",
+        MANUAL,
+        "Rules: 1. Ask. 2. Verify. 3. Record."
+        + " Staff keep the file." * 80
+        + " The fee is due. 4. Then pay it.",
+        4.0,
+        id="run-outside-the-local-window",
+    ),
+    pytest.param(
+        "spaced-heading",
+        SC,
+        "Rate:\n2 . 5 P E R C E N T of income.",
+        2.0,
+        id="spaced-heading-spells-a-unit",
+    ),
+    pytest.param(
+        "spaced-header-page",
+        "us-zz/manual/agency/food-manual/page-3",
+        "S N A P M A N U A L\n3 adjustment of the claim.",
+        3.0,
+        id="page-number-opens-a-sentence-line",
+    ),
+    pytest.param(
+        "code-list",
+        "us-tn/manual/agency/snap/30/block-1",
+        "T.C.A. § 71-5-1, 2-3 for the plan.",
+        2.0,
+        id="list-token-of-another-shape",
+    ),
+    pytest.param(
+        "figure",
+        NY,
+        "The rate is Figure 13% of income.",
+        0.13,
+        id="figure-before-percent-sign",
+    ),
+    pytest.param(
+        "contents-leader",
+        IA,
+        "Table of Contents\nShelter .......... 34 Rent .......... 35 per month "
+        "Food .......... 38",
+        35.0,
+        id="leader-number-before-per-unit",
+    ),
+    pytest.param(
+        "spaced-heading",
+        SC,
+        "The rate 8 . 1 3 A B A W D S apply.",
+        8.0,
+        id="spaced-heading-inside-a-sentence",
+    ),
+    pytest.param(
+        "contents-leader",
+        IA,
+        "Table of Contents\nShelter .......... 34 Rent .......... 35 days Food .......... 38",
         35.0,
         id="leader-number-before-unit-word",
     ),
@@ -606,6 +673,257 @@ DOUBLE_USE = [
         id="list-marker-and-period",
     ),
 ]
+
+
+# Review inputs (PR 2486): each value is a count, an amount or an age that the
+# first version of the reader released. All stay demanded in both readings.
+REVIEW_KEPT = [
+    pytest.param(
+        "us-zz/manual/agency/food-manual/block-3",
+        "Use the table for a household of 1, 2, or 3. Larger households use the other table. Items: 1. Ask. 2. Verify. 3. Record.",
+        (3.0,),
+        id="review-c1-2-list",
+    ),
+    pytest.param(
+        "us-zz/manual/agency/food-manual/block-3",
+        "Free care for ages 1, 2, and 3. Children older get none. Items: 1. Ask. 2. Verify. 3. Record.",
+        (3.0,),
+        id="review-c1-3-list",
+    ),
+    pytest.param(
+        "us-zz/manual/agency/food-manual/block-3",
+        "Household of one ........ 291\nHousehold of two ........ 535\nHousehold of three ........ 766\nHousehold of four ........ 975\n",
+        (291.0, 535.0, 766.0, 975.0),
+        id="review-c1-13-leader",
+    ),
+    pytest.param(
+        "us-zz/manual/agency/food-manual/block-3",
+        "Telephone ........ 38\nWater and sewer ........ 52\nHeating and cooling ........ 418\n",
+        (38.0, 52.0, 418.0),
+        id="review-c1-14-leader",
+    ),
+    pytest.param(
+        "us-zz/manual/agency/food-manual/block-3",
+        "One ........ 23\nTwo ........ 41\nThree ........ 59\nFour ........ 75\n",
+        (23.0, 41.0, 59.0, 75.0),
+        id="review-c1-16-leader",
+    ),
+    pytest.param(
+        "us-zz/manual/agency/food-manual/block-3",
+        "Elderly member ........ 35\nDisabled member ........ 35\nChild support ........ 150\n",
+        (150.0,),
+        id="review-c1-18-leader",
+    ),
+    pytest.param(
+        "us-zz/manual/agency/food-manual/block-3",
+        "Each additional person ........ 211 per month\nEach additional child ........ 300 per month\nEach additional adult ........ 400 per month\n",
+        (300.0, 400.0),
+        id="review-c1-19-leader",
+    ),
+    pytest.param(
+        "us-zz/manual/agency/food-manual/block-3",
+        "Under age six ........ 100\nAge six to twelve ........ 150\nOver twelve ........ 200\n",
+        (200.0,),
+        id="review-c1-20-leader",
+    ),
+    pytest.param(
+        "us-zz/manual/agency/food-manual/block-3",
+        "The rate is 2 . 5 P E R C E N T of income.",
+        (2.0, 5.0),
+        id="review-c1-23-spaced",
+    ),
+    pytest.param(
+        "us-zz/manual/agency/food-manual/block-3",
+        "Pay $ 1 . 5 0 E A C H M O N T H for the card.",
+        (1.0, 5.0),
+        id="review-c1-24-spaced",
+    ),
+    pytest.param(
+        "us-zz/manual/agency/food-manual/block-3",
+        "Interest 7 . 25 A N N U A L applies.",
+        (7.0, 25.0),
+        id="review-c1-25-spaced",
+    ),
+    pytest.param(
+        "us-zz/manual/agency/food-manual/page-3",
+        "S N A P M A N U A L\n3 1.5 is the factor.",
+        (3.0,),
+        id="review-c1-29-spaced-hdr",
+    ),
+    pytest.param(
+        "us-zz/manual/agency/food-manual/page-60",
+        "T A B L E\n60\n",
+        (60.0,),
+        id="review-c1-30-spaced-hdr",
+    ),
+    pytest.param(
+        "us-zz/manual/agency/food-manual/page-18",
+        "A G E L I M I T\n18 or older adults work.",
+        (18.0,),
+        id="review-c1-31-spaced-hdr",
+    ),
+    pytest.param(
+        "us-ia/manual/agency/em/7-b/page-3",
+        "Children aged 5-B. qualify.",
+        (5.0,),
+        id="review-c2-12-ia",
+    ),
+    pytest.param(
+        "us-ia/manual/agency/em/7-b/page-3",
+        "Allotment of 3-A for each.",
+        (3.0,),
+        id="review-c2-13-ia",
+    ),
+    pytest.param(
+        "us-ia/manual/agency/em/7-b/page-3",
+        "Count 2-C) as one.",
+        (2.0,),
+        id="review-c2-15-ia",
+    ),
+    pytest.param(
+        "us-zz/manual/agency/food-manual/block-3",
+        "See Fig. 12 households must apply.",
+        (12.0,),
+        id="review-c2-18-fig",
+    ),
+    pytest.param(
+        "us-zz/manual/agency/food-manual/block-3",
+        "Figure 2-1 limit, Figure 200 limit.",
+        (1.0, 2.0, 200.0),
+        id="review-c2-19-fig",
+    ),
+    pytest.param(
+        "us-zz/manual/agency/food-manual/block-3",
+        "The allotment is Figure 25 dollars. Fig. 75 per month.",
+        (75.0,),
+        id="review-c2-20-fig",
+    ),
+    pytest.param(
+        "us-zz/manual/agency/food-manual/block-3",
+        "The value of N-100 is the count.",
+        (100.0,),
+        id="review-c2-34-form",
+    ),
+    pytest.param(
+        "us-nc/manual/agency/fns/fns-700-hearings/page-6",
+        "See 150.00 per month.",
+        (150.0,),
+        id="review-c2-39-ncref",
+    ),
+    pytest.param(
+        "us-nc/manual/agency/fns/fns-700-hearings/page-6",
+        "Referenced in 500.25 for each.",
+        (500.25,),
+        id="review-c2-40-ncref",
+    ),
+    pytest.param(
+        "us-sc/manual/agency/snap-manual/page-263",
+        "Done) 10.5 Benefit: This section pays.",
+        (10.5,),
+        id="review-c2-45-sc",
+    ),
+    pytest.param(
+        "us-nc/manual/agency/fns/fns-700-hearings/page-6",
+        "G.S. 108A-25, 18-64 adults must work.",
+        (18.0, 64.0),
+        id="review-c2-69-cl",
+    ),
+    pytest.param(
+        "us-zz/manual/agency/food-manual/block-3",
+        "T.C.A. § 71-5-1, 2-3 children may enroll.",
+        (2.0, 3.0),
+        id="review-c2-70-cl",
+    ),
+    pytest.param(
+        "us-zz/manual/agency/food-manual/block-3",
+        "Tenn. Code Ann. § 71-5-1 and 100-200 households.",
+        (100.0, 200.0),
+        id="review-c2-72-cl",
+    ),
+    pytest.param(
+        "us-nc/manual/agency/fns/fns-255-income/page-6",
+        "Total 255.25 ELDERLY ADULTS",
+        (255.25,),
+        id="review-c2-78-nch",
+    ),
+]
+
+
+@pytest.mark.parametrize(("citation", "source", "values"), REVIEW_KEPT)
+def test_review_input_keeps_its_values(citation, source, values):
+    typed, occurrences = _readings(source, citation)
+    for value in values:
+        assert value in typed and value in occurrences, value
+
+
+STEPS = (
+    "Steps:\n1. Ask the household.\n2. Verify the income.\n3. Record the result.\n"
+    "4. Send notice.\n5. File it.\n6. Close.\n7. Review.\n8. Archive.\n"
+)
+
+# A number after a colon or a governing phrase is a value, even when a
+# numbered list elsewhere in the unit holds the same digits.
+POSITIONAL_KEPT = [
+    pytest.param(
+        STEPS + "The maximum number of countable months is: 3. After that.",
+        "is: ",
+        id="colon-is",
+    ),
+    pytest.param(
+        STEPS + "Maximum household size in this table: 8. Larger households.",
+        "table: ",
+        id="colon-size",
+    ),
+    pytest.param(
+        STEPS + "The penalty lasts 1 month; second: 3. Third is permanent.",
+        "second: ",
+        id="colon-second",
+    ),
+    pytest.param(
+        STEPS + "Minimum age: 5. Younger children are exempt.", "age: ", id="colon-age"
+    ),
+    pytest.param(
+        STEPS + "Required job contacts per week: 6. Contacts are logged.",
+        "week: ",
+        id="colon-week",
+    ),
+    pytest.param(
+        STEPS + "Certification period: 6) Households with elderly members get 12.",
+        "period: ",
+        id="colon-paren",
+    ),
+    pytest.param(
+        STEPS + "Children under age: 6. Older children attend school.",
+        "age: ",
+        id="colon-under-age",
+    ),
+    pytest.param(
+        "Rules: 1. Report changes. 2. Keep records. 3. Send notices. The reporting "
+        "period is 10 days; the late fee is 2. A second late fee is 3.",
+        "fee is ",
+        id="value-after-a-run",
+    ),
+    pytest.param(
+        "Use the table for a household of 1, 2, or 3. Larger households use the other "
+        "table. Items: 1. Ask. 2. Verify. 3. Record.",
+        "2, or ",
+        id="series-before-a-run",
+    ),
+]
+
+
+@pytest.mark.parametrize(("source", "needle"), POSITIONAL_KEPT)
+def test_value_occurrence_keeps_its_position(source, needle):
+    start = source.index(needle) + len(needle)
+    positions = {
+        occurrence.start
+        for occurrence in sc.complete_source_numeric_recall_occurrences(
+            source,
+            corpus_citation_path=MANUAL,
+            extract_numeric_occurrences=_extractor(),
+        )
+    }
+    assert start in positions
 
 
 @pytest.mark.parametrize(("rule", "citation", "source", "value"), RELEASED)
