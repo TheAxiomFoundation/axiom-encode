@@ -1,3 +1,7 @@
+## 0.2.2423
+
+- Reviewed replacement lane: receipt, guard, writer and whole-tree validation (supersedes #2408) (#2424)
+
 ## 0.2.2422
 
 - EncodeBench: paired A/B from unsigned local encode records (#2454)
