@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from axiom_encode import reviewed_replacement_universe as universe
+from tests.signing_lane_patch import setattr_cli_and_lane
 
 PRIMARY = "us/statutes/1/rate.yaml"
 
@@ -2663,12 +2664,13 @@ def test_r3_2_both_errors_must_be_compile_failures(
 def test_r4_2_counters_never_decide_the_stage(
     real_engine, tmp_path, monkeypatch, outcome
 ):
-    from axiom_encode import cli
 
     b, _c = _trees(
         tmp_path, _base_files(**{"us/statutes/1/amount.test.yaml": AMOUNT_TEST}), {}
     )
-    monkeypatch.setattr(cli, "_execute_rulespec_test_file", lambda *a, **k: outcome)
+    setattr_cli_and_lane(
+        monkeypatch, "_execute_rulespec_test_file", lambda *a, **k: outcome
+    )
     result = universe.run_companion_tests(
         real_engine.root, b, "us/statutes/1/amount.yaml"
     )

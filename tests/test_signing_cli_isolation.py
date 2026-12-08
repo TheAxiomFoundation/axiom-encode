@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from axiom_encode import entrypoint, runtime_attestation, signing_broker, signing_cli
+from tests.signing_lane_patch import setattr_cli_and_lane
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -181,7 +182,7 @@ def test_cli_engine_bind_preserves_resolve_pinned_engine_binary_monkeypatch(
         called.append((root, pin.sha, allow_build))
         return fake_bin
 
-    monkeypatch.setattr(cli, "resolve_pinned_engine_binary", _fake_resolve)
+    setattr_cli_and_lane(monkeypatch, "resolve_pinned_engine_binary", _fake_resolve)
     monkeypatch.setattr(
         sys,
         "argv",
@@ -296,10 +297,32 @@ def test_entrypoint_signing_cli_set_matches_signing_cli_registry() -> None:
     assert set(signing_cli.SIGNING_CLI_COMMANDS) == {
         "admission-registry",
         "apply-reviewed-repair",
+        "bind-source-verification",
+        "checks",
         "engine-bind",
+        "eval",
+        "eval-source",
+        "eval-suite",
+        "eval-suite-archive",
+        "eval-suite-report",
+        "eval-suite-revalidate",
         "guard-generated",
+        "manifest-census",
         "migrate-retired-source-metadata",
+        "migrate-rulespec-paths",
+        "migration-cascade-proof-hashes",
+        "migration-inventory",
+        "normalize-proof-atom-kinds",
+        "oracle-coverage",
         "promote-reviewed-candidate",
+        "proof-validate",
+        "refresh-applied-manifest",
+        "retire",
+        "review-record",
         "signed-import-inventory",
         "stage-signed-backfill",
+        "test",
+        "validate",
+        "validation-waivers",
+        "verifier-identity",
     }

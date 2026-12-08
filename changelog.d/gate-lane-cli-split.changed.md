@@ -1,0 +1,1 @@
+Move the hosted-gate commands (validate, validation-waivers, proof-validate, test, oracle-coverage, checks) out of cli.py into the protected gate_lane module, dispatched by the entrypoint without importing cli.py.

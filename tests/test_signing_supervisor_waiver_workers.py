@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from axiom_encode import cli
+from axiom_encode import gate_lane
 
 _CONTRACT_PATH = (
     Path(__file__).resolve().parents[1]
@@ -22,9 +22,9 @@ _CONTRACT = json.loads(_CONTRACT_PATH.read_text(encoding="utf-8"))
 
 
 def test_supervisor_worker_contract_covers_its_complete_accepted_set() -> None:
-    assert _CONTRACT["env"] == cli._WAIVER_AUDIT_WORKERS_ENV
+    assert _CONTRACT["env"] == gate_lane._WAIVER_AUDIT_WORKERS_ENV
     assert _CONTRACT["max_digits"] == 2
-    assert _CONTRACT["max_value"] == cli._WAIVER_AUDIT_WORKERS_MAX == 32
+    assert _CONTRACT["max_value"] == gate_lane._WAIVER_AUDIT_WORKERS_MAX == 32
     accepted = _CONTRACT["accepted"]
     assert len(accepted) == len(set(accepted)) == 43
     assert set(accepted) == {str(value) for value in range(10)} | {
@@ -40,7 +40,7 @@ def test_python_accepts_every_supervisor_worker_value_with_the_same_meaning(
 ) -> None:
     monkeypatch.setenv(_CONTRACT["env"], raw)
 
-    assert cli._waiver_audit_worker_count(module_count) == max(
+    assert gate_lane._waiver_audit_worker_count(module_count) == max(
         1, min(int(raw) or 1, module_count)
     )
 
@@ -55,7 +55,7 @@ def test_supervisor_worker_contract_is_stricter_than_python(
     assert raw in _CONTRACT["refused"]
     monkeypatch.setenv(_CONTRACT["env"], raw)
 
-    assert cli._waiver_audit_worker_count(100) == expected
+    assert gate_lane._waiver_audit_worker_count(100) == expected
 
 
 def test_python_also_refuses_the_supervisor_negative_boundary(
@@ -65,4 +65,4 @@ def test_python_also_refuses_the_supervisor_negative_boundary(
     monkeypatch.setenv(_CONTRACT["env"], "-1")
 
     with pytest.raises(ValueError, match="must not be negative"):
-        cli._waiver_audit_worker_count(100)
+        gate_lane._waiver_audit_worker_count(100)

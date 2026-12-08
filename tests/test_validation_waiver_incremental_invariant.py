@@ -26,7 +26,7 @@ import yaml
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from axiom_encode import cli
+from axiom_encode import gate_lane
 from axiom_encode.harness.validator_pipeline import _rulespec_executable_index_for_roots
 from axiom_encode.validation_waiver_scope import select_validation_waiver_scope
 from tests.release_object_fixtures import bind_test_corpus_release
@@ -315,7 +315,7 @@ def _waiver_audit(root, corpus, engine, protected_base, changed_paths_file, *, s
     _rulespec_executable_index_for_roots.cache_clear()
     output = io.StringIO()
     with redirect_stdout(output):
-        exit_code = cli._cmd_validation_waivers_audit(
+        exit_code = gate_lane._cmd_validation_waivers_audit(
             SimpleNamespace(
                 root=root,
                 corpus_path=corpus,
@@ -464,7 +464,7 @@ def _check_invariant(
 ) -> None:
     with (
         tempfile.TemporaryDirectory(prefix="waiver-invariant-") as temporary,
-        patch.dict(os.environ, {cli._WAIVER_AUDIT_WORKERS_ENV: "1"}),
+        patch.dict(os.environ, {gate_lane._WAIVER_AUDIT_WORKERS_ENV: "1"}),
     ):
         parent = Path(temporary)
         root = parent / "rulespec-us"
@@ -483,7 +483,7 @@ def _check_invariant(
         corpus, release = _corpus(parent, case)
         _bind_toolchain(root, release)
         waived_paths = [case.module_path(index) for index in range(1, len(case.values))]
-        fingerprints = cli._fingerprint_validation_waiver_modules(
+        fingerprints = gate_lane._fingerprint_validation_waiver_modules(
             [Path(path) for path in waived_paths],
             root=root,
             corpus_path=corpus,

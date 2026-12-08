@@ -23,7 +23,7 @@ import pytest
 from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
-from axiom_encode import cli, signing_lane
+from axiom_encode import cli, signing_lane, signing_maintenance
 from axiom_encode.retired_apply import retrospective_head_issue
 from tests import test_cli as fixtures
 from tests.eval_evidence_fixtures import install_test_eval_evidence_keys
@@ -115,7 +115,7 @@ class RetirementRepo:
             "unreceipted": True,
         }
         args.update(overrides)
-        cli.cmd_retire(SimpleNamespace(**args))
+        signing_maintenance.cmd_retire(SimpleNamespace(**args))
 
     def guard(self, *, all_files=False, base=None):
         return cli.guard_generated_change_issues(
@@ -138,8 +138,8 @@ class RetirementRepo:
 
     def receipt(self):
         payload = {
-            "schema_version": cli.APPLIED_ENCODING_MANIFEST_SCHEMA,
-            "tool": cli.APPLIED_ENCODING_UNRECEIPTED_RETIRE_TOOL,
+            "schema_version": signing_lane.APPLIED_ENCODING_MANIFEST_SCHEMA,
+            "tool": signing_lane.APPLIED_ENCODING_UNRECEIPTED_RETIRE_TOOL,
             "generated_at": "2026-11-04T00:00:00+00:00",
             "reason": "superseded merged module",
             "axiom_encode_version": fixtures.AXIOM_ENCODE_TEST_VERSION,
@@ -153,7 +153,9 @@ class RetirementRepo:
                 for path, raw in self.originals.items()
             ],
         }
-        cli._sign_applied_encoding_manifest(payload, fixtures.TEST_APPLY_SIGNING_BROKER)
+        signing_lane._sign_applied_encoding_manifest(
+            payload, fixtures.TEST_APPLY_SIGNING_BROKER
+        )
         return payload
 
     def write_deleted(self, payload):
@@ -163,7 +165,7 @@ class RetirementRepo:
             (self.repo / path).unlink(missing_ok=True)
 
     def base_issues(self, payload):
-        return cli._unreceipted_retirement_base_issues(
+        return signing_lane._unreceipted_retirement_base_issues(
             payload,
             repo_path=self.repo,
             manifest_label=self.manifest_relative,
@@ -227,7 +229,7 @@ def _repo(tmp_path, *, name="example", suffix="", waiver_state=None):
     sentinel_manifest.parent.mkdir(parents=True)
     sentinel_payload = fixtures._signed_manifest_payload(
         {
-            "schema_version": cli.APPLIED_ENCODING_MANIFEST_SCHEMA,
+            "schema_version": signing_lane.APPLIED_ENCODING_MANIFEST_SCHEMA,
             "backend": "codex",
             "source_attestation": attestation,
             "validation_waiver_set_sha256": _sha256(waiver.read_bytes()),
@@ -271,8 +273,10 @@ def test_command_round_trip_binds_exact_deleted_bytes(tmp_path, name, suffix, ba
         checkout.retire()
         payload = json.loads(checkout.manifest.read_text())
         assert payload == checkout.load()[0]
-        assert payload["schema_version"] == cli.APPLIED_ENCODING_MANIFEST_SCHEMA
-        assert payload["tool"] == cli.APPLIED_ENCODING_UNRECEIPTED_RETIRE_TOOL
+        assert (
+            payload["schema_version"] == signing_lane.APPLIED_ENCODING_MANIFEST_SCHEMA
+        )
+        assert payload["tool"] == signing_lane.APPLIED_ENCODING_UNRECEIPTED_RETIRE_TOOL
         assert payload["base_commit"] == checkout.base
         assert set(payload) == {
             "schema_version",
@@ -292,7 +296,7 @@ def test_command_round_trip_binds_exact_deleted_bytes(tmp_path, name, suffix, ba
         ]
         assert all(not (checkout.repo / path).exists() for path in checkout.originals)
         assert (
-            cli._applied_encoding_manifest_signature_issue(
+            signing_lane._applied_encoding_manifest_signature_issue(
                 payload, fixtures.TEST_APPLY_SIGNING_BROKER
             )
             is None
@@ -311,7 +315,7 @@ def _mutate_receipt(payload, mutation):
     elif mutation == "hash":
         changed["applied_files"][0]["sha256"] = "f" * 64
     elif mutation == "tool":
-        changed["tool"] = cli.APPLIED_ENCODING_RETIRE_TOOL
+        changed["tool"] = signing_lane.APPLIED_ENCODING_RETIRE_TOOL
     elif mutation == "schema":
         changed["schema_version"] = "axiom-encode/applied-rulespec/v1"
     elif mutation == "added-field":
@@ -408,7 +412,9 @@ def test_signed_refusals_and_all_loader_agree(tmp_path, mutation, expected):
     assert checkout.load()[3] == []
     changed = _mutate_receipt(payload, mutation)
     if mutation not in {"signature", "key-id"}:
-        cli._sign_applied_encoding_manifest(changed, fixtures.TEST_APPLY_SIGNING_BROKER)
+        signing_lane._sign_applied_encoding_manifest(
+            changed, fixtures.TEST_APPLY_SIGNING_BROKER
+        )
     checkout.write_deleted(changed)
     checkout.commit("signed invalid contract")
     guard_issues = checkout.guard(all_files=True, base="HEAD")
@@ -426,7 +432,9 @@ def test_signed_receipt_must_match_immutable_base(tmp_path, mutation):
     payload = checkout.receipt()
     assert checkout.base_issues(payload) == []
     changed = _mutate_receipt(payload, mutation)
-    cli._sign_applied_encoding_manifest(changed, fixtures.TEST_APPLY_SIGNING_BROKER)
+    signing_lane._sign_applied_encoding_manifest(
+        changed, fixtures.TEST_APPLY_SIGNING_BROKER
+    )
     expected = (
         "base sha256 does not match"
         if mutation == "hash"
@@ -444,7 +452,9 @@ def test_signed_retirement_wrong_historical_waiver_hash_is_refused(tmp_path):
     checkout = _repo(tmp_path)
     payload = checkout.receipt()
     payload["validation_waiver_set_sha256"] = "f" * 64
-    cli._sign_applied_encoding_manifest(payload, fixtures.TEST_APPLY_SIGNING_BROKER)
+    signing_lane._sign_applied_encoding_manifest(
+        payload, fixtures.TEST_APPLY_SIGNING_BROKER
+    )
     checkout.write_deleted(payload)
     checkout.commit("signed retirement with an incorrect historical waiver hash")
     expected = (
@@ -490,7 +500,9 @@ def test_retirement_replays_recorded_base_distinct_from_pr_base(
     payload = checkout.receipt()
     assert checkout.base_issues(payload) == []
     payload["base_commit"] = recorded_base
-    cli._sign_applied_encoding_manifest(payload, fixtures.TEST_APPLY_SIGNING_BROKER)
+    signing_lane._sign_applied_encoding_manifest(
+        payload, fixtures.TEST_APPLY_SIGNING_BROKER
+    )
     proof_issues = checkout.base_issues(payload)
     assert any(
         expected in issue and "at the recorded retirement base" in issue
@@ -544,7 +556,9 @@ def test_signed_malformed_contract_values_refuse_without_crashing(
                 if value is None
                 else "backend is not canonical"
             )
-        cli._sign_applied_encoding_manifest(payload, fixtures.TEST_APPLY_SIGNING_BROKER)
+        signing_lane._sign_applied_encoding_manifest(
+            payload, fixtures.TEST_APPLY_SIGNING_BROKER
+        )
         checkout.write_deleted(payload)
         checkout.commit("signed malformed contract value")
         guard_issues = checkout.guard(all_files=True, base="HEAD")
@@ -611,7 +625,7 @@ def test_any_base_receipt_owner_excludes_unreceipted_route(tmp_path, owner, memb
     checkout = _repo(tmp_path)
     claimed = getattr(checkout, member)
     payload = {
-        "schema_version": cli.APPLIED_ENCODING_MANIFEST_SCHEMA,
+        "schema_version": signing_lane.APPLIED_ENCODING_MANIFEST_SCHEMA,
         "tool": "axiom-encode encode",
         "applied_files": [
             {"path": claimed, "sha256": _sha256(checkout.originals[claimed])}
@@ -637,9 +651,9 @@ def test_any_base_receipt_owner_excludes_unreceipted_route(tmp_path, owner, memb
         receipt = checkout.repo / ".axiom/legacy-replacements/owner.json"
         payload = {
             "tool": {
-                "legacy-replacement": cli.APPLIED_ENCODING_LEGACY_REPLACEMENT_TOOL,
-                "exact-dependent": cli.APPLIED_ENCODING_LEGACY_EXACT_DEPENDENT_TOOL,
-                "retained-successor": cli.APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL,
+                "legacy-replacement": signing_lane.APPLIED_ENCODING_LEGACY_REPLACEMENT_TOOL,
+                "exact-dependent": signing_lane.APPLIED_ENCODING_LEGACY_EXACT_DEPENDENT_TOOL,
+                "retained-successor": signing_lane.APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL,
             }[owner],
             "replacement": {"source": claimed},
         }
@@ -696,7 +710,7 @@ def test_uncommitted_receipt_owner_refuses_without_mutation(tmp_path):
     receipt.parent.mkdir(parents=True)
     receipt.write_text(json.dumps({"replacement": {"source": checkout.primary}}) + "\n")
     payload = checkout.receipt()
-    issues = cli._unreceipted_retirement_current_ownership_issues(
+    issues = signing_maintenance._unreceipted_retirement_current_ownership_issues(
         payload,
         repo_path=checkout.repo,
         manifest_label=checkout.manifest_relative,
@@ -724,7 +738,7 @@ def test_pre_install_recheck_refuses_owner_added_during_signing(
     owner_bytes = (
         json.dumps({"replacement": {"source": checkout.primary}}) + "\n"
     ).encode()
-    broker = cli._require_applied_encoding_manifest_signer()
+    broker = signing_lane._require_applied_encoding_manifest_signer()
     original_sign = broker.apply_ed25519_sign
     sign_calls = []
 
@@ -799,7 +813,7 @@ def test_unreceipted_retirement_keeps_existing_preflights(
     def refuse(*_args, **_kwargs):
         raise RuntimeError(f"required preflight: {preflight}")
 
-    monkeypatch.setattr(cli, preflight, refuse)
+    setattr_cli_and_lane(monkeypatch, preflight, refuse)
     with pytest.raises(RuntimeError, match=f"required preflight: {preflight}"):
         checkout.retire()
     assert _snapshot(checkout.repo) == before
@@ -938,7 +952,7 @@ def test_unchanged_receipt_cannot_retire_recreated_pair(
     elif restoration == "receipt-owner":
         owner = (
             checkout.repo
-            / cli.APPLIED_ENCODING_LEGACY_REPLACEMENT_RECEIPT_DIR
+            / signing_lane.APPLIED_ENCODING_LEGACY_REPLACEMENT_RECEIPT_DIR
             / ("e" * 64 + ".json")
         )
         owner.parent.mkdir(parents=True, exist_ok=True)
@@ -947,7 +961,7 @@ def test_unchanged_receipt_cannot_retire_recreated_pair(
     if restoration == "model-group":
         assert checkout.guard(base=first_retirement) == []
         if broker is not None:
-            cli._sign_applied_encoding_manifest(group, broker)
+            signing_lane._sign_applied_encoding_manifest(group, broker)
             model_path.write_text(json.dumps(group) + "\n")
             recreated_base = checkout.commit("rotate fixture model owner to active key")
     for path in checkout.originals:
@@ -998,7 +1012,7 @@ def test_settled_untouched_retirement_stays_historical(tmp_path):
         == []
     )
     assert checkout.load()[3] == []
-    census = cli._manifest_census(
+    census = signing_maintenance._manifest_census(
         checkout.repo,
         roots=tuple(sorted(cli.RULESPEC_ATOMIC_MODULE_ROOTS)),
         local_corpus_release=checkout.release,
@@ -1116,7 +1130,9 @@ def test_retire_waived_unreceipted_module_then_retire_waiver(tmp_path, state):
     sentinel["validation_execution"]["policy_pre_apply"][
         "validation_waiver_set_sha256"
     ] = current_waiver_hash
-    cli._sign_applied_encoding_manifest(sentinel, fixtures.TEST_APPLY_SIGNING_BROKER)
+    signing_lane._sign_applied_encoding_manifest(
+        sentinel, fixtures.TEST_APPLY_SIGNING_BROKER
+    )
     sentinel_manifest.write_text(json.dumps(sentinel) + "\n")
     checkout.commit("fresh unrelated fixture model receipt after waiver retirement")
     assert checkout.guard(all_files=True, base="HEAD") == []
@@ -1168,7 +1184,7 @@ def test_immutable_proof_cache_preserves_cold_refusals(
     proof_cache = {}
 
     def prove(candidate, cache, *, reference=base):
-        return cli._unreceipted_retirement_base_issues(
+        return signing_lane._unreceipted_retirement_base_issues(
             candidate,
             repo_path=tmp_path,
             manifest_label=".axiom/encoding-manifests/us/policies/council/example.json",
@@ -1222,14 +1238,16 @@ def test_changed_retirement_requires_guard_base_waiver_identity(tmp_path, all_fi
     sentinel["validation_execution"]["policy_pre_apply"][
         "validation_waiver_set_sha256"
     ] = current_waiver_hash
-    cli._sign_applied_encoding_manifest(sentinel, fixtures.TEST_APPLY_SIGNING_BROKER)
+    signing_lane._sign_applied_encoding_manifest(
+        sentinel, fixtures.TEST_APPLY_SIGNING_BROKER
+    )
     sentinel_manifest.write_text(json.dumps(sentinel) + "\n")
     guard_base = checkout.commit("change protected waiver identity before retirement")
 
     # The recorded and guard bases both contain the exact, unowned pair.
     assert checkout.base_issues(payload) == []
     assert (
-        cli._unreceipted_retirement_base_issues(
+        signing_lane._unreceipted_retirement_base_issues(
             payload,
             repo_path=checkout.repo,
             manifest_label=checkout.manifest_relative,
@@ -1320,7 +1338,7 @@ def test_any_string_receipt_owner_refuses_without_mutation(
         checkout.base = checkout.commit("plain-string prior receipt owner")
         issues = checkout.base_issues(checkout.receipt())
     else:
-        issues = cli._unreceipted_retirement_current_ownership_issues(
+        issues = signing_maintenance._unreceipted_retirement_current_ownership_issues(
             checkout.receipt(),
             repo_path=checkout.repo,
             manifest_label=checkout.manifest_relative,
@@ -1334,7 +1352,7 @@ def test_any_string_receipt_owner_refuses_without_mutation(
 
 
 def _other_receipt_issues(claimed, receipt):
-    return cli._unreceipted_retirement_ownership_issues(
+    return signing_lane._unreceipted_retirement_ownership_issues(
         {"applied_files": [{"path": claimed}]},
         manifest_label="retiring.json",
         inventory={
@@ -1391,7 +1409,9 @@ def test_model_run_id_naming_independent_pair_does_not_create_ownership(
             "sha256": _sha256(owner_companion.read_bytes()),
         }
     )
-    cli._sign_applied_encoding_manifest(historical, fixtures.TEST_APPLY_SIGNING_BROKER)
+    signing_lane._sign_applied_encoding_manifest(
+        historical, fixtures.TEST_APPLY_SIGNING_BROKER
+    )
     owner_manifest.write_text(json.dumps(historical) + "\n")
 
     # Keep an authenticated live model for --all after both requested deletions.
@@ -1407,7 +1427,7 @@ def test_model_run_id_naming_independent_pair_does_not_create_ownership(
             "sha256": _sha256(sentinel.read_bytes()),
         }
     ]
-    cli._sign_applied_encoding_manifest(
+    signing_lane._sign_applied_encoding_manifest(
         sentinel_payload, fixtures.TEST_APPLY_SIGNING_BROKER
     )
     sentinel_manifest.write_text(json.dumps(sentinel_payload) + "\n")
@@ -1439,7 +1459,7 @@ def test_model_run_id_naming_independent_pair_does_not_create_ownership(
         runner=backend,
         backend=backend,
         model="fixture-refresh-model",
-        tool=cli.APPLIED_ENCODING_MODEL_TOOL,
+        tool=signing_lane.APPLIED_ENCODING_MODEL_TOOL,
         citation="us/statute/26/1",
         generation_prompt_sha256=None,
         trace_file=None,
@@ -1449,13 +1469,13 @@ def test_model_run_id_naming_independent_pair_does_not_create_ownership(
     if backend == "codex":
         result.codex_cli_version = "codex-cli fixture"
         result.codex_cli_sha256 = "c" * 64
-    setattr(result, cli._MANIFEST_ONLY_REFRESH_ATTR, True)
+    setattr(result, signing_lane._MANIFEST_ONLY_REFRESH_ATTR, True)
     setattr(
         result,
-        cli._APPLY_VALIDATION_SNAPSHOT_ATTR,
+        signing_lane._APPLY_VALIDATION_SNAPSHOT_ATTR,
         {"manifest_validation_execution": historical["validation_execution"]},
     )
-    refreshed_manifest = cli._write_applied_encoding_manifest(
+    refreshed_manifest = signing_maintenance._write_applied_encoding_manifest(
         result,
         output_root=output_root,
         policy_repo_path=checkout.repo / "us",
@@ -1512,15 +1532,19 @@ def test_model_run_id_naming_independent_pair_does_not_create_ownership(
     checkout.retire()
     final_receipt = json.loads(checkout.manifest.read_text())
     assert set(final_receipt) == signing_lane._UNRECEIPTED_RETIRE_APPLY_MANIFEST_FIELDS
-    assert final_receipt["schema_version"] == cli.APPLIED_ENCODING_MANIFEST_SCHEMA
-    assert final_receipt["tool"] == cli.APPLIED_ENCODING_UNRECEIPTED_RETIRE_TOOL
+    assert (
+        final_receipt["schema_version"] == signing_lane.APPLIED_ENCODING_MANIFEST_SCHEMA
+    )
+    assert (
+        final_receipt["tool"] == signing_lane.APPLIED_ENCODING_UNRECEIPTED_RETIRE_TOOL
+    )
     assert final_receipt["base_commit"] == parent
     assert final_receipt["applied_files"] == [
         {"path": path, "deleted": True, "sha256": _sha256(raw)}
         for path, raw in checkout.originals.items()
     ]
     assert (
-        cli._applied_encoding_manifest_signature_issue(
+        signing_lane._applied_encoding_manifest_signature_issue(
             final_receipt, fixtures.TEST_APPLY_SIGNING_BROKER
         )
         is None
@@ -1877,7 +1901,7 @@ def test_manifest_scan_classes_cover_each_schema_and_all_schema_constants():
     admitted = set().union(
         *map(set, signing_lane._APPLIED_MANIFEST_SCHEMA_VARIANTS.values())
     )
-    assert set(classes) == admitted | {cli._LEGACY_REPLACEMENT_RECEIPT_FIELDS}
+    assert set(classes) == admitted | {signing_lane._LEGACY_REPLACEMENT_RECEIPT_FIELDS}
     for name, schema in _SCAN_SCHEMAS.items():
         descriptive, scanned = classes[schema]
         assert not descriptive & scanned, name
@@ -1891,12 +1915,12 @@ def test_manifest_scan_classes_cover_each_schema_and_all_schema_constants():
 _SCAN_ADMISSION_TOOLS = {
     "_REVIEWED_CANDIDATE_MANIFEST_FIELDS": signing_lane.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
     "_REVIEWED_REPAIR_MANIFEST_FIELDS": signing_lane.APPLIED_ENCODING_REVIEWED_REPAIR_TOOL,
-    "_RETIRE_APPLY_MANIFEST_FIELDS": cli.APPLIED_ENCODING_RETIRE_TOOL,
-    "_UNRECEIPTED_RETIRE_APPLY_MANIFEST_FIELDS": cli.APPLIED_ENCODING_UNRECEIPTED_RETIRE_TOOL,
-    "_PATH_MIGRATION_APPLY_MANIFEST_FIELDS": cli.APPLIED_ENCODING_PATH_MIGRATION_TOOL,
-    "_LEGACY_REPLACEMENT_APPLY_MANIFEST_FIELDS": cli.APPLIED_ENCODING_LEGACY_REPLACEMENT_TOOL,
-    "_LEGACY_EXACT_DEPENDENT_APPLY_MANIFEST_FIELDS": cli.APPLIED_ENCODING_LEGACY_EXACT_DEPENDENT_TOOL,
-    "_LEGACY_RETAINED_SUCCESSOR_APPLY_MANIFEST_FIELDS": cli.APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL,
+    "_RETIRE_APPLY_MANIFEST_FIELDS": signing_lane.APPLIED_ENCODING_RETIRE_TOOL,
+    "_UNRECEIPTED_RETIRE_APPLY_MANIFEST_FIELDS": signing_lane.APPLIED_ENCODING_UNRECEIPTED_RETIRE_TOOL,
+    "_PATH_MIGRATION_APPLY_MANIFEST_FIELDS": signing_lane.APPLIED_ENCODING_PATH_MIGRATION_TOOL,
+    "_LEGACY_REPLACEMENT_APPLY_MANIFEST_FIELDS": signing_lane.APPLIED_ENCODING_LEGACY_REPLACEMENT_TOOL,
+    "_LEGACY_EXACT_DEPENDENT_APPLY_MANIFEST_FIELDS": signing_lane.APPLIED_ENCODING_LEGACY_EXACT_DEPENDENT_TOOL,
+    "_LEGACY_RETAINED_SUCCESSOR_APPLY_MANIFEST_FIELDS": signing_lane.APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL,
     "_RETIRED_SOURCE_METADATA_MANIFEST_FIELDS": signing_lane.RETIRED_SOURCE_METADATA_TOOL,
     "_REVIEWED_CANDIDATE_PER_FILE_WAIVER_MANIFEST_FIELDS": (
         signing_lane.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL
@@ -1910,23 +1934,24 @@ def _admission_shape_issues(keys, schema_name, backend=None):
     if "backend" in keys:
         payload["backend"] = backend
     if schema_name == "_LEGACY_REPLACEMENT_RECEIPT_FIELDS":
-        payload["tool"] = cli.APPLIED_ENCODING_LEGACY_REPLACEMENT_TOOL
+        payload["tool"] = signing_lane.APPLIED_ENCODING_LEGACY_REPLACEMENT_TOOL
         payload["schema_version"] = (
-            cli.APPLIED_ENCODING_LEGACY_REPLACEMENT_RECEIPT_SCHEMA
+            signing_lane.APPLIED_ENCODING_LEGACY_REPLACEMENT_RECEIPT_SCHEMA
         )
         issues = signing_lane._guard_auxiliary_receipt_authentication_issues(
             payload,
             receipt_path=(
-                cli.APPLIED_ENCODING_LEGACY_REPLACEMENT_RECEIPT_DIR / "test.json"
+                signing_lane.APPLIED_ENCODING_LEGACY_REPLACEMENT_RECEIPT_DIR
+                / "test.json"
             ).as_posix(),
             signing_broker=fixtures.TEST_APPLY_SIGNING_BROKER,
         )
     else:
         if "backend" in keys:
-            payload["tool"] = cli.APPLIED_ENCODING_MODEL_TOOL
+            payload["tool"] = signing_lane.APPLIED_ENCODING_MODEL_TOOL
         else:
             payload["tool"] = _SCAN_ADMISSION_TOOLS[schema_name]
-        issues = cli._applied_manifest_exact_schema_issues(
+        issues = signing_lane._applied_manifest_exact_schema_issues(
             payload, manifest_label="shape-probe.json"
         )
     return [issue for issue in issues if "does not match the exact" in issue]
@@ -1941,7 +1966,7 @@ def _admission_field_probes():
     fields = set().union(*_SCAN_SCHEMAS.values()) | {"unclassified_optional_field"}
     groups = []
     for function in (
-        cli._applied_manifest_exact_schema_issues,
+        signing_lane._applied_manifest_exact_schema_issues,
         signing_lane._guard_auxiliary_receipt_authentication_issues,
     ):
         tree = ast.parse(inspect.getsource(function))

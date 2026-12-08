@@ -6,11 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from axiom_encode.cli import (
-    _sha256_file,
-    _sign_applied_encoding_manifest,
-    guard_generated_change_issues,
-)
+from axiom_encode.cli import _sha256_file, guard_generated_change_issues
+from axiom_encode.signing_lane import _sign_applied_encoding_manifest
 from tests.test_cli import (
     TEST_APPLY_SIGNING_BROKER,
     _git,

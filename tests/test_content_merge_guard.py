@@ -2026,11 +2026,13 @@ def test_constants_follow_the_live_encoder_contract():
 
     assert str(citation_rulespec_path(CITATION)) == P
     assert cli._applied_encoding_manifest_path(Path(P)).as_posix() == M
-    assert cli.APPLIED_ENCODING_MANIFEST_DIR.as_posix() == guard.MANIFEST_DIR
+    assert signing_lane.APPLIED_ENCODING_MANIFEST_DIR.as_posix() == guard.MANIFEST_DIR
     assert guard.PROMOTION_TOOL == signing_lane.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL
     # No reader or writer knows v6 yet: this module must not make it live.
-    assert cli.APPLIED_ENCODING_MANIFEST_SCHEMA == V5
-    assert guard.EARLIER_MANIFEST_SCHEMAS == {cli.APPLIED_ENCODING_MANIFEST_SCHEMA}
+    assert signing_lane.APPLIED_ENCODING_MANIFEST_SCHEMA == V5
+    assert guard.EARLIER_MANIFEST_SCHEMAS == {
+        signing_lane.APPLIED_ENCODING_MANIFEST_SCHEMA
+    }
     assert guard.MANIFEST_SCHEMA_V6 == "axiom-encode/applied-rulespec/v6"
     renamed = {"candidate_rulespec_ref", "attestation_scope"}
     assert set(guard.V6_MANIFEST_FIELD_VARIANTS) == {

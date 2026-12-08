@@ -10,7 +10,7 @@ import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
-from axiom_encode import cli
+from axiom_encode import cli, gate_lane
 from tests.signing_lane_patch import patch_cli_and_lane
 from tests.test_validation_waiver_audit_parallel import _release_stub
 
@@ -65,15 +65,15 @@ def _simulate(modules, workers, *, fail=None):
             return future
 
     with (
-        patch.dict(cli.os.environ, {cli._WAIVER_AUDIT_WORKERS_ENV: str(workers)}),
+        patch.dict(cli.os.environ, {gate_lane._WAIVER_AUDIT_WORKERS_ENV: str(workers)}),
         patch_cli_and_lane(
             "load_rulespec_local_corpus_release", return_value=_release_stub()
         ),
         patch_cli_and_lane("LocalCorpusRelease", return_value=_release_stub()),
-        patch.object(cli, "_fingerprint_validation_waiver_modules", fingerprint),
-        patch.object(cli.concurrent.futures, "ProcessPoolExecutor", CostPool),
+        patch_cli_and_lane("_fingerprint_validation_waiver_modules", fingerprint),
+        patch.object(gate_lane.concurrent.futures, "ProcessPoolExecutor", CostPool),
     ):
-        result = cli._fingerprint_validation_waiver_modules_parallel(
+        result = gate_lane._fingerprint_validation_waiver_modules_parallel(
             [Path(path) for path in reversed(costs)],
             root=Path("/repo"),
             corpus_path=Path("/corpus"),

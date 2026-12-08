@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from axiom_encode import cli
+from axiom_encode import cli, gate_lane
 from axiom_encode.harness.validator_pipeline import _rulespec_resolution_cache_scope
 from axiom_encode.repo_routing import _rulespec_routing_cache_scope
 from axiom_encode.validation_waiver_scope import _ReadSets
@@ -152,7 +152,7 @@ def _trace_fingerprint(repository, module: str) -> tuple[set[str], set[str], dic
     _TRACE.listed.clear()
     _TRACE.root = os.path.realpath(root)
     try:
-        results = cli._fingerprint_validation_waiver_modules(
+        results = gate_lane._fingerprint_validation_waiver_modules(
             [Path(module)],
             root=root,
             corpus_path=corpus,

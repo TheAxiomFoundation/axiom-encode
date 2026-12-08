@@ -38,7 +38,7 @@ def test_historical_retirement_requires_exact_old_hash_and_deletion(tmp_path, de
         }
     )
     with pytest.raises(RuntimeError):
-        cli._install_apply_transaction(
+        signing_lane._install_apply_transaction(
             [(target, b"new owner" if defect == "write" else None)],
             checkout_root=root,
             expected_originals=expected,
@@ -58,7 +58,7 @@ def test_verified_retirement_and_failed_install_rollback(tmp_path):
         raise RuntimeError("post-install refusal")
 
     with pytest.raises(RuntimeError, match="post-install refusal"):
-        cli._install_apply_transaction(
+        signing_lane._install_apply_transaction(
             [(target, None)],
             checkout_root=root,
             expected_originals={target: digest},
@@ -66,7 +66,7 @@ def test_verified_retirement_and_failed_install_rollback(tmp_path):
             post_install_check=refuse,
         )
     assert target.read_bytes() == before
-    cli._install_apply_transaction(
+    signing_lane._install_apply_transaction(
         [(target, None)],
         checkout_root=root,
         expected_originals={target: digest},
@@ -174,7 +174,7 @@ def test_unrelated_unsafe_target_retains_canonical_surface_refusal(tmp_path):
     with pytest.raises(
         RuntimeError, match="outside the canonical RuleSpec/manifest mutation surface"
     ):
-        cli._install_apply_transaction(
+        signing_lane._install_apply_transaction(
             [(target, None)],
             checkout_root=root,
             historical_manifest_deletions=frozenset({target}),

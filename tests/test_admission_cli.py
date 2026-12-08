@@ -15,6 +15,7 @@ from axiom_encode.harness.admission_cli import (
     register_admission_score_parser,
     run_admission_score,
 )
+from tests.signing_lane_patch import setattr_cli_and_lane
 
 
 def _args(tmp_path):
@@ -305,7 +306,7 @@ def test_eval_suite_admission_flag_is_registered(monkeypatch):
     from axiom_encode import cli
 
     captured = []
-    monkeypatch.setattr(cli, "cmd_eval_suite", captured.append)
+    setattr_cli_and_lane(monkeypatch, "cmd_eval_suite", captured.append)
     monkeypatch.setattr(
         sys,
         "argv",

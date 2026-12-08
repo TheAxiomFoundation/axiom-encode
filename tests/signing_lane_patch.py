@@ -1,11 +1,12 @@
-"""Patch a name that ``cli`` and ``signing_lane`` both bind.
+"""Patch a name that ``cli`` and the modules split out of it bind.
 
 Before the signing-lane split, ``axiom_encode.cli`` held one binding for each
 of these names, so one patch reached every caller. ``cli`` now imports the
 moved names from ``signing_lane``: ``encode`` callers read the ``cli``
 binding and signing-lane callers read the ``signing_lane`` binding. These
-helpers patch both bindings with the same object, which is what the patch
-did before the split.
+helpers patch every binding with the same object, which is what the patch
+did before the split. ``signing_maintenance`` and later split modules are
+covered the same way.
 """
 
 from __future__ import annotations
@@ -13,9 +14,9 @@ from __future__ import annotations
 from typing import Any
 from unittest import mock
 
-from axiom_encode import cli, signing_lane
+from axiom_encode import cli, eval_lane, gate_lane, signing_lane, signing_maintenance
 
-_MODULES = (cli, signing_lane)
+_MODULES = (cli, signing_lane, signing_maintenance, gate_lane, eval_lane)
 
 
 def setattr_cli_and_lane(

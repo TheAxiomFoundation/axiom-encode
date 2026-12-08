@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from axiom_encode import gate_lane
 from axiom_encode.harness import capital_gift_capture as c
 from tests import test_capital_gift_execution_capture as positive_fixture
 from tests.test_capital_gift_refusals import REFUSALS
@@ -161,7 +162,7 @@ def test_cli_actual_request_builder_and_mixed_result_contract(mixed, monkeypatch
 
     monkeypatch.setattr(cli.subprocess, "run", run)
     for index, case in enumerate(cases, 1):
-        failures = cli._execute_rulespec_test_case(
+        failures = gate_lane._execute_rulespec_test_case(
             cap.original_root / cap.root_relative.replace(".yaml", ".test.yaml"),
             case,
             case_name=case["name"],
@@ -175,7 +176,9 @@ def test_cli_actual_request_builder_and_mixed_result_contract(mixed, monkeypatch
             declared_relation_names={
                 r["name"] for r in artifact["program"]["relations"]
             },
-            declared_relation_slots=cli._rulespec_declared_relation_slots(artifact),
+            declared_relation_slots=gate_lane._rulespec_declared_relation_slots(
+                artifact
+            ),
             compiled_relations=artifact["program"]["relations"],
             policy_repo_path=cap.original_root / "ca",
             rulespec_roots=(),

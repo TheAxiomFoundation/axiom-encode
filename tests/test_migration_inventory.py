@@ -10,15 +10,11 @@ from unittest.mock import patch
 
 import pytest
 
-from axiom_encode.cli import (
-    _migration_inventory_report,
-    cmd_migration_inventory,
-    main,
-    migration_inventory,
-)
+from axiom_encode.cli import _migration_inventory_report, main, migration_inventory
 from axiom_encode.corpus_resolver import (
     InvalidCorpusReleaseError,
 )
+from axiom_encode.signing_maintenance import cmd_migration_inventory
 from tests.release_object_fixtures import bind_test_corpus_release
 
 RELEASE_SELECTOR = "nz-rulespec-current"

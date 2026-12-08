@@ -159,7 +159,7 @@ def test_all_refuses_a_changed_migration_manifest_bound_to_a_historical_receipt(
     manifest_path = checkout.repo / report["manifest_paths"][0]
     payload = json.loads(manifest_path.read_text())
     payload["generated_at"] = "2099-01-01T00:00:00+00:00"
-    cli._sign_applied_encoding_manifest(payload, BROKER)
+    signing_lane._sign_applied_encoding_manifest(payload, BROKER)
     manifest_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
     git(checkout.repo, "add", ".")
     git(checkout.repo, "commit", "-m", "re-sign migration manifest")
@@ -211,7 +211,7 @@ rules: []
     payload = fixtures._model_manifest(
         [{"path": OTHER, "sha256": hashlib.sha256(other.read_bytes()).hexdigest()}]
     )
-    cli._sign_applied_encoding_manifest(payload, BROKER)
+    signing_lane._sign_applied_encoding_manifest(payload, BROKER)
     owner = checkout.repo / cli._applied_encoding_manifest_path(Path(OTHER))
     owner.parent.mkdir(parents=True, exist_ok=True)
     owner.write_text(json.dumps(payload) + "\n")

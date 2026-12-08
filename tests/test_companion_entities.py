@@ -259,7 +259,7 @@ def test_missing_input_absolute_alias_keeps_declaring_module_authority(module):
 def test_transitive_bare_import_uses_declaring_jurisdiction(
     tmp_path, monkeypatch, executor
 ):
-    from axiom_encode.cli import _execute_rulespec_test_case
+    from axiom_encode.gate_lane import _execute_rulespec_test_case
     from axiom_encode.harness.validator_pipeline import ValidatorPipeline
 
     root = tmp_path / "rulespec-us"

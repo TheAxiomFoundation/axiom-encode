@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from axiom_encode import cli, corpus_resolver, validation_waivers
+from axiom_encode import corpus_resolver, gate_lane, validation_waivers
 from axiom_encode.corpus_resolver import LocalCorpusRelease
 from axiom_encode.harness import validator_pipeline
 from axiom_encode.harness.validator_pipeline import ValidatorPipeline
@@ -169,7 +169,7 @@ def _fresh(release: LocalCorpusRelease) -> LocalCorpusRelease:
 
 
 def _fingerprint(pipeline: ValidatorPipeline, module: Path) -> tuple[str, dict]:
-    outcome = cli._validation_waiver_validate_outcome(
+    outcome = gate_lane._validation_waiver_validate_outcome(
         pipeline.validate(module, skip_reviewers=True)
     )
     return validation_waivers.fingerprint_outcome(outcome, _COMPANION), outcome

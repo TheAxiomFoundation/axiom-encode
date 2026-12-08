@@ -5,13 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from axiom_encode.cli import _rulespec_test_relation_request_name
 from axiom_encode.concepts.jurisdiction import jurisdiction_prefix
 from axiom_encode.constants import (
     RULESPEC_ATOMIC_MODULE_ROOTS,
     RULESPEC_COMPOSITION_SPEC_ROOT,
     RULESPEC_FILESYSTEM_ROOTS,
 )
+from axiom_encode.gate_lane import _rulespec_test_relation_request_name
 from axiom_encode.harness.dependency_stubs import UnsafeRulespecContextPath
 from axiom_encode.harness.validator_pipeline import (
     ValidatorPipeline as _ValidatorPipeline,

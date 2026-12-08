@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import pytest
 
-from axiom_encode import cli
+from axiom_encode import cli, signing_maintenance
 from tests.signing_lane_patch import patch_cli_and_lane
 from tests.test_evals import _write_test_source_unit
 
@@ -272,7 +272,9 @@ def test_the_command_has_no_model_signing_or_network_option():
             cli.main()
     import inspect
 
-    source = inspect.getsource(cli._bind_source_verification_in_checkout)
+    source = inspect.getsource(
+        signing_maintenance._bind_source_verification_in_checkout
+    )
     for forbidden in ("run_model_eval", "signing_broker", "urllib", "subprocess"):
         assert forbidden not in source
 
@@ -289,12 +291,11 @@ def test_verification_only_roots_wrap_the_resolution(world):
             return False
 
     with (
-        patch.object(
-            cli,
+        patch_cli_and_lane(
             "local_corpus_release_verification",
             side_effect=lambda *a, **k: seen.append((a, k)) or Context(),
         ),
-        patch.object(cli, "protected_process_signal_active", return_value=False),
+        patch_cli_and_lane("protected_process_signal_active", return_value=False),
     ):
         assert run(world, "--corpus-release-public-key", "KEY", "--check") == 1
     assert seen[0] == (

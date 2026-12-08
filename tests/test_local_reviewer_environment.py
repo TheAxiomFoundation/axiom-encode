@@ -26,6 +26,7 @@ from axiom_encode.toolchain import (
     local_verification_active,
 )
 from tests.release_object_fixtures import TEST_RELEASE_PUBLIC_KEY
+from tests.signing_lane_patch import patch_cli_and_lane
 from tests.test_cli import _bind_test_corpus_release
 
 # Credential sentinels: none of these names or values may reach a local
@@ -564,7 +565,7 @@ def _run_encode_to_reviewer_probe(monkeypatch, argv, cwd):
     monkeypatch.setattr(sys, "argv", argv)
     with (
         patch("axiom_encode.cli.codex_auth_error", return_value=None),
-        patch("axiom_encode.cli.run_model_eval", side_effect=probe_reviewer),
+        patch_cli_and_lane("run_model_eval", side_effect=probe_reviewer),
         pytest.raises(_ReachedModelEval),
     ):
         cli_main()
@@ -605,7 +606,7 @@ def test_plain_encode_without_broker_stops_before_model_eval(
     monkeypatch.setattr(sys, "argv", argv)
     with (
         patch("axiom_encode.cli.codex_auth_error", return_value=None),
-        patch("axiom_encode.cli.run_model_eval") as model_eval,
+        patch_cli_and_lane("run_model_eval") as model_eval,
         pytest.raises(RuleSpecToolchainError, match="protected signing broker"),
     ):
         cli_main()
@@ -642,7 +643,7 @@ def test_local_encode_entry_refuses_apply(tmp_path, monkeypatch, plain_process):
     )
     monkeypatch.setattr(sys, "argv", argv)
     with (
-        patch("axiom_encode.cli.run_model_eval") as model_eval,
+        patch_cli_and_lane("run_model_eval") as model_eval,
         pytest.raises(ValueError, match="cannot --apply"),
     ):
         cli_main()
@@ -659,7 +660,7 @@ def test_local_encode_entry_refuses_a_protected_process(
     )
     monkeypatch.setattr(sys, "argv", argv)
     with (
-        patch("axiom_encode.cli.run_model_eval") as model_eval,
+        patch_cli_and_lane("run_model_eval") as model_eval,
         pytest.raises(ValueError, match="verification-only local run"),
     ):
         cli_main()
@@ -673,7 +674,7 @@ def test_local_roots_require_the_corpus_release_key(
     argv = _encode_argv(tmp_path, "--apply-public-key", TEST_RELEASE_PUBLIC_KEY)
     monkeypatch.setattr(sys, "argv", argv)
     with (
-        patch("axiom_encode.cli.run_model_eval") as model_eval,
+        patch_cli_and_lane("run_model_eval") as model_eval,
         pytest.raises(ValueError, match="require --corpus-release-public-key"),
     ):
         cli_main()

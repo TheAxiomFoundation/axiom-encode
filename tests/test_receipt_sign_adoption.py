@@ -6,13 +6,11 @@ from base64 import b64decode, b64encode
 
 import receipt.sign
 
-from axiom_encode.cli import (
-    _applied_encoding_manifest_signature_issue,
-    _sign_applied_encoding_manifest,
-)
 from axiom_encode.signing_broker import canonical_signing_message
 from axiom_encode.signing_lane import (
     APPLIED_ENCODING_SIGNATURE_ALGORITHM,
+    _applied_encoding_manifest_signature_issue,
+    _sign_applied_encoding_manifest,
     _unsigned_applied_encoding_manifest_bytes,
 )
 from tests.eval_evidence_fixtures import (

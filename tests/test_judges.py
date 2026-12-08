@@ -1258,7 +1258,7 @@ def _regeneration_fixture(
         },
         "rulespec_dependencies": [],
     }
-    from axiom_encode.cli import _sign_applied_encoding_manifest
+    from axiom_encode.signing_lane import _sign_applied_encoding_manifest
 
     _sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
     manifest.write_text(json.dumps(payload), encoding="utf-8")
@@ -1266,7 +1266,7 @@ def _regeneration_fixture(
 
 
 def _rewrite_signed_regeneration_manifest(manifest: Path, payload: dict) -> None:
-    from axiom_encode.cli import _sign_applied_encoding_manifest
+    from axiom_encode.signing_lane import _sign_applied_encoding_manifest
 
     payload.pop("signature", None)
     _sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)

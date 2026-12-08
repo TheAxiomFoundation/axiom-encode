@@ -16,7 +16,7 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-import axiom_encode.cli as cli
+from axiom_encode import signing_lane
 from axiom_encode.corpus_resolver import (
     InvalidActiveCorpusSourceError,
     resolve_local_corpus_source,
@@ -107,7 +107,7 @@ def test_a_body_digest_is_what_attestation_requires_of_each_component():
         ]
     }
 
-    issues = cli._source_attestation_structure_issues(attestation)
+    issues = signing_lane._source_attestation_structure_issues(attestation)
 
     assert (
         "source_attestation.component_rows[0].body_sha256 must be a lowercase "

@@ -366,7 +366,7 @@ rules:
                 for path in files
             ]
         )
-        cli._sign_applied_encoding_manifest(payload, BROKER)
+        signing_lane._sign_applied_encoding_manifest(payload, BROKER)
         owner = repo / cli._applied_encoding_manifest_path(Path(relative))
         owner.parent.mkdir(parents=True, exist_ok=True)
         owner.write_text(json.dumps(payload) + "\n")
@@ -482,7 +482,7 @@ def set_owner_kind(checkout, relative, kind):
         duplicate.write_bytes(raw)
     else:
         assert kind == "generator"
-    cli._sign_applied_encoding_manifest(payload, BROKER)
+    signing_lane._sign_applied_encoding_manifest(payload, BROKER)
     owner.write_text(json.dumps(payload) + "\n")
 
 
@@ -546,7 +546,7 @@ def test_H1_embedded_prior_manifest_cannot_differ_from_base_owner(
         prior["axiom_encode_git"]["dirty_tracked"] = 0
     else:
         prior["generation_prompt_sha256"] = "0" * 64
-    cli._sign_applied_encoding_manifest(payload, BROKER)
+    signing_lane._sign_applied_encoding_manifest(payload, BROKER)
     (checkout.repo / manifest_path).write_text(json.dumps(payload) + "\n")
     assert guard(checkout, changed(report))
     with pytest.raises(RetiredSourceMetadataError, match="prior|replay"):
@@ -574,7 +574,7 @@ rules: []
     for entry in payload["applied_files"]:
         if entry["path"] == PRIMARY:
             entry["sha256"] = hashlib.sha256(source.read_bytes()).hexdigest()
-    cli._sign_applied_encoding_manifest(payload, BROKER)
+    signing_lane._sign_applied_encoding_manifest(payload, BROKER)
     (checkout.repo / owner_path).write_text(json.dumps(payload) + "\n")
     commit_owner_changes(checkout)
     before = repository_bytes(checkout.repo)
@@ -1114,10 +1114,10 @@ def test_I6_class_cannot_be_claimed_without_receipt(checkout, capsys):
     manifest_path = report["manifest_paths"][0]
     payload = json.loads((checkout.repo / manifest_path).read_text())
     del payload["retired_source_metadata"]
-    cli._sign_applied_encoding_manifest(payload, BROKER)
+    signing_lane._sign_applied_encoding_manifest(payload, BROKER)
     (checkout.repo / manifest_path).write_text(json.dumps(payload))
     assert guard(checkout, changed(report))
-    assert cli._applied_manifest_exact_schema_issues(
+    assert signing_lane._applied_manifest_exact_schema_issues(
         payload, manifest_label=manifest_path
     )
 
@@ -1127,7 +1127,7 @@ def test_I6_receipt_digest_and_encoder_pin_required(checkout, capsys):
     path = report["manifest_paths"][0]
     payload = json.loads((checkout.repo / path).read_text())
     payload["retired_source_metadata"]["receipt_sha256"] = "0" * 64
-    cli._sign_applied_encoding_manifest(payload, BROKER)
+    signing_lane._sign_applied_encoding_manifest(payload, BROKER)
     (checkout.repo / path).write_text(json.dumps(payload))
     assert guard(checkout, changed(report))
     payload = copy.deepcopy(payload)
@@ -1213,7 +1213,7 @@ def test_migration_refuses_stale_or_shrinking_existing_v5_ownership(checkout, ow
             for relative in covered
         ]
     )
-    cli._sign_applied_encoding_manifest(payload, BROKER)
+    signing_lane._sign_applied_encoding_manifest(payload, BROKER)
     target.write_text(json.dumps(payload) + "\n")
     commit_owner_changes(checkout)
     verified, _root, _digest, issues = (

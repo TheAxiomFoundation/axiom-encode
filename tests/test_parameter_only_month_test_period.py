@@ -12,7 +12,7 @@ from datetime import date
 import pytest
 import yaml
 
-from axiom_encode.cli import _rulespec_period_spec
+from axiom_encode.gate_lane import _rulespec_period_spec
 from axiom_encode.harness.evals import (
     _normalize_nonannual_test_period_value,
     _normalize_test_periods_to_effective_dates,

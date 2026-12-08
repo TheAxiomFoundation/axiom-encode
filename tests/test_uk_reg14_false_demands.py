@@ -86,7 +86,7 @@ import yaml
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from axiom_encode import cli
+from axiom_encode import gate_lane
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
 
@@ -1319,7 +1319,9 @@ def test_the_gate_and_the_test_runner_agree_on_a_whole_money_assertion(
     runtime = Decimal(whole) + residue
     assert sc._asserted_formula_runtime_values_equal(
         MONEY_RULE, runtime, whole
-    ) == cli._rulespec_scalar_matches({"kind": "decimal", "value": str(runtime)}, whole)
+    ) == gate_lane._rulespec_scalar_matches(
+        {"kind": "decimal", "value": str(runtime)}, whole
+    )
 
 
 @PROPERTY_SETTINGS

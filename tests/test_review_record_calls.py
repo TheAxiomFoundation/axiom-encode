@@ -20,7 +20,7 @@ from unittest.mock import patch
 import pytest
 
 from axiom_encode import candidate_review_record as crr
-from axiom_encode import cli
+from axiom_encode import cli, signing_lane
 from axiom_encode.cli import main
 from axiom_encode.generalist_review_chunks import chunked_prompt_sha256
 from axiom_encode.harness import validator_pipeline
@@ -72,7 +72,7 @@ def planned_calls(tmp_path, calls: int) -> int:
     with patch(
         "axiom_encode.harness.validator_pipeline.run_claude_code", side_effect=reviewer
     ):
-        cli._promotion_generalist_review(
+        signing_lane._promotion_generalist_review(
             source_text=source_for(calls),
             cwd=tmp_path,
             applied={
@@ -432,7 +432,7 @@ def test_a_passed_review_with_a_text_outside_the_grammar_is_an_error_record(
 
     promotion = _Promotion(tmp_path / "p")
     out = tmp_path / "record.json"
-    real = cli._promotion_generalist_review
+    real = signing_lane._promotion_generalist_review
 
     def unknown_mark(**kwargs):
         record, result = real(**kwargs)

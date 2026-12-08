@@ -48,6 +48,9 @@ PACKAGE = ROOT / "src" / "axiom_encode"
 PROTECTED_SIGNING_MODULES = (
     "signing_cli.py",
     "signing_lane.py",
+    "signing_maintenance.py",
+    "eval_lane.py",
+    "gate_lane.py",
     "runtime_attestation.py",
     "engine_binding.py",
     "prepare_signed_backfill.py",
@@ -59,6 +62,28 @@ MOVED_COMMANDS = (
     "signed-import-inventory",
     "apply-reviewed-repair",
     "migrate-retired-source-metadata",
+    "normalize-proof-atom-kinds",
+    "migration-inventory",
+    "migration-cascade-proof-hashes",
+    "verifier-identity",
+    "refresh-applied-manifest",
+    "bind-source-verification",
+    "review-record",
+    "manifest-census",
+    "retire",
+    "migrate-rulespec-paths",
+    "validate",
+    "validation-waivers",
+    "proof-validate",
+    "oracle-coverage",
+    "checks",
+    "test",
+    "eval",
+    "eval-source",
+    "eval-suite",
+    "eval-suite-revalidate",
+    "eval-suite-report",
+    "eval-suite-archive",
 )
 ALL_SIGNING_CLI_COMMANDS = (
     *MOVED_COMMANDS,
@@ -313,7 +338,7 @@ def test_signing_commands_run_with_cli_replaced_by_a_raising_stub(
 def test_the_stub_package_really_refuses_cli(
     stub_package: Path, tmp_path: Path
 ) -> None:
-    proc = _run_entrypoint(stub_package, ["checks"], tmp_path)
+    proc = _run_entrypoint(stub_package, ["stats"], tmp_path)
     assert proc.returncode != 0
     assert "axiom_encode.cli is a stub in this test" in proc.stderr
 

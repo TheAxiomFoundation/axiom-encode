@@ -786,7 +786,7 @@ def test_command_preserves_validation_and_transaction_boundaries(
         }
         setattr(
             result,
-            c._APPLY_VALIDATION_SNAPSHOT_ATTR,
+            signing_lane._APPLY_VALIDATION_SNAPSHOT_ATTR,
             {
                 "manifest_validation_execution": {
                     "axiom_rules_engine": {"commit": value["engine_ref"]},
@@ -1018,7 +1018,7 @@ def test_actual_signed_guard_verifies_reconstruction_and_rejects_signed_wrong_po
     )
     binding = patch.build_repair_binding(package, rulespec=seed, tests=tests)
     identity = TEST_PINNED_ENCODER_IDENTITY
-    waiver = c.verify_rulespec_validation_waiver_set(repo)
+    waiver = signing_lane.verify_rulespec_validation_waiver_set(repo)
     attestation = {
         **source.source_attestation,
         "generation_input_sha256": source_hash,
@@ -1184,7 +1184,7 @@ def test_actual_signed_guard_verifies_reconstruction_and_rejects_signed_wrong_po
         assert not ok and any("does not match" in issue for issue in failures)
         assert len(reached) == 2
     payload = {
-        "schema_version": c.APPLIED_ENCODING_MANIFEST_SCHEMA,
+        "schema_version": signing_lane.APPLIED_ENCODING_MANIFEST_SCHEMA,
         "generated_at": "2026-10-19T00:00:00+00:00",
         "tool": patch.TOOL,
         "citation": value["citation"],
@@ -1199,7 +1199,7 @@ def test_actual_signed_guard_verifies_reconstruction_and_rejects_signed_wrong_po
             "identity_source": "git",
         },
         "reviewed_repair": binding,
-        c.VALIDATION_WAIVER_SET_SHA256_FIELD: waiver,
+        signing_lane.VALIDATION_WAIVER_SET_SHA256_FIELD: waiver,
         "applied_files": [
             {"path": path, "sha256": patch.sha256(raw)}
             for path, raw in zip((target, companion), post, strict=True)
@@ -1226,7 +1226,7 @@ def test_actual_signed_guard_verifies_reconstruction_and_rejects_signed_wrong_po
         (repo / path).write_bytes(raw)
     manifest_path = repo / canonical
     manifest_path.parent.mkdir(parents=True)
-    c._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
+    signing_lane._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
     manifest_path.write_bytes(patch.canonical_json(payload))
     verified, _, _, issues = c._load_verified_applied_encoding_manifest_payload(
         repo,
@@ -1259,7 +1259,7 @@ def test_actual_signed_guard_verifies_reconstruction_and_rejects_signed_wrong_po
     )
     assert all_issues
     payload["applied_files"][0]["sha256"] = "0" * 64
-    c._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
+    signing_lane._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
     manifest_path.write_bytes(patch.canonical_json(payload))
     _, _, _, issues = c._load_verified_applied_encoding_manifest_payload(
         repo,

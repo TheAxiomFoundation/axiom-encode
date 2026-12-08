@@ -880,7 +880,7 @@ def _write_verified_run_log_manifest(tmp_path, monkeypatch):
             "rulespec_dependencies": [],
         },
     }
-    from axiom_encode.cli import _sign_applied_encoding_manifest
+    from axiom_encode.signing_lane import _sign_applied_encoding_manifest
 
     signing_broker = SigningBrokerFixture(
         apply_private_key=TEST_APPLY_PRIVATE_KEY_B64,

@@ -305,6 +305,9 @@ CLI_SPLIT_MODULES = frozenset(
     {
         "src/axiom_encode/cli.py",
         "src/axiom_encode/signing_lane.py",
+        "src/axiom_encode/signing_maintenance.py",
+        "src/axiom_encode/gate_lane.py",
+        "src/axiom_encode/eval_lane.py",
     }
 )
 

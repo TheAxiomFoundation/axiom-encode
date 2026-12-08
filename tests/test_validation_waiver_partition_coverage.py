@@ -12,8 +12,9 @@ from unittest.mock import patch
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
-from axiom_encode import cli
+from axiom_encode import cli, gate_lane
 from axiom_encode import validation_waiver_scope as scope
+from tests.signing_lane_patch import patch_cli_and_lane
 from tests.test_validation_waiver_audit_cli import (
     _audit_args,
     _entry,
@@ -62,8 +63,7 @@ def _partition_audits(root, paths, affected, outcomes):
         # Ownership must also be independent of manifest ordering.
         args.partition_keys_json = json.dumps(list(reversed(keys)))
         if outcome == "fallback":
-            selection_context = patch.object(
-                cli,
+            selection_context = patch_cli_and_lane(
                 "select_validation_waiver_scope",
                 return_value=scope.WaiverAuditScope(
                     "full",
@@ -90,18 +90,17 @@ def _partition_audits(root, paths, affected, outcomes):
                 "protected_base_transition_issues",
                 return_value=(),
             ),
-            patch.object(
-                cli,
+            patch_cli_and_lane(
                 "_fingerprint_validation_waiver_modules_parallel",
                 side_effect=fingerprint,
             ),
-            patch.object(
-                cli, "_fingerprint_validation_waiver_modules", side_effect=fingerprint
+            patch_cli_and_lane(
+                "_fingerprint_validation_waiver_modules", side_effect=fingerprint
             ),
             selection_context,
             redirect_stdout(output),
         ):
-            code = cli._cmd_validation_waivers_audit(args)
+            code = gate_lane._cmd_validation_waivers_audit(args)
         reports.append((code, json.loads(output.getvalue())))
     return reports
 

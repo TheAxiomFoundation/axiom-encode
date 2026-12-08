@@ -15,7 +15,7 @@ from unittest.mock import patch
 import pytest
 
 from axiom_encode import candidate_review_record as crr
-from axiom_encode import cli
+from axiom_encode import cli, signing_lane
 from axiom_encode.candidate_review_record import ReviewRecordError
 
 PASS = (
@@ -76,7 +76,7 @@ def reviewed(
         "axiom_encode.harness.validator_pipeline.run_claude_code",
         side_effect=scripted(output),
     ):
-        return cli._promotion_generalist_review(
+        return signing_lane._promotion_generalist_review(
             source_text=source_text,
             cwd=tmp_path,
             applied={relative: rule, companion_relative: companion},

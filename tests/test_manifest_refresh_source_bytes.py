@@ -33,7 +33,7 @@ def candidate(tmp_path):
         citation=manifest["citation"],
         source_attestation=manifest["source_attestation"],
     )
-    setattr(result, cli._MANIFEST_ONLY_REFRESH_ATTR, True)
+    setattr(result, signing_lane._MANIFEST_ONLY_REFRESH_ATTR, True)
     setattr(
         result, cli._IMMUTABLE_RULESPEC_SHA256_ATTR, hashlib.sha256(raw).hexdigest()
     )
@@ -48,10 +48,10 @@ def test_real_td1_refresh_preserves_all_original_bytes_and_contract(tmp_path):
     cases = yaml.safe_load(tests)
     assert len(cases) == 1 and len(cases[0]["output"]) == 72
     assert cases[0]["input"] == {}
-    assert cli._immutable_rulespec_digest_issue(result, target) is None
-    cli._stamp_generated_source_attestation_for_apply(result, target)
+    assert signing_lane._immutable_rulespec_digest_issue(result, target) is None
+    signing_lane._stamp_generated_source_attestation_for_apply(result, target)
     assert target.read_bytes() == raw
-    assert cli._immutable_rulespec_digest_issue(result, target) is None
+    assert signing_lane._immutable_rulespec_digest_issue(result, target) is None
 
 
 @pytest.mark.parametrize("digest", [None, "", "0" * 63, "A" * 64, "g" * 64, 1])
@@ -62,7 +62,7 @@ def test_refresh_requires_separate_valid_original_digest(tmp_path, digest):
     else:
         setattr(result, cli._IMMUTABLE_RULESPEC_SHA256_ATTR, digest)
     with pytest.raises(RuntimeError, match="requires an immutable RuleSpec digest"):
-        cli._stamp_generated_source_attestation_for_apply(result, target)
+        signing_lane._stamp_generated_source_attestation_for_apply(result, target)
     assert target.read_bytes() == raw
 
 
@@ -70,7 +70,7 @@ def test_refresh_refuses_changed_policy_even_when_source_binding_matches(tmp_pat
     result, target, raw = candidate(tmp_path)
     target.write_bytes(raw + b"\n")
     with pytest.raises(RuntimeError, match="hash-bound RuleSpec bytes"):
-        cli._stamp_generated_source_attestation_for_apply(result, target)
+        signing_lane._stamp_generated_source_attestation_for_apply(result, target)
     assert target.read_bytes() == raw + b"\n"
 
 
@@ -107,25 +107,25 @@ def test_refresh_refuses_invalid_bindings_without_rewriting(tmp_path, defect):
         "attestation": "incomplete source_attestation",
         "interpretation": "invalid interpretation YAML",
     }[defect]
-    assert cli._immutable_rulespec_digest_issue(result, target) is None
+    assert signing_lane._immutable_rulespec_digest_issue(result, target) is None
     with pytest.raises(RuntimeError, match=expected):
-        cli._stamp_generated_source_attestation_for_apply(result, target)
+        signing_lane._stamp_generated_source_attestation_for_apply(result, target)
     assert target.read_bytes() == raw
 
 
 @pytest.mark.parametrize("flag", [False, 1, "true", None])
 def test_only_exact_internal_true_selects_refresh_preservation(tmp_path, flag):
     result, target, raw = candidate(tmp_path)
-    setattr(result, cli._MANIFEST_ONLY_REFRESH_ATTR, flag)
-    cli._stamp_generated_source_attestation_for_apply(result, target)
+    setattr(result, signing_lane._MANIFEST_ONLY_REFRESH_ATTR, flag)
+    signing_lane._stamp_generated_source_attestation_for_apply(result, target)
     assert target.read_bytes() != raw  # Ordinary stamping still serializes.
     assert yaml.safe_load(target.read_bytes()) == yaml.safe_load(raw)
 
 
 def test_reviewed_promotion_existing_no_write_path_stays_intact(tmp_path):
     result, target, raw = candidate(tmp_path)
-    delattr(result, cli._MANIFEST_ONLY_REFRESH_ATTR)
+    delattr(result, signing_lane._MANIFEST_ONLY_REFRESH_ATTR)
     delattr(result, cli._IMMUTABLE_RULESPEC_SHA256_ATTR)
     setattr(result, signing_lane._REVIEWED_CANDIDATE_PROMOTION_ATTR, True)
-    cli._stamp_generated_source_attestation_for_apply(result, target)
+    signing_lane._stamp_generated_source_attestation_for_apply(result, target)
     assert target.read_bytes() == raw

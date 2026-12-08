@@ -809,7 +809,6 @@ PARITY_PATHS = [
 
 @pytest.mark.parametrize("source", PARITY_PATHS)
 def test_owner_path_rules_equal_the_cli_function(source, monkeypatch):
-
     asked = []
 
     def git_bytes(repo, *args):
@@ -827,7 +826,6 @@ def test_owner_path_rules_equal_the_cli_function(source, monkeypatch):
 
 @pytest.mark.parametrize("source", ["us/a.yaml", "/us/a/b.yaml", "us/../a/b.yaml"])
 def test_owner_path_rules_refuse_like_the_cli_function(source):
-
     with pytest.raises(RuntimeError):
         signing_lane._legacy_replacement_base_manifest_path(
             Path("."), BASE, PurePosixPath(source)

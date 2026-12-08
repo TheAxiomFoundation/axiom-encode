@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from axiom_encode import cli, signing_lane
+from axiom_encode import cli, signing_lane, signing_maintenance
 from tests.signing_lane_patch import patch_cli_and_lane, setattr_cli_and_lane
 from tests.test_cli import (
     TEST_APPLY_SIGNING_BROKER,
@@ -50,7 +50,9 @@ class TestGuardAuxiliaryReceipts:
         if fault == "unsigned":
             receipt.write_text(json.dumps(payload))
         elif fault == "tampered":
-            cli._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
+            signing_lane._sign_applied_encoding_manifest(
+                payload, TEST_APPLY_SIGNING_BROKER
+            )
             payload["tool"] = "changed after signing"
             receipt.write_text(json.dumps(payload))
         else:
@@ -115,7 +117,7 @@ class TestGuardAuxiliaryReceipts:
     def _migrated_receipt(self, tmp_path, monkeypatch):
         repo, plan, _ = self._path_migration_repo(tmp_path)
         self._enable_path_migration(monkeypatch)
-        cli.cmd_migrate_rulespec_paths(
+        signing_maintenance.cmd_migrate_rulespec_paths(
             SimpleNamespace(
                 policy_repo_path=repo,
                 corpus_path=self.corpus_path,
@@ -232,7 +234,9 @@ class TestGuardAuxiliaryReceipts:
                 ]
             )
             successor["citation"] = "us/statute/26/1"
-            cli._sign_applied_encoding_manifest(successor, TEST_APPLY_SIGNING_BROKER)
+            signing_lane._sign_applied_encoding_manifest(
+                successor, TEST_APPLY_SIGNING_BROKER
+            )
             successor_manifest = repo / cli._applied_encoding_manifest_path(
                 retained_destination
             )
@@ -273,9 +277,9 @@ class TestGuardAuxiliaryReceipts:
         model["validation_execution"]["rulespec_scope"] = (
             signing_lane._APPLY_VALIDATION_SCOPE_REPLACEMENT
         )
-        cli._sign_applied_encoding_manifest(model, TEST_APPLY_SIGNING_BROKER)
+        signing_lane._sign_applied_encoding_manifest(model, TEST_APPLY_SIGNING_BROKER)
         model_path, model_raw, receipt_path, receipt_raw, linked = (
-            cli._stage_signed_legacy_replacement_provenance(
+            signing_maintenance._stage_signed_legacy_replacement_provenance(
                 None,
                 contract=contract,
                 checkout_root=repo,
@@ -313,7 +317,9 @@ class TestGuardAuxiliaryReceipts:
             owner["replacement"]["receipt_path"] = receipt_path.as_posix().replace(
                 "/legacy-replacements/", "/legacy-replacements//"
             )
-            cli._sign_applied_encoding_manifest(owner, TEST_APPLY_SIGNING_BROKER)
+            signing_lane._sign_applied_encoding_manifest(
+                owner, TEST_APPLY_SIGNING_BROKER
+            )
             (repo / model_path).write_text(json.dumps(owner) + "\n")
         owners = [model_path.as_posix(), *(path.as_posix() for path in linked)]
         assert len(owners) == (1 if normalized_binding else 3)

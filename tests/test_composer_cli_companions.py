@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
-from axiom_encode import cli
+from axiom_encode import cli, gate_lane
 from axiom_encode.harness import validator_pipeline
 from axiom_encode.harness.validator_pipeline import ValidatorPipeline
 from tests.signing_lane_patch import patch_cli_and_lane, setattr_cli_and_lane
@@ -51,7 +51,7 @@ def test_companion_compiler_respects_module_kind(tmp_path, kind, composer_availa
         return subprocess.CompletedProcess([], 0, "", "")
 
     with (
-        patch.object(cli, "run_rulespec_compile", compile_stub),
+        patch_cli_and_lane("run_rulespec_compile", compile_stub),
         patch.object(validator_pipeline, "run_rulespec_compile", compile_stub),
     ):
         result = cli._execute_rulespec_test_file(
@@ -84,11 +84,11 @@ def test_waiver_worker_keeps_explicit_composer(tmp_path):
     composer = tmp_path / "composer"
     with (
         patch_cli_and_lane("LocalCorpusRelease", return_value=object()),
-        patch.object(
-            cli, "_fingerprint_validation_waiver_modules", return_value=[]
+        patch_cli_and_lane(
+            "_fingerprint_validation_waiver_modules", return_value=[]
         ) as fingerprint,
     ):
-        cli._fingerprint_waiver_chunk(
+        gate_lane._fingerprint_waiver_chunk(
             ["us/policies/test.yaml"],
             str(tmp_path),
             "/corpus",
@@ -103,7 +103,7 @@ def test_waiver_worker_keeps_explicit_composer(tmp_path):
 def test_composer_diagnostics_normalize_across_machine_locations(tmp_path):
     def normalized(label):
         composer = tmp_path / label / "bin/composer"
-        replacements = cli._validation_waiver_path_replacements(
+        replacements = gate_lane._validation_waiver_path_replacements(
             root=tmp_path / "rulespec-us",
             axiom_rules_paths=[tmp_path / "engine"],
             binaries=[],
@@ -157,7 +157,7 @@ def test_public_cli_accepts_explicit_composer(command, tmp_path, monkeypatch):
         str(composer),
     ]
     monkeypatch.setattr(sys, "argv", args)
-    with patch.object(cli, handler) as call:
+    with patch_cli_and_lane(handler) as call:
         cli.main()
     assert call.call_args.args[0].axiom_compose_path == composer
 
@@ -197,18 +197,20 @@ def test_cli_composer_reaches_pipeline(command, tmp_path, monkeypatch):
         raise Captured()
 
     setattr_cli_and_lane(monkeypatch, "ValidatorPipeline", capture)
-    monkeypatch.setattr(
-        cli, "_resolve_validation_repo_roots", lambda *a: (policy, tmp_path)
+    setattr_cli_and_lane(
+        monkeypatch, "_resolve_validation_repo_roots", lambda *a: (policy, tmp_path)
     )
-    monkeypatch.setattr(cli, "_canonical_validation_checkout_root", lambda *a: root)
+    setattr_cli_and_lane(
+        monkeypatch, "_canonical_validation_checkout_root", lambda *a: root
+    )
     setattr_cli_and_lane(monkeypatch, "find_policy_repo_root", lambda *a: policy)
     setattr_cli_and_lane(
         monkeypatch, "load_rulespec_local_corpus_release", lambda *a: object()
     )
     handler = (
-        cli._cmd_validation_waivers_fingerprint
+        gate_lane._cmd_validation_waivers_fingerprint
         if command == "fingerprint"
-        else getattr(cli, "cmd_" + command)
+        else getattr(cli if command == "compile" else gate_lane, "cmd_" + command)
     )
     with pytest.raises(Captured):
         handler(args)
