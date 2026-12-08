@@ -36,15 +36,15 @@ fetches a scope's ``sources/`` directory all or nothing.
 
 A source that fails in a way that may pass on a second request (an R2 HTTP
 408, 429 or most 5xx statuses, a request that failed, a response body that
-broke off or ended before its Content-Length) raises
+broke off or ended before the Content-Length that framed it) raises
 :class:`TransientSourceError`. When no source places an artifact,
 :class:`RetryPolicy` asks those sources, and only those, again, a bounded
 number of times with backoff, within one time budget per run. A source that
 supplied bytes that do not verify (wrong sha256, more bytes than the release
 lists, or fewer from a local cache, from git, or from an R2 response that
-declared no length), answered absent, or failed any other way is never asked
-again for that artifact, so a retry can only ever place bytes that hash to the
-release.
+declared no length or used chunked framing), answered absent, or failed any
+other way is never asked again for that artifact, so a retry can only ever
+place bytes that hash to the release.
 """
 
 from __future__ import annotations
@@ -56,7 +56,6 @@ import hashlib
 import hmac
 import http.client
 import json
-import math
 import os
 import random
 import re
@@ -116,6 +115,8 @@ _EMPTY_PAYLOAD_SHA256 = hashlib.sha256(b"").hexdigest()
 # request cannot change: 501 Not Implemented, 505 HTTP Version Not Supported,
 # 510 Not Extended and 511 Network Authentication Required.
 _RETRYABLE_HTTP_STATUS = frozenset({408, 429, *range(500, 600)} - {501, 505, 510, 511})
+# The longest delay or retry budget a RetryPolicy accepts: a day.
+_MAX_RETRY_SECONDS = 24 * 3600
 # link(2) errors that mean "this filesystem has no hard links" (axiom-corpus
 # content_store._NO_HARDLINK_ERRNOS, less EXDEV, which is refused here).
 _NO_HARDLINK_ERRNOS = frozenset(
@@ -144,9 +145,9 @@ class TransientSourceError(SourceError):
     """A failure that may not recur: asking the same source again may succeed.
 
     Never raise it for bytes that arrived in full and do not match the
-    release; those are final. A response that ends before the length it
-    declared is transient: the connection dropped, and every byte of the next
-    answer is verified again.
+    release; those are final. A response that ends before the Content-Length
+    that framed it is transient: the connection dropped, and every byte of the
+    next answer is verified again.
     """
 
 
@@ -167,6 +168,8 @@ class RetryPolicy:
     artifact placed on a retry gives nothing back. Once the budget is spent
     no artifact waits or retries again; a retry pass already under way
     finishes, so a run can overrun it by one pass.
+
+    ``base_delay``, ``max_delay`` and ``budget`` are seconds from 0 to a day.
     """
 
     attempts: int = 3
@@ -186,18 +189,17 @@ class RetryPolicy:
             raise ValueError("RetryPolicy.attempts must be an integer of at least 1")
         for name in ("base_delay", "max_delay", "budget"):
             value = getattr(self, name)
-            try:
-                valid = (
-                    isinstance(value, int | float)
-                    and not isinstance(value, bool)
-                    and math.isfinite(value)
-                    and value >= 0
-                )
-            except OverflowError:  # an int too large for a float
-                valid = False
-            if not valid:
+            # The chained comparison also refuses NaN, infinities and ints too
+            # large for a float, and keeps every sleep within what time.sleep
+            # takes.
+            if (
+                not isinstance(value, int | float)
+                or isinstance(value, bool)
+                or not 0 <= value <= _MAX_RETRY_SECONDS
+            ):
                 raise ValueError(
-                    f"RetryPolicy.{name} must be a finite number of at least 0"
+                    f"RetryPolicy.{name} must be a number of seconds from 0 to "
+                    f"{_MAX_RETRY_SECONDS}"
                 )
 
     def delay(self, retry: int) -> float:
@@ -1939,8 +1941,10 @@ class R2ObjectSource:
                 )
             # A declared length equals the release's byte count by now. A
             # chunked body is framed by its chunks, not by Content-Length, and
-            # http.client raises IncompleteRead itself when they break off, so
-            # a chunked body that ends short arrived whole: wrong bytes.
+            # http.client raises IncompleteRead itself when they break off
+            # (all but a cut that leaves a chunk-size line reading 0, which it
+            # takes for the last chunk), so a chunked body that ends short is
+            # refused as wrong bytes.
             chunked = getattr(response, "chunked", False) is True
             declared = (
                 artifact.byte_count if length is not None and not chunked else None

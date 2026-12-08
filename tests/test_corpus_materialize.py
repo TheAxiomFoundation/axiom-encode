@@ -3500,9 +3500,13 @@ def test_retry_policy_defaults_and_bounds():
         {"attempts": True},
         {"budget": False},
         {"budget": 10**400},  # finite, but too large for a float
+        {"max_delay": 1e300},  # finite, but more than time.sleep takes
+        {"base_delay": 24 * 3600 + 1},
     ):
         with pytest.raises(ValueError):
             cm.RetryPolicy(**bad)
+    edge = cm.RetryPolicy(base_delay=0, max_delay=24 * 3600, budget=24 * 3600)
+    assert (edge.base_delay, edge.max_delay, edge.budget) == (0, 86400, 86400)
     # A huge retry number neither overflows nor passes the cap.
     assert cm.RetryPolicy(jitter=lambda: 1.0).delay(10**6) == 30.0
     # A jitter outside [0, 1], or NaN, falls back to the full delay.
@@ -3631,6 +3635,8 @@ def test_r2_reads_a_real_http_client_responses_framing():
     broken = response(b"Transfer-Encoding: chunked\r\n", b"4\r\n0123\r\n8\r\n45")
     with pytest.raises(cm.TransientSourceError, match="read failed: IncompleteRead"):
         fetch(broken)
+    # http.client leaves a broken chunked response open; the source closes it.
+    assert broken.isclosed()
 
 
 def test_r2_reasons_are_the_ones_the_shared_workflow_retries(tmp_path):
@@ -3753,8 +3759,9 @@ def _retry_scenarios(draw):
         for _ in payloads
     ]
     attempts = draw(st.integers(min_value=1, max_value=4))
-    # Whole seconds keep the fake clock's arithmetic exact; 1e9 is never spent.
-    budget = draw(st.one_of(st.integers(min_value=0, max_value=40), st.just(10**9)))
+    # Whole seconds keep the fake clock's arithmetic exact; the largest budget
+    # a policy takes, a day, is never spent here.
+    budget = draw(st.one_of(st.integers(min_value=0, max_value=40), st.just(24 * 3600)))
     ticks = draw(
         st.lists(st.sampled_from([0, 1, 5, 30]), min_size=count, max_size=count)
     )
