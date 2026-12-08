@@ -491,6 +491,20 @@ def configure_promote_reviewed_candidate_parser(
         type=Path,
         help="Explicit axiom-compose executable for composition modules",
     )
+    from . import reviewed_replacement_receipt as _replacement_receipt
+
+    if _replacement_receipt.enabled():
+        # Exposed only with both replacement switches on: switched off, the
+        # parser, its help and its errors are those of main, and the admission
+        # module is not imported.
+        from . import reviewed_replacement_admission as _replacement_admission
+
+        if _replacement_admission.REVIEWED_REPLACEMENT_ENABLED is True:
+            parser.add_argument(
+                "--replace",
+                action="store_true",
+                help=("Reviewed same-path replacement of a module already on main"),
+            )
     parser.add_argument(
         "--require-review",
         action="store_true",

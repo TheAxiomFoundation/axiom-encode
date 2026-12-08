@@ -110,6 +110,123 @@ def _issue_append_sites() -> tuple[int, int]:
     return total, typed
 
 
+#: ``issues.extend(<generator or list of bare strings>)`` and
+#: ``<name>issues = [<bare string> for ...]`` sites: they add untyped messages
+#: as ``append`` does, and a prefixing comprehension turns typed issues back
+#: into plain strings (review round 1 of #2424, finding 10).
+UNTYPED_ISSUE_COLLECTION_BASELINE = 15
+
+
+def _untyped_issue_collections() -> int:
+    def untyped(element: ast.expr) -> bool:
+        return isinstance(element, (ast.JoinedStr, ast.Constant, ast.BinOp))
+
+    count = 0
+    for path in SRC.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "extend"
+            ):
+                target = node.func.value
+                name = (
+                    target.id
+                    if isinstance(target, ast.Name)
+                    else target.attr
+                    if isinstance(target, ast.Attribute)
+                    else ""
+                )
+                if (
+                    name.endswith("issues")
+                    and node.args
+                    and isinstance(node.args[0], (ast.GeneratorExp, ast.ListComp))
+                    and untyped(node.args[0].elt)
+                ):
+                    count += 1
+            if (
+                isinstance(node, ast.Assign)
+                and any(
+                    isinstance(target, ast.Name) and target.id.endswith("issues")
+                    for target in node.targets
+                )
+                and isinstance(node.value, ast.ListComp)
+                and untyped(node.value.elt)
+            ):
+                count += 1
+    return count
+
+
+#: ``return [<bare string>, ...]`` and ``return [<bare string> for ...]`` in a
+#: function whose name ends in ``issues``: the issue loses its check id the
+#: same way as an untyped ``append`` (review round 2 of #2424, finding 5).
+UNTYPED_ISSUE_RETURN_BASELINE = 110
+#: Modules where no untyped issue return may exist at all.
+TYPED_ISSUE_RETURN_MODULES = (
+    "reviewed_replacement_receipt.py",
+    "reviewed_replacement_universe.py",
+    "reviewed_replacement_admission.py",
+)
+
+
+def _untyped_issue_return_sites() -> list[str]:
+    def untyped(element: ast.expr) -> bool:
+        return isinstance(element, (ast.JoinedStr, ast.Constant, ast.BinOp))
+
+    sites = []
+    for path in SRC.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for function in ast.walk(tree):
+            if not (
+                isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and function.name.endswith("issues")
+            ):
+                continue
+            for node in ast.walk(function):
+                if not isinstance(node, ast.Return):
+                    continue
+                value = node.value
+                elements = (
+                    value.elts
+                    if isinstance(value, ast.List)
+                    else [value.elt]
+                    if isinstance(value, ast.ListComp)
+                    else []
+                )
+                if any(untyped(element) for element in elements):
+                    sites.append(f"{path.name}:{function.name}:{node.lineno}")
+    return sites
+
+
+def test_untyped_issue_returns_do_not_grow():
+    sites = _untyped_issue_return_sites()
+    assert not [
+        site for site in sites if site.split(":", 1)[0] in TYPED_ISSUE_RETURN_MODULES
+    ], sites
+    assert len(sites) <= UNTYPED_ISSUE_RETURN_BASELINE, (
+        f"{len(sites)} untyped issue returns (baseline "
+        f"{UNTYPED_ISSUE_RETURN_BASELINE}). Return "
+        "`ValidationIssue(..., check=<declared check>)` instead of a bare string."
+    )
+    assert len(sites) == UNTYPED_ISSUE_RETURN_BASELINE, (
+        f"Only {len(sites)} remain: lower UNTYPED_ISSUE_RETURN_BASELINE."
+    )
+
+
+def test_untyped_issue_collections_do_not_grow():
+    count = _untyped_issue_collections()
+    assert count <= UNTYPED_ISSUE_COLLECTION_BASELINE, (
+        f"{count} untyped issue extend/comprehension sites (baseline "
+        f"{UNTYPED_ISSUE_COLLECTION_BASELINE}). Wrap each message in "
+        "`ValidationIssue(..., check=<declared check>)`, also when prefixing "
+        "typed issues."
+    )
+    assert count == UNTYPED_ISSUE_COLLECTION_BASELINE, (
+        f"Only {count} remain: lower UNTYPED_ISSUE_COLLECTION_BASELINE."
+    )
+
+
 def test_untyped_issue_append_sites_do_not_grow():
     total, typed = _issue_append_sites()
     untyped = total - typed
