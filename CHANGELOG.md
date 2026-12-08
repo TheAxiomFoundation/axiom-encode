@@ -1,3 +1,7 @@
+## 0.2.2425
+
+- Keep structural locators of US sources out of numeric recall (#2477)
+
 ## 0.2.2424
 
 - Refuse rollback replay and a stale old-layout owner in guard-generated (#2413)
