@@ -571,7 +571,15 @@ def test_no_package_consumer_reopens_the_attestation_by_path():
         for path in src.rglob("*.py")
         if '"runtime-attestation.json"' in path.read_text()
     )
-    assert openers == ["runtime_attestation.py"]
+    # ``reviewed_replacement_universe`` names the same file name for another
+    # file: the composer's own attestation (schema
+    # ``axiom-encode/trusted-axiom-compose/v1``) beside the composer launcher,
+    # not this interpreter's runtime attestation.
+    assert openers == ["reviewed_replacement_universe.py", "runtime_attestation.py"]
+    universe_text = (src / "reviewed_replacement_universe.py").read_text()
+    assert universe_text.count('"runtime-attestation.json"') == 1
+    assert 'COMPOSER_ATTESTATION: Final = "runtime-attestation.json"' in universe_text
+    assert "launcher.parent / COMPOSER_ATTESTATION" in universe_text
 
 
 # --- Workflow wiring --------------------------------------------------------------

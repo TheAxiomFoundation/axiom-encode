@@ -440,6 +440,14 @@ class Writer:
             "_load_trusted_runtime_attestation": {
                 "return_value": {"path": str(runtime), "commit": "e" * 40}
             },
+            # The replacement admission takes the runtime and its document
+            # from one bounded read.
+            "_load_trusted_runtime_attestation_document": {
+                "side_effect": lambda: (
+                    {"path": str(runtime), "commit": "e" * 40},
+                    json.loads(runtime.read_text()),
+                )
+            },
             "_recover_apply_transaction": {},
             "load_rulespec_local_corpus_release": {"return_value": object()},
             "_manifest_primary_source_verifications": {
