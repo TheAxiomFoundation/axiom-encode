@@ -35,12 +35,15 @@ corpus root. Only single-file artifact classes are placed: axiom-corpus
 fetches a scope's ``sources/`` directory all or nothing.
 
 A source that fails in a way that may pass on a second request (an R2 HTTP
-408, 429 or 5xx, a request that failed, a body that broke off or ended short)
-raises :class:`TransientSourceError`. When no source places an artifact,
+408, 429 or most 5xx statuses, a request that failed, a response body that
+broke off or ended before its Content-Length) raises
+:class:`TransientSourceError`. When no source places an artifact,
 :class:`RetryPolicy` asks those sources, and only those, again, a bounded
-number of times with backoff. A source that supplied bytes that do not verify,
-answered absent, or failed any other way is never asked again for that
-artifact, so a retry can only ever place bytes that hash to the release.
+number of times with backoff, within one time budget per run. A source that
+supplied bytes that do not verify (wrong sha256, more bytes than the release
+lists, or, from a local cache or git, fewer), answered absent, or failed any
+other way is never asked again for that artifact, so a retry can only ever
+place bytes that hash to the release.
 """
 
 from __future__ import annotations
@@ -107,7 +110,10 @@ _GIT_BLOB_RE = re.compile(r"^[0-9a-f]{40}$")
 _SCOPE_COMPONENT_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,255}$")
 _ASCII_CONTROL = frozenset(chr(code) for code in (*range(0x20), 0x7F))
 _EMPTY_PAYLOAD_SHA256 = hashlib.sha256(b"").hexdigest()
-_RETRYABLE_HTTP_STATUS = frozenset({408, 429, *range(500, 600)})
+# 408, 429 and 5xx, less the 5xx statuses that name a condition a second
+# request cannot change: 501 Not Implemented, 505 HTTP Version Not Supported,
+# 510 Not Extended and 511 Network Authentication Required.
+_RETRYABLE_HTTP_STATUS = frozenset({408, 429, *range(500, 600)} - {501, 505, 510, 511})
 # link(2) errors that mean "this filesystem has no hard links" (axiom-corpus
 # content_store._NO_HARDLINK_ERRNOS, less EXDEV, which is refused here).
 _NO_HARDLINK_ERRNOS = frozenset(
@@ -146,15 +152,16 @@ class RetryPolicy:
     ``attempts`` counts the passes over one artifact's sources, the first
     included; 1 turns retrying off. Before retry ``n`` (1 for the second pass)
     it waits a random time between half and all of
-    ``min(max_delay, base_delay * 2 ** (n - 1))`` seconds. ``budget`` bounds,
-    in seconds of ``clock``, how long one outage keeps a materialization
-    retrying. The outage's window opens at the first wait after a transient
-    failure; once it has run out no artifact waits or retries again, so a long
-    outage adds at most about ``budget`` and one pass to a whole run, not that
-    much per artifact. The window closes, and the next transient failure
-    opens a new one, when a source that failed transiently in it places an
-    artifact: that source has recovered. A different source placing other
-    artifacts meanwhile (a cache during an R2 outage) does not close it.
+    ``min(max_delay, base_delay * 2 ** (n - 1))`` seconds (2-4 s, then 4-8 s
+    with the defaults), cut short to what is left of ``budget``.
+
+    ``budget`` bounds, in seconds of ``clock``, the time one materialization
+    spends retrying, summed over all of its artifacts: each wait and each pass
+    after a wait. First passes, and the downloads between two failures, do
+    not count, so failures far apart in a long fetch are each retried, and an
+    artifact placed on a retry gives nothing back. Once the budget is spent
+    no artifact waits or retries again; a retry pass already under way
+    finishes, so a run can overrun it by one pass.
     """
 
     attempts: int = 3
@@ -165,47 +172,57 @@ class RetryPolicy:
     clock: Callable[[], float] = time.monotonic
     jitter: Callable[[], float] = random.random
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.attempts, int) or self.attempts < 1:
+            raise ValueError("RetryPolicy.attempts must be an integer of at least 1")
+        for name in ("base_delay", "max_delay", "budget"):
+            value = getattr(self, name)
+            if not isinstance(value, int | float) or not value >= 0:
+                raise ValueError(f"RetryPolicy.{name} must be a number of at least 0")
+
     def delay(self, retry: int) -> float:
-        ceiling = min(self.max_delay, self.base_delay * 2 ** (retry - 1))
-        return ceiling * (0.5 + 0.5 * self.jitter())
+        # Cap the exponent: past it the delay is max_delay for any sane policy,
+        # and an unbounded one overflows a float.
+        exponent = min(max(retry - 1, 0), 64)
+        ceiling = min(self.max_delay, self.base_delay * 2.0**exponent)
+        return ceiling * (0.5 + 0.5 * min(max(self.jitter(), 0.0), 1.0))
 
 
 class _RetryBudget:
-    """One materialization's retry clock, shared by all of its artifacts.
-
-    Sources are named by their position in the opened source list.
-    """
+    """One materialization's retry time, spent by all of its artifacts in turn."""
 
     def __init__(self, policy: RetryPolicy):
         self.policy = policy
-        self._deadline: float | None = None
-        self._failing: set[int] = set()
+        self._spent = 0.0
+        # When the artifact being placed last finished waiting: the retry pass
+        # running since then is charged at its next wait or at settle().
+        self._since: float | None = None
 
-    def failed(self, source: int) -> None:
-        """Note that ``source`` failed transiently in the current outage."""
-
-        self._failing.add(source)
-
-    def placed(self, source: int) -> None:
-        """Close the outage window if ``source`` failed transiently in it."""
-
-        if source in self._failing:
-            self._failing.clear()
-            self._deadline = None
+    def _charge(self, now: float) -> None:
+        if self._since is not None:
+            self._spent += max(0.0, now - self._since)
+            self._since = None
 
     def wait(self, retry: int) -> bool:
         """Wait before retry ``retry``; False when no retry is left to make."""
 
+        now = self.policy.clock()
+        self._charge(now)
         if retry >= self.policy.attempts:
             return False
-        now = self.policy.clock()
-        if self._deadline is None:
-            self._deadline = now + self.policy.budget
-        remaining = self._deadline - now
+        remaining = self.policy.budget - self._spent
         if remaining <= 0:
             return False
         self.policy.sleep(min(self.policy.delay(retry), remaining))
+        after = self.policy.clock()
+        self._spent += max(0.0, after - now)
+        self._since = after
         return True
+
+    def settle(self) -> None:
+        """Charge the current artifact's last retry pass, if it made one."""
+
+        self._charge(self.policy.clock())
 
 
 class ObjectSource(Protocol):
@@ -571,7 +588,6 @@ def _materialize_one(
                     reasons[index] = f"{source.label}: {exc}"
                     if isinstance(exc, TransientSourceError):
                         transient.append(index)
-                        budget.failed(index)
                     continue
                 if chunks is None:
                     reasons[index] = f"{source.label}: absent"
@@ -584,12 +600,10 @@ def _materialize_one(
                     reasons[index] = f"{source.label}: {exc}"
                     if isinstance(exc, TransientSourceError):
                         transient.append(index)
-                        budget.failed(index)
                     continue
                 finally:
                     descriptors[0] = parent.fd
                 settled = True
-                budget.placed(index)
                 if placed:
                     report.materialized[artifact.path] = source.label
                     report.bytes_materialized += artifact.byte_count
@@ -616,6 +630,7 @@ def _materialize_one(
     except CorpusMaterializationError as exc:
         report.failed[artifact.path] = str(exc)
     finally:
+        budget.settle()
         if passes > 1:
             report.retried[artifact.path] = passes - 1
         if not settled:
@@ -1819,9 +1834,11 @@ class R2ObjectSource:
     """Content-addressed objects in the release's R2 bucket, over the S3 API.
 
     One :meth:`open` tries a request ``attempts`` times on HTTP 408, 429 and
-    5xx and on failed requests, then raises :class:`TransientSourceError`, as
-    it does for a body that breaks off or ends short. Any other HTTP error, and
-    a Content-Length other than the release's byte count, is final.
+    5xx (less 501, 505, 510 and 511) and on failed requests, then raises
+    :class:`TransientSourceError`, as it does for a body that breaks off or
+    ends before the release's byte count. Any other HTTP error, and a
+    Content-Length other than the release's byte count, is final; a body
+    longer than that streams on for the placement to refuse.
     """
 
     label = "r2"
