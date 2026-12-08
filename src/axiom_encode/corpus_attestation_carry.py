@@ -66,8 +66,12 @@ import json
 import os
 import re
 import sys
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+import tomllib
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -1249,16 +1253,22 @@ def corpus_view(
 ) -> CorpusView:
     """Resolve through the encoder's resolvers over one local corpus."""
 
-    from axiom_encode.corpus_resolver import (
-        CorpusSourceNotFoundError,
-        LocalCorpusRelease,
-        resolve_local_corpus_source,
-    )
-    from axiom_encode.harness.evals import resolve_corpus_source_unit
+    from axiom_encode.corpus_resolver import LocalCorpusRelease
 
     local = LocalCorpusRelease(
         corpus_root, release.name, release.content_sha256, list(public_keys)
     )
+    return _view_of(local)
+
+
+def _view_of(local: Any) -> CorpusView:
+    """Resolve through the encoder's resolvers over one bound local release."""
+
+    from axiom_encode.corpus_resolver import (
+        CorpusSourceNotFoundError,
+        resolve_local_corpus_source,
+    )
+    from axiom_encode.harness.evals import resolve_corpus_source_unit
 
     def unit(requested: str) -> ResolvedUnitEvidence:
         resolved = resolve_corpus_source_unit(requested, local)
@@ -1552,3 +1562,432 @@ def run_corpus_attestation_carry(argv: Sequence[str]) -> int:
         }
     }
     return 1 if uncarried else 0
+
+
+# ---------------------------------------------------------------------------
+# Guard wiring (C1b). OFF unless the protected base of the RuleSpec repository
+# declares ``[workflow_toolchain] corpus_attestation_carry = "verified-carry"``.
+# ---------------------------------------------------------------------------
+
+GUARD_SWITCH_PATH = ".axiom/workflow-toolchain.toml"
+GUARD_SWITCH_KEY = "corpus_attestation_carry"
+GUARD_SWITCH_ON = "verified-carry"
+_GUARD_PIN_PATHS = frozenset({".axiom/toolchain.toml", GUARD_SWITCH_PATH})
+
+
+@dataclass
+class GuardCarry:
+    """One active carry: the base pin A, the pinned release B, both resolvers."""
+
+    repo_root: Path
+    attested: VerifiedCorpusReleaseObject
+    target: Any
+    view_a: CorpusView
+    view_b: CorpusView
+    report: dict[str, Any]
+    # Bytes of a regular file in the checked-out head commit's tree, or None.
+    head_blob: Callable[[str], bytes | None] | None = None
+    # Applied paths of every manifest the carry decided on, for the report.
+    applied: dict[str, tuple[str, ...]] = field(default_factory=dict)
+
+
+_ACTIVE_GUARD_CARRY: ContextVar[GuardCarry | None] = ContextVar(
+    "axiom_encode_active_guard_carry", default=None
+)
+
+
+MAX_SWITCH_BYTES = 64 * 1024
+_MAX_EMBED_DEPTH = 64
+
+
+def guard_carry_switch_state(raw: bytes | None) -> str:
+    """``on`` or ``off`` for workflow-toolchain bytes; never raises.
+
+    Only a parsed ``[workflow_toolchain] corpus_attestation_carry =
+    "verified-carry"`` is ``on``. Anything that cannot be parsed (too large,
+    not UTF-8, not TOML, too deeply nested) is ``off``, whatever its comments
+    say, so the guard then runs and reports exactly as without the carry.
+    """
+
+    if raw is None or len(raw) > MAX_SWITCH_BYTES:
+        return "off"
+    try:
+        table = tomllib.loads(raw.decode("utf-8")).get("workflow_toolchain")
+    except Exception:  # RecursionError, decoding and TOML errors
+        return "off"
+    if isinstance(table, dict) and table.get(GUARD_SWITCH_KEY) == GUARD_SWITCH_ON:
+        return "on"
+    return "off"
+
+
+def guard_carry_switch_on(raw: bytes | None) -> bool:
+    """Whether workflow-toolchain bytes turn the carry on. Anything else is off."""
+
+    return guard_carry_switch_state(raw) == "on"
+
+
+def _embeds_attestation(holder: object) -> bool:
+    """Whether a manifest nests another signed manifest with an attestation.
+
+    Iterative and bounded: a manifest nested deeper than the bound counts as
+    embedding one (refused), never as a crash.
+    """
+
+    stack: list[tuple[object, int]] = [
+        (item, 1)
+        for key, item in (holder.items() if isinstance(holder, Mapping) else ())
+        if key != "source_attestation"
+    ]
+    while stack:
+        value, depth = stack.pop()
+        if depth > _MAX_EMBED_DEPTH:
+            return True
+        if isinstance(value, Mapping):
+            if "source_attestation" in value:
+                return True
+            stack.extend((item, depth + 1) for item in value.values())
+        elif isinstance(value, list):
+            stack.extend((item, depth + 1) for item in value)
+    return False
+
+
+EMBEDDED_ATTESTATION = "embedded-attestation"
+CARRIED_MEANING = (
+    "release-identity checks satisfied by the verified carry; "
+    "not a statement that the manifest is valid"
+)
+HEAD_TREE_MISMATCH = "not-in-head-tree"
+_MAX_BOUND_BYTES = 16 * 1024 * 1024
+
+
+def _imported_binding_problem(
+    carry: GuardCarry, visited: Sequence[tuple[Path, str]]
+) -> str | None:
+    """Why an imported module the closure read is not the head tree's blob."""
+
+    root = carry.repo_root.resolve()
+    for path, digest in visited:
+        try:
+            relative = path.resolve().relative_to(root).as_posix()
+        except ValueError:
+            return f"imported {path} is outside the checkout"
+        blob = carry.head_blob(relative) if carry.head_blob else None
+        if blob is None or hashlib.sha256(blob).hexdigest() != digest:
+            return f"imported {relative} is not the head tree's blob"
+    return None
+
+
+def _head_tree_binding_problem(
+    carry: GuardCarry,
+    manifest_label: str,
+    holder: Mapping[str, Any],
+    manifest_sha256: str | None = None,
+) -> str | None:
+    """Why the files the guard read for this manifest are not the head tree's.
+
+    The carry's change proof is about Git objects; the guard reads the
+    filesystem. A manifest is carried only when its own bytes and every
+    applied file are the head commit's blobs (deleted entries absent from
+    both), so nothing outside the proven change can be carried.
+    """
+
+    if carry.head_blob is None:
+        return "no head tree reader"
+    root = carry.repo_root
+    manifest_blob = carry.head_blob(manifest_label)
+    if manifest_blob is None:
+        return f"{manifest_label} is not in the head tree"
+    if manifest_sha256 is not None:
+        # The bytes the guard parsed, not a second read of the file.
+        if hashlib.sha256(manifest_blob).hexdigest() != manifest_sha256:
+            return f"{manifest_label} is not the head tree's blob"
+    else:
+        manifest = root / manifest_label
+        if manifest.is_symlink() or not manifest.is_file():
+            return f"{manifest_label} is not a regular file"
+        if manifest_blob != manifest.read_bytes():
+            return f"{manifest_label} is not the head tree's blob"
+    applied = holder.get("applied_files")
+    if not isinstance(applied, list):
+        return "no applied_files list"
+    paths: list[str] = []
+    for item in applied:
+        path = item.get("path") if isinstance(item, Mapping) else None
+        if not isinstance(path, str):
+            return "an applied file has no path"
+        paths.append(path)
+        if item.get("deleted") is True:
+            if carry.head_blob(path) is not None or os.path.lexists(root / path):
+                return f"deleted {path} is present"
+            continue
+        blob = carry.head_blob(path)
+        if blob is None or hashlib.sha256(blob).hexdigest() != item.get("sha256"):
+            return f"{path} is not the head tree's blob"
+        file_path = root / path
+        if file_path.is_symlink() or not file_path.is_file():
+            return f"{path} is not a regular file"
+        if file_path.read_bytes() != blob:
+            return f"{path} differs from the head tree"
+    carry.applied[manifest_label] = tuple(paths)
+    return None
+
+
+OTHER_ISSUES = "carried-with-other-issues"
+
+
+def _names(text: str, path: str) -> bool:
+    """Whether an issue text names a path as a whole token."""
+
+    return re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w./-])", text) is not None
+
+
+def settle_guard_carry_report(
+    report: dict[str, Any],
+    issues: Sequence[object],
+    applied: Mapping[str, Sequence[str]] | None = None,
+) -> None:
+    """Keep ``carried`` only for manifests the guard passed.
+
+    A carried manifest is moved to ``carried_with_other_issues`` when any
+    guard issue names it or one of its applied files. ``guard_passed`` says
+    whether the guard returned no issue at all; a ``carried`` list is never
+    a statement that the guard passed.
+    """
+
+    texts = [str(issue) for issue in issues]
+    applied = applied or {}
+    carried, other = [], []
+    for label in report.get("carried", []):
+        names = (label, *applied.get(label, ()))
+        if any(_names(text, name) for name in names for text in texts):
+            other.append(label)
+        else:
+            carried.append(label)
+    report["carried"] = carried
+    report["carried_with_other_issues"] = other
+    report["guard_passed"] = not texts
+    report["carried_meaning"] = CARRIED_MEANING
+
+
+def _signed_created_at(raw: bytes, public_keys: Any) -> tuple[str, str, datetime]:
+    """Verify one release object and return its name, digest and signed time."""
+
+    payload = json.loads(raw)
+    if not isinstance(payload, dict):
+        raise CorpusReleaseObjectError("release object is not an object")
+    verified = verify_release_object(payload, public_key=public_keys)
+    created = payload["content"]["created_at"]
+    if not isinstance(created, str) or not created.endswith("Z"):
+        raise CorpusReleaseObjectError("release object has no UTC created_at")
+    moment = datetime.fromisoformat(created.removesuffix("Z") + "+00:00")
+    return verified.name, verified.content_sha256, moment
+
+
+def open_guard_carry(
+    repo_path: Path,
+    *,
+    base_ref: str,
+    local_corpus_release: Any,
+    changed: Sequence[str],
+    git_show: Callable[[Path, str, str], bytes | None],
+) -> tuple[GuardCarry | None, dict[str, Any] | None]:
+    """Return the active carry for one guard run and its report.
+
+    ``(None, None)`` when the protected base does not turn the switch on:
+    the guard then behaves exactly as without this module. ``(None, report)``
+    when the switch is on but a condition fails: today's refusal, with the
+    reason in the report.
+
+    The switch and the attested release A come from the protected base
+    commit, never from the change. A is admissible only when it is the pin of
+    the protected base, the change touches nothing but the two toolchain
+    files, A's release object verifies with the guard's own corpus trust root
+    (the keyring that verified B), and A was signed before B. Every failure
+    after the switch is on keeps today's refusal and is reported.
+    """
+
+    if not guard_carry_switch_on(git_show(repo_path, base_ref, GUARD_SWITCH_PATH)):
+        return None, None
+    report: dict[str, Any] = {
+        "switch": GUARD_SWITCH_ON,
+        "active": False,
+        "carried": [],
+        "refused": {},
+    }
+
+    def inactive(reason: str) -> tuple[None, dict[str, Any]]:
+        report["reason"] = reason
+        return None, report
+
+    from axiom_encode.toolchain import (
+        RuleSpecToolchainError,
+        parse_rulespec_toolchain_bytes,
+    )
+
+    changed_set = {Path(path).as_posix() for path in changed}
+    if not changed_set:
+        return inactive("the change is empty")
+    if not changed_set <= _GUARD_PIN_PATHS:
+        return inactive("the change touches files other than the corpus pin")
+    base_toolchain = git_show(repo_path, base_ref, ".axiom/toolchain.toml")
+    if base_toolchain is None:
+        return inactive("the protected base has no .axiom/toolchain.toml")
+    try:
+        base_pin = parse_rulespec_toolchain_bytes(base_toolchain, root=repo_path)
+    except RuleSpecToolchainError as exc:
+        return inactive(f"the protected base toolchain is invalid: {exc}")
+    target = local_corpus_release
+    name, content_sha256 = (
+        base_pin.corpus_release,
+        base_pin.corpus_release_content_sha256,
+    )
+    report["attested_release"] = name
+    report["target_release"] = target.name
+    if (name, content_sha256) == (target.name, target.content_sha256):
+        return inactive("the change does not move the corpus pin")
+    keys = (
+        [target.public_key]
+        if isinstance(target.public_key, str)
+        else list(target.public_key)
+    )
+    attested_file = Path(target.root) / "releases" / name / f"{content_sha256}.json"
+    try:
+        if attested_file.is_symlink() or not attested_file.is_file():
+            return inactive(f"no release object for the base pin {name}")
+        if attested_file.stat().st_size > _MAX_RELEASE_OBJECT_BYTES:
+            return inactive("the base pin release object is too large")
+        raw_a = attested_file.read_bytes()
+        a_name, a_sha256, a_created = _signed_created_at(raw_a, keys)
+        if (a_name, a_sha256) != (name, content_sha256):
+            return inactive("the base pin release object names another release")
+        _b_name, _b_sha256, b_created = _signed_created_at(
+            Path(target.release_object_path).read_bytes(), keys
+        )
+        if (_b_name, _b_sha256) != (target.name, target.content_sha256):
+            return inactive("the pinned release object changed while loading")
+        if not a_created < b_created:
+            return inactive("the base pin was not signed before the new pin")
+        attested = verify_release_object(json.loads(raw_a), public_key=keys)
+        view_a = corpus_view(Path(target.root), attested, keys)
+        view_b = _view_of(target)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return inactive(f"cannot verify the base pin release: {exc}")
+    report["active"] = True
+    return GuardCarry(Path(repo_path), attested, target, view_a, view_b, report), report
+
+
+@contextmanager
+def active_guard_carry(carry: GuardCarry | None) -> Iterator[None]:
+    token = _ACTIVE_GUARD_CARRY.set(carry)
+    try:
+        yield
+    finally:
+        _ACTIVE_GUARD_CARRY.reset(token)
+
+
+def guard_carry_accepts(
+    attestation: Mapping[str, Any],
+    holder: Mapping[str, Any],
+    *,
+    manifest_label: str,
+    manifest_sha256: str | None = None,
+) -> bool:
+    """Whether the active guard carry admits this manifest's attestation.
+
+    False whenever no carry is active (the switch is off, or a condition of
+    ``open_guard_carry`` failed), when the attestation names another release
+    than the base pin, and for every verdict other than ``carried`` with
+    resolution checked in both materialized releases.
+    """
+
+    carry = _ACTIVE_GUARD_CARRY.get()
+    if carry is None:
+        return False
+    try:
+        if _embeds_attestation(holder):
+            # A retirement or replacement nests a signed manifest whose own
+            # identity checks the guard runs elsewhere; no carry for either.
+            carry.report["refused"][manifest_label] = EMBEDDED_ATTESTATION
+            return False
+        unbound = _head_tree_binding_problem(
+            carry, manifest_label, holder, manifest_sha256
+        )
+        if unbound is not None:
+            carry.report["refused"][manifest_label] = HEAD_TREE_MISMATCH
+            return False
+    except Exception:  # fail closed: keep today's refusal
+        carry.report["refused"][manifest_label] = HEAD_TREE_MISMATCH
+        return False
+    try:
+        if (
+            attestation.get("corpus_release"),
+            attestation.get("corpus_release_content_sha256"),
+        ) != (carry.attested.name, carry.attested.content_sha256):
+            verdict = CarryVerdict(
+                CarryStatus.NOT_IN_LINEAGE, ("not attested to the base pin",)
+            )
+        else:
+            visited: list[tuple[Path, str]] = []
+            probes: set[str] = set()
+            cited, dependencies, problems = _bound_references(
+                carry.repo_root, holder, visited, probes
+            )
+            unbound_import = _imported_binding_problem(carry, visited)
+            if unbound_import is not None:
+                carry.report["refused"][manifest_label] = HEAD_TREE_MISMATCH
+                return False
+            if problems:
+                verdict = problems_verdict(problems)
+            else:
+                verdict = classify_attestation_carry(
+                    attestation,
+                    target=carry.target,
+                    attested_releases=[carry.attested],
+                    cited_paths=cited,
+                    dependency_paths=dependencies,
+                    view_a=carry.view_a,
+                    view_b=carry.view_b,
+                    probe_paths=tuple(sorted(probes)),
+                )
+    except Exception as exc:  # fail closed: keep today's refusal
+        verdict = CarryVerdict(CarryStatus.NOT_VERIFIABLE, (f"carry failed: {exc}",))
+    accepted = (
+        verdict.status is CarryStatus.CARRIED and verdict.resolution_checked is True
+    )
+    if accepted:
+        if manifest_label not in carry.report["carried"]:
+            carry.report["carried"].append(manifest_label)
+    else:
+        carry.report["refused"][manifest_label] = verdict.status.value
+    return accepted
+
+
+def guard_carry_report_text(report: Mapping[str, Any]) -> str:
+    """Plain-text form of the guard's carry report (count and full list)."""
+
+    carried = list(report.get("carried", []))
+    refused = dict(report.get("refused", {}))
+    lines = [
+        "Corpus attestation carry: "
+        + ("active" if report.get("active") else "inactive")
+        + (f" ({report['reason']})" if report.get("reason") else "")
+    ]
+    if report.get("active"):
+        if "guard_passed" in report:
+            lines.append("Guard passed: " + ("yes" if report["guard_passed"] else "no"))
+        lines.append(f"'carried' means: {CARRIED_MEANING}")
+        lines.append(
+            f"Carried from {report.get('attested_release')} to "
+            f"{report.get('target_release')}: {len(carried)}; "
+            f"not carried: {len(refused)}"
+        )
+        lines.extend(f"- carried {label}" for label in carried)
+        lines.extend(
+            f"- carried, other issues remain {label}"
+            for label in report.get("carried_with_other_issues", [])
+        )
+        lines.extend(
+            f"- not carried ({status}) {label}"
+            for label, status in sorted(refused.items())
+        )
+    return "\n".join(lines)
