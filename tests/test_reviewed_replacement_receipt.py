@@ -883,6 +883,10 @@ def _gated_by_switch() -> list[str]:
         "_guard_reviewed_replacement_issues",
         "_cmd_promote_reviewed_replacement",
         "_materialize_reviewed_replacement_base",
+        # The pin cascade's own cli helpers: every call of them is behind
+        # ``_pin_cascade.enabled()``, which needs this switch too
+        # (``test_every_cli_pin_cascade_use_is_behind_its_switch``).
+        *PIN_CASCADE_CLI_HELPERS,
     }
     ungated = []
 
@@ -923,6 +927,88 @@ def _gated_by_switch() -> list[str]:
 
 def test_every_cli_reader_change_is_behind_the_switch():
     assert _gated_by_switch() == []
+
+
+#: ``cli`` functions that only the pin cascade calls.
+PIN_CASCADE_CLI_HELPERS = frozenset(
+    {
+        "_pin_refresh_receipt_binding",
+        "_pin_refresh_manifest_issues",
+        "_guard_pin_refresh_issues",
+        "_reviewed_replacement_full_cascade",
+    }
+)
+
+
+def test_every_cli_pin_cascade_use_is_behind_its_switch():
+    """Every use of the pin cascade module or its helpers in ``cli`` is gated.
+
+    Outside module-level constants (field names, tool string), the replacement
+    writer and guard (which refuse or run only with the receipt switch on) and
+    the helpers themselves, each use sits inside an ``if`` (or the right side
+    of an ``and``) that calls ``_pin_cascade.enabled()``. Switched off, no
+    reader result changes.
+    """
+    import ast
+    import inspect
+
+    from axiom_encode import reviewed_replacement_pin_cascade as pc
+
+    tree = ast.parse(inspect.getsource(cli))
+    own = {
+        "_guard_reviewed_replacement_issues",
+        "_cmd_promote_reviewed_replacement",
+        *PIN_CASCADE_CLI_HELPERS,
+    }
+    ungated = []
+
+    def calls_enabled(node) -> bool:
+        return any(
+            isinstance(sub, ast.Call)
+            and isinstance(sub.func, ast.Attribute)
+            and sub.func.attr == "enabled"
+            and isinstance(sub.func.value, ast.Name)
+            and sub.func.value.id == "_pin_cascade"
+            for sub in ast.walk(node)
+        )
+
+    def visit(node, gated: bool, function: str | None):
+        if isinstance(node, ast.FunctionDef) and function is None:
+            function = node.name
+        if isinstance(node, ast.If) and calls_enabled(node.test):
+            for child in node.body:
+                visit(child, True, function)
+            for child in node.orelse:
+                visit(child, gated, function)
+            return
+        uses_module = (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "_pin_cascade"
+            and node.attr != "enabled"
+        )
+        calls_helper = (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in PIN_CASCADE_CLI_HELPERS
+        )
+        if (
+            (uses_module or calls_helper)
+            and not gated
+            and function is not None
+            and function not in own
+        ):
+            ungated.append(f"{function}:{node.lineno}")
+        for child in ast.iter_child_nodes(node):
+            visit(child, gated, function)
+
+    visit(tree, False, None)
+    assert ungated == []
+    # The writer reaches the cascade only through a v3 record, which needs
+    # the switch.
+    writer = inspect.getsource(cli._cmd_promote_reviewed_replacement)
+    assert "and _pin_cascade.enabled()" in writer.split("cascade_mode = (", 1)[1][:400]
+    assert pc.PIN_REFRESH_TOOL == cli.APPLIED_ENCODING_PIN_REFRESH_TOOL
 
 
 def test_plain_reviewed_candidate_manifest_is_not_a_replacement(tmp_path, switch_on):

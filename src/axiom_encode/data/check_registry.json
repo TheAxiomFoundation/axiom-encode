@@ -1384,6 +1384,42 @@
     {
       "category": "manifest:reviewed-replacement",
       "cause": "encoder_output",
+      "fix": "Do not edit pins by hand. Put exactly the derived pin rewrites in the candidate, keep every imported name's meaning, or give the pinner its own reviewed unit; then admit and sign the replacement again on current main.",
+      "gate": "manifest",
+      "id": "manifest:reviewed-replacement/pin-cascade",
+      "requires": "Every module that pins a changed file is in the cascade or holds only a recorded pre-existing stale pin, and each refreshed pinner differs from its base bytes only in the hash values that the cascade derives.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_replacement_pin_cascade.py:derive_cascade",
+      "title": "Reviewed replacement pin cascade is not the derived, complete cascade",
+      "why": "A proof-import pin certifies that the pinner's proof was checked against exact bytes of the module it imports from. A pin refreshed without that module keeping the meaning of every imported name would make the pinner's proof claim false while CI reports it as current."
+    },
+    {
+      "category": "manifest:reviewed-replacement",
+      "cause": "encoder_output",
+      "fix": "Do not edit pins by hand. Put exactly the derived pin rewrites in the candidate, keep every imported name's meaning, or give the pinner its own reviewed unit; then admit and sign the replacement again on current main.",
+      "gate": "manifest",
+      "id": "manifest:reviewed-replacement/pin-refresh",
+      "requires": "The pin-refresh binding is exact, its base pinner bytes plus its recorded rewrites give the signed bytes, and the replacement receipt of the same transaction lists the pinner with the same digests.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_replacement_pin_cascade.py:pin_refresh_issues",
+      "title": "A pin-refresh manifest does not replay to its pinner's bytes",
+      "why": "A proof-import pin certifies that the pinner's proof was checked against exact bytes of the module it imports from. A pin refreshed without that module keeping the meaning of every imported name would make the pinner's proof claim false while CI reports it as current."
+    },
+    {
+      "category": "manifest:reviewed-replacement",
+      "cause": "encoder_output",
+      "fix": "Do not edit pins by hand. Put exactly the derived pin rewrites in the candidate, keep every imported name's meaning, or give the pinner its own reviewed unit; then admit and sign the replacement again on current main.",
+      "gate": "manifest",
+      "id": "manifest:reviewed-replacement/pin-semantics",
+      "requires": "Every name a pinner imports from a changed file exists on both sides with the same kind, type, unit, indexing, definitions and dates.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_replacement_pin_cascade.py:semantic_issues",
+      "title": "A pinned name changes meaning in a reviewed replacement",
+      "why": "A proof-import pin certifies that the pinner's proof was checked against exact bytes of the module it imports from. A pin refreshed without that module keeping the meaning of every imported name would make the pinner's proof claim false while CI reports it as current."
+    },
+    {
+      "category": "manifest:reviewed-replacement",
+      "cause": "encoder_output",
       "fix": "Do not edit the receipt or the files it binds by hand: sign the replacement again through promote-reviewed-candidate --replace on the current main, so that admission, whole-tree validation and the receipt describe the same trees.",
       "gate": "manifest",
       "id": "manifest:reviewed-replacement/shape",

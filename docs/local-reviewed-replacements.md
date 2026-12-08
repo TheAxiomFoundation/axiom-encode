@@ -346,6 +346,14 @@ source attestation for a citation whose canonical path is not the file
 (possibly another jurisdiction), which `_validate_reviewed_candidate_unit`
 and `_manifest_primary_source_verifications` do not support today.
 
+**Pinned primaries (switched off).** With `PIN_CASCADE_ENABLED = False`
+(`src/axiom_encode/reviewed_replacement_pin_cascade.py`) a primary that any
+module pins by a proof-import hash refuses. Switched on (with the three lane
+switches), the candidate PR may also change the modules that pin the primary,
+but only by the derived refresh of their `hash:` values; the record becomes v3
+and the transaction signs one pin-refresh manifest per pinner. See
+`docs/reviewed-replacement-cross-jurisdiction.md`, section 10.1.
+
 **Rollout order.** (1) Merge the encoder change with both switches off.
 (2) Version bump. (3) Bump `axiom_encode_ref` in rulespec-us
 `.axiom/workflow-toolchain.toml` so the guard runs these readers.

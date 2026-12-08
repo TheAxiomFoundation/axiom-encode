@@ -342,3 +342,21 @@ def test_a_pinner_census_other_than_admitted_refuses(tmp_path, monkeypatch, tool
     with pytest.raises(ValueError, match="owner census of pinner"):
         run.run(monkeypatch)
     run.assert_untouched()
+
+
+def test_a_refresh_that_the_engine_sees_refuses(tmp_path, monkeypatch, tools):
+    """Neutrality is measured, not assumed: a stand-in engine that compiles a
+    pinner differently with its stale pins makes whole-tree validation refuse."""
+    run = cascade_writer(tmp_path, tools, monkeypatch)
+    real = universe.compile_module
+
+    def compile_module(tools_, tree, module_path, work):
+        result = real(tools_, tree, module_path, work)
+        if work.name.startswith("pin-neutral-") and module_path == PINNER:
+            return universe.UnitResult(True, None, "0" * 64, result.artifact)
+        return result
+
+    monkeypatch.setattr(universe, "compile_module", compile_module)
+    with pytest.raises(ValueError, match="changes what the validation engine compiles"):
+        run.run(monkeypatch)
+    run.assert_untouched()
