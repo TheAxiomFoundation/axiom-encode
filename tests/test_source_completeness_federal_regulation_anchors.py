@@ -266,8 +266,13 @@ def test_deferral_anchors_end_at_the_encoder_module_root(citation):
 
 @pytest.mark.parametrize("citation", OTHER_CITATIONS)
 def test_deferral_anchors_unchanged_outside_numbered_federal_regulations(citation):
+    base = completeness_module._rulespec_target_base(citation)
+    # A manual or form unit also accepts its own module target
+    # (tests/test_manual_deferral_module_anchor.py); every other class is unchanged.
+    module_target = completeness_module._manual_or_form_module_target(citation)
+    assert (module_target is not None) == (citation.split("/")[1] in {"manual", "form"})
     assert completeness_module._deferral_anchor_bases(citation) == (
-        completeness_module._rulespec_target_base(citation),
+        (base,) if module_target is None else (base, module_target)
     )
 
 

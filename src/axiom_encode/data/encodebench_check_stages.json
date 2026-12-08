@@ -35,6 +35,7 @@
     "compile:rules-engine/failed": "compile",
     "complete-source-unit:deferral/branch-dropped-from-output": "structure",
     "complete-source-unit:deferral/computation-deferred": "structure",
+    "complete-source-unit:deferral/manual-unit-uncredited": "structure",
     "complete-source-unit:deferral/non-source-root": "structure",
     "complete-source-unit:deferral/reason-imprecise": "structure",
     "complete-source-unit:effective-date/start-unsupported": "values",

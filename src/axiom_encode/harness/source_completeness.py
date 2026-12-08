@@ -107,6 +107,7 @@ from axiom_encode.printed_source_rows import (
     PrintedRowStructure,
     recognize_printed_rows,
 )
+from axiom_encode.rulespec_citation_paths import citation_rulespec_path
 from axiom_encode.statute import (
     CitationParts,
     normalize_rulespec_path_segment,
@@ -10848,9 +10849,20 @@ def _deferral_anchor_bases(corpus_citation_path: str) -> tuple[str, ...]:
     deferrals at that module root, so completeness accepts it too; otherwise
     one deferral can satisfy at most one of the two coverage gates. The last
     entry is the root retry advice should name.
+
+    A manual or form unit is the same case: its corpus-shaped root
+    (`<jurisdiction>:manuals/...`, `.../forms/...`) is no RuleSpec module
+    root, the deferred-output target check refuses any output under it, and
+    the generation prompt names the module's own target instead
+    (`_manual_or_form_module_target`). That one target is accepted too. A
+    deferral there is read, so it gets a finding, but `_deferred_coverage`
+    never credits it (`CHECK_DEFERRAL_MANUAL_UNIT_UNCREDITED`).
     """
 
     base = _rulespec_target_base(corpus_citation_path)
+    module_target = _manual_or_form_module_target(corpus_citation_path)
+    if module_target is not None:
+        return tuple(dict.fromkeys((base, module_target)))
     jurisdiction, _, remainder = base.partition(":")
     root, _, tail = remainder.partition("/")
     title, _, rest = tail.partition("/")
@@ -10861,6 +10873,27 @@ def _deferral_anchor_bases(corpus_citation_path: str) -> tuple[str, ...]:
         segments = [*segments[:-1], *(part for part in segments[-1].split(".") if part)]
     module_root = "/".join([f"us:regulations/{title}-cfr", *segments])
     return tuple(dict.fromkeys((base, module_root)))
+
+
+def _manual_or_form_module_target(corpus_citation_path: str) -> str | None:
+    """Return the module's own RuleSpec target of a manual or form unit.
+
+    Manual and form units are encoded under `policies/`
+    (`us/manual/ssa/poms/si/01320.430/block-19` lives at
+    `us:policies/ssa/poms/si/01320.430/block-19`). This is the exact module
+    path of the unit, never a wider `policies/` prefix. ``None`` for every
+    other document class and for a path that has no module path.
+    """
+
+    parts = [part for part in corpus_citation_path.strip("/").split("/") if part]
+    if len(parts) < 3 or parts[1] not in {"manual", "form"}:
+        return None
+    try:
+        module_path = citation_rulespec_path(corpus_citation_path)
+    except ValueError:
+        return None
+    # `<jurisdiction>/policies/.../<leaf>.yaml` -> `<jurisdiction>:policies/.../<leaf>`
+    return f"{module_path.parts[0]}:{'/'.join(module_path.with_suffix('').parts[1:])}"
 
 
 IMPRECISE_DEFERRAL_PENDING_BRANCHES = re.compile(
@@ -10943,6 +10976,33 @@ CHECK_DEFERRAL_NON_SOURCE_ROOT = declare_check(
     gate="ci",
     site=_SITE_DEFERRED_COVERAGE,
 )
+_MANUAL_UNIT_DEFERRAL_ADVICE = (
+    "Encode the output from the facts and values that this source states, "
+    "with the result of any provision it refers to as a local input, and "
+    "remove the deferral. A more exact `reason` does not help: no deferral "
+    "is credited in a manual or form unit."
+)
+CHECK_DEFERRAL_MANUAL_UNIT_UNCREDITED = declare_check(
+    "complete-source-unit:deferral/manual-unit-uncredited",
+    title="Deferral in a manual or form unit gets no coverage credit",
+    requires=(
+        "A manual or form unit encodes each output from the facts and values "
+        "its source states; it does not defer an output."
+    ),
+    why=(
+        "The dependency readers accept a reason when the deferred text cites "
+        "the dependency. They do not check that the text states nothing "
+        "else, so a credited deferral can hide a computation or a condition "
+        "that the same text states."
+    ),
+    fix=(
+        "Remove the deferral and encode the output, with the result of the "
+        "cited dependency as a local input."
+    ),
+    cause="encoder_output",
+    gate="ci",
+    site=_SITE_DEFERRED_COVERAGE,
+)
 CHECK_DEFERRAL_COMPUTATION_DEFERRED = declare_check(
     "complete-source-unit:deferral/computation-deferred",
     title="Deferral cites a branch that states an explicit computation",
@@ -11016,6 +11076,7 @@ def _deferred_coverage(
     deferral_anchors = _deferral_anchor_bases(corpus_citation_path)
     base_target = deferral_anchors[0]
     preferred_anchor = deferral_anchors[-1]
+    uncredited_anchor = _manual_or_form_module_target(corpus_citation_path)
     covered: set[tuple[str, ...]] = set()
     issues: list[str] = []
     for index, record in enumerate(records):
@@ -11094,6 +11155,10 @@ def _deferred_coverage(
                         found=output_path,
                     )
                 )
+            # Any other output is left unread, as before. Completeness does
+            # not know the module's file target: a module can have a file name
+            # that differs from the citation leaf (also in a manual unit), so
+            # an output outside the anchors is not proof of a wrong root.
             continue
         reason = str(record.get("reason") or "").strip()
         blocked_by = record.get("blocked_by")
@@ -11318,20 +11383,51 @@ def _deferred_coverage(
                     )
                     continue
         precise = reason_is_precise_for(source_scope_text, path)
-        if precise:
+        if precise and output_anchor == uncredited_anchor:
+            # Read, never credited. The dependency readers bind a reason to a
+            # scope that cites the dependency; they do not check that the
+            # scope states nothing else. Until they do, a manual or form
+            # unit gets no deferral credit at the one target that also
+            # passes the deferred-output target check.
+            rendered_path = "/".join(display_path or path) or "<source-unit>"
+            issues.append(
+                ValidationIssue(
+                    "[complete-source-unit:deferral] "
+                    f"`module.deferred_outputs[{index}]` defers "
+                    f"(`{rendered_path}`) of a manual or form unit. A deferral "
+                    "gets no coverage credit in a manual or form unit. "
+                    f"{_MANUAL_UNIT_DEFERRAL_ADVICE}",
+                    check=CHECK_DEFERRAL_MANUAL_UNIT_UNCREDITED,
+                    subject=IssueSubject(
+                        citation=corpus_citation_path,
+                        branch=rendered_path,
+                        field=f"module.deferred_outputs[{index}]",
+                    ),
+                    expected="encoded output, no deferral",
+                    found="deferral at the module target",
+                )
+            )
+        elif precise:
             covered.add(path)
         else:
             branch_label = path[0] if path else "source unit"
             rendered_path = "/".join(path) or "<source-unit>"
             unread_branch_note = _unread_deferral_branch_note(path, branches)
-            retry_shape = _imprecise_deferral_retry_shape(
-                corpus_citation_path=corpus_citation_path,
-                path=display_path or path,
-                reason=reason,
-                # A citation "required in `reason`" would mislead for a branch
-                # the reader did not find.
-                branch_is_read=not unread_branch_note,
-            )
+            if output_anchor == uncredited_anchor:
+                # No reason earns credit at this target, so the required
+                # reason shape would send the retry to
+                # `CHECK_DEFERRAL_MANUAL_UNIT_UNCREDITED`.
+                retry_shape = _MANUAL_UNIT_DEFERRAL_ADVICE
+                unread_branch_note = ""
+            else:
+                retry_shape = _imprecise_deferral_retry_shape(
+                    corpus_citation_path=corpus_citation_path,
+                    path=display_path or path,
+                    reason=reason,
+                    # A citation "required in `reason`" would mislead for a
+                    # branch the reader did not find.
+                    branch_is_read=not unread_branch_note,
+                )
             issues.append(
                 ValidationIssue(
                     "[complete-source-unit:deferral] "
