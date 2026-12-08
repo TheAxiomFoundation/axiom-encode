@@ -1,3 +1,135 @@
+## 0.2.2422
+
+- EncodeBench: paired A/B from unsigned local encode records (#2454)
+
+## 0.2.2421
+
+- Drop the digest line from the committed check registry (#2460)
+- Protect entrypoint.py and extract signing CLI and runtime attestation from cli.py (#2442)
+
+## 0.2.2420
+
+- Stop inserting unstated zero floors; convention floor demands report only (#2412)
+- Let a replacement encode run as a local trial that writes nothing to the checkout (#2444)
+- Slice eCFR paragraphs by a whole-section outline; refuse instead of a wrong span (#2418)
+
+## 0.2.2419
+
+- EncodeBench encoder-version track: staged fact table, sliced reports, paired A/B fold, US v0 suite (#2447)
+
+## 0.2.2418
+
+- Report-only oracle class for each output of a module, from files alone (#2405)
+- Test the importer interface against a disabled build, not stored prompt digests; share the formula lexer (#2439)
+- Bind the program rules engine in the signing runtime and the real-engine CI job (switched off) (#2423)
+
+## 0.2.2417
+
+- Add property tests for the encoder version rule (#2154)
+
+## 0.2.2416
+
+- Report the names that other modules read when a module is re-encoded in place (#2432)
+
+## 0.2.2415
+
+- Keep headings, code editions and form numbers of State manuals out of numeric recall (#2431)
+- Pack registry: schema v1, selection, reader capabilities, identity (no packs, not connected) (#2429)
+- Add a prompt differential: prove a change leaves other targets' encoder prompts byte-identical (#2417)
+
+## 0.2.2414
+
+- Report-only checks that each rule, floor and zero default has a stating sentence; prompt asks for the quote (#2410)
+
+## 0.2.2413
+
+- Open U.S. Code outline levels only for the signed 1396a(xx) body (#2366)
+
+## 0.2.2412
+
+- One total budget for encode context; long Codex limits from 4,000 source characters (#2411)
+
+## 0.2.2411
+
+- Reviewed replacement lane, slices 1-2: inactive admission verifier and predecessor classes (#2403)
+- Taiwan paragraph reader: 項 by position, 款 and 目 by label, Chinese-form citations, first-prompt checklist (#2404)
+- Keep substantive labels out of the generated structural-label test (#2415)
+
+## 0.2.2410
+
+- State two refusal causes in the first prompt: flow-style proof atoms, deferrals without branch labels (#2402)
+
+## 0.2.2409
+
+- Select own-section modules for a CFR unit that cites a paragraph of this section (#2399)
+- Read reference title dashes, ordinal ranges and article list items as prose, not arithmetic (#2379)
+
+## 0.2.2408
+
+- Say what to change for an unread deferral branch, a plain-scalar formula, and an unwitnessed clamp (#2391)
+
+## 0.2.2407
+
+- Sync finished local batch run folders to ops telemetry (#2393)
+- Keep a month test period that starts on the effective date (#2377)
+- List the directory's existing rule names in the encoder prompt (#2375)
+
+## 0.2.2406
+
+- Keep the title number of a CFR section-sign citation out of numeric recall (#2382)
+- Make AGENTS.md the one copy of the agent instructions (#2385)
+
+## 0.2.2405
+
+- Resolve flat Federal Register Roman proof ancestry (#2365)
+- Refuse Python startup carriers the signing supervisor missed (#2370)
+- Record Max's acceptance of the sign-first promotion order (#2373)
+
+## 0.2.2404
+
+- Let a promotion dispatch require a published, hash-bound review record of every unit (switched off, #2319) (#2362)
+
+## 0.2.2403
+
+- Sign from the newest versioned main commit while a version bump is pending (#2333)
+
+## 0.2.2402
+
+- Ground numbers Chinese statutes write in characters (百分之五, 二十億元, 民國一百十四年) (#2356)
+
+## 0.2.2401
+
+- Keep page furniture and example-only numbers of US manual pages out of numeric recall (#2354)
+
+## 0.2.2400
+
+- Turn the multi-unit promotion switch on for the hosted canary (#2301) (#2350)
+- Memoize repository-scan text facts and checkout identity within one encode process (#2349)
+
+## 0.2.2399
+
+- Add an inactive dry-run check for replacing a module already on main (#1881) (#2341)
+- Mask USDA jurisdiction row labels and table titles; read range-header N+ as a label (stacked on #2336) (#2343)
+
+## 0.2.2398
+
+- Count the complete-mode numeric-occurrence check positionally on the numeric-recall view (#1801) (#2336)
+- Validate each unit of a multi-unit promotion twice: isolated and with every unit present (#2301) (#2324)
+
+## 0.2.2397
+
+- Give CFR units their cited-section context; encode State-established amounts as inputs (#2335)
+
+## 0.2.2396
+
+- Keep branch locators out of corpus_citation_path fields (prompt and feedback wording) (#2331)
+
+## 0.2.2395
+
+- Refuse an unsliceable cited child path instead of crashing CI (#2330)
+- Add a switched-off batch form of the signed promotion lane: several new units in one candidate, one signing run (#2301) (#2321)
+- Add a report-only shadow of the incremental waiver audit (off by default) (#2329)
+
 ## 0.2.2394
 
 - Bind every candidate to its source at generation and refuse an unbound candidate before approval (#2323)

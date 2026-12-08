@@ -112,6 +112,13 @@ from axiom_encode.statute import (
     normalize_rulespec_path_segment,
     parse_usc_citation,
 )
+from axiom_encode.taiwan_article_structure import (
+    TAIWAN_LEVEL_KINDS,
+    TAIWAN_LEVEL_NAMES,
+    is_taiwan_article_path,
+    taiwan_article_branches,
+    taiwan_source_citations,
+)
 
 from .physical_allowance_conditions import read_physical_allowance_condition
 from .same_case_execution import SameCaseEvidence, formula_witnesses
@@ -261,6 +268,9 @@ class CompleteSourceUnitAnalysis:
     covered_source_numeric_occurrence_count: int
     missing_source_numeric_occurrence_count: int
     companion_test_obligations: tuple[CompanionTestObligation, ...] = ()
+    # Values of the source occurrences numeric recall demanded, in source
+    # order (the source view, before represented spans are credited).
+    source_numeric_occurrence_values: tuple[float, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -508,6 +518,16 @@ _INLINE_PARENTHESIZED_OUTLINE_MARKER = re.compile(
     r"(?=\s|bis\b)",
     flags=re.IGNORECASE,
 )
+# _PARENTHESIZED_OUTLINE_MARKER widened to two-letter labels, so that a line can
+# open with a U.S. Code item (aa) or subitem (AA). Only the U.S. legal outline
+# reads it, when it finds a new line marker or extends a narrower match.
+_US_CODE_DOUBLE_LETTER_OUTLINE_MARKER = re.compile(
+    r"(?m)^[ \t]*(?:[A-Z]\.)?"
+    r"(?P<marker>\((?:\d+[a-z]?|[a-z]{1,2}|[ivxlcdm]{2,15})\)"
+    r"(?:[ \t]*\((?:\d+[a-z]?|[a-z]{1,2}|[ivxlcdm]{2,15})\))*)"
+    r"(?=\s|bis\b)",
+    flags=re.IGNORECASE,
+)
 _STANDALONE_ROMAN_ITEM_TOKEN = re.compile(
     r"(?<![A-Za-z0-9)\]])(?P<marker>\((?:i|ii)\))(?![ \t]*\()"
 )
@@ -698,6 +718,32 @@ _MANUAL_WORD_SLASH = re.compile(r"(?<=[A-Za-z])[ \t]*/[ \t]*(?=[A-Za-z])")
 # standard - family member income) ÷ 3` stays a computation.
 _MANUAL_FORMULA_SIGNAL = re.compile(r"[\w)][ \t]*=[ \t]*[\w($]|÷")
 _MANUAL_SPACED_WORD_DASH = re.compile(r"(?<=[A-Za-z])[ \t]+[-–][ \t]+(?=[A-Za-z])")
+# A chart, section or form reference, then a spaced dash and its title ("Chart
+# B2 – Adjusting Benefits", "Section 3715 – Interim Changes", "Form 9 - Request
+# for Issuance"). These three labels name a part of a document, which holds no
+# amount, unlike a line, column, box or schedule. The identifier is one token
+# with a digit and no comma or currency sign; the title starts with a
+# capitalized word and is not itself a word with a number or an identifier.
+# `Line 5 - Deductions`, `Column B2 - Column A` and `Form 9 - 2` stay
+# subtraction.
+_REFERENCE_IDENTIFIER = r"(?=[A-Za-z0-9.]*\d)[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*"
+_MANUAL_REFERENCE_TITLE_DASH = re.compile(
+    r"(?<![\w$.,/-])(?:Chart|CHART|Section|SECTION|Form|FORM)[ \t]+"
+    rf"{_REFERENCE_IDENTIFIER}"
+    r"(?P<dash>[ \t]+[-–][ \t]+)"
+    r"(?=[A-Z][A-Za-z]+(?![\w$]))"
+    r"(?![A-Za-z]+[ \t]+(?:[$A-Za-z]?\d|[A-Za-z]\b))"
+)
+# An ordinal range ("the 10th - 14th of each month") names a span of days or
+# positions. Both sides carry an ordinal suffix; `10 - 14` and `10th - 4` stay
+# subtraction.
+_ORDINAL_RANGE_DASH = re.compile(
+    r"(?<![\w.,])\d+(?:st|nd|rd|th)(?P<dash>[ \t]+[-–][ \t]+)"
+    r"(?=\d+(?:st|nd|rd|th)\b)"
+)
+# The article that opens a list item ("• A disaster or casualty loss"): the
+# capital letter A, then a word in lower case.
+_LIST_ITEM_ARTICLE = re.compile(r"[ \t]*A[ \t]+[a-z]{2,}\b")
 _ARITHMETIC_EXPRESSION = re.compile(
     r"(?:\d+(?:[.,]\d+)?|[A-Za-zÄÖÜäöüß][A-Za-zÄÖÜäöüß]*)"
     r"[ \t]*(?:[+*/=×·•∗∙]|(?<!\w)[−–-](?!\w))[ \t]*"
@@ -1437,8 +1483,21 @@ _FORMULA_APPLICABILITY_YEAR_SERIES = (
     rf"(?:from\s+)?{_FORMULA_APPLICABILITY_YEAR_SPAN}"
     rf"(?:\s*,?\s*(?:inclusive|and\s+(?:thereafter|later|onward)))?"
 )
+# A parenthetical that states an amount is never a label leading a preface:
+# a currency sign (`($79)`), a thousands separator (`(9,500)`), a decimal
+# (`(1.5)`) or four or more digits (`(1234)`). A page break can put such an
+# amount at a line start, as in `($9,500) for calendar year 2016`. Any other
+# parenthetical keeps leading a preface as before: an outline enumerator
+# (`(a)`, `(12)`, `(iv)`) or a history note before `Effective ...`.
+_FORMULA_APPLICABILITY_AMOUNT_PARENTHETICAL = (
+    r"\(\s*(?:[$£€]\s*\d[\d,]*(?:\.\d+)?|\d{1,3}(?:,\d{3})+(?:\.\d+)?|"
+    r"\d+\.\d+|\d{4,})\s*\)"
+)
+_FORMULA_APPLICABILITY_OUTLINE_LABEL = (
+    rf"(?!{_FORMULA_APPLICABILITY_AMOUNT_PARENTHETICAL})\([^)]+\)"
+)
 _FORMULA_APPLICABILITY_PREFACE = re.compile(
-    rf"^\s*(?:(?:\([^)]+\)|[A-Z]\.)\s*)*(?:"
+    rf"^\s*(?:(?:{_FORMULA_APPLICABILITY_OUTLINE_LABEL}|[A-Z]\.)\s*)*(?:"
     rf"(?:effective\s+)?(?:for|during)\s+(?:the\s+)?"
     rf"(?:tax(?:able)?|calendar|fiscal|assessment)\s+years?\s+"
     rf"{_FORMULA_APPLICABILITY_START}\s+"
@@ -2292,16 +2351,43 @@ for those <source-stated modifiers> rates is supplied in the available context`;
 not repeat the dependency in that missing object or append a relative clause."""
 
 
+_RECOGNIZED_DEFERRAL_CITATION_HINT = (
+    "\nThe current-source branch citation in `reason` is already "
+    "recognized; correct the bounded dependency, runtime-gap, or repeal "
+    "tail without replacing that authenticated citation."
+)
+
+
 def _imprecise_deferral_retry_shape(
     *,
     corpus_citation_path: str,
     path: tuple[str, ...],
     reason: str = "",
+    branch_is_read: bool = True,
 ) -> str:
-    """Render branch-specific retry guidance without inventing source facts."""
+    """Render branch-specific retry guidance without inventing source facts.
+
+    ``branch_is_read=False`` marks a path that the source reader did not find.
+    The two hints that give a citation "required in `reason`" for the branch
+    are then left out: no reason binds to a branch without text. The hint
+    that keeps a citation the reason already holds stays.
+    """
 
     branch_hint = ""
-    if path and corpus_citation_path.startswith("us/statute/"):
+    if not branch_is_read:
+        if (
+            path
+            and reason
+            and _reason_cites_exact_current_statute_branch(
+                reason,
+                corpus_citation_path=corpus_citation_path,
+                path=path,
+                strict_terminal=True,
+            )
+            and not corpus_citation_path.startswith("us/statute/")
+        ):
+            branch_hint = _RECOGNIZED_DEFERRAL_CITATION_HINT
+    elif path and corpus_citation_path.startswith("us/statute/"):
         with contextlib.suppress(ValueError):
             citation = parse_usc_citation(corpus_citation_path)
             section = normalize_rulespec_path_segment(citation.section)
@@ -2324,18 +2410,16 @@ def _imprecise_deferral_retry_shape(
             strict_terminal=True,
         )
     ):
-        branch_hint = (
-            "\nThe current-source branch citation in `reason` is already "
-            "recognized; correct the bounded dependency, runtime-gap, or repeal "
-            "tail without replacing that authenticated citation."
-        )
+        branch_hint = _RECOGNIZED_DEFERRAL_CITATION_HINT
     elif path:
         citation_parts = [
             part for part in corpus_citation_path.strip("/").split("/") if part
         ]
         # `_reason_cites_exact_current_statute_branch` has no CFR-style reader;
-        # a regulation branch binds through its literal corpus path, e.g.
-        # `us/regulation/42/457/622(a)`, not `42 CFR 457.622(a)`.
+        # a regulation branch binds through its corpus path followed by its
+        # paragraph markers, e.g. `us/regulation/42/457/622(a)`, not
+        # `42 CFR 457.622(a)`. That string is a `reason` locator only: the
+        # resolver rejects it as a `corpus_citation_path`, so the hint says so.
         if len(citation_parts) >= 3 and citation_parts[1] in {"statute", "regulation"}:
             fragments = "".join(
                 f"({normalize_rulespec_path_segment(part)})" for part in path
@@ -2346,8 +2430,17 @@ def _imprecise_deferral_retry_shape(
                 f"`{corpus_citation_path.rstrip('/')}{fragments}` when the reason "
                 "cites this branch itself (a repeal, a runtime gap, or a "
                 "source-stated input); a reason naming an exact external missing "
-                "dependency need not cite it."
+                "dependency need not cite it. This parenthesized form is a text "
+                "locator for `reason`, not a corpus citation path: every "
+                "`corpus_citation_path` field that cites this unit stays "
+                f"`{corpus_citation_path.rstrip('/')}`."
             )
+            if _is_taiwan_citation_path(corpus_citation_path):
+                branch_hint += (
+                    " In `reason`, cite the paragraph in this parenthesized "
+                    "form: a Chinese-form citation (`第N條…第K項`) is read in "
+                    "`source:` only."
+                )
     example = (
         _US_IMPRECISE_DEFERRAL_RETRY_EXAMPLE
         if _US_CORPUS_CITATION_PATH.match(corpus_citation_path)
@@ -2405,9 +2498,25 @@ _EXPLICIT_LEGAL_SECTION_REFERENCE = re.compile(
     r"(?P<section>\d+[a-z]?)",
     flags=re.IGNORECASE,
 )
+# A number that a percent sign, `per cent` or a recall unit word directly
+# follows (`25 percent`, `3%`, `30 days`) states a quantity, not a locator.
+# Only an adjacent unit counts: `section 39-2-125 within thirty days` is a
+# locator followed by prose.
+_ENGLISH_LEGAL_CITATION_QUANTITY_FOLLOWS = (
+    rf"[ \t]*(?:%|-?{_RECALL_UNIT_WORD}\b|(?i:per[ \t\u00a0\u202f]+cent)\b)"
+)
+# The number is read whole (atomic), so a refused `25 percent` cannot be
+# shortened to a locator `2` that leaves `5 percent` behind.
+_ENGLISH_LEGAL_CITATION_NUMBER = (
+    rf"(?>\d+(?:\.\d+)*)(?!{_ENGLISH_LEGAL_CITATION_QUANTITY_FOLLOWS})"
+)
+# `section 290.9725 , 25 percent of`, `this article 3% of the amount` and
+# `under section 8 and 50 percent of` keep their rate: neither the number
+# after the keyword nor a list continuation is taken when it states a quantity.
 _ENGLISH_LEGAL_CITATION = re.compile(
     r"\b(?:articles?|sections?|secs?\.?|regulations?|paragraphs?)\s+"
-    r"\d+(?:\.\d+)*(?:\s*(?:through|to|[-–—]|and|,)\s*\d+(?:\.\d+)*)*",
+    rf"{_ENGLISH_LEGAL_CITATION_NUMBER}"
+    rf"(?:\s*(?:through|to|[-–—]|and|,)\s*{_ENGLISH_LEGAL_CITATION_NUMBER})*",
     flags=re.IGNORECASE,
 )
 # A coordinated list of titled references, as UK instruments print them:
@@ -2921,11 +3030,74 @@ def _us_locator_filtered_inventory(
     *,
     corpus_citation_path: str,
     extract_numeric_occurrences: NumericOccurrenceExtractor,
+    cfr_title_spans: Iterable[tuple[int, int]] = (),
 ) -> _UsLocatorFilteredInventory:
+    """The inventory of `text` and the decision to drop its locator numbers.
+
+    Without `cfr_title_spans` this is main's decision on the bibliographic
+    locators. With them, the result is main's decision or main's decision plus
+    the occurrences inside title spans, never anything else: the titles join
+    a consistent bibliographic decision only when the joint re-read is
+    consistent too, and stand alone, with their own re-read, when the
+    bibliographic decision is not consistent. A final check compares the two
+    results occurrence by occurrence.
+    """
+
     occurrences = tuple(extract_numeric_occurrences(text))
     spans = us_bibliographic_locator_spans(
         text, corpus_citation_path=corpus_citation_path
     )
+    main = _us_locator_spans_filtered_inventory(
+        text, occurrences, spans, extract_numeric_occurrences
+    )
+    title_spans = tuple(sorted(set(cfr_title_spans)))
+    if not title_spans:
+        return main
+    with_titles = _us_locator_spans_filtered_inventory(
+        text,
+        occurrences,
+        tuple(sorted({*spans, *title_spans})) if main.consistent else title_spans,
+        extract_numeric_occurrences,
+    )
+    if with_titles.consistent and _us_inventory_adds_only_title_drops(
+        main, with_titles, title_spans
+    ):
+        return with_titles
+    return main
+
+
+def _us_inventory_adds_only_title_drops(
+    main: _UsLocatorFilteredInventory,
+    with_titles: _UsLocatorFilteredInventory,
+    title_spans: Sequence[tuple[int, int]],
+) -> bool:
+    """Whether `with_titles` drops what `main` drops plus title numbers only.
+
+    `main` drops its locator numbers only when it is consistent. Every other
+    occurrence that `with_titles` drops must lie wholly inside a title span.
+    """
+
+    kept_by_main = Counter(
+        _us_locator_occurrence_key(item)
+        for item in (main.kept if main.consistent else main.occurrences)
+    )
+    kept_with_titles = Counter(
+        _us_locator_occurrence_key(item) for item in with_titles.kept
+    )
+    if kept_with_titles - kept_by_main:
+        return False
+    return all(
+        any(start <= key[1] and key[2] <= end for start, end in title_spans)
+        for key in kept_by_main - kept_with_titles
+    )
+
+
+def _us_locator_spans_filtered_inventory(
+    text: str,
+    occurrences: tuple[NumericOccurrenceLike, ...],
+    spans: tuple[tuple[int, int], ...],
+    extract_numeric_occurrences: NumericOccurrenceExtractor,
+) -> _UsLocatorFilteredInventory:
     if not spans:
         return _UsLocatorFilteredInventory(occurrences, occurrences, False)
     starts = [start for start, _end in spans]
@@ -2978,6 +3150,120 @@ def numeric_occurrences_without_us_bibliographic_locators(
         extract_numeric_occurrences=extract_numeric_occurrences,
     )
     return inventory.kept if inventory.consistent else inventory.occurrences
+
+
+def complete_source_numeric_recall_occurrences(
+    authoritative_source_text: str,
+    *,
+    corpus_citation_path: str,
+    extract_numeric_occurrences: NumericOccurrenceExtractor,
+    exempt_source_spans: Iterable[tuple[int, int]] = (),
+) -> tuple[NumericOccurrenceLike, ...]:
+    """Return the source numbers a complete-source occurrence count demands.
+
+    The view is positional. It is the inventory of the source text itself,
+    minus each occurrence whose characters the numeric-recall reading removes
+    in place: a mask or deletion of `authoritative_numeric_recall_text`, or
+    the US locator or temporal-preface filter of `analyze_complete_source_unit`
+    applied to the occurrence at that place. The masked text is never read
+    again for this view, so a number whose characters survive the masks stays
+    demanded even when the masked text happens to tokenize differently.
+
+    Every occurrence numeric recall demands (its source view) is in this view
+    too: one that does not coincide with a kept source occurrence of the same
+    value is added. So this view contains everything numeric recall demands,
+    except the characters in `exempt_source_spans` (positions in
+    `authoritative_source_text`; the encode eval passes source-backed half-up
+    increments).
+
+    The returned occurrences carry source positions, except an added recall
+    occurrence, which carries its recall-text position.
+    """
+
+    source_text = authoritative_source_text.strip()
+    lead = len(authoritative_source_text) - len(authoritative_source_text.lstrip())
+    exempt = {
+        position - lead
+        for start, end in exempt_source_spans
+        for position in range(start, end)
+    }
+    source_map = _NumericRecallSourceMap(list(range(len(source_text))))
+    with (
+        _us_manual_prose_scope(corpus_citation_path),
+        _condition_cue_scope(corpus_citation_path),
+    ):
+        recall_text = authoritative_numeric_recall_text(
+            source_text,
+            corpus_citation_path=corpus_citation_path,
+            _source_map=source_map,
+        )
+        inventory = _us_locator_filtered_inventory(
+            recall_text,
+            corpus_citation_path=corpus_citation_path,
+            extract_numeric_occurrences=extract_numeric_occurrences,
+            cfr_title_spans=_us_cfr_title_recall_spans(
+                source_text, recall_text, corpus_citation_path=corpus_citation_path
+            ),
+        )
+        candidates = inventory.kept if inventory.consistent else inventory.occurrences
+        demanded = tuple(
+            occurrence
+            for occurrence in candidates
+            if not _temporal_occurrence_is_recall_exempt_preface(
+                occurrence, recall_text
+            )
+        )
+    source_occurrences = tuple(extract_numeric_occurrences(source_text))
+    if len(source_map.offsets) != len(recall_text):
+        # Positions cannot be followed: remove nothing, demand everything.
+        return source_occurrences + demanded
+
+    surviving = {
+        origin
+        for index, origin in enumerate(source_map.offsets)
+        if origin is not None and recall_text[index] == source_text[origin]
+    }
+    # Characters of recall occurrences that a filter, not a mask, dropped.
+    demanded_ids = {id(occurrence) for occurrence in demanded}
+    filtered: set[int] = set()
+    for occurrence in inventory.occurrences:
+        if id(occurrence) in demanded_ids:
+            continue
+        span = source_map.source_span(occurrence.start, occurrence.end)
+        if span is not None:
+            filtered.update(range(*span))
+
+    def removed(start: int, end: int) -> bool:
+        characters = [
+            position
+            for position in range(start, end)
+            if source_text[position].isalnum()
+        ]
+        return bool(characters) and all(
+            position not in surviving or position in filtered or position in exempt
+            for position in characters
+        )
+
+    kept = tuple(
+        occurrence
+        for occurrence in source_occurrences
+        if not removed(occurrence.start, occurrence.end)
+    )
+    added = []
+    for occurrence in demanded:
+        span = source_map.source_span(occurrence.start, occurrence.end)
+        if span is not None and (
+            all(position in exempt for position in range(*span))
+            or any(
+                source.value == occurrence.value
+                and source.start < span[1]
+                and span[0] < source.end
+                for source in kept
+            )
+        ):
+            continue
+        added.append(occurrence)
+    return kept + tuple(added)
 
 
 _US_CORPUS_CITATION_PATH = re.compile(r"us(?:-[a-z0-9]+)?/", flags=re.IGNORECASE)
@@ -3109,6 +3395,31 @@ _JURISDICTION_SET_LABEL_CAPTION_QUALIFIER = re.compile(
 _JURISDICTION_SET_LABEL_FIRST_ROW = re.compile(
     r"(?:(?!household)[^\d$]){0,200}?(?<!\S)1[ \t]+\$[ \t]*\d", re.IGNORECASE
 )
+# The whole jurisdiction-set label that `_JURISDICTION_SET_LABEL_NUMERIC_RECALL_
+# IDENTIFIER` recognizes, read from its `48`.
+_JURISDICTION_SET_LABEL = re.compile(
+    r"48 States[ \t]*(?:,|&|and\b)[ \t]*(?:the[ \t]+)?"
+    r"(?:District[ \t]+of[ \t]+Columbia\b|D\.[ \t]?C\.|DC\b|Guam\b|"
+    r"Virgin[ \t]+Islands\b)"
+    r"(?:[ \t]*(?:,|&|and\b)[ \t]*(?:District[ \t]+of[ \t]+Columbia\b|D\.[ \t]?C\.|"
+    r"DC\b|Guam\b|Virgin[ \t]+Islands\b))*"
+)
+# A row label of a jurisdiction table under an `Area` column caption: the
+# label's first cell is an amount directly after it, only column-header words
+# and range labels (no currency sign, at most 200 characters) separate it from
+# the caption, and at least two sibling rows of the same closed jurisdiction
+# set, each with an amount, follow within 400 characters (`Area Maximum Amount
+# 48 States and D.C. $769 Alaska $1,229 Hawaii $1,036 ...`).
+_JURISDICTION_SET_ROW_AREA_CAPTION = re.compile(r"(?<![\w$])Area\b[^$]*\Z")
+_JURISDICTION_SET_ROW_FIRST_CELL = re.compile(r"[ \t]*\$[ \t]*\d")
+_JURISDICTION_SET_SIBLING_ROW = re.compile(
+    r"(?<![\w$])(?P<name>Alaska|Hawaii|Guam|Virgin[ \t]+Islands)[ \t]+\$[ \t]*\d"
+)
+# A table title that ends with the label and is directly followed by the
+# `Household Size` caption and the column label that the #2012 rule masks
+# (`Maximum SNAP Allotments for 48 States and D.C. Household Size 48 States
+# and D.C. 1 $306 ...`).
+_JURISDICTION_SET_TITLE_CAPTION = re.compile(r"\s+Household[ \t]+Size\s+")
 _US_MANUAL_CROSS_REFERENCE_NUMERIC_RECALL_CITATION = re.compile(
     r"\bWAC[ \t]+\d+-\d+-\d+[A-Za-z]?"
     r"(?:[ \t]*(?:,|and|or|through|to)[ \t]*\d+-\d+-\d+[A-Za-z]?)*"
@@ -3118,6 +3429,201 @@ _US_MANUAL_CROSS_REFERENCE_NUMERIC_RECALL_CITATION = re.compile(
     rf"(?!{_RECALL_UNIT_FOLLOWS}))*",
     flags=re.IGNORECASE,
 )
+# `7 CFR § 273.12(d)` cites title 7 of the Code of Federal Regulations. The
+# numeric tokenizer reads a CFR citation whole, with or without the section
+# sign, so the unmasked source does not yield the title number. The
+# section-sign mask (`_GERMAN_LEGAL_CITATION`) then deletes `§ 273.12` and
+# leaves `7 CFR (d)`, which is no longer a citation, and recall demanded the
+# title as a value.
+#
+# The recall text is not changed. The title is dropped from the numeric
+# inventory by the US locator filter (`_us_locator_filtered_inventory`), which
+# drops an occurrence only when it lies wholly inside a locator's digits and a
+# re-read of the recall text with those digits blanked yields every other
+# occurrence unchanged, with the same value, position and context. A blanked
+# title can change the reading of a neighbour (a value before it can join the
+# leftover marker, an unmasked `7 U.S.C.` after it can take the next number as
+# its section): then the re-read differs and the text keeps main's inventory.
+# The filter also compares its result with main's, occurrence by occurrence:
+# every further dropped occurrence must lie inside a title span. So the result
+# is main's inventory, or main's inventory without title occurrences. Typed
+# recall, which reports a value once, keeps a title demanded when the source
+# text holds another number of the same value.
+#
+# A candidate is a number, the marker `CFR` or `C.F.R.`, one or two section
+# signs and a dotted `part.section` number, all on one line. It is a title
+# when the number is from 1 to 50 (the Code has 50 titles) and nothing binds
+# it (`_us_cfr_title_is_bound`). It must be such a title in the source text
+# itself, not only after an earlier deletion of the recall view. A number
+# bound to the marker only by a word that is not a list connector is a title
+# (`The limit is 24 CFR § 273.10(f) months` reads as title 24): no word list
+# of quantity words decides. Not candidates: `7 CFR § 273`, a title and marker
+# on separate lines, `7 cfr §`, `7 U.S.C. §` and every citation without a
+# section sign.
+_US_CFR_SECTION_SIGN_CITATION_CANDIDATE = re.compile(
+    r"(?P<title>[0-9]+)"
+    r"(?=[^\S\r\n]+(?:CFR|C\.F\.R\.?)[^\S\r\n]*§{1,2}[^\S\r\n]*"
+    r"[1-9][0-9]{0,3}\.[0-9])"
+)
+_US_CFR_TITLE = re.compile(r"[1-9]|[1-4][0-9]|50")
+_US_CFR_TITLE_OPENERS = "([{\"'“‘"
+_US_CFR_TITLE_SIGNS = "*/%#" + _US_LOCATOR_DASHES
+_US_CFR_TITLE_LIST_CONNECTOR = re.compile(
+    r"(?:,|(?<![A-Za-z])(?:to|and|or|through))\Z", flags=re.IGNORECASE
+)
+_US_CFR_TITLE_LISTED_UNIT = re.compile(r"(?<=[0-9%])[^\S\r\n]+[A-Za-z]{1,16}\Z")
+_US_CFR_SECTION_SIGN_CITATION_END = re.compile(
+    r"(?<![\w.])(?:[1-9]|[1-4][0-9]|50)[^\S\r\n]+(?:CFR|C\.F\.R\.?)[^\S\r\n]*"
+    r"§{1,2}[^\S\r\n]*[1-9][0-9]{0,3}\.[0-9]+\Z"
+)
+
+
+def _us_cfr_space_start(text: str, end: int, *, across_lines: bool) -> int:
+    """Start of the run of space that ends at `end`."""
+
+    while (
+        end > 0
+        and text[end - 1].isspace()
+        and (across_lines or text[end - 1] not in "\r\n")
+    ):
+        end -= 1
+    return end
+
+
+def _us_cfr_title_is_bound(text: str, start: int) -> bool:
+    """Whether what stands before a candidate title makes it a quantity.
+
+    Touching the number: anything but space or an opening bracket or
+    quotation mark. Across any space, line breaks included: a currency or
+    mathematical sign, `*`, `/`, `%`, `#`, a dash, or an `x` after a digit.
+    Across horizontal space on the number's line: a digit, a three-letter
+    upper-case currency code. Across any space: a listed number and its
+    connector (`_us_cfr_title_follows_listed_number`).
+    """
+
+    if start == 0:
+        return False
+    previous = text[start - 1]
+    if not previous.isspace():
+        return previous not in _US_CFR_TITLE_OPENERS
+    before = _us_cfr_space_start(text, start, across_lines=True)
+    if before > 0:
+        previous = text[before - 1]
+        if previous in _US_CFR_TITLE_SIGNS or unicodedata.category(previous) in {
+            "Sc",
+            "Sm",
+            "Cf",
+        }:
+            return True
+        if previous in "xX":
+            operand = _us_cfr_space_start(text, before - 1, across_lines=True)
+            if operand > 0 and text[operand - 1].isdigit():
+                return True
+    if _us_cfr_title_follows_listed_number(text, start):
+        return True
+    before = _us_cfr_space_start(text, start, across_lines=False)
+    if before == 0 or text[before - 1] in "\r\n":
+        return False
+    return bool(
+        text[before - 1].isdigit()
+        or _US_LOCATOR_PREVIOUS_CURRENCY_CODE.search(text, max(0, before - 4), before)
+    )
+
+
+def _us_cfr_title_follows_listed_number(text: str, start: int) -> bool:
+    """Whether a number and a list or range connector stand before a title.
+
+    `5 to 7 CFR § ...`, `5, 6, 7 CFR § ...`, `5%, 7 CFR § ...`, `5 units to 7
+    CFR § ...`: across any space, a comma or `to`, `and`, `or`, `through`, and
+    before it a number, a percentage, or a number and one word. A complete
+    citation before `and` or `or` is not such a number: in `7 CFR § 273.9 and
+    7 CFR § 273.10` the second 7 is a title.
+    """
+
+    before = _us_cfr_space_start(text, start, across_lines=True)
+    connector = _US_CFR_TITLE_LIST_CONNECTOR.search(text, max(0, before - 8), before)
+    if connector is None:
+        return False
+    listed = _us_cfr_space_start(text, connector.start(), across_lines=True)
+    if connector.group().lower() in {
+        "and",
+        "or",
+    } and _US_CFR_SECTION_SIGN_CITATION_END.search(text, max(0, listed - 48), listed):
+        return False
+    word = _US_CFR_TITLE_LISTED_UNIT.search(text, max(0, listed - 24), listed)
+    if word is not None:
+        listed = word.start()
+    return listed > 0 and (
+        text[listed - 1].isdigit()
+        or text[listed - 1] == "%"
+        and _us_cfr_space_start(text, listed - 1, across_lines=False) > 0
+        and text[
+            _us_cfr_space_start(text, listed - 1, across_lines=False) - 1
+        ].isdigit()
+    )
+
+
+def _us_cfr_section_sign_title_spans(text: str) -> tuple[tuple[int, int], ...]:
+    """Spans of the unbound title numbers of `7 CFR § 273.9` citations."""
+
+    return tuple(
+        candidate.span("title")
+        for candidate in _US_CFR_SECTION_SIGN_CITATION_CANDIDATE.finditer(text)
+        if _US_CFR_TITLE.fullmatch(candidate.group("title"))
+        and not _us_cfr_title_is_bound(text, candidate.start("title"))
+    )
+
+
+def _us_cfr_title_recall_spans(
+    source_text: str, recall_text: str, *, corpus_citation_path: str
+) -> tuple[tuple[int, int], ...]:
+    """Title digits of CFR section-sign citations, located in `recall_text`.
+
+    `recall_text` is the numeric-recall reading of `source_text`. The titles
+    are found before the section-sign deletion, so the recall text is built a
+    second time with their digits blanked. The two texts must have the same
+    length and differ only where a digit became a space. Each blanked number
+    must also be an unbound title in the source text itself, directly before
+    the same marker: an earlier deletion can put a value next to a marker
+    (`50 Page 1 CFR § 273.2` without `Page 1`). Any other case yields no span.
+    """
+
+    if not _US_CORPUS_CITATION_PATH.match(corpus_citation_path):
+        return ()
+    source_titles = set(_us_cfr_section_sign_title_spans(source_text))
+    if not source_titles:
+        return ()
+    source_map = _NumericRecallSourceMap(list(range(len(source_text))))
+    blanked = authoritative_numeric_recall_text(
+        source_text,
+        corpus_citation_path=corpus_citation_path,
+        _source_map=source_map,
+        _blank_us_cfr_titles=True,
+    )
+    if len(blanked) != len(recall_text) or len(source_map.offsets) != len(blanked):
+        return ()
+    spans: list[tuple[int, int]] = []
+    for index, (original, replaced) in enumerate(zip(recall_text, blanked)):
+        if original == replaced:
+            continue
+        if replaced != " " or original not in "0123456789":
+            return ()
+        if spans and spans[-1][1] == index:
+            spans[-1] = (spans[-1][0], index + 1)
+        else:
+            spans.append((index, index + 1))
+    for start, end in spans:
+        # The character after the title is the marker's own leading space.
+        marker = source_map.offsets[end] if end < len(blanked) else None
+        if (
+            marker is None
+            or (marker - (end - start), marker) not in source_titles
+            or source_text[marker - (end - start) : marker] != recall_text[start:end]
+        ):
+            return ()
+    return tuple(spans)
+
+
 # These are heading *candidates*. Capitalization alone cannot distinguish a
 # section number from an amount/rate/range at the start of a table row.
 # _without_us_manual_locators requires independent numbering evidence and
@@ -3616,6 +4122,33 @@ def _with_display_paths(
     )
 
 
+def _is_taiwan_citation_path(corpus_citation_path: object) -> bool:
+    """True only for a Taiwanese article path, `tw/<class>/<instrument>/<article>`.
+
+    A bare `tw`, a path without an article segment (`.../fulu`) or one whose
+    last segment is not an article number (`4-1-1`) gets no Taiwan structure.
+    """
+
+    return is_taiwan_article_path(corpus_citation_path)
+
+
+def _taiwan_source_structure(source_text: str) -> tuple[SourceStructureBranch, ...]:
+    """Read a Taiwanese article's 項, 款 and 目 (see taiwan_article_structure)."""
+
+    return tuple(
+        SourceStructureBranch(
+            branch.path,
+            branch.kind,
+            f"({branch.path[-1]})",
+            source_text[branch.start : branch.end],
+            branch.start,
+            branch.end,
+            display_path=branch.path,
+        )
+        for branch in taiwan_article_branches(source_text)
+    )
+
+
 def recognize_source_structure(
     source_text: str, *, corpus_citation_path: str = ""
 ) -> tuple[SourceStructureBranch, ...]:
@@ -3625,8 +4158,14 @@ def recognize_source_structure(
     drafting conventions; a U.S. source never numbers its sentences that way,
     so U.S. corpus paths do not recognize them (`K-40ES`, `42CFR`, `22VAC40`
     and `Form G-2RP` are not "Satz 40", "Satz 42", "Satz 22" or "Satz 2").
+
+    A Taiwanese article (citation path `tw/...`) has its own reader: its
+    paragraphs (項) are unlabelled lines numbered by position, with 款 and 目
+    lists below them. No other jurisdiction reaches that reader.
     """
 
+    if _is_taiwan_citation_path(corpus_citation_path):
+        return _taiwan_source_structure(source_text)
     if _IRS_REVENUE_PROCEDURE_CITATION.fullmatch(corpus_citation_path):
         return _with_display_paths(_irs_revenue_procedure_structure(source_text))
 
@@ -3689,17 +4228,29 @@ def recognize_source_structure(
         return _with_display_paths(
             sorted(branches, key=lambda branch: (branch.start, len(branch.path)))
         )
+    # A listed record reads its outline with the U.S. Code levels below a
+    # clause (_US_CODE_OUTLINE_RECORDS). This is the only place they open.
+    sentence_markers = _US_CORPUS_CITATION_PATH.match(corpus_citation_path) is None
+    view = _us_code_outline_listed_view(source_text, corpus_citation_path)
+    if view is None:
+        return _with_display_paths(
+            _recognize_source_structure(source_text, sentence_markers=sentence_markers)
+        )
+    # The view has the offsets of `source_text`, so each excerpt is taken from
+    # the caller's text.
     return _with_display_paths(
-        _recognize_source_structure(
-            source_text,
-            sentence_markers=_US_CORPUS_CITATION_PATH.match(corpus_citation_path)
-            is None,
+        replace(branch, text=source_text[branch.start : branch.end].strip())
+        for branch in _us_code_outline_source_structure(
+            view, sentence_markers=sentence_markers
         )
     )
 
 
 def _recognize_source_structure(
-    source_text: str, *, sentence_markers: bool
+    source_text: str,
+    *,
+    sentence_markers: bool,
+    qualified_markers: Sequence[_OutlineMarker] | None = None,
 ) -> tuple[SourceStructureBranch, ...]:
     printed = recognize_printed_rows(source_text, allow_multipage=True)
     note_markers = () if printed is None else printed.note_marker_spans
@@ -3793,7 +4344,11 @@ def _recognize_source_structure(
     else:
         nested_markers = tuple(
             marker
-            for marker in _qualified_parenthesized_legal_outline_markers(source_text)
+            for marker in (
+                _qualified_parenthesized_legal_outline_markers(source_text)
+                if qualified_markers is None
+                else qualified_markers
+            )
             if (marker.start, marker.start + len(marker.label)) not in note_markers
         )
         if nested_markers:
@@ -3968,6 +4523,49 @@ def _recognize_source_structure(
             key=lambda branch: (branch.start, len(branch.path), branch.kind),
         )
     )
+
+
+def _us_code_outline_source_structure(
+    source_text: str, *, sentence_markers: bool
+) -> tuple[SourceStructureBranch, ...]:
+    """Recognize a listed record with the U.S. Code levels below a clause.
+
+    The outline markers come from :func:`_us_code_outline_readings`. Bare lists
+    and sentences also claim coverage paths, so when a path has more than one
+    owner here and the earlier reading doesn't give it the same owners, with the
+    same start, kind, label and end, the whole body keeps the earlier reading. A
+    path that only the earlier reading gives two owners is not compared: the phantom
+    subparagraphs of 1396a(xx) share six paths in that reading, and the U.S.
+    Code levels are there to separate them. A record's own pinned test decides
+    whether each of its paths is right.
+    """
+
+    legacy, enhanced = _us_code_outline_readings(source_text)
+    branches = _recognize_source_structure(
+        source_text, sentence_markers=sentence_markers, qualified_markers=enhanced
+    )
+    if legacy is enhanced:
+        return branches
+
+    # Compare the owners of the paths this reading shares, after all branch
+    # kinds are collected.
+    path_counts = Counter(branch.path for branch in branches)
+    shared_paths = {path for path, count in path_counts.items() if count > 1}
+    if not shared_paths:
+        return branches
+    legacy_branches = _recognize_source_structure(
+        source_text, sentence_markers=sentence_markers, qualified_markers=legacy
+    )
+    # The end is part of an owner: the same owner can cover less text.
+    owners, legacy_owners = (
+        Counter(
+            (branch.path, branch.start, branch.kind, branch.label, branch.end)
+            for branch in reading
+            if branch.path in shared_paths
+        )
+        for reading in (branches, legacy_branches)
+    )
+    return branches if owners == legacy_owners else legacy_branches
 
 
 def _most_specific_segment_paths_at_offsets(
@@ -4168,6 +4766,98 @@ _NUMERIC_ROOT_PARENTHESIZED_LEGAL_OUTLINE_LEVELS = (
 )
 
 
+# Source records whose all-parenthesized outline reads with the U.S. Code levels
+# below a clause: subclause (I), item (aa) and subitem (AA). Each entry holds
+# the record's corpus citation path, the SHA-256 of its UTF-8 text and the
+# text's length in characters. Only a recognizer call given that path and that
+# text, each as an exact str, opens the new levels. Every other recognizer call
+# reads as it did before them while its inputs' methods return what they did: a
+# str subclass whose methods call the recognizer on a listed record can carry
+# that call's reading into its own (see _us_code_outline_listed_view). The text
+# counts with its line breaks spelled as LF, CRLF, bare CR or a mix of them, and
+# with any blank edges, because the readers of one stored body differ there: the
+# validator strips it, and the generation workspace rewrites its newlines. The
+# outline is read from a view in which those spellings read alike (see
+# _us_code_outline_listed_view), so every reader gets the same provisions. A
+# tuple of strings and integers has no mutable part to reach.
+# tests/test_parenthesized_outline_us_code_levels.py pins each listed record's
+# paths to the identifiers of the Office of the Law Revision Counsel. A further
+# record joins as one more entry with its own pinned test (axiom-encode#2366).
+_US_CODE_OUTLINE_RECORDS: tuple[tuple[str, str, int], ...] = (
+    # 42 U.S.C. 1396a(xx) in axiom-corpus version
+    # 2026-06-29-pl-119-21-medicaid-community-engagement-r2026-07-15-
+    # self-contained-r2026-11-26-line-structure, signed and locked in
+    # TheAxiomFoundation/axiom-corpus#1017.
+    (
+        "us/statute/42/1396a/xx",
+        "960a127405906a059cc725ff853780b2a13c385d8c4bc7f0279f2a70afd17dae",
+        18643,
+    ),
+)
+
+
+def _us_code_outline_record_is_listed(
+    source_text: str, corpus_citation_path: str
+) -> bool:
+    """Whether the call names a listed record and passes that record's text."""
+
+    return _us_code_outline_listed_view(source_text, corpus_citation_path) is not None
+
+
+# Whitespace at the edges of a listed record's text that the recognizer reads
+# as blank: anything else there reads as a space in the record's view.
+_US_CODE_OUTLINE_BLANK_EDGE = frozenset(" \t\n\r")
+
+
+def _us_code_outline_listed_view(
+    source_text: str, corpus_citation_path: str
+) -> str | None:
+    """The text a listed record's outline is read from, or None if none is listed.
+
+    The call lists a record when it names the record's citation and passes its
+    text in some spelling: newlines as LF, CRLF or CR, and whitespace at either
+    end as ``str.strip`` removes it. The view keeps every offset of
+    ``source_text``. A bare CR reads as LF, and whitespace at either end other
+    than a space, tab or line break reads as a space. The line-leading
+    parenthesized marker patterns need both: their multiline ``^`` starts a
+    line only after LF, not after a bare CR, and they skip leading spaces and
+    tabs but no other whitespace, such as a no-break space.
+
+    Only an exact ``str`` qualifies, as the text and as the citation path. A
+    subclass can override ``encode`` or ``__len__``, so its hash need not cover
+    the text the patterns read. The check reads what the recognizer is given.
+    A caller that derives the text from its own input, as
+    ``analyze_complete_source_unit`` does with ``strip``, gets the new levels
+    when what it derives is a listed record's text and it passes that record's
+    citation path, whatever type its input was. From an input whose methods
+    do not call the recognizer, main's analyzer derives that same text. The
+    check decides each call alone: a subclass method that calls the
+    recognizer on a listed record gets the new reading for that call, and
+    what the method does with it can change the reading of an outer call
+    that is not listed.
+    """
+    if type(source_text) is not str or type(corpus_citation_path) is not str:
+        return None
+    if all(path != corpus_citation_path for path, *_ in _US_CODE_OUTLINE_RECORDS):
+        return None
+    text = source_text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    # surrogatepass keeps the hash from raising on text main accepts.
+    digest = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+    if (corpus_citation_path, digest, len(text)) not in _US_CODE_OUTLINE_RECORDS:
+        return None
+    view = re.sub(r"\r(?!\n)", "\n", source_text)
+    first = len(view) - len(view.lstrip())
+    last = len(view.rstrip())
+
+    def blank(edge: str) -> str:
+        return "".join(
+            character if character in _US_CODE_OUTLINE_BLANK_EDGE else " "
+            for character in edge
+        )
+
+    return blank(view[:first]) + view[first:last] + blank(view[last:])
+
+
 def _qualified_parenthesized_legal_outline_markers(
     source_text: str,
 ) -> tuple[_OutlineMarker, ...]:
@@ -4318,6 +5008,448 @@ def _qualified_parenthesized_legal_outline_markers(
         for first, second in itertools.pairwise(root_labels)
     )
     return tuple(markers) if has_sequential_roots else ()
+
+
+def _us_code_outline_readings(
+    source_text: str,
+) -> tuple[tuple[_OutlineMarker, ...], tuple[_OutlineMarker, ...]]:
+    """Return the earlier and the U.S. Code readings of a listed record's outline.
+
+    In the U.S. Code reading a line-leading marker can also hold a subclause
+    ``(I)``, item ``(aa)`` or subitem ``(AA)``, which
+    :func:`_us_code_outline_level` places only on evidence from the outline. A
+    line that opens with a two-letter label no other level takes, such as
+    ``(aa)`` or ``(dd)``, counts only when every such label in its marker gets a
+    U.S. Code level; otherwise it stays running text. Inline markers never get
+    these levels. The earlier reading uses the same candidate markers without
+    the U.S. Code levels, and the U.S. Code reading falls back to it when a
+    check below fails.
+    """
+
+    line_matches = tuple(_PARENTHESIZED_OUTLINE_MARKER.finditer(source_text))
+    all_inline_matches = tuple(
+        _INLINE_PARENTHESIZED_OUTLINE_MARKER.finditer(source_text)
+    )
+    flattened_root_starts = _flattened_inline_numeric_root_starts(
+        source_text,
+        line_matches,
+        all_inline_matches,
+    )
+    inline_matches = tuple(
+        match
+        for match in all_inline_matches
+        if (
+            match.start("marker") in flattened_root_starts
+            or not _inline_outline_marker_has_reference_context(source_text, match)
+        )
+    )
+    inline_marker_starts = {match.start("marker") for match in inline_matches}
+    matches = tuple(
+        heapq.merge(
+            line_matches,
+            inline_matches,
+            key=lambda match: match.start("marker"),
+        )
+    )
+    if not matches:
+        return (), ()
+    cue_matches = tuple(
+        heapq.merge(
+            line_matches,
+            all_inline_matches,
+            key=lambda match: match.start("marker"),
+        )
+    )
+    cue_index = {
+        match.start("marker"): index for index, match in enumerate(cue_matches)
+    }
+    token_matches = _markers_with_standalone_roman_items(source_text, cue_matches)
+    token_index = {
+        match.start("marker"): index for index, match in enumerate(token_matches)
+    }
+    parse_args = (
+        _LabelBesideIScan(matches),
+        _LabelBesideIScan(cue_matches),
+        _LabelBesideIScan(token_matches),
+    )
+    parse_context = {
+        "cue_index": cue_index,
+        "token_index": token_index,
+        "flattened_root_starts": flattened_root_starts,
+        "inline_marker_starts": inline_marker_starts,
+    }
+    legacy, legacy_offsets = _parse_us_code_outline_markers(
+        *parse_args, **parse_context
+    )
+    if not legacy:
+        return legacy, legacy
+    wider_matches = _us_code_double_letter_line_matches(source_text, line_matches)
+    if not wider_matches and not any(
+        "(I)" in match.group("marker") for match in line_matches
+    ):
+        return legacy, legacy
+
+    quote_spans = _outline_quote_spans(source_text)
+    if quote_spans is None:
+        return legacy, legacy
+    quote = iter(quote_spans)
+    quoted_span = next(quote, None)
+    us_code_matches: dict[int, re.Match[str]] = {}
+    quoted_starts: set[int] = set()
+    for match in heapq.merge(
+        wider_matches, matches, key=lambda match: match.start("marker")
+    ):
+        marker_start = match.start("marker")
+        while quoted_span is not None and quoted_span[1] <= marker_start:
+            quoted_span = next(quote, None)
+        if quoted_span is None or marker_start < quoted_span[0]:
+            us_code_matches.setdefault(marker_start, match)
+        else:
+            quoted_starts.add(marker_start)
+
+    us_code_level_paths: set[tuple[str, ...]] = set()
+    try:
+        enhanced, enhanced_offsets = _parse_us_code_outline_markers(
+            *parse_args,
+            **parse_context,
+            us_code_matches=tuple(us_code_matches.values()),
+            wider_matches=tuple(
+                match
+                for match in wider_matches
+                if match.start("marker") in us_code_matches
+            ),
+            us_code_level_paths=us_code_level_paths,
+        )
+    except _UnsafeUSCodeOutline:
+        return legacy, legacy
+    if enhanced == legacy:
+        return legacy, legacy
+    if len(enhanced) < len(legacy) or len({marker.path for marker in enhanced}) < len(
+        enhanced
+    ):
+        return legacy, legacy
+    # An earlier enhancement can change the parents available inside a quote.
+    # Preserve the legacy result if that would change any quoted marker.
+    if quoted_starts and tuple(
+        marker for marker in enhanced if marker.start in quoted_starts
+    ) != tuple(marker for marker in legacy if marker.start in quoted_starts):
+        return legacy, legacy
+
+    if not _us_code_outline_preserves_markers(
+        legacy,
+        legacy_offsets,
+        enhanced,
+        enhanced_offsets,
+        us_code_level_paths,
+        quoted_starts,
+    ):
+        return legacy, legacy
+    return legacy, enhanced
+
+
+def _us_code_outline_preserves_markers(
+    legacy: Sequence[_OutlineMarker],
+    legacy_offsets: Sequence[int],
+    enhanced: Sequence[_OutlineMarker],
+    enhanced_offsets: Sequence[int],
+    us_code_level_paths: set[tuple[str, ...]],
+    quoted_starts: set[int],
+) -> bool:
+    """Require a counterpart at each label's offset, outside checked quotes.
+
+    ``legacy_offsets`` and ``enhanced_offsets`` hold the printed offset of each
+    marker's label: attached labels share a branch start but not an offset.
+    """
+
+    legacy_by_offset = dict(zip(legacy_offsets, legacy, strict=True))
+    enhanced_by_offset = dict(zip(enhanced_offsets, enhanced, strict=True))
+    if len(legacy_by_offset) != len(legacy) or len(enhanced_by_offset) != len(enhanced):
+        return False
+
+    # A conventional Roman clause may resume after its subclauses where the
+    # legacy read had nested it under a misfiled subclause. Require the same
+    # preceding sibling in both readings and an actual exit from its subtree.
+    # An ordinary marker may also sit directly under a proven new level.
+    # Evidence for an ancestor does not establish any intervening levels.
+    resumptions: dict[int, tuple[str, ...]] = {}
+    previous: _OutlineMarker | None = None
+    siblings: dict[tuple[str, ...], tuple[_OutlineMarker, int]] = {}
+    for marker, label_start in zip(enhanced, enhanced_offsets, strict=True):
+        parent = marker.path[:-1]
+        before = legacy_by_offset.get(label_start)
+        if (
+            before != marker
+            and marker.path not in us_code_level_paths
+            and parent not in us_code_level_paths
+        ):
+            if marker.start not in quoted_starts and before is None:
+                return False
+            sibling, sibling_start = siblings.get(parent, (None, -1))
+            if (
+                sibling is not None
+                and legacy_by_offset.get(sibling_start) == sibling
+                and previous is not None
+                and previous.path in us_code_level_paths
+                and previous.path[: len(sibling.path)] == sibling.path
+                and marker.label.islower()
+                and sibling.label.islower()
+                and _parenthesized_outline_label_follows(
+                    sibling.label[1:-1], marker.label[1:-1], "roman"
+                )
+            ):
+                resumptions[label_start] = sibling.path
+        siblings[parent] = (marker, label_start)
+        previous = marker
+
+    # Confirm that the legacy parent is a relocated marker at an earlier
+    # offset. An unrelated occurrence of the same path cannot justify a move.
+    legacy_paths: dict[tuple[str, ...], tuple[_OutlineMarker, int]] = {}
+    for marker, label_start in zip(legacy, legacy_offsets, strict=True):
+        if marker.start not in quoted_starts:
+            after = enhanced_by_offset.get(label_start)
+            if after is None:
+                return False
+            if (
+                after != marker
+                and after.path not in us_code_level_paths
+                and after.path[:-1] not in us_code_level_paths
+            ):
+                old_parent, old_parent_start = legacy_paths.get(
+                    marker.path[:-1], (None, -1)
+                )
+                sibling_path = resumptions.get(label_start)
+                if old_parent is None or sibling_path is None:
+                    return False
+                new_parent = enhanced_by_offset.get(old_parent_start)
+                if (
+                    new_parent is None
+                    or not new_parent.label.isupper()
+                    or not _is_roman_outline_label(new_parent.label[1:-1])
+                    or new_parent.path == old_parent.path
+                    or new_parent.path not in us_code_level_paths
+                    or new_parent.path[:-1] != sibling_path
+                ):
+                    return False
+        legacy_paths[marker.path] = (marker, label_start)
+    return True
+
+
+def _outline_quote_spans(source_text: str) -> list[tuple[int, int]] | None:
+    """Return spans covered by double quotes, or ``None`` for an open quote."""
+
+    spans: list[tuple[int, int]] = []
+    start = 0
+    straight_open = False
+    curly_depth = 0
+    for match in re.finditer(r'["“”]', source_text):
+        if not straight_open and not curly_depth:
+            start = match.start()
+            if match[0] == "”":
+                continue
+        if match[0] == '"':
+            straight_open = not straight_open
+        elif match[0] == "“":
+            curly_depth += 1
+        elif curly_depth:
+            curly_depth -= 1
+        if not straight_open and not curly_depth:
+            spans.append((start, match.end()))
+    return None if straight_open or curly_depth else spans
+
+
+def _parse_us_code_outline_markers(
+    scan: _LabelBesideIScan,
+    cue_scan: _LabelBesideIScan,
+    token_scan: _LabelBesideIScan,
+    *,
+    cue_index: dict[int, int],
+    token_index: dict[int, int],
+    flattened_root_starts: frozenset[int],
+    inline_marker_starts: set[int],
+    us_code_matches: Sequence[re.Match[str]] = (),
+    wider_matches: Sequence[re.Match[str]] = (),
+    us_code_level_paths: set[tuple[str, ...]] | None = None,
+) -> tuple[tuple[_OutlineMarker, ...], tuple[int, ...]]:
+    """Parse a listed record's outline, with its labels' printed offsets.
+
+    Without ``us_code_matches`` this is the earlier reading of the same
+    candidate markers. The second tuple holds the offset of each marker's label.
+    """
+
+    matches = scan.matches
+
+    first_labels = tuple(re.findall(r"\(([A-Za-z0-9]+)\)", matches[0].group("marker")))
+    outline_levels = (
+        _NUMERIC_ROOT_PARENTHESIZED_LEGAL_OUTLINE_LEVELS
+        if first_labels and first_labels[0][0].isdigit()
+        else _PARENTHESIZED_LEGAL_OUTLINE_LEVELS
+    )
+    # The U.S. Code levels below a clause sit deeper than every level above.
+    us_code_base_level = len(outline_levels)
+    us_code_index = {
+        match.start("marker"): index for index, match in enumerate(us_code_matches)
+    }
+    match_starts = [match.start("marker") for match in matches]
+
+    markers: list[_OutlineMarker] = []
+    label_starts: list[int] = []
+    emitted_paths: set[tuple[str, ...]] = set()
+    active: list[tuple[int, str, str, str]] = []
+    accepted_start = -1
+    # Try the wider match first. If a label cannot be placed, restore the
+    # state and let the narrower match at the same start take its place.
+    for match in heapq.merge(
+        wider_matches, matches, key=lambda match: match.start("marker")
+    ):
+        marker_start = match.start("marker")
+        if marker_start == accepted_start:
+            continue
+        label_matches = tuple(re.finditer(r"\(([A-Za-z0-9]+)\)", match.group("marker")))
+        raw_labels = tuple(label[1] for label in label_matches)
+        if not raw_labels:
+            continue
+        # A marker with a label only the U.S. Code levels take is skipped, as
+        # every such marker was before, unless each such label gets one.
+        needs_us_code_level = not all(
+            _is_parenthesized_outline_label(label) for label in raw_labels
+        )
+        if needs_us_code_level and not all(
+            _is_us_code_outline_label(label) for label in raw_labels
+        ):
+            continue
+        active_before = active
+        markers_before = len(markers)
+        added_paths: list[tuple[str, ...]] = []
+        added_us_code_level_paths: list[tuple[str, ...]] = []
+        attached_parent_level: int | None = None
+        attached_markers_are_nested = True
+        for label_index, raw_label in enumerate(raw_labels):
+            # The level function applies the roman rule only to an (i) that
+            # opens a marker, so no other label gets a deciding label.
+            following_label: str | None = None
+            if label_index == 0 and raw_label == "i":
+                next_match = bisect.bisect_right(match_starts, marker_start)
+                following_label = _label_beside_i(scan, next_match, raw_labels[1:])
+                if following_label == "ii" and marker_start not in cue_index:
+                    # Neither check below holds this marker, so withhold the
+                    # roman reading.
+                    following_label = None
+                elif following_label == "ii":
+                    # The reference filter can drop an inline (i) and keep the
+                    # (ii) after it, so (ii) counts only when the unfiltered
+                    # markers also put it next.
+                    unfiltered_label = _label_beside_i(
+                        cue_scan, cue_index[marker_start] + 1, raw_labels[1:]
+                    )
+                    if unfiltered_label != "ii":
+                        following_label = unfiltered_label
+                    else:
+                        # A list can open mid-sentence inside a lettered
+                        # paragraph (i), as in "(i) A grantee may not (i)
+                        # lobby; (ii) relocate." No marker regex takes the
+                        # list's (i), which follows a word, but the inline
+                        # regex takes its (ii), so both checks see (ii) next.
+                        # This check also counts the (i) and (ii) that no
+                        # marker regex takes, pairing them like nested items.
+                        # It can only withhold the roman reading.
+                        token_label = token_scan.next_label(
+                            token_index[marker_start] + 1, raw_labels[1:]
+                        )
+                        if token_label != "ii":
+                            following_label = token_label
+            us_code_level = (
+                _us_code_outline_level(
+                    raw_label,
+                    active=active,
+                    attached_parent_level=attached_parent_level,
+                    attached_labels=raw_labels[label_index + 1 :],
+                    base_level=us_code_base_level,
+                    label_at_level=functools.partial(
+                        _us_code_label_at_level,
+                        matches=us_code_matches,
+                        start=us_code_index[marker_start] + 1,
+                        inline_marker_starts=inline_marker_starts,
+                    ),
+                )
+                if marker_start in us_code_index
+                and marker_start not in inline_marker_starts
+                else None
+            )
+            if us_code_level is not None:
+                level, category = us_code_level
+            elif not _is_parenthesized_outline_label(raw_label):
+                # Undo the labels before it and skip the marker.
+                active = active_before
+                del markers[markers_before:]
+                del label_starts[markers_before:]
+                emitted_paths.difference_update(added_paths)
+                break
+            else:
+                level, category = _parenthesized_legal_outline_level(
+                    raw_label,
+                    active=active,
+                    attached_parent_level=attached_parent_level,
+                    outline_levels=outline_levels,
+                    following_label=following_label,
+                )
+            if (
+                marker_start in inline_marker_starts
+                and marker_start not in flattened_root_starts
+                and label_index == 0
+                and level == 0
+            ):
+                break
+            if attached_parent_level is not None and level <= attached_parent_level:
+                attached_markers_are_nested = False
+            active = [entry for entry in active if entry[0] < level]
+            normalized = raw_label.lower()
+            active.append((level, raw_label, normalized, category))
+            path = tuple(entry[2] for entry in active)
+            is_repeated_attached_ancestor = (
+                len(raw_labels) > 1
+                and label_index < len(raw_labels) - 1
+                and path in emitted_paths
+            )
+            if not is_repeated_attached_ancestor:
+                markers.append(
+                    _OutlineMarker(
+                        marker_start,
+                        path,
+                        (
+                            "paragraph"
+                            if category == "numeric" or level == 0
+                            else "letter"
+                        ),
+                        f"({raw_label})",
+                    )
+                )
+                label_starts.append(marker_start + label_matches[label_index].start())
+                if path not in emitted_paths:
+                    added_paths.append(path)
+                    emitted_paths.add(path)
+                if (
+                    us_code_level_paths is not None
+                    and category in _US_CODE_PLACED_CATEGORIES
+                ):
+                    added_us_code_level_paths.append(path)
+            attached_parent_level = level
+        else:
+            if us_code_level_paths is not None:
+                if not attached_markers_are_nested:
+                    raise _UnsafeUSCodeOutline
+                us_code_level_paths.update(added_us_code_level_paths)
+            accepted_start = marker_start
+
+    root_category = outline_levels[0]
+    root_labels = [marker.label[1:-1] for marker in markers if len(marker.path) == 1]
+    has_sequential_roots = any(
+        _parenthesized_outline_label_is_first(first, root_category)
+        and _parenthesized_outline_label_follows(first, second, root_category)
+        for first, second in itertools.pairwise(root_labels)
+    )
+    if not has_sequential_roots:
+        return (), ()
+    return tuple(markers), tuple(label_starts)
 
 
 def _flattened_inline_numeric_root_starts(
@@ -4705,6 +5837,355 @@ def _outline_label_opens_roman_items(following_label: str | None) -> bool:
     """
 
     return following_label == "ii"
+
+
+# A U.S. Code level below a clause opens on its first label when the innermost
+# open marker has the category of the level above it and the next label at the
+# new level is the second label: (I) then (II) under a clause, (aa) then (bb)
+# under a subclause, (AA) then (BB) under an item. Each value holds the parent
+# category, the second label and the category the label opens.
+_US_CODE_OUTLINE_OPENINGS = {
+    "I": ("roman", "II", "upper-roman"),
+    "aa": ("upper-roman", "bb", "item"),
+    "AA": ("item", "BB", "subitem"),
+}
+_US_CODE_OUTLINE_LEVEL_OFFSETS = {"upper-roman": 0, "item": 1, "subitem": 2}
+# Lists that a U.S. Code label can continue: the three U.S. Code levels, a
+# lettered list at (z) or (Z), and the doubles that continue such a list past
+# it, (aa) or (AA) on. The CFR-style levels never see the last two categories.
+_US_CODE_ALPHA_DOUBLE_CATEGORIES = {
+    "lower-alpha": "lower-alpha-double",
+    "upper-alpha": "upper-alpha-double",
+}
+_US_CODE_PLACED_CATEGORIES = frozenset(
+    {*_US_CODE_OUTLINE_LEVEL_OFFSETS, *_US_CODE_ALPHA_DOUBLE_CATEGORIES.values()}
+)
+_US_CODE_CONTINUED_CATEGORIES = frozenset(
+    {*_US_CODE_PLACED_CATEGORIES, *_US_CODE_ALPHA_DOUBLE_CATEGORIES}
+)
+
+
+def _is_same_letter_double_label(label: str) -> bool:
+    """Whether ``label`` repeats one ASCII letter in one case, as ``aa`` or ``II``."""
+
+    return (
+        len(label) == 2 and label[0] == label[1] and label.isascii() and label.isalpha()
+    )
+
+
+def _is_us_code_outline_label(label: str) -> bool:
+    """Whether ``label`` is an outline label once U.S. Code doubles count."""
+
+    return _is_parenthesized_outline_label(label) or _is_same_letter_double_label(label)
+
+
+def _us_code_double_letter_line_matches(
+    source_text: str,
+    line_matches: Sequence[re.Match[str]],
+) -> tuple[re.Match[str], ...]:
+    """Return added or extended line markers that admit same-letter doubles."""
+
+    line_ends = {match.start("marker"): match.end("marker") for match in line_matches}
+    matches: list[re.Match[str]] = []
+    for match in _US_CODE_DOUBLE_LETTER_OUTLINE_MARKER.finditer(source_text):
+        start = match.start("marker")
+        if match.end("marker") <= line_ends.get(start, -1):
+            continue
+        labels = re.findall(r"\(([A-Za-z0-9]+)\)", match.group("marker"))
+        if not all(_is_us_code_outline_label(label) for label in labels):
+            continue
+        if _is_same_letter_double_label(labels[0]):
+            # A line break can split a citation between its designator and
+            # label. Such a label cannot open or corroborate a sibling list.
+            prefix = source_text[max(0, start - 128) : start].rstrip()
+            if (
+                prefix
+                and prefix[-1].isalnum()
+                and _INLINE_OUTLINE_REFERENCE_CONTEXT.search(prefix)
+            ):
+                continue
+        matches.append(match)
+    return tuple(matches)
+
+
+def _us_code_label_follows(previous: str, current: str, category: str) -> bool:
+    """Whether ``current`` is the label after ``previous`` in a ``category`` list.
+
+    Subclauses count in upper-case roman numerals. Items, subitems and a
+    lettered list past ``(z)`` or ``(Z)`` run in same-letter doubles of one
+    case, as ``(z)``, ``(aa)``, ``(bb)``. A CFR-style lettered list continues
+    only from ``(z)`` or ``(Z)``: a double such as ``(cc)`` that the CFR-style
+    levels filed in it opens no run.
+    """
+
+    if category == "upper-roman":
+        previous_value = _roman_outline_value(previous)
+        return (
+            current.isupper()
+            and previous_value is not None
+            and _roman_outline_value(current) == previous_value + 1
+        )
+    if (
+        not _is_same_letter_double_label(current)
+        or previous.islower() != current.islower()
+    ):
+        return False
+    if category in _US_CODE_ALPHA_DOUBLE_CATEGORIES:
+        return previous.lower() == "z" and current.lower() == "aa"
+    return (
+        _is_same_letter_double_label(previous)
+        and ord(current[0].lower()) == ord(previous[0].lower()) + 1
+    )
+
+
+def _us_code_label_at_level(
+    label_here: str,
+    *,
+    labels_after: Sequence[str],
+    matches: Sequence[re.Match[str]],
+    start: int,
+    inline_marker_starts: set[int],
+    include_inline: bool = False,
+    skip_upper_alpha_children: bool = False,
+) -> str | None:
+    """Return the next label at the U.S. Code level of ``label_here``.
+
+    The scan reads ``labels_after``, the labels after ``label_here`` in its own
+    marker, then the labels of later line markers. Tie lookahead also reads
+    qualified inline markers. The scan passes over deeper U.S. Code levels:
+    items and subitems after a subclause such as ``(I)``, subitems after an
+    item such as ``(aa)``, nothing after a subitem. A same-letter double is
+    such a label unless it is a roman numeral that does not continue the
+    double before it, so ``(ii)`` after ``(hh)`` is an item while ``(II)``
+    after ``(I)`` is the next subclause. The scan returns the first other
+    label, so it reads only the children of ``label_here``.
+    """
+
+    def labels() -> Iterator[str]:
+        yield from labels_after
+        for index in range(start, len(matches)):
+            match = matches[index]
+            if not include_inline and match.start("marker") in inline_marker_starts:
+                continue
+            marker_labels = re.findall(r"\(([A-Za-z0-9]+)\)", match.group("marker"))
+            if all(_is_us_code_outline_label(label) for label in marker_labels):
+                yield from marker_labels
+
+    remaining = labels()
+    following = _next_us_code_outline_label(
+        label_here, remaining, skip_upper_alpha_children=skip_upper_alpha_children
+    )
+    if include_inline and following == "I":
+        # A second subclause distinguishes a new clause from an isolated (I).
+        return (
+            following if _next_us_code_outline_label("I", remaining) == "II" else None
+        )
+    return following
+
+
+def _next_us_code_outline_label(
+    label_here: str,
+    labels: Iterator[str],
+    *,
+    skip_upper_alpha_children: bool = False,
+) -> str | None:
+    if not _is_same_letter_double_label(label_here):
+        skipped_cases = frozenset({"lower", "upper"})
+    elif label_here.islower():
+        skipped_cases = frozenset({"upper"})
+    else:
+        skipped_cases = frozenset()
+    # The last item and the last subitem passed over, by case.
+    previous_skipped: dict[str, str] = {}
+    previous_upper_alpha = ""
+    for label in labels:
+        if (
+            skip_upper_alpha_children
+            and label.isupper()
+            and (
+                (not previous_upper_alpha and label == "A")
+                or _parenthesized_outline_label_follows(
+                    previous_upper_alpha, label, "upper-alpha"
+                )
+            )
+        ):
+            previous_upper_alpha = label
+            continue
+        case = "lower" if label.islower() else "upper"
+        if (
+            case in skipped_cases
+            and _is_same_letter_double_label(label)
+            and (
+                not _is_roman_outline_label(label)
+                or (
+                    case in previous_skipped
+                    and _us_code_label_follows(previous_skipped[case], label, "item")
+                )
+            )
+        ):
+            previous_skipped[case] = label
+            continue
+        return label
+    return None
+
+
+class _UnsafeUSCodeOutline(Exception):
+    """A tie or a detached child makes the enhanced outline unsafe."""
+
+
+def _us_code_outline_level(
+    raw_label: str,
+    *,
+    active: Sequence[tuple[int, str, str, str]],
+    attached_parent_level: int | None,
+    attached_labels: Sequence[str],
+    base_level: int,
+    label_at_level: Callable[..., str | None],
+) -> tuple[int, str] | None:
+    """Place a U.S. Code subclause, item or subitem label, or return ``None``.
+
+    U.S. Code outlines run subsection ``(a)``, paragraph ``(1)``, subparagraph
+    ``(A)``, clause ``(i)``, subclause ``(I)``, item ``(aa)`` and subitem
+    ``(AA)``. The CFR-style levels hold none of the last three: they read
+    ``(I)`` as the letter after ``(H)``, ``(cc)`` as roman 200 and ``(aa)`` as
+    no label at all. The U.S. Code levels sit at ``base_level`` and below it,
+    deeper than every CFR-style level, so a later ``(B)``, ``(ii)`` or ``(2)``
+    closes them.
+
+    A level opens only on evidence from the outline, as
+    ``_US_CODE_OUTLINE_OPENINGS`` lists: ``(I)`` opens subclauses under a
+    clause only when ``(II)`` is the next label at its level, as ``(i)`` reads
+    as roman only before ``(ii)``. An opening wins over a shallower list the
+    label would continue, such as one at ``(H)`` or ``(z)``. Otherwise the
+    label continues the deepest open list whose next label it is: ``(cc)``
+    after item ``(bb)`` is an item, not roman 200. ``(aa)`` after ``(z)``
+    continues a lettered list only with a following ``(bb)`` at its level or
+    a proven attached ``(I)``/``(II)`` list in a state-style outline.
+
+    A label can continue both an item or subitem list and a shallower list, as
+    ``(ii)`` after item ``(hh)`` inside clause ``(i)``. It continues the item
+    list only when the next label at that level shows it: the next double,
+    ``(jj)``, or the next label of the shallower list or of a list between the
+    two, such as clause ``(ii)`` or subclause ``(II)``. In 42 U.S.C.
+    13503(b)(3)(E)(i)(V), item ``(ii)`` ends the items and clause ``(ii)``
+    follows. A new subclause ``(I)`` indicates the shallower reading, as in
+    42 U.S.C. 17231(k)(3)(D). Without either cue, the body uses the legacy parse.
+
+    When the list a label continues is one the CFR-style levels hold, or no
+    list fits, this returns ``None`` and the caller places the label as
+    before. ``label_at_level`` returns the next label at the U.S. Code level
+    of the label it is given.
+    """
+
+    # State-law outlines can attach an upper-roman list to a doubled letter
+    # and use upper-case letters beneath each Roman numeral.
+    if raw_label.isupper() and len(raw_label) == 1:
+        for index in range(len(active) - 1, 0, -1):
+            level, previous, _, category = active[index]
+            if category != "upper-roman":
+                continue
+            if active[index - 1][3] == "lower-alpha-double" and (
+                (index == len(active) - 1 and raw_label == "A")
+                or (
+                    index == len(active) - 2
+                    and active[-1][3] == "upper-alpha"
+                    and _parenthesized_outline_label_follows(
+                        active[-1][1], raw_label, "upper-alpha"
+                    )
+                    and not _us_code_label_follows(previous, raw_label, category)
+                )
+            ):
+                return level + 1, "upper-alpha"
+            break
+
+    is_upper_roman = raw_label.isupper() and _is_roman_outline_label(raw_label)
+    if not (is_upper_roman or _is_same_letter_double_label(raw_label)):
+        return None
+    label_at_level = functools.partial(label_at_level, labels_after=attached_labels)
+    opening = _US_CODE_OUTLINE_OPENINGS.get(raw_label)
+    if opening is not None:
+        parent_category, second_label, opened_category = opening
+        if active:
+            attached_to_double = (
+                raw_label == "I"
+                and attached_parent_level == active[-1][0]
+                and active[-1][3] == "lower-alpha-double"
+            )
+            if (active[-1][3] == parent_category or attached_to_double) and (
+                label_at_level(raw_label, skip_upper_alpha_children=attached_to_double)
+                == second_label
+            ):
+                return (
+                    base_level + _US_CODE_OUTLINE_LEVEL_OFFSETS[opened_category],
+                    opened_category,
+                )
+    generic_categories = (
+        _parenthesized_legal_outline_categories(raw_label)
+        if _is_parenthesized_outline_label(raw_label)
+        else ()
+    )
+
+    def continues(previous: str, label: str, category: str) -> bool:
+        if category in _US_CODE_CONTINUED_CATEGORIES and _us_code_label_follows(
+            previous, label, category
+        ):
+            return True
+        return category in (
+            _parenthesized_legal_outline_categories(label)
+            if _is_parenthesized_outline_label(label)
+            else ()
+        ) and _parenthesized_outline_label_follows(previous, label, category)
+
+    # ``active`` runs from the shallowest level to the deepest. A CFR-style
+    # list (category None) defers to the caller.
+    continued: list[tuple[int, str | None]] = []
+    for level, previous, _normalized, category in active:
+        if category in _US_CODE_CONTINUED_CATEGORIES and _us_code_label_follows(
+            previous, raw_label, category
+        ):
+            if category in _US_CODE_ALPHA_DOUBLE_CATEGORIES and not (
+                label_at_level(raw_label) == ("bb" if raw_label.islower() else "BB")
+                or (
+                    raw_label == "aa"
+                    and attached_labels[:1] == ("I",)
+                    and label_at_level(
+                        "I",
+                        labels_after=attached_labels[1:],
+                        skip_upper_alpha_children=True,
+                    )
+                    == "II"
+                )
+            ):
+                continue
+            continued.append(
+                (level, _US_CODE_ALPHA_DOUBLE_CATEGORIES.get(category, category))
+            )
+        elif category in generic_categories and _parenthesized_outline_label_follows(
+            previous, raw_label, category
+        ):
+            continued.append((level, None))
+    if not continued:
+        return None
+    level, category = continued[-1]
+    if len(continued) > 1 and category in {"item", "subitem"}:
+        shallower_level = continued[-2][0]
+        following = label_at_level(raw_label, include_inline=True)
+        shows_item_list = following is not None and (
+            _us_code_label_follows(raw_label, following, category)
+            or any(
+                shallower_level <= entry_level < level
+                and continues(entry_label, following, entry_category)
+                for entry_level, entry_label, _normalized, entry_category in active
+            )
+        )
+        if not shows_item_list:
+            if following != "I" or not any(
+                entry_level == shallower_level and entry_category == "roman"
+                for entry_level, _, _, entry_category in active
+            ):
+                raise _UnsafeUSCodeOutline
+            level, category = continued[-2]
+    return None if category is None else (level, category)
 
 
 def _parenthesized_legal_outline_level(
@@ -6404,6 +7885,30 @@ def _is_list_bullet(source_text: str, start: int, end: int) -> bool:
     return previous_token in {":", ";", ",", "."}
 
 
+def _is_list_item_article_bullet(source_text: str, start: int, end: int) -> bool:
+    """Return whether a ``•`` opens a list item that starts with the article A.
+
+    `_is_list_bullet` reads a one-letter token after the bullet as a variable.
+    "• A disaster" is a list item when the same word or punctuation precedes
+    the bullet as for any list bullet and a lower-case word follows the "A".
+    The caller applies this only when the same text has another list bullet,
+    so `rate • A + 5` and a lone `rate • A percent` stay multiplication.
+    """
+
+    if _LIST_ITEM_ARTICLE.match(source_text, end, end + 64) is None:
+        return False
+    previous = re.search(
+        r"(?:[A-Za-zÄÖÜäöüß]+|\S)\Z",
+        source_text[max(0, start - 64) : start].rstrip(" \t"),
+    )
+    if previous is None:
+        return True
+    previous_token = previous.group(0)
+    if previous_token.isalpha():
+        return len(previous_token) >= 2
+    return previous_token in {":", ";", ",", "."}
+
+
 def _worksheet_referral_typography_spans(
     source_text: str,
 ) -> tuple[tuple[int, int], ...]:
@@ -6456,18 +7961,55 @@ def _without_manual_typography_operators(source_text: str) -> str:
             )
     for start, end in _worksheet_referral_typography_spans(source_text):
         masked[start:end] = _TYPOGRAPHY_MASK * (end - start)
+    other_bullets: list[tuple[int, int]] = []
+    has_list_bullet = False
     for match in re.finditer(_LIST_BULLET, source_text):
         if _is_list_bullet(source_text, match.start(), match.end()):
             masked[match.start()] = _TYPOGRAPHY_MASK
-    if _US_MANUAL_PROSE_SCOPE.get() and not _MANUAL_FORMULA_SIGNAL.search(
-        "".join(masked)
-    ):
+            has_list_bullet = True
+        else:
+            other_bullets.append(match.span())
+    if has_list_bullet:
+        # In a text with a list item, a bullet before the article "A" is one too.
+        for start, end in other_bullets:
+            if _is_list_item_article_bullet(source_text, start, end):
+                masked[start] = _TYPOGRAPHY_MASK
+    states_formula = bool(_MANUAL_FORMULA_SIGNAL.search("".join(masked)))
+    if not states_formula:
+        for match in _ORDINAL_RANGE_DASH.finditer(source_text):
+            masked[match.start("dash") : match.end("dash")] = _TYPOGRAPHY_MASK * (
+                match.end("dash") - match.start("dash")
+            )
+    if _US_MANUAL_PROSE_SCOPE.get() and not states_formula:
         for pattern in (_MANUAL_WORD_SLASH, _MANUAL_SPACED_WORD_DASH):
             for match in pattern.finditer(source_text):
                 masked[match.start() : match.end()] = _TYPOGRAPHY_MASK * (
                     match.end() - match.start()
                 )
+        for match in _MANUAL_REFERENCE_TITLE_DASH.finditer(source_text):
+            masked[match.start("dash") : match.end("dash")] = _TYPOGRAPHY_MASK * (
+                match.end("dash") - match.start("dash")
+            )
     return "".join(masked)
+
+
+# The header row of a USDA household-size table whose column labels are
+# ranges and whose next cell is a jurisdiction column: `Household Size ...
+# Area 1-2 3 4 5 6+ 48 States and D.C.`. The table captions are capitalized
+# cells (`Household Size`, `Area`, in either order, repeated as a flattened
+# header prints them), only range labels (`3`, `1-2`, `1 -2`) follow them up
+# to the `N+` label, and the cell after `N+` is the closed jurisdiction set of
+# `_JURISDICTION_SET_LABEL` or a sibling area. Then `6+` is the last column,
+# not addition; lower-case prose (`service area 2 3+ 4`) is not a caption.
+_HOUSEHOLD_SIZE_RANGE_HEADER_ROW = re.compile(
+    r"(?<![\w$])(?:Household[ \t]+Size|Area)(?:\s+(?:Household[ \t]+Size|Area))*"
+    r"(?:\s+\d+(?:\s*-\s*\d+)?)+\s+$"
+)
+_HOUSEHOLD_SIZE_RANGE_HEADER_NEXT_CELL = re.compile(
+    r"\d+\+\s+(?=48 States[ \t]*(?:,|&|and\b)[ \t]*(?:the[ \t]+)?"
+    r"(?:District[ \t]+of[ \t]+Columbia\b|D\.[ \t]?C\.|DC\b|Guam\b|"
+    r"Virgin[ \t]+Islands\b)|(?:Alaska|Hawaii|Guam|Virgin[ \t]+Islands)\b)"
+)
 
 
 def _has_substantive_arithmetic_expression(source_text: str) -> bool:
@@ -6518,6 +8060,12 @@ def _has_substantive_arithmetic_expression(source_text: str) -> bool:
                 r"\bhousehold\s+size(?:\s+\d+)+\s+$",
                 title_prefix,
                 flags=re.IGNORECASE,
+            )
+            or (
+                _HOUSEHOLD_SIZE_RANGE_HEADER_ROW.search(title_prefix)
+                and _HOUSEHOLD_SIZE_RANGE_HEADER_NEXT_CELL.match(
+                    masked_source_text, match.start()
+                )
             )
         ):
             # An age threshold ("age 60+ or disabled") or the last column
@@ -6604,8 +8152,9 @@ CHECK_STRUCTURE_BRANCH_UNENCODED = declare_check(
         "computes a result the source does not support."
     ),
     fix=(
-        "Encode the branch in a rule that cites it (source path or proof "
-        "excerpt from its own text), or add a precise "
+        "Encode the branch in a rule that cites it (its rule-level `source:` "
+        "locator or a proof excerpt from its own text; `corpus_citation_path` "
+        "stays the unit path), or add a precise "
         "`module.deferred_outputs` entry for that branch. Descendant citations "
         "do not cover a substantive parent chapeau."
     ),
@@ -7251,6 +8800,7 @@ def _analyze_rulespec_payload(
             f"Source branch {branch.label} at "
             f"{_branch_citation(corpus_citation_path, branch)} is neither "
             "encoded nor precisely deferred."
+            f"{_branch_reason_citation_note(corpus_citation_path, branch)}"
             f"{covered_descendant_detail}"
         )
         pending_deferral = max(
@@ -7412,6 +8962,7 @@ def _analyze_rulespec_payload(
                         "principal derived/relation output (`derived` or "
                         "`derived_relation`) and is not "
                         "precisely deferred; parameter-only representation is invalid."
+                        + _branch_reason_citation_note(corpus_citation_path, branch)
                         + _formula_output_binding_feedback(
                             branch,
                             corpus_citation_path=corpus_citation_path,
@@ -7457,7 +9008,8 @@ def _analyze_rulespec_payload(
                 f"{_branch_citation(corpus_citation_path, branch)} has no "
                 "principal derived/relation output (`derived` or "
                 "`derived_relation`) and is not precisely deferred; "
-                "parameter-only representation is invalid.",
+                "parameter-only representation is invalid."
+                + _branch_reason_citation_note(corpus_citation_path, branch),
                 check=CHECK_FORMULA_CONTROL_WITHOUT_OUTPUT,
                 subject=_branch_subject(corpus_citation_path, branch),
                 expected="principal derived/relation output covering the control",
@@ -7664,53 +9216,120 @@ def _analyze_rulespec_payload(
     numeric_recall_text = authoritative_numeric_recall_text(
         source_text, corpus_citation_path=corpus_citation_path, _source_map=recall_map
     )
-    source_inventory = _us_locator_filtered_inventory(
-        numeric_recall_text,
-        corpus_citation_path=corpus_citation_path,
-        extract_numeric_occurrences=extract_numeric_occurrences,
-    )
+    unrepresented_source_text = source_text
     unrepresented_recall_text = numeric_recall_text
-    unrepresented_inventory = source_inventory
     if (
         represented_annual_spans
         or represented_measurement_spans
         or represented_form_spans
     ):
         recall_map = _NumericRecallSourceMap(list(range(len(source_text))))
-
+        unrepresented_source_text = _mask_numeric_spans(
+            source_text,
+            represented_annual_spans
+            | represented_measurement_spans
+            | represented_form_spans
+            # Establish full-source locators before masking their layout.
+            | set(form_numeric_locator_spans(source_text)),
+        )
         unrepresented_recall_text = authoritative_numeric_recall_text(
-            _mask_numeric_spans(
-                source_text,
-                represented_annual_spans
-                | represented_measurement_spans
-                | represented_form_spans
-                # Establish full-source locators before masking their layout.
-                | set(form_numeric_locator_spans(source_text)),
-            ),
+            unrepresented_source_text,
             corpus_citation_path=corpus_citation_path,
             _source_map=recall_map,
         )
-        unrepresented_inventory = _us_locator_filtered_inventory(
-            unrepresented_recall_text,
-            corpus_citation_path=corpus_citation_path,
-            extract_numeric_occurrences=extract_numeric_occurrences,
+
+    recall_views = [(source_text, numeric_recall_text)]
+    if unrepresented_recall_text is not numeric_recall_text:
+        recall_views.append((unrepresented_source_text, unrepresented_recall_text))
+
+    def locator_decision(
+        title_spans: Sequence[tuple[tuple[int, int], ...]],
+    ) -> tuple[_UsLocatorFilteredInventory, _UsLocatorFilteredInventory, bool]:
+        inventories = [
+            _us_locator_filtered_inventory(
+                recall,
+                corpus_citation_path=corpus_citation_path,
+                extract_numeric_occurrences=extract_numeric_occurrences,
+                cfr_title_spans=spans,
+            )
+            for (_text, recall), spans in zip(recall_views, title_spans)
+        ]
+        source, unrepresented = inventories[0], inventories[-1]
+        return (
+            source,
+            unrepresented,
+            source.consistent
+            and unrepresented.consistent
+            and source.dropped == unrepresented.dropped,
         )
+
     # One decision for both counts: locator numbers are dropped only when both
     # views are consistent and agree on exactly which occurrences they drop.
     # The two views then lose the same occurrences, so the covered count never
     # exceeds the source count. It can be lower than main's when main counted
     # a dropped locator number as grounded by an equal named scalar.
-    drop_us_locators = (
-        source_inventory.consistent
-        and unrepresented_inventory.consistent
-        and source_inventory.dropped == unrepresented_inventory.dropped
+    source_inventory, unrepresented_inventory, drop_us_locators = locator_decision(
+        [()] * len(recall_views)
     )
+    # CFR titles. The decision with titles replaces the decision above only
+    # when it holds for both views and drops what that decision drops plus
+    # title numbers, checked by position. Typed recall reports a value once,
+    # so a title is dropped here only when the source text holds no other
+    # number of the same value: the tokenizer can read `7 CFR (a) 7 persons`
+    # as one citation, and the title is then the only demand for the real 7.
+    # The titles that stay must not change the decision: it has to hold for
+    # all titles first, as in the occurrence view, and then for the rest.
+    all_title_spans = [
+        _us_cfr_title_recall_spans(
+            text, recall, corpus_citation_path=corpus_citation_path
+        )
+        for text, recall in recall_views
+    ]
+    if any(all_title_spans):
+        source_values = {
+            occurrence.value for occurrence in extract_numeric_occurrences(source_text)
+        }
+        dropped_title_spans = [
+            tuple(
+                (start, end)
+                for start, end in spans
+                if float(recall[start:end]) not in source_values
+            )
+            for (_text, recall), spans in zip(recall_views, all_title_spans)
+        ]
+        main_decision = (source_inventory, unrepresented_inventory)
+        for title_spans in (
+            [all_title_spans]
+            if dropped_title_spans == all_title_spans
+            else [all_title_spans, dropped_title_spans]
+        ):
+            titled_source, titled_unrepresented, drop_titled = locator_decision(
+                title_spans
+            )
+            if not drop_titled or not all(
+                _us_inventory_adds_only_title_drops(
+                    replace(main, consistent=drop_us_locators), titled, spans
+                )
+                for main, titled, spans in zip(
+                    main_decision,
+                    (titled_source, titled_unrepresented),
+                    (title_spans[0], title_spans[-1]),
+                )
+            ):
+                break
+        else:
+            if any(dropped_title_spans):
+                source_inventory, unrepresented_inventory, drop_us_locators = (
+                    titled_source,
+                    titled_unrepresented,
+                    True,
+                )
     source_occurrences = tuple(
         occurrence
         for occurrence in (
             source_inventory.kept if drop_us_locators else source_inventory.occurrences
         )
-        if not _temporal_occurrence_is_formula_applicability_preface(
+        if not _temporal_occurrence_is_recall_exempt_preface(
             occurrence,
             numeric_recall_text,
         )
@@ -7728,7 +9347,7 @@ def _analyze_rulespec_payload(
                 if drop_us_locators
                 else unrepresented_inventory.occurrences
             )
-            if not _temporal_occurrence_is_formula_applicability_preface(
+            if not _temporal_occurrence_is_recall_exempt_preface(
                 occurrence,
                 unrepresented_recall_text,
             )
@@ -7832,6 +9451,7 @@ def _analyze_rulespec_payload(
         covered_source_values,
         len(missing_source_values),
         tuple(dict.fromkeys(companion_obligations)),
+        tuple(float(occurrence.value) for occurrence in source_occurrences),
     )
 
 
@@ -8332,6 +9952,7 @@ def _rule_coverage(
         paths = _paths_from_source_reference(
             str(rule.get("source") or ""),
             corpus_citation_path=corpus_citation_path,
+            branches=branches,
             # Only a principal output encodes every branch its citation
             # lists; a parameter citing `(c)(3)(vi)-(vii)` for an age of 18
             # does not encode those deeming exemptions.
@@ -8730,14 +10351,29 @@ def _paths_from_source_reference(
     *,
     corpus_citation_path: str,
     list_continuations: bool = False,
+    branches: Sequence[SourceStructureBranch] | None = None,
 ) -> set[tuple[str, ...]]:
     value = source.strip()
-    if not value or not _source_reference_targets_authoritative_unit(
+    if not value:
+        return set()
+    # A `tw/...` unit also reads its own Chinese-form citations
+    # (`第10條之1第3項`), but only of branches the reader found.
+    taiwan_paths = (
+        _taiwan_cited_branch_paths(
+            value,
+            corpus_citation_path=corpus_citation_path,
+            branches=branches,
+            list_continuations=list_continuations,
+        )
+        if branches is not None
+        else set()
+    )
+    if not _source_reference_targets_authoritative_unit(
         value,
         corpus_citation_path=corpus_citation_path,
     ):
-        return set()
-    paths: set[tuple[str, ...]] = set()
+        return taiwan_paths
+    paths: set[tuple[str, ...]] = set(taiwan_paths)
     us_source = (
         list_continuations
         and _US_CORPUS_CITATION_PATH.match(corpus_citation_path) is not None
@@ -8830,6 +10466,40 @@ def _paths_from_source_reference(
     if not paths:
         paths.add(())
     return paths
+
+
+def _taiwan_cited_branch_paths(
+    text: str,
+    *,
+    corpus_citation_path: str,
+    branches: Sequence[SourceStructureBranch],
+    list_continuations: bool,
+) -> set[tuple[str, ...]]:
+    """Branches of a `tw/...` unit that a `source:` string cites in Chinese form.
+
+    The string is read whole or not at all (`taiwan_source_citations`), and
+    every cited path must be a branch the reader found at the cited level:
+    `第10條之1第2款` names 款 2 only in an article with one 項, whose 款 are its
+    top level. One citation of an unfound branch leaves every citation
+    unread. As for a U.S. list (`26 U.S.C. 21(a), (b)`), an abbreviated item
+    (`第2項` after `第10條之1第1項`) covers its branch only for a principal
+    output (`list_continuations`); a full citation always does.
+    """
+
+    if not _is_taiwan_citation_path(corpus_citation_path):
+        return set()
+    kinds = {branch.path: branch.kind for branch in branches if branch.path}
+    if not kinds:
+        return set()
+    cited: set[tuple[str, ...]] = set()
+    for citation in taiwan_source_citations(text, corpus_citation_path):
+        path = tuple(str(number) for number in citation.numbers)
+        kind = TAIWAN_LEVEL_KINDS[TAIWAN_LEVEL_NAMES.index(citation.levels[-1])]
+        if kinds.get(path) != kind:
+            return set()
+        if list_continuations or not citation.abbreviated:
+            cited.add(path)
+    return cited
 
 
 _US_CODE_TITLE_BEFORE_SECTION_SIGN = re.compile(
@@ -9653,10 +11323,14 @@ def _deferred_coverage(
         else:
             branch_label = path[0] if path else "source unit"
             rendered_path = "/".join(path) or "<source-unit>"
+            unread_branch_note = _unread_deferral_branch_note(path, branches)
             retry_shape = _imprecise_deferral_retry_shape(
                 corpus_citation_path=corpus_citation_path,
                 path=display_path or path,
                 reason=reason,
+                # A citation "required in `reason`" would mislead for a branch
+                # the reader did not find.
+                branch_is_read=not unread_branch_note,
             )
             issues.append(
                 ValidationIssue(
@@ -9664,7 +11338,7 @@ def _deferred_coverage(
                     f"`module.deferred_outputs[{index}]` identifies source branch "
                     f"({branch_label}) (`{rendered_path}`) but its deferral does not "
                     "name an exact missing dependency, input, or runtime capability.\n"
-                    f"{retry_shape}",
+                    f"{retry_shape}{unread_branch_note}",
                     check=CHECK_DEFERRAL_REASON_IMPRECISE,
                     subject=IssueSubject(
                         citation=corpus_citation_path,
@@ -9875,6 +11549,59 @@ def _deferred_source_scope_text(
         return source_text
     candidates = [branch.text for branch in branches if branch.path == path]
     return max(candidates, key=len, default="")
+
+
+_UNREAD_DEFERRAL_BRANCH_LIST_LIMIT = 12
+
+
+def _unread_deferral_branch_note(
+    path: tuple[str, ...],
+    branches: Sequence[SourceStructureBranch],
+) -> str:
+    """Say that a refused deferral names a branch the source reader did not find.
+
+    A reason binds to the text of the named branch
+    (``_deferred_source_scope_text``). When the reader found no branch at that
+    path, that text is empty and a citation "required in `reason`" would mislead:
+    the note states the fact and lists the branches the reader did find. It
+    changes no verdict; it is appended only to a deferral that is already
+    refused.
+    """
+
+    if not path or any(branch.path == path for branch in branches):
+        return ""
+    # Document order, each path once.
+    found_paths = list(
+        dict.fromkeys("/".join(branch.path) for branch in branches if branch.path)
+    )
+    rendered = "/".join(path)
+    opening = f"\nThe source reader finds no branch `{rendered}` in this source unit"
+    binding = (
+        "A deferral reason is bound to the text of the branch that `output` "
+        "names, and this entry names no text that the reader holds; a new "
+        "wording of `reason` alone does not change that. "
+        "`module.deferred_outputs` records an executable output that the module "
+        "omits: encode the omitted rule, or "
+    )
+    if found_paths:
+        shown = found_paths[:_UNREAD_DEFERRAL_BRANCH_LIST_LIMIT]
+        omitted = len(found_paths) - len(shown)
+        found = ", ".join(f"`{item}`" for item in shown)
+        if omitted:
+            found += f" ({omitted} more omitted)"
+        return (
+            f"{opening} (in document order, the branches it finds are {found}). "
+            f"{binding}name a branch that the reader finds."
+        )
+    return (
+        f"{opening} (the reader recognizes no branch labels in this unit). "
+        f"{binding}root the entry at the source unit only when the whole unit "
+        "waits on an external dependency that the source text cites; a "
+        "unit-root entry defers every paragraph. Because the reader finds no "
+        "branches in this unit, a paragraph that states no executable rule of "
+        "its own (for example, one that only directs an authority to issue "
+        "rules) needs no `module.deferred_outputs` entry."
+    )
 
 
 def _deferred_branch_display_path(
@@ -16409,8 +18136,11 @@ def _branch_citation(
             f"{'subsection' if len(branch.path) > 1 else 'paragraph'} {branch.path[0]}",
             *(f"paragraph {component}" for component in branch.path[1:]),
         ]
-        path = "".join(f"({component})" for component in branch.path)
-        return f"{corpus_citation_path}{path} [{', '.join(components)}]"
+        # Name the branch beside the unit path, never as `<path>(a)(1)`: that
+        # string looks like a path but is rejected as a `corpus_citation_path`.
+        return f"{', '.join(components)} of {corpus_citation_path}"
+    if _is_taiwan_citation_path(corpus_citation_path):
+        return _taiwan_branch_citation(corpus_citation_path, branch)
     if _uses_english_branch_labels(corpus_citation_path):
         return _english_branch_citation(corpus_citation_path, branch)
     citation = corpus_citation_path
@@ -16427,6 +18157,34 @@ def _branch_citation(
     return f"{citation}({branch.path[0]}) [{', '.join(components)}]"
 
 
+def _taiwan_branch_citation(
+    corpus_citation_path: str,
+    branch: SourceStructureBranch,
+) -> str:
+    """Render `tw/statute/j0040051/10-1(1)(2) [第1項第2款]`.
+
+    The parenthesized form is the one `reason` and rule `source:` accept;
+    the bracket names the levels the way a Taiwanese citation does. An
+    article with one 項 cites its 款 directly (第2款), so the level names
+    end at the branch's own level.
+    """
+
+    unit = corpus_citation_path.strip().rstrip("/")
+    levels: tuple[str, ...] = ()
+    if branch.kind in TAIWAN_LEVEL_KINDS:
+        depth = TAIWAN_LEVEL_KINDS.index(branch.kind) + 1
+        if len(branch.path) <= depth:
+            levels = TAIWAN_LEVEL_NAMES[depth - len(branch.path) : depth]
+    designation = "".join(f"({component})" for component in branch.path)
+    if len(levels) != len(branch.path):
+        return f"{unit}{designation}"
+    names = "".join(
+        f"第{component}{level}"
+        for component, level in zip(branch.path, levels, strict=True)
+    )
+    return f"{unit}{designation} [{names}]"
+
+
 def _uses_english_branch_labels(corpus_citation_path: str) -> bool:
     """Only U.S. sources get English labels.
 
@@ -16438,20 +18196,78 @@ def _uses_english_branch_labels(corpus_citation_path: str) -> bool:
     return _US_CORPUS_CITATION_PATH.match(corpus_citation_path.strip()) is not None
 
 
+def _branch_reason_citation_form(
+    corpus_citation_path: str,
+    branch: SourceStructureBranch,
+) -> str | None:
+    """The spelling of a U.S. branch that `reason` and rule `source:` accept.
+
+    The displayed locator (`paragraph (a) of us/regulation/...`) is neither:
+    `_reason_cites_exact_current_statute_branch` reads `<unit path>(a)` (and
+    `42 U.S.C. 415(i)` for the U.S. Code). ``None`` when there is no branch,
+    the branch has sentence components, or the source is not U.S.
+    """
+
+    unit = corpus_citation_path.strip().rstrip("/")
+    # Gate on the path as given: `" tw/..."` is not a Taiwanese unit.
+    if branch.path and _is_taiwan_citation_path(corpus_citation_path):
+        # `tw/statute/j0040051/10-1(9)`: the canonical form that
+        # `_reason_cites_exact_current_statute_branch` and
+        # `_paths_from_source_reference` read.
+        return unit + "".join(f"({component})" for component in branch.path)
+    if (
+        not branch.path
+        or any(component.startswith("satz-") for component in branch.path)
+        or not _uses_english_branch_labels(unit)
+    ):
+        return None
+    if unit.startswith("us/statute/"):
+        try:
+            citation = parse_usc_citation(unit)
+        except ValueError:
+            return None
+        fragments = "".join(
+            f"({normalize_rulespec_path_segment(part)})"
+            for part in (*citation.fragments, *branch.path)
+        )
+        section = normalize_rulespec_path_segment(citation.section)
+        return f"{citation.title} U.S.C. {section}{fragments}"
+    return unit + "".join(
+        f"({normalize_rulespec_path_segment(part)})" for part in branch.path
+    )
+
+
+def _branch_reason_citation_note(
+    corpus_citation_path: str,
+    branch: SourceStructureBranch,
+) -> str:
+    """One bounded sentence naming the accepted citation beside a locator."""
+
+    form = _branch_reason_citation_form(corpus_citation_path, branch)
+    if form is None:
+        return ""
+    return (
+        f" To cite this branch in `reason` or `source:`, write `{form}`; "
+        f"`corpus_citation_path` stays `{corpus_citation_path.strip().rstrip('/')}`."
+    )
+
+
 def _english_branch_citation(
     corpus_citation_path: str,
     branch: SourceStructureBranch,
 ) -> str:
-    """Render `us/regulation/7/273/4(a)(6)(i)(A) [paragraph (a)(6)(i)(A)]`.
+    """Render `paragraph (a)(6)(i)(A) of us/regulation/7/273/4`.
 
     Repair feedback for a U.S. source names the branch with its full
     parenthesized designation instead of German Absatz/Nummer/Buchstabe
     labels. Only the wording differs; the branch is the same. This is a
     locator, not the citation form a deferral `reason` must use (a U.S. Code
     reason cites `42 U.S.C. 415(i)(5)(B)`, see
-    `_reason_cites_exact_current_statute_branch`). The CFR calls every level
-    a paragraph; elsewhere the level nouns vary, so the label says
-    `provision`.
+    `_reason_cites_exact_current_statute_branch`). The designation stays
+    apart from the unit path: the joined form `us/regulation/7/273/4(a)` is
+    not a valid `corpus_citation_path`, and a model copied it from this
+    feedback into that field. The CFR calls every level a paragraph;
+    elsewhere the level nouns vary, so the label says `provision`.
     """
 
     display = branch.display_path
@@ -16484,7 +18300,7 @@ def _english_branch_citation(
         *((f"{noun} {fragment}",) if fragment else ()),
         *(f"sentence {sentence}" for sentence in sentences),
     ]
-    return f"{corpus_citation_path}{fragment} [{', '.join(components)}]"
+    return f"{', '.join(components)} of {corpus_citation_path}"
 
 
 def _branch_subject(
@@ -18014,6 +19830,650 @@ def _without_us_manual_locators(text: str, *, corpus_citation_path: str) -> str:
     return masked
 
 
+# ---------------------------------------------------------------------------
+# US manual pages: numbers that are page furniture, not rule values.
+#
+# Every rule below is a positive shape, applies only on a US manual page path
+# (`.../<prefix>-<NNN>-<slug>/page-<P>`), and blanks only the digits it names.
+# Anything that is not positively recognized keeps its obligation.
+_US_MANUAL_SECTION_PAGE_PATH = re.compile(
+    r"/(?:[a-z]{2,12}-)?(?P<section>\d{3,4})(?:-[a-z0-9-]+)?/page-(?P<page>\d{1,4})\Z"
+)
+_US_MANUAL_MONTH = (
+    r"(?:January|February|March|April|May|June|July|August|September|October|"
+    r"November|December)"
+)
+# The running header of a paginated section: `16 Section 315 Change #01-2022
+# January 11, 2022`. The section part is optional and may read `FNS 315` or
+# `Appendix 3100`; the change notice is `#01-2022`, `#3 -2017`, `#3 2017`,
+# `03-2021` or `#6-20XX`, always followed by a full `Month D, YYYY` date. Some
+# PDFs extract the `ti` ligature of `Section` as the single glyph U+019F. The
+# page number must equal the page of the citation path, and a section part
+# must equal the path's section; only the first header of the unit, within
+# its first 400 characters, is read.
+_US_MANUAL_CHANGE_NOTICE_HEADER = re.compile(
+    r"(?<![\w$.,-])(?P<page>\d{1,4})\s+"
+    r"(?:(?:Sec(?:ti|Ɵ)on|FNS|Appendix)[ \t]+(?P<section>\d{3,4})[ \t]+)?"
+    r"Change[ \t]+#?(?P<change>\d{1,2}[ \t]*(?:-|[ \t])[ \t]*(?:19|20)(?:\d{2}|XX))"
+    rf"[ \t]+{_US_MANUAL_MONTH}[ \t]+\d{{1,2}},[ \t]+(?:19|20)\d{{2}}(?![\w-])"
+)
+_US_MANUAL_HEADER_WINDOW = 400
+_US_MANUAL_QUANTITY_WORD = (
+    r"(?i:Percent|Percentage|Times|Dollars?|Cents?|Days?|Weeks?|Months?|Years?|"
+    r"Hours?|Persons?|People|Members?|Million|Billion|Thousand|Business|Calendar|"
+    r"Working)\b"
+)
+# What may not stand directly before a section label: a word character, a
+# currency sign, part of a number, or an arithmetic operator.
+_US_MANUAL_LABEL_START = r"(?<![\w$¢£¥€.,/+=×÷*#-])(?<![$¢£¥€+=×÷*/-][ \t])"
+_US_MANUAL_LABEL_END = r"(?![\w%]|[.,]\d)"
+_US_MANUAL_GLYPH_SECTION = re.compile(r"(?<![A-Za-z])SecƟon(?=[ \t]+\d)")
+# A flattened list marker that opens a sentence: `... verification. 2. If the
+# FNS unit ...`. The marker is at most two digits, the text before it ends a
+# sentence (or the marker opens a line or the page body), a word that starts
+# with a capital letter follows the period, and that word is not a quantity
+# word (`30. Days`). A marker whose item is a number or an amount is demanded. The marker must also belong to a run (see
+# `_us_manual_sentence_opening_enumerators`).
+_US_MANUAL_INLINE_ENUMERATOR = re.compile(
+    r"(?<![\w$¢£¥€.,/+=×÷*#-])(?P<number>[1-9]\d?)\."
+    rf"(?=[ \t]+(?!{_US_MANUAL_QUANTITY_WORD})[A-Z])"
+)
+# The all-capital words of a heading title: two or more capital letters
+# each, or `&`. A single capital letter is not a title word: it is an outline
+# marker (`STRIKERS A. Households`) or opens the body (`PAYMENTS A payee`).
+_US_MANUAL_TITLE_RUN = re.compile(
+    r"(?:[ \t]+(?:&|\(?[A-Z][A-Z&/'’-]+\)?[,:]?)(?![A-Za-z]))+"
+)
+_US_MANUAL_AFTER_TITLE = re.compile(r"[ \t]*(?:\Z|\n|[A-Z]|[1-9]\d?\.(?:\s|\Z)|[•(])")
+_US_MANUAL_LINE_START_ENUMERATOR = re.compile(r"(?m)^[ \t]*\d+[a-z]?\.[ \t]+")
+_US_MANUAL_SENTENCE_END_BEFORE = re.compile(r"[.;?!][)\"”’]?\Z")
+# A period that closes an abbreviation does not end a sentence, so the number
+# after it is not a list marker (`approx. 30.`, `(max.) 60.`, `e.g. 10.`).
+_US_MANUAL_ABBREVIATION_BEFORE = re.compile(
+    r"(?i:(?<![A-Za-z])(?:approx|max|min|nos?|est|ca|vs|etc|incl|excl|avg|"
+    r"p|pp|pg|ch|par|sec|amt|hrs?|"
+    r"e\.[ \t]?g|i\.[ \t]?e)\.[)\"”’]?)\Z"
+)
+
+
+def _us_manual_section_page(corpus_citation_path: str) -> tuple[str, int] | None:
+    """The section number and page of a US manual page path, else None."""
+
+    if not _is_us_manual_citation_path(corpus_citation_path):
+        return None
+    match = _US_MANUAL_SECTION_PAGE_PATH.search(corpus_citation_path)
+    if match is None:
+        return None
+    return match["section"], int(match["page"])
+
+
+def _us_manual_change_notice_header(
+    text: str, *, corpus_citation_path: str
+) -> re.Match[str] | None:
+    """The unit's running page header, with the path's page and section."""
+
+    section_page = _us_manual_section_page(corpus_citation_path)
+    if section_page is None:
+        return None
+    header = _US_MANUAL_CHANGE_NOTICE_HEADER.search(
+        text, 0, min(len(text), _US_MANUAL_HEADER_WINDOW)
+    )
+    if (
+        header is None
+        or int(header["page"]) != section_page[1]
+        or header["section"] not in (None, section_page[0])
+    ):
+        return None
+    return header
+
+
+def _us_manual_opens_sentence(text: str, start: int, *, body_start: int | None) -> bool:
+    """Whether `start` opens the text, a line, the page body or a sentence."""
+
+    before = text[:start].rstrip(" \t")
+    if not before or before.endswith("\n"):
+        return True
+    if len(before) == start:
+        return False
+    if body_start is not None and len(before) == body_start:
+        return True
+    return bool(
+        _US_MANUAL_SENTENCE_END_BEFORE.search(before[-3:])
+        and not _US_MANUAL_ABBREVIATION_BEFORE.search(before[-12:])
+    )
+
+
+def _us_manual_title_follows(text: str, start: int) -> bool:
+    """Whether a heading title follows: capital words, then no lower-case word.
+
+    The title is the run of all-capital words on the line. It holds at least
+    two words of four or more letters. After it comes the end of the line or
+    text, a list or outline marker, or a word that starts with a capital
+    letter. A lower-case word after the capitals means running text (`GROSS
+    INCOME is the limit`), so the label keeps its demand.
+    """
+
+    title = _US_MANUAL_TITLE_RUN.match(text, start)
+    if title is None:
+        return False
+    long_words = re.findall(r"(?<![A-Za-z])[A-Z]{4,}(?![A-Za-z])", title[0])
+    return len(long_words) >= 2 and bool(
+        _US_MANUAL_AFTER_TITLE.match(text, title.end())
+    )
+
+
+def _us_manual_own_section_label_matches(
+    text: str, *, corpus_citation_path: str
+) -> tuple[tuple[re.Match[str], bool], ...]:
+    """Labels `<own section>.<nn>`; the flag is True for a heading.
+
+    The section is the document's own number from the citation path, and the
+    label has exactly two decimals. A heading is the label (never `.00`) that
+    opens a sentence, a line or the page body, directly before an all-capital
+    title that holds at least two words of four or more letters, does not
+    open with a quantity word and is not followed by a lower-case word
+    (`315.27 REPRESENTATIVE PAYMENTS Representative ...`), outside a row of a
+    quantity table. A reference is the label after `See`/`see`,
+    closed by a subdivision letter or the end of the sentence (`see 315.28
+    F.`), or after `in` in the comma form only (`in 360.04, D.`). Only the
+    label is released, never a number after it.
+    """
+
+    section_page = _us_manual_section_page(corpus_citation_path)
+    if section_page is None:
+        return ()
+    own = re.escape(section_page[0])
+    heading = re.compile(
+        rf"{_US_MANUAL_LABEL_START}(?P<label>{own}\.(?!00)\d{{2}})"
+        rf"{_US_MANUAL_LABEL_END}"
+        rf"(?=[ \t]+(?!{_US_MANUAL_QUANTITY_WORD})[A-Z]{{4,}}(?![A-Za-z]))"
+    )
+    reference = re.compile(
+        rf"(?<![A-Za-z])(?:[Ss]ee[ \t]+(?P<label>{own}\.\d{{2}})"
+        rf"{_US_MANUAL_LABEL_END}"
+        r"(?=\)[.;,]?(?:\s|\Z)|[.;](?:\s|\Z)|,?[ \t]+[A-Z][.,])"
+        rf"|in[ \t]+(?P<in_label>{own}\.\d{{2}})(?=,[ \t]+[A-Z][.,]))"
+    )
+    header = _us_manual_change_notice_header(
+        text, corpus_citation_path=corpus_citation_path
+    )
+    body_start = header.end() if header is not None else None
+    # A quantity table has priority over a heading reading, as it has for the
+    # line-start heading labels: a row under a quantity caption stays a value.
+    quantity_lines = _manual_quantity_line_starts(text)
+    return (
+        *(
+            (match, True)
+            for match in heading.finditer(text)
+            if text.rfind("\n", 0, match.start()) + 1 not in quantity_lines
+            and _us_manual_opens_sentence(text, match.start(), body_start=body_start)
+            and _us_manual_title_follows(text, match.end())
+        ),
+        *((match, False) for match in reference.finditer(text)),
+    )
+
+
+def _us_manual_sentence_opening_enumerators(
+    text: str, *, body_start: int | None
+) -> tuple[re.Match[str], ...]:
+    """Inline list markers that open a sentence and belong to a run.
+
+    A candidate opens a sentence, a line or the page body, and a word follows
+    it. Candidates whose numbers ascend by one form a run. A run of two or
+    more is a list only when at least one of its members stands where the
+    line-start rule reads a list marker; then every member is a marker. A
+    lone candidate, and a run with no member at a line start, stay demanded.
+    """
+
+    candidates = [
+        marker
+        for marker in _US_MANUAL_INLINE_ENUMERATOR.finditer(text)
+        if _us_manual_opens_sentence(text, marker.start(), body_start=body_start)
+    ]
+    line_starts = {
+        match.end() - len(match[0].lstrip(" \t"))
+        for match in _US_MANUAL_LINE_START_ENUMERATOR.finditer(text)
+    }
+    markers: list[re.Match[str]] = []
+    run: list[re.Match[str]] = []
+    for marker in (*candidates, None):
+        if (
+            marker is not None
+            and run
+            and int(marker["number"]) == int(run[-1]["number"]) + 1
+        ):
+            run.append(marker)
+            continue
+        if len(run) >= 2 and any(member.start() in line_starts for member in run):
+            markers.extend(run)
+        run = [marker] if marker is not None else []
+    return tuple(markers)
+
+
+def _us_manual_page_role_spans(
+    text: str, *, corpus_citation_path: str
+) -> tuple[tuple[int, int], ...]:
+    """Digits of page furniture on a US manual page (see the rules above)."""
+
+    if _us_manual_section_page(corpus_citation_path) is None:
+        return ()
+    spans: list[tuple[int, int]] = []
+    header = _us_manual_change_notice_header(
+        text, corpus_citation_path=corpus_citation_path
+    )
+    if header is not None:
+        spans.extend(
+            header.span(name)
+            for name in ("page", "section", "change")
+            if header[name] is not None
+        )
+    for label, _is_heading in _us_manual_own_section_label_matches(
+        text, corpus_citation_path=corpus_citation_path
+    ):
+        spans.extend(
+            label.span(name)
+            for name in ("label", "in_label")
+            if label.groupdict().get(name) is not None
+        )
+    for glyph in _US_MANUAL_GLYPH_SECTION.finditer(text):
+        # Read the glyph spelling exactly as `Section`: the same citation
+        # grammar decides which numbers follow it.
+        tail_start = glyph.end()
+        probe = "Section" + text[tail_start : tail_start + 120]
+        citation = _ENGLISH_LEGAL_CITATION.match(probe)
+        if citation is not None:
+            spans.append((tail_start, tail_start + citation.end() - len("Section")))
+    for marker in _us_manual_sentence_opening_enumerators(
+        text, body_start=header.end() if header is not None else None
+    ):
+        spans.append(marker.span("number"))
+    return tuple(
+        (index, index + 1)
+        for start, end in spans
+        for index in range(start, end)
+        if text[index].isdigit()
+    )
+
+
+# ---------------------------------------------------------------------------
+# US locator shapes that the numeric tokenizer reads as values.
+#
+# A shape releases a number only when the text around it proves that the
+# number identifies a provision, a form or a page section. Each shape is a
+# positive grammar plus that role evidence, and it blanks only the digits of
+# the number it names. A number outside these shapes keeps its demand, and so
+# does every other occurrence of the same value (typed recall demands a value
+# while one unmasked occurrence remains; the occurrence count is positional).
+# Digits are ASCII digits; a Unicode digit next to a shape breaks the shape.
+#
+# Every shape also passes one guard, `_us_locator_is_bound`: no currency,
+# sign, arithmetic operator, Unicode minus or dash before the shape across
+# white space; no `%`, `per cent` or unit word after the number across white
+# space and line breaks; and the shape is not part of a longer numeric
+# expression (a touching digit, a decimal or digit group, or a dash, slash or
+# operator before another digit).
+#
+# 1. Manual section heading (US manual): `<N> <Title> <PROG> Manual
+#    <M>/<D>/<Y>` (`2730 Rented Cars ABC Manual 03/01/05`) that opens the text,
+#    a line or a sentence, when the same page names N with the same title as
+#    one of its own outline entries: a PDF bookmark token `<n>B<N> <Title>` or
+#    an entry of the page's section running header (shape 2). The title has no
+#    digit and no quantity or unit word.
+# 2. Section running header (US manual): the first line of the text is
+#    `<CAPITAL WORDS> MANUAL – SECTION <S>` and then only entries
+#    `[<n>B]<N> <Title>` (titles without digits or quantity or unit words).
+#    Every entry must be in the section's own family (as many digits as S, and
+#    S's digits before its trailing zeros: `SECTION 16000` owns `16400`, not
+#    `17100`); otherwise the header releases nothing.
+# 3. Form, memo or rule identifier (US): `<Ref> <ID>-<N>`, where Ref is one of
+#    `Form`, `Forms`, `Memo`, `Rule`, `Report`, `Worksheet`, `Schedule` and ID
+#    is one to six capital letters and digits with at least one capital letter
+#    (`Memo Q12-33`, `Rule 12B-3.456`); or `<Series>-<N>` for a federal or
+#    state form series that the saved US units cite (`FNS`, `DSS`, `DHS`,
+#    `SSA`). No white space around the hyphen.
+# 4. Alabama code edition (us-al only): `1975` in `Code of Ala. 1975 , §` (or
+#    `Alabama`) on a `Statutory Authority:` line, inside a parenthesis that
+#    opens directly before `Code`, or after `see`, `under`, `pursuant to`,
+#    `per` or `in accordance with`.
+# 5. Arkansas Code of Rules title (us-ar only): `<T>` in a rule heading that
+#    opens a line, `<T> CAR § <nnn>-<nnn>. <Capitalized heading>`.
+# 6. Tennessee rule number (us-tn regulations only): the whole identifier
+#    `<chapter>-.<nn>` when the chapter is the unit's own chapter
+#    (`us-tn/regulation/1240-01/04/...` owns `1240-01-04-.nn`).
+# 7. Own-section subdivision path (sectioned US manual page): `<N>` in
+#    `<cue> section <S>.<ss>, <X>, <N>.` before a capital letter or the end,
+#    where the cue is `in`, `see`, `under`, `pursuant to`, `per` or `in
+#    accordance with`, S is the page path's own section and X is one capital
+#    letter.
+# ---------------------------------------------------------------------------
+_US_LOCATOR_WINDOW = 64
+_US_LOCATOR_BINDING_SIGNS = frozenset("$¢£¥€₹₩+=×÷*/<>≤≥±~≈#")
+_US_LOCATOR_UNIT_AFTER = re.compile(
+    rf"(?:%|(?i:per[ \t\u00a0]++cent)\b|-?{_RECALL_UNIT_WORD}\b"
+    rf"|{_US_MANUAL_QUANTITY_WORD})"
+)
+_US_LOCATOR_QUANTITY_WORD = re.compile(
+    rf"(?<![A-Za-z])(?:{_RECALL_UNIT_WORD}|{_US_MANUAL_QUANTITY_WORD}|"
+    r"(?i:per|each|maximum|minimum|limit|amount))(?![A-Za-z])|[$%]"
+)
+
+
+def _us_locator_binding_character(character: str) -> bool:
+    """A currency sign, a sign or operator, or a dash (any Unicode form)."""
+
+    return character in _US_LOCATOR_BINDING_SIGNS or unicodedata.category(
+        character
+    ) in {"Sc", "Sm", "Pd"}
+
+
+def _us_locator_is_bound(text: str, start: int, end: int) -> bool:
+    """Whether the shape `text[start:end]` (ending in its number) is a value.
+
+    Before the shape: a touching digit or decimal point, or a currency sign,
+    sign, operator or dash across white space. After the number: a touching
+    digit, a decimal or digit group, a dash, slash or operator before a digit,
+    or `%`, `per cent` or a unit word across white space and line breaks.
+    Inspection is bounded; no prefix of the text is copied. It fails closed:
+    white space that fills the whole window on either side keeps the number.
+    """
+
+    if start > 0 and (text[start - 1].isdigit() or text[start - 1] in ".,"):
+        return True
+    index = start - 1
+    lowest = max(0, start - _US_LOCATOR_WINDOW)
+    while index >= lowest and text[index].isspace():
+        index -= 1
+    if index >= 0 and (index < lowest or _us_locator_binding_character(text[index])):
+        return True
+    if end < len(text):
+        after = text[end]
+        if after.isdigit():
+            return True
+        if (
+            (after in ".,/" or _us_locator_binding_character(after))
+            and end + 1 < len(text)
+            and text[end + 1].isdigit()
+        ):
+            return True
+    after_end = end
+    highest = min(len(text), end + _US_LOCATOR_WINDOW)
+    while after_end < highest and text[after_end].isspace():
+        after_end += 1
+    if after_end == highest and highest < len(text) and text[highest].isspace():
+        return True
+    return _US_LOCATOR_UNIT_AFTER.match(text, after_end) is not None
+
+
+def _us_locator_opens_line_or_sentence(text: str, start: int) -> bool:
+    """Whether `start` opens the text, a line or a sentence (bounded)."""
+
+    lowest = max(0, start - _US_LOCATOR_WINDOW)
+    window = text[lowest:start].rstrip(" \t")
+    if not window:
+        return lowest == 0
+    if window[-1] in "\n\r":
+        return True
+    if len(window) == start - lowest:
+        return False
+    return bool(
+        _US_MANUAL_SENTENCE_END_BEFORE.search(window[-3:])
+        and not _US_MANUAL_ABBREVIATION_BEFORE.search(window[-12:])
+    )
+
+
+_US_LOCATOR_LINE_WINDOW = 256
+
+
+def _us_locator_line_start(text: str, start: int) -> int | None:
+    """The start of the line of `start`, found within a bounded window.
+
+    None when no line break or text start lies within the window.
+    """
+
+    lowest = max(0, start - _US_LOCATOR_LINE_WINDOW)
+    found = max(text.rfind("\n", lowest, start), text.rfind("\r", lowest, start))
+    if found >= 0:
+        return found + 1
+    return 0 if lowest == 0 else None
+
+
+def _us_locator_opens_line(text: str, start: int) -> bool:
+    """Whether only blanks stand between a line start and `start` (bounded)."""
+
+    index = start - 1
+    lowest = max(0, start - _US_LOCATOR_WINDOW)
+    while index >= lowest and text[index] in " \t":
+        index -= 1
+    if index < 0:
+        return True
+    return index >= lowest and text[index] in "\n\r"
+
+
+_US_LOCATOR_TITLE = r"[A-Z][A-Za-z'’&/(),-]*(?:[ \t]+[A-Za-z&(][A-Za-z'’&/(),-]*){0,14}"
+_US_MANUAL_SECTION_HEADING = re.compile(
+    r"(?P<number>[1-9][0-9]{2,4}(?:\.[0-9]{1,2})?)"
+    rf"[ \t]+(?P<title>{_US_LOCATOR_TITLE})"
+    r"\s+[A-Z]{2,6}[ \t]+Manual[ \t]+"
+    r"(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12][0-9]|3[01])/(?:(?:19|20)[0-9]{2}|[0-9]{2})"
+    r"(?![\w/])"
+)
+_US_MANUAL_BOOKMARK_ENTRY = re.compile(
+    r"(?<![\w.,])[1-9][0-9]{0,2}B(?P<number>[1-9][0-9]{3,4})"
+    r"[ \t]+(?P<title>[A-Z][A-Za-z'’&/(),-]*(?:[ \t]+[A-Za-z&(][A-Za-z'’&/(),-]*)*)"
+)
+_US_MANUAL_SECTION_RUNNING_HEADER = re.compile(
+    r"[ \t]*+[A-Z][A-Z]+(?:[ \t]++[A-Z][A-Z]+)*[ \t]++MANUAL[ \t]++[–—-][ \t]++"
+    r"SECTION[ \t]++(?P<section>[1-9][0-9]{3,4})"
+    r"(?P<entries>(?:[ \t]++(?:[1-9][0-9]{0,2}B)?+[1-9][0-9]{3,4}+"
+    r"(?:[ \t]++[A-Za-z&(][A-Za-z'’&/(),-]*+)++)++)[ \t]*+(?:\r?\n|\Z)"
+)
+_US_MANUAL_SECTION_HEADER_ENTRY = re.compile(
+    r"(?<=[ \t])(?:[1-9][0-9]{0,2}B)?(?P<number>[1-9][0-9]{3,4})"
+    r"(?P<title>(?:[ \t]+[A-Za-z&(][A-Za-z'’&/(),-]*)+?)"
+    r"(?=[ \t]+(?:[1-9][0-9]{0,2}B)?[1-9][0-9]{3,4}[ \t]|[ \t]*\Z)"
+)
+_US_FORM_IDENTIFIER = re.compile(
+    r"(?<![A-Za-z])(?:Forms?|Memo|Rule|Report|Worksheet|Schedule)[ \t]+"
+    r"(?P<token>(?=[0-9]*[A-Z])[A-Z0-9]{1,6})-(?P<number>[0-9]{1,6}(?:\.[0-9]{1,4})?)"
+    r"(?![A-Za-z0-9])"
+    r"|(?<![\w.,/‐-―−-])(?P<series>(?:FNS|DSS|DHS|SSA))-"
+    r"(?P<series_number>[0-9]{1,6})(?![A-Za-z0-9])"
+)
+_US_ALABAMA_CODE_EDITION = re.compile(
+    r"(?<![\w])(?P<lead>\(?)Code[ \t]+of[ \t]+Ala(?:\.|bama)[ \t]+(?P<number>1975)"
+    r"(?=[ \t]*+,?+[ \t]*+§)"
+)
+_US_LOCATOR_REFERENCE_CUE = re.compile(
+    r"(?:(?<![A-Za-z])(?:[Ss]ee|[Uu]nder|[Pp]ursuant[ \t]+to|[Pp]er|"
+    r"[Ii]n[ \t]+accordance[ \t]+with)[ \t]+)\Z"
+)
+_US_ALABAMA_AUTHORITY_LINE = re.compile(r"[ \t]*+Statutory[ \t]++Authority[ \t]*+:")
+_US_ARKANSAS_RULE_HEADING = re.compile(
+    r"(?P<number>[1-9][0-9]{0,2})[ \t]++CAR[ \t]*+§[ \t]*+[0-9]{3}-[0-9]{3}\.[ \t]++[A-Z]"
+)
+_US_TENNESSEE_RULE_NUMBER = re.compile(
+    r"(?<![\w.])(?P<number>(?P<chapter>[0-9]{4}-[0-9]{2}-[0-9]{2})-\.[0-9]{2})"
+)
+_US_TENNESSEE_REGULATION_PATH = re.compile(
+    r"us-tn/regulation/(?P<chapter>[0-9]{4}-[0-9]{2})/(?P<part>[0-9]{2})/"
+)
+_US_OWN_SECTION_PATH_ITEM = re.compile(
+    r"(?<![A-Za-z])(?:in|[Ss]ee|[Uu]nder|[Pp]ursuant[ \t]+to|[Pp]er|"
+    r"[Ii]n[ \t]+accordance[ \t]+with)[ \t]+[Ss]ection[ \t]+"
+    r"(?P<section>[0-9]{3,4})\.[0-9]{2},[ \t]*[A-Z],[ \t]*"
+    r"(?P<number>[1-9][0-9]?)(?=\.(?:[ \t]++[A-Z]|\s*+\Z))"
+)
+
+
+def _us_section_header_family(section: str, number: str) -> bool:
+    """Whether `number` is in the family of the running header's section."""
+
+    stem = section.rstrip("0")
+    return len(number) == len(section) and number.startswith(stem)
+
+
+def _us_locator_title_is_name(title: str) -> bool:
+    """A title without a quantity, unit, currency or percent word."""
+
+    return _US_LOCATOR_QUANTITY_WORD.search(title) is None
+
+
+def _us_manual_running_header_entries(text: str) -> tuple[re.Match[str], ...]:
+    """Entries of the page's own section running header, or none.
+
+    Every entry must be in the section's family and have a name title.
+    """
+
+    header = _US_MANUAL_SECTION_RUNNING_HEADER.match(text)
+    if header is None:
+        return ()
+    entries_text = header["entries"].rstrip()
+    entries = tuple(_US_MANUAL_SECTION_HEADER_ENTRY.finditer(entries_text))
+    covered = (
+        "".join(entries_text[entry.start() : entry.end()] for entry in entries)
+        .replace(" ", "")
+        .replace("\t", "")
+    )
+    if (
+        not entries
+        or covered != entries_text.replace(" ", "").replace("\t", "")
+        or not all(
+            _us_section_header_family(header["section"], entry["number"])
+            and _us_locator_title_is_name(entry["title"])
+            for entry in entries
+        )
+    ):
+        return ()
+    return entries
+
+
+def _us_locator_title_words(title: str, *, truncated: bool) -> tuple[str, ...]:
+    words = tuple(title.split())
+    return words[:-1] if truncated and len(words) > 1 else words
+
+
+def _us_manual_section_heading_spans(text: str) -> list[tuple[int, int]]:
+    """Heading numbers that the page also names as its own outline entries."""
+
+    # Indexed once: each heading then looks up its own title prefixes (at
+    # most fifteen), never a list of every outline entry.
+    outline: set[tuple[str, tuple[str, ...]]] = set()
+    text_end = len(text.rstrip())
+    for bookmark in _US_MANUAL_BOOKMARK_ENTRY.finditer(text):
+        known = _us_locator_title_words(
+            bookmark["title"], truncated=bookmark.end() == text_end
+        )
+        if known:
+            outline.add((bookmark["number"], known))
+    for entry in _us_manual_running_header_entries(text):
+        outline.add((entry["number"], tuple(entry["title"].split())))
+    spans = []
+    for heading in _US_MANUAL_SECTION_HEADING.finditer(text):
+        title = tuple(heading["title"].split())
+        if (
+            not any(
+                (heading["number"], title[:length]) in outline
+                for length in range(1, len(title) + 1)
+            )
+            or not _us_locator_title_is_name(heading["title"])
+            or not _us_locator_opens_line_or_sentence(text, heading.start())
+            or _us_locator_is_bound(text, heading.start(), heading.end("number"))
+        ):
+            continue
+        spans.append(heading.span("number"))
+    return spans
+
+
+def _us_numeric_locator_shape_spans(
+    text: str, *, corpus_citation_path: str
+) -> dict[str, tuple[tuple[int, int], ...]]:
+    """The digit spans of each recognized locator shape, by shape name."""
+
+    if not _US_CORPUS_CITATION_PATH.match(corpus_citation_path):
+        return {}
+    shapes: dict[str, list[tuple[int, int]]] = {}
+    identifiers = []
+    for match in _US_FORM_IDENTIFIER.finditer(text):
+        name = "number" if match["number"] is not None else "series_number"
+        start = match.start("token") if match["token"] is not None else match.start()
+        if not _us_locator_is_bound(text, start, match.end(name)):
+            identifiers.append(match.span(name))
+    shapes["form-identifier"] = identifiers
+    if corpus_citation_path.startswith("us-al/"):
+        shapes["alabama-code-edition"] = [
+            match.span("number")
+            for match in _US_ALABAMA_CODE_EDITION.finditer(text)
+            if not _us_locator_is_bound(text, match.start("number"), match.end())
+            and (
+                match["lead"]
+                or (
+                    (line_start := _us_locator_line_start(text, match.start()))
+                    is not None
+                    and _US_ALABAMA_AUTHORITY_LINE.match(text, line_start)
+                )
+                or _US_LOCATOR_REFERENCE_CUE.search(
+                    text, max(0, match.start() - _US_LOCATOR_WINDOW), match.start()
+                )
+            )
+        ]
+    if corpus_citation_path.startswith("us-ar/"):
+        shapes["arkansas-code-of-rules-title"] = [
+            match.span("number")
+            for match in _US_ARKANSAS_RULE_HEADING.finditer(text)
+            if _us_locator_opens_line(text, match.start())
+            and not _us_locator_is_bound(text, match.start(), match.end("number"))
+        ]
+    tennessee = _US_TENNESSEE_REGULATION_PATH.match(corpus_citation_path)
+    if tennessee is not None:
+        own = f"{tennessee['chapter']}-{tennessee['part']}"
+        shapes["tennessee-rule-number"] = [
+            match.span("number")
+            for match in _US_TENNESSEE_RULE_NUMBER.finditer(text)
+            if match["chapter"] == own
+            and not _us_locator_is_bound(text, match.start(), match.end())
+        ]
+    section_page = _us_manual_section_page(corpus_citation_path)
+    if section_page is not None:
+        shapes["own-section-path-item"] = [
+            match.span("number")
+            for match in _US_OWN_SECTION_PATH_ITEM.finditer(text)
+            if match["section"] == section_page[0]
+            and not _us_locator_is_bound(text, match.start("number"), match.end())
+        ]
+    if _is_us_manual_citation_path(corpus_citation_path):
+        shapes["manual-section-heading"] = _us_manual_section_heading_spans(text)
+        entries = _us_manual_running_header_entries(text)
+        offset = 0
+        if entries:
+            header = _US_MANUAL_SECTION_RUNNING_HEADER.match(text)
+            assert header is not None
+            offset = header.start("entries")
+        shapes["section-running-header"] = [
+            (offset + entry.start("number"), offset + entry.end("number"))
+            for entry in entries
+            if not _us_locator_is_bound(
+                text, offset + entry.start("number"), offset + entry.end("number")
+            )
+        ]
+    return {name: tuple(spans) for name, spans in shapes.items() if spans}
+
+
+def _us_numeric_locator_spans(
+    text: str, *, corpus_citation_path: str
+) -> tuple[tuple[int, int], ...]:
+    """The digits of every recognized locator shape (see the rules above)."""
+
+    return tuple(
+        (index, index + 1)
+        for spans in _us_numeric_locator_shape_spans(
+            text, corpus_citation_path=corpus_citation_path
+        ).values()
+        for start, end in spans
+        for index in range(start, end)
+        if text[index].isdigit()
+    )
+
+
 def _corroborated_form_output_label_spans(
     source_text: str,
 ) -> tuple[tuple[int, int], ...]:
@@ -18409,6 +20869,7 @@ def _contiguous_states_numeric_recall_spans(
             r"(?<!\w)the$", source_text[max(0, before - 4) : before], re.IGNORECASE
         ):
             yield identifier.span()
+    column_labels: set[int] = set()
     # The same geography as a table column label. Only the `Household Size`
     # column caption may precede it (text start, `the`, a currency, sign,
     # number or any other word keeps the 48 demanded), and the table's first
@@ -18429,6 +20890,37 @@ def _contiguous_states_numeric_recall_spans(
             )
             and _JURISDICTION_SET_LABEL_FIRST_ROW.match(source_text, identifier.end())
         ):
+            column_labels.add(identifier.start())
+            yield identifier.span()
+    for identifier in _JURISDICTION_SET_LABEL_NUMERIC_RECALL_IDENTIFIER.finditer(
+        source_text
+    ):
+        if identifier.start() in column_labels:
+            continue
+        label = _JURISDICTION_SET_LABEL.match(source_text, identifier.start())
+        if label is None:
+            continue
+        # A row of an `Area` table, with its amount and two sibling rows.
+        if (
+            _JURISDICTION_SET_ROW_FIRST_CELL.match(source_text, label.end())
+            and _JURISDICTION_SET_ROW_AREA_CAPTION.search(
+                source_text, max(0, identifier.start() - 200), identifier.start()
+            )
+            and len(
+                {
+                    re.sub(r"\s+", " ", sibling.group("name")).lower()
+                    for sibling in _JURISDICTION_SET_SIBLING_ROW.finditer(
+                        source_text, label.end(), label.end() + 400
+                    )
+                }
+            )
+            >= 2
+        ):
+            yield identifier.span()
+            continue
+        # A table title directly before a masked column label.
+        caption = _JURISDICTION_SET_TITLE_CAPTION.match(source_text, label.end())
+        if caption is not None and caption.end() in column_labels:
             yield identifier.span()
 
 
@@ -18518,17 +21010,32 @@ def authoritative_numeric_recall_text(
     *,
     corpus_citation_path: str = "",
     _source_map: _NumericRecallSourceMap | None = None,
+    _blank_us_cfr_titles: bool = False,
 ) -> str:
     """Remove structural/citation ordinals, never substantive source values.
 
     An optional map, initialized to the input character positions, follows
-    deletions without changing the returned recall text.
+    deletions without changing the returned recall text. `_blank_us_cfr_titles`
+    serves `_us_cfr_title_recall_spans` only: it locates the titles of CFR
+    section-sign citations and never produces a text that is tokenized.
     """
 
     sub = re.sub if _source_map is None else _source_map.sub
     mask = _mask_numeric_spans if _source_map is None else _source_map.mask
     source_text = _without_us_manual_locators(
         source_text, corpus_citation_path=corpus_citation_path
+    )
+    source_text = mask(
+        source_text,
+        _us_manual_page_role_spans(
+            source_text, corpus_citation_path=corpus_citation_path
+        ),
+    )
+    source_text = mask(
+        source_text,
+        _us_numeric_locator_spans(
+            source_text, corpus_citation_path=corpus_citation_path
+        ),
     )
     source_text = mask(source_text, form_numeric_locator_spans(source_text))
     # This mask runs before the context-sensitive recognizers below, so they
@@ -18706,6 +21213,8 @@ def authoritative_numeric_recall_text(
                 flags=re.IGNORECASE,
             )
         cleaned = sub(_BRACKETED_USC_ET_SEQ_CITATION_LIST, "", cleaned)
+        if _blank_us_cfr_titles:
+            cleaned = mask(cleaned, _us_cfr_section_sign_title_spans(cleaned))
         cleaned = sub(_US_FORM_AND_CONTACT_IDENTIFIER_NUMERIC_RECALL, "", cleaned)
         cleaned = sub(_US_MANUAL_CROSS_REFERENCE_NUMERIC_RECALL_CITATION, "", cleaned)
         cleaned = sub(
@@ -21060,9 +23569,17 @@ def _rule_cited_source_paths(
     corpus_citation_path: str,
 ) -> set[tuple[str, ...]]:
     source = str(rule.get("source") or "").strip()
+    # A Taiwanese principal output owns the abbreviated items of its citation
+    # list (`第10條之1第1項、第2項`), as `_rule_coverage` counts them. Every
+    # other jurisdiction keeps main's reading here.
+    taiwan_principal = _is_taiwan_citation_path(corpus_citation_path) and str(
+        rule.get("kind") or ""
+    ).strip().lower() in {"derived", "derived_relation"}
     paths = _paths_from_source_reference(
         source,
         corpus_citation_path=corpus_citation_path,
+        list_continuations=taiwan_principal,
+        branches=branches,
     )
     if paths:
         return paths
@@ -31075,6 +33592,38 @@ def _temporal_occurrence_is_formula_applicability_preface(
             source_text
         )
     )
+
+
+# The end of an applicability range (`... and before 2030`, `through 2030`,
+# `2026-2030`). A version's `effective_from` states where the preface starts;
+# no check binds a version's end to the source, so numeric recall keeps the
+# end year demanded.
+_FORMULA_APPLICABILITY_RANGE_END_PATTERN = re.compile(
+    # Only directly after the start date or year: `prior to 2027` alone, or
+    # `subsequent to 2025`, is a single boundary, not a range end.
+    rf"(?<=\d)(?:{_FORMULA_APPLICABILITY_RANGE_END}|"
+    rf"(?:\s+(?:through|to)\s+|\s*[-–]\s*){_FORMULA_APPLICABILITY_YEAR})",
+    flags=re.IGNORECASE,
+)
+
+
+def _temporal_occurrence_is_recall_exempt_preface(
+    occurrence: NumericOccurrenceLike,
+    source_text: str,
+) -> bool:
+    """Exempt a preface's start from numeric recall, never its range end."""
+
+    for preface_start, preface_end in _formula_applicability_preface_spans(source_text):
+        if not (occurrence.start >= preface_start and occurrence.end <= preface_end):
+            continue
+        return not any(
+            occurrence.start >= preface_start + end.start()
+            and occurrence.end <= preface_start + end.end()
+            for end in _FORMULA_APPLICABILITY_RANGE_END_PATTERN.finditer(
+                source_text[preface_start:preface_end]
+            )
+        )
+    return False
 
 
 def _formula_operation_kinds(text: str) -> set[str]:

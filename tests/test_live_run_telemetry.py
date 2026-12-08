@@ -1562,6 +1562,15 @@ def _run_promotion_command(tmp_path, *, case, events=None):
         ) as sign,
         patch.object(cli, "_install_apply_transaction", side_effect=install),
         patch.object(cli, "_load_trusted_runtime_attestation", return_value=runtime),
+        # The promotion reads the runtime and its attestation in one read.
+        patch.object(
+            cli,
+            "_load_trusted_runtime_attestation_document",
+            side_effect=lambda: (
+                runtime,
+                json.loads(Path(runtime["path"]).read_text()),
+            ),
+        ),
         patch(
             "axiom_encode.reviewed_pr_admission.revalidate_admission",
             side_effect=note("revalidate"),

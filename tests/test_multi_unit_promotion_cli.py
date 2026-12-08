@@ -169,7 +169,12 @@ class Run:
         self.tmp_path = tmp_path
         self.live = live
         self.fixed_time = fixed_time
+        # ``validated`` names each unit once, in order; ``passes`` is every
+        # validation call: a unit of a batch is validated isolated, then with
+        # the other units present.
         self.validated: list[str] = []
+        self.passes: list[tuple[str, str]] = []
+        self.fail_validation_pass = "isolated"
         self.signed: list[str] = []
         self.revalidations = 0
         self.fail_validation: str | None = None
@@ -177,6 +182,9 @@ class Run:
         self.fail_revalidation_at: int | None = None
         self.fail_verification: str | None = None
         self.installs: list[list[str]] = []
+        # The run head that the provisioner recorded when the run signs from
+        # an older versioned encoder commit (axiom-encode#2333), or None.
+        self.attested_workflow_commit: str | None = None
         for directory in ("axiom-rules-engine", "axiom-corpus"):
             (tmp_path / directory).mkdir(exist_ok=True)
         self.args = SimpleNamespace(
@@ -196,8 +204,15 @@ class Run:
 
     def _validate(self, result, **_kwargs):
         name = result.citation.rsplit("/", 1)[1]
-        self.validated.append(name)
-        if name == self.fail_validation:
+        hidden = vars(result).get(cli._PROMOTION_BATCH_ISOLATION_ATTR, ())
+        which = "isolated" if hidden else "full"
+        self.passes.append((name, which))
+        if name not in self.validated:
+            self.validated.append(name)
+        if name == self.fail_validation and which in {
+            self.fail_validation_pass,
+            "full" if len(self.live.get("records", [0])) == 1 else None,
+        }:
             return False, [f"companion test of {name} failed"], {}
         setattr(
             result,
@@ -235,7 +250,20 @@ class Run:
 
     def __call__(self, monkeypatch):
         runtime = self.tmp_path / "runtime-attestation.json"
-        runtime.write_text(json.dumps({"reviewed_pr_admission": self.live}))
+        attestation = {
+            "schema": "axiom-encode/trusted-runtime-attestation/v1",
+            "provisioned_at": "2026-12-04T00:00:00Z",
+            "axiom_encode": {
+                "origin_repository": APPLIED_ENCODING_OFFICIAL_REPOSITORY,
+                "commit": "e" * 40,
+                "version": AXIOM_ENCODE_TEST_VERSION,
+                "package_tree_sha256": "f" * 64,
+            },
+            "reviewed_pr_admission": self.live,
+        }
+        if self.attested_workflow_commit is not None:
+            attestation["workflow_commit"] = self.attested_workflow_commit
+        runtime.write_text(json.dumps(attestation))
         records = self.tmp_path / "reviewed-rulespec-refs"
         records.mkdir(exist_ok=True)
         monkeypatch.setenv(_TRUSTED_RUNTIME_ENV, "1")
@@ -250,9 +278,7 @@ class Run:
             "identity_source": "trusted-runtime-attestation",
         }
         stubs = {
-            "_load_trusted_runtime_attestation": {
-                "return_value": {"path": str(runtime), "commit": "e" * 40}
-            },
+            "_runtime_attestation_path": {"return_value": runtime},
             "_promotion_reviewed_rulespec_record_root": {"return_value": records},
             "_recover_apply_transaction": {},
             "load_rulespec_local_corpus_release": {"return_value": object()},
@@ -318,6 +344,12 @@ class Run:
 @pytest.fixture
 def on(monkeypatch):
     monkeypatch.setattr(admission, "MULTI_UNIT_PROMOTION_ENABLED", True)
+
+
+@pytest.fixture
+def off(monkeypatch):
+    """The switch as it was before the hosted canary; the shipped value is on."""
+    monkeypatch.setattr(admission, "MULTI_UNIT_PROMOTION_ENABLED", False)
 
 
 @pytest.fixture
@@ -688,7 +720,30 @@ def test_a_batch_admission_of_another_encoder_commit_is_refused(run, monkeypatch
     assert run.revalidations == 0 and run.signed == []
 
 
-def test_switch_off_refuses_a_batch_admission_before_any_work(tmp_path, monkeypatch):
+def test_a_batch_admission_names_the_run_head_when_the_encoder_is_older(
+    run, monkeypatch
+):
+    # The run signs from versioned encoder commit e... below its unversioned
+    # head f...: the admission names the live run's head_sha, f....
+    run.attested_workflow_commit = "f" * 40
+    run.live["workflow_commit"] = "f" * 40
+    run(monkeypatch)
+    assert sorted(run.signed) == sorted(NAMES)
+
+
+def test_a_batch_admission_naming_the_encoder_instead_of_the_head_is_refused(
+    run, monkeypatch
+):
+    run.attested_workflow_commit = "f" * 40
+    assert run.live["workflow_commit"] == "e" * 40
+    with pytest.raises(ValueError, match="does not match this operation"):
+        run(monkeypatch)
+    assert run.revalidations == 0 and run.signed == []
+
+
+def test_switch_off_refuses_a_batch_admission_before_any_work(
+    tmp_path, monkeypatch, off
+):
     """With the switch off the command does not know the batch form."""
     repo, head = candidate(tmp_path)
     run = Run(tmp_path, repo, head, batch_admission(repo, head))
@@ -1013,8 +1068,8 @@ def test_the_wrapper_without_units_is_unchanged():
     assert normalized["rulespec_pr"] == 42
 
 
-def test_switch_off_refuses_the_units_key_as_before():
-    """With the switch off the wrapper is read exactly as on main."""
+def test_switch_off_refuses_the_units_key_as_before(off):
+    """With the switch off the wrapper is read as before the switch existed."""
     assert admission.MULTI_UNIT_PROMOTION_ENABLED is False
     with pytest.raises(
         ValueError,
@@ -1176,7 +1231,7 @@ def test_the_preflight_builds_the_batch_selector_from_the_list(
 
 
 def test_the_preflight_refuses_a_unit_list_while_the_switch_is_off(
-    script, monkeypatch, tmp_path
+    script, off, monkeypatch, tmp_path
 ):
     monkeypatch.setenv("DISPATCH_JSON", dispatch([citation(name) for name in NAMES]))
     with pytest.raises(

@@ -160,7 +160,7 @@
     {
       "category": "complete-source-unit:structure",
       "cause": "encoder_output",
-      "fix": "Encode the branch in a rule that cites it (source path or proof excerpt from its own text), or add a precise `module.deferred_outputs` entry for that branch. Descendant citations do not cover a substantive parent chapeau.",
+      "fix": "Encode the branch in a rule that cites it (its rule-level `source:` locator or a proof excerpt from its own text; `corpus_citation_path` stays the unit path), or add a precise `module.deferred_outputs` entry for that branch. Descendant citations do not cover a substantive parent chapeau.",
       "gate": "ci",
       "id": "complete-source-unit:structure/branch-unencoded",
       "requires": "Every operative branch of the authoritative source unit is cited by a rule's `source:` or proof atom, or is listed in `module.deferred_outputs` with a reason that names the exact missing dependency.",
@@ -302,6 +302,42 @@
       "why": "Companion tests are the executed evidence that the encoding behaves as the source says. A source-stated output, branch, boundary, exception or rounding rule without a test can be wrong without any gate noticing."
     },
     {
+      "category": "convention:nonnegative-floor",
+      "cause": "encoder_output",
+      "fix": "If a sentence of the text states the floor ('but not below zero', 'if any', 'if the result is negative, enter 0'), write `max(0, ...)` and quote that sentence in a `source` atom of the rule. If no sentence states it, leave the amount as the text computes it, negative included.",
+      "gate": "ci",
+      "id": "convention:nonnegative-floor/amount-reduction-demanded",
+      "requires": "A derived numeric rule whose name has an allotment, benefit, credit, deduction, allowance, subsidy or phased_in token, and whose result subtracts an income-, contribution- or reduction-named term from a maximum, wraps that result in `max(0, ...)`.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:find_nonnegative_amount_reduction_issues",
+      "title": "Zero floor demanded on a reduced benefit amount by convention",
+      "why": "The floor is demanded by the rule's name and the shape of its formula, not by the text. A floor the text does not state is a hand-written rule: it changes the result whenever the unfloored amount is negative."
+    },
+    {
+      "category": "convention:nonnegative-floor",
+      "cause": "encoder_output",
+      "fix": "If a sentence of the text states the floor ('but not below zero', 'if any', 'if the result is negative, enter 0'), write `max(0, ...)` and quote that sentence in a `source` atom of the rule. If no sentence states it, leave the amount as the text computes it, negative included.",
+      "gate": "ci",
+      "id": "convention:nonnegative-floor/income-base-demanded",
+      "requires": "A derived numeric rule whose name has an allotment, benefit, credit, deduction, allowance, subsidy or phased_in token floors each income, earnings or wages term inside `min(...)` at zero.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:find_nonnegative_amount_reduction_issues",
+      "title": "Zero floor demanded on an income base inside min() by convention",
+      "why": "The floor is demanded by the rule's name and the shape of its formula, not by the text. A floor the text does not state is a hand-written rule: it changes the result whenever the unfloored amount is negative."
+    },
+    {
+      "category": "convention:nonnegative-floor",
+      "cause": "encoder_output",
+      "fix": "If a sentence of the text states the floor ('but not below zero', 'if any', 'if the result is negative, enter 0'), write `max(0, ...)` and quote that sentence in a `source` atom of the rule. If no sentence states it, leave the amount as the text computes it, negative included.",
+      "gate": "ci",
+      "id": "convention:nonnegative-floor/taxable-income-demanded",
+      "requires": "A derived numeric rule named `taxable_income` or `<prefix>_taxable_income` floors every result branch at zero.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:find_nonnegative_amount_reduction_issues",
+      "title": "Zero floor demanded on taxable income by convention",
+      "why": "The floor is demanded by the rule's name and the shape of its formula, not by the text. A floor the text does not state is a hand-written rule: it changes the result whenever the unfloored amount is negative."
+    },
+    {
       "category": "deferred-outputs",
       "cause": "encoder_output",
       "fix": "Write the deferred output under the module's own RuleSpec target, the prefix that its companion tests use, and add `#<output>`. Manual, guidance, policy and form sources are encoded under `policies/`, not `manuals/` or `forms/`.",
@@ -312,6 +348,66 @@
       "site": "axiom_encode/harness/validator_pipeline.py:find_deferred_output_issues",
       "title": "Deferred output is not an absolute RuleSpec output target",
       "why": "A deferral records which output is still missing so that a later encode can supply it. A target outside the RuleSpec module roots names no module, so nobody can find or close the gap."
+    },
+    {
+      "category": "importer-interface",
+      "cause": "encoder_output",
+      "fix": "Read the listed name again (as an input of this module) where the source text uses it.",
+      "gate": "ci",
+      "id": "importer-interface/binding-dropped",
+      "requires": "A name that the old module reads and that a reader or a program defines (a State rule that fills a federal input by name) is still read by the candidate.",
+      "severity": "important",
+      "site": "axiom_encode/harness/importer_interface.py:find_importer_interface_issues",
+      "title": "Replacement no longer reads a name that a reader fills",
+      "why": "The reader's rule silently stops having any effect when the federal module no longer reads the name it fills."
+    },
+    {
+      "category": "importer-interface",
+      "cause": "encoder_output",
+      "fix": "Restore the interface listed in importer-interface.txt for this name. If the source text requires another interface, the change needs a reviewed record and a fix of each listed reader.",
+      "gate": "ci",
+      "id": "importer-interface/name-changed",
+      "requires": "A rule name that readers use keeps its kind, entity, dtype, period, unit, indexed_by and other interface keys (as replacement_check compares them), or a reviewed record declares the interface change.",
+      "severity": "important",
+      "site": "axiom_encode/harness/importer_interface.py:find_importer_interface_issues",
+      "title": "Replacement changes the interface of a name that other modules read",
+      "why": "A reader that expects a Household Money amount per month cannot read a Person rate per year under the same name."
+    },
+    {
+      "category": "importer-interface",
+      "cause": "encoder_output",
+      "fix": "Keep the listed name with the interface shown in importer-interface.txt when the source text states it. When the source text does not state it, do not invent a rule for it: leave it out. The replacement then needs a reviewed removal record and a fix of each listed reader in the same change.",
+      "gate": "ci",
+      "id": "importer-interface/name-removed",
+      "requires": "When a re-encode replaces a module that is on the base tree, every rule name of the old module that another module, a program spec or a co-scoped module reads is defined by the candidate, or a reviewed removal record supplied by the harness declares its removal.",
+      "severity": "important",
+      "site": "axiom_encode/harness/importer_interface.py:find_importer_interface_issues",
+      "title": "Replacement drops a name that other modules read",
+      "why": "Readers bind by name. A renamed or dropped name breaks every reader: the importing module no longer compiles, or a program output reads nothing."
+    },
+    {
+      "category": "importer-interface",
+      "cause": "infra",
+      "fix": "Pass the reviewed record from a harness-owned location, with schema axiom-encode/replacement-behavior-change/v1 and `replaced` equal to the replaced module path.",
+      "gate": "ci",
+      "id": "importer-interface/record-invalid",
+      "requires": "A removal record that the harness passes for a replacement is a harness-owned replacement-behavior-change/v1 file for exactly the replaced module, and the target has an importer interface.",
+      "severity": "important",
+      "site": "axiom_encode/harness/importer_interface.py:run_importer_interface_check",
+      "title": "The reviewed removal record for a replacement cannot be used",
+      "why": "A record that cannot be read, names another module or lies where an encode can write must not waive any finding."
+    },
+    {
+      "category": "importer-interface",
+      "cause": "infra",
+      "fix": "Fix the base-tree file that the message names, or run the replacement against a base tree that parses.",
+      "gate": "ci",
+      "id": "importer-interface/unavailable",
+      "requires": "The base tree can be scanned for the readers of the replaced module: every module, import entry and program spec parses.",
+      "severity": "important",
+      "site": "axiom_encode/harness/importer_interface.py:find_importer_interface_issues",
+      "title": "The importer interface of the replaced module could not be computed",
+      "why": "Without the reader list the check cannot tell which names must stay; it fails closed when it refuses."
     },
     {
       "category": "infra:authenticate-corpus-export-metadata-without-repository-token",
@@ -335,6 +431,18 @@
       "severity": "important",
       "site": ".github/workflows/targeted-signed-reencode.yml:Bind rules engine to declared revision",
       "title": "The rules engine is not at the declared revision",
+      "why": "The run builds its tools and checkouts from pinned revisions before the model runs. Nothing was encoded, so the encoder output is not at fault."
+    },
+    {
+      "category": "infra:build-and-bind-the-program-engine-to-its-rulespec-pin",
+      "cause": "infra",
+      "fix": "Read the step's log: a crates outage needs a retry; a build failure of the pinned commit needs a new pin in the RuleSpec repository.",
+      "gate": "workflow",
+      "id": "infra:build-and-bind-the-program-engine-to-its-rulespec-pin",
+      "requires": "The program engine checkout builds with `cargo --locked` and its binary carries the engine-binding receipt for the pinned commit.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Build and bind the program engine to its RuleSpec pin",
+      "title": "The program engine is not bound to its pin",
       "why": "The run builds its tools and checkouts from pinned revisions before the model runs. Nothing was encoded, so the encoder output is not at fault."
     },
     {
@@ -434,6 +542,18 @@
       "why": "The run builds its tools and checkouts from pinned revisions before the model runs. Nothing was encoded, so the encoder output is not at fault."
     },
     {
+      "category": "infra:checkout-rulespec-pinned-program-engine",
+      "cause": "infra",
+      "fix": "Check `axiom_artifact_rules_engine_ref` in the RuleSpec repository's `.axiom/workflow-toolchain.toml`.",
+      "gate": "workflow",
+      "id": "infra:checkout-rulespec-pinned-program-engine",
+      "requires": "axiom-rules-engine holds the pinned commit on `main` or `release/v0.1`, and the checkout is clean at it.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Checkout RuleSpec-pinned program engine",
+      "title": "The pinned program engine checkout failed",
+      "why": "The run builds its tools and checkouts from pinned revisions before the model runs. Nothing was encoded, so the encoder output is not at fault."
+    },
+    {
       "category": "infra:commit-retired-source-metadata-migration-locally",
       "cause": "infra",
       "fix": "Read the step's log for the exact refusal, correct that, and dispatch again.",
@@ -456,6 +576,18 @@
       "site": ".github/workflows/targeted-signed-reencode.yml:Commit reviewed lane changes locally",
       "title": "The verified changes cannot be committed to the lane branch",
       "why": "The step publishes verified changes. The encode itself finished; a failure here means no pull request or no signed artifact for this run."
+    },
+    {
+      "category": "infra:decide-the-review-record-switch",
+      "cause": "infra",
+      "fix": "Read the step's message. A failure here is a runtime or input transport fault, not a refused review record: check that the preflight runtime installed, and dispatch again.",
+      "gate": "workflow",
+      "id": "infra:decide-the-review-record-switch",
+      "requires": "The locked preflight runtime starts and the dispatch inputs are one JSON object. The step then writes `Review record required: yes|no` to the run summary; it reads no pull request and refuses no request by itself.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Decide the review record switch",
+      "title": "The review record switch of the dispatch could not be decided",
+      "why": "The step reads the dispatch inputs before the model runs and refuses a request that it cannot bind to one exact transaction. Nothing was encoded, so the encoder output is not at fault."
     },
     {
       "category": "infra:download-authenticated-corpus-export-archive",
@@ -583,7 +715,7 @@
       "fix": "Read the step's log. Correct a checkout or lock mismatch in axiom-encode; retry a package-index or Python download outage. Keep the explicit locked virtualenv interpreter for preflight.",
       "gate": "workflow",
       "id": "infra:install-locked-preflight-runtime",
-      "requires": "The encoder checkout matches `GITHUB_SHA`, and its Python 3.13 preflight environment installs from `uv.lock` with the API extra.",
+      "requires": "The encoder checkout matches the selected versioned encoder commit, and its Python 3.13 preflight environment installs from `uv.lock` with the API extra.",
       "severity": "important",
       "site": ".github/workflows/targeted-signed-reencode.yml:Install locked preflight runtime",
       "title": "The locked preflight runtime installation failed",
@@ -659,6 +791,18 @@
       "severity": "important",
       "site": ".github/workflows/targeted-signed-reencode.yml:Parse RuleSpec-pinned axiom-compose reference",
       "title": "The RuleSpec workflow toolchain pin cannot be read",
+      "why": "The run builds its tools and checkouts from pinned revisions before the model runs. Nothing was encoded, so the encoder output is not at fault."
+    },
+    {
+      "category": "infra:parse-rulespec-pinned-program-engine-reference",
+      "cause": "infra",
+      "fix": "Dispatch with a `rulespec_ref` whose workflow toolchain pins the program engine, or correct the pin in the RuleSpec repository.",
+      "gate": "workflow",
+      "id": "infra:parse-rulespec-pinned-program-engine-reference",
+      "requires": "`.axiom/workflow-toolchain.toml` at `rulespec_ref` is a regular file whose `axiom_artifact_rules_engine_ref` is a full lowercase commit SHA.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Parse RuleSpec-pinned program engine reference",
+      "title": "The RuleSpec program engine pin cannot be read",
       "why": "The run builds its tools and checkouts from pinned revisions before the model runs. Nothing was encoded, so the encoder output is not at fault."
     },
     {
@@ -746,6 +890,18 @@
       "why": "The step publishes verified changes. The encode itself finished; a failure here means no pull request or no signed artifact for this run."
     },
     {
+      "category": "infra:read-candidate-review-records",
+      "cause": "infra",
+      "fix": "Read the step's message; it names the unit and the reason. Create the record on the candidate head with `axiom-encode review-record create`, put the output of `review-record render` in the pull request body, check it with `review-record verify`, and dispatch again. If the read itself failed, wait for the anonymous GitHub API limit (60 requests an hour for one address) and dispatch again.",
+      "gate": "workflow",
+      "id": "infra:read-candidate-review-records",
+      "requires": "The dispatch asked for review records (`\"require_review_record\": true`). The candidate pull request can be read at the dispatched `rulespec_ref`, and its body holds, for every unit, exactly one review record block in the rendered form whose status is `passed` and whose citation, module path and SHA-256 of the module and of the companion equal the committed files.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Read candidate review records",
+      "title": "A unit of the promotion has no passed review record for its exact bytes",
+      "why": "The step reads the dispatch inputs before the model runs and refuses a request that it cannot bind to one exact transaction. Nothing was encoded, so the encoder output is not at fault."
+    },
+    {
       "category": "infra:recheck-live-reviewed-pr-authorization-before-publication",
       "cause": "infra",
       "fix": "Get the pull request reviewed again at its current head, then dispatch a new promotion.",
@@ -775,11 +931,11 @@
       "fix": "Wait for the automatic encoder version bump to merge, then dispatch again from the new main head.",
       "gate": "workflow",
       "id": "infra:refuse-an-encoder-head-that-no-version-bump-covers",
-      "requires": "Every encoder change on the dispatched head is at or before the latest automatic version bump.",
+      "requires": "The dispatched head has every encoder change at or before the latest automatic version bump, or the newest versioned main commit is at most 5 merges and 4 hours behind it, every commit between is a merge, and only versioned source outside the signing lane, tests, docs and changelog files differ. `AXIOM_SIGNING_HEAD_ONLY` set to anything but `false` needs the head itself.",
       "severity": "important",
       "site": ".github/workflows/targeted-signed-reencode.yml:Refuse an encoder head that no version bump covers",
       "title": "The encoder head is not covered by a version bump",
-      "why": "The encoder version is assigned after merge. A head with changes that no bump covers would be refused inside the protected job, after the signing approval."
+      "why": "The encoder version is assigned after merge. A run signs from the newest versioned main commit; without one it would be refused inside the protected job, after the signing approval."
     },
     {
       "category": "infra:require-corpus-read-credentials",
@@ -840,6 +996,18 @@
       "site": ".github/workflows/targeted-signed-reencode.yml:Select authenticated signed provision export runs",
       "title": "The provision export runs cannot be selected",
       "why": "Encoding reads source text only from authenticated corpus exports. Nothing was encoded yet, so the encoder output is not at fault."
+    },
+    {
+      "category": "infra:select-the-versioned-encoder-commit",
+      "cause": "infra",
+      "fix": "Wait for the automatic encoder version bump to merge, then dispatch again from the new main head.",
+      "gate": "workflow",
+      "id": "infra:select-the-versioned-encoder-commit",
+      "requires": "The attempt-budget job's commit is one of the 6 newest first-parent commits of the head, and that commit's own selector selects it. A queue run, a re-run, or `AXIOM_SIGNING_HEAD_ONLY` set to anything but `false`, needs the dispatched head itself.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Select the versioned encoder commit",
+      "title": "No versioned encoder commit can sign this run",
+      "why": "The encoder version is assigned after merge. The run executes the newest versioned main commit, so every signed manifest names one versioned encoder state."
     },
     {
       "category": "infra:set-up-go-1-26-1",
@@ -1106,6 +1274,54 @@
       "why": "A valid signature alone does not prove the repair came from the authorized seed and patch."
     },
     {
+      "category": "manifest:reviewed-replacement",
+      "cause": "encoder_output",
+      "fix": "Do not edit the receipt or the files it binds by hand: sign the replacement again through promote-reviewed-candidate --replace on the current main, so that admission, whole-tree validation and the receipt describe the same trees.",
+      "gate": "manifest",
+      "id": "manifest:reviewed-replacement/base",
+      "requires": "At the guard's base, the predecessor bytes, the owner census and the recorded base commit's read set are the ones the receipt binds, and the recorded base is an ancestor of the guard's base.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_replacement_receipt.py:base_issues",
+      "title": "Reviewed replacement receipt does not match the protected base",
+      "why": "A replacement receipt is the only authority that lets signed bytes of a module already on main be replaced; any field that does not hold could replace, revert or leave behind bytes that no validation covered."
+    },
+    {
+      "category": "manifest:reviewed-replacement",
+      "cause": "encoder_output",
+      "fix": "Do not edit the receipt or the files it binds by hand: sign the replacement again through promote-reviewed-candidate --replace on the current main, so that admission, whole-tree validation and the receipt describe the same trees.",
+      "gate": "manifest",
+      "id": "manifest:reviewed-replacement/installation",
+      "requires": "Every tree entry except the exact install paths is, in the installing head, exactly the entry of the candidate tree that whole-tree validation read, and ignored owner-position manifests are unchanged.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_replacement_receipt.py:installation_issues",
+      "title": "The installing change differs from the validated candidate tree",
+      "why": "A replacement receipt is the only authority that lets signed bytes of a module already on main be replaced; any field that does not hold could replace, revert or leave behind bytes that no validation covered."
+    },
+    {
+      "category": "manifest:reviewed-replacement",
+      "cause": "encoder_output",
+      "fix": "Do not edit the receipt or the files it binds by hand: sign the replacement again through promote-reviewed-candidate --replace on the current main, so that admission, whole-tree validation and the receipt describe the same trees.",
+      "gate": "manifest",
+      "id": "manifest:reviewed-replacement/persistent",
+      "requires": "No owner manifest layout other than the receipt's names the replaced module, and the module and its companion keep their signed digests.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_replacement_receipt.py:persistent_issues",
+      "title": "An installed reviewed replacement no longer holds",
+      "why": "A replacement receipt is the only authority that lets signed bytes of a module already on main be replaced; any field that does not hold could replace, revert or leave behind bytes that no validation covered."
+    },
+    {
+      "category": "manifest:reviewed-replacement",
+      "cause": "encoder_output",
+      "fix": "Do not edit the receipt or the files it binds by hand: sign the replacement again through promote-reviewed-candidate --replace on the current main, so that admission, whole-tree validation and the receipt describe the same trees.",
+      "gate": "manifest",
+      "id": "manifest:reviewed-replacement/shape",
+      "requires": "The reviewed_replacement field has the exact fields and values of its schema, and the signed manifest around it names the same candidate commit, applied files, owner path and validator.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_replacement_receipt.py:binding_issues",
+      "title": "Reviewed replacement receipt is malformed or disagrees with its manifest",
+      "why": "A replacement receipt is the only authority that lets signed bytes of a module already on main be replaced; any field that does not hold could replace, revert or leave behind bytes that no validation covered."
+    },
+    {
       "category": "producer-guidance:manifest-binding",
       "cause": "encoder_output",
       "fix": "Inspect the cited manifest and guidance context; regenerate against the reviewed immutable producer and authenticated source after correcting the mismatch.",
@@ -1130,6 +1346,42 @@
       "why": "Missing or duplicate primary records cannot bind the reviewed guidance to one signed transaction."
     },
     {
+      "category": "proof:operator-support",
+      "cause": "encoder_output",
+      "fix": "Quote, in a `source` atom on this version's formula, the sentence that states the zero or negative outcome ('no benefits shall be issued', 'is not eligible', 'shall receive nothing'), or (pending owner decision) one that restricts the amount to the condition's population ('shall be limited to those households whose ...'); a sentence of another unit is admissible only when the module imports that unit's module or its own text cites that unit. The rules engine requires `else:`, so when no sentence states or restricts it, do not write the conditional: encode the amount as an ungated rule and the condition as its own Judgment rule, or defer the gated output in `module.deferred_outputs`.",
+      "gate": "ci",
+      "id": "proof:operator-support/default-unstated",
+      "requires": "A conditional whose final `else:` branch (or `_ =>` match arm) is `0`, `false` or an empty value (also after trivial folding such as `0 * x`) has, in an admissible excerpt on the same version's formula, a phrase that states the zero or negative outcome and shares a word with the condition.",
+      "severity": "important",
+      "site": "axiom_encode/harness/source_statement_checks.py:find_source_statement_issues",
+      "title": "Zero or false fallback branch that no excerpt states",
+      "why": "A fallback of zero or false is a rule about the cases the text does not describe. When the text is silent, the fallback is invented and decides real cases."
+    },
+    {
+      "category": "proof:operator-support",
+      "cause": "encoder_output",
+      "fix": "Quote, in a `source` atom on this version's formula, the sentence that states the bound (for example 'not to exceed $500', 'the lesser of', 'the excess, if any'). If the text does not state it, remove the bound: write the computation the text states and nothing more.",
+      "gate": "ci",
+      "id": "proof:operator-support/floor-unstated",
+      "requires": "A formula with `max(0, X)`, a `min`/`max` with a literal or parameter bound, a `min`/`max` of two values, a bound inside a table index, or the same bound written as `if a < b: a else: b` has, in an admissible excerpt on the same version's formula, a phrase of that construct's class and direction that no negator precedes in its clause, in the same clause as a literal bound.",
+      "severity": "important",
+      "site": "axiom_encode/harness/source_statement_checks.py:find_source_statement_issues",
+      "title": "Floor or clamp that no excerpt of the rule states",
+      "why": "A floor or a cap changes results at the boundary. When the text does not state it, the bound is invented: a zero floor hides a negative result that the text leaves to another rule, and a clamped table index answers for a household size the table does not cover."
+    },
+    {
+      "category": "proof:source-evidence",
+      "cause": "encoder_output",
+      "fix": "Add a `source` proof atom at `versions[i].formula` whose `corpus_citation_path` is the module's unit and whose `excerpt` copies, verbatim and contiguous, the sentence that states this rule. For a rule that only renames an imported term, quote the sentence that states the equivalence. If no sentence of the unit states the rule, remove the rule.",
+      "gate": "ci",
+      "id": "proof:source-evidence/excerpt-required",
+      "requires": "Each `derived` / `derived_relation` rule, and each `parameter` whose formula computes, has a proof atom on a `versions[i].formula` path with `source.corpus_citation_path` equal to the module's unit (or a descendant path of it) and a `source.excerpt` that is verbatim in that text and has at least 4 words (or prints a number with its unit or label). An `import` atom never satisfies this. The check authenticates the quote; it does not prove that the quote states the formula.",
+      "severity": "important",
+      "site": "axiom_encode/harness/source_statement_checks.py:find_source_statement_issues",
+      "title": "Derived rule quotes no text of its own unit on its formula",
+      "why": "A rule is not hand-written only if a sentence of the text states it. A citation path without an excerpt names a document, not the sentence that defines the rule, so nothing shows where the formula comes from."
+    },
+    {
       "category": "proof:source-evidence",
       "cause": "encoder_output",
       "fix": "Copy a short contiguous excerpt verbatim from the cited provision (no ellipsis, paraphrase or joined fragments), or cite the provision that holds the text.",
@@ -1152,6 +1404,18 @@
       "site": "axiom_encode/harness/proof_validator.py:_proof_excerpt_subsection_scope_issues",
       "title": "Proof excerpt lies outside the rule's declared subsection",
       "why": "A proof atom ties a rule to the exact source words it implements. An excerpt that is not in the cited provision, or not in the rule's own subsection, proves nothing and can hide an invented value or condition."
+    },
+    {
+      "category": "proof:source-evidence",
+      "cause": "encoder_output",
+      "fix": "In the field that cites the child path (a proof atom's `source.corpus_citation_path` or an interpretation's `module.interpretations[].texts[].corpus_citation_path`), cite the unit's own corpus path instead, and copy a short contiguous verbatim excerpt from that provision. Keep the subsection in the rule's own `source` label.",
+      "gate": "ci",
+      "id": "proof:source-evidence/path-unsliceable",
+      "requires": "Each `corpus_citation_path` that the RuleSpec cites, other than the unit's own path, resolves to one provision in the bound corpus release, including a child path that the resolver slices from its parent provision.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:_citation_slice_failure_issues",
+      "title": "Cited corpus path cannot be sliced from its parent provision",
+      "why": "A proof excerpt or a numeric value can only be checked against text that the resolver can isolate. When it cannot isolate the cited child path, nothing proves the rule, so the candidate is refused; the unit itself still has its source text."
     },
     {
       "category": "repair:companion-preservation",
@@ -1250,6 +1514,5 @@
       "why": "A verifier switch may restate observed failures, but it cannot grant new waiver authority or change the policy bytes covered by that authority."
     }
   ],
-  "registry_sha256": "b3d7795a8315b15830c7ce71b3b0bb867dd3065c340d2937edcb931db7a5fa66",
   "schema": "axiom-encode/check-registry/v1"
 }
