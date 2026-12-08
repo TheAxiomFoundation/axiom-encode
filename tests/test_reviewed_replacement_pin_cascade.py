@@ -1424,3 +1424,35 @@ def test_switched_off_a_pin_refresh_manifest_gets_todays_refusals(
     assert execution[0] == "m has no allowlisted tool/backend contract"
     assert not any("pin refresh" in issue for issue in execution)
     assert cli._applied_manifest_counts_as_generated(payload) is False
+
+
+def test_a_changed_kind_is_an_interface_finding(switch_on):
+    new = primary(retired_values=False).replace(
+        b"  - name: snap_homeless_shelter_deduction\n    kind: parameter\n",
+        b"  - name: snap_homeless_shelter_deduction\n    kind: derived\n",
+        1,
+    )
+    issues, _ = _semantic(base_tree(), new)
+    assert [(i.subject.rule, i.found) for i in issues] == [
+        ("snap_homeless_shelter_deduction", pc.FINDING_INTERFACE)
+    ]
+
+
+def test_an_alias_of_an_unguarded_anchor_refuses(switch_on):
+    """The anchor sits in a rule nobody imports; the guarded table aliases it."""
+    anchored = (
+        b"  - name: snap_unread\n    kind: parameter\n    dtype: Money\n"
+        b"    versions: &shared\n      - effective_from: '2025-10-01'\n"
+        b"        values:\n          1: 209\n          2: 209\n"
+    )
+    new = primary(retired_values=False).replace(
+        b"    versions:\n      - effective_from: '2025-10-01'\n        values:\n"
+        b"          1: 209\n          2: 209\n",
+        b"    versions: *shared\n",
+        1,
+    )
+    new = new.replace(b"rules:\n", b"rules:\n" + anchored, 1)
+    issues, _ = _semantic(base_tree(whole=False), new)
+    assert ("snap_standard_deduction_table", pc.FINDING_NONCANONICAL) in {
+        (i.subject.rule, i.found) for i in issues
+    }

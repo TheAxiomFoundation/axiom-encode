@@ -626,18 +626,46 @@ transaction, when all of this holds:
    meaning: the fragments of its pins, every name of the module when a
    top-level `imports` entry brings the module in whole (the engines read a
    top-level import as the whole module), closed over the names those rules
-   read inside the module. For each such name the parsed YAML of the old and
-   new bytes must be equal outside a positive allow-list of descriptive
-   fields (rule `metadata` and `source`; module `summary`,
-   `source_verification` and `source_claims`), and the module-level
-   definition (`imports`, `inputs`, other module fields) must be equal. A
-   quoted and an unquoted date are one value; an integer and a float, a
-   string and a number, or a boolean and a number are not. A removed,
-   re-dated, re-typed or re-valued imported name refuses with a typed finding
+   read inside the module. Each such name is compared on its **source
+   tokens**, not on the values one YAML reader builds: PyYAML reads YAML 1.1
+   and the engines (serde_yaml) YAML 1.2, which read `0321`, `010`, `1:20`,
+   `1_000`, `yes` and a merge key `<<` differently. Every plain scalar of a
+   guarded definition, keys included, must be in a form that every YAML
+   version reads the same way, or the replacement refuses:
+   - an integer `0` or `-?[1-9][0-9]*` (no leading zero, `+`, underscore,
+     hex, octal or sexagesimal form);
+   - a decimal `-?(0|[1-9][0-9]*)\.[0-9]+` (no exponent, no leading dot);
+   - `true` or `false`;
+   - a plain string that starts with a letter or `_` and is not a YAML 1.1 or
+     1.2 boolean or null word in any case (`y`, `n`, `yes`, `no`, `on`,
+     `off`, `true`, `false`, `null`);
+   - any quoted or block scalar (a string in every version).
+
+   An empty plain value, a plain date or timestamp, an explicit tag, an
+   anchor, an alias and a merge key refuse. Two definitions are equal only
+   when their token trees are equal (the same scalar kind and text at every
+   position; key order is free). Allowed to differ are only the fields that
+   `replacement_check` also treats as non-interface: rule `source`,
+   `summary` and `metadata.proof` (`metadata.private` and every other
+   metadata key are compared); module `summary`, `source_verification` and
+   `proof_validation`. The module-level definition (`imports`, `inputs`,
+   every other module field) must be equal.
+
+   Refused, each with a typed finding
    (`manifest:reviewed-replacement/pin-semantics`) naming the pinner and the
-   name. Added names are allowed. Pre-existing stale importers are guarded
-   too. The comparison is on YAML because the old roots do not compile under
-   the validation engine.
+   name: a non-canonical scalar; a removed, re-dated, re-typed or re-valued
+   imported name; a module-level change; a guarded name that the
+   `replacement_check` report declares as changed; and an **added name that
+   could capture a guarded reference**: for an importer of the whole module,
+   any added name (rule chosen because the importer's own free names cannot
+   be computed reliably); otherwise any added name that occurs as an
+   identifier in a guarded definition (a formula that read `x` as an input
+   would read the new rule `x`). Pre-existing stale importers are guarded
+   too; this over-refuses a change that only such an importer would see.
+   The comparison is on source text because the old roots do not compile
+   under the validation engine, so whole-tree validation compares no entry
+   of the primary for them (`newly-compiles`): for the Arizona tables this
+   guard is the only value gate.
 6. **Neutral for the engine, passing for CI.** Whole-tree validation compiles
    each pinner once more on the candidate tree with its stale bytes in place
    (same tree path) and requires the same outcome; it then applies the CI
@@ -655,9 +683,27 @@ replays each pin-refresh manifest (base blob at the recorded base plus the
 recorded rewrites equals the signed digest), requires the receipt at the
 primary's owner path to list the pinner with the same digests, and checks the
 pinner's owner census at installation and that no other owner layout names
-the pinner afterwards. A pin-refresh manifest counts as generated: the lane's
-design basis makes the base bytes the authority and a prior owner of any
-class evidence only.
+the pinner afterwards.
+
+**Owner class (owner decision, switched off).** A pin-refresh manifest is
+its own owner kind, never a generator owner: it re-encoded nothing. Each
+superseded owner's class (`generated`, `not-generated`, `pin-refresh`,
+`pin-refresh-of-generated`) and the pinner's `prior_owner_class` are recorded
+in the admission record, the receipt and the binding.
+`PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER = False`: a cascade is admitted only
+when every pinner has an owner and each superseded owner counts as generated
+(a pin refresh of a generator owner counts); otherwise it refuses
+(`manifest:reviewed-replacement/pin-owner-class`, naming the pinner and its
+class), at admission and again at signing. The gates that read the owner
+class:
+
+| Gate | What it does with a pin-refresh owner |
+| --- | --- |
+| `_generated_provenance_gate_issues` (protected content in the guard) | passes only when the recorded prior owner class is `generated`, or the owner decision is on |
+| `_retired_source_metadata_prior_owners` (retired-metadata migration) | refuses: needs a generator owner |
+| `_cmd_migrate_rulespec_paths` (path migration) | refuses: needs one generated owner |
+| `_manifest_census` (census report) | not counted as an encoder owner |
+| `cmd_retire` | reads coverage only (sole owner), not the class: unchanged |
 
 **Scope.** Still exactly one primary per replacement; the cascade adds only
 pin-refresh files. No multi-primary lane.

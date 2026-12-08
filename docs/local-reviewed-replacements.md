@@ -351,7 +351,7 @@ and `_manifest_primary_source_verifications` do not support today.
 module pins by a proof-import hash refuses. Switched on (with the three lane
 switches), the candidate PR may also change the modules that pin the primary,
 but only by the derived refresh of their `hash:` values; the record becomes v3
-and the transaction signs one pin-refresh manifest per pinner. See
+and the transaction signs one pin-refresh manifest per pinner. A second switch, `PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER = False`, is the owner decision whether a pin refresh may supersede a pinner owner that is not a generator owner. See
 `docs/reviewed-replacement-cross-jurisdiction.md`, section 10.1.
 
 **Rollout order.** (1) Merge the encoder change with both switches off.
