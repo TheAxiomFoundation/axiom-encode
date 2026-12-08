@@ -31,12 +31,19 @@ ambient capabilities must all be zero.
 Python is executed directly as:
 
 ```text
-/opt/axiom/python/bin/python3.13 -I -S \
+/opt/axiom/python/bin/python3.13 -I -S -B \
   /opt/axiom/python/lib/python3.13/site-packages/axiom_encode/_trusted_signing_bootstrap.py ...
 ```
 
+`-B` keeps the interpreter from writing bytecode from its start. `-I` makes
+Python ignore every `PYTHON*` variable, so the `PYTHONDONTWRITEBYTECODE=1` in
+the child environment reaches only child Pythons started without `-I`. A
+replacement trial (`encode --replacement-trial`) requires
+`sys.dont_write_bytecode`, so that no `__pycache__` write reaches the RuleSpec
+checkout.
+
 The protected bootstrap runs before attaching the broker descriptor. It checks
-the exact runtime/package/import roots, isolated/no-site flags, every initial
+the exact runtime/package/import roots, isolated/no-site/no-bytecode flags, every initial
 `sys.path` root, compiled and virtual-environment prefixes, `sysconfig` paths,
 the interpreter path, and the exact `axiom_encode.__file__` and package path.
 Only then does it authenticate and attach the anonymous broker socket.
