@@ -53,8 +53,13 @@ comes back untyped, so stored data cannot make an issue advisory.
 Registry shape (``axiom-encode/check-registry/v1``)
 ---------------------------------------------------
 ``axiom-encode checks --json`` prints every declared check with the encoder
-version and a digest of the check definitions; the same document is committed
-as ``src/axiom_encode/data/check_registry.json`` and a test keeps it in sync.
+version and a digest of the check definitions. The committed copy,
+``src/axiom_encode/data/check_registry.json``, has the schema and the checks
+only: no encoder version and no digest. A digest line would change in every PR
+that adds or changes a check, so two such PRs would always conflict in it. The
+digest is derived from the entries wherever it is needed
+(:func:`registry_digest`), and a test keeps the committed copy byte-equal to the
+code.
 """
 
 from __future__ import annotations
@@ -96,6 +101,7 @@ CHECK_MODULES: tuple[str, ...] = (
     "axiom_encode.producer_review_guidance",
     "axiom_encode.repair_companion",
     "axiom_encode.reviewed_repair_patch",
+    "axiom_encode.reviewed_replacement_receipt",
     "axiom_encode.source_verification_binding",
     "axiom_encode.validation_waivers",
 )
@@ -271,8 +277,9 @@ def registry_document(
 ) -> dict[str, Any]:
     """The published registry: every declared check, versioned and digested.
 
-    The committed copy (``data/check_registry.json``) leaves the encoder version
-    out, so a version bump alone does not change it.
+    The committed copy (``data/check_registry.json``) is
+    :func:`committed_registry_text`: it leaves out the encoder version and the
+    digest.
     """
     checks = [check.to_dict() for check in load_checks().values()]
     document: dict[str, Any] = {"schema": REGISTRY_SCHEMA_VERSION}
@@ -288,17 +295,24 @@ def registry_document(
 COMMITTED_REGISTRY_PATH = "data/check_registry.json"
 
 
-def committed_registry_text() -> str:
-    """The exact text of the committed registry file."""
-    return (
-        json.dumps(
-            registry_document(include_version=False),
-            ensure_ascii=False,
-            indent=2,
-            sort_keys=True,
-        )
-        + "\n"
-    )
+def committed_registry_text(checks: Sequence[Mapping[str, Any]] | None = None) -> str:
+    """The exact text of the committed registry file.
+
+    The file has the schema and the check definitions, sorted by id, one
+    pretty-printed entry per check. It has no encoder version and no
+    ``registry_sha256``: those change with every version bump or check change,
+    and a line that every check PR rewrites makes any two of them conflict.
+    Two PRs that add checks at non-adjacent places in the sorted list merge
+    cleanly. The digest of the committed entries is
+    ``registry_digest(json.loads(text)["checks"])``.
+    """
+    if checks is None:
+        checks = [check.to_dict() for check in load_checks().values()]
+    document = {
+        "schema": REGISTRY_SCHEMA_VERSION,
+        "checks": sorted(checks, key=lambda check: check["id"]),
+    }
+    return json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
 
 def registry_digest(checks: Sequence[Mapping[str, Any]] | None = None) -> str:

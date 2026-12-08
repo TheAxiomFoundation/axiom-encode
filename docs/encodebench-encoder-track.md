@@ -9,8 +9,11 @@ EncodeBench has three tracks on one fact table:
 | `encoder-version` | Is encoder B better than encoder A, same model, same units? | `encodebench_cli encoder-track` (new) |
 
 The encoder track also reads the landing queue's attempt records, so the
-queue and a suite run are reported the same way. Nothing here calls a model
-or the network.
+queue and a suite run are reported the same way. Signed `eval-suite` outputs
+run only where the eval signing broker is attached (the hosted signing
+workflow); a local encoder A/B uses unsigned local A/B attempt records
+instead ([Local A/B input](#local-ab-input-unsigned)). Nothing here calls a
+model or the network.
 
 ## Fact table
 
@@ -255,6 +258,120 @@ Follow the local A/B process (design file first, three or more reps, paired
 arms started together, an accuracy audit of every pass that only one arm
 has).
 
+## Local A/B input (unsigned)
+
+`eval-suite` needs a signing broker with the `eval_ed25519` capability,
+which only the hosted signing workflow has (see
+[`encodebench.md`](encodebench.md)). A local encoder A/B therefore runs the
+`encode` command per unit, through the installed trusted runtime or a
+verification-only wrapper around a source checkout, and the runner writes
+one **local A/B attempt record** per unit attempt. The fold reads two sets
+of these files with the same statistics, guards and output schema as the
+`eval-suite` path (`score_encoder_track` is shared):
+
+```bash
+python -m axiom_encode.harness.encodebench_cli encoder-track --input local \
+  --baseline a-r1.jsonl a-r2.jsonl a-r3.jsonl \
+  --treatment b-r1.jsonl b-r2.jsonl b-r3.jsonl \
+  --json-out ab.json --markdown-out ab.md
+python -m axiom_encode.harness.encodebench_cli facts \
+  --local-attempts a-r1.jsonl b-r1.jsonl --out facts.jsonl
+```
+
+**Trust.** The records are unsigned local measurements: nothing binds the
+artifact, the validation result or the toolchain to signed evidence. Every
+fold of them carries `evidence: "local-unsigned"`; the Markdown output, the
+fact rows (`evidence` column), the sliced report (`Evidence:` line) and the
+`/ops` row show it. `encoder-track --site-run-out` writes the public-board
+run file; a local-unsigned run is refused there unless
+`--publish-local-unsigned` is given, and is then labelled "local run
+(unsigned local measurement)". The switch is off by default; whether the
+public board shows local runs is an owner decision.
+
+**The record** (`axiom-encode/encodebench-local-attempt/v1`; JSON schema
+`src/axiom_encode/data/encodebench_local_attempt.schema.json`; validator
+`validate_local_attempt`). One JSON object per line; one file is one run
+(`run_id`) of one arm. Every field is required (`null` where allowed) and
+unknown fields are refused. The JSON schema is structural (keys, types,
+enums and the exit-code and digest if/then rules); `validate_local_attempt`
+and `read_local_run` are the authority and refuse records the schema
+accepts.
+
+| Field | Content |
+|---|---|
+| `schema`, `evidence` | the schema id; always `local-unsigned` |
+| `kind` | `attempt` (one encoder invocation) or `note` (no encoder call; `note` gives the reason, `attempt` is null, no later fields) |
+| `suite.name`, `suite.manifest_sha256` | suite name and the digest of the manifest bytes |
+| `arm`, `run_id` | arm label; one id per run (rep) |
+| `unit` | `citation` (canonical corpus citation path, byte for byte as in the suite manifest; single internal ASCII spaces allowed, as in `7 AAC 45.400`; no leading, trailing or repeated spaces), `case_index` (1-based manifest position), `case_name`, `source_sha256` (source text given to the encoder), `generation_context_sha256` (every other generation input outside the encoder: context files, precedents, options) |
+| `attempt` | ordinal of the measured attempt, 1..`attempt_budget`; an `infra` attempt uses no budget and carries the ordinal of the measured attempt it was trying to make. The file's line order is the invocation order |
+| `encoder` | `commit` (40 hex), `version`, `worktree_clean` |
+| `runner` | `name`, `backend`, `model`, `cli_version`, `cli_sha256` (both null when not recorded) |
+| `context` | `corpus_release`, `corpus_sha256`, `rules_engine_commit`, `policy_repo_commit`, `mode`, `oracle` (`none` or `policyengine`), `require_complete_source_unit`, `skip_reviewers`, `reasoning_effort`, `attempt_budget`, `case_timeout_seconds` |
+| `exit` | `status` (`ok`, `refused`, `error`, `timeout`, `infra`), `code` (`0` for `ok`; non-zero for `refused`: 1 under the local wrapper, 2 under the signing supervisor; non-zero or null for `error`, `timeout`, `infra`), `error`, `infra_kind`. With `context.oracle: policyengine` the encode requires the oracle: an oracle that did not pass refuses the candidate (exit 1 with a clean compile and CI), so that attempt is `refused`, and `ok` needs `oracle.status: pass` |
+| `artifact` | `rulespec_sha256`, `tests_sha256` of the produced files (null when none) |
+| `validation` | null exactly when there is no artifact; otherwise `compile_pass`, `compile_issues`, `ci_pass`, `ci_issues` (each finding `{message, check}`, the check id when recorded; CI issues include the findings the evaluator appends, in producer order), `ungrounded_numeric_count`, `source_numeric_occurrence_count`, `missing_source_numeric_occurrence_count`, `source_statement_report`, `importer_interface_report`, `companion_tests` (`present`, `case_count`), `reviewer` (`status` `pass`/`fail`/`error`/`not_run`/`skipped`, `score`), `oracle` (`status` `pass`/`fail`/`not_measured`, `score`) |
+| `timing` | `started_at`, `wall_seconds` |
+| `tokens` | `input`, `output`, `cache_read` (null when unknown) |
+
+Cross-field rules make a record self-consistent, so no absent or
+contradictory field can read as a pass: `ok` needs compile and CI to pass
+and zero ungrounded numerics; `refused` needs a recorded refusal; `ci_pass`
+true needs no CI and no numeric finding; compile issues are empty exactly
+when compile passed; a reviewer score exists exactly for `pass`/`fail`;
+`skipped` exactly when `context.skip_reviewers`; an oracle failure has a
+score (no comparison is `not_measured`); `oracle` is `not_measured` when the
+context has no oracle; `companion_tests.present` agrees with
+`artifact.tests_sha256`, and a tests digest needs the RuleSpec digest;
+`error`, `timeout` and `infra` exits describe the error, and only `infra`
+has an `infra_kind`; the exit code matches the status (above); reviewer
+scores are 0 to 10 and oracle scores 0 to 1; identifiers carry no
+surrounding whitespace; `started_at` is ISO 8601 with an offset; identifiers carry no control,
+format (zero-width, directional) or invisible characters and are in Unicode
+NFC form. Within a file, a case index, a case name and a source digest each
+name one unit.
+
+**What the fold enforces** (the same rules as the `eval-suite` path):
+
+| Rule | Local input |
+|---|---|
+| one input is one rep; no repeats | one `run_id` and one `arm` per file; a file or run id given twice is refused |
+| same suite and manifest-level context | equal `suite.name` and `suite.manifest_sha256` in every input |
+| same units | equal unit set and unit identity (case, source digest, generation-context digest) in every input; a citation with two identities or a case index with two units is refused |
+| only the encoder differs | one `context` value in every record of both arms; one encoder (commit, version) per arm, clean worktree, different commits across arms |
+| one model, one runner | equal runner sets (name, backend, model); several runners need `--runner` |
+| same CLI binary | one (`cli_version`, `cli_sha256`) per runner across all attempts; an unrecorded Codex or Claude binary is refused unless `--allow-unrecorded-runner-binary` (then listed as unverified) |
+| equal reps | the same number of runs per arm; rep `i` pairs with rep `i` |
+| attempts | in file order per unit and runner, measured attempts are numbered 1..k (k <= `attempt_budget`) and each `infra` attempt carries the next measured ordinal; a gap or a repeated record is refused; no attempt may follow an `ok` attempt (a pass ends the unit); facts count `encode_invocations` 1 per attempt and keep `model_attempt_index` as an ordinal |
+| the unit's cell | `pass` when its last measured attempt passed; `fail` only when it used all `attempt_budget` measured attempts without a pass; fewer measured attempts without a pass (an early stop, a rate-limit burst) is `incomplete`, and no measured attempt at all is `infra`. Both arms run with one `attempt_budget` (in `context`), so a unit either passes or exhausts the same budget in each arm |
+| failures | an `error` or `timeout` exit is a failure, also without an artifact; the gate is `eval_board.result_gate_pass` on the converted row |
+| partial runs | an `incomplete`, `infra` or `missing` cell (only notes, or a suite unit with no record) makes the run partial: refused unless `--allow-partial`, as on the `eval-suite` path; with it the cells are listed as unpaired and the Markdown headline shows `unpaired (excluded): n (PARTIAL RUN)`. An `incomplete` cell is a unit that has not passed yet, so excluding it removes only failures, and only from the arm that has it: it favours that arm. When any incomplete cell exists, the JSON (`worst_case_incomplete_as_fail`) and the Markdown also report the worst case, every incomplete cell counted as a failure (rates, difference, counts, McNemar, sign test), and the headline says the exclusion favours the arm that has them. `infra` and `missing` cells carry no outcome and have no worst case |
+| suite manifest | required (`--suite-manifest`): the manifest bytes must hash to `suite.manifest_sha256` and its name match; every record unit must be a manifest case with the same index and name; manifest cases without records are partial cells. `--no-suite-manifest` folds without it: the headline then says "units NOT checked against a suite manifest" and the public-board run file is refused unless the same flag is given |
+| evidence pooling | `facts` refuses `--local-attempts` together with queue or eval-suite inputs; `report` and the `/ops` row refuse rows that mix local-unsigned with any other evidence level |
+| stage rules | fact rows use the `eval-suite` row rules (skip options, not-run messages, short circuits, appended findings); a recorded check id places a finding unless a not-run message pattern places it; a recorded companion test file lets the tests stage pass outside the complete-source-unit lane |
+
+The statistics, the output schema and the per-unit table are those of the
+`eval-suite` path; the tests run the comparability guards over both inputs.
+
+**What the local runner must write.** One record per unit attempt, and one
+`note` record for every suite unit it did not run, so that every input lists
+the full unit set. The runner computes `source_sha256` and
+`generation_context_sha256` before the encode, reads the validation fields
+from the encode result (`EvalResult` metrics: `compile_pass`,
+`compile_issues`, `ci_pass`, `ci_issues`, the numeric counts, the reports,
+`generalist_review_pass`/`score`, `policyengine_pass`/`score`), records the
+CLI binary digest and version of the runner it invoked, and writes the
+artifact digests of the files the encode produced. A reviewer that did not
+run is `not_run` (or `skipped` with `--skip-reviewers`), never a pass; the
+`encode` command's placeholder review after a compile or CI refusal (a pass
+with no score) is `not_run`. Stop a unit at its first `ok` attempt; do not
+stop a unit early without a pass (it becomes an `incomplete` cell); write
+one note for every suite unit that was not run; append the records in
+invocation order (resuming a run appends to its file). The console summary of `encode` does not carry
+the issue lists, so the runner reads them from the result (for example the
+`--emit-final-rejected-candidate` issues file or the in-process result), not
+from the printed lines.
+
 ## Truth sources
 
 Strongest first; each report table names the one behind its metric.
@@ -339,3 +456,19 @@ mostly fixes and rarely breaks (2% broken). For formula-branch-unwitnessed
 falling from 76% to 45% the figures are 0.91 and 0.99 or more. These are
 powers to detect the fall, not to show that the new rate is under the
 target: at 60 units a 95% interval on a 30% rate is about 20% to 42%.
+
+**Known properties of US suite v0** (recorded, not changed; inputs for the
+v1 suite design):
+
+- The suite leans to high furniture risk. Of the 120 sampled units, 73 come
+  from the `r1plus` furniture-risk strata and 47 from `r0` (selection
+  header). Over all 149 units the furniture-risk index gives 77 `r1plus`,
+  50 `r0` and 22 without a score (mostly truth units).
+- Its base gate-pass rate in cold mode is therefore low. In the first 20
+  real attempts (smoke run, 2026-12-06) no unit passed, and 13 failed
+  first at `values` (numeric recall).
+- So the gate-pass headline has little power on this suite. The
+  stage-level comparisons (stage fail rates, first failed stage) and the
+  stratum comparisons carry the information; read them first.
+- For v1: balance the furniture-risk strata, or report the gate-pass
+  headline per stratum, so that the headline can move.
