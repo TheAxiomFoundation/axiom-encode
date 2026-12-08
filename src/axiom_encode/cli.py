@@ -117,6 +117,7 @@ from axiom_encode.yaml_serialization import (
 )
 
 from . import applied_manifest_v6 as _manifest_v6
+from . import corpus_attestation_carry as _attestation_carry
 from . import reviewed_replacement_receipt as _replacement_receipt
 from . import validation_waiver_partition as _waiver_partition
 from . import validation_waivers as _validation_waivers
@@ -9782,9 +9783,12 @@ def cmd_guard_generated(args):
                 context_root, label="guidance context root"
             ),
         )
+    attestation_carry_report: dict[str, object] = {}
     issues = guard_generated_change_issues(
         repo_path,
         corpus_path=Path(args.corpus_path),
+        attestation_carry_report=attestation_carry_report,
+        allow_attestation_carry=True,
         base_ref=args.base_ref,
         head_ref=args.head_ref,
         roots=roots,
@@ -9832,6 +9836,10 @@ def cmd_guard_generated(args):
         payload["producer_review_guidance"] = guidance_records[0]
     if candidate_status is not None and args.json:
         payload["candidate_status"] = candidate_status
+    if attestation_carry_report:
+        payload["attestation_carry"] = attestation_carry_report
+    if attestation_carry_report and not args.json:
+        print(_attestation_carry.guard_carry_report_text(attestation_carry_report))
     if args.json:
         print(json.dumps(payload, indent=2))
     elif issues:
@@ -27758,6 +27766,286 @@ def guard_generated_change_issues(
     expected_encoder_checkout: Path | None = None,
     producer_guidance_request: ProducerGuidanceVerificationRequest | None = None,
     producer_guidance_records: list[dict[str, object]] | None = None,
+    attestation_carry_report: dict[str, object] | None = None,
+    allow_attestation_carry: bool = False,
+) -> list[str]:
+    """Return issues for changes not bound to the signed local release.
+
+    The corpus attestation carry (``corpus_attestation_carry.py``) is off
+    unless the protected base declares it; then a manifest attested to the
+    base pin that carries to the new pin is reported in
+    ``attestation_carry_report`` instead of failing its release identity.
+    """
+
+    kwargs = {
+        "corpus_path": corpus_path,
+        "base_ref": base_ref,
+        "head_ref": head_ref,
+        "roots": roots,
+        "changed_files": changed_files,
+        "all_files": all_files,
+        "retrospective": retrospective,
+        "expected_encoder_checkout": expected_encoder_checkout,
+        "producer_guidance_request": producer_guidance_request,
+        "producer_guidance_records": producer_guidance_records,
+    }
+    carry, report = None, None
+    if (
+        allow_attestation_carry
+        and base_ref is not None
+        and not retrospective
+        and producer_guidance_request is None
+    ):
+        try:
+            carry, report = _open_guard_attestation_carry(
+                repo_path,
+                corpus_path=corpus_path,
+                base_ref=base_ref,
+                head_ref=head_ref,
+            )
+        except Exception:  # the preliminary carry read never changes the guard
+            carry, report = None, None
+    if report is not None and attestation_carry_report is not None:
+        attestation_carry_report.update(report)
+    if carry is None:
+        return _guard_generated_change_issues(repo_path, **kwargs)
+    with _attestation_carry.active_guard_carry(carry):
+        issues = _guard_generated_change_issues(repo_path, **kwargs)
+    _attestation_carry.settle_guard_carry_report(carry.report, issues, carry.applied)
+    if attestation_carry_report is not None:
+        attestation_carry_report.update(carry.report)
+    return issues
+
+
+# Git configuration for every Git read of the carry: no fsmonitor, no stat
+# shortcuts, no ignored submodules, no attribute or hook files. The
+# environment drops ambient GIT_* routing and global and system config.
+_CARRY_GIT_CONFIG = (
+    *_GUARD_CANDIDATE_WORKTREE_GIT_CONFIG,
+    "-c",
+    "diff.ignoreSubmodules=none",
+    "-c",
+    "status.showUntrackedFiles=all",
+    "-c",
+    f"core.attributesFile={os.devnull}",
+    "-c",
+    f"core.hooksPath={os.devnull}",
+)
+_CARRY_REGULAR_MODES = frozenset({"100644", "100755"})
+
+
+def _carry_git(repo_path: Path, *arguments: str) -> bytes:
+    # core.worktree on the command line beats any repository or included
+    # config, so worktree queries inspect the checkout the guard reads.
+    with _rulespec_migration_clean_ambient_git():
+        return _rulespec_migration_git_bytes(
+            repo_path,
+            *_CARRY_GIT_CONFIG,
+            "-c",
+            f"core.worktree={Path(repo_path).resolve()}",
+            *arguments,
+        )
+
+
+_CARRY_MAX_BLOB_BYTES = 16 * 1024 * 1024
+
+
+def _carry_protected_blob(
+    repo_path: Path,
+    commit: str,
+    path: str,
+    *,
+    max_bytes: int = _CARRY_MAX_BLOB_BYTES,
+) -> bytes | None:
+    """Bytes of one regular file at a commit, from the tree object; None if absent.
+
+    The size comes from the tree listing and is checked before the blob is read.
+    """
+
+    listing = _carry_git(
+        repo_path, "ls-tree", "-z", "-l", "--full-tree", commit, "--", path
+    )
+    entries = [entry for entry in listing.split(b"\0") if entry]
+    if not entries:
+        return None
+    if len(entries) != 1:
+        raise ValueError(f"ambiguous protected file {path}")
+    metadata, name = entries[0].split(b"\t", 1)
+    mode, kind, oid, size = metadata.decode("ascii").split()
+    if not size.isdigit() or int(size) > max_bytes:
+        raise ValueError(f"protected file {path} is larger than {max_bytes} bytes")
+    if (
+        name.decode("utf-8") != path
+        or kind != "blob"
+        or mode not in _CARRY_REGULAR_MODES
+    ):
+        raise ValueError(f"protected file {path} is not a regular blob")
+    return _carry_git(repo_path, "cat-file", "blob", oid)
+
+
+def _carry_change_paths(repo_path: Path, base: str, head: str) -> list[str]:
+    """Paths changed from base to head, compared as tree objects.
+
+    Independent of Git configuration and attributes: submodules are never
+    ignored, renames are not folded, and the working tree must equal head
+    (tracked and untracked). A gitlink, a symlink, a mode or type change, or
+    a dirty working tree raises.
+    """
+
+    raw = _carry_git(
+        repo_path,
+        "diff-tree",
+        "-r",
+        "-z",
+        "--raw",
+        "--no-renames",
+        "--no-ext-diff",
+        "--ignore-submodules=none",
+        base,
+        head,
+    )
+    fields = raw.split(b"\0")
+    paths: list[str] = []
+    index = 0
+    while index < len(fields) and fields[index]:
+        metadata = fields[index].decode("ascii")
+        path = fields[index + 1].decode("utf-8")
+        index += 2
+        old_mode, new_mode, _old, _new, status = metadata.lstrip(":").split(" ")
+        modes = {old_mode, new_mode} - {"000000"}
+        if status not in {"A", "M", "D"} or not modes <= _CARRY_REGULAR_MODES:
+            raise ValueError(
+                f"unsupported change {status} {old_mode}->{new_mode} {path}"
+            )
+        if old_mode != "000000" and new_mode != "000000" and old_mode != new_mode:
+            raise ValueError(f"mode change {old_mode}->{new_mode} {path}")
+        paths.append(path)
+    status = _carry_git(
+        repo_path,
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--ignore-submodules=none",
+        "--untracked-files=all",
+    )
+    if status.strip(b"\0"):
+        raise ValueError("the working tree differs from the head commit")
+    # Index flags hide changed tracked files from status: skip-worktree
+    # ("S"), assume-unchanged (lowercase tag), and sparse checkout.
+    for entry in _carry_git(repo_path, "ls-files", "-v", "-z").split(b"\0"):
+        if entry and (entry[:1] == b"S" or entry[:1].islower()):
+            raise ValueError(
+                "index flag hides a file: "
+                + entry[2:].decode("utf-8", errors="replace")
+            )
+    sparse = _carry_git(
+        repo_path, "config", "--bool", "--default", "false", "core.sparseCheckout"
+    )
+    if sparse.strip() != b"false":
+        raise ValueError("sparse checkout is active")
+    # Ignored files too: no exclude file or .gitignore can hide a file the
+    # guard reads. Only RuleSpec-shaped files and .axiom are relevant.
+    others = _carry_git(repo_path, "ls-files", "--others", "-z", "--", ".")
+    for entry in others.split(b"\0"):
+        name = entry.decode("utf-8", errors="replace")
+        if name and (
+            name.startswith(".axiom/") or name.endswith((".yaml", ".yml", ".json"))
+        ):
+            raise ValueError(f"untracked or ignored file {name}")
+    return sorted(paths)
+
+
+def _open_guard_attestation_carry(
+    repo_path: Path, *, corpus_path: Path, base_ref: str, head_ref: str
+) -> tuple[_attestation_carry.GuardCarry | None, dict[str, object] | None]:
+    """Open the carry when the protected base turns it on; (None, None) when off.
+
+    The refs are validated first, exactly as the guard validates them; any
+    failure before the switch is known to be on means off, so the guard then
+    runs and reports exactly as without the carry.
+    """
+
+    try:
+        repo_path = Path(repo_path).resolve()
+        frozen_base, frozen_head = _resolve_guard_git_refs(
+            repo_path, base_ref=base_ref, head_ref=head_ref
+        )
+        if frozen_base is None:
+            return None, None
+        raw = _carry_protected_blob(
+            repo_path,
+            frozen_base,
+            _attestation_carry.GUARD_SWITCH_PATH,
+            max_bytes=_attestation_carry.MAX_SWITCH_BYTES,
+        )
+    except Exception:
+        return None, None
+    state = _attestation_carry.guard_carry_switch_state(raw)
+    if state == "off":
+        return None, None
+
+    def inactive(reason: str) -> tuple[None, dict[str, object]]:
+        return None, {
+            "switch": _attestation_carry.GUARD_SWITCH_ON,
+            "active": False,
+            "reason": reason,
+        }
+
+    try:
+        top = _carry_git(repo_path, "rev-parse", "--show-toplevel").strip()
+        if Path(top.decode("utf-8")).resolve() != repo_path:
+            return inactive("the checkout is not the top of its Git work tree")
+        head_commit = (
+            _carry_git(repo_path, "rev-parse", "--verify", "HEAD^{commit}")
+            .strip()
+            .decode("ascii")
+        )
+        if frozen_head != head_commit:
+            return inactive("the head ref is not the checked-out HEAD")
+        changed = _carry_change_paths(repo_path, frozen_base, head_commit)
+        for relative in (
+            ".axiom/toolchain.toml",
+            _attestation_carry.GUARD_SWITCH_PATH,
+        ):
+            on_disk = repo_path / relative
+            blob = _carry_protected_blob(repo_path, head_commit, relative)
+            if (blob is None) != (not on_disk.exists()) or (
+                blob is not None
+                and (on_disk.is_symlink() or on_disk.read_bytes() != blob)
+            ):
+                return inactive(f"{relative} differs from the head commit")
+        local_corpus_release = load_rulespec_local_corpus_release(
+            repo_path, Path(corpus_path)
+        )
+        carry, report = _attestation_carry.open_guard_carry(
+            repo_path,
+            base_ref=frozen_base,
+            local_corpus_release=local_corpus_release,
+            changed=changed,
+            git_show=_carry_protected_blob,
+        )
+        if carry is not None:
+            carry.head_blob = lambda path: _carry_protected_blob(
+                repo_path, head_commit, path
+            )
+        return carry, report
+    except Exception as exc:
+        return inactive(f"cannot inspect the change: {type(exc).__name__}: {exc}")
+
+
+def _guard_generated_change_issues(
+    repo_path: Path,
+    *,
+    corpus_path: Path,
+    base_ref: str | None = None,
+    head_ref: str = "HEAD",
+    roots: tuple[str, ...] = tuple(sorted(RULESPEC_ATOMIC_MODULE_ROOTS)),
+    changed_files: list[str] | None = None,
+    all_files: bool = False,
+    retrospective: bool = False,
+    expected_encoder_checkout: Path | None = None,
+    producer_guidance_request: ProducerGuidanceVerificationRequest | None = None,
+    producer_guidance_records: list[dict[str, object]] | None = None,
 ) -> list[str]:
     """Return issues for changes not bound to the signed local release.
 
@@ -36083,7 +36371,14 @@ def _load_verified_applied_encoding_manifest_payload(
         )
     )
     source_attestation = payload.get("source_attestation")
-    if isinstance(source_attestation, dict):
+    if isinstance(
+        source_attestation, dict
+    ) and not _attestation_carry.guard_carry_accepts(
+        source_attestation,
+        payload,
+        manifest_label=manifest_label,
+        manifest_sha256=manifest_sha256,
+    ):
         toolchain = load_rulespec_toolchain(repo_path)
         if source_attestation.get("corpus_release") != toolchain.corpus_release:
             issues.append(
