@@ -35,16 +35,16 @@ corpus root. Only single-file artifact classes are placed: axiom-corpus
 fetches a scope's ``sources/`` directory all or nothing.
 
 A source that fails in a way that may pass on a second request (an R2 HTTP
-408, 429 or most 5xx statuses, a request that failed, a response body that
-broke off or ended before the Content-Length that framed it) raises
+408, 429 or most 5xx statuses, a request that failed, a body framed by the
+release's own Content-Length that broke off or ended before it) raises
 :class:`TransientSourceError`. When no source places an artifact,
 :class:`RetryPolicy` asks those sources, and only those, again, a bounded
 number of times with backoff, within one time budget per run. A source that
 supplied bytes that do not verify (wrong sha256, more bytes than the release
 lists, or fewer from a local cache, from git, or from an R2 response that
-declared no length or used chunked framing), answered absent, or failed any
-other way is never asked again for that artifact, so a retry can only ever
-place bytes that hash to the release.
+declared no length or used chunked framing), whose R2 body with such framing
+broke off, answered absent, or failed any other way is never asked again for
+that artifact, so a retry can only ever place bytes that hash to the release.
 """
 
 from __future__ import annotations
@@ -145,9 +145,11 @@ class TransientSourceError(SourceError):
     """A failure that may not recur: asking the same source again may succeed.
 
     Never raise it for bytes that arrived in full and do not match the
-    release; those are final. A response that ends before the Content-Length
-    that framed it is transient: the connection dropped, and every byte of the
-    next answer is verified again.
+    release; those are final. A body framed by the release's own
+    Content-Length that breaks off or ends before it is transient: the
+    connection dropped, http.client never reads past that length, so nothing
+    beyond it went unseen, and every byte of the next answer is verified
+    again.
     """
 
 
@@ -1170,13 +1172,19 @@ def _iter_handle(handle: BinaryIO) -> Iterator[bytes]:
 
 
 def _iter_network_body(handle: BinaryIO, declared: int | None) -> Iterator[bytes]:
-    """Stream a response body; a broken read is transient, and so is a body
-    that ends before the length the response ``declared``.
+    """Stream a response body. When it is framed by the release's own length
+    (``declared``), a broken read, and a body that ends before that length,
+    are transient.
 
-    http.client's sized reads return short, without raising, when the peer
-    closes early. With no declared length, a short body is left to the
-    placement, which refuses it as bytes that do not match the release, as it
-    does a body longer than the release lists.
+    http.client never reads past a declared length, and its sized reads
+    return short, without raising, when the peer closes early, so a failure
+    there lost at most part of a body of the right size. With any other
+    framing, a read can fail while http.client holds bytes the placement never
+    sees, more than the release lists among them (a whole oversized chunk, or
+    a close-delimited buffer), so a broken read is final for this source. A
+    short body with no declared length is left to the placement, which
+    refuses it as bytes that do not match the release, as it does a body
+    longer than the release lists.
     """
 
     received = 0
@@ -1185,7 +1193,8 @@ def _iter_network_body(handle: BinaryIO, declared: int | None) -> Iterator[bytes
             try:
                 chunk = handle.read(_CHUNK_BYTES)
             except (OSError, http.client.HTTPException) as exc:
-                raise TransientSourceError(f"read failed: {exc!r}") from exc
+                error = SourceError if declared is None else TransientSourceError
+                raise error(f"read failed: {exc!r}") from exc
             if not chunk:
                 break
             received += len(chunk)
@@ -1862,12 +1871,12 @@ class R2ObjectSource:
 
     One :meth:`open` tries a request ``attempts`` times on HTTP 408, 429 and
     5xx (less 501, 505, 510 and 511) and on failed requests, then raises
-    :class:`TransientSourceError`, as it does for a body that breaks off or
-    ends before its Content-Length. Any other HTTP error, and a
-    Content-Length other than the release's byte count, is final; a body
-    longer than the release lists, or short with no Content-Length or with
-    chunked framing (which http.client checks itself), streams on for the
-    placement to refuse.
+    :class:`TransientSourceError`, as it does for a body framed by the
+    release's Content-Length that breaks off or ends before it. Any other HTTP
+    error, a Content-Length other than the release's byte count, and a body
+    with no Content-Length or with chunked framing that breaks off, is final;
+    a body longer than the release lists, or short with no Content-Length or
+    with chunked framing, streams on for the placement to refuse.
     """
 
     label = "r2"
@@ -1940,11 +1949,12 @@ class R2ObjectSource:
                     f"{artifact.byte_count}"
                 )
             # A declared length equals the release's byte count by now. A
-            # chunked body is framed by its chunks, not by Content-Length, and
-            # http.client raises IncompleteRead itself when they break off
-            # (all but a cut that leaves a chunk-size line reading 0, which it
-            # takes for the last chunk), so a chunked body that ends short is
-            # refused as wrong bytes.
+            # chunked body is framed by its chunks, not by Content-Length:
+            # http.client may hold a whole chunk, of any size, when the next
+            # one breaks off, and it takes a cut that leaves a chunk-size line
+            # reading 0 for the last chunk. So a chunked body counts as
+            # undeclared: breaking off is final, and ending short is refused
+            # as wrong bytes.
             chunked = getattr(response, "chunked", False) is True
             declared = (
                 artifact.byte_count if length is not None and not chunked else None

@@ -1632,6 +1632,26 @@ class _ChunkedResponse(_Response):
     chunked = True
 
 
+class _Socket:
+    def __init__(self, raw: bytes):
+        self._file = io.BytesIO(raw)
+
+    def makefile(self, mode, *args, **kwargs):
+        return self._file
+
+
+def _http_response(head: bytes, body: bytes):
+    """A real http.client response to ``head`` and ``body``, read from memory."""
+
+    import http.client
+
+    answer = http.client.HTTPResponse(
+        _Socket(b"HTTP/1.1 200 OK\r\n" + head + b"\r\n" + body)
+    )
+    answer.begin()
+    return answer
+
+
 def _http_error(code: int) -> urllib.error.HTTPError:
     return urllib.error.HTTPError(
         "https://r2.test/x", code, "error", Message(), io.BytesIO()
@@ -3565,8 +3585,8 @@ def test_r2_failures_are_transient_only_where_asking_again_can_help():
             art
         )
 
-    # A body that ends short, or whose read breaks, is transient, and the
-    # response is closed either way.
+    # A body framed by the release's Content-Length that ends short, or whose
+    # read breaks, is transient, and the response is closed either way.
     short = _Response(data[:4], str(len(data)))
     with pytest.raises(cm.TransientSourceError, match="ended after 4 of 11 bytes"):
         b"".join(_r2(lambda r, timeout: short).open(art))
@@ -3582,6 +3602,15 @@ def test_r2_failures_are_transient_only_where_asking_again_can_help():
     with pytest.raises(cm.TransientSourceError, match="read failed: IncompleteRead"):
         b"".join(_r2(lambda r, timeout: broken).open(art))
     assert broken.closed
+    # With no Content-Length, or with chunked framing, the client may have
+    # held bytes the placement never saw, so a broken read is final.
+    for undeclared in (Broken(data), type("C", (Broken,), {"chunked": True})(data)):
+        with pytest.raises(
+            cm.SourceError, match="read failed: IncompleteRead"
+        ) as raised:
+            b"".join(_r2(lambda r, timeout, u=undeclared: u).open(art))
+        assert not isinstance(raised.value, cm.TransientSourceError)
+        assert undeclared.closed
     # With no Content-Length, or with chunked framing, a short body streams as
     # it is, for the placement to refuse as wrong bytes, and is closed too.
     for bare in (_Response(data[:4]), _ChunkedResponse(data[:4], str(len(data)))):
@@ -3596,47 +3625,74 @@ def test_r2_failures_are_transient_only_where_asking_again_can_help():
 
 def test_r2_reads_a_real_http_client_responses_framing():
     """The length and chunked checks read what http.client really sets."""
-    import http.client
 
     data = b"0123456789\n"
     art = _artifact(PROVISIONS, data)
-
-    class Socket:
-        def __init__(self, raw: bytes):
-            self._file = io.BytesIO(raw)
-
-        def makefile(self, mode, *args, **kwargs):
-            return self._file
-
-    def response(head: bytes, body: bytes) -> http.client.HTTPResponse:
-        answer = http.client.HTTPResponse(
-            Socket(b"HTTP/1.1 200 OK\r\n" + head + b"\r\n" + body)
-        )
-        answer.begin()
-        return answer
 
     def fetch(answer):
         return b"".join(_r2(lambda r, timeout: answer).open(art))
 
     # A Content-Length body that ends short: the connection dropped.
-    short = response(b"Content-Length: 11\r\n", data[:4])
+    short = _http_response(b"Content-Length: 11\r\n", data[:4])
     with pytest.raises(cm.TransientSourceError, match="ended after 4 of 11 bytes"):
         fetch(short)
     assert short.isclosed()
     # A chunked body that ends cleanly after 4 bytes sent all it had, whatever
     # Content-Length it also carries: the placement refuses it as wrong bytes.
-    whole = response(
+    whole = _http_response(
         b"Content-Length: 11\r\nTransfer-Encoding: chunked\r\n",
         b"4\r\n" + data[:4] + b"\r\n0\r\n\r\n",
     )
     assert whole.chunked is True
     assert fetch(whole) == data[:4]
-    # A chunked body that breaks off makes http.client raise: transient.
-    broken = response(b"Transfer-Encoding: chunked\r\n", b"4\r\n0123\r\n8\r\n45")
-    with pytest.raises(cm.TransientSourceError, match="read failed: IncompleteRead"):
+    # A chunked body that breaks off makes http.client raise. It is final:
+    # http.client may hold a whole chunk the placement never sees.
+    broken = _http_response(b"Transfer-Encoding: chunked\r\n", b"4\r\n0123\r\n8\r\n45")
+    with pytest.raises(cm.SourceError, match="read failed: IncompleteRead") as raised:
         fetch(broken)
+    assert not isinstance(raised.value, cm.TransientSourceError)
     # http.client leaves a broken chunked response open; the source closes it.
     assert broken.isclosed()
+    # One whole chunk of 12 bytes for an 11-byte artifact, then the connection
+    # drops: http.client keeps all 12 in its IncompleteRead, unseen.
+    oversized = _http_response(
+        b"Transfer-Encoding: chunked\r\n", b"c\r\n" + data + b"!\r\n"
+    )
+    with pytest.raises(
+        cm.SourceError, match=r"IncompleteRead\(12 bytes read\)"
+    ) as raised:
+        fetch(oversized)
+    assert not isinstance(raised.value, cm.TransientSourceError)
+
+
+def test_an_r2_body_that_may_hide_extra_bytes_is_not_asked_again(tmp_path):
+    """A chunked body that broke off after more bytes than the release lists
+    never gets a second chance from the same source, even if the next answer
+    would be right."""
+
+    data = b"0123456789\n"
+    art = _artifact(PROVISIONS, data)
+    _write_locks(tmp_path, {PROVISIONS: data})
+    answers = [
+        _http_response(b"Transfer-Encoding: chunked\r\n", b"c\r\n" + data + b"!\r\n"),
+        _http_response(b"Content-Length: 11\r\n", data),
+    ]
+    opens = []
+
+    def opener(request, timeout):
+        opens.append(1)
+        return answers[len(opens) - 1]
+
+    retry, waits = _policy()
+    report = cm.materialize_release_artifacts(
+        tmp_path, [art], sources=_factory(_r2(opener)), retry=retry
+    )
+
+    assert report.materialized == {}
+    assert report.failed[PROVISIONS] == "r2: read failed: IncompleteRead(12 bytes read)"
+    assert (len(opens), waits, report.retried) == (1, [], {})
+    assert not (tmp_path / PROVISIONS).exists()
+    assert _leftovers(tmp_path) == []
 
 
 def test_r2_reasons_are_the_ones_the_shared_workflow_retries(tmp_path):
@@ -3669,6 +3725,17 @@ def test_r2_reasons_are_the_ones_the_shared_workflow_retries(tmp_path):
     ):
         assert WRONG_BYTES_REASON.search(reason), reason
         assert not TRANSIENT_REASON.search(reason), reason
+    # A broken read with no declared length is final here, and it still reads
+    # "read failed:", so the workflow reruns the fetch as it did before this
+    # source retried anything itself; the rerun verifies every byte again.
+    broken = place(
+        lambda r, timeout: _http_response(
+            b"Transfer-Encoding: chunked\r\n", b"c\r\n" + data + b"!\r\n"
+        )
+    )
+    assert "(asked" not in broken
+    assert TRANSIENT_REASON.search(broken), broken
+    assert not WRONG_BYTES_REASON.search(broken), broken
 
 
 def test_an_r2_read_that_breaks_mid_stream_is_placed_on_a_retry(tmp_path):
