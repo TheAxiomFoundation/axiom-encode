@@ -19,6 +19,7 @@ resolution path.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import os
 import re
@@ -702,98 +703,150 @@ def iter_pinned_modules(rulespec_root: Path) -> Iterator[PinnedModule]:
         root,
         layout=layout,
     ):
-        canonical_path = _is_canonical_rulespec_module_path(
-            root,
-            path,
-            layout=layout,
-        )
-        if path.suffix == ".yml" and canonical_path:
-            raise RuleSpecScanError(
-                path,
-                "RuleSpec files must use the canonical .yaml extension; .yml is removed",
-            )
-        root_node = _compose_bounded_yaml(source, path)
-        if not isinstance(root_node, yaml.MappingNode):
-            continue
-        if any(key_node.tag == _YAML_MERGE_TAG for key_node, _ in root_node.value):
-            raise RuleSpecScanError(
-                path,
-                "a top-level YAML merge key could hide a RuleSpec module",
-            )
-        if not any(
-            isinstance(key_node, yaml.ScalarNode) and key_node.value == "module"
-            for key_node, _ in root_node.value
-        ):
-            # A RuleSpec checkout can contain valid YAML metadata such as bulk
-            # worklists. Inspect the syntax, but reserve module validation for
-            # documents that actually declare a top-level ``module`` key.
-            continue
-        if path.suffix != RULESPEC_FILE_SUFFIX:
-            raise RuleSpecScanError(
-                path,
-                "RuleSpec files must use the canonical .yaml extension; .yml is removed",
-            )
-        if not canonical_path:
-            raise RuleSpecScanError(
-                path,
-                "RuleSpec module is outside the canonical "
-                "rulespec-<country>/<jurisdiction>/<content-root> layout",
-            )
-        _validate_yaml_node_graph(root_node, path, reject_merges=True)
+        scanned = _scan_rulespec_module_source(root, path, source, layout=layout)
+        if scanned is not None:
+            yield scanned.pinned
+
+
+class ScannedModule(NamedTuple):
+    """One scanned RuleSpec module and its parsed YAML payload."""
+
+    pinned: PinnedModule
+    payload: dict
+
+
+class ModuleScanResult(NamedTuple):
+    """A per-file scan outcome: a module, or the reason one file was refused."""
+
+    module_path: Path
+    scanned: ScannedModule | None
+    error: RuleSpecScanError | None
+
+
+def iter_scanned_modules_keep_going(
+    rulespec_root: Path,
+) -> Iterator[ModuleScanResult]:
+    """Yield every module like :func:`iter_pinned_modules`, but per file.
+
+    A refused candidate file is yielded with its :class:`RuleSpecScanError`
+    instead of ending the scan, so one oversized or retired-field file cannot
+    hide every other module from a report. Traversal-level refusals (a
+    noncanonical root, a symlinked YAML, a tree that changes while it is read)
+    still raise, because they make the whole scan untrustworthy.
+    """
+    root = Path(rulespec_root)
+    layout = _rulespec_scan_root_layout(root)
+    for path, source in _iter_rulespec_yaml_sources(
+        root,
+        layout=layout,
+    ):
         try:
-            payload = yaml.load(source, Loader=_UniqueKeySafeLoader)
-        except (yaml.YAMLError, RecursionError) as exc:
-            raise RuleSpecScanError(
-                path,
-                f"could not parse candidate RuleSpec YAML: {exc}",
-            ) from exc
-        if not isinstance(payload, dict):
-            raise RuleSpecScanError(path, "candidate RuleSpec root must be a mapping")
-        plural_locations = _plural_corpus_citation_path_locations(payload)
-        if plural_locations:
-            raise RuleSpecScanError(
-                path,
-                "retired corpus_citation_paths field is not supported: "
-                + ", ".join(plural_locations[:5]),
-            )
-        module = payload.get("module")
-        if not isinstance(module, dict):
-            raise RuleSpecScanError(
-                path,
-                "candidate RuleSpec module must be a mapping",
-            )
-        if "source_verification" not in module:
-            yield PinnedModule(path, None, "<missing>")
+            scanned = _scan_rulespec_module_source(root, path, source, layout=layout)
+        except RuleSpecScanError as exc:
+            yield ModuleScanResult(path, None, exc)
             continue
-        verification = module["source_verification"]
-        if not isinstance(verification, dict):
-            raise RuleSpecScanError(
-                path,
-                "module.source_verification must be a mapping",
-            )
-        if "source_sha256" not in verification:
-            citation_path = _validated_persisted_citation_path(
-                path,
-                verification.get("corpus_citation_path"),
-            )
-            yield PinnedModule(path, citation_path, "<missing>")
-            continue
-        raw_sha = verification["source_sha256"]
-        if isinstance(raw_sha, str):
-            pinned_sha = raw_sha
-        elif raw_sha is None:
-            pinned_sha = "<null>"
-        else:
-            # Keep ``PinnedModule``'s existing three-field tuple API while
-            # preserving the fact that this YAML value was not a string.
-            # The wrapper is intentionally outside the valid digest alphabet,
-            # so ``check_staleness`` can fail closed without source resolution.
-            pinned_sha = f"<non-string {type(raw_sha).__name__}: {raw_sha!r}>"
+        if scanned is not None:
+            yield ModuleScanResult(path, scanned, None)
+
+
+def _scan_rulespec_module_source(
+    root: Path,
+    path: Path,
+    source: str,
+    *,
+    layout: str,
+) -> ScannedModule | None:
+    """Inspect one candidate YAML file; ``None`` when it declares no module."""
+    canonical_path = _is_canonical_rulespec_module_path(
+        root,
+        path,
+        layout=layout,
+    )
+    if path.suffix == ".yml" and canonical_path:
+        raise RuleSpecScanError(
+            path,
+            "RuleSpec files must use the canonical .yaml extension; .yml is removed",
+        )
+    root_node = _compose_bounded_yaml(source, path)
+    if not isinstance(root_node, yaml.MappingNode):
+        return None
+    if any(key_node.tag == _YAML_MERGE_TAG for key_node, _ in root_node.value):
+        raise RuleSpecScanError(
+            path,
+            "a top-level YAML merge key could hide a RuleSpec module",
+        )
+    if not any(
+        isinstance(key_node, yaml.ScalarNode) and key_node.value == "module"
+        for key_node, _ in root_node.value
+    ):
+        # A RuleSpec checkout can contain valid YAML metadata such as bulk
+        # worklists. Inspect the syntax, but reserve module validation for
+        # documents that actually declare a top-level ``module`` key.
+        return None
+    if path.suffix != RULESPEC_FILE_SUFFIX:
+        raise RuleSpecScanError(
+            path,
+            "RuleSpec files must use the canonical .yaml extension; .yml is removed",
+        )
+    if not canonical_path:
+        raise RuleSpecScanError(
+            path,
+            "RuleSpec module is outside the canonical "
+            "rulespec-<country>/<jurisdiction>/<content-root> layout",
+        )
+    _validate_yaml_node_graph(root_node, path, reject_merges=True)
+    try:
+        payload = yaml.load(source, Loader=_UniqueKeySafeLoader)
+    except (yaml.YAMLError, RecursionError) as exc:
+        raise RuleSpecScanError(
+            path,
+            f"could not parse candidate RuleSpec YAML: {exc}",
+        ) from exc
+    if not isinstance(payload, dict):
+        raise RuleSpecScanError(path, "candidate RuleSpec root must be a mapping")
+    plural_locations = _plural_corpus_citation_path_locations(payload)
+    if plural_locations:
+        raise RuleSpecScanError(
+            path,
+            "retired corpus_citation_paths field is not supported: "
+            + ", ".join(plural_locations[:5]),
+        )
+    module = payload.get("module")
+    if not isinstance(module, dict):
+        raise RuleSpecScanError(
+            path,
+            "candidate RuleSpec module must be a mapping",
+        )
+    if "source_verification" not in module:
+        return ScannedModule(PinnedModule(path, None, "<missing>"), payload)
+    verification = module["source_verification"]
+    if not isinstance(verification, dict):
+        raise RuleSpecScanError(
+            path,
+            "module.source_verification must be a mapping",
+        )
+    if "source_sha256" not in verification:
         citation_path = _validated_persisted_citation_path(
             path,
             verification.get("corpus_citation_path"),
         )
-        yield PinnedModule(path, citation_path, pinned_sha)
+        return ScannedModule(PinnedModule(path, citation_path, "<missing>"), payload)
+    raw_sha = verification["source_sha256"]
+    if isinstance(raw_sha, str):
+        pinned_sha = raw_sha
+    elif raw_sha is None:
+        pinned_sha = "<null>"
+    else:
+        # Keep ``PinnedModule``'s existing three-field tuple API while
+        # preserving the fact that this YAML value was not a string.
+        # The wrapper is intentionally outside the valid digest alphabet,
+        # so ``check_staleness`` can fail closed without source resolution.
+        pinned_sha = f"<non-string {type(raw_sha).__name__}: {raw_sha!r}>"
+    citation_path = _validated_persisted_citation_path(
+        path,
+        verification.get("corpus_citation_path"),
+    )
+    return ScannedModule(PinnedModule(path, citation_path, pinned_sha), payload)
 
 
 def _validated_persisted_citation_path(
@@ -893,6 +946,313 @@ def check_staleness(
     )
 
 
+EXCERPT_FOUND = "found"
+EXCERPT_NOT_FOUND = "not_found"
+EXCERPT_UNRESOLVED = "unresolved"
+EXCERPT_STATUSES = (EXCERPT_FOUND, EXCERPT_NOT_FOUND, EXCERPT_UNRESOLVED)
+_NEAREST_TEXT_MAX_WORDS = 40
+_NEAREST_SENTENCE_SPLIT = re.compile(r"(?<=[.;:])\s+|\n+|\s*\u25cf\s*")
+
+
+class ExcerptCheck(NamedTuple):
+    """One proof-atom excerpt of an unpinned module, checked against a release.
+
+    ``status`` is ``found`` when the validator's own excerpt test accepts the
+    excerpt in the resolved text, ``not_found`` when it does not (the source
+    text changed, or the excerpt never matched), and ``unresolved`` when the
+    citation path no longer resolves in the release. ``nearest_text`` is the
+    closest sentence of the current text for a ``not_found`` excerpt, so a
+    changed number reads as old excerpt beside new text.
+    """
+
+    module_path: Path
+    rule: str | None
+    atom_path: str | None
+    citation_path: str
+    field: str
+    excerpt: str
+    status: str
+    nearest_text: str | None = None
+    resolution_error: str | None = None
+
+
+def module_excerpt_atoms(
+    payload: dict,
+) -> list[tuple[str | None, str | None, str, str, str]]:
+    """``(rule, atom_path, citation_path, field, excerpt)`` per proof excerpt.
+
+    Reads exactly the rule proof atoms and evidence fields that proof
+    validation authenticates; an atom without a citation path has nothing to
+    check against a release and is skipped.
+    """
+    from axiom_encode.harness.proof_validator import (
+        proof_source_evidence_texts,
+        rule_proof_atoms,
+    )
+
+    atoms: list[tuple[str | None, str | None, str, str, str]] = []
+    rules = payload.get("rules")
+    for rule in rules if isinstance(rules, list) else ():
+        if not isinstance(rule, dict):
+            continue
+        name = rule.get("name")
+        for atom in rule_proof_atoms(rule):
+            source = atom.get("source")
+            if not isinstance(source, dict):
+                continue
+            citation_path = str(source.get("corpus_citation_path") or "").strip()
+            if not citation_path:
+                continue
+            atom_path = atom.get("path")
+            for field, excerpt in proof_source_evidence_texts(source):
+                atoms.append(
+                    (
+                        name if isinstance(name, str) else None,
+                        atom_path if isinstance(atom_path, str) else None,
+                        citation_path,
+                        field,
+                        excerpt,
+                    )
+                )
+    return atoms
+
+
+def nearest_source_text(excerpt: str, source_text: str) -> str | None:
+    """The sentence of ``source_text`` closest to ``excerpt`` (bounded length).
+
+    Deterministic: ties keep the first sentence in source order. Long
+    sentences are compared through windows of the excerpt's length so that a
+    one-number change in a long paragraph still ranks first.
+    """
+    import difflib
+
+    from axiom_encode.corpus_resolver import split_proof_evidence_text
+
+    target = " ".join(excerpt.split()).casefold()
+    if not target:
+        return None
+    width = len(target.split()) + 2
+    best: str | None = None
+    best_score = 0.0
+    for segment in split_proof_evidence_text(source_text):
+        for sentence in _NEAREST_SENTENCE_SPLIT.split(segment):
+            words = sentence.split()
+            if not words:
+                continue
+            if len(words) > width + 2:
+                candidates = [
+                    " ".join(words[start : start + width])
+                    for start in range(len(words) - width + 1)
+                ]
+            else:
+                candidates = [" ".join(words)]
+            for candidate in candidates:
+                score = difflib.SequenceMatcher(
+                    None, target, candidate.casefold(), autojunk=False
+                ).ratio()
+                if score > best_score:
+                    best, best_score = candidate, score
+    if best is None:
+        return None
+    return " ".join(best.split()[:_NEAREST_TEXT_MAX_WORDS])
+
+
+def check_excerpt_drift(
+    scanned_modules: Iterable[ScannedModule],
+    release: LocalCorpusRelease,
+) -> list[ExcerptCheck]:
+    """Check each unpinned module's proof excerpts against ``release``.
+
+    Only modules without a ``source_sha256`` key are checked here; pinned
+    modules are judged by their hash. The resolver and the excerpt test are
+    the ones proof validation uses (``proof_evidence_text`` and
+    ``source_contains_proof_evidence``), so ``not_found`` means the module
+    would fail ``proof:source-evidence/not-found`` against this release.
+    Every excerpt is returned, including ``found`` ones, so callers can
+    report denominators.
+    """
+    from axiom_encode.harness.proof_validator import (
+        source_contains_proof_evidence,
+    )
+
+    release = release.with_fresh_reads()
+    texts: dict[str, tuple[str | None, str | None]] = {}
+    checks: list[ExcerptCheck] = []
+    for scanned in scanned_modules:
+        if scanned.pinned.pinned_sha != "<missing>":
+            continue
+        for rule, atom_path, citation_path, field, excerpt in module_excerpt_atoms(
+            scanned.payload
+        ):
+            if citation_path not in texts:
+                try:
+                    resolved = resolve_local_corpus_source(citation_path, release)
+                except CorpusResolutionError as exc:
+                    texts[citation_path] = (None, f"{type(exc).__name__}: {exc}")
+                else:
+                    texts[citation_path] = (resolved.proof_evidence_text, None)
+            text, error = texts[citation_path]
+            common = (
+                scanned.pinned.module_path,
+                rule,
+                atom_path,
+                citation_path,
+                field,
+                excerpt,
+            )
+            if text is None:
+                checks.append(
+                    ExcerptCheck(*common, EXCERPT_UNRESOLVED, resolution_error=error)
+                )
+            elif source_contains_proof_evidence(
+                source_text=text, evidence_text=excerpt
+            ):
+                checks.append(ExcerptCheck(*common, EXCERPT_FOUND))
+            else:
+                checks.append(
+                    ExcerptCheck(
+                        *common,
+                        EXCERPT_NOT_FOUND,
+                        nearest_text=nearest_source_text(excerpt, text),
+                    )
+                )
+    return checks
+
+
+def _relative_report_path(path: Path, root: Path) -> str:
+    try:
+        return path.relative_to(root).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def _run_excerpt_staleness_report(args: argparse.Namespace) -> int:
+    """Report mode: hash pins plus excerpt drift for unpinned modules.
+
+    Exit 0 when the report was produced (findings or not), 1 with
+    ``--strict`` when there is any finding, and 2 when no trustworthy report
+    could be produced (traversal refusal or release binding failure).
+    """
+    import json
+
+    root = Path(args.rulespec_root)
+    try:
+        results = list(iter_scanned_modules_keep_going(root))
+    except RuleSpecScanError as exc:
+        print(f"ERROR {exc.module_path}")
+        print(f"  error   {exc.reason}")
+        return 2
+    try:
+        release = load_rulespec_local_corpus_release(root, args.corpus_path)
+    except (CorpusResolutionError, ValueError) as exc:
+        print(f"ERROR corpus release: {type(exc).__name__}: {exc}")
+        return 2
+
+    scanned = [result.scanned for result in results if result.scanned is not None]
+    scan_errors = [result for result in results if result.error is not None]
+    pinned = [item.pinned for item in scanned if item.pinned.pinned_sha != "<missing>"]
+    stale = _check_pinned_modules_staleness(pinned, release)
+    excerpts = check_excerpt_drift(scanned, release)
+
+    unpinned = [item for item in scanned if item.pinned.pinned_sha == "<missing>"]
+    excerpt_module_paths = {check.module_path for check in excerpts}
+    status_counts = {status: 0 for status in EXCERPT_STATUSES}
+    for check in excerpts:
+        status_counts[check.status] += 1
+    drifted_modules = sorted(
+        {check.module_path for check in excerpts if check.status != EXCERPT_FOUND}
+    )
+    summary = {
+        "modules_scanned": len(scanned),
+        "modules_refused_by_scan": len(scan_errors),
+        "modules_with_source_sha256": len(pinned),
+        "modules_with_stale_source_sha256": len(stale),
+        "modules_without_source_sha256": len(unpinned),
+        "unpinned_modules_with_excerpts": len(excerpt_module_paths),
+        "unpinned_modules_without_excerpts": len(unpinned) - len(excerpt_module_paths),
+        "excerpts_checked": len(excerpts),
+        "excerpts_by_status": status_counts,
+        "unpinned_modules_with_drift": len(drifted_modules),
+    }
+    report = {
+        "schema": "axiom.source_staleness.report/v1",
+        "corpus_release": release.name,
+        "corpus_release_content_sha256": release.content_sha256,
+        "summary": summary,
+        "stale_source_sha256": [
+            {
+                "module": _relative_report_path(entry.module_path, root),
+                "pinned_sha256": entry.pinned_sha,
+                "current_sha256": entry.current_sha,
+                "resolution_error": entry.resolution_error,
+            }
+            for entry in stale
+        ],
+        "excerpt_findings": [
+            {
+                "module": _relative_report_path(check.module_path, root),
+                "rule": check.rule,
+                "atom_path": check.atom_path,
+                "citation_path": check.citation_path,
+                "field": check.field,
+                "excerpt": check.excerpt,
+                "status": check.status,
+                "nearest_text": check.nearest_text,
+                "resolution_error": check.resolution_error,
+            }
+            for check in excerpts
+            if check.status != EXCERPT_FOUND
+        ],
+        "scan_refusals": [
+            {
+                "module": _relative_report_path(result.module_path, root),
+                "reason": result.error.reason,
+            }
+            for result in scan_errors
+        ],
+    }
+    if args.report_json is not None:
+        Path(args.report_json).write_text(
+            json.dumps(report, indent=2, sort_keys=False) + "\n",
+            encoding="utf-8",
+        )
+
+    for entry in stale:
+        print(f"STALE {_relative_report_path(entry.module_path, root)}")
+        print(f"  pinned  {entry.pinned_sha}")
+        print(f"  current {entry.current_sha or '<provision text not found>'}")
+        if entry.resolution_error is not None:
+            print(f"  error   {entry.resolution_error}")
+    for finding in report["excerpt_findings"]:
+        label = "DRIFT" if finding["status"] == EXCERPT_NOT_FOUND else "UNRESOLVED"
+        print(f"{label} {finding['module']} {finding['citation_path']}")
+        print(f"  excerpt {finding['excerpt']}")
+        if finding["nearest_text"] is not None:
+            print(f"  nearest {finding['nearest_text']}")
+        if finding["resolution_error"] is not None:
+            print(f"  error   {finding['resolution_error']}")
+    for refusal in report["scan_refusals"]:
+        print(f"REFUSED {refusal['module']}")
+        print(f"  error   {refusal['reason']}")
+    print(f"Source staleness report against corpus release {release.name!r}:")
+    print(f"  {len(stale)} of {len(pinned)} module(s) with source_sha256 are stale.")
+    print(
+        f"  {len(drifted_modules)} of {len(excerpt_module_paths)} unpinned "
+        "module(s) with excerpts have an excerpt that is not found or does not "
+        "resolve "
+        f"({status_counts[EXCERPT_NOT_FOUND]} not found, "
+        f"{status_counts[EXCERPT_UNRESOLVED]} unresolved, "
+        f"{status_counts[EXCERPT_FOUND]} found)."
+    )
+    print(
+        f"  {summary['unpinned_modules_without_excerpts']} unpinned module(s) "
+        "have no excerpt to check."
+    )
+    print(f"  {len(scan_errors)} candidate file(s) were refused by the scan.")
+    has_findings = bool(stale or drifted_modules or scan_errors)
+    return 1 if args.strict and has_findings else 0
+
+
 def run_check_source_staleness(argv: Sequence[str] | None = None) -> int:
     """CLI for ``axiom-encode check-source-staleness``."""
     parser = argparse.ArgumentParser(
@@ -916,7 +1276,73 @@ def run_check_source_staleness(argv: Sequence[str] | None = None) -> int:
         type=Path,
         help="Root of a canonical local axiom-corpus checkout.",
     )
+    parser.add_argument(
+        "--excerpts",
+        action="store_true",
+        help=(
+            "Report mode: also check every module without source_sha256 by "
+            "its proof-atom excerpts against the pinned release. Exits 0 "
+            "with findings unless --strict."
+        ),
+    )
+    parser.add_argument(
+        "--report-json",
+        type=Path,
+        default=None,
+        help="With --excerpts, write the machine-readable report to this path.",
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="With --excerpts, exit 1 when the report has any finding.",
+    )
+    parser.add_argument(
+        "--corpus-release-public-key",
+        default=None,
+        help=(
+            "With --excerpts, verify the pinned release with this "
+            "verification-only public key (base64) instead of a protected "
+            "signing broker, as `axiom-encode ci` does."
+        ),
+    )
+    parser.add_argument(
+        "--corpus-release-retired-public-key",
+        action="append",
+        default=[],
+        help="With --corpus-release-public-key, a retired key that still verifies.",
+    )
     args = parser.parse_args(argv)
+    excerpt_only = (
+        args.report_json is not None
+        or args.strict
+        or args.corpus_release_public_key is not None
+        or args.corpus_release_retired_public_key
+    )
+    if excerpt_only and not args.excerpts:
+        parser.error(
+            "--report-json, --strict and the public-key options require --excerpts"
+        )
+    if args.corpus_release_retired_public_key and not args.corpus_release_public_key:
+        parser.error(
+            "--corpus-release-retired-public-key requires --corpus-release-public-key"
+        )
+    if args.excerpts:
+        if args.corpus_release_public_key is None:
+            return _run_excerpt_staleness_report(args)
+        from axiom_encode.toolchain import local_corpus_release_verification
+
+        with contextlib.ExitStack() as stack:
+            try:
+                stack.enter_context(
+                    local_corpus_release_verification(
+                        args.corpus_release_public_key,
+                        retired_public_keys=args.corpus_release_retired_public_key,
+                    )
+                )
+            except ValueError as exc:
+                print(f"ERROR corpus release key: {type(exc).__name__}: {exc}")
+                return 2
+            return _run_excerpt_staleness_report(args)
 
     try:
         pinned = list(iter_pinned_modules(args.rulespec_root))
