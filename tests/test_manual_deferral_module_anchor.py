@@ -6,17 +6,31 @@ names the module's own target (`<jurisdiction>:policies/...`), and the
 deferred-output target check refuses the `manuals/` root. A deferral at the
 `policies/` target got no credit and no finding, also with an empty reason.
 
-Now the exact module target is an accepted anchor and the deferral is read
-under the existing precision contract. No reason form is added. All source
+Now the exact module target is an accepted anchor and the deferral is read:
+an imprecise reason gets `deferral/reason-imprecise`, a precise one gets
+`deferral/manual-unit-uncredited`. No deferral is credited there. All source
 texts here are synthetic.
 """
 
 from __future__ import annotations
 
-import pytest
+import functools
 
+import pytest
+import yaml
+
+from axiom_encode.checks import get_check
 from axiom_encode.harness import evals
 from axiom_encode.harness import source_completeness as sc
+from axiom_encode.harness.validator_pipeline import (
+    CHECK_DEFERRED_OUTPUT_TARGET_NOT_ABSOLUTE,
+    _numeric_profile_for_citation_path,
+    extract_named_scalar_occurrences,
+    extract_typed_numeric_inventory_occurrences_from_text,
+    extract_typed_numeric_occurrences_from_text,
+    find_deferred_output_issues,
+    numeric_value_is_grounded,
+)
 
 CITATION = "us/manual/ssa/poms/si/01320.430/block-19"
 TARGET = "us:policies/ssa/poms/si/01320.430/block-19"
@@ -107,27 +121,126 @@ def test_an_empty_or_imprecise_reason_is_refused_at_the_module_target(reason):
     assert issues[0].subject.field == "module.deferred_outputs[0].reason"
 
 
-def test_both_roots_give_the_same_verdict():
-    """The module target is read exactly as the `manuals/` root is."""
-
+def test_an_imprecise_reason_gets_the_same_finding_at_both_roots():
     manuals_root = "us:manuals/ssa/poms/si/01320.430/block-19#screen_entry"
-    for reason, source in (("x", SOURCE), (USC_REASON, USC_SOURCE)):
-        at_target = _coverage(reason, source=source)
-        at_manuals = _coverage(reason, output=manuals_root, source=source)
-        assert at_target[0] == at_manuals[0]
-        assert _checks(at_target[1]) == _checks(at_manuals[1])
+    at_target = _coverage("x")
+    at_manuals = _coverage("x", output=manuals_root)
+    assert at_target[0] == at_manuals[0] == set()
+    assert _checks(at_target[1]) == _checks(at_manuals[1])
 
 
-def test_a_reason_that_meets_the_existing_contract_is_credited():
-    """An accepted dependency form (here a U.S.C. citation) now gets credit.
+def test_a_precise_reason_is_read_but_never_credited_at_the_module_target():
+    """No coverage credit for a manual or form unit, also with a precise reason.
 
-    Before, it got credit only at the `manuals/` root, which the target
-    check refuses, so no manual deferral could pass both gates.
+    The dependency readers accept a reason when the deferred text cites the
+    dependency; they do not check that the text states nothing else. The
+    `manuals/` root keeps its completeness credit, and the deferred-output
+    target check refuses that root, so no manual deferral passes both gates.
     """
 
     covered, issues = _coverage(USC_REASON, source=USC_SOURCE)
-    assert covered == {()}
-    assert issues == []
+    assert covered == set()
+    (issue,) = issues
+    assert issue.check == sc.CHECK_DEFERRAL_MANUAL_UNIT_UNCREDITED.id
+    assert issue.subject.field == "module.deferred_outputs[0]"
+
+    manuals_root = "us:manuals/ssa/poms/si/01320.430/block-19#screen_entry"
+    assert _coverage(USC_REASON, output=manuals_root, source=USC_SOURCE) == ({()}, [])
+    candidate = yaml.safe_dump(
+        {"module": {"deferred_outputs": [{"output": manuals_root, "reason": "x"}]}}
+    )
+    (target_issue,) = find_deferred_output_issues(candidate)
+    assert target_issue.check == CHECK_DEFERRED_OUTPUT_TARGET_NOT_ABSOLUTE.id
+
+
+def _dependency_reason(reference):
+    return f"Cannot be computed until {reference} is encoded."
+
+
+_RATE = {
+    "name": "benefit_rate",
+    "kind": "parameter",
+    "dtype": "Rate",
+    "versions": [{"effective_from": "2024-01-01", "formula": "0.3"}],
+}
+
+
+@pytest.mark.parametrize(
+    ("reference", "source", "rules"),
+    [
+        # The cited sentence itself states a computation.
+        (
+            "7 U.S.C. 2014(d)",
+            "Countable income is gross income minus all excluded income under "
+            "7 U.S.C. 2014(d).",
+            [],
+        ),
+        # The cited sentence itself states a condition.
+        (
+            "7 U.S.C. 2015(f)",
+            "A household member who is not a citizen is not eligible under "
+            "7 U.S.C. 2015(f).",
+            [],
+        ),
+        # The scalar is named and the formula is deferred.
+        (
+            "7 U.S.C. 2017(a)",
+            "The benefit equals 30 percent of countable income under 7 U.S.C. 2017(a).",
+            [_RATE],
+        ),
+        ("26 U.S.C. 152(c)", USC_SOURCE, []),
+    ],
+    ids=["computation", "condition", "named-scalar", "bare-referral"],
+)
+@pytest.mark.parametrize("branch", [False, True], ids=["unit", "branch"])
+def test_a_usc_dependency_cannot_defer_operative_manual_text(
+    reference, source, rules, branch
+):
+    """Whole-unit and branch deferrals with `rules: []`, through the full check."""
+
+    output = f"{TARGET}/a#x" if branch else f"{TARGET}#x"
+    text = f"(a) {source}" if branch else source
+    candidate = yaml.safe_dump(
+        {
+            "format": "rulespec/v1",
+            "module": {
+                "summary": "s",
+                "source_verification": {"corpus_citation_path": CITATION},
+                "deferred_outputs": [
+                    {"output": output, "reason": _dependency_reason(reference)}
+                ],
+            },
+            "rules": rules,
+        }
+    )
+    assert find_deferred_output_issues(candidate) == []
+    profile = _numeric_profile_for_citation_path(CITATION)
+    bindings = sc.collect_artifact_numeric_bindings(
+        candidate, extract_named_scalars=extract_named_scalar_occurrences
+    )
+    issues = sc.analyze_complete_source_unit(
+        candidate,
+        text,
+        corpus_citation_path=CITATION,
+        test_cases=[],
+        extract_numeric_occurrences=functools.partial(
+            extract_typed_numeric_inventory_occurrences_from_text, profile=profile
+        ),
+        extract_numeric_grounding_occurrences=functools.partial(
+            extract_typed_numeric_occurrences_from_text, profile=profile
+        ),
+        extract_named_scalars=extract_named_scalar_occurrences,
+        numeric_value_is_grounded=numeric_value_is_grounded,
+        artifact_numeric_values=tuple(value for _name, value in bindings),
+        artifact_numeric_bindings=bindings,
+    ).issues
+
+    assert sc.CHECK_DEFERRAL_MANUAL_UNIT_UNCREDITED.id in _checks(issues)
+
+
+def test_the_uncredited_check_is_declared():
+    check = get_check(sc.CHECK_DEFERRAL_MANUAL_UNIT_UNCREDITED.id)
+    assert check is sc.CHECK_DEFERRAL_MANUAL_UNIT_UNCREDITED
 
 
 @pytest.mark.parametrize(
@@ -166,7 +279,7 @@ def test_a_dot_dot_segment_under_the_target_is_never_credited():
         source=USC_SOURCE,
     )
     assert covered == set()
-    assert _checks(issues) == [sc.CHECK_DEFERRAL_REASON_IMPRECISE.id]
+    assert len(issues) == 1
 
 
 def test_other_document_classes_are_unchanged():

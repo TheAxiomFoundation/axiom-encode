@@ -10855,8 +10855,8 @@ def _deferral_anchor_bases(corpus_citation_path: str) -> tuple[str, ...]:
     root, the deferred-output target check refuses any output under it, and
     the generation prompt names the module's own target instead
     (`_manual_or_form_module_target`). That one target is accepted too. A
-    deferral there is read like any other: its reason must meet the existing
-    precision contract, and no reason form is added for it.
+    deferral there is read, so it gets a finding, but `_deferred_coverage`
+    never credits it (`CHECK_DEFERRAL_MANUAL_UNIT_UNCREDITED`).
     """
 
     base = _rulespec_target_base(corpus_citation_path)
@@ -10976,6 +10976,27 @@ CHECK_DEFERRAL_NON_SOURCE_ROOT = declare_check(
     gate="ci",
     site=_SITE_DEFERRED_COVERAGE,
 )
+CHECK_DEFERRAL_MANUAL_UNIT_UNCREDITED = declare_check(
+    "complete-source-unit:deferral/manual-unit-uncredited",
+    title="Deferral in a manual or form unit gets no coverage credit",
+    requires=(
+        "A manual or form unit encodes each output from the facts and values "
+        "its source states; it does not defer an output."
+    ),
+    why=(
+        "The dependency readers accept a reason when the deferred text cites "
+        "the dependency. They do not check that the text states nothing "
+        "else, so a credited deferral can hide a computation or a condition "
+        "that the same text states."
+    ),
+    fix=(
+        "Remove the deferral and encode the output, with the result of the "
+        "cited dependency as a local input."
+    ),
+    cause="encoder_output",
+    gate="ci",
+    site=_SITE_DEFERRED_COVERAGE,
+)
 CHECK_DEFERRAL_COMPUTATION_DEFERRED = declare_check(
     "complete-source-unit:deferral/computation-deferred",
     title="Deferral cites a branch that states an explicit computation",
@@ -11049,6 +11070,7 @@ def _deferred_coverage(
     deferral_anchors = _deferral_anchor_bases(corpus_citation_path)
     base_target = deferral_anchors[0]
     preferred_anchor = deferral_anchors[-1]
+    uncredited_anchor = _manual_or_form_module_target(corpus_citation_path)
     covered: set[tuple[str, ...]] = set()
     issues: list[str] = []
     for index, record in enumerate(records):
@@ -11355,7 +11377,33 @@ def _deferred_coverage(
                     )
                     continue
         precise = reason_is_precise_for(source_scope_text, path)
-        if precise:
+        if precise and output_anchor == uncredited_anchor:
+            # Read, never credited. The dependency readers bind a reason to a
+            # scope that cites the dependency; they do not check that the
+            # scope states nothing else. Until they do, a manual or form
+            # unit gets no deferral credit at the one target that also
+            # passes the deferred-output target check.
+            rendered_path = "/".join(display_path or path) or "<source-unit>"
+            issues.append(
+                ValidationIssue(
+                    "[complete-source-unit:deferral] "
+                    f"`module.deferred_outputs[{index}]` defers "
+                    f"(`{rendered_path}`) of a manual or form unit. A deferral "
+                    "gets no coverage credit in a manual or form unit: encode "
+                    "the output from the facts and values that this source "
+                    "states, with the cited dependency's result as a local "
+                    "input, and remove the deferral.",
+                    check=CHECK_DEFERRAL_MANUAL_UNIT_UNCREDITED,
+                    subject=IssueSubject(
+                        citation=corpus_citation_path,
+                        branch=rendered_path,
+                        field=f"module.deferred_outputs[{index}]",
+                    ),
+                    expected="encoded output, no deferral",
+                    found="deferral at the module target",
+                )
+            )
+        elif precise:
             covered.add(path)
         else:
             branch_label = path[0] if path else "source unit"
