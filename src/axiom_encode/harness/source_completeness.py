@@ -21115,10 +21115,14 @@ def _blank_titled_reference_list(match: re.Match[str]) -> str:
 # continuing digits after).
 #
 #  1. Page edge (unit path ends `/page-<N>`): on the first or last line of the
-#     text, the number N itself, followed by `of <M>` (M >= N, both blanked)
-#     and then a capitalized word, `|`, `)` or the line end; by `| Page`
-#     (also letter-spaced `| P a g e`); or by a `<Word> Date:` label. On the
-#     first line, a leading chapter number C in `C <Title> N C.<n>` too.
+#     text, the number N itself. N opens the line or follows only a short
+#     page label (`BEM 100`) and is followed by `of <M>` (M >= N, both
+#     blanked; then a capital word, `|`, `)` or the line end, and no unit or
+#     quantity word on the rest of the line), by `| Page` (also letter-spaced
+#     `| P a g e`) or by a `<Word> Date:` label; or N follows `Date:` and a
+#     `<Word> Date:` label follows N. On the first line, a leading chapter
+#     number C in `C <Title> N C.<n>` (a title without digits or quantity
+#     words) too.
 #  2. Manual running header and its headings: the first line
 #     `<CAPITALS> MANUAL, SECTION <S> <N> <Title> ...` blanks S and each N
 #     that heads a title. Only on such a page, a line `<N> <Title>`
@@ -21132,7 +21136,8 @@ def _blank_titled_reference_list(match: re.Match[str]) -> str:
 #     `<t> CMR <nnn>.<nnn>`; `§ <t>:<c>-<s>.<n>`;
 #     `Public Act <ga>-<nnnn>`; an Illinois bill footer
 #     `LRB<ga> <nnnnn> <ABC> <nnnnn> <x>`; `Subpart <n>. <Capital>`; the year
-#     in the title of an Act, `<Capitalized words> Act, <19xx|20xx>`;
+#     in the title of an Act, `<Capitalized words> Act, <19xx|20xx>` before
+#     `(`, `.`, `,`, `;`, `was`, `is` or the line end;
 #     `passage <nnnn>.<nn>` and a line that opens with that same number.
 #  5. Form and release designators: `item <n> of [the] <SERIES>-<nnnn>`;
 #     `<L>-<nnn[n]>` before `application` or `form`; `Release Number: NN-NN`;
@@ -21145,6 +21150,9 @@ def _blank_titled_reference_list(match: re.Match[str]) -> str:
 #     sibling label `<a>.<b+1>.` or `<a>.<b-1>.` of the same shape exists.
 # ---------------------------------------------------------------------------
 _STRUCTURAL_PAGE_PATH = re.compile(r"/page-(?P<page>[1-9][0-9]{0,4})$")
+# What may stand before the page number on its line: nothing, or a short
+# page label of capitals and a number (`BEM 100`).
+_STRUCTURAL_PAGE_LEAD = re.compile(r"[ \t]*(?:[A-Z]{2,5}[ \t]+[0-9]{1,4}[ \t]+)?")
 _STRUCTURAL_TITLE = r"[A-Z][A-Za-z()'’,&/-]*(?:[ \t]+[A-Za-z()'’,&/-]+){0,12}"
 _STRUCTURAL_RUNNING_HEADER = re.compile(
     r"\A[ \t]*[A-Z][A-Z ]*MANUAL,[ \t]+SECTION[ \t]+(?P<section>[0-9]{4})"
@@ -21198,7 +21206,9 @@ _STRUCTURAL_SHAPES: tuple[tuple[str | None, re.Pattern[str]], ...] = (
     (
         None,
         re.compile(
-            r"\b(?:[A-Z][a-z]+[ \t]+){1,5}Act,[ \t]+(?P<n1>(?:19|20)[0-9]{2})(?![0-9])"
+            r"\b(?:[A-Z][a-z]+[ \t]+){1,5}Act,[ \t]+(?P<n1>(?:19|20)[0-9]{2})"
+            r"(?=[ \t]*(?:[(.,;]|$)|[ \t]+(?:was|is)\b)",
+            re.MULTILINE,
         ),
     ),
     # 5. Form and release designators.
@@ -21391,25 +21401,43 @@ def _us_structural_locator_spans(
                 r"(?<![0-9A-Za-z.$,/-])" + number + r"(?![0-9A-Za-z%,/-]|\.[0-9])", line
             ):
                 rest = line[match.end() :]
+                before = line[: match.start()]
+                # N opens the line, or follows only a short page label such
+                # as `BEM 100`; the `Date:` variant may also follow `Date:`.
+                opens = _STRUCTURAL_PAGE_LEAD.fullmatch(before) is not None
+                after_date = re.search(r"\bDate:[ \t]*$", before) is not None
                 of = re.match(
                     r"[ \t]+of[ \t]+(?P<total>[0-9]{1,4})"
                     r"(?=[ \t]+[A-Z]{2,}\b|[ \t]*(?:\||\)|$))",
                     rest,
                 )
                 chapter = re.match(
-                    r"\A[ \t]*(?P<chapter>[1-9][0-9]?)[ \t]+[A-Z][^0-9\n]{0,60}?[ \t]+$",
-                    line[: match.start()],
+                    r"\A[ \t]*(?P<chapter>[1-9][0-9]?)[ \t]+"
+                    r"(?P<title>[A-Z][^0-9\n]{0,60}?)[ \t]+$",
+                    before,
                 )
                 spans = [(line_start + match.start(), line_start + match.end())]
-                if of is not None and int(of.group("total")) >= int(number):
+                if (
+                    opens
+                    and of is not None
+                    and int(of.group("total")) >= int(number)
+                    and re.search(
+                        _US_MANUAL_QUANTITY_WORD + "|" + _RECALL_UNIT_WORD + r"\b", rest
+                    )
+                    is None
+                ):
                     spans.append(
                         (
                             line_start + match.end() + of.start("total"),
                             line_start + match.end() + of.end("total"),
                         )
                     )
-                elif chapter is not None and re.match(
-                    r"[ \t]+" + chapter.group("chapter") + r"\.[0-9]", rest
+                elif (
+                    chapter is not None
+                    and _structural_title_ok(chapter.group("title"))
+                    and re.match(
+                        r"[ \t]+" + chapter.group("chapter") + r"\.[0-9]", rest
+                    )
                 ):
                     spans.append(
                         (
@@ -21417,9 +21445,16 @@ def _us_structural_locator_spans(
                             line_start + chapter.end("chapter"),
                         )
                     )
-                elif not re.match(
-                    r"[ \t]*(?:\|[ \t]*P[ \t]?a[ \t]?g[ \t]?e\b|[A-Z][a-z]+[ \t]+Date:)",
-                    rest,
+                elif not (
+                    (
+                        opens
+                        and re.match(
+                            r"[ \t]*(?:\|[ \t]*P[ \t]?a[ \t]?g[ \t]?e\b"
+                            r"|[A-Z][a-z]+[ \t]+Date:)",
+                            rest,
+                        )
+                    )
+                    or (after_date and re.match(r"[ \t]+[A-Z][a-z]+[ \t]+Date:", rest))
                 ):
                     continue
                 if not _us_locator_is_bound(

@@ -2,9 +2,10 @@
 
 `_us_structural_locator_spans` blanks the digits of a number only when a
 positive structure shows that the number locates text: a page edge, a manual
-running header or repeated heading, an Illinois manual code, a citation with a
+running header and its headings, an Illinois manual code, a citation with a
 reporter or code token, a form or release designator, an address, a
-telephone line, a numbered list label with a sibling, or an example label.
+telephone line or a numbered list label with a sibling. `Example N:` labels
+and `<t> CAR §` titles are left to main's own readings (kept cases below).
 
 Each rule has one positive case (main demands the number; the rule releases
 it in both readings: typed recall and the encode eval's positional
@@ -443,6 +444,93 @@ KEPT += [
         "Example 7: Mr. A receives $25.",
         7.0,
         id="example-label",
+    ),
+]
+
+
+def _page(number: int) -> str:
+    return f"us-zz/manual/agency/manual/page-{number}"
+
+
+# Review round 1: a real number equal to the page index, or a year, that a
+# page-edge, chapter or Act-year shape read as a locator.
+KEPT += [
+    pytest.param(
+        "page edge: Date label after prose",
+        _page(60),
+        "Individuals age 60 Effective Date: 10/01/2025\n\nThe fee is $25.",
+        60.0,
+        id="age-before-a-date-label",
+    ),
+    pytest.param(
+        "page edge: Date label after prose",
+        _page(3),
+        "The fee is $25.\n\nHousehold of 3 Approval Date: 1/1/2026",
+        3.0,
+        id="household-size-before-a-date-label",
+    ),
+    pytest.param(
+        "page edge: | Page after prose",
+        _page(3),
+        "The fee is $25.\n\nMaximum allotment for 3 | Page",
+        3.0,
+        id="household-size-before-page-mark",
+    ),
+    pytest.param(
+        "page edge: N of M after prose",
+        _page(4),
+        "Household of 4 of 8 SNAP households\n\nThe fee is $25.",
+        8.0,
+        id="count-of-total-after-prose",
+    ),
+    pytest.param(
+        "page edge: N of M after prose",
+        _page(185),
+        "Gross limit 185 of 200 FPL\n\nThe fee is $25.",
+        185.0,
+        id="percent-of-poverty-after-prose",
+    ),
+    pytest.param(
+        "page edge: N of M after a sentence",
+        _page(10),
+        "Pay 10 hours. 10 of 18 INTRODUCTION",
+        18.0,
+        id="page-shape-after-a-sentence",
+    ),
+    pytest.param(
+        "page edge: N of M with a unit word",
+        _page(5),
+        "5 of 7 ABAWD months\n\nThe fee is $25.",
+        7.0,
+        id="count-of-total-before-unit-word",
+    ),
+    pytest.param(
+        "page edge: chapter",
+        _page(20),
+        "20 Percent Deduction 20 20.1 applies\n\nThe fee is $25.",
+        20.0,
+        id="chapter-title-with-quantity-word",
+    ),
+    pytest.param(
+        "Act title year",
+        MANUAL,
+        "The Act, 2025 Benefit Year is effective.",
+        2025.0,
+        id="act-year-before-a-capital-word",
+    ),
+    pytest.param(
+        "Act title year",
+        MANUAL,
+        "Effective under the Farm Bill Act, 2018 Households must report.",
+        2018.0,
+        id="act-year-before-households",
+    ),
+    pytest.param(
+        "Act title year",
+        MANUAL,
+        "Income under the Act, 2023 (as amended) is counted.",
+        2023.0,
+        id="act-without-a-capitalized-name-word",
     ),
 ]
 
