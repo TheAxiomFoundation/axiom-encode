@@ -1456,3 +1456,160 @@ def test_an_alias_of_an_unguarded_anchor_refuses(switch_on):
     assert ("snap_standard_deduction_table", pc.FINDING_NONCANONICAL) in {
         (i.subject.rule, i.found) for i in issues
     }
+
+
+def test_a_byte_order_mark_refuses(switch_on):
+    new = b"\xef\xbb\xbf" + metadata_only()
+    issues, _ = _semantic(base_tree(), new)
+    assert pc.FINDING_NONCANONICAL in {i.found for i in issues}
+
+
+# --- Round 2 of the review: surviving mutants and loader checks ---------------------
+
+
+def test_a_pinner_with_a_generated_and_a_manual_owner_refuses(switch_on):
+    """273/10 has two owners, one generated and one manual: every superseded
+    owner must count, not any."""
+    owners = [
+        {"path": "a", "owner_class": pc.OWNER_GENERATED},
+        {"path": "b", "owner_class": pc.OWNER_NOT_GENERATED},
+    ]
+    assert pc.prior_owner_class(owners) == pc.OWNER_NOT_GENERATED
+    issues = pc.owner_class_issues("us/regulations/7-cfr/273/10.yaml", owners)
+    assert [i.check for i in issues] == [pc.CHECK_PIN_OWNER.id]
+    assert "273/10" in issues[0]
+
+
+@pytest.mark.parametrize(
+    ("owner_class", "admitted"),
+    [
+        (pc.OWNER_PIN_REFRESH_OF_GENERATED, True),
+        (pc.OWNER_PIN_REFRESH, False),
+        (pc.OWNER_NOT_GENERATED, False),
+        (pc.OWNER_GENERATED, True),
+    ],
+)
+def test_a_pin_refresh_owner_is_accepted_only_over_a_generated_one(
+    switch_on, owner_class, admitted
+):
+    issues = pc.owner_class_issues(
+        "p.yaml", [{"path": "a", "owner_class": owner_class}]
+    )
+    assert (issues == []) is admitted
+
+
+def test_a_tag_on_a_quoted_scalar_refuses():
+    import yaml
+
+    for text in ("!!int '5'", "!!float '5'", "!custom 'x'"):
+        node = yaml.compose(text, Loader=yaml.SafeLoader)
+        with pytest.raises(pc._NonCanonical):
+            pc._token(node, set())
+
+
+def test_a_quoted_integer_and_a_plain_integer_differ(switch_on):
+    tree = base_tree(primary(homeless="199"))
+    issues, _ = _semantic(tree, primary(retired_values=False, homeless="'199'"))
+    assert [i.found for i in issues] == [pc.FINDING_VALUE]
+
+
+def test_a_base_with_a_repeated_key_refuses(switch_on):
+    """The base is read with the lane's loader too, not only the replacement."""
+    doubled = primary().replace(
+        b"  - name: snap_homeless_shelter_deduction\n    kind: parameter\n",
+        b"  - name: snap_homeless_shelter_deduction\n    kind: parameter\n"
+        b"    versions:\n      - effective_from: '2020-01-01'\n        formula: 1\n",
+        1,
+    )
+    tree = base_tree(doubled)
+    with pytest.raises(pc.PinCascadeError, match="repeats a mapping key"):
+        _semantic(tree, metadata_only())
+
+
+def test_pin_refresh_base_issues_recompute_the_owner_class(switch_on):
+    canonical = receipt.owner_layout_paths(PINNER)[0]
+    manual = json.dumps({"backend": "manual"}).encode()
+    binding = {
+        "pinner_path": PINNER,
+        "superseded_manifests": [
+            {
+                "path": canonical,
+                "sha256": hashlib.sha256(manual).hexdigest(),
+                "layout": "canonical",
+                "evidence": "v1",
+                "owner_class": pc.OWNER_GENERATED,
+            }
+        ],
+        "ignored_at_position": [],
+    }
+    issues = pc.pin_refresh_base_issues(
+        binding,
+        manifest_label="m",
+        read_base=lambda path: (manual if path == canonical else None, []),
+    )
+    assert any("records owner class generated" in i for i in issues)
+    binding["superseded_manifests"][0]["owner_class"] = pc.OWNER_NOT_GENERATED
+    assert (
+        pc.pin_refresh_base_issues(
+            binding,
+            manifest_label="m",
+            read_base=lambda path: (manual if path == canonical else None, []),
+        )
+        == []
+    )
+
+
+def test_a_pin_refresh_field_never_counts_as_generated(switch_on):
+    import axiom_encode.cli as cli
+
+    for payload in (
+        {"tool": pc.PIN_REFRESH_TOOL, "backend": "openai"},
+        {
+            "tool": "axiom-encode encode --apply",
+            "backend": "openai",
+            pc.PIN_REFRESH_FIELD: {},
+        },
+    ):
+        assert cli._applied_manifest_counts_as_generated(payload) is False
+        assert pc.owner_class(json.dumps(payload).encode()) != pc.OWNER_GENERATED
+
+
+def test_a_transitive_importer_guards_every_name(switch_on):
+    """P1: a pinner that reaches the primary through another import sees every
+    name (the engine flattens imports): an added name and a changed unpinned
+    value refuse."""
+    tree = base_tree(whole=False)
+    tree[UNRELATED] = module(
+        [("m", [])], imports=["us:policies/usda/snap/fy-2026/deductions"]
+    )
+    tree[PINNER] = tree[PINNER].replace(
+        b"rules:\n", b"imports:\n  - us:statutes/7/2014/e\nrules:\n", 1
+    )
+    tree[DEEP] = tree[DEEP].replace(
+        pin(base_tree(whole=False)[PINNER]).encode(), pin(tree[PINNER]).encode()
+    )
+    issues, guarded = _semantic(
+        tree, primary(retired_values=False, extra_rule=_rule("snap_extra"))
+    )
+    by = {(g.importer_path, g.target_path): g for g in guarded}
+    assert by[(PINNER, PRIMARY)].whole_module is True
+    assert ("snap_extra", pc.FINDING_CAPTURE) in {
+        (i.subject.rule, i.found) for i in issues
+    }
+
+
+@pytest.mark.parametrize("indent", ["      ", "    "])
+def test_the_base_stub_removes_only_retired_source_metadata(switch_on, indent):
+    raw = (
+        "format: rulespec/v1\nmodule:\n  summary: s\n  source_verification:\n"
+        "    corpus_citation_paths:\n"
+        f"{indent}- us/guidance/x/page-1\n{indent}- us/guidance/x/page-2\n"
+        "    values:\n      a: 1\nrules:\n" + _rule("a")
+    ).encode()
+    stub, steps = pc.base_stub(raw, PRIMARY)
+    assert steps == (pc.STUB_STEP_PLURAL, pc.STUB_STEP_VALUES)
+    assert b"corpus_citation_path: us/guidance/x/page-1\n" in stub
+    assert b"values:\n      a: 1" not in stub and b"page-2" not in stub
+    assert stub.split(b"rules:\n", 1)[1] == raw.split(b"rules:\n", 1)[1]
+    plain = primary(retired_values=False)
+    assert pc.base_stub(plain, PRIMARY) == (plain, ())

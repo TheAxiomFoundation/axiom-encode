@@ -2418,6 +2418,160 @@ def pin_cascade_neutrality(
     return entries, refusals
 
 
+def engine_gate_view(result: "UnitResult") -> str | None:
+    """What the engine gate compares of one compiled module, or None.
+
+    The artifact without ``metadata.provenance`` (it records which files were
+    read, so the swapped primary would differ by its bytes alone) and without
+    the descriptive entry fields (``source``, ``source_url``), which the
+    engine carries but does not compute with. Whether two duplicate
+    parameters merge, which does read ``source``, shows in the versions or as
+    a compile failure.
+    """
+    if not result.ok or result.artifact is None:
+        return None
+    artifact = json.loads(json.dumps(result.artifact))
+    metadata = artifact.get("metadata")
+    if isinstance(metadata, dict):
+        metadata.pop("provenance", None)
+    program = artifact.get("program")
+    if isinstance(program, dict):
+        for kind in _ENTRY_KINDS:
+            for entry in program.get(kind) or []:
+                if isinstance(entry, dict):
+                    for name in DESCRIPTIVE_ENTRY_FIELDS:
+                        entry.pop(name, None)
+    return _canonical(artifact)
+
+
+def pin_cascade_engine_gate(
+    tools: Tools,
+    candidate_tree: Path,
+    *,
+    primary: str,
+    base_primary: bytes,
+    cascade,
+    candidate: Mapping[str, "UnitResult"] | None = None,
+) -> tuple[dict, list[str]]:
+    """Ask the engine whether every importer computes the same thing.
+
+    Every importer of the cascade (each pinner at any depth and each stale
+    importer) is compiled by the validation engine twice, at the same tree
+    path: (A) with the replacement, (B) with the replacement swapped for the
+    base stub (the base primary with only its retired source metadata
+    removed, ``reviewed_replacement_pin_cascade.base_stub``). Pins do not
+    matter (the engine ignores proof metadata). The two views
+    (``engine_gate_view``) must be equal and both compiles must succeed.
+
+    Environment: a module in an importer's import closure that the engine
+    refuses only for its retired source metadata would make both compiles
+    fail and leave nothing to compare. Every such module (other than the
+    primary) is given its own stub, identically for A and B, so a difference
+    can come only from the primary. A stub that cannot be built, or an
+    importer that still does not compile on either side, refuses (the gate
+    cannot decide). Every file is restored and checked afterwards.
+    """
+    _require_enabled()
+    import time
+
+    from . import reviewed_replacement_pin_cascade as _pin_cascade
+
+    del candidate  # A is compiled here, in the same environment as B.
+    candidate_tree = Path(candidate_tree).resolve()
+    try:
+        stub, steps = _pin_cascade.base_stub(base_primary, primary)
+    except _pin_cascade.PinCascadeError as exc:
+        return {"stub_steps": [], "environment": [], "importers": []}, [
+            str(i) for i in exc.issues
+        ]
+    importers = sorted({importer for importer, _target in cascade.importers})
+    files = {
+        path.relative_to(candidate_tree).as_posix(): path
+        for path in candidate_tree.rglob("*.yaml")
+        if _pin_cascade.is_module_path(path.relative_to(candidate_tree).as_posix())
+    }
+    view = _pin_cascade._Tree({rel: path.read_bytes() for rel, path in files.items()})
+    reach: set[str] = set(importers)
+    for importer in importers:
+        reach |= _pin_cascade.import_closure(view, importer)
+    environment: dict[str, bytes] = {}
+    for module in sorted(reach - {primary}):
+        if module not in view.files:
+            continue
+        try:
+            module_stub, module_steps = _pin_cascade.base_stub(
+                view.files[module], module
+            )
+        except _pin_cascade.PinCascadeError as exc:
+            return {"stub_steps": list(steps), "environment": [], "importers": []}, [
+                str(i) for i in exc.issues
+            ]
+        if module_steps:
+            environment[module] = module_stub
+
+    def compile_all() -> dict[str, tuple["UnitResult", float]]:
+        results = {}
+        for path in importers:
+            started = time.monotonic()
+            with tempfile.TemporaryDirectory(
+                prefix="pin-engine-", dir=candidate_tree.parent / WORK_DIRECTORY
+            ) as temporary:
+                result = compile_module(
+                    tools, candidate_tree, path, Path(temporary).resolve()
+                )
+            results[path] = (result, time.monotonic() - started)
+        return results
+
+    (candidate_tree.parent / WORK_DIRECTORY).mkdir(exist_ok=True)
+    originals = {
+        path: (candidate_tree / path).read_bytes() for path in [*environment, primary]
+    }
+    try:
+        for path, raw in environment.items():
+            (candidate_tree / path).write_bytes(raw)
+        after = compile_all()
+        (candidate_tree / primary).write_bytes(stub)
+        before = compile_all()
+    finally:
+        for path, raw in originals.items():
+            (candidate_tree / path).write_bytes(raw)
+    for path, raw in originals.items():
+        if (candidate_tree / path).read_bytes() != raw:
+            raise UniverseError(f"{path} could not be restored after the engine gate")
+    rows = []
+    refusals = []
+    for path in importers:
+        a, a_seconds = after[path]
+        b, b_seconds = before[path]
+        a_view, b_view = engine_gate_view(a), engine_gate_view(b)
+        identical = a_view is not None and a_view == b_view
+        rows.append(
+            {
+                "path": path,
+                "candidate": "artifact" if a.ok else "failure",
+                "base_stub": "artifact" if b.ok else "failure",
+                "identical": identical,
+                "seconds": round(a_seconds + b_seconds, 3),
+            }
+        )
+        if a_view is None or b_view is None:
+            refusals.append(
+                f"{path}: the engine gate cannot decide: the importer does not "
+                f"compile on the {'candidate' if a_view is None else 'base-stub'} "
+                f"tree ({(a.error if a_view is None else b.error) or 'no artifact'})"
+            )
+        elif not identical:
+            refusals.append(
+                f"{path}: the importer compiles differently against the replacement "
+                f"of {primary} than against its base"
+            )
+    return {
+        "stub_steps": list(steps),
+        "environment": sorted(environment),
+        "importers": rows,
+    }, refusals
+
+
 def validate_replacement(
     tools: Tools,
     base_tree: Path,
@@ -2532,7 +2686,16 @@ def validate_replacement(
             )
             refusals.extend(str(item) for item in issues)
             entry["unrelated_stale_pins"] = len(unrelated)
-        report["pin_cascade"] = {"neutral": neutral}
+        engine, engine_refusals = pin_cascade_engine_gate(
+            tools,
+            candidate_tree,
+            primary=primary,
+            base_primary=(Path(base_tree) / primary).read_bytes(),
+            cascade=pin_cascade,
+            candidate=candidate,
+        )
+        refusals.extend(engine_refusals)
+        report["pin_cascade"] = {"neutral": neutral, "engine_gate": engine}
         report["refusals"].extend(refusals)
         report["passed"] = not report["refusals"]
     return report

@@ -666,7 +666,35 @@ transaction, when all of this holds:
    under the validation engine, so whole-tree validation compares no entry
    of the primary for them (`newly-compiles`): for the Arizona tables this
    guard is the only value gate.
-6. **Neutral for the engine, passing for CI.** Whole-tree validation compiles
+   Imports are transitive in the engine (it flattens every imported module
+   into one namespace), so an importer whose top-level import closure
+   reaches the changed file counts as a whole-module importer. A name that
+   another module of the importer's closure also declares is compared with
+   its rule `source` and the module `source_verification` (the engine
+   compares them when it merges duplicate parameters). A byte order mark
+   refuses.
+6. **The engine gate (the decisive gate).** The YAML guard above models YAML,
+   not the engine; it is the first, cheap gate and the explanation of a
+   refusal. The decisive gate asks the validation engine. In whole-tree
+   validation (the signing run; admission has no engine), every importer of
+   the cascade (each pinner at any depth and each pre-existing stale
+   importer) is compiled twice at the same tree path: (A) with the
+   replacement, (B) with the replacement swapped for a **base stub**: the
+   base primary with only its retired source metadata removed (a plural
+   `corpus_citation_paths` collapsed to its first path on the node's exact
+   span, then `source_verification.values` removed by the migration tool's
+   own `rewrite_source_metadata`; no rule is touched). Every other module of
+   the importers' import closures that carries retired source metadata gets
+   its own stub, identically in A and B, so a difference can come only from
+   the primary. The artifacts must be equal without `metadata.provenance`
+   and the descriptive entry fields `source` and `source_url` (a merge that
+   reads `source` shows in the versions or as a failure). A stub that cannot
+   be built, or an importer that does not compile on either side, refuses:
+   the gate cannot decide (`manifest:reviewed-replacement/pin-engine`).
+   Since the old roots do not compile with the validation engine, whole-tree
+   validation compares no primary entry for them; this gate is what makes
+   "the pinner computes the same thing" an engine fact.
+7. **Neutral for the engine, passing for CI.** Whole-tree validation compiles
    each pinner once more on the candidate tree with its stale bytes in place
    (same tree path) and requires the same outcome; it then applies the CI
    `validate` pin rule to each pinner: no mismatch except recorded stale pins

@@ -276,7 +276,7 @@ def _payload_owner_class(payload: object, *, depth: int) -> str:
     if not isinstance(payload, dict) or depth >= 32:
         return OWNER_NOT_GENERATED
     tool = payload.get("tool")
-    if tool == PIN_REFRESH_TOOL:
+    if tool == PIN_REFRESH_TOOL or PIN_REFRESH_FIELD in payload:
         binding = payload.get(PIN_REFRESH_FIELD)
         return (
             OWNER_PIN_REFRESH_OF_GENERATED
@@ -336,6 +336,31 @@ def owner_class_issues(pinner: str, superseded: Iterable[Mapping]) -> list[str]:
             found=summary,
         )
     ]
+
+
+CHECK_PIN_ENGINE = declare_check(
+    "manifest:reviewed-replacement/pin-engine",
+    title="A pinner compiles differently against the replacement than against its base",
+    requires=(
+        "Every importer of the cascade compiles, with the validation engine, to "
+        "the same artifact on the candidate tree and on the same tree with the "
+        "base primary (its retired source metadata removed) in place of the "
+        "replacement."
+    ),
+    why=(
+        "The YAML comparison models YAML, not the engine; the engine flattens "
+        "imports and merges duplicate parameters. Only the engine can say that a "
+        "pinner still computes the same thing."
+    ),
+    fix=(
+        "Keep every value a pinner can reach unchanged, or give the pinner its own "
+        "reviewed unit; when the base stub cannot be built or does not compile, "
+        "replace the modules it depends on first."
+    ),
+    cause="encoder_output",
+    gate="manifest",
+    site=f"{_CHECK_SITE}:base_stub",
+)
 
 
 class PinCascadeError(ValueError):
@@ -1187,7 +1212,7 @@ def _compose(raw: bytes, path: str) -> _Definitions:
     )
 
 
-def _semantic_token(rule) -> dict[str, object]:
+def _semantic_token(rule, *, keep_source: bool = False) -> dict[str, object]:
     """{field: token tree} of a rule outside the descriptive allow-list.
 
     ``metadata`` is kept without its ``proof`` key; a metadata mapping with
@@ -1199,9 +1224,11 @@ def _semantic_token(rule) -> dict[str, object]:
         not isinstance(key, ScalarNode) for key, _value in rule.value
     ):
         raise _NonCanonical("a rule is not a mapping with text keys")
+    if len({key.value for key, _value in rule.value}) != len(rule.value):
+        raise _NonCanonical("a rule repeats a key")
     result: dict[str, object] = {}
     for key, value in _entries(rule).items():
-        if key in DESCRIPTIVE_RULE_FIELDS:
+        if key in DESCRIPTIVE_RULE_FIELDS and not (keep_source and key == "source"):
             continue
         if key == "metadata" and isinstance(value, MappingNode):
             if any(not isinstance(inner, ScalarNode) for inner, _item in value.value):
@@ -1341,6 +1368,61 @@ def _imports_whole_module(payload: object, target_path: str) -> bool:
     return False
 
 
+def import_closure(tree: "_Tree", start: str) -> set[str]:
+    """Every module that ``start`` reaches through top-level ``imports``.
+
+    As the engines read them (``engine_import_target``), transitively, over
+    the tree's modules. A module whose ``imports`` is not a list of strings
+    cannot be followed, so everything in the tree counts as reached.
+    """
+    from .reviewed_replacement_universe import engine_import_target
+
+    reached: set[str] = set()
+    pending = [start]
+    while pending:
+        current = pending.pop()
+        if current not in tree.files:
+            continue
+        payload = tree.decoded(current)
+        imports = payload.get("imports") if isinstance(payload, dict) else None
+        if imports is None:
+            continue
+        if not isinstance(imports, list) or not all(
+            isinstance(i, str) for i in imports
+        ):
+            return set(tree.files)
+        for item in imports:
+            prefix, relative = engine_import_target(item)
+            path = f"{prefix}/{relative}"
+            if path not in reached:
+                reached.add(path)
+                pending.append(path)
+    return reached
+
+
+def declared_names(tree: "_Tree", modules: Iterable[str]) -> set[str]:
+    """Rule names declared by the given modules of the tree."""
+    names: set[str] = set()
+    for path in modules:
+        if path not in tree.files:
+            continue
+        payload = tree.decoded(path)
+        rules = payload.get("rules") if isinstance(payload, dict) else None
+        for rule in rules if isinstance(rules, list) else []:
+            if isinstance(rule, dict) and isinstance(rule.get("name"), str):
+                names.add(rule["name"])
+    return names
+
+
+def _verification_token(definitions: "_Definitions") -> object:
+    try:
+        module = _entries(definitions.root).get("module")
+        node = _entries(module).get("source_verification")
+        return None if node is None else _token(node, set())
+    except _NonCanonical:
+        return ("unreadable", id(definitions))
+
+
 def _decoded_strings(node: object) -> Iterable[str]:
     stack = [node]
     while stack:
@@ -1387,7 +1469,9 @@ def imported_names(
     return whole, names
 
 
-def _tokens_of(definitions: _Definitions, path: str, side: str) -> tuple[dict, list]:
+def _tokens_of(
+    definitions: _Definitions, path: str, side: str, *, keep_source: bool = False
+) -> tuple[dict, list]:
     """{name: token dict} of every rule, and findings for unreadable ones."""
     tokens = {}
     problems = []
@@ -1399,7 +1483,7 @@ def _tokens_of(definitions: _Definitions, path: str, side: str) -> tuple[dict, l
                 for index in definitions.properties
             ):
                 raise _NonCanonical("the rule holds an explicit tag or an anchor")
-            tokens[name] = _semantic_token(rule)
+            tokens[name] = _semantic_token(rule, keep_source=keep_source)
         except _NonCanonical as exc:
             tokens[name] = None
             problems.append((name, f"{side} {path}#{name}: {exc}"))
@@ -1447,10 +1531,21 @@ def semantic_issues(
             )
             continue
         if target not in sides:
+            # Both sides through the lane's own loader first: a repeated key
+            # (``versions:`` twice) refuses on the base as on the replacement.
+            load_module(tree.files[target], target)
+            load_module(new_bytes[target], target)
             old_defs = _compose(tree.files[target], target)
             new_defs = _compose(new_bytes[target], target)
             old_tokens, old_problems = _tokens_of(old_defs, target, "base")
             new_tokens, new_problems = _tokens_of(new_defs, target, "replacement")
+            old_sourced, _ = _tokens_of(old_defs, target, "base", keep_source=True)
+            new_sourced, _ = _tokens_of(
+                new_defs, target, "replacement", keep_source=True
+            )
+            verification_changed = _verification_token(old_defs) != _verification_token(
+                new_defs
+            )
             try:
                 _ALIASED.set(old_defs.aliased)
                 old_module = _module_token(old_defs)
@@ -1466,10 +1561,20 @@ def semantic_issues(
                 dict(old_problems),
                 dict(new_problems),
                 module_changed,
+                old_sourced,
+                new_sourced,
+                verification_changed,
             )
-        old_tokens, new_tokens, old_problems, new_problems, module_changed = sides[
-            target
-        ]
+        (
+            old_tokens,
+            new_tokens,
+            old_problems,
+            new_problems,
+            module_changed,
+            old_sourced,
+            new_sourced,
+            verification_changed,
+        ) = sides[target]
         named = [
             item
             for item in _import_targets(tree.decoded(importer))
@@ -1479,7 +1584,26 @@ def semantic_issues(
             name: value for name, value in old_tokens.items() if value is not None
         }
         whole, names = imported_names(tree.decoded(importer), named, target, readable)
+        closure = import_closure(tree, importer)
+        if not whole and target in closure:
+            # The engine flattens imports: a module the importer imports that
+            # imports ``target`` (at any depth) brings every name of it into
+            # the importer's namespace, so every name is imported.
+            whole = True
+            names |= set(readable)
+            pending = list(names)
+            while pending:
+                name = pending.pop()
+                for word in _identifiers(readable[name]):
+                    if word in readable and word not in names:
+                        names.add(word)
+                        pending.append(word)
         names |= {name for name in old_problems if whole}
+        # Names that another module of the importer's import closure also
+        # declares: the engine merges or refuses duplicate parameters by
+        # comparing them, ``source`` and the citation included, so for these
+        # ``source`` and ``source_verification`` are not descriptive.
+        shadowed = names & declared_names(tree, closure - {target})
         guarded.append(
             Guarded(
                 importer_path=importer,
@@ -1488,6 +1612,42 @@ def semantic_issues(
                 names=tuple(sorted(names)),
             )
         )
+        for name in sorted(shadowed):
+            if name in old_sourced and old_sourced.get(name) != new_sourced.get(name):
+                issues.append(
+                    _pin_semantic_issue(
+                        f"{importer} imports {target}#{name}, which another module "
+                        "it imports also declares; its source changes, which "
+                        "decides how the engine merges the two",
+                        module=importer,
+                        rule=name,
+                        finding=FINDING_DEFINITION,
+                    )
+                )
+        if shadowed and verification_changed:
+            issues.append(
+                _pin_semantic_issue(
+                    f"{importer} imports {target}, whose names "
+                    f"{', '.join(sorted(shadowed))} another imported module also "
+                    "declares; its source_verification changes",
+                    module=importer,
+                    rule=None,
+                    finding=FINDING_MODULE,
+                )
+            )
+        if names and any(
+            raw.startswith(b"\xef\xbb\xbf") or "\ufeff".encode() in raw
+            for raw in (tree.files[target], new_bytes[target])
+        ):
+            issues.append(
+                _pin_semantic_issue(
+                    f"{importer} imports from {target}, which holds a byte order "
+                    "mark; the YAML readers and the engine do not agree on it",
+                    module=importer,
+                    rule=None,
+                    finding=FINDING_NONCANONICAL,
+                )
+            )
         if names and module_changed:
             issues.append(
                 _pin_semantic_issue(
@@ -1596,6 +1756,107 @@ def declared_name_issues(
                 )
             )
     return issues
+
+
+# --- The engine gate's base stub ----------------------------------------------
+#
+# The second, engine-based gate compiles every importer of the cascade twice
+# with the validation engine: on the candidate tree, and on the same tree with
+# the replacement swapped for a STUB of the base primary, and requires equal
+# artifacts. The base primary often does not load in the validation engine
+# (a retired ``source_verification`` field), so the stub is the base bytes
+# with only the retired source metadata removed, by the migration tool's own
+# transform (``retired_source_metadata.rewrite_source_metadata``):
+#
+# - a plural ``module.source_verification.corpus_citation_paths`` becomes the
+#   singular ``corpus_citation_path`` of its first entry (Option A's primary
+#   path; the tool refuses the plural shape, so this one step is done here, on
+#   the node's exact span, before the tool runs);
+# - ``module.source_verification.values`` is removed by the tool.
+#
+# No rule is touched. A base that has neither field is its own stub.
+
+STUB_STEP_VALUES: Final = "module.source_verification.values removed"
+STUB_STEP_PLURAL: Final = (
+    "module.source_verification.corpus_citation_paths -> corpus_citation_path "
+    "(first entry)"
+)
+
+
+def base_stub(raw: bytes, path: str) -> tuple[bytes, tuple[str, ...]]:
+    """(stub bytes, the steps applied) of a base primary, or refuse."""
+    import yaml
+    from yaml.nodes import MappingNode, ScalarNode, SequenceNode
+
+    from .retired_source_metadata import (
+        RetiredSourceMetadataError,
+        rewrite_source_metadata,
+    )
+
+    def refuse(reason: str) -> PinCascadeError:
+        return PinCascadeError(
+            [
+                ValidationIssue(
+                    f"the engine gate cannot build a base stub of {path}: {reason}",
+                    check=CHECK_PIN_ENGINE,
+                )
+            ]
+        )
+
+    try:
+        text = raw.decode("utf-8")
+        root = yaml.compose(text, Loader=yaml.SafeLoader)
+    except Exception as exc:  # yaml.YAMLError, UnicodeError
+        raise refuse(str(exc)) from exc
+    verification = _entries(_entries(root).get("module")).get("source_verification")
+    steps: list[str] = []
+    if isinstance(verification, MappingNode):
+        for key, value in verification.value:
+            if not (
+                isinstance(key, ScalarNode) and key.value == "corpus_citation_paths"
+            ):
+                continue
+            if (
+                not isinstance(value, SequenceNode)
+                or not value.value
+                or not isinstance(value.value[0], ScalarNode)
+                or not value.value[0].value
+            ):
+                raise refuse("corpus_citation_paths is not a list of paths")
+            first = value.value[0].value
+            # A block sequence ends where the next token starts, after that
+            # line's indentation; the replacement keeps that indentation.
+            end = value.end_mark.index
+            line_start = text.rfind("\n", 0, end) + 1
+            lead = text[line_start:end]
+            if lead.strip(" "):
+                raise refuse("corpus_citation_paths is not a block list")
+            tail = text[end:]
+            separator = "\n" + lead
+            text = (
+                text[: key.start_mark.index]
+                + f"corpus_citation_path: {first}"
+                + separator
+                + tail
+            )
+            steps.append(STUB_STEP_PLURAL)
+            break
+        keys = {
+            key.value
+            for key, _value in verification.value
+            if isinstance(key, ScalarNode)
+        }
+        if "values" in keys:
+            try:
+                text = rewrite_source_metadata(text.encode("utf-8")).after.decode(
+                    "utf-8"
+                )
+            except RetiredSourceMetadataError as exc:
+                raise refuse(str(exc)) from exc
+            steps.append(STUB_STEP_VALUES)
+    stub = text.encode("utf-8")
+    load_module(stub, path)
+    return stub, tuple(steps)
 
 
 def admit_cascade(
@@ -2680,6 +2941,16 @@ def pin_refresh_base_issues(
         )
         if raw is not None:
             census[path] = _sha256(raw)
+            for owner in binding["superseded_manifests"]:
+                if owner["path"] == path and owner["owner_class"] != owner_class(raw):
+                    issues.append(
+                        ValidationIssue(
+                            f"{manifest_label} pin refresh records owner class "
+                            f"{owner['owner_class']} for {path}, whose base bytes "
+                            f"are {owner_class(raw)}",
+                            check=CHECK_PIN_REFRESH,
+                        )
+                    )
     if census != recorded:
         issues.append(
             ValidationIssue(

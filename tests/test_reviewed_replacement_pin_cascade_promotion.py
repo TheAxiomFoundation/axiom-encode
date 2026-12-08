@@ -689,3 +689,228 @@ def test_an_added_rule_that_captures_a_guarded_input_refuses(
         for label, result in outcomes.items()
     }
     assert entries["before"] != entries["after"]
+
+
+# --- Round 2 of the review: the engine gate (real engine) ---------------------------
+
+R2_PRIMARY = "us/statutes/9/f.yaml"
+R2_PINNER = "us/statutes/9/g.yaml"
+R2_HEAD = "format: rulespec/v1\nmodule:\n  summary: s\n"
+
+
+def r2_par(name, value, start="2020-01-01", extra="", end=None):
+    until = f"        effective_to: '{end}'\n" if end else ""
+    return (
+        f"  - name: {name}\n    kind: parameter\n    dtype: Money\n    unit: USD\n"
+        f"    indexed_by: household_size\n{extra}    versions:\n"
+        f"      - effective_from: '{start}'\n{until}        values:\n          0: {value}\n"
+    )
+
+
+def r2_der(name, formula):
+    return (
+        f"  - name: {name}\n    kind: derived\n    entity: Person\n    dtype: Money\n"
+        f"    period: Year\n    unit: USD\n    versions:\n"
+        f"      - effective_from: '2020-01-01'\n        formula: {formula}\n"
+    )
+
+
+def r2_mod(rules, imports=()):
+    text = R2_HEAD
+    if imports:
+        text += "imports:\n" + "".join(f"  - {item}\n" for item in imports)
+    return (text + "rules:\n" + rules).encode()
+
+
+def r2_pinner(pin_hash, fragment, imports, formula):
+    rule = r2_der("g", formula).replace(
+        "    versions:\n",
+        "    metadata:\n      proof:\n        atoms:\n"
+        "          - path: versions[0].formula\n            kind: import\n"
+        "            import:\n"
+        f"              target: us:statutes/9/f#{fragment}\n"
+        f"              hash: {pin_hash}\n    versions:\n",
+        1,
+    )
+    return r2_mod(rule, imports)
+
+
+R2_M = {"us/statutes/9/m.yaml": r2_mod(r2_der("m", "b[0]"), ["us:statutes/9/f"])}
+R2_Q = {"us/statutes/9/q.yaml": r2_mod(r2_par("c", 5, end="2024-12-31"))}
+R2_QY = {
+    "us/statutes/9/q.yaml": r2_mod(
+        r2_par("c", 5, end="2024-12-31", extra="    source: Y\n")
+    )
+}
+R2_CASES = {
+    "T1 transitive: a value read through M": (
+        r2_mod(r2_par("a", 1) + r2_par("b", 8)),
+        r2_mod(r2_par("a", 1) + r2_par("b", 9)),
+        "a",
+        ["us:statutes/9/m"],
+        "a[0] + m",
+        R2_M,
+    ),
+    "T2 transitive: a value the pinner reads itself": (
+        r2_mod(r2_par("a", 1) + r2_par("b", 8)),
+        r2_mod(r2_par("a", 1) + r2_par("b", 9)),
+        "a",
+        ["us:statutes/9/m"],
+        "a[0] + b[0]",
+        R2_M,
+    ),
+    "T4 an added parameter merges with another import's": (
+        r2_mod(r2_par("a", 1) + r2_par("b", 8)),
+        r2_mod(r2_par("a", 1) + r2_par("b", 8) + r2_par("c", 7, start="2025-01-01")),
+        "a",
+        ["us:statutes/9/m", "us:statutes/9/q"],
+        "a[0] + c[0]",
+        {**R2_M, **R2_Q},
+    ),
+    "S1 a source change makes duplicates merge": (
+        r2_mod(r2_par("c", 7, start="2025-01-01", extra="    source: X\n")),
+        r2_mod(r2_par("c", 7, start="2025-01-01", extra="    source: Y\n")),
+        "c",
+        ["us:statutes/9/f", "us:statutes/9/q"],
+        "c[0]",
+        R2_QY,
+    ),
+    "S2 a source change splits merged duplicates": (
+        r2_mod(r2_par("c", 7, start="2025-01-01", extra="    source: Y\n")),
+        r2_mod(r2_par("c", 7, start="2025-01-01", extra="    source: X\n")),
+        "c",
+        ["us:statutes/9/f", "us:statutes/9/q"],
+        "c[0]",
+        R2_QY,
+    ),
+}
+
+
+@pytest.mark.parametrize("label", sorted(R2_CASES))
+def test_round_two_escapes_are_refused_by_each_gate(tmp_path, tools, lane_on, label):
+    """Each gate alone refuses: the YAML guard, and the engine gate run with
+    the YAML guard switched off (it is not called)."""
+    old, new, fragment, imports, formula, extra = R2_CASES[label]
+    files = {
+        R2_PRIMARY: old,
+        R2_PINNER: r2_pinner("sha256:" + sha(old), fragment, imports, formula),
+        **extra,
+    }
+    cascade = pc.derive_cascade(files, R2_PRIMARY, new)
+    issues, _ = pc.semantic_issues(files, cascade, new_primary=new)
+    assert issues, label
+    tree = (tmp_path / "c" / "rulespec-us").resolve()
+    candidate = dict(files, **{R2_PRIMARY: new})
+    candidate.update({item.path: item.after for item in cascade.pinners})
+    for path, raw in candidate.items():
+        (tree / path).parent.mkdir(parents=True, exist_ok=True)
+        (tree / path).write_bytes(raw)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(
+            pc, "semantic_issues", lambda *a, **k: pytest.fail("YAML guard used")
+        )
+        engine, refusals = universe.pin_cascade_engine_gate(
+            tools, tree, primary=R2_PRIMARY, base_primary=old, cascade=cascade
+        )
+    assert refusals, (label, engine)
+    assert (tree / R2_PRIMARY).read_bytes() == new
+
+
+def test_the_engine_gate_admits_an_unchanged_meaning(tmp_path, tools, lane_on):
+    old = r2_mod(r2_par("a", 1) + r2_par("b", 8))
+    new = old.replace(b"summary: s", b"summary: t")
+    files = {
+        R2_PRIMARY: old,
+        R2_PINNER: r2_pinner(
+            "sha256:" + sha(old), "a", ["us:statutes/9/m"], "a[0] + m"
+        ),
+        **R2_M,
+    }
+    cascade = pc.derive_cascade(files, R2_PRIMARY, new)
+    tree = (tmp_path / "c" / "rulespec-us").resolve()
+    candidate = dict(files, **{R2_PRIMARY: new})
+    candidate.update({item.path: item.after for item in cascade.pinners})
+    for path, raw in candidate.items():
+        (tree / path).parent.mkdir(parents=True, exist_ok=True)
+        (tree / path).write_bytes(raw)
+    engine, refusals = universe.pin_cascade_engine_gate(
+        tools, tree, primary=R2_PRIMARY, base_primary=old, cascade=cascade
+    )
+    assert refusals == []
+    assert [row["identical"] for row in engine["importers"]] == [True]
+
+
+def test_the_engine_gate_refuses_when_the_stub_does_not_compile(
+    tmp_path, tools, lane_on
+):
+    """Fail closed: a base the engine cannot load even as a stub."""
+    old = r2_mod(r2_par("a", 1)).replace(
+        b"    kind: parameter\n", b"    kind: nonsense\n"
+    )
+    new = r2_mod(r2_par("a", 1))
+    files = {
+        R2_PRIMARY: old,
+        R2_PINNER: r2_pinner("sha256:" + sha(old), "a", ["us:statutes/9/f"], "a[0]"),
+    }
+    cascade = pc.derive_cascade(files, R2_PRIMARY, new)
+    tree = (tmp_path / "c" / "rulespec-us").resolve()
+    candidate = dict(files, **{R2_PRIMARY: new})
+    candidate.update({item.path: item.after for item in cascade.pinners})
+    for path, raw in candidate.items():
+        (tree / path).parent.mkdir(parents=True, exist_ok=True)
+        (tree / path).write_bytes(raw)
+    _engine, refusals = universe.pin_cascade_engine_gate(
+        tools, tree, primary=R2_PRIMARY, base_primary=old, cascade=cascade
+    )
+    assert any("cannot decide" in item for item in refusals)
+
+
+def test_an_admitted_owner_class_other_than_the_bytes_refuses_at_signing(
+    tmp_path, monkeypatch, tools
+):
+    """The signing run classifies the owner bytes again: a record that calls
+    the v1 manual owner generated refuses, whatever the owner decision."""
+    run = cascade_writer(tmp_path, tools, monkeypatch)
+    tampered = json.loads(json.dumps(run.record))
+    owner = tampered["pin_cascade"]["owners"][0]["superseded_manifests"][0]
+    owner["owner_class"] = pc.OWNER_GENERATED
+    tampered["pin_cascade"]["owners"][0]["prior_owner_class"] = pc.OWNER_GENERATED
+    run.record = run.live_record = tampered
+    run.admitted = None
+    with pytest.raises(ValueError, match="admitted owner class"):
+        run.run(monkeypatch)
+    run.assert_untouched()
+
+
+def test_the_engine_gate_stubs_an_unrelated_retired_import(tmp_path, tools, lane_on):
+    """An import the engine refuses only for retired source metadata is stubbed
+    on both sides, so the pinner can still be compared (not 'cannot decide')."""
+    old = r2_mod(r2_par("a", 1))
+    new = old.replace(b"summary: s", b"summary: t")
+    retired = r2_mod(r2_par("z", 3)).replace(
+        b"  summary: s\n",
+        b"  summary: s\n  source_verification:\n    corpus_citation_path: us/statute/9/z\n"
+        b"    values:\n      z: 3\n",
+    )
+    files = {
+        R2_PRIMARY: old,
+        "us/statutes/9/z.yaml": retired,
+        R2_PINNER: r2_pinner(
+            "sha256:" + sha(old),
+            "a",
+            ["us:statutes/9/f", "us:statutes/9/z"],
+            "a[0] + z[0]",
+        ),
+    }
+    cascade = pc.derive_cascade(files, R2_PRIMARY, new)
+    tree = (tmp_path / "c" / "rulespec-us").resolve()
+    candidate = dict(files, **{R2_PRIMARY: new})
+    candidate.update({item.path: item.after for item in cascade.pinners})
+    for path, raw in candidate.items():
+        (tree / path).parent.mkdir(parents=True, exist_ok=True)
+        (tree / path).write_bytes(raw)
+    engine, refusals = universe.pin_cascade_engine_gate(
+        tools, tree, primary=R2_PRIMARY, base_primary=old, cascade=cascade
+    )
+    assert refusals == [] and engine["environment"] == ["us/statutes/9/z.yaml"]
+    assert (tree / "us/statutes/9/z.yaml").read_bytes() == retired
