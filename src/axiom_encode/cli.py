@@ -40,7 +40,7 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, is_dataclass
 from dataclasses import replace as dataclass_replace
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, localcontext
 from pathlib import Path
 from typing import Any, Callable, NamedTuple, NoReturn, Protocol
@@ -511,6 +511,15 @@ from .oracles.policyengine.pending import (
     sync_repo_pending,
 )
 from .oracles.policyengine.snap_readiness import build_snap_readiness_report
+from .owner_checks import (
+    OLD_LAYOUT_OWNER_CHECK as _OLD_LAYOUT_OWNER_CHECK,
+)
+from .owner_checks import (
+    OWNER_ROLLBACK_CHECK as _OWNER_ROLLBACK_CHECK,
+)
+from .owner_checks import (
+    SINGLE_SIGNED_OWNER_CHECK as _SINGLE_SIGNED_OWNER_CHECK,
+)
 from .producer_review_guidance import (
     GUIDANCE_MANIFEST_BINDING_CHECK,
     GUIDANCE_PRIMARY_MANIFEST_CHECK,
@@ -28343,6 +28352,33 @@ def _guard_generated_change_issues(
         )
     )
     manifest_issues.extend(
+        _guard_owner_rollback_issues(
+            repo_path,
+            changed=changed,
+            base_ref=base_ref,
+            head_ref=head_ref,
+            historical_head_ref=head_ref,
+            retrospective=retrospective,
+            base_tree_cache=base_tree_cache,
+            roots=roots,
+        )
+    )
+    if not manifest_issues:
+        # Reported once the receipts themselves verify, so it adds a reason
+        # only where nothing else refused.
+        manifest_issues.extend(
+            _guard_single_signed_owner_issues(repo_path, changed=changed, roots=roots)
+        )
+    manifest_issues.extend(
+        _guard_old_layout_owner_issues(
+            repo_path,
+            changed=changed,
+            roots=roots,
+            base_ref=None if all_files else base_ref or head_ref,
+            base_tree_cache=base_tree_cache,
+        )
+    )
+    manifest_issues.extend(
         _guard_auxiliary_provenance_issues(
             repo_path,
             changed_receipt_paths=auxiliary_receipt_paths,
@@ -29698,6 +29734,60 @@ def _guard_changed_manifest_coverage_issues(
             for item in payload["applied_files"]:
                 claims.add(_prefix_applied_manifest_path(item["path"], root_prefix))
         if not authenticated:
+            # A stale historical-root owner may be deleted, and only deleted,
+            # when verified canonical owners cover what it names with the
+            # current bytes.
+            superseded = _stale_historical_root_owner_coverage(
+                repo_path, base_path, base_blobs[base_path], roots=roots
+            )
+            if superseded:
+                owner_entries, owner_issues = _load_applied_encoding_manifest_entries(
+                    repo_path,
+                    sorted(
+                        {
+                            _applied_encoding_manifest_path(
+                                _old_layout_primary(Path(path))
+                            ).as_posix()
+                            for path in superseded
+                        }
+                    ),
+                    historical_verification=historical_verification,
+                    historical_head_ref=historical_head_ref,
+                    retrospective=retrospective,
+                    roots=roots,
+                    local_corpus_release=local_corpus_release,
+                    expected_encoder_identity=expected_encoder_identity,
+                    expected_waiver_set_sha256=expected_waiver_set_sha256,
+                    expected_legacy_replacement_waiver_set_sha256=(
+                        expected_legacy_replacement_waiver_set_sha256
+                    ),
+                    post_waiver_dependent_manifests=post_waiver_dependent_manifests,
+                    path_migration_receipt_proof_cache=path_migration_receipt_proof_cache,
+                    retirement_changed_paths=set(changed),
+                    retirement_base_ref=base_ref or head_ref,
+                    base_tree_cache=base_tree_cache,
+                )
+                if not owner_issues and all(
+                    _sha256_file(repo_path / path) in owner_entries.get(path, set())
+                    for path in superseded
+                ):
+                    continue
+                # A canonical owner signed by an earlier encoder fails the
+                # current pin, yet it is already the authority on main. Accept
+                # it unchanged: same bytes at the base and the head, its base
+                # signature verified as an immutable owner, and the live
+                # bytes equal to its claim and to the base bytes.
+                if _unchanged_base_owners_cover(
+                    repo_path,
+                    superseded,
+                    base_ref=base_ref or head_ref,
+                    historical_head_ref=historical_head_ref,
+                    retrospective=retrospective,
+                    roots=roots,
+                    signing_broker=signing_broker,
+                    base_tree_cache=base_tree_cache,
+                ):
+                    continue
             issues.extend(base_issues)
     if issues:
         return issues
@@ -29766,6 +29856,1063 @@ def _guard_changed_manifest_coverage_issues(
         )
     )
     return issues
+
+
+def _signed_manifest_identity(payload: object) -> str | None:
+    """Digest of what a manifest signature binds: the canonical unsigned payload.
+
+    Re-serializing a manifest (whitespace, key order, escapes, a duplicate key
+    that parses to the same value) keeps this identity and its signature.
+    """
+
+    if not isinstance(payload, dict):
+        return None
+    try:
+        return hashlib.sha256(
+            _unsigned_applied_encoding_manifest_bytes(payload)
+        ).hexdigest()
+    except (TypeError, ValueError, RecursionError):
+        return None
+
+
+def _signed_manifest_generated_at(payload: object) -> datetime | None:
+    """Return the signed, timezone-aware generated_at of a manifest, or None."""
+
+    value = payload.get("generated_at") if isinstance(payload, dict) else None
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+def _guard_owner_rollback_issues(
+    repo_path: Path,
+    *,
+    changed: list[str],
+    base_ref: str | None,
+    head_ref: str,
+    historical_head_ref: str,
+    retrospective: bool,
+    base_tree_cache: dict[str, _GuardBaseReceiptTree],
+    roots: tuple[str, ...],
+) -> list[str]:
+    """Refuse an older signed owner that replays over a verified base owner.
+
+    A head manifest whose bytes differ from the base bytes at its path is a
+    new claimant. It must be signed later (``generated_at`` is inside the
+    signed payload) than every signature-verified base owner it displaces:
+    the base manifest at its own path, each changed base manifest, and every
+    base manifest, at any path under the manifest root, that lists one of the
+    files it lists (an index of all base manifest claims, read in one
+    ``cat-file --batch``). Every writer stamps the signing time, so a fresh
+    encode, refresh, retirement or migration passes, while an older signed
+    manifest restored byte for byte, re-serialized, or copied to another
+    manifest path, does not.
+
+    Writers stamp either microseconds or whole seconds. Two times are a tie
+    only when they fall in the same whole second and one of them has zero
+    microseconds (a whole-second record); otherwise they compare strictly. A
+    tie is admitted only when complete Git history shows the claimant's
+    signed payload never stood at its path or the owner's path (a shallow
+    clone fails closed). A displaced base owner that carries a signed-manifest
+    schema label but cannot be verified cannot be ordered, so the claimant
+    is refused. The owner's own signed
+    payload at another path carries no new authority and is not compared. A
+    new claimant signed more than an hour after the guard's own clock is
+    refused, so a skewed signer cannot lock a module. A deliberate revert to
+    an older signed version needs a fresh signature.
+    """
+
+    changed_manifests = {
+        path
+        for path in changed
+        if _is_applied_encoding_manifest_path(Path(path), roots=roots)
+    }
+    if not changed_manifests:
+        return []
+    base = base_ref or head_ref
+    if base_ref is None and not (repo_path / ".git").exists():
+        return []
+    head_paths, inventory_issues = _guard_head_manifest_inventory(
+        repo_path, roots=roots
+    )
+    if inventory_issues:
+        return inventory_issues
+    if base not in base_tree_cache:
+        base_tree_cache[base] = _guard_base_receipt_tree(repo_path, base)
+    tree = base_tree_cache[base]
+    if tree.issue:
+        return [
+            ValidationIssue(f"{path} {tree.issue}", check=_OWNER_ROLLBACK_CHECK)
+            for path in sorted(changed_manifests)
+        ]
+
+    claim_index, index_issue = _guard_base_manifest_claim_index(repo_path, tree)
+    if index_issue:
+        return [
+            ValidationIssue(f"{path} {index_issue}", check=_OWNER_ROLLBACK_CHECK)
+            for path in sorted(changed_manifests)
+        ]
+    now = datetime.now(timezone.utc)
+
+    def base_object_id(path: str) -> str | None:
+        records = tree.records.get(os.fsencode(path), [])
+        if len(records) != 1:
+            return None if not records else ""
+        fields = records[0].split(b"\t", 1)[0].split()
+        return fields[2].decode("ascii") if len(fields) >= 3 else ""
+
+    signing_broker: SigningBroker | Ed25519PublicKey | None = None
+    owners: dict[str, tuple[str | None, datetime | None, set[str]] | None] = {}
+    unverifiable: set[str] = set()
+
+    def verified_owner(
+        path: str,
+    ) -> tuple[str | None, datetime | None, set[str]] | None:
+        nonlocal signing_broker
+        if path in owners:
+            return owners[path]
+        owners[path] = None
+        raw, read_issues = _guard_base_receipt_bytes(
+            repo_path, base, Path(path), base_tree_cache=base_tree_cache
+        )
+        if raw is None or read_issues:
+            return None
+        if signing_broker is None:
+            signing_broker = _applied_encoding_manifest_verifier()
+            if not signing_broker:
+                raise SigningBrokerError(
+                    "A protected signing broker is required to verify base receipts"
+                )
+        claims, claim_issues = _guard_base_manifest_claims(
+            raw,
+            repo_path=repo_path,
+            manifest_path=path,
+            historical_head_ref=historical_head_ref,
+            retrospective=retrospective,
+            roots=roots,
+            signing_broker=signing_broker,
+            snapshot_commit=base,
+        )
+        if claim_issues:
+            # An unverified predecessor is an obligation for the replacement
+            # readers, never an ordering authority. A record that carries a
+            # signed-manifest schema label but fails verification is noted:
+            # a claimant that displaces it is refused (fail closed).
+            try:
+                labelled = json.loads(raw)
+            except (ValueError, RecursionError):
+                labelled = None
+            if isinstance(labelled, dict) and _apply_manifest_schema_admitted(labelled):
+                unverifiable.add(path)
+            return None
+        owners[path] = (
+            _signed_manifest_identity(json.loads(raw)),
+            _signed_manifest_generated_at(json.loads(raw)),
+            claims,
+        )
+        return owners[path]
+
+    identities: dict[str, str | None] = {}
+
+    def earlier_blobs(*paths: str) -> tuple[set[str], str | None]:
+        """Signed identities the paths held in any commit reachable from the base.
+
+        The identity is what the signature binds (the canonical unsigned
+        payload), so a re-serialized copy of an earlier manifest (whitespace,
+        key order, escapes, duplicate keys) is still recognized. Uses only Git
+        query shapes the trusted Git wrapper admits.
+        """
+
+        try:
+            if (
+                _rulespec_migration_git(
+                    repo_path, "rev-parse", "--is-shallow-repository"
+                ).strip()
+                != "false"
+            ):
+                raise RuntimeError("shallow history")
+            base_commit = _rulespec_migration_git(
+                repo_path, "rev-parse", f"{base}^{{commit}}"
+            ).strip()
+            first_parents = _rulespec_migration_git(
+                repo_path, "rev-list", "--first-parent", base_commit
+            ).split()
+            if re.fullmatch(r"[0-9a-f]{40}", base_commit) is None or not first_parents:
+                raise RuntimeError("no first-parent history")
+            root = first_parents[-1]
+            commits = {root}
+            if root != base_commit:
+                commits.update(
+                    _rulespec_migration_git(
+                        repo_path,
+                        "log",
+                        "--full-history",
+                        "-m",
+                        "--format=%H",
+                        "--no-renames",
+                        f"{root}..{base_commit}",
+                        "--",
+                        *paths,
+                    ).split()
+                )
+            seen = set()
+            for commit in sorted(commits):
+                for path in paths:
+                    listing = _rulespec_migration_git_bytes(
+                        repo_path, "ls-tree", "-z", commit, "--", path
+                    )
+                    for record in listing.split(b"\0"):
+                        fields = record.split(b"\t", 1)[0].split()
+                        if len(fields) != 3 or fields[1] != b"blob":
+                            continue
+                        blob_id = fields[2].decode("ascii")
+                        if blob_id not in identities:
+                            try:
+                                identities[blob_id] = _signed_manifest_identity(
+                                    json.loads(
+                                        _rulespec_migration_git_bytes(
+                                            repo_path, "cat-file", "blob", blob_id
+                                        )
+                                    )
+                                )
+                            except (ValueError, RecursionError):
+                                identities[blob_id] = None
+                        if identities[blob_id] is not None:
+                            seen.add(identities[blob_id])
+        except (OSError, RuntimeError, UnicodeError):
+            return set(), (
+                "cannot prove from complete Git history that it is not an "
+                "earlier owner signed at the same time"
+            )
+        return seen, None
+
+    issues: list[str] = []
+    for claimant in head_paths:
+        try:
+            raw = read_bounded_regular_file(
+                repo_path,
+                repo_path / claimant,
+                label="head provenance claimant",
+                max_bytes=1024 * 1024,
+            )
+        except (OSError, UnsafeCorpusPathError):
+            # The verified loaders refuse unsafe or unreadable receipts.
+            continue
+        object_id = hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest()
+        if base_object_id(claimant) == object_id:
+            continue
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeError, json.JSONDecodeError, RecursionError):
+            continue
+        entries = payload.get("applied_files") if isinstance(payload, dict) else None
+        covered = (
+            {
+                item["path"]
+                for item in entries
+                if isinstance(item, dict) and isinstance(item.get("path"), str)
+            }
+            if isinstance(entries, list)
+            else set()
+        )
+        candidates = {claimant} | changed_manifests
+        indexed_owners: set[str] = set()
+        for path in covered:
+            indexed_owners.update(claim_index.get(path, ()))
+            candidates.update(claim_index.get(path, ()))
+            relative = Path(path)
+            if _is_protected_rulespec_yaml_path(relative, roots=roots):
+                if path.endswith(RULESPEC_TEST_FILE_SUFFIX):
+                    relative = Path(path[: -len(RULESPEC_TEST_FILE_SUFFIX)] + ".yaml")
+                candidates.add(_applied_encoding_manifest_path(relative).as_posix())
+        claimant_time = _signed_manifest_generated_at(payload)
+        claimant_identity = _signed_manifest_identity(payload)
+        if claimant_time is not None and claimant_time > now + timedelta(hours=1):
+            issues.append(
+                ValidationIssue(
+                    f"{claimant} is signed in the future (generated_at "
+                    f"{payload.get('generated_at')}); a new owner may not be dated "
+                    "more than one hour after the guard's clock",
+                    check=_OWNER_ROLLBACK_CHECK,
+                )
+            )
+            continue
+        try:
+            for owner in sorted(candidates):
+                verified = verified_owner(owner)
+                if verified is None:
+                    if owner in unverifiable and (
+                        owner == claimant or owner in indexed_owners
+                    ):
+                        issues.append(
+                            ValidationIssue(
+                                f"{claimant} displaces the base owner {owner}, whose "
+                                "signature or contract cannot be verified; it cannot "
+                                "be ordered, so the change is refused",
+                                check=_OWNER_ROLLBACK_CHECK,
+                            )
+                        )
+                    continue
+                owner_identity, owner_time, owner_claims = verified
+                if owner != claimant and not owner_claims & covered:
+                    continue
+                if (
+                    claimant_identity is not None
+                    and claimant_identity == owner_identity
+                ):
+                    # The same signed owner, kept or moved: no new authority.
+                    continue
+                if (
+                    owner_time is not None
+                    and claimant_time is not None
+                    and claimant_time.replace(microsecond=0)
+                    == owner_time.replace(microsecond=0)
+                    and (claimant_time.microsecond == 0 or owner_time.microsecond == 0)
+                ):
+                    # Second-precision writers can tie: decide a tie by
+                    # history, so a manifest already used at either path
+                    # cannot return.
+                    seen, history_issue = earlier_blobs(claimant, owner)
+                    if history_issue:
+                        issues.append(
+                            ValidationIssue(
+                                f"{claimant} {history_issue}",
+                                check=_OWNER_ROLLBACK_CHECK,
+                            )
+                        )
+                        continue
+                    if claimant_identity is not None and claimant_identity not in seen:
+                        continue
+                    issues.append(
+                        ValidationIssue(
+                            f"{claimant} does not supersede the verified base owner "
+                            f"{owner}: its signed generated_at is not later than "
+                            "the owner's; restoring an older signed owner needs a "
+                            "fresh signature",
+                            check=_OWNER_ROLLBACK_CHECK,
+                        )
+                    )
+                    continue
+                if (
+                    owner_time is None
+                    or claimant_time is None
+                    or not claimant_time > owner_time
+                ):
+                    issues.append(
+                        ValidationIssue(
+                            f"{claimant} does not supersede the verified base owner "
+                            f"{owner}: its signed generated_at is not later than "
+                            "the owner's; restoring an older signed owner needs a "
+                            "fresh signature",
+                            check=_OWNER_ROLLBACK_CHECK,
+                        )
+                    )
+        except SigningBrokerError as exc:
+            return [str(exc)]
+    return issues
+
+
+def _guard_base_manifest_claim_index(
+    repo_path: Path, tree: _GuardBaseReceiptTree
+) -> tuple[dict[str, set[str]], str | None]:
+    """Map each file to every base manifest (any path) whose entries name it.
+
+    Reads every regular ``.json`` blob under the manifest root of the base
+    tree in one ``git cat-file --batch`` (a shape the trusted Git wrapper
+    admits). Unparseable blobs name nothing; the readers refuse them.
+    """
+
+    prefix = os.fsencode(APPLIED_ENCODING_MANIFEST_DIR.as_posix() + "/")
+    wanted: dict[str, str] = {}
+    for encoded_path, records in tree.records.items():
+        if not encoded_path.startswith(prefix) or not encoded_path.endswith(b".json"):
+            continue
+        if len(records) != 1:
+            continue
+        fields = records[0].split(b"\t", 1)[0].split()
+        if len(fields) < 3 or fields[0] != b"100644" or fields[1] != b"blob":
+            continue
+        wanted[fields[2].decode("ascii")] = os.fsdecode(encoded_path)
+    index: dict[str, set[str]] = defaultdict(set)
+    if not wanted:
+        return index, None
+    object_ids = sorted(wanted)
+    try:
+        completed = subprocess.run(
+            ["git", "-C", str(repo_path), "cat-file", "--batch"],
+            input=("\n".join(object_ids) + "\n").encode("ascii"),
+            capture_output=True,
+            env=_rulespec_migration_git_environment(),
+            check=False,
+        )
+    except OSError:
+        return index, "cannot index the base manifest claims"
+    if completed.returncode:
+        return index, "cannot index the base manifest claims"
+    out = completed.stdout
+    cursor = 0
+    try:
+        for object_id in object_ids:
+            newline = out.index(b"\n", cursor)
+            header = out[cursor:newline].split()
+            if len(header) != 3 or header[0].decode("ascii") != object_id:
+                raise ValueError("unexpected cat-file record")
+            size = int(header[2])
+            raw = out[newline + 1 : newline + 1 + size]
+            cursor = newline + 1 + size + 1
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except (UnicodeError, ValueError, RecursionError):
+                continue
+            entries = (
+                payload.get("applied_files") if isinstance(payload, dict) else None
+            )
+            if not isinstance(entries, list):
+                continue
+            for item in entries:
+                if isinstance(item, dict) and isinstance(item.get("path"), str):
+                    index[item["path"]].add(wanted[object_id])
+    except (ValueError, UnicodeError):
+        return index, "cannot index the base manifest claims"
+    return index, None
+
+
+def _guard_single_signed_owner_issues(
+    repo_path: Path, *, changed: list[str], roots: tuple[str, ...]
+) -> list[str]:
+    """At most one signed owner manifest may claim a file the change touches.
+
+    Touched files are the protected RuleSpec files that the change modifies
+    or that a changed manifest lists as live and that exist. Shared metadata
+    a manifest may list (such as ``known-validation-gaps.yaml`` or
+    ``.axiom/toolchain.toml`` in a legacy replacement) is not owned this way. Every head manifest under the manifest
+    root (any path) that lists a touched file as live counts when its schema
+    is admitted and its signature verifies against the current apply key.
+    Unsigned or obsolete records (v1) are not owners and do not count.
+    """
+
+    touched: set[str] = {
+        path
+        for path in changed
+        if _is_protected_rulespec_yaml_path(Path(path), roots=roots)
+        and not _is_unambiguously_absent_repo_path(repo_path, Path(path))
+    }
+    changed_manifests = [
+        path
+        for path in changed
+        if _is_applied_encoding_manifest_path(Path(path), roots=roots)
+        and not _is_unambiguously_absent_repo_path(repo_path, Path(path))
+    ]
+    if not touched and not changed_manifests:
+        return []
+    head_paths, inventory_issues = _guard_head_manifest_inventory(
+        repo_path, roots=roots
+    )
+    if inventory_issues:
+        return inventory_issues
+    payloads: dict[str, dict[str, Any]] = {}
+    for path in head_paths:
+        try:
+            payload = json.loads(
+                read_bounded_regular_file(
+                    repo_path,
+                    repo_path / path,
+                    label="head owner manifest",
+                    max_bytes=1024 * 1024,
+                ).decode("utf-8")
+            )
+        except (
+            OSError,
+            UnsafeCorpusPathError,
+            UnicodeError,
+            ValueError,
+            RecursionError,
+        ):
+            continue
+        if isinstance(payload, dict):
+            payloads[path] = payload
+
+    def live_entries(payload: dict[str, Any]) -> set[str]:
+        entries = payload.get("applied_files")
+        return (
+            {
+                item["path"]
+                for item in entries
+                if isinstance(item, dict)
+                and isinstance(item.get("path"), str)
+                and item.get("deleted") is not True
+            }
+            if isinstance(entries, list)
+            else set()
+        )
+
+    for path in changed_manifests:
+        if path in payloads:
+            touched.update(
+                item
+                for item in live_entries(payloads[path])
+                if _is_protected_rulespec_yaml_path(Path(item), roots=roots)
+                and not _is_unambiguously_absent_repo_path(repo_path, Path(item))
+            )
+    claimants: dict[str, list[str]] = defaultdict(list)
+    for path, payload in payloads.items():
+        for item in live_entries(payload) & touched:
+            claimants[item].append(path)
+    contested = {item: paths for item, paths in claimants.items() if len(paths) > 1}
+    if not contested:
+        return []
+    try:
+        verifier = _applied_encoding_manifest_verifier()
+    except SigningBrokerError as exc:
+        return [str(exc)]
+    if not verifier:
+        return [
+            ValidationIssue(
+                "A protected signing broker is required to count signed owners",
+                check=_SINGLE_SIGNED_OWNER_CHECK,
+            )
+        ]
+    signed: dict[str, bool] = {}
+
+    def is_signed(path: str) -> bool:
+        if path not in signed:
+            payload = payloads[path]
+            signed[path] = (
+                _apply_manifest_schema_admitted(payload)
+                and _applied_encoding_manifest_signature_issue(payload, verifier)
+                is None
+            )
+        return signed[path]
+
+    issues: list[str] = []
+    for item, paths in sorted(contested.items()):
+        owners = sorted(path for path in paths if is_signed(path))
+        if len(owners) > 1:
+            issues.append(
+                ValidationIssue(
+                    f"{item} is claimed by more than one signed owner manifest "
+                    f"({', '.join(owners)}); keep exactly one",
+                    check=_SINGLE_SIGNED_OWNER_CHECK,
+                )
+            )
+    return issues
+
+
+_OWNER_LAYOUT_JURISDICTION = re.compile(r"[a-z]{2}(?:-[a-z0-9_]+)*")
+
+
+def _old_layout_primary(path: Path) -> Path:
+    """The primary module of a primary or companion path."""
+
+    text = path.as_posix()
+    if text.endswith(RULESPEC_TEST_FILE_SUFFIX):
+        return Path(text[: -len(RULESPEC_TEST_FILE_SUFFIX)] + ".yaml")
+    return path
+
+
+def _unchanged_base_owners_cover(
+    repo_path: Path,
+    files: set[str],
+    *,
+    base_ref: str,
+    historical_head_ref: str,
+    retrospective: bool,
+    roots: tuple[str, ...],
+    signing_broker: SigningBroker | Ed25519PublicKey,
+    base_tree_cache: dict[str, _GuardBaseReceiptTree],
+) -> bool:
+    """Whether unchanged, base-verified canonical owners cover the live files."""
+
+    owners: dict[str, dict[str, str]] = {}
+    for path in sorted(files):
+        owner = _applied_encoding_manifest_path(_old_layout_primary(Path(path)))
+        key = owner.as_posix()
+        if key not in owners:
+            base_raw, base_issues = _guard_base_receipt_bytes(
+                repo_path, base_ref, owner, base_tree_cache=base_tree_cache
+            )
+            if base_raw is None or base_issues:
+                return False
+            try:
+                head_raw = read_bounded_regular_file(
+                    repo_path,
+                    repo_path / owner,
+                    label="unchanged canonical owner",
+                    max_bytes=1024 * 1024,
+                )
+            except (OSError, UnsafeCorpusPathError):
+                return False
+            if head_raw != base_raw:
+                return False
+            claims, claim_issues = _guard_base_manifest_claims(
+                base_raw,
+                repo_path=repo_path,
+                manifest_path=key,
+                historical_head_ref=historical_head_ref,
+                retrospective=retrospective,
+                roots=roots,
+                signing_broker=signing_broker,
+                snapshot_commit=base_ref,
+            )
+            if claim_issues:
+                return False
+            entries = json.loads(base_raw).get("applied_files")
+            owners[key] = {
+                item["path"]: item["sha256"]
+                for item in entries
+                if isinstance(item, dict)
+                and isinstance(item.get("path"), str)
+                and isinstance(item.get("sha256"), str)
+                and item.get("deleted") is not True
+            }
+        live_base, live_issues = _guard_base_receipt_bytes(
+            repo_path, base_ref, Path(path), base_tree_cache=base_tree_cache
+        )
+        try:
+            live = read_bounded_regular_file(
+                repo_path,
+                repo_path / path,
+                label="covered live file",
+                max_bytes=4 * 1024 * 1024,
+            )
+        except (OSError, UnsafeCorpusPathError):
+            return False
+        if (
+            live_issues
+            or live_base != live
+            or owners[key].get(path) != hashlib.sha256(live).hexdigest()
+        ):
+            return False
+    return True
+
+
+def _strict_owner_json(raw: bytes) -> object:
+    """Parse owner JSON, refusing a duplicate key (``ValueError``)."""
+
+    def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        result: dict[str, object] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate owner manifest key")
+            result[key] = value
+        return result
+
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+
+
+def _old_layout_owner_coverage(
+    repo_path: Path, owner: Path, *, layout: str, jurisdiction: str
+) -> set[str] | None:
+    """Repository paths an old-layout owner names, or None when unreadable.
+
+    A ``<jurisdiction>/.axiom`` manifest lists paths relative to that
+    jurisdiction. A historical-root manifest names no jurisdiction: a full
+    repository path counts as written, and a jurisdiction-relative path
+    counts for ``jurisdiction`` only when no other jurisdiction holds a file
+    at that relative path (then it is that module's record, not this one's).
+    Entries marked ``deleted`` cover nothing. A duplicate JSON key makes the
+    owner unreadable, so no parser can read a different coverage.
+    """
+
+    try:
+        raw = read_bounded_regular_file(
+            repo_path,
+            repo_path / owner,
+            label="old-layout owner manifest",
+            max_bytes=16 * 1024 * 1024,
+        )
+        payload = _strict_owner_json(raw)
+    except (
+        OSError,
+        UnsafeCorpusPathError,
+        UnicodeError,
+        ValueError,
+        RecursionError,
+    ):
+        return None
+    entries = payload.get("applied_files") if isinstance(payload, dict) else None
+    if not isinstance(entries, list):
+        return None
+    covered: set[str] = set()
+    for item in entries:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+            return None
+        if item.get("deleted") is True:
+            continue
+        path = item["path"]
+        if layout == "jurisdiction":
+            covered.add(f"{jurisdiction}/{path}")
+            continue
+        covered.add(path)
+        first = path.split("/", 1)[0]
+        if _OWNER_LAYOUT_JURISDICTION.fullmatch(first) and (repo_path / first).is_dir():
+            continue
+        try:
+            others = [
+                child.name
+                for child in repo_path.iterdir()
+                if child.name != jurisdiction
+                and _OWNER_LAYOUT_JURISDICTION.fullmatch(child.name)
+                and not _is_unambiguously_absent_repo_path(
+                    repo_path, Path(child.name) / path
+                )
+            ]
+        except OSError:
+            return None
+        if not others:
+            covered.add(f"{jurisdiction}/{path}")
+    return covered
+
+
+def _old_layout_owner_paths(primary: Path) -> tuple[tuple[str, Path], ...]:
+    """The jurisdiction and historical-root owner positions of a primary.
+
+    The same path rules as ``_legacy_replacement_base_manifest_path``.
+    """
+
+    rest = Path(*primary.parts[1:])
+    return (
+        (
+            "jurisdiction",
+            (Path(primary.parts[0]) / APPLIED_ENCODING_MANIFEST_DIR / rest).with_suffix(
+                ".json"
+            ),
+        ),
+        (
+            "historical-root",
+            (APPLIED_ENCODING_MANIFEST_DIR / rest).with_suffix(".json"),
+        ),
+    )
+
+
+def _guard_preserved_obsolete_alias(
+    repo_path: Path,
+    owner: Path,
+    primary: Path,
+    *,
+    base_ref: str,
+    roots: tuple[str, ...],
+    base_tree_cache: dict[str, _GuardBaseReceiptTree],
+) -> bool:
+    """Whether an unchanged historical-root owner is a tolerated obsolete alias.
+
+    The changed-receipt coverage reader already tolerates an unchanged
+    obsolete manual alias whose every claim differs from a preserved claim of
+    a signature-verified, unchanged canonical owner
+    (``_guard_unchanged_obsolete_manual_alias``). Apply the same predicate,
+    with the same preserved claims, so this check does not refuse it.
+    """
+
+    canonical = _applied_encoding_manifest_path(primary).as_posix()
+    base_raw, base_issues = _guard_base_receipt_bytes(
+        repo_path, base_ref, Path(canonical), base_tree_cache=base_tree_cache
+    )
+    if base_raw is None or base_issues:
+        return False
+    try:
+        signing_broker = _applied_encoding_manifest_verifier()
+        if not signing_broker:
+            return False
+        _claims, claim_issues = _guard_base_manifest_claims(
+            base_raw,
+            repo_path=repo_path,
+            manifest_path=canonical,
+            historical_head_ref="HEAD",
+            retrospective=False,
+            roots=roots,
+            signing_broker=signing_broker,
+            snapshot_commit=base_ref,
+        )
+        base_entries = json.loads(base_raw).get("applied_files")
+        head_payload = json.loads(
+            read_bounded_regular_file(
+                repo_path,
+                repo_path / canonical,
+                label="preserved canonical owner",
+                max_bytes=1024 * 1024,
+            ).decode("utf-8")
+        )
+        alias_raw = read_bounded_regular_file(
+            repo_path,
+            repo_path / owner,
+            label="unchanged obsolete receipt",
+            max_bytes=1024 * 1024,
+        )
+        alias_payload = json.loads(alias_raw.decode("utf-8"))
+    except (
+        SigningBrokerError,
+        OSError,
+        UnsafeCorpusPathError,
+        UnicodeError,
+        ValueError,
+        RecursionError,
+        AttributeError,
+    ):
+        return False
+    if (
+        claim_issues
+        or not isinstance(base_entries, list)
+        or not isinstance(head_payload, dict)
+        or head_payload.get("applied_files") != base_entries
+        or not isinstance(alias_payload, dict)
+    ):
+        return False
+    preserved: dict[str, str] = {}
+    for item in base_entries:
+        if not isinstance(item, dict) or set(item) != {"path", "sha256"}:
+            return False
+        path = item["path"]
+        if not isinstance(path, str) or not isinstance(item["sha256"], str):
+            return False
+        live_raw, read_issues = _guard_base_receipt_bytes(
+            repo_path, base_ref, Path(path), base_tree_cache=base_tree_cache
+        )
+        try:
+            live = read_bounded_regular_file(
+                repo_path,
+                repo_path / path,
+                label="preserved canonical claim",
+                max_bytes=4 * 1024 * 1024,
+            )
+        except (OSError, UnsafeCorpusPathError):
+            return False
+        if (
+            read_issues
+            or live_raw != live
+            or hashlib.sha256(live).hexdigest() != item["sha256"]
+        ):
+            return False
+        preserved[path] = item["sha256"]
+    return _guard_unchanged_obsolete_manual_alias(
+        repo_path,
+        manifest_path=owner.as_posix(),
+        raw=alias_raw,
+        payload=alias_payload,
+        base_ref=base_ref,
+        roots=roots,
+        base_tree_cache=base_tree_cache,
+        preserved_claims=preserved,
+    )
+
+
+def _reviewed_repair_binds_predecessor(
+    repo_path: Path, primary: Path, owner: Path
+) -> bool:
+    """Whether the module's signed reviewed repair binds ``owner`` as predecessor.
+
+    The reviewed-repair lane keeps a historical-root predecessor in place
+    (``canonical_manifest: absent``) and verifies that it is unchanged. The
+    canonical owner must carry an admitted schema and a signature that
+    verifies against the current apply key, and its code-reviewed binding must
+    name this module, this path and the exact bytes at that path.
+    """
+
+    canonical = _applied_encoding_manifest_path(primary)
+    try:
+        payload = json.loads(
+            read_bounded_regular_file(
+                repo_path,
+                repo_path / canonical,
+                label="reviewed repair owner",
+                max_bytes=1024 * 1024,
+            ).decode("utf-8")
+        )
+        if (
+            not isinstance(payload, dict)
+            or payload.get("tool") != APPLIED_ENCODING_REVIEWED_REPAIR_TOOL
+            or not _apply_manifest_schema_admitted(payload)
+        ):
+            return False
+        verifier = _applied_encoding_manifest_verifier()
+        if (
+            not verifier
+            or _applied_encoding_manifest_signature_issue(payload, verifier) is not None
+        ):
+            return False
+        from .reviewed_repair_patch import verify_repair_binding
+
+        package, _postimage = verify_repair_binding(payload.get("reviewed_repair"))
+        declared = package.manifest
+        predecessor = declared["predecessor"]
+        owner_raw = read_bounded_regular_file(
+            repo_path,
+            repo_path / owner,
+            label="reviewed repair predecessor",
+            max_bytes=16 * 1024 * 1024,
+        )
+    except (
+        OSError,
+        UnsafeCorpusPathError,
+        UnicodeError,
+        ValueError,
+        RecursionError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        SigningBrokerError,
+    ):
+        return False
+    return (
+        isinstance(declared, dict)
+        and isinstance(predecessor, dict)
+        and declared.get("rulespec_path") == primary.as_posix()
+        and predecessor.get("path") == owner.as_posix()
+        and predecessor.get("canonical_manifest") == "absent"
+        and predecessor.get("sha256") == hashlib.sha256(owner_raw).hexdigest()
+    )
+
+
+def _guard_old_layout_owner_issues(
+    repo_path: Path,
+    *,
+    changed: list[str],
+    roots: tuple[str, ...],
+    base_ref: str | None = None,
+    base_tree_cache: dict[str, _GuardBaseReceiptTree] | None = None,
+) -> list[str]:
+    """Refuse a second, old-layout owner beside a module the change touches.
+
+    For each live primary whose primary, companion or canonical owner the
+    change adds or modifies, an owner manifest at its jurisdiction or
+    historical-root position that covers the primary or its companion is a
+    second owner record. Delete it in the same change. An owner that cannot be
+    read for coverage fails closed. The one exception is the unchanged
+    obsolete manual alias that the coverage reader already tolerates beside a
+    verified, unchanged canonical owner (``base_ref`` given, not ``--all``).
+    """
+
+    if base_tree_cache is None:
+        base_tree_cache = {}
+
+    primaries: set[Path] = set()
+    for label in changed:
+        path = Path(label)
+        if _is_protected_rulespec_yaml_path(path, roots=roots):
+            primary = _old_layout_primary(path)
+        elif (
+            _is_applied_encoding_manifest_path(path, roots=roots)
+            and len(path.parts) > 3
+            and _OWNER_LAYOUT_JURISDICTION.fullmatch(path.parts[2])
+        ):
+            primary = Path(*path.parts[2:]).with_suffix(".yaml")
+        else:
+            continue
+        if (
+            len(primary.parts) < 3
+            or not _is_protected_rulespec_yaml_path(primary, roots=roots)
+            or _is_unambiguously_absent_repo_path(repo_path, primary)
+        ):
+            continue
+        primaries.add(primary)
+    issues: list[str] = []
+    for primary in sorted(primaries):
+        pair = {primary.as_posix(), companion_path(primary).as_posix()}
+        for layout, owner in _old_layout_owner_paths(primary):
+            if _is_unambiguously_absent_repo_path(repo_path, owner):
+                continue
+            if _reviewed_repair_binds_predecessor(repo_path, primary, owner):
+                # The signed reviewed repair names these exact bytes as its
+                # predecessor and requires them to stay unchanged.
+                continue
+            covered = _old_layout_owner_coverage(
+                repo_path, owner, layout=layout, jurisdiction=primary.parts[0]
+            )
+            if covered is None:
+                issues.append(
+                    ValidationIssue(
+                        f"{primary.as_posix()} has an owner manifest "
+                        f"{owner.as_posix()} in the {layout} layout that cannot be "
+                        "read for coverage",
+                        check=_OLD_LAYOUT_OWNER_CHECK,
+                    )
+                )
+            elif covered & pair:
+                if (
+                    layout == "historical-root"
+                    and base_ref is not None
+                    and owner.as_posix() not in changed
+                    and _guard_preserved_obsolete_alias(
+                        repo_path,
+                        owner,
+                        primary,
+                        base_ref=base_ref,
+                        roots=roots,
+                        base_tree_cache=base_tree_cache,
+                    )
+                ):
+                    continue
+                issues.append(
+                    ValidationIssue(
+                        f"{primary.as_posix()} has a second owner manifest "
+                        f"{owner.as_posix()} in the {layout} layout that covers "
+                        f"{', '.join(sorted(covered & pair))}; delete the stale "
+                        "owner in the same change",
+                        check=_OLD_LAYOUT_OWNER_CHECK,
+                    )
+                )
+    return issues
+
+
+def _stale_historical_root_owner_coverage(
+    repo_path: Path, base_path: str, raw: bytes, *, roots: tuple[str, ...]
+) -> set[str]:
+    """Live files a deleted historical-root owner names at its own position.
+
+    Empty unless ``base_path`` is a historical-root manifest, absent from the
+    head, whose every covered entry resolves to a live protected file of a
+    module whose historical-root position is ``base_path``.
+    """
+
+    path = Path(base_path)
+    if (
+        len(path.parts) < 3
+        or path.parts[:2] != APPLIED_ENCODING_MANIFEST_DIR.parts
+        or _OWNER_LAYOUT_JURISDICTION.fullmatch(path.parts[2])
+        or not _is_unambiguously_absent_repo_path(repo_path, path)
+    ):
+        return set()
+    try:
+        payload = _strict_owner_json(raw)
+    except (UnicodeError, ValueError, RecursionError):
+        return set()
+    entries = payload.get("applied_files") if isinstance(payload, dict) else None
+    if not isinstance(entries, list) or not entries:
+        return set()
+    resolved: set[str] = set()
+    for item in entries:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+            return set()
+        if item.get("deleted") is True:
+            continue
+        candidates = [
+            target
+            for target in [item["path"]]
+            + [
+                f"{child.name}/{item['path']}"
+                for child in sorted(repo_path.iterdir())
+                if _OWNER_LAYOUT_JURISDICTION.fullmatch(child.name)
+            ]
+            if _is_protected_rulespec_yaml_path(Path(target), roots=roots)
+            and len(Path(target).parts) >= 3
+            and not _is_unambiguously_absent_repo_path(repo_path, Path(target))
+        ]
+        if len(candidates) != 1:
+            return set()
+        target = Path(candidates[0])
+        if (
+            dict(_old_layout_owner_paths(_old_layout_primary(target)))[
+                "historical-root"
+            ]
+            != path
+            or not (repo_path / target).is_file()
+        ):
+            return set()
+        resolved.add(target.as_posix())
+    return resolved
 
 
 def _is_unambiguously_absent_repo_path(repo_path: Path, relative: Path) -> bool:

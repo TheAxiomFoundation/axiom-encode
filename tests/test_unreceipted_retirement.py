@@ -15,7 +15,7 @@ import json
 import os
 import tempfile
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -930,6 +930,9 @@ def test_unchanged_receipt_cannot_retire_recreated_pair(
     if restoration == "model-group":
         group = json.loads(original_model)
         group["applied_files"].extend(replacement_entries)
+        # A restoration is signed now, after the retirement it displaces, as
+        # every writer stamps its signing time.
+        group["generated_at"] = datetime.now(timezone.utc).isoformat()
         fixtures._signed_manifest_payload(group)
         model_path.write_text(json.dumps(group) + "\n")
     elif restoration == "receipt-owner":
@@ -2349,3 +2352,37 @@ def test_manifest_scan_caller_chosen_nested_provenance_still_owns(field, depth):
             covered=True,
             context=(field, position, depth),
         )
+
+
+def test_group_signed_before_the_retirement_cannot_reclaim_its_files(tmp_path):
+    """A manifest whose signed time is earlier than a retirement may no longer
+    re-claim the retired files (rule 1, ``guard:owner/rollback``)."""
+
+    checkout = _repo(tmp_path)
+    model_path = checkout.repo / cli._applied_encoding_manifest_path(
+        Path("us/statutes/26/1.yaml")
+    )
+    original_model = model_path.read_bytes()
+    checkout.retire()
+    first_retirement = checkout.commit()
+    retirement = json.loads(checkout.manifest.read_text())
+    for path, raw in checkout.originals.items():
+        (checkout.repo / path).write_bytes(raw + b"# fresh replacement\n")
+    group = json.loads(original_model)
+    group["applied_files"].extend(
+        {"path": path, "sha256": _sha256((checkout.repo / path).read_bytes())}
+        for path in checkout.originals
+    )
+    retired_at = datetime.fromisoformat(retirement["generated_at"])
+    group["generated_at"] = (retired_at - timedelta(days=1)).isoformat()
+    fixtures._signed_manifest_payload(group)
+    model_path.write_text(json.dumps(group) + "\n")
+    issues = checkout.guard(base=first_retirement)
+    claimant = model_path.relative_to(checkout.repo).as_posix()
+    refusals = [
+        issue
+        for issue in issues
+        if getattr(issue, "check", None) == "guard:owner/rollback"
+        and issue.startswith(f"{claimant} does not supersede the verified base owner")
+    ]
+    assert refusals, issues
