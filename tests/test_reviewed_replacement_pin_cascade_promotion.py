@@ -230,18 +230,32 @@ def test_pin_cascade_end_to_end(tmp_path, monkeypatch, tools):
         assert not cli._applied_encoding_manifest_signature_issue(
             refreshed, TEST_APPLY_SIGNING_BROKER
         )
-        assert cli._applied_manifest_exact_schema_issues(
-            refreshed, manifest_label=manifest, admit_v6=True
-        ) == []
-        assert cli._pin_refresh_manifest_issues(
-            run.repo, refreshed, manifest_bytes=raw, manifest_label=manifest
-        ) == []
+        assert (
+            cli._applied_manifest_exact_schema_issues(
+                refreshed, manifest_label=manifest, admit_v6=True
+            )
+            == []
+        )
+        assert (
+            cli._pin_refresh_manifest_issues(
+                run.repo, refreshed, manifest_bytes=raw, manifest_label=manifest
+            )
+            == []
+        )
         assert refreshed["applied_files"] == [
             {"path": pinner, "sha256": run.derived.pinner(pinner).after_sha256}
         ]
         assert cli._applied_manifest_counts_as_generated(refreshed)
     # The downstream guard accepts what was installed.
-    changed = [CANONICAL, P_CANONICAL, D_CANONICAL, P_JURISDICTION, PRIMARY, PINNER, DEEP]
+    changed = [
+        CANONICAL,
+        P_CANONICAL,
+        D_CANONICAL,
+        P_JURISDICTION,
+        PRIMARY,
+        PINNER,
+        DEEP,
+    ]
     assert (
         cli._guard_reviewed_replacement_issues(
             run.repo,
@@ -294,9 +308,7 @@ def test_pin_cascade_end_to_end_refuses_changed_pinned_value(
         cascade_writer(tmp_path, tools, monkeypatch, new_limit="2")
 
 
-def test_a_cascade_missing_from_the_pr_refuses_at_signing(
-    tmp_path, monkeypatch, tools
-):
+def test_a_cascade_missing_from_the_pr_refuses_at_signing(tmp_path, monkeypatch, tools):
     # The PR refreshes g only. The admission sees only the PR's modules and
     # admits g; the signing run derives from the whole base tree, finds h
     # too, and refuses before validating or signing anything.
@@ -396,15 +408,13 @@ def test_pin_cascade_moved_main_refuses(tmp_path, monkeypatch, tools):
     assert any(f"pinner digest differs from the bytes of {PINNER}" in i for i in issues)
 
 
-def test_the_receipt_must_list_each_installed_pin_refresh(
-    tmp_path, monkeypatch, tools
-):
+def test_the_receipt_must_list_each_installed_pin_refresh(tmp_path, monkeypatch, tools):
     run = cascade_writer(tmp_path, tools, monkeypatch)
     run.run(monkeypatch)
     payload = json.loads((run.repo / CANONICAL).read_text())
     payload[receipt.BINDING_FIELD]["pin_cascade"]["pinners"].pop()
     (run.repo / CANONICAL).write_text(json.dumps(payload, indent=2, sort_keys=True))
     issues = _guard(run, [CANONICAL, P_CANONICAL, D_CANONICAL], run.base)
-    assert any(
-        i.startswith(D_CANONICAL) and "is not listed" in i for i in issues
-    ), issues
+    assert any(i.startswith(D_CANONICAL) and "is not listed" in i for i in issues), (
+        issues
+    )

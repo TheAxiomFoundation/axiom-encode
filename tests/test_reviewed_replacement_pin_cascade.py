@@ -137,7 +137,12 @@ def base_tree() -> dict[str, bytes]:
         [
             (
                 "snap_earned_income_deduction_rate_for_net_income",
-                [("us:policies/usda/snap/fy-2026/deductions#snap_standard_deduction", pin(old))],
+                [
+                    (
+                        "us:policies/usda/snap/fy-2026/deductions#snap_standard_deduction",
+                        pin(old),
+                    )
+                ],
             ),
             (
                 "snap_homeless",
@@ -273,9 +278,16 @@ def test_derives_the_depth_two_cascade(switch_on):
     assert [(p.path, p.level) for p in cascade.pinners] == [(PINNER, 1), (DEEP, 2)]
     by = {p.path: p for p in cascade.pinners}
     # Only the hash values of the pins that target a changed file differ.
-    assert changed_lines(tree[PINNER], by[PINNER].after) == [
-        (f"              hash: {pin(tree[PRIMARY])}", f"              hash: {pin(new)}")
-    ] * 2
+    assert (
+        changed_lines(tree[PINNER], by[PINNER].after)
+        == [
+            (
+                f"              hash: {pin(tree[PRIMARY])}",
+                f"              hash: {pin(new)}",
+            )
+        ]
+        * 2
+    )
     assert changed_lines(tree[DEEP], by[DEEP].after) == [
         (
             f"              hash: {pin(tree[PINNER])}",
@@ -367,7 +379,9 @@ def test_a_pinner_that_only_holds_stale_pins_is_not_refreshed(switch_on):
 def test_derivation_is_deterministic_and_ignores_input_order(switch_on):
     tree = base_tree()
     one = pc.derive_cascade(tree, PRIMARY, metadata_only())
-    two = pc.derive_cascade(dict(reversed(list(tree.items()))), PRIMARY, metadata_only())
+    two = pc.derive_cascade(
+        dict(reversed(list(tree.items()))), PRIMARY, metadata_only()
+    )
     assert one == two
 
 
@@ -401,7 +415,9 @@ def test_mutual_pins_cannot_both_be_fresh(switch_on):
     """A pin cycle cannot be fresh on a base (no sha256 fixed point): one side
     is stale, it is recorded and the derivation terminates."""
     tree = base_tree()
-    deep = module([("snap_net", [("us:regulations/7-cfr/273/10#a", "sha256:" + "0" * 64)])])
+    deep = module(
+        [("snap_net", [("us:regulations/7-cfr/273/10#a", "sha256:" + "0" * 64)])]
+    )
     tree[PINNER] = module(
         [
             (
@@ -424,10 +440,13 @@ def test_mutual_pins_cannot_both_be_fresh(switch_on):
 
 def test_the_replacement_may_not_pin_its_own_cascade(switch_on):
     tree = base_tree()
-    new = metadata_only() + (
-        "  - name: back\n    kind: derived\n    metadata:\n      proof:\n        atoms:\n"
-        + atom("us:regulations/7-cfr/273/10#snap_homeless", pin(tree[PINNER]))
-    ).encode()
+    new = (
+        metadata_only()
+        + (
+            "  - name: back\n    kind: derived\n    metadata:\n      proof:\n        atoms:\n"
+            + atom("us:regulations/7-cfr/273/10#snap_homeless", pin(tree[PINNER]))
+        ).encode()
+    )
     with pytest.raises(pc.PinCascadeError, match="its own pin cascade"):
         pc.derive_cascade(tree, PRIMARY, new)
 
@@ -522,7 +541,8 @@ def test_a_pinned_derived_rule_brings_in_the_table_it_reads(switch_on):
 def test_pin_cascade_refuses_removed_pinned_name(switch_on):
     tree = base_tree()
     new = metadata_only().replace(
-        b"  - name: snap_homeless_shelter_deduction\n", b"  - name: snap_homeless_renamed\n"
+        b"  - name: snap_homeless_shelter_deduction\n",
+        b"  - name: snap_homeless_renamed\n",
     )
     issues, _ = _semantic(tree, new)
     assert any(
@@ -534,7 +554,9 @@ def test_pin_cascade_refuses_removed_pinned_name(switch_on):
 
 
 def test_pin_cascade_refuses_changed_effective_date(switch_on):
-    issues, _ = _semantic(base_tree(), primary(retired_values=False, date="'2025-11-01'"))
+    issues, _ = _semantic(
+        base_tree(), primary(retired_values=False, date="'2025-11-01'")
+    )
     assert {i.found for i in issues} == {pc.FINDING_REDATED}
     assert {i.subject.rule for i in issues} == {
         "snap_standard_deduction_table",
@@ -567,7 +589,12 @@ def test_pin_cascade_whole_module_import_guards_every_exported_name(switch_on):
         [
             (
                 "only",
-                [("us:policies/usda/snap/fy-2026/deductions#snap_standard_deduction", pin(tree[PRIMARY]))],
+                [
+                    (
+                        "us:policies/usda/snap/fy-2026/deductions#snap_standard_deduction",
+                        pin(tree[PRIMARY]),
+                    )
+                ],
             )
         ],
         imports=["us:policies/usda/snap/fy-2026/deductions"],
@@ -627,10 +654,22 @@ def test_int_and_float_values_differ(switch_on):
 def test_a_pinned_name_absent_from_the_base_refuses(switch_on):
     tree = base_tree()
     tree[UNRELATED] = module(
-        [("x", [("us:policies/usda/snap/fy-2026/deductions#no_such_name", pin(tree[PRIMARY]))])]
+        [
+            (
+                "x",
+                [
+                    (
+                        "us:policies/usda/snap/fy-2026/deductions#no_such_name",
+                        pin(tree[PRIMARY]),
+                    )
+                ],
+            )
+        ]
     )
     issues, _ = _semantic(tree, metadata_only())
-    assert [(i.subject.module, i.found) for i in issues] == [(UNRELATED, pc.FINDING_UNKNOWN)]
+    assert [(i.subject.module, i.found) for i in issues] == [
+        (UNRELATED, pc.FINDING_UNKNOWN)
+    ]
 
 
 def test_the_stale_importer_is_guarded_too(switch_on):
@@ -639,7 +678,17 @@ def test_the_stale_importer_is_guarded_too(switch_on):
     # Make the pinner's semantic content change: only possible for the
     # primary, so move the stale pin onto the primary.
     tree[STALE] = module(
-        [("ny", [("us:policies/usda/snap/fy-2026/deductions#snap_homeless_shelter_deduction", "sha256:" + "c9" * 32)])]
+        [
+            (
+                "ny",
+                [
+                    (
+                        "us:policies/usda/snap/fy-2026/deductions#snap_homeless_shelter_deduction",
+                        "sha256:" + "c9" * 32,
+                    )
+                ],
+            )
+        ]
     )
     issues, _ = _semantic(tree, primary(retired_values=False, homeless="1"))
     assert STALE in {i.subject.module for i in issues}
@@ -662,12 +711,15 @@ def test_the_derived_candidate_passes(switch_on):
     cascade = pc.derive_cascade(tree, PRIMARY, new)
     files = _applied(tree, cascade, new)
     changed = {p for p in files if files[p] != tree.get(p)}
-    assert pc.candidate_issues(
-        cascade,
-        changed_paths=changed,
-        candidate_bytes=files.get,
-        admitted_paths={PRIMARY},
-    ) == []
+    assert (
+        pc.candidate_issues(
+            cascade,
+            changed_paths=changed,
+            candidate_bytes=files.get,
+            admitted_paths={PRIMARY},
+        )
+        == []
+    )
     assert pc.closure_issues(files, cascade) == []
 
 
@@ -679,7 +731,10 @@ def test_pin_cascade_refuses_partial_cascade(switch_on):
     files[DEEP] = tree[DEEP]  # the level-2 refresh is missing
     changed = {p for p in files if files[p] != tree.get(p)}
     issues = pc.candidate_issues(
-        cascade, changed_paths=changed, candidate_bytes=files.get, admitted_paths={PRIMARY}
+        cascade,
+        changed_paths=changed,
+        candidate_bytes=files.get,
+        admitted_paths={PRIMARY},
     )
     assert any("incomplete" in i for i in issues)
     assert pc.closure_issues(files, cascade)
@@ -693,7 +748,10 @@ def test_pin_cascade_refuses_extra_unrelated_file(switch_on):
     files[UNRELATED] = tree[UNRELATED] + b"# edited\n"
     changed = {p for p in files if files[p] != tree.get(p)}
     issues = pc.candidate_issues(
-        cascade, changed_paths=changed, candidate_bytes=files.get, admitted_paths={PRIMARY}
+        cascade,
+        changed_paths=changed,
+        candidate_bytes=files.get,
+        admitted_paths={PRIMARY},
     )
     assert [i.subject.module for i in issues] == [UNRELATED]
 
@@ -706,7 +764,10 @@ def test_pin_cascade_refuses_bytes_outside_hash_spans(switch_on):
     files[PINNER] = files[PINNER].replace(b"summary: A pinner.", b"summary: A pinner!")
     changed = {p for p in files if files[p] != tree.get(p)}
     issues = pc.candidate_issues(
-        cascade, changed_paths=changed, candidate_bytes=files.get, admitted_paths={PRIMARY}
+        cascade,
+        changed_paths=changed,
+        candidate_bytes=files.get,
+        admitted_paths={PRIMARY},
     )
     assert [i.subject.module for i in issues] == [PINNER]
     assert pc.closure_issues(files, cascade)
@@ -719,7 +780,17 @@ def test_closure_refuses_an_unrecorded_wrong_pin(switch_on):
     files = _applied(tree, cascade, new)
     # A module that appears after derivation and pins the primary stale.
     files["us/statutes/7/2015/z.yaml"] = module(
-        [("z", [("us:policies/usda/snap/fy-2026/deductions#snap_standard_deduction", pin(tree[PRIMARY]))])]
+        [
+            (
+                "z",
+                [
+                    (
+                        "us:policies/usda/snap/fy-2026/deductions#snap_standard_deduction",
+                        pin(tree[PRIMARY]),
+                    )
+                ],
+            )
+        ]
     )
     assert [i.subject.module for i in pc.closure_issues(files, cascade)] == [
         "us/statutes/7/2015/z.yaml"
@@ -754,7 +825,9 @@ def test_pinner_validate_keeps_an_unrelated_preexisting_stale_pin(switch_on):
         + atom("us:statutes/7/2012/j#snap_j", "sha256:" + "11" * 32).encode(),
         1,
     )
-    tree[DEEP] = tree[DEEP].replace(pin(base_tree()[PINNER]).encode(), pin(tree[PINNER]).encode())
+    tree[DEEP] = tree[DEEP].replace(
+        pin(base_tree()[PINNER]).encode(), pin(tree[PINNER]).encode()
+    )
     new = metadata_only()
     cascade = pc.derive_cascade(tree, PRIMARY, new)
     files = _applied(tree, cascade, new)
@@ -812,7 +885,11 @@ def _record(cascade, guarded):
         for item in cascade.pinners
     ]
     neutral = [
-        {"path": item.path, "outcome": "artifact:" + "a" * 64, "unrelated_stale_pins": 0}
+        {
+            "path": item.path,
+            "outcome": "artifact:" + "a" * 64,
+            "unrelated_stale_pins": 0,
+        }
         for item in cascade.pinners
     ]
     return pc.cascade_record(cascade, guarded, owners=owners, neutral=neutral)
@@ -831,7 +908,9 @@ def test_the_cascade_record_is_exact(switch_on):
         lambda r: r["pinners"][0]["rewrites"][0].update(new_hash="sha256:x"),
         lambda r: r["owners"].pop(),
         lambda r: r["neutral"].pop(),
-        lambda r: r["preexisting_stale"][0].update(declared_hash=r["preexisting_stale"][0]["base_target_hash"]),
+        lambda r: r["preexisting_stale"][0].update(
+            declared_hash=r["preexisting_stale"][0]["base_target_hash"]
+        ),
         lambda r: r["guarded"][0].update(names=["b", "a"]),
     ):
         broken = _record(cascade, guarded)
@@ -845,7 +924,12 @@ def test_install_paths_name_every_pinner_owner(switch_on):
     record = _record(cascade, guarded)
     canonical, jurisdiction, _historical = receipt.owner_layout_paths(PINNER)
     record["owners"][1]["superseded_manifests"] = [
-        {"path": jurisdiction, "sha256": "1" * 64, "layout": "jurisdiction", "evidence": "v1"}
+        {
+            "path": jurisdiction,
+            "sha256": "1" * 64,
+            "layout": "jurisdiction",
+            "evidence": "v1",
+        }
     ]
     assert pc.install_paths(record) == {
         canonical,
@@ -997,7 +1081,12 @@ def test_owner_paths_may_not_overlap_between_pinners(switch_on):
         }
         for path in (first, second)
     ]
-    owned = {"path": shared, "sha256": "5" * 64, "layout": "historical-root", "evidence": "v1"}
+    owned = {
+        "path": shared,
+        "sha256": "5" * 64,
+        "layout": "historical-root",
+        "evidence": "v1",
+    }
 
     def record(first_owners, second_owners, second_ignored):
         return {
@@ -1006,7 +1095,11 @@ def test_owner_paths_may_not_overlap_between_pinners(switch_on):
             "preexisting_stale": [],
             "guarded": [],
             "neutral": [
-                {"path": p, "outcome": "artifact:" + "6" * 64, "unrelated_stale_pins": 0}
+                {
+                    "path": p,
+                    "outcome": "artifact:" + "6" * 64,
+                    "unrelated_stale_pins": 0,
+                }
                 for p in (first, second)
             ],
             "owners": [
@@ -1050,7 +1143,10 @@ def test_pin_refresh_shape_refuses_every_malformed_field(switch_on):
         ("companion_sha256", "x"),
         ("rewrites", []),
         ("superseded_manifests", [{"path": "x"}]),
-        ("ignored_at_position", [{"path": receipt.owner_layout_paths(PINNER)[0], "sha256": "1" * 64}]),
+        (
+            "ignored_at_position",
+            [{"path": receipt.owner_layout_paths(PINNER)[0], "sha256": "1" * 64}],
+        ),
         ("validator", {}),
     ):
         assert pc.pin_refresh_shape_issues(dict(binding, **{key: value})), key
@@ -1071,7 +1167,12 @@ def test_superseded_claims_need_the_exact_digest(switch_on):
         pinner=pinner,
         companion_sha256=None,
         superseded_manifests=[
-            {"path": canonical, "sha256": "1" * 64, "layout": "canonical", "evidence": "v1"}
+            {
+                "path": canonical,
+                "sha256": "1" * 64,
+                "layout": "canonical",
+                "evidence": "v1",
+            }
         ],
         ignored_at_position=[],
         axiom_encode_version="0.2.1",
@@ -1080,4 +1181,7 @@ def test_superseded_claims_need_the_exact_digest(switch_on):
     payload = {"tool": pc.PIN_REFRESH_TOOL, pc.PIN_REFRESH_FIELD: binding}
     assert pc.superseded_claims(payload, {canonical: ("1" * 64, ["x"])}) == [canonical]
     assert pc.superseded_claims(payload, {canonical: ("2" * 64, ["x"])}) == []
-    assert pc.superseded_claims(dict(payload, tool="other"), {canonical: ("1" * 64, [])}) == []
+    assert (
+        pc.superseded_claims(dict(payload, tool="other"), {canonical: ("1" * 64, [])})
+        == []
+    )
