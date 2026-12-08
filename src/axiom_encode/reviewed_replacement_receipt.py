@@ -726,7 +726,8 @@ def _shape_issues(binding: object) -> list[str]:
                     continue
                 named = {item.get("pinner_path")} | {
                     owner.get("path")
-                    for owner in item.get("superseded_manifests") or []
+                    for key in ("superseded_manifests", "ignored_at_position")
+                    for owner in item.get(key) or []
                     if isinstance(owner, dict)
                 }
                 if named & primary_paths:

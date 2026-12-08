@@ -12245,8 +12245,7 @@ def _cmd_promote_reviewed_replacement(args) -> None:
         and isinstance(record.get("pin_cascade"), dict)
     )
     if (
-        record.get("schema") != replacement_admission.RECORD_SCHEMA
-        and not cascade_mode
+        record.get("schema") != replacement_admission.RECORD_SCHEMA and not cascade_mode
     ) or (
         ("pin_cascade" in record) is not cascade_mode
         or not isinstance(predecessor, dict)
@@ -12314,7 +12313,6 @@ def _cmd_promote_reviewed_replacement(args) -> None:
     # exactly as recorded, its companion unchanged, and its owner manifests
     # unchanged by the candidate. Derivation from the full base tree follows.
     pinner_census: dict[str, dict[str, bytes]] = {}
-    pinner_companions: dict[str, bytes | None] = {}
     if cascade_mode:
         for item in record["pin_cascade"]["owners"]:
             pinner = str(item["pinner_path"])
@@ -12354,12 +12352,13 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                     "manifest of another module"
                 )
             companion_raw = blob(base, _replacement_receipt.companion_path(pinner))
-            if digest(companion_raw) != item["companion_sha256"] or blob(
-                "HEAD", _replacement_receipt.companion_path(pinner)
-            ) != companion_raw:
+            if (
+                digest(companion_raw) != item["companion_sha256"]
+                or blob("HEAD", _replacement_receipt.companion_path(pinner))
+                != companion_raw
+            ):
                 raise ValueError(f"the companion of pinner {pinner} differs")
             pinner_census[pinner] = found
-            pinner_companions[pinner] = companion_raw
             ignored_pinner = {entry["path"] for entry in item["ignored_at_position"]}
             expected_records.add(
                 (b" M " if pinner_layouts[0] in found else b"?? ")
@@ -12609,7 +12608,9 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                         ],
                         ignored_at_position=item["ignored_at_position"],
                     )
-                    for item in (record["pin_cascade"]["owners"] if cascade_mode else [])
+                    for item in (
+                        record["pin_cascade"]["owners"] if cascade_mode else []
+                    )
                 ]
                 payload[_replacement_receipt.BINDING_FIELD] = (
                     _replacement_receipt.build_binding(
@@ -29006,6 +29007,7 @@ def _guard_reviewed_replacement_issues(
             issues.extend(
                 _guard_pin_refresh_issues(
                     raw,
+                    repo_root=repo_root,
                     manifest_path=manifest_path,
                     changed=changed,
                     base_ref=base_ref,
@@ -29175,9 +29177,6 @@ def _pin_refresh_manifest_issues(
             manifest_label=manifest_label,
             manifest_path=manifest_label,
             read_head=read_head,
-            read_receipt_binding=lambda path: _pin_refresh_receipt_binding(
-                repo_root, path
-            ),
             read_recorded_base=read_recorded_base,
         )
     )
@@ -29187,6 +29186,7 @@ def _pin_refresh_manifest_issues(
 def _guard_pin_refresh_issues(
     raw: bytes,
     *,
+    repo_root: Path,
     manifest_path: str,
     changed: Sequence[str],
     base_ref: str | None,
@@ -29197,8 +29197,9 @@ def _guard_pin_refresh_issues(
 
     Persistently: no other owner layout names the pinner. For a manifest
     this change installs: the pinner's owner census at the guard's base is
-    the recorded superseded and ignored owners. The replay, the receipt
-    cross-check and the signature are the verified loader's.
+    the recorded superseded and ignored owners, and the replacement receipt
+    in the head lists the pinner with the same digests and rewrites. The
+    replay and the signature are the verified loader's.
     """
     try:
         payload = _replacement_receipt.strict_loads(raw)
@@ -29237,6 +29238,15 @@ def _guard_pin_refresh_issues(
         issues.extend(
             _pin_cascade.pin_refresh_base_issues(
                 binding, manifest_label=manifest_path, read_base=read_base
+            )
+        )
+        issues.extend(
+            _pin_cascade.pin_refresh_receipt_issues(
+                binding,
+                manifest_label=manifest_path,
+                read_receipt_binding=lambda path: _pin_refresh_receipt_binding(
+                    repo_root, path
+                ),
             )
         )
     return issues

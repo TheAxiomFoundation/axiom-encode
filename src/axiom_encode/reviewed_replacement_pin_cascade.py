@@ -1565,6 +1565,35 @@ def _owners_shape_issues(
                 f"{label} pin_cascade owners do not name exactly the pinners"
             )
         )
+    # One transaction writes each pinner's canonical owner and deletes its
+    # other superseded owners: no path may be deleted twice, both written and
+    # deleted, or written or deleted while another pinner expects it unchanged.
+    writes: list[str] = []
+    deletes: list[str] = []
+    keeps: set[str] = set()
+    for item in owners:
+        if not isinstance(item, dict) or not isinstance(item.get("pinner_path"), str):
+            continue
+        try:
+            canonical = owner_layout_paths(item["pinner_path"])[0]
+        except ValueError:
+            continue
+        writes.append(canonical)
+        for owner in item.get("superseded_manifests") or []:
+            if isinstance(owner, dict) and owner.get("path") != canonical:
+                deletes.append(owner.get("path"))
+        for entry in item.get("ignored_at_position") or []:
+            if isinstance(entry, dict):
+                keeps.add(entry.get("path"))
+    if (
+        len(set(writes)) != len(writes)
+        or len(set(deletes)) != len(deletes)
+        or set(writes) & set(deletes)
+        or keeps & (set(writes) | set(deletes))
+    ):
+        issues.append(
+            _cascade_issue(f"{label} pin_cascade owner paths overlap between pinners")
+        )
     return issues
 
 
@@ -1939,17 +1968,18 @@ def pin_refresh_issues(
     manifest_label: str,
     manifest_path: str,
     read_head: ReadBytes,
-    read_receipt_binding: Callable[[str], "Mapping | None"],
     read_recorded_base: Callable[[str, str], "tuple[bytes | None, list[str]]"],
 ) -> list[str]:
-    """Every check of one pin-refresh manifest that needs no guard base.
+    """Every persistent check of one pin-refresh manifest.
 
     The binding is exact; the manifest sits at the pinner's canonical owner
     path; its applied files are the pinner (new digest) and its companion
-    when it has one; the replacement receipt at the bound path carries a
-    ``pin_cascade`` that lists this pinner with the same digests and
-    rewrites; and the base pinner bytes, read at the recorded base commit,
-    replay through the rewrites to the signed digest.
+    when it has one; and the base pinner bytes, read at the recorded base
+    commit, replay through the rewrites to the signed digest, which the head
+    pinner still has. Self-contained: it reads no other manifest, so a later
+    reviewed change of the replaced module does not orphan it. The
+    transaction's coherence with its receipt is an installation check
+    (``pin_refresh_receipt_issues``).
     """
     _require_enabled()
     from .reviewed_replacement_receipt import owner_layout_paths
@@ -2004,6 +2034,58 @@ def pin_refresh_issues(
                 manifest_label, "pin refresh validator differs from the signing encoder"
             )
         )
+    before, faults = read_recorded_base(binding["base_commit"], pinner)
+    issues.extend(_refresh_issue(manifest_label, fault) for fault in faults)
+    if not faults:
+        if before is None or _sha256(before) != binding["before_sha256"]:
+            issues.append(
+                _refresh_issue(
+                    manifest_label,
+                    f"{pinner} at the recorded base is not the bound before bytes",
+                )
+            )
+        else:
+            try:
+                replayed = replay_pin_refresh(before, binding["rewrites"])
+            except PinCascadeError as exc:
+                issues.extend(
+                    _refresh_issue(manifest_label, str(item)) for item in exc.issues
+                )
+            else:
+                if _sha256(replayed) != binding["after_sha256"]:
+                    issues.append(
+                        _refresh_issue(
+                            manifest_label,
+                            f"{pinner} base bytes and rewrites do not replay to the signed digest",
+                        )
+                    )
+    head, faults = read_head(pinner)
+    issues.extend(_refresh_issue(manifest_label, fault) for fault in faults)
+    if not faults and (head is None or _sha256(head) != binding["after_sha256"]):
+        issues.append(
+            _refresh_issue(
+                manifest_label, f"{pinner} differs from its signed pin refresh"
+            )
+        )
+    return issues
+
+
+def pin_refresh_receipt_issues(
+    binding: Mapping,
+    *,
+    manifest_label: str,
+    read_receipt_binding: Callable[[str], "Mapping | None"],
+) -> list[str]:
+    """At installation: the receipt of the same transaction lists this pinner.
+
+    The ``reviewed_replacement`` binding at the bound receipt path names the
+    same repository, PR, base, candidate and replaced path, and its
+    ``pin_cascade`` lists this pinner with the same level, digests and
+    rewrites.
+    """
+    _require_enabled()
+    pinner = binding["pinner_path"]
+    issues: list[str] = []
     receipt = read_receipt_binding(binding["replacement_receipt_path"])
     listed = None
     if isinstance(receipt, dict):
@@ -2036,39 +2118,6 @@ def pin_refresh_issues(
                 manifest_label,
                 "pin refresh is not listed, with the same digests and rewrites, in "
                 f"the replacement receipt at {binding['replacement_receipt_path']}",
-            )
-        )
-    before, faults = read_recorded_base(binding["base_commit"], pinner)
-    issues.extend(_refresh_issue(manifest_label, fault) for fault in faults)
-    if not faults:
-        if before is None or _sha256(before) != binding["before_sha256"]:
-            issues.append(
-                _refresh_issue(
-                    manifest_label,
-                    f"{pinner} at the recorded base is not the bound before bytes",
-                )
-            )
-        else:
-            try:
-                replayed = replay_pin_refresh(before, binding["rewrites"])
-            except PinCascadeError as exc:
-                issues.extend(
-                    _refresh_issue(manifest_label, str(item)) for item in exc.issues
-                )
-            else:
-                if _sha256(replayed) != binding["after_sha256"]:
-                    issues.append(
-                        _refresh_issue(
-                            manifest_label,
-                            f"{pinner} base bytes and rewrites do not replay to the signed digest",
-                        )
-                    )
-    head, faults = read_head(pinner)
-    issues.extend(_refresh_issue(manifest_label, fault) for fault in faults)
-    if not faults and (head is None or _sha256(head) != binding["after_sha256"]):
-        issues.append(
-            _refresh_issue(
-                manifest_label, f"{pinner} differs from its signed pin refresh"
             )
         )
     return issues

@@ -360,3 +360,48 @@ def test_a_refresh_that_the_engine_sees_refuses(tmp_path, monkeypatch, tools):
     with pytest.raises(ValueError, match="changes what the validation engine compiles"):
         run.run(monkeypatch)
     run.assert_untouched()
+
+
+def _guard(run, changed, base_ref):
+    return cli._guard_reviewed_replacement_issues(
+        run.repo,
+        changed=changed,
+        base_ref=base_ref,
+        head_ref="HEAD",
+        base_tree_cache={},
+        roots=ROOTS,
+    )
+
+
+def test_pin_cascade_moved_main_refuses(tmp_path, monkeypatch, tools):
+    """A pinner changed on main after signing: installation refuses."""
+    run = cascade_writer(tmp_path, tools, monkeypatch)
+    run.run(monkeypatch)
+    installed = {
+        path: (run.repo / path).read_bytes()
+        for path in (CANONICAL, P_CANONICAL, D_CANONICAL)
+    }
+    git(run.repo, "stash", "-q", "-u")
+    git(run.repo, "checkout", "-q", "-b", "moved", run.base)
+    run.write(PINNER, run.blob(run.base, PINNER) + b"# moved on main\n")
+    moved = run.commit("main moved: the pinner changed")
+    git(run.repo, "checkout", "-q", "main")
+    git(run.repo, "stash", "pop", "-q")
+    for path, raw in installed.items():
+        assert (run.repo / path).read_bytes() == raw
+    issues = _guard(run, [CANONICAL, P_CANONICAL, D_CANONICAL], moved)
+    assert any(f"pinner digest differs from the bytes of {PINNER}" in i for i in issues)
+
+
+def test_the_receipt_must_list_each_installed_pin_refresh(
+    tmp_path, monkeypatch, tools
+):
+    run = cascade_writer(tmp_path, tools, monkeypatch)
+    run.run(monkeypatch)
+    payload = json.loads((run.repo / CANONICAL).read_text())
+    payload[receipt.BINDING_FIELD]["pin_cascade"]["pinners"].pop()
+    (run.repo / CANONICAL).write_text(json.dumps(payload, indent=2, sort_keys=True))
+    issues = _guard(run, [CANONICAL, P_CANONICAL, D_CANONICAL], run.base)
+    assert any(
+        i.startswith(D_CANONICAL) and "is not listed" in i for i in issues
+    ), issues

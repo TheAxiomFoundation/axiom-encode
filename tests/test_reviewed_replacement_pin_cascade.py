@@ -7,6 +7,7 @@ of the pinner at depth 2 and a module that holds a pre-existing stale pin.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from pathlib import Path
 
@@ -907,6 +908,40 @@ def _payload(binding):
 def test_a_pin_refresh_manifest_verifies_by_replay(switch_on):
     tree = base_tree()
     cascade, guarded = pc.admit_cascade(tree, PRIMARY, metadata_only())
+    binding = _binding(cascade)
+    head = {PINNER: cascade.pinner(PINNER).after}
+
+    def run(payload, *, base=tree[PINNER], head=head):
+        return pc.pin_refresh_issues(
+            payload,
+            manifest_label="m",
+            manifest_path=receipt.owner_layout_paths(PINNER)[0],
+            read_head=lambda path: (head.get(path), []),
+            read_recorded_base=lambda commit, path: (base, []),
+        )
+
+    assert run(_payload(binding)) == []
+    assert run(_payload(binding), base=tree[PINNER] + b"\n")
+    assert run(_payload(binding), head={PINNER: tree[PINNER]})
+    wrong_tool = dict(_payload(binding), tool="axiom-encode promote-reviewed-candidate")
+    assert run(wrong_tool)
+    extra_file = _payload(binding)
+    extra_file["applied_files"].append({"path": UNRELATED, "sha256": "e" * 64})
+    assert run(extra_file)
+    tampered = _payload(dict(binding, after_sha256="f" * 64))
+    assert run(tampered)
+    assert all(i.check == pc.CHECK_PIN_REFRESH.id for i in run(tampered))
+    # Rewrites that do not give the signed bytes, with the head and the
+    # signed digest left as they are: only the replay can see it.
+    rewrites = [dict(item) for item in binding["rewrites"]]
+    rewrites[0]["new_hash"] = "sha256:" + "9" * 64
+    replay_only = _payload(dict(binding, rewrites=rewrites))
+    assert any("do not replay" in i for i in run(replay_only))
+
+
+def test_the_receipt_must_list_the_pinner_at_installation(switch_on):
+    tree = base_tree()
+    cascade, guarded = pc.admit_cascade(tree, PRIMARY, metadata_only())
     record = _record(cascade, guarded)
     binding = _binding(cascade)
     receipt_binding = {
@@ -917,36 +952,86 @@ def test_a_pin_refresh_manifest_verifies_by_replay(switch_on):
         "pr": 42,
         "pin_cascade": record,
     }
-    head = {PINNER: cascade.pinner(PINNER).after}
 
-    def run(payload, *, receipt_value=receipt_binding, base=tree[PINNER], head=head):
-        return pc.pin_refresh_issues(
-            payload,
+    def run(value):
+        return pc.pin_refresh_receipt_issues(
+            binding,
             manifest_label="m",
-            manifest_path=receipt.owner_layout_paths(PINNER)[0],
-            read_head=lambda path: (head.get(path), []),
             read_receipt_binding=lambda path: (
-                receipt_value
-                if path == receipt.owner_layout_paths(PRIMARY)[0]
-                else None
+                value if path == receipt.owner_layout_paths(PRIMARY)[0] else None
             ),
-            read_recorded_base=lambda commit, path: (base, []),
         )
 
-    assert run(_payload(binding)) == []
-    assert run(_payload(binding), receipt_value=None)
-    assert run(_payload(binding), base=tree[PINNER] + b"\n")
-    assert run(_payload(binding), head={PINNER: tree[PINNER]})
-    other = dict(receipt_binding, pin_cascade=dict(record, pinners=record["pinners"][1:]))
-    assert run(_payload(binding), receipt_value=other)
-    wrong_tool = dict(_payload(binding), tool="axiom-encode promote-reviewed-candidate")
-    assert run(wrong_tool)
-    extra_file = _payload(binding)
-    extra_file["applied_files"].append({"path": UNRELATED, "sha256": "e" * 64})
-    assert run(extra_file)
-    tampered = _payload(dict(binding, after_sha256="f" * 64))
-    assert run(tampered)
-    assert all(i.check == pc.CHECK_PIN_REFRESH.id for i in run(tampered))
+    assert run(receipt_binding) == []
+    assert run(None)
+    assert run(dict(receipt_binding, base_commit="c" * 40))
+    assert run(
+        dict(receipt_binding, pin_cascade=dict(record, pinners=record["pinners"][1:]))
+    )
+    changed = json.loads(json.dumps(record))
+    changed["pinners"][0]["rewrites"][0]["new_hash"] = "sha256:" + "9" * 64
+    assert run(dict(receipt_binding, pin_cascade=changed))
+
+
+def test_owner_paths_may_not_overlap_between_pinners(switch_on):
+    """Two jurisdictions' modules at the same rest path share the historical
+    root owner position: one transaction may not delete it twice, or delete
+    it while the other pinner expects it unchanged."""
+    first, second = "us-tn/statutes/7/9.yaml", "us/statutes/7/9.yaml"
+    shared = receipt.owner_layout_paths(first)[2]
+    assert shared == receipt.owner_layout_paths(second)[2]
+    rewrite = {
+        "line": 3,
+        "target": "us:x/y#z",
+        "target_path": "us/x/y.yaml",
+        "old_hash": "sha256:" + "1" * 64,
+        "new_hash": "sha256:" + "2" * 64,
+    }
+    pinners = [
+        {
+            "path": path,
+            "level": 1,
+            "before_sha256": "3" * 64,
+            "after_sha256": "4" * 64,
+            "rewrites": [rewrite],
+        }
+        for path in (first, second)
+    ]
+    owned = {"path": shared, "sha256": "5" * 64, "layout": "historical-root", "evidence": "v1"}
+
+    def record(first_owners, second_owners, second_ignored):
+        return {
+            "schema": pc.CASCADE_SCHEMA,
+            "pinners": pinners,
+            "preexisting_stale": [],
+            "guarded": [],
+            "neutral": [
+                {"path": p, "outcome": "artifact:" + "6" * 64, "unrelated_stale_pins": 0}
+                for p in (first, second)
+            ],
+            "owners": [
+                pc.owner_entry(
+                    first,
+                    companion_sha256=None,
+                    superseded_manifests=first_owners,
+                    ignored_at_position=[],
+                ),
+                pc.owner_entry(
+                    second,
+                    companion_sha256=None,
+                    superseded_manifests=second_owners,
+                    ignored_at_position=second_ignored,
+                ),
+            ],
+        }
+
+    assert pc.cascade_record_issues(record([owned], [], []), "r") == []
+    deleted_twice = pc.cascade_record_issues(record([owned], [owned], []), "r")
+    assert any("overlap" in i for i in deleted_twice)
+    kept_and_deleted = pc.cascade_record_issues(
+        record([owned], [], [{"path": shared, "sha256": "5" * 64}]), "r"
+    )
+    assert any("overlap" in i for i in kept_and_deleted)
 
 
 def test_pin_refresh_shape_refuses_every_malformed_field(switch_on):
