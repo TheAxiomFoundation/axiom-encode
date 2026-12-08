@@ -451,7 +451,7 @@ def test_nested_set_digest_manifests_need_no_bindings_check(frozen_repo):
 
 
 def _write_workflow_toolchain(fixture, text: str | None) -> None:
-    path = fixture.repo / cli.RULESPEC_WORKFLOW_TOOLCHAIN_RELATIVE
+    path = fixture.repo / signing_lane.RULESPEC_WORKFLOW_TOOLCHAIN_RELATIVE
     if text is None:
         path.unlink(missing_ok=True)
     else:

@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from axiom_encode import cli
+from axiom_encode import cli, gate_lane
 from axiom_encode.validation_waiver_scope import WaiverAuditScope
 from tests.signing_lane_patch import patch_cli_and_lane
 from tests.test_validation_waiver_audit_cli import (
@@ -99,13 +99,12 @@ def _run_audit(
             "protected_base_transition_issues",
             return_value=transition_issues,
         ),
-        patch.object(
-            cli,
+        patch_cli_and_lane(
             "_fingerprint_validation_waiver_modules_parallel",
             side_effect=fingerprint,
         ),
     ):
-        code = cli._cmd_validation_waivers_audit(args)
+        code = gate_lane._cmd_validation_waivers_audit(args)
     output = capsys.readouterr()
     report = json.loads(output.out) if as_json else output.out
     return code, report, executed
@@ -115,8 +114,7 @@ def test_default_full_report_keeps_existing_payload_and_audits_every_path(
     audit_repo,
     capsys,
 ):
-    with patch.object(
-        cli,
+    with patch_cli_and_lane(
         "select_validation_waiver_scope",
         side_effect=AssertionError("full mode must not select incrementally"),
     ):
@@ -203,8 +201,8 @@ def test_incremental_audits_everything_when_the_ledger_left_the_protected_base(
 
     reports = {}
     for scope in ("full", "incremental"):
-        with patch.object(
-            cli, "_fingerprint_validation_waiver_modules", side_effect=recheck
+        with patch_cli_and_lane(
+            "_fingerprint_validation_waiver_modules", side_effect=recheck
         ):
             code, reports[scope], executed = _run_audit(
                 audit_repo, capsys, changed=["README.md"], scope=scope, head=head
@@ -509,14 +507,14 @@ def test_signed_change_with_a_shared_axiom_path_still_audits_everything(
 def test_each_partition_selects_only_among_the_waivers_it_owns(audit_repo, capsys):
     changed = _signed_change(audit_repo, "us-ca/statutes/new.yaml")
     seen: dict[str, list[str]] = {}
-    original = cli.select_validation_waiver_scope
+    original = gate_lane.select_validation_waiver_scope
 
     def spy(paths, **kwargs):
         seen[key] = list(paths)
         return original(paths, **kwargs)
 
     reports = {}
-    with patch.object(cli, "select_validation_waiver_scope", side_effect=spy):
+    with patch_cli_and_lane("select_validation_waiver_scope", side_effect=spy):
         for key in ("shard-a", "shard-b"):
             code, reports[key], executed = _run_audit(
                 audit_repo,
@@ -555,7 +553,7 @@ def test_selection_can_never_widen_the_partition_a_job_owns(audit_repo, capsys):
         {path: ["full audit fallback: uncertain"] for path in audit_repo.paths},
         "uncertain",
     )
-    with patch.object(cli, "select_validation_waiver_scope", return_value=everything):
+    with patch_cli_and_lane("select_validation_waiver_scope", return_value=everything):
         code, report, executed = _run_audit(
             audit_repo,
             capsys,
@@ -613,7 +611,7 @@ def test_partition_arguments_are_checked_before_selection(audit_repo):
     args.partition_key = "shard-a"
     args.partition_keys_json = None
     with (
-        patch.object(cli, "select_validation_waiver_scope") as selector,
+        patch_cli_and_lane("select_validation_waiver_scope") as selector,
         patch.object(
             cli._validation_waivers,
             "load_validation_waivers",
@@ -626,7 +624,7 @@ def test_partition_arguments_are_checked_before_selection(audit_repo):
         ),
         pytest.raises(ValueError, match="must be provided together"),
     ):
-        cli._cmd_validation_waivers_audit(args)
+        gate_lane._cmd_validation_waivers_audit(args)
 
     selector.assert_not_called()
 
@@ -792,14 +790,13 @@ def test_fingerprint_exception_preserves_partitioned_selection_report(
             "protected_base_transition_issues",
             return_value=(),
         ),
-        patch.object(
-            cli,
+        patch_cli_and_lane(
             "_fingerprint_validation_waiver_modules_parallel",
             side_effect=RuntimeError("fingerprint worker failed"),
         ) as fingerprint,
         pytest.raises(SystemExit) as exc_info,
     ):
-        cli.cmd_validation_waivers(args)
+        gate_lane.cmd_validation_waivers(args)
 
     assert exc_info.value.code == 2
     assert [path.as_posix() for path in fingerprint.call_args.args[0]] == expected_paths
@@ -864,15 +861,14 @@ def test_error_report_names_only_the_partition_even_if_selection_named_more(
             "protected_base_transition_issues",
             return_value=(),
         ),
-        patch.object(cli, "select_validation_waiver_scope", return_value=everything),
-        patch.object(
-            cli,
+        patch_cli_and_lane("select_validation_waiver_scope", return_value=everything),
+        patch_cli_and_lane(
             "_fingerprint_validation_waiver_modules_parallel",
             side_effect=RuntimeError("fingerprint worker failed"),
         ),
         pytest.raises(SystemExit),
     ):
-        cli.cmd_validation_waivers(args)
+        gate_lane.cmd_validation_waivers(args)
 
     report = json.loads(capsys.readouterr().out)
     owned = [audit_repo.paths[1], audit_repo.paths[3]]
@@ -905,14 +901,13 @@ def test_reused_args_default_full_clears_incremental_exception_metadata(
             "protected_base_transition_issues",
             return_value=(),
         ),
-        patch.object(
-            cli,
+        patch_cli_and_lane(
             "_fingerprint_validation_waiver_modules_parallel",
             side_effect=RuntimeError("fingerprint worker failed"),
         ),
     ):
         with pytest.raises(SystemExit) as incremental_exit:
-            cli.cmd_validation_waivers(args)
+            gate_lane.cmd_validation_waivers(args)
         assert incremental_exit.value.code == 2
         incremental_report = json.loads(capsys.readouterr().out)
         assert incremental_report["selected"] == 4
@@ -921,7 +916,7 @@ def test_reused_args_default_full_clears_incremental_exception_metadata(
 
         del args.scope
         with pytest.raises(SystemExit) as full_exit:
-            cli.cmd_validation_waivers(args)
+            gate_lane.cmd_validation_waivers(args)
 
     assert full_exit.value.code == 2
     assert not hasattr(args, "_validation_waiver_audit_selection")
@@ -953,7 +948,7 @@ def test_cli_registers_scope_and_preserves_full_default(tmp_path: Path, scope):
         argv.extend(["--scope", scope])
     with (
         patch("sys.argv", argv),
-        patch.object(cli, "cmd_validation_waivers") as command,
+        patch_cli_and_lane("cmd_validation_waivers") as command,
     ):
         cli.main()
 

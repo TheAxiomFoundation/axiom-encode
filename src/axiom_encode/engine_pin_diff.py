@@ -579,21 +579,21 @@ def bind(root: Path, ref: str) -> Path:
 def build_request(
     test_file: Path, case: dict, artifact: dict, root: Path, roots: tuple[Path, ...]
 ) -> dict:
-    from . import cli
+    from . import gate_lane
 
     def index(items):
         return {
             key: item
             for item in items
-            for key in cli._rulespec_public_item_keys(item, policy_repo_path=root)
+            for key in gate_lane._rulespec_public_item_keys(item, policy_repo_path=root)
         }
 
     program = artifact["program"]
     derived = index(program.get("derived", []))
     # Reuse the caller's guarded module scope, or bound standalone resolution
     # to this preparation. Never carry resolver state into another module.
-    with cli._rulespec_resolution_cache_scope():
-        result = cli._execute_rulespec_test_case(
+    with gate_lane._rulespec_resolution_cache_scope():
+        result = gate_lane._execute_rulespec_test_case(
             test_file,
             case,
             case_name=str(case.get("name", "no-case")),
@@ -607,7 +607,9 @@ def build_request(
             declared_relation_names={
                 str(item["name"]) for item in program.get("relations", [])
             },
-            declared_relation_slots=cli._rulespec_declared_relation_slots(artifact),
+            declared_relation_slots=gate_lane._rulespec_declared_relation_slots(
+                artifact
+            ),
             compiled_relations=program.get("relations", []),
             policy_repo_path=root,
             rulespec_roots=roots,
@@ -717,7 +719,7 @@ def collect_modules(checkout, root, roots, selected):
 
 
 def _run(args, root, checkout, roots, confined_output, workspace, executor):
-    from . import cli
+    from . import cli, gate_lane
 
     out_dir = confined_output.path
     selected = []
@@ -726,7 +728,7 @@ def _run(args, root, checkout, roots, confined_output, workspace, executor):
             candidate if candidate.is_absolute() else root / candidate
         ).resolve(strict=True)
         if candidate.name.endswith(".test.yaml"):
-            candidate = cli._rulespec_program_for_test_file(candidate)
+            candidate = gate_lane._rulespec_program_for_test_file(candidate)
         if not candidate.is_relative_to(root):
             raise ValueError(f"Selected path is outside --root: {candidate}")
         selected.append(candidate)
@@ -770,7 +772,7 @@ def _run(args, root, checkout, roots, confined_output, workspace, executor):
     }
     env = pipelines["new"]._rulespec_engine_env()
 
-    @cli._rulespec_resolution_cache_scope()
+    @gate_lane._rulespec_resolution_cache_scope()
     def compare_module(module_index, module):
         name, path, payload = module
         module_record = dict(
@@ -804,7 +806,9 @@ def _run(args, root, checkout, roots, confined_output, workspace, executor):
                 )
         module_record["compile_errors"] = compilation
         test_file = path.with_suffix(".test.yaml")
-        cases = cli._load_rulespec_test_cases(test_file) if test_file.exists() else []
+        cases = (
+            gate_lane._load_rulespec_test_cases(test_file) if test_file.exists() else []
+        )
         seeds = [("companion", case, None, None) for case in cases]
         for rule in inventory(payload, name):
             output = qualified_rule(rule)
@@ -828,7 +832,7 @@ def _run(args, root, checkout, roots, confined_output, workspace, executor):
                 case["name"] = f"{rule['rule']}@{boundary} ({seed.get('name', 'case')})"
                 seeds.append(("boundary", case, boundary, not cases))
         for kind, case, boundary, no_case in seeds:
-            period = cli._rulespec_period_spec(case.get("period", "2026-01"))
+            period = gate_lane._rulespec_period_spec(case.get("period", "2026-01"))
             variants = [(kind, boundary)]
             if kind == "companion":
                 variants.append(("current", None))

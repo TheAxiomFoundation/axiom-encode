@@ -14,11 +14,11 @@ from unittest.mock import patch
 
 import pytest
 
-from axiom_encode import cli
+from axiom_encode import cli, gate_lane
 from axiom_encode import validation_waiver_partition as _waiver_partition
 from axiom_encode.harness import validator_pipeline
 from axiom_encode.validation_waiver_scope import WaiverAuditScope
-from tests.signing_lane_patch import setattr_cli_and_lane
+from tests.signing_lane_patch import patch_cli_and_lane, setattr_cli_and_lane
 from tests.test_validation_waiver_audit_cli import (
     _audit_args,
     _bound_corpus,
@@ -162,12 +162,12 @@ def standalone_repo(tmp_path, monkeypatch):
         )
         return subprocess.CompletedProcess([], 0, "", "")
 
-    monkeypatch.setattr(cli, "run_rulespec_compile", compile_stub)
+    setattr_cli_and_lane(monkeypatch, "run_rulespec_compile", compile_stub)
     monkeypatch.setattr(validator_pipeline, "run_rulespec_compile", compile_stub)
     kwargs = {"root": root, "corpus_path": corpus, "axiom_rules_path": engine}
     standalone = sorted(
         [
-            cli._fingerprint_validation_waiver_modules([Path(path)], **kwargs)[0]
+            gate_lane._fingerprint_validation_waiver_modules([Path(path)], **kwargs)[0]
             for path in paths
         ],
         key=lambda result: result["path"],
@@ -188,11 +188,13 @@ def test_all_schedules_equal_standalone_fingerprints(
     standalone_repo, monkeypatch, workers, completion
 ):
     repo = standalone_repo
-    monkeypatch.setenv(cli._WAIVER_AUDIT_WORKERS_ENV, str(workers))
+    monkeypatch.setenv(gate_lane._WAIVER_AUDIT_WORKERS_ENV, str(workers))
     monkeypatch.setattr(
-        cli.concurrent.futures, "ProcessPoolExecutor", _SimulatedExecutor
+        gate_lane.concurrent.futures, "ProcessPoolExecutor", _SimulatedExecutor
     )
-    monkeypatch.setattr(cli, "_wait_for_waiver_tasks", _completion_order(completion))
+    setattr_cli_and_lane(
+        monkeypatch, "_wait_for_waiver_tasks", _completion_order(completion)
+    )
     orderings = [
         repo.paths,
         list(reversed(repo.paths)),
@@ -200,11 +202,13 @@ def test_all_schedules_equal_standalone_fingerprints(
     ]
     for ordering in orderings:
         assert (
-            cli._fingerprint_validation_waiver_modules(ordering, **repo.kwargs)
+            gate_lane._fingerprint_validation_waiver_modules(ordering, **repo.kwargs)
             == repo.standalone
         )
         assert (
-            cli._fingerprint_validation_waiver_modules_parallel(ordering, **repo.kwargs)
+            gate_lane._fingerprint_validation_waiver_modules_parallel(
+                ordering, **repo.kwargs
+            )
             == repo.standalone
         )
     assert len({id(scope) for scope in _ScopeCheckingPipeline.scopes}) == len(
@@ -300,11 +304,13 @@ def test_audit_json_bytes_and_one_timing_per_initial_module(
     if mode == "partition":
         args.partition_key = "shard-a"
         args.partition_keys_json = '["shard-b", "shard-a"]'
-    monkeypatch.setenv(cli._WAIVER_AUDIT_WORKERS_ENV, str(workers))
+    monkeypatch.setenv(gate_lane._WAIVER_AUDIT_WORKERS_ENV, str(workers))
     monkeypatch.setattr(
-        cli.concurrent.futures, "ProcessPoolExecutor", _SimulatedExecutor
+        gate_lane.concurrent.futures, "ProcessPoolExecutor", _SimulatedExecutor
     )
-    monkeypatch.setattr(cli, "_wait_for_waiver_tasks", _completion_order("reverse"))
+    setattr_cli_and_lane(
+        monkeypatch, "_wait_for_waiver_tasks", _completion_order("reverse")
+    )
     reasons = {path: ["fixture module changed"] for path in selected}
     with (
         patch.object(
@@ -313,13 +319,12 @@ def test_audit_json_bytes_and_one_timing_per_initial_module(
         patch.object(
             cli._validation_waivers, "protected_base_transition_issues", return_value=[]
         ),
-        patch.object(
-            cli,
+        patch_cli_and_lane(
             "select_validation_waiver_scope",
             return_value=WaiverAuditScope("incremental", tuple(selected), reasons),
         ),
     ):
-        code = cli._cmd_validation_waivers_audit(args)
+        code = gate_lane._cmd_validation_waivers_audit(args)
     captured = capsys.readouterr()
     expected_rows = []
     errors = []
@@ -388,7 +393,7 @@ def test_audit_json_bytes_and_one_timing_per_initial_module(
 def test_public_fingerprint_json_bytes_stay_unchanged(standalone_repo, capsys):
     repo = standalone_repo
     args = SimpleNamespace(modules=list(reversed(repo.paths)), json=True, **repo.kwargs)
-    assert cli._cmd_validation_waivers_fingerprint(args) == 0
+    assert gate_lane._cmd_validation_waivers_fingerprint(args) == 0
     captured = capsys.readouterr()
     expected = {"success": True, "root": str(repo.root), "modules": repo.standalone}
     assert captured.out == json.dumps(expected, indent=2) + "\n"
@@ -410,13 +415,15 @@ def test_parallel_worker_failure_preserves_timing_in_parent(
     monkeypatch.setattr(
         _ScopeCheckingPipeline, "_validate_with_authoritative_roots", validate
     )
-    monkeypatch.setenv(cli._WAIVER_AUDIT_WORKERS_ENV, "2")
+    monkeypatch.setenv(gate_lane._WAIVER_AUDIT_WORKERS_ENV, "2")
     monkeypatch.setattr(
-        cli.concurrent.futures, "ProcessPoolExecutor", _SimulatedExecutor
+        gate_lane.concurrent.futures, "ProcessPoolExecutor", _SimulatedExecutor
     )
-    monkeypatch.setattr(cli, "_wait_for_waiver_tasks", _completion_order("reverse"))
+    setattr_cli_and_lane(
+        monkeypatch, "_wait_for_waiver_tasks", _completion_order("reverse")
+    )
     with pytest.raises(RuntimeError, match="worker validation broke"):
-        cli._fingerprint_validation_waiver_modules_parallel(paths, **repo.kwargs)
+        gate_lane._fingerprint_validation_waiver_modules_parallel(paths, **repo.kwargs)
     output = capsys.readouterr()
     assert output.out == ""
     # The failing task completes first. The pool still runs the successful

@@ -6,7 +6,8 @@ import os
 import pytest
 import yaml
 
-from axiom_encode.cli import _execute_rulespec_test_case, _execute_rulespec_test_file
+from axiom_encode.cli import _execute_rulespec_test_file
+from axiom_encode.gate_lane import _execute_rulespec_test_case
 from axiom_encode.harness.validator_pipeline import ValidatorPipeline
 from axiom_encode.rules_engine_compat import run_rulespec_compile
 

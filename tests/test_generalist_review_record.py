@@ -19,7 +19,7 @@ import yaml
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from axiom_encode import cli, signing_lane, signing_maintenance
+from axiom_encode import cli, gate_lane, signing_lane, signing_maintenance
 from axiom_encode import generalist_review_record as record_module
 from axiom_encode.cli import (
     _GENERALIST_REVIEW_STATE_ATTR,
@@ -5055,7 +5055,7 @@ def test_requoting_a_typed_companion_value_never_keeps_the_review(
         files.append(path)
     reviewed, applied = (path.read_bytes() for path in files)
     loaded = [cli._load_rulespec_test_cases(path)[0]["output"]["x"] for path in files]
-    matches = [cli._rulespec_scalar_matches(actual, value) for value in loaded]
+    matches = [gate_lane._rulespec_scalar_matches(actual, value) for value in loaded]
     # The two spellings are two tests: they load, and compare, differently.
     assert _typed(loaded[0]) != _typed(loaded[1])
     assert matches[0] is not matches[1]

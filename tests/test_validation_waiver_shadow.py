@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import pytest
 
-from axiom_encode import cli
+from axiom_encode import cli, gate_lane
 from axiom_encode.validation_waiver_scope import WaiverAuditScope
 from axiom_encode.validation_waiver_shadow import (
     SHADOW_SCHEMA,
@@ -287,7 +287,7 @@ def _run_with_shadow(repo, capsys, tmp_path, *, select=None, **kwargs):
     record_path = tmp_path / "shadow" / "record.json"
     record_path.parent.mkdir(exist_ok=True)
     summary_path = tmp_path / "shadow" / "summary.md"
-    original = cli._cmd_validation_waivers_audit
+    original = gate_lane._cmd_validation_waivers_audit
 
     def audit_with_flags(args):
         args.incremental_shadow_report = record_path
@@ -295,9 +295,8 @@ def _run_with_shadow(repo, capsys, tmp_path, *, select=None, **kwargs):
         return original(args)
 
     with (
-        patch.object(cli, "_cmd_validation_waivers_audit", audit_with_flags),
-        patch.object(
-            cli,
+        patch_cli_and_lane("_cmd_validation_waivers_audit", audit_with_flags),
+        patch_cli_and_lane(
             "select_validation_waiver_scope",
             side_effect=select or AssertionError("selection must not run"),
         ),
@@ -319,8 +318,7 @@ def _selector(selected):
 
 
 def _plain_report(repo, capsys, **kwargs):
-    with patch.object(
-        cli,
+    with patch_cli_and_lane(
         "select_validation_waiver_scope",
         side_effect=AssertionError("full mode must not select"),
     ):
@@ -387,12 +385,11 @@ def test_shadow_records_a_miss_without_changing_a_failing_exit_code(
 
     drifted, head = _drifted_head(audit_repo)
     with (
-        patch.object(
-            cli,
+        patch_cli_and_lane(
             "_fingerprint_validation_waiver_modules",
             side_effect=_confirming_recheck(audit_repo),
         ),
-        patch.object(cli, "_validation_waiver_ledger_differs", return_value=False),
+        patch_cli_and_lane("_validation_waiver_ledger_differs", return_value=False),
     ):
         plain = _plain_report(
             audit_repo, capsys, changed=[audit_repo.paths[0]], head=head
@@ -421,8 +418,7 @@ def test_shadow_selection_widens_when_the_ledger_left_the_protected_base(
     """The shadow uses the same ledger guard as the incremental scope."""
 
     drifted, head = _drifted_head(audit_repo)
-    with patch.object(
-        cli,
+    with patch_cli_and_lane(
         "_fingerprint_validation_waiver_modules",
         side_effect=_confirming_recheck(audit_repo),
     ):
@@ -456,14 +452,13 @@ def test_shadow_with_the_real_selector_on_a_signed_change(
 
     changed = _signed_change(audit_repo, "us-ny/statutes/new.yaml")
     drifted, head = _drifted_head(audit_repo, audit_repo.paths[drifted_index])
-    real_selector = cli.select_validation_waiver_scope
+    real_selector = gate_lane.select_validation_waiver_scope
     with (
-        patch.object(
-            cli,
+        patch_cli_and_lane(
             "_fingerprint_validation_waiver_modules",
             side_effect=_confirming_recheck(audit_repo),
         ),
-        patch.object(cli, "_validation_waiver_ledger_differs", return_value=False),
+        patch_cli_and_lane("_validation_waiver_ledger_differs", return_value=False),
     ):
         code, report, _executed, record, _summary = _run_with_shadow(
             audit_repo,
@@ -506,13 +501,13 @@ def test_shadow_selection_error_is_recorded_and_the_exit_code_kept(
 
 
 def test_shadow_with_a_verifier_restate_is_inconclusive(audit_repo, capsys, tmp_path):
-    original = cli._cmd_validation_waivers_audit
+    original = gate_lane._cmd_validation_waivers_audit
 
     def audit_with_restate(args):
         args.verifier_restate = True
         return original(args)
 
-    with patch.object(cli, "_cmd_validation_waivers_audit", audit_with_restate):
+    with patch_cli_and_lane("_cmd_validation_waivers_audit", audit_with_restate):
         code, report, executed, record, _summary = _run_with_shadow(
             audit_repo,
             capsys,
@@ -585,7 +580,7 @@ def test_shadow_partition_selects_only_its_own_waivers(audit_repo, capsys, tmp_p
 
 
 def test_unwritable_record_keeps_the_exit_code(audit_repo, capsys, tmp_path):
-    original = cli._cmd_validation_waivers_audit
+    original = gate_lane._cmd_validation_waivers_audit
 
     def audit_with_flags(args):
         args.incremental_shadow_report = tmp_path / "missing-dir" / "record.json"
@@ -594,14 +589,13 @@ def test_unwritable_record_keeps_the_exit_code(audit_repo, capsys, tmp_path):
     plain = _plain_report(audit_repo, capsys, changed=[audit_repo.paths[0]])
     lines = []
     with (
-        patch.object(cli, "_cmd_validation_waivers_audit", audit_with_flags),
-        patch.object(
-            cli,
+        patch_cli_and_lane("_cmd_validation_waivers_audit", audit_with_flags),
+        patch_cli_and_lane(
             "select_validation_waiver_scope",
             side_effect=_selector(set()),
         ),
         patch.object(
-            cli._waiver_partition, "write_audit_line", side_effect=lines.append
+            gate_lane._waiver_partition, "write_audit_line", side_effect=lines.append
         ),
     ):
         result = _run_audit(audit_repo, capsys, changed=[audit_repo.paths[0]])
@@ -637,7 +631,7 @@ def _parsed_audit_args(monkeypatch, tmp_path, *extra):
         *extra,
     ]
     monkeypatch.setattr(sys, "argv", argv)
-    with patch.object(cli, "cmd_validation_waivers") as call:
+    with patch_cli_and_lane("cmd_validation_waivers") as call:
         cli.main()
     return call.call_args.args[0]
 
@@ -649,7 +643,7 @@ def test_audit_error_writes_an_inconclusive_record(tmp_path, capsys, monkeypatch
     )
 
     with pytest.raises(SystemExit) as exit_info:
-        cli.cmd_validation_waivers(args)
+        gate_lane.cmd_validation_waivers(args)
 
     assert exit_info.value.code == 2
     record = json.loads(record_path.read_text())
@@ -670,14 +664,14 @@ def test_shadow_flags_default_to_off(tmp_path, monkeypatch):
 def test_args_reused_from_an_earlier_run_still_write_a_record(
     audit_repo, capsys, tmp_path
 ):
-    original = cli._cmd_validation_waivers_audit
+    original = gate_lane._cmd_validation_waivers_audit
 
     def audit_with_earlier_run(args):
         # The marker an earlier run on the same args object left behind.
         args._validation_waiver_shadow_done = True
         return original(args)
 
-    with patch.object(cli, "_cmd_validation_waivers_audit", audit_with_earlier_run):
+    with patch_cli_and_lane("_cmd_validation_waivers_audit", audit_with_earlier_run):
         _code, _report, _executed, record, _summary = _run_with_shadow(
             audit_repo,
             capsys,
@@ -708,7 +702,7 @@ def _run_with_paths(
 ):
     """Run the audit with shadow outputs; return its result and the logged record."""
 
-    original = cli._cmd_validation_waivers_audit
+    original = gate_lane._cmd_validation_waivers_audit
     lines: list[str] = []
 
     def audit_with_flags(args):
@@ -722,13 +716,14 @@ def _run_with_paths(
         lines.append(line)
 
     with (
-        patch.object(cli, "_cmd_validation_waivers_audit", audit_with_flags),
-        patch.object(
-            cli,
+        patch_cli_and_lane("_cmd_validation_waivers_audit", audit_with_flags),
+        patch_cli_and_lane(
             "select_validation_waiver_scope",
             side_effect=select or _selector(set()),
         ),
-        patch.object(cli._waiver_partition, "write_audit_line", side_effect=write_line),
+        patch.object(
+            gate_lane._waiver_partition, "write_audit_line", side_effect=write_line
+        ),
     ):
         result = _run_audit(repo, capsys, **kwargs)
     logged = [
@@ -774,7 +769,7 @@ def test_audit_exception_record_names_its_partition(tmp_path, capsys, monkeypatc
     )
 
     with pytest.raises(SystemExit) as exit_info:
-        cli.cmd_validation_waivers(args)
+        gate_lane.cmd_validation_waivers(args)
 
     assert exit_info.value.code == 2
     record = json.loads(record_path.read_text())
@@ -786,8 +781,8 @@ def test_a_failing_comparison_still_writes_an_unsafe_record(
     audit_repo, capsys, tmp_path
 ):
     plain = _plain_report(audit_repo, capsys, changed=[audit_repo.paths[0]])
-    with patch.object(
-        cli, "compare_incremental_shadow", side_effect=RuntimeError("compare broke")
+    with patch_cli_and_lane(
+        "compare_incremental_shadow", side_effect=RuntimeError("compare broke")
     ):
         result, _lines, logged = _run_with_paths(
             audit_repo,
@@ -813,7 +808,7 @@ def test_a_failing_comparison_still_writes_an_unsafe_record(
 
 def test_a_failing_summary_append_keeps_the_exit_code(audit_repo, capsys, tmp_path):
     plain = _plain_report(audit_repo, capsys, changed=[audit_repo.paths[0]])
-    with patch.object(cli, "append_shadow_summary", side_effect=OSError("disk full")):
+    with patch_cli_and_lane("append_shadow_summary", side_effect=OSError("disk full")):
         result, lines, _logged = _run_with_paths(
             audit_repo,
             capsys,
@@ -974,8 +969,8 @@ def test_failed_write_removes_only_an_earlier_record(audit_repo, capsys, tmp_pat
     foreign.write_text(json.dumps({"schema": "something-else"}))
 
     for path in (earlier, foreign):
-        with patch.object(
-            cli, "write_shadow_record", side_effect=OSError("write failed")
+        with patch_cli_and_lane(
+            "write_shadow_record", side_effect=OSError("write failed")
         ):
             result, lines, _logged = _run_with_paths(
                 audit_repo, capsys, path, changed=[audit_repo.paths[0]]
@@ -1078,7 +1073,7 @@ def test_other_spellings_of_the_root_and_inputs_are_refused(
 def test_paths_inside_any_audit_input_are_refused(audit_repo, capsys, tmp_path, name):
     directory = tmp_path / name
     directory.mkdir()
-    original = cli._cmd_validation_waivers_audit
+    original = gate_lane._cmd_validation_waivers_audit
 
     def audit_with_input(args):
         setattr(
@@ -1089,7 +1084,7 @@ def test_paths_inside_any_audit_input_are_refused(audit_repo, capsys, tmp_path, 
         return original(args)
 
     with (
-        patch.object(cli, "_cmd_validation_waivers_audit", audit_with_input),
+        patch_cli_and_lane("_cmd_validation_waivers_audit", audit_with_input),
         patch_cli_and_lane("_resolve_optional_axiom_compose_path", return_value=None),
         patch_cli_and_lane("_rulespec_dependency_roots_from_args", return_value=()),
     ):
@@ -1127,7 +1122,7 @@ def test_every_path_argument_of_the_audit_is_protected(tmp_path, monkeypatch):
     path_arguments = {action.dest for action in audit._actions if action.type is Path}
     shadow_outputs = {"incremental_shadow_report", "incremental_shadow_summary"}
     assert path_arguments - shadow_outputs - {"root"} == set(
-        cli._VALIDATION_WAIVER_AUDIT_PATH_INPUTS
+        gate_lane._VALIDATION_WAIVER_AUDIT_PATH_INPUTS
     )
 
 
@@ -1163,7 +1158,7 @@ def _repository(path: Path) -> str:
 def _binding(root: Path, tmp_path: Path):
     from types import SimpleNamespace
 
-    return cli._validation_waiver_shadow_binding(
+    return gate_lane._validation_waiver_shadow_binding(
         SimpleNamespace(
             root=root,
             protected_base=tmp_path / "absent-base",

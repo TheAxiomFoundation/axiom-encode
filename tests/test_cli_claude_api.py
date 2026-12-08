@@ -94,7 +94,7 @@ def test_claude_api_apply_rejected_before_trust_generation_or_signing(monkeypatc
         )
     }
     for name, mock in touched.items():
-        monkeypatch.setattr(cli, name, mock)
+        setattr_cli_and_lane(monkeypatch, name, mock)
 
     with pytest.raises(ValueError, match=r"claude-api.*signed.*encoding rule"):
         cli.cmd_encode(SimpleNamespace(backend="claude-api", apply=True))
@@ -122,7 +122,7 @@ def test_eval_commands_accept_skip_reviewers(
     monkeypatch, command, positional, handler_name
 ):
     handler = Mock()
-    monkeypatch.setattr(cli, handler_name, handler)
+    setattr_cli_and_lane(monkeypatch, handler_name, handler)
     monkeypatch.setattr(
         "sys.argv", _arguments(command, positional) + ["--skip-reviewers"]
     )
@@ -177,7 +177,7 @@ def test_eval_commands_forward_skip_reviewers(monkeypatch, tmp_path, command):
         "eval_source": "run_source_eval",
         "eval_suite": "run_eval_suite",
     }[command]
-    monkeypatch.setattr(cli, run_name, run)
+    setattr_cli_and_lane(monkeypatch, run_name, run)
 
     with pytest.raises(RunReached):
         getattr(cli, f"cmd_{command}")(args)

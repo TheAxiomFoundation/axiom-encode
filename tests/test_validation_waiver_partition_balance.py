@@ -33,7 +33,7 @@ import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
-from axiom_encode import cli
+from axiom_encode import cli, gate_lane
 from axiom_encode import validation_waiver_partition as partition
 from tests.signing_lane_patch import patch_cli_and_lane
 from tests.test_validation_waiver_audit_cli import (
@@ -155,7 +155,7 @@ def test_cli_partitions_are_disjoint_and_cover_the_ledger(case):
     classified = [(path, "active") for path in sorted(paths)]
     keys_json = json.dumps(list(reversed(keys)))
     selections = {
-        key: cli._validation_waiver_audit_partition(
+        key: gate_lane._validation_waiver_audit_partition(
             classified, partition_key=key, partition_keys_json=keys_json, costs=costs
         )
         for key in keys
@@ -250,7 +250,7 @@ def test_baseline_key_mismatch_is_noted_on_stderr_without_changing_owners():
     assert partition.baseline_key_mismatch(["us"], None) is None
     stderr = io.StringIO()
     with redirect_stderr(stderr):
-        selected, _index, _count = cli._validation_waiver_audit_partition(
+        selected, _index, _count = gate_lane._validation_waiver_audit_partition(
             [(path, "rulespec") for path in paths],
             partition_key="us",
             partition_keys_json=json.dumps(["us", "us-ak"]),
@@ -504,7 +504,7 @@ def test_the_audits_own_timing_line_parses_back_exactly(path, milliseconds):
     with (
         patch.object(cli.time, "perf_counter", lambda: next(ticks)),
         redirect_stderr(stderr),
-        cli._validation_waiver_module_timing(path, enabled=True),
+        gate_lane._validation_waiver_module_timing(path, enabled=True),
     ):
         pass
     line = stderr.getvalue().rstrip("\n")
@@ -629,7 +629,7 @@ def test_audit_costs_command_writes_a_loadable_table(tmp_path, capsys):
         output=output,
         json=True,
     )
-    assert cli._cmd_validation_waivers_audit_costs(args) == 0
+    assert gate_lane._cmd_validation_waivers_audit_costs(args) == 0
     captured = capsys.readouterr()
     summary = json.loads(captured.out)
     assert summary["modules"] == 2 and summary["partition_baselines"] == 1
@@ -649,7 +649,7 @@ def test_audit_costs_command_writes_a_loadable_table(tmp_path, capsys):
         "failed to get run log: opening cache entry: zip: not a valid zip file\n"
     )
     args.logs = [str(log), str(empty)]
-    assert cli._cmd_validation_waivers_audit_costs(args) == 0
+    assert gate_lane._cmd_validation_waivers_audit_costs(args) == 0
     err = capsys.readouterr().err
     assert f"warning: {empty} has no 'validation-waivers audit" in err
     assert str(log) not in err
@@ -670,7 +670,7 @@ def test_audit_costs_command_writes_a_loadable_table(tmp_path, capsys):
         "validation-waivers audit: us-al/a.yaml 1.000s\n"
     )
     args.logs = [str(log), str(idle), str(short)]
-    assert cli._cmd_validation_waivers_audit_costs(args) == 0
+    assert gate_lane._cmd_validation_waivers_audit_costs(args) == 0
     err = capsys.readouterr().err
     assert str(idle) not in err
     assert (
@@ -680,7 +680,7 @@ def test_audit_costs_command_writes_a_loadable_table(tmp_path, capsys):
 
     args.logs, args.jobs_json = [str(empty)], None
     with pytest.raises(ValueError, match="no 'validation-waivers audit"):
-        cli._cmd_validation_waivers_audit_costs(args)
+        gate_lane._cmd_validation_waivers_audit_costs(args)
 
 
 def test_audit_costs_warns_when_logs_miss_a_whole_shard(tmp_path, capsys):
@@ -716,13 +716,13 @@ def test_audit_costs_warns_when_logs_miss_a_whole_shard(tmp_path, capsys):
         output=tmp_path / "costs.json",
         json=True,
     )
-    assert cli._cmd_validation_waivers_audit_costs(args) == 0
+    assert gate_lane._cmd_validation_waivers_audit_costs(args) == 0
     err = capsys.readouterr().err
     assert "warning: plan lines cover 2 of 3 shard(s)" in err
     assert "the jobs listing names 1 shard(s) that no plan line names: us-az" in err
 
     args.logs.append(shard_log("us-az", 3))
-    assert cli._cmd_validation_waivers_audit_costs(args) == 0
+    assert gate_lane._cmd_validation_waivers_audit_costs(args) == 0
     assert "warning" not in capsys.readouterr().err
 
 
@@ -777,7 +777,7 @@ def test_main_registers_the_audit_costs_subcommand(tmp_path):
                 str(tmp_path / "costs.json"),
             ],
         ),
-        patch.object(cli, "cmd_validation_waivers") as command,
+        patch_cli_and_lane("cmd_validation_waivers") as command,
     ):
         cli.main()
     args = command.call_args.args[0]
@@ -849,7 +849,7 @@ def _run(paths, *, costs=None, workers=2, wait=None):
     stderr = io.StringIO()
     with contextlib.ExitStack() as stack:
         stack.enter_context(
-            patch.dict(os.environ, {cli._WAIVER_AUDIT_WORKERS_ENV: str(workers)})
+            patch.dict(os.environ, {gate_lane._WAIVER_AUDIT_WORKERS_ENV: str(workers)})
         )
         stack.enter_context(
             patch_cli_and_lane(
@@ -857,12 +857,12 @@ def _run(paths, *, costs=None, workers=2, wait=None):
             )
         )
         stack.enter_context(
-            patch.object(cli.concurrent.futures, "ProcessPoolExecutor", _FakePool)
+            patch.object(gate_lane.concurrent.futures, "ProcessPoolExecutor", _FakePool)
         )
         if wait is not None:
-            stack.enter_context(patch.object(cli, "_wait_for_waiver_tasks", wait))
+            stack.enter_context(patch_cli_and_lane("_wait_for_waiver_tasks", wait))
         stack.enter_context(redirect_stderr(stderr))
-        rows = cli._fingerprint_validation_waiver_modules_parallel(
+        rows = gate_lane._fingerprint_validation_waiver_modules_parallel(
             [Path(path) for path in paths],
             root=Path("/repo"),
             corpus_path=Path("/corpus"),
@@ -944,22 +944,24 @@ def test_a_refused_submit_fails_only_after_every_module_is_accounted_for():
     _FakePool.submitted = []
     _FakePool.path_of = {}
     for path in paths:
-        _FakePool.chunk_results[path] = cli._WaiverAuditTaskResult(
+        _FakePool.chunk_results[path] = gate_lane._WaiverAuditTaskResult(
             [{"path": path, "passed": False, "fingerprint": f"fp-{path}"}],
             f"diagnostic for {path}\n",
         )
     stderr = io.StringIO()
     with (
-        patch.dict(os.environ, {cli._WAIVER_AUDIT_WORKERS_ENV: "2"}),
+        patch.dict(os.environ, {gate_lane._WAIVER_AUDIT_WORKERS_ENV: "2"}),
         patch_cli_and_lane(
             "load_rulespec_local_corpus_release", return_value=_release_stub()
         ),
-        patch.object(cli.concurrent.futures, "ProcessPoolExecutor", _RefusingPool),
+        patch.object(
+            gate_lane.concurrent.futures, "ProcessPoolExecutor", _RefusingPool
+        ),
         redirect_stderr(stderr),
         # With 2 workers, b ranks (1, 0) and d ranks (1, 1): b's error wins.
         pytest.raises(BrokenProcessPool, match=r"refused us/b\.yaml"),
     ):
-        cli._fingerprint_validation_waiver_modules_parallel(
+        gate_lane._fingerprint_validation_waiver_modules_parallel(
             [Path(path) for path in paths],
             root=Path("/repo"),
             corpus_path=Path("/corpus"),
@@ -984,7 +986,7 @@ def test_a_refused_submit_fails_only_after_every_module_is_accounted_for():
 
 
 def test_serial_audit_runs_inside_a_heartbeat(monkeypatch):
-    monkeypatch.setenv(cli._WAIVER_AUDIT_WORKERS_ENV, "1")
+    monkeypatch.setenv(gate_lane._WAIVER_AUDIT_WORKERS_ENV, "1")
     entered = []
 
     @contextlib.contextmanager
@@ -1003,10 +1005,10 @@ def test_serial_audit_runs_inside_a_heartbeat(monkeypatch):
     stderr = io.StringIO()
     with (
         patch.object(partition, "heartbeat_thread", recording),
-        patch.object(cli, "_fingerprint_validation_waiver_modules", serial),
+        patch_cli_and_lane("_fingerprint_validation_waiver_modules", serial),
         redirect_stderr(stderr),
     ):
-        rows = cli._fingerprint_validation_waiver_modules_parallel(
+        rows = gate_lane._fingerprint_validation_waiver_modules_parallel(
             [Path("us/b.yaml"), Path("us/a.yaml")],
             root=Path("/repo"),
             corpus_path=Path("/corpus"),
@@ -1063,15 +1065,14 @@ def _audit_every_shard(root, paths, keys):
                 "protected_base_transition_issues",
                 return_value=(),
             ),
-            patch.object(
-                cli,
+            patch_cli_and_lane(
                 "_fingerprint_validation_waiver_modules_parallel",
                 side_effect=fingerprint,
             ),
             redirect_stdout(output),
             redirect_stderr(stderr),
         ):
-            code = cli._cmd_validation_waivers_audit(args)
+            code = gate_lane._cmd_validation_waivers_audit(args)
         assert code == 0
         reports[key] = (json.loads(output.getvalue()), stderr.getvalue())
     return reports

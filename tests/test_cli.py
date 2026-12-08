@@ -53,7 +53,6 @@ from axiom_encode.cli import (
     _apply_generated_encoding_result,
     _build_eval_suite_payload,
     _build_eval_suite_report,
-    _canonical_rulespec_compile_path,
     _changed_manifest_group_files,
     _closest_exact_source_excerpt,
     _collapse_additive_versioned_derived_formulas,
@@ -64,7 +63,6 @@ from axiom_encode.cli import (
     _current_guard_encoder_execution_identity,
     _declared_rule_subsection_source_text,
     _default_generated_test_input_value,
-    _discover_rulespec_test_files,
     _effective_runner_specs,
     _ensure_no_unmanifested_preexisting_rulespec_changes,
     _ensure_rulespec_import,
@@ -154,7 +152,6 @@ from axiom_encode.cli import (
     _rulespec_apply_content_root,
     _rulespec_file_for_absolute_module_ref,
     _rulespec_module_source_path,
-    _rulespec_scalar_matches,
     _rulespec_test_path,
     _sha256_file,
     _sha256_text,
@@ -163,7 +160,6 @@ from axiom_encode.cli import (
     _split_table_row_relation_test_cases,
     _stage_apply_overlay_dependency_root,
     _stage_apply_overlay_dependency_roots,
-    _translate_rulespec_engine_envelope_error,
     _try_repair_generated_aca_36b_b_premium_assistance_compat_for_apply,
     _try_repair_generated_admin_agency_aggregate_entities_for_apply,
     _try_repair_generated_bare_snapunit_entity_for_apply,
@@ -220,7 +216,6 @@ from axiom_encode.cli import (
     cmd_log,
     cmd_log_event,
     cmd_oracle_candidates,
-    cmd_oracle_coverage,
     cmd_runs,
     cmd_session_end,
     cmd_session_show,
@@ -231,9 +226,7 @@ from axiom_encode.cli import (
     cmd_stats,
     cmd_sync_agent_sessions,
     cmd_sync_transcripts,
-    cmd_test,
     cmd_transcript_stats,
-    cmd_validate,
     guard_generated_change_issues,
     main,
 )
@@ -253,6 +246,15 @@ from axiom_encode.corpus_resolver import (
     LocalCorpusRelease,
     UnsafeCorpusPathError,
     normalize_corpus_identifier,
+)
+from axiom_encode.gate_lane import (
+    _canonical_rulespec_compile_path,
+    _discover_rulespec_test_files,
+    _rulespec_scalar_matches,
+    _translate_rulespec_engine_envelope_error,
+    cmd_oracle_coverage,
+    cmd_test,
+    cmd_validate,
 )
 from axiom_encode.harness.dependency_stubs import UnsafeRulespecContextPath
 from axiom_encode.harness.encoding_db import (
@@ -4045,7 +4047,7 @@ class TestMain:
                     "/tmp/axiom-rules-engine",
                 ],
             ):
-                with patch("axiom_encode.cli.cmd_validate") as mock_cmd:
+                with patch_cli_and_lane("cmd_validate") as mock_cmd:
                     main()
                     mock_cmd.assert_called_once()
 
@@ -4141,7 +4143,7 @@ class TestMain:
                         "/tmp/axiom-corpus",
                     ],
                 ),
-                patch("axiom_encode.cli.cmd_proof_validate") as mock_cmd,
+                patch_cli_and_lane("cmd_proof_validate") as mock_cmd,
             ):
                 main()
 
@@ -4213,7 +4215,7 @@ class TestMain:
             "sys.argv",
             ["axiom_encode", "oracle-coverage", "--root", "/tmp/rulespec-us"],
         ):
-            with patch("axiom_encode.cli.cmd_oracle_coverage") as mock_cmd:
+            with patch_cli_and_lane("cmd_oracle_coverage") as mock_cmd:
                 main()
                 mock_cmd.assert_called_once()
 
@@ -7003,8 +7005,9 @@ class TestCmdValidate:
             canonical_identity=lambda: dict(TEST_POLICYENGINE_RUNTIME_IDENTITY),
             identity_sha256=TEST_POLICYENGINE_RUNTIME_IDENTITY_SHA256,
         )
-        monkeypatch.setattr(
-            "axiom_encode.cli._load_policyengine_runtime_for_rulespec_roots",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "_load_policyengine_runtime_for_rulespec_roots",
             lambda _runtime_root, _policy_roots: self.policyengine_runtime,
         )
 
@@ -7061,7 +7064,6 @@ class TestCmdValidate:
         assert "PASSED" in captured.out
 
     def test_validate_command_reuses_nested_pipeline_admissions(self, tmp_path):
-        import axiom_encode.cli as cli_module
         from axiom_encode.harness import validator_pipeline
 
         modules = [self._module(tmp_path, f"cached-{index}.yaml") for index in range(2)]
@@ -7112,7 +7114,7 @@ class TestCmdValidate:
 
         with (
             patch_cli_and_lane("ValidatorPipeline", AdmissionPipeline),
-            patch.object(cli_module, "_validate_one", side_effect=validate_one),
+            patch_cli_and_lane("_validate_one", side_effect=validate_one),
             patch.object(validator_pipeline.os, "walk", side_effect=counting_walk),
             pytest.raises(SystemExit) as exc_info,
         ):
@@ -7235,8 +7237,9 @@ class TestCmdValidate:
             min_match=0.95,
             require_oracle_classification=False,
         )
-        monkeypatch.setattr(
-            "axiom_encode.cli._load_policyengine_runtime_for_rulespec_roots",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "_load_policyengine_runtime_for_rulespec_roots",
             self.strict_policyengine_runtime_loader,
         )
 
@@ -7524,8 +7527,8 @@ class TestCmdValidate:
         args.fail_on_untested_comparable = False
         args.json = True
 
-        with patch(
-            "axiom_encode.cli.build_policyengine_coverage_report",
+        with patch_cli_and_lane(
+            "build_policyengine_coverage_report",
             return_value={
                 "oracle": "policyengine",
                 "root": str(checkout),
@@ -7574,8 +7577,8 @@ class TestCmdValidate:
         args.fail_on_untested_comparable = False
         args.json = True
 
-        with patch(
-            "axiom_encode.cli.build_policyengine_coverage_report",
+        with patch_cli_and_lane(
+            "build_policyengine_coverage_report",
             return_value={
                 "oracle": "policyengine",
                 "root": str(checkout),
@@ -7609,8 +7612,8 @@ class TestCmdValidate:
         args.fail_on_untested_comparable = True
         args.json = False
 
-        with patch(
-            "axiom_encode.cli.build_policyengine_coverage_report",
+        with patch_cli_and_lane(
+            "build_policyengine_coverage_report",
             return_value={
                 "oracle": "policyengine",
                 "root": str(checkout),
@@ -7652,8 +7655,8 @@ class TestCmdValidate:
         args.fail_on_pending_program_surfaces = True
         args.json = False
 
-        with patch(
-            "axiom_encode.cli.build_policyengine_coverage_report",
+        with patch_cli_and_lane(
+            "build_policyengine_coverage_report",
             return_value={
                 "oracle": "policyengine",
                 "root": str(checkout),
@@ -7705,8 +7708,8 @@ class TestCmdValidate:
         args.fail_on_unvalidated_populace_surfaces = True
         args.json = False
 
-        with patch(
-            "axiom_encode.cli.build_policyengine_coverage_report",
+        with patch_cli_and_lane(
+            "build_policyengine_coverage_report",
             return_value={
                 "oracle": "policyengine",
                 "root": str(checkout),
@@ -7765,8 +7768,8 @@ class TestCmdValidate:
         args.fail_on_unvalidated_populace_surfaces = False
         args.json = False
 
-        with patch(
-            "axiom_encode.cli.build_policyengine_coverage_report",
+        with patch_cli_and_lane(
+            "build_policyengine_coverage_report",
             return_value={
                 "oracle": "policyengine",
                 "root": str(checkout),

@@ -11,6 +11,7 @@ from axiom_encode.harness import evals
 from axiom_encode.harness.evals import EvalWorkspace
 from axiom_encode.harness.validator_pipeline import ValidatorPipeline
 from axiom_encode.prompts.encoder import get_encoder_prompt
+from tests.signing_lane_patch import patch_cli_and_lane
 
 _REQUIRED_PATH_ARGS = [
     "--corpus-path",
@@ -107,7 +108,7 @@ def test_complete_source_unit_flag_is_default_off_and_opt_in(
     if enabled:
         argv.append("--require-complete-source-unit")
 
-    with patch("sys.argv", argv), patch.object(cli, handler) as command:
+    with patch("sys.argv", argv), patch_cli_and_lane(handler) as command:
         cli.main()
 
     parsed = command.call_args.args[0]

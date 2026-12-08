@@ -726,12 +726,12 @@ def _preflight_frozen_context(
 
 
 def _is_composition(path: Path) -> bool:
-    from .. import cli
+    from .. import cli, signing_lane
 
     if path.is_symlink() or not path.is_file():
         return False
     try:
-        payload = cli._safe_load_unique_keys(path.read_text())
+        payload = signing_lane._safe_load_unique_keys(path.read_text())
     except (OSError, UnicodeError, ValueError, RecursionError, cli.yaml.YAMLError):
         # Malformed candidate content belongs to production's refusal path.
         return False

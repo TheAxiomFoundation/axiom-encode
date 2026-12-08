@@ -20,7 +20,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from axiom_encode import ci_parity
+from axiom_encode import ci_parity, gate_lane
 from axiom_encode.ci_parity import GateSpec
 from axiom_encode.engine_binding import EnginePin, resolve_pinned_engine_binary
 from axiom_encode.harness.validator_pipeline import ValidatorPipeline
@@ -994,7 +994,7 @@ def test_waiver_gate_uses_ci_workers_in_process(
     seen = []
 
     def audit():
-        seen.append(cli._waiver_audit_worker_count(1941))
+        seen.append(gate_lane._waiver_audit_worker_count(1941))
 
     monkeypatch.setattr(cli, "main", audit)
     monkeypatch.setattr(cli.os, "cpu_count", lambda: 18)

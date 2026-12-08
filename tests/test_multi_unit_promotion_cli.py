@@ -20,7 +20,6 @@ from unittest.mock import patch
 import pytest
 import yaml
 
-import axiom_encode.cli as cli
 from axiom_encode import prepare_signed_backfill as helper
 from axiom_encode import reviewed_pr_admission as admission
 from axiom_encode import signing_lane
@@ -898,7 +897,7 @@ def test_a_unit_that_names_itself_in_its_imports_is_not_a_batch_import(tmp_path,
     a, b = Path(primary("a")), Path(primary("b"))
     raw = yaml.safe_dump({"imports": ["us:statutes/7/2015/b#x"], "rules": []}).encode()
     assert (
-        cli._resolve_rulespec_import_file_static(
+        signing_lane._resolve_rulespec_import_file_static(
             "us:statutes/7/2015/b#x", rules_file=repo / b, policy_repo_path=repo / "us"
         )
         is not None
@@ -959,7 +958,7 @@ def test_the_import_check_resolves_with_the_runs_dependency_roots(
     repo, head = candidate(tmp_path, imports={"b": ("us:statutes/7/2014/x#y",)})
     roots = (tmp_path / "rulespec-ca",)
     seen = []
-    real = cli._resolve_rulespec_import_file_static
+    real = signing_lane._resolve_rulespec_import_file_static
 
     def spy(item, **kwargs):
         seen.append(kwargs["rulespec_dependency_roots"])
@@ -983,7 +982,7 @@ def test_an_import_of_a_companion_of_another_unit_is_refused(tmp_path, on):
     repo, _head = candidate(tmp_path)
     a, b = Path(primary("a")), Path(primary("b"))
     raw = yaml.safe_dump({"imports": ["us:statutes/7/2015/a.test#x"]}).encode()
-    resolved = cli._resolve_rulespec_import_file_static(
+    resolved = signing_lane._resolve_rulespec_import_file_static(
         "us:statutes/7/2015/a.test#x", rules_file=repo / b, policy_repo_path=repo / "us"
     )
     issue = signing_lane._promotion_batch_import_issue(

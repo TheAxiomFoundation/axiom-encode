@@ -11,7 +11,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from axiom_encode import cli
+from axiom_encode import cli, gate_lane
 from axiom_encode import validation_waiver_partition as _waiver_partition
 from tests.signing_lane_patch import patch_cli_and_lane
 
@@ -27,7 +27,7 @@ def _release_stub():
     )
 
 
-class _FakeFuture(cli.concurrent.futures.Future):
+class _FakeFuture(gate_lane.concurrent.futures.Future):
     def __init__(self, value):
         super().__init__()
         if isinstance(value, Exception):
@@ -55,8 +55,8 @@ class _FakePool:
     def submit(self, fn, chunk, *args):
         type(self).submitted.append((fn, tuple(chunk), args))
         value = type(self).chunk_results[chunk[0]]
-        if not isinstance(value, (Exception, cli._WaiverAuditTaskResult)):
-            value = cli._WaiverAuditTaskResult(value, "")
+        if not isinstance(value, (Exception, gate_lane._WaiverAuditTaskResult)):
+            value = gate_lane._WaiverAuditTaskResult(value, "")
         future = _FakeFuture(value)
         type(self).path_of[future] = chunk[0]
         return future
@@ -70,38 +70,41 @@ def _reset_fake_pool():
 
 
 def test_worker_count_defaults_to_cpu_bounded(monkeypatch):
-    monkeypatch.delenv(cli._WAIVER_AUDIT_WORKERS_ENV, raising=False)
+    monkeypatch.delenv(gate_lane._WAIVER_AUDIT_WORKERS_ENV, raising=False)
     with patch.object(cli.os, "cpu_count", return_value=4):
-        assert cli._waiver_audit_worker_count(100) == 4
-        assert cli._waiver_audit_worker_count(2) == 2
+        assert gate_lane._waiver_audit_worker_count(100) == 4
+        assert gate_lane._waiver_audit_worker_count(2) == 2
     with patch.object(cli.os, "cpu_count", return_value=32):
-        assert cli._waiver_audit_worker_count(100) == 8
+        assert gate_lane._waiver_audit_worker_count(100) == 8
 
 
 def test_worker_count_env_override(monkeypatch):
-    monkeypatch.setenv(cli._WAIVER_AUDIT_WORKERS_ENV, "3")
-    assert cli._waiver_audit_worker_count(100) == 3
-    monkeypatch.setenv(cli._WAIVER_AUDIT_WORKERS_ENV, "0")
-    assert cli._waiver_audit_worker_count(100) == 1
-    monkeypatch.setenv(cli._WAIVER_AUDIT_WORKERS_ENV, "1")
-    assert cli._waiver_audit_worker_count(100) == 1
+    monkeypatch.setenv(gate_lane._WAIVER_AUDIT_WORKERS_ENV, "3")
+    assert gate_lane._waiver_audit_worker_count(100) == 3
+    monkeypatch.setenv(gate_lane._WAIVER_AUDIT_WORKERS_ENV, "0")
+    assert gate_lane._waiver_audit_worker_count(100) == 1
+    monkeypatch.setenv(gate_lane._WAIVER_AUDIT_WORKERS_ENV, "1")
+    assert gate_lane._waiver_audit_worker_count(100) == 1
     # Overrides are hard-capped so a hostile value cannot fork-bomb the runner.
-    monkeypatch.setenv(cli._WAIVER_AUDIT_WORKERS_ENV, "3109")
-    assert cli._waiver_audit_worker_count(3109) == cli._WAIVER_AUDIT_WORKERS_MAX
+    monkeypatch.setenv(gate_lane._WAIVER_AUDIT_WORKERS_ENV, "3109")
+    assert (
+        gate_lane._waiver_audit_worker_count(3109)
+        == gate_lane._WAIVER_AUDIT_WORKERS_MAX
+    )
 
 
 @pytest.mark.parametrize("raw", ["-1", "many"])
 def test_worker_count_rejects_invalid_env(monkeypatch, raw):
-    monkeypatch.setenv(cli._WAIVER_AUDIT_WORKERS_ENV, raw)
+    monkeypatch.setenv(gate_lane._WAIVER_AUDIT_WORKERS_ENV, raw)
     with pytest.raises(ValueError):
-        cli._waiver_audit_worker_count(100)
+        gate_lane._waiver_audit_worker_count(100)
 
 
 def test_audit_partitions_are_exhaustive_disjoint_and_order_independent():
     classified = [(f"us/{index:03d}.yaml", "active") for index in range(17)]
     keys = '["us-ca", "us-ak", "us"]'
     partitions = [
-        cli._validation_waiver_audit_partition(
+        gate_lane._validation_waiver_audit_partition(
             classified,
             partition_key=key,
             partition_keys_json=keys,
@@ -112,7 +115,7 @@ def test_audit_partitions_are_exhaustive_disjoint_and_order_independent():
     assert sorted(flattened) == classified
     assert len(flattened) == len(set(flattened))
     assert (
-        cli._validation_waiver_audit_partition(
+        gate_lane._validation_waiver_audit_partition(
             classified,
             partition_key="us-ak",
             partition_keys_json='["us", "us-ca", "us-ak"]',
@@ -132,7 +135,7 @@ def test_audit_partitions_are_exhaustive_disjoint_and_order_independent():
 )
 def test_audit_partition_rejects_ambiguous_manifests(key, keys, message):
     with pytest.raises(ValueError, match=message):
-        cli._validation_waiver_audit_partition(
+        gate_lane._validation_waiver_audit_partition(
             [("us/a.yaml", "active")],
             partition_key=key,
             partition_keys_json=keys,
@@ -161,16 +164,16 @@ def test_audit_rejects_incomplete_partition_arguments(
     args.partition_keys_json = partition_keys_json
 
     with pytest.raises(ValueError, match="must be provided together"):
-        cli._cmd_validation_waivers_audit(args)
+        gate_lane._cmd_validation_waivers_audit(args)
 
 
 def test_single_worker_delegates_to_serial(monkeypatch):
-    monkeypatch.setenv(cli._WAIVER_AUDIT_WORKERS_ENV, "1")
+    monkeypatch.setenv(gate_lane._WAIVER_AUDIT_WORKERS_ENV, "1")
     sentinel = [{"path": "us/a.yaml", "passed": False, "fingerprint": "f"}]
-    with patch.object(
-        cli, "_fingerprint_validation_waiver_modules", return_value=sentinel
+    with patch_cli_and_lane(
+        "_fingerprint_validation_waiver_modules", return_value=sentinel
     ) as serial:
-        result = cli._fingerprint_validation_waiver_modules_parallel(
+        result = gate_lane._fingerprint_validation_waiver_modules_parallel(
             [Path("us/b.yaml"), Path("us/a.yaml")],
             root=Path("/repo"),
             corpus_path=Path("/corpus"),
@@ -185,14 +188,14 @@ def test_single_worker_delegates_to_serial(monkeypatch):
 
 
 def _run_parallel(paths, monkeypatch, workers="2", composer=None):
-    monkeypatch.setenv(cli._WAIVER_AUDIT_WORKERS_ENV, workers)
+    monkeypatch.setenv(gate_lane._WAIVER_AUDIT_WORKERS_ENV, workers)
     with (
         patch_cli_and_lane(
             "load_rulespec_local_corpus_release", return_value=_release_stub()
         ),
-        patch.object(cli.concurrent.futures, "ProcessPoolExecutor", _FakePool),
+        patch.object(gate_lane.concurrent.futures, "ProcessPoolExecutor", _FakePool),
     ):
-        return cli._fingerprint_validation_waiver_modules_parallel(
+        return gate_lane._fingerprint_validation_waiver_modules_parallel(
             [Path(p) for p in paths],
             root=Path("/repo"),
             corpus_path=Path("/corpus"),
@@ -289,7 +292,9 @@ def _failing_results(paths, failing, raised):
             _FakePool.chunk_results[path] = error
         else:
             # The worker caught the module's exception and returned it.
-            _FakePool.chunk_results[path] = cli._WaiverAuditTaskResult([], "", error)
+            _FakePool.chunk_results[path] = gate_lane._WaiverAuditTaskResult(
+                [], "", error
+            )
 
 
 def _run_parallel_in_order(paths, workers, completion, costs=None):
@@ -307,14 +312,14 @@ def _run_parallel_in_order(paths, workers, completion, costs=None):
         return {min(futures, key=lambda future: priority[_FakePool.path_of[future]])}
 
     with (
-        patch.dict(cli.os.environ, {cli._WAIVER_AUDIT_WORKERS_ENV: str(workers)}),
+        patch.dict(cli.os.environ, {gate_lane._WAIVER_AUDIT_WORKERS_ENV: str(workers)}),
         patch_cli_and_lane(
             "load_rulespec_local_corpus_release", return_value=_release_stub()
         ),
-        patch.object(cli.concurrent.futures, "ProcessPoolExecutor", _FakePool),
-        patch.object(cli, "_wait_for_waiver_tasks", wait),
+        patch.object(gate_lane.concurrent.futures, "ProcessPoolExecutor", _FakePool),
+        patch_cli_and_lane("_wait_for_waiver_tasks", wait),
     ):
-        return cli._fingerprint_validation_waiver_modules_parallel(
+        return gate_lane._fingerprint_validation_waiver_modules_parallel(
             [Path(p) for p in paths],
             root=Path("/repo"),
             corpus_path=Path("/corpus"),
@@ -389,11 +394,11 @@ def test_chunk_worker_builds_release_without_broker():
 
     with (
         patch_cli_and_lane("LocalCorpusRelease", side_effect=_fake_release),
-        patch.object(
-            cli, "_fingerprint_validation_waiver_modules", return_value=sentinel
+        patch_cli_and_lane(
+            "_fingerprint_validation_waiver_modules", return_value=sentinel
         ) as serial,
     ):
-        result = cli._fingerprint_waiver_chunk(
+        result = gate_lane._fingerprint_waiver_chunk(
             ["us/a.yaml"],
             "/repo",
             "/corpus",
@@ -433,13 +438,13 @@ def test_fingerprint_batch_holds_no_shared_resolution_scope():
             return False
 
     with (
-        patch.object(cli, "_rulespec_resolution_cache_scope", _SpyScope),
-        patch.object(cli, "_rulespec_routing_cache_scope", _RoutingSpy),
-        patch.object(
-            cli, "_fingerprint_validation_waiver_modules_impl", return_value=[]
+        patch_cli_and_lane("_rulespec_resolution_cache_scope", _SpyScope),
+        patch_cli_and_lane("_rulespec_routing_cache_scope", _RoutingSpy),
+        patch_cli_and_lane(
+            "_fingerprint_validation_waiver_modules_impl", return_value=[]
         ) as impl,
     ):
-        result = cli._fingerprint_validation_waiver_modules(
+        result = gate_lane._fingerprint_validation_waiver_modules(
             [Path("us/a.yaml")],
             root=Path("/repo"),
             corpus_path=Path("/corpus"),
@@ -474,7 +479,7 @@ def test_audit_rechecks_discrepant_results_in_isolation(monkeypatch, capsys):
     # on the isolated value.
     import yaml as _yaml
 
-    monkeypatch.setenv(cli._WAIVER_AUDIT_WORKERS_ENV, "1")
+    monkeypatch.setenv(gate_lane._WAIVER_AUDIT_WORKERS_ENV, "1")
     calls = []
     composer = None
 
@@ -541,12 +546,12 @@ def test_audit_rechecks_discrepant_results_in_isolation(monkeypatch, capsys):
         args.axiom_compose_path = composer
 
         with (
-            patch.object(
-                cli, "_fingerprint_validation_waiver_modules_parallel", fake_parallel
+            patch_cli_and_lane(
+                "_fingerprint_validation_waiver_modules_parallel", fake_parallel
             ),
-            patch.object(cli, "_fingerprint_validation_waiver_modules", fake_serial),
+            patch_cli_and_lane("_fingerprint_validation_waiver_modules", fake_serial),
         ):
-            code = cli._cmd_validation_waivers_audit(args)
+            code = gate_lane._cmd_validation_waivers_audit(args)
 
     assert code == 0
     assert [c[0] for c in calls] == ["parallel", "serial"]
@@ -558,7 +563,7 @@ def test_audit_rechecks_discrepant_results_in_isolation(monkeypatch, capsys):
 def test_audit_reports_discrepancy_that_survives_isolation(monkeypatch, capsys):
     import yaml as _yaml
 
-    monkeypatch.setenv(cli._WAIVER_AUDIT_WORKERS_ENV, "1")
+    monkeypatch.setenv(gate_lane._WAIVER_AUDIT_WORKERS_ENV, "1")
     fp_good = "sha256:" + "a" * 64
     fp_real_drift = "sha256:" + "c" * 64
 
@@ -603,12 +608,12 @@ def test_audit_reports_discrepancy_that_survives_isolation(monkeypatch, capsys):
         changed.write_text("")
 
         with (
-            patch.object(
-                cli, "_fingerprint_validation_waiver_modules_parallel", fake_parallel
+            patch_cli_and_lane(
+                "_fingerprint_validation_waiver_modules_parallel", fake_parallel
             ),
-            patch.object(cli, "_fingerprint_validation_waiver_modules", fake_serial),
+            patch_cli_and_lane("_fingerprint_validation_waiver_modules", fake_serial),
         ):
-            code = cli._cmd_validation_waivers_audit(
+            code = gate_lane._cmd_validation_waivers_audit(
                 _audit_args(
                     td, root, _P(td) / "corpus", _P(td) / "engine", base, changed
                 )
@@ -692,7 +697,7 @@ def _ledger_for(paths_states, tmp_path):
 def test_recheck_selection_mirrors_verdicts(
     monkeypatch, kind, states, row, expect_recheck, tmp_path
 ):
-    monkeypatch.setenv(cli._WAIVER_AUDIT_WORKERS_ENV, "1")
+    monkeypatch.setenv(gate_lane._WAIVER_AUDIT_WORKERS_ENV, "1")
     module_rel = "us/statutes/x.yaml"
     root = tmp_path / "rulespec-us"
     (root / "us/statutes").mkdir(parents=True)
@@ -717,12 +722,12 @@ def test_recheck_selection_mirrors_verdicts(
         return [dict(row, path=module_rel, outcome={"v": 1})]
 
     with (
-        patch.object(
-            cli, "_fingerprint_validation_waiver_modules_parallel", fake_parallel
+        patch_cli_and_lane(
+            "_fingerprint_validation_waiver_modules_parallel", fake_parallel
         ),
-        patch.object(cli, "_fingerprint_validation_waiver_modules", fake_serial),
+        patch_cli_and_lane("_fingerprint_validation_waiver_modules", fake_serial),
     ):
-        cli._cmd_validation_waivers_audit(
+        gate_lane._cmd_validation_waivers_audit(
             _audit_args(tmp_path, root, tmp_path / "c", tmp_path / "e", base, changed)
         )
     assert bool(serial_calls) == expect_recheck, kind
@@ -731,7 +736,7 @@ def test_recheck_selection_mirrors_verdicts(
 def test_recheck_report_flags_and_counts(monkeypatch, capsys, tmp_path):
     import json as _json
 
-    monkeypatch.setenv(cli._WAIVER_AUDIT_WORKERS_ENV, "1")
+    monkeypatch.setenv(gate_lane._WAIVER_AUDIT_WORKERS_ENV, "1")
     module_rel = "us/statutes/x.yaml"
     fp_good = "sha256:" + "a" * 64
     fp_flake = "sha256:" + "b" * 64
@@ -769,12 +774,12 @@ def test_recheck_report_flags_and_counts(monkeypatch, capsys, tmp_path):
     args = _audit_args(tmp_path, root, tmp_path / "c", tmp_path / "e", base, changed)
     args.json = True
     with (
-        patch.object(
-            cli, "_fingerprint_validation_waiver_modules_parallel", fake_parallel
+        patch_cli_and_lane(
+            "_fingerprint_validation_waiver_modules_parallel", fake_parallel
         ),
-        patch.object(cli, "_fingerprint_validation_waiver_modules", fake_serial),
+        patch_cli_and_lane("_fingerprint_validation_waiver_modules", fake_serial),
     ):
-        code = cli._cmd_validation_waivers_audit(args)
+        code = gate_lane._cmd_validation_waivers_audit(args)
     report = _json.loads(capsys.readouterr().out)
     assert code == 0 and report["success"] is True
     assert report["checked"] == 1
@@ -789,7 +794,7 @@ def test_systemic_discrepancy_fails_without_per_row_accusations(
 ):
     import json as _json
 
-    monkeypatch.setenv(cli._WAIVER_AUDIT_WORKERS_ENV, "1")
+    monkeypatch.setenv(gate_lane._WAIVER_AUDIT_WORKERS_ENV, "1")
     fp_good = "sha256:" + "a" * 64
     fp_bad = "sha256:" + "b" * 64
     count = 40  # > max(16, 1% of 40)
@@ -818,12 +823,12 @@ def test_systemic_discrepancy_fails_without_per_row_accusations(
     args = _audit_args(tmp_path, root, tmp_path / "c", tmp_path / "e", base, changed)
     args.json = True
     with (
-        patch.object(
-            cli, "_fingerprint_validation_waiver_modules_parallel", fake_parallel
+        patch_cli_and_lane(
+            "_fingerprint_validation_waiver_modules_parallel", fake_parallel
         ),
-        patch.object(cli, "_fingerprint_validation_waiver_modules", fake_serial),
+        patch_cli_and_lane("_fingerprint_validation_waiver_modules", fake_serial),
     ):
-        code = cli._cmd_validation_waivers_audit(args)
+        code = gate_lane._cmd_validation_waivers_audit(args)
     report = _json.loads(capsys.readouterr().out)
     assert code == 1 and report["success"] is False
     assert len(report["errors"]) == 1
@@ -837,7 +842,7 @@ def test_partition_rechecks_all_discrepancies_in_isolation(
 ):
     import json as _json
 
-    monkeypatch.setenv(cli._WAIVER_AUDIT_WORKERS_ENV, "1")
+    monkeypatch.setenv(gate_lane._WAIVER_AUDIT_WORKERS_ENV, "1")
     fp_good = "sha256:" + "a" * 64
     fp_bad = "sha256:" + "b" * 64
     count = 40
@@ -874,12 +879,12 @@ def test_partition_rechecks_all_discrepancies_in_isolation(
     args.partition_key = "us"
     args.partition_keys_json = '["us"]'
     with (
-        patch.object(
-            cli, "_fingerprint_validation_waiver_modules_parallel", fake_parallel
+        patch_cli_and_lane(
+            "_fingerprint_validation_waiver_modules_parallel", fake_parallel
         ),
-        patch.object(cli, "_fingerprint_validation_waiver_modules", fake_serial),
+        patch_cli_and_lane("_fingerprint_validation_waiver_modules", fake_serial),
     ):
-        code = cli._cmd_validation_waivers_audit(args)
+        code = gate_lane._cmd_validation_waivers_audit(args)
     report = _json.loads(capsys.readouterr().out)
     assert code == 0 and report["success"] is True
     assert serial_calls == [

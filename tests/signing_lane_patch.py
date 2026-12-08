@@ -14,9 +14,9 @@ from __future__ import annotations
 from typing import Any
 from unittest import mock
 
-from axiom_encode import cli, signing_lane, signing_maintenance
+from axiom_encode import cli, gate_lane, signing_lane, signing_maintenance
 
-_MODULES = (cli, signing_lane, signing_maintenance)
+_MODULES = (cli, signing_lane, signing_maintenance, gate_lane)
 
 
 def setattr_cli_and_lane(

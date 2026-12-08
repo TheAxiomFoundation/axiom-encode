@@ -1422,6 +1422,688 @@ def run_migrate_rulespec_paths(argv: Sequence[str]) -> None:
     run_migrate_rulespec_paths_args(args)
 
 
+# Hosted-gate subcommands whose implementation lives in ``gate_lane``. Parsers
+# copied argument for argument from ``cli.main`` (registered there through
+# ``register_*``); ``entrypoint.main`` runs them through ``run_*`` without
+# importing ``axiom_encode.cli``.
+
+
+def configure_validate_parser(parser: argparse.ArgumentParser) -> None:
+    """Attach ``validate`` arguments to ``parser``."""
+
+    from .gate_lane import (
+        _add_complete_source_unit_argument,
+        _add_policyengine_runtime_root_argument,
+    )
+    from .signing_lane import (
+        _add_rulespec_dependency_root_argument,
+    )
+
+    parser.add_argument(
+        "files",
+        type=Path,
+        nargs="+",
+        help="Paths to RuleSpec YAML files (--json emits an array for multiple files)",
+    )
+    parser.add_argument("--json", action="store_true", help="Output as JSON")
+    parser.add_argument("--skip-reviewers", action="store_true")
+    parser.add_argument(
+        "--corpus-path",
+        type=Path,
+        required=True,
+        help="Canonical axiom-corpus checkout bound by the RuleSpec toolchain",
+    )
+    parser.add_argument(
+        "--axiom-rules-engine-path",
+        dest="axiom_rules_path",
+        type=Path,
+        required=True,
+        help="Exact axiom-rules-engine checkout (no workspace discovery)",
+    )
+    parser.add_argument(
+        "--axiom-rules-engine-ref",
+        dest="axiom_rules_engine_ref",
+        default=None,
+        help=(
+            "Full 40-hex axiom-rules-engine commit that overrides the "
+            "toolchain-declared engine pin"
+        ),
+    )
+    parser.add_argument(
+        "--oracle",
+        choices=["policyengine"],
+        help="Run external validation against oracles",
+    )
+    _add_policyengine_runtime_root_argument(parser)
+    parser.add_argument(
+        "--min-match",
+        type=float,
+        default=0.95,
+        help="Minimum match rate for oracle validation (default: 0.95)",
+    )
+    parser.add_argument(
+        "--require-oracle-classification",
+        action="store_true",
+        help="Fail oracle validation when oracle coverage reports unclassified legal IDs",
+    )
+    _add_complete_source_unit_argument(parser)
+    parser.add_argument(
+        "--axiom-compose-path",
+        type=Path,
+        help="Exact axiom-compose executable for composition modules (no discovery)",
+    )
+    _add_rulespec_dependency_root_argument(parser)
+
+
+def register_validate_parser(subparsers: argparse._SubParsersAction) -> None:
+    """Register the ``validate`` subparser on a parent CLI parser."""
+
+    parser = subparsers.add_parser(
+        "validate", help="Validate RuleSpec YAML files (CI + reviewer agents)"
+    )
+    configure_validate_parser(parser)
+
+
+def run_validate_args(args: argparse.Namespace) -> None:
+    """Run ``validate`` on parsed arguments (also ``cli.main``'s dispatch)."""
+
+    from .gate_lane import cmd_validate
+
+    cmd_validate(args)
+
+
+def run_validate(argv: Sequence[str]) -> None:
+    """Standalone entrypoint for ``axiom-encode validate``."""
+
+    args = _parse_standalone("validate", configure_validate_parser, argv)
+    run_validate_args(args)
+
+
+def configure_validation_waivers_parser(parser: argparse.ArgumentParser) -> None:
+    """Attach ``validation-waivers`` arguments to ``parser``."""
+
+    from . import validation_waiver_partition as _waiver_partition
+    from .signing_lane import (
+        _add_rulespec_dependency_root_argument,
+    )
+
+    validation_waivers_subparsers = parser.add_subparsers(
+        dest="validation_waivers_command",
+        required=True,
+    )
+    validation_waivers_fingerprint_parser = validation_waivers_subparsers.add_parser(
+        "fingerprint",
+        help="Run validation and companion tests and fingerprint their failures",
+    )
+    validation_waivers_fingerprint_parser.add_argument(
+        "modules",
+        type=Path,
+        nargs="+",
+        help="Repository-relative RuleSpec module paths to fingerprint",
+    )
+    validation_waivers_fingerprint_parser.add_argument(
+        "--corpus-path",
+        type=Path,
+        required=True,
+        help="Canonical axiom-corpus checkout bound by the RuleSpec toolchain",
+    )
+    validation_waivers_fingerprint_parser.add_argument(
+        "--root",
+        type=Path,
+        required=True,
+        help="Exact canonical rulespec-<country> checkout",
+    )
+    validation_waivers_fingerprint_parser.add_argument(
+        "--axiom-rules-engine-path",
+        dest="axiom_rules_path",
+        type=Path,
+        required=True,
+        help="Exact axiom-rules-engine checkout (no sibling discovery)",
+    )
+    validation_waivers_fingerprint_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Output deterministic outcomes and fingerprints as JSON",
+    )
+    validation_waivers_fingerprint_parser.add_argument(
+        "--axiom-compose-path",
+        type=Path,
+        help="Exact axiom-compose executable for composition modules (no discovery)",
+    )
+    _add_rulespec_dependency_root_argument(validation_waivers_fingerprint_parser)
+    validation_waivers_audit_parser = validation_waivers_subparsers.add_parser(
+        "audit",
+        help="Audit every active and pending validation waiver in a repository",
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--root",
+        type=Path,
+        required=True,
+        help="Exact canonical rulespec-<country> checkout",
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--corpus-path",
+        type=Path,
+        required=True,
+        help="Canonical axiom-corpus checkout bound by the RuleSpec toolchain",
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--protected-base",
+        type=Path,
+        required=True,
+        help="Strict waiver YAML from the protected base revision",
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--changed-paths",
+        type=Path,
+        required=True,
+        help="File containing one repository-relative changed path per line",
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--scope",
+        choices=("full", "incremental"),
+        default="full",
+        help="Audit all waivers (default) or conservatively select changed read sets",
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--incremental-shadow-report",
+        type=Path,
+        help=(
+            "Report only, with --scope full: after the full audit, compute the "
+            "incremental selection of the same partition and write a JSON "
+            "comparison here; never changes the exit code"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--incremental-shadow-summary",
+        type=Path,
+        help=(
+            "With --incremental-shadow-report: also append one Markdown line "
+            "here, for example $GITHUB_STEP_SUMMARY"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--verifier-restate",
+        action="store_true",
+        help=(
+            "The change switches the verifier mode: allow only a mechanical "
+            "restate of the ledger (active fingerprints restated, active-only "
+            "entries removed), and audit every waiver"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--partition-key",
+        help="This audit job's key in --partition-keys-json",
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--partition-keys-json",
+        help=(
+            "JSON array of every audit job key; the sorted waiver set is "
+            "distributed exactly once across these keys"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--axiom-rules-engine-path",
+        dest="axiom_rules_path",
+        type=Path,
+        required=True,
+        help="Exact axiom-rules-engine checkout (no sibling discovery)",
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Output the complete audit report as JSON",
+    )
+    validation_waivers_audit_parser.add_argument(
+        "--axiom-compose-path",
+        type=Path,
+        help="Exact axiom-compose executable for composition modules (no discovery)",
+    )
+    _add_rulespec_dependency_root_argument(validation_waivers_audit_parser)
+    validation_waivers_costs_parser = validation_waivers_subparsers.add_parser(
+        "audit-costs",
+        help=(
+            "Build the waiver audit cost table from an audit run's timing lines "
+            f"(commit it at {_waiver_partition.COST_TABLE_PATH})"
+        ),
+    )
+    validation_waivers_costs_parser.add_argument(
+        "--log",
+        dest="logs",
+        action="append",
+        required=True,
+        help=(
+            "Log with 'validation-waivers audit: <path> <seconds>s' lines, such as "
+            "`gh run view <run> --log` output; repeatable, '-' reads stdin. Pass "
+            "every shard's log: a shard left out leaves its modules at the "
+            "table's median cost"
+        ),
+    )
+    validation_waivers_costs_parser.add_argument(
+        "--jobs-json",
+        type=Path,
+        help=(
+            "The same run's GitHub Actions jobs listing (gh api --paginate "
+            "[--slurp] repos/<owner>/<repo>/actions/runs/<run>/jobs); records "
+            "each shard's non-audit time as its partition baseline"
+        ),
+    )
+    validation_waivers_costs_parser.add_argument(
+        "--workers",
+        type=int,
+        default=4,
+        help=(
+            "Audit workers per shard in that run; converts a shard's non-audit "
+            "time to module time (default 4)"
+        ),
+    )
+    validation_waivers_costs_parser.add_argument(
+        "--audit-step",
+        default=_waiver_partition.DEFAULT_AUDIT_STEP_NAME,
+        help="Name of the workflow step that runs the audit",
+    )
+    validation_waivers_costs_parser.add_argument(
+        "--source",
+        help="Provenance recorded in the table, such as the run's URL",
+    )
+    validation_waivers_costs_parser.add_argument(
+        "--output",
+        type=Path,
+        required=True,
+        help="Where to write the table",
+    )
+    validation_waivers_costs_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Output a JSON summary",
+    )
+    validation_waivers_paths_parser = validation_waivers_subparsers.add_parser(
+        "active-paths",
+        help="Print repository-relative paths with active validation waivers",
+    )
+    validation_waivers_paths_parser.add_argument(
+        "--root",
+        type=Path,
+        required=True,
+        help="Exact canonical rulespec-<country> checkout",
+    )
+    validation_waivers_paths_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Output the paths as a JSON array",
+    )
+
+
+def register_validation_waivers_parser(subparsers: argparse._SubParsersAction) -> None:
+    """Register the ``validation-waivers`` subparser on a parent CLI parser."""
+
+    parser = subparsers.add_parser(
+        "validation-waivers",
+        help="Fingerprint and audit strictly declared RuleSpec validation waivers",
+    )
+    configure_validation_waivers_parser(parser)
+
+
+def run_validation_waivers_args(args: argparse.Namespace) -> None:
+    """Run ``validation-waivers`` on parsed arguments (also ``cli.main``'s dispatch)."""
+
+    from .gate_lane import cmd_validation_waivers
+
+    cmd_validation_waivers(args)
+
+
+def check_validation_waivers_args(
+    parser: argparse.ArgumentParser, args: argparse.Namespace
+) -> None:
+    """Reject ``validation-waivers audit`` shadow options that do not combine.
+
+    Moved verbatim from ``cli.main``; ``parser.error`` exits 2.
+    """
+
+    from .validation_waiver_shadow import same_output_path
+
+    if getattr(args, "validation_waivers_command", None) == "audit":
+        shadow_report = getattr(args, "incremental_shadow_report", None)
+        shadow_summary = getattr(args, "incremental_shadow_summary", None)
+        if shadow_summary is not None and shadow_report is None:
+            parser.error(
+                "--incremental-shadow-summary requires --incremental-shadow-report"
+            )
+        if shadow_summary is not None and same_output_path(
+            Path(shadow_summary), Path(shadow_report)
+        ):
+            parser.error(
+                "--incremental-shadow-summary and --incremental-shadow-report "
+                "must be different files"
+            )
+
+
+def run_validation_waivers(argv: Sequence[str]) -> None:
+    """Standalone entrypoint for ``axiom-encode validation-waivers``."""
+
+    parser = argparse.ArgumentParser(prog="axiom-encode validation-waivers")
+    configure_validation_waivers_parser(parser)
+    args = _parse_standalone(
+        "validation-waivers", configure_validation_waivers_parser, argv
+    )
+    check_validation_waivers_args(parser, args)
+    run_validation_waivers_args(args)
+
+
+def configure_proof_validate_parser(parser: argparse.ArgumentParser) -> None:
+    """Attach ``proof-validate`` arguments to ``parser``."""
+
+    parser.add_argument(
+        "files",
+        type=Path,
+        nargs="+",
+        help="Paths to RuleSpec YAML files (--json emits an array for multiple files)",
+    )
+    parser.add_argument("--json", action="store_true", help="Output as JSON")
+    parser.add_argument(
+        "--corpus-path",
+        type=Path,
+        required=True,
+        help=("Canonical axiom-corpus checkout used to resolve direct proof sources"),
+    )
+    parser.add_argument(
+        "--require-money-atoms",
+        action="store_true",
+        help=(
+            "Also derive money proof obligations: every policy-bearing monetary "
+            "value (currency parameters, currency parameter-table cells, and "
+            "currency literals in derived formulas) must carry a proof atom "
+            "citing a provision. Fails when the missing count exceeds the "
+            "ratchet allowance (zero when no --ratchet-file is given)."
+        ),
+    )
+    parser.add_argument(
+        "--ratchet-file",
+        type=Path,
+        default=None,
+        help=(
+            "YAML ratchet allowing a known money-atom backlog "
+            "({total_allowed: N} or per-path counts). Used with "
+            "--require-money-atoms."
+        ),
+    )
+    parser.add_argument(
+        "--money-atoms-only",
+        action="store_true",
+        help=(
+            "Run only the money-atom obligation check; skip base proof-tree "
+            "validation. Use for a repo-wide money-atom gate that must not "
+            "re-report unrelated proof issues on unchanged files. Implies "
+            "--require-money-atoms."
+        ),
+    )
+    parser.add_argument(
+        "--emit-ratchet",
+        action="store_true",
+        help=(
+            "Print a seed money-atom ratchet YAML for the given files and exit "
+            "0 without running proof validation."
+        ),
+    )
+
+
+def register_proof_validate_parser(subparsers: argparse._SubParsersAction) -> None:
+    """Register the ``proof-validate`` subparser on a parent CLI parser."""
+
+    parser = subparsers.add_parser(
+        "proof-validate",
+        help="Validate explicit RuleSpec proof trees without reviewers or oracles",
+    )
+    configure_proof_validate_parser(parser)
+
+
+def run_proof_validate_args(args: argparse.Namespace) -> None:
+    """Run ``proof-validate`` on parsed arguments (also ``cli.main``'s dispatch)."""
+
+    from .gate_lane import cmd_proof_validate
+
+    cmd_proof_validate(args)
+
+
+def run_proof_validate(argv: Sequence[str]) -> None:
+    """Standalone entrypoint for ``axiom-encode proof-validate``."""
+
+    args = _parse_standalone("proof-validate", configure_proof_validate_parser, argv)
+    run_proof_validate_args(args)
+
+
+def configure_oracle_coverage_parser(parser: argparse.ArgumentParser) -> None:
+    """Attach ``oracle-coverage`` arguments to ``parser``."""
+
+    parser.add_argument(
+        "--root",
+        type=Path,
+        required=True,
+        help="Exact canonical rulespec-<country> checkout",
+    )
+    parser.add_argument(
+        "--oracle",
+        choices=["policyengine"],
+        default="policyengine",
+        help="Oracle registry to inspect",
+    )
+    parser.add_argument(
+        "--program",
+        default=None,
+        help="Restrict report to a program label such as snap or tax",
+    )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=25,
+        help="Maximum unmapped outputs to print in text mode",
+    )
+    parser.add_argument(
+        "--fail-on-unmapped",
+        action="store_true",
+        help="Exit non-zero when any executable output is unmapped",
+    )
+    parser.add_argument(
+        "--fail-on-empty",
+        action="store_true",
+        help=(
+            "Exit non-zero when the classifier finds zero executable outputs at "
+            "--root — a coverage gate with nothing to classify would otherwise "
+            "pass vacuously. Keys off executable outputs only (not the global "
+            "program-surface manifest). Opt-in so legitimately-empty new "
+            "jurisdiction repos still pass their bootstrap gate"
+        ),
+    )
+    parser.add_argument(
+        "--fail-on-pending",
+        action="store_true",
+        help=(
+            "Exit non-zero when any executable output is declared as pending "
+            "classification"
+        ),
+    )
+    parser.add_argument(
+        "--fail-on-untested-comparable",
+        action="store_true",
+        help="Exit non-zero when a comparable output is absent from companion tests",
+    )
+    parser.add_argument(
+        "--fail-on-incomplete-comparable",
+        action="store_true",
+        help=(
+            "Exit non-zero when a direct oracle mapping still depends on "
+            "unresolved upstream placeholder references"
+        ),
+    )
+    parser.add_argument(
+        "--include-program-surfaces",
+        action="store_true",
+        help="Include PolicyEngine program-variable surface wiring coverage",
+    )
+    parser.add_argument(
+        "--fail-on-pending-program-surfaces",
+        action="store_true",
+        help=(
+            "Exit non-zero when an included PolicyEngine program variable is "
+            "pending RuleSpec encoding, pending oracle mapping, or deferred"
+        ),
+    )
+    parser.add_argument(
+        "--fail-on-unvalidated-populace-surfaces",
+        action="store_true",
+        help=(
+            "Exit non-zero when an included active wired PolicyEngine program "
+            "surface lacks validated Microcosm comparison metadata"
+        ),
+    )
+    parser.add_argument(
+        "--fail-on-stale-pending",
+        action="store_true",
+        help=(
+            "Exit non-zero when an oracle-coverage-pending.yaml declaration is "
+            "stale (its output is no longer unmapped and must be removed)"
+        ),
+    )
+    parser.add_argument("--json", action="store_true", help="Output as JSON")
+
+
+def register_oracle_coverage_parser(subparsers: argparse._SubParsersAction) -> None:
+    """Register the ``oracle-coverage`` subparser on a parent CLI parser."""
+
+    parser = subparsers.add_parser(
+        "oracle-coverage",
+        help="Classify RuleSpec executable outputs against oracle registries",
+    )
+    configure_oracle_coverage_parser(parser)
+
+
+def run_oracle_coverage_args(args: argparse.Namespace) -> None:
+    """Run ``oracle-coverage`` on parsed arguments (also ``cli.main``'s dispatch)."""
+
+    from .gate_lane import cmd_oracle_coverage
+
+    cmd_oracle_coverage(args)
+
+
+def run_oracle_coverage(argv: Sequence[str]) -> None:
+    """Standalone entrypoint for ``axiom-encode oracle-coverage``."""
+
+    args = _parse_standalone("oracle-coverage", configure_oracle_coverage_parser, argv)
+    run_oracle_coverage_args(args)
+
+
+def configure_checks_parser(parser: argparse.ArgumentParser) -> None:
+    """Attach ``checks`` arguments to ``parser``."""
+
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit the axiom-encode/check-registry/v1 document",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Write the JSON document to this path instead of stdout",
+    )
+
+
+def register_checks_parser(subparsers: argparse._SubParsersAction) -> None:
+    """Register the ``checks`` subparser on a parent CLI parser."""
+
+    parser = subparsers.add_parser(
+        "checks",
+        help=(
+            "List the declared validator checks (id, requirement, why, fix, "
+            "cause, code site) of this encoder version"
+        ),
+    )
+    configure_checks_parser(parser)
+
+
+def run_checks_args(args: argparse.Namespace) -> None:
+    """Run ``checks`` on parsed arguments (also ``cli.main``'s dispatch)."""
+
+    from .gate_lane import cmd_checks
+
+    cmd_checks(args)
+
+
+def run_checks(argv: Sequence[str]) -> None:
+    """Standalone entrypoint for ``axiom-encode checks``."""
+
+    args = _parse_standalone("checks", configure_checks_parser, argv)
+    run_checks_args(args)
+
+
+def configure_test_parser(parser: argparse.ArgumentParser) -> None:
+    """Attach ``test`` arguments to ``parser``."""
+
+    from .signing_lane import (
+        _add_rulespec_dependency_root_argument,
+    )
+
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        type=Path,
+        help="RuleSpec .test.yaml files or directories to test",
+    )
+    parser.add_argument(
+        "--root",
+        type=Path,
+        required=True,
+        help=(
+            "Exact RuleSpec jurisdiction content root "
+            "(rulespec-<country>/<jurisdiction>) used when no paths are supplied"
+        ),
+    )
+    parser.add_argument(
+        "--axiom-rules-engine-path",
+        dest="axiom_rules_path",
+        metavar="AXIOM_RULES_ENGINE_PATH",
+        type=Path,
+        required=True,
+        help="Exact axiom-rules-engine checkout (no sibling discovery)",
+    )
+    parser.add_argument("--json", action="store_true", help="Output as JSON")
+    parser.add_argument(
+        "--corpus-path",
+        type=Path,
+        help="Authenticated local corpus release required for scoped refusal cases",
+    )
+    parser.add_argument(
+        "--axiom-compose-path",
+        type=Path,
+        help="Exact axiom-compose executable for composition modules (no discovery)",
+    )
+    _add_rulespec_dependency_root_argument(parser)
+
+
+def register_test_parser(subparsers: argparse._SubParsersAction) -> None:
+    """Register the ``test`` subparser on a parent CLI parser."""
+
+    parser = subparsers.add_parser(
+        "test", help="Execute RuleSpec companion .test.yaml cases"
+    )
+    configure_test_parser(parser)
+
+
+def run_test_args(args: argparse.Namespace) -> None:
+    """Run ``test`` on parsed arguments (also ``cli.main``'s dispatch)."""
+
+    from .gate_lane import cmd_test
+
+    cmd_test(args)
+
+
+def run_test(argv: Sequence[str]) -> None:
+    """Standalone entrypoint for ``axiom-encode test``."""
+
+    args = _parse_standalone("test", configure_test_parser, argv)
+    run_test_args(args)
+
+
 def _parse_standalone(
     command: str,
     configure: Callable[[argparse.ArgumentParser], None],
@@ -1449,6 +2131,7 @@ SIGNING_CLI_COMMANDS: Mapping[str, Callable[[Sequence[str]], int | None]] = (
             "admission-registry": run_admission_registry,
             "apply-reviewed-repair": run_apply_reviewed_repair,
             "bind-source-verification": run_bind_source_verification,
+            "checks": run_checks,
             "engine-bind": run_engine_bind,
             "guard-generated": run_guard_generated,
             "manifest-census": run_manifest_census,
@@ -1457,12 +2140,17 @@ SIGNING_CLI_COMMANDS: Mapping[str, Callable[[Sequence[str]], int | None]] = (
             "migration-cascade-proof-hashes": run_migration_cascade_proof_hashes,
             "migration-inventory": run_migration_inventory,
             "normalize-proof-atom-kinds": run_normalize_proof_atom_kinds,
+            "oracle-coverage": run_oracle_coverage,
             "promote-reviewed-candidate": run_promote_reviewed_candidate,
+            "proof-validate": run_proof_validate,
             "refresh-applied-manifest": run_refresh_applied_manifest,
             "retire": run_retire,
             "review-record": run_review_record,
             "signed-import-inventory": run_signed_import_inventory,
             "stage-signed-backfill": run_stage_signed_backfill,
+            "test": run_test,
+            "validate": run_validate,
+            "validation-waivers": run_validation_waivers,
             "verifier-identity": run_verifier_identity,
         }
     )

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
-from axiom_encode import cli
+from axiom_encode import cli, gate_lane
 from tests.release_object_fixtures import bind_test_corpus_release
 from tests.signing_lane_patch import patch_cli_and_lane
 
@@ -99,7 +99,7 @@ def _reset_fake_pipeline():
 def _serial_waiver_audit(monkeypatch):
     # These tests fake the validator pipeline in-process; worker processes
     # cannot see those patches, so pin the audit to its serial code path.
-    monkeypatch.setenv(cli._WAIVER_AUDIT_WORKERS_ENV, "1")
+    monkeypatch.setenv(gate_lane._WAIVER_AUDIT_WORKERS_ENV, "1")
 
 
 def _engine(tmp_path: Path) -> Path:
@@ -183,7 +183,7 @@ def test_validate_outcome_keeps_all_failed_issues_and_excludes_volatile_fields()
         },
     )
 
-    outcome = cli._validation_waiver_validate_outcome(result)
+    outcome = gate_lane._validation_waiver_validate_outcome(result)
 
     assert outcome == {
         "passed": False,
@@ -207,7 +207,7 @@ def test_inconsistent_pipeline_aggregate_is_fatal_infrastructure_error():
     )
 
     with pytest.raises(RuntimeError, match="inconsistent aggregate"):
-        cli._validation_waiver_validate_outcome(result)
+        gate_lane._validation_waiver_validate_outcome(result)
 
 
 def test_fingerprint_reuses_pipeline_and_marks_missing_companion_explicit(
@@ -221,7 +221,7 @@ def test_fingerprint_reuses_pipeline_and_marks_missing_companion_explicit(
     engine = _engine(tmp_path)
 
     with patch_cli_and_lane("ValidatorPipeline", _FakePipeline):
-        results = cli._fingerprint_validation_waiver_modules(
+        results = gate_lane._fingerprint_validation_waiver_modules(
             [Path("us/statutes/b.yaml"), Path("us/statutes/a.yaml")],
             root=root,
             corpus_path=_bound_corpus(tmp_path, root),
@@ -284,7 +284,7 @@ def test_fingerprint_boundary_reuses_nested_pipeline_admissions(tmp_path: Path):
         patch_cli_and_lane("ValidatorPipeline", AdmissionPipeline),
         patch.object(validator_pipeline.os, "walk", side_effect=counting_walk),
     ):
-        results = cli._fingerprint_validation_waiver_modules(
+        results = gate_lane._fingerprint_validation_waiver_modules(
             modules,
             root=root,
             corpus_path=_bound_corpus(tmp_path, root),
@@ -312,7 +312,7 @@ def test_fingerprint_passes_explicit_rulespec_dependency_roots(tmp_path: Path):
     dependency_root.mkdir()
 
     with patch_cli_and_lane("ValidatorPipeline", _FakePipeline):
-        cli._fingerprint_validation_waiver_modules(
+        gate_lane._fingerprint_validation_waiver_modules(
             [Path("us/statutes/a.yaml")],
             root=root,
             corpus_path=_bound_corpus(tmp_path, root),
@@ -334,7 +334,7 @@ def test_validation_and_fingerprint_use_exact_content_roots(tmp_path: Path):
     engine = _engine(tmp_path)
 
     with patch_cli_and_lane("ValidatorPipeline", _FakePipeline):
-        cli._fingerprint_validation_waiver_modules(
+        gate_lane._fingerprint_validation_waiver_modules(
             modules,
             root=root,
             corpus_path=_bound_corpus(tmp_path, root),
@@ -360,7 +360,7 @@ def test_validation_rejects_legacy_flat_checkout_layout(tmp_path: Path):
     module.write_text("format: rulespec/v1\n")
 
     with pytest.raises(ValueError, match="canonical country checkout"):
-        cli._canonical_validation_checkout_root(module)
+        gate_lane._canonical_validation_checkout_root(module)
 
 
 def test_validation_accepts_jurisdiction_in_composition_checkout(tmp_path: Path):
@@ -370,7 +370,7 @@ def test_validation_accepts_jurisdiction_in_composition_checkout(tmp_path: Path)
     module.write_text("format: rulespec/v1\n")
     (checkout / "programs/us/snap").mkdir(parents=True)
 
-    assert cli._canonical_validation_checkout_root(module) == checkout
+    assert gate_lane._canonical_validation_checkout_root(module) == checkout
 
 
 def test_validation_rejects_missing_explicit_engine_checkout(tmp_path: Path):
@@ -412,9 +412,9 @@ def test_independent_companion_matches_shared_test_command_root(tmp_path: Path):
 
     with (
         patch_cli_and_lane("ValidatorPipeline", _FakePipeline),
-        patch.object(cli, "_execute_rulespec_test_file", side_effect=execute),
+        patch_cli_and_lane("_execute_rulespec_test_file", side_effect=execute),
     ):
-        cli._fingerprint_validation_waiver_modules(
+        gate_lane._fingerprint_validation_waiver_modules(
             [Path("us-ca/regulations/1.yaml")],
             root=root,
             corpus_path=_bound_corpus(tmp_path, root),
@@ -439,7 +439,7 @@ def test_fingerprint_rejects_symlinked_companion(tmp_path: Path):
         patch_cli_and_lane("ValidatorPipeline", _FakePipeline),
         pytest.raises(ValueError, match="must not be a symlink"),
     ):
-        cli._fingerprint_validation_waiver_modules(
+        gate_lane._fingerprint_validation_waiver_modules(
             [Path("us/statutes/module.yaml")],
             root=root,
             corpus_path=_bound_corpus(tmp_path, root),
@@ -465,9 +465,9 @@ def test_companion_parse_failure_is_deterministic_and_paths_are_normalized(
 
     with (
         patch_cli_and_lane("ValidatorPipeline", _FakePipeline),
-        patch.object(cli, "_execute_rulespec_test_file", side_effect=fail_parse),
+        patch_cli_and_lane("_execute_rulespec_test_file", side_effect=fail_parse),
     ):
-        result = cli._fingerprint_validation_waiver_modules(
+        result = gate_lane._fingerprint_validation_waiver_modules(
             [Path("us/statutes/module.yaml")],
             root=root,
             corpus_path=_bound_corpus(tmp_path, root),
@@ -496,7 +496,7 @@ def test_unexpected_pipeline_exception_is_not_fingerprintable(tmp_path: Path):
         patch_cli_and_lane("ValidatorPipeline", _FakePipeline),
         pytest.raises(RuntimeError, match="infrastructure broke"),
     ):
-        cli._fingerprint_validation_waiver_modules(
+        gate_lane._fingerprint_validation_waiver_modules(
             [Path("us/statutes/module.yaml")],
             root=root,
             corpus_path=_bound_corpus(tmp_path, root),
@@ -517,7 +517,7 @@ def test_audit_times_failed_module_without_swallowing_exception(tmp_path, capsys
         patch_cli_and_lane("ValidatorPipeline", _FakePipeline),
         pytest.raises(RuntimeError, match="infrastructure broke"),
     ):
-        cli._fingerprint_validation_waiver_modules(
+        gate_lane._fingerprint_validation_waiver_modules(
             [Path("us/statutes/module.yaml")],
             root=root,
             corpus_path=_bound_corpus(tmp_path, root),
@@ -553,7 +553,7 @@ def test_fingerprint_rejects_paths_the_waiver_schema_cannot_store(
         cli._validation_waivers.WaiverSchemaError,
         match="unsafe validate_failures path",
     ):
-        cli._fingerprint_validation_waiver_modules(
+        gate_lane._fingerprint_validation_waiver_modules(
             [Path(module_path)],
             root=root,
             corpus_path=_bound_corpus(tmp_path, root),
@@ -605,7 +605,7 @@ def _audit_args(
 )
 def test_transition_paths_reject_control_characters(value: str):
     with pytest.raises(ValueError, match="control characters"):
-        cli._validation_waiver_repo_relative_path(value, label="changed path")
+        gate_lane._validation_waiver_repo_relative_path(value, label="changed path")
 
 
 def test_changed_paths_rejects_unicode_separator_before_deduplication(
@@ -617,7 +617,7 @@ def test_changed_paths_rejects_unicode_separator_before_deduplication(
     )
 
     with pytest.raises(ValueError, match="control characters"):
-        cli._validation_waiver_changed_paths(changed_paths)
+        gate_lane._validation_waiver_changed_paths(changed_paths)
 
 
 def test_audit_checks_active_pending_and_removed_waivers(tmp_path: Path, capsys):
@@ -687,13 +687,12 @@ def test_audit_checks_active_pending_and_removed_waivers(tmp_path: Path, capsys)
             "protected_base_transition_issues",
             return_value=(),
         ),
-        patch.object(
-            cli,
+        patch_cli_and_lane(
             "_fingerprint_validation_waiver_modules",
             return_value=executed,
         ),
     ):
-        exit_code = cli._cmd_validation_waivers_audit(
+        exit_code = gate_lane._cmd_validation_waivers_audit(
             _audit_args(
                 root,
                 base_file,
@@ -768,13 +767,12 @@ def test_audit_rejects_invalid_runtime_waiver_state(
             "protected_base_transition_issues",
             return_value=(),
         ),
-        patch.object(
-            cli,
+        patch_cli_and_lane(
             "_fingerprint_validation_waiver_modules",
             return_value=executed,
         ),
     ):
-        exit_code = cli._cmd_validation_waivers_audit(
+        exit_code = gate_lane._cmd_validation_waivers_audit(
             _audit_args(
                 root,
                 base_file,
@@ -827,13 +825,12 @@ def test_removed_waiver_must_pass_unless_module_was_deleted(tmp_path: Path, caps
             "protected_base_transition_issues",
             return_value=(),
         ),
-        patch.object(
-            cli,
+        patch_cli_and_lane(
             "_fingerprint_validation_waiver_modules",
             return_value=executed,
         ),
     ):
-        exit_code = cli._cmd_validation_waivers_audit(
+        exit_code = gate_lane._cmd_validation_waivers_audit(
             _audit_args(
                 root,
                 base_file,
@@ -873,7 +870,7 @@ def test_active_paths_emits_active_entries_only(tmp_path: Path, capsys):
         "load_validation_waivers",
         return_value=waivers,
     ) as loader:
-        exit_code = cli._cmd_validation_waivers_active_paths(args)
+        exit_code = gate_lane._cmd_validation_waivers_active_paths(args)
 
     assert exit_code == 0
     assert loader.call_args.args[0] == tmp_path / "known-validation-gaps.yaml"
@@ -897,7 +894,7 @@ def test_audit_requires_protected_base_and_changed_paths(tmp_path: Path):
     )
 
     with pytest.raises(ValueError, match="are required"):
-        cli._cmd_validation_waivers_audit(args)
+        gate_lane._cmd_validation_waivers_audit(args)
 
 
 def test_audit_cli_registers_partition_pair(tmp_path: Path):
@@ -924,7 +921,7 @@ def test_audit_cli_registers_partition_pair(tmp_path: Path):
                 '["us", "us-ak"]',
             ],
         ),
-        patch.object(cli, "cmd_validation_waivers") as command,
+        patch_cli_and_lane("cmd_validation_waivers") as command,
     ):
         cli.main()
 
@@ -973,7 +970,7 @@ def test_main_registers_validation_waiver_subcommands(tmp_path: Path):
                 "--json",
             ],
         ),
-        patch.object(cli, "cmd_validation_waivers") as command,
+        patch_cli_and_lane("cmd_validation_waivers") as command,
     ):
         cli.main()
 
@@ -1040,11 +1037,11 @@ def _restate_audit(tmp_path: Path, *, observed: str, changed: str, **overrides):
         patch.object(
             cli._validation_waivers, "load_validation_waivers", side_effect=[head, base]
         ),
-        patch.object(
-            cli, "_fingerprint_validation_waiver_modules", return_value=executed
+        patch_cli_and_lane(
+            "_fingerprint_validation_waiver_modules", return_value=executed
         ),
     ):
-        return cli._cmd_validation_waivers_audit(args)
+        return gate_lane._cmd_validation_waivers_audit(args)
 
 
 _RESTATE_CHANGED = (

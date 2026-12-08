@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from axiom_encode import cli, repo_routing
+from axiom_encode import gate_lane, repo_routing
 from axiom_encode.harness import validator_pipeline as vp
 from tests.signing_lane_patch import setattr_cli_and_lane
 
@@ -21,9 +21,11 @@ def companion_command(monkeypatch, tmp_path):
     setattr_cli_and_lane(
         monkeypatch, "canonical_rulespec_root_identity", lambda p: "us"
     )
-    monkeypatch.setattr(cli, "_discover_rulespec_test_files", lambda paths, **kw: paths)
-    monkeypatch.setattr(
-        cli, "_canonical_validation_checkout_root", lambda p: root.parent
+    setattr_cli_and_lane(
+        monkeypatch, "_discover_rulespec_test_files", lambda paths, **kw: paths
+    )
+    setattr_cli_and_lane(
+        monkeypatch, "_canonical_validation_checkout_root", lambda p: root.parent
     )
     setattr_cli_and_lane(monkeypatch, "find_policy_repo_root", lambda p: root)
     setattr_cli_and_lane(
@@ -57,10 +59,10 @@ def test_companion_scopes_are_per_file_and_per_invocation(
         routing.append(repo_routing._RULESPEC_ROUTING_CACHE.get())
         return {"cases": 1, "compiled": 1, "failures": []}
 
-    monkeypatch.setattr(cli, "_execute_rulespec_test_file", execute)
+    setattr_cli_and_lane(monkeypatch, "_execute_rulespec_test_file", execute)
     for _ in range(2):
         with pytest.raises(SystemExit) as exc:
-            cli.cmd_test(companion_command)
+            gate_lane.cmd_test(companion_command)
         assert exc.value.code == 0
         assert vp._RULESPEC_RESOLUTION_CACHE.get() is None
         assert repo_routing._RULESPEC_ROUTING_CACHE.get() is None
@@ -77,9 +79,9 @@ def test_companion_scope_cleans_up_errors(companion_command, monkeypatch, error)
         assert vp._RULESPEC_RESOLUTION_CACHE.get() is not None
         raise error
 
-    monkeypatch.setattr(cli, "_execute_rulespec_test_file", execute)
+    setattr_cli_and_lane(monkeypatch, "_execute_rulespec_test_file", execute)
     with pytest.raises(type(error)):
-        cli.cmd_test(companion_command)
+        gate_lane.cmd_test(companion_command)
     assert vp._RULESPEC_RESOLUTION_CACHE.get() is None
     assert repo_routing._RULESPEC_ROUTING_CACHE.get() is None
 
@@ -89,10 +91,10 @@ def test_companion_scope_preserves_enclosing_routing(companion_command, monkeypa
         assert repo_routing._RULESPEC_ROUTING_CACHE.get() is routing
         return {"cases": 1, "compiled": 0, "failures": [{"message": "bad"}]}
 
-    monkeypatch.setattr(cli, "_execute_rulespec_test_file", execute)
+    setattr_cli_and_lane(monkeypatch, "_execute_rulespec_test_file", execute)
     with repo_routing._rulespec_routing_cache_scope() as routing:
         with pytest.raises(SystemExit) as exc:
-            cli.cmd_test(companion_command)
+            gate_lane.cmd_test(companion_command)
         assert exc.value.code == 1
         assert repo_routing._RULESPEC_ROUTING_CACHE.get() is routing
         assert vp._RULESPEC_RESOLUTION_CACHE.get() is None

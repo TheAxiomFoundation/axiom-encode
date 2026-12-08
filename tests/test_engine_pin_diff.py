@@ -15,6 +15,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from axiom_encode import engine_pin_diff as diff
+from tests.signing_lane_patch import setattr_cli_and_lane
 
 RULE = dict(
     module="dk/statutes/test.yaml",
@@ -669,9 +670,10 @@ def test_bind_rejects_head_even_with_receipt(monkeypatch):
 
 
 def test_shared_translator_table_parameter_indexes_and_errors(monkeypatch, tmp_path):
-    from axiom_encode import cli
 
-    monkeypatch.setattr(cli, "declared_input_entities", lambda *args, **kwargs: {})
+    setattr_cli_and_lane(
+        monkeypatch, "declared_input_entities", lambda *args, **kwargs: {}
+    )
     output = "dk:statutes/test#rate"
     artifact = dict(
         program=dict(
@@ -1479,7 +1481,6 @@ def test_checkout_confinement_checks_ancestor_identity(tmp_path, monkeypatch):
 
 
 def test_request_translation_has_a_fresh_resolution_scope(monkeypatch, tmp_path):
-    from axiom_encode import cli
     from axiom_encode.harness import validator_pipeline
 
     scopes = []
@@ -1490,7 +1491,7 @@ def test_request_translation_has_a_fresh_resolution_scope(monkeypatch, tmp_path)
         scopes.append(scope)
         return request()
 
-    monkeypatch.setattr(cli, "_execute_rulespec_test_case", translate)
+    setattr_cli_and_lane(monkeypatch, "_execute_rulespec_test_case", translate)
     artifact = {"program": {"derived": [], "parameters": [], "relations": []}}
     for _ in range(2):
         assert (
