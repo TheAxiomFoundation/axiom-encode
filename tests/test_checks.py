@@ -194,13 +194,128 @@ def test_check_modules_list_every_declaring_module():
     assert declaring <= set(checks.CHECK_MODULES)
 
 
+REGENERATE_REGISTRY = (
+    "Regenerate src/axiom_encode/data/check_registry.json: "
+    "uv run python -c 'from axiom_encode.checks import committed_registry_text;"
+    ' print(committed_registry_text(), end="")\' '
+    "> src/axiom_encode/data/check_registry.json"
+)
+
+
 def test_committed_registry_matches_the_code():
     committed = (SRC / checks.COMMITTED_REGISTRY_PATH).read_text(encoding="utf-8")
-    assert committed == checks.committed_registry_text(), (
-        "Regenerate src/axiom_encode/data/check_registry.json: "
-        "uv run python -c 'from axiom_encode.checks import committed_registry_text;"
-        ' print(committed_registry_text(), end="")\' '
-        "> src/axiom_encode/data/check_registry.json"
+    assert committed == checks.committed_registry_text(), REGENERATE_REGISTRY
+    document = json.loads(committed)
+    # No digest line: every check PR would rewrite it, so any two would conflict.
+    assert set(document) == {"schema", "checks"}
+    # The digest is derived from the committed entries; it equals the code's.
+    assert checks.registry_digest(document["checks"]) == checks.registry_digest()
+
+
+TAMPERED_CHECK_ID = "compile:rules-engine/failed"
+
+
+def test_a_tampered_committed_registry_entry_is_detected():
+    committed = (SRC / checks.COMMITTED_REGISTRY_PATH).read_text(encoding="utf-8")
+    document = json.loads(committed)
+    entry = next(c for c in document["checks"] if c["id"] == TAMPERED_CHECK_ID)
+    tampered_fix = entry["fix"] + " Or delete the rule."
+    tampered = committed.replace(
+        json.dumps(entry["fix"], ensure_ascii=False),
+        json.dumps(tampered_fix, ensure_ascii=False),
+        1,
+    )
+    assert tampered != committed
+    assert json.loads(tampered)["checks"] != document["checks"]
+    # The sync check refuses it, and so does the derived digest.
+    assert tampered != checks.committed_registry_text()
+    assert (
+        checks.registry_digest(json.loads(tampered)["checks"])
+        != checks.registry_digest()
+    )
+    # A dropped entry and a reordered pair are refused too.
+    dropped = [c for c in document["checks"] if c["id"] != TAMPERED_CHECK_ID]
+    assert checks.committed_registry_text(dropped) != checks.committed_registry_text()
+    swapped = list(document["checks"])
+    swapped[0], swapped[1] = swapped[1], swapped[0]
+    reordered = json.dumps(
+        {"checks": swapped, "schema": document["schema"]},
+        ensure_ascii=False,
+        indent=2,
+        sort_keys=True,
+    )
+    assert reordered + "\n" != checks.committed_registry_text()
+
+
+def _new_check_entry(check_id: str) -> dict:
+    return checks.Check(
+        id=check_id,
+        title="Synthetic check for the merge test",
+        requires="Nothing; the entry exists only in this test.",
+        why="It shows that two PRs that each add a check merge cleanly.",
+        fix="Nothing to fix.",
+        cause="validator",
+        gate="ci",
+        site="tests/test_checks.py:_new_check_entry",
+    ).to_dict()
+
+
+def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", "-C", str(cwd), *args],
+        capture_output=True,
+        text=True,
+        env={
+            # Drop every inherited GIT_* variable: GIT_DIR, GIT_WORK_TREE or
+            # GIT_INDEX_FILE (set by a git hook or a wrapper) would override
+            # `-C` and aim these commands at the real repository.
+            **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_AUTHOR_NAME": "test",
+            "GIT_AUTHOR_EMAIL": "test@example.invalid",
+            "GIT_COMMITTER_NAME": "test",
+            "GIT_COMMITTER_EMAIL": "test@example.invalid",
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    "positions",
+    [(0, -1), (3, 4), (10, 60)],
+    ids=["start-and-end", "neighbour-gaps", "far-apart"],
+)
+def test_two_branches_that_each_add_a_check_merge_cleanly(tmp_path, positions):
+    base = [check.to_dict() for check in load_checks().values()]
+    ids = [check["id"] for check in base]
+    # Ids that sort into the gaps after the chosen existing ids (the last
+    # position sorts after every id).
+    new_ids = [
+        "zz-merge-test/added" if index == -1 else f"{ids[index]}-merge-test"
+        for index in positions
+    ]
+    assert len(set(new_ids) | set(ids)) == len(ids) + 2
+    path = tmp_path / "check_registry.json"
+    assert _git(tmp_path, "init", "-q", "-b", "main").returncode == 0
+    path.write_text(checks.committed_registry_text(base), encoding="utf-8")
+    assert _git(tmp_path, "add", ".").returncode == 0
+    assert _git(tmp_path, "commit", "-qm", "base").returncode == 0
+    for branch, new_id in zip(("a", "b"), new_ids):
+        assert _git(tmp_path, "checkout", "-qb", branch, "main").returncode == 0
+        added = base + [_new_check_entry(new_id)]
+        path.write_text(checks.committed_registry_text(added), encoding="utf-8")
+        assert _git(tmp_path, "commit", "-qam", branch).returncode == 0
+    assert _git(tmp_path, "checkout", "-q", "a").returncode == 0
+    merged = _git(tmp_path, "merge", "-q", "--no-edit", "b")
+    assert merged.returncode == 0, merged.stdout + merged.stderr
+    # The merged file is exactly what the generator writes for both additions,
+    # so the sync test passes on the merge without a regeneration push.
+    both = base + [_new_check_entry(new_id) for new_id in new_ids]
+    text = path.read_text(encoding="utf-8")
+    assert text == checks.committed_registry_text(both)
+    assert [c["id"] for c in json.loads(text)["checks"]] == sorted(ids + new_ids)
+    assert checks.registry_digest(json.loads(text)["checks"]) == checks.registry_digest(
+        sorted(both, key=lambda c: c["id"])
     )
 
 

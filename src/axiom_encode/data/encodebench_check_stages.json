@@ -157,7 +157,8 @@
     "rulespec_yaml_read_failed": "compile",
     "rulespec_yaml_artifacts_are_required": "compile",
     "unsupported_administrative_aggregate_entity": "structure",
-    "policyengine_hinted_output": "oracle_contract"
+    "policyengine_hinted_output": "oracle_contract",
+    "nonnegative_amount_reduction_missing_floor": "structure"
   },
   "message_patterns": [
     {
