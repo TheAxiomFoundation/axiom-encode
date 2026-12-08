@@ -55,6 +55,7 @@ import hashlib
 import hmac
 import http.client
 import json
+import math
 import os
 import random
 import re
@@ -141,7 +142,10 @@ class SourceError(Exception):
 class TransientSourceError(SourceError):
     """A failure that may not recur: asking the same source again may succeed.
 
-    Never raise it for bytes that do not match the release; those are final.
+    Never raise it for bytes that arrived in full and do not match the
+    release; those are final. A response that ends before the length it
+    declared is transient: the connection dropped, and every byte of the next
+    answer is verified again.
     """
 
 
@@ -173,19 +177,33 @@ class RetryPolicy:
     jitter: Callable[[], float] = random.random
 
     def __post_init__(self) -> None:
-        if not isinstance(self.attempts, int) or self.attempts < 1:
+        if (
+            not isinstance(self.attempts, int)
+            or isinstance(self.attempts, bool)
+            or self.attempts < 1
+        ):
             raise ValueError("RetryPolicy.attempts must be an integer of at least 1")
         for name in ("base_delay", "max_delay", "budget"):
             value = getattr(self, name)
-            if not isinstance(value, int | float) or not value >= 0:
-                raise ValueError(f"RetryPolicy.{name} must be a number of at least 0")
+            if (
+                not isinstance(value, int | float)
+                or isinstance(value, bool)
+                or not math.isfinite(value)
+                or value < 0
+            ):
+                raise ValueError(
+                    f"RetryPolicy.{name} must be a finite number of at least 0"
+                )
 
     def delay(self, retry: int) -> float:
         # Cap the exponent: past it the delay is max_delay for any sane policy,
         # and an unbounded one overflows a float.
         exponent = min(max(retry - 1, 0), 64)
         ceiling = min(self.max_delay, self.base_delay * 2.0**exponent)
-        return ceiling * (0.5 + 0.5 * min(max(self.jitter(), 0.0), 1.0))
+        jitter = self.jitter()
+        if not 0.0 <= jitter <= 1.0:  # also NaN
+            jitter = 1.0
+        return ceiling * (0.5 + 0.5 * jitter)
 
 
 class _RetryBudget:
@@ -1144,12 +1162,14 @@ def _iter_handle(handle: BinaryIO) -> Iterator[bytes]:
         handle.close()
 
 
-def _iter_network_body(handle: BinaryIO, byte_count: int) -> Iterator[bytes]:
-    """Stream a response body; a broken read, or one that ends short, is transient.
+def _iter_network_body(handle: BinaryIO, declared: int | None) -> Iterator[bytes]:
+    """Stream a response body; a broken read is transient, and so is a body
+    that ends before the length the response ``declared``.
 
     http.client's sized reads return short, without raising, when the peer
-    closes early. A body longer than ``byte_count`` is streamed on, so the
-    placement refuses it as bytes that do not match the release.
+    closes early. With no declared length, a short body is left to the
+    placement, which refuses it as bytes that do not match the release, as it
+    does a body longer than the release lists.
     """
 
     received = 0
@@ -1165,9 +1185,9 @@ def _iter_network_body(handle: BinaryIO, byte_count: int) -> Iterator[bytes]:
             yield chunk
     finally:
         handle.close()
-    if received < byte_count:
+    if declared is not None and received < declared:
         raise TransientSourceError(
-            f"read failed: the response ended after {received} of {byte_count} bytes"
+            f"read failed: the response ended after {received} of {declared} bytes"
         )
 
 
@@ -1836,9 +1856,10 @@ class R2ObjectSource:
     One :meth:`open` tries a request ``attempts`` times on HTTP 408, 429 and
     5xx (less 501, 505, 510 and 511) and on failed requests, then raises
     :class:`TransientSourceError`, as it does for a body that breaks off or
-    ends before the release's byte count. Any other HTTP error, and a
+    ends before its Content-Length. Any other HTTP error, and a
     Content-Length other than the release's byte count, is final; a body
-    longer than that streams on for the placement to refuse.
+    longer than the release lists, or short with no Content-Length, streams
+    on for the placement to refuse.
     """
 
     label = "r2"
@@ -1910,7 +1931,9 @@ class R2ObjectSource:
                     f"object holds {length} bytes but the release lists "
                     f"{artifact.byte_count}"
                 )
-            return _iter_network_body(response, artifact.byte_count)
+            # A declared length equals the release's byte count by now.
+            declared = artifact.byte_count if length is not None else None
+            return _iter_network_body(response, declared)
         # Only retryable statuses and failed requests get here.
         raise TransientSourceError(failure)
 
