@@ -32,6 +32,7 @@ from yaml.events import (
 
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
 from axiom_encode.constants import RULESPEC_ATOMIC_MODULE_ROOTS, RULESPEC_FILE_SUFFIX
+from axiom_encode.toolchain import parse_rulespec_toolchain_bytes
 
 MAX_WAIVER_DAYS = 90
 MAX_WAIVER_FILE_BYTES = 2_000_000
@@ -108,6 +109,84 @@ VERIFIER_RESTATE_PROTECTED_FILES_CHANGED = declare_check(
         "Remove the RuleSpec, apply-manifest and receipt changes from the "
         "verifier restate. Submit those bytes through their separate reviewed "
         "encoding or promotion transaction."
+    ),
+    cause="encoder_output",
+    gate="ci",
+    site="axiom_encode/cli.py:_guard_manifest_waiver_set_identity",
+)
+
+_CORPUS_RELEASE_REPIN_WHY = (
+    "A release re-pin can change observed failures. The protected base already "
+    "authorizes the exact pending records that the re-pin can activate."
+)
+_CORPUS_RELEASE_REPIN_FIX = (
+    "Keep the protected-base entry, activate its exact pending record and drop "
+    "the pending state, or remove an entry with only an active record."
+)
+_CORPUS_RELEASE_REPIN_SITE = (
+    "axiom_encode/validation_waivers.py:corpus_release_repin_transition_issues"
+)
+_CORPUS_RELEASE_REPIN_BLOB_SITE = (
+    "axiom_encode/validation_waivers.py:corpus_release_repin_ledger_change_issues"
+)
+CORPUS_RELEASE_REPIN_NEW_ENTRY = declare_check(
+    "validation-waivers:corpus-release-repin/new-entry",
+    title="A corpus release re-pin adds a waiver entry",
+    requires="Every head waiver entry already exists on the protected base.",
+    why=_CORPUS_RELEASE_REPIN_WHY,
+    fix=_CORPUS_RELEASE_REPIN_FIX,
+    cause="encoder_output",
+    gate="ci",
+    site=_CORPUS_RELEASE_REPIN_SITE,
+)
+CORPUS_RELEASE_REPIN_INVALID_REMOVAL = declare_check(
+    "validation-waivers:corpus-release-repin/invalid-removal",
+    title="A corpus release re-pin removes an entry with pending or inactive state",
+    requires="A removed entry has an active record and no pending record.",
+    why=_CORPUS_RELEASE_REPIN_WHY,
+    fix=_CORPUS_RELEASE_REPIN_FIX,
+    cause="encoder_output",
+    gate="ci",
+    site=_CORPUS_RELEASE_REPIN_SITE,
+)
+CORPUS_RELEASE_REPIN_INVALID_CONSUMPTION = declare_check(
+    "validation-waivers:corpus-release-repin/invalid-consumption",
+    title="A corpus release re-pin changes an entry without exact consumption",
+    requires="A changed retained entry contains only the exact base pending record in active state.",
+    why=_CORPUS_RELEASE_REPIN_WHY,
+    fix=_CORPUS_RELEASE_REPIN_FIX,
+    cause="encoder_output",
+    gate="ci",
+    site=_CORPUS_RELEASE_REPIN_SITE,
+)
+CORPUS_RELEASE_REPIN_RELEASE_NOT_MOVED = declare_check(
+    "validation-waivers:corpus-release-repin/release-not-moved",
+    title="A waiver ledger change has no verified corpus release move",
+    requires="Both toolchains parse and their corpus release identities differ.",
+    why=_CORPUS_RELEASE_REPIN_WHY,
+    fix="Supply valid base and head toolchains for the corpus release re-pin.",
+    cause="encoder_output",
+    gate="ci",
+    site=_CORPUS_RELEASE_REPIN_BLOB_SITE,
+)
+CORPUS_RELEASE_REPIN_INVALID_LEDGER = declare_check(
+    "validation-waivers:corpus-release-repin/invalid-ledger",
+    title="A corpus release re-pin has an invalid waiver ledger",
+    requires="Both waiver ledgers conform to the protected waiver schema.",
+    why=_CORPUS_RELEASE_REPIN_WHY,
+    fix="Supply the exact base and head waiver ledgers with valid waiver records.",
+    cause="encoder_output",
+    gate="ci",
+    site=_CORPUS_RELEASE_REPIN_BLOB_SITE,
+)
+CORPUS_RELEASE_REPIN_PROTECTED_FILES_CHANGED = declare_check(
+    "validation-waivers:corpus-release-repin/protected-files-changed",
+    title="A corpus release re-pin includes policy or provenance changes",
+    requires="A re-pin with waiver ledger changes changes no RuleSpec files, apply manifests or receipts.",
+    why=_CORPUS_RELEASE_REPIN_WHY,
+    fix=(
+        "Submit the RuleSpec, apply-manifest and receipt changes through their "
+        "separate reviewed encoding or promotion transaction."
     ),
     cause="encoder_output",
     gate="ci",
@@ -577,6 +656,117 @@ def verifier_restate_transition_issues(
                 )
             )
     return tuple(issues)
+
+
+def corpus_release_repin_transition_issues(
+    base: ValidationWaiverSet,
+    head: ValidationWaiverSet,
+) -> tuple[ValidationIssue, ...]:
+    """Allow unchanged entries, exact pending consumption and active-only retirement."""
+    issues: list[ValidationIssue] = []
+    for path in sorted(set(base.entries) | set(head.entries)):
+        base_entry = base.entries.get(path)
+        head_entry = head.entries.get(path)
+        if base_entry == head_entry:
+            continue
+        if base_entry is None:
+            issues.append(
+                ValidationIssue(
+                    f"{path}: a corpus release re-pin cannot add a waiver entry",
+                    check=CORPUS_RELEASE_REPIN_NEW_ENTRY,
+                    subject=IssueSubject(module=path),
+                )
+            )
+        elif head_entry is None:
+            if base_entry.active is None or base_entry.pending is not None:
+                issues.append(
+                    ValidationIssue(
+                        f"{path}: a corpus release re-pin can remove only an entry "
+                        "that has an active record and no pending record",
+                        check=CORPUS_RELEASE_REPIN_INVALID_REMOVAL,
+                        subject=IssueSubject(module=path),
+                    )
+                )
+        elif base_entry.pending is None or head_entry != WaiverEntry(
+            path=path, active=base_entry.pending
+        ):
+            issues.append(
+                ValidationIssue(
+                    f"{path}: a corpus release re-pin may change a retained entry "
+                    "only by activating its exact base pending record and dropping "
+                    "the pending state",
+                    check=CORPUS_RELEASE_REPIN_INVALID_CONSUMPTION,
+                    subject=IssueSubject(module=path),
+                )
+            )
+    return tuple(issues)
+
+
+def corpus_release_identity(raw: bytes | None) -> tuple[str, str] | None:
+    """Return the release name and content digest from a valid toolchain blob."""
+    if raw is None:
+        return None
+    try:
+        toolchain = parse_rulespec_toolchain_bytes(raw, root=Path("."))
+    except (ValueError, RecursionError):
+        return None
+    return toolchain.corpus_release, toolchain.corpus_release_content_sha256
+
+
+def corpus_release_moves(base_toolchain: bytes | None, head_toolchain: bytes | None) -> bool:
+    """Require two valid toolchains with different corpus release identities."""
+    base_release = corpus_release_identity(base_toolchain)
+    head_release = corpus_release_identity(head_toolchain)
+    return (
+        base_release is not None
+        and head_release is not None
+        and base_release != head_release
+    )
+
+
+def corpus_release_repin_ledger_change_issues(
+    base_toolchain: bytes,
+    head_toolchain: bytes,
+    base_ledger: bytes,
+    head_ledger: bytes,
+    *,
+    today: date | None = None,
+) -> tuple[ValidationIssue, ...]:
+    """Check a release move and its waiver transition using only the supplied blobs.
+
+    An empty tuple approves the transition shape. The caller supplies the
+    authoritative blobs and verifies their repository bindings and changed paths.
+    """
+    if not corpus_release_moves(base_toolchain, head_toolchain):
+        return (
+            ValidationIssue(
+                "a corpus release re-pin requires valid toolchains with different "
+                "corpus release identities",
+                check=CORPUS_RELEASE_REPIN_RELEASE_NOT_MOVED,
+                subject=IssueSubject(field="axiom_corpus_release"),
+            ),
+        )
+    current_date = today or date.today()
+    try:
+        base = load_validation_waivers_bytes(
+            base_ledger,
+            source=f"protected base {DEFAULT_WAIVER_PATH}",
+            today=current_date,
+            allow_expired=True,
+            require_paths=False,
+        )
+        head = load_validation_waivers_bytes(
+            head_ledger, today=current_date, require_paths=False
+        )
+    except ValidationWaiverError as exc:
+        return (
+            ValidationIssue(
+                str(exc),
+                check=CORPUS_RELEASE_REPIN_INVALID_LEDGER,
+                subject=IssueSubject(field=DEFAULT_WAIVER_PATH),
+            ),
+        )
+    return corpus_release_repin_transition_issues(base, head)
 
 
 def protected_base_transition_issues(

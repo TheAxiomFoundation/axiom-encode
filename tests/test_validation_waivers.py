@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 from types import MappingProxyType
 
 import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 
 from axiom_encode.checks import ValidationIssue
 from axiom_encode.validation_waivers import (
@@ -17,6 +21,8 @@ from axiom_encode.validation_waivers import (
     WaiverMetadata,
     WaiverSchemaError,
     canonicalize_outcome,
+    corpus_release_repin_ledger_change_issues,
+    corpus_release_repin_transition_issues,
     fingerprint_outcome,
     load_validation_waivers,
     protected_base_transition_issues,
@@ -609,3 +615,241 @@ def test_verifier_restate_refuses_consumption_and_pending_changes():
             "validation-waivers:verifier-restate/invalid-removal"
         }
         assert all(issue.subject.module == PATH for issue in issues)
+
+
+def _repin_ledger(active: str | None, pending: str | None) -> ValidationWaiverSet:
+    if active is None and pending is None:
+        return _set()
+    return _set(
+        _entry(
+            PATH,
+            active=_metadata(active) if active else None,
+            pending=_metadata(pending) if pending else None,
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("base_state", "head_state"),
+    [
+        pytest.param(("a", None), ("a", None), id="unchanged-active-only"),
+        pytest.param((None, "b"), (None, "b"), id="unchanged-pending-only"),
+        pytest.param(("a", "b"), ("a", "b"), id="unchanged-active-and-pending"),
+        pytest.param(("a", "b"), ("b", None), id="consume-active-and-pending"),
+        pytest.param((None, "b"), ("b", None), id="consume-pending-only"),
+        pytest.param(("a", None), (None, None), id="retire-active-only"),
+    ],
+)
+def test_corpus_release_repin_accepts_exact_transitions(base_state, head_state):
+    assert (
+        corpus_release_repin_transition_issues(
+            _repin_ledger(*base_state), _repin_ledger(*head_state)
+        )
+        == ()
+    )
+
+
+@pytest.mark.parametrize(
+    ("base_state", "head_state", "check"),
+    [
+        pytest.param((None, None), ("a", None), "new-entry", id="new-entry"),
+        pytest.param(
+            ("a", None),
+            ("b", None),
+            "invalid-consumption",
+            id="replace-active-without-pending",
+        ),
+        pytest.param(
+            ("a", None),
+            ("a", "b"),
+            "invalid-consumption",
+            id="stage-pending",
+        ),
+        pytest.param(
+            ("a", "b"),
+            ("b", "b"),
+            "invalid-consumption",
+            id="activate-and-keep-pending",
+        ),
+        pytest.param(
+            ("a", "b"),
+            ("a", None),
+            "invalid-consumption",
+            id="drop-pending-without-consumption",
+        ),
+        pytest.param(
+            ("a", "b"), (None, None), "invalid-removal", id="remove-active-and-pending"
+        ),
+        pytest.param(
+            (None, "b"), (None, None), "invalid-removal", id="remove-pending-only"
+        ),
+        pytest.param(
+            (None, "b"), (None, "c"), "invalid-consumption", id="replace-pending-only"
+        ),
+        pytest.param(
+            (None, "b"),
+            ("b", "b"),
+            "invalid-consumption",
+            id="activate-pending-only-and-keep-pending",
+        ),
+    ],
+)
+def test_corpus_release_repin_refuses_other_entry_transitions(
+    base_state, head_state, check
+):
+    (issue,) = corpus_release_repin_transition_issues(
+        _repin_ledger(*base_state), _repin_ledger(*head_state)
+    )
+    assert isinstance(issue, ValidationIssue)
+    assert issue.check == f"validation-waivers:corpus-release-repin/{check}"
+    assert issue.subject.module == PATH
+
+
+@pytest.mark.parametrize(
+    "changed_field",
+    [
+        {"fingerprint": f"sha256:{'c' * 64}"},
+        {"owner": "@other"},
+        {"issue": "https://github.com/TheAxiomFoundation/rulespec-us/issues/1"},
+        {"expires": (date.fromisoformat(EXPIRY) - timedelta(days=1)).isoformat()},
+    ],
+    ids=["fingerprint", "owner", "issue", "expiry"],
+)
+def test_corpus_release_repin_refuses_changed_approval_fields(changed_field):
+    pending = _metadata("b")
+    base = _set(_entry(PATH, active=_metadata("a"), pending=pending))
+    head = _set(_entry(PATH, active=replace(pending, **changed_field)))
+
+    (issue,) = corpus_release_repin_transition_issues(base, head)
+    assert isinstance(issue, ValidationIssue)
+    assert issue.check == "validation-waivers:corpus-release-repin/invalid-consumption"
+    assert issue.subject.module == PATH
+
+
+_repin_records = st.sampled_from(
+    tuple(
+        _metadata(fingerprint, owner=owner)
+        for fingerprint in ("a", "b")
+        for owner in ("@MaxGhenis", "@other")
+    )
+)
+_repin_entries = st.one_of(
+    st.tuples(_repin_records, st.none()),
+    st.tuples(st.none(), _repin_records),
+    st.tuples(_repin_records, _repin_records),
+)
+_repin_ledgers = st.dictionaries(
+    st.sampled_from((PATH, OTHER_PATH, "us/regulations/7-cfr/273/24.yaml")),
+    _repin_entries,
+)
+
+
+@given(base=_repin_ledgers, head=_repin_ledgers)
+@settings(
+    database=None,
+    deadline=None,
+    suppress_health_check=(HealthCheck.too_slow,),
+)
+def test_corpus_release_repin_accepts_only_allowed_ledger_shapes(base, head):
+    # Form the per-path menu of allowed successor states from the base alone.
+    allowed = {
+        path: {(active, pending), (pending, None) if pending else None}
+        for path, (active, pending) in base.items()
+    }
+    expected = head.keys() <= base.keys() and all(
+        head.get(path) in states for path, states in allowed.items()
+    )
+
+    def ledger(entries):
+        return _set(
+            *(
+                _entry(path, active=active, pending=pending)
+                for path, (active, pending) in entries.items()
+            )
+        )
+
+    issues = corpus_release_repin_transition_issues(ledger(base), ledger(head))
+    assert (issues == ()) is expected
+
+
+def _repin_toolchain(ledger: bytes, *, release: str, content_marker: str) -> bytes:
+    return (
+        "[toolchain]\n"
+        f'axiom_corpus_release = "{release}"\n'
+        f'axiom_corpus_release_content_sha256 = "{content_marker * 64}"\n'
+        f'validation_waiver_set_sha256 = "{hashlib.sha256(ledger).hexdigest()}"\n'
+    ).encode()
+
+
+@pytest.fixture
+def repin_blobs():
+    base = _valid_yaml(active=False, pending=True).encode()
+    head = base.replace(b"pending:", b"active:")
+    return (
+        _repin_toolchain(base, release="base-release", content_marker="0"),
+        _repin_toolchain(head, release="head-release", content_marker="1"),
+        base,
+        head,
+    )
+
+
+@pytest.mark.parametrize(
+    ("release", "content_marker"),
+    [
+        pytest.param("head-release", "0", id="name-only"),
+        pytest.param("base-release", "1", id="content-sha-only"),
+    ],
+)
+def test_corpus_release_repin_byte_predicate_accepts_either_identity_change(
+    repin_blobs, release, content_marker
+):
+    base_toolchain, _, base, head = repin_blobs
+    head_toolchain = _repin_toolchain(
+        head, release=release, content_marker=content_marker
+    )
+    assert (
+        corpus_release_repin_ledger_change_issues(
+            base_toolchain, head_toolchain, base, head, today=TODAY
+        )
+        == ()
+    )
+
+
+@pytest.mark.parametrize(
+    ("blob_index", "value", "check"),
+    [
+        pytest.param(0, b"[toolchain", "release-not-moved", id="malformed-base-toml"),
+        pytest.param(1, b"\xff", "release-not-moved", id="non-utf8-head-toml"),
+        pytest.param(
+            0,
+            b"[toolchain]\nextra = " + b"[" * 1500 + b"0" + b"]" * 1500,
+            "release-not-moved",
+            id="too-deep-base-toml",
+        ),
+        pytest.param(2, b"validate_failures: []", "invalid-ledger", id="bad-base-ledger"),
+        pytest.param(3, b"validate_failures: []", "invalid-ledger", id="bad-head-ledger"),
+        pytest.param(
+            3, _valid_yaml().encode(), "invalid-consumption", id="inexact-consumption"
+        ),
+    ],
+)
+def test_corpus_release_repin_byte_predicate_refuses_invalid_input(
+    repin_blobs, blob_index, value, check
+):
+    blobs = list(repin_blobs)
+    blobs[blob_index] = value
+    (issue,) = corpus_release_repin_ledger_change_issues(*blobs, today=TODAY)
+    assert isinstance(issue, ValidationIssue)
+    assert issue.check == f"validation-waivers:corpus-release-repin/{check}"
+
+
+def test_corpus_release_repin_byte_predicate_requires_release_to_move(repin_blobs):
+    base_toolchain, _, base, head = repin_blobs
+    head_toolchain = _repin_toolchain(head, release="base-release", content_marker="0")
+    assert head_toolchain != base_toolchain
+
+    (issue,) = corpus_release_repin_ledger_change_issues(
+        base_toolchain, head_toolchain, base, head, today=TODAY
+    )
+    assert isinstance(issue, ValidationIssue)
+    assert issue.check == "validation-waivers:corpus-release-repin/release-not-moved"

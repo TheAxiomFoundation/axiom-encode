@@ -1418,6 +1418,78 @@
       "why": "An expected-error label alone cannot prove that a source restriction rejected the intended principal computation."
     },
     {
+      "category": "validation-waivers:corpus-release-repin",
+      "cause": "encoder_output",
+      "fix": "Keep the protected-base entry, activate its exact pending record and drop the pending state, or remove an entry with only an active record.",
+      "gate": "ci",
+      "id": "validation-waivers:corpus-release-repin/invalid-consumption",
+      "requires": "A changed retained entry contains only the exact base pending record in active state.",
+      "severity": "important",
+      "site": "axiom_encode/validation_waivers.py:corpus_release_repin_transition_issues",
+      "title": "A corpus release re-pin changes an entry without exact consumption",
+      "why": "A release re-pin can change observed failures. The protected base already authorizes the exact pending records that the re-pin can activate."
+    },
+    {
+      "category": "validation-waivers:corpus-release-repin",
+      "cause": "encoder_output",
+      "fix": "Supply the exact base and head waiver ledgers with valid waiver records.",
+      "gate": "ci",
+      "id": "validation-waivers:corpus-release-repin/invalid-ledger",
+      "requires": "Both waiver ledgers conform to the protected waiver schema.",
+      "severity": "important",
+      "site": "axiom_encode/validation_waivers.py:corpus_release_repin_ledger_change_issues",
+      "title": "A corpus release re-pin has an invalid waiver ledger",
+      "why": "A release re-pin can change observed failures. The protected base already authorizes the exact pending records that the re-pin can activate."
+    },
+    {
+      "category": "validation-waivers:corpus-release-repin",
+      "cause": "encoder_output",
+      "fix": "Keep the protected-base entry, activate its exact pending record and drop the pending state, or remove an entry with only an active record.",
+      "gate": "ci",
+      "id": "validation-waivers:corpus-release-repin/invalid-removal",
+      "requires": "A removed entry has an active record and no pending record.",
+      "severity": "important",
+      "site": "axiom_encode/validation_waivers.py:corpus_release_repin_transition_issues",
+      "title": "A corpus release re-pin removes an entry with pending or inactive state",
+      "why": "A release re-pin can change observed failures. The protected base already authorizes the exact pending records that the re-pin can activate."
+    },
+    {
+      "category": "validation-waivers:corpus-release-repin",
+      "cause": "encoder_output",
+      "fix": "Keep the protected-base entry, activate its exact pending record and drop the pending state, or remove an entry with only an active record.",
+      "gate": "ci",
+      "id": "validation-waivers:corpus-release-repin/new-entry",
+      "requires": "Every head waiver entry already exists on the protected base.",
+      "severity": "important",
+      "site": "axiom_encode/validation_waivers.py:corpus_release_repin_transition_issues",
+      "title": "A corpus release re-pin adds a waiver entry",
+      "why": "A release re-pin can change observed failures. The protected base already authorizes the exact pending records that the re-pin can activate."
+    },
+    {
+      "category": "validation-waivers:corpus-release-repin",
+      "cause": "encoder_output",
+      "fix": "Submit the RuleSpec, apply-manifest and receipt changes through their separate reviewed encoding or promotion transaction.",
+      "gate": "ci",
+      "id": "validation-waivers:corpus-release-repin/protected-files-changed",
+      "requires": "A re-pin with waiver ledger changes changes no RuleSpec files, apply manifests or receipts.",
+      "severity": "important",
+      "site": "axiom_encode/cli.py:_guard_manifest_waiver_set_identity",
+      "title": "A corpus release re-pin includes policy or provenance changes",
+      "why": "A release re-pin can change observed failures. The protected base already authorizes the exact pending records that the re-pin can activate."
+    },
+    {
+      "category": "validation-waivers:corpus-release-repin",
+      "cause": "encoder_output",
+      "fix": "Supply valid base and head toolchains for the corpus release re-pin.",
+      "gate": "ci",
+      "id": "validation-waivers:corpus-release-repin/release-not-moved",
+      "requires": "Both toolchains parse and their corpus release identities differ.",
+      "severity": "important",
+      "site": "axiom_encode/validation_waivers.py:corpus_release_repin_ledger_change_issues",
+      "title": "A waiver ledger change has no verified corpus release move",
+      "why": "A release re-pin can change observed failures. The protected base already authorizes the exact pending records that the re-pin can activate."
+    },
+    {
       "category": "validation-waivers:verifier-restate",
       "cause": "encoder_output",
       "fix": "Restore the protected-base entries, owner, issue, expiry and pending records. Change only active fingerprints or remove active-only entries; submit other waiver or policy changes in a separate reviewed transaction.",

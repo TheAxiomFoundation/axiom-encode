@@ -635,6 +635,7 @@ from .signing_cli import (
 from .toolchain import (
     VALIDATION_WAIVER_SET_PATH,
     VALIDATION_WAIVER_SET_SHA256_FIELD,
+    load_rulespec_corpus_release_pin,
     load_rulespec_local_corpus_release,
     load_rulespec_toolchain,
     local_corpus_release_verification,
@@ -29195,6 +29196,19 @@ def _guard_change_switches_encoder_verifier(
     return base_mode is not None and head_mode is not None and base_mode != head_mode
 
 
+def _guard_change_moves_corpus_release(
+    repo_path: Path, *, base_ref: str | None, head_ref: str | None
+) -> bool:
+    """Read both corpus release identities from the guarded Git objects."""
+    if base_ref is None:
+        return False
+    relative = ".axiom/toolchain.toml"
+    return _validation_waivers.corpus_release_moves(
+        _git_show_bytes(repo_path, base_ref, relative),
+        _git_show_bytes(repo_path, head_ref or "HEAD", relative),
+    )
+
+
 def _guard_manifest_waiver_set_identity(
     repo_path: Path,
     *,
@@ -29258,19 +29272,59 @@ def _guard_manifest_waiver_set_identity(
     except _validation_waivers.ValidationWaiverError as exc:
         return current_waiver_set_sha256, [prefix + str(exc)]
 
-    if _guard_change_switches_encoder_verifier(
+    verifier_restate = _guard_change_switches_encoder_verifier(
+        repo_path, base_ref=base_ref, head_ref=head_ref
+    )
+    if verifier_restate or _guard_change_moves_corpus_release(
         repo_path, base_ref=base_ref, head_ref=head_ref
     ):
-        # A verifier-mode switch may restate the ledger for the new verifier
-        # (active fingerprints, removal of active-only entries) and nothing
-        # else. The supervised waiver audit proves each restated fingerprint
-        # and each removal against the running verifier; manifests keep the
-        # protected-base ledger identity, as for a retirement.
-        restate_issues = list(
-            _validation_waivers.verifier_restate_transition_issues(
-                base_waivers, head_waivers
+        if verifier_restate:
+            transition = "verifier restate"
+            rider_check = _validation_waivers.VERIFIER_RESTATE_PROTECTED_FILES_CHANGED
+            transition_issues = list(
+                _validation_waivers.verifier_restate_transition_issues(
+                    base_waivers, head_waivers
+                )
             )
-        )
+        else:
+            transition = "corpus release re-pin"
+            rider_check = _validation_waivers.CORPUS_RELEASE_REPIN_PROTECTED_FILES_CHANGED
+            git_head = head_ref or "HEAD"
+            head_toolchain = _git_show_bytes(repo_path, git_head, toolchain_path) or b""
+            head_bytes = _git_show_bytes(repo_path, git_head, waiver_path) or b""
+            transition_issues = list(
+                _validation_waivers.corpus_release_repin_ledger_change_issues(
+                    _git_show_bytes(repo_path, base_ref, toolchain_path) or b"",
+                    head_toolchain,
+                    base_bytes,
+                    head_bytes,
+                )
+            )
+            # The waiver digest and release used by the guard come from the
+            # checkout. The Git transition must authorize those same inputs.
+            if hashlib.sha256(head_bytes).hexdigest() != current_waiver_set_sha256:
+                transition_issues.append(
+                    ValidationIssue(
+                        f"{waiver_path}: the checkout ledger differs from the head Git blob",
+                        check=_validation_waivers.CORPUS_RELEASE_REPIN_INVALID_LEDGER,
+                        subject=IssueSubject(field=waiver_path),
+                    )
+                )
+            if not transition_issues:
+                try:
+                    working_release = load_rulespec_corpus_release_pin(repo_path)
+                except ValueError:
+                    working_release = None
+                head_release = _validation_waivers.corpus_release_identity(head_toolchain)
+                if head_release != working_release:
+                    transition_issues.append(
+                        ValidationIssue(
+                            "the checkout corpus release differs from the head Git blob",
+                            check=_validation_waivers.CORPUS_RELEASE_REPIN_RELEASE_NOT_MOVED,
+                            subject=IssueSubject(field=toolchain_path),
+                        )
+                    )
+
         riders = sorted(
             path
             for path in changed_set
@@ -29279,20 +29333,22 @@ def _guard_manifest_waiver_set_identity(
             or _is_auxiliary_provenance_receipt_path(Path(path))
         )
         if riders:
-            restate_issues.append(
+            transition_issues.append(
                 ValidationIssue(
-                    "a verifier restate cannot change RuleSpec files, apply "
+                    f"a {transition} cannot change RuleSpec files, apply "
                     "manifests or receipts: " + ", ".join(riders),
-                    check=_validation_waivers.VERIFIER_RESTATE_PROTECTED_FILES_CHANGED,
+                    check=rider_check,
                     subject=IssueSubject(field="changed_paths"),
                     found=", ".join(riders),
                 )
             )
-        if restate_issues:
+        if transition_issues:
             return current_waiver_set_sha256, [
-                retype(issue, "RuleSpec verifier restate is invalid: " + issue)
-                for issue in restate_issues
+                retype(issue, f"RuleSpec {transition} is invalid: " + issue)
+                for issue in transition_issues
             ]
+        # The waiver audit verifies observed failures. Manifests keep the
+        # protected-base ledger identity, as for a post-apply retirement.
         _remember_validation_waiver_ledger(base_bytes)
         return base_sha256, []
 
