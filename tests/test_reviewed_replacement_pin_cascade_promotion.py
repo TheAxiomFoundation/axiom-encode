@@ -20,8 +20,9 @@ from axiom_encode import reviewed_replacement_admission as admission
 from axiom_encode import reviewed_replacement_pin_cascade as pc
 from axiom_encode import reviewed_replacement_receipt as receipt
 from axiom_encode import reviewed_replacement_universe as universe
+from tests import test_reviewed_replacement_promotion as promotion
 from tests.test_cli import TEST_APPLY_SIGNING_BROKER
-from tests.test_reviewed_replacement_promotion import (  # noqa: F401 (fixture)
+from tests.test_reviewed_replacement_promotion import (
     CANONICAL,
     COMPANION,
     LIMIT,
@@ -29,8 +30,10 @@ from tests.test_reviewed_replacement_promotion import (  # noqa: F401 (fixture)
     Writer,
     git,
     module,
-    tools,
 )
+
+# The real validation engine, program engine and composer (a fixture).
+tools = promotion.tools
 
 PINNER = "us/statutes/7/2015/g.yaml"
 DEEP = "us/statutes/7/2015/h.yaml"
