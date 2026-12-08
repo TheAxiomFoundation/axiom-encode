@@ -559,7 +559,7 @@
       "fix": "Check `axiom_artifact_rules_engine_ref` in the RuleSpec repository's `.axiom/workflow-toolchain.toml`.",
       "gate": "workflow",
       "id": "infra:checkout-rulespec-pinned-program-engine",
-      "requires": "axiom-rules-engine holds the pinned commit on `main` or `release/v0.1`, and the checkout is clean at it.",
+      "requires": "axiom-rules-engine holds the pinned commit on `main` or `release/v0.1` before it is checked out (a git error is a failure, not a missing commit), and the checkout is clean at it.",
       "severity": "important",
       "site": ".github/workflows/targeted-signed-reencode.yml:Checkout RuleSpec-pinned program engine",
       "title": "The pinned program engine checkout failed",
@@ -698,6 +698,18 @@
       "why": "Encoding reads source text only from the signed release; without it the run has no authenticated source."
     },
     {
+      "category": "infra:fetch-rulespec-pinned-program-engine",
+      "cause": "infra",
+      "fix": "Read the step's log for the exact refusal, correct that, and dispatch again.",
+      "gate": "workflow",
+      "id": "infra:fetch-rulespec-pinned-program-engine",
+      "requires": "axiom-rules-engine clones without a checkout from its canonical origin, and its `main` and `release/v0.1` branches fetch.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Fetch RuleSpec-pinned program engine",
+      "title": "The program engine repository cannot be fetched",
+      "why": "The run builds its tools and checkouts from pinned revisions before the model runs. Nothing was encoded, so the encoder output is not at fault."
+    },
+    {
       "category": "infra:finalize-signed-re-encode-artifact-checksums",
       "cause": "infra",
       "fix": "Read the step's log for the exact refusal, correct that, and dispatch again.",
@@ -811,7 +823,7 @@
       "fix": "Dispatch with a `rulespec_ref` whose workflow toolchain pins the program engine, or correct the pin in the RuleSpec repository.",
       "gate": "workflow",
       "id": "infra:parse-rulespec-pinned-program-engine-reference",
-      "requires": "`.axiom/workflow-toolchain.toml` at `rulespec_ref` is a regular file whose `axiom_artifact_rules_engine_ref` is a full lowercase commit SHA.",
+      "requires": "`AXIOM_PROGRAM_ENGINE_PROVISIONING` is exactly `on` or `off`, and a `.axiom/workflow-toolchain.toml` at `rulespec_ref` that declares `axiom_artifact_rules_engine_ref` is a regular file whose value is a full lowercase commit SHA. A lane that does not declare it skips the program engine.",
       "severity": "important",
       "site": ".github/workflows/targeted-signed-reencode.yml:Parse RuleSpec-pinned program engine reference",
       "title": "The RuleSpec program engine pin cannot be read",
@@ -1224,6 +1236,18 @@
       "site": ".github/workflows/targeted-signed-reencode.yml:Verify reviewed lane pull request base",
       "title": "The pull request base moved away from the encoded ref",
       "why": "The step publishes verified changes. The encode itself finished; a failure here means no pull request or no signed artifact for this run."
+    },
+    {
+      "category": "infra:verify-the-attested-program-engine",
+      "cause": "infra",
+      "fix": "Read the step's log for the exact refusal, correct that, and dispatch again.",
+      "gate": "workflow",
+      "id": "infra:verify-the-attested-program-engine",
+      "requires": "The runtime attestation, read by its single bounded reader, records the program engine at the RuleSpec pin, at its fixed path inside the runtime prefix, root-owned and not writable by others, with the digest of the installed bytes.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Verify the attested program engine",
+      "title": "The protected runtime does not attest the program engine",
+      "why": "Signing runs only inside a root-owned runtime built from the reviewed encoder commit. Nothing was encoded, so the encoder output is not at fault."
     },
     {
       "category": "manifest:generalist-review",

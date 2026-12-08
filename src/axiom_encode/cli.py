@@ -11937,8 +11937,8 @@ def _trusted_reviewed_replacement_admission() -> dict:
 
     if os.environ.get(_TRUSTED_RUNTIME_ENV) != "1":
         raise ValueError("reviewed replacement requires a run-scoped trusted admission")
-    runtime = _load_trusted_runtime_attestation()
-    attestation = json.loads(Path(runtime["path"]).read_text())
+    # One bounded read gives the runtime and its attestation document.
+    runtime, attestation = _load_trusted_runtime_attestation_document()
     live = attestation.get("reviewed_replacement_admission")
     if not isinstance(live, dict) or set(live) != {
         "workflow_commit",

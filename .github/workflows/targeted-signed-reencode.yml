@@ -315,11 +315,15 @@ jobs:
     timeout-minutes: 240
     env:
       # The program engine (RuleSpec pin axiom_artifact_rules_engine_ref)
-      # compiles the programs that rulespec-us publishes. OFF: no step below
-      # that names it runs, and the runtime attestation is unchanged. Turning
-      # it on is a reviewed change of this line (docs/
-      # reviewed-replacement-cross-jurisdiction.md, "Engines").
-      AXIOM_PROGRAM_ENGINE_PROVISIONING: "off"
+      # compiles the programs that rulespec-us publishes. ON only for a lane
+      # whose .axiom/workflow-toolchain.toml declares that pin: the step
+      # "Parse RuleSpec-pinned program engine reference" reads this value once
+      # (exactly "on" or "off", anything else fails) and every later step reads
+      # its `enabled` output. A lane without the pin runs as with "off": no
+      # program-engine step runs and the runtime attestation is unchanged.
+      # "off" turns it off for every lane (docs/trusted-signing-supervisor.md,
+      # "Program engine").
+      AXIOM_PROGRAM_ENGINE_PROVISIONING: "on"
     steps:
       - name: Checkout axiom-encode
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -780,23 +784,55 @@ jobs:
 
       - name: Parse RuleSpec-pinned program engine reference
         id: program_engine_request
-        if: ${{ env.AXIOM_PROGRAM_ENGINE_PROVISIONING == 'on' }}
         env:
           RULESPEC_CHECKOUT: rulespec-${{ inputs.country }}
         run: |
           set -euo pipefail
+          # The one place that reads the switch. Actions compares strings
+          # without case and Bash with case, so every later step reads this
+          # step's `enabled` output (exactly "true" or "false") instead.
+          case "$AXIOM_PROGRAM_ENGINE_PROVISIONING" in
+            on) ;;
+            off)
+              echo "enabled=false" >> "$GITHUB_OUTPUT"
+              echo "ref=" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+            *)
+              echo "AXIOM_PROGRAM_ENGINE_PROVISIONING must be exactly on or off" >&2
+              python axiom-encode/scripts/infra_issue.py record infra:parse-rulespec-pinned-program-engine-reference "AXIOM_PROGRAM_ENGINE_PROVISIONING must be exactly on or off" || true
+              exit 1
+              ;;
+          esac
           program_engine_ref="$(python - "$RULESPEC_CHECKOUT/.axiom/workflow-toolchain.toml" <<'PY'
+          import os
           import pathlib
           import re
           import sys
           import tomllib
 
-          # Required once provisioning is on: no file, table or key refuses.
           path = pathlib.Path(sys.argv[1])
+          # A lane that does not declare the pin runs as before. Whether it
+          # declares it is read exactly as "Parse RuleSpec-pinned axiom-compose
+          # reference" reads the same file, so this refuses nothing that step
+          # accepts for such a lane: the file counts as absent only when .axiom
+          # is absent or a real directory, and a dangling link, a directory,
+          # bad TOML or a linked .axiom without the file fails there first.
+          axiom_dir = path.parent
+          axiom_dir_is_plain = not os.path.lexists(axiom_dir) or (
+              axiom_dir.is_dir() and not axiom_dir.is_symlink()
+          )
+          if axiom_dir_is_plain and not os.path.lexists(path):
+              print("")
+              raise SystemExit(0)
+          table = tomllib.loads(path.read_text()).get("workflow_toolchain")
+          if not isinstance(table, dict) or "axiom_artifact_rules_engine_ref" not in table:
+              print("")
+              raise SystemExit(0)
+          # Declared: no default and no lenient read from here on.
           if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
               raise SystemExit("workflow toolchain is not a regular file")
-          table = tomllib.loads(path.read_text()).get("workflow_toolchain")
-          value = table.get("axiom_artifact_rules_engine_ref") if isinstance(table, dict) else None
+          value = table["axiom_artifact_rules_engine_ref"]
           if not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{40}", value) is None:
               raise SystemExit(
                   "workflow toolchain must declare a full axiom_artifact_rules_engine_ref"
@@ -804,34 +840,80 @@ jobs:
           print(value)
           PY
           )"
+          if [ -z "$program_engine_ref" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "ref=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
           echo "ref=$program_engine_ref" >> "$GITHUB_OUTPUT"
 
-      - name: Checkout RuleSpec-pinned program engine
-        id: program_engine
-        if: ${{ env.AXIOM_PROGRAM_ENGINE_PROVISIONING == 'on' }}
+      # Two steps: only the network part holds the repository token. The
+      # ancestor and clean-tree checks need the exit status of git, which the
+      # restricted grammar of token steps cannot read
+      # (tests/test_targeted_repo_token_boundary.py), and they need no token.
+      - name: Fetch RuleSpec-pinned program engine
+        id: program_engine_fetch
+        if: ${{ steps.program_engine_request.outputs.enabled == 'true' }}
         env:
           GH_TOKEN: ${{ secrets.AXIOM_REPO_TOKEN || secrets.GITHUB_TOKEN }}
-          PROGRAM_ENGINE_REF: ${{ steps.program_engine_request.outputs.ref }}
         run: |
           set -euo pipefail
-          test -n "$PROGRAM_ENGINE_REF"
           gh repo clone TheAxiomFoundation/axiom-rules-engine axiom-program-rules-engine \
             -- --no-checkout
-          git -C axiom-program-rules-engine checkout --detach "$PROGRAM_ENGINE_REF"
-          test "$(git -C axiom-program-rules-engine rev-parse HEAD)" = "$PROGRAM_ENGINE_REF"
-          test -z "$(git -C axiom-program-rules-engine status --porcelain)"
-          test "$(git -C axiom-program-rules-engine remote get-url origin)" = \
+          # Each git output is assigned before it is compared: an assignment
+          # keeps git's exit status under set -e, a substitution inside
+          # `test` does not.
+          origin_url="$(git -C axiom-program-rules-engine remote get-url origin)"
+          test "$origin_url" = \
             "https://github.com/TheAxiomFoundation/axiom-rules-engine.git"
           # The published programs are compiled by the release/v0.1 line,
           # which is not on main. Only these two engine branches may hold it.
           git -C axiom-program-rules-engine fetch --no-tags origin \
             "+refs/heads/main:refs/remotes/origin/main" \
             "+refs/heads/release/v0.1:refs/remotes/origin/release/v0.1"
-          # Under set -e the list fails the step when neither branch holds it.
-          git -C axiom-program-rules-engine merge-base --is-ancestor \
-              "$PROGRAM_ENGINE_REF" refs/remotes/origin/main \
-            || git -C axiom-program-rules-engine merge-base --is-ancestor \
-              "$PROGRAM_ENGINE_REF" refs/remotes/origin/release/v0.1
+
+      - name: Checkout RuleSpec-pinned program engine
+        id: program_engine
+        if: ${{ steps.program_engine_request.outputs.enabled == 'true' }}
+        env:
+          PROGRAM_ENGINE_REF: ${{ steps.program_engine_request.outputs.ref }}
+        run: |
+          set -euo pipefail
+          test -n "$PROGRAM_ENGINE_REF"
+          # The pin is an ancestor of one of the fetched lines BEFORE anything
+          # is checked out: a commit outside both never reaches the work tree.
+          # merge-base --is-ancestor exits 0 (ancestor) or 1 (not an
+          # ancestor); any other status is a git error and fails the step,
+          # even when the other branch would hold the pin.
+          pin_on_branch() {
+            local status=0
+            git -C axiom-program-rules-engine merge-base --is-ancestor \
+              "$PROGRAM_ENGINE_REF" "$1" || status=$?
+            case "$status" in
+              0) return 0 ;;
+              1) return 1 ;;
+              *)
+                echo "git merge-base --is-ancestor failed for $1 with status $status" >&2
+                python axiom-encode/scripts/infra_issue.py record infra:checkout-rulespec-pinned-program-engine "git merge-base --is-ancestor failed for $1 with status $status" || true
+                exit 1
+                ;;
+            esac
+          }
+          if pin_on_branch refs/remotes/origin/main; then
+            :
+          elif pin_on_branch refs/remotes/origin/release/v0.1; then
+            :
+          else
+            echo "program engine pin $PROGRAM_ENGINE_REF is on neither main nor release/v0.1" >&2
+            python axiom-encode/scripts/infra_issue.py record infra:checkout-rulespec-pinned-program-engine "program engine pin $PROGRAM_ENGINE_REF is on neither main nor release/v0.1" || true
+            exit 1
+          fi
+          git -C axiom-program-rules-engine checkout --detach "$PROGRAM_ENGINE_REF"
+          head="$(git -C axiom-program-rules-engine rev-parse HEAD)"
+          test "$head" = "$PROGRAM_ENGINE_REF"
+          tree_status="$(git -C axiom-program-rules-engine status --porcelain)"
+          test -z "$tree_status"
           echo "ref=$PROGRAM_ENGINE_REF" >> "$GITHUB_OUTPUT"
 
       - name: Set up Go 1.26.1
@@ -914,7 +996,7 @@ jobs:
             --pin "$RULES_ENGINE_REF"
 
       - name: Build and bind the program engine to its RuleSpec pin
-        if: ${{ env.AXIOM_PROGRAM_ENGINE_PROVISIONING == 'on' }}
+        if: ${{ steps.program_engine_request.outputs.enabled == 'true' }}
         env:
           PROGRAM_ENGINE_REF: ${{ steps.program_engine.outputs.ref }}
         run: |
@@ -1944,6 +2026,7 @@ jobs:
           TRUST_CORPUS_RELEASE_ROOT: ${{ vars.AXIOM_CORPUS_RELEASE_PUBLIC_KEY }}
           TRUST_RETIRED_CORPUS_RELEASE_ROOT: ${{ vars.AXIOM_CORPUS_RELEASE_RETIRED_PUBLIC_KEY }}
           LIVE_PR_ADMISSION: ${{ steps.reviewed_pr_admission.outputs.enabled }}
+          PROGRAM_ENGINE_ENABLED: ${{ steps.program_engine_request.outputs.enabled }}
           PROGRAM_ENGINE_REF: ${{ steps.program_engine.outputs.ref }}
         run: |
           CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-buildid=' \
@@ -1961,8 +2044,11 @@ jobs:
           if [ "$LIVE_PR_ADMISSION" = "true" ]; then
             reviewed_pr_args+=(--reviewed-pr-selector "$RUNNER_TEMP/reviewed-pr-selector.json")
           fi
+          # Exactly the parse step's output, read with the same comparison as
+          # the program-engine steps' conditions.
+          test "$PROGRAM_ENGINE_ENABLED" = "true" || test "$PROGRAM_ENGINE_ENABLED" = "false"
           program_engine_args=()
-          if [ "$AXIOM_PROGRAM_ENGINE_PROVISIONING" = "on" ]; then
+          if [ "$PROGRAM_ENGINE_ENABLED" = "true" ]; then
             program_engine_args+=(--program-rules-engine-binary "$GITHUB_WORKSPACE/axiom-program-rules-engine/target/release/axiom-rules-engine" --program-rules-engine-commit "$PROGRAM_ENGINE_REF")
           fi
           sudo .venv/bin/python scripts/provision_verification_supervisor.py \
@@ -1990,6 +2076,22 @@ jobs:
             sudo chmod -R go-w /opt/axiom-compose-verification
             /opt/axiom-compose-verification/axiom-compose --help > /dev/null
           fi
+
+      - name: Verify the attested program engine
+        if: ${{ steps.program_engine_request.outputs.enabled == 'true' }}
+        env:
+          PROGRAM_ENGINE_REF: ${{ steps.program_engine.outputs.ref }}
+        run: |
+          set -euo pipefail
+          test -n "$PROGRAM_ENGINE_REF"
+          # The protected runtime's own reader: the attestation through the
+          # single bounded reader, the member at the RuleSpec pin, the fixed
+          # path inside the runtime prefix, its owner and mode bits, and the
+          # recorded digest of the bytes there now.
+          AXIOM_ENCODE_TRUSTED_RUNTIME=1 \
+            /opt/axiom-verification/python/bin/python -I -c \
+            'import sys; from axiom_encode.program_engine import trusted_program_rules_engine as t; print(t(sys.argv[1]))' \
+            "$PROGRAM_ENGINE_REF"
 
       - name: Verify protected RuleSpec routing
         env:
