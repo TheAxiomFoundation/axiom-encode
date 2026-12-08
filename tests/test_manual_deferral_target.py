@@ -152,9 +152,10 @@ def test_the_suggested_target_passes_the_target_check_and_is_read(unit):
 
     Until the module target became a completeness anchor, a deferral at this
     target was not read at all, so it had no finding with any reason. It is
-    read now. Both reasons name a title without a number ("mileage standard",
-    "Thrifty Food Plan"), which is no numbered manual reference, so each
-    deferral is refused as imprecise.
+    read now. Both reasons name another manual page by its title ("mileage
+    standard", "Thrifty Food Plan"); the precision contract has no dependency
+    form for a manual cross-reference, so each deferral is refused as
+    imprecise.
     """
 
     provenance, candidate, cases, source = _fixture(unit)
@@ -175,8 +176,6 @@ def test_the_suggested_target_passes_the_target_check_and_is_read(unit):
     )
     assert issue.check == sc.CHECK_DEFERRAL_REASON_IMPRECISE.id
     assert "identifies source branch (source unit) (`<source-unit>`)" in issue
-    reason = yaml.safe_load(repaired)["module"]["deferred_outputs"][0]["reason"]
-    assert sc._manual_references(reason) == ()
 
 
 def test_block_10_has_only_the_imprecise_reason_once_the_target_is_fixed():

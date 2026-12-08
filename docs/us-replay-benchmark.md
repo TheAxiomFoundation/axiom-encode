@@ -8,7 +8,7 @@ snapshot and guards clean fixtures against regressions.
 ## What it measures
 
 `scripts/replay_us_failure_bundles.py` runs `analyze_complete_source_unit`
-(the `[complete-source-unit:*]` checks in the CI validator) over 68 fixtures in
+(the `[complete-source-unit:*]` checks in the CI validator) over 67 fixtures in
 `tests/fixtures/us_replay_benchmark/`. It supplies the citation's numeric
 profile, companion test cases, imported symbol contents, resolved deferral
 providers and same-act aliases from source metadata, as
@@ -237,13 +237,13 @@ grant no full release-bound proof authentication.
 
 ### Snapshot and fixture size
 
-The fixture inventory covers 53 distinct citations, including federal
+The fixture inventory covers 52 distinct citations, including federal
 statutes, CFR regulations, IRS and FNS guidance, state statutes, manuals,
-Canadian guidance and forms, and one Israeli statute. Its 68 fixtures include
+Canadian guidance and forms, and one Israeli statute. Its 67 fixtures include
 one Arizona control whose candidate passed validation before a provenance
 guard refused the run.
 
-The snapshot pins 19 clean fixtures and 49 refused fixtures, with 2,749
+The snapshot pins 19 clean fixtures and 48 refused fixtures, with 2,747
 blocking findings, 14 advisory findings, no replay errors and no regression
 allowances.
 
