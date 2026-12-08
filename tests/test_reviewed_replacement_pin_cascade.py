@@ -1613,3 +1613,21 @@ def test_the_base_stub_removes_only_retired_source_metadata(switch_on, indent):
     assert stub.split(b"rules:\n", 1)[1] == raw.split(b"rules:\n", 1)[1]
     plain = primary(retired_values=False)
     assert pc.base_stub(plain, PRIMARY) == (plain, ())
+
+
+def test_a_base_with_a_repeated_key_refuses_for_a_fragment_importer(switch_on):
+    """No import closure reads the base here: the guard's own lane-loader read
+    of the base must refuse the repeated key."""
+    doubled = primary().replace(
+        b"  - name: snap_homeless_shelter_deduction\n    kind: parameter\n",
+        b"  - name: snap_homeless_shelter_deduction\n    kind: parameter\n"
+        b"    versions:\n      - effective_from: '2020-01-01'\n        formula: 1\n",
+        1,
+    )
+    # No ``imports`` key either: derivation's own scan never reads the base.
+    doubled = doubled.replace(b"imports:\n  - us:statutes/7/2012/j\n", b"")
+    assert b"import" not in doubled
+    tree = base_tree(doubled, whole=False)
+    new = metadata_only().replace(b"imports:\n  - us:statutes/7/2012/j\n", b"")
+    with pytest.raises(pc.PinCascadeError, match="repeats a mapping key"):
+        _semantic(tree, new)
