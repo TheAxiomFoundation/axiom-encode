@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -3094,3 +3095,431 @@ def test_property_listing_is_the_locked_files_of_that_class_and_directory(pins):
                     )
                     == expected
                 )
+
+
+# ---------------------------------------------------------------- retries
+
+# The shared validate-rulespec workflow runs `corpus-fetch --json` again only
+# when every failed artifact's reason matches TRANSIENT_REASON and none matches
+# WRONG_BYTES_REASON (TheAxiomFoundation/.github, "Place the pinned corpus
+# release's provisions"). These copies pin the reasons this module writes to
+# what that workflow reads.
+TRANSIENT_REASON = re.compile(
+    r"(?:^|; )r2: (?:HTTP (?:408|429|5[0-9][0-9]) for |request for \S+ failed: |read failed: )"
+)
+WRONG_BYTES_REASON = re.compile(
+    r"sha256 does not match|supplied more than|supplied [0-9]+ bytes but|holds [0-9]+ bytes but"
+)
+TRANSIENT_OUTCOMES = ("transient", "broken")
+FINAL_OUTCOMES = (
+    "absent",
+    "raises",
+    "correct",
+    "wrong_bytes",
+    "truncated",
+    "oversized",
+)
+
+
+class ScriptedSource:
+    """Plays one scripted outcome per call for each artifact; the last repeats.
+
+    ``transient`` fails before any byte; ``broken`` streams half the bytes and
+    then fails transiently; the rest behave as in :class:`FakeSource`.
+    """
+
+    def __init__(self, label: str, scripts: dict[str, tuple[bytes, list[str]]]):
+        self.label = label
+        self.scripts = scripts
+        self.calls: dict[str, int] = {}
+
+    def open(self, artifact):
+        data, outcomes = self.scripts.get(artifact.sha256, (b"", ["absent"]))
+        call = self.calls.get(artifact.sha256, 0)
+        self.calls[artifact.sha256] = call + 1
+        outcome = outcomes[min(call, len(outcomes) - 1)]
+        if outcome == "transient":
+            raise cm.TransientSourceError("HTTP 503 for objects/sha256/scripted")
+        if outcome == "broken":
+
+            def broken():
+                yield data[: len(data) // 2]
+                raise cm.TransientSourceError("read failed: ConnectionResetError()")
+
+            return broken()
+        if outcome == "absent":
+            return None
+        if outcome == "raises":
+            raise cm.SourceError("HTTP 403 for objects/sha256/scripted")
+        payload = {
+            "correct": data,
+            "wrong_bytes": bytes(b ^ 0xFF for b in data),
+            "truncated": data[:-1],
+            "oversized": data + b"!",
+        }[outcome]
+        return iter([payload])
+
+
+def _policy(**kwargs):
+    """A RetryPolicy on a fake clock that its waits advance; returns the waits."""
+
+    waits: list[float] = []
+    now = [0.0]
+
+    def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        now[0] += seconds
+
+    kwargs.setdefault("jitter", lambda: 1.0)
+    return cm.RetryPolicy(sleep=sleep, clock=lambda: now[0], **kwargs), waits
+
+
+def _scripted(tmp_path, data, *scripts, **policy):
+    """Place PROVISIONS from sources scripted with ``scripts`` (one list each)."""
+
+    art = _artifact(PROVISIONS, data)
+    _write_locks(tmp_path, {PROVISIONS: data})
+    sources = [
+        ScriptedSource(f"s{index}", {art.sha256: (data, list(outcomes))})
+        for index, outcomes in enumerate(scripts)
+    ]
+    retry, waits = _policy(**policy)
+    report = cm.materialize_release_artifacts(
+        tmp_path, [art], sources=_factory(*sources), retry=retry
+    )
+    return report, [source.calls.get(art.sha256, 0) for source in sources], waits
+
+
+@pytest.mark.parametrize("failure", TRANSIENT_OUTCOMES)
+def test_a_source_that_fails_transiently_then_serves_is_asked_again(tmp_path, failure):
+    data = b'{"citation_path": "x"}\n'
+
+    report, calls, waits = _scripted(tmp_path, data, [failure, failure, "correct"])
+
+    assert report.ok and report.materialized == {PROVISIONS: "s0"}
+    assert (tmp_path / PROVISIONS).read_bytes() == data
+    assert calls == [3]
+    assert waits == [4.0, 8.0]
+    assert report.retried == {PROVISIONS: 2}
+    assert report.to_mapping()["retried"] == {PROVISIONS: 2}
+    assert _leftovers(tmp_path) == []
+
+
+def test_a_source_that_always_fails_transiently_stops_at_the_policy_bound(tmp_path):
+    data = b"row\n"
+
+    report, calls, waits = _scripted(
+        tmp_path, data, ["transient"], attempts=4, max_delay=10.0
+    )
+
+    assert not report.ok
+    assert calls == [4]
+    assert waits == [4.0, 8.0, 10.0]
+    assert report.retried == {PROVISIONS: 3}
+    assert report.failed[PROVISIONS] == (
+        "s0: HTTP 503 for objects/sha256/scripted (asked 4 times)"
+    )
+    # Nothing placed, and no scope directory left from any attempt.
+    assert _files(tmp_path) == []
+    assert not (tmp_path / "data" / "corpus" / "provisions").exists()
+    assert _leftovers(tmp_path) == []
+
+
+@pytest.mark.parametrize("mismatch", ["wrong_bytes", "truncated", "oversized"])
+@pytest.mark.parametrize("before", [[], ["transient"], ["broken"]])
+def test_bytes_that_do_not_verify_are_never_retried_into_acceptance(
+    tmp_path, mismatch, before
+):
+    """A source whose bytes failed verification is not asked again, even when
+    its next answer would be the release's bytes."""
+
+    data = b"0123456789\n"
+
+    report, calls, waits = _scripted(
+        tmp_path, data, [*before, mismatch, "correct"], attempts=5
+    )
+
+    assert not report.ok and PROVISIONS not in report.materialized
+    assert calls == [len(before) + 1]
+    assert len(waits) == len(before)
+    assert WRONG_BYTES_REASON.search(report.failed[PROVISIONS])
+    assert _files(tmp_path) == []
+    assert _leftovers(tmp_path) == []
+
+
+@pytest.mark.parametrize("final", ["absent", "raises"])
+def test_absent_and_final_errors_are_not_retried(tmp_path, final):
+    report, calls, waits = _scripted(tmp_path, b"row\n", [final, "correct"])
+
+    assert not report.ok
+    assert calls == [1]
+    assert waits == [] and report.retried == {}
+
+
+def test_a_retry_asks_only_the_sources_that_failed_transiently_in_order(tmp_path):
+    data = b"row\n"
+
+    report, calls, waits = _scripted(
+        tmp_path,
+        data,
+        ["transient", "correct"],  # asked again; places on the retry
+        ["wrong_bytes", "correct"],  # final after its first answer
+        ["absent", "correct"],  # final after its first answer
+        ["transient", "correct"],  # never reached on the retry
+    )
+
+    assert report.materialized == {PROVISIONS: "s0"}
+    assert calls == [2, 1, 1, 1]
+    assert len(waits) == 1
+
+
+def test_a_failure_lists_every_source_with_how_often_it_was_asked(tmp_path):
+    report, _calls, _waits = _scripted(
+        tmp_path, b"row\n", ["absent"], ["transient"], ["raises"], attempts=2
+    )
+
+    assert report.failed[PROVISIONS] == (
+        "s0: absent; s1: HTTP 503 for objects/sha256/scripted (asked 2 times); "
+        "s2: HTTP 403 for objects/sha256/scripted"
+    )
+
+
+def test_one_attempt_turns_retrying_off(tmp_path):
+    report, calls, waits = _scripted(
+        tmp_path, b"row\n", ["transient", "correct"], attempts=1
+    )
+
+    assert not report.ok
+    assert calls == [1] and waits == [] and report.retried == {}
+
+
+def test_the_retry_budget_is_shared_by_every_artifact_of_a_run(tmp_path):
+    """An outage costs a run about one budget of waiting, not one per artifact."""
+
+    payloads = [f"row {index}\n".encode() for index in range(5)]
+    artifacts = [
+        _artifact(f"data/corpus/provisions/j{index}/statute/v{index}.jsonl", data)
+        for index, data in enumerate(payloads)
+    ]
+    _write_locks(tmp_path, {art.path: data for art, data in zip(artifacts, payloads)})
+    source = ScriptedSource(
+        "r2",
+        {art.sha256: (data, ["transient"]) for art, data in zip(artifacts, payloads)},
+    )
+    retry, waits = _policy(attempts=10, budget=10.0)
+
+    report = cm.materialize_release_artifacts(
+        tmp_path, artifacts, sources=_factory(source), retry=retry
+    )
+
+    assert len(report.failed) == len(artifacts)
+    assert waits == [4.0, 6.0]  # the second wait is cut to what is left
+    assert sum(waits) <= 10.0
+    assert [source.calls[art.sha256] for art in artifacts] == [3, 1, 1, 1, 1]
+    assert report.retried == {artifacts[0].path: 2}
+
+
+def test_retry_delays_back_off_with_jitter_up_to_the_cap():
+    assert cm.RetryPolicy(jitter=lambda: 0.0).delay(1) == 2.0
+    assert cm.RetryPolicy(jitter=lambda: 1.0).delay(1) == 4.0
+    assert cm.RetryPolicy(jitter=lambda: 1.0).delay(2) == 8.0
+    assert cm.RetryPolicy(jitter=lambda: 1.0).delay(10) == 30.0
+    assert cm.RetryPolicy(jitter=lambda: 0.0).delay(10) == 15.0
+
+
+def test_r2_failures_are_transient_only_where_asking_again_can_help():
+    data = b"0123456789\n"
+    art = _artifact(PROVISIONS, data)
+
+    def failing(code):
+        return lambda r, timeout: (_ for _ in ()).throw(_http_error(code))
+
+    for code in (408, 429, 500, 503, 520, 599):
+        with pytest.raises(cm.TransientSourceError, match=f"HTTP {code} for"):
+            _r2(failing(code)).open(art)
+    for code in (400, 401, 403):
+        with pytest.raises(cm.SourceError, match=f"HTTP {code}") as raised:
+            _r2(failing(code)).open(art)
+        assert not isinstance(raised.value, cm.TransientSourceError)
+    with pytest.raises(cm.SourceError, match="object holds 99 bytes") as raised:
+        _r2(lambda r, timeout: _Response(data, "99")).open(art)
+    assert not isinstance(raised.value, cm.TransientSourceError)
+    with pytest.raises(cm.TransientSourceError, match="request for .* failed"):
+        _r2(lambda r, timeout: (_ for _ in ()).throw(TimeoutError("timed out"))).open(
+            art
+        )
+
+    # A body that ends short, or whose read breaks, is transient.
+    with pytest.raises(cm.TransientSourceError, match="ended after 4 of 11 bytes"):
+        b"".join(_r2(lambda r, timeout: _Response(data[:4], str(len(data)))).open(art))
+
+    import http.client
+
+    class Broken(_Response):
+        def read(self, size=-1):
+            raise http.client.IncompleteRead(b"012", 8)
+
+    with pytest.raises(cm.TransientSourceError, match="read failed: IncompleteRead"):
+        b"".join(_r2(lambda r, timeout: Broken(data, str(len(data)))).open(art))
+    # A longer body streams on, for the placement to refuse.
+    assert (
+        b"".join(_r2(lambda r, timeout: _Response(data + b"!")).open(art))
+        == data + b"!"
+    )
+
+
+def test_r2_reasons_are_the_ones_the_shared_workflow_retries(tmp_path):
+    """validate-rulespec reruns corpus-fetch on these reasons and never on bytes
+    that do not match the release (see TRANSIENT_REASON)."""
+
+    data = b"0123456789\n"
+    art = _artifact(PROVISIONS, data)
+    _write_locks(tmp_path, {PROVISIONS: data})
+    retry, _waits = _policy(attempts=2)
+
+    def place(opener):
+        return cm.materialize_release_artifacts(
+            tmp_path, [art], sources=_factory(_r2(opener)), retry=retry
+        ).failed[PROVISIONS]
+
+    for reason in (
+        place(lambda r, timeout: (_ for _ in ()).throw(_http_error(503))),
+        place(lambda r, timeout: (_ for _ in ()).throw(OSError("reset"))),
+        place(lambda r, timeout: _Response(data[:4], str(len(data)))),
+    ):
+        assert TRANSIENT_REASON.search(reason), reason
+        assert not WRONG_BYTES_REASON.search(reason), reason
+    for reason in (
+        place(lambda r, timeout: _Response(bytes(11), str(len(data)))),
+        place(lambda r, timeout: _Response(data + b"!")),
+        place(lambda r, timeout: _Response(data, "99")),
+    ):
+        assert WRONG_BYTES_REASON.search(reason), reason
+
+
+def test_an_r2_read_that_breaks_mid_stream_is_placed_on_a_retry(tmp_path):
+    data = b"0123456789" * 3
+    art = _artifact(PROVISIONS, data)
+    _write_locks(tmp_path, {PROVISIONS: data})
+    opens = []
+
+    class Broken(_Response):
+        def read(self, size=-1):
+            if self.tell() >= 10:
+                raise ConnectionResetError("peer reset")
+            return super().read(min(size, 10))
+
+    def opener(request, timeout):
+        opens.append(1)
+        body = Broken if len(opens) == 1 else _Response
+        return body(data, str(len(data)))
+
+    retry, waits = _policy()
+    report = cm.materialize_release_artifacts(
+        tmp_path, [art], sources=_factory(_r2(opener)), retry=retry
+    )
+
+    assert report.materialized == {PROVISIONS: "r2"}
+    assert (tmp_path / PROVISIONS).read_bytes() == data
+    assert len(opens) == 2 and len(waits) == 1
+    assert report.retried == {PROVISIONS: 1}
+    assert _leftovers(tmp_path) == []
+
+
+def _model(
+    scripts: list[list[str]], attempts: int
+) -> tuple[int | None, list[int], int]:
+    """Reference placement: (placing source, calls per source, passes)."""
+
+    calls = [0] * len(scripts)
+    pending = list(range(len(scripts)))
+    passes = 0
+    while pending:
+        passes += 1
+        transient = []
+        for index in pending:
+            outcomes = scripts[index]
+            outcome = outcomes[min(calls[index], len(outcomes) - 1)]
+            calls[index] += 1
+            if outcome == "correct":
+                return index, calls, passes
+            if outcome in TRANSIENT_OUTCOMES:
+                transient.append(index)
+        pending = transient if transient and passes < attempts else []
+    return None, calls, passes
+
+
+@st.composite
+def _retry_scenarios(draw):
+    count = draw(st.integers(min_value=1, max_value=3))
+    payloads = draw(
+        st.lists(
+            st.binary(min_size=1, max_size=200),
+            min_size=count,
+            max_size=count,
+            unique_by=lambda b: hashlib.sha256(b).hexdigest(),
+        )
+    )
+    source_count = draw(st.integers(min_value=0, max_value=3))
+    outcome = st.sampled_from(TRANSIENT_OUTCOMES + FINAL_OUTCOMES)
+    plan = [
+        [draw(st.lists(outcome, min_size=1, max_size=4)) for _ in range(source_count)]
+        for _ in payloads
+    ]
+    attempts = draw(st.integers(min_value=1, max_value=4))
+    return payloads, plan, attempts
+
+
+@_PROPERTY_SETTINGS
+@given(_retry_scenarios())
+def test_property_retries_match_the_reference_and_place_only_verified_bytes(scenario):
+    """For any scripted sources: the placing source, every source's call count
+    and the retried count match the reference model; a source is asked again
+    only after a transient failure; placed bytes are the release's."""
+
+    payloads, plan, attempts = scenario
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw).resolve()
+        artifacts = [
+            _artifact(f"data/corpus/provisions/j{i}/statute/v{i}.jsonl", data)
+            for i, data in enumerate(payloads)
+        ]
+        _write_locks(root, {art.path: data for art, data in zip(artifacts, payloads)})
+        source_count = len(plan[0])
+        sources = [
+            ScriptedSource(
+                f"s{index}",
+                {
+                    art.sha256: (payloads[a], plan[a][index])
+                    for a, art in enumerate(artifacts)
+                },
+            )
+            for index in range(source_count)
+        ]
+        # A budget no run reaches, so the attempts bound alone applies.
+        retry, waits = _policy(attempts=attempts, budget=1e9)
+
+        report = cm.materialize_release_artifacts(
+            root, artifacts, sources=_factory(*sources), retry=retry
+        )
+
+        expected_waits = 0
+        for a, art in enumerate(artifacts):
+            scripts = [plan[a][index] for index in range(source_count)]
+            placer, calls, passes = _model(scripts, attempts)
+            expected_waits += passes - 1 if passes > 1 else 0
+            assert [s.calls.get(art.sha256, 0) for s in sources] == calls
+            for index, script in enumerate(scripts):
+                answers = [script[min(k, len(script) - 1)] for k in range(calls[index])]
+                # Every answer but the last was a transient failure.
+                assert all(answer in TRANSIENT_OUTCOMES for answer in answers[:-1])
+            assert report.retried.get(art.path, 0) == max(passes - 1, 0)
+            target = root / art.path
+            if placer is not None:
+                assert report.materialized[art.path] == f"s{placer}"
+                assert target.read_bytes() == payloads[a]
+            else:
+                assert art.path in report.failed
+                assert not target.exists()
+        assert len(waits) == expected_waits
+        assert _leftovers(root) == []
