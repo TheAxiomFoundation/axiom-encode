@@ -47017,6 +47017,233 @@ class TestGuardGenerated:
             assert rider_issue.subject.field == "changed_paths"
             assert rider_issue.found == "us/regulations/example.yaml"
 
+    def _corpus_release_repin_repo(
+        self, repo, *, base_has_entry=True, base_release_content_sha256="b" * 64
+    ):
+        relative = "us/regulations/example.yaml"
+        rule = repo / relative
+        self._source_backed_rule(rule)
+        staged = self._waiver_entry_text(
+            relative, state="pending", fingerprint="2" * 64
+        )
+        waiver = repo / "known-validation-gaps.yaml"
+        waiver.write_text(
+            "validate_failures:\n" + staged
+            if base_has_entry
+            else TEST_VALIDATION_WAIVER_TEXT
+        )
+        manifest = repo / ".axiom/encoding-manifests/us/regulations/example.json"
+        manifest.parent.mkdir(parents=True)
+        # The fixture signs the unchanged manifest against the head corpus so
+        # the full guard can check its protected-base waiver digest directly.
+        manifest.write_text(
+            json.dumps(
+                _signed_manifest_payload(
+                    {
+                        "schema_version": APPLIED_ENCODING_MANIFEST_SCHEMA,
+                        "backend": "codex",
+                        "source_attestation": self._attestation(),
+                        "applied_files": [
+                            {"path": relative, "sha256": _sha256_file(rule)}
+                        ],
+                        "validation_waiver_set_sha256": _sha256_file(waiver),
+                    }
+                )
+            )
+            + "\n"
+        )
+        manifest.chmod(0o644)
+        _write_test_rulespec_toolchain(
+            repo, release_content_sha256=self.corpus_release.content_sha256
+        )
+        (repo / ".axiom/workflow-toolchain.toml").write_text(
+            f'[workflow_toolchain]\naxiom_corpus_ref = "{"a" * 40}"\n'
+        )
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-m", "staged waiver at the target release")
+        same_release_ref = _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+        _write_test_rulespec_toolchain(
+            repo, release_content_sha256=base_release_content_sha256
+        )
+        _git(repo, "add", ".axiom/toolchain.toml")
+        _git(repo, "commit", "-m", "pin previous corpus release")
+        base_ref = _git(repo, "rev-parse", "HEAD").stdout.strip()
+        staged = "validate_failures:\n" + staged
+        consumed = staged.replace("    pending:", "    active:")
+        return base_ref, same_release_ref, staged, consumed
+
+    def _write_repin_waiver(self, repo, head_waiver):
+        (repo / "known-validation-gaps.yaml").write_text(head_waiver)
+        _write_test_rulespec_toolchain(
+            repo, release_content_sha256=self.corpus_release.content_sha256
+        )
+        (repo / ".axiom/workflow-toolchain.toml").write_text(
+            f'[workflow_toolchain]\naxiom_corpus_ref = "{"b" * 40}"\n'
+        )
+
+    def _guard_corpus_release_repin(self, repo, base_ref):
+        with patch.dict(
+            os.environ,
+            {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
+        ):
+            return guard_generated_change_issues(
+                repo,
+                corpus_path=self.corpus_path,
+                base_ref=base_ref,
+                roots=("regulations",),
+                all_files=True,
+            )
+
+    def test_guard_accepts_exact_consumption_in_all_mode_only_with_release_repin(
+        self, tmp_path
+    ):
+        base_ref, same_release_ref, _, consumed = self._corpus_release_repin_repo(
+            tmp_path
+        )
+        self._write_repin_waiver(tmp_path, consumed)
+        _git(tmp_path, "add", ".")
+        _git(tmp_path, "commit", "-m", "consume pending waiver")
+
+        assert self._guard_corpus_release_repin(tmp_path, base_ref) == []
+        assert self._guard_corpus_release_repin(tmp_path, same_release_ref) == [
+            "RuleSpec post-apply waiver retirement is invalid: retained waiver "
+            "entries must remain exactly unchanged: us/regulations/example.yaml"
+        ]
+
+    @pytest.mark.parametrize(
+        ("mutation", "expected_check"),
+        [
+            ("kept-pending", "invalid-consumption"),
+            ("changed-expiry", "invalid-consumption"),
+            ("new-entry", "new-entry"),
+        ],
+    )
+    def test_guard_refuses_corpus_release_repin_ledger_edits_in_all_mode(
+        self, tmp_path, mutation, expected_check
+    ):
+        from axiom_encode.checks import ValidationIssue
+
+        base_ref, _, staged, consumed = self._corpus_release_repin_repo(
+            tmp_path, base_has_entry=mutation != "new-entry"
+        )
+        path = "us/regulations/example.yaml"
+        head = yaml.safe_load(consumed)
+        entry = head["validate_failures"][path]
+        if mutation == "kept-pending":
+            entry["pending"] = yaml.safe_load(staged)["validate_failures"][path][
+                "pending"
+            ]
+        elif mutation == "changed-expiry":
+            entry["active"]["expires"] = (date.today() + timedelta(days=90)).isoformat()
+        self._write_repin_waiver(tmp_path, yaml.safe_dump(head))
+        _git(tmp_path, "add", ".")
+        _git(tmp_path, "commit", "-m", mutation)
+
+        issues = self._guard_corpus_release_repin(tmp_path, base_ref)
+        (issue,) = issues
+        assert isinstance(issue, ValidationIssue)
+        assert (
+            issue.check == f"validation-waivers:corpus-release-repin/{expected_check}"
+        )
+        assert issue.subject.module == path
+
+    @pytest.mark.parametrize(
+        "rider",
+        [
+            "us/regulations/example.yaml",
+            ".axiom/encoding-manifests/us/regulations/example.json",
+            ".axiom/path-migrations/receipt.json",
+        ],
+        ids=["rulespec", "manifest", "receipt"],
+    )
+    def test_guard_refuses_corpus_release_repin_riders_in_all_mode(
+        self, tmp_path, rider
+    ):
+        from axiom_encode.checks import ValidationIssue
+
+        base_ref, _, _, consumed = self._corpus_release_repin_repo(tmp_path)
+        self._write_repin_waiver(tmp_path, consumed)
+        rider_path = tmp_path / rider
+        rider_path.parent.mkdir(parents=True, exist_ok=True)
+        contents = rider_path.read_text() if rider_path.exists() else "{}\n"
+        rider_path.write_text(contents + "\n")
+        rider_path.chmod(0o644)
+        _git(tmp_path, "add", ".")
+        _git(tmp_path, "commit", "-m", "consume waiver with rider")
+
+        issues = self._guard_corpus_release_repin(tmp_path, base_ref)
+        (issue,) = issues
+        assert isinstance(issue, ValidationIssue)
+        assert (
+            issue.check
+            == "validation-waivers:corpus-release-repin/protected-files-changed"
+        )
+        assert issue.subject.field == "changed_paths"
+        assert issue.found == rider
+
+    def test_guard_refuses_uncommitted_ledger_edits_during_corpus_release_repin(
+        self, tmp_path
+    ):
+        from axiom_encode.checks import ValidationIssue
+
+        base_ref, _, _, consumed = self._corpus_release_repin_repo(tmp_path)
+        self._write_repin_waiver(tmp_path, consumed)
+        _git(tmp_path, "add", ".")
+        _git(tmp_path, "commit", "-m", "consume pending waiver")
+        assert self._guard_corpus_release_repin(tmp_path, base_ref) == []
+
+        self._write_repin_waiver(tmp_path, consumed.replace("2" * 64, "3" * 64))
+        (issue,) = self._guard_corpus_release_repin(tmp_path, base_ref)
+        assert isinstance(issue, ValidationIssue)
+        assert issue.check == "validation-waivers:corpus-release-repin/invalid-ledger"
+
+    def test_guard_refuses_uncommitted_release_revert_during_corpus_release_repin(
+        self, tmp_path
+    ):
+        from axiom_encode.checks import ValidationIssue
+        from tests.release_object_fixtures import write_test_release_object
+
+        # Both releases must actually exist so the guard reaches waiver checks.
+        def release_digest(commit):
+            return write_test_release_object(
+                self.corpus_path,
+                TEST_CORPUS_RELEASE_NAME,
+                [("us", "statute", TEST_CORPUS_VERSION)],
+                git_commit=commit,
+            )
+
+        base_ref, _, _, consumed = self._corpus_release_repin_repo(
+            tmp_path, base_release_content_sha256=release_digest("b" * 40)
+        )
+        self._write_repin_waiver(tmp_path, consumed)
+        _git(tmp_path, "add", ".")
+        _git(tmp_path, "commit", "-m", "consume pending waiver")
+        assert self._guard_corpus_release_repin(tmp_path, base_ref) == []
+
+        # Keep the consumed ledger and its digest, but vary the checkout release.
+        # The explicit example restores the exact protected-base release.
+        @given(
+            corpus_commit=st.text(
+                alphabet="0123456789abcdef", min_size=40, max_size=40
+            ).filter(lambda commit: commit != "a" * 40)
+        )
+        @example(corpus_commit="b" * 40)
+        @settings(max_examples=4, database=None, deadline=None)
+        def check_release_binding(corpus_commit):
+            _write_test_rulespec_toolchain(
+                tmp_path, release_content_sha256=release_digest(corpus_commit)
+            )
+            (issue,) = self._guard_corpus_release_repin(tmp_path, base_ref)
+            assert isinstance(issue, ValidationIssue)
+            assert (
+                issue.check
+                == "validation-waivers:corpus-release-repin/release-not-moved"
+            )
+            assert issue.subject.field == ".axiom/toolchain.toml"
+
+        check_release_binding()
+
     def _retirement_manifest(
         self,
         deleted_paths: list[str],
