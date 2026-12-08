@@ -10,6 +10,7 @@ import yaml
 from axiom_encode.cli import _resolve_encode_replacement_target
 from axiom_encode.corpus_resolver import CorpusRowIdentity, ResolvedCorpusSource
 from axiom_encode.harness.proof_validator import find_plural_corpus_citation_path_issues
+from tests.signing_lane_patch import setattr_cli_and_lane
 
 ROOT = "us/statute/42/402/a"
 CHILD = ROOT + "/1"
@@ -75,7 +76,7 @@ def world(tmp_path, monkeypatch):
             raise ValueError("missing or ambiguous source")
         return sources[citation]
 
-    monkeypatch.setattr("axiom_encode.cli.resolve_corpus_source_unit", resolve)
+    setattr_cli_and_lane(monkeypatch, "resolve_corpus_source_unit", resolve)
     payload = {
         "format": "rulespec/v1",
         "module": {
@@ -434,8 +435,8 @@ def test_exact_descendant_rejects_incompatible_row(exact_world, field, value):
 
 
 def test_actual_signed_release_resolves_distinct_contained_rows(tmp_path):
-    from axiom_encode.cli import _admit_retired_replacement_source_verification
     from axiom_encode.harness.evals import resolve_corpus_source_unit
+    from axiom_encode.signing_lane import _admit_retired_replacement_source_verification
     from tests.test_corpus_resolver import (
         _release,
         _scope,
@@ -481,8 +482,8 @@ def test_actual_signed_release_resolves_distinct_contained_rows(tmp_path):
 
 
 def test_actual_signed_release_admits_plural_only_complete_composed_parent(tmp_path):
-    from axiom_encode.cli import _admit_retired_replacement_source_verification
     from axiom_encode.harness.evals import resolve_corpus_source_unit
+    from axiom_encode.signing_lane import _admit_retired_replacement_source_verification
     from tests.test_corpus_resolver import (
         _release,
         _scope,
@@ -538,8 +539,8 @@ EXTERNAL_DATE = "us/guidance/example/effective-date"
 def test_actual_signed_release_admits_plural_only_exact_primary_and_external_proof(
     tmp_path,
 ):
-    from axiom_encode.cli import _admit_retired_replacement_source_verification
     from axiom_encode.harness.evals import resolve_corpus_source_unit
+    from axiom_encode.signing_lane import _admit_retired_replacement_source_verification
     from tests.test_corpus_resolver import (
         _release,
         _scope,

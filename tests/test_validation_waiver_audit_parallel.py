@@ -13,6 +13,7 @@ from hypothesis import strategies as st
 
 from axiom_encode import cli
 from axiom_encode import validation_waiver_partition as _waiver_partition
+from tests.signing_lane_patch import patch_cli_and_lane
 
 _RELEASE_IDENTITY = ("/corpus", "test-release", "0" * 64, "cHVibGljLWtleQ==")
 
@@ -186,8 +187,8 @@ def test_single_worker_delegates_to_serial(monkeypatch):
 def _run_parallel(paths, monkeypatch, workers="2", composer=None):
     monkeypatch.setenv(cli._WAIVER_AUDIT_WORKERS_ENV, workers)
     with (
-        patch.object(
-            cli, "load_rulespec_local_corpus_release", return_value=_release_stub()
+        patch_cli_and_lane(
+            "load_rulespec_local_corpus_release", return_value=_release_stub()
         ),
         patch.object(cli.concurrent.futures, "ProcessPoolExecutor", _FakePool),
     ):
@@ -307,8 +308,8 @@ def _run_parallel_in_order(paths, workers, completion, costs=None):
 
     with (
         patch.dict(cli.os.environ, {cli._WAIVER_AUDIT_WORKERS_ENV: str(workers)}),
-        patch.object(
-            cli, "load_rulespec_local_corpus_release", return_value=_release_stub()
+        patch_cli_and_lane(
+            "load_rulespec_local_corpus_release", return_value=_release_stub()
         ),
         patch.object(cli.concurrent.futures, "ProcessPoolExecutor", _FakePool),
         patch.object(cli, "_wait_for_waiver_tasks", wait),
@@ -387,7 +388,7 @@ def test_chunk_worker_builds_release_without_broker():
         return "release-object"
 
     with (
-        patch.object(cli, "LocalCorpusRelease", side_effect=_fake_release),
+        patch_cli_and_lane("LocalCorpusRelease", side_effect=_fake_release),
         patch.object(
             cli, "_fingerprint_validation_waiver_modules", return_value=sentinel
         ) as serial,

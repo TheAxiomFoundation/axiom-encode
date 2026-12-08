@@ -14,7 +14,7 @@ import json
 import pytest
 
 from axiom_encode import applied_manifest_v6 as v6
-from axiom_encode import cli
+from axiom_encode import cli, signing_lane
 from axiom_encode import content_merge_guard as guard
 from tests.test_cli import TEST_APPLY_SIGNING_BROKER, TEST_VALIDATION_WAIVER_SHA256
 from tests.test_encoder_manifest_ancestry import (  # noqa: F401 (fixtures)
@@ -109,7 +109,7 @@ def test_off_a_validly_signed_exact_v6_manifest_is_refused(promotion):
 def test_off_the_immutable_base_reader_refuses_v6(promotion, tmp_path):
     repo, v5, _expected_identity = promotion
     raw = json.dumps(_sign(_to_v6(v5))).encode()
-    claims, issues = cli._guard_base_manifest_claims(
+    claims, issues = signing_lane._guard_base_manifest_claims(
         raw,
         repo_path=repo,
         manifest_path=MANIFEST,
@@ -279,7 +279,7 @@ def test_enabled_invalid_candidate_ref_is_refused(enabled, promotion):
             lambda p: p.update(tool=cli.APPLIED_ENCODING_RETIRE_TOOL), id="retire-tool"
         ),
         pytest.param(
-            lambda p: p.update(tool=cli.APPLIED_ENCODING_REVIEWED_REPAIR_TOOL),
+            lambda p: p.update(tool=signing_lane.APPLIED_ENCODING_REVIEWED_REPAIR_TOOL),
             id="repair-tool",
         ),
         pytest.param(
@@ -386,12 +386,12 @@ def test_predicates_refuse_non_manifests(enabled, payload):
 
 
 def _non_v6_payloads(v5_promotion: dict) -> dict[str, dict]:
-    model = {field: "x" for field in cli._MODEL_APPLY_MANIFEST_FIELDS} | {
+    model = {field: "x" for field in signing_lane._MODEL_APPLY_MANIFEST_FIELDS} | {
         "schema_version": cli.APPLIED_ENCODING_MANIFEST_SCHEMA,
         "tool": cli.APPLIED_ENCODING_MODEL_TOOL,
         "backend": "codex",
     }
-    retire = {field: "x" for field in cli._RETIRE_APPLY_MANIFEST_FIELDS} | {
+    retire = {field: "x" for field in signing_lane._RETIRE_APPLY_MANIFEST_FIELDS} | {
         "schema_version": cli.APPLIED_ENCODING_MANIFEST_SCHEMA,
         "tool": cli.APPLIED_ENCODING_RETIRE_TOOL,
     }
@@ -422,7 +422,7 @@ def test_a_manifest_not_labelled_v6_is_judged_the_same_on_and_off(
         monkeypatch.setattr(v6, "V6_READER_ENABLED", switch)
         results[switch] = {
             name: (
-                cli._apply_manifest_schema_admitted(payload),
+                signing_lane._apply_manifest_schema_admitted(payload),
                 cli._applied_manifest_exact_schema_issues(
                     payload, manifest_label=name, admit_v6=True
                 ),
@@ -438,10 +438,19 @@ def test_a_manifest_not_labelled_v6_is_judged_the_same_on_and_off(
     assert results[False]["toolchain-pin-shaped"][0] is False
 
 
-def test_v6_hooks_are_reached_only_through_the_label():
-    """Every reference to the v6 module in cli.py goes through the label."""
+def _cli_and_lane_source() -> str:
+    """cli.py and signing_lane.py, where the reader moved (one parseable text)."""
 
-    source = cli.Path(cli.__file__).read_text()
+    package = cli.Path(cli.__file__).parent
+    return "\n".join(
+        (package / name).read_text() for name in ("cli.py", "signing_lane.py")
+    )
+
+
+def test_v6_hooks_are_reached_only_through_the_label():
+    """Every reference to the v6 module in cli.py/signing_lane.py goes through the label."""
+
+    source = _cli_and_lane_source()
     uses = {
         line.strip().split("_manifest_v6.")[1].split("(")[0].split(")")[0].split()[0]
         for line in source.splitlines()
@@ -461,7 +470,7 @@ def test_v6_hooks_are_reached_only_through_the_label():
 
 
 def test_no_writer_emits_v6():
-    source = cli.Path(cli.__file__).read_text()
+    source = _cli_and_lane_source()
     assert '"schema_version": _manifest_v6' not in source
     assert "MANIFEST_SCHEMA_V6" not in source
     assert cli.APPLIED_ENCODING_MANIFEST_SCHEMA == "axiom-encode/applied-rulespec/v5"
@@ -484,10 +493,10 @@ def test_reader_and_merge_guard_parse_the_same_contract():
         "ATTESTATION_DISPATCHER_FIELDS",
     ):
         assert getattr(v6, name) == getattr(guard, name), name
-    assert set(cli._REVIEWED_CANDIDATE_V6_MANIFEST_VARIANTS) == set(
+    assert set(signing_lane._REVIEWED_CANDIDATE_V6_MANIFEST_VARIANTS) == set(
         guard.V6_MANIFEST_FIELD_VARIANTS
     )
-    assert v6.PROMOTION_TOOL == cli.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL
+    assert v6.PROMOTION_TOOL == signing_lane.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL
 
 
 def test_a_scope_the_reader_admits_is_one_the_merge_guard_parses(promotion):
@@ -511,7 +520,7 @@ def test_a_scope_the_reader_admits_is_one_the_merge_guard_parses(promotion):
 
 
 def _base_claims(repo, payload):
-    return cli._guard_base_manifest_claims(
+    return signing_lane._guard_base_manifest_claims(
         json.dumps(payload).encode(),
         repo_path=repo,
         manifest_path=MANIFEST,
@@ -599,7 +608,7 @@ def test_historical_verification_follows_the_switch(monkeypatch, promotion, swit
 
 
 def test_exactly_two_readers_pass_admit_v6():
-    tree = ast.parse(cli.Path(cli.__file__).read_text())
+    tree = ast.parse(_cli_and_lane_source())
     passing = set()
     calls = 0
     for function in ast.walk(tree):
@@ -652,7 +661,7 @@ def test_enabled_telemetry_and_replacement_baseline_refuse_v6(enabled, promotion
     path.write_text(json.dumps(payload) + "\n")
     rule = repo / "us/statutes/26/1.yaml"
     assert (
-        cli._canonical_replacement_baseline(
+        signing_lane._canonical_replacement_baseline(
             repo / "us", rule, rule.with_name("1.test.yaml"), source_unit=None
         )
         is None

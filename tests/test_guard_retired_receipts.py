@@ -10,8 +10,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from axiom_encode import cli
+from axiom_encode import cli, signing_lane
 from scripts.provision_verification_supervisor import _install_trusted_git_wrapper
+from tests.signing_lane_patch import setattr_cli_and_lane
 from tests.test_cli import TEST_APPLY_SIGNING_BROKER, TEST_PINNED_ENCODER_IDENTITY
 from tests.test_cli import TestGuardGenerated as _GuardFixtures
 from tests.test_retired_apply_paths import (
@@ -94,8 +95,10 @@ def test_retrospective_range_modifying_frozen_manifest(frozen_repo, monkeypatch)
     repository["cutoff_commit"] = cutoff
     repository["artifacts"][0]["sha256"] = hashlib.sha256(rewritten).hexdigest()
     broker = _RotatedBroker(inventory)
-    monkeypatch.setattr(cli, "_applied_encoding_manifest_verifier", lambda: broker)
-    monkeypatch.setattr(cli, "get_signing_broker", lambda **_kwargs: broker)
+    setattr_cli_and_lane(
+        monkeypatch, "_applied_encoding_manifest_verifier", lambda: broker
+    )
+    monkeypatch.setattr(signing_lane, "get_signing_broker", lambda **_kwargs: broker)
 
     assert cli._git_changed_files(
         fixture.repo, base_ref=fixture.cutoff, head_ref="HEAD"
@@ -131,8 +134,10 @@ def test_deleted_retired_base_receipt_is_authenticated(frozen_repo, monkeypatch)
     receipt.chmod(0o644)
     cutoff = _commit(fixture.repo, "freeze historical auxiliary envelope")
     broker = _RotatedBroker(_freeze_artifacts(fixture.repo, cutoff, fixture.old_head))
-    monkeypatch.setattr(cli, "_applied_encoding_manifest_verifier", lambda: broker)
-    monkeypatch.setattr(cli, "get_signing_broker", lambda **_kwargs: broker)
+    setattr_cli_and_lane(
+        monkeypatch, "_applied_encoding_manifest_verifier", lambda: broker
+    )
+    monkeypatch.setattr(signing_lane, "get_signing_broker", lambda **_kwargs: broker)
     receipt.unlink()
     _commit(fixture.repo, "remove unused historical auxiliary receipt")
 
@@ -148,8 +153,10 @@ def test_retrospective_claimant_load_uses_ancestor_head(frozen_repo, monkeypatch
     (fixture.repo / "README.md").write_text("Later owner cutoff.\n")
     cutoff = _commit(fixture.repo, "freeze owner inventory after audited head")
     broker = _RotatedBroker(_freeze_artifacts(fixture.repo, cutoff, fixture.old_head))
-    monkeypatch.setattr(cli, "_applied_encoding_manifest_verifier", lambda: broker)
-    monkeypatch.setattr(cli, "get_signing_broker", lambda **_kwargs: broker)
+    setattr_cli_and_lane(
+        monkeypatch, "_applied_encoding_manifest_verifier", lambda: broker
+    )
+    monkeypatch.setattr(signing_lane, "get_signing_broker", lambda **_kwargs: broker)
     _git(fixture.repo, "checkout", "--detach", audited_head)
 
     assert audited_head != cutoff
@@ -190,8 +197,8 @@ def test_retrospective_migration_dependent_load_uses_ancestor_head(
     )
     with monkeypatch.context() as preparation:
         builders._enable_path_migration(preparation)
-        preparation.setattr(
-            cli,
+        setattr_cli_and_lane(
+            preparation,
             "_applied_encoding_manifest_verifier",
             lambda: TEST_APPLY_SIGNING_BROKER,
         )
@@ -204,8 +211,10 @@ def test_retrospective_migration_dependent_load_uses_ancestor_head(
     (repo / "README.md").write_text("Later owner cutoff.\n")
     cutoff = _commit(repo, "freeze migrated artifacts after audited head")
     broker = _RotatedBroker(_freeze_artifacts(repo, cutoff, prior))
-    monkeypatch.setattr(cli, "_applied_encoding_manifest_verifier", lambda: broker)
-    monkeypatch.setattr(cli, "get_signing_broker", lambda **_kwargs: broker)
+    setattr_cli_and_lane(
+        monkeypatch, "_applied_encoding_manifest_verifier", lambda: broker
+    )
+    monkeypatch.setattr(signing_lane, "get_signing_broker", lambda **_kwargs: broker)
     receipt = next(
         (repo / cli.APPLIED_ENCODING_PATH_MIGRATION_RECEIPT_DIR).glob("*.json")
     )
@@ -280,8 +289,10 @@ def _reencode_before_cutoff(fixture, monkeypatch):
     fixture.manifest.write_text(json.dumps(payload) + "\n")
     cutoff2 = _commit(fixture.repo, "retired-root re-encode before cutoff")
     broker = _RotatedBroker(_freeze_artifacts(fixture.repo, cutoff2, v1_commit))
-    monkeypatch.setattr(cli, "_applied_encoding_manifest_verifier", lambda: broker)
-    monkeypatch.setattr(cli, "get_signing_broker", lambda **_kwargs: broker)
+    setattr_cli_and_lane(
+        monkeypatch, "_applied_encoding_manifest_verifier", lambda: broker
+    )
+    monkeypatch.setattr(signing_lane, "get_signing_broker", lambda **_kwargs: broker)
     return v1_commit, cutoff2, payload, broker
 
 

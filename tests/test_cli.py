@@ -35,22 +35,18 @@ from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
 from axiom_encode import __version__ as AXIOM_ENCODE_TEST_VERSION
+from axiom_encode import signing_lane
 from axiom_encode.cli import (
-    _APPLY_TRANSACTION_SCHEMA,
     _APPLY_VALIDATION_SNAPSHOT_ATTR,
     _IMMUTABLE_RULESPEC_SHA256_ATTR,
     _MANIFEST_ONLY_REFRESH_ATTR,
     _PRESERVED_COMPANION_TESTS_ATTR,
     _REPLACEMENT_OVERLAY_SCOPE_ATTR,
     _REQUIRED_TEST_CASE_CONTRACTS_ATTR,
-    _REVIEWED_CANDIDATE_PROMOTION_ATTR,
     APPLIED_ENCODING_LEGACY_REPLACEMENT_TOOL,
     APPLIED_ENCODING_MANIFEST_SCHEMA,
     APPLIED_ENCODING_MODEL_TOOL,
-    APPLIED_ENCODING_OFFICIAL_REPOSITORY,
     APPLIED_ENCODING_RETIRE_TOOL,
-    APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
-    APPLIED_ENCODING_SIGNATURE_ALGORITHM,
     _all_applied_encoding_manifest_paths,
     _append_exception_positive_companion_tests_if_missing,
     _append_generated_derived_output_tests_if_missing,
@@ -61,12 +57,7 @@ from axiom_encode.cli import (
     _applied_encoding_manifest_signature_issue,
     _applied_encoding_manifest_verifier,
     _applied_manifest_paths_for_files,
-    _applied_manifest_snapshot_exists,
-    _applied_manifest_source_attestation_issues,
-    _apply_encoder_execution_identity,
     _apply_generated_encoding_result,
-    _apply_legacy_exact_dependent_proof_excerpt_reanchors,
-    _apply_result_metadata,
     _build_eval_suite_payload,
     _build_eval_suite_report,
     _canonical_rulespec_compile_path,
@@ -74,15 +65,12 @@ from axiom_encode.cli import (
     _closest_exact_source_excerpt,
     _collapse_additive_versioned_derived_formulas,
     _companion_test_failures_new_since_baseline,
-    _complete_missing_dependent_test_inputs,
     _complete_missing_imported_test_inputs,
-    _complete_missing_local_test_inputs,
     _convert_indexed_parameter_values_to_derived_formulas,
     _convert_versioned_boolean_parameters_to_indicators,
     _current_guard_encoder_execution_identity,
     _declared_rule_subsection_source_text,
     _default_generated_test_input_value,
-    _DeferredOutputReviewContract,
     _discover_rulespec_test_files,
     _effective_runner_specs,
     _enforce_no_apply_collision,
@@ -91,31 +79,21 @@ from axiom_encode.cli import (
     _eval_suite_json_sha256,
     _eval_suite_summary_payload,
     _exact_source_excerpt_candidates,
-    _exclusive_apply_transaction_lock,
     _execute_rulespec_test_file,
-    _expected_proof_import_hash,
     _factual_input_appears_numeric,
-    _find_rulespec_dependents,
     _format_estimated_cost_usd,
     _generated_result_source_attestation,
-    _generated_result_source_metadata,
     _generated_test_period_for_rule,
     _git_changed_files,
     _grounded_formula_literal_for_scalar_expression,
-    _guard_manifest_waiver_set_identity,
-    _has_zero_output_test,
     _historical_manifest_refresh_inputs,
     _hoist_nested_test_tables,
     _immutable_planned_rulespec_digest_issue,
     _import_base_to_repo_file,
-    _in_place_replacement_post_waiver_dependent_manifests,
-    _infer_missing_input_default,
     _inline_medicaid_magi_income_helpers,
     _insert_false_input_default,
     _install_apply_transaction,
     _install_eval_suite_revalidation_transaction,
-    _is_unambiguously_absent_repo_path,
-    _latest_axiom_encode_version_commit,
     _legacy_replacement_pending_paths,
     _load_verified_applied_encoding_manifest_payload,
     _local_factual_input_names_from_rules_content,
@@ -138,14 +116,9 @@ from axiom_encode.cli import (
     _quoted_review_finding_excerpts,
     _quoted_source_scalars_match,
     _read_only_guard_encoder_execution_identity,
-    _reanchor_legacy_exact_dependent_proof_excerpts,
-    _record_successful_apply_validation,
     _recover_apply_transaction,
     _relative_generated_output_path,
-    _remove_cross_module_dependent_test_outputs,
-    _remove_invalid_dependent_test_inputs,
     _remove_invalid_test_input_refs,
-    _remove_unknown_dependent_test_outputs,
     _repair_anaphoric_scope_identifiers,
     _repair_bare_indexed_parameter_references,
     _repair_child_fragment_reencoding_aliases,
@@ -161,24 +134,15 @@ from axiom_encode.cli import (
     _repair_colorado_tax_subsection_2_import,
     _repair_colorado_tax_subsection_2_test_inputs,
     _repair_employer_scoped_entities,
-    _repair_existing_target_oracle_shape_contracts,
     _repair_float_keyed_indexed_parameter_values,
-    _repair_future_effective_output_tests,
-    _repair_generated_import_symbol_near_misses,
-    _repair_generated_restatement_source_relation_for_apply,
-    _repair_generated_unused_imports_for_apply,
     _repair_half_unit_add_person_formulas,
-    _repair_imported_rule_name_collisions,
     _repair_input_field_accesses_in_formulas,
     _repair_medicaid_community_engagement_effective_date_rules,
     _repair_medicaid_optional_senior_composition_rules,
     _repair_medicaid_optional_senior_composition_tests,
     _repair_medicaid_primary_category_composition_rules,
     _repair_medicaid_primary_category_composition_tests,
-    _repair_missing_entity_table_rows_for_row_ordered_outputs,
     _repair_missing_source_proof_atoms,
-    _repair_mixed_derived_entity_output_tests,
-    _repair_mixed_scalar_output_tests,
     _repair_new_york_snap_benefit_rules,
     _repair_new_york_snap_benefit_tests,
     _repair_new_york_snap_categorical_eligibility_rules,
@@ -192,18 +156,13 @@ from axiom_encode.cli import (
     _repair_tax_filing_status_branches,
     _repair_unit_scoped_person_definition_entities,
     _repair_upstream_placement_duplicate_imports,
-    _require_axiom_encode_version_provenance,
     _require_clean_axiom_encode_git_provenance,
     _require_staged_manifest_matches_validation_snapshot,
-    _required_deferred_output_contract_issues,
     _required_generated_import_issues,
-    _RequiredTestCaseContract,
     _resolve_applied_manifest_placement,
     _resolve_encode_replacement_target,
     _resolve_explicit_policy_repo_for_corpus_source,
     _resolve_required_import_rulespec_paths,
-    _resolve_scheduled_proof_hash_dependents,
-    _rewrite_generated_yaml_without_non_ascii_escapes,
     _rewrite_gpt_runner_backend,
     _rewrite_import_output_test_input_refs,
     _rewrite_judgment_conditional_formulas,
@@ -211,26 +170,21 @@ from axiom_encode.cli import (
     _rulespec_anchor_base_for_output,
     _rulespec_apply_checkout_root,
     _rulespec_apply_content_root,
-    _rulespec_base_for_file,
     _rulespec_checkout_root,
     _rulespec_file_for_absolute_module_ref,
     _rulespec_module_source_path,
     _rulespec_scalar_matches,
     _rulespec_test_path,
-    _safe_wrapped_direct_source_match,
     _sha256_file,
     _sha256_text,
     _sign_applied_encoding_manifest,
     _source_attestation_structure_issues,
     _source_excerpt_preserving_whitespace,
-    _source_relation_preservation_issues,
     _split_colorado_snap_program_utility_outputs,
     _split_table_row_relation_test_cases,
     _stage_apply_overlay_dependency_root,
     _stage_apply_overlay_dependency_roots,
     _stamp_generated_source_attestation_for_apply,
-    _stamp_matching_supplemental_source_attestations,
-    _suppress_rulespec_ancestor_targets_for_subsection_overlay,
     _tests_only_companion_preservation_issue,
     _translate_rulespec_engine_envelope_error,
     _try_repair_generated_aca_36b_b_premium_assistance_compat_for_apply,
@@ -273,11 +227,8 @@ from axiom_encode.cli import (
     _try_repair_generated_unsupported_entity_outputs_for_apply,
     _try_repair_generated_upstream_placement_duplicates_and_proofs_for_apply,
     _try_repair_generated_upstream_placement_duplicates_for_apply,
-    _unescape_non_ascii_yaml_escapes,
     _unit_scoped_person_definition_issue_names,
     _unit_scoped_person_definition_issue_units,
-    _validate_generated_encoding_in_policy_overlay,
-    _validate_generated_encoding_in_policy_overlay_with_release,
     _validated_eval_suite_report_payload,
     _write_applied_encoding_manifest,
     cmd_calibration,
@@ -288,7 +239,6 @@ from axiom_encode.cli import (
     cmd_eval_suite_archive,
     cmd_eval_suite_report,
     cmd_eval_suite_revalidate,
-    cmd_guard_generated,
     cmd_interval_table_audit,
     cmd_inventory,
     cmd_log,
@@ -298,7 +248,6 @@ from axiom_encode.cli import (
     cmd_normalize_proof_atom_kinds,
     cmd_oracle_candidates,
     cmd_oracle_coverage,
-    cmd_promote_reviewed_candidate,
     cmd_refresh_applied_manifest,
     cmd_retire,
     cmd_runs,
@@ -316,7 +265,6 @@ from axiom_encode.cli import (
     cmd_validate,
     guard_generated_change_issues,
     main,
-    signed_import_inventory,
 )
 from axiom_encode.constants import (
     DEFAULT_OPENAI_ESCALATE_AFTER,
@@ -368,6 +316,61 @@ from axiom_encode.repo_routing import (
     monorepo_checkout_name,
 )
 from axiom_encode.signing_broker import get_signing_broker
+from axiom_encode.signing_lane import (
+    _APPLY_TRANSACTION_SCHEMA,
+    _REVIEWED_CANDIDATE_PROMOTION_ATTR,
+    APPLIED_ENCODING_OFFICIAL_REPOSITORY,
+    APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
+    APPLIED_ENCODING_SIGNATURE_ALGORITHM,
+    _applied_manifest_snapshot_exists,
+    _applied_manifest_source_attestation_issues,
+    _apply_encoder_execution_identity,
+    _apply_legacy_exact_dependent_proof_excerpt_reanchors,
+    _apply_result_metadata,
+    _complete_missing_dependent_test_inputs,
+    _complete_missing_local_test_inputs,
+    _DeferredOutputReviewContract,
+    _exclusive_apply_transaction_lock,
+    _expected_proof_import_hash,
+    _find_rulespec_dependents,
+    _generated_result_source_metadata,
+    _guard_manifest_waiver_set_identity,
+    _has_zero_output_test,
+    _in_place_replacement_post_waiver_dependent_manifests,
+    _infer_missing_input_default,
+    _is_unambiguously_absent_repo_path,
+    _latest_axiom_encode_version_commit,
+    _reanchor_legacy_exact_dependent_proof_excerpts,
+    _record_successful_apply_validation,
+    _remove_cross_module_dependent_test_outputs,
+    _remove_invalid_dependent_test_inputs,
+    _remove_unknown_dependent_test_outputs,
+    _repair_existing_target_oracle_shape_contracts,
+    _repair_future_effective_output_tests,
+    _repair_generated_import_symbol_near_misses,
+    _repair_generated_restatement_source_relation_for_apply,
+    _repair_generated_unused_imports_for_apply,
+    _repair_imported_rule_name_collisions,
+    _repair_missing_entity_table_rows_for_row_ordered_outputs,
+    _repair_mixed_derived_entity_output_tests,
+    _repair_mixed_scalar_output_tests,
+    _require_axiom_encode_version_provenance,
+    _required_deferred_output_contract_issues,
+    _RequiredTestCaseContract,
+    _resolve_scheduled_proof_hash_dependents,
+    _rewrite_generated_yaml_without_non_ascii_escapes,
+    _rulespec_base_for_file,
+    _safe_wrapped_direct_source_match,
+    _source_relation_preservation_issues,
+    _stamp_matching_supplemental_source_attestations,
+    _suppress_rulespec_ancestor_targets_for_subsection_overlay,
+    _unescape_non_ascii_yaml_escapes,
+    _validate_generated_encoding_in_policy_overlay,
+    _validate_generated_encoding_in_policy_overlay_with_release,
+    cmd_guard_generated,
+    cmd_promote_reviewed_candidate,
+    signed_import_inventory,
+)
 from axiom_encode.statute import citation_to_citation_path, parse_usc_citation
 from tests.eval_evidence_fixtures import (
     TEST_APPLY_PRIVATE_KEY_B64,
@@ -381,6 +384,7 @@ from tests.release_object_fixtures import (
 )
 from tests.scaling import assert_linear_growth, lowest_work
 from tests.signing_broker_fixtures import SigningBrokerFixture
+from tests.signing_lane_patch import patch_cli_and_lane, setattr_cli_and_lane
 
 APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV = "AXIOM_ENCODE_APPLY_SIGNING_PUBLIC_KEY"
 
@@ -535,8 +539,9 @@ REMOVED_COMPATIBILITY_COMMANDS = frozenset(
 
 @pytest.fixture(autouse=True)
 def _pin_test_encoder_execution_identity(monkeypatch):
-    monkeypatch.setattr(
-        "axiom_encode.cli._current_guard_encoder_execution_identity",
+    setattr_cli_and_lane(
+        monkeypatch,
+        "_current_guard_encoder_execution_identity",
         lambda: dict(TEST_PINNED_ENCODER_IDENTITY),
     )
 
@@ -1539,7 +1544,7 @@ def test_refresh_applied_manifest_rejects_unpinned_engine_before_signing(
     repo, *_ = _manifest_refresh_repo(tmp_path)
     args = _manifest_refresh_command_args(tmp_path, repo)
     args.axiom_rules_engine_ref = engine_ref
-    with patch("axiom_encode.cli._isolated_apply_manifest_signer") as signer:
+    with patch_cli_and_lane("_isolated_apply_manifest_signer") as signer:
         with pytest.raises(ValueError, match="full lowercase engine commit SHA"):
             cmd_refresh_applied_manifest(args)
         signer.assert_not_called()
@@ -1579,21 +1584,19 @@ def test_refresh_applied_manifest_command_changes_only_manifest(tmp_path, capsys
         return [rule, companion, manifest]
 
     with (
-        patch("axiom_encode.cli._recover_apply_transaction"),
-        patch("axiom_encode.cli._isolated_apply_manifest_signer") as signer_context,
-        patch(
-            "axiom_encode.cli.load_rulespec_local_corpus_release", return_value=object()
-        ),
-        patch(
-            "axiom_encode.cli._manifest_primary_source_verifications",
+        patch_cli_and_lane("_recover_apply_transaction"),
+        patch_cli_and_lane("_isolated_apply_manifest_signer") as signer_context,
+        patch_cli_and_lane("load_rulespec_local_corpus_release", return_value=object()),
+        patch_cli_and_lane(
+            "_manifest_primary_source_verifications",
             return_value=([], "rulespec-us/us"),
         ),
-        patch(
-            "axiom_encode.cli.resolve_corpus_source_unit",
+        patch_cli_and_lane(
+            "resolve_corpus_source_unit",
             return_value=source_unit,
         ),
-        patch(
-            "axiom_encode.cli._run_generated_encoding_overlay_validation",
+        patch_cli_and_lane(
+            "_run_generated_encoding_overlay_validation",
             return_value=(True, [], []),
         ) as overlay_mock,
         patch(
@@ -1634,22 +1637,20 @@ def test_refresh_wrong_engine_pin_fails_before_apply_or_signing(tmp_path):
     _init_test_git_repo(args.axiom_rules_path)
     _git(args.axiom_rules_path, "commit", "--allow-empty", "-m", "different engine")
     with (
-        patch("axiom_encode.cli._recover_apply_transaction"),
-        patch("axiom_encode.cli._isolated_apply_manifest_signer") as signer_context,
-        patch(
-            "axiom_encode.cli.load_rulespec_local_corpus_release", return_value=object()
-        ),
-        patch(
-            "axiom_encode.cli._manifest_primary_source_verifications",
+        patch_cli_and_lane("_recover_apply_transaction"),
+        patch_cli_and_lane("_isolated_apply_manifest_signer") as signer_context,
+        patch_cli_and_lane("load_rulespec_local_corpus_release", return_value=object()),
+        patch_cli_and_lane(
+            "_manifest_primary_source_verifications",
             return_value=([], "rulespec-us/us"),
         ),
-        patch(
-            "axiom_encode.cli.resolve_corpus_source_unit",
+        patch_cli_and_lane(
+            "resolve_corpus_source_unit",
             return_value=_manifest_refresh_source_unit(),
         ),
         patch("axiom_encode.cli._apply_generated_encoding_result") as apply_mock,
-        patch("axiom_encode.cli._sign_applied_encoding_manifest") as sign_mock,
-        patch("axiom_encode.cli.ValidatorPipeline") as pipeline,
+        patch_cli_and_lane("_sign_applied_encoding_manifest") as sign_mock,
+        patch_cli_and_lane("ValidatorPipeline") as pipeline,
         pytest.raises(
             EngineBindingError,
             match="Apply engine binding revision must match engine checkout HEAD",
@@ -1686,21 +1687,19 @@ def test_refresh_applied_manifest_command_rejects_non_manifest_output(
         else "validation changed RuleSpec bytes"
     )
     with (
-        patch("axiom_encode.cli._recover_apply_transaction"),
-        patch("axiom_encode.cli._isolated_apply_manifest_signer") as signer_context,
-        patch(
-            "axiom_encode.cli.load_rulespec_local_corpus_release", return_value=object()
-        ),
-        patch(
-            "axiom_encode.cli._manifest_primary_source_verifications",
+        patch_cli_and_lane("_recover_apply_transaction"),
+        patch_cli_and_lane("_isolated_apply_manifest_signer") as signer_context,
+        patch_cli_and_lane("load_rulespec_local_corpus_release", return_value=object()),
+        patch_cli_and_lane(
+            "_manifest_primary_source_verifications",
             return_value=([], "rulespec-us/us"),
         ),
-        patch(
-            "axiom_encode.cli.resolve_corpus_source_unit",
+        patch_cli_and_lane(
+            "resolve_corpus_source_unit",
             return_value=_manifest_refresh_source_unit(),
         ),
-        patch(
-            "axiom_encode.cli._run_generated_encoding_overlay_validation",
+        patch_cli_and_lane(
+            "_run_generated_encoding_overlay_validation",
             side_effect=validate,
         ),
         patch("axiom_encode.cli._apply_generated_encoding_result") as apply_mock,
@@ -1739,21 +1738,19 @@ def test_refresh_applied_manifest_command_rejects_ignored_post_apply_file(
         return [rule, companion, manifest]
 
     with (
-        patch("axiom_encode.cli._recover_apply_transaction"),
-        patch("axiom_encode.cli._isolated_apply_manifest_signer") as signer_context,
-        patch(
-            "axiom_encode.cli.load_rulespec_local_corpus_release", return_value=object()
-        ),
-        patch(
-            "axiom_encode.cli._manifest_primary_source_verifications",
+        patch_cli_and_lane("_recover_apply_transaction"),
+        patch_cli_and_lane("_isolated_apply_manifest_signer") as signer_context,
+        patch_cli_and_lane("load_rulespec_local_corpus_release", return_value=object()),
+        patch_cli_and_lane(
+            "_manifest_primary_source_verifications",
             return_value=([], "rulespec-us/us"),
         ),
-        patch(
-            "axiom_encode.cli.resolve_corpus_source_unit",
+        patch_cli_and_lane(
+            "resolve_corpus_source_unit",
             return_value=_manifest_refresh_source_unit(),
         ),
-        patch(
-            "axiom_encode.cli._run_generated_encoding_overlay_validation",
+        patch_cli_and_lane(
+            "_run_generated_encoding_overlay_validation",
             return_value=(True, [], []),
         ),
         patch(
@@ -1931,7 +1928,7 @@ def test_promote_reviewed_candidate_changes_only_manifest(
     )
     runtime_attestation = tmp_path / "runtime-attestation.json"
     if admission.startswith("live"):
-        from axiom_encode.cli import _TRUSTED_RUNTIME_ENV
+        from axiom_encode.signing_lane import _TRUSTED_RUNTIME_ENV
 
         args.run_id = "12345"
         record_file = next(record_root.rglob("*.json"))
@@ -2052,12 +2049,12 @@ def test_promote_reviewed_candidate_changes_only_manifest(
 
     with (
         patch(
-            "axiom_encode.cli._runtime_attestation_path",
+            "axiom_encode.signing_lane._runtime_attestation_path",
             return_value=runtime_attestation,
         ),
         patch("axiom_encode.reviewed_pr_admission.revalidate_admission") as live_check,
         patch(
-            "axiom_encode.cli._promotion_reviewed_rulespec_record_root",
+            "axiom_encode.signing_lane._promotion_reviewed_rulespec_record_root",
             return_value=record_root,
         ),
         patch(
@@ -2065,42 +2062,42 @@ def test_promote_reviewed_candidate_changes_only_manifest(
             "UNBOUND_PROMOTION_REVIEWED_RULESPEC_REFS",
             legacy_refs,
         ),
-        patch("axiom_encode.cli._recover_apply_transaction"),
-        patch("axiom_encode.cli._isolated_apply_manifest_signer") as signer_context,
-        patch(
-            "axiom_encode.cli.load_rulespec_local_corpus_release",
+        patch_cli_and_lane("_recover_apply_transaction"),
+        patch_cli_and_lane("_isolated_apply_manifest_signer") as signer_context,
+        patch_cli_and_lane(
+            "load_rulespec_local_corpus_release",
             return_value=object(),
         ),
-        patch(
-            "axiom_encode.cli._manifest_primary_source_verifications",
+        patch_cli_and_lane(
+            "_manifest_primary_source_verifications",
             return_value=([], "rulespec-us/us"),
         ),
-        patch(
-            "axiom_encode.cli.resolve_corpus_source_unit",
+        patch_cli_and_lane(
+            "resolve_corpus_source_unit",
             return_value=source_unit,
         ),
-        patch(
-            "axiom_encode.cli._run_generated_encoding_overlay_validation",
+        patch_cli_and_lane(
+            "_run_generated_encoding_overlay_validation",
             side_effect=validate,
         ) as overlay_mock,
-        patch(
-            "axiom_encode.cli._require_clean_axiom_encode_git_provenance",
+        patch_cli_and_lane(
+            "_require_clean_axiom_encode_git_provenance",
             return_value=provenance,
         ),
-        patch(
-            "axiom_encode.cli.verify_rulespec_validation_waiver_set",
+        patch_cli_and_lane(
+            "verify_rulespec_validation_waiver_set",
             return_value="c" * 64,
         ),
-        patch(
-            "axiom_encode.cli._target_uses_per_file_waiver_bindings",
+        patch_cli_and_lane(
+            "_target_uses_per_file_waiver_bindings",
             return_value=per_file,
         ),
-        patch(
-            "axiom_encode.cli._build_applied_manifest_file_waiver_bindings",
+        patch_cli_and_lane(
+            "_build_applied_manifest_file_waiver_bindings",
             return_value=waiver_bindings,
         ) as bindings_mock,
-        patch(
-            "axiom_encode.cli._current_guard_encoder_execution_identity",
+        patch_cli_and_lane(
+            "_current_guard_encoder_execution_identity",
             return_value={
                 "repository": APPLIED_ENCODING_OFFICIAL_REPOSITORY,
                 "commit": "b" * 40,
@@ -2108,8 +2105,8 @@ def test_promote_reviewed_candidate_changes_only_manifest(
                 "identity_source": "trusted-runtime-attestation",
             },
         ),
-        patch(
-            "axiom_encode.cli._load_verified_applied_encoding_manifest_payload",
+        patch_cli_and_lane(
+            "_load_verified_applied_encoding_manifest_payload",
             return_value=({}, "", "d" * 64, []),
         ),
     ):
@@ -2204,8 +2201,8 @@ def test_promote_reviewed_candidate_changes_only_manifest(
     assert _git(
         repo, "ls-files", "--others", "--exclude-standard"
     ).stdout.splitlines() == [".axiom/encoding-manifests/us/statutes/7/2015/f.json"]
-    with patch(
-        "axiom_encode.cli._load_verified_applied_encoding_manifest_payload",
+    with patch_cli_and_lane(
+        "_load_verified_applied_encoding_manifest_payload",
         return_value=(payload, "", _sha256_file(manifest), []),
     ):
         coverage = _manifest_coverage_by_file(
@@ -2214,21 +2211,21 @@ def test_promote_reviewed_candidate_changes_only_manifest(
             expected_encoder_identity={},
         )
         with (
-            patch("axiom_encode.cli.load_rulespec_toolchain"),
-            patch(
-                "axiom_encode.cli.verify_rulespec_validation_waiver_set",
+            patch_cli_and_lane("load_rulespec_toolchain"),
+            patch_cli_and_lane(
+                "verify_rulespec_validation_waiver_set",
                 return_value="c" * 64,
             ),
-            patch(
-                "axiom_encode.cli.load_rulespec_local_corpus_release",
+            patch_cli_and_lane(
+                "load_rulespec_local_corpus_release",
                 return_value=object(),
             ),
-            patch(
-                "axiom_encode.cli._read_only_guard_encoder_execution_identity",
+            patch_cli_and_lane(
+                "_read_only_guard_encoder_execution_identity",
                 return_value={},
             ),
-            patch(
-                "axiom_encode.cli._load_applied_encoding_manifest_entries",
+            patch_cli_and_lane(
+                "_load_applied_encoding_manifest_entries",
                 return_value=(
                     {
                         "us/statutes/7/2015/f.yaml": {_sha256_file(rule)},
@@ -2307,12 +2304,12 @@ def test_promote_reviewed_candidate_refuses_record_binding_mismatch_before_signe
 
     with (
         patch(
-            "axiom_encode.cli._promotion_reviewed_rulespec_record_root",
+            "axiom_encode.signing_lane._promotion_reviewed_rulespec_record_root",
             return_value=record_root,
         ),
-        patch("axiom_encode.cli._recover_apply_transaction") as recover,
-        patch("axiom_encode.cli._isolated_apply_manifest_signer") as signer_context,
-        patch("axiom_encode.cli._run_generated_encoding_overlay_validation") as overlay,
+        patch_cli_and_lane("_recover_apply_transaction") as recover,
+        patch_cli_and_lane("_isolated_apply_manifest_signer") as signer_context,
+        patch_cli_and_lane("_run_generated_encoding_overlay_validation") as overlay,
         patch(
             "axiom_encode.cli.subprocess.check_output",
             wraps=subprocess.check_output,
@@ -2362,10 +2359,10 @@ def test_promote_reviewed_candidate_rejects_unallowlisted_ref(tmp_path):
 
     with (
         patch(
-            "axiom_encode.cli._promotion_reviewed_rulespec_record_root",
+            "axiom_encode.signing_lane._promotion_reviewed_rulespec_record_root",
             return_value=record_root,
         ),
-        patch("axiom_encode.cli._isolated_apply_manifest_signer") as signer_context,
+        patch_cli_and_lane("_isolated_apply_manifest_signer") as signer_context,
         pytest.raises(ValueError, match="not explicitly allowlisted"),
     ):
         cmd_promote_reviewed_candidate(args)
@@ -2410,10 +2407,10 @@ def test_promote_reviewed_candidate_refuses_unsafe_record_root(tmp_path, defect)
 
     with (
         patch(
-            "axiom_encode.cli._promotion_reviewed_rulespec_record_root",
+            "axiom_encode.signing_lane._promotion_reviewed_rulespec_record_root",
             return_value=root,
         ),
-        patch("axiom_encode.cli._isolated_apply_manifest_signer") as signer_context,
+        patch_cli_and_lane("_isolated_apply_manifest_signer") as signer_context,
         pytest.raises(ValueError, match="record"),
     ):
         cmd_promote_reviewed_candidate(args)
@@ -2442,7 +2439,7 @@ def test_promote_reviewed_candidate_rejects_caller_supplied_record_root():
     ]
     with (
         patch.object(sys, "argv", ["axiom-encode", *parser_args]),
-        patch("axiom_encode.cli.cmd_promote_reviewed_candidate") as command,
+        patch("axiom_encode.signing_lane.cmd_promote_reviewed_candidate") as command,
         pytest.raises(SystemExit),
     ):
         main()
@@ -2450,12 +2447,12 @@ def test_promote_reviewed_candidate_rejects_caller_supplied_record_root():
 
 
 def test_promotion_record_root_uses_attested_runtime_prefix(tmp_path, monkeypatch):
-    from axiom_encode.cli import _promotion_reviewed_rulespec_record_root
+    from axiom_encode.signing_lane import _promotion_reviewed_rulespec_record_root
 
     runtime = tmp_path / "opt" / "python"
     monkeypatch.setenv("AXIOM_ENCODE_TRUSTED_RUNTIME", "1")
     with patch(
-        "axiom_encode.cli._load_trusted_runtime_attestation",
+        "axiom_encode.signing_lane._load_trusted_runtime_attestation",
         return_value={"path": str(runtime / "runtime-attestation.json")},
     ):
         assert _promotion_reviewed_rulespec_record_root() == (
@@ -2463,7 +2460,7 @@ def test_promotion_record_root_uses_attested_runtime_prefix(tmp_path, monkeypatc
         )
     with (
         patch(
-            "axiom_encode.cli._load_trusted_runtime_attestation",
+            "axiom_encode.signing_lane._load_trusted_runtime_attestation",
             side_effect=RuntimeError("runtime attestation is unreadable"),
         ),
         pytest.raises(RuntimeError, match="unreadable"),
@@ -2472,7 +2469,7 @@ def test_promotion_record_root_uses_attested_runtime_prefix(tmp_path, monkeypatc
 
 
 def test_promotion_record_root_outside_runtime_is_checkout_or_none(monkeypatch):
-    from axiom_encode.cli import _promotion_reviewed_rulespec_record_root
+    from axiom_encode.signing_lane import _promotion_reviewed_rulespec_record_root
 
     monkeypatch.delenv("AXIOM_ENCODE_TRUSTED_RUNTIME", raising=False)
     assert _promotion_reviewed_rulespec_record_root() == (
@@ -2574,8 +2571,8 @@ def test_legacy_reference_inventory_rejects_omitted_dependent_and_companion(
     scheduled_sha256 = hashlib.sha256(scheduled.read_bytes()).hexdigest()
     source.unlink()
 
-    with patch(
-        "axiom_encode.cli._rulespec_migration_git_bytes",
+    with patch_cli_and_lane(
+        "_rulespec_migration_git_bytes",
         wraps=cli._rulespec_migration_git_bytes,
     ) as git_bytes:
         issues = _legacy_replacement_reference_inventory_issues(
@@ -2979,8 +2976,8 @@ def test_legacy_pending_detection_requires_signed_untampered_evidence(
     manifest_path.write_text(json.dumps(manifest) + "\n")
     signed_manifest_raw = manifest_path.read_bytes()
 
-    with patch(
-        "axiom_encode.cli._applied_encoding_manifest_verifier",
+    with patch_cli_and_lane(
+        "_applied_encoding_manifest_verifier",
         return_value=None,
     ):
         assert _legacy_replacement_pending_paths(repo) == [
@@ -2988,8 +2985,8 @@ def test_legacy_pending_detection_requires_signed_untampered_evidence(
             f"invalid:{receipt_relative.as_posix()}",
         ]
 
-    with patch(
-        "axiom_encode.cli._applied_encoding_manifest_verifier",
+    with patch_cli_and_lane(
+        "_applied_encoding_manifest_verifier",
         return_value=TEST_APPLY_SIGNING_BROKER,
     ):
         assert _legacy_replacement_pending_paths(repo) == [
@@ -3011,8 +3008,8 @@ def test_legacy_pending_detection_requires_signed_untampered_evidence(
         receipt["legacy"]["owner_class"] = "v1-manual-hmac-untrusted"
         receipt_path.write_bytes(signed_receipt_raw)
         manifest_path.write_bytes(signed_manifest_raw)
-        with patch(
-            "axiom_encode.cli._legacy_replacement_reference_inventory_issues",
+        with patch_cli_and_lane(
+            "_legacy_replacement_reference_inventory_issues",
             return_value=[
                 "legacy replacement base reference inventory omits protected "
                 "dependent us/policies/income_tax/omitted.yaml"
@@ -3439,9 +3436,7 @@ def test_running_encoder_identity_default_preserves_non_git_error(
 ):
     package_root = tmp_path / "frozen-runtime"
     package_root.mkdir()
-    monkeypatch.setattr(
-        "axiom_encode.cli._axiom_encode_repo_root", lambda: package_root
-    )
+    setattr_cli_and_lane(monkeypatch, "_axiom_encode_repo_root", lambda: package_root)
 
     with pytest.raises(
         RuntimeError,
@@ -3545,7 +3540,10 @@ def test_apply_encoder_identity_rejects_same_version_runtime_code_tampering(
     (runtime_package / "cli.py").write_text(
         (runtime_package / "cli.py").read_text() + "\nTAMPERED = True\n"
     )
-    monkeypatch.setattr("axiom_encode.cli.__file__", str(runtime_package / "cli.py"))
+    # The package identity is read relative to signing_lane.py.
+    monkeypatch.setattr(
+        "axiom_encode.signing_lane.__file__", str(runtime_package / "signing_lane.py")
+    )
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setenv("GITHUB_WORKSPACE", str(workspace))
     monkeypatch.setenv("GITHUB_SHA", commit)
@@ -6093,8 +6091,8 @@ class TestCmdEvalSuiteRevalidate:
                     ],
                 ),
             ) as mock_verify,
-            patch(
-                "axiom_encode.cli.resolve_corpus_source_unit",
+            patch_cli_and_lane(
+                "resolve_corpus_source_unit",
                 return_value=SimpleNamespace(
                     body="authoritative source text",
                     citation_path="us/statute/7/2014/e/6/A",
@@ -7050,7 +7048,7 @@ class TestCmdValidate:
             policyengine_match=None,
         )
 
-        with patch("axiom_encode.cli.ValidatorPipeline") as mock_pipeline_cls:
+        with patch_cli_and_lane("ValidatorPipeline") as mock_pipeline_cls:
             mock_pipeline_cls.return_value.validate.return_value = mock_result
             with pytest.raises(SystemExit) as exc_info:
                 cmd_validate(args)
@@ -7114,7 +7112,7 @@ class TestCmdValidate:
             return True, None
 
         with (
-            patch.object(cli_module, "ValidatorPipeline", AdmissionPipeline),
+            patch_cli_and_lane("ValidatorPipeline", AdmissionPipeline),
             patch.object(cli_module, "_validate_one", side_effect=validate_one),
             patch.object(validator_pipeline.os, "walk", side_effect=counting_walk),
             pytest.raises(SystemExit) as exc_info,
@@ -7213,7 +7211,7 @@ class TestCmdValidate:
                 )
 
         with (
-            patch("axiom_encode.cli.ValidatorPipeline", InterpretationPipeline),
+            patch_cli_and_lane("ValidatorPipeline", InterpretationPipeline),
             pytest.raises(SystemExit) as exc_info,
         ):
             cmd_validate(args)
@@ -7244,7 +7242,7 @@ class TestCmdValidate:
         )
 
         with (
-            patch("axiom_encode.cli.ValidatorPipeline") as pipeline,
+            patch_cli_and_lane("ValidatorPipeline") as pipeline,
             pytest.raises(
                 PolicyEngineRuntimeError,
                 match="requires --policyengine-runtime-root",
@@ -7281,7 +7279,7 @@ class TestCmdValidate:
         )
         mock_result.total_duration_ms = 100
 
-        with patch("axiom_encode.cli.ValidatorPipeline") as mock_pipeline_cls:
+        with patch_cli_and_lane("ValidatorPipeline") as mock_pipeline_cls:
             mock_pipeline_cls.return_value.validate.return_value = mock_result
             with pytest.raises(SystemExit) as exc_info:
                 cmd_validate(args)
@@ -7312,7 +7310,7 @@ class TestCmdValidate:
         mock_result.results = {}
         mock_result.total_duration_ms = 100
 
-        with patch("axiom_encode.cli.ValidatorPipeline") as mock_pipeline_cls:
+        with patch_cli_and_lane("ValidatorPipeline") as mock_pipeline_cls:
             mock_pipeline_cls.return_value.validate.return_value = mock_result
             with pytest.raises(SystemExit) as exc_info:
                 cmd_validate(args)
@@ -7352,7 +7350,7 @@ class TestCmdValidate:
             policyengine_match=0.98,
         )
 
-        with patch("axiom_encode.cli.ValidatorPipeline") as mock_pipeline_cls:
+        with patch_cli_and_lane("ValidatorPipeline") as mock_pipeline_cls:
             mock_pipeline_cls.return_value.validate.return_value = mock_result
             with pytest.raises(SystemExit) as exc_info:
                 cmd_validate(args)
@@ -7405,7 +7403,7 @@ class TestCmdValidate:
             policyengine_match=0.80,
         )
 
-        with patch("axiom_encode.cli.ValidatorPipeline") as mock_pipeline_cls:
+        with patch_cli_and_lane("ValidatorPipeline") as mock_pipeline_cls:
             mock_pipeline_cls.return_value.validate.return_value = mock_result
             with pytest.raises(SystemExit) as exc_info:
                 cmd_validate(args)
@@ -7453,7 +7451,7 @@ class TestCmdValidate:
         )
         mock_result.total_duration_ms = 100
 
-        with patch("axiom_encode.cli.ValidatorPipeline") as mock_pipeline_cls:
+        with patch_cli_and_lane("ValidatorPipeline") as mock_pipeline_cls:
             mock_pipeline_cls.return_value.validate.return_value = mock_result
             with pytest.raises(SystemExit) as exc_info:
                 cmd_validate(args)
@@ -7507,7 +7505,7 @@ class TestCmdValidate:
             policyengine_match=1.0,
         )
 
-        with patch("axiom_encode.cli.ValidatorPipeline") as mock_pipeline_cls:
+        with patch_cli_and_lane("ValidatorPipeline") as mock_pipeline_cls:
             mock_pipeline_cls.return_value.validate.return_value = mock_result
             with pytest.raises(SystemExit) as exc_info:
                 cmd_validate(args)
@@ -7863,8 +7861,8 @@ class TestCmdValidate:
         }
 
         with (
-            patch(
-                "axiom_encode.cli._resolve_canonical_rulespec_checkout",
+            patch_cli_and_lane(
+                "_resolve_canonical_rulespec_checkout",
                 return_value=checkout,
             ),
             patch(
@@ -7885,7 +7883,7 @@ class TestCmdValidate:
         args = MagicMock()
         args.files = [rulespec_file]
         args.oracle = oracle
-        with patch("axiom_encode.cli.ValidatorPipeline") as mock_pipeline_cls:
+        with patch_cli_and_lane("ValidatorPipeline") as mock_pipeline_cls:
             with pytest.raises(ValueError, match="Unsupported validate oracle"):
                 cmd_validate(args)
             mock_pipeline_cls.assert_not_called()
@@ -7939,7 +7937,7 @@ class TestCmdValidate:
         )
         mock_result.total_duration_ms = 100
 
-        with patch("axiom_encode.cli.ValidatorPipeline") as mock_pipeline_cls:
+        with patch_cli_and_lane("ValidatorPipeline") as mock_pipeline_cls:
             mock_pipeline_cls.return_value.validate.return_value = mock_result
             with pytest.raises(SystemExit) as exc_info:
                 cmd_validate(args)
@@ -7974,7 +7972,7 @@ class TestCmdValidate:
             policyengine_match=None,
         )
 
-        with patch("axiom_encode.cli.ValidatorPipeline") as mock_pipeline_cls:
+        with patch_cli_and_lane("ValidatorPipeline") as mock_pipeline_cls:
             mock_pipeline = mock_pipeline_cls.return_value
             mock_pipeline.validate.return_value = mock_result
             with pytest.raises(SystemExit) as exc_info:
@@ -8008,7 +8006,7 @@ class TestCmdValidate:
         )
         mock_result.total_duration_ms = 100
 
-        with patch("axiom_encode.cli.ValidatorPipeline") as mock_pipeline_cls:
+        with patch_cli_and_lane("ValidatorPipeline") as mock_pipeline_cls:
             mock_pipeline_cls.return_value.validate.return_value = mock_result
             with pytest.raises(SystemExit) as exc_info:
                 cmd_validate(args)
@@ -8043,7 +8041,7 @@ class TestCmdValidate:
             policyengine_match=None,
         )
 
-        with patch("axiom_encode.cli.ValidatorPipeline") as mock_pipeline_cls:
+        with patch_cli_and_lane("ValidatorPipeline") as mock_pipeline_cls:
             mock_pipeline_cls.return_value.validate.return_value = mock_result
             with pytest.raises(SystemExit) as exc_info:
                 cmd_validate(args)
@@ -9725,7 +9723,7 @@ rules:
         rules_file.write_bytes(original)
 
         with patch(
-            "axiom_encode.cli._fsync_directory",
+            "axiom_encode.signing_lane._fsync_directory",
             side_effect=OSError("injected directory fsync failure"),
         ):
             result = _normalize_invalid_proof_atom_kinds_file(rules_file)
@@ -10572,8 +10570,9 @@ rules:
         requested.append((requested_path, corpus_release))
         return exact_excerpt
 
-    monkeypatch.setattr(
-        "axiom_encode.cli._local_corpus_body_for_corpus_path",
+    setattr_cli_and_lane(
+        monkeypatch,
+        "_local_corpus_body_for_corpus_path",
         source_body,
     )
 
@@ -10625,8 +10624,9 @@ rules:
           corpus_citation_path: us-la/statute/47:297.8
           excerpt: a credit equal to ... percent of the federal earned income tax credit
 """
-    monkeypatch.setattr(
-        "axiom_encode.cli._local_corpus_body_for_corpus_path",
+    setattr_cli_and_lane(
+        monkeypatch,
+        "_local_corpus_body_for_corpus_path",
         lambda _path, *, corpus_release: source_body,
     )
 
@@ -10656,8 +10656,9 @@ rules:
           corpus_citation_path: us-la/statute/47:297.8
           excerpt: a credit equal to ... percent of the federal earned income tax credit
 """
-    monkeypatch.setattr(
-        "axiom_encode.cli._local_corpus_body_for_corpus_path",
+    setattr_cli_and_lane(
+        monkeypatch,
+        "_local_corpus_body_for_corpus_path",
         lambda _path, *, corpus_release: (
             "A credit equal to five percent of the federal earned income tax credit."
         ),
@@ -10688,8 +10689,9 @@ rules:
           corpus_citation_path: us-la/statute/example
           excerpt: The qualifying amount is $100.
 """
-    monkeypatch.setattr(
-        "axiom_encode.cli._local_corpus_body_for_corpus_path",
+    setattr_cli_and_lane(
+        monkeypatch,
+        "_local_corpus_body_for_corpus_path",
         lambda _path, *, corpus_release: source_body,
     )
 
@@ -14526,7 +14528,7 @@ class TestCmdEncode:
         with (
             patch("axiom_encode.cli.codex_auth_error", return_value=None),
             patch(
-                "axiom_encode.cli._git_checkout_execution_identity",
+                "axiom_encode.signing_lane._git_checkout_execution_identity",
                 side_effect=test_git_checkout_identity,
             ),
             patch(
@@ -14545,8 +14547,8 @@ class TestCmdEncode:
                 ):
                     return load_verified_release(*args, **kwargs)
 
-            with patch(
-                "axiom_encode.cli.load_rulespec_local_corpus_release",
+            with patch_cli_and_lane(
+                "load_rulespec_local_corpus_release",
                 side_effect=load_test_release,
             ):
                 yield
@@ -14784,8 +14786,8 @@ class TestCmdEncode:
         import axiom_encode.cli as cli_module
 
         args = self._make_args(tmp_path)
-        with patch(
-            "axiom_encode.cli.resolve_corpus_source_unit",
+        with patch_cli_and_lane(
+            "resolve_corpus_source_unit",
             wraps=cli_module.resolve_corpus_source_unit,
         ) as resolve:
             _mock_run, exit_code = self._run_encode(args, self._make_eval_result(True))
@@ -14841,7 +14843,7 @@ class TestCmdEncode:
 
         with (
             patch("axiom_encode.cli.run_model_eval") as model_call,
-            patch("axiom_encode.cli._pinned_apply_engine_binding") as bind,
+            patch_cli_and_lane("_pinned_apply_engine_binding") as bind,
             patch.dict(os.environ, {}, clear=True),
         ):
             with pytest.raises(SystemExit) as exc_info:
@@ -14871,8 +14873,8 @@ class TestCmdEncode:
 
         with (
             patch("axiom_encode.cli.run_model_eval") as model_call,
-            patch(
-                "axiom_encode.cli.resolve_corpus_source_unit", side_effect=refusal
+            patch_cli_and_lane(
+                "resolve_corpus_source_unit", side_effect=refusal
             ) as resolve,
             patch.dict(os.environ, {}, clear=True),
         ):
@@ -14894,7 +14896,7 @@ class TestCmdEncode:
 
         with (
             patch("axiom_encode.cli.run_model_eval") as model_call,
-            patch("axiom_encode.cli.load_rulespec_local_corpus_release") as load,
+            patch_cli_and_lane("load_rulespec_local_corpus_release") as load,
             patch.dict(os.environ, {}, clear=True),
         ):
             with pytest.raises((SystemExit, ValueError, FileNotFoundError)):
@@ -15264,7 +15266,7 @@ class TestCmdEncode:
         with (
             patch("axiom_encode.cli.run_model_eval", side_effect=generate) as mock_run,
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=validate,
             ) as mock_validate,
             patch(
@@ -15291,7 +15293,7 @@ class TestCmdEncode:
         args = self._make_args(
             tmp_path, apply=True, sync=False, axiom_rules_engine_ref=pin
         )
-        with patch("axiom_encode.cli._pinned_apply_engine_binding") as binding:
+        with patch_cli_and_lane("_pinned_apply_engine_binding") as binding:
             code, _, _, generation, overlay, applied = (
                 self._run_validator_escalation_case(args, [True])
             )
@@ -15307,7 +15309,7 @@ class TestCmdEncode:
     ):
         args = self._make_args(tmp_path, apply=True, axiom_rules_engine_ref=pin)
         with (
-            patch("axiom_encode.cli._isolated_apply_manifest_signer") as signer,
+            patch_cli_and_lane("_isolated_apply_manifest_signer") as signer,
             patch("axiom_encode.cli.run_model_eval") as generate,
         ):
             with pytest.raises(
@@ -15333,8 +15335,8 @@ class TestCmdEncode:
         )
         signer = MagicMock(spec=cli_module.SigningBroker)
         with (
-            patch(
-                "axiom_encode.cli._pinned_apply_engine_binding",
+            patch_cli_and_lane(
+                "_pinned_apply_engine_binding",
                 wraps=cli_module._pinned_apply_engine_binding,
             ) as binding,
             patch("axiom_encode.cli.run_model_eval") as generate,
@@ -15684,8 +15686,8 @@ class TestCmdEncode:
 
         with (
             patch("axiom_encode.cli.run_model_eval", side_effect=generate) as run,
-            patch("axiom_encode.cli._isolated_apply_manifest_signer") as signer,
-            patch("axiom_encode.cli._recover_apply_transaction") as recover,
+            patch_cli_and_lane("_isolated_apply_manifest_signer") as signer,
+            patch_cli_and_lane("_recover_apply_transaction") as recover,
             patch.dict(
                 os.environ,
                 {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
@@ -15911,9 +15913,9 @@ class TestCmdEncode:
             pass
 
         with (
-            patch(
-                "axiom_encode.cli._resolve_encode_replacement_target",
-                return_value=cli_module._EncodeReplacementTarget(
+            patch_cli_and_lane(
+                "_resolve_encode_replacement_target",
+                return_value=signing_lane._EncodeReplacementTarget(
                     relative_output=explicit, context_paths=()
                 ),
             ),
@@ -16217,8 +16219,8 @@ class TestCmdEncode:
             corpus_path=args.corpus_path,
         )
 
-        with patch(
-            "axiom_encode.cli._applied_encoding_manifest_verifier",
+        with patch_cli_and_lane(
+            "_applied_encoding_manifest_verifier",
             return_value=TEST_APPLY_SIGNING_BROKER,
         ):
             assert _legacy_replacement_pending_paths(args.policy_repo_path) == [
@@ -16228,11 +16230,11 @@ class TestCmdEncode:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], {}),
             ),
             patch(
-                "axiom_encode.cli._git_repo_provenance",
+                "axiom_encode.signing_lane._git_repo_provenance",
                 return_value={
                     "root": "/repo/axiom-encode",
                     "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -16240,7 +16242,7 @@ class TestCmdEncode:
                 },
             ),
             patch(
-                "axiom_encode.cli._require_axiom_encode_version_provenance",
+                "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
                 return_value={
                     "version": AXIOM_ENCODE_TEST_VERSION,
                     "version_commit": "f" * 40,
@@ -16263,8 +16265,8 @@ class TestCmdEncode:
         )
         applied_files = json.loads(dependent_manifest.read_text())["applied_files"]
         assert evidence_relative.as_posix() in {item["path"] for item in applied_files}
-        with patch(
-            "axiom_encode.cli._applied_encoding_manifest_verifier",
+        with patch_cli_and_lane(
+            "_applied_encoding_manifest_verifier",
             return_value=TEST_APPLY_SIGNING_BROKER,
         ):
             assert _legacy_replacement_pending_paths(args.policy_repo_path) == []
@@ -16285,8 +16287,8 @@ class TestCmdEncode:
             TEST_APPLY_SIGNING_BROKER,
         )
         dependent_manifest.write_text(json.dumps(dependent_payload) + "\n")
-        with patch(
-            "axiom_encode.cli._applied_encoding_manifest_verifier",
+        with patch_cli_and_lane(
+            "_applied_encoding_manifest_verifier",
             return_value=TEST_APPLY_SIGNING_BROKER,
         ):
             assert _legacy_replacement_pending_paths(args.policy_repo_path) == [
@@ -17013,7 +17015,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", side_effect=generate) as model,
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=validate,
             ),
             patch(
@@ -17089,7 +17091,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", side_effect=generate) as mock_run,
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=validate,
             ),
             patch(
@@ -17188,7 +17190,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", side_effect=generate) as mock_run,
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=validate,
             ),
             patch(
@@ -17502,13 +17504,12 @@ rules:
     def test_full_overlay_validator_issues_preserve_post_prompt_bound_diagnostics(
         self,
     ):
-        import axiom_encode.cli as cli_module
 
         long_issue = "long issue " + ("x" * 17_000)
         raw_issues = [long_issue, *(f"issue {index}" for index in range(63))]
         raw_issues.append(long_issue)
 
-        issues = cli_module._full_overlay_validator_issues(
+        issues = signing_lane._full_overlay_validator_issues(
             SimpleNamespace(issues=raw_issues, error=raw_issues[0]),
             relative_file=Path("statutes/26/1.yaml"),
             validator_name="ci",
@@ -17882,7 +17883,7 @@ rules:
             rulespec="format: rulespec/v1\nrules: []\n",
             tests="[]\n",
         )
-        test_case = cli_module._RequiredTestCaseContract(
+        test_case = signing_lane._RequiredTestCaseContract(
             name="required",
             period={
                 "period_kind": "custom",
@@ -17893,7 +17894,7 @@ rules:
             input={"fact": True},
             required_output={"result": "holds"},
         )
-        contract = cli_module._DeferredOutputReviewContract(
+        contract = signing_lane._DeferredOutputReviewContract(
             citation="us/regulation/7/273/4",
             rulespec_path="us/regulations/7/273/4.yaml",
             required_deferred_outputs=(),
@@ -18489,7 +18490,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=RuntimeError("validator interrupted"),
             ),
             patch.dict(os.environ, TEST_APPLY_SIGNING_ENV, clear=True),
@@ -18587,8 +18588,8 @@ rules:
             baseline=baseline,
         )
 
-        with patch(
-            "axiom_encode.cli._resolve_encode_replacement_target",
+        with patch_cli_and_lane(
+            "_resolve_encode_replacement_target",
             return_value=replacement,
         ) as mock_resolve:
             mock_run, exit_code = self._run_encode(
@@ -18654,8 +18655,8 @@ rules:
         )
         with (
             patch("axiom_encode.cli.run_model_eval") as mock_run,
-            patch(
-                "axiom_encode.cli._require_applied_encoding_manifest_signer",
+            patch_cli_and_lane(
+                "_require_applied_encoding_manifest_signer",
                 side_effect=RuntimeError(signing_error),
             ),
             pytest.raises(RuntimeError, match=r"trusted signing broker.*\(preflight\)"),
@@ -18712,7 +18713,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], {}),
             ),
             patch(
@@ -19097,7 +19098,7 @@ rules:
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
             patch(
-                "axiom_encode.cli._git_repo_provenance",
+                "axiom_encode.signing_lane._git_repo_provenance",
                 return_value={
                     "root": "/repo/axiom-encode",
                     "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -19105,7 +19106,7 @@ rules:
                 },
             ),
             patch(
-                "axiom_encode.cli._require_axiom_encode_version_provenance",
+                "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
                 return_value={
                     "version": AXIOM_ENCODE_TEST_VERSION,
                     "version_commit": "a" * 40,
@@ -19183,8 +19184,7 @@ rules:
             assert record["cases"] == 1
             assert record["assertions"] == 1
             assert record["final_tests_sha256"] == _sha256_file(target_test)
-            with patch.object(
-                cli,
+            with patch_cli_and_lane(
                 "_applied_encoding_manifest_verifier",
                 return_value=TEST_APPLY_SIGNING_BROKER,
             ):
@@ -19239,7 +19239,7 @@ rules:
         owner_layout,
         owner_defect=None,
     ):
-        from axiom_encode.cli import _resolve_legacy_replacement_contract
+        from axiom_encode.signing_lane import _resolve_legacy_replacement_contract
         from axiom_encode.toolchain import load_rulespec_local_corpus_release
 
         output_root = tmp_path / "out"
@@ -19452,12 +19452,12 @@ rules:
             return [(overlay_target, passed)]
 
         with (
-            patch("axiom_encode.cli.ValidatorPipeline"),
+            patch_cli_and_lane("ValidatorPipeline"),
             patch(
-                "axiom_encode.cli._validate_overlay_files",
+                "axiom_encode.signing_lane._validate_overlay_files",
                 side_effect=validate_recreated_destination_parent,
             ),
-            patch("axiom_encode.cli._record_successful_apply_validation"),
+            patch("axiom_encode.signing_lane._record_successful_apply_validation"),
         ):
             can_apply, issues, supplemental = (
                 _validate_generated_encoding_in_policy_overlay(
@@ -19485,7 +19485,7 @@ rules:
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
             patch(
-                "axiom_encode.cli._git_repo_provenance",
+                "axiom_encode.signing_lane._git_repo_provenance",
                 return_value={
                     "root": "/repo/axiom-encode",
                     "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -19493,7 +19493,7 @@ rules:
                 },
             ),
             patch(
-                "axiom_encode.cli._require_axiom_encode_version_provenance",
+                "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
                 return_value={
                     "version": AXIOM_ENCODE_TEST_VERSION,
                     "version_commit": "f" * 40,
@@ -19724,11 +19724,11 @@ rules:
     def test_in_place_source_bound_dependent_completes_signed_transaction(
         self, tmp_path: Path
     ) -> None:
-        from axiom_encode.cli import _resolve_legacy_replacement_contract
         from axiom_encode.prepare_signed_backfill import (
             authorized_changed_paths,
             stage_authorized_changes,
         )
+        from axiom_encode.signing_lane import _resolve_legacy_replacement_contract
         from axiom_encode.toolchain import load_rulespec_local_corpus_release
 
         checkout = tmp_path / "rulespec-us"
@@ -19894,7 +19894,7 @@ rules:
                     },
                 ),
                 patch(
-                    "axiom_encode.cli._git_repo_provenance",
+                    "axiom_encode.signing_lane._git_repo_provenance",
                     return_value={
                         "root": "/repo/axiom-encode",
                         "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -19902,7 +19902,7 @@ rules:
                     },
                 ),
                 patch(
-                    "axiom_encode.cli._require_axiom_encode_version_provenance",
+                    "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
                     return_value={
                         "version": AXIOM_ENCODE_TEST_VERSION,
                         "version_commit": "f" * 40,
@@ -19968,8 +19968,8 @@ rules:
                         "AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY,
                     },
                 ),
-                patch(
-                    "axiom_encode.cli._applied_encoding_manifest_verifier",
+                patch_cli_and_lane(
+                    "_applied_encoding_manifest_verifier",
                     return_value=TEST_APPLY_SIGNING_BROKER,
                 ),
             ):
@@ -20021,12 +20021,12 @@ rules:
                     "AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY,
                 },
             ),
-            patch(
-                "axiom_encode.cli._read_only_guard_encoder_execution_identity",
+            patch_cli_and_lane(
+                "_read_only_guard_encoder_execution_identity",
                 return_value=TEST_PINNED_ENCODER_IDENTITY,
             ),
-            patch(
-                "axiom_encode.cli._applied_encoding_manifest_verifier",
+            patch_cli_and_lane(
+                "_applied_encoding_manifest_verifier",
                 return_value=TEST_APPLY_SIGNING_BROKER,
             ),
         ):
@@ -20049,7 +20049,7 @@ rules:
         tmp_path,
         dependent_owner,
     ):
-        from axiom_encode.cli import _resolve_legacy_replacement_contract
+        from axiom_encode.signing_lane import _resolve_legacy_replacement_contract
         from axiom_encode.toolchain import load_rulespec_local_corpus_release
 
         # The identity fixture advertises this synthetic engine as a Git checkout.
@@ -20616,12 +20616,12 @@ rules:
             return [(overlay_target, passed), *[(path, passed) for path in exact_paths]]
 
         with (
-            patch("axiom_encode.cli.ValidatorPipeline"),
+            patch_cli_and_lane("ValidatorPipeline"),
             patch(
-                "axiom_encode.cli._validate_overlay_files",
+                "axiom_encode.signing_lane._validate_overlay_files",
                 side_effect=validate_exact_overlay,
             ),
-            patch("axiom_encode.cli._record_successful_apply_validation"),
+            patch("axiom_encode.signing_lane._record_successful_apply_validation"),
         ):
             can_apply, issues, supplemental = (
                 _validate_generated_encoding_in_policy_overlay(
@@ -20653,12 +20653,12 @@ rules:
             assert b"      checked_paths:\n" in overlay_bytes
 
         with (
-            patch("axiom_encode.cli.ValidatorPipeline"),
+            patch_cli_and_lane("ValidatorPipeline"),
             patch(
-                "axiom_encode.cli._validate_overlay_files",
+                "axiom_encode.signing_lane._validate_overlay_files",
                 side_effect=validate_exact_overlay,
             ),
-            patch("axiom_encode.cli._record_successful_apply_validation"),
+            patch("axiom_encode.signing_lane._record_successful_apply_validation"),
         ):
             second_can_apply, second_issues, second_supplemental = (
                 _validate_generated_encoding_in_policy_overlay(
@@ -20689,7 +20689,7 @@ rules:
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
             patch(
-                "axiom_encode.cli._git_repo_provenance",
+                "axiom_encode.signing_lane._git_repo_provenance",
                 return_value={
                     "root": "/repo/axiom-encode",
                     "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -20697,15 +20697,15 @@ rules:
                 },
             ),
             patch(
-                "axiom_encode.cli._require_axiom_encode_version_provenance",
+                "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
                 return_value={
                     "version": AXIOM_ENCODE_TEST_VERSION,
                     "version_commit": "f" * 40,
                     "identity_source": "git",
                 },
             ),
-            patch(
-                "axiom_encode.cli._require_apply_post_install_closure",
+            patch_cli_and_lane(
+                "_require_apply_post_install_closure",
                 side_effect=RuntimeError(
                     "injected retained-successor post-install failure"
                 ),
@@ -20745,7 +20745,7 @@ rules:
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
             patch(
-                "axiom_encode.cli._git_repo_provenance",
+                "axiom_encode.signing_lane._git_repo_provenance",
                 return_value={
                     "root": "/repo/axiom-encode",
                     "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -20753,7 +20753,7 @@ rules:
                 },
             ),
             patch(
-                "axiom_encode.cli._require_axiom_encode_version_provenance",
+                "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
                 return_value={
                     "version": AXIOM_ENCODE_TEST_VERSION,
                     "version_commit": "f" * 40,
@@ -20996,16 +20996,16 @@ rules:
                     "AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY,
                 },
             ),
-            patch(
-                "axiom_encode.cli._read_only_guard_encoder_execution_identity",
+            patch_cli_and_lane(
+                "_read_only_guard_encoder_execution_identity",
                 return_value=TEST_PINNED_ENCODER_IDENTITY,
             ),
-            patch(
-                "axiom_encode.cli._current_guard_encoder_execution_identity",
+            patch_cli_and_lane(
+                "_current_guard_encoder_execution_identity",
                 return_value=TEST_PINNED_ENCODER_IDENTITY,
             ),
-            patch(
-                "axiom_encode.cli._applied_encoding_manifest_verifier",
+            patch_cli_and_lane(
+                "_applied_encoding_manifest_verifier",
                 return_value=TEST_APPLY_SIGNING_BROKER,
             ),
         ):
@@ -21437,7 +21437,7 @@ rules:
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
             patch(
-                "axiom_encode.cli._git_repo_provenance",
+                "axiom_encode.signing_lane._git_repo_provenance",
                 return_value={
                     "root": "/repo/axiom-encode",
                     "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -21445,7 +21445,7 @@ rules:
                 },
             ),
             patch(
-                "axiom_encode.cli._require_axiom_encode_version_provenance",
+                "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
                 return_value={
                     "version": AXIOM_ENCODE_TEST_VERSION,
                     "version_commit": "version123",
@@ -21487,8 +21487,8 @@ rules:
             return _atomic_replace_bytes(target, raw, mode=mode)
 
         with (
-            patch(
-                "axiom_encode.cli._atomic_replace_bytes",
+            patch_cli_and_lane(
+                "_atomic_replace_bytes",
                 side_effect=fail_second_replace,
             ),
             pytest.raises(RuntimeError, match="apply transaction failed"),
@@ -21504,7 +21504,7 @@ rules:
         from axiom_encode.cli import _atomic_replace_bytes
 
         target = tmp_path / "one/two/rule.yaml"
-        with patch("axiom_encode.cli._fsync_directory") as fsync_directory:
+        with patch("axiom_encode.signing_lane._fsync_directory") as fsync_directory:
             _atomic_replace_bytes(target, b"rule\n")
 
         assert target.read_bytes() == b"rule\n"
@@ -21633,7 +21633,7 @@ rules:
     def test_apply_transaction_historical_manifest_is_deletion_only(
         self, tmp_path, manifest_tail
     ):
-        from axiom_encode.cli import _apply_transaction_target_relative_path
+        from axiom_encode.signing_lane import _apply_transaction_target_relative_path
 
         checkout = tmp_path / "rulespec-us"
         (checkout / "us-az/policies").mkdir(parents=True)
@@ -21709,7 +21709,7 @@ rules:
         journal_path.chmod(0o600)
 
         with (
-            patch("axiom_encode.cli._MAX_APPLY_TRANSACTION_RECOVERY_BYTES", 7),
+            patch("axiom_encode.signing_lane._MAX_APPLY_TRANSACTION_RECOVERY_BYTES", 7),
             pytest.raises(RuntimeError, match="cumulative byte limit"),
         ):
             _recover_apply_transaction(checkout)
@@ -21831,7 +21831,7 @@ _install_apply_transaction(
         script = f"""
 import os
 from pathlib import Path
-import axiom_encode.cli as cli
+import axiom_encode.signing_lane as cli
 checkout = Path({str(checkout)!r})
 first = Path({str(first)!r})
 second = Path({str(second)!r})
@@ -21871,7 +21871,7 @@ cli._install_apply_transaction(
         script = f"""
 import os
 from pathlib import Path
-import axiom_encode.cli as cli
+import axiom_encode.signing_lane as cli
 checkout = Path({str(checkout)!r})
 first = Path({str(first)!r})
 second = Path({str(second)!r})
@@ -21911,7 +21911,7 @@ cli._install_apply_transaction(
         script = f"""
 import os
 from pathlib import Path
-import axiom_encode.cli as cli
+import axiom_encode.signing_lane as cli
 checkout = Path({str(checkout)!r})
 target = Path({str(target)!r})
 def kill_before_committed_cleanup(_transaction_dir):
@@ -21994,7 +21994,7 @@ cli._install_apply_transaction(
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
             patch(
-                "axiom_encode.cli._git_repo_provenance",
+                "axiom_encode.signing_lane._git_repo_provenance",
                 return_value={
                     "root": "/repo/axiom-encode",
                     "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -22002,15 +22002,15 @@ cli._install_apply_transaction(
                 },
             ),
             patch(
-                "axiom_encode.cli._require_axiom_encode_version_provenance",
+                "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
                 return_value={
                     "version": AXIOM_ENCODE_TEST_VERSION,
                     "version_commit": "version123",
                     "identity_source": "git",
                 },
             ),
-            patch(
-                "axiom_encode.cli._atomic_replace_bytes",
+            patch_cli_and_lane(
+                "_atomic_replace_bytes",
                 side_effect=mutate_engine_after_first_install,
             ),
             pytest.raises(RuntimeError, match="execution dependency changed"),
@@ -22064,7 +22064,7 @@ cli._install_apply_transaction(
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
             patch(
-                "axiom_encode.cli._git_repo_provenance",
+                "axiom_encode.signing_lane._git_repo_provenance",
                 return_value={
                     "root": "/repo/axiom-encode",
                     "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -22072,7 +22072,7 @@ cli._install_apply_transaction(
                 },
             ),
             patch(
-                "axiom_encode.cli._require_axiom_encode_version_provenance",
+                "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
                 return_value={
                     "version": AXIOM_ENCODE_TEST_VERSION,
                     "version_commit": "version123",
@@ -22139,7 +22139,7 @@ cli._install_apply_transaction(
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
             patch(
-                "axiom_encode.cli._git_repo_provenance",
+                "axiom_encode.signing_lane._git_repo_provenance",
                 return_value={
                     "root": "/repo/axiom-encode",
                     "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -22147,7 +22147,7 @@ cli._install_apply_transaction(
                 },
             ),
             patch(
-                "axiom_encode.cli._require_axiom_encode_version_provenance",
+                "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
                 return_value={
                     "version": AXIOM_ENCODE_TEST_VERSION,
                     "version_commit": "version123",
@@ -22217,7 +22217,7 @@ cli._install_apply_transaction(
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
             patch(
-                "axiom_encode.cli._git_repo_provenance",
+                "axiom_encode.signing_lane._git_repo_provenance",
                 return_value={
                     "root": "/repo/axiom-encode",
                     "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -22225,7 +22225,7 @@ cli._install_apply_transaction(
                 },
             ),
             patch(
-                "axiom_encode.cli._require_axiom_encode_version_provenance",
+                "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
                 return_value={
                     "version": AXIOM_ENCODE_TEST_VERSION,
                     "version_commit": "version123",
@@ -22303,7 +22303,7 @@ cli._install_apply_transaction(
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
             patch(
-                "axiom_encode.cli._git_repo_provenance",
+                "axiom_encode.signing_lane._git_repo_provenance",
                 return_value={
                     "root": "/repo/axiom-encode",
                     "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -22311,7 +22311,7 @@ cli._install_apply_transaction(
                 },
             ),
             patch(
-                "axiom_encode.cli._require_axiom_encode_version_provenance",
+                "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
                 return_value={
                     "version": AXIOM_ENCODE_TEST_VERSION,
                     "version_commit": "version123",
@@ -22373,7 +22373,7 @@ rules: []
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
             patch(
-                "axiom_encode.cli._git_repo_provenance",
+                "axiom_encode.signing_lane._git_repo_provenance",
                 return_value={
                     "root": "/repo/axiom-encode",
                     "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -22381,7 +22381,7 @@ rules: []
                 },
             ),
             patch(
-                "axiom_encode.cli._require_axiom_encode_version_provenance",
+                "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
                 return_value={
                     "version": AXIOM_ENCODE_TEST_VERSION,
                     "version_commit": "version123",
@@ -22467,7 +22467,7 @@ rules: []
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
             patch(
-                "axiom_encode.cli._git_repo_provenance",
+                "axiom_encode.signing_lane._git_repo_provenance",
                 return_value={
                     "root": "/repo/axiom-encode",
                     "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -22475,7 +22475,7 @@ rules: []
                 },
             ),
             patch(
-                "axiom_encode.cli._require_axiom_encode_version_provenance",
+                "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
                 return_value={
                     "version": AXIOM_ENCODE_TEST_VERSION,
                     "version_commit": "version123",
@@ -22564,7 +22564,7 @@ rules: []
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
             patch(
-                "axiom_encode.cli._git_repo_provenance",
+                "axiom_encode.signing_lane._git_repo_provenance",
                 return_value={
                     "root": "/repo/axiom-encode",
                     "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -22572,7 +22572,7 @@ rules: []
                 },
             ),
             patch(
-                "axiom_encode.cli._require_axiom_encode_version_provenance",
+                "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
                 return_value={
                     "version": AXIOM_ENCODE_TEST_VERSION,
                     "version_commit": "version123",
@@ -22605,7 +22605,7 @@ rules: []
                     },
                 ),
                 patch(
-                    "axiom_encode.cli._git_repo_provenance",
+                    "axiom_encode.signing_lane._git_repo_provenance",
                     return_value={
                         "root": "/repo/axiom-encode",
                         "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -22613,7 +22613,7 @@ rules: []
                     },
                 ),
                 patch(
-                    "axiom_encode.cli._require_axiom_encode_version_provenance",
+                    "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
                     return_value={
                         "version": AXIOM_ENCODE_TEST_VERSION,
                         "version_commit": "version123",
@@ -22655,7 +22655,7 @@ rules: []
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
             patch(
-                "axiom_encode.cli._git_repo_provenance",
+                "axiom_encode.signing_lane._git_repo_provenance",
                 return_value={
                     "root": "/repo/axiom-encode",
                     "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -22663,7 +22663,7 @@ rules: []
                 },
             ),
             patch(
-                "axiom_encode.cli._require_axiom_encode_version_provenance",
+                "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
                 return_value={
                     "version": AXIOM_ENCODE_TEST_VERSION,
                     "version_commit": "version123",
@@ -22699,7 +22699,7 @@ rules: []
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
             patch(
-                "axiom_encode.cli._git_repo_provenance",
+                "axiom_encode.signing_lane._git_repo_provenance",
                 return_value={
                     "root": "/repo/axiom-encode",
                     "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -22707,7 +22707,7 @@ rules: []
                 },
             ),
             patch(
-                "axiom_encode.cli._require_axiom_encode_version_provenance",
+                "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
                 return_value={
                     "version": AXIOM_ENCODE_TEST_VERSION,
                     "version_commit": "version123",
@@ -22752,7 +22752,7 @@ rules: []
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
             patch(
-                "axiom_encode.cli._git_repo_provenance",
+                "axiom_encode.signing_lane._git_repo_provenance",
                 return_value={
                     "root": "/repo/axiom-encode",
                     "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -22760,7 +22760,7 @@ rules: []
                 },
             ),
             patch(
-                "axiom_encode.cli._require_axiom_encode_version_provenance",
+                "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
                 return_value={
                     "version": AXIOM_ENCODE_TEST_VERSION,
                     "version_commit": "version123",
@@ -22814,7 +22814,7 @@ rules: []
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
             patch(
-                "axiom_encode.cli._git_repo_provenance",
+                "axiom_encode.signing_lane._git_repo_provenance",
                 return_value={
                     "root": "/repo/axiom-encode",
                     "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -22822,7 +22822,7 @@ rules: []
                 },
             ),
             patch(
-                "axiom_encode.cli._require_axiom_encode_version_provenance",
+                "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
                 return_value={
                     "version": AXIOM_ENCODE_TEST_VERSION,
                     "version_commit": "version123",
@@ -22887,7 +22887,7 @@ rules: []
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
             patch(
-                "axiom_encode.cli._git_repo_provenance",
+                "axiom_encode.signing_lane._git_repo_provenance",
                 return_value={
                     "root": "/repo/axiom-encode",
                     "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -22895,7 +22895,7 @@ rules: []
                 },
             ),
             patch(
-                "axiom_encode.cli._require_axiom_encode_version_provenance",
+                "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
                 return_value={
                     "version": AXIOM_ENCODE_TEST_VERSION,
                     "version_commit": "version123",
@@ -22949,7 +22949,7 @@ rules: []
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
             patch(
-                "axiom_encode.cli._git_repo_provenance",
+                "axiom_encode.signing_lane._git_repo_provenance",
                 return_value={
                     "root": "/repo/axiom-encode",
                     "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -22957,7 +22957,7 @@ rules: []
                 },
             ),
             patch(
-                "axiom_encode.cli._require_axiom_encode_version_provenance",
+                "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
                 return_value={
                     "version": AXIOM_ENCODE_TEST_VERSION,
                     "version_commit": "version123",
@@ -23042,7 +23042,7 @@ rules: []
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
             patch(
-                "axiom_encode.cli._git_repo_provenance",
+                "axiom_encode.signing_lane._git_repo_provenance",
                 return_value={
                     "root": "/repo/axiom-encode",
                     "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -23050,7 +23050,7 @@ rules: []
                 },
             ),
             patch(
-                "axiom_encode.cli._require_axiom_encode_version_provenance",
+                "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
                 return_value={
                     "version": AXIOM_ENCODE_TEST_VERSION,
                     "version_commit": "version123",
@@ -23160,7 +23160,7 @@ rules: []
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
             patch(
-                "axiom_encode.cli._git_repo_provenance",
+                "axiom_encode.signing_lane._git_repo_provenance",
                 return_value={
                     "root": "/repo/axiom-encode",
                     "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -23168,7 +23168,7 @@ rules: []
                 },
             ),
             patch(
-                "axiom_encode.cli._require_axiom_encode_version_provenance",
+                "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
                 return_value={
                     "version": AXIOM_ENCODE_TEST_VERSION,
                     "version_commit": "version123",
@@ -23264,7 +23264,7 @@ rules: []
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
             patch(
-                "axiom_encode.cli._git_repo_provenance",
+                "axiom_encode.signing_lane._git_repo_provenance",
                 return_value={
                     "root": "/repo/axiom-encode",
                     "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -23272,7 +23272,7 @@ rules: []
                 },
             ),
             patch(
-                "axiom_encode.cli._require_axiom_encode_version_provenance",
+                "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
                 return_value={
                     "version": AXIOM_ENCODE_TEST_VERSION,
                     "version_commit": "version123",
@@ -23428,24 +23428,24 @@ rules: []
         )
 
         with (
-            patch(
-                "axiom_encode.cli.load_rulespec_local_corpus_release",
+            patch_cli_and_lane(
+                "load_rulespec_local_corpus_release",
                 return_value=object(),
             ),
             patch(
                 "axiom_encode.cli._resolver_owned_manifest_source_attestation",
                 return_value={"rulespec_root": "rulespec-us/us-sc"},
             ),
-            patch(
-                "axiom_encode.cli.verify_rulespec_validation_waiver_set",
+            patch_cli_and_lane(
+                "verify_rulespec_validation_waiver_set",
                 return_value="b" * 64,
             ),
-            patch(
-                "axiom_encode.cli._target_uses_per_file_waiver_bindings",
+            patch_cli_and_lane(
+                "_target_uses_per_file_waiver_bindings",
                 return_value=per_file,
             ),
-            patch(
-                "axiom_encode.cli._build_applied_manifest_file_waiver_bindings",
+            patch_cli_and_lane(
+                "_build_applied_manifest_file_waiver_bindings",
                 return_value={"schema": "test", "files": []},
             ),
         ):
@@ -23616,7 +23616,7 @@ rules: []
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
             patch(
-                "axiom_encode.cli._git_repo_provenance",
+                "axiom_encode.signing_lane._git_repo_provenance",
                 return_value={
                     "root": "/repo/axiom-encode",
                     "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -23624,7 +23624,7 @@ rules: []
                 },
             ),
             patch(
-                "axiom_encode.cli._require_axiom_encode_version_provenance",
+                "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
                 return_value={
                     "version": AXIOM_ENCODE_TEST_VERSION,
                     "version_commit": "version123",
@@ -23770,7 +23770,7 @@ rules: []
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
             patch(
-                "axiom_encode.cli._git_repo_provenance",
+                "axiom_encode.signing_lane._git_repo_provenance",
                 return_value={
                     "root": "/repo/axiom-encode",
                     "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -23804,7 +23804,7 @@ rules: []
                 os.environ,
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
-            patch("axiom_encode.cli._git_repo_provenance", return_value=None),
+            patch("axiom_encode.signing_lane._git_repo_provenance", return_value=None),
             pytest.raises(RuntimeError, match="git provenance is unavailable"),
         ):
             _apply_generated_encoding_result(
@@ -23928,7 +23928,7 @@ rules: []
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(
                     False,
                     [
@@ -24050,13 +24050,13 @@ rules: []
         ).hexdigest()
 
         with (
-            patch(
-                "axiom_encode.cli.resolve_corpus_source_unit",
+            patch_cli_and_lane(
+                "resolve_corpus_source_unit",
                 return_value=source_unit,
             ),
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
-            patch(
-                "axiom_encode.cli._run_generated_encoding_overlay_validation",
+            patch_cli_and_lane(
+                "_run_generated_encoding_overlay_validation",
                 return_value=(
                     False,
                     ["statutes/estg/66.yaml: ci: rejected for test"],
@@ -24172,7 +24172,7 @@ rules: []
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], dict(supplemental_files or {})),
             ),
             patch(
@@ -24773,7 +24773,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(
                     False,
                     [
@@ -24859,7 +24859,7 @@ rules:
             ),
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -24959,7 +24959,7 @@ rules: []
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], {}),
             ) as mock_overlay,
             patch(
@@ -25044,7 +25044,7 @@ rules: []
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[(False, [issue], {}), (True, [], {})],
             ) as mock_overlay,
             patch(
@@ -25308,7 +25308,7 @@ rules: []
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[(False, [issue], {}), (True, [], {})],
             ) as mock_overlay,
             patch(
@@ -25359,7 +25359,7 @@ rules: []
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -25429,7 +25429,7 @@ rules: []
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -25506,7 +25506,7 @@ rules: []
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -25579,7 +25579,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -25669,7 +25669,7 @@ rules: []
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], {}),
             ) as mock_overlay,
             patch(
@@ -25772,7 +25772,7 @@ rules: []
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], {}),
             ),
             patch(
@@ -25828,7 +25828,7 @@ module:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -28082,10 +28082,9 @@ rules:
 
     @staticmethod
     def _alias_rewrite_with_bounded_work(monkeypatch, text, depth):
-        import axiom_encode.cli as cli_module
 
         calls = 0
-        compare = cli_module._yaml_documents_equivalent
+        compare = signing_lane._yaml_documents_equivalent
 
         def counted_compare(*args, **kwargs):
             nonlocal calls
@@ -28096,7 +28095,7 @@ rules:
             return compare(*args, **kwargs)
 
         with monkeypatch.context() as patch:
-            patch.setattr(cli_module, "_yaml_documents_equivalent", counted_compare)
+            patch.setattr(signing_lane, "_yaml_documents_equivalent", counted_compare)
             rewritten = _unescape_non_ascii_yaml_escapes(text)
         assert 0 < calls <= 8 * (depth + 1)
         assert rewritten is not None
@@ -30971,7 +30970,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], {}),
             ) as mock_overlay,
             patch(
@@ -31108,7 +31107,7 @@ rules:
             ),
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (False, [first_issue], {}),
                     (False, [second_issue], {}),
@@ -31200,7 +31199,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (False, [hash_issue], {}),
                     (True, [], {}),
@@ -31276,7 +31275,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (False, [kind_issue], {}),
                     (True, [], {}),
@@ -31357,7 +31356,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(False, [kind_issue], {}),
             ) as mock_overlay,
             patch("axiom_encode.cli._apply_generated_encoding_result") as mock_apply,
@@ -31427,11 +31426,11 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(False, [kind_issue], {}),
             ),
-            patch(
-                "axiom_encode.cli._atomic_replace_bytes",
+            patch_cli_and_lane(
+                "_atomic_replace_bytes",
                 side_effect=OSError("injected proof-kind write failure"),
             ),
             patch("axiom_encode.cli._apply_generated_encoding_result") as mock_apply,
@@ -31499,11 +31498,11 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[(False, [kind_issue], {}), (True, [], {})],
             ) as mock_overlay,
             patch(
-                "axiom_encode.cli._fsync_directory",
+                "axiom_encode.signing_lane._fsync_directory",
                 side_effect=OSError("injected directory fsync failure"),
             ),
             patch(
@@ -31584,7 +31583,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (False, [kind_issue], {}),
                     (True, [], {}),
@@ -31670,7 +31669,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (False, [person_scope_issue], {}),
                     (False, [person_scope_issue], {}),
@@ -32900,7 +32899,7 @@ rules:
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch.dict(sys.modules, {"policyengine_us": object()}),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], {}),
             ) as mock_overlay,
             patch(
@@ -34393,7 +34392,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -34819,7 +34818,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -34974,7 +34973,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -35102,7 +35101,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -35300,7 +35299,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -35420,7 +35419,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -35558,7 +35557,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -35681,7 +35680,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -35794,7 +35793,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -35979,7 +35978,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], {}),
             ) as mock_overlay,
             patch(
@@ -36183,7 +36182,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=validate_after_repair,
             ) as mock_overlay,
             patch(
@@ -36266,7 +36265,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -36369,7 +36368,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -36576,7 +36575,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (False, [judgment_issue, unrelated_issue], {}),
                     (False, [unrelated_issue], {}),
@@ -36606,7 +36605,7 @@ rules:
         assert run.outcome["apply_error"] == unrelated_issue
 
     def test_judgment_positive_overlay_skips_unrelated_companion_issues(self, tmp_path):
-        with patch("axiom_encode.cli._stage_apply_overlay_dependency_root") as stage:
+        with patch_cli_and_lane("_stage_apply_overlay_dependency_root") as stage:
             repaired = _append_generated_judgment_positive_tests_in_overlay(
                 rules_file=tmp_path / "generated/example.yaml",
                 test_file=tmp_path / "generated/example.test.yaml",
@@ -36852,7 +36851,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -37010,7 +37009,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -37131,7 +37130,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -37290,7 +37289,7 @@ rules:
             ),
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -38469,7 +38468,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -38577,7 +38576,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -38727,7 +38726,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -38978,7 +38977,7 @@ rules: []
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -39080,7 +39079,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -39179,7 +39178,7 @@ rules: []
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -39288,7 +39287,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -39413,7 +39412,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -39753,7 +39752,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 side_effect=[
                     (
                         False,
@@ -39872,7 +39871,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], {}),
             ) as mock_overlay,
             patch(
@@ -39931,7 +39930,7 @@ rules: []
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], {}),
             ) as mock_overlay,
             patch(
@@ -39992,7 +39991,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], {}),
             ) as mock_overlay,
             patch(
@@ -40096,8 +40095,8 @@ rules:
         assert yaml.safe_load(repaired_text)["format"] == "rulespec/v1"
 
         source_path = "dk/statute/lbk-603-2025/boerne-og-ungeydelsesloven/paragraf-1"
-        with patch(
-            "axiom_encode.cli._generated_result_source_attestation",
+        with patch_cli_and_lane(
+            "_generated_result_source_attestation",
             return_value=_complete_source_attestation(source_path),
         ):
             _stamp_generated_source_attestation_for_apply(result, generated)
@@ -40393,8 +40392,8 @@ rules:
         )
 
         with (
-            patch(
-                "axiom_encode.cli.resolve_corpus_source_unit",
+            patch_cli_and_lane(
+                "resolve_corpus_source_unit",
                 return_value=source_unit,
             ),
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
@@ -40402,7 +40401,7 @@ rules:
                 "axiom_encode.cli._amendment_documents_visible_in_context_manifest"
             ) as amendment_visibility,
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], {}),
             ) as mock_overlay,
             patch("axiom_encode.cli._apply_generated_encoding_result") as mock_apply,
@@ -40460,7 +40459,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(
                     False,
                     [
@@ -40511,7 +40510,7 @@ rules:
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]) as model,
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                "axiom_encode.signing_lane._validate_generated_encoding_in_policy_overlay",
                 return_value=(True, [], {}),
             ),
             patch(
@@ -44749,18 +44748,20 @@ class TestTrustedRuntimeApplyIdentity:
         (defaults to TREE, so the byte-binding passes)."""
         monkeypatch.delenv("AXIOM_ENCODE_APPLY_CHECKOUT", raising=False)
         monkeypatch.setenv("AXIOM_ENCODE_TRUSTED_RUNTIME", "1")
-        monkeypatch.setattr("axiom_encode.cli._runtime_attestation_path", lambda: path)
         monkeypatch.setattr(
-            "axiom_encode.cli._live_axiom_encode_apply_commit", lambda: live
+            "axiom_encode.signing_lane._runtime_attestation_path", lambda: path
+        )
+        monkeypatch.setattr(
+            "axiom_encode.signing_lane._live_axiom_encode_apply_commit", lambda: live
         )
         tree = self.TREE if runtime_tree is None else runtime_tree
         monkeypatch.setattr(
-            "axiom_encode.cli._deterministic_tree_identity",
+            "axiom_encode.signing_lane._deterministic_tree_identity",
             lambda *a, **k: {"state": "directory", "tree_sha256": tree},
         )
 
     def test_marker_present_resolves_attestation_identity(self, monkeypatch, tmp_path):
-        from axiom_encode.cli import _apply_encoder_execution_identity
+        from axiom_encode.signing_lane import _apply_encoder_execution_identity
 
         commit = "b" * 40
         path = self._write_attestation(tmp_path, commit=commit, extra_sibling=True)
@@ -44776,7 +44777,7 @@ class TestTrustedRuntimeApplyIdentity:
     def test_marker_and_checkout_override_conflict_fails_closed(
         self, monkeypatch, tmp_path
     ):
-        from axiom_encode.cli import _apply_encoder_execution_identity
+        from axiom_encode.signing_lane import _apply_encoder_execution_identity
 
         path = self._write_attestation(tmp_path)
         self._use_marker(monkeypatch, path, live=None)
@@ -44787,14 +44788,14 @@ class TestTrustedRuntimeApplyIdentity:
             _apply_encoder_execution_identity()
 
     def test_marker_present_missing_file_fails_closed(self, monkeypatch, tmp_path):
-        from axiom_encode.cli import _apply_encoder_execution_identity
+        from axiom_encode.signing_lane import _apply_encoder_execution_identity
 
         self._use_marker(monkeypatch, tmp_path / "absent.json", live=None)
         with pytest.raises(RuntimeError, match="unreadable"):
             _apply_encoder_execution_identity()
 
     def test_marker_present_conflicting_git_fails_closed(self, monkeypatch, tmp_path):
-        from axiom_encode.cli import _apply_encoder_execution_identity
+        from axiom_encode.signing_lane import _apply_encoder_execution_identity
 
         path = self._write_attestation(tmp_path, commit="a" * 40)
         self._use_marker(monkeypatch, path, live="c" * 40)
@@ -44802,7 +44803,7 @@ class TestTrustedRuntimeApplyIdentity:
             _apply_encoder_execution_identity()
 
     def test_marker_present_agreeing_git_is_allowed(self, monkeypatch, tmp_path):
-        from axiom_encode.cli import _apply_encoder_execution_identity
+        from axiom_encode.signing_lane import _apply_encoder_execution_identity
 
         commit = "a" * 40
         path = self._write_attestation(tmp_path, commit=commit)
@@ -44812,7 +44813,7 @@ class TestTrustedRuntimeApplyIdentity:
         assert identity["commit"] == commit
 
     def test_marker_present_version_mismatch_fails_closed(self, monkeypatch, tmp_path):
-        from axiom_encode.cli import _apply_encoder_execution_identity
+        from axiom_encode.signing_lane import _apply_encoder_execution_identity
 
         path = self._write_attestation(tmp_path, version="0.0.0-tampered")
         self._use_marker(monkeypatch, path, live=None)
@@ -44822,7 +44823,7 @@ class TestTrustedRuntimeApplyIdentity:
     def test_marker_present_package_bytes_mismatch_fails_closed(
         self, monkeypatch, tmp_path
     ):
-        from axiom_encode.cli import _apply_encoder_execution_identity
+        from axiom_encode.signing_lane import _apply_encoder_execution_identity
 
         path = self._write_attestation(tmp_path, package_tree_sha256="e" * 64)
         # The running package hashes to something else -> byte-binding must reject.
@@ -44833,7 +44834,7 @@ class TestTrustedRuntimeApplyIdentity:
     def test_marker_present_unverifiable_live_repo_fails_closed(
         self, monkeypatch, tmp_path
     ):
-        from axiom_encode.cli import _apply_encoder_execution_identity
+        from axiom_encode.signing_lane import _apply_encoder_execution_identity
 
         path = self._write_attestation(tmp_path)
         self._use_marker(monkeypatch, path, live=None)
@@ -44843,14 +44844,16 @@ class TestTrustedRuntimeApplyIdentity:
                 "Cannot apply generated RuleSpec: live axiom-encode checkout is dirty"
             )
 
-        monkeypatch.setattr("axiom_encode.cli._live_axiom_encode_apply_commit", _raise)
+        monkeypatch.setattr(
+            "axiom_encode.signing_lane._live_axiom_encode_apply_commit", _raise
+        )
         with pytest.raises(RuntimeError, match="dirty"):
             _apply_encoder_execution_identity()
 
     def test_live_commit_tristate_absent_clean_and_dirty(self, monkeypatch, tmp_path):
         import subprocess as _subprocess
 
-        from axiom_encode.cli import _live_axiom_encode_apply_commit
+        from axiom_encode.signing_lane import _live_axiom_encode_apply_commit
 
         if _subprocess.run(["git", "--version"], capture_output=True).returncode != 0:
             pytest.skip("git required")
@@ -44858,9 +44861,7 @@ class TestTrustedRuntimeApplyIdentity:
         # Absent: a plain directory is genuinely no repository -> None.
         non_repo = tmp_path / "not-a-repo"
         non_repo.mkdir()
-        monkeypatch.setattr(
-            "axiom_encode.cli._axiom_encode_repo_root", lambda: non_repo
-        )
+        setattr_cli_and_lane(monkeypatch, "_axiom_encode_repo_root", lambda: non_repo)
         assert _live_axiom_encode_apply_commit() is None
 
         # Clean: a committed checkout -> its 40-hex HEAD.
@@ -44881,7 +44882,7 @@ class TestTrustedRuntimeApplyIdentity:
         (repo / "f.txt").write_text("x\n")
         git("add", ".")
         git("commit", "-q", "-m", "init")
-        monkeypatch.setattr("axiom_encode.cli._axiom_encode_repo_root", lambda: repo)
+        setattr_cli_and_lane(monkeypatch, "_axiom_encode_repo_root", lambda: repo)
         head = _subprocess.run(
             ["git", "-C", str(repo), "rev-parse", "HEAD"],
             check=True,
@@ -44896,7 +44897,7 @@ class TestTrustedRuntimeApplyIdentity:
             _live_axiom_encode_apply_commit()
 
     def test_manifest_rejects_mismatched_identity_source_across_blocks(self):
-        from axiom_encode.cli import _model_apply_validation_execution_issues
+        from axiom_encode.signing_lane import _model_apply_validation_execution_issues
 
         version = AXIOM_ENCODE_TEST_VERSION
         commit = "a" * 40
@@ -44955,19 +44956,23 @@ class TestTrustedRuntimeApplyIdentity:
     def test_attestation_loader_fails_closed_on_bad_fields(
         self, monkeypatch, tmp_path, mutate, match
     ):
-        from axiom_encode.cli import _load_trusted_runtime_attestation
+        from axiom_encode.signing_lane import _load_trusted_runtime_attestation
 
         path = self._write_attestation(tmp_path, **mutate)
-        monkeypatch.setattr("axiom_encode.cli._runtime_attestation_path", lambda: path)
+        monkeypatch.setattr(
+            "axiom_encode.signing_lane._runtime_attestation_path", lambda: path
+        )
         with pytest.raises(RuntimeError, match=match):
             _load_trusted_runtime_attestation()
 
     def test_attestation_loader_rejects_non_object(self, monkeypatch, tmp_path):
-        from axiom_encode.cli import _load_trusted_runtime_attestation
+        from axiom_encode.signing_lane import _load_trusted_runtime_attestation
 
         path = tmp_path / "runtime-attestation.json"
         path.write_text("[]")
-        monkeypatch.setattr("axiom_encode.cli._runtime_attestation_path", lambda: path)
+        monkeypatch.setattr(
+            "axiom_encode.signing_lane._runtime_attestation_path", lambda: path
+        )
         with pytest.raises(RuntimeError, match="not a JSON object"):
             _load_trusted_runtime_attestation()
 
@@ -44980,7 +44985,7 @@ class TestTrustedRuntimeApplyIdentity:
         self._use_marker(monkeypatch, path, live=None)
         # The dev-only version gate must never run in the git-free runtime.
         monkeypatch.setattr(
-            "axiom_encode.cli._require_axiom_encode_version_provenance",
+            "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
             lambda _root: pytest.fail("version gate ran in attestation mode"),
         )
         provenance = _require_clean_axiom_encode_git_provenance()
@@ -45000,7 +45005,7 @@ class TestTrustedRuntimeApplyIdentity:
 
         monkeypatch.delenv("AXIOM_ENCODE_TRUSTED_RUNTIME", raising=False)
         monkeypatch.setattr(
-            "axiom_encode.cli._git_repo_provenance",
+            "axiom_encode.signing_lane._git_repo_provenance",
             lambda _root: {
                 "root": "/repo/axiom-encode",
                 "commit": "e" * 40,
@@ -45008,7 +45013,7 @@ class TestTrustedRuntimeApplyIdentity:
             },
         )
         monkeypatch.setattr(
-            "axiom_encode.cli._require_axiom_encode_version_provenance",
+            "axiom_encode.signing_lane._require_axiom_encode_version_provenance",
             lambda _root: {
                 "version": AXIOM_ENCODE_TEST_VERSION,
                 "version_commit": "f" * 40,
@@ -45026,7 +45031,7 @@ class TestTrustedRuntimeApplyIdentity:
         }
 
     def test_portable_identity_accepts_attestation_only_when_opted_in(self):
-        from axiom_encode.cli import _portable_clean_apply_git_identity
+        from axiom_encode.signing_lane import _portable_clean_apply_git_identity
 
         attestation_identity = {
             "kind": "trusted-runtime-attestation",
@@ -45057,7 +45062,7 @@ class TestTrustedRuntimeApplyIdentity:
             )
 
     def test_portable_identity_git_kind_stamps_source_when_opted_in(self):
-        from axiom_encode.cli import _portable_clean_apply_git_identity
+        from axiom_encode.signing_lane import _portable_clean_apply_git_identity
 
         git_identity = {
             "kind": "git",
@@ -45088,8 +45093,9 @@ class TestTrustedRuntimeApplyIdentity:
 class TestCmdRetire:
     @pytest.fixture(autouse=True)
     def _clean_encoder_provenance(self, monkeypatch):
-        monkeypatch.setattr(
-            "axiom_encode.cli._require_clean_axiom_encode_git_provenance",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "_require_clean_axiom_encode_git_provenance",
             lambda: {
                 "root": "/repo/axiom-encode",
                 "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -45435,8 +45441,9 @@ class TestCmdRetire:
                 raise OSError("injected second-manifest failure")
             return original_replace(target, raw, mode=mode)
 
-        monkeypatch.setattr(
-            "axiom_encode.cli._atomic_replace_bytes",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "_atomic_replace_bytes",
             fail_second_manifest,
         )
         with (
@@ -45716,11 +45723,11 @@ class TestResolverOwnedManifestWriter:
 
         with (
             patch(
-                "axiom_encode.cli._legacy_replacement_manifest_issues",
+                "axiom_encode.signing_lane._legacy_replacement_manifest_issues",
                 return_value=[],
             ),
             patch(
-                "axiom_encode.cli._applied_manifest_source_attestation_issues",
+                "axiom_encode.signing_lane._applied_manifest_source_attestation_issues",
                 return_value=[],
             ),
         ):
@@ -45741,11 +45748,11 @@ class TestResolverOwnedManifestWriter:
         self,
         tmp_path,
     ):
-        from axiom_encode.cli import _legacy_replacement_manifest_issues
         from axiom_encode.legacy_replacement import (
             receipt_identity_payload,
             receipt_identity_sha256,
         )
+        from axiom_encode.signing_lane import _legacy_replacement_manifest_issues
 
         checkout = tmp_path / "rulespec-us"
         unauthorized = checkout / "us/policies/income_tax/dependent.yaml"
@@ -45928,8 +45935,8 @@ class TestResolverOwnedManifestWriter:
         assert any(
             "replacement rewrite path is unauthorized" in issue for issue in issues
         ), "\n".join(issues)
-        with patch(
-            "axiom_encode.cli._legacy_replacement_reference_inventory_issues",
+        with patch_cli_and_lane(
+            "_legacy_replacement_reference_inventory_issues",
             return_value=[
                 "legacy replacement base reference inventory omits protected "
                 "dependent us/policies/income_tax/omitted.yaml"
@@ -46187,8 +46194,8 @@ class TestEncodeReplacementTarget:
             replacement_source,
         ) = self._fixture(tmp_path)
 
-        with patch(
-            "axiom_encode.cli.resolve_corpus_source_unit",
+        with patch_cli_and_lane(
+            "resolve_corpus_source_unit",
             return_value=replacement_source,
         ):
             resolved = _resolve_encode_replacement_target(
@@ -46218,8 +46225,8 @@ class TestEncodeReplacementTarget:
         source_unit.citation_path = "us-nc/statute/105/105-153"
         replacement_source.citation_path = source_unit.citation_path
 
-        with patch(
-            "axiom_encode.cli.resolve_corpus_source_unit",
+        with patch_cli_and_lane(
+            "resolve_corpus_source_unit",
             return_value=replacement_source,
         ):
             resolved = _resolve_encode_replacement_target(
@@ -46264,8 +46271,8 @@ class TestEncodeReplacementTarget:
             resolved_source=object(),
         )
 
-        with patch(
-            "axiom_encode.cli.resolve_corpus_source_unit",
+        with patch_cli_and_lane(
+            "resolve_corpus_source_unit",
             return_value=replacement_source,
         ):
             resolved = _resolve_encode_replacement_target(
@@ -46309,8 +46316,8 @@ class TestEncodeReplacementTarget:
             resolved_source=source_unit.resolved_source,
         )
 
-        with patch(
-            "axiom_encode.cli.resolve_corpus_source_unit",
+        with patch_cli_and_lane(
+            "resolve_corpus_source_unit",
             return_value=replacement_source,
         ):
             resolved = _resolve_encode_replacement_target(
@@ -46431,8 +46438,8 @@ class TestEncodeReplacementTarget:
         symlink.symlink_to(outside)
 
         with (
-            patch(
-                "axiom_encode.cli.resolve_corpus_source_unit",
+            patch_cli_and_lane(
+                "resolve_corpus_source_unit",
                 return_value=replacement_source,
             ),
             pytest.raises(UnsafeCorpusPathError, match="safely open"),
@@ -46531,8 +46538,9 @@ class TestGuardGenerated:
             "resolved_text_sha256"
         ]
         self.source_attestation["rulespec_root"] = "rulespec-us/us"
-        monkeypatch.setattr(
-            "axiom_encode.cli.canonical_rulespec_root_identity",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "canonical_rulespec_root_identity",
             lambda path: (
                 f"rulespec-{Path(path).name.split('-', 1)[0]}/{Path(path).name}"
             ),
@@ -46625,12 +46633,12 @@ class TestGuardGenerated:
                 os.environ,
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
-            patch(
-                "axiom_encode.cli._read_only_guard_encoder_execution_identity",
+            patch_cli_and_lane(
+                "_read_only_guard_encoder_execution_identity",
                 return_value=TEST_PINNED_ENCODER_IDENTITY,
             ),
-            patch(
-                "axiom_encode.cli._applied_encoding_manifest_verifier",
+            patch_cli_and_lane(
+                "_applied_encoding_manifest_verifier",
                 return_value=TEST_APPLY_SIGNING_BROKER,
             ),
         ):
@@ -46675,12 +46683,12 @@ class TestGuardGenerated:
                 os.environ,
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
-            patch(
-                "axiom_encode.cli._read_only_guard_encoder_execution_identity",
+            patch_cli_and_lane(
+                "_read_only_guard_encoder_execution_identity",
                 return_value=TEST_PINNED_ENCODER_IDENTITY,
             ),
-            patch(
-                "axiom_encode.cli._applied_encoding_manifest_verifier",
+            patch_cli_and_lane(
+                "_applied_encoding_manifest_verifier",
                 return_value=TEST_APPLY_SIGNING_BROKER,
             ),
             pytest.raises(
@@ -46718,12 +46726,12 @@ class TestGuardGenerated:
                 os.environ,
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
             ),
-            patch(
-                "axiom_encode.cli._read_only_guard_encoder_execution_identity",
+            patch_cli_and_lane(
+                "_read_only_guard_encoder_execution_identity",
                 return_value=TEST_PINNED_ENCODER_IDENTITY,
             ),
-            patch(
-                "axiom_encode.cli._applied_encoding_manifest_verifier",
+            patch_cli_and_lane(
+                "_applied_encoding_manifest_verifier",
                 return_value=TEST_APPLY_SIGNING_BROKER,
             ),
             pytest.raises(ValueError, match="citation"),
@@ -47118,16 +47126,19 @@ class TestGuardGenerated:
         self,
         monkeypatch,
     ) -> None:
-        monkeypatch.setattr(
-            "axiom_encode.cli._require_applied_encoding_manifest_signer",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "_require_applied_encoding_manifest_signer",
             lambda: TEST_APPLY_SIGNING_BROKER,
         )
-        monkeypatch.setattr(
-            "axiom_encode.cli._current_guard_encoder_execution_identity",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "_current_guard_encoder_execution_identity",
             lambda: TEST_PINNED_ENCODER_IDENTITY,
         )
-        monkeypatch.setattr(
-            "axiom_encode.cli._require_clean_axiom_encode_git_provenance",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "_require_clean_axiom_encode_git_provenance",
             lambda: {
                 "root": "/repo/axiom-encode",
                 "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -47152,16 +47163,19 @@ class TestGuardGenerated:
             "version_commit": "b" * 40,
             "identity_source": "git",
         }
-        monkeypatch.setattr(
-            "axiom_encode.cli._require_applied_encoding_manifest_signer",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "_require_applied_encoding_manifest_signer",
             lambda: TEST_APPLY_SIGNING_BROKER,
         )
-        monkeypatch.setattr(
-            "axiom_encode.cli._current_guard_encoder_execution_identity",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "_current_guard_encoder_execution_identity",
             lambda: TEST_PINNED_ENCODER_IDENTITY,
         )
-        monkeypatch.setattr(
-            "axiom_encode.cli._require_clean_axiom_encode_git_provenance",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "_require_clean_axiom_encode_git_provenance",
             lambda: provenance,
         )
         monkeypatch.setenv("GIT_DIR", str(repo / "redirected.git"))
@@ -47412,7 +47426,6 @@ class TestGuardGenerated:
         tmp_path,
         monkeypatch,
     ):
-        import axiom_encode.cli as cli_module
 
         repo, plan, _head = self._path_migration_repo(tmp_path)
         self._enable_path_migration(monkeypatch)
@@ -47423,7 +47436,7 @@ class TestGuardGenerated:
                 plan=plan,
             )
         )
-        original = cli_module._path_migration_receipt_content_issues
+        original = signing_lane._path_migration_receipt_content_issues
         proof_calls = 0
 
         def counted_proof(*args, **kwargs):
@@ -47432,7 +47445,7 @@ class TestGuardGenerated:
             return original(*args, **kwargs)
 
         monkeypatch.setattr(
-            cli_module,
+            signing_lane,
             "_path_migration_receipt_content_issues",
             counted_proof,
         )
@@ -47451,11 +47464,10 @@ class TestGuardGenerated:
         tmp_path,
         monkeypatch,
     ):
-        import axiom_encode.cli as cli_module
 
         repo, plan, _head = self._path_migration_repo(tmp_path)
         self._enable_path_migration(monkeypatch)
-        original = cli_module._path_migration_receipt_content_issues
+        original = signing_lane._path_migration_receipt_content_issues
         proof_calls = 0
 
         def counted_proof(*args, **kwargs):
@@ -47464,7 +47476,7 @@ class TestGuardGenerated:
             return original(*args, **kwargs)
 
         monkeypatch.setattr(
-            cli_module,
+            signing_lane,
             "_path_migration_receipt_content_issues",
             counted_proof,
         )
@@ -47495,7 +47507,7 @@ class TestGuardGenerated:
                 plan=plan,
             )
         )
-        original = cli_module._path_migration_receipt_content_issues
+        original = signing_lane._path_migration_receipt_content_issues
         proof_calls = 0
 
         def counted_proof(*args, **kwargs):
@@ -47504,7 +47516,7 @@ class TestGuardGenerated:
             return original(*args, **kwargs)
 
         monkeypatch.setattr(
-            cli_module,
+            signing_lane,
             "_path_migration_receipt_content_issues",
             counted_proof,
         )
@@ -47635,16 +47647,19 @@ class TestGuardGenerated:
         payload = json.loads(plan.read_text())
         payload["base_commit"] = _git(repo, "rev-parse", "HEAD").stdout.strip()
         plan.write_text(json.dumps(payload))
-        monkeypatch.setattr(
-            "axiom_encode.cli._require_applied_encoding_manifest_signer",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "_require_applied_encoding_manifest_signer",
             lambda: TEST_APPLY_SIGNING_BROKER,
         )
-        monkeypatch.setattr(
-            "axiom_encode.cli._current_guard_encoder_execution_identity",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "_current_guard_encoder_execution_identity",
             lambda: TEST_PINNED_ENCODER_IDENTITY,
         )
-        monkeypatch.setattr(
-            "axiom_encode.cli._require_clean_axiom_encode_git_provenance",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "_require_clean_axiom_encode_git_provenance",
             lambda: {
                 "root": "/repo/axiom-encode",
                 "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -47674,16 +47689,19 @@ class TestGuardGenerated:
         monkeypatch,
     ):
         repo, plan, _head = self._path_migration_repo(tmp_path)
-        monkeypatch.setattr(
-            "axiom_encode.cli._require_applied_encoding_manifest_signer",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "_require_applied_encoding_manifest_signer",
             lambda: TEST_APPLY_SIGNING_BROKER,
         )
-        monkeypatch.setattr(
-            "axiom_encode.cli._current_guard_encoder_execution_identity",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "_current_guard_encoder_execution_identity",
             lambda: TEST_PINNED_ENCODER_IDENTITY,
         )
-        monkeypatch.setattr(
-            "axiom_encode.cli._require_clean_axiom_encode_git_provenance",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "_require_clean_axiom_encode_git_provenance",
             lambda: {
                 "root": "/repo/axiom-encode",
                 "commit": TEST_PINNED_ENCODER_IDENTITY["commit"],
@@ -47693,8 +47711,9 @@ class TestGuardGenerated:
                 "identity_source": "git",
             },
         )
-        monkeypatch.setattr(
-            "axiom_encode.cli._load_verified_path_migration_receipt",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "_load_verified_path_migration_receipt",
             lambda *_args, **_kwargs: (None, None, ["injected receipt failure"]),
         )
 
@@ -47912,7 +47931,7 @@ class TestGuardGenerated:
         if fault == "missing_base_owner":
             # A newly added valid receipt follows existing addition admission;
             # it cannot establish the preserved-base alias exception.
-            from axiom_encode.cli import _guard_unchanged_obsolete_manual_alias
+            from axiom_encode.signing_lane import _guard_unchanged_obsolete_manual_alias
 
             assert not _guard_unchanged_obsolete_manual_alias(
                 tmp_path,
@@ -48077,12 +48096,14 @@ class TestGuardGenerated:
         def unexpected_verification(*_args, **_kwargs):
             pytest.fail("an uninspectable base must fail before manifest verification")
 
-        monkeypatch.setattr(
-            "axiom_encode.cli._read_only_guard_encoder_execution_identity",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "_read_only_guard_encoder_execution_identity",
             unexpected_verification,
         )
-        monkeypatch.setattr(
-            "axiom_encode.cli._applied_encoding_manifest_verifier",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "_applied_encoding_manifest_verifier",
             unexpected_verification,
         )
 
@@ -48227,8 +48248,8 @@ class TestGuardGenerated:
                 changed.append(f"docs/property_{index}.md")
             expected_rejection |= kind == "module"
 
-        with patch(
-            "axiom_encode.cli._load_verified_applied_encoding_manifest_payload",
+        with patch_cli_and_lane(
+            "_load_verified_applied_encoding_manifest_payload",
             wraps=_load_verified_applied_encoding_manifest_payload,
         ) as loader:
             issues = guard_generated_change_issues(
@@ -49605,8 +49626,8 @@ rules: []
             ],
         }
 
-        with patch(
-            "axiom_encode.cli.read_bounded_regular_file",
+        with patch_cli_and_lane(
+            "read_bounded_regular_file",
             side_effect=UnsafeCorpusPathError("permission denied"),
         ):
             issues = _applied_manifest_source_attestation_issues(
@@ -50270,8 +50291,8 @@ rules: []
         )
 
         with (
-            patch(
-                "axiom_encode.cli._git_changed_files",
+            patch_cli_and_lane(
+                "_git_changed_files",
                 return_value=["us/regulations/example.yaml"],
             ),
             pytest.raises(SystemExit) as exc_info,
@@ -50287,8 +50308,8 @@ rules: []
         args = SimpleNamespace(repo=repo, corpus_path=corpus)
 
         with (
-            patch(
-                "axiom_encode.cli._resolve_canonical_rulespec_checkout",
+            patch_cli_and_lane(
+                "_resolve_canonical_rulespec_checkout",
                 return_value=repo,
             ),
             patch(
@@ -50305,12 +50326,13 @@ class TestApplyDependencyValidation:
     def _isolate_overlay_mechanics_from_apply_provenance(self, monkeypatch):
         """Keep repair/dependency tests focused on their staged overlay behavior."""
 
-        monkeypatch.setattr(
-            "axiom_encode.cli._stamp_generated_source_attestation_for_apply",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "_stamp_generated_source_attestation_for_apply",
             lambda _result, _output_file: None,
         )
         monkeypatch.setattr(
-            "axiom_encode.cli._record_successful_apply_validation",
+            "axiom_encode.signing_lane._record_successful_apply_validation",
             lambda _result, **_kwargs: None,
         )
 
@@ -52480,8 +52502,9 @@ rules:
     def test_apply_overlay_reports_unquoted_colon_yaml_parse_failure(
         self, monkeypatch, tmp_path
     ):
-        monkeypatch.setattr(
-            "axiom_encode.cli._stamp_generated_source_attestation_for_apply",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "_stamp_generated_source_attestation_for_apply",
             _stamp_generated_source_attestation_for_apply,
         )
         output_root = tmp_path / "out"
@@ -52634,24 +52657,22 @@ rules:
         execution = {"axiom_rules_engine_binding": binding} if binding else {}
         validation = SimpleNamespace(all_passed=True, results={})
         with (
-            patch("axiom_encode.cli.ValidatorPipeline", MagicMock()) as pipeline,
+            patch_cli_and_lane("ValidatorPipeline", MagicMock()) as pipeline,
             patch(
-                "axiom_encode.cli._validate_overlay_files",
+                "axiom_encode.signing_lane._validate_overlay_files",
                 return_value=[(generated, validation)],
             ),
+            patch_cli_and_lane("_pinned_apply_engine_binding", return_value=binding),
             patch(
-                "axiom_encode.cli._pinned_apply_engine_binding", return_value=binding
-            ),
-            patch(
-                "axiom_encode.cli._apply_validation_execution_identity",
+                "axiom_encode.signing_lane._apply_validation_execution_identity",
                 return_value=execution,
             ),
             patch(
-                "axiom_encode.cli._build_apply_validation_snapshot",
+                "axiom_encode.signing_lane._build_apply_validation_snapshot",
                 return_value={"validation_execution": execution},
             ),
             patch(
-                "axiom_encode.cli._record_successful_apply_validation",
+                "axiom_encode.signing_lane._record_successful_apply_validation",
                 wraps=_record_successful_apply_validation,
             ) as record,
         ):
@@ -52690,8 +52711,9 @@ rules:
     def test_apply_overlay_reports_batch009_flow_mapping_parser_failure(
         self, monkeypatch, tmp_path
     ):
-        monkeypatch.setattr(
-            "axiom_encode.cli._stamp_generated_source_attestation_for_apply",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "_stamp_generated_source_attestation_for_apply",
             _stamp_generated_source_attestation_for_apply,
         )
         output_root = tmp_path / "out"
@@ -52739,8 +52761,9 @@ rules:
     def test_apply_overlay_reports_deep_yaml_resource_failure(
         self, monkeypatch, tmp_path
     ):
-        monkeypatch.setattr(
-            "axiom_encode.cli._stamp_generated_source_attestation_for_apply",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "_stamp_generated_source_attestation_for_apply",
             _stamp_generated_source_attestation_for_apply,
         )
         output_root = tmp_path / "out"
@@ -52810,8 +52833,9 @@ rules:
     def test_source_attestation_failure_remains_distinct_from_yaml_parse_failure(
         self, monkeypatch, tmp_path
     ):
-        monkeypatch.setattr(
-            "axiom_encode.cli._stamp_generated_source_attestation_for_apply",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "_stamp_generated_source_attestation_for_apply",
             _stamp_generated_source_attestation_for_apply,
         )
         output_root = tmp_path / "out"
@@ -52934,8 +52958,9 @@ rules: []
     def test_generated_yaml_read_failures_remain_nonparser_failures(
         self, failure, expected_diagnostic, monkeypatch, tmp_path
     ):
-        monkeypatch.setattr(
-            "axiom_encode.cli._stamp_generated_source_attestation_for_apply",
+        setattr_cli_and_lane(
+            monkeypatch,
+            "_stamp_generated_source_attestation_for_apply",
             _stamp_generated_source_attestation_for_apply,
         )
         output_root = tmp_path / "out"
@@ -53075,7 +53100,7 @@ rules: []
                     },
                 )
 
-        with patch("axiom_encode.cli.ValidatorPipeline", FakePipeline):
+        with patch_cli_and_lane("ValidatorPipeline", FakePipeline):
             ok, issues, supplemental = _validate_generated_encoding_in_policy_overlay(
                 result,
                 output_root=output_root,
@@ -53129,7 +53154,7 @@ rules: []
                     },
                 )
 
-        with patch("axiom_encode.cli.ValidatorPipeline", FakePipeline):
+        with patch_cli_and_lane("ValidatorPipeline", FakePipeline):
             ok, issues, supplemental = _validate_generated_encoding_in_policy_overlay(
                 result,
                 output_root=output_root,
@@ -53246,19 +53271,17 @@ rules: []
                 autospec=True,
                 side_effect=passing_ci_with_optional_repair,
             ),
-            patch.object(cli_module, "_stamp_generated_source_attestation_for_apply"),
+            patch_cli_and_lane("_stamp_generated_source_attestation_for_apply"),
             patch.object(
-                cli_module, "_generated_result_source_metadata", return_value={}
+                signing_lane, "_generated_result_source_metadata", return_value={}
             ),
+            patch_cli_and_lane("_generated_result_source_attestation", return_value={}),
             patch.object(
-                cli_module, "_generated_result_source_attestation", return_value={}
-            ),
-            patch.object(
-                cli_module,
+                signing_lane,
                 "_stamp_matching_supplemental_source_attestations",
                 side_effect=lambda mapping, **_kwargs: mapping,
             ),
-            patch.object(cli_module, "_record_successful_apply_validation") as record,
+            patch.object(signing_lane, "_record_successful_apply_validation") as record,
         ):
             ok, issues, supplemental = _validate_generated_encoding_in_policy_overlay(
                 result,
@@ -53398,7 +53421,7 @@ inputs:
             runner="codex-test-model",
             backend="codex",
         )
-        with patch("axiom_encode.cli.ValidatorPipeline", ContractPipeline):
+        with patch_cli_and_lane("ValidatorPipeline", ContractPipeline):
             ok, overlay_issues, supplemental = (
                 _validate_generated_encoding_in_policy_overlay(
                     result,
@@ -53599,7 +53622,7 @@ rules:
                     )
                 return SimpleNamespace(all_passed=True, results={})
 
-        with patch("axiom_encode.cli.ValidatorPipeline", FakePipeline):
+        with patch_cli_and_lane("ValidatorPipeline", FakePipeline):
             ok, issues, supplemental = _validate_generated_encoding_in_policy_overlay(
                 result,
                 output_root=output_root,
@@ -53714,8 +53737,10 @@ rules:
                 )
 
         with (
-            patch("axiom_encode.cli.ValidatorPipeline", FakePipeline),
-            patch("axiom_encode.cli._record_successful_apply_validation") as snapshot,
+            patch_cli_and_lane("ValidatorPipeline", FakePipeline),
+            patch(
+                "axiom_encode.signing_lane._record_successful_apply_validation"
+            ) as snapshot,
         ):
             ok, issues, supplemental = _validate_generated_encoding_in_policy_overlay(
                 result,
@@ -53786,9 +53811,9 @@ rules:
                 return SimpleNamespace(all_passed=True, results={})
 
         with (
-            patch("axiom_encode.cli.ValidatorPipeline", FakePipeline),
+            patch_cli_and_lane("ValidatorPipeline", FakePipeline),
             patch(
-                "axiom_encode.cli._record_successful_apply_validation"
+                "axiom_encode.signing_lane._record_successful_apply_validation"
             ) as record_snapshot,
         ):
             ok, issues, supplemental = _validate_generated_encoding_in_policy_overlay(
@@ -53817,9 +53842,9 @@ rules:
             "rules: []\n"
         )
         with (
-            patch("axiom_encode.cli.ValidatorPipeline", FakePipeline),
+            patch_cli_and_lane("ValidatorPipeline", FakePipeline),
             patch(
-                "axiom_encode.cli._record_successful_apply_validation"
+                "axiom_encode.signing_lane._record_successful_apply_validation"
             ) as record_snapshot,
         ):
             ok, issues, supplemental = _validate_generated_encoding_in_policy_overlay(
@@ -53884,7 +53909,7 @@ rules:
         )
 
         with patch(
-            "axiom_encode.cli._record_successful_apply_validation"
+            "axiom_encode.signing_lane._record_successful_apply_validation"
         ) as record_snapshot:
             ok, issues, supplemental = _validate_generated_encoding_in_policy_overlay(
                 result,
@@ -53980,7 +54005,7 @@ rules: []
                 assert skip_reviewers is True
                 return SimpleNamespace(all_passed=True, results={})
 
-        with patch("axiom_encode.cli.ValidatorPipeline", FakePipeline):
+        with patch_cli_and_lane("ValidatorPipeline", FakePipeline):
             ok, issues, supplemental = _validate_generated_encoding_in_policy_overlay(
                 result,
                 output_root=output_root,
@@ -54061,7 +54086,7 @@ rules:
                     },
                 )
 
-        with patch("axiom_encode.cli.ValidatorPipeline", FakePipeline):
+        with patch_cli_and_lane("ValidatorPipeline", FakePipeline):
             ok, issues, supplemental = _validate_generated_encoding_in_policy_overlay(
                 result,
                 output_root=output_root,
@@ -54108,7 +54133,7 @@ rules:
                 "axiom_encode.cli.canonical_rulespec_repo_name",
                 return_value="rulespec-us",
             ),
-            patch("axiom_encode.cli.ValidatorPipeline", FakePipeline),
+            patch_cli_and_lane("ValidatorPipeline", FakePipeline),
         ):
             ok, issues, supplemental = _validate_generated_encoding_in_policy_overlay(
                 result,
@@ -54161,7 +54186,7 @@ rules: []
                 assert skip_reviewers is True
                 return SimpleNamespace(all_passed=True, results={})
 
-        with patch("axiom_encode.cli.ValidatorPipeline", FakePipeline):
+        with patch_cli_and_lane("ValidatorPipeline", FakePipeline):
             ok, issues, supplemental = _validate_generated_encoding_in_policy_overlay(
                 result,
                 output_root=output_root,
@@ -54200,7 +54225,7 @@ rules: []
                 validated_paths.append(Path(path))
                 return SimpleNamespace(all_passed=True, results={})
 
-        with patch("axiom_encode.cli.ValidatorPipeline", FakePipeline):
+        with patch_cli_and_lane("ValidatorPipeline", FakePipeline):
             ok, issues, supplemental = _validate_generated_encoding_in_policy_overlay(
                 result,
                 output_root=output_root,
@@ -54279,8 +54304,8 @@ rules: []
                 return SimpleNamespace(all_passed=True, results={})
 
         with (
-            patch("axiom_encode.cli.ValidatorPipeline", FakePipeline),
-            patch("axiom_encode.cli._record_successful_apply_validation"),
+            patch_cli_and_lane("ValidatorPipeline", FakePipeline),
+            patch("axiom_encode.signing_lane._record_successful_apply_validation"),
         ):
             ok, issues, _ = _validate_generated_encoding_in_policy_overlay(
                 result,
@@ -54346,12 +54371,14 @@ rules: []
             return ["us:statutes/example#x"]
 
         with (
-            patch("axiom_encode.cli.ValidatorPipeline", FakePipeline),
+            patch_cli_and_lane("ValidatorPipeline", FakePipeline),
             patch(
-                "axiom_encode.cli._repair_generated_unused_imports_for_apply",
+                "axiom_encode.signing_lane._repair_generated_unused_imports_for_apply",
                 side_effect=malicious_repair,
             ) as repair,
-            patch("axiom_encode.cli._record_successful_apply_validation") as record,
+            patch(
+                "axiom_encode.signing_lane._record_successful_apply_validation"
+            ) as record,
         ):
             ok, issues, supplemental = _validate_generated_encoding_in_policy_overlay(
                 result,
@@ -54394,7 +54421,7 @@ rules: []
             _IMMUTABLE_RULESPEC_SHA256_ATTR,
             hashlib.sha256(original_bytes).hexdigest(),
         )
-        with patch("axiom_encode.cli.ValidatorPipeline") as pipeline:
+        with patch_cli_and_lane("ValidatorPipeline") as pipeline:
             ok, issues, _ = _validate_generated_encoding_in_policy_overlay(
                 result,
                 output_root=output_root,
@@ -54501,7 +54528,7 @@ rules: []
                 assert skip_reviewers is True
                 return SimpleNamespace(all_passed=True, results={})
 
-        with patch("axiom_encode.cli.ValidatorPipeline", FakePipeline):
+        with patch_cli_and_lane("ValidatorPipeline", FakePipeline):
             ok, issues, supplemental = _validate_generated_encoding_in_policy_overlay(
                 result,
                 output_root=output_root,
@@ -54545,7 +54572,7 @@ rules: []
                     {"program": {"parameters": [], "derived": [], "relations": []}},
                 )
 
-        with patch("axiom_encode.cli.ValidatorPipeline", CompilationStubPipeline):
+        with patch_cli_and_lane("ValidatorPipeline", CompilationStubPipeline):
             ok, issues, supplemental = _validate_generated_encoding_in_policy_overlay(
                 result,
                 output_root=output_root,
@@ -55160,9 +55187,9 @@ rules:
                 return SimpleNamespace(all_passed=True, results={})
 
         with (
-            patch("axiom_encode.cli.ValidatorPipeline", FakePipeline),
+            patch_cli_and_lane("ValidatorPipeline", FakePipeline),
             patch(
-                "axiom_encode.cli._generated_result_source_metadata",
+                "axiom_encode.signing_lane._generated_result_source_metadata",
                 return_value=target_source_metadata,
             ),
         ):
@@ -55225,7 +55252,7 @@ rules:
         overlay_validator,
         expected_passed,
     ):
-        from axiom_encode.cli import (
+        from axiom_encode.signing_lane import (
             _DEPENDENT_BASELINE_DEBT_ATTR,
             _DependentRegressionPipeline,
         )
@@ -55277,7 +55304,7 @@ rules:
         assert overlay_pipeline.validated_paths == [overlay_path]
 
     def test_dependent_regression_validation_caches_baseline(self, tmp_path):
-        from axiom_encode.cli import _DependentRegressionPipeline
+        from axiom_encode.signing_lane import _DependentRegressionPipeline
 
         baseline_root = tmp_path / "baseline"
         overlay_root = tmp_path / "overlay"
@@ -55324,7 +55351,7 @@ rules:
     def test_dependent_regression_validation_normalizes_overlay_and_baseline_roots(
         self, tmp_path
     ):
-        from axiom_encode.cli import (
+        from axiom_encode.signing_lane import (
             _DEPENDENT_BASELINE_DEBT_ATTR,
             _DependentRegressionPipeline,
         )
@@ -55374,7 +55401,7 @@ rules:
     def test_dependent_regression_validation_still_blocks_different_root_relative_issue(
         self, tmp_path
     ):
-        from axiom_encode.cli import _DependentRegressionPipeline
+        from axiom_encode.signing_lane import _DependentRegressionPipeline
 
         baseline_root = tmp_path / "baseline" / "rulespec-us" / "us"
         overlay_root = tmp_path / "overlay" / "rulespec-us" / "us"
@@ -55420,7 +55447,7 @@ rules:
     def test_dependent_regression_validation_fails_closed_without_issues(
         self, tmp_path
     ):
-        from axiom_encode.cli import _DependentRegressionPipeline
+        from axiom_encode.signing_lane import _DependentRegressionPipeline
 
         baseline_root = tmp_path / "baseline"
         overlay_root = tmp_path / "overlay"
@@ -55451,7 +55478,7 @@ rules:
     def test_dependent_regression_validation_keeps_diagnostics_per_validator(
         self, tmp_path
     ):
-        from axiom_encode.cli import _DependentRegressionPipeline
+        from axiom_encode.signing_lane import _DependentRegressionPipeline
 
         baseline_root = tmp_path / "baseline"
         overlay_root = tmp_path / "overlay"
@@ -55556,9 +55583,9 @@ rules:
             return []
 
         with (
-            patch("axiom_encode.cli.ValidatorPipeline", FakePipeline),
+            patch_cli_and_lane("ValidatorPipeline", FakePipeline),
             patch(
-                "axiom_encode.cli._remove_invalid_dependent_test_inputs",
+                "axiom_encode.signing_lane._remove_invalid_dependent_test_inputs",
                 side_effect=capture_actionable_validations,
             ),
         ):
@@ -55606,7 +55633,7 @@ rules:
                 validated_paths.append(Path(path))
                 return SimpleNamespace(all_passed=True, results={})
 
-        with patch("axiom_encode.cli.ValidatorPipeline", FakePipeline):
+        with patch_cli_and_lane("ValidatorPipeline", FakePipeline):
             ok, issues, supplemental = _validate_generated_encoding_in_policy_overlay(
                 result,
                 output_root=output_root,
@@ -55880,7 +55907,7 @@ rules:
                         )
                 return SimpleNamespace(all_passed=True, results={})
 
-        with patch("axiom_encode.cli.ValidatorPipeline", FakePipeline):
+        with patch_cli_and_lane("ValidatorPipeline", FakePipeline):
             ok, issues, supplemental = _validate_generated_encoding_in_policy_overlay(
                 result,
                 output_root=output_root,
@@ -55980,7 +56007,7 @@ rules:
                     )
                 return SimpleNamespace(all_passed=True, results={})
 
-        with patch("axiom_encode.cli.ValidatorPipeline", FakePipeline):
+        with patch_cli_and_lane("ValidatorPipeline", FakePipeline):
             ok, issues, supplemental = _validate_generated_encoding_in_policy_overlay(
                 result,
                 output_root=output_root,
@@ -56078,7 +56105,7 @@ rules: []
                     )
                 return SimpleNamespace(all_passed=True, results={})
 
-        with patch("axiom_encode.cli.ValidatorPipeline", FakePipeline):
+        with patch_cli_and_lane("ValidatorPipeline", FakePipeline):
             ok, issues, supplemental = _validate_generated_encoding_in_policy_overlay(
                 result,
                 output_root=output_root,
@@ -56275,8 +56302,10 @@ rules:
                 return SimpleNamespace(all_passed=True, results={})
 
         with (
-            patch("axiom_encode.cli.ValidatorPipeline", FakePipeline),
-            patch("axiom_encode.cli._APPLY_OVERLAY_VALIDATION_REPAIR_LIMIT", 1),
+            patch_cli_and_lane("ValidatorPipeline", FakePipeline),
+            patch(
+                "axiom_encode.signing_lane._APPLY_OVERLAY_VALIDATION_REPAIR_LIMIT", 1
+            ),
             patch.object(
                 Path,
                 "write_text",
@@ -56450,7 +56479,7 @@ rules:
                         )
                 return SimpleNamespace(all_passed=True, results={})
 
-        with patch("axiom_encode.cli.ValidatorPipeline", FakePipeline):
+        with patch_cli_and_lane("ValidatorPipeline", FakePipeline):
             ok, issues, supplemental = _validate_generated_encoding_in_policy_overlay(
                 result,
                 output_root=output_root,
@@ -56524,7 +56553,7 @@ rules:
                     )
                 return SimpleNamespace(all_passed=True, results={})
 
-        with patch("axiom_encode.cli.ValidatorPipeline", FakePipeline):
+        with patch_cli_and_lane("ValidatorPipeline", FakePipeline):
             ok, issues, supplemental = _validate_generated_encoding_in_policy_overlay(
                 result,
                 output_root=output_root,
@@ -56607,7 +56636,7 @@ rules: []
                     )
                 return SimpleNamespace(all_passed=True, results={})
 
-        with patch("axiom_encode.cli.ValidatorPipeline", FakePipeline):
+        with patch_cli_and_lane("ValidatorPipeline", FakePipeline):
             ok, issues, supplemental = _validate_generated_encoding_in_policy_overlay(
                 result,
                 output_root=output_root,
@@ -56700,7 +56729,7 @@ rules: []
                     )
                 return SimpleNamespace(all_passed=True, results={})
 
-        with patch("axiom_encode.cli.ValidatorPipeline", FakePipeline):
+        with patch_cli_and_lane("ValidatorPipeline", FakePipeline):
             ok, issues, supplemental = _validate_generated_encoding_in_policy_overlay(
                 result,
                 output_root=output_root,
@@ -56755,7 +56784,7 @@ rules:
             output_file=str(generated), runner="codex-test-model", backend="codex"
         )
 
-        with patch("axiom_encode.cli.ValidatorPipeline") as mock_pipeline:
+        with patch_cli_and_lane("ValidatorPipeline") as mock_pipeline:
             ok, issues, supplemental = _validate_generated_encoding_in_policy_overlay(
                 result,
                 output_root=output_root,
@@ -57148,7 +57177,7 @@ class TestCmdValidateEdgeCases:
             policyengine_match=None,
         )
 
-        with patch("axiom_encode.cli.ValidatorPipeline") as mock_pipeline_cls:
+        with patch_cli_and_lane("ValidatorPipeline") as mock_pipeline_cls:
             mock_pipeline_cls.return_value.validate.return_value = mock_result
             with pytest.raises(SystemExit) as exc_info:
                 cmd_validate(args)
@@ -57183,7 +57212,7 @@ class TestCmdValidateEdgeCases:
             policyengine_match=None,
         )
 
-        with patch("axiom_encode.cli.ValidatorPipeline") as mock_pipeline_cls:
+        with patch_cli_and_lane("ValidatorPipeline") as mock_pipeline_cls:
             with pytest.raises(ValueError, match="not inside a canonical country"):
                 cmd_validate(args)
             mock_pipeline_cls.assert_not_called()
@@ -57221,7 +57250,7 @@ class TestCmdValidateEdgeCases:
             policyengine_match=None,
         )
 
-        with patch("axiom_encode.cli.ValidatorPipeline") as mock_pipeline_cls:
+        with patch_cli_and_lane("ValidatorPipeline") as mock_pipeline_cls:
             with pytest.raises(ValueError, match="not inside a canonical country"):
                 cmd_validate(args)
             mock_pipeline_cls.assert_not_called()
@@ -57362,8 +57391,8 @@ class TestProgramsRootExcludedFromAtomicGuard:
         program.write_text("program: us/snap\nperiod: 2026-01\noutputs: [benefit]\n")
 
         with (
-            patch(
-                "axiom_encode.cli._git_changed_files",
+            patch_cli_and_lane(
+                "_git_changed_files",
                 return_value=["programs/us/snap/fy-2026.yaml"],
             ),
             pytest.raises(SystemExit) as exc_info,
@@ -57872,8 +57901,8 @@ class TestAppliedManifestShrinkGuard:
                 "axiom_encode.cli._rulespec_checkout_root",
                 return_value=checkout,
             ),
-            patch(
-                "axiom_encode.cli.load_rulespec_toolchain",
+            patch_cli_and_lane(
+                "load_rulespec_toolchain",
                 return_value=SimpleNamespace(root=checkout),
             ),
             patch(
@@ -57924,19 +57953,19 @@ class TestAppliedManifestShrinkGuard:
             pre_install_check()
 
         with (
-            patch("axiom_encode.cli._recover_apply_transaction"),
-            patch(
-                "axiom_encode.cli._require_clean_axiom_encode_git_provenance",
+            patch_cli_and_lane("_recover_apply_transaction"),
+            patch_cli_and_lane(
+                "_require_clean_axiom_encode_git_provenance",
                 return_value={},
             ),
-            patch("axiom_encode.cli._stamp_generated_source_attestation_for_apply"),
+            patch_cli_and_lane("_stamp_generated_source_attestation_for_apply"),
             patch("axiom_encode.cli._enforce_canonical_concept_registry"),
-            patch(
-                "axiom_encode.cli.load_rulespec_local_corpus_release",
+            patch_cli_and_lane(
+                "load_rulespec_local_corpus_release",
                 return_value=object(),
             ),
-            patch("axiom_encode.cli._require_unchanged_successful_apply_validation"),
-            patch("axiom_encode.cli._enforce_no_apply_collision"),
+            patch_cli_and_lane("_require_unchanged_successful_apply_validation"),
+            patch_cli_and_lane("_enforce_no_apply_collision"),
             patch(
                 "axiom_encode.cli._planned_apply_file_bytes",
                 return_value=(
@@ -57957,9 +57986,9 @@ class TestAppliedManifestShrinkGuard:
             patch(
                 "axiom_encode.cli._require_staged_manifest_matches_validation_snapshot"
             ),
-            patch("axiom_encode.cli._ensure_safe_apply_target"),
-            patch(
-                "axiom_encode.cli._install_apply_transaction",
+            patch_cli_and_lane("_ensure_safe_apply_target"),
+            patch_cli_and_lane(
+                "_install_apply_transaction",
                 side_effect=install_after_expansion,
             ),
             pytest.raises(RuntimeError, match="x.test.yaml"),

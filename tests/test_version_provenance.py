@@ -10,9 +10,10 @@ from pathlib import Path
 import pytest
 import yaml
 
-from axiom_encode import cli, version_provenance
+from axiom_encode import signing_lane, version_provenance
 from axiom_encode.ci_parity import encoder_version_at_pin
-from axiom_encode.cli import _latest_axiom_encode_version_commit
+from axiom_encode.signing_lane import _latest_axiom_encode_version_commit
+from tests.signing_lane_patch import setattr_cli_and_lane
 
 SCRIPT = Path(version_provenance.__file__)
 ROOT = Path(__file__).parents[1]
@@ -247,12 +248,14 @@ _PROVISIONER_SPEC.loader.exec_module(provisioner)
 def _verdicts(repo: Path, monkeypatch: pytest.MonkeyPatch, home: Path) -> set[bool]:
     """Whether each copy of the rule refuses HEAD: version_provenance, cli and
     the provisioner. One rule gives one verdict."""
-    monkeypatch.setattr(
-        cli, "__version__", version_provenance.versions_at(repo, "HEAD")["pyproject"]
+    setattr_cli_and_lane(
+        monkeypatch,
+        "__version__",
+        version_provenance.versions_at(repo, "HEAD")["pyproject"],
     )
     provenance = bool(version_provenance.unversioned_changes(repo))
     try:
-        cli._require_axiom_encode_version_provenance(repo)
+        signing_lane._require_axiom_encode_version_provenance(repo)
         cli_refuses = False
     except RuntimeError:
         cli_refuses = True
@@ -460,9 +463,9 @@ def test_the_apply_guard_refuses_a_shallow_clone(
     _git(tmp_path, "clone", "-q", "--depth", "1", f"file://{repo}", str(shallow))
     with pytest.raises(ValueError, match="shallow"):
         version_provenance.unversioned_changes(shallow)
-    monkeypatch.setattr(cli, "__version__", "0.2.11")
+    setattr_cli_and_lane(monkeypatch, "__version__", "0.2.11")
     with pytest.raises(RuntimeError):
-        cli._require_axiom_encode_version_provenance(shallow)
+        signing_lane._require_axiom_encode_version_provenance(shallow)
 
 
 def test_a_lowered_version_never_reissues_a_used_number(repo: Path):
@@ -972,7 +975,7 @@ def test_a_ref_that_does_not_resolve_is_refused(repo: Path, ref: str):
 def test_the_apply_guard_reads_main_history_in_its_own_environment(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setattr(cli, "__version__", "0.2.10")
+    setattr_cli_and_lane(monkeypatch, "__version__", "0.2.10")
     monkeypatch.setenv("CANARY_SECRET", "x")
     seen: list[dict[str, str] | None] = []
     real = version_provenance.main_history_changes
@@ -982,9 +985,9 @@ def test_the_apply_guard_reads_main_history_in_its_own_environment(
         return real(*args, environment=environment, **kwargs)
 
     monkeypatch.setattr(version_provenance, "main_history_changes", spy)
-    cli._require_axiom_encode_version_provenance(repo)
+    signing_lane._require_axiom_encode_version_provenance(repo)
     assert seen and seen[0] is not None
-    assert seen[0] == cli._read_only_git_environment()
+    assert seen[0] == signing_lane._read_only_git_environment()
 
 
 def test_every_history_read_runs_under_the_callers_environment(
@@ -1005,7 +1008,10 @@ def test_every_history_read_runs_under_the_callers_environment(
     _write_version(clone, "0.2.11")
     bump = _commit(clone, "bump to 0.2.11")
     _change_encoder(clone, 1)
-    environment = {**cli._read_only_git_environment(), "GIT_DIR": str(clone / ".git")}
+    environment = {
+        **signing_lane._read_only_git_environment(),
+        "GIT_DIR": str(clone / ".git"),
+    }
 
     assert version_provenance.first_parent_versions(repo, "HEAD", environment) == [
         (bump, "0.2.11"),
@@ -1044,7 +1050,7 @@ def test_a_first_parent_commit_that_deletes_pyproject_toml_declares_no_version(
 def test_signatures_stay_off_in_every_copy_of_the_rule():
     for environment in (
         version_provenance._git_environment(),
-        cli._read_only_git_environment(),
+        signing_lane._read_only_git_environment(),
     ):
         keys = {
             environment[f"GIT_CONFIG_KEY_{i}"]: environment[f"GIT_CONFIG_VALUE_{i}"]
@@ -1057,14 +1063,14 @@ def test_signatures_stay_off_in_every_copy_of_the_rule():
 def test_a_git_failure_in_main_history_is_the_guards_refusal(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setattr(cli, "__version__", "0.2.10")
+    setattr_cli_and_lane(monkeypatch, "__version__", "0.2.10")
 
     def fail(*args, **kwargs):
         raise subprocess.CalledProcessError(128, ["git", "log"])
 
     monkeypatch.setattr(version_provenance, "main_history_changes", fail)
     with pytest.raises(RuntimeError, match="first-parent encoder version history"):
-        cli._require_axiom_encode_version_provenance(repo)
+        signing_lane._require_axiom_encode_version_provenance(repo)
 
 
 # --- Signing from the newest versioned main commit ---------------------------

@@ -31,6 +31,7 @@ from tests.eval_evidence_fixtures import (
     TEST_APPLY_PUBLIC_KEY_B64,
 )
 from tests.signing_broker_fixtures import SigningBrokerFixture
+from tests.signing_lane_patch import setattr_cli_and_lane
 
 TEST_APPLY_SIGNING_BROKER = SigningBrokerFixture(
     apply_private_key=TEST_APPLY_PRIVATE_KEY_B64,
@@ -1309,8 +1310,8 @@ class TestSyncAppliedManifestRuns:
                 cache[proof_key] = ()
             return original(*args, **kwargs)
 
-        monkeypatch.setattr(
-            cli_module,
+        setattr_cli_and_lane(
+            monkeypatch,
             "_load_verified_applied_encoding_manifest_payload",
             counted_loader,
         )

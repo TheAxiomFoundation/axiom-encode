@@ -25,6 +25,8 @@ import axiom_encode.cli as cli
 from axiom_encode import reviewed_replacement_admission as admission
 from axiom_encode import reviewed_replacement_receipt as receipt
 from axiom_encode import reviewed_replacement_universe as universe
+from axiom_encode import signing_lane
+from tests.signing_lane_patch import patch_cli_and_lane, setattr_cli_and_lane
 from tests.test_cli import AXIOM_ENCODE_TEST_VERSION, TEST_APPLY_SIGNING_BROKER
 
 # Test Git calls use the real binary by absolute path: the trusted wrapper
@@ -375,7 +377,9 @@ class Writer:
         return self.live_record if self.verifications > 1 else self.record
 
     def _validate(self, result, **_kwargs):
-        self.validated.append(vars(result).get(cli._REVIEWED_REPLACEMENT_BASELINE_ATTR))
+        self.validated.append(
+            vars(result).get(signing_lane._REVIEWED_REPLACEMENT_BASELINE_ATTR)
+        )
         setattr(
             result,
             cli._APPLY_VALIDATION_SNAPSHOT_ATTR,
@@ -422,7 +426,7 @@ class Writer:
                 }
             )
         )
-        monkeypatch.setenv(cli._TRUSTED_RUNTIME_ENV, "1")
+        monkeypatch.setenv(signing_lane._TRUSTED_RUNTIME_ENV, "1")
         if self.wrapper:
             # The provisioned trusted Git wrapper, with its real argument
             # policy, is the only `git` the writer finds.
@@ -477,7 +481,7 @@ class Writer:
         }
         with contextlib.ExitStack() as stack:
             for name, kwargs in stubs.items():
-                stack.enter_context(patch(f"axiom_encode.cli.{name}", **kwargs))
+                stack.enter_context(patch_cli_and_lane(name, **kwargs))
             stack.enter_context(
                 patch.object(
                     admission,
@@ -486,10 +490,10 @@ class Writer:
                 )
             )
             signer = stack.enter_context(
-                patch("axiom_encode.cli._isolated_apply_manifest_signer")
+                patch_cli_and_lane("_isolated_apply_manifest_signer")
             )
             signer.return_value.__enter__.return_value = TEST_APPLY_SIGNING_BROKER
-            cli.cmd_promote_reviewed_candidate(self.args)
+            signing_lane.cmd_promote_reviewed_candidate(self.args)
 
     def status(self) -> set[str]:
         return set(
@@ -541,7 +545,7 @@ def test_replacement_supersedes_every_owner(tmp_path, monkeypatch, situation, to
     run.run(monkeypatch)
     payload = json.loads((run.repo / CANONICAL).read_text())
     binding = payload[receipt.BINDING_FIELD]
-    assert payload["tool"] == cli.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL
+    assert payload["tool"] == signing_lane.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL
     assert binding["base_commit"] == run.base
     assert binding["candidate_commit"] == run.head
     assert binding["predecessor"]["primary_sha256"] == sha(run.blob(run.base, PRIMARY))
@@ -597,7 +601,7 @@ def test_replacement_supersedes_every_owner(tmp_path, monkeypatch, situation, to
     ]
     # The downstream guard check accepts what was installed.
     assert (
-        cli._guard_reviewed_replacement_issues(
+        signing_lane._guard_reviewed_replacement_issues(
             run.repo,
             changed=[CANONICAL, PRIMARY, COMPANION, *run.owners],
             base_ref=run.base,
@@ -625,7 +629,7 @@ def test_switches_off_refuse_before_anything(
 def test_without_replace_the_new_module_branch_runs(tmp_path, monkeypatch):
     run = Writer(tmp_path, "no-owner")
     run.args.replace = False
-    with patch.object(cli, "_cmd_promote_reviewed_replacement") as writer:
+    with patch_cli_and_lane("_cmd_promote_reviewed_replacement") as writer:
         with pytest.raises(ValueError):
             run.run(monkeypatch)
     writer.assert_not_called()
@@ -832,7 +836,7 @@ def test_candidate_that_changes_an_owner_manifest_refuses(tmp_path, monkeypatch)
 def test_only_exact_true_selects_the_replacement_mode(tmp_path, monkeypatch, value):
     run = Writer(tmp_path, "no-owner")
     run.args.replace = value
-    with patch.object(cli, "_cmd_promote_reviewed_replacement") as writer:
+    with patch_cli_and_lane("_cmd_promote_reviewed_replacement") as writer:
         with pytest.raises(ValueError):
             run.run(monkeypatch)
     writer.assert_not_called()
@@ -970,12 +974,15 @@ def test_existing_target_contract_comes_from_the_protected_base(tmp_path):
         (root / relative).write_bytes(raw)
     plain = SimpleNamespace()
     replacement = SimpleNamespace()
-    setattr(replacement, cli._REVIEWED_REPLACEMENT_BASELINE_ATTR, base)
-    assert cli._reviewed_replacement_baseline_root(plain, checkout) == checkout
-    assert cli._reviewed_replacement_baseline_root(replacement, checkout) == base
+    setattr(replacement, signing_lane._REVIEWED_REPLACEMENT_BASELINE_ATTR, base)
+    assert signing_lane._reviewed_replacement_baseline_root(plain, checkout) == checkout
+    assert (
+        signing_lane._reviewed_replacement_baseline_root(replacement, checkout) == base
+    )
     target = "us:statutes/26/24"
     from_base = contract_of(
-        cli._reviewed_replacement_baseline_root(replacement, checkout) / relative,
+        signing_lane._reviewed_replacement_baseline_root(replacement, checkout)
+        / relative,
         target=target,
     )
     assert [surface.name for surface in from_base.surfaces] == [
@@ -991,7 +998,7 @@ def test_overlay_validation_reads_both_baselines_through_the_helper():
     import inspect
 
     source = inspect.getsource(
-        cli._validate_generated_encoding_candidate_in_policy_overlay_with_release
+        signing_lane._validate_generated_encoding_candidate_in_policy_overlay_with_release
     )
     tree = ast.parse(source)
     assigned = {}
@@ -1032,12 +1039,12 @@ def test_base_with_an_unsafe_entry_is_not_materialized(tmp_path, entry):
         git(run.repo, "commit", "-q", "-m", "unsafe entry")
     commit = git(run.repo, "rev-parse", "HEAD")
     with pytest.raises(ValueError, match="not a regular file"):
-        cli._materialize_reviewed_replacement_base(
+        signing_lane._materialize_reviewed_replacement_base(
             run.repo, commit, tmp_path / "materialized"
         )
     # Outside the selected roots an unsafe entry is skipped, not written.
     assert (
-        cli._materialize_reviewed_replacement_base(
+        signing_lane._materialize_reviewed_replacement_base(
             run.repo, run.base, tmp_path / "base"
         )
         is None
@@ -1100,13 +1107,15 @@ def test_base_with_an_undecodable_name_is_not_materialized(tmp_path):
     )
     git(run.repo, "commit", "-q", "-m", "undecodable name")
     with pytest.raises(ValueError, match="unsafe"):
-        cli._materialize_reviewed_replacement_base(
+        signing_lane._materialize_reviewed_replacement_base(
             run.repo, git(run.repo, "rev-parse", "HEAD"), tmp_path / "out"
         )
     # Valid UTF-8 names (main has an en dash) are materialized.
     run.write("us/.axiom/encoding-manifests/statutes/42/1437c–1.json", b"{}\n")
     commit = run.commit("en dash")
-    cli._materialize_reviewed_replacement_base(run.repo, commit, tmp_path / "ok")
+    signing_lane._materialize_reviewed_replacement_base(
+        run.repo, commit, tmp_path / "ok"
+    )
     assert (
         tmp_path / "ok/us/.axiom/encoding-manifests/statutes/42/1437c–1.json"
     ).read_bytes() == b"{}\n"
@@ -1247,14 +1256,14 @@ def test_whole_tree_validation_without_tools_refuses_the_writer(tmp_path, monkey
 def test_both_trees_are_materialized_in_full(tmp_path, monkeypatch, tools):
     run = Writer(tmp_path, "v1-manual")
     run.tools = tools
-    real = cli._materialize_reviewed_replacement_base
+    real = signing_lane._materialize_reviewed_replacement_base
     calls = []
 
     def spy(repo_path, commit, destination, **kwargs):
         calls.append((commit, kwargs))
         return real(repo_path, commit, destination, **kwargs)
 
-    monkeypatch.setattr(cli, "_materialize_reviewed_replacement_base", spy)
+    setattr_cli_and_lane(monkeypatch, "_materialize_reviewed_replacement_base", spy)
     run.run(monkeypatch)
     assert calls == [(run.base, {"full_tree": True}), (run.head, {"full_tree": True})]
 
@@ -1264,14 +1273,16 @@ def test_a_materialized_candidate_other_than_the_reviewed_bytes_refuses(
 ):
     run = Writer(tmp_path, "v1-manual")
     run.tools = tools
-    real = cli._materialize_reviewed_replacement_base
+    real = signing_lane._materialize_reviewed_replacement_base
 
     def tampered(repo_path, commit, destination, **kwargs):
         real(repo_path, commit, destination, **kwargs)
         if commit == run.head:
             (destination / PRIMARY).write_bytes(b"format: rulespec/v1\nrules: []\n")
 
-    monkeypatch.setattr(cli, "_materialize_reviewed_replacement_base", tampered)
+    setattr_cli_and_lane(
+        monkeypatch, "_materialize_reviewed_replacement_base", tampered
+    )
     with pytest.raises(ValueError, match="materialized candidate differs"):
         run.run(monkeypatch)
     run.assert_untouched()
@@ -1309,7 +1320,7 @@ def test_r2_1_the_validated_candidate_is_the_installed_layout(
     assert seen["base"] == run.owners
     for path, raw in seen["candidate"].items():
         if path == CANONICAL:
-            assert raw == cli._REVIEWED_REPLACEMENT_INSTALL_PLACEHOLDER
+            assert raw == signing_lane._REVIEWED_REPLACEMENT_INSTALL_PLACEHOLDER
         elif path in seen["ignored"]:
             assert raw == run.owners[path]
         else:
@@ -1368,7 +1379,7 @@ def test_the_universe_tools_helper_binds_the_three_tools(
         "trusted_program_rules_engine",
         lambda commit: requested.append(commit) or real_program_tools.program_engine,
     )
-    tools = cli._reviewed_replacement_universe_tools(
+    tools = signing_lane._reviewed_replacement_universe_tools(
         repo_path=repo,
         jurisdiction="us",
         axiom_rules_path=real_engine.root,
@@ -1407,7 +1418,7 @@ def test_the_universe_tools_helper_refuses_without_composer_or_pin(
     program_commit = real_program_tools.program_engine_commit
     repo = _tools_checkout(tmp_path, program_commit, None)
     with pytest.raises(ValueError, match="requires --axiom-compose-path"):
-        cli._reviewed_replacement_universe_tools(
+        signing_lane._reviewed_replacement_universe_tools(
             repo_path=repo,
             jurisdiction="us",
             axiom_rules_path=real_engine.root,
@@ -1415,7 +1426,7 @@ def test_the_universe_tools_helper_refuses_without_composer_or_pin(
         )
     launcher = _attested_launcher(tmp_path, real_program_tools.composer, "c" * 40)
     with pytest.raises(ValueError, match="pins no axiom_compose_ref"):
-        cli._reviewed_replacement_universe_tools(
+        signing_lane._reviewed_replacement_universe_tools(
             repo_path=repo,
             jurisdiction="us",
             axiom_rules_path=real_engine.root,

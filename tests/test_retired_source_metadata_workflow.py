@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 import axiom_encode.cli as cli
+from axiom_encode import signing_lane
 from axiom_encode.harness.evals import resolve_corpus_source_unit
 from axiom_encode.retired_source_metadata import (
     MIGRATION_TOOL,
@@ -31,6 +32,7 @@ from axiom_encode.retired_source_metadata_workflow import (
     verify_inventory,
 )
 from scripts.enforce_attempt_budget import is_retired_source_metadata_plan
+from tests.signing_lane_patch import setattr_cli_and_lane
 from tests.test_cli import (
     TEST_APPLY_SIGNING_BROKER,
     TEST_PINNED_ENCODER_IDENTITY,
@@ -267,21 +269,25 @@ def migrated(tmp_path: Path, monkeypatch):
         "path": manifest_relative.as_posix(),
         "sha256": hashlib.sha256(owner_bytes).hexdigest(),
     }
-    monkeypatch.setattr(
-        cli, "_applied_encoding_manifest_verifier", lambda: TEST_APPLY_SIGNING_BROKER
+    setattr_cli_and_lane(
+        monkeypatch,
+        "_applied_encoding_manifest_verifier",
+        lambda: TEST_APPLY_SIGNING_BROKER,
     )
-    monkeypatch.setattr(
-        cli,
+    setattr_cli_and_lane(
+        monkeypatch,
         "verify_rulespec_validation_waiver_set",
         lambda *_: TEST_VALIDATION_WAIVER_SHA256,
     )
-    monkeypatch.setattr(
-        cli,
+    setattr_cli_and_lane(
+        monkeypatch,
         "_current_guard_encoder_execution_identity",
         lambda: TEST_PINNED_ENCODER_IDENTITY,
     )
-    monkeypatch.setattr(cli, "load_rulespec_local_corpus_release", lambda *_: release)
-    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    setattr_cli_and_lane(
+        monkeypatch, "load_rulespec_local_corpus_release", lambda *_: release
+    )
+    signing_lane._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
     _git(repo, "init", "-q")
     _git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "add", "-A")
     _git(

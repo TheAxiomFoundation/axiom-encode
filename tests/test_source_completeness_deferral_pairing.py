@@ -14,7 +14,7 @@ import re
 from collections import Counter
 from types import SimpleNamespace
 
-from axiom_encode import cli
+from axiom_encode import cli, signing_lane
 from axiom_encode.harness import source_completeness as completeness
 from axiom_encode.harness.source_completeness import analyze_complete_source_unit
 from axiom_encode.harness.validator_pipeline import (
@@ -302,8 +302,8 @@ def test_dependent_regression_counts_branches_behind_a_deferral_one_by_one():
         ("a", "a/1"),
     )
 
-    baseline = cli._failed_validation_issue_counts(_validation(full))["ci"]
-    improved = cli._failed_validation_issue_counts(_validation(fewer))["ci"]
+    baseline = signing_lane._failed_validation_issue_counts(_validation(full))["ci"]
+    improved = signing_lane._failed_validation_issue_counts(_validation(fewer))["ci"]
     assert improved <= baseline
     assert not baseline <= improved
     assert sum(baseline.values()) == 1 + len(pending)

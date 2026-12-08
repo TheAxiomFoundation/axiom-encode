@@ -15,8 +15,9 @@ import pytest
 from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
-from axiom_encode import cli
+from axiom_encode import cli, signing_lane
 from tests.process_limits import HANG_TIMEOUT_SECONDS
+from tests.signing_lane_patch import setattr_cli_and_lane
 from tests.test_encoder_manifest_ancestry import (
     _expected,
     _git,
@@ -75,7 +76,7 @@ _HOSTILE_GIT_ENVIRONMENT = {
 
 
 def _issue(graph: _Graph, producer: int, pin: int = 1) -> str | None:
-    return cli._encoder_producer_admission_issue(
+    return signing_lane._encoder_producer_admission_issue(
         _identity(graph.commits[producer]), _expected(graph, pin)
     )
 
@@ -351,7 +352,7 @@ def test_git_backed_resolvers_refuse_graph_metadata_even_at_the_exact_pin(
     else:
         _grafts(checkout, "" if metadata == "empty-grafts" else f"{pin} {producer}\n")
     monkeypatch.setattr(
-        cli,
+        signing_lane,
         "_apply_encoder_execution_identity",
         lambda: {"kind": "git", "dirty": False, "commit": pin, "path": str(checkout)},
     )
@@ -393,7 +394,7 @@ def test_clean_checkout_resolver_cannot_use_grafts_to_admit_a_producer(
     (checkout / ".git/refs/remotes/origin/main").unlink()
     baseline = cli._read_only_guard_encoder_execution_identity(checkout)
     assert baseline["commit"] == pin
-    assert cli._encoder_producer_admission_issue(
+    assert signing_lane._encoder_producer_admission_issue(
         _identity(claimed, cli.__version__), baseline
     )
     _grafts(checkout, grafts)
@@ -401,7 +402,7 @@ def test_clean_checkout_resolver_cannot_use_grafts_to_admit_a_producer(
         expected = cli._read_only_guard_encoder_execution_identity(checkout)
     except RuntimeError:
         return
-    assert cli._encoder_producer_admission_issue(
+    assert signing_lane._encoder_producer_admission_issue(
         _identity(claimed, cli.__version__), expected
     )
 
@@ -424,10 +425,10 @@ def test_every_guard_git_command_scrubs_overrides_and_disables_graph_rewriting(
         monkeypatch.setenv(name, value)
     checkout, pin, _producer = identity_checkout
     if operation == "live-current":
-        monkeypatch.setattr(cli, "_axiom_encode_repo_root", lambda: checkout)
+        setattr_cli_and_lane(monkeypatch, "_axiom_encode_repo_root", lambda: checkout)
     else:
         monkeypatch.setattr(
-            cli,
+            signing_lane,
             "_apply_encoder_execution_identity",
             lambda: {
                 "kind": "git",
@@ -448,7 +449,7 @@ def test_every_guard_git_command_scrubs_overrides_and_disables_graph_rewriting(
         except RuntimeError:
             result = None
     else:
-        result = cli._axiom_encode_versions_at_ref(checkout, "HEAD")
+        result = signing_lane._axiom_encode_versions_at_ref(checkout, "HEAD")
     assert calls
     for command, environment in calls:
         assert environment is not None
@@ -500,7 +501,7 @@ def test_guard_git_queries_leave_no_graft_deprecation_hint_on_stderr(
         # that check off so its queries run with the graft file present.
         _grafts(history.root, f"{history.commits[main]} {history.commits[feature]}\n")
         monkeypatch.setattr(
-            cli, "_guard_encoder_git_metadata_issue", lambda checkout: None
+            signing_lane, "_guard_encoder_git_metadata_issue", lambda checkout: None
         )
     elif metadata == "repository-advice-config":
         _git(history.root, "config", "advice.graftFileDeprecated", "true")
@@ -723,7 +724,9 @@ def test_wrapper_neutralizes_a_graft_even_without_the_guard_file_check(
     # second layer, so test it with the guard's own check switched off.
     history, main, feature = _forked_graph(tmp_path / "graft-history")
     _grafts(history.root, f"{history.commits[main]} {history.commits[feature]}\n")
-    monkeypatch.setattr(cli, "_guard_encoder_git_metadata_issue", lambda checkout: None)
+    monkeypatch.setattr(
+        signing_lane, "_guard_encoder_git_metadata_issue", lambda checkout: None
+    )
     monkeypatch.setenv("PATH", str(trusted_wrapper_tools))
 
     assert _issue(history, main) is None

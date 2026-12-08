@@ -10,6 +10,7 @@ import pytest
 from axiom_encode import cli
 from axiom_encode.harness import validator_pipeline
 from axiom_encode.harness.validator_pipeline import ValidatorPipeline
+from tests.signing_lane_patch import patch_cli_and_lane, setattr_cli_and_lane
 
 
 @pytest.mark.parametrize("kind", ["atomic", "composition"])
@@ -82,7 +83,7 @@ def test_companion_compiler_respects_module_kind(tmp_path, kind, composer_availa
 def test_waiver_worker_keeps_explicit_composer(tmp_path):
     composer = tmp_path / "composer"
     with (
-        patch.object(cli, "LocalCorpusRelease", return_value=object()),
+        patch_cli_and_lane("LocalCorpusRelease", return_value=object()),
         patch.object(
             cli, "_fingerprint_validation_waiver_modules", return_value=[]
         ) as fingerprint,
@@ -195,13 +196,15 @@ def test_cli_composer_reaches_pipeline(command, tmp_path, monkeypatch):
         observed.append(kwargs)
         raise Captured()
 
-    monkeypatch.setattr(cli, "ValidatorPipeline", capture)
+    setattr_cli_and_lane(monkeypatch, "ValidatorPipeline", capture)
     monkeypatch.setattr(
         cli, "_resolve_validation_repo_roots", lambda *a: (policy, tmp_path)
     )
     monkeypatch.setattr(cli, "_canonical_validation_checkout_root", lambda *a: root)
-    monkeypatch.setattr(cli, "find_policy_repo_root", lambda *a: policy)
-    monkeypatch.setattr(cli, "load_rulespec_local_corpus_release", lambda *a: object())
+    setattr_cli_and_lane(monkeypatch, "find_policy_repo_root", lambda *a: policy)
+    setattr_cli_and_lane(
+        monkeypatch, "load_rulespec_local_corpus_release", lambda *a: object()
+    )
     handler = (
         cli._cmd_validation_waivers_fingerprint
         if command == "fingerprint"

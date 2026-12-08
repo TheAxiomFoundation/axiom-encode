@@ -6,6 +6,8 @@ from types import MappingProxyType
 import pytest
 
 from axiom_encode import reviewed_repair_patch as patch
+from axiom_encode import signing_lane
+from tests.signing_lane_patch import setattr_cli_and_lane
 
 
 @pytest.mark.parametrize(
@@ -369,7 +371,7 @@ def test_offline_receipt_refuses_malformed_or_changed_evidence(
 
 
 def test_explicit_non_model_context_and_metadata_are_bound(tmp_path, monkeypatch):
-    from axiom_encode.cli import _apply_result_metadata
+    from axiom_encode.signing_lane import _apply_result_metadata
 
     package, seed, tests, _ = registered_overlay(tmp_path, monkeypatch)
     binding = patch.build_repair_binding(package, rulespec=seed, tests=tests)
@@ -706,7 +708,9 @@ def test_command_preserves_validation_and_transaction_boundaries(
     monkeypatch.setattr(patch, "REVIEWED_REPAIR_PATCHES", {"fixture": registration})
     monkeypatch.setattr(patch, "load_registered_patch", lambda *_: package)
     calls = []
-    real_registry_validation = c.validate_generated_against_registry
+    from axiom_encode import concepts as concept_registry
+
+    real_registry_validation = concept_registry.validate_generated_against_registry
 
     def registry_validation(files, registry, **kwargs):
         calls.append("registry")
@@ -717,9 +721,11 @@ def test_command_preserves_validation_and_transaction_boundaries(
             return ["fixture blocked canonical concept"]
         return issues
 
-    monkeypatch.setattr(c, "validate_generated_against_registry", registry_validation)
     monkeypatch.setattr(
-        c,
+        concept_registry, "validate_generated_against_registry", registry_validation
+    )
+    monkeypatch.setattr(
+        concept_registry,
         "auto_repair_test_yaml_canonical_violations",
         lambda *a, **k: pytest.fail("Registered bytes must not be auto-repaired"),
     )
@@ -731,8 +737,8 @@ def test_command_preserves_validation_and_transaction_boundaries(
         "corpus_release_content_sha256": source["release_sha256"],
         "source_sha256": source_hash,
     }
-    monkeypatch.setattr(
-        c,
+    setattr_cli_and_lane(
+        monkeypatch,
         "load_rulespec_local_corpus_release",
         lambda *_: SimpleNamespace(
             name=source["release_name"], content_sha256=source["release_sha256"]
@@ -741,8 +747,8 @@ def test_command_preserves_validation_and_transaction_boundaries(
     amendment_document = SimpleNamespace(
         citation_path="ca/statute/amending-act", body="The amount is amended."
     )
-    monkeypatch.setattr(
-        c,
+    setattr_cli_and_lane(
+        monkeypatch,
         "resolve_corpus_source_unit",
         lambda *_: SimpleNamespace(
             body=source_body,
@@ -761,9 +767,11 @@ def test_command_preserves_validation_and_transaction_boundaries(
             retired_source_admission=None,
         )
 
-    monkeypatch.setattr(c, "_resolve_encode_replacement_target", replacement)
-    monkeypatch.setattr(
-        c, "_manifest_primary_source_verifications", lambda **_: ([], "rulespec-ca/ca")
+    setattr_cli_and_lane(monkeypatch, "_resolve_encode_replacement_target", replacement)
+    setattr_cli_and_lane(
+        monkeypatch,
+        "_manifest_primary_source_verifications",
+        lambda **_: ([], "rulespec-ca/ca"),
     )
 
     def validate(result, **kwargs):
@@ -809,27 +817,33 @@ def test_command_preserves_validation_and_transaction_boundaries(
             {c.Path("other.yaml"): "changed"} if failure == "supplemental" else {},
         )
 
-    monkeypatch.setattr(c, "_run_generated_encoding_overlay_validation", validate)
-    monkeypatch.setattr(
-        c,
+    setattr_cli_and_lane(
+        monkeypatch, "_run_generated_encoding_overlay_validation", validate
+    )
+    setattr_cli_and_lane(
+        monkeypatch,
         "_require_unchanged_successful_apply_validation",
         lambda *a, **k: calls.append("snapshot"),
     )
-    monkeypatch.setattr(c, "_require_clean_axiom_encode_git_provenance", lambda: {})
-    monkeypatch.setattr(c, "verify_rulespec_validation_waiver_set", lambda *_: "a" * 64)
+    setattr_cli_and_lane(
+        monkeypatch, "_require_clean_axiom_encode_git_provenance", lambda: {}
+    )
+    setattr_cli_and_lane(
+        monkeypatch, "verify_rulespec_validation_waiver_set", lambda *_: "a" * 64
+    )
 
     @contextmanager
     def signer(**kwargs):
         calls.append("signer")
         yield object()
 
-    monkeypatch.setattr(c, "_isolated_apply_manifest_signer", signer)
+    setattr_cli_and_lane(monkeypatch, "_isolated_apply_manifest_signer", signer)
 
     def sign(payload, _signer):
         calls.append("sign")
         payload["signature"] = {"fixture": True}
 
-    monkeypatch.setattr(c, "_sign_applied_encoding_manifest", sign)
+    setattr_cli_and_lane(monkeypatch, "_sign_applied_encoding_manifest", sign)
 
     def closure(*args, **kwargs):
         calls.append("full-post-install-closure")
@@ -838,10 +852,12 @@ def test_command_preserves_validation_and_transaction_boundaries(
         if failure == "closure":
             raise RuntimeError("fixture post-install closure rejection")
 
-    monkeypatch.setattr(c, "_require_apply_post_install_closure", closure)
-    monkeypatch.setattr(c, "_current_guard_encoder_execution_identity", lambda: {})
-    monkeypatch.setattr(
-        c,
+    setattr_cli_and_lane(monkeypatch, "_require_apply_post_install_closure", closure)
+    setattr_cli_and_lane(
+        monkeypatch, "_current_guard_encoder_execution_identity", lambda: {}
+    )
+    setattr_cli_and_lane(
+        monkeypatch,
         "_load_verified_applied_encoding_manifest_payload",
         lambda *a, **k: ({}, "", "", []),
     )
@@ -1052,11 +1068,11 @@ def test_actual_signed_guard_verifies_reconstruction_and_rejects_signed_wrong_po
             return SimpleNamespace(all_passed=True, results={})
 
     with monkeypatch.context() as scoped:
-        scoped.setattr(c, "ValidatorPipeline", ControlledPipeline)
+        setattr_cli_and_lane(scoped, "ValidatorPipeline", ControlledPipeline)
         # This transport fixture does not execute or claim a verified engine.
         # Real engine binding/capture is exercised by the separate runtime replay.
-        scoped.setattr(
-            c,
+        setattr_cli_and_lane(
+            scoped,
             "_pinned_apply_engine_binding",
             lambda *a: {
                 "ref": value["engine_ref"],
@@ -1065,7 +1081,7 @@ def test_actual_signed_guard_verifies_reconstruction_and_rejects_signed_wrong_po
             },
         )
         scoped.setattr(
-            c,
+            signing_lane,
             "_record_successful_apply_validation",
             lambda *a, **k: reached.append("snapshot"),
         )
@@ -1092,12 +1108,12 @@ def test_actual_signed_guard_verifies_reconstruction_and_rejects_signed_wrong_po
             local_corpus_release=release,
             expected_engine_binding={"ref": value["engine_ref"]},
         )
-        assert c._verified_registered_repair_overlay_origin(
+        assert signing_lane._verified_registered_repair_overlay_origin(
             result, **helper_args
         ).fresh()
         # Labels cannot grant the registered capability.
         assert (
-            c._verified_registered_repair_overlay_origin(
+            signing_lane._verified_registered_repair_overlay_origin(
                 SimpleNamespace(**vars(result)), **helper_args
             )
             is None
@@ -1114,7 +1130,9 @@ def test_actual_signed_guard_verifies_reconstruction_and_rejects_signed_wrong_po
             ),
         ):
             with pytest.raises(ValueError):
-                c._verified_registered_repair_overlay_origin(altered, **helper_args)
+                signing_lane._verified_registered_repair_overlay_origin(
+                    altered, **helper_args
+                )
         for altered_args in (
             {"expected_engine_binding": None},
             {"expected_engine_binding": {"ref": "0" * 40}},
@@ -1122,7 +1140,7 @@ def test_actual_signed_guard_verifies_reconstruction_and_rejects_signed_wrong_po
             {"generated_root": tmp_path / "unrelated-output"},
         ):
             with pytest.raises((ValueError, OSError)):
-                c._verified_registered_repair_overlay_origin(
+                signing_lane._verified_registered_repair_overlay_origin(
                     result, **{**helper_args, **altered_args}
                 )
         for artifact in (generated, generated.with_suffix(".test.yaml")):
@@ -1130,14 +1148,18 @@ def test_actual_signed_guard_verifies_reconstruction_and_rejects_signed_wrong_po
             artifact.write_bytes(original + b"\n")
             try:
                 with pytest.raises(ValueError, match="exact postimage"):
-                    c._verified_registered_repair_overlay_origin(result, **helper_args)
+                    signing_lane._verified_registered_repair_overlay_origin(
+                        result, **helper_args
+                    )
             finally:
                 artifact.write_bytes(original)
         original_base = (repo / target).read_bytes()
         (repo / target).write_bytes(original_base + b"\n")
         try:
             with pytest.raises(ValueError, match="strictly clean"):
-                c._verified_registered_repair_overlay_origin(result, **helper_args)
+                signing_lane._verified_registered_repair_overlay_origin(
+                    result, **helper_args
+                )
         finally:
             (repo / target).write_bytes(original_base)
         # Explicit context mismatch must refuse before reaching the pipeline.
@@ -1216,11 +1238,15 @@ def test_actual_signed_guard_verifies_reconstruction_and_rejects_signed_wrong_po
     )
     assert issues == []
     assert verified == payload
-    monkeypatch.setattr(
-        c, "_applied_encoding_manifest_verifier", lambda: TEST_APPLY_SIGNING_BROKER
+    setattr_cli_and_lane(
+        monkeypatch,
+        "_applied_encoding_manifest_verifier",
+        lambda: TEST_APPLY_SIGNING_BROKER,
     )
-    monkeypatch.setattr(
-        c, "_read_only_guard_encoder_execution_identity", lambda *_args: identity
+    setattr_cli_and_lane(
+        monkeypatch,
+        "_read_only_guard_encoder_execution_identity",
+        lambda *_args: identity,
     )
     changed_issues = c.guard_generated_change_issues(
         repo, corpus_path=corpus, changed_files=[target, companion, canonical]
@@ -1638,10 +1664,9 @@ def test_subnational_request_uses_country_not_jurisdiction(tmp_path, monkeypatch
 
 
 def test_invalid_repair_binding_emits_declared_issue_without_losing_refusal():
-    from axiom_encode import cli
     from axiom_encode.checks import ValidationIssue, issue_record
 
-    issues = cli._applied_manifest_tool_execution_issues(
+    issues = signing_lane._applied_manifest_tool_execution_issues(
         {"tool": patch.TOOL, "reviewed_repair": {}},
         manifest_label="invalid-repair.json",
         expected_encoder_identity={

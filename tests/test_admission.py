@@ -21,7 +21,7 @@ import yaml
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from axiom_encode import cli
+from axiom_encode import cli, signing_lane
 from axiom_encode.corpus_release import (
     VerifiedCorpusReleaseObject,
     VerifiedReleaseArtifact,
@@ -38,8 +38,9 @@ from axiom_encode.harness.admission import (
     score_admission,
 )
 from axiom_encode.harness.validator_pipeline import ValidatorPipeline
+from tests.signing_lane_patch import setattr_cli_and_lane
 
-_RECORD_SUCCESSFUL_APPLY_VALIDATION = cli._record_successful_apply_validation
+_RECORD_SUCCESSFUL_APPLY_VALIDATION = signing_lane._record_successful_apply_validation
 
 
 def _hashes(root: Path) -> dict[str, str]:
@@ -253,15 +254,17 @@ def context(tmp_path, monkeypatch):
         ValidatorPipeline, "_run_rulespec_test_cases", lambda *_args, **_kwargs: []
     )
     monkeypatch.setattr(
-        cli, "_apply_validation_execution_identity", lambda **_kwargs: {}
+        signing_lane, "_apply_validation_execution_identity", lambda **_kwargs: {}
     )
     monkeypatch.setattr(
-        cli,
+        signing_lane,
         "_portable_apply_validation_execution_identity",
         lambda *_args, **_kwargs: {},
     )
     monkeypatch.setattr(
-        cli, "_record_successful_apply_validation", lambda *_args, **_kwargs: None
+        signing_lane,
+        "_record_successful_apply_validation",
+        lambda *_args, **_kwargs: None,
     )
     return make
 
@@ -317,8 +320,10 @@ def test_admission_differential_production_fixtures(
     before_policy = _hashes(options["policy_repo_path"].parent)
     score = _score(result, options)
     assert Path(result.output_file).read_bytes() == before_candidate
-    ok, issues, _ = cli._validate_generated_encoding_in_policy_overlay_with_release(
-        copy.deepcopy(result), **options
+    ok, issues, _ = (
+        signing_lane._validate_generated_encoding_in_policy_overlay_with_release(
+            copy.deepcopy(result), **options
+        )
     )
     assert (score.admitted, score.issues) == (ok, issues)
     assert score.prerequisite_failure is False
@@ -369,8 +374,10 @@ def test_admission_seeded_differential_agrees_with_signed_apply(context, seed):
         backend=rng.choice(("codex", "claude", "openai")),
     )
     score = _score(result, options)
-    ok, issues, _ = cli._validate_generated_encoding_in_policy_overlay_with_release(
-        copy.deepcopy(result), **options
+    ok, issues, _ = (
+        signing_lane._validate_generated_encoding_in_policy_overlay_with_release(
+            copy.deepcopy(result), **options
+        )
     )
     assert score.failure_kind != "scorer-error", score.issues
     assert score.prerequisite_failure is False, score.issues
@@ -407,9 +414,9 @@ def test_admission_constructs_the_same_pipeline(context, monkeypatch):
             observed.append(normalized)
             super().__init__(**kwargs)
 
-    monkeypatch.setattr(cli, "ValidatorPipeline", CapturingPipeline)
+    setattr_cli_and_lane(monkeypatch, "ValidatorPipeline", CapturingPipeline)
     _score(result, options)
-    cli._validate_generated_encoding_in_policy_overlay_with_release(
+    signing_lane._validate_generated_encoding_in_policy_overlay_with_release(
         copy.deepcopy(result), **options
     )
     assert len(overlay_paths) == 2 and overlay_paths[0] != overlay_paths[1]
@@ -447,8 +454,10 @@ def test_admission_pathful_compile_failure_is_deterministic(context, monkeypatch
     )
     first = _score(result, options)
     second = _score(result, options)
-    ok, issues, _ = cli._validate_generated_encoding_in_policy_overlay_with_release(
-        copy.deepcopy(result), **options
+    ok, issues, _ = (
+        signing_lane._validate_generated_encoding_in_policy_overlay_with_release(
+            copy.deepcopy(result), **options
+        )
     )
     assert first.to_json() == second.to_json()
     assert first.compile_pass is False
@@ -471,19 +480,21 @@ def test_admission_pathful_compile_failure_is_deterministic(context, monkeypatch
 def test_admission_shared_helper_preserves_apply_snapshot(context, monkeypatch):
     result, options = context()
     monkeypatch.setattr(
-        cli, "_record_successful_apply_validation", _RECORD_SUCCESSFUL_APPLY_VALIDATION
+        signing_lane,
+        "_record_successful_apply_validation",
+        _RECORD_SUCCESSFUL_APPLY_VALIDATION,
     )
-    monkeypatch.setattr(cli, "_apply_result_metadata", lambda _result: {})
+    monkeypatch.setattr(signing_lane, "_apply_result_metadata", lambda _result: {})
     signed_result = copy.deepcopy(result)
     ok, issues, supplemental = (
-        cli._validate_generated_encoding_in_policy_overlay_with_release(
+        signing_lane._validate_generated_encoding_in_policy_overlay_with_release(
             signed_result, **options
         )
     )
     assert ok and not issues
     shared_result = copy.deepcopy(result)
     shared_ok, shared_issues, shared_supplemental = (
-        cli._validate_generated_encoding_candidate_in_policy_overlay_with_release(
+        signing_lane._validate_generated_encoding_candidate_in_policy_overlay_with_release(
             shared_result, **options
         )
     )
@@ -544,8 +555,10 @@ def test_admission_pathful_dependent_baseline_debt_is_tolerated(context, monkeyp
     monkeypatch.setattr(ValidatorPipeline, "_run_ci", run_ci)
     first = _score(result, options)
     assert first.admitted, first.issues
-    ok, issues, _ = cli._validate_generated_encoding_in_policy_overlay_with_release(
-        copy.deepcopy(result), **options
+    ok, issues, _ = (
+        signing_lane._validate_generated_encoding_in_policy_overlay_with_release(
+            copy.deepcopy(result), **options
+        )
     )
     assert (first.admitted, first.issues) == (ok, issues)
 
@@ -743,13 +756,11 @@ def test_admission_original_artifact_guard(
     before_policy = _hashes(options["policy_repo_path"].parent)
     before_link = artifact.readlink() if artifact.is_symlink() else None
     before_links = original.stat().st_nlink
-    production = (
-        cli._validate_generated_encoding_candidate_in_policy_overlay_with_release
-    )
+    production = signing_lane._validate_generated_encoding_candidate_in_policy_overlay_with_release
     production_spy = Mock(wraps=production)
     staging_spy = Mock(wraps=admission.shutil.copyfile)
     monkeypatch.setattr(
-        cli,
+        signing_lane,
         "_validate_generated_encoding_candidate_in_policy_overlay_with_release",
         production_spy,
     )
@@ -781,13 +792,13 @@ def test_admission_original_artifact_guard(
         )
     if production_reaches_guard:
         monkeypatch.setattr(
-            cli,
+            signing_lane,
             "_validate_generated_encoding_candidate_in_policy_overlay_with_release",
             production,
         )
         with _short_timeout():
             ok, issues, _ = (
-                cli._validate_generated_encoding_in_policy_overlay_with_release(
+                signing_lane._validate_generated_encoding_in_policy_overlay_with_release(
                     copy.deepcopy(result), **options
                 )
             )
@@ -808,7 +819,7 @@ def test_admission_review_linked_target_collision(context, monkeypatch, backend)
     candidate.symlink_to(original)
     production = Mock()
     monkeypatch.setattr(
-        cli,
+        signing_lane,
         "_validate_generated_encoding_candidate_in_policy_overlay_with_release",
         production,
     )
@@ -844,7 +855,7 @@ def test_admission_artifact_guard_precedes_missing_frozen_context(
     production = Mock()
     staging = Mock()
     monkeypatch.setattr(
-        cli,
+        signing_lane,
         "_validate_generated_encoding_candidate_in_policy_overlay_with_release",
         production,
     )
@@ -903,7 +914,7 @@ def test_admission_original_artifacts_in_policy_context_are_never_read(
 
     monkeypatch.setattr(Path, "read_bytes", read_bytes)
     monkeypatch.setattr(
-        cli,
+        signing_lane,
         "_validate_generated_encoding_candidate_in_policy_overlay_with_release",
         production,
     )
@@ -941,7 +952,7 @@ def test_admission_original_candidate_symlink_coincident_with_tool_is_never_read
 
     monkeypatch.setattr(Path, "read_bytes", read_bytes)
     monkeypatch.setattr(
-        cli,
+        signing_lane,
         "_validate_generated_encoding_candidate_in_policy_overlay_with_release",
         production,
     )
@@ -990,7 +1001,7 @@ def test_admission_guarded_fifo_coincident_with_pinned_runtime_is_never_read(
 
     monkeypatch.setattr(Path, "read_bytes", read_bytes)
     monkeypatch.setattr(
-        cli,
+        signing_lane,
         "_validate_generated_encoding_candidate_in_policy_overlay_with_release",
         production,
     )
@@ -1033,7 +1044,7 @@ def test_admission_guarded_artifact_keeps_normal_pinned_engine_identity(
     os.mkfifo(candidate)
     production = Mock()
     monkeypatch.setattr(
-        cli,
+        signing_lane,
         "_validate_generated_encoding_candidate_in_policy_overlay_with_release",
         production,
     )
@@ -1086,9 +1097,9 @@ def test_admission_artifact_guard_preserves_inaccessible_companion_behavior(
     score = _score(result, options)
     if absent is None:
         with pytest.raises(PermissionError):
-            cli._generated_artifact_guard_issue(*guard_args)
+            signing_lane._generated_artifact_guard_issue(*guard_args)
         with pytest.raises(PermissionError):
-            cli._validate_generated_encoding_in_policy_overlay_with_release(
+            signing_lane._validate_generated_encoding_in_policy_overlay_with_release(
                 copy.deepcopy(result), **options
             )
         # An exception escaped production's check: a scorer error, not a
@@ -1099,9 +1110,11 @@ def test_admission_artifact_guard_preserves_inaccessible_companion_behavior(
         return
     # These are the unchanged old guard's entry-presence semantics.
     assert absent
-    assert cli._generated_artifact_guard_issue(*guard_args) is None
-    ok, issues, _ = cli._validate_generated_encoding_in_policy_overlay_with_release(
-        copy.deepcopy(result), **options
+    assert signing_lane._generated_artifact_guard_issue(*guard_args) is None
+    ok, issues, _ = (
+        signing_lane._validate_generated_encoding_in_policy_overlay_with_release(
+            copy.deepcopy(result), **options
+        )
     )
     assert (score.admitted, score.issues) == (ok, issues)
     assert score.admitted is True, score.issues
@@ -1121,8 +1134,10 @@ def test_admission_review_source_attestation_repro_is_a_numeric_refusal(
     before = candidate.read_bytes()
     score = _score(result, options)
     assert candidate.read_bytes() == before
-    ok, issues, _ = cli._validate_generated_encoding_in_policy_overlay_with_release(
-        copy.deepcopy(result), **options
+    ok, issues, _ = (
+        signing_lane._validate_generated_encoding_in_policy_overlay_with_release(
+            copy.deepcopy(result), **options
+        )
     )
     assert (score.admitted, score.issues) == (ok, issues)
     assert not score.admitted
@@ -1157,8 +1172,10 @@ def test_admission_candidate_source_binding_failure_is_scored(
     payload["module"]["source_verification"][field] = value
     candidate.write_text(yaml.safe_dump(payload, sort_keys=False))
     score = _score(result, options)
-    ok, issues, _ = cli._validate_generated_encoding_in_policy_overlay_with_release(
-        copy.deepcopy(result), **options
+    ok, issues, _ = (
+        signing_lane._validate_generated_encoding_in_policy_overlay_with_release(
+            copy.deepcopy(result), **options
+        )
     )
     assert (score.admitted, score.issues) == (ok, issues)
     assert not score.admitted
@@ -1351,7 +1368,7 @@ def test_admission_preflight_excludes_missing_context_without_validation(
         raise AssertionError("Preflight must stop before production validation")
 
     monkeypatch.setattr(
-        cli,
+        signing_lane,
         "_validate_generated_encoding_candidate_in_policy_overlay_with_release",
         validation_spy,
     )
@@ -1411,7 +1428,7 @@ def test_admission_no_artifact_is_a_candidate_failure(context, monkeypatch, outp
         raise AssertionError("No artifact cannot reach production validation")
 
     monkeypatch.setattr(
-        cli,
+        signing_lane,
         "_validate_generated_encoding_candidate_in_policy_overlay_with_release",
         validation_spy,
     )
@@ -1446,7 +1463,7 @@ def _production_spy(monkeypatch):
         raise AssertionError("An absent artifact cannot reach production validation")
 
     monkeypatch.setattr(
-        cli,
+        signing_lane,
         "_validate_generated_encoding_candidate_in_policy_overlay_with_release",
         validation_spy,
     )
@@ -1889,7 +1906,7 @@ def test_admission_escaped_production_exception_is_a_scorer_error(
         raise exception_type("fixture scorer failure")
 
     monkeypatch.setattr(
-        cli,
+        signing_lane,
         "_validate_generated_encoding_candidate_in_policy_overlay_with_release",
         explode,
     )
@@ -1914,7 +1931,7 @@ def test_admission_pathful_scorer_exception_is_deterministic(context, monkeypatc
         raise RuntimeError(f"fixture failure: {staged_result.output_file}")
 
     monkeypatch.setattr(
-        cli,
+        signing_lane,
         "_validate_generated_encoding_candidate_in_policy_overlay_with_release",
         explode,
     )
@@ -2032,16 +2049,18 @@ def test_admission_passes_apply_its_visible_amendment_documents(context, monkeyp
     monkeypatch.setattr(
         evals, "_amendment_documents_visible_in_context_manifest", visible
     )
-    monkeypatch.setattr(cli, "amendment_timing_issues", timing)
-    monkeypatch.setattr(cli, "ValidatorPipeline", CapturingPipeline)
+    monkeypatch.setattr(signing_lane, "amendment_timing_issues", timing)
+    setattr_cli_and_lane(monkeypatch, "ValidatorPipeline", CapturingPipeline)
 
     score = _score(result, options)
     assert visibility == [result.context_manifest_sha256]
-    ok, issues, _ = cli._validate_generated_encoding_in_policy_overlay_with_release(
-        copy.deepcopy(result),
-        **options,
-        amendment_source_texts={document.citation_path: document.body},
-        amendment_documents=(document,),
+    ok, issues, _ = (
+        signing_lane._validate_generated_encoding_in_policy_overlay_with_release(
+            copy.deepcopy(result),
+            **options,
+            amendment_source_texts={document.citation_path: document.body},
+            amendment_documents=(document,),
+        )
     )
 
     assert len(overlay_paths) == 2 and overlay_paths[0] != overlay_paths[1]
@@ -2108,7 +2127,7 @@ def test_admission_reads_amendment_visibility_from_the_rows_real_manifest(
         passed.append(tuple(documents))
         return ["versions[0] predates commencement 2026-07-01"] if documents else []
 
-    monkeypatch.setattr(cli, "amendment_timing_issues", timing)
+    monkeypatch.setattr(signing_lane, "amendment_timing_issues", timing)
 
     score = _score(result, options)
 
@@ -2126,6 +2145,6 @@ def test_admission_never_records_the_apply_snapshot(context, monkeypatch):
     def record(*_args, **_kwargs):
         raise AssertionError("the scorer recorded apply's validation snapshot")
 
-    monkeypatch.setattr(cli, "_record_successful_apply_validation", record)
+    monkeypatch.setattr(signing_lane, "_record_successful_apply_validation", record)
     score = _score(result, options)
     assert score.admitted is True, score.issues

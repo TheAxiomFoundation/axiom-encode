@@ -432,7 +432,7 @@ def build_manifest_index(repo_paths: Iterable[Path]) -> dict[str, dict[str, Any]
             continue
         path_migration_receipt_proof_cache: dict[tuple[str, str], tuple[str, ...]] = {}
         for manifest_path in root.rglob("*.json"):
-            from .cli import _load_verified_applied_encoding_manifest_payload
+            from .signing_lane import _load_verified_applied_encoding_manifest_payload
 
             payload, _root_prefix, manifest_sha256, issues = (
                 _load_verified_applied_encoding_manifest_payload(

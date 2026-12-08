@@ -3,10 +3,8 @@
 import pytest
 import yaml
 
-from axiom_encode.cli import (
-    _expand_empty_inline_yaml_input_blocks,
-    _insert_input_default_in_test_cases,
-)
+from axiom_encode.cli import _insert_input_default_in_test_cases
+from axiom_encode.signing_lane import _expand_empty_inline_yaml_input_blocks
 
 
 @pytest.mark.parametrize("newline", ["\n", "\r\n", ""])

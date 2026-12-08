@@ -10,9 +10,10 @@ from axiom_encode.cli import (
     _can_attempt_apply,
     _generated_rulespec_yaml_nonparser_issue,
     _stamp_generated_source_attestation_for_apply,
-    _validate_generated_encoding_in_policy_overlay,
 )
 from axiom_encode.harness.proof_validator import validate_rulespec_proofs
+from axiom_encode.signing_lane import _validate_generated_encoding_in_policy_overlay
+from tests.signing_lane_patch import patch_cli_and_lane
 from tests.test_cli import (
     _complete_source_attestation,
     _write_test_context_manifest,
@@ -92,8 +93,10 @@ def test_apply_overlay_preserves_interpretation_strings_with_real_stamping(
     # Stamping, context-manifest attestation binding, staging, and the proof
     # gate execute; only the unrelated compiler and validation receipt are seams.
     with (
-        patch("axiom_encode.cli.ValidatorPipeline", MetadataPipeline),
-        patch("axiom_encode.cli._record_successful_apply_validation") as record,
+        patch_cli_and_lane("ValidatorPipeline", MetadataPipeline),
+        patch(
+            "axiom_encode.signing_lane._record_successful_apply_validation"
+        ) as record,
     ):
         ok, issues, supplemental = _validate_generated_encoding_in_policy_overlay(
             result,

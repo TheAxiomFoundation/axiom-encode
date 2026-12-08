@@ -24,6 +24,7 @@ from axiom_encode.cli import (
     _load_initial_validation_retry_candidate,
     _resolve_encode_replacement_target,
 )
+from tests.signing_lane_patch import patch_cli_and_lane
 
 
 @pytest.fixture(autouse=True)
@@ -284,7 +285,7 @@ def test_trial_resolves_an_existing_target_at_a_non_default_path(tmp_path):
         mode="repo-augmented",
     )
 
-    with patch("axiom_encode.cli.resolve_corpus_source_unit", return_value=source_unit):
+    with patch_cli_and_lane("resolve_corpus_source_unit", return_value=source_unit):
         resolved = _resolve_encode_replacement_target(
             args,
             policy_checkout_path=checkout,

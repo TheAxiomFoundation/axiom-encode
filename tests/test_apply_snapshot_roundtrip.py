@@ -14,7 +14,7 @@ import yaml
 from hypothesis import assume, example, given, settings
 from hypothesis import strategies as st
 
-from axiom_encode.cli import (
+from axiom_encode.signing_lane import (
     _apply_validation_snapshot_change_summary,
     _apply_validation_snapshot_changed_paths,
     _unescape_non_ascii_yaml_escapes,

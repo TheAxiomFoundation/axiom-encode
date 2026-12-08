@@ -578,7 +578,9 @@ def sync_applied_manifest_runs(
         for manifest_path in find_apply_manifests(repo_path):
             stats["total"] += 1
             try:
-                from .cli import _load_verified_applied_encoding_manifest_payload
+                from .signing_lane import (
+                    _load_verified_applied_encoding_manifest_payload,
+                )
 
                 payload, _root_prefix, _manifest_sha256, issues = (
                     _load_verified_applied_encoding_manifest_payload(

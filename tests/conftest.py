@@ -27,6 +27,7 @@ from tests import ci_shards
 from tests import real_engine as _real_engine_plugin
 from tests.release_object_fixtures import TEST_RELEASE_PUBLIC_KEY
 from tests.signing_broker_fixtures import SigningBrokerFixture
+from tests.signing_lane_patch import setattr_cli_and_lane
 
 
 def pytest_configure(config):
@@ -127,8 +128,9 @@ def _trusted_test_corpus_release_broker(monkeypatch):
 def _pinned_test_encoder_execution_identity(monkeypatch):
     """Keep signed-manifest fixtures independent of the dirty test checkout."""
 
-    monkeypatch.setattr(
-        "axiom_encode.cli._current_guard_encoder_execution_identity",
+    setattr_cli_and_lane(
+        monkeypatch,
+        "_current_guard_encoder_execution_identity",
         lambda: {
             "repository": "github.com/TheAxiomFoundation/axiom-encode",
             "commit": "a" * 40,

@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from axiom_encode import cli, program_engine
+from axiom_encode import program_engine, signing_lane
 
 _SPEC = importlib.util.spec_from_file_location(
     "provision_verification_supervisor_program_engine",
@@ -327,9 +327,11 @@ def provisioned(tmp_path, monkeypatch):
         runtime, OFFICIAL, "a" * 40, "9.9.9", "b" * 64, program_rules_engine=member
     )
     monkeypatch.setattr(sys, "base_prefix", str(runtime))
-    monkeypatch.setenv(cli._TRUSTED_RUNTIME_ENV, "1")
+    monkeypatch.setenv(signing_lane._TRUSTED_RUNTIME_ENV, "1")
     monkeypatch.setattr(
-        cli, "_load_trusted_runtime_attestation", lambda: {"path": str(attestation)}
+        signing_lane,
+        "_load_trusted_runtime_attestation",
+        lambda: {"path": str(attestation)},
     )
     return opt, attestation, member
 
@@ -349,7 +351,7 @@ def test_reader_returns_the_attested_engine(provisioned):
 
 
 def test_reader_requires_the_trusted_runtime(provisioned, monkeypatch):
-    monkeypatch.delenv(cli._TRUSTED_RUNTIME_ENV)
+    monkeypatch.delenv(signing_lane._TRUSTED_RUNTIME_ENV)
     with pytest.raises(program_engine.ProgramEngineError, match="trusted runtime"):
         program_engine.trusted_program_rules_engine(COMMIT)
 
@@ -436,8 +438,8 @@ def test_only_the_replacement_writer_imports_the_reader():
         for path in src.rglob("*.py")
         if path.name != "program_engine.py" and pattern.search(path.read_text())
     ]
-    assert importers == ["cli.py"]
-    text = (src / "cli.py").read_text()
+    assert importers == ["signing_lane.py"]
+    text = (src / "signing_lane.py").read_text()
     start = text.index("def _reviewed_replacement_universe_tools(")
     end = text.index("\ndef ", start + 1)
     assert text.count("program_engine as _program_engine") == 1

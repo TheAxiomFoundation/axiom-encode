@@ -115,7 +115,7 @@ def trusted_program_rules_engine(expected_commit: str) -> Path:
     """The attested program engine binary at ``expected_commit``, or refuse.
 
     Requires the trusted runtime (the attestation the provisioner wrote, read
-    through ``cli._load_trusted_runtime_attestation``). The member must name
+    through ``signing_lane._load_trusted_runtime_attestation``). The member must name
     exactly ``expected_commit``, the fixed install path beside the runtime
     prefix, and the sha256 of the bytes that are there now. The binary must
     not be writable by group or others.
@@ -123,13 +123,13 @@ def trusted_program_rules_engine(expected_commit: str) -> Path:
 
     import json
 
-    from . import cli
+    from . import signing_lane
 
     if _SHA1.fullmatch(str(expected_commit)) is None:
         raise ProgramEngineError("expected program engine commit is not a full SHA")
-    if os.environ.get(cli._TRUSTED_RUNTIME_ENV) != "1":
+    if os.environ.get(signing_lane._TRUSTED_RUNTIME_ENV) != "1":
         raise ProgramEngineError("the program engine requires the trusted runtime")
-    runtime = cli._load_trusted_runtime_attestation()
+    runtime = signing_lane._load_trusted_runtime_attestation()
     raw, _status = _read_regular(
         Path(runtime["path"]), max_bytes=1024 * 1024, label="runtime attestation"
     )

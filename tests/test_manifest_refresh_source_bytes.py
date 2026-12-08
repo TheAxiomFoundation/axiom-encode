@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from axiom_encode import cli
+from axiom_encode import cli, signing_lane
 
 FIXTURE = Path(__file__).parent / "fixtures/td1_manifest_refresh"
 
@@ -126,6 +126,6 @@ def test_reviewed_promotion_existing_no_write_path_stays_intact(tmp_path):
     result, target, raw = candidate(tmp_path)
     delattr(result, cli._MANIFEST_ONLY_REFRESH_ATTR)
     delattr(result, cli._IMMUTABLE_RULESPEC_SHA256_ATTR)
-    setattr(result, cli._REVIEWED_CANDIDATE_PROMOTION_ATTR, True)
+    setattr(result, signing_lane._REVIEWED_CANDIDATE_PROMOTION_ATTR, True)
     cli._stamp_generated_source_attestation_for_apply(result, target)
     assert target.read_bytes() == raw

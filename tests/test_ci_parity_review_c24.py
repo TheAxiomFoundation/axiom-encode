@@ -24,7 +24,7 @@ from unittest import mock
 import pytest
 from cryptography.hazmat.primitives import serialization
 
-from axiom_encode import ci_parity, cli
+from axiom_encode import ci_parity, cli, signing_lane
 from axiom_encode import corpus_materialize as cm
 from axiom_encode.harness import eval_evidence
 from axiom_encode.toolchain import local_corpus_release_verification
@@ -403,7 +403,7 @@ def _attach_broker(monkeypatch: pytest.MonkeyPatch) -> list[object]:
         calls.append((args, kwargs))
         return _RetiredRootBroker()
 
-    monkeypatch.setattr(cli, "get_signing_broker", attached)
+    monkeypatch.setattr(signing_lane, "get_signing_broker", attached)
     monkeypatch.setattr(eval_evidence, "get_signing_broker", attached)
     return calls
 

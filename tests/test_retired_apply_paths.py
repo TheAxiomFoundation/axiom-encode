@@ -16,11 +16,12 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from axiom_encode import cli
+from axiom_encode import cli, signing_lane
 from axiom_encode.harness.evals import resolve_corpus_source_unit
 from axiom_encode.judges import regeneration
 from tests.process_limits import HANG_TIMEOUT_SECONDS
 from tests.signing_broker_fixtures import SigningBrokerFixture
+from tests.signing_lane_patch import setattr_cli_and_lane
 from tests.test_cli import (
     TEST_APPLY_SIGNING_BROKER,
     TEST_PINNED_ENCODER_IDENTITY,
@@ -30,7 +31,7 @@ from tests.test_cli import (
 from tests.test_cli import TestGuardGenerated as _GuardFixtures
 
 FROZEN_PRODUCER_IDENTITY = {
-    "repository": cli.APPLIED_ENCODING_OFFICIAL_REPOSITORY,
+    "repository": signing_lane.APPLIED_ENCODING_OFFICIAL_REPOSITORY,
     "commit": "c" * 40,
     "version": "0.2.1000",
 }
@@ -192,15 +193,17 @@ def frozen_repo(tmp_path: Path, monkeypatch) -> _FrozenRepo:
         ],
     }
     broker = _RotatedBroker(inventory)
-    monkeypatch.setattr(cli, "_applied_encoding_manifest_verifier", lambda: broker)
-    monkeypatch.setattr(cli, "get_signing_broker", lambda **_kwargs: broker)
-    monkeypatch.setattr(
-        cli,
+    setattr_cli_and_lane(
+        monkeypatch, "_applied_encoding_manifest_verifier", lambda: broker
+    )
+    monkeypatch.setattr(signing_lane, "get_signing_broker", lambda **_kwargs: broker)
+    setattr_cli_and_lane(
+        monkeypatch,
         "_read_only_guard_encoder_execution_identity",
         lambda *_args: dict(TEST_PINNED_ENCODER_IDENTITY),
     )
-    monkeypatch.setattr(
-        cli,
+    setattr_cli_and_lane(
+        monkeypatch,
         "_current_guard_encoder_execution_identity",
         lambda: dict(TEST_PINNED_ENCODER_IDENTITY),
     )
@@ -237,7 +240,7 @@ def _reader_accepts(fixture: _FrozenRepo, reader: str) -> bool:
         return True
     if reader == "imports":
         try:
-            cli.signed_import_inventory(
+            signing_lane.signed_import_inventory(
                 fixture.repo,
                 corpus_path=fixture.corpus,
                 base_ref=_git(fixture.repo, "rev-parse", "HEAD"),
@@ -564,8 +567,8 @@ def test_frozen_migration_receipt_and_nested_model_verify_after_rotation(
     )
     with monkeypatch.context() as preparation:
         builders._enable_path_migration(preparation)
-        preparation.setattr(
-            cli,
+        setattr_cli_and_lane(
+            preparation,
             "_applied_encoding_manifest_verifier",
             lambda: TEST_APPLY_SIGNING_BROKER,
         )
@@ -576,7 +579,9 @@ def test_frozen_migration_receipt_and_nested_model_verify_after_rotation(
         )
     cutoff = _commit(repo, "freeze migrated artifacts")
     broker = _RotatedBroker(_freeze_artifacts(repo, cutoff, prior))
-    monkeypatch.setattr(cli, "_applied_encoding_manifest_verifier", lambda: broker)
+    setattr_cli_and_lane(
+        monkeypatch, "_applied_encoding_manifest_verifier", lambda: broker
+    )
     assert (
         cli.guard_generated_change_issues(
             repo, corpus_path=fixture.corpus, all_files=True
@@ -687,11 +692,11 @@ def test_retained_successor_receipt_admission_binds_frozen_envelopes(
         _commit(fixture.repo, "attempt retained successor envelope replay")
     semantic_calls = []
     monkeypatch.setattr(
-        cli,
+        signing_lane,
         "_legacy_replacement_manifest_issues",
         lambda *args, **kwargs: semantic_calls.append(args[0]) or [],
     )
-    issues = cli._legacy_retained_successor_manifest_issues(
+    issues = signing_lane._legacy_retained_successor_manifest_issues(
         retained,
         repo_path=fixture.repo,
         manifest_label=fixture.manifest_relative,

@@ -89,7 +89,7 @@ def resolve_request(
 
 
 def _git(repo: Path, *args: str) -> bytes:
-    from axiom_encode.cli import _rulespec_migration_git_environment
+    from axiom_encode.signing_lane import _rulespec_migration_git_environment
 
     return subprocess.check_output(
         ["git", "-C", str(repo), *args],
@@ -134,8 +134,8 @@ def _read(repo: Path, relative: str) -> bytes:
 def migration_changes(repo: Path, base_ref: str, *, request: Path) -> dict[str, object]:
     """Replay the receipt and bind every diff path and postimage to one request."""
 
-    from axiom_encode.cli import retired_source_metadata_change_set
     from axiom_encode.retired_source_metadata import load_plan_bytes
+    from axiom_encode.signing_lane import retired_source_metadata_change_set
 
     dispatched_raw = request.read_bytes()
     dispatched = _json(dispatched_raw)
@@ -199,7 +199,7 @@ def verify_inventory(
 def stage_inventory(repo: Path, *, request: Path, inventory: Path) -> None:
     """Stage literal receipt paths, then prove the complete staged path set."""
 
-    from axiom_encode.cli import _rulespec_migration_git_environment
+    from axiom_encode.signing_lane import _rulespec_migration_git_environment
 
     verified = verify_inventory(repo, request=request, inventory=inventory)
     paths = [item["path"] for item in verified["changes"]]

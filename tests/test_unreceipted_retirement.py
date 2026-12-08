@@ -23,10 +23,11 @@ import pytest
 from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
-from axiom_encode import cli
+from axiom_encode import cli, signing_lane
 from axiom_encode.retired_apply import retrospective_head_issue
 from tests import test_cli as fixtures
 from tests.eval_evidence_fixtures import install_test_eval_evidence_keys
+from tests.signing_lane_patch import setattr_cli_and_lane
 from tests.test_retired_apply_paths import _RotatedBroker
 
 
@@ -38,13 +39,13 @@ def retirement_test_signer(monkeypatch):
         apply_private_key=fixtures.TEST_APPLY_PRIVATE_KEY_B64,
         apply_public_key=fixtures.TEST_APPLY_PUBLIC_KEY_B64,
     )
-    monkeypatch.setattr(
-        cli,
+    setattr_cli_and_lane(
+        monkeypatch,
         "_read_only_guard_encoder_execution_identity",
         lambda *_args: dict(fixtures.TEST_PINNED_ENCODER_IDENTITY),
     )
-    monkeypatch.setattr(
-        cli,
+    setattr_cli_and_lane(
+        monkeypatch,
         "_require_clean_axiom_encode_git_provenance",
         _encoder_provenance,
     )
@@ -560,7 +561,7 @@ def test_protected_base_audit_checks_absence_in_its_snapshot(tmp_path):
     raw = checkout.manifest.read_bytes()
     (checkout.repo / checkout.primary).write_bytes(checkout.originals[checkout.primary])
     checkout.commit("later module at a retired path")
-    claims, issues = cli._guard_base_manifest_claims(
+    claims, issues = signing_lane._guard_base_manifest_claims(
         raw,
         repo_path=checkout.repo,
         manifest_path=checkout.manifest_relative,
@@ -646,7 +647,7 @@ def test_any_base_receipt_owner_excludes_unreceipted_route(tmp_path, owner, memb
         receipt = checkout.repo / ".axiom/path-migrations/owner.json"
         payload = {"moves": [{"from": claimed, "to": "us/policies/moved.yaml"}]}
     elif owner == "retired-source-metadata":
-        payload["tool"] = cli.RETIRED_SOURCE_METADATA_TOOL
+        payload["tool"] = signing_lane.RETIRED_SOURCE_METADATA_TOOL
     elif owner == "retired-source-aux":
         receipt = checkout.repo / ".axiom/retired-source-metadata-migrations/owner.json"
         payload = {"files": [{"path": claimed}]}
@@ -891,8 +892,10 @@ def _freeze_retirement_replay(checkout, monkeypatch, cutoff, broker):
             ],
         },
     )
-    monkeypatch.setattr(cli, "get_signing_broker", lambda **_kwargs: broker)
-    monkeypatch.setattr(cli, "_applied_encoding_manifest_verifier", lambda: broker)
+    monkeypatch.setattr(signing_lane, "get_signing_broker", lambda **_kwargs: broker)
+    setattr_cli_and_lane(
+        monkeypatch, "_applied_encoding_manifest_verifier", lambda: broker
+    )
     assert (
         retrospective_head_issue(broker.retired_apply_inventory, checkout.repo, cutoff)
         is None
@@ -1155,13 +1158,13 @@ def test_immutable_proof_cache_preserves_cold_refusals(
         blob_reads.append((commit, path.as_posix()))
         return originals.get(path.as_posix()), []
 
-    monkeypatch.setattr(cli, "_rulespec_migration_git", git_snapshot)
+    setattr_cli_and_lane(monkeypatch, "_rulespec_migration_git", git_snapshot)
     monkeypatch.setattr(
-        cli,
+        signing_lane,
         "_guard_base_receipt_tree",
         lambda *_args: SimpleNamespace(issue=None, records={}),
     )
-    monkeypatch.setattr(cli, "_guard_base_receipt_bytes", read_snapshot)
+    monkeypatch.setattr(signing_lane, "_guard_base_receipt_bytes", read_snapshot)
     proof_cache = {}
 
     def prove(candidate, cache, *, reference=base):
@@ -1253,7 +1256,7 @@ def test_protected_base_audit_refuses_present_deleted_member(tmp_path, member):
     path = getattr(checkout, member)
     (checkout.repo / path).write_bytes(checkout.originals[path])
     recreated_base = checkout.commit("recreate one deleted member")
-    claims, issues = cli._guard_base_manifest_claims(
+    claims, issues = signing_lane._guard_base_manifest_claims(
         raw,
         repo_path=checkout.repo,
         manifest_path=checkout.manifest_relative,
@@ -1342,8 +1345,8 @@ def _other_receipt_issues(claimed, receipt):
 
 
 _RETIREMENT_SHAPES = {
-    "receipted": cli._RETIRE_APPLY_MANIFEST_FIELDS,
-    "unreceipted": cli._UNRECEIPTED_RETIRE_APPLY_MANIFEST_FIELDS,
+    "receipted": signing_lane._RETIRE_APPLY_MANIFEST_FIELDS,
+    "unreceipted": signing_lane._UNRECEIPTED_RETIRE_APPLY_MANIFEST_FIELDS,
 }
 
 
@@ -1466,7 +1469,7 @@ def test_model_run_id_naming_independent_pair_does_not_create_ownership(
     assert refreshed_manifest == owner_manifest
     # The target repository has no protected encoder_verifier = "main", so
     # the writer keeps the repository waiver-set digest (#2092).
-    expected_fields = cli._MODEL_APPLY_MANIFEST_FIELDS
+    expected_fields = signing_lane._MODEL_APPLY_MANIFEST_FIELDS
     if backend == "codex":
         expected_fields |= {"codex_cli_version", "codex_cli_sha256"}
     assert set(json.loads(owner_manifest.read_text())) == expected_fields
@@ -1508,7 +1511,7 @@ def test_model_run_id_naming_independent_pair_does_not_create_ownership(
     parent = fixtures._git(checkout.repo, "rev-parse", "HEAD").stdout.strip()
     checkout.retire()
     final_receipt = json.loads(checkout.manifest.read_text())
-    assert set(final_receipt) == cli._UNRECEIPTED_RETIRE_APPLY_MANIFEST_FIELDS
+    assert set(final_receipt) == signing_lane._UNRECEIPTED_RETIRE_APPLY_MANIFEST_FIELDS
     assert final_receipt["schema_version"] == cli.APPLIED_ENCODING_MANIFEST_SCHEMA
     assert final_receipt["tool"] == cli.APPLIED_ENCODING_UNRECEIPTED_RETIRE_TOOL
     assert final_receipt["base_commit"] == parent
@@ -1796,7 +1799,7 @@ for _per_file_name, _review_name in (
         _EXPECTED_MANIFEST_CLASSES[_per_file_name][1] | {"generalist_review"},
     )
 _EXPECTED_DESCRIPTIVE_FIELDS = frozenset({"reason", "run_id", "runner", "model"})
-_SCAN_SCHEMAS = {name: getattr(cli, name) for name in _SCAN_SCHEMA_NAMES}
+_SCAN_SCHEMAS = {name: getattr(signing_lane, name) for name in _SCAN_SCHEMA_NAMES}
 # Explicit opt-in model variants: the entire preservation record is scanned,
 # never classified as descriptive text or allowed to conceal a covered path.
 for _model_name in (
@@ -1846,7 +1849,9 @@ def _scan_nested(inner, position, depth):
 
 
 def _scan_strings(receipt):
-    strings, nonfinite_count = cli._unreceipted_retirement_manifest_strings(receipt)
+    strings, nonfinite_count = signing_lane._unreceipted_retirement_manifest_strings(
+        receipt
+    )
     assert nonfinite_count == 0
     return strings
 
@@ -1862,14 +1867,16 @@ def _assert_scan_ownership(receipt, *, covered, context):
 def test_manifest_scan_classes_cover_each_schema_and_all_schema_constants():
     discovered = {
         name
-        for name, value in vars(cli).items()
+        for name, value in {**vars(cli), **vars(signing_lane)}.items()
         if name.endswith("_MANIFEST_FIELDS") and isinstance(value, frozenset)
     }
     recognized = set(_SCAN_SCHEMA_NAMES)
     assert discovered <= recognized
-    classes = cli._UNRECEIPTED_RETIREMENT_MANIFEST_FIELD_CLASSES
+    classes = signing_lane._UNRECEIPTED_RETIREMENT_MANIFEST_FIELD_CLASSES
     assert set(classes) == set(_SCAN_SCHEMAS.values())
-    admitted = set().union(*map(set, cli._APPLIED_MANIFEST_SCHEMA_VARIANTS.values()))
+    admitted = set().union(
+        *map(set, signing_lane._APPLIED_MANIFEST_SCHEMA_VARIANTS.values())
+    )
     assert set(classes) == admitted | {cli._LEGACY_REPLACEMENT_RECEIPT_FIELDS}
     for name, schema in _SCAN_SCHEMAS.items():
         descriptive, scanned = classes[schema]
@@ -1882,17 +1889,17 @@ def test_manifest_scan_classes_cover_each_schema_and_all_schema_constants():
 
 
 _SCAN_ADMISSION_TOOLS = {
-    "_REVIEWED_CANDIDATE_MANIFEST_FIELDS": cli.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
-    "_REVIEWED_REPAIR_MANIFEST_FIELDS": cli.APPLIED_ENCODING_REVIEWED_REPAIR_TOOL,
+    "_REVIEWED_CANDIDATE_MANIFEST_FIELDS": signing_lane.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
+    "_REVIEWED_REPAIR_MANIFEST_FIELDS": signing_lane.APPLIED_ENCODING_REVIEWED_REPAIR_TOOL,
     "_RETIRE_APPLY_MANIFEST_FIELDS": cli.APPLIED_ENCODING_RETIRE_TOOL,
     "_UNRECEIPTED_RETIRE_APPLY_MANIFEST_FIELDS": cli.APPLIED_ENCODING_UNRECEIPTED_RETIRE_TOOL,
     "_PATH_MIGRATION_APPLY_MANIFEST_FIELDS": cli.APPLIED_ENCODING_PATH_MIGRATION_TOOL,
     "_LEGACY_REPLACEMENT_APPLY_MANIFEST_FIELDS": cli.APPLIED_ENCODING_LEGACY_REPLACEMENT_TOOL,
     "_LEGACY_EXACT_DEPENDENT_APPLY_MANIFEST_FIELDS": cli.APPLIED_ENCODING_LEGACY_EXACT_DEPENDENT_TOOL,
     "_LEGACY_RETAINED_SUCCESSOR_APPLY_MANIFEST_FIELDS": cli.APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL,
-    "_RETIRED_SOURCE_METADATA_MANIFEST_FIELDS": cli.RETIRED_SOURCE_METADATA_TOOL,
+    "_RETIRED_SOURCE_METADATA_MANIFEST_FIELDS": signing_lane.RETIRED_SOURCE_METADATA_TOOL,
     "_REVIEWED_CANDIDATE_PER_FILE_WAIVER_MANIFEST_FIELDS": (
-        cli.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL
+        signing_lane.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL
     ),
 }
 
@@ -1907,7 +1914,7 @@ def _admission_shape_issues(keys, schema_name, backend=None):
         payload["schema_version"] = (
             cli.APPLIED_ENCODING_LEGACY_REPLACEMENT_RECEIPT_SCHEMA
         )
-        issues = cli._guard_auxiliary_receipt_authentication_issues(
+        issues = signing_lane._guard_auxiliary_receipt_authentication_issues(
             payload,
             receipt_path=(
                 cli.APPLIED_ENCODING_LEGACY_REPLACEMENT_RECEIPT_DIR / "test.json"
@@ -1935,7 +1942,7 @@ def _admission_field_probes():
     groups = []
     for function in (
         cli._applied_manifest_exact_schema_issues,
-        cli._guard_auxiliary_receipt_authentication_issues,
+        signing_lane._guard_auxiliary_receipt_authentication_issues,
     ):
         tree = ast.parse(inspect.getsource(function))
         fields.update(
@@ -1955,7 +1962,7 @@ def _admission_field_probes():
                 if literal:
                     groups.append(literal)
             elif isinstance(node, ast.Name):
-                value = vars(cli).get(node.id)
+                value = {**vars(cli), **vars(signing_lane)}.get(node.id)
                 if isinstance(value, (set, frozenset)) and all(
                     isinstance(item, str) for item in value
                 ):
@@ -1983,7 +1990,7 @@ def test_manifest_scan_recognition_matches_direct_schema_admission(schema_name):
     probes.update(
         schema - {field} for field in schema - {"backend", "tool", "schema_version"}
     )
-    recognized = cli._UNRECEIPTED_RETIREMENT_MANIFEST_FIELD_CLASSES
+    recognized = signing_lane._UNRECEIPTED_RETIREMENT_MANIFEST_FIELD_CLASSES
     for keys in probes:
         # Recognition concerns keys alone. A candidate can be admitted under a
         # different contract: e.g. removing retained_successor_manifest produces
@@ -2034,22 +2041,22 @@ def test_manifest_scan_covers_guard_receipt_directories():
     # Discover named directories independently, including new receipt families.
     directories = {
         Path(value)
-        for name, value in vars(cli).items()
+        for name, value in {**vars(cli), **vars(signing_lane)}.items()
         if name.endswith(("_RECEIPT_DIR", "_MANIFEST_DIR"))
         and isinstance(value, (str, Path))
         and Path(value).parts[:1] == (".axiom",)
     }
     assert directories
     for directory in directories:
-        assert cli._provenance_inventory_prefix(
+        assert signing_lane._provenance_inventory_prefix(
             directory / "probe.json"
         ) == directory.parts or directory == Path(
-            cli.RETIRED_SOURCE_METADATA_RECEIPT_DIR
+            signing_lane.RETIRED_SOURCE_METADATA_RECEIPT_DIR
         ), directory
         for prefix in (Path(), Path("us")):
             receipt = prefix / directory / "new-family" / "probe.json"
             assert (
-                cli._unreceipted_retirement_inventory_prefix(receipt)
+                signing_lane._unreceipted_retirement_inventory_prefix(receipt)
                 == (prefix / directory).parts
             ), receipt
 
@@ -2188,7 +2195,7 @@ def test_manifest_scan_is_iterative_for_deep_values():
     value = _SCAN_PATH
     for _ in range(2000):
         value = {"nested": [value]}
-    strings, nonfinite_count = cli._unreceipted_retirement_manifest_strings(
+    strings, nonfinite_count = signing_lane._unreceipted_retirement_manifest_strings(
         {"unknown": value}
     )
     assert strings == {_SCAN_PATH}
@@ -2200,7 +2207,9 @@ def test_manifest_scan_keeps_nonfinite_numbers(number):
     receipt = _scan_shaped(
         "_MODEL_APPLY_MANIFEST_FIELDS", run_id=[number, {"nested": number}]
     )
-    strings, nonfinite_count = cli._unreceipted_retirement_manifest_strings(receipt)
+    strings, nonfinite_count = signing_lane._unreceipted_retirement_manifest_strings(
+        receipt
+    )
     assert strings == {""}
     assert nonfinite_count == 2
     list_only = _scan_shaped(

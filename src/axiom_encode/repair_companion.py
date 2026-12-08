@@ -19,7 +19,7 @@ PRESERVATION_CHECK = declare_check(
     fix="Preserve every original companion case and assertion, then regenerate and verify the signed repair with its exact seed hashes.",
     cause="encoder_output",
     gate="guard-generated",
-    site="axiom_encode/cli.py:cmd_guard_generated",
+    site="axiom_encode/signing_lane.py:cmd_guard_generated",
 )
 
 
@@ -27,9 +27,9 @@ def guard_preservation_evidence(
     repo: Path, citation: str, original_rulespec_sha256: str, original_tests_sha256: str
 ) -> dict[str, object]:
     """Run only inside the supervised guard after its complete checks succeed."""
-    from .cli import _load_verified_applied_encoding_manifest_payload
     from .corpus_resolver import read_bounded_regular_file
     from .prepare_signed_backfill import citation_rulespec_path
+    from .signing_lane import _load_verified_applied_encoding_manifest_payload
 
     primary = Path(citation_rulespec_path(citation))
     companion = primary.with_suffix(".test.yaml")
@@ -84,7 +84,7 @@ def verified_preservation_manifest(
     final_tests_sha256: str,
 ) -> str:
     """Verify the exact packaged manifest with the established protected root."""
-    from .cli import (
+    from .signing_lane import (
         _applied_encoding_manifest_signature_issue,
         _applied_encoding_manifest_verifier,
     )

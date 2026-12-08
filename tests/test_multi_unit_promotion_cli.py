@@ -23,16 +23,20 @@ import yaml
 import axiom_encode.cli as cli
 from axiom_encode import prepare_signed_backfill as helper
 from axiom_encode import reviewed_pr_admission as admission
+from axiom_encode import signing_lane
 from axiom_encode.cli import (
     _APPLY_VALIDATION_SNAPSHOT_ATTR,
+    _applied_encoding_manifest_path,
+    _applied_encoding_manifest_signature_issue,
+)
+from axiom_encode.reviewed_pr_admission import AdmissionError
+from axiom_encode.signing_lane import (
     _TRUSTED_RUNTIME_ENV,
     APPLIED_ENCODING_OFFICIAL_REPOSITORY,
     APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
-    _applied_encoding_manifest_path,
-    _applied_encoding_manifest_signature_issue,
     cmd_promote_reviewed_candidate,
 )
-from axiom_encode.reviewed_pr_admission import AdmissionError
+from tests.signing_lane_patch import patch_cli_and_lane, setattr_cli_and_lane
 from tests.test_cli import (
     AXIOM_ENCODE_TEST_VERSION,
     TEST_APPLY_SIGNING_BROKER,
@@ -204,7 +208,7 @@ class Run:
 
     def _validate(self, result, **_kwargs):
         name = result.citation.rsplit("/", 1)[1]
-        hidden = vars(result).get(cli._PROMOTION_BATCH_ISOLATION_ATTR, ())
+        hidden = vars(result).get(signing_lane._PROMOTION_BATCH_ISOLATION_ATTR, ())
         which = "isolated" if hidden else "full"
         self.passes.append((name, which))
         if name not in self.validated:
@@ -314,7 +318,7 @@ class Run:
         }
         with contextlib.ExitStack() as stack:
             for name, kwargs in stubs.items():
-                stack.enter_context(patch(f"axiom_encode.cli.{name}", **kwargs))
+                stack.enter_context(patch_cli_and_lane(name, **kwargs))
             stack.enter_context(
                 patch(
                     "axiom_encode.reviewed_pr_admission.revalidate_admission",
@@ -322,11 +326,11 @@ class Run:
                 )
             )
             self.signer = stack.enter_context(
-                patch("axiom_encode.cli._isolated_apply_manifest_signer")
+                patch_cli_and_lane("_isolated_apply_manifest_signer")
             )
             self.signer.return_value.__enter__.return_value = TEST_APPLY_SIGNING_BROKER
             if self.fixed_time:
-                stack.enter_context(patch("axiom_encode.cli.datetime", FixedDatetime))
+                stack.enter_context(patch_cli_and_lane("datetime", FixedDatetime))
             cmd_promote_reviewed_candidate(self.args)
 
     def untracked(self) -> list[str]:
@@ -842,7 +846,7 @@ def test_the_import_check_follows_the_validators_resolver(tmp_path, on):
         resolved = validator_pipeline._resolve_rulespec_import_file_static(
             spelling, rules_file=repo / b, policy_repo_path=repo / "us"
         )
-        issue = cli._promotion_batch_import_issue(
+        issue = signing_lane._promotion_batch_import_issue(
             repo, {a: (repo / a).read_bytes(), b: raw}
         )
         in_batch = resolved is not None and resolved.resolve() in {
@@ -861,7 +865,7 @@ def test_the_import_check_follows_the_validators_resolver(tmp_path, on):
         else:
             assert issue is None, spelling
     assert (
-        cli._promotion_batch_import_issue(
+        signing_lane._promotion_batch_import_issue(
             repo, {a: (repo / a).read_bytes(), b: (repo / a).read_bytes()}
         )
         is None
@@ -882,7 +886,7 @@ def test_an_import_hidden_by_a_second_imports_key_is_refused(tmp_path, on):
         b"imports:\n  - us:statutes/7/2014/other#x\n"
     )
     assert yaml.safe_load(raw)["imports"] == ["us:statutes/7/2014/other#x"]
-    assert cli._promotion_batch_import_issue(
+    assert signing_lane._promotion_batch_import_issue(
         repo, {a: (repo / a).read_bytes(), b: raw}
     ) == (
         f"{primary('b')} imports {primary('a')}, another unit of the same batch; "
@@ -902,7 +906,9 @@ def test_a_unit_that_names_itself_in_its_imports_is_not_a_batch_import(tmp_path,
         is not None
     )
     assert (
-        cli._promotion_batch_import_issue(repo, {a: (repo / a).read_bytes(), b: raw})
+        signing_lane._promotion_batch_import_issue(
+            repo, {a: (repo / a).read_bytes(), b: raw}
+        )
         is None
     )
 
@@ -916,12 +922,12 @@ def test_an_import_reached_through_an_alias_of_the_checkout_is_refused(tmp_path,
     raw = yaml.safe_dump({"imports": ["us:statutes/7/2015/a#x"], "rules": []}).encode()
     (repo / b).write_bytes(raw)
     units = {a: (repo / a).read_bytes(), b: raw}
-    assert cli._promotion_batch_import_issue(repo, units) == (
+    assert signing_lane._promotion_batch_import_issue(repo, units) == (
         f"{primary('b')} imports {primary('a')}, another unit of the same "
         "batch; promote the imported unit first"
     )
     # The resolver refuses the aliased root as unsafe: refused, fail closed.
-    assert cli._promotion_batch_import_issue(alias / "rulespec-us", units) in {
+    assert signing_lane._promotion_batch_import_issue(alias / "rulespec-us", units) in {
         f"{primary('b')} has an import that cannot be resolved safely",
         f"{primary('b')} imports {primary('a')}, another unit of the same "
         "batch; promote the imported unit first",
@@ -935,12 +941,12 @@ def test_an_import_in_another_letter_case_is_refused_when_it_reaches_a_unit(
     repo, _head = candidate(tmp_path)
     a, b = Path(primary("a")), Path(primary("b"))
     raw = yaml.safe_dump({"imports": ["us:statutes/7/2015/A#x"], "rules": []}).encode()
-    monkeypatch.setattr(
-        cli,
+    setattr_cli_and_lane(
+        monkeypatch,
         "_resolve_rulespec_import_file_static",
         lambda item, **kwargs: repo / "us/statutes/7/2015/A.yaml",
     )
-    assert cli._promotion_batch_import_issue(
+    assert signing_lane._promotion_batch_import_issue(
         repo, {a: (repo / a).read_bytes(), b: raw}
     ) == (
         f"{primary('b')} imports {primary('a')}, another unit of the same batch; "
@@ -961,10 +967,12 @@ def test_the_import_check_resolves_with_the_runs_dependency_roots(
         seen.append(kwargs["rulespec_dependency_roots"])
         return real(item, **{**kwargs, "rulespec_dependency_roots": ()})
 
-    monkeypatch.setattr(cli, "_resolve_rulespec_import_file_static", spy)
-    monkeypatch.setattr(cli, "_normalize_rulespec_dependency_roots", lambda _r: roots)
-    monkeypatch.setattr(
-        cli,
+    setattr_cli_and_lane(monkeypatch, "_resolve_rulespec_import_file_static", spy)
+    setattr_cli_and_lane(
+        monkeypatch, "_normalize_rulespec_dependency_roots", lambda _r: roots
+    )
+    setattr_cli_and_lane(
+        monkeypatch,
         "_authoritative_rulespec_dependency_scope",
         lambda _roots: contextlib.nullcontext(),
     )
@@ -980,7 +988,7 @@ def test_an_import_of_a_companion_of_another_unit_is_refused(tmp_path, on):
     resolved = cli._resolve_rulespec_import_file_static(
         "us:statutes/7/2015/a.test#x", rules_file=repo / b, policy_repo_path=repo / "us"
     )
-    issue = cli._promotion_batch_import_issue(
+    issue = signing_lane._promotion_batch_import_issue(
         repo, {a: (repo / a).read_bytes(), b: raw}
     )
     assert (issue is not None) is (resolved is not None)
@@ -991,7 +999,9 @@ def test_an_import_the_resolver_refuses_as_unsafe_stops_the_batch(tmp_path, on):
     a, b = Path(primary("a")), Path(primary("b"))
     raw = yaml.safe_dump({"imports": ["us:statutes/../../outside#x"]}).encode()
     assert (
-        cli._promotion_batch_import_issue(repo, {a: (repo / a).read_bytes(), b: raw})
+        signing_lane._promotion_batch_import_issue(
+            repo, {a: (repo / a).read_bytes(), b: raw}
+        )
         == f"{primary('b')} has an import that cannot be resolved safely"
     )
 
@@ -1019,7 +1029,9 @@ def test_a_primary_that_cannot_be_read_for_imports_stops_the_batch(
     repo, _head = candidate(tmp_path)
     a, b = Path(primary("a")), Path(primary("b"))
     assert (
-        cli._promotion_batch_import_issue(repo, {a: (repo / a).read_bytes(), b: raw})
+        signing_lane._promotion_batch_import_issue(
+            repo, {a: (repo / a).read_bytes(), b: raw}
+        )
         == f"{primary('b')} {message}"
     )
 

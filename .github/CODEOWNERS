@@ -72,17 +72,24 @@
 /tests/test_rulespec_citation_paths.py @PavelMakarchuk @MaxGhenis
 
 # The signer, the signing supervisor, the broker, the entrypoint and the trust
-# bootstrap.
+# bootstrap. signing_lane holds the guard, promotion, signed-import and
+# retired-metadata implementation and the apply/manifest/signing helpers that
+# used to live in cli.py; reviewed_repair_patch handles apply-reviewed-repair.
+# The entrypoint dispatches them without importing cli.py
+# (tests/test_signing_lane_isolation.py).
 /cmd/axiom-encode-apply-signer/ @PavelMakarchuk @MaxGhenis
 /cmd/axiom-encode-signing-supervisor/ @PavelMakarchuk @MaxGhenis
 /scripts/provision_verification_supervisor.py @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/entrypoint.py @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/runtime_attestation.py @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/signing_cli.py @PavelMakarchuk @MaxGhenis
+/src/axiom_encode/signing_lane.py @PavelMakarchuk @MaxGhenis
+/src/axiom_encode/reviewed_repair_patch.py @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/engine_binding.py @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/signing_broker.py @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/_trusted_signing_bootstrap.py @PavelMakarchuk @MaxGhenis
 /tests/test_signing_cli_isolation.py @PavelMakarchuk @MaxGhenis
+/tests/test_signing_lane_isolation.py @PavelMakarchuk @MaxGhenis
 /go.mod @PavelMakarchuk @MaxGhenis
 /go.sum @PavelMakarchuk @MaxGhenis
 

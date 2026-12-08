@@ -193,7 +193,7 @@ def test_inventory_ignores_local_git_replacement_refs(candidate):
 def test_all_owner_layout_ambiguities_refuse_even_invalid_claimant(tmp_path, layouts):
     from pathlib import Path
 
-    from axiom_encode.cli import _legacy_replacement_base_manifest_path
+    from axiom_encode.signing_lane import _legacy_replacement_base_manifest_path
 
     owners = [
         ".axiom/encoding-manifests/us-az/policies/example.json",
@@ -225,7 +225,7 @@ def test_all_owner_layout_ambiguities_refuse_even_invalid_claimant(tmp_path, lay
 def test_discovery_returns_exact_unique_historical_location(candidate):
     from pathlib import Path
 
-    from axiom_encode.cli import _legacy_replacement_base_manifest_path
+    from axiom_encode.signing_lane import _legacy_replacement_base_manifest_path
 
     repo, base, _, owner = candidate
     assert _legacy_replacement_base_manifest_path(repo, base, Path(PRIMARY)) == Path(

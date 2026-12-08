@@ -13,13 +13,14 @@ import json
 import os
 import subprocess
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
 import axiom_encode.cli as cli
 from axiom_encode import reviewed_replacement_admission as admission
 from axiom_encode import reviewed_replacement_receipt as receipt
+from axiom_encode import signing_lane
+from tests.signing_lane_patch import patch_cli_and_lane, setattr_cli_and_lane
 from tests.test_cli import TEST_APPLY_SIGNING_BROKER
 
 PRIMARY = "us-az/policies/des/faa5/expanded.yaml"
@@ -242,7 +243,7 @@ class Replacement:
         payload = {
             "schema_version": cli.APPLIED_ENCODING_MANIFEST_SCHEMA,
             "generated_at": "2026-01-02T03:04:05+00:00",
-            "tool": cli.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
+            "tool": signing_lane.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
             "axiom_encode_version": "0.2.9999",
             "axiom_encode_git": {
                 "root": "/opt/axiom-verification",
@@ -281,7 +282,7 @@ class Replacement:
         )
 
     def guard(self, base_ref: str | None = None) -> list[str]:
-        return cli._guard_reviewed_replacement_issues(
+        return signing_lane._guard_reviewed_replacement_issues(
             self.repo,
             changed=self.changed(),
             base_ref=self.base if base_ref is None else base_ref,
@@ -308,7 +309,7 @@ def test_only_exact_true_turns_it_on(monkeypatch, value):
 
 
 def test_tool_and_layouts_equal_the_existing_readers():
-    assert receipt.TOOL == cli.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL
+    assert receipt.TOOL == signing_lane.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL
     assert receipt.MANIFEST_DIR == cli.APPLIED_ENCODING_MANIFEST_DIR.as_posix()
     for primary in (PRIMARY, "us/statutes/7/2015/f.yaml", "nz/acts/a/b/c.yaml"):
         assert receipt.owner_layout_paths(
@@ -374,7 +375,7 @@ def test_valid_replacement_passes_for_every_predecessor(tmp_path, switch_on, sit
     # receipt is found in the manifest inventory and its persistent
     # invariants hold.
     assert (
-        cli._guard_reviewed_replacement_issues(
+        signing_lane._guard_reviewed_replacement_issues(
             case.repo,
             changed=[],
             base_ref=None,
@@ -392,7 +393,7 @@ def test_owner_left_behind_in_another_layout_refuses(tmp_path, switch_on):
     issues = case.guard()
     assert any(f"leaves superseded owner {JURISDICTION}" in i for i in issues), issues
     # Even when that owner is not among the changed paths (PR-mode blind spot).
-    issues = cli._guard_reviewed_replacement_issues(
+    issues = signing_lane._guard_reviewed_replacement_issues(
         case.repo,
         changed=[PRIMARY, COMPANION, CANONICAL],
         base_ref=case.base,
@@ -803,24 +804,21 @@ def _coverage(case: Replacement, payload: dict) -> list[str]:
         return payload, "", sha(owner_bytes(payload)), []
 
     with (
-        patch.object(
-            cli,
+        patch_cli_and_lane(
             "_applied_encoding_manifest_verifier",
             return_value=TEST_APPLY_SIGNING_BROKER,
         ),
-        patch.object(
-            cli,
+        patch_cli_and_lane(
             "_guard_base_manifest_claims",
             return_value=(set(), ["base owner is not a v5 receipt"]),
         ),
-        patch.object(
-            cli, "_guard_head_manifest_inventory", return_value=([CANONICAL], [])
+        patch_cli_and_lane(
+            "_guard_head_manifest_inventory", return_value=([CANONICAL], [])
         ),
-        patch.object(
-            cli, "_load_verified_applied_encoding_manifest_payload", side_effect=verify
+        patch_cli_and_lane(
+            "_load_verified_applied_encoding_manifest_payload", side_effect=verify
         ),
-        patch.object(
-            cli,
+        patch_cli_and_lane(
             "_load_applied_encoding_manifest_entries",
             return_value=(
                 {
@@ -830,9 +828,9 @@ def _coverage(case: Replacement, payload: dict) -> list[str]:
                 [],
             ),
         ),
-        patch.object(cli, "_generated_provenance_gate_issues", return_value=[]),
+        patch_cli_and_lane("_generated_provenance_gate_issues", return_value=[]),
     ):
-        return cli._guard_changed_manifest_coverage_issues(
+        return signing_lane._guard_changed_manifest_coverage_issues(
             case.repo,
             changed=case.changed(),
             base_ref=case.base,
@@ -938,7 +936,7 @@ def test_plain_reviewed_candidate_manifest_is_not_a_replacement(tmp_path, switch
 
 def full_tree(case: Replacement) -> list[str]:
     """``guard-generated --all``: no base, no changed paths."""
-    return cli._guard_reviewed_replacement_issues(
+    return signing_lane._guard_reviewed_replacement_issues(
         case.repo,
         changed=[],
         base_ref=None,
@@ -982,7 +980,7 @@ def test_later_dependent_update_is_not_refused(tmp_path, switch_on):
     case.write(DEPENDENT, dependent_module(rules="rules: []\n# later\n"))
     assert full_tree(case) == []
     assert (
-        cli._guard_reviewed_replacement_issues(
+        signing_lane._guard_reviewed_replacement_issues(
             case.repo,
             changed=[DEPENDENT],
             base_ref=case.commit("dependent update"),
@@ -1016,7 +1014,7 @@ def test_loader_refuses_a_duplicate_key_only_when_switched_on(tmp_path, monkeypa
 
     from unittest.mock import MagicMock
 
-    monkeypatch.setattr(cli, "load_rulespec_toolchain", MagicMock())
+    setattr_cli_and_lane(monkeypatch, "load_rulespec_toolchain", MagicMock())
 
     def load():
         _payload, _prefix, _digest, issues = (
@@ -1114,11 +1112,11 @@ def _public_guard(case: Replacement, changed: list[str], base: str) -> list[str]
     from unittest.mock import MagicMock
 
     with (
-        patch.object(cli, "load_rulespec_toolchain", MagicMock()),
-        patch.object(
-            cli, "verify_rulespec_validation_waiver_set", return_value="c" * 64
+        patch_cli_and_lane("load_rulespec_toolchain", MagicMock()),
+        patch_cli_and_lane(
+            "verify_rulespec_validation_waiver_set", return_value="c" * 64
         ),
-        patch.object(cli, "load_rulespec_local_corpus_release", return_value=object()),
+        patch_cli_and_lane("load_rulespec_local_corpus_release", return_value=object()),
     ):
         return cli.guard_generated_change_issues(
             case.repo,

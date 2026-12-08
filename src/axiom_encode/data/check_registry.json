@@ -1257,7 +1257,7 @@
       "id": "manifest:reviewed-repair/binding",
       "requires": "The repair binding identifies an exact registered immutable patch package.",
       "severity": "important",
-      "site": "axiom_encode/cli.py:_applied_manifest_tool_execution_issues",
+      "site": "axiom_encode/signing_lane.py:_applied_manifest_tool_execution_issues",
       "title": "Reviewed repair binding is invalid",
       "why": "Caller-supplied hashes cannot authorize unregistered repair bytes."
     },
@@ -1269,7 +1269,7 @@
       "id": "manifest:reviewed-repair/lineage",
       "requires": "The retained seed and registered patch reconstruct the manifest-bound repair exactly.",
       "severity": "important",
-      "site": "axiom_encode/cli.py:_load_verified_applied_encoding_manifest_payload",
+      "site": "axiom_encode/signing_lane.py:_load_verified_applied_encoding_manifest_payload",
       "title": "Reviewed repair reconstruction failed",
       "why": "A valid signature alone does not prove the repair came from the authorized seed and patch."
     },
@@ -1329,7 +1329,7 @@
       "id": "producer-guidance:manifest-binding",
       "requires": "The verified manifest and context bind the exact immutable guidance descriptor.",
       "severity": "important",
-      "site": "axiom_encode/cli.py:_load_applied_encoding_manifest_entries",
+      "site": "axiom_encode/signing_lane.py:_load_applied_encoding_manifest_entries",
       "title": "Verified manifest guidance must match the protected source and producer",
       "why": "A valid signature alone does not establish that the candidate used the requested guidance and source."
     },
@@ -1341,7 +1341,7 @@
       "id": "producer-guidance:primary-manifest",
       "requires": "The ordinary changed-file guard produces exactly one verified guidance record.",
       "severity": "important",
-      "site": "axiom_encode/cli.py:cmd_guard_generated",
+      "site": "axiom_encode/signing_lane.py:cmd_guard_generated",
       "title": "Guidance must bind exactly one verified primary manifest",
       "why": "Missing or duplicate primary records cannot bind the reviewed guidance to one signed transaction."
     },
@@ -1425,7 +1425,7 @@
       "id": "repair:companion-preservation",
       "requires": "All original case facts and typed assertions, bound to signed final bytes.",
       "severity": "important",
-      "site": "axiom_encode/cli.py:cmd_guard_generated",
+      "site": "axiom_encode/signing_lane.py:cmd_guard_generated",
       "title": "The repair must retain the authenticated companion contract",
       "why": "A proof repair must not silently weaken the reviewed calculation coverage."
     },
@@ -1509,7 +1509,7 @@
       "id": "validation-waivers:verifier-restate/protected-files-changed",
       "requires": "A verifier restate changes no RuleSpec files, apply manifests or receipts.",
       "severity": "important",
-      "site": "axiom_encode/cli.py:_guard_manifest_waiver_set_identity",
+      "site": "axiom_encode/signing_lane.py:_guard_manifest_waiver_set_identity",
       "title": "A verifier restate includes policy or provenance changes",
       "why": "A verifier switch may restate observed failures, but it cannot grant new waiver authority or change the policy bytes covered by that authority."
     }

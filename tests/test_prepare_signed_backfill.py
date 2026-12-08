@@ -13,7 +13,6 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from axiom_encode import prepare_signed_backfill as signed_backfill
-from axiom_encode.cli import _legacy_replacement_manifest_issues
 from axiom_encode.legacy_replacement import (
     migrate_legacy_exact_dependent_source_verification,
     receipt_identity_payload,
@@ -23,6 +22,7 @@ from axiom_encode.prepare_signed_backfill import (
     _checkout_path_exists_without_indirection,
     _classify_dependent_cascade,
 )
+from axiom_encode.signing_lane import _legacy_replacement_manifest_issues
 from scripts.prepare_signed_backfill import (
     MAX_CANONICAL_REFRESH_BUNDLE_CITATIONS,
     MAX_DEFERRED_OUTPUT_REVIEW_CONTRACT_JSON_BYTES,
@@ -4875,8 +4875,8 @@ def test_validate_rulespec_base_rejects_unreviewed_non_main_head(
 def test_persisted_receipt_requires_generated_destination_index(
     tmp_path: Path, omit_index: bool
 ) -> None:
-    from axiom_encode.cli import _legacy_metadata_reconciliation_bytes
     from axiom_encode.rulespec_path_migration import PlannedMove
+    from axiom_encode.signing_lane import _legacy_metadata_reconciliation_bytes
 
     repo = _repo(tmp_path)
     manifest, receipt, _old_manifest, index = _write_legacy_replacement_change(

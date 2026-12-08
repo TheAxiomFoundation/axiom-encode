@@ -192,7 +192,7 @@ def test_only_the_writer_imports_the_module():
         if path.name != "reviewed_replacement_universe.py"
         and pattern.search(path.read_text())
     )
-    assert importers == ["cli.py"]
+    assert importers == ["signing_lane.py"]
 
 
 # --- Enumeration (no resolver) ------------------------------------------------------

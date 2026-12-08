@@ -291,7 +291,9 @@ def load_replay_manifest(root: Path, module: PurePosixPath) -> dict[str, object]
         )
         if path is None:
             continue
-        from axiom_encode.cli import _load_verified_applied_encoding_manifest_payload
+        from axiom_encode.signing_lane import (
+            _load_verified_applied_encoding_manifest_payload,
+        )
 
         payload, _root_prefix, _manifest_sha256, issues = (
             _load_verified_applied_encoding_manifest_payload(

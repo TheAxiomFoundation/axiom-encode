@@ -4118,12 +4118,6 @@ def _validate_legacy_exact_dependents(
 ) -> set[tuple[PurePosixPath, PurePosixPath]]:
     """Verify v2 exact dependents and return manifest-bound unchanged claims."""
 
-    from axiom_encode.cli import (
-        _legacy_primary_source_citations,
-        _reanchor_legacy_exact_dependent_proof_excerpts,
-        _repair_proof_import_hashes,
-        _strict_legacy_replacement_map,
-    )
     from axiom_encode.legacy_exact_dependent_concepts import (
         canonicalized_concept_replacements,
         derive_exact_dependent_parameter_replacements,
@@ -4136,6 +4130,12 @@ def _validate_legacy_exact_dependents(
     from axiom_encode.rulespec_path_migration import (
         PathMigrationPlanError,
         rewrite_exact_references,
+    )
+    from axiom_encode.signing_lane import (
+        _legacy_primary_source_citations,
+        _reanchor_legacy_exact_dependent_proof_excerpts,
+        _repair_proof_import_hashes,
+        _strict_legacy_replacement_map,
     )
 
     raw_dependents = receipt_replacement.get("exact_dependents")
@@ -5116,7 +5116,7 @@ def authorized_changed_paths(
             base_commit = (
                 repository.get("base_commit") if isinstance(repository, dict) else None
             )
-            from axiom_encode.cli import (
+            from axiom_encode.signing_lane import (
                 _legacy_destination_predecessor_issues,
                 _legacy_metadata_reconciliation_bytes,
                 _legacy_replacement_authoritative_map,

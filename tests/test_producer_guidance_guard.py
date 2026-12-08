@@ -5,8 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from axiom_encode import cli
+from axiom_encode import cli, signing_lane
 from axiom_encode.producer_review_guidance import ProducerGuidanceVerificationRequest
+from tests.signing_lane_patch import setattr_cli_and_lane
 
 IDENTITY = {
     "repository": "TheAxiomFoundation/axiom-encode",
@@ -37,14 +38,14 @@ def test_guard_only_emits_single_record_after_whole_guard_passes(
         producer_review_guidance_citation=CITATION,
         producer_review_guidance_context_root=tmp_path,
     )
-    monkeypatch.setattr(
-        cli, "_resolve_canonical_rulespec_checkout", lambda *a, **kw: tmp_path
+    setattr_cli_and_lane(
+        monkeypatch, "_resolve_canonical_rulespec_checkout", lambda *a, **kw: tmp_path
     )
-    monkeypatch.setattr(
-        cli, "_current_guard_encoder_execution_identity", lambda: IDENTITY
+    setattr_cli_and_lane(
+        monkeypatch, "_current_guard_encoder_execution_identity", lambda: IDENTITY
     )
-    monkeypatch.setattr(
-        cli, "_read_only_guard_encoder_execution_identity", lambda p: IDENTITY
+    setattr_cli_and_lane(
+        monkeypatch, "_read_only_guard_encoder_execution_identity", lambda p: IDENTITY
     )
     record = {"manifest_sha256": "e" * 64, "context_manifest_sha256": "f" * 64}
 
@@ -55,9 +56,9 @@ def test_guard_only_emits_single_record_after_whole_guard_passes(
         kw["producer_guidance_records"].extend([record] * count)
         return ["unrelated protected file mismatch"] if late_issue else []
 
-    monkeypatch.setattr(cli, "guard_generated_change_issues", guard)
+    setattr_cli_and_lane(monkeypatch, "guard_generated_change_issues", guard)
     with pytest.raises(SystemExit) as exc:
-        cli.cmd_guard_generated(args)
+        signing_lane.cmd_guard_generated(args)
     result = json.loads(capsys.readouterr().out)
     assert result["passed"] is expected_pass
     assert exc.value.code == (0 if expected_pass else 1)
@@ -77,7 +78,9 @@ def test_sink_receives_only_successful_loader_payload_and_digest(
     digest = "e" * 64
     records = []
     seen = []
-    monkeypatch.setattr(cli, "_applied_encoding_manifest_verifier", lambda: object())
+    setattr_cli_and_lane(
+        monkeypatch, "_applied_encoding_manifest_verifier", lambda: object()
+    )
 
     def load(*args, **kwargs):
         assert kwargs["local_corpus_release"] is release
@@ -97,8 +100,10 @@ def test_sink_receives_only_successful_loader_payload_and_digest(
         seen.append(True)
         return {"manifest_sha256": digest}
 
-    monkeypatch.setattr(cli, "_load_verified_applied_encoding_manifest_payload", load)
-    monkeypatch.setattr(cli, "verify_guidance_for_verified_manifest", verify)
+    setattr_cli_and_lane(
+        monkeypatch, "_load_verified_applied_encoding_manifest_payload", load
+    )
+    monkeypatch.setattr(signing_lane, "verify_guidance_for_verified_manifest", verify)
     release = object()
     _, issues = cli._load_applied_encoding_manifest_entries(
         tmp_path,
@@ -148,16 +153,16 @@ def test_incomplete_or_historical_guard_request_rejected(
         producer_review_guidance_context_root=tmp_path,
     )
     values.update(override)
-    monkeypatch.setattr(
-        cli, "_resolve_canonical_rulespec_checkout", lambda *a, **kw: tmp_path
+    setattr_cli_and_lane(
+        monkeypatch, "_resolve_canonical_rulespec_checkout", lambda *a, **kw: tmp_path
     )
 
     def unexpected(*a, **kw):
         pytest.fail("guard must not run for an invalid guidance request")
 
-    monkeypatch.setattr(cli, "guard_generated_change_issues", unexpected)
+    setattr_cli_and_lane(monkeypatch, "guard_generated_change_issues", unexpected)
     with pytest.raises(ValueError, match="complete ordinary current guard"):
-        cli.cmd_guard_generated(SimpleNamespace(**values))
+        signing_lane.cmd_guard_generated(SimpleNamespace(**values))
 
 
 def test_guard_refuses_checkout_different_from_running_producer(tmp_path, monkeypatch):
@@ -175,16 +180,16 @@ def test_guard_refuses_checkout_different_from_running_producer(tmp_path, monkey
         producer_review_guidance_citation=CITATION,
         producer_review_guidance_context_root=tmp_path,
     )
-    monkeypatch.setattr(
-        cli, "_resolve_canonical_rulespec_checkout", lambda *a, **kw: tmp_path
+    setattr_cli_and_lane(
+        monkeypatch, "_resolve_canonical_rulespec_checkout", lambda *a, **kw: tmp_path
     )
-    monkeypatch.setattr(
-        cli, "_current_guard_encoder_execution_identity", lambda: IDENTITY
+    setattr_cli_and_lane(
+        monkeypatch, "_current_guard_encoder_execution_identity", lambda: IDENTITY
     )
-    monkeypatch.setattr(
-        cli,
+    setattr_cli_and_lane(
+        monkeypatch,
         "_read_only_guard_encoder_execution_identity",
         lambda p: {**IDENTITY, "commit": "f" * 40},
     )
     with pytest.raises(ValueError, match="running producer"):
-        cli.cmd_guard_generated(args)
+        signing_lane.cmd_guard_generated(args)

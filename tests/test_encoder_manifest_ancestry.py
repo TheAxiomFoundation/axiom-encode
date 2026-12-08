@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from axiom_encode import cli
+from axiom_encode import cli, signing_lane
 from axiom_encode.harness.evals import resolve_corpus_source_unit
 from tests.eval_evidence_fixtures import (
     TEST_APPLY_PRIVATE_KEY_B64,
@@ -27,6 +27,7 @@ from tests.eval_evidence_fixtures import (
 )
 from tests.process_limits import HANG_TIMEOUT_SECONDS
 from tests.signing_broker_fixtures import SigningBrokerFixture
+from tests.signing_lane_patch import setattr_cli_and_lane
 from tests.test_cli import (
     TEST_APPLY_SIGNING_BROKER,
     TEST_VALIDATION_WAIVER_SHA256,
@@ -129,14 +130,14 @@ class _Graph:
 
 def _identity(commit: str, version: str = "0.2.2161") -> dict[str, str]:
     return {
-        "repository": cli.APPLIED_ENCODING_OFFICIAL_REPOSITORY,
+        "repository": signing_lane.APPLIED_ENCODING_OFFICIAL_REPOSITORY,
         "commit": commit,
         "version": version,
     }
 
 
 def _expected(graph: _Graph, pin: int = 1, version: str = "0.2.2161"):
-    return cli._GuardEncoderIdentity(
+    return signing_lane._GuardEncoderIdentity(
         _identity(graph.commits[pin], version), history_checkout=graph.root
     )
 
@@ -162,7 +163,7 @@ def graph(tmp_path: Path) -> _Graph:
 def test_same_version_is_neither_ordering_nor_main_membership(
     graph, producer, accepted
 ):
-    issue = cli._encoder_producer_admission_issue(
+    issue = signing_lane._encoder_producer_admission_issue(
         _identity(graph.commits[producer]), _expected(graph)
     )
     assert (issue is None) is accepted
@@ -171,11 +172,11 @@ def test_same_version_is_neither_ordering_nor_main_membership(
 def test_exact_identity_needs_no_history_and_ignores_resolution_mode():
     producer = {**_identity("a" * 40), "identity_source": "git"}
     expected = {**_identity("a" * 40), "identity_source": "github-sha"}
-    assert cli._encoder_producer_admission_issue(producer, expected) is None
+    assert signing_lane._encoder_producer_admission_issue(producer, expected) is None
 
 
 def test_exact_commit_cannot_claim_a_different_version(graph):
-    issue = cli._encoder_producer_admission_issue(
+    issue = signing_lane._encoder_producer_admission_issue(
         _identity(graph.commits[1], "0.2.9999"), _expected(graph)
     )
     assert issue is not None
@@ -184,7 +185,7 @@ def test_exact_commit_cannot_claim_a_different_version(graph):
 @pytest.mark.parametrize("version", ["0.2.1", "0.2.2161", "0.2.9999"])
 def test_main_descendant_admission_does_not_order_versions(graph, version):
     assert (
-        cli._encoder_producer_admission_issue(
+        signing_lane._encoder_producer_admission_issue(
             _identity(graph.commits[4], version), _expected(graph)
         )
         is None
@@ -202,11 +203,11 @@ def test_first_parent_membership_uses_main_even_when_head_and_default_are_featur
         "refs/remotes/origin/HEAD",
         "refs/remotes/origin/feature",
     )
-    assert cli._encoder_producer_admission_issue(
+    assert signing_lane._encoder_producer_admission_issue(
         _identity(graph.commits[5]), _expected(graph)
     )
     assert (
-        cli._encoder_producer_admission_issue(
+        signing_lane._encoder_producer_admission_issue(
             _identity(graph.commits[4]), _expected(graph)
         )
         is None
@@ -218,7 +219,7 @@ def test_second_parent_reachable_from_main_is_still_rejected(graph):
     assert (
         graph.commits[2] in _git(graph.root, "rev-list", "refs/heads/main").splitlines()
     )
-    assert cli._encoder_producer_admission_issue(
+    assert signing_lane._encoder_producer_admission_issue(
         _identity(graph.commits[2]), _expected(graph)
     )
 
@@ -229,7 +230,7 @@ def test_fetched_main_admits_head_when_local_main_stays_at_pin(graph):
     )
     _git(graph.root, "update-ref", "refs/heads/main", graph.commits[1])
     assert (
-        cli._encoder_producer_admission_issue(
+        signing_lane._encoder_producer_admission_issue(
             _identity(graph.commits[4]), _expected(graph)
         )
         is None
@@ -240,7 +241,7 @@ def test_explicit_main_fetch_is_authoritative_over_ahead_local_main(graph):
     (graph.root / ".git/FETCH_HEAD").write_text(
         f"{graph.commits[1]}\t\tbranch 'main' of https://github.com/TheAxiomFoundation/axiom-encode\n"
     )
-    assert cli._encoder_producer_admission_issue(
+    assert signing_lane._encoder_producer_admission_issue(
         _identity(graph.commits[4]), _expected(graph)
     )
 
@@ -248,7 +249,7 @@ def test_explicit_main_fetch_is_authoritative_over_ahead_local_main(graph):
 def test_origin_main_without_canonical_main_cannot_authorize_producers(graph):
     _write_git_ref(graph.root, "refs/remotes/origin/main", graph.commits[4])
     (graph.root / ".git/refs/heads/main").unlink()
-    assert cli._encoder_producer_admission_issue(
+    assert signing_lane._encoder_producer_admission_issue(
         _identity(graph.commits[4]), _expected(graph)
     )
 
@@ -266,13 +267,15 @@ def test_unavailable_history_fails_closed(graph, tmp_path, missing):
     else:
         absent = tmp_path / "unavailable-history"
         absent.mkdir()
-        expected = cli._GuardEncoderIdentity(dict(expected), history_checkout=absent)
-    issue = cli._encoder_producer_admission_issue(producer, expected)
+        expected = signing_lane._GuardEncoderIdentity(
+            dict(expected), history_checkout=absent
+        )
+    issue = signing_lane._encoder_producer_admission_issue(producer, expected)
     assert isinstance(issue, str) and issue
 
 
 def test_differing_producer_requires_trusted_history_context(graph):
-    issue = cli._encoder_producer_admission_issue(
+    issue = signing_lane._encoder_producer_admission_issue(
         _identity(graph.commits[4]), _identity(graph.commits[1])
     )
     assert isinstance(issue, str) and issue
@@ -280,7 +283,7 @@ def test_differing_producer_requires_trusted_history_context(graph):
 
 def test_shallow_history_cannot_prove_descendant_admission(graph):
     (graph.root / ".git/shallow").write_text(graph.commits[0] + "\n")
-    issue = cli._encoder_producer_admission_issue(
+    issue = signing_lane._encoder_producer_admission_issue(
         _identity(graph.commits[4]), _expected(graph)
     )
     assert isinstance(issue, str) and "shallow" in issue.lower()
@@ -296,7 +299,7 @@ def test_git_errors_are_rejections(graph, monkeypatch, failure):
         )
 
     monkeypatch.setattr(cli.subprocess, "run", unavailable)
-    issue = cli._encoder_producer_admission_issue(
+    issue = signing_lane._encoder_producer_admission_issue(
         _identity(graph.commits[4]), _expected(graph)
     )
     assert isinstance(issue, str) and issue
@@ -342,7 +345,7 @@ def test_admission_exactly_matches_generated_commit_graph_rule(
     forward_main = (
         pin != producer and producer in graph.main and graph.is_ancestor(pin, producer)
     )
-    issue = cli._encoder_producer_admission_issue(
+    issue = signing_lane._encoder_producer_admission_issue(
         _identity(graph.commits[producer], producer_version),
         _expected(graph, pin, pin_version),
     )
@@ -381,7 +384,7 @@ def test_read_only_identity_carries_history_without_serializing_a_checkout(
     assert identity.history_checkout == checkout
     assert json.loads(json.dumps(identity)) == _identity(pin, cli.__version__)
     assert (
-        cli._encoder_producer_admission_issue(
+        signing_lane._encoder_producer_admission_issue(
             _identity(producer, cli.__version__), identity
         )
         is None
@@ -411,8 +414,8 @@ def manifest_fixture(tmp_path, monkeypatch):
         fixtures.source_attestation["resolved_text_sha256"]
     )
     fixtures.source_attestation["rulespec_root"] = "rulespec-us/us"
-    monkeypatch.setattr(
-        cli,
+    setattr_cli_and_lane(
+        monkeypatch,
         "canonical_rulespec_root_identity",
         lambda path: f"rulespec-{Path(path).name.split('-', 1)[0]}/{Path(path).name}",
     )
@@ -451,14 +454,20 @@ def _load(repo, payload, expected):
 
 
 def _reviewed_promotion(payload):
-    payload["tool"] = cli.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL
+    payload["tool"] = signing_lane.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL
     payload["reviewed_rulespec_ref"] = "d" * 40
-    return {field: payload[field] for field in cli._REVIEWED_CANDIDATE_MANIFEST_FIELDS}
+    return {
+        field: payload[field]
+        for field in signing_lane._REVIEWED_CANDIDATE_MANIFEST_FIELDS
+    }
 
 
 @pytest.mark.parametrize(
     "tool",
-    [cli.APPLIED_ENCODING_MODEL_TOOL, cli.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL],
+    [
+        cli.APPLIED_ENCODING_MODEL_TOOL,
+        signing_lane.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
+    ],
 )
 @pytest.mark.parametrize("producer", [1, 4])
 def test_signed_model_and_reviewed_promotion_admit_pin_or_main_head(
@@ -466,7 +475,7 @@ def test_signed_model_and_reviewed_promotion_admit_pin_or_main_head(
 ):
     _fixtures, repo, _rule, payload = manifest_fixture
     _set_producer(payload, graph.commits[producer])
-    if tool == cli.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL:
+    if tool == signing_lane.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL:
         payload = _reviewed_promotion(payload)
     cli._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
     pin_version = "0.2.2092" if producer == 4 else "0.2.2161"
@@ -484,7 +493,10 @@ def test_signed_model_and_reviewed_promotion_admit_pin_or_main_head(
 )
 @pytest.mark.parametrize(
     "tool",
-    [cli.APPLIED_ENCODING_MODEL_TOOL, cli.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL],
+    [
+        cli.APPLIED_ENCODING_MODEL_TOOL,
+        signing_lane.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
+    ],
 )
 def test_signed_model_and_reviewed_promotion_reject_unadmitted_producers(
     manifest_fixture, graph, tool, producer
@@ -492,7 +504,7 @@ def test_signed_model_and_reviewed_promotion_reject_unadmitted_producers(
     _fixtures, repo, _rule, payload = manifest_fixture
     commit = "f" * 40 if producer == "unknown" else graph.commits[producer]
     _set_producer(payload, commit)
-    if tool == cli.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL:
+    if tool == signing_lane.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL:
         payload = _reviewed_promotion(payload)
     cli._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
     assert (
@@ -520,8 +532,10 @@ def test_full_generated_guard_uses_fetched_history_while_encoder_head_stays_at_p
     manifest = repo / ".axiom/encoding-manifests/us/statutes/26/1.json"
     manifest.parent.mkdir(parents=True, exist_ok=True)
     manifest.write_text(json.dumps(payload) + "\n")
-    monkeypatch.setattr(
-        cli, "_applied_encoding_manifest_verifier", lambda: TEST_APPLY_SIGNING_BROKER
+    setattr_cli_and_lane(
+        monkeypatch,
+        "_applied_encoding_manifest_verifier",
+        lambda: TEST_APPLY_SIGNING_BROKER,
     )
     issues = cli.guard_generated_change_issues(
         repo,
@@ -551,7 +565,7 @@ def test_valid_signature_cannot_hide_producer_identity_disagreement(
     elif field == "version":
         execution["version"] = "0.2.9999"
     elif field == "identity_source":
-        execution["identity_source"] = cli.APPLY_IDENTITY_SOURCE_GITHUB_SHA
+        execution["identity_source"] = signing_lane.APPLY_IDENTITY_SOURCE_GITHUB_SHA
     else:
         payload["axiom_encode_git"]["version"] = "0.2.9999"
     cli._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
@@ -595,7 +609,9 @@ def test_ancestry_admission_cannot_bypass_protected_signature(
             "Producer admission must run only after protected signature verification"
         )
 
-    monkeypatch.setattr(cli, "_encoder_producer_admission_issue", unexpected_admission)
+    monkeypatch.setattr(
+        signing_lane, "_encoder_producer_admission_issue", unexpected_admission
+    )
     verified, _root, _digest, issues = _load(repo, payload, _expected(graph))
     assert verified is None
     assert issues
@@ -650,7 +666,7 @@ def test_new_retirement_preserves_historical_nested_manifest_rules(
 
 
 WRAPPER_TOOLS = [
-    cli.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
+    signing_lane.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
     cli.APPLIED_ENCODING_LEGACY_EXACT_DEPENDENT_TOOL,
     cli.APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL,
     cli.APPLIED_ENCODING_LEGACY_REPLACEMENT_TOOL,
@@ -676,7 +692,7 @@ def test_every_wrapper_checks_producer_ancestry(graph, tool, producer):
         },
         "applied_files": [{"path": "us/statutes/26/1.yaml", "sha256": "a" * 64}],
     }
-    if tool == cli.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL:
+    if tool == signing_lane.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL:
         payload["reviewed_rulespec_ref"] = "d" * 40
     elif tool == cli.APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL:
         payload["retained_successor_manifest"] = copy.deepcopy(model)
@@ -687,7 +703,7 @@ def test_every_wrapper_checks_producer_ancestry(graph, tool, producer):
     elif tool == cli.APPLIED_ENCODING_RETIRE_TOOL:
         payload["retired_manifest"] = copy.deepcopy(model)
         payload["applied_files"] = [{"path": "us/statutes/26/1.yaml", "deleted": True}]
-    issues = cli._applied_manifest_tool_execution_issues(
+    issues = signing_lane._applied_manifest_tool_execution_issues(
         payload,
         manifest_label="manifest.json",
         expected_encoder_identity=_expected(graph),

@@ -20,7 +20,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 import axiom_encode.cli as cli
-from axiom_encode import __version__
+from axiom_encode import __version__, signing_lane
 from axiom_encode.harness.evals import resolve_corpus_source_unit
 from axiom_encode.retired_source_metadata import (
     PLAN_SCHEMA,
@@ -31,6 +31,7 @@ from axiom_encode.retired_source_metadata import (
 )
 from scripts.provision_verification_supervisor import _install_trusted_git_wrapper
 from tests.signing_broker_fixtures import SigningBrokerFixture
+from tests.signing_lane_patch import setattr_cli_and_lane
 from tests.test_cli import (
     TEST_VALIDATION_WAIVER_SHA256,
     _bind_test_corpus_release,
@@ -42,7 +43,7 @@ COMPANION = "us/statutes/26/25A.test.yaml"
 IMPORTER = "us/policies/importer.yaml"
 WAIVER = TEST_VALIDATION_WAIVER_SHA256
 ENCODER = {
-    "repository": cli.APPLIED_ENCODING_OFFICIAL_REPOSITORY,
+    "repository": signing_lane.APPLIED_ENCODING_OFFICIAL_REPOSITORY,
     "commit": "a" * 40,
     "version": __version__,
 }
@@ -71,7 +72,7 @@ def git(repo: Path, *args: str) -> str:
         capture_output=True,
         text=True,
         check=True,
-        env=cli._rulespec_migration_git_environment(),
+        env=signing_lane._rulespec_migration_git_environment(),
     ).stdout.strip()
 
 
@@ -379,24 +380,28 @@ rules:
             {"schema_version": PLAN_SCHEMA, "base_commit": base, "modules": [PRIMARY]}
         )
     )
-    monkeypatch.setattr(cli, "load_rulespec_local_corpus_release", lambda *_: release)
-    monkeypatch.setattr(cli, "verify_rulespec_validation_waiver_set", lambda *_: WAIVER)
-    monkeypatch.setattr(
-        cli, "_require_applied_encoding_manifest_signer", lambda: BROKER
+    setattr_cli_and_lane(
+        monkeypatch, "load_rulespec_local_corpus_release", lambda *_: release
     )
-    monkeypatch.setattr(
-        cli, "_applied_encoding_manifest_verifier", lambda: PRIVATE.public_key()
+    setattr_cli_and_lane(
+        monkeypatch, "verify_rulespec_validation_waiver_set", lambda *_: WAIVER
     )
-    monkeypatch.setattr(
-        cli, "_current_guard_encoder_execution_identity", lambda: ENCODER
+    setattr_cli_and_lane(
+        monkeypatch, "_require_applied_encoding_manifest_signer", lambda: BROKER
     )
-    monkeypatch.setattr(
-        cli, "_read_only_guard_encoder_execution_identity", lambda *_: ENCODER
+    setattr_cli_and_lane(
+        monkeypatch, "_applied_encoding_manifest_verifier", lambda: PRIVATE.public_key()
     )
-    monkeypatch.setattr(
-        cli, "_require_clean_axiom_encode_git_provenance", lambda: PROVENANCE
+    setattr_cli_and_lane(
+        monkeypatch, "_current_guard_encoder_execution_identity", lambda: ENCODER
     )
-    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    setattr_cli_and_lane(
+        monkeypatch, "_read_only_guard_encoder_execution_identity", lambda *_: ENCODER
+    )
+    setattr_cli_and_lane(
+        monkeypatch, "_require_clean_axiom_encode_git_provenance", lambda: PROVENANCE
+    )
+    signing_lane._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
     return SimpleNamespace(
         repo=repo,
         base=base,
@@ -409,7 +414,7 @@ rules:
 
 
 def migrate(checkout, capsys):
-    cli.cmd_migrate_retired_source_metadata(checkout.args)
+    signing_lane.cmd_migrate_retired_source_metadata(checkout.args)
     return json.loads(capsys.readouterr().out)
 
 
@@ -518,9 +523,11 @@ def test_H1_unowned_or_nongenerator_base_is_refused_before_write_or_signing(
         signer_requests.append(True)
         return BROKER
 
-    monkeypatch.setattr(cli, "_require_applied_encoding_manifest_signer", signer)
+    setattr_cli_and_lane(
+        monkeypatch, "_require_applied_encoding_manifest_signer", signer
+    )
     with pytest.raises(SystemExit, match="manifest ownership"):
-        cli.cmd_migrate_retired_source_metadata(checkout.args)
+        signing_lane.cmd_migrate_retired_source_metadata(checkout.args)
     assert signer_requests == []
     assert repository_bytes(checkout.repo) == before
 
@@ -543,7 +550,7 @@ def test_H1_embedded_prior_manifest_cannot_differ_from_base_owner(
     (checkout.repo / manifest_path).write_text(json.dumps(payload) + "\n")
     assert guard(checkout, changed(report))
     with pytest.raises(RetiredSourceMetadataError, match="prior|replay"):
-        cli.retired_source_metadata_change_set(
+        signing_lane.retired_source_metadata_change_set(
             checkout.repo, Path(report["receipt_path"])
         )
 
@@ -577,9 +584,11 @@ rules: []
         signer_requests.append(True)
         return BROKER
 
-    monkeypatch.setattr(cli, "_require_applied_encoding_manifest_signer", signer)
+    setattr_cli_and_lane(
+        monkeypatch, "_require_applied_encoding_manifest_signer", signer
+    )
     with pytest.raises(SystemExit, match="exactly one ancestor"):
-        cli.cmd_migrate_retired_source_metadata(checkout.args)
+        signing_lane.cmd_migrate_retired_source_metadata(checkout.args)
     assert signer_requests == []
     assert repository_bytes(checkout.repo) == before
 
@@ -611,7 +620,7 @@ def test_H1_every_planned_file_requires_exactly_one_generator_owner(
         assert guard(checkout, changed(report)) == []
     else:
         with pytest.raises(SystemExit, match="manifest ownership"):
-            cli.cmd_migrate_retired_source_metadata(checkout.args)
+            signing_lane.cmd_migrate_retired_source_metadata(checkout.args)
         assert repository_bytes(checkout.repo) == before
     # Keep the next example's plan rooted at the same genuine encoder base.
     plan = json.loads(checkout.args.plan.read_text())
@@ -638,7 +647,7 @@ def test_H1_replay_checks_bound_owner_bytes_at_the_receipt_base(checkout, capsys
     relative = RECEIPT_DIR / f"{identity}.json"
     (checkout.repo / relative).write_bytes(canonical_json_bytes(receipt) + b"\n")
     with pytest.raises(RetiredSourceMetadataError, match="owner|replay"):
-        cli._retired_source_metadata_replay(checkout.repo, relative)
+        signing_lane._retired_source_metadata_replay(checkout.repo, relative)
 
 
 def test_M1_receipt_without_protected_base_fails_closed(checkout, capsys):
@@ -989,7 +998,7 @@ def test_signed_replay_class_and_complete_guard_round_trip(checkout, capsys):
         ],
         key=lambda item: item["path"],
     )
-    inventory = cli.retired_source_metadata_change_set(
+    inventory = signing_lane.retired_source_metadata_change_set(
         checkout.repo, Path(report["receipt_path"])
     )
     assert inventory["changed_paths"] == changed(report)
@@ -1015,12 +1024,12 @@ def test_prior_owner_uses_the_callers_verification_context(
     checkout, capsys, monkeypatch
 ):
     report = migrate(checkout, capsys)
-    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    signing_lane._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
 
     def forbidden():
         raise AssertionError("explicit verifier must not use ambient signing context")
 
-    monkeypatch.setattr(cli, "_applied_encoding_manifest_verifier", forbidden)
+    setattr_cli_and_lane(monkeypatch, "_applied_encoding_manifest_verifier", forbidden)
     payload, _, _, issues = cli._load_verified_applied_encoding_manifest_payload(
         checkout.repo,
         report["manifest_paths"][0],
@@ -1038,11 +1047,13 @@ def test_dry_run_never_requests_signing_and_replays(checkout, capsys, monkeypatc
     def forbidden():
         raise AssertionError("dry run requested signer")
 
-    monkeypatch.setattr(cli, "_require_applied_encoding_manifest_signer", forbidden)
+    setattr_cli_and_lane(
+        monkeypatch, "_require_applied_encoding_manifest_signer", forbidden
+    )
     report = migrate(checkout, capsys)
     assert report["dry_run"] is True
     assert report["manifest_paths"] == []
-    replay, _ = cli._retired_source_metadata_replay(
+    replay, _ = signing_lane._retired_source_metadata_replay(
         checkout.repo, Path(report["receipt_path"])
     )
     assert all(
@@ -1121,7 +1132,7 @@ def test_I6_receipt_digest_and_encoder_pin_required(checkout, capsys):
     assert guard(checkout, changed(report))
     payload = copy.deepcopy(payload)
     payload["axiom_encode_git"]["commit"] = "f" * 40
-    assert cli._applied_manifest_tool_execution_issues(
+    assert signing_lane._applied_manifest_tool_execution_issues(
         payload, manifest_label=path, expected_encoder_identity=ENCODER
     )
 
@@ -1161,17 +1172,17 @@ def test_dry_run_refusal_and_wrong_base_leave_bytes_unchanged(checkout):
     checkout.args.plan.write_text(json.dumps(payload))
     checkout.args.dry_run = True
     with pytest.raises(SystemExit, match="does not match RuleSpec HEAD"):
-        cli.cmd_migrate_retired_source_metadata(checkout.args)
+        signing_lane.cmd_migrate_retired_source_metadata(checkout.args)
     assert (checkout.repo / PRIMARY).read_bytes() == original
     assert not (checkout.repo / RECEIPT_DIR).exists()
 
 
 def test_install_receipt_allowlist_is_one_digest_json(checkout):
-    assert cli._is_canonical_apply_transaction_target(
+    assert signing_lane._is_canonical_apply_transaction_target(
         checkout.repo, RECEIPT_DIR / ("a" * 64 + ".json")
     )
     for tail in ("history.json", "a" * 64 + ".yaml", "nested/" + "a" * 64 + ".json"):
-        assert not cli._is_canonical_apply_transaction_target(
+        assert not signing_lane._is_canonical_apply_transaction_target(
             checkout.repo, RECEIPT_DIR / tail
         )
 
@@ -1223,7 +1234,7 @@ def test_migration_refuses_stale_or_shrinking_existing_v5_ownership(checkout, ow
     before = repository_bytes(checkout.repo)
     original = (checkout.repo / PRIMARY).read_bytes()
     with pytest.raises(SystemExit, match="manifest ownership"):
-        cli.cmd_migrate_retired_source_metadata(checkout.args)
+        signing_lane.cmd_migrate_retired_source_metadata(checkout.args)
     assert (checkout.repo / PRIMARY).read_bytes() == original
     assert repository_bytes(checkout.repo) == before
     assert not (checkout.repo / RECEIPT_DIR).exists()
@@ -1235,9 +1246,9 @@ def test_receipt_postcheck_failure_rolls_back_every_file(checkout, monkeypatch):
     def fail(*_args, **_kwargs):
         raise RuntimeError("injected replay refusal")
 
-    monkeypatch.setattr(cli, "_retired_source_metadata_replay", fail)
+    monkeypatch.setattr(signing_lane, "_retired_source_metadata_replay", fail)
     with pytest.raises(RuntimeError, match="injected replay refusal"):
-        cli.cmd_migrate_retired_source_metadata(checkout.args)
+        signing_lane.cmd_migrate_retired_source_metadata(checkout.args)
     assert repository_bytes(checkout.repo) == before
     assert not (checkout.repo / RECEIPT_DIR).exists()
     assert not (checkout.repo / ".axiom/.apply-transaction").exists()

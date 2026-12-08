@@ -19,6 +19,7 @@ from axiom_encode.validation_waiver_shadow import (
     shadow_summary_line,
     write_shadow_record,
 )
+from tests.signing_lane_patch import patch_cli_and_lane
 from tests.test_validation_waiver_audit_cli import _entry, _metadata, _waiver_set
 from tests.test_validation_waiver_incremental_cli import _run_audit, _signed_change
 from tests.test_validation_waiver_incremental_cli import (
@@ -1089,8 +1090,8 @@ def test_paths_inside_any_audit_input_are_refused(audit_repo, capsys, tmp_path, 
 
     with (
         patch.object(cli, "_cmd_validation_waivers_audit", audit_with_input),
-        patch.object(cli, "_resolve_optional_axiom_compose_path", return_value=None),
-        patch.object(cli, "_rulespec_dependency_roots_from_args", return_value=()),
+        patch_cli_and_lane("_resolve_optional_axiom_compose_path", return_value=None),
+        patch_cli_and_lane("_rulespec_dependency_roots_from_args", return_value=()),
     ):
         _assert_refused(
             audit_repo, capsys, directory / "record.json", reason="input of the audit"

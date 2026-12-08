@@ -18,13 +18,8 @@ from unittest.mock import patch
 
 import pytest
 
-from axiom_encode import cli
-from axiom_encode.cli import (
-    APPLIED_ENCODING_OFFICIAL_REPOSITORY,
-    _applied_encoding_manifest_path,
-    cmd_promote_reviewed_candidate,
-    main,
-)
+from axiom_encode import cli, signing_lane
+from axiom_encode.cli import _applied_encoding_manifest_path, main
 from axiom_encode.generalist_review_chunks import (
     CHUNK_SOURCE_CHARS,
     MAX_CHUNKS_PER_FILE,
@@ -34,6 +29,11 @@ from axiom_encode.generalist_review_record import (
     generalist_review_record_issues,
 )
 from axiom_encode.harness import validator_pipeline
+from axiom_encode.signing_lane import (
+    APPLIED_ENCODING_OFFICIAL_REPOSITORY,
+    cmd_promote_reviewed_candidate,
+)
+from tests.signing_lane_patch import patch_cli_and_lane
 from tests.test_cli import (
     _APPLY_VALIDATION_SNAPSHOT_ATTR,
     AXIOM_ENCODE_TEST_VERSION,
@@ -119,7 +119,7 @@ class _Promotion:
             "identity_source": "trusted-runtime-attestation",
         }
         patches = {
-            "axiom_encode.cli._promotion_reviewed_rulespec_record_root": {
+            "axiom_encode.signing_lane._promotion_reviewed_rulespec_record_root": {
                 "return_value": self.record_root
             },
             "axiom_encode.cli._recover_apply_transaction": {},
@@ -164,9 +164,13 @@ class _Promotion:
         }
         with ExitStack() as stack:
             for target, kwargs in patches.items():
-                stack.enter_context(patch(target, **kwargs))
+                if target.startswith("axiom_encode.cli."):
+                    name = target.removeprefix("axiom_encode.cli.")
+                    stack.enter_context(patch_cli_and_lane(name, **kwargs))
+                else:
+                    stack.enter_context(patch(target, **kwargs))
             signer = stack.enter_context(
-                patch("axiom_encode.cli._isolated_apply_manifest_signer")
+                patch_cli_and_lane("_isolated_apply_manifest_signer")
             )
             signer.return_value.__enter__.return_value = TEST_APPLY_SIGNING_BROKER
             cmd_promote_reviewed_candidate(self.args)
@@ -396,7 +400,7 @@ def _parsed_promotion_args(extra):
     ]
     with (
         patch.object(sys, "argv", argv),
-        patch("axiom_encode.cli.cmd_promote_reviewed_candidate") as command,
+        patch("axiom_encode.signing_lane.cmd_promote_reviewed_candidate") as command,
     ):
         main()
     return command.call_args.args[0]
@@ -404,10 +408,12 @@ def _parsed_promotion_args(extra):
 
 def test_the_command_line_flag_is_off_unless_given():
     assert _parsed_promotion_args([]).require_review is False
-    assert cli._promotion_requires_review(_parsed_promotion_args([])) is False
+    assert signing_lane._promotion_requires_review(_parsed_promotion_args([])) is False
     assert _parsed_promotion_args(["--require-review"]).require_review is True
     assert (
-        cli._promotion_requires_review(_parsed_promotion_args(["--require-review"]))
+        signing_lane._promotion_requires_review(
+            _parsed_promotion_args(["--require-review"])
+        )
         is True
     )
 

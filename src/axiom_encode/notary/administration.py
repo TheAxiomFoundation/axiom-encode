@@ -33,7 +33,7 @@ from .verification import Snapshot
 
 def legacy_encoder_identity(value):
     """Validate the ceremony's public identity before the legacy v5 boundary."""
-    from axiom_encode.cli import APPLIED_ENCODING_OFFICIAL_REPOSITORY
+    from axiom_encode.runtime_attestation import APPLIED_ENCODING_OFFICIAL_REPOSITORY
 
     _require(
         fields(value, {"repository", "commit", "version"})
@@ -62,7 +62,7 @@ def legacy_inventory(
     """
     from cryptography.hazmat.primitives import serialization
 
-    from axiom_encode import cli
+    from axiom_encode import signing_lane
 
     from ._schema import decode_base64
 
@@ -110,7 +110,7 @@ def legacy_inventory(
             ):
                 continue
             payload, prefix, address, issues = (
-                cli._load_verified_applied_encoding_manifest_payload(
+                signing_lane._load_verified_applied_encoding_manifest_payload(
                     root,
                     name,
                     signing_broker=public,
@@ -123,7 +123,7 @@ def legacy_inventory(
             for item in payload["applied_files"]:
                 if item.get("deleted"):
                     continue
-                path = cli._prefix_applied_manifest_path(item["path"], prefix)
+                path = signing_lane._prefix_applied_manifest_path(item["path"], prefix)
                 if path in entries:
                     raise InvalidChain("duplicate_qualifying_v5_records")
                 entries[path] = [path, item["sha256"], address]

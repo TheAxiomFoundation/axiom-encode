@@ -16,13 +16,13 @@ import json
 import os
 import re
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
-from axiom_encode import cli
+from axiom_encode import cli, signing_lane
 from axiom_encode import validation_waivers as waivers_module
 from tests.generalist_review_fixtures import whole_review_coverage
+from tests.signing_lane_patch import patch_cli_and_lane
 from tests.test_cli import TEST_PINNED_ENCODER_IDENTITY
 from tests.test_retired_apply_paths import (
     _commit,
@@ -37,11 +37,11 @@ OTHER = "us-ma/regulations/106-cmr/1.yaml"
 def _clear_waiver_ledger_caches():
     """The ledger caches are process-global; keep tests order-independent."""
 
-    cli._VALIDATION_WAIVER_SETS_BY_SHA256.clear()
-    cli._VALIDATION_WAIVER_LEDGER_BYTES_BY_SHA256.clear()
+    signing_lane._VALIDATION_WAIVER_SETS_BY_SHA256.clear()
+    signing_lane._VALIDATION_WAIVER_LEDGER_BYTES_BY_SHA256.clear()
     yield
-    cli._VALIDATION_WAIVER_SETS_BY_SHA256.clear()
-    cli._VALIDATION_WAIVER_LEDGER_BYTES_BY_SHA256.clear()
+    signing_lane._VALIDATION_WAIVER_SETS_BY_SHA256.clear()
+    signing_lane._VALIDATION_WAIVER_LEDGER_BYTES_BY_SHA256.clear()
 
 
 EXPIRES = "2026-12-21"
@@ -321,8 +321,8 @@ def test_per_file_manifest_fails_when_validated_ledger_is_unavailable(frozen_rep
     digest = _write_ledger(frozen_repo, covered="a", other="b")
     _sign(frozen_repo, _per_file_payload(frozen_repo, digest))
     _commit(frozen_repo.repo, "per-file manifest")
-    cli._VALIDATION_WAIVER_SETS_BY_SHA256.clear()
-    cli._VALIDATION_WAIVER_LEDGER_BYTES_BY_SHA256.clear()
+    signing_lane._VALIDATION_WAIVER_SETS_BY_SHA256.clear()
+    signing_lane._VALIDATION_WAIVER_LEDGER_BYTES_BY_SHA256.clear()
     _payload, _prefix, _digest, issues = (
         cli._load_verified_applied_encoding_manifest_payload(
             frozen_repo.repo,
@@ -372,21 +372,21 @@ def test_validated_waiver_digest_of_each_manifest_shape():
             "policy_pre_apply": {"validation_waiver_set_sha256": digest}
         },
     }
-    assert cli._manifest_validated_waiver_set_sha256(per_file) == digest
+    assert signing_lane._manifest_validated_waiver_set_sha256(per_file) == digest
     assert (
-        cli._manifest_validated_waiver_set_sha256(
+        signing_lane._manifest_validated_waiver_set_sha256(
             {cli.VALIDATION_WAIVER_SET_SHA256_FIELD: digest}
         )
         == digest
     )
     both = {**per_file, cli.VALIDATION_WAIVER_SET_SHA256_FIELD: digest}
-    assert cli._manifest_validated_waiver_set_sha256(both) is None
+    assert signing_lane._manifest_validated_waiver_set_sha256(both) is None
     malformed = copy.deepcopy(per_file)
     malformed["validation_execution"]["policy_pre_apply"][
         "validation_waiver_set_sha256"
     ] = "not-a-digest"
-    assert cli._manifest_validated_waiver_set_sha256(malformed) is None
-    assert cli._manifest_validated_waiver_set_sha256({}) is None
+    assert signing_lane._manifest_validated_waiver_set_sha256(malformed) is None
+    assert signing_lane._manifest_validated_waiver_set_sha256({}) is None
 
 
 def test_nested_bindings_read_the_ledger_at_the_snapshot_commit(frozen_repo):
@@ -397,10 +397,10 @@ def test_nested_bindings_read_the_ledger_at_the_snapshot_commit(frozen_repo):
     snapshot = _commit(frozen_repo.repo, "ledger at the protected base")
     _write_ledger(frozen_repo, covered="c", other="d")
     _commit(frozen_repo.repo, "the working ledger moved on")
-    cli._VALIDATION_WAIVER_SETS_BY_SHA256.clear()
-    cli._VALIDATION_WAIVER_LEDGER_BYTES_BY_SHA256.clear()
+    signing_lane._VALIDATION_WAIVER_SETS_BY_SHA256.clear()
+    signing_lane._VALIDATION_WAIVER_LEDGER_BYTES_BY_SHA256.clear()
     assert (
-        cli._nested_file_waiver_binding_issues(
+        signing_lane._nested_file_waiver_binding_issues(
             payload,
             repo_path=frozen_repo.repo,
             manifest_label="nested",
@@ -409,10 +409,10 @@ def test_nested_bindings_read_the_ledger_at_the_snapshot_commit(frozen_repo):
         )
         == []
     )
-    cli._VALIDATION_WAIVER_SETS_BY_SHA256.clear()
-    cli._VALIDATION_WAIVER_LEDGER_BYTES_BY_SHA256.clear()
+    signing_lane._VALIDATION_WAIVER_SETS_BY_SHA256.clear()
+    signing_lane._VALIDATION_WAIVER_LEDGER_BYTES_BY_SHA256.clear()
     # Without the snapshot commit, only the moved-on working ledger exists.
-    assert cli._nested_file_waiver_binding_issues(
+    assert signing_lane._nested_file_waiver_binding_issues(
         payload,
         repo_path=frozen_repo.repo,
         manifest_label="nested",
@@ -424,7 +424,7 @@ def test_nested_bindings_reject_covered_drift(frozen_repo):
     digest = _write_ledger(frozen_repo, covered="a", other="b")
     payload = _per_file_payload(frozen_repo, digest)
     drifted = _write_ledger(frozen_repo, covered="c", other="b")
-    issues = cli._nested_file_waiver_binding_issues(
+    issues = signing_lane._nested_file_waiver_binding_issues(
         payload,
         repo_path=frozen_repo.repo,
         manifest_label="nested",
@@ -436,7 +436,7 @@ def test_nested_bindings_reject_covered_drift(frozen_repo):
 def test_nested_set_digest_manifests_need_no_bindings_check(frozen_repo):
     digest = _write_ledger(frozen_repo, covered="a", other="b")
     assert (
-        cli._nested_file_waiver_binding_issues(
+        signing_lane._nested_file_waiver_binding_issues(
             _set_digest_payload(frozen_repo, digest),
             repo_path=frozen_repo.repo,
             manifest_label="nested",
@@ -597,12 +597,12 @@ def test_real_apply_staging_reads_the_record_gate_from_the_real_checkout(
             "axiom_encode.cli._resolver_owned_manifest_source_attestation",
             return_value={"rulespec_root": "rulespec-us/us"},
         ),
-        patch(
-            "axiom_encode.cli.load_rulespec_local_corpus_release",
+        patch_cli_and_lane(
+            "load_rulespec_local_corpus_release",
             return_value=object(),
         ),
-        patch(
-            "axiom_encode.cli._target_protected_workflow_toolchain_table",
+        patch_cli_and_lane(
+            "_target_protected_workflow_toolchain_table",
             side_effect=recording_gate,
         ),
     ):
@@ -684,16 +684,16 @@ def test_review_record_gate_reads_mode_and_hold_from_one_protected_commit(
         reads.append(root)
         return tables[min(len(reads), len(tables)) - 1]
 
-    with patch(
-        "axiom_encode.cli._target_protected_workflow_toolchain_table",
+    with patch_cli_and_lane(
+        "_target_protected_workflow_toolchain_table",
         side_effect=moving_base,
     ):
         assert cli._target_admits_generalist_review_record(tmp_path) is admits
 
     # One read: the answer is the answer of the first commit alone.
     assert len(reads) == 1
-    with patch(
-        "axiom_encode.cli._target_protected_workflow_toolchain_table",
+    with patch_cli_and_lane(
+        "_target_protected_workflow_toolchain_table",
         return_value=first,
     ):
         assert cli._target_admits_generalist_review_record(tmp_path) is admits
@@ -703,8 +703,8 @@ def test_review_record_gate_refuses_a_malformed_mode_before_it_reads_the_hold(
     tmp_path,
 ):
     with (
-        patch(
-            "axiom_encode.cli._target_protected_workflow_toolchain_table",
+        patch_cli_and_lane(
+            "_target_protected_workflow_toolchain_table",
             return_value={"encoder_verifier": "latest"},
         ),
         pytest.raises(RuntimeError, match="Cannot sign RuleSpec"),

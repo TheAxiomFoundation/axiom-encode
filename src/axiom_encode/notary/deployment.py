@@ -225,11 +225,9 @@ def require_running_identity(expected, inventory):
     ):
         raise IdentityRefusal("service_encoder_identity")
     from axiom_encode import __file__ as package_file
-    from axiom_encode.cli import (
-        APPLIED_ENCODING_OFFICIAL_REPOSITORY,
-        _current_guard_encoder_execution_identity,
-    )
     from axiom_encode.harness.evals import _deterministic_tree_identity
+    from axiom_encode.runtime_attestation import APPLIED_ENCODING_OFFICIAL_REPOSITORY
+    from axiom_encode.signing_lane import _current_guard_encoder_execution_identity
 
     actual = _current_guard_encoder_execution_identity()
     package = _deterministic_tree_identity(

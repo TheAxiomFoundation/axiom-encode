@@ -28,17 +28,19 @@ import yaml
 
 import axiom_encode.cli as cli
 from axiom_encode import reviewed_pr_admission as admission
-from axiom_encode.cli import (
-    _TRUSTED_RUNTIME_ENV,
-    APPLIED_ENCODING_OFFICIAL_REPOSITORY,
-    _applied_encoding_manifest_path,
-    cmd_promote_reviewed_candidate,
-)
+from axiom_encode import signing_lane
+from axiom_encode.cli import _applied_encoding_manifest_path
 from axiom_encode.harness.validator_pipeline import (
     _parse_rulespec_target,
     _resolve_rulespec_target_file,
     _rulespec_absolute_test_reference_issue,
 )
+from axiom_encode.signing_lane import (
+    _TRUSTED_RUNTIME_ENV,
+    APPLIED_ENCODING_OFFICIAL_REPOSITORY,
+    cmd_promote_reviewed_candidate,
+)
+from tests.signing_lane_patch import patch_cli_and_lane, setattr_cli_and_lane
 from tests.test_cli import (
     AXIOM_ENCODE_TEST_VERSION,
     TEST_APPLY_SIGNING_BROKER,
@@ -294,7 +296,7 @@ class Promotion:
 
     def _validate(self, result, **kwargs):
         name = Path(result.output_file).stem
-        hidden = vars(result).get(cli._PROMOTION_BATCH_ISOLATION_ATTR, ())
+        hidden = vars(result).get(signing_lane._PROMOTION_BATCH_ISOLATION_ATTR, ())
         # A unit of a batch of several units has two passes; the second one
         # carries no isolation marker.
         self._second = self.batch and len(self.names) > 1 and not hidden
@@ -390,12 +392,12 @@ class Promotion:
         }
         with contextlib.ExitStack() as stack:
             for name, kwargs in stubs.items():
-                stack.enter_context(patch(f"axiom_encode.cli.{name}", **kwargs))
+                stack.enter_context(patch_cli_and_lane(name, **kwargs))
             stack.enter_context(
                 patch("axiom_encode.reviewed_pr_admission.revalidate_admission")
             )
             signer = stack.enter_context(
-                patch("axiom_encode.cli._isolated_apply_manifest_signer")
+                patch_cli_and_lane("_isolated_apply_manifest_signer")
             )
             signer.return_value.__enter__.return_value = TEST_APPLY_SIGNING_BROKER
             cmd_promote_reviewed_candidate(self.args)
@@ -478,7 +480,9 @@ def test_each_unit_is_validated_against_the_tree_of_a_candidate_of_it_alone(
 
 def test_without_the_isolation_the_other_units_are_visible(tmp_path, monkeypatch):
     """What the isolation changes: the control for the tests below."""
-    monkeypatch.setattr(cli, "_isolate_promotion_batch_overlay", lambda *a, **k: None)
+    monkeypatch.setattr(
+        signing_lane, "_isolate_promotion_batch_overlay", lambda *a, **k: None
+    )
     units = {"a": (("companion-output", f"{target('b')}#b_rule"),), "b": ()}
     run, error = batch_run(tmp_path, units, monkeypatch)
     assert error is None
@@ -488,7 +492,7 @@ def test_without_the_isolation_the_other_units_are_visible(tmp_path, monkeypatch
 
 def test_a_single_unit_promotion_is_not_isolated_from_anything(tmp_path, monkeypatch):
     isolate = MagicMock()
-    monkeypatch.setattr(cli, "_isolate_promotion_batch_overlay", isolate)
+    monkeypatch.setattr(signing_lane, "_isolate_promotion_batch_overlay", isolate)
     run, error = alone_run(tmp_path, "a", (), monkeypatch)
     assert error is None and run.signed == ["a"]
     isolate.assert_not_called()
@@ -496,7 +500,7 @@ def test_a_single_unit_promotion_is_not_isolated_from_anything(tmp_path, monkeyp
 
 def test_a_batch_of_one_hides_nothing(tmp_path, monkeypatch):
     isolate = MagicMock()
-    monkeypatch.setattr(cli, "_isolate_promotion_batch_overlay", isolate)
+    monkeypatch.setattr(signing_lane, "_isolate_promotion_batch_overlay", isolate)
     run, error = batch_run(tmp_path, {"a": ()}, monkeypatch)
     assert error is None and run.signed == ["a"]
     isolate.assert_not_called()
@@ -514,7 +518,7 @@ def test_a_unit_that_depends_on_another_unit_is_refused_as_alone(
     other = "b" if needy == "a" else "a"
     references = ((route, f"{target(other)}#{other}_rule"),)
     assert (
-        cli._promotion_batch_import_issue(
+        signing_lane._promotion_batch_import_issue(
             *(
                 lambda repo: (
                     repo,
@@ -640,7 +644,7 @@ def overlay(tmp_path: Path) -> Path:
 
 def test_isolation_removes_the_named_files_and_emptied_directories(tmp_path):
     root = overlay(tmp_path)
-    cli._isolate_promotion_batch_overlay(
+    signing_lane._isolate_promotion_batch_overlay(
         root,
         (
             Path("us/statutes/8/1/e.yaml"),
@@ -662,7 +666,7 @@ def test_isolation_never_removes_the_overlay_root(tmp_path):
     root = tmp_path / "overlay"
     (root / "us").mkdir(parents=True)
     (root / "us/a.yaml").write_text("a")
-    cli._isolate_promotion_batch_overlay(root, (Path("us/a.yaml"),))
+    signing_lane._isolate_promotion_batch_overlay(root, (Path("us/a.yaml"),))
     assert root.is_dir() and list(root.iterdir()) == []
 
 
@@ -684,7 +688,7 @@ def test_isolation_refuses_a_path_it_cannot_remove_safely(tmp_path, path):
     (root / "us/statutes/7/2015/link.yaml").symlink_to(root / "README.md")
     before = sorted(path.as_posix() for path in tmp_path.rglob("*"))
     with pytest.raises(ValueError, match="cannot isolate a unit from"):
-        cli._isolate_promotion_batch_overlay(root, (Path(path),))
+        signing_lane._isolate_promotion_batch_overlay(root, (Path(path),))
     # Nothing was removed, inside the overlay or outside it.
     assert sorted(path.as_posix() for path in tmp_path.rglob("*")) == before
     assert (tmp_path / "outside.yaml").read_text() == "outside"
@@ -694,14 +698,14 @@ def test_isolation_refuses_a_path_it_cannot_remove_safely(tmp_path, path):
 @pytest.mark.parametrize("value", [["us/a.yaml"], ("us/a.yaml",), "us/a.yaml", 7])
 def test_a_malformed_isolation_marker_stops_validation(value):
     result = SimpleNamespace()
-    setattr(result, cli._PROMOTION_BATCH_ISOLATION_ATTR, value)
+    setattr(result, signing_lane._PROMOTION_BATCH_ISOLATION_ATTR, value)
     with pytest.raises(ValueError, match="isolation is malformed"):
-        cli._result_promotion_batch_isolation(result)
+        signing_lane._result_promotion_batch_isolation(result)
 
 
 def test_a_result_without_the_marker_isolates_nothing():
-    assert cli._result_promotion_batch_isolation(SimpleNamespace()) == ()
-    assert cli._result_promotion_batch_isolation(object()) == ()
+    assert signing_lane._result_promotion_batch_isolation(SimpleNamespace()) == ()
+    assert signing_lane._result_promotion_batch_isolation(object()) == ()
 
 
 def test_a_file_that_cannot_be_hidden_fails_the_unit_and_signs_nothing(
@@ -714,7 +718,9 @@ def test_a_file_that_cannot_be_hidden_fails_the_unit_and_signs_nothing(
         real_stage(source=source, target=target)
         (target / primary("b")).unlink(missing_ok=True)
 
-    monkeypatch.setattr(cli, "_stage_apply_overlay_dependency_root", stage_without_b)
+    setattr_cli_and_lane(
+        monkeypatch, "_stage_apply_overlay_dependency_root", stage_without_b
+    )
     run, error = batch_run(tmp_path, {"a": (), "b": ()}, monkeypatch)
     assert isinstance(error, ValueError)
     assert str(error) == (
@@ -726,7 +732,7 @@ def test_a_file_that_cannot_be_hidden_fails_the_unit_and_signs_nothing(
 
 def test_the_command_hides_exactly_the_other_units(tmp_path, monkeypatch):
     seen = {}
-    real = cli._isolate_promotion_batch_overlay
+    real = signing_lane._isolate_promotion_batch_overlay
 
     def record(overlay_repo, paths):
         present = sorted(
@@ -736,7 +742,7 @@ def test_the_command_hides_exactly_the_other_units(tmp_path, monkeypatch):
         seen[len(seen)] = (tuple(path.as_posix() for path in paths), present)
         return real(overlay_repo, paths)
 
-    monkeypatch.setattr(cli, "_isolate_promotion_batch_overlay", record)
+    monkeypatch.setattr(signing_lane, "_isolate_promotion_batch_overlay", record)
     run, error = batch_run(tmp_path, {name: () for name in "abc"}, monkeypatch)
     assert error is None
     hidden = [set(paths) for paths, _present in seen.values()]
@@ -756,7 +762,7 @@ def test_a_unit_with_an_existing_dependent_cannot_be_in_a_batch(tmp_path, monkey
     """Its dependents are compared with the checkout, outside the isolation."""
     dependent = Path("statutes/7/2014/base.yaml")
     monkeypatch.setattr(
-        cli,
+        signing_lane,
         "_find_rulespec_dependents",
         lambda root, relative: [root / dependent] if relative.stem == "a" else [],
     )
