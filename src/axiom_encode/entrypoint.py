@@ -34,12 +34,22 @@ def main() -> int | None:
     if dispatch_argv and dispatch_argv[0] in {
         "admission-registry",
         "apply-reviewed-repair",
+        "bind-source-verification",
         "engine-bind",
         "guard-generated",
+        "manifest-census",
         "migrate-retired-source-metadata",
+        "migrate-rulespec-paths",
+        "migration-cascade-proof-hashes",
+        "migration-inventory",
+        "normalize-proof-atom-kinds",
         "promote-reviewed-candidate",
+        "refresh-applied-manifest",
+        "retire",
+        "review-record",
         "signed-import-inventory",
         "stage-signed-backfill",
+        "verifier-identity",
     }:
         from axiom_encode.signing_cli import dispatch_signing_command
 

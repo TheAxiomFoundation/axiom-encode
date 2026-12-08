@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from axiom_encode.cli import APPLIED_ENCODING_MANIFEST_SCHEMA
+from axiom_encode.signing_lane import APPLIED_ENCODING_MANIFEST_SCHEMA
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/targeted-signed-reencode.yml"

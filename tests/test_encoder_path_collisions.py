@@ -22,7 +22,6 @@ from unittest.mock import patch
 
 import pytest
 
-from axiom_encode.cli import _enforce_no_apply_collision
 from axiom_encode.harness.evals import (
     EvalPromptResponse,
     EvalWorkspace,
@@ -31,6 +30,7 @@ from axiom_encode.harness.evals import (
     parse_runner_spec,
     resolve_corpus_source_unit,
 )
+from axiom_encode.signing_lane import _enforce_no_apply_collision
 from tests.release_object_fixtures import bind_test_corpus_release
 
 # ---------------------------------------------------------------------------

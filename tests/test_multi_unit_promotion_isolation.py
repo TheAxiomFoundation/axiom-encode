@@ -332,7 +332,7 @@ class Promotion:
         records.mkdir(exist_ok=True)
         monkeypatch.setenv(_TRUSTED_RUNTIME_ENV, "1")
         self._real_validate = cli._run_generated_encoding_overlay_validation
-        self._real_sign = cli._sign_applied_encoding_manifest
+        self._real_sign = signing_lane._sign_applied_encoding_manifest
         provenance = {
             "root": "/opt/axiom-verification",
             "commit": "b" * 40,

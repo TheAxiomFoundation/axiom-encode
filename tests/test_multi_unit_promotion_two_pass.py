@@ -138,7 +138,7 @@ def test_the_manifest_records_the_isolated_pass(tmp_path, monkeypatch):
         which = self.passes[-1]
         setattr(
             result,
-            cli._APPLY_VALIDATION_SNAPSHOT_ATTR,
+            signing_lane._APPLY_VALIDATION_SNAPSHOT_ATTR,
             {"manifest_validation_execution": {"pass": list(which)}},
         )
         snapshots.append(which)

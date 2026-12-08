@@ -16,7 +16,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from axiom_encode import cli, signing_lane
+from axiom_encode import cli, signing_lane, signing_maintenance
 from axiom_encode.harness.evals import resolve_corpus_source_unit
 from axiom_encode.judges import regeneration
 from tests.process_limits import HANG_TIMEOUT_SECONDS
@@ -156,7 +156,7 @@ def frozen_repo(tmp_path: Path, monkeypatch) -> _FrozenRepo:
     manifest.parent.mkdir(parents=True)
     payload = _signed_manifest_payload(
         {
-            "schema_version": cli.APPLIED_ENCODING_MANIFEST_SCHEMA,
+            "schema_version": signing_lane.APPLIED_ENCODING_MANIFEST_SCHEMA,
             "backend": "codex",
             "citation": "us/statute/26/1",
             "source_attestation": attestation,
@@ -251,14 +251,14 @@ def _reader_accepts(fixture: _FrozenRepo, reader: str) -> bool:
         return True
     if reader == "refresh":
         try:
-            cli._historical_manifest_refresh_inputs(
+            signing_maintenance._historical_manifest_refresh_inputs(
                 fixture.repo, fixture.rule_relative, signing_broker=fixture.broker
             )
         except ValueError:
             return False
         return True
     if reader == "census":
-        census = cli._manifest_census(
+        census = signing_maintenance._manifest_census(
             fixture.repo, roots=("statutes",), local_corpus_release=fixture.release
         )
         return census["encoder"] == 1 and census["unmanifested"] == 0
@@ -281,7 +281,9 @@ def test_frozen_old_artifact_passes_each_persisted_reader(frozen_repo, reader):
 @pytest.mark.parametrize("reader", READERS)
 def test_active_root_artifact_passes_each_reader(frozen_repo, reader):
     _set_producer_identity(frozen_repo.payload, dict(TEST_PINNED_ENCODER_IDENTITY))
-    cli._sign_applied_encoding_manifest(frozen_repo.payload, frozen_repo.broker)
+    signing_lane._sign_applied_encoding_manifest(
+        frozen_repo.payload, frozen_repo.broker
+    )
     frozen_repo.manifest.write_text(json.dumps(frozen_repo.payload) + "\n")
     _commit(frozen_repo.repo, "active root refresh")
     assert _reader_accepts(frozen_repo, reader)
@@ -291,7 +293,9 @@ def test_active_root_artifact_passes_each_reader(frozen_repo, reader):
 def test_active_root_does_not_admit_older_producer_from_retired_inventory(
     frozen_repo, reader
 ):
-    cli._sign_applied_encoding_manifest(frozen_repo.payload, frozen_repo.broker)
+    signing_lane._sign_applied_encoding_manifest(
+        frozen_repo.payload, frozen_repo.broker
+    )
     frozen_repo.manifest.write_text(json.dumps(frozen_repo.payload) + "\n")
     _commit(frozen_repo.repo, "active root must retain current producer admission")
     assert not _reader_accepts(frozen_repo, reader)
@@ -320,7 +324,9 @@ def test_each_reader_rejects_old_artifact_outside_frozen_inventory(
         fixture.rule.write_bytes(fixture.rule.read_bytes() + b"# changed\n")
     elif mutation == "resigned":
         fixture.payload["generated_at"] = "2026-10-14T01:00:00+00:00"
-        cli._sign_applied_encoding_manifest(fixture.payload, TEST_APPLY_SIGNING_BROKER)
+        signing_lane._sign_applied_encoding_manifest(
+            fixture.payload, TEST_APPLY_SIGNING_BROKER
+        )
         fixture.manifest.write_text(json.dumps(fixture.payload) + "\n")
     elif mutation in {"relocated", "new"}:
         old_rule, old_manifest = fixture.rule, fixture.manifest
@@ -329,7 +335,9 @@ def test_each_reader_rejects_old_artifact_outside_frozen_inventory(
         fixture.rule.write_bytes(old_rule.read_bytes())
         fixture.rule.chmod(0o644)
         fixture.payload["applied_files"][0]["path"] = fixture.rule_relative
-        cli._sign_applied_encoding_manifest(fixture.payload, TEST_APPLY_SIGNING_BROKER)
+        signing_lane._sign_applied_encoding_manifest(
+            fixture.payload, TEST_APPLY_SIGNING_BROKER
+        )
         fixture.manifest.write_text(json.dumps(fixture.payload) + "\n")
         fixture.manifest.chmod(0o644)
         if mutation == "relocated":
@@ -338,7 +346,7 @@ def test_each_reader_rejects_old_artifact_outside_frozen_inventory(
     elif mutation == "superseded":
         active = copy.deepcopy(fixture.payload)
         _set_producer_identity(active, dict(TEST_PINNED_ENCODER_IDENTITY))
-        cli._sign_applied_encoding_manifest(active, fixture.broker)
+        signing_lane._sign_applied_encoding_manifest(active, fixture.broker)
         fixture.manifest.write_text(json.dumps(active) + "\n")
         _commit(fixture.repo, "active root supersedes old manifest")
         fixture.manifest.write_bytes(fixture.manifest_bytes)
@@ -400,7 +408,7 @@ def test_retrospective_diff_rejects_postcutoff_head(frozen_repo):
 def test_active_root_passes_ordinary_diff(frozen_repo):
     fixture = frozen_repo
     _set_producer_identity(fixture.payload, dict(TEST_PINNED_ENCODER_IDENTITY))
-    cli._sign_applied_encoding_manifest(fixture.payload, fixture.broker)
+    signing_lane._sign_applied_encoding_manifest(fixture.payload, fixture.broker)
     fixture.manifest.write_text(json.dumps(fixture.payload) + "\n")
     fixture.rule.write_bytes(
         fixture.rule.read_bytes() + b"# active-root regeneration\n"
@@ -408,7 +416,7 @@ def test_active_root_passes_ordinary_diff(frozen_repo):
     fixture.payload["applied_files"][0]["sha256"] = hashlib.sha256(
         fixture.rule.read_bytes()
     ).hexdigest()
-    cli._sign_applied_encoding_manifest(fixture.payload, fixture.broker)
+    signing_lane._sign_applied_encoding_manifest(fixture.payload, fixture.broker)
     fixture.manifest.write_text(json.dumps(fixture.payload) + "\n")
     _commit(fixture.repo, "active-root generated update")
     assert (
@@ -424,7 +432,7 @@ def _retirement_payload(
 ) -> dict[str, object]:
     return _signed_manifest_payload(
         {
-            "schema_version": cli.APPLIED_ENCODING_MANIFEST_SCHEMA,
+            "schema_version": signing_lane.APPLIED_ENCODING_MANIFEST_SCHEMA,
             "source_attestation": copy.deepcopy(prior["source_attestation"]),
             "retired_manifest": prior,
             "applied_files": [{"path": fixture.rule_relative, "deleted": True}],
@@ -440,9 +448,9 @@ def test_active_retirement_requires_exact_frozen_nested_model(
     prior = copy.deepcopy(fixture.payload)
     if modified_nested:
         prior["generated_at"] = "2026-10-14T01:00:00+00:00"
-        cli._sign_applied_encoding_manifest(prior, TEST_APPLY_SIGNING_BROKER)
+        signing_lane._sign_applied_encoding_manifest(prior, TEST_APPLY_SIGNING_BROKER)
     outer = _retirement_payload(fixture, prior)
-    cli._sign_applied_encoding_manifest(outer, fixture.broker)
+    signing_lane._sign_applied_encoding_manifest(outer, fixture.broker)
     fixture.manifest.write_text(json.dumps(outer) + "\n")
     fixture.rule.unlink()
     _commit(fixture.repo, "active root retirement preserving historical model")
@@ -572,7 +580,7 @@ def test_frozen_migration_receipt_and_nested_model_verify_after_rotation(
             "_applied_encoding_manifest_verifier",
             lambda: TEST_APPLY_SIGNING_BROKER,
         )
-        cli.cmd_migrate_rulespec_paths(
+        signing_maintenance.cmd_migrate_rulespec_paths(
             SimpleNamespace(
                 policy_repo_path=repo, corpus_path=fixture.corpus, plan=plan
             )
@@ -589,7 +597,7 @@ def test_frozen_migration_receipt_and_nested_model_verify_after_rotation(
         == []
     )
     receipt = next(
-        (repo / cli.APPLIED_ENCODING_PATH_MIGRATION_RECEIPT_DIR).glob("*.json")
+        (repo / signing_lane.APPLIED_ENCODING_PATH_MIGRATION_RECEIPT_DIR).glob("*.json")
     )
     receipt.write_bytes(receipt.read_bytes() + b"\n")
     _commit(repo, "modify historical migration receipt bytes")
@@ -613,7 +621,7 @@ def test_retained_successor_receipt_admission_binds_frozen_envelopes(
     fixture = frozen_repo
     owner_path = Path(".axiom/encoding-manifests/us/statutes/26/3.json")
     receipt_path = (
-        cli.APPLIED_ENCODING_LEGACY_REPLACEMENT_RECEIPT_DIR / "synthetic.json"
+        signing_lane.APPLIED_ENCODING_LEGACY_REPLACEMENT_RECEIPT_DIR / "synthetic.json"
     )
     successor_hash = hashlib.sha256(fixture.manifest_bytes).hexdigest()
     legacy_path = ".axiom/encoding-manifests/us/statutes/26:1.json"
@@ -633,29 +641,29 @@ def test_retained_successor_receipt_admission_binds_frozen_envelopes(
             }
         ],
     }
-    receipt = dict.fromkeys(cli._LEGACY_REPLACEMENT_RECEIPT_FIELDS)
+    receipt = dict.fromkeys(signing_lane._LEGACY_REPLACEMENT_RECEIPT_FIELDS)
     receipt.update(
         {
-            "schema_version": cli.APPLIED_ENCODING_LEGACY_REPLACEMENT_RECEIPT_SCHEMA,
-            "tool": cli.APPLIED_ENCODING_LEGACY_REPLACEMENT_TOOL,
+            "schema_version": signing_lane.APPLIED_ENCODING_LEGACY_REPLACEMENT_RECEIPT_SCHEMA,
+            "tool": signing_lane.APPLIED_ENCODING_LEGACY_REPLACEMENT_TOOL,
             "replacement": replacement,
         }
     )
-    cli._sign_applied_encoding_manifest(receipt, TEST_APPLY_SIGNING_BROKER)
+    signing_lane._sign_applied_encoding_manifest(receipt, TEST_APPLY_SIGNING_BROKER)
     receipt_file = fixture.repo / receipt_path
     receipt_file.parent.mkdir(parents=True)
     receipt_file.write_text(json.dumps(receipt) + "\n")
     receipt_file.chmod(0o644)
-    owner = dict.fromkeys(cli._LEGACY_REPLACEMENT_APPLY_MANIFEST_FIELDS)
+    owner = dict.fromkeys(signing_lane._LEGACY_REPLACEMENT_APPLY_MANIFEST_FIELDS)
     owner.update(
         {
-            "schema_version": cli.APPLIED_ENCODING_MANIFEST_SCHEMA,
-            "tool": cli.APPLIED_ENCODING_LEGACY_REPLACEMENT_TOOL,
+            "schema_version": signing_lane.APPLIED_ENCODING_MANIFEST_SCHEMA,
+            "tool": signing_lane.APPLIED_ENCODING_LEGACY_REPLACEMENT_TOOL,
             "replacement": replacement,
             "applied_files": copy.deepcopy(fixture.payload["applied_files"]),
         }
     )
-    cli._sign_applied_encoding_manifest(owner, TEST_APPLY_SIGNING_BROKER)
+    signing_lane._sign_applied_encoding_manifest(owner, TEST_APPLY_SIGNING_BROKER)
     owner_file = fixture.repo / owner_path
     owner_file.write_text(json.dumps(owner) + "\n")
     owner_file.chmod(0o644)
@@ -671,7 +679,7 @@ def test_retained_successor_receipt_admission_binds_frozen_envelopes(
         "successor_manifest_sha256": successor_hash,
     }
     retained = {
-        "tool": cli.APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL,
+        "tool": signing_lane.APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL,
         "legacy_migration": binding,
         "retained_successor_manifest": fixture.payload,
         "applied_files": fixture.payload["applied_files"],

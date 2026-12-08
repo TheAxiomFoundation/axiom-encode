@@ -38,7 +38,7 @@ def test_successful_overlay_snapshot_accepts_explicit_or_legacy_binding(tmp_path
             expected_engine_binding=binding if ref else None,
         )
     assert identity.call_args.kwargs["axiom_rules_engine_ref"] == ref
-    assert getattr(result, cli._APPLY_VALIDATION_SNAPSHOT_ATTR) == execution
+    assert getattr(result, signing_lane._APPLY_VALIDATION_SNAPSHOT_ATTR) == execution
 
 
 def test_snapshot_rejects_engine_bytes_changed_since_overlay_start(tmp_path):
@@ -66,7 +66,7 @@ def test_snapshot_rejects_engine_bytes_changed_since_overlay_start(tmp_path):
             expected_engine_binding=before,
         )
     build.assert_not_called()
-    assert not hasattr(result, cli._APPLY_VALIDATION_SNAPSHOT_ATTR)
+    assert not hasattr(result, signing_lane._APPLY_VALIDATION_SNAPSHOT_ATTR)
 
 
 def test_pinned_binding_uses_existing_verified_resolver_and_exact_bytes(tmp_path):
@@ -106,7 +106,7 @@ def test_pin_resolution_failure_prevents_overlay_snapshot(tmp_path):
             local_corpus_release=object(),
         )
     pipeline.assert_not_called()
-    assert getattr(result, cli._APPLY_VALIDATION_SNAPSHOT_ATTR) is None
+    assert getattr(result, signing_lane._APPLY_VALIDATION_SNAPSHOT_ATTR) is None
 
 
 @pytest.mark.parametrize(

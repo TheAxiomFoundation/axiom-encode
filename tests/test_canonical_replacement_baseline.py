@@ -39,12 +39,12 @@ def bound_pair(tmp_path):
     companion.write_text("[]\n")
     manifest = (
         tmp_path
-        / cli.APPLIED_ENCODING_MANIFEST_DIR
+        / signing_lane.APPLIED_ENCODING_MANIFEST_DIR
         / target.relative_to(tmp_path).with_suffix(".json")
     )
     manifest.parent.mkdir(parents=True)
     data = {
-        "schema_version": cli.APPLIED_ENCODING_MANIFEST_SCHEMA,
+        "schema_version": signing_lane.APPLIED_ENCODING_MANIFEST_SCHEMA,
         "applied_files": [
             {
                 "path": p.relative_to(tmp_path).as_posix(),

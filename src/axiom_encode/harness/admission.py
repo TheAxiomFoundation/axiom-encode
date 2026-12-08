@@ -693,8 +693,8 @@ def _preflight_frozen_context(
     backend = str(getattr(result, "backend", "") or "").strip().lower()
     if backend in cli.APPLIED_ENCODING_ENCODER_BACKENDS:
         try:
-            attestation = cli._generated_result_source_attestation(result)
-            issues = cli._source_attestation_structure_issues(attestation)
+            attestation = signing_lane._generated_result_source_attestation(result)
+            issues = signing_lane._source_attestation_structure_issues(attestation)
             if issues:
                 raise RuntimeError("; ".join(issues))
         except RuntimeError as exc:
@@ -1050,7 +1050,7 @@ def score_admission(
             if not Path(root).is_dir():
                 raise ValueError(f"RuleSpec dependency context is missing: {root}")
         prerequisite = "invalid-dependency-context"
-        dependencies = cli._normalize_rulespec_dependency_roots(
+        dependencies = signing_lane._normalize_rulespec_dependency_roots(
             rulespec_dependency_roots
         )
         _rulespec_dependencies_for_active_root(content_root, dependencies)

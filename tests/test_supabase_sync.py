@@ -1257,7 +1257,7 @@ class TestSyncAppliedManifestRuns:
                     }
                 ],
             )
-            from axiom_encode.cli import _sign_applied_encoding_manifest
+            from axiom_encode.signing_lane import _sign_applied_encoding_manifest
 
             _sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
             (manifest_dir / f"{section}.json").write_text(json.dumps(payload))

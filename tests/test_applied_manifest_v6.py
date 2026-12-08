@@ -62,7 +62,7 @@ def _to_v6(v5_promotion: dict) -> dict:
 
 
 def _sign(payload: dict) -> dict:
-    cli._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
+    signing_lane._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
     return payload
 
 
@@ -271,12 +271,14 @@ def test_enabled_invalid_candidate_ref_is_refused(enabled, promotion):
     "mutate",
     [
         pytest.param(
-            lambda p: p.update(tool=cli.APPLIED_ENCODING_MODEL_TOOL), id="model-tool"
+            lambda p: p.update(tool=signing_lane.APPLIED_ENCODING_MODEL_TOOL),
+            id="model-tool",
         ),
         pytest.param(lambda p: p.update(backend="codex"), id="model-backend"),
         pytest.param(lambda p: p.update(backend=None), id="null-backend-key"),
         pytest.param(
-            lambda p: p.update(tool=cli.APPLIED_ENCODING_RETIRE_TOOL), id="retire-tool"
+            lambda p: p.update(tool=signing_lane.APPLIED_ENCODING_RETIRE_TOOL),
+            id="retire-tool",
         ),
         pytest.param(
             lambda p: p.update(tool=signing_lane.APPLIED_ENCODING_REVIEWED_REPAIR_TOOL),
@@ -302,11 +304,11 @@ def test_enabled_v6_label_belongs_to_the_promotion_contract_only(
 
 def test_enabled_nested_and_historical_readers_still_refuse_v6(enabled, promotion):
     payload = _sign(_to_v6(promotion[1]))
-    assert cli._applied_manifest_exact_schema_issues(
+    assert signing_lane._applied_manifest_exact_schema_issues(
         payload, manifest_label="outer.retired_manifest"
     ) == ["outer.retired_manifest is not an encoder apply manifest"]
     assert (
-        cli._applied_manifest_exact_schema_issues(
+        signing_lane._applied_manifest_exact_schema_issues(
             payload, manifest_label=MANIFEST, admit_v6=True
         )
         == []
@@ -387,13 +389,13 @@ def test_predicates_refuse_non_manifests(enabled, payload):
 
 def _non_v6_payloads(v5_promotion: dict) -> dict[str, dict]:
     model = {field: "x" for field in signing_lane._MODEL_APPLY_MANIFEST_FIELDS} | {
-        "schema_version": cli.APPLIED_ENCODING_MANIFEST_SCHEMA,
-        "tool": cli.APPLIED_ENCODING_MODEL_TOOL,
+        "schema_version": signing_lane.APPLIED_ENCODING_MANIFEST_SCHEMA,
+        "tool": signing_lane.APPLIED_ENCODING_MODEL_TOOL,
         "backend": "codex",
     }
     retire = {field: "x" for field in signing_lane._RETIRE_APPLY_MANIFEST_FIELDS} | {
-        "schema_version": cli.APPLIED_ENCODING_MANIFEST_SCHEMA,
-        "tool": cli.APPLIED_ENCODING_RETIRE_TOOL,
+        "schema_version": signing_lane.APPLIED_ENCODING_MANIFEST_SCHEMA,
+        "tool": signing_lane.APPLIED_ENCODING_RETIRE_TOOL,
     }
     return {
         "v5-promotion": v5_promotion,
@@ -423,10 +425,12 @@ def test_a_manifest_not_labelled_v6_is_judged_the_same_on_and_off(
         results[switch] = {
             name: (
                 signing_lane._apply_manifest_schema_admitted(payload),
-                cli._applied_manifest_exact_schema_issues(
+                signing_lane._applied_manifest_exact_schema_issues(
                     payload, manifest_label=name, admit_v6=True
                 ),
-                cli._applied_manifest_exact_schema_issues(payload, manifest_label=name),
+                signing_lane._applied_manifest_exact_schema_issues(
+                    payload, manifest_label=name
+                ),
             )
             for name, payload in _non_v6_payloads(v5).items()
         }
@@ -473,7 +477,10 @@ def test_no_writer_emits_v6():
     source = _cli_and_lane_source()
     assert '"schema_version": _manifest_v6' not in source
     assert "MANIFEST_SCHEMA_V6" not in source
-    assert cli.APPLIED_ENCODING_MANIFEST_SCHEMA == "axiom-encode/applied-rulespec/v5"
+    assert (
+        signing_lane.APPLIED_ENCODING_MANIFEST_SCHEMA
+        == "axiom-encode/applied-rulespec/v5"
+    )
 
 
 # --- one contract with the evaluator ------------------------------------------
@@ -717,7 +724,7 @@ def test_off_the_exact_schema_check_refuses_v6_on_its_own(promotion):
     # Defence in depth: this check does not rely on its caller's entry test.
     payload = _sign(_to_v6(promotion[1]))
     for admit in (True, False):
-        assert cli._applied_manifest_exact_schema_issues(
+        assert signing_lane._applied_manifest_exact_schema_issues(
             payload, manifest_label=MANIFEST, admit_v6=admit
         ) == [NOT_A_MANIFEST]
 

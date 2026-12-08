@@ -1,0 +1,1 @@
+Move the remaining non-encode signing-lane commands (retire, migrate-rulespec-paths, verifier-identity, refresh-applied-manifest, bind-source-verification, review-record, manifest-census and the proof/migration commands) out of cli.py into the protected signing_maintenance module, dispatched by the entrypoint without importing cli.py.

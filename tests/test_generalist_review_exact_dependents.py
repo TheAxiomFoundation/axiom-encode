@@ -12,6 +12,7 @@ from unittest.mock import patch
 import pytest
 
 import axiom_encode.cli as cli
+from axiom_encode import signing_lane, signing_maintenance
 from axiom_encode.generalist_review_record import (
     GeneralistReviewState,
     ReviewRequirementRefused,
@@ -44,8 +45,8 @@ def test_finalized_exact_dependents_refuse_required_review_before_signing(
     reached = []
 
     def probe_apply(result, *, output_root, policy_repo_path, corpus_path, **_kwargs):
-        contract = cli._result_legacy_replacement_contract(result)
-        assert isinstance(contract, cli._LegacyReplacementContract)
+        contract = signing_lane._result_legacy_replacement_contract(result)
+        assert isinstance(contract, signing_lane._LegacyReplacementContract)
         assert len(contract.exact_dependents) == 2
         dependent_files = [
             item
@@ -83,7 +84,9 @@ def test_finalized_exact_dependents_refuse_required_review_before_signing(
             },
             required=required,
         )
-        pairs = cli._review_applied_pairs([output], manifest_root=output.parent)
+        pairs = signing_maintenance._review_applied_pairs(
+            [output], manifest_root=output.parent
+        )
         record = build_generalist_review_record(
             state,
             pairs,
@@ -141,7 +144,7 @@ def test_finalized_exact_dependents_refuse_required_review_before_signing(
                 "_require_applied_encoding_manifest_signer",
                 side_effect=_ReachedSignerBoundary,
             ) as acquire_signer,
-            patch.object(cli, "_stage_signed_apply_manifest") as stage,
+            patch_cli_and_lane("_stage_signed_apply_manifest") as stage,
             patch_cli_and_lane("_install_apply_transaction") as install,
         ):
             expected = ReviewRequirementRefused if required else _ReachedSignerBoundary

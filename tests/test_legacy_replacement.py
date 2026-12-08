@@ -10,10 +10,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from axiom_encode.cli import (
-    _legacy_replacement_authoritative_map,
-    _require_locked_legacy_replacement_base,
-)
 from axiom_encode.legacy_replacement import (
     LEGACY_MANIFEST_SCHEMA,
     LegacyReplacementContract,
@@ -39,8 +35,10 @@ from axiom_encode.rulespec_path_migration import PlannedMove
 from axiom_encode.signing_lane import (
     _legacy_destination_manifest_claimants_at_base,
     _legacy_metadata_reconciliation_bytes,
+    _legacy_replacement_authoritative_map,
     _resolve_legacy_replacement_contract,
 )
+from axiom_encode.signing_maintenance import _require_locked_legacy_replacement_base
 from tests.signing_lane_patch import patch_cli_and_lane
 
 

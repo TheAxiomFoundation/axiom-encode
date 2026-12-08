@@ -24,16 +24,14 @@ import axiom_encode.cli as cli
 from axiom_encode import prepare_signed_backfill as helper
 from axiom_encode import reviewed_pr_admission as admission
 from axiom_encode import signing_lane
-from axiom_encode.cli import (
-    _APPLY_VALIDATION_SNAPSHOT_ATTR,
-    _applied_encoding_manifest_path,
-    _applied_encoding_manifest_signature_issue,
-)
+from axiom_encode.cli import _applied_encoding_manifest_path
 from axiom_encode.reviewed_pr_admission import AdmissionError
 from axiom_encode.signing_lane import (
+    _APPLY_VALIDATION_SNAPSHOT_ATTR,
     _TRUSTED_RUNTIME_ENV,
     APPLIED_ENCODING_OFFICIAL_REPOSITORY,
     APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
+    _applied_encoding_manifest_signature_issue,
     cmd_promote_reviewed_candidate,
 )
 from tests.signing_lane_patch import patch_cli_and_lane, setattr_cli_and_lane
@@ -271,8 +269,8 @@ class Run:
         records = self.tmp_path / "reviewed-rulespec-refs"
         records.mkdir(exist_ok=True)
         monkeypatch.setenv(_TRUSTED_RUNTIME_ENV, "1")
-        self._real_sign = cli._sign_applied_encoding_manifest
-        self._real_install = cli._install_apply_transaction
+        self._real_sign = signing_lane._sign_applied_encoding_manifest
+        self._real_install = signing_lane._install_apply_transaction
         provenance = {
             "root": "/opt/axiom-verification",
             "commit": "b" * 40,

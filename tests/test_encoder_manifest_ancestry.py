@@ -465,7 +465,7 @@ def _reviewed_promotion(payload):
 @pytest.mark.parametrize(
     "tool",
     [
-        cli.APPLIED_ENCODING_MODEL_TOOL,
+        signing_lane.APPLIED_ENCODING_MODEL_TOOL,
         signing_lane.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
     ],
 )
@@ -477,7 +477,7 @@ def test_signed_model_and_reviewed_promotion_admit_pin_or_main_head(
     _set_producer(payload, graph.commits[producer])
     if tool == signing_lane.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL:
         payload = _reviewed_promotion(payload)
-    cli._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
+    signing_lane._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
     pin_version = "0.2.2092" if producer == 4 else "0.2.2161"
     verified, _root, _digest, issues = _load(
         repo, payload, _expected(graph, version=pin_version)
@@ -494,7 +494,7 @@ def test_signed_model_and_reviewed_promotion_admit_pin_or_main_head(
 @pytest.mark.parametrize(
     "tool",
     [
-        cli.APPLIED_ENCODING_MODEL_TOOL,
+        signing_lane.APPLIED_ENCODING_MODEL_TOOL,
         signing_lane.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
     ],
 )
@@ -506,9 +506,9 @@ def test_signed_model_and_reviewed_promotion_reject_unadmitted_producers(
     _set_producer(payload, commit)
     if tool == signing_lane.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL:
         payload = _reviewed_promotion(payload)
-    cli._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
+    signing_lane._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
     assert (
-        cli._applied_encoding_manifest_signature_issue(
+        signing_lane._applied_encoding_manifest_signature_issue(
             payload, TEST_APPLY_SIGNING_BROKER
         )
         is None
@@ -528,7 +528,7 @@ def test_full_generated_guard_uses_fetched_history_while_encoder_head_stays_at_p
     _git(repo, "commit", "--allow-empty", "-m", "guard checkout HEAD")
     checkout, pin, producer = identity_checkout
     _set_producer(payload, producer, cli.__version__)
-    cli._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
+    signing_lane._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
     manifest = repo / ".axiom/encoding-manifests/us/statutes/26/1.json"
     manifest.parent.mkdir(parents=True, exist_ok=True)
     manifest.write_text(json.dumps(payload) + "\n")
@@ -568,9 +568,9 @@ def test_valid_signature_cannot_hide_producer_identity_disagreement(
         execution["identity_source"] = signing_lane.APPLY_IDENTITY_SOURCE_GITHUB_SHA
     else:
         payload["axiom_encode_git"]["version"] = "0.2.9999"
-    cli._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
+    signing_lane._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
     assert (
-        cli._applied_encoding_manifest_signature_issue(
+        signing_lane._applied_encoding_manifest_signature_issue(
             payload, TEST_APPLY_SIGNING_BROKER
         )
         is None
@@ -602,7 +602,7 @@ def test_ancestry_admission_cannot_bypass_protected_signature(
             apply_private_key=base64.b64encode(private).decode(),
             apply_public_key=base64.b64encode(public).decode(),
         )
-        cli._sign_applied_encoding_manifest(payload, wrong_root)
+        signing_lane._sign_applied_encoding_manifest(payload, wrong_root)
 
     def unexpected_admission(*args, **kwargs):
         pytest.fail(
@@ -630,7 +630,7 @@ def test_new_main_producer_does_not_relax_final_bytes_or_citation(
         attestation["requested_corpus_citation_path"] = "us/statute/26/2"
         attestation["resolved_corpus_citation_path"] = "us/statute/26/2"
         attestation["row"]["citation_path"] = "us/statute/26/2"
-    cli._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
+    signing_lane._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
     verified, _root, _digest, issues = _load(repo, payload, _expected(graph))
     assert verified is None
     expected_issue = (
@@ -647,7 +647,7 @@ def test_new_retirement_preserves_historical_nested_manifest_rules(
 ):
     fixtures, repo, rule, nested = manifest_fixture
     _set_producer(nested, "c" * 40, "0.2.1000")
-    cli._sign_applied_encoding_manifest(nested, TEST_APPLY_SIGNING_BROKER)
+    signing_lane._sign_applied_encoding_manifest(nested, TEST_APPLY_SIGNING_BROKER)
     if nested_signature == "invalid":
         nested["signature"]["value"] = "f" * 64
     rule.unlink()
@@ -655,7 +655,7 @@ def test_new_retirement_preserves_historical_nested_manifest_rules(
         [rule.relative_to(repo).as_posix()], retired_manifest=nested
     )
     _set_producer(retirement, graph.commits[4])
-    cli._sign_applied_encoding_manifest(retirement, TEST_APPLY_SIGNING_BROKER)
+    signing_lane._sign_applied_encoding_manifest(retirement, TEST_APPLY_SIGNING_BROKER)
     verified, _root, _digest, issues = _load(repo, retirement, _expected(graph))
     if nested_signature == "valid":
         assert issues == []
@@ -667,11 +667,11 @@ def test_new_retirement_preserves_historical_nested_manifest_rules(
 
 WRAPPER_TOOLS = [
     signing_lane.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
-    cli.APPLIED_ENCODING_LEGACY_EXACT_DEPENDENT_TOOL,
-    cli.APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL,
-    cli.APPLIED_ENCODING_LEGACY_REPLACEMENT_TOOL,
-    cli.APPLIED_ENCODING_PATH_MIGRATION_TOOL,
-    cli.APPLIED_ENCODING_RETIRE_TOOL,
+    signing_lane.APPLIED_ENCODING_LEGACY_EXACT_DEPENDENT_TOOL,
+    signing_lane.APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL,
+    signing_lane.APPLIED_ENCODING_LEGACY_REPLACEMENT_TOOL,
+    signing_lane.APPLIED_ENCODING_PATH_MIGRATION_TOOL,
+    signing_lane.APPLIED_ENCODING_RETIRE_TOOL,
 ]
 
 
@@ -679,9 +679,9 @@ WRAPPER_TOOLS = [
 @pytest.mark.parametrize("producer", [0, 1, 2, 4, 5])
 def test_every_wrapper_checks_producer_ancestry(graph, tool, producer):
     model = {
-        "schema_version": cli.APPLIED_ENCODING_MANIFEST_SCHEMA,
+        "schema_version": signing_lane.APPLIED_ENCODING_MANIFEST_SCHEMA,
         "backend": "codex",
-        "tool": cli.APPLIED_ENCODING_MODEL_TOOL,
+        "tool": signing_lane.APPLIED_ENCODING_MODEL_TOOL,
     }
     payload = {
         "tool": tool,
@@ -694,13 +694,13 @@ def test_every_wrapper_checks_producer_ancestry(graph, tool, producer):
     }
     if tool == signing_lane.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL:
         payload["reviewed_rulespec_ref"] = "d" * 40
-    elif tool == cli.APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL:
+    elif tool == signing_lane.APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL:
         payload["retained_successor_manifest"] = copy.deepcopy(model)
-    elif tool == cli.APPLIED_ENCODING_LEGACY_REPLACEMENT_TOOL:
+    elif tool == signing_lane.APPLIED_ENCODING_LEGACY_REPLACEMENT_TOOL:
         payload["replacement_manifest"] = copy.deepcopy(model)
-    elif tool == cli.APPLIED_ENCODING_PATH_MIGRATION_TOOL:
+    elif tool == signing_lane.APPLIED_ENCODING_PATH_MIGRATION_TOOL:
         payload["migrated_manifest"] = copy.deepcopy(model)
-    elif tool == cli.APPLIED_ENCODING_RETIRE_TOOL:
+    elif tool == signing_lane.APPLIED_ENCODING_RETIRE_TOOL:
         payload["retired_manifest"] = copy.deepcopy(model)
         payload["applied_files"] = [{"path": "us/statutes/26/1.yaml", "deleted": True}]
     issues = signing_lane._applied_manifest_tool_execution_issues(

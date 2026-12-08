@@ -19,14 +19,11 @@ import yaml
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from axiom_encode import cli, signing_lane
+from axiom_encode import cli, signing_lane, signing_maintenance
 from axiom_encode import generalist_review_record as record_module
 from axiom_encode.cli import (
-    _APPLY_VALIDATION_SNAPSHOT_ATTR,
     _GENERALIST_REVIEW_STATE_ATTR,
-    APPLIED_ENCODING_MODEL_TOOL,
     _rulespec_anchor_base_for_output,
-    _write_applied_encoding_manifest,
     cmd_encode,
 )
 from axiom_encode.generalist_review_chunks import (
@@ -51,6 +48,11 @@ from axiom_encode.harness.evals import (
     GENERALIST_REVIEW_EVIDENCE_ATTR,
     EvalArtifactMetrics,
 )
+from axiom_encode.signing_lane import (
+    _APPLY_VALIDATION_SNAPSHOT_ATTR,
+    APPLIED_ENCODING_MODEL_TOOL,
+)
+from axiom_encode.signing_maintenance import _write_applied_encoding_manifest
 from tests.generalist_review_fixtures import whole_review_coverage
 from tests.signing_lane_patch import patch_cli_and_lane
 from tests.test_cli import (
@@ -1247,7 +1249,7 @@ def _record_for(result, rule, **state):
             skipped_by_flag=state.get("skipped_by_flag", False),
             required=state.get("required", False),
         ),
-        cli._review_applied_pairs([rule], manifest_root=rule.parent),
+        signing_maintenance._review_applied_pairs([rule], manifest_root=rule.parent),
         reviewed_rulespec_path=rule.name,
     )
 
@@ -1474,7 +1476,7 @@ def test_applied_pairs_pair_each_rulespec_with_its_companion_test(tmp_path):
     lone = tmp_path / "lone.yaml"
     lone.write_bytes(REPAIRED_RULE_BYTES)
 
-    pairs = cli._review_applied_pairs(
+    pairs = signing_maintenance._review_applied_pairs(
         [rule, test, lone, tmp_path / "gone.yaml"], manifest_root=tmp_path
     )
     assert pairs == [
@@ -1486,9 +1488,16 @@ def test_applied_pairs_pair_each_rulespec_with_its_companion_test(tmp_path):
         ("lone.yaml", None),
     ]
     # A companion test is never a RuleSpec of its own.
-    assert cli._review_applied_pairs([test], manifest_root=tmp_path) == []
+    assert (
+        signing_maintenance._review_applied_pairs([test], manifest_root=tmp_path) == []
+    )
     # A file outside the manifest root has no manifest path and no pair.
-    assert cli._review_applied_pairs([rule], manifest_root=tmp_path / "other") == []
+    assert (
+        signing_maintenance._review_applied_pairs(
+            [rule], manifest_root=tmp_path / "other"
+        )
+        == []
+    )
 
 
 def test_review_of_a_truncated_candidate_says_so(tmp_path, monkeypatch):
@@ -2046,7 +2055,9 @@ def test_artifact_evaluation_carries_the_review_evidence_to_the_record(
     )
     record = build_generalist_review_record(
         state,
-        cli._review_applied_pairs([rulespec_file], manifest_root=rulespec_file.parent),
+        signing_maintenance._review_applied_pairs(
+            [rulespec_file], manifest_root=rulespec_file.parent
+        ),
         reviewed_rulespec_path=rulespec_file.name,
     )
     assert record["status"] == status
@@ -2153,8 +2164,8 @@ def _write_manifest(
             "load_rulespec_local_corpus_release",
             return_value=object(),
         ),
-        patch(
-            "axiom_encode.cli._resolver_owned_manifest_source_attestation",
+        patch_cli_and_lane(
+            "_resolver_owned_manifest_source_attestation",
             return_value={"rulespec_root": "rulespec-us/us-sc"},
         ),
         patch_cli_and_lane(
@@ -2165,8 +2176,8 @@ def _write_manifest(
             "_target_uses_per_file_waiver_bindings",
             return_value=per_file,
         ),
-        patch(
-            "axiom_encode.cli._target_admits_generalist_review_record",
+        patch_cli_and_lane(
+            "_target_admits_generalist_review_record",
             return_value=admits_record,
         ),
         patch_cli_and_lane(
@@ -2206,7 +2217,9 @@ def _bound_state(reviewed_rulespec=None, reviewed_test=None, **overrides):
 
 
 def _schema_issues(payload):
-    return cli._applied_manifest_exact_schema_issues(payload, manifest_label="manifest")
+    return signing_lane._applied_manifest_exact_schema_issues(
+        payload, manifest_label="manifest"
+    )
 
 
 @pytest.mark.parametrize(
@@ -2236,7 +2249,7 @@ def test_manifest_records_each_review_status_under_the_signature(
     )
     # The record is inside the signed bytes: changing it breaks the signature.
     assert (
-        cli._applied_encoding_manifest_signature_issue(
+        signing_lane._applied_encoding_manifest_signature_issue(
             payload, TEST_APPLY_SIGNING_BROKER
         )
         is None
@@ -2244,7 +2257,9 @@ def test_manifest_records_each_review_status_under_the_signature(
     forged = copy.deepcopy(payload)
     forged[GENERALIST_REVIEW_FIELD] = build_generalist_review_record(
         _bound_state()(applied),
-        cli._review_applied_pairs(applied, manifest_root=tmp_path / "rulespec-us"),
+        signing_maintenance._review_applied_pairs(
+            applied, manifest_root=tmp_path / "rulespec-us"
+        ),
         reviewed_rulespec_path=payload["applied_files"][0]["path"],
     )
     if status != "passed":
@@ -2258,7 +2273,7 @@ def test_manifest_records_each_review_status_under_the_signature(
             == []
         )
         assert (
-            cli._applied_encoding_manifest_signature_issue(
+            signing_lane._applied_encoding_manifest_signature_issue(
                 forged, TEST_APPLY_SIGNING_BROKER
             )
             is not None
@@ -2672,7 +2687,7 @@ class TestEncodeRequireReviewSettings:
 
     def test_flag_without_apply_is_refused_before_any_work(self):
         with (
-            patch("axiom_encode.cli._local_verification_encode_roots") as later,
+            patch_cli_and_lane("_local_verification_encode_roots") as later,
             pytest.raises(ValueError, match="--require-review requires --apply"),
         ):
             cmd_encode(self._args(apply=False, require_review=True))
@@ -2680,7 +2695,7 @@ class TestEncodeRequireReviewSettings:
 
     def test_require_and_skip_together_are_refused(self):
         with (
-            patch("axiom_encode.cli._local_verification_encode_roots") as later,
+            patch_cli_and_lane("_local_verification_encode_roots") as later,
             pytest.raises(ValueError, match="cannot both require"),
         ):
             cmd_encode(self._args(require_review=True, skip_reviewers=True))
@@ -2953,7 +2968,7 @@ def test_styled_nonspecific_tag_type_change_cannot_bind(value, tmp_path):
         ),
         patch_cli_and_lane("_source_attestation_structure_issues", return_value=[]),
     ):
-        cli._stamp_generated_source_attestation_for_apply(
+        signing_lane._stamp_generated_source_attestation_for_apply(
             SimpleNamespace(backend="openai"), rule
         )
     applied = rule.read_bytes()
@@ -3225,7 +3240,7 @@ def test_apply_stamp_writes_these_exact_bytes(tmp_path, case):
         ),
         patch_cli_and_lane("_source_attestation_structure_issues", return_value=[]),
     ):
-        cli._stamp_generated_source_attestation_for_apply(
+        signing_lane._stamp_generated_source_attestation_for_apply(
             SimpleNamespace(backend="openai"), output_file
         )
 
@@ -3758,7 +3773,7 @@ def test_reader_refuses_a_pass_that_credits_an_unseen_companion():
 def test_reviewer_and_planner_agree_on_the_empty_companion(tmp_path, rule_text):
     rule = _candidate(tmp_path, rule_text=rule_text, test_text=None)
 
-    planner = cli._needs_empty_deferred_companion_test(rule)
+    planner = signing_maintenance._needs_empty_deferred_companion_test(rule)
 
     assert (
         record_module.empty_deferred_companion_test(rule.read_bytes()) is not None

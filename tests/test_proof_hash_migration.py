@@ -9,12 +9,12 @@ from types import SimpleNamespace
 import pytest
 
 import axiom_encode.proof_hash_migration as proof_hash_migration
-from axiom_encode.cli import cmd_migration_cascade_proof_hashes
 from axiom_encode.proof_hash_migration import (
     REPORT_SCHEMA,
     apply_proof_hash_cascade,
     build_proof_hash_cascade_plan,
 )
+from axiom_encode.signing_maintenance import cmd_migration_cascade_proof_hashes
 
 
 def _git(root: Path, *args: str) -> str:

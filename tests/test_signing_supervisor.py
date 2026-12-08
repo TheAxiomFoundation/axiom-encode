@@ -27,14 +27,14 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from axiom_encode import __version__
-from axiom_encode.cli import (
+from axiom_encode.corpus_resolver import MAX_RELEASE_OBJECT_BYTES
+from axiom_encode.harness.dependency_stubs import validate_explicit_context_file
+from axiom_encode.harness.evals import resolve_corpus_source_unit
+from axiom_encode.signing_lane import (
     APPLIED_ENCODING_MANIFEST_SCHEMA,
     APPLIED_ENCODING_MODEL_TOOL,
     _sign_applied_encoding_manifest,
 )
-from axiom_encode.corpus_resolver import MAX_RELEASE_OBJECT_BYTES
-from axiom_encode.harness.dependency_stubs import validate_explicit_context_file
-from axiom_encode.harness.evals import resolve_corpus_source_unit
 from scripts import prepare_signed_backfill as compatibility_backfill
 from scripts import provision_verification_supervisor as provisioner
 from scripts.prepare_signed_backfill import parse_canonical_refresh_bundle
@@ -1565,8 +1565,8 @@ def test_protected_supervisor_stages_authenticated_v8_exact_dependent_transactio
 
     try:
         with (
-            patch(
-                "axiom_encode.cli._manifest_census",
+            patch_cli_and_lane(
+                "_manifest_census",
                 return_value={"unmanifested_paths": []},
             ),
             patch_cli_and_lane("guard_generated_change_issues", return_value=[]),

@@ -48,6 +48,7 @@ PACKAGE = ROOT / "src" / "axiom_encode"
 PROTECTED_SIGNING_MODULES = (
     "signing_cli.py",
     "signing_lane.py",
+    "signing_maintenance.py",
     "runtime_attestation.py",
     "engine_binding.py",
     "prepare_signed_backfill.py",
@@ -59,6 +60,16 @@ MOVED_COMMANDS = (
     "signed-import-inventory",
     "apply-reviewed-repair",
     "migrate-retired-source-metadata",
+    "normalize-proof-atom-kinds",
+    "migration-inventory",
+    "migration-cascade-proof-hashes",
+    "verifier-identity",
+    "refresh-applied-manifest",
+    "bind-source-verification",
+    "review-record",
+    "manifest-census",
+    "retire",
+    "migrate-rulespec-paths",
 )
 ALL_SIGNING_CLI_COMMANDS = (
     *MOVED_COMMANDS,

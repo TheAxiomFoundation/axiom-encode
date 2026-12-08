@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from axiom_encode import cli
+from axiom_encode import signing_lane
 from axiom_encode import validation_waiver_scope as scope
 from axiom_encode.harness.validator_pipeline import (
     _extract_import_items_from_content,
@@ -72,7 +72,10 @@ def _signed_change(root: Path, module: str) -> set[str]:
 
 
 def test_manifest_directory_is_the_one_the_signed_apply_writer_uses():
-    assert scope._APPLIED_MANIFEST_PARTS == cli.APPLIED_ENCODING_MANIFEST_DIR.parts
+    assert (
+        scope._APPLIED_MANIFEST_PARTS
+        == signing_lane.APPLIED_ENCODING_MANIFEST_DIR.parts
+    )
 
 
 @pytest.mark.parametrize(

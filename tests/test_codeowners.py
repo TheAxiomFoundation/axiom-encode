@@ -83,6 +83,7 @@ REQUIRED_ENTRIES = (
     "/src/axiom_encode/runtime_attestation.py",
     "/src/axiom_encode/signing_cli.py",
     "/src/axiom_encode/signing_lane.py",
+    "/src/axiom_encode/signing_maintenance.py",
     "/src/axiom_encode/reviewed_repair_patch.py",
     "/src/axiom_encode/engine_binding.py",
     "/src/axiom_encode/signing_broker.py",
@@ -304,7 +305,7 @@ def test_every_entry_names_an_existing_path(tmp_path):
 def test_the_required_entries_are_present_with_both_owners():
     rules, problems = parse(_text())
     assert problems == []
-    assert len(REQUIRED_ENTRIES) == len(set(REQUIRED_ENTRIES)) == 45
+    assert len(REQUIRED_ENTRIES) == len(set(REQUIRED_ENTRIES)) == 46
     assert required_entry_problems(rules) == []
     kept = [rule for rule in rules if rule[1] != REQUIRED_ENTRIES[0]]
     assert required_entry_problems(kept) != []

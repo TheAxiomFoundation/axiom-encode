@@ -444,7 +444,7 @@ class TestGuardInventoryCaseAliases:
                 ) as manifests,
                 patch_cli_and_lane(
                     "_load_verified_path_migration_receipt",
-                    wraps=cli._load_verified_path_migration_receipt,
+                    wraps=signing_lane._load_verified_path_migration_receipt,
                 ) as migrations,
                 patch.object(
                     signing_lane,

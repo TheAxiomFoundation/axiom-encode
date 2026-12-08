@@ -1632,14 +1632,12 @@ class TestTrustedGit:
     def test_installed_wrapper_supports_migration_git_queries(
         self, tmp_path, monkeypatch
     ):
-        from axiom_encode.cli import (
+        from axiom_encode.cli import _rulespec_migration_tracked_files
+        from axiom_encode.signing_lane import (
+            _legacy_destination_manifest_claimants_at_base,
             _legacy_replacement_reference_inventory_issues,
             _rulespec_migration_base_blob,
             _rulespec_migration_git,
-            _rulespec_migration_tracked_files,
-        )
-        from axiom_encode.signing_lane import (
-            _legacy_destination_manifest_claimants_at_base,
         )
 
         git = shutil.which("git")
@@ -1748,8 +1746,10 @@ class TestTrustedGit:
         # Under the supervisor, `git` is this wrapper. Every query the guard's
         # encoder identity and ancestry checks make must pass through it, and
         # the checks must still find grafts and replacement refs.
-        from axiom_encode.cli import _encoder_git_history_admission_issue
-        from axiom_encode.signing_lane import _guard_encoder_git_metadata_issue
+        from axiom_encode.signing_lane import (
+            _encoder_git_history_admission_issue,
+            _guard_encoder_git_metadata_issue,
+        )
 
         git = shutil.which("git")
         if git is None:

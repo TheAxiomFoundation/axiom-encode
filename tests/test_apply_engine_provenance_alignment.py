@@ -179,7 +179,7 @@ def test_refresh_overlay_mismatch_precedes_pipeline(engines, tmp_path):
                 local_corpus_release=object(),
             )
     pipeline.assert_not_called()
-    assert getattr(result, cli._APPLY_VALIDATION_SNAPSHOT_ATTR) is None
+    assert getattr(result, signing_lane._APPLY_VALIDATION_SNAPSHOT_ATTR) is None
 
 
 def test_native_attempt_mismatch_precedes_generation_and_signing(engines, tmp_path):

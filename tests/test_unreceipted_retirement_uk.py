@@ -6,8 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from axiom_encode import cli
+from axiom_encode import cli, signing_lane, signing_maintenance
 from tests import test_cli as fixtures
+from tests.signing_lane_patch import setattr_cli_and_lane
 from tests.test_unreceipted_retirement import (
     retirement_test_signer as retirement_test_signer,
 )
@@ -42,7 +43,7 @@ def test_unreceipted_uk_council_round_trip(tmp_path, council):
     fixtures._git(repo, "commit", "-m", "unreceipted UK council module")
     base = fixtures._git(repo, "rev-parse", "HEAD").stdout.strip()
 
-    cli.cmd_retire(
+    signing_maintenance.cmd_retire(
         SimpleNamespace(
             paths=[relative.as_posix()],
             policy_repo_path=repo,
@@ -53,7 +54,7 @@ def test_unreceipted_uk_council_round_trip(tmp_path, council):
     )
     manifest = repo / cli._applied_encoding_manifest_path(relative)
     payload = json.loads(manifest.read_text())
-    assert payload["tool"] == cli.APPLIED_ENCODING_UNRECEIPTED_RETIRE_TOOL
+    assert payload["tool"] == signing_lane.APPLIED_ENCODING_UNRECEIPTED_RETIRE_TOOL
     assert payload["applied_files"] == expected_entries
     assert not target.exists() and not target_test.exists()
     fixtures._git(repo, "add", "-A")
@@ -83,7 +84,7 @@ def test_unreceipted_uk_council_round_trip(tmp_path, council):
 @pytest.mark.parametrize("unreceipted", [False, True])
 def test_cli_retirement_requires_explicit_opt_in(tmp_path, monkeypatch, unreceipted):
     calls = []
-    monkeypatch.setattr(cli, "cmd_retire", calls.append)
+    setattr_cli_and_lane(monkeypatch, "cmd_retire", calls.append)
     arguments = [
         "axiom-encode",
         "retire",

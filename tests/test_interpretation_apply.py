@@ -9,10 +9,12 @@ import yaml
 from axiom_encode.cli import (
     _can_attempt_apply,
     _generated_rulespec_yaml_nonparser_issue,
-    _stamp_generated_source_attestation_for_apply,
 )
 from axiom_encode.harness.proof_validator import validate_rulespec_proofs
-from axiom_encode.signing_lane import _validate_generated_encoding_in_policy_overlay
+from axiom_encode.signing_lane import (
+    _stamp_generated_source_attestation_for_apply,
+    _validate_generated_encoding_in_policy_overlay,
+)
 from tests.signing_lane_patch import patch_cli_and_lane
 from tests.test_cli import (
     _complete_source_attestation,

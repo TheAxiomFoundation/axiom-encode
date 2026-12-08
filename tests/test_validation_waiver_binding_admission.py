@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from axiom_encode import cli, signing_lane
+from axiom_encode import cli, signing_lane, signing_maintenance
 from axiom_encode import validation_waivers as waivers_module
 from tests.generalist_review_fixtures import whole_review_coverage
 from tests.signing_lane_patch import patch_cli_and_lane
@@ -94,14 +94,14 @@ def _write_ledger(
 
 def _sign(fixture, payload: dict) -> None:
     _set_producer_identity(payload, dict(TEST_PINNED_ENCODER_IDENTITY))
-    cli._sign_applied_encoding_manifest(payload, fixture.broker)
+    signing_lane._sign_applied_encoding_manifest(payload, fixture.broker)
     fixture.manifest.write_text(json.dumps(payload) + "\n")
 
 
 def _per_file_payload(fixture, ledger_digest: str) -> dict:
     payload = copy.deepcopy(fixture.payload)
     payload.pop("signature", None)
-    del payload[cli.VALIDATION_WAIVER_SET_SHA256_FIELD]
+    del payload[signing_lane.VALIDATION_WAIVER_SET_SHA256_FIELD]
     policy = payload["validation_execution"]["policy_pre_apply"]
     policy["validation_waiver_set_sha256"] = ledger_digest
     ledger = waivers_module.load_validation_waivers_bytes(
@@ -109,7 +109,7 @@ def _per_file_payload(fixture, ledger_digest: str) -> dict:
         allow_expired=True,
         require_paths=False,
     )
-    payload[cli.VALIDATION_WAIVER_BINDINGS_FIELD] = (
+    payload[signing_lane.VALIDATION_WAIVER_BINDINGS_FIELD] = (
         waivers_module.build_file_waiver_bindings(ledger, {fixture.rule_relative})
     )
     if payload.get("backend") == "codex":
@@ -123,7 +123,7 @@ def _per_file_payload(fixture, ledger_digest: str) -> dict:
 def _set_digest_payload(fixture, ledger_digest: str) -> dict:
     payload = copy.deepcopy(fixture.payload)
     payload.pop("signature", None)
-    payload[cli.VALIDATION_WAIVER_SET_SHA256_FIELD] = ledger_digest
+    payload[signing_lane.VALIDATION_WAIVER_SET_SHA256_FIELD] = ledger_digest
     payload["validation_execution"]["policy_pre_apply"][
         "validation_waiver_set_sha256"
     ] = ledger_digest
@@ -131,7 +131,7 @@ def _set_digest_payload(fixture, ledger_digest: str) -> dict:
 
 
 def _admission_issues(fixture) -> list[str]:
-    expected = cli.verify_rulespec_validation_waiver_set(fixture.repo)
+    expected = signing_lane.verify_rulespec_validation_waiver_set(fixture.repo)
     _payload, _prefix, _digest, issues = (
         cli._load_verified_applied_encoding_manifest_payload(
             fixture.repo,
@@ -256,31 +256,31 @@ def test_old_format_set_digest_manifest_still_verifies(frozen_repo):
 
 
 def _malformed_both_fields(payload: dict, digest: str) -> None:
-    payload[cli.VALIDATION_WAIVER_SET_SHA256_FIELD] = digest
+    payload[signing_lane.VALIDATION_WAIVER_SET_SHA256_FIELD] = digest
 
 
 def _malformed_schema(payload: dict, _digest: str) -> None:
-    payload[cli.VALIDATION_WAIVER_BINDINGS_FIELD]["schema"] = "v0"
+    payload[signing_lane.VALIDATION_WAIVER_BINDINGS_FIELD]["schema"] = "v0"
 
 
 def _malformed_extra_file(payload: dict, _digest: str) -> None:
-    payload[cli.VALIDATION_WAIVER_BINDINGS_FIELD]["files"].append(
+    payload[signing_lane.VALIDATION_WAIVER_BINDINGS_FIELD]["files"].append(
         {"path": "zz/unrelated.yaml", "fingerprint": None, "record_sha256": None}
     )
 
 
 def _malformed_no_files(payload: dict, _digest: str) -> None:
-    payload[cli.VALIDATION_WAIVER_BINDINGS_FIELD]["files"] = []
+    payload[signing_lane.VALIDATION_WAIVER_BINDINGS_FIELD]["files"] = []
 
 
 def _malformed_bad_record(payload: dict, _digest: str) -> None:
-    payload[cli.VALIDATION_WAIVER_BINDINGS_FIELD]["files"][0]["record_sha256"] = (
-        "not-a-digest"
-    )
+    payload[signing_lane.VALIDATION_WAIVER_BINDINGS_FIELD]["files"][0][
+        "record_sha256"
+    ] = "not-a-digest"
 
 
 def _malformed_null_bindings(payload: dict, _digest: str) -> None:
-    payload[cli.VALIDATION_WAIVER_BINDINGS_FIELD] = None
+    payload[signing_lane.VALIDATION_WAIVER_BINDINGS_FIELD] = None
 
 
 @pytest.mark.parametrize(
@@ -337,14 +337,14 @@ def test_per_file_manifest_fails_when_validated_ledger_is_unavailable(frozen_rep
 
 def test_writer_binds_from_the_checkout_root_ledger_of_a_content_root(frozen_repo):
     digest = _write_ledger(frozen_repo, covered="a", other="b")
-    bindings = cli._build_applied_manifest_file_waiver_bindings(
+    bindings = signing_lane._build_applied_manifest_file_waiver_bindings(
         frozen_repo.repo / "us",
         covered_paths={frozen_repo.rule_relative},
         validated_waiver_set_sha256=digest,
     )
     assert bindings["files"] == [
         cli._validation_waivers.file_waiver_binding(
-            cli._validation_waiver_set_for_sha256(frozen_repo.repo, digest),
+            signing_lane._validation_waiver_set_for_sha256(frozen_repo.repo, digest),
             frozen_repo.rule_relative,
         )
     ]
@@ -357,7 +357,7 @@ def test_writer_refuses_to_sign_when_the_ledger_changed_after_validation(
 ):
     _write_ledger(frozen_repo, covered="a", other="b")
     with pytest.raises(RuntimeError, match="ledger changed after validation"):
-        cli._build_applied_manifest_file_waiver_bindings(
+        signing_lane._build_applied_manifest_file_waiver_bindings(
             frozen_repo.repo,
             covered_paths={frozen_repo.rule_relative},
             validated_waiver_set_sha256=validated,
@@ -367,7 +367,7 @@ def test_writer_refuses_to_sign_when_the_ledger_changed_after_validation(
 def test_validated_waiver_digest_of_each_manifest_shape():
     digest = "a" * 64
     per_file = {
-        cli.VALIDATION_WAIVER_BINDINGS_FIELD: {},
+        signing_lane.VALIDATION_WAIVER_BINDINGS_FIELD: {},
         "validation_execution": {
             "policy_pre_apply": {"validation_waiver_set_sha256": digest}
         },
@@ -375,11 +375,11 @@ def test_validated_waiver_digest_of_each_manifest_shape():
     assert signing_lane._manifest_validated_waiver_set_sha256(per_file) == digest
     assert (
         signing_lane._manifest_validated_waiver_set_sha256(
-            {cli.VALIDATION_WAIVER_SET_SHA256_FIELD: digest}
+            {signing_lane.VALIDATION_WAIVER_SET_SHA256_FIELD: digest}
         )
         == digest
     )
-    both = {**per_file, cli.VALIDATION_WAIVER_SET_SHA256_FIELD: digest}
+    both = {**per_file, signing_lane.VALIDATION_WAIVER_SET_SHA256_FIELD: digest}
     assert signing_lane._manifest_validated_waiver_set_sha256(both) is None
     malformed = copy.deepcopy(per_file)
     malformed["validation_execution"]["policy_pre_apply"][
@@ -473,7 +473,9 @@ def test_writer_shape_follows_the_protected_base(frozen_repo, text, per_file):
     _write_workflow_toolchain(frozen_repo, text)
     if text is not None:
         _commit(frozen_repo.repo, "protected workflow toolchain")
-    assert cli._target_uses_per_file_waiver_bindings(frozen_repo.repo) is per_file
+    assert (
+        signing_lane._target_uses_per_file_waiver_bindings(frozen_repo.repo) is per_file
+    )
 
 
 @pytest.mark.parametrize(
@@ -498,9 +500,12 @@ def test_review_record_is_written_only_for_an_unheld_main_verifier(
     _write_workflow_toolchain(frozen_repo, text)
     if text is not None:
         _commit(frozen_repo.repo, "protected workflow toolchain")
-    assert cli._target_admits_generalist_review_record(frozen_repo.repo) is admits
+    assert (
+        signing_maintenance._target_admits_generalist_review_record(frozen_repo.repo)
+        is admits
+    )
     # The hold never changes the waiver shape.
-    assert cli._target_uses_per_file_waiver_bindings(frozen_repo.repo) is (
+    assert signing_lane._target_uses_per_file_waiver_bindings(frozen_repo.repo) is (
         text is not None and 'encoder_verifier = "main"' in text
     )
 
@@ -527,7 +532,6 @@ def test_real_apply_staging_reads_the_record_gate_from_the_real_checkout(
     record exactly when the real checkout's protected base opted in (#2146).
     """
     from types import SimpleNamespace
-    from unittest.mock import patch
 
     from axiom_encode.generalist_review_record import (
         GENERALIST_REVIEW_FIELD,
@@ -551,7 +555,7 @@ def test_real_apply_staging_reads_the_record_gate_from_the_real_checkout(
         context_manifest_file=None,
         trace_file=None,
         generation_prompt_sha256=None,
-        tool=cli.APPLIED_ENCODING_MODEL_TOOL,
+        tool=signing_lane.APPLIED_ENCODING_MODEL_TOOL,
         citation="us/statute/26/1",
         runner="openai",
         backend="openai",
@@ -560,7 +564,7 @@ def test_real_apply_staging_reads_the_record_gate_from_the_real_checkout(
     )
     setattr(
         result,
-        cli._APPLY_VALIDATION_SNAPSHOT_ATTR,
+        signing_lane._APPLY_VALIDATION_SNAPSHOT_ATTR,
         {
             "manifest_validation_execution": {
                 "axiom_encode": dict(TEST_PINNED_ENCODER_IDENTITY)
@@ -586,15 +590,15 @@ def test_real_apply_staging_reads_the_record_gate_from_the_real_checkout(
         ),
     )
     seen_roots = []
-    real_gate = cli._target_protected_workflow_toolchain_table
+    real_gate = signing_lane._target_protected_workflow_toolchain_table
 
     def recording_gate(root):
         seen_roots.append(Path(root))
         return real_gate(root)
 
     with (
-        patch(
-            "axiom_encode.cli._resolver_owned_manifest_source_attestation",
+        patch_cli_and_lane(
+            "_resolver_owned_manifest_source_attestation",
             return_value={"rulespec_root": "rulespec-us/us"},
         ),
         patch_cli_and_lane(
@@ -606,16 +610,18 @@ def test_real_apply_staging_reads_the_record_gate_from_the_real_checkout(
             side_effect=recording_gate,
         ),
     ):
-        _manifest_relative, manifest_bytes = cli._stage_signed_apply_manifest(
-            result,
-            output_root=tmp_path / "out",
-            content_root=repo / "us",
-            corpus_path=tmp_path / "axiom-corpus",
-            relative_output=relative_output,
-            planned=planned,
-            run_id="staging-gate-test",
-            signing_broker=TEST_APPLY_SIGNING_BROKER,
-            axiom_encode_git={"commit": "a" * 40},
+        _manifest_relative, manifest_bytes = (
+            signing_maintenance._stage_signed_apply_manifest(
+                result,
+                output_root=tmp_path / "out",
+                content_root=repo / "us",
+                corpus_path=tmp_path / "axiom-corpus",
+                relative_output=relative_output,
+                planned=planned,
+                run_id="staging-gate-test",
+                signing_broker=TEST_APPLY_SIGNING_BROKER,
+                axiom_encode_git={"commit": "a" * 40},
+            )
         )
 
     payload = json.loads(manifest_bytes)
@@ -630,14 +636,14 @@ def test_real_apply_staging_reads_the_record_gate_from_the_real_checkout(
             item["sha256"] for item in payload["applied_files"]
         )
         assert (
-            cli._applied_encoding_manifest_signature_issue(
+            signing_lane._applied_encoding_manifest_signature_issue(
                 payload, TEST_APPLY_SIGNING_BROKER
             )
             is None
         )
         assert not [
             issue
-            for issue in cli._applied_manifest_exact_schema_issues(
+            for issue in signing_lane._applied_manifest_exact_schema_issues(
                 payload, manifest_label="manifest"
             )
             if "exact" in issue or "generalist_review" in issue
@@ -688,7 +694,10 @@ def test_review_record_gate_reads_mode_and_hold_from_one_protected_commit(
         "_target_protected_workflow_toolchain_table",
         side_effect=moving_base,
     ):
-        assert cli._target_admits_generalist_review_record(tmp_path) is admits
+        assert (
+            signing_maintenance._target_admits_generalist_review_record(tmp_path)
+            is admits
+        )
 
     # One read: the answer is the answer of the first commit alone.
     assert len(reads) == 1
@@ -696,7 +705,10 @@ def test_review_record_gate_reads_mode_and_hold_from_one_protected_commit(
         "_target_protected_workflow_toolchain_table",
         return_value=first,
     ):
-        assert cli._target_admits_generalist_review_record(tmp_path) is admits
+        assert (
+            signing_maintenance._target_admits_generalist_review_record(tmp_path)
+            is admits
+        )
 
 
 def test_review_record_gate_refuses_a_malformed_mode_before_it_reads_the_hold(
@@ -709,7 +721,7 @@ def test_review_record_gate_refuses_a_malformed_mode_before_it_reads_the_hold(
         ),
         pytest.raises(RuntimeError, match="Cannot sign RuleSpec"),
     ):
-        cli._target_admits_generalist_review_record(tmp_path)
+        signing_maintenance._target_admits_generalist_review_record(tmp_path)
 
 
 def test_review_record_gate_refuses_to_sign_on_a_malformed_protected_mode(
@@ -720,7 +732,7 @@ def test_review_record_gate_refuses_to_sign_on_a_malformed_protected_mode(
     )
     _commit(frozen_repo.repo, "malformed protected workflow toolchain")
     with pytest.raises(RuntimeError, match="Cannot sign RuleSpec"):
-        cli._target_admits_generalist_review_record(frozen_repo.repo)
+        signing_maintenance._target_admits_generalist_review_record(frozen_repo.repo)
 
 
 @pytest.mark.parametrize(
@@ -737,7 +749,7 @@ def test_writer_refuses_to_sign_on_a_malformed_protected_mode(frozen_repo, text)
     _write_workflow_toolchain(frozen_repo, text)
     _commit(frozen_repo.repo, "malformed protected workflow toolchain")
     with pytest.raises(RuntimeError, match="Cannot sign RuleSpec"):
-        cli._target_uses_per_file_waiver_bindings(frozen_repo.repo)
+        signing_lane._target_uses_per_file_waiver_bindings(frozen_repo.repo)
 
 
 def test_writer_shape_ignores_the_working_tree_and_a_pull_request_head(
@@ -751,17 +763,17 @@ def test_writer_shape_ignores_the_working_tree_and_a_pull_request_head(
         frozen_repo, '[workflow_toolchain]\nencoder_verifier = "main"\n'
     )
     # Uncommitted working-tree bytes do not opt in.
-    assert cli._target_uses_per_file_waiver_bindings(frozen_repo.repo) is False
+    assert signing_lane._target_uses_per_file_waiver_bindings(frozen_repo.repo) is False
     # Nor does a feature branch head.
     from tests.test_retired_apply_paths import _git
 
     _git(frozen_repo.repo, "checkout", "-q", "-b", "feature")
     _commit(frozen_repo.repo, "pull request opts in")
-    assert cli._target_uses_per_file_waiver_bindings(frozen_repo.repo) is False
+    assert signing_lane._target_uses_per_file_waiver_bindings(frozen_repo.repo) is False
     # origin/main, the protected base, takes precedence over a local main.
     head = _git(frozen_repo.repo, "rev-parse", "HEAD").strip()
     _git(frozen_repo.repo, "update-ref", "refs/remotes/origin/main", head)
-    assert cli._target_uses_per_file_waiver_bindings(frozen_repo.repo) is True
+    assert signing_lane._target_uses_per_file_waiver_bindings(frozen_repo.repo) is True
 
 
 def test_writer_shape_reads_the_protected_base_through_the_trusted_git_wrapper(
@@ -786,7 +798,7 @@ def test_writer_shape_reads_the_protected_base_through_the_trusted_git_wrapper(
     )
     _commit(frozen_repo.repo, "protected main mode")
     monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
-    assert cli._target_uses_per_file_waiver_bindings(frozen_repo.repo) is True
+    assert signing_lane._target_uses_per_file_waiver_bindings(frozen_repo.repo) is True
 
 
 def test_writer_refuses_when_the_protected_base_cannot_be_resolved(
@@ -801,7 +813,7 @@ def test_writer_refuses_when_the_protected_base_cannot_be_resolved(
 
     monkeypatch.setattr(cli.subprocess, "run", refusing_run)
     with pytest.raises(RuntimeError, match="cannot resolve the protected base"):
-        cli._target_uses_per_file_waiver_bindings(frozen_repo.repo)
+        signing_lane._target_uses_per_file_waiver_bindings(frozen_repo.repo)
 
 
 def test_writer_keeps_the_set_digest_shape_outside_a_git_checkout(
@@ -814,7 +826,7 @@ def test_writer_keeps_the_set_digest_shape_outside_a_git_checkout(
     plain = tmp_path / "plain" / "rulespec-us"
     shutil.copytree(frozen_repo.repo, plain, ignore=shutil.ignore_patterns(".git"))
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
-    assert cli._target_uses_per_file_waiver_bindings(plain) is False
+    assert signing_lane._target_uses_per_file_waiver_bindings(plain) is False
 
     real_run = cli.subprocess.run
 
@@ -827,4 +839,4 @@ def test_writer_keeps_the_set_digest_shape_outside_a_git_checkout(
 
     monkeypatch.setattr(cli.subprocess, "run", unsafe_run)
     with pytest.raises(RuntimeError, match="cannot resolve the protected base"):
-        cli._target_uses_per_file_waiver_bindings(frozen_repo.repo)
+        signing_lane._target_uses_per_file_waiver_bindings(frozen_repo.repo)

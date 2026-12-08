@@ -13,7 +13,7 @@ import json
 
 import pytest
 
-from axiom_encode import cli, signing_lane
+from axiom_encode import cli, signing_lane, signing_maintenance
 from tests.signing_lane_patch import setattr_cli_and_lane
 from tests.test_encoder_manifest_ancestry import (
     _expected,
@@ -160,7 +160,7 @@ def test_verifier_identity_rejects_other_running_code(identity_checkout, running
     checkout, pin, producer = identity_checkout
     running_as(producer)
     with pytest.raises(RuntimeError, match="running encoder commit"):
-        cli.verifier_identity_record(checkout, producer_floor=pin)
+        signing_maintenance.verifier_identity_record(checkout, producer_floor=pin)
 
 
 def test_verifier_identity_records_an_encoder_main_verifier(
@@ -168,10 +168,10 @@ def test_verifier_identity_records_an_encoder_main_verifier(
 ):
     checkout, pin, _producer = identity_checkout
     running_as(pin)
-    record = cli.verifier_identity_record(checkout, producer_floor=pin)
+    record = signing_maintenance.verifier_identity_record(checkout, producer_floor=pin)
     assert record == {
-        "schema": cli.VERIFIER_IDENTITY_SCHEMA,
-        "mode": cli.VERIFIER_MODE_ENCODER_MAIN,
+        "schema": signing_maintenance.VERIFIER_IDENTITY_SCHEMA,
+        "mode": signing_maintenance.VERIFIER_MODE_ENCODER_MAIN,
         "verifier": _identity(pin, cli.__version__),
         "producer_floor": pin,
     }
@@ -183,7 +183,7 @@ def test_verifier_identity_rejects_a_floor_newer_than_the_verifier(
     checkout, pin, producer = identity_checkout
     running_as(pin)
     with pytest.raises(RuntimeError, match="not an admitted verifier"):
-        cli.verifier_identity_record(checkout, producer_floor=producer)
+        signing_maintenance.verifier_identity_record(checkout, producer_floor=producer)
 
 
 def test_verifier_identity_cli_writes_the_record(
@@ -197,10 +197,10 @@ def test_verifier_identity_cli_writes_the_record(
         encoder_producer_floor=pin,
         output=output,
     )
-    assert cli.cmd_verifier_identity(args) == 0
+    assert signing_maintenance.cmd_verifier_identity(args) == 0
     assert json.loads(output.read_text())["verifier"]["commit"] == pin
     args.encoder_producer_floor = "not-a-commit"
-    assert cli.cmd_verifier_identity(args) == 1
+    assert signing_maintenance.cmd_verifier_identity(args) == 1
 
 
 def test_floored_admission_requires_the_running_code_to_be_the_verifier(
@@ -244,7 +244,7 @@ def test_a_floor_without_history_fails_closed(graph):
 
 def test_malformed_floor_flag_is_an_argument_error(capsys):
     parser = argparse.ArgumentParser()
-    cli._add_encoder_producer_floor_argument(parser)
+    signing_lane._add_encoder_producer_floor_argument(parser)
     with pytest.raises(SystemExit):
         parser.parse_args(["--encoder-producer-floor", "main"])
     assert "full lowercase commit" in capsys.readouterr().err

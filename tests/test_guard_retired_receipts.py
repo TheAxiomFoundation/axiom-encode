@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from axiom_encode import cli, signing_lane
+from axiom_encode import cli, signing_lane, signing_maintenance
 from scripts.provision_verification_supervisor import _install_trusted_git_wrapper
 from tests.signing_lane_patch import setattr_cli_and_lane
 from tests.test_cli import TEST_APPLY_SIGNING_BROKER, TEST_PINNED_ENCODER_IDENTITY
@@ -56,7 +56,7 @@ def _guard(fixture, monkeypatch, *, repo=None, **options):
 
 def _active_refresh(fixture):
     _set_producer_identity(fixture.payload, dict(TEST_PINNED_ENCODER_IDENTITY))
-    cli._sign_applied_encoding_manifest(fixture.payload, fixture.broker)
+    signing_lane._sign_applied_encoding_manifest(fixture.payload, fixture.broker)
     fixture.manifest.write_text(json.dumps(fixture.payload) + "\n")
     return _commit(fixture.repo, "active-root manifest-only refresh")
 
@@ -119,17 +119,19 @@ def test_deleted_retired_base_receipt_is_authenticated(frozen_repo, monkeypatch)
     """A deleted receipt supplies evidence only; it grants no head authority."""
 
     fixture = frozen_repo
-    relative = cli.APPLIED_ENCODING_LEGACY_REPLACEMENT_RECEIPT_DIR / "frozen.json"
+    relative = (
+        signing_lane.APPLIED_ENCODING_LEGACY_REPLACEMENT_RECEIPT_DIR / "frozen.json"
+    )
     receipt = fixture.repo / relative
     receipt.parent.mkdir(parents=True)
     # Deletion checks authenticate the immutable receipt envelope. A receipt
     # with no surviving owner has no replacement proof to replay at the head.
-    payload = dict.fromkeys(cli._LEGACY_REPLACEMENT_RECEIPT_FIELDS)
+    payload = dict.fromkeys(signing_lane._LEGACY_REPLACEMENT_RECEIPT_FIELDS)
     payload.update(
-        schema_version=cli.APPLIED_ENCODING_LEGACY_REPLACEMENT_RECEIPT_SCHEMA,
-        tool=cli.APPLIED_ENCODING_LEGACY_REPLACEMENT_TOOL,
+        schema_version=signing_lane.APPLIED_ENCODING_LEGACY_REPLACEMENT_RECEIPT_SCHEMA,
+        tool=signing_lane.APPLIED_ENCODING_LEGACY_REPLACEMENT_TOOL,
     )
-    cli._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
+    signing_lane._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
     receipt.write_text(json.dumps(payload) + "\n")
     receipt.chmod(0o644)
     cutoff = _commit(fixture.repo, "freeze historical auxiliary envelope")
@@ -202,7 +204,7 @@ def test_retrospective_migration_dependent_load_uses_ancestor_head(
             "_applied_encoding_manifest_verifier",
             lambda: TEST_APPLY_SIGNING_BROKER,
         )
-        cli.cmd_migrate_rulespec_paths(
+        signing_maintenance.cmd_migrate_rulespec_paths(
             SimpleNamespace(
                 policy_repo_path=repo, corpus_path=fixture.corpus, plan=plan
             )
@@ -216,7 +218,7 @@ def test_retrospective_migration_dependent_load_uses_ancestor_head(
     )
     monkeypatch.setattr(signing_lane, "get_signing_broker", lambda **_kwargs: broker)
     receipt = next(
-        (repo / cli.APPLIED_ENCODING_PATH_MIGRATION_RECEIPT_DIR).glob("*.json")
+        (repo / signing_lane.APPLIED_ENCODING_PATH_MIGRATION_RECEIPT_DIR).glob("*.json")
     )
     relative = receipt.relative_to(repo).as_posix()
     _git(repo, "checkout", "--detach", audited_head)
@@ -255,11 +257,11 @@ def test_retired_receipt_controls_still_refuse_untrusted_changes(
             untrusted = _RotatedBroker(
                 copy.deepcopy(fixture.broker.retired_apply_inventory)
             )
-            cli._sign_applied_encoding_manifest(fixture.payload, untrusted)
+            signing_lane._sign_applied_encoding_manifest(fixture.payload, untrusted)
             expected = ("unknown encoder apply manifest signing key",)
         else:
             fixture.payload["generated_at"] = "2026-10-14T01:00:00+00:00"
-            cli._sign_applied_encoding_manifest(
+            signing_lane._sign_applied_encoding_manifest(
                 fixture.payload, TEST_APPLY_SIGNING_BROKER
             )
             expected = (
@@ -285,7 +287,7 @@ def _reencode_before_cutoff(fixture, monkeypatch):
     ).hexdigest()
     payload["generated_at"] = "2026-08-01T00:00:00+00:00"
     _set_producer_identity(payload, FROZEN_PRODUCER_IDENTITY)
-    cli._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
+    signing_lane._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
     fixture.manifest.write_text(json.dumps(payload) + "\n")
     cutoff2 = _commit(fixture.repo, "retired-root re-encode before cutoff")
     broker = _RotatedBroker(_freeze_artifacts(fixture.repo, cutoff2, v1_commit))
@@ -334,7 +336,7 @@ def test_refresh_checked_from_before_a_pre_cutoff_reencode_is_refused(
     fixture = frozen_repo
     v1_commit, cutoff2, payload, broker = _reencode_before_cutoff(fixture, monkeypatch)
     _set_producer_identity(payload, dict(TEST_PINNED_ENCODER_IDENTITY))
-    cli._sign_applied_encoding_manifest(payload, broker)
+    signing_lane._sign_applied_encoding_manifest(payload, broker)
     fixture.manifest.write_text(json.dumps(payload) + "\n")
     _commit(fixture.repo, "active-root refresh")
     issues = _guard(fixture, monkeypatch, base_ref=v1_commit, all_files=all_files)

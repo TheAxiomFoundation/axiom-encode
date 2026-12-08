@@ -757,6 +757,6 @@ def test_shallow_encoder_history_cannot_admit_a_newer_producer(tmp_path, depth):
         timeout=HANG_TIMEOUT_SECONDS,
     )
 
-    assert cli._encoder_git_history_admission_issue(
+    assert signing_lane._encoder_git_history_admission_issue(
         shallow, pin=history.commits[1], producer=history.commits[main]
     ) == ("encoder history is shallow or unavailable; fetch complete main history")

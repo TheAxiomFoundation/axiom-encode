@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from axiom_encode import signing_lane
+from axiom_encode import signing_lane, signing_maintenance
 from axiom_encode.prepare_signed_backfill import (
     immutable_atomic_source_contract,
     repair_execution_metadata,
@@ -193,14 +193,24 @@ def test_final_gate_uses_original_seed_after_late_output_loss(retained, tmp_path
     setattr(result, cli._PRESERVED_REPAIR_COMPANION_ATTR, seed)
     target = tmp_path / "step-3.test.yaml"
     target.write_text(original)
-    assert cli._preserved_repair_companion_record(result, target)["assertions"] == 7
+    assert (
+        signing_maintenance._preserved_repair_companion_record(result, target)[
+            "assertions"
+        ]
+        == 7
+    )
     weakened = copy.deepcopy(retained)
     weakened[0]["output"] = {"net_income_signed": 82500}
     target.write_text(yaml.safe_dump(weakened))
     with pytest.raises(RuntimeError, match="Cannot apply repair"):
-        cli._preserved_repair_companion_record(result, target)
+        signing_maintenance._preserved_repair_companion_record(result, target)
     # No opt-in baseline: ordinary source-backed repairs keep their behavior.
-    assert cli._preserved_repair_companion_record(SimpleNamespace(), target) is None
+    assert (
+        signing_maintenance._preserved_repair_companion_record(
+            SimpleNamespace(), target
+        )
+        is None
+    )
 
 
 def test_mode_requires_authenticated_seed_and_full_source(retained):
@@ -294,7 +304,7 @@ def test_final_receipt_hashes_crlf_bytes_without_normalization(retained, tmp_pat
     raw = original.replace("\n", "\r\n").encode()
     target = tmp_path / "companion.test.yaml"
     target.write_bytes(raw)
-    record = cli._preserved_repair_companion_record(result, target)
+    record = signing_maintenance._preserved_repair_companion_record(result, target)
     assert record["final_tests_sha256"] == hashlib.sha256(raw).hexdigest()
     assert (
         record["original_tests_sha256"] == hashlib.sha256(original.encode()).hexdigest()
@@ -305,7 +315,6 @@ def test_final_receipt_hashes_crlf_bytes_without_normalization(retained, tmp_pat
     "mutation", [None, "record", "signature", "unsigned", "root", "duplicate"]
 )
 def test_packaging_checks_actual_signed_manifest_bytes(retained, monkeypatch, mutation):
-    from axiom_encode import cli
     from axiom_encode.repair_companion import verified_preservation_manifest
     from tests.eval_evidence_fixtures import (
         TEST_APPLY_PRIVATE_KEY_B64,
@@ -338,7 +347,7 @@ def test_packaging_checks_actual_signed_manifest_bytes(retained, monkeypatch, mu
         "tool": "axiom-encode encode --apply",
         "repair_companion_preservation": record,
     }
-    cli._sign_applied_encoding_manifest(payload, broker)
+    signing_lane._sign_applied_encoding_manifest(payload, broker)
     if mutation == "record":
         record["cases"] += 1
     elif mutation == "signature":

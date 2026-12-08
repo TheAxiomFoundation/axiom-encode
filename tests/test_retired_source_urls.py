@@ -185,7 +185,7 @@ def test_v2_signed_transaction_cascade_and_tampered_receipt_fail_closed(
             entry["sha256"] = hashlib.sha256(
                 (checkout.repo / entry["path"]).read_bytes()
             ).hexdigest()
-        cli._sign_applied_encoding_manifest(owner, BROKER)
+        signing_lane._sign_applied_encoding_manifest(owner, BROKER)
         owner_path = checkout.repo / cli._applied_encoding_manifest_path(Path(relative))
         owner_path.write_text(json.dumps(owner) + "\n")
         checkout.owners[relative] = owner_path.read_bytes()

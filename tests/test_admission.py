@@ -510,9 +510,11 @@ def test_admission_shared_helper_preserves_apply_snapshot(context, monkeypatch):
         supplemental_files=shared_supplemental,
     )
     assert json.dumps(
-        vars(signed_result)[cli._APPLY_VALIDATION_SNAPSHOT_ATTR], sort_keys=True
+        vars(signed_result)[signing_lane._APPLY_VALIDATION_SNAPSHOT_ATTR],
+        sort_keys=True,
     ) == json.dumps(
-        vars(shared_result)[cli._APPLY_VALIDATION_SNAPSHOT_ATTR], sort_keys=True
+        vars(shared_result)[signing_lane._APPLY_VALIDATION_SNAPSHOT_ATTR],
+        sort_keys=True,
     )
 
 

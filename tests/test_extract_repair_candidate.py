@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from axiom_encode import signing_maintenance
 from axiom_encode.prepare_signed_backfill import immutable_atomic_source_contract
 from scripts.extract_repair_candidate import (
     MAX_ARCHIVE_MEMBERS,
@@ -2295,7 +2296,7 @@ def test_historical_candidate_starts_preservation_with_authenticated_cli_seed(
     companion = Path(extracted["root"]) / extracted["path"].replace(
         ".yaml", ".test.yaml"
     )
-    record = cli._preserved_repair_companion_record(result, companion)
+    record = signing_maintenance._preserved_repair_companion_record(result, companion)
     assert record["assertions"] == 2
     assert (
         record["original_tests_sha256"]
@@ -2303,4 +2304,4 @@ def test_historical_candidate_starts_preservation_with_authenticated_cli_seed(
     )
     companion.write_bytes(_ORIGINAL_COMPANION.replace(b"{x: 0, y: 1}", b"{x: 0}"))
     with pytest.raises(RuntimeError, match="Cannot apply repair"):
-        cli._preserved_repair_companion_record(result, companion)
+        signing_maintenance._preserved_repair_companion_record(result, companion)

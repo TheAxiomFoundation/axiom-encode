@@ -105,7 +105,7 @@ class _Promotion:
             )
             return True, [], {}
 
-        real_sign = cli._sign_applied_encoding_manifest
+        real_sign = signing_lane._sign_applied_encoding_manifest
 
         def sign(payload, broker):
             self.order.append("sign")
@@ -126,7 +126,7 @@ class _Promotion:
             "axiom_encode.cli.load_rulespec_local_corpus_release": {
                 "return_value": object()
             },
-            "axiom_encode.cli._manifest_primary_source_verifications": {
+            "axiom_encode.signing_lane._manifest_primary_source_verifications": {
                 "return_value": ([], "rulespec-us/us")
             },
             "axiom_encode.cli.resolve_corpus_source_unit": {
@@ -135,7 +135,7 @@ class _Promotion:
             "axiom_encode.cli._run_generated_encoding_overlay_validation": {
                 "side_effect": validate
             },
-            "axiom_encode.cli._require_clean_axiom_encode_git_provenance": {
+            "axiom_encode.signing_lane._require_clean_axiom_encode_git_provenance": {
                 "return_value": {
                     "root": "/opt/axiom-verification",
                     "commit": "b" * 40,
@@ -145,10 +145,10 @@ class _Promotion:
                     "identity_source": "trusted-runtime-attestation",
                 }
             },
-            "axiom_encode.cli.verify_rulespec_validation_waiver_set": {
+            "axiom_encode.signing_lane.verify_rulespec_validation_waiver_set": {
                 "return_value": "c" * 64
             },
-            "axiom_encode.cli._target_uses_per_file_waiver_bindings": {
+            "axiom_encode.signing_lane._target_uses_per_file_waiver_bindings": {
                 "return_value": False
             },
             "axiom_encode.cli._current_guard_encoder_execution_identity": {
@@ -157,7 +157,9 @@ class _Promotion:
             "axiom_encode.cli._load_verified_applied_encoding_manifest_payload": {
                 "return_value": ({}, "", "d" * 64, [])
             },
-            "axiom_encode.cli._sign_applied_encoding_manifest": {"side_effect": sign},
+            "axiom_encode.signing_lane._sign_applied_encoding_manifest": {
+                "side_effect": sign
+            },
             "axiom_encode.harness.validator_pipeline.run_claude_code": {
                 "side_effect": reviewer
             },

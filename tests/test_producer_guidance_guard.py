@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from axiom_encode import cli, signing_lane
+from axiom_encode import signing_lane
 from axiom_encode.producer_review_guidance import ProducerGuidanceVerificationRequest
 from tests.signing_lane_patch import setattr_cli_and_lane
 
@@ -105,7 +105,7 @@ def test_sink_receives_only_successful_loader_payload_and_digest(
     )
     monkeypatch.setattr(signing_lane, "verify_guidance_for_verified_manifest", verify)
     release = object()
-    _, issues = cli._load_applied_encoding_manifest_entries(
+    _, issues = signing_lane._load_applied_encoding_manifest_entries(
         tmp_path,
         ["ca/.axiom/encoding-manifests/example.json"],
         expected_waiver_set_sha256="c" * 64,
