@@ -1,3 +1,30 @@
+## 0.2.2424
+
+- Refuse rollback replay and a stale old-layout owner in guard-generated (#2413)
+- Let the guard accept a verified carried source attestation on a corpus pin move (switch off by default; stacked on #2348) (#2452)
+- Activate the program engine for lanes that declare its pin (three conditions from #2423) (#2450)
+- Read a manual or form unit's deferral at the module target, without coverage credit (fail closed) (#2465)
+- Add a dry-run check that a signed source attestation carries to a newer corpus release (C1, step 1) (#2348)
+
+## 0.2.2423
+
+- Reviewed replacement lane: receipt, guard, writer and whole-tree validation (supersedes #2408) (#2424)
+
+## 0.2.2422
+
+- EncodeBench: paired A/B from unsigned local encode records (#2454)
+
+## 0.2.2421
+
+- Drop the digest line from the committed check registry (#2460)
+- Protect entrypoint.py and extract signing CLI and runtime attestation from cli.py (#2442)
+
+## 0.2.2420
+
+- Stop inserting unstated zero floors; convention floor demands report only (#2412)
+- Let a replacement encode run as a local trial that writes nothing to the checkout (#2444)
+- Slice eCFR paragraphs by a whole-section outline; refuse instead of a wrong span (#2418)
+
 ## 0.2.2419
 
 - EncodeBench encoder-version track: staged fact table, sliced reports, paired A/B fold, US v0 suite (#2447)

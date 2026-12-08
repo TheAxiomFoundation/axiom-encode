@@ -13437,18 +13437,10 @@ def _complete_source_deferral_anchor(corpus_citation_path: str | None) -> str:
         return "<module path>"
     if not anchors:
         return "<module path>"
-    anchor = anchors[-1]
-    if not _is_manual_or_form_unit(corpus_citation_path):
-        return anchor
-    # A manual or form unit's corpus-shaped anchor (`us-az:manuals/...`) is no
+    # For a manual or form unit the last anchor is the module's own target
+    # (`us-az:policies/...`): the corpus-shaped `us-az:manuals/...` is no
     # RuleSpec module root, and the target check refuses any output under it.
-    # Name the module's own target (`us-az:policies/...`) instead.
-    try:
-        relative = _source_identifier_to_relative_rulespec_path(corpus_citation_path)
-    except ValueError:
-        return anchor
-    jurisdiction = corpus_citation_path.strip("/").split("/", 1)[0]
-    return f"{jurisdiction}:{relative.with_suffix('').as_posix()}"
+    return anchors[-1]
 
 
 def _is_manual_or_form_unit(corpus_citation_path: str | None) -> bool:

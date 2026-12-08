@@ -40,7 +40,7 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, is_dataclass
 from dataclasses import replace as dataclass_replace
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, localcontext
 from pathlib import Path
 from typing import Any, Callable, NamedTuple, NoReturn, Protocol
@@ -117,6 +117,8 @@ from axiom_encode.yaml_serialization import (
 )
 
 from . import applied_manifest_v6 as _manifest_v6
+from . import corpus_attestation_carry as _attestation_carry
+from . import reviewed_replacement_receipt as _replacement_receipt
 from . import validation_waiver_partition as _waiver_partition
 from . import validation_waivers as _validation_waivers
 from . import version_provenance as _version_provenance
@@ -190,11 +192,8 @@ from .encode_timing import (
     timed_phase,
 )
 from .engine_binding import (
-    ENGINE_PIN_FIELD,
     EngineBindingError,
     EnginePin,
-    engine_binding_receipt_path,
-    load_declared_engine_pin,
     require_engine_ref_sha,
     resolve_pinned_engine_binary,
 )
@@ -512,6 +511,15 @@ from .oracles.policyengine.pending import (
     sync_repo_pending,
 )
 from .oracles.policyengine.snap_readiness import build_snap_readiness_report
+from .owner_checks import (
+    OLD_LAYOUT_OWNER_CHECK as _OLD_LAYOUT_OWNER_CHECK,
+)
+from .owner_checks import (
+    OWNER_ROLLBACK_CHECK as _OWNER_ROLLBACK_CHECK,
+)
+from .owner_checks import (
+    SINGLE_SIGNED_OWNER_CHECK as _SINGLE_SIGNED_OWNER_CHECK,
+)
 from .producer_review_guidance import (
     GUIDANCE_MANIFEST_BINDING_CHECK,
     GUIDANCE_PRIMARY_MANIFEST_CHECK,
@@ -591,12 +599,49 @@ from .rulespec_path_migration import (
     rewrite_exact_references,
     rulespec_identity,
 )
+from .runtime_attestation import (
+    _RUNTIME_ATTESTATION_FILENAME as _RUNTIME_ATTESTATION_FILENAME,
+)
+from .runtime_attestation import (
+    _RUNTIME_ATTESTATION_SCHEMA as _RUNTIME_ATTESTATION_SCHEMA,
+)
+from .runtime_attestation import (
+    _TRUSTED_RUNTIME_ENV,
+    APPLIED_ENCODING_OFFICIAL_REPOSITORY,
+)
+from .runtime_attestation import (
+    load_trusted_runtime_attestation as _load_trusted_runtime_attestation_impl,
+)
+from .runtime_attestation import (
+    load_trusted_runtime_attestation_document as _load_trusted_runtime_attestation_document_impl,
+)
+from .runtime_attestation import (
+    runtime_attestation_path as _runtime_attestation_path_impl,
+)
 from .signing_broker import (
     _SIGNATURE_DOMAIN_PREFIX,
     SigningBroker,
     SigningBrokerError,
     get_signing_broker,
     reject_direct_private_signing_environment,
+)
+from .signing_cli import (
+    cmd_admission_registry,
+    register_admission_registry_parser,
+    register_engine_bind_parser,
+    register_stage_signed_backfill_parser,
+)
+from .signing_cli import (
+    cmd_engine_bind as _cmd_engine_bind_impl,
+)
+from .signing_cli import (
+    cmd_stage_signed_backfill as _cmd_stage_signed_backfill_impl,
+)
+from .signing_cli import (
+    resolve_canonical_rulespec_checkout as _resolve_canonical_rulespec_checkout,
+)
+from .signing_cli import (
+    resolve_explicit_existing_directory as _resolve_explicit_existing_directory,
 )
 from .toolchain import (
     VALIDATION_WAIVER_SET_PATH,
@@ -654,16 +699,9 @@ _UNRECEIPTED_RETIREMENT_RECEIPT_DIRS = (
     *_GUARD_PROVENANCE_RECEIPT_DIRS,
     Path(RETIRED_SOURCE_METADATA_RECEIPT_DIR),
 )
-APPLIED_ENCODING_OFFICIAL_REPOSITORY = "github.com/TheAxiomFoundation/axiom-encode"
-# Trusted-runtime attestation (encode#1147): the git-free, root-provisioned
-# cross-repo apply-identity source that EXTENDS main's checkout binding. When the
-# signing supervisor sets AXIOM_ENCODE_TRUSTED_RUNTIME=1, _apply_encoder_execution_identity
-# sources the encoder identity from the root-written runtime-attestation.json and
-# byte-binds the running package to its recorded tree hash. See
-# _attestation_encoder_execution_identity.
-_TRUSTED_RUNTIME_ENV = "AXIOM_ENCODE_TRUSTED_RUNTIME"
-_RUNTIME_ATTESTATION_FILENAME = "runtime-attestation.json"
-_RUNTIME_ATTESTATION_SCHEMA = "axiom-encode/trusted-runtime-attestation/v1"
+# Trusted-runtime attestation (encode#1147): constants and loader live in
+# ``axiom_encode.runtime_attestation`` and are re-exported here for callers
+# and monkeypatch-based tests.
 # The provenance mode recorded on every applied manifest identity (contract c).
 APPLY_IDENTITY_SOURCE_GITHUB_SHA = "github-sha"
 APPLY_IDENTITY_SOURCE_GIT = "git"
@@ -1173,24 +1211,6 @@ _PATH_MIGRATION_LIVE_FILE_FIELDS = frozenset({"path", "sha256"})
 _PATH_MIGRATION_DELETED_FILE_FIELDS = frozenset({"path", "deleted"})
 
 
-def _resolve_explicit_existing_directory(raw_path: Path, *, label: str) -> Path:
-    """Return one caller-supplied directory without following symlink authority."""
-
-    raw = Path(os.path.abspath(Path(raw_path).expanduser()))
-    cursor = Path(raw.anchor)
-    for part in raw.parts[1:]:
-        cursor /= part
-        if cursor.is_symlink():
-            raise ValueError(f"{label} path contains a symlink: {raw}")
-    try:
-        resolved = raw.resolve(strict=True)
-    except OSError as exc:
-        raise ValueError(f"{label} path does not exist: {raw}") from exc
-    if not resolved.is_dir():
-        raise ValueError(f"{label} path is not a directory: {raw}")
-    return resolved
-
-
 def _resolve_optional_axiom_compose_path(raw_path: object) -> Path | None:
     """Resolve an explicitly supplied composer executable, when present."""
 
@@ -1232,22 +1252,6 @@ def _load_policyengine_runtime_for_rulespec_roots(
         runtime.assert_matches_rulespec_root(root)
     runtime.assert_unchanged()
     return runtime
-
-
-def _resolve_canonical_rulespec_checkout(
-    raw_path: Path,
-    *,
-    label: str = "RuleSpec checkout",
-) -> Path:
-    """Resolve one explicitly authorized canonical country checkout."""
-
-    checkout = _resolve_explicit_existing_directory(raw_path, label=label)
-    if not is_composition_policy_repo_root(checkout):
-        raise ValueError(
-            f"{label} must be the exact canonical rulespec-<country> checkout; "
-            f"got {checkout}"
-        )
-    return checkout
 
 
 def _resolve_explicit_policy_repo_for_corpus_source(
@@ -3028,28 +3032,7 @@ def main():
     )
     merge_guard_parser.add_argument("--pr", required=True, type=int)
 
-    admission_registry_parser = subparsers.add_parser(
-        "admission-registry",
-        help=(
-            "Export or check the reviewed admissions registry of a RuleSpec "
-            "repository (.axiom/admissions)"
-        ),
-    )
-    admission_registry_sub = admission_registry_parser.add_subparsers(
-        dest="admission_registry_command", required=True
-    )
-    registry_export_parser = admission_registry_sub.add_parser(
-        "export",
-        help="Export the registry of one exact protected commit from Git objects",
-    )
-    registry_export_parser.add_argument("--repo", type=Path, required=True)
-    registry_export_parser.add_argument("--commit", required=True)
-    registry_export_parser.add_argument("--output", type=Path, required=True)
-    registry_check_parser = admission_registry_sub.add_parser(
-        "check",
-        help="Check a RuleSpec checkout's working-tree registry (for its own PR CI)",
-    )
-    registry_check_parser.add_argument("--repo", type=Path, required=True)
+    register_admission_registry_parser(subparsers)
 
     verifier_identity_parser = subparsers.add_parser(
         "verifier-identity",
@@ -3128,20 +3111,7 @@ def main():
         ),
     )
 
-    stage_signed_backfill_parser = subparsers.add_parser(
-        "stage-signed-backfill",
-        help=(
-            "Reverify and stage exactly the signed RuleSpec publication set "
-            "under a protected signing broker"
-        ),
-    )
-    stage_signed_backfill_parser.add_argument(
-        "--repo",
-        type=Path,
-        required=True,
-        help="Exact canonical rulespec-<country> checkout to stage",
-    )
-    _add_required_corpus_path_argument(stage_signed_backfill_parser)
+    register_stage_signed_backfill_parser(subparsers)
 
     refresh_applied_manifest_parser = subparsers.add_parser(
         "refresh-applied-manifest",
@@ -3247,6 +3217,18 @@ def main():
         type=Path,
         help="Explicit axiom-compose executable for composition modules",
     )
+    if _replacement_receipt.enabled():
+        # Exposed only with both replacement switches on: switched off, the
+        # parser, its help and its errors are those of main, and the admission
+        # module is not imported.
+        from . import reviewed_replacement_admission as _replacement_admission
+
+        if _replacement_admission.REVIEWED_REPLACEMENT_ENABLED is True:
+            promote_reviewed_candidate_parser.add_argument(
+                "--replace",
+                action="store_true",
+                help=("Reviewed same-path replacement of a module already on main"),
+            )
     promote_reviewed_candidate_parser.add_argument(
         "--require-review",
         action="store_true",
@@ -3846,41 +3828,7 @@ def main():
     _add_rulespec_dependency_root_argument(compile_parser)
 
     # engine-bind command
-    engine_bind_parser = subparsers.add_parser(
-        "engine-bind",
-        help=(
-            "Verify (and build on demand) an axiom-rules-engine binary "
-            "against a declared engine pin, writing a binding receipt"
-        ),
-    )
-    engine_bind_parser.add_argument(
-        "--axiom-rules-engine-path",
-        dest="axiom_rules_path",
-        metavar="AXIOM_RULES_ENGINE_PATH",
-        type=Path,
-        required=True,
-        help="Exact axiom-rules-engine checkout (no sibling discovery)",
-    )
-    engine_bind_pin_source = engine_bind_parser.add_mutually_exclusive_group(
-        required=True
-    )
-    engine_bind_pin_source.add_argument(
-        "--policy-repo",
-        type=Path,
-        help=(
-            "Policy repo whose .axiom/toolchain.toml declares the "
-            f"{ENGINE_PIN_FIELD} engine pin"
-        ),
-    )
-    engine_bind_pin_source.add_argument(
-        "--pin",
-        help="Full 40-hex axiom-rules-engine commit SHA to bind against",
-    )
-    engine_bind_parser.add_argument(
-        "--no-build",
-        action="store_true",
-        help="Fail instead of building when no receipted binary matches the pin",
-    )
+    register_engine_bind_parser(subparsers)
 
     # encode command - run the current RuleSpec generation path
     encode_parser = subparsers.add_parser(
@@ -8305,46 +8253,12 @@ def cmd_compile(args):
 
 def cmd_engine_bind(args):
     """Bind an engine binary to a declared pin and write its binding receipt."""
-    try:
-        engine_root = _resolve_explicit_existing_directory(
-            args.axiom_rules_path,
-            label="Axiom rules engine",
-        )
-        if args.pin is not None:
-            pin = EnginePin(
-                sha=require_engine_ref_sha(args.pin, description="--pin"),
-                source=Path("<cli>"),
-            )
-        else:
-            policy_repo = _resolve_explicit_existing_directory(
-                args.policy_repo,
-                label="RuleSpec checkout",
-            )
-            pin = load_declared_engine_pin(policy_repo)
-            if pin is None:
-                raise EngineBindingError(
-                    f"No [toolchain].{ENGINE_PIN_FIELD} engine pin is declared "
-                    f"at or above: {policy_repo}"
-                )
-        binary = resolve_pinned_engine_binary(
-            engine_root,
-            pin,
-            allow_build=not args.no_build,
-        )
-    except (ValueError, OSError) as e:
-        print(f"Engine binding failed: {e}", file=sys.stderr)
-        sys.exit(1)
-    print(
-        json.dumps(
-            {
-                "binary": str(binary),
-                "engine_commit": pin.sha,
-                "receipt": str(engine_binding_receipt_path(binary)),
-            },
-            indent=2,
-        )
+
+    return _cmd_engine_bind_impl(
+        args,
+        resolve_directory=_resolve_explicit_existing_directory,
+        resolve_binary=resolve_pinned_engine_binary,
     )
-    sys.exit(0)
 
 
 def cmd_log(args):
@@ -9878,9 +9792,12 @@ def cmd_guard_generated(args):
                 context_root, label="guidance context root"
             ),
         )
+    attestation_carry_report: dict[str, object] = {}
     issues = guard_generated_change_issues(
         repo_path,
         corpus_path=Path(args.corpus_path),
+        attestation_carry_report=attestation_carry_report,
+        allow_attestation_carry=True,
         base_ref=args.base_ref,
         head_ref=args.head_ref,
         roots=roots,
@@ -9928,6 +9845,10 @@ def cmd_guard_generated(args):
         payload["producer_review_guidance"] = guidance_records[0]
     if candidate_status is not None and args.json:
         payload["candidate_status"] = candidate_status
+    if attestation_carry_report:
+        payload["attestation_carry"] = attestation_carry_report
+    if attestation_carry_report and not args.json:
+        print(_attestation_carry.guard_carry_report_text(attestation_carry_report))
     if args.json:
         print(json.dumps(payload, indent=2))
     elif issues:
@@ -10560,13 +10481,11 @@ def guard_candidate_status_report(
 
 def cmd_stage_signed_backfill(args):
     """Stage only the live paths authorized by signed apply evidence."""
-    from .prepare_signed_backfill import stage_authorized_changes
 
-    repo_path = _resolve_canonical_rulespec_checkout(
-        args.repo,
-        label="RuleSpec checkout",
+    return _cmd_stage_signed_backfill_impl(
+        args,
+        resolver=_resolve_canonical_rulespec_checkout,
     )
-    stage_authorized_changes(repo_path, corpus_root=Path(args.corpus_path))
 
 
 def _historical_manifest_refresh_inputs(
@@ -11363,6 +11282,11 @@ def cmd_promote_reviewed_candidate(args):
     made before the first manifest is written.
     """
 
+    if getattr(args, "replace", False) is True:
+        # The reviewed replacement mode (switched off); the branch below is
+        # the new-module promotion, unchanged.
+        return _cmd_promote_reviewed_replacement(args)
+
     from .prepare_signed_backfill import (
         UNBOUND_PROMOTION_REVIEWED_RULESPEC_REFS,
         ReviewedRulespecRecord,
@@ -11418,8 +11342,7 @@ def cmd_promote_reviewed_candidate(args):
     )
     live_admission = None
     if os.environ.get(_TRUSTED_RUNTIME_ENV) == "1":
-        runtime = _load_trusted_runtime_attestation()
-        attestation = json.loads(Path(runtime["path"]).read_text())
+        runtime, attestation = _load_trusted_runtime_attestation_document()
         live_admission = attestation.get("reviewed_pr_admission")
         # The run's commit: the attested encoder commit, or the run head whose
         # newest versioned commit the provisioner proved it to be.
@@ -11854,6 +11777,762 @@ def cmd_promote_reviewed_candidate(args):
         print(f"promoted reviewed candidate {expected_manifest}")
 
 
+REVIEWED_REPLACEMENT_SWITCHED_OFF = "reviewed replacement promotion is switched off"
+
+
+_REPLACEMENT_BASE_MAX_FILE_BYTES = 10 * 1024 * 1024
+_REPLACEMENT_BASE_MAX_TOTAL_BYTES = 1024 * 1024 * 1024
+_REPLACEMENT_BASE_TOP_FILES = re.compile(r"[A-Za-z0-9._-]+\.(?:yaml|toml)")
+
+
+def _materialize_reviewed_replacement_base(
+    repo_path: Path, commit: str, destination: Path, *, full_tree: bool = False
+) -> None:
+    """Write the RuleSpec part of ``commit``'s tree as exact raw blobs.
+
+    With ``full_tree`` every entry of the tree is selected: whole-tree
+    validation composes programs with the tree as the composer's corpus root,
+    and the composer reads every YAML file under it.
+
+    Not ``git archive``: archive honours ``.gitattributes`` (``export-ignore``
+    can hide an importer, ``export-subst`` can rewrite a file), and the
+    trusted Git wrapper does not admit it. ``ls-tree -r -l`` lists the exact
+    tree and ``cat-file --batch`` returns raw bytes with no attribute
+    processing, as the provisioner exports the encoder. Selected: every
+    jurisdiction directory, ``programs/``, ``.axiom/`` and top-level
+    ``*.yaml``/``*.toml`` registries. A selected symlink, gitlink, non-blob,
+    unsafe path or over-bound file refuses; nothing else is written.
+    """
+
+    listing = subprocess.check_output(
+        [
+            "git",
+            "-C",
+            str(repo_path),
+            "ls-tree",
+            "-r",
+            "-l",
+            "-z",
+            "--full-tree",
+            commit,
+        ]
+    )
+    selected: list[tuple[str, str, int]] = []
+    total = 0
+    for record in listing.split(b"\0"):
+        if not record:
+            continue
+        meta, separator, raw_path = record.partition(b"\t")
+        fields = meta.split()
+        path = os.fsdecode(raw_path)
+        if separator != b"\t" or len(fields) != 4:
+            raise ValueError(f"malformed base tree entry: {record!r}")
+        parts = path.split("/")
+        top = parts[0]
+        if not full_tree and not (
+            _replacement_receipt.is_jurisdiction(top)
+            or top in {"programs", ".axiom"}
+            or (len(parts) == 1 and _REPLACEMENT_BASE_TOP_FILES.fullmatch(top))
+        ):
+            continue
+        mode, kind, oid, size = (field.decode("ascii") for field in fields)
+        if mode in {"120000", "160000"} or kind != "blob":
+            raise ValueError(f"base tree entry {path} is not a regular file")
+        if (
+            mode not in {"100644", "100755"}
+            or re.fullmatch(r"[0-9a-f]{40}", oid) is None
+            # Raw UTF-8 names (main has one with an en dash) are fine;
+            # control characters and undecodable bytes are not.
+            or any(ord(char) < 0x20 or ord(char) == 0x7F for char in path)
+            or any(0xDC80 <= ord(char) <= 0xDCFF for char in path)
+            or any(part in {"", ".", ".."} for part in parts)
+        ):
+            raise ValueError(f"base tree entry {path} is unsafe")
+        if not size.isdigit() or int(size) > _REPLACEMENT_BASE_MAX_FILE_BYTES:
+            raise ValueError(f"base tree entry {path} exceeds its byte bound")
+        total += int(size)
+        if total > _REPLACEMENT_BASE_MAX_TOTAL_BYTES:
+            raise ValueError("base tree exceeds its byte bound")
+        selected.append((path, oid, int(size)))
+    output = subprocess.run(
+        ["git", "-C", str(repo_path), "cat-file", "--batch"],
+        input=b"".join(oid.encode() + b"\n" for _path, oid, _size in selected),
+        capture_output=True,
+        check=True,
+    ).stdout
+    destination.mkdir()
+    root = destination.resolve()
+    cursor = 0
+    for path, oid, size in selected:
+        header_end = output.index(b"\n", cursor)
+        if output[cursor:header_end] != f"{oid} blob {size}".encode():
+            raise ValueError(f"base blob {path} is not the listed object")
+        start = header_end + 1
+        raw = output[start : start + size]
+        if len(raw) != size or output[start + size : start + size + 1] != b"\n":
+            raise ValueError(f"base blob {path} is truncated")
+        cursor = start + size + 1
+        target = root / path
+        if root not in target.resolve().parents:
+            raise ValueError(f"base tree entry {path} escapes the tree")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(raw)
+    if cursor != len(output):
+        raise ValueError("base blob stream has trailing data")
+
+
+# The bytes whole-tree validation holds at the canonical owner path in place
+# of the signed manifest, which only exists after signing.
+_REVIEWED_REPLACEMENT_INSTALL_PLACEHOLDER = (
+    b'{"placeholder": "the signed owner manifest is written at installation"}\n'
+)
+
+
+def _reviewed_replacement_universe_tools(
+    *,
+    repo_path: Path,
+    jurisdiction: str,
+    axiom_rules_path: Path,
+    axiom_compose_path: Path | None,
+):
+    """The three tools of whole-tree validation, with their identities.
+
+    The validation engine is the bound engine of the checkout; the program
+    engine is the one the trusted runtime attestation records at the RuleSpec
+    pin ``axiom_artifact_rules_engine_ref``; the composer is the explicit
+    ``--axiom-compose-path`` launcher, attested at ``axiom_compose_ref``.
+    Any of them missing refuses.
+    """
+    from . import program_engine as _program_engine
+    from . import reviewed_replacement_universe as _universe
+
+    if axiom_compose_path is None:
+        raise ValueError("whole-tree validation requires --axiom-compose-path")
+    import tomllib
+
+    pipeline = ValidatorPipeline(
+        policy_repo_path=repo_path / jurisdiction,
+        axiom_rules_path=axiom_rules_path,
+        local_corpus_release=None,
+        enable_oracles=False,
+    )
+    validation_engine = Path(pipeline._axiom_rules_binary())
+    program_commit = _program_engine.declared_program_engine_ref(repo_path)
+    program_engine = _program_engine.trusted_program_rules_engine(program_commit)
+    toolchain = tomllib.loads(
+        (repo_path / ".axiom" / "workflow-toolchain.toml").read_text(encoding="utf-8")
+    ).get("workflow_toolchain", {})
+    compose_commit = toolchain.get("axiom_compose_ref")
+    if not isinstance(compose_commit, str):
+        raise ValueError("the RuleSpec workflow toolchain pins no axiom_compose_ref")
+    return _universe.Tools(
+        validation_engine=validation_engine,
+        program_engine=program_engine,
+        composer=axiom_compose_path,
+        identities={
+            "validation_engine": _universe.validation_engine_identity(
+                validation_engine
+            ),
+            "program_engine": _universe.program_engine_identity(
+                program_engine, program_commit
+            ),
+            "composer": _universe.composer_identity(axiom_compose_path, compose_commit),
+        },
+        validation_engine_checkout=axiom_rules_path,
+    )
+
+
+def _trusted_reviewed_replacement_admission() -> dict:
+    """The run-scoped reviewed replacement admission, or refuse.
+
+    Only the trusted runtime attestation carries it (key
+    ``reviewed_replacement_admission``): the selector with the run id, the
+    admission record of ``reviewed_replacement_admission``, the generator
+    evidence, and the behaviour-change record (or ``None``). No argument,
+    file or environment variable of the caller can supply it.
+    """
+
+    if os.environ.get(_TRUSTED_RUNTIME_ENV) != "1":
+        raise ValueError("reviewed replacement requires a run-scoped trusted admission")
+    # One bounded read gives the runtime and its attestation document.
+    runtime, attestation = _load_trusted_runtime_attestation_document()
+    live = attestation.get("reviewed_replacement_admission")
+    if not isinstance(live, dict) or set(live) != {
+        "workflow_commit",
+        "selector",
+        "record",
+        "generator",
+        "behavior_change_record",
+    }:
+        raise ValueError("trusted runtime holds no reviewed replacement admission")
+    if live["workflow_commit"] != attestation.get("workflow_commit", runtime["commit"]):
+        raise ValueError(
+            "reviewed replacement admission is for another workflow commit"
+        )
+    return live
+
+
+def _cmd_promote_reviewed_replacement(args) -> None:
+    """Validate, sign and install one reviewed same-path replacement.
+
+    INACTIVE: refuses unless ``reviewed_replacement_receipt`` and
+    ``reviewed_replacement_admission`` are both switched on. The bytes of the
+    predecessor on protected main are the authority; every owner manifest of
+    the path at the base (zero or more, any class) is evidence that the
+    signed ``reviewed_replacement`` receipt supersedes. Flow: the trusted
+    admission is re-verified live; the predecessor and candidate bytes and
+    the owner census are read from Git; ``replacement_check`` is a hard
+    preflight; overlay validation covers the candidate and its importers,
+    compared with the base tree; the manifest is signed after a second live
+    re-verification and installed in one journaled transaction that replaces
+    the canonical owner (expected old digest or absent) and deletes every
+    other superseded owner (expected old digests), with rollback when the
+    post-install check fails.
+    """
+
+    from . import reviewed_replacement_admission as replacement_admission
+    from .prepare_signed_backfill import citation_rulespec_path
+    from .replacement_check import ReplacementCheckError, check_replacement
+
+    if (
+        not _replacement_receipt.enabled()
+        or replacement_admission.REVIEWED_REPLACEMENT_ENABLED is not True
+    ):
+        raise ValueError(REVIEWED_REPLACEMENT_SWITCHED_OFF)
+    if _promotion_requires_review(args) or getattr(args, "review_record_file", None):
+        raise ValueError(
+            "reviewed replacement promotion does not run the generalist review yet"
+        )
+    repo_path = _resolve_canonical_rulespec_checkout(
+        args.repo, label="RuleSpec checkout"
+    )
+    axiom_rules_path = _resolve_explicit_existing_directory(
+        args.axiom_rules_path, label="Axiom rules engine"
+    )
+    axiom_compose_path = _resolve_optional_axiom_compose_path(
+        getattr(args, "axiom_compose_path", None)
+    )
+    corpus_path = _resolve_explicit_existing_directory(
+        args.corpus_path, label="Axiom Corpus"
+    )
+    dependency_roots = _normalize_rulespec_dependency_roots(
+        _rulespec_dependency_roots_from_args(args)
+    )
+    reviewed_ref = str(args.reviewed_rulespec_ref)
+    country_match = re.fullmatch(r"rulespec-([a-z]{2})", repo_path.name)
+    if country_match is None:
+        raise ValueError("reviewed candidate checkout name is not canonical")
+    country = country_match.group(1)
+
+    def git_output(*arguments: str) -> bytes:
+        return subprocess.check_output(["git", "-C", str(repo_path), *arguments])
+
+    if git_output("rev-parse", "HEAD").decode().strip() != reviewed_ref:
+        raise ValueError("reviewed candidate checkout does not match its exact ref")
+
+    live = _trusted_reviewed_replacement_admission()
+    selector_payload = live["selector"]
+    if not isinstance(selector_payload, dict) or str(
+        selector_payload.get("run_id")
+    ) != str(args.run_id):
+        raise ValueError("reviewed replacement admission is for another run")
+    selector = replacement_admission.ReplacementSelector(
+        **{
+            key: selector_payload.get(key)
+            for key in ("country", "pr", "head", "citation", "rulespec_path", "branch")
+        }
+    )
+    record = live["record"]
+    if (
+        selector.country != country
+        or selector.head != reviewed_ref
+        or selector.citation != str(args.citation)
+        or selector.rulespec_path != str(args.rulespec_path)
+        or not isinstance(record, dict)
+        or record.get("candidate_commit") != reviewed_ref
+        or record.get("rulespec_path") != selector.rulespec_path
+        or record.get("citation") != selector.citation
+        or record.get("repository") != selector.repository
+        or record.get("pr") != selector.pr
+    ):
+        raise ValueError("reviewed replacement admission does not match this operation")
+    # The record must be what a live re-verification admits now.
+    if replacement_admission.verify_replacement_candidate(selector) != record:
+        raise ValueError("reviewed replacement admission is no longer current")
+    generator = live["generator"]
+    behavior_record = live["behavior_change_record"]
+    if behavior_record is not None and not isinstance(behavior_record, dict):
+        raise ValueError("reviewed replacement behaviour-change record is malformed")
+
+    primary = Path(selector.rulespec_path)
+    companion = _rulespec_test_path(primary)
+    if Path(citation_rulespec_path(selector.citation)) != primary:
+        raise ValueError(
+            "reviewed candidate path does not match the citation's canonical path"
+        )
+    if not _is_protected_rulespec_yaml_path(
+        primary, roots=tuple(sorted(RULESPEC_ATOMIC_MODULE_ROOTS))
+    ):
+        raise ValueError("reviewed candidate path is not a protected RuleSpec module")
+    status = subprocess.check_output(
+        [
+            "git",
+            "-C",
+            str(repo_path),
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=all",
+            "--ignored=matching",
+        ],
+        env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
+    )
+    if status:
+        raise ValueError("reviewed candidate promotion requires a clean checkout")
+    base = str(record["base_commit"])
+    if (
+        subprocess.run(
+            ["git", "-C", str(repo_path), "merge-base", "--is-ancestor", base, "HEAD"],
+            capture_output=True,
+            check=False,
+        ).returncode
+        != 0
+    ):
+        raise ValueError(
+            "reviewed replacement base is not an ancestor of the candidate"
+        )
+
+    def blob(commit: str, path: str) -> bytes | None:
+        # Only commands the trusted Git wrapper admits: ls-tree resolves the
+        # blob id, cat-file reads it by that id (never <commit>:<path>).
+        listing = git_output("ls-tree", "-z", "--full-tree", commit, "--", path)
+        if not listing:
+            return None
+        meta, separator, listed = listing.rstrip(b"\0").partition(b"\t")
+        fields = meta.split(b" ")
+        if (
+            separator != b"\t"
+            or listed != os.fsencode(path)
+            or len(fields) != 3
+            or fields[:2] != [b"100644", b"blob"]
+            or re.fullmatch(rb"[0-9a-f]{40}", fields[2]) is None
+        ):
+            raise ValueError(f"{path} at {commit} is not a regular file")
+        return git_output("cat-file", "blob", fields[2].decode("ascii"))
+
+    def head_bytes(relative: Path, *, label: str) -> bytes:
+        raw = read_bounded_regular_file(
+            repo_path, repo_path / relative, label=label, max_bytes=10 * 1024 * 1024
+        )
+        if raw != blob("HEAD", relative.as_posix()):
+            raise ValueError(f"{label} differs from the reviewed HEAD")
+        return raw
+
+    def digest(raw: bytes | None) -> str | None:
+        return None if raw is None else hashlib.sha256(raw).hexdigest()
+
+    old = {
+        primary: blob(base, primary.as_posix()),
+        companion: blob(base, companion.as_posix()),
+    }
+    new = {
+        primary: head_bytes(primary, label="reviewed candidate RuleSpec"),
+        companion: head_bytes(companion, label="reviewed candidate companion"),
+    }
+    if (
+        old[primary] is None
+        or digest(old[primary]) != record["primary"]["old_sha256"]
+        or digest(old[companion]) != record["companion"]["old_sha256"]
+        or digest(new[primary]) != record["primary"]["new_sha256"]
+        or digest(new[companion]) != record["companion"]["new_sha256"]
+    ):
+        raise ValueError("reviewed replacement bytes differ from its admission record")
+    layouts = _replacement_receipt.owner_layout_paths(primary.as_posix())
+    census: dict[str, bytes] = {}
+    for path in layouts:
+        raw = blob(base, path)
+        if raw is None:
+            continue
+        if blob("HEAD", path) != raw:
+            raise ValueError(f"candidate changes owner manifest {path}")
+        census[path] = raw
+    # The v2 record's predecessor is the authority the receipt binds: the
+    # base commit, the old primary and companion digests, and the full owner
+    # census (evidence only). Each must equal what this run reads from Git.
+    predecessor = record.get("predecessor")
+    if record.get("schema") != replacement_admission.RECORD_SCHEMA or (
+        not isinstance(predecessor, dict)
+        or set(predecessor)
+        != {
+            "base_commit",
+            "primary_sha256",
+            "companion_sha256",
+            "owners",
+            "ignored_at_position",
+        }
+        or not all(
+            isinstance(predecessor[key], list)
+            and all(isinstance(item, dict) for item in predecessor[key])
+            for key in ("owners", "ignored_at_position")
+        )
+    ):
+        raise ValueError(
+            "reviewed replacement admission record is not "
+            + replacement_admission.RECORD_SCHEMA
+        )
+    if (
+        predecessor["base_commit"] != base
+        or predecessor["primary_sha256"] != digest(old[primary])
+        or predecessor["companion_sha256"] != digest(old[companion])
+    ):
+        raise ValueError("admitted predecessor differs from the bytes at the base")
+    owners = predecessor["owners"]
+    # Superseded owners plus manifests of other modules that merely stand at
+    # an owner position (``ignored_at_position``): together, the census.
+    recorded_census = [
+        (owner.get("path"), owner.get("layout"), owner.get("sha256"))
+        for owner in [*owners, *predecessor["ignored_at_position"]]
+    ]
+    actual_census = [
+        (path, _replacement_receipt.LAYOUTS[layouts.index(path)], digest(raw))
+        for path, raw in census.items()
+    ]
+    if sorted(recorded_census, key=repr) != sorted(actual_census, key=repr):
+        raise ValueError("admitted owner census differs from the base census")
+    owner_evidence = {owner["path"]: owner.get("evidence") for owner in owners}
+    ignored = {
+        item["path"]: census[item["path"]]
+        for item in predecessor["ignored_at_position"]
+    }
+    if layouts[0] in ignored:
+        raise ValueError(
+            "the canonical owner position holds a manifest of another module"
+        )
+    superseded = {path: raw for path, raw in census.items() if path not in ignored}
+    preservation = _source_relation_preservation_issues(
+        old[primary].decode("utf-8"), new[primary].decode("utf-8")
+    )
+    if preservation:
+        raise ValueError("; ".join(preservation))
+    canonical_manifest = repo_path / layouts[0]
+    deleted_owners = [repo_path / path for path in superseded if path != layouts[0]]
+    expected_records = {
+        (b" M " if layouts[0] in census else b"?? ") + os.fsencode(layouts[0])
+    } | {
+        b" D " + os.fsencode(path.relative_to(repo_path).as_posix())
+        for path in deleted_owners
+    }
+
+    def checkout_status(*, exclude_transaction: bool) -> set[bytes]:
+        records = {
+            item
+            for item in subprocess.check_output(
+                [
+                    "git",
+                    "-C",
+                    str(repo_path),
+                    "status",
+                    "--porcelain=v1",
+                    "-z",
+                    "--untracked-files=all",
+                    "--ignored=matching",
+                ]
+            ).split(b"\0")
+            if item
+        }
+        if exclude_transaction:
+            # The journal and backups of the open transaction itself.
+            bookkeeping = os.fsencode(_APPLY_TRANSACTION_DIRECTORY.as_posix()) + b"/"
+            records = {item for item in records if not item[3:].startswith(bookkeeping)}
+        return records
+
+    with tempfile.TemporaryDirectory() as temporary:
+        # Each tree alone in its own isolated directory: the program engine
+        # searches beside and above an importing file for rule repositories.
+        # B and C live at paths of equal length (``b`` and ``c``): tools embed
+        # the absolute path in names they write, so a longer path can fail
+        # where a shorter one does not (whole-tree validation refuses unequal
+        # lengths).
+        base_tree = Path(temporary).resolve() / "b" / repo_path.name
+        base_tree.parent.mkdir()
+        _materialize_reviewed_replacement_base(
+            repo_path, base, base_tree, full_tree=True
+        )
+        record_file = None
+        if behavior_record is not None:
+            record_file = Path(temporary) / "behavior-change-record.json"
+            record_file.write_text(json.dumps(behavior_record, sort_keys=True))
+        try:
+            report = check_replacement(
+                base_tree,
+                primary.as_posix(),
+                {primary.as_posix(): repo_path / primary},
+                record_file,
+            )
+        except (ReplacementCheckError, OSError) as exc:
+            raise ValueError(f"replacement_check refused: {exc}") from exc
+        if (
+            report["form"] != _replacement_receipt.FORM_SAME_PATH
+            or not report["passed"]
+        ):
+            raise ValueError(
+                "replacement_check refused: "
+                + "; ".join(
+                    f"{issue['code']}: {issue['message']}" for issue in report["issues"]
+                )
+            )
+        jurisdiction = primary.parts[0]
+        # Whole-tree validation: no dependent resolver. Both trees are
+        # materialized in full from Git objects, every module and program of
+        # each is compiled by the real tools, and the engines' artifacts are
+        # compared (reviewed_replacement_universe).
+        from . import reviewed_replacement_universe as _universe
+
+        candidate_tree = Path(temporary).resolve() / "c" / repo_path.name
+        candidate_tree.parent.mkdir()
+        _materialize_reviewed_replacement_base(
+            repo_path, reviewed_ref, candidate_tree, full_tree=True
+        )
+        if (candidate_tree / primary).read_bytes() != new[primary]:
+            raise ValueError("materialized candidate differs from the reviewed bytes")
+        # Every tree entry is bound except the exact paths the install
+        # writes (the canonical owner) or deletes (the superseded owners).
+        install = frozenset({layouts[0], *superseded})
+        # Validate the tree that installation produces: the superseded owners
+        # are deleted and the canonical owner exists. Its signed bytes cannot
+        # be known before signing, so validation holds a placeholder there;
+        # the reference scan proves that no unit reads any install path.
+        for path in superseded:
+            (candidate_tree / path).unlink()
+        canonical_placeholder = candidate_tree / layouts[0]
+        canonical_placeholder.parent.mkdir(parents=True, exist_ok=True)
+        canonical_placeholder.write_bytes(_REVIEWED_REPLACEMENT_INSTALL_PLACEHOLDER)
+        base_read_set = _replacement_receipt.read_set(
+            git_output("ls-tree", "-r", "-l", "-z", "--full-tree", base), install
+        )
+        candidate_read_set = _replacement_receipt.read_set(
+            git_output("ls-tree", "-r", "-l", "-z", "--full-tree", reviewed_ref),
+            install,
+        )
+        declared = _universe.declared_changes(report)
+        tools = _reviewed_replacement_universe_tools(
+            repo_path=repo_path,
+            jurisdiction=jurisdiction,
+            axiom_rules_path=axiom_rules_path,
+            axiom_compose_path=axiom_compose_path,
+        )
+        try:
+            whole_tree = _universe.validate_replacement(
+                tools,
+                base_tree,
+                candidate_tree,
+                primary=primary.as_posix(),
+                declared=declared,
+                workers=max(1, os.cpu_count() or 1),
+            )
+        except (_universe.UniverseError, OSError) as exc:
+            raise ValueError(f"whole-tree validation refused: {exc}") from exc
+        if not whole_tree["passed"]:
+            raise ValueError(
+                "whole-tree validation refused: " + "; ".join(whole_tree["refusals"])
+            )
+        cross_jurisdiction = _universe.binding_field(
+            whole_tree,
+            base_read_set=base_read_set,
+            candidate_read_set=candidate_read_set,
+            tools=tools,
+            declared=declared,
+        )
+
+        _recover_apply_transaction(repo_path)
+        with _authoritative_rulespec_dependency_scope(dependency_roots):
+            with _isolated_apply_manifest_signer(preflight=True) as signing_broker:
+                local_corpus_release = load_rulespec_local_corpus_release(
+                    repo_path, corpus_path
+                )
+                source_attestation, validation_execution, _source = (
+                    _validate_reviewed_candidate_unit(
+                        repo_path=repo_path,
+                        citation=selector.citation,
+                        rulespec_relative=primary,
+                        companion_relative=companion,
+                        before=new,
+                        local_corpus_release=local_corpus_release,
+                        axiom_rules_path=axiom_rules_path,
+                        axiom_compose_path=axiom_compose_path,
+                        dependency_roots=dependency_roots,
+                        replacement_baseline_root=base_tree / jurisdiction,
+                    )
+                )
+                axiom_encode_git = _require_clean_axiom_encode_git_provenance()
+                payload: dict[str, object] = {
+                    "schema_version": APPLIED_ENCODING_MANIFEST_SCHEMA,
+                    "generated_at": datetime.now(timezone.utc).isoformat(),
+                    "tool": APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
+                    "axiom_encode_version": __version__,
+                    "axiom_encode_git": axiom_encode_git,
+                    "run_id": args.run_id,
+                    "citation": selector.citation,
+                    "reviewed_rulespec_ref": reviewed_ref,
+                    "applied_files": [
+                        {"path": relative.as_posix(), "sha256": digest(raw)}
+                        for relative, raw in new.items()
+                    ],
+                    "source_attestation": source_attestation,
+                    "validation_execution": validation_execution,
+                }
+                validated_policy = validation_execution.get("policy_pre_apply")
+                validated_waiver_set_sha256 = (
+                    validated_policy.get("validation_waiver_set_sha256")
+                    if isinstance(validated_policy, dict)
+                    else None
+                )
+                if _target_uses_per_file_waiver_bindings(repo_path):
+                    payload[VALIDATION_WAIVER_BINDINGS_FIELD] = (
+                        _build_applied_manifest_file_waiver_bindings(
+                            repo_path,
+                            covered_paths={relative.as_posix() for relative in new},
+                            validated_waiver_set_sha256=validated_waiver_set_sha256,
+                        )
+                    )
+                else:
+                    payload[VALIDATION_WAIVER_SET_SHA256_FIELD] = (
+                        verify_rulespec_validation_waiver_set(repo_path)
+                    )
+                payload[_replacement_receipt.BINDING_FIELD] = (
+                    _replacement_receipt.build_binding(
+                        repository=selector.repository,
+                        pr=selector.pr,
+                        base_commit=base,
+                        candidate_commit=reviewed_ref,
+                        rulespec_path=primary.as_posix(),
+                        old_primary_sha256=digest(old[primary]),
+                        old_companion_sha256=digest(old[companion]),
+                        new_primary_sha256=digest(new[primary]),
+                        new_companion_sha256=digest(new[companion]),
+                        superseded_manifests=[
+                            {
+                                "path": path,
+                                "sha256": digest(raw),
+                                "layout": _replacement_receipt.LAYOUTS[
+                                    layouts.index(path)
+                                ],
+                                "evidence": owner_evidence[path],
+                            }
+                            for path, raw in superseded.items()
+                        ],
+                        ignored_at_position=[
+                            {"path": path, "sha256": digest(raw)}
+                            for path, raw in ignored.items()
+                        ],
+                        admission_record_sha256=(
+                            _replacement_receipt.canonical_json_sha256(record)
+                        ),
+                        replacement_check_report_sha256=(
+                            _replacement_receipt.canonical_json_sha256(report)
+                        ),
+                        declared_changes_sha256=(
+                            None
+                            if behavior_record is None
+                            else _replacement_receipt.canonical_json_sha256(
+                                behavior_record
+                            )
+                        ),
+                        removed_exports=report["exports"]["removed"],
+                        added_exports=report["exports"]["added"],
+                        cross_jurisdiction=cross_jurisdiction,
+                        generator=generator,
+                        axiom_encode_version=__version__,
+                        axiom_encode_commit=str(axiom_encode_git.get("commit")),
+                    )
+                )
+                # Validation may take time: the PR must still be what was admitted.
+                if (
+                    replacement_admission.verify_replacement_candidate(selector)
+                    != record
+                ):
+                    raise ValueError(
+                        "reviewed replacement admission is no longer current"
+                    )
+                _sign_applied_encoding_manifest(payload, signing_broker)
+                manifest_bytes = (
+                    json.dumps(payload, indent=2, sort_keys=True) + "\n"
+                ).encode("utf-8")
+
+                def require_unchanged_reviewed_head() -> None:
+                    for relative, expected in new.items():
+                        if (
+                            head_bytes(relative, label="reviewed candidate file")
+                            != expected
+                        ):
+                            raise RuntimeError(
+                                "reviewed candidate changed after successful validation"
+                            )
+
+                def verify_installed_manifest() -> None:
+                    require_unchanged_reviewed_head()
+                    relative_manifest = canonical_manifest.relative_to(
+                        repo_path
+                    ).as_posix()
+                    verified, _prefix, _digest, issues = (
+                        _load_verified_applied_encoding_manifest_payload(
+                            repo_path,
+                            relative_manifest,
+                            roots=tuple(sorted(RULESPEC_ATOMIC_MODULE_ROOTS)),
+                            signing_broker=signing_broker,
+                            expected_waiver_set_sha256=payload.get(
+                                VALIDATION_WAIVER_SET_SHA256_FIELD,
+                                validated_waiver_set_sha256,
+                            ),
+                            local_corpus_release=local_corpus_release,
+                            expected_encoder_identity=(
+                                _current_guard_encoder_execution_identity()
+                            ),
+                        )
+                    )
+                    issues = list(issues) + _guard_reviewed_replacement_issues(
+                        repo_path,
+                        changed=[relative_manifest],
+                        base_ref=base,
+                        head_ref="HEAD",
+                        base_tree_cache={},
+                        roots=tuple(sorted(RULESPEC_ATOMIC_MODULE_ROOTS)),
+                    )
+                    if verified is None or issues:
+                        raise RuntimeError(
+                            "installed reviewed replacement failed verification: "
+                            + "; ".join(str(issue) for issue in issues)
+                        )
+                    # Inside the transaction, so a stray change rolls back.
+                    if checkout_status(exclude_transaction=True) != expected_records:
+                        raise RuntimeError(
+                            "reviewed replacement changed paths other than its "
+                            "owner manifests"
+                        )
+
+                _install_apply_transaction(
+                    [(canonical_manifest, manifest_bytes)]
+                    + [(path, None) for path in deleted_owners],
+                    checkout_root=repo_path,
+                    expected_originals={
+                        canonical_manifest: digest(census.get(layouts[0])),
+                        **{
+                            path: digest(census[path.relative_to(repo_path).as_posix()])
+                            for path in deleted_owners
+                        },
+                    },
+                    pre_install_check=require_unchanged_reviewed_head,
+                    post_install_check=verify_installed_manifest,
+                    historical_manifest_deletions=frozenset(deleted_owners),
+                )
+
+    if checkout_status(exclude_transaction=False) != expected_records:
+        raise RuntimeError(
+            "reviewed replacement changed paths other than its owner manifests"
+        )
+    print(f"promoted reviewed replacement {layouts[0]}")
+
+
 def _validate_reviewed_candidate_unit(
     *,
     repo_path: Path,
@@ -11866,6 +12545,7 @@ def _validate_reviewed_candidate_unit(
     axiom_compose_path: Path | None,
     dependency_roots,
     isolate_from: Sequence[Path] = (),
+    replacement_baseline_root: Path | None = None,
 ) -> tuple[dict, dict, str]:
     """Rerun complete-source validation of one reviewed unit's exact bytes.
 
@@ -11963,6 +12643,12 @@ def _validate_reviewed_candidate_unit(
                 hashlib.sha256(before[rulespec_relative]).hexdigest(),
             )
             setattr(result, _REVIEWED_CANDIDATE_PROMOTION_ATTR, True)
+            if replacement_baseline_root is not None:
+                setattr(
+                    result,
+                    _REVIEWED_REPLACEMENT_BASELINE_ATTR,
+                    Path(replacement_baseline_root),
+                )
             if hidden:
                 setattr(
                     result,
@@ -27089,6 +27775,286 @@ def guard_generated_change_issues(
     expected_encoder_checkout: Path | None = None,
     producer_guidance_request: ProducerGuidanceVerificationRequest | None = None,
     producer_guidance_records: list[dict[str, object]] | None = None,
+    attestation_carry_report: dict[str, object] | None = None,
+    allow_attestation_carry: bool = False,
+) -> list[str]:
+    """Return issues for changes not bound to the signed local release.
+
+    The corpus attestation carry (``corpus_attestation_carry.py``) is off
+    unless the protected base declares it; then a manifest attested to the
+    base pin that carries to the new pin is reported in
+    ``attestation_carry_report`` instead of failing its release identity.
+    """
+
+    kwargs = {
+        "corpus_path": corpus_path,
+        "base_ref": base_ref,
+        "head_ref": head_ref,
+        "roots": roots,
+        "changed_files": changed_files,
+        "all_files": all_files,
+        "retrospective": retrospective,
+        "expected_encoder_checkout": expected_encoder_checkout,
+        "producer_guidance_request": producer_guidance_request,
+        "producer_guidance_records": producer_guidance_records,
+    }
+    carry, report = None, None
+    if (
+        allow_attestation_carry
+        and base_ref is not None
+        and not retrospective
+        and producer_guidance_request is None
+    ):
+        try:
+            carry, report = _open_guard_attestation_carry(
+                repo_path,
+                corpus_path=corpus_path,
+                base_ref=base_ref,
+                head_ref=head_ref,
+            )
+        except Exception:  # the preliminary carry read never changes the guard
+            carry, report = None, None
+    if report is not None and attestation_carry_report is not None:
+        attestation_carry_report.update(report)
+    if carry is None:
+        return _guard_generated_change_issues(repo_path, **kwargs)
+    with _attestation_carry.active_guard_carry(carry):
+        issues = _guard_generated_change_issues(repo_path, **kwargs)
+    _attestation_carry.settle_guard_carry_report(carry.report, issues, carry.applied)
+    if attestation_carry_report is not None:
+        attestation_carry_report.update(carry.report)
+    return issues
+
+
+# Git configuration for every Git read of the carry: no fsmonitor, no stat
+# shortcuts, no ignored submodules, no attribute or hook files. The
+# environment drops ambient GIT_* routing and global and system config.
+_CARRY_GIT_CONFIG = (
+    *_GUARD_CANDIDATE_WORKTREE_GIT_CONFIG,
+    "-c",
+    "diff.ignoreSubmodules=none",
+    "-c",
+    "status.showUntrackedFiles=all",
+    "-c",
+    f"core.attributesFile={os.devnull}",
+    "-c",
+    f"core.hooksPath={os.devnull}",
+)
+_CARRY_REGULAR_MODES = frozenset({"100644", "100755"})
+
+
+def _carry_git(repo_path: Path, *arguments: str) -> bytes:
+    # core.worktree on the command line beats any repository or included
+    # config, so worktree queries inspect the checkout the guard reads.
+    with _rulespec_migration_clean_ambient_git():
+        return _rulespec_migration_git_bytes(
+            repo_path,
+            *_CARRY_GIT_CONFIG,
+            "-c",
+            f"core.worktree={Path(repo_path).resolve()}",
+            *arguments,
+        )
+
+
+_CARRY_MAX_BLOB_BYTES = 16 * 1024 * 1024
+
+
+def _carry_protected_blob(
+    repo_path: Path,
+    commit: str,
+    path: str,
+    *,
+    max_bytes: int = _CARRY_MAX_BLOB_BYTES,
+) -> bytes | None:
+    """Bytes of one regular file at a commit, from the tree object; None if absent.
+
+    The size comes from the tree listing and is checked before the blob is read.
+    """
+
+    listing = _carry_git(
+        repo_path, "ls-tree", "-z", "-l", "--full-tree", commit, "--", path
+    )
+    entries = [entry for entry in listing.split(b"\0") if entry]
+    if not entries:
+        return None
+    if len(entries) != 1:
+        raise ValueError(f"ambiguous protected file {path}")
+    metadata, name = entries[0].split(b"\t", 1)
+    mode, kind, oid, size = metadata.decode("ascii").split()
+    if not size.isdigit() or int(size) > max_bytes:
+        raise ValueError(f"protected file {path} is larger than {max_bytes} bytes")
+    if (
+        name.decode("utf-8") != path
+        or kind != "blob"
+        or mode not in _CARRY_REGULAR_MODES
+    ):
+        raise ValueError(f"protected file {path} is not a regular blob")
+    return _carry_git(repo_path, "cat-file", "blob", oid)
+
+
+def _carry_change_paths(repo_path: Path, base: str, head: str) -> list[str]:
+    """Paths changed from base to head, compared as tree objects.
+
+    Independent of Git configuration and attributes: submodules are never
+    ignored, renames are not folded, and the working tree must equal head
+    (tracked and untracked). A gitlink, a symlink, a mode or type change, or
+    a dirty working tree raises.
+    """
+
+    raw = _carry_git(
+        repo_path,
+        "diff-tree",
+        "-r",
+        "-z",
+        "--raw",
+        "--no-renames",
+        "--no-ext-diff",
+        "--ignore-submodules=none",
+        base,
+        head,
+    )
+    fields = raw.split(b"\0")
+    paths: list[str] = []
+    index = 0
+    while index < len(fields) and fields[index]:
+        metadata = fields[index].decode("ascii")
+        path = fields[index + 1].decode("utf-8")
+        index += 2
+        old_mode, new_mode, _old, _new, status = metadata.lstrip(":").split(" ")
+        modes = {old_mode, new_mode} - {"000000"}
+        if status not in {"A", "M", "D"} or not modes <= _CARRY_REGULAR_MODES:
+            raise ValueError(
+                f"unsupported change {status} {old_mode}->{new_mode} {path}"
+            )
+        if old_mode != "000000" and new_mode != "000000" and old_mode != new_mode:
+            raise ValueError(f"mode change {old_mode}->{new_mode} {path}")
+        paths.append(path)
+    status = _carry_git(
+        repo_path,
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--ignore-submodules=none",
+        "--untracked-files=all",
+    )
+    if status.strip(b"\0"):
+        raise ValueError("the working tree differs from the head commit")
+    # Index flags hide changed tracked files from status: skip-worktree
+    # ("S"), assume-unchanged (lowercase tag), and sparse checkout.
+    for entry in _carry_git(repo_path, "ls-files", "-v", "-z").split(b"\0"):
+        if entry and (entry[:1] == b"S" or entry[:1].islower()):
+            raise ValueError(
+                "index flag hides a file: "
+                + entry[2:].decode("utf-8", errors="replace")
+            )
+    sparse = _carry_git(
+        repo_path, "config", "--bool", "--default", "false", "core.sparseCheckout"
+    )
+    if sparse.strip() != b"false":
+        raise ValueError("sparse checkout is active")
+    # Ignored files too: no exclude file or .gitignore can hide a file the
+    # guard reads. Only RuleSpec-shaped files and .axiom are relevant.
+    others = _carry_git(repo_path, "ls-files", "--others", "-z", "--", ".")
+    for entry in others.split(b"\0"):
+        name = entry.decode("utf-8", errors="replace")
+        if name and (
+            name.startswith(".axiom/") or name.endswith((".yaml", ".yml", ".json"))
+        ):
+            raise ValueError(f"untracked or ignored file {name}")
+    return sorted(paths)
+
+
+def _open_guard_attestation_carry(
+    repo_path: Path, *, corpus_path: Path, base_ref: str, head_ref: str
+) -> tuple[_attestation_carry.GuardCarry | None, dict[str, object] | None]:
+    """Open the carry when the protected base turns it on; (None, None) when off.
+
+    The refs are validated first, exactly as the guard validates them; any
+    failure before the switch is known to be on means off, so the guard then
+    runs and reports exactly as without the carry.
+    """
+
+    try:
+        repo_path = Path(repo_path).resolve()
+        frozen_base, frozen_head = _resolve_guard_git_refs(
+            repo_path, base_ref=base_ref, head_ref=head_ref
+        )
+        if frozen_base is None:
+            return None, None
+        raw = _carry_protected_blob(
+            repo_path,
+            frozen_base,
+            _attestation_carry.GUARD_SWITCH_PATH,
+            max_bytes=_attestation_carry.MAX_SWITCH_BYTES,
+        )
+    except Exception:
+        return None, None
+    state = _attestation_carry.guard_carry_switch_state(raw)
+    if state == "off":
+        return None, None
+
+    def inactive(reason: str) -> tuple[None, dict[str, object]]:
+        return None, {
+            "switch": _attestation_carry.GUARD_SWITCH_ON,
+            "active": False,
+            "reason": reason,
+        }
+
+    try:
+        top = _carry_git(repo_path, "rev-parse", "--show-toplevel").strip()
+        if Path(top.decode("utf-8")).resolve() != repo_path:
+            return inactive("the checkout is not the top of its Git work tree")
+        head_commit = (
+            _carry_git(repo_path, "rev-parse", "--verify", "HEAD^{commit}")
+            .strip()
+            .decode("ascii")
+        )
+        if frozen_head != head_commit:
+            return inactive("the head ref is not the checked-out HEAD")
+        changed = _carry_change_paths(repo_path, frozen_base, head_commit)
+        for relative in (
+            ".axiom/toolchain.toml",
+            _attestation_carry.GUARD_SWITCH_PATH,
+        ):
+            on_disk = repo_path / relative
+            blob = _carry_protected_blob(repo_path, head_commit, relative)
+            if (blob is None) != (not on_disk.exists()) or (
+                blob is not None
+                and (on_disk.is_symlink() or on_disk.read_bytes() != blob)
+            ):
+                return inactive(f"{relative} differs from the head commit")
+        local_corpus_release = load_rulespec_local_corpus_release(
+            repo_path, Path(corpus_path)
+        )
+        carry, report = _attestation_carry.open_guard_carry(
+            repo_path,
+            base_ref=frozen_base,
+            local_corpus_release=local_corpus_release,
+            changed=changed,
+            git_show=_carry_protected_blob,
+        )
+        if carry is not None:
+            carry.head_blob = lambda path: _carry_protected_blob(
+                repo_path, head_commit, path
+            )
+        return carry, report
+    except Exception as exc:
+        return inactive(f"cannot inspect the change: {type(exc).__name__}: {exc}")
+
+
+def _guard_generated_change_issues(
+    repo_path: Path,
+    *,
+    corpus_path: Path,
+    base_ref: str | None = None,
+    head_ref: str = "HEAD",
+    roots: tuple[str, ...] = tuple(sorted(RULESPEC_ATOMIC_MODULE_ROOTS)),
+    changed_files: list[str] | None = None,
+    all_files: bool = False,
+    retrospective: bool = False,
+    expected_encoder_checkout: Path | None = None,
+    producer_guidance_request: ProducerGuidanceVerificationRequest | None = None,
+    producer_guidance_records: list[dict[str, object]] | None = None,
 ) -> list[str]:
     """Return issues for changes not bound to the signed local release.
 
@@ -27224,6 +28190,18 @@ def guard_generated_change_issues(
         path for path in changed if _is_auxiliary_provenance_receipt_path(Path(path))
     ]
     if not protected and not changed_manifest_paths and not auxiliary_receipt_paths:
+        if _replacement_receipt.enabled():
+            # A change of only an old-layout owner, a program spec or another
+            # unprotected file can still break an installed receipt's
+            # persistent invariants.
+            return _guard_reviewed_replacement_issues(
+                repo_path,
+                changed=changed,
+                base_ref=base_ref,
+                head_ref=head_ref,
+                base_tree_cache={},
+                roots=roots,
+            )
         return []
 
     expected_manifest_waiver_set_sha256, waiver_transition_issues = (
@@ -27374,6 +28352,33 @@ def guard_generated_change_issues(
         )
     )
     manifest_issues.extend(
+        _guard_owner_rollback_issues(
+            repo_path,
+            changed=changed,
+            base_ref=base_ref,
+            head_ref=head_ref,
+            historical_head_ref=head_ref,
+            retrospective=retrospective,
+            base_tree_cache=base_tree_cache,
+            roots=roots,
+        )
+    )
+    if not manifest_issues:
+        # Reported once the receipts themselves verify, so it adds a reason
+        # only where nothing else refused.
+        manifest_issues.extend(
+            _guard_single_signed_owner_issues(repo_path, changed=changed, roots=roots)
+        )
+    manifest_issues.extend(
+        _guard_old_layout_owner_issues(
+            repo_path,
+            changed=changed,
+            roots=roots,
+            base_ref=None if all_files else base_ref or head_ref,
+            base_tree_cache=base_tree_cache,
+        )
+    )
+    manifest_issues.extend(
         _guard_auxiliary_provenance_issues(
             repo_path,
             changed_receipt_paths=auxiliary_receipt_paths,
@@ -27391,6 +28396,17 @@ def guard_generated_change_issues(
             path_migration_receipt_proof_cache=path_migration_receipt_proof_cache,
         )
     )
+    if _replacement_receipt.enabled():
+        manifest_issues.extend(
+            _guard_reviewed_replacement_issues(
+                repo_path,
+                changed=changed,
+                base_ref=base_ref,
+                head_ref=head_ref,
+                base_tree_cache=base_tree_cache,
+                roots=roots,
+            )
+        )
     if manifest_issues or not protected:
         return manifest_issues
 
@@ -27545,6 +28561,187 @@ def _guard_base_receipt_bytes(
     except (OSError, ValueError, UnicodeError):
         return None, [f"{label} is not an exact bounded regular base receipt"]
     return completed.stdout, []
+
+
+def _guard_reviewed_replacement_issues(
+    repo_path: Path,
+    *,
+    changed: Sequence[str],
+    base_ref: str | None,
+    head_ref: str,
+    base_tree_cache: dict[str, _GuardBaseReceiptTree],
+    roots: tuple[str, ...],
+) -> list[str]:
+    """Check every reviewed-replacement receipt in the head.
+
+    Only called while ``reviewed_replacement_receipt`` is switched on. The
+    receipts are found in the full head manifest inventory (plus the changed
+    paths), so a full-tree run checks them too. The manifest's signature,
+    schema and applied-file digests are verified by the ordinary head
+    verification. This adds, for every receipt, the persistent invariants
+    (``persistent_issues``) and, for a receipt that this change installs
+    (a changed manifest with a base), the installation-time assertions:
+    the predecessor bytes, owner census and base read set (``base_issues``)
+    and the head's read set, equal to the validated candidate tree outside
+    the owner manifests (``installation_issues``). No dependent resolver.
+    """
+
+    issues: list[str] = []
+    repo_root = Path(repo_path)
+
+    def read_head(path: str) -> tuple[bytes | None, list[str]]:
+        relative = Path(path)
+        if _is_unambiguously_absent_repo_path(repo_root, relative):
+            return None, []
+        try:
+            return (
+                read_bounded_regular_file(
+                    repo_root,
+                    repo_root / relative,
+                    label="reviewed replacement head file",
+                    max_bytes=10 * 1024 * 1024,
+                ),
+                [],
+            )
+        except (OSError, UnsafeCorpusPathError):
+            return None, [f"cannot read {path} in the head safely"]
+
+    def read_base(path: str) -> tuple[bytes | None, list[str]]:
+        assert base_ref is not None
+        return _guard_base_receipt_bytes(
+            repo_root,
+            base_ref,
+            Path(path),
+            base_tree_cache=base_tree_cache,
+            max_bytes=10 * 1024 * 1024,
+        )
+
+    def tree_read_set(ref: str, install: frozenset[str]) -> dict:
+        # The writer's own listing command, for the same digest rule.
+        listing = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo_root),
+                "ls-tree",
+                "-r",
+                "-l",
+                "-z",
+                "--full-tree",
+                ref,
+            ],
+            capture_output=True,
+            env=_rulespec_migration_git_environment(),
+            check=False,
+        )
+        if listing.returncode != 0:
+            raise ValueError(f"cannot list the tree of {ref}")
+        return _replacement_receipt.read_set(listing.stdout, install)
+
+    candidates = set(_all_applied_encoding_manifest_paths(repo_root, roots=roots))
+    candidates.update(
+        path
+        for path in changed
+        if _is_applied_encoding_manifest_path(Path(path), roots=roots)
+    )
+    for manifest_path in sorted(candidates):
+        raw, faults = read_head(manifest_path)
+        if faults:
+            issues.extend(
+                ValidationIssue(
+                    f"{manifest_path} {fault}",
+                    check=_replacement_receipt.CHECK_RECEIPT_PERSISTENT,
+                )
+                for fault in faults
+            )
+            continue
+        if raw is None:
+            continue
+        # Decide on the decoded JSON, never on raw bytes: a key may be
+        # spelled with escapes ("\u0072eviewed_replacement").
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeError, ValueError, RecursionError):
+            continue  # Not JSON: the ordinary head verification refuses it.
+        if (
+            not isinstance(payload, dict)
+            or _replacement_receipt.BINDING_FIELD not in payload
+        ):
+            continue
+        try:
+            payload = _replacement_receipt.strict_loads(raw)
+        except (UnicodeError, ValueError, RecursionError) as exc:
+            issues.append(
+                ValidationIssue(
+                    f"{manifest_path} is not strict JSON: {exc}",
+                    check=_replacement_receipt.CHECK_RECEIPT_SHAPE,
+                )
+            )
+            continue
+        if payload.get("tool") != APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL:
+            issues.append(
+                ValidationIssue(
+                    f"{manifest_path} carries a reviewed_replacement receipt on "
+                    "another tool",
+                    check=_replacement_receipt.CHECK_RECEIPT_SHAPE,
+                )
+            )
+            continue
+        shape = _replacement_receipt.binding_issues(
+            payload, manifest_label=manifest_path, manifest_path=manifest_path
+        )
+        if shape:
+            issues.extend(shape)
+            continue
+        binding = payload[_replacement_receipt.BINDING_FIELD]
+        issues.extend(
+            _replacement_receipt.persistent_issues(
+                binding,
+                manifest_label=manifest_path,
+                manifest_path=manifest_path,
+                read_head=read_head,
+            )
+        )
+        if manifest_path not in changed or base_ref is None:
+            continue
+        ancestor = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo_root),
+                "merge-base",
+                "--is-ancestor",
+                binding["base_commit"],
+                base_ref,
+            ],
+            capture_output=True,
+            env=_rulespec_migration_git_environment(),
+            check=False,
+        )
+        issues.extend(
+            _replacement_receipt.base_issues(
+                binding,
+                manifest_label=manifest_path,
+                read_base=read_base,
+                recorded_base_is_ancestor=ancestor.returncode == 0,
+                # The tree this change is installed onto, not the recorded
+                # base: a moved main refuses.
+                installation_base_read_set=lambda: tree_read_set(
+                    base_ref, _replacement_receipt.install_paths(binding)
+                ),
+            )
+        )
+        issues.extend(
+            _replacement_receipt.installation_issues(
+                binding,
+                manifest_label=manifest_path,
+                read_head=read_head,
+                head_read_set=lambda: tree_read_set(
+                    head_ref, _replacement_receipt.install_paths(binding)
+                ),
+            )
+        )
+    return issues
 
 
 def _unreceipted_retirement_manifest_issues(
@@ -28484,6 +29681,15 @@ def _guard_changed_manifest_coverage_issues(
                 if base and binding.get("legacy_manifest_sha256") == base[0]:
                     replacement_claimants[base_path].append(manifest_path)
                     claimants.append(manifest_path)
+        if _replacement_receipt.enabled():
+            # A reviewed replacement supersedes every recorded owner whose
+            # exact base bytes failed verification; it authenticates them
+            # only after its own full verification below.
+            for base_path in _replacement_receipt.superseded_claims(
+                payload, replacement_bases
+            ):
+                replacement_claimants[base_path].append(manifest_path)
+                claimants.append(manifest_path)
         entries = payload.get("applied_files")
         if not isinstance(entries, list):
             continue
@@ -28528,6 +29734,60 @@ def _guard_changed_manifest_coverage_issues(
             for item in payload["applied_files"]:
                 claims.add(_prefix_applied_manifest_path(item["path"], root_prefix))
         if not authenticated:
+            # A stale historical-root owner may be deleted, and only deleted,
+            # when verified canonical owners cover what it names with the
+            # current bytes.
+            superseded = _stale_historical_root_owner_coverage(
+                repo_path, base_path, base_blobs[base_path], roots=roots
+            )
+            if superseded:
+                owner_entries, owner_issues = _load_applied_encoding_manifest_entries(
+                    repo_path,
+                    sorted(
+                        {
+                            _applied_encoding_manifest_path(
+                                _old_layout_primary(Path(path))
+                            ).as_posix()
+                            for path in superseded
+                        }
+                    ),
+                    historical_verification=historical_verification,
+                    historical_head_ref=historical_head_ref,
+                    retrospective=retrospective,
+                    roots=roots,
+                    local_corpus_release=local_corpus_release,
+                    expected_encoder_identity=expected_encoder_identity,
+                    expected_waiver_set_sha256=expected_waiver_set_sha256,
+                    expected_legacy_replacement_waiver_set_sha256=(
+                        expected_legacy_replacement_waiver_set_sha256
+                    ),
+                    post_waiver_dependent_manifests=post_waiver_dependent_manifests,
+                    path_migration_receipt_proof_cache=path_migration_receipt_proof_cache,
+                    retirement_changed_paths=set(changed),
+                    retirement_base_ref=base_ref or head_ref,
+                    base_tree_cache=base_tree_cache,
+                )
+                if not owner_issues and all(
+                    _sha256_file(repo_path / path) in owner_entries.get(path, set())
+                    for path in superseded
+                ):
+                    continue
+                # A canonical owner signed by an earlier encoder fails the
+                # current pin, yet it is already the authority on main. Accept
+                # it unchanged: same bytes at the base and the head, its base
+                # signature verified as an immutable owner, and the live
+                # bytes equal to its claim and to the base bytes.
+                if _unchanged_base_owners_cover(
+                    repo_path,
+                    superseded,
+                    base_ref=base_ref or head_ref,
+                    historical_head_ref=historical_head_ref,
+                    retrospective=retrospective,
+                    roots=roots,
+                    signing_broker=signing_broker,
+                    base_tree_cache=base_tree_cache,
+                ):
+                    continue
             issues.extend(base_issues)
     if issues:
         return issues
@@ -28596,6 +29856,1063 @@ def _guard_changed_manifest_coverage_issues(
         )
     )
     return issues
+
+
+def _signed_manifest_identity(payload: object) -> str | None:
+    """Digest of what a manifest signature binds: the canonical unsigned payload.
+
+    Re-serializing a manifest (whitespace, key order, escapes, a duplicate key
+    that parses to the same value) keeps this identity and its signature.
+    """
+
+    if not isinstance(payload, dict):
+        return None
+    try:
+        return hashlib.sha256(
+            _unsigned_applied_encoding_manifest_bytes(payload)
+        ).hexdigest()
+    except (TypeError, ValueError, RecursionError):
+        return None
+
+
+def _signed_manifest_generated_at(payload: object) -> datetime | None:
+    """Return the signed, timezone-aware generated_at of a manifest, or None."""
+
+    value = payload.get("generated_at") if isinstance(payload, dict) else None
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+def _guard_owner_rollback_issues(
+    repo_path: Path,
+    *,
+    changed: list[str],
+    base_ref: str | None,
+    head_ref: str,
+    historical_head_ref: str,
+    retrospective: bool,
+    base_tree_cache: dict[str, _GuardBaseReceiptTree],
+    roots: tuple[str, ...],
+) -> list[str]:
+    """Refuse an older signed owner that replays over a verified base owner.
+
+    A head manifest whose bytes differ from the base bytes at its path is a
+    new claimant. It must be signed later (``generated_at`` is inside the
+    signed payload) than every signature-verified base owner it displaces:
+    the base manifest at its own path, each changed base manifest, and every
+    base manifest, at any path under the manifest root, that lists one of the
+    files it lists (an index of all base manifest claims, read in one
+    ``cat-file --batch``). Every writer stamps the signing time, so a fresh
+    encode, refresh, retirement or migration passes, while an older signed
+    manifest restored byte for byte, re-serialized, or copied to another
+    manifest path, does not.
+
+    Writers stamp either microseconds or whole seconds. Two times are a tie
+    only when they fall in the same whole second and one of them has zero
+    microseconds (a whole-second record); otherwise they compare strictly. A
+    tie is admitted only when complete Git history shows the claimant's
+    signed payload never stood at its path or the owner's path (a shallow
+    clone fails closed). A displaced base owner that carries a signed-manifest
+    schema label but cannot be verified cannot be ordered, so the claimant
+    is refused. The owner's own signed
+    payload at another path carries no new authority and is not compared. A
+    new claimant signed more than an hour after the guard's own clock is
+    refused, so a skewed signer cannot lock a module. A deliberate revert to
+    an older signed version needs a fresh signature.
+    """
+
+    changed_manifests = {
+        path
+        for path in changed
+        if _is_applied_encoding_manifest_path(Path(path), roots=roots)
+    }
+    if not changed_manifests:
+        return []
+    base = base_ref or head_ref
+    if base_ref is None and not (repo_path / ".git").exists():
+        return []
+    head_paths, inventory_issues = _guard_head_manifest_inventory(
+        repo_path, roots=roots
+    )
+    if inventory_issues:
+        return inventory_issues
+    if base not in base_tree_cache:
+        base_tree_cache[base] = _guard_base_receipt_tree(repo_path, base)
+    tree = base_tree_cache[base]
+    if tree.issue:
+        return [
+            ValidationIssue(f"{path} {tree.issue}", check=_OWNER_ROLLBACK_CHECK)
+            for path in sorted(changed_manifests)
+        ]
+
+    claim_index, index_issue = _guard_base_manifest_claim_index(repo_path, tree)
+    if index_issue:
+        return [
+            ValidationIssue(f"{path} {index_issue}", check=_OWNER_ROLLBACK_CHECK)
+            for path in sorted(changed_manifests)
+        ]
+    now = datetime.now(timezone.utc)
+
+    def base_object_id(path: str) -> str | None:
+        records = tree.records.get(os.fsencode(path), [])
+        if len(records) != 1:
+            return None if not records else ""
+        fields = records[0].split(b"\t", 1)[0].split()
+        return fields[2].decode("ascii") if len(fields) >= 3 else ""
+
+    signing_broker: SigningBroker | Ed25519PublicKey | None = None
+    owners: dict[str, tuple[str | None, datetime | None, set[str]] | None] = {}
+    unverifiable: set[str] = set()
+
+    def verified_owner(
+        path: str,
+    ) -> tuple[str | None, datetime | None, set[str]] | None:
+        nonlocal signing_broker
+        if path in owners:
+            return owners[path]
+        owners[path] = None
+        raw, read_issues = _guard_base_receipt_bytes(
+            repo_path, base, Path(path), base_tree_cache=base_tree_cache
+        )
+        if raw is None or read_issues:
+            return None
+        if signing_broker is None:
+            signing_broker = _applied_encoding_manifest_verifier()
+            if not signing_broker:
+                raise SigningBrokerError(
+                    "A protected signing broker is required to verify base receipts"
+                )
+        claims, claim_issues = _guard_base_manifest_claims(
+            raw,
+            repo_path=repo_path,
+            manifest_path=path,
+            historical_head_ref=historical_head_ref,
+            retrospective=retrospective,
+            roots=roots,
+            signing_broker=signing_broker,
+            snapshot_commit=base,
+        )
+        if claim_issues:
+            # An unverified predecessor is an obligation for the replacement
+            # readers, never an ordering authority. A record that carries a
+            # signed-manifest schema label but fails verification is noted:
+            # a claimant that displaces it is refused (fail closed).
+            try:
+                labelled = json.loads(raw)
+            except (ValueError, RecursionError):
+                labelled = None
+            if isinstance(labelled, dict) and _apply_manifest_schema_admitted(labelled):
+                unverifiable.add(path)
+            return None
+        owners[path] = (
+            _signed_manifest_identity(json.loads(raw)),
+            _signed_manifest_generated_at(json.loads(raw)),
+            claims,
+        )
+        return owners[path]
+
+    identities: dict[str, str | None] = {}
+
+    def earlier_blobs(*paths: str) -> tuple[set[str], str | None]:
+        """Signed identities the paths held in any commit reachable from the base.
+
+        The identity is what the signature binds (the canonical unsigned
+        payload), so a re-serialized copy of an earlier manifest (whitespace,
+        key order, escapes, duplicate keys) is still recognized. Uses only Git
+        query shapes the trusted Git wrapper admits.
+        """
+
+        try:
+            if (
+                _rulespec_migration_git(
+                    repo_path, "rev-parse", "--is-shallow-repository"
+                ).strip()
+                != "false"
+            ):
+                raise RuntimeError("shallow history")
+            base_commit = _rulespec_migration_git(
+                repo_path, "rev-parse", f"{base}^{{commit}}"
+            ).strip()
+            first_parents = _rulespec_migration_git(
+                repo_path, "rev-list", "--first-parent", base_commit
+            ).split()
+            if re.fullmatch(r"[0-9a-f]{40}", base_commit) is None or not first_parents:
+                raise RuntimeError("no first-parent history")
+            root = first_parents[-1]
+            commits = {root}
+            if root != base_commit:
+                commits.update(
+                    _rulespec_migration_git(
+                        repo_path,
+                        "log",
+                        "--full-history",
+                        "-m",
+                        "--format=%H",
+                        "--no-renames",
+                        f"{root}..{base_commit}",
+                        "--",
+                        *paths,
+                    ).split()
+                )
+            seen = set()
+            for commit in sorted(commits):
+                for path in paths:
+                    listing = _rulespec_migration_git_bytes(
+                        repo_path, "ls-tree", "-z", commit, "--", path
+                    )
+                    for record in listing.split(b"\0"):
+                        fields = record.split(b"\t", 1)[0].split()
+                        if len(fields) != 3 or fields[1] != b"blob":
+                            continue
+                        blob_id = fields[2].decode("ascii")
+                        if blob_id not in identities:
+                            try:
+                                identities[blob_id] = _signed_manifest_identity(
+                                    json.loads(
+                                        _rulespec_migration_git_bytes(
+                                            repo_path, "cat-file", "blob", blob_id
+                                        )
+                                    )
+                                )
+                            except (ValueError, RecursionError):
+                                identities[blob_id] = None
+                        if identities[blob_id] is not None:
+                            seen.add(identities[blob_id])
+        except (OSError, RuntimeError, UnicodeError):
+            return set(), (
+                "cannot prove from complete Git history that it is not an "
+                "earlier owner signed at the same time"
+            )
+        return seen, None
+
+    issues: list[str] = []
+    for claimant in head_paths:
+        try:
+            raw = read_bounded_regular_file(
+                repo_path,
+                repo_path / claimant,
+                label="head provenance claimant",
+                max_bytes=1024 * 1024,
+            )
+        except (OSError, UnsafeCorpusPathError):
+            # The verified loaders refuse unsafe or unreadable receipts.
+            continue
+        object_id = hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest()
+        if base_object_id(claimant) == object_id:
+            continue
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeError, json.JSONDecodeError, RecursionError):
+            continue
+        entries = payload.get("applied_files") if isinstance(payload, dict) else None
+        covered = (
+            {
+                item["path"]
+                for item in entries
+                if isinstance(item, dict) and isinstance(item.get("path"), str)
+            }
+            if isinstance(entries, list)
+            else set()
+        )
+        candidates = {claimant} | changed_manifests
+        indexed_owners: set[str] = set()
+        for path in covered:
+            indexed_owners.update(claim_index.get(path, ()))
+            candidates.update(claim_index.get(path, ()))
+            relative = Path(path)
+            if _is_protected_rulespec_yaml_path(relative, roots=roots):
+                if path.endswith(RULESPEC_TEST_FILE_SUFFIX):
+                    relative = Path(path[: -len(RULESPEC_TEST_FILE_SUFFIX)] + ".yaml")
+                candidates.add(_applied_encoding_manifest_path(relative).as_posix())
+        claimant_time = _signed_manifest_generated_at(payload)
+        claimant_identity = _signed_manifest_identity(payload)
+        if claimant_time is not None and claimant_time > now + timedelta(hours=1):
+            issues.append(
+                ValidationIssue(
+                    f"{claimant} is signed in the future (generated_at "
+                    f"{payload.get('generated_at')}); a new owner may not be dated "
+                    "more than one hour after the guard's clock",
+                    check=_OWNER_ROLLBACK_CHECK,
+                )
+            )
+            continue
+        try:
+            for owner in sorted(candidates):
+                verified = verified_owner(owner)
+                if verified is None:
+                    if owner in unverifiable and (
+                        owner == claimant or owner in indexed_owners
+                    ):
+                        issues.append(
+                            ValidationIssue(
+                                f"{claimant} displaces the base owner {owner}, whose "
+                                "signature or contract cannot be verified; it cannot "
+                                "be ordered, so the change is refused",
+                                check=_OWNER_ROLLBACK_CHECK,
+                            )
+                        )
+                    continue
+                owner_identity, owner_time, owner_claims = verified
+                if owner != claimant and not owner_claims & covered:
+                    continue
+                if (
+                    claimant_identity is not None
+                    and claimant_identity == owner_identity
+                ):
+                    # The same signed owner, kept or moved: no new authority.
+                    continue
+                if (
+                    owner_time is not None
+                    and claimant_time is not None
+                    and claimant_time.replace(microsecond=0)
+                    == owner_time.replace(microsecond=0)
+                    and (claimant_time.microsecond == 0 or owner_time.microsecond == 0)
+                ):
+                    # Second-precision writers can tie: decide a tie by
+                    # history, so a manifest already used at either path
+                    # cannot return.
+                    seen, history_issue = earlier_blobs(claimant, owner)
+                    if history_issue:
+                        issues.append(
+                            ValidationIssue(
+                                f"{claimant} {history_issue}",
+                                check=_OWNER_ROLLBACK_CHECK,
+                            )
+                        )
+                        continue
+                    if claimant_identity is not None and claimant_identity not in seen:
+                        continue
+                    issues.append(
+                        ValidationIssue(
+                            f"{claimant} does not supersede the verified base owner "
+                            f"{owner}: its signed generated_at is not later than "
+                            "the owner's; restoring an older signed owner needs a "
+                            "fresh signature",
+                            check=_OWNER_ROLLBACK_CHECK,
+                        )
+                    )
+                    continue
+                if (
+                    owner_time is None
+                    or claimant_time is None
+                    or not claimant_time > owner_time
+                ):
+                    issues.append(
+                        ValidationIssue(
+                            f"{claimant} does not supersede the verified base owner "
+                            f"{owner}: its signed generated_at is not later than "
+                            "the owner's; restoring an older signed owner needs a "
+                            "fresh signature",
+                            check=_OWNER_ROLLBACK_CHECK,
+                        )
+                    )
+        except SigningBrokerError as exc:
+            return [str(exc)]
+    return issues
+
+
+def _guard_base_manifest_claim_index(
+    repo_path: Path, tree: _GuardBaseReceiptTree
+) -> tuple[dict[str, set[str]], str | None]:
+    """Map each file to every base manifest (any path) whose entries name it.
+
+    Reads every regular ``.json`` blob under the manifest root of the base
+    tree in one ``git cat-file --batch`` (a shape the trusted Git wrapper
+    admits). Unparseable blobs name nothing; the readers refuse them.
+    """
+
+    prefix = os.fsencode(APPLIED_ENCODING_MANIFEST_DIR.as_posix() + "/")
+    wanted: dict[str, str] = {}
+    for encoded_path, records in tree.records.items():
+        if not encoded_path.startswith(prefix) or not encoded_path.endswith(b".json"):
+            continue
+        if len(records) != 1:
+            continue
+        fields = records[0].split(b"\t", 1)[0].split()
+        if len(fields) < 3 or fields[0] != b"100644" or fields[1] != b"blob":
+            continue
+        wanted[fields[2].decode("ascii")] = os.fsdecode(encoded_path)
+    index: dict[str, set[str]] = defaultdict(set)
+    if not wanted:
+        return index, None
+    object_ids = sorted(wanted)
+    try:
+        completed = subprocess.run(
+            ["git", "-C", str(repo_path), "cat-file", "--batch"],
+            input=("\n".join(object_ids) + "\n").encode("ascii"),
+            capture_output=True,
+            env=_rulespec_migration_git_environment(),
+            check=False,
+        )
+    except OSError:
+        return index, "cannot index the base manifest claims"
+    if completed.returncode:
+        return index, "cannot index the base manifest claims"
+    out = completed.stdout
+    cursor = 0
+    try:
+        for object_id in object_ids:
+            newline = out.index(b"\n", cursor)
+            header = out[cursor:newline].split()
+            if len(header) != 3 or header[0].decode("ascii") != object_id:
+                raise ValueError("unexpected cat-file record")
+            size = int(header[2])
+            raw = out[newline + 1 : newline + 1 + size]
+            cursor = newline + 1 + size + 1
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except (UnicodeError, ValueError, RecursionError):
+                continue
+            entries = (
+                payload.get("applied_files") if isinstance(payload, dict) else None
+            )
+            if not isinstance(entries, list):
+                continue
+            for item in entries:
+                if isinstance(item, dict) and isinstance(item.get("path"), str):
+                    index[item["path"]].add(wanted[object_id])
+    except (ValueError, UnicodeError):
+        return index, "cannot index the base manifest claims"
+    return index, None
+
+
+def _guard_single_signed_owner_issues(
+    repo_path: Path, *, changed: list[str], roots: tuple[str, ...]
+) -> list[str]:
+    """At most one signed owner manifest may claim a file the change touches.
+
+    Touched files are the protected RuleSpec files that the change modifies
+    or that a changed manifest lists as live and that exist. Shared metadata
+    a manifest may list (such as ``known-validation-gaps.yaml`` or
+    ``.axiom/toolchain.toml`` in a legacy replacement) is not owned this way. Every head manifest under the manifest
+    root (any path) that lists a touched file as live counts when its schema
+    is admitted and its signature verifies against the current apply key.
+    Unsigned or obsolete records (v1) are not owners and do not count.
+    """
+
+    touched: set[str] = {
+        path
+        for path in changed
+        if _is_protected_rulespec_yaml_path(Path(path), roots=roots)
+        and not _is_unambiguously_absent_repo_path(repo_path, Path(path))
+    }
+    changed_manifests = [
+        path
+        for path in changed
+        if _is_applied_encoding_manifest_path(Path(path), roots=roots)
+        and not _is_unambiguously_absent_repo_path(repo_path, Path(path))
+    ]
+    if not touched and not changed_manifests:
+        return []
+    head_paths, inventory_issues = _guard_head_manifest_inventory(
+        repo_path, roots=roots
+    )
+    if inventory_issues:
+        return inventory_issues
+    payloads: dict[str, dict[str, Any]] = {}
+    for path in head_paths:
+        try:
+            payload = json.loads(
+                read_bounded_regular_file(
+                    repo_path,
+                    repo_path / path,
+                    label="head owner manifest",
+                    max_bytes=1024 * 1024,
+                ).decode("utf-8")
+            )
+        except (
+            OSError,
+            UnsafeCorpusPathError,
+            UnicodeError,
+            ValueError,
+            RecursionError,
+        ):
+            continue
+        if isinstance(payload, dict):
+            payloads[path] = payload
+
+    def live_entries(payload: dict[str, Any]) -> set[str]:
+        entries = payload.get("applied_files")
+        return (
+            {
+                item["path"]
+                for item in entries
+                if isinstance(item, dict)
+                and isinstance(item.get("path"), str)
+                and item.get("deleted") is not True
+            }
+            if isinstance(entries, list)
+            else set()
+        )
+
+    for path in changed_manifests:
+        if path in payloads:
+            touched.update(
+                item
+                for item in live_entries(payloads[path])
+                if _is_protected_rulespec_yaml_path(Path(item), roots=roots)
+                and not _is_unambiguously_absent_repo_path(repo_path, Path(item))
+            )
+    claimants: dict[str, list[str]] = defaultdict(list)
+    for path, payload in payloads.items():
+        for item in live_entries(payload) & touched:
+            claimants[item].append(path)
+    contested = {item: paths for item, paths in claimants.items() if len(paths) > 1}
+    if not contested:
+        return []
+    try:
+        verifier = _applied_encoding_manifest_verifier()
+    except SigningBrokerError as exc:
+        return [str(exc)]
+    if not verifier:
+        return [
+            ValidationIssue(
+                "A protected signing broker is required to count signed owners",
+                check=_SINGLE_SIGNED_OWNER_CHECK,
+            )
+        ]
+    signed: dict[str, bool] = {}
+
+    def is_signed(path: str) -> bool:
+        if path not in signed:
+            payload = payloads[path]
+            signed[path] = (
+                _apply_manifest_schema_admitted(payload)
+                and _applied_encoding_manifest_signature_issue(payload, verifier)
+                is None
+            )
+        return signed[path]
+
+    issues: list[str] = []
+    for item, paths in sorted(contested.items()):
+        owners = sorted(path for path in paths if is_signed(path))
+        if len(owners) > 1:
+            issues.append(
+                ValidationIssue(
+                    f"{item} is claimed by more than one signed owner manifest "
+                    f"({', '.join(owners)}); keep exactly one",
+                    check=_SINGLE_SIGNED_OWNER_CHECK,
+                )
+            )
+    return issues
+
+
+_OWNER_LAYOUT_JURISDICTION = re.compile(r"[a-z]{2}(?:-[a-z0-9_]+)*")
+
+
+def _old_layout_primary(path: Path) -> Path:
+    """The primary module of a primary or companion path."""
+
+    text = path.as_posix()
+    if text.endswith(RULESPEC_TEST_FILE_SUFFIX):
+        return Path(text[: -len(RULESPEC_TEST_FILE_SUFFIX)] + ".yaml")
+    return path
+
+
+def _unchanged_base_owners_cover(
+    repo_path: Path,
+    files: set[str],
+    *,
+    base_ref: str,
+    historical_head_ref: str,
+    retrospective: bool,
+    roots: tuple[str, ...],
+    signing_broker: SigningBroker | Ed25519PublicKey,
+    base_tree_cache: dict[str, _GuardBaseReceiptTree],
+) -> bool:
+    """Whether unchanged, base-verified canonical owners cover the live files."""
+
+    owners: dict[str, dict[str, str]] = {}
+    for path in sorted(files):
+        owner = _applied_encoding_manifest_path(_old_layout_primary(Path(path)))
+        key = owner.as_posix()
+        if key not in owners:
+            base_raw, base_issues = _guard_base_receipt_bytes(
+                repo_path, base_ref, owner, base_tree_cache=base_tree_cache
+            )
+            if base_raw is None or base_issues:
+                return False
+            try:
+                head_raw = read_bounded_regular_file(
+                    repo_path,
+                    repo_path / owner,
+                    label="unchanged canonical owner",
+                    max_bytes=1024 * 1024,
+                )
+            except (OSError, UnsafeCorpusPathError):
+                return False
+            if head_raw != base_raw:
+                return False
+            claims, claim_issues = _guard_base_manifest_claims(
+                base_raw,
+                repo_path=repo_path,
+                manifest_path=key,
+                historical_head_ref=historical_head_ref,
+                retrospective=retrospective,
+                roots=roots,
+                signing_broker=signing_broker,
+                snapshot_commit=base_ref,
+            )
+            if claim_issues:
+                return False
+            entries = json.loads(base_raw).get("applied_files")
+            owners[key] = {
+                item["path"]: item["sha256"]
+                for item in entries
+                if isinstance(item, dict)
+                and isinstance(item.get("path"), str)
+                and isinstance(item.get("sha256"), str)
+                and item.get("deleted") is not True
+            }
+        live_base, live_issues = _guard_base_receipt_bytes(
+            repo_path, base_ref, Path(path), base_tree_cache=base_tree_cache
+        )
+        try:
+            live = read_bounded_regular_file(
+                repo_path,
+                repo_path / path,
+                label="covered live file",
+                max_bytes=4 * 1024 * 1024,
+            )
+        except (OSError, UnsafeCorpusPathError):
+            return False
+        if (
+            live_issues
+            or live_base != live
+            or owners[key].get(path) != hashlib.sha256(live).hexdigest()
+        ):
+            return False
+    return True
+
+
+def _strict_owner_json(raw: bytes) -> object:
+    """Parse owner JSON, refusing a duplicate key (``ValueError``)."""
+
+    def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        result: dict[str, object] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate owner manifest key")
+            result[key] = value
+        return result
+
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+
+
+def _old_layout_owner_coverage(
+    repo_path: Path, owner: Path, *, layout: str, jurisdiction: str
+) -> set[str] | None:
+    """Repository paths an old-layout owner names, or None when unreadable.
+
+    A ``<jurisdiction>/.axiom`` manifest lists paths relative to that
+    jurisdiction. A historical-root manifest names no jurisdiction: a full
+    repository path counts as written, and a jurisdiction-relative path
+    counts for ``jurisdiction`` only when no other jurisdiction holds a file
+    at that relative path (then it is that module's record, not this one's).
+    Entries marked ``deleted`` cover nothing. A duplicate JSON key makes the
+    owner unreadable, so no parser can read a different coverage.
+    """
+
+    try:
+        raw = read_bounded_regular_file(
+            repo_path,
+            repo_path / owner,
+            label="old-layout owner manifest",
+            max_bytes=16 * 1024 * 1024,
+        )
+        payload = _strict_owner_json(raw)
+    except (
+        OSError,
+        UnsafeCorpusPathError,
+        UnicodeError,
+        ValueError,
+        RecursionError,
+    ):
+        return None
+    entries = payload.get("applied_files") if isinstance(payload, dict) else None
+    if not isinstance(entries, list):
+        return None
+    covered: set[str] = set()
+    for item in entries:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+            return None
+        if item.get("deleted") is True:
+            continue
+        path = item["path"]
+        if layout == "jurisdiction":
+            covered.add(f"{jurisdiction}/{path}")
+            continue
+        covered.add(path)
+        first = path.split("/", 1)[0]
+        if _OWNER_LAYOUT_JURISDICTION.fullmatch(first) and (repo_path / first).is_dir():
+            continue
+        try:
+            others = [
+                child.name
+                for child in repo_path.iterdir()
+                if child.name != jurisdiction
+                and _OWNER_LAYOUT_JURISDICTION.fullmatch(child.name)
+                and not _is_unambiguously_absent_repo_path(
+                    repo_path, Path(child.name) / path
+                )
+            ]
+        except OSError:
+            return None
+        if not others:
+            covered.add(f"{jurisdiction}/{path}")
+    return covered
+
+
+def _old_layout_owner_paths(primary: Path) -> tuple[tuple[str, Path], ...]:
+    """The jurisdiction and historical-root owner positions of a primary.
+
+    The same path rules as ``_legacy_replacement_base_manifest_path``.
+    """
+
+    rest = Path(*primary.parts[1:])
+    return (
+        (
+            "jurisdiction",
+            (Path(primary.parts[0]) / APPLIED_ENCODING_MANIFEST_DIR / rest).with_suffix(
+                ".json"
+            ),
+        ),
+        (
+            "historical-root",
+            (APPLIED_ENCODING_MANIFEST_DIR / rest).with_suffix(".json"),
+        ),
+    )
+
+
+def _guard_preserved_obsolete_alias(
+    repo_path: Path,
+    owner: Path,
+    primary: Path,
+    *,
+    base_ref: str,
+    roots: tuple[str, ...],
+    base_tree_cache: dict[str, _GuardBaseReceiptTree],
+) -> bool:
+    """Whether an unchanged historical-root owner is a tolerated obsolete alias.
+
+    The changed-receipt coverage reader already tolerates an unchanged
+    obsolete manual alias whose every claim differs from a preserved claim of
+    a signature-verified, unchanged canonical owner
+    (``_guard_unchanged_obsolete_manual_alias``). Apply the same predicate,
+    with the same preserved claims, so this check does not refuse it.
+    """
+
+    canonical = _applied_encoding_manifest_path(primary).as_posix()
+    base_raw, base_issues = _guard_base_receipt_bytes(
+        repo_path, base_ref, Path(canonical), base_tree_cache=base_tree_cache
+    )
+    if base_raw is None or base_issues:
+        return False
+    try:
+        signing_broker = _applied_encoding_manifest_verifier()
+        if not signing_broker:
+            return False
+        _claims, claim_issues = _guard_base_manifest_claims(
+            base_raw,
+            repo_path=repo_path,
+            manifest_path=canonical,
+            historical_head_ref="HEAD",
+            retrospective=False,
+            roots=roots,
+            signing_broker=signing_broker,
+            snapshot_commit=base_ref,
+        )
+        base_entries = json.loads(base_raw).get("applied_files")
+        head_payload = json.loads(
+            read_bounded_regular_file(
+                repo_path,
+                repo_path / canonical,
+                label="preserved canonical owner",
+                max_bytes=1024 * 1024,
+            ).decode("utf-8")
+        )
+        alias_raw = read_bounded_regular_file(
+            repo_path,
+            repo_path / owner,
+            label="unchanged obsolete receipt",
+            max_bytes=1024 * 1024,
+        )
+        alias_payload = json.loads(alias_raw.decode("utf-8"))
+    except (
+        SigningBrokerError,
+        OSError,
+        UnsafeCorpusPathError,
+        UnicodeError,
+        ValueError,
+        RecursionError,
+        AttributeError,
+    ):
+        return False
+    if (
+        claim_issues
+        or not isinstance(base_entries, list)
+        or not isinstance(head_payload, dict)
+        or head_payload.get("applied_files") != base_entries
+        or not isinstance(alias_payload, dict)
+    ):
+        return False
+    preserved: dict[str, str] = {}
+    for item in base_entries:
+        if not isinstance(item, dict) or set(item) != {"path", "sha256"}:
+            return False
+        path = item["path"]
+        if not isinstance(path, str) or not isinstance(item["sha256"], str):
+            return False
+        live_raw, read_issues = _guard_base_receipt_bytes(
+            repo_path, base_ref, Path(path), base_tree_cache=base_tree_cache
+        )
+        try:
+            live = read_bounded_regular_file(
+                repo_path,
+                repo_path / path,
+                label="preserved canonical claim",
+                max_bytes=4 * 1024 * 1024,
+            )
+        except (OSError, UnsafeCorpusPathError):
+            return False
+        if (
+            read_issues
+            or live_raw != live
+            or hashlib.sha256(live).hexdigest() != item["sha256"]
+        ):
+            return False
+        preserved[path] = item["sha256"]
+    return _guard_unchanged_obsolete_manual_alias(
+        repo_path,
+        manifest_path=owner.as_posix(),
+        raw=alias_raw,
+        payload=alias_payload,
+        base_ref=base_ref,
+        roots=roots,
+        base_tree_cache=base_tree_cache,
+        preserved_claims=preserved,
+    )
+
+
+def _reviewed_repair_binds_predecessor(
+    repo_path: Path, primary: Path, owner: Path
+) -> bool:
+    """Whether the module's signed reviewed repair binds ``owner`` as predecessor.
+
+    The reviewed-repair lane keeps a historical-root predecessor in place
+    (``canonical_manifest: absent``) and verifies that it is unchanged. The
+    canonical owner must carry an admitted schema and a signature that
+    verifies against the current apply key, and its code-reviewed binding must
+    name this module, this path and the exact bytes at that path.
+    """
+
+    canonical = _applied_encoding_manifest_path(primary)
+    try:
+        payload = json.loads(
+            read_bounded_regular_file(
+                repo_path,
+                repo_path / canonical,
+                label="reviewed repair owner",
+                max_bytes=1024 * 1024,
+            ).decode("utf-8")
+        )
+        if (
+            not isinstance(payload, dict)
+            or payload.get("tool") != APPLIED_ENCODING_REVIEWED_REPAIR_TOOL
+            or not _apply_manifest_schema_admitted(payload)
+        ):
+            return False
+        verifier = _applied_encoding_manifest_verifier()
+        if (
+            not verifier
+            or _applied_encoding_manifest_signature_issue(payload, verifier) is not None
+        ):
+            return False
+        from .reviewed_repair_patch import verify_repair_binding
+
+        package, _postimage = verify_repair_binding(payload.get("reviewed_repair"))
+        declared = package.manifest
+        predecessor = declared["predecessor"]
+        owner_raw = read_bounded_regular_file(
+            repo_path,
+            repo_path / owner,
+            label="reviewed repair predecessor",
+            max_bytes=16 * 1024 * 1024,
+        )
+    except (
+        OSError,
+        UnsafeCorpusPathError,
+        UnicodeError,
+        ValueError,
+        RecursionError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        SigningBrokerError,
+    ):
+        return False
+    return (
+        isinstance(declared, dict)
+        and isinstance(predecessor, dict)
+        and declared.get("rulespec_path") == primary.as_posix()
+        and predecessor.get("path") == owner.as_posix()
+        and predecessor.get("canonical_manifest") == "absent"
+        and predecessor.get("sha256") == hashlib.sha256(owner_raw).hexdigest()
+    )
+
+
+def _guard_old_layout_owner_issues(
+    repo_path: Path,
+    *,
+    changed: list[str],
+    roots: tuple[str, ...],
+    base_ref: str | None = None,
+    base_tree_cache: dict[str, _GuardBaseReceiptTree] | None = None,
+) -> list[str]:
+    """Refuse a second, old-layout owner beside a module the change touches.
+
+    For each live primary whose primary, companion or canonical owner the
+    change adds or modifies, an owner manifest at its jurisdiction or
+    historical-root position that covers the primary or its companion is a
+    second owner record. Delete it in the same change. An owner that cannot be
+    read for coverage fails closed. The one exception is the unchanged
+    obsolete manual alias that the coverage reader already tolerates beside a
+    verified, unchanged canonical owner (``base_ref`` given, not ``--all``).
+    """
+
+    if base_tree_cache is None:
+        base_tree_cache = {}
+
+    primaries: set[Path] = set()
+    for label in changed:
+        path = Path(label)
+        if _is_protected_rulespec_yaml_path(path, roots=roots):
+            primary = _old_layout_primary(path)
+        elif (
+            _is_applied_encoding_manifest_path(path, roots=roots)
+            and len(path.parts) > 3
+            and _OWNER_LAYOUT_JURISDICTION.fullmatch(path.parts[2])
+        ):
+            primary = Path(*path.parts[2:]).with_suffix(".yaml")
+        else:
+            continue
+        if (
+            len(primary.parts) < 3
+            or not _is_protected_rulespec_yaml_path(primary, roots=roots)
+            or _is_unambiguously_absent_repo_path(repo_path, primary)
+        ):
+            continue
+        primaries.add(primary)
+    issues: list[str] = []
+    for primary in sorted(primaries):
+        pair = {primary.as_posix(), companion_path(primary).as_posix()}
+        for layout, owner in _old_layout_owner_paths(primary):
+            if _is_unambiguously_absent_repo_path(repo_path, owner):
+                continue
+            if _reviewed_repair_binds_predecessor(repo_path, primary, owner):
+                # The signed reviewed repair names these exact bytes as its
+                # predecessor and requires them to stay unchanged.
+                continue
+            covered = _old_layout_owner_coverage(
+                repo_path, owner, layout=layout, jurisdiction=primary.parts[0]
+            )
+            if covered is None:
+                issues.append(
+                    ValidationIssue(
+                        f"{primary.as_posix()} has an owner manifest "
+                        f"{owner.as_posix()} in the {layout} layout that cannot be "
+                        "read for coverage",
+                        check=_OLD_LAYOUT_OWNER_CHECK,
+                    )
+                )
+            elif covered & pair:
+                if (
+                    layout == "historical-root"
+                    and base_ref is not None
+                    and owner.as_posix() not in changed
+                    and _guard_preserved_obsolete_alias(
+                        repo_path,
+                        owner,
+                        primary,
+                        base_ref=base_ref,
+                        roots=roots,
+                        base_tree_cache=base_tree_cache,
+                    )
+                ):
+                    continue
+                issues.append(
+                    ValidationIssue(
+                        f"{primary.as_posix()} has a second owner manifest "
+                        f"{owner.as_posix()} in the {layout} layout that covers "
+                        f"{', '.join(sorted(covered & pair))}; delete the stale "
+                        "owner in the same change",
+                        check=_OLD_LAYOUT_OWNER_CHECK,
+                    )
+                )
+    return issues
+
+
+def _stale_historical_root_owner_coverage(
+    repo_path: Path, base_path: str, raw: bytes, *, roots: tuple[str, ...]
+) -> set[str]:
+    """Live files a deleted historical-root owner names at its own position.
+
+    Empty unless ``base_path`` is a historical-root manifest, absent from the
+    head, whose every covered entry resolves to a live protected file of a
+    module whose historical-root position is ``base_path``.
+    """
+
+    path = Path(base_path)
+    if (
+        len(path.parts) < 3
+        or path.parts[:2] != APPLIED_ENCODING_MANIFEST_DIR.parts
+        or _OWNER_LAYOUT_JURISDICTION.fullmatch(path.parts[2])
+        or not _is_unambiguously_absent_repo_path(repo_path, path)
+    ):
+        return set()
+    try:
+        payload = _strict_owner_json(raw)
+    except (UnicodeError, ValueError, RecursionError):
+        return set()
+    entries = payload.get("applied_files") if isinstance(payload, dict) else None
+    if not isinstance(entries, list) or not entries:
+        return set()
+    resolved: set[str] = set()
+    for item in entries:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+            return set()
+        if item.get("deleted") is True:
+            continue
+        candidates = [
+            target
+            for target in [item["path"]]
+            + [
+                f"{child.name}/{item['path']}"
+                for child in sorted(repo_path.iterdir())
+                if _OWNER_LAYOUT_JURISDICTION.fullmatch(child.name)
+            ]
+            if _is_protected_rulespec_yaml_path(Path(target), roots=roots)
+            and len(Path(target).parts) >= 3
+            and not _is_unambiguously_absent_repo_path(repo_path, Path(target))
+        ]
+        if len(candidates) != 1:
+            return set()
+        target = Path(candidates[0])
+        if (
+            dict(_old_layout_owner_paths(_old_layout_primary(target)))[
+                "historical-root"
+            ]
+            != path
+            or not (repo_path / target).is_file()
+        ):
+            return set()
+        resolved.add(target.as_posix())
+    return resolved
 
 
 def _is_unambiguously_absent_repo_path(repo_path: Path, relative: Path) -> bool:
@@ -31203,6 +33520,16 @@ def _applied_manifest_exact_schema_issues(
                 manifest_label=manifest_label,
                 field_variants=_REVIEWED_CANDIDATE_V6_MANIFEST_VARIANTS,
             )
+        )
+    if (
+        contract == "reviewed candidate promotion"
+        and not v6
+        and _replacement_receipt.enabled()
+        and _replacement_receipt.BINDING_FIELD in payload
+    ):
+        # A reviewed replacement: the same contract plus its signed receipt.
+        variants = tuple(
+            fields | {_replacement_receipt.BINDING_FIELD} for fields in variants
         )
     admitted_fields = frozenset().union(*variants)
     if not v6 and frozenset(payload) not in variants:
@@ -34867,6 +37194,27 @@ def _load_verified_applied_encoding_manifest_payload(
             admit_v6=True,
         )
     )
+    if (
+        _replacement_receipt.enabled()
+        and tool == APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL
+        and _replacement_receipt.BINDING_FIELD in payload
+    ):
+        issues.extend(
+            _replacement_receipt.binding_issues(
+                payload, manifest_label=manifest_label, manifest_path=manifest_label
+            )
+        )
+        try:
+            # A receipt-bearing manifest has one reading: no duplicate key
+            # (last-key-wins could hide one) and no non-finite number.
+            _replacement_receipt.strict_loads(manifest_bytes)
+        except (UnicodeError, ValueError, RecursionError) as exc:
+            issues.append(
+                ValidationIssue(
+                    f"{manifest_label} is not strict JSON: {exc}",
+                    check=_replacement_receipt.CHECK_RECEIPT_SHAPE,
+                )
+            )
     if expected_encoder_identity is None:
         try:
             expected_encoder_identity = _current_guard_encoder_execution_identity()
@@ -35170,7 +37518,14 @@ def _load_verified_applied_encoding_manifest_payload(
         )
     )
     source_attestation = payload.get("source_attestation")
-    if isinstance(source_attestation, dict):
+    if isinstance(
+        source_attestation, dict
+    ) and not _attestation_carry.guard_carry_accepts(
+        source_attestation,
+        payload,
+        manifest_label=manifest_label,
+        manifest_sha256=manifest_sha256,
+    ):
         toolchain = load_rulespec_toolchain(repo_path)
         if source_attestation.get("corpus_release") != toolchain.corpus_release:
             issues.append(
@@ -36368,30 +38723,6 @@ def _encoder_git_history_admission_issue(
     except (OSError, subprocess.SubprocessError, RuntimeError, UnicodeError) as exc:
         return f"cannot prove encoder producer ancestry: {exc}"
     return None
-
-
-def cmd_admission_registry(args) -> int:
-    """Export a protected registry, or check a checkout's registry files."""
-
-    from . import rulespec_admission_registry as registry_module
-
-    try:
-        if args.admission_registry_command == "export":
-            registry = registry_module.export_registry(
-                args.repo, args.commit, args.output
-            )
-        else:
-            registry = registry_module.check_working_tree_registry(args.repo)
-    except (OSError, ValueError) as exc:
-        print(f"admission-registry: {exc}", file=sys.stderr)
-        return 1
-    print(
-        f"admission registry {registry.country} at {registry.commit}: "
-        f"{len(registry.coverage_exemptions)} coverage exemptions"
-    )
-    # Recorded in check output so a result names the registry it used.
-    print(f"admission registry digest: {registry.digest}")
-    return 0
 
 
 VERIFIER_IDENTITY_SCHEMA = "axiom-encode/verifier-identity/v1"
@@ -37823,6 +40154,21 @@ _GENERALIST_REVIEW_STATE_ATTR = "_axiom_generalist_review_state"
 # The record the manifest writer built against the files it signs.
 _GENERALIST_REVIEW_APPLIED_RECORD_ATTR = "_axiom_generalist_review_applied_record"
 _REVIEWED_CANDIDATE_PROMOTION_ATTR = "_axiom_reviewed_candidate_promotion"
+# A reviewed replacement's dependents are compared with the protected base
+# tree (old bytes), not with the candidate checkout, which already holds the
+# new bytes and would tolerate every regression it causes.
+_REVIEWED_REPLACEMENT_BASELINE_ATTR = "_axiom_reviewed_replacement_baseline_root"
+
+
+def _reviewed_replacement_baseline_root(
+    result: object, policy_content_root: Path
+) -> Path:
+    """The protected-base content root of a reviewed replacement, else the checkout."""
+
+    baseline = vars(result).get(_REVIEWED_REPLACEMENT_BASELINE_ATTR)
+    return Path(baseline) if baseline is not None else policy_content_root
+
+
 # The checkout-relative files of the other units of a multi-unit promotion.
 # The apply overlay of this unit is staged without them.
 _PROMOTION_BATCH_ISOLATION_ATTR = "_axiom_promotion_batch_isolation"
@@ -64293,89 +66639,23 @@ def _apply_validation_execution_identity(
 def _runtime_attestation_path() -> Path:
     """Return the attestation path inside this interpreter's own prefix."""
 
-    return Path(sys.base_prefix) / _RUNTIME_ATTESTATION_FILENAME
+    return _runtime_attestation_path_impl()
 
 
 def _load_trusted_runtime_attestation() -> dict[str, str]:
-    """Read and validate the root-written runtime attestation, or fail closed.
+    """Read and validate the root-written runtime attestation, or fail closed."""
 
-    Every failure raises so a present marker can never silently degrade to a
-    weaker identity. Unknown sibling members (reserved for encode#1158) are
-    tolerated for forward compatibility.
-    """
+    return _load_trusted_runtime_attestation_impl(path=_runtime_attestation_path())
 
-    path = _runtime_attestation_path()
-    try:
-        raw = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise RuntimeError(
-            "Cannot apply generated RuleSpec: the trusted-runtime marker is set "
-            f"but the runtime attestation is unreadable at {path}: {exc}"
-        ) from exc
-    try:
-        payload = json.loads(raw)
-    except (json.JSONDecodeError, ValueError) as exc:
-        raise RuntimeError(
-            f"Cannot apply generated RuleSpec: the runtime attestation at {path} "
-            f"is not valid JSON: {exc}"
-        ) from exc
-    if not isinstance(payload, dict):
-        raise RuntimeError(
-            f"Cannot apply generated RuleSpec: the runtime attestation at {path} "
-            "is not a JSON object"
-        )
-    if payload.get("schema") != _RUNTIME_ATTESTATION_SCHEMA:
-        raise RuntimeError(
-            "Cannot apply generated RuleSpec: the runtime attestation schema "
-            f"{payload.get('schema')!r} is not {_RUNTIME_ATTESTATION_SCHEMA!r}"
-        )
-    provisioned_at = payload.get("provisioned_at")
-    if not isinstance(provisioned_at, str) or not provisioned_at:
-        raise RuntimeError(
-            "Cannot apply generated RuleSpec: the runtime attestation is missing "
-            "a provisioned_at timestamp"
-        )
-    encoder = payload.get("axiom_encode")
-    if not isinstance(encoder, dict):
-        raise RuntimeError(
-            "Cannot apply generated RuleSpec: the runtime attestation lacks an "
-            "axiom_encode identity object"
-        )
-    origin_repository = encoder.get("origin_repository")
-    commit = encoder.get("commit")
-    version = encoder.get("version")
-    package_tree_sha256 = encoder.get("package_tree_sha256")
-    if origin_repository != APPLIED_ENCODING_OFFICIAL_REPOSITORY:
-        raise RuntimeError(
-            "Cannot apply generated RuleSpec: the runtime attestation origin "
-            f"{origin_repository!r} is not {APPLIED_ENCODING_OFFICIAL_REPOSITORY!r}"
-        )
-    if not isinstance(commit, str) or re.fullmatch(r"[0-9a-f]{40}", commit) is None:
-        raise RuntimeError(
-            "Cannot apply generated RuleSpec: the runtime attestation commit "
-            f"{commit!r} is not a full 40-hex Git SHA"
-        )
-    if not isinstance(version, str) or not version:
-        raise RuntimeError(
-            "Cannot apply generated RuleSpec: the runtime attestation is missing "
-            "the attested encoder version"
-        )
-    if (
-        not isinstance(package_tree_sha256, str)
-        or re.fullmatch(r"[0-9a-f]{64}", package_tree_sha256) is None
-    ):
-        raise RuntimeError(
-            "Cannot apply generated RuleSpec: the runtime attestation "
-            "package_tree_sha256 is not a 64-hex digest"
-        )
-    return {
-        "origin_repository": origin_repository,
-        "commit": commit,
-        "provisioned_at": provisioned_at,
-        "version": version,
-        "package_tree_sha256": package_tree_sha256,
-        "path": str(path),
-    }
+
+def _load_trusted_runtime_attestation_document() -> tuple[
+    dict[str, str], dict[str, Any]
+]:
+    """Read and validate the attestation identity and full JSON from one read."""
+
+    return _load_trusted_runtime_attestation_document_impl(
+        path=_runtime_attestation_path()
+    )
 
 
 def _live_axiom_encode_apply_commit() -> str | None:
@@ -68793,7 +71073,12 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
         policy_repo_path,
         relative_output,
     )
-    existing_output = policy_content_root / relative_output
+    # A reviewed replacement's existing target is the protected-base module,
+    # not the candidate checkout (which holds the new bytes already).
+    existing_output = (
+        _reviewed_replacement_baseline_root(result, policy_content_root)
+        / relative_output
+    )
     existing_target_oracle_contract = None
     if (
         replacement_overlay_scope
@@ -69046,6 +71331,9 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                 ],
                 {},
             )
+        dependent_baseline_root = _reviewed_replacement_baseline_root(
+            result, policy_content_root
+        )
         dependent_pipeline = (
             _DependentRegressionPipeline(
                 overlay_pipeline=ValidatorPipeline(
@@ -69059,7 +71347,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                     rulespec_dependency_roots=staged_dependency_roots,
                 ),
                 baseline_pipeline=ValidatorPipeline(
-                    policy_repo_path=policy_content_root,
+                    policy_repo_path=dependent_baseline_root,
                     axiom_rules_path=axiom_rules_path,
                     axiom_rules_engine_ref=axiom_rules_engine_ref,
                     axiom_compose_path=axiom_compose_path,
@@ -69069,7 +71357,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                     rulespec_dependency_roots=rulespec_dependency_roots,
                 ),
                 overlay_root=overlay_content_root,
-                baseline_root=policy_content_root,
+                baseline_root=dependent_baseline_root,
             )
             if dependents
             else pipeline
