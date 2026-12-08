@@ -76,17 +76,24 @@ def reader(name: str, imports: str, formula: str, target: str, pin: str) -> byte
     ).encode()
 
 
-V1_MANUAL_PINNER = (
-    json.dumps(
-        {
-            "schema_version": "axiom-encode/applied-rulespec/v1",
-            "backend": "manual",
-            "applied_files": [{"path": PINNER.split("/", 1)[1]}],
-        },
-        sort_keys=True,
-    )
-    + "\n"
-).encode()
+def v1_owner(backend: str, path: str, *, jurisdiction_relative: bool) -> bytes:
+    listed = path.split("/", 1)[1] if jurisdiction_relative else path
+    return (
+        json.dumps(
+            {
+                "schema_version": "axiom-encode/applied-rulespec/v1",
+                "backend": backend,
+                "applied_files": [{"path": listed}],
+            },
+            sort_keys=True,
+        )
+        + "\n"
+    ).encode()
+
+
+V1_MANUAL_PINNER = v1_owner("manual", PINNER, jurisdiction_relative=True)
+V1_GENERATED_PINNER = v1_owner("openai", PINNER, jurisdiction_relative=True)
+V1_GENERATED_DEEP = v1_owner("openai", DEEP, jurisdiction_relative=False)
 
 
 @pytest.fixture
@@ -105,9 +112,20 @@ def cascade_writer(
     new_limit: str = "1",
     refresh: tuple[str, ...] = (PINNER, DEEP),
     cascade_on: bool = True,
+    manual_ok: bool = True,
+    pinner_owner: bytes | None = None,
+    deep_owner: bytes | None = None,
+    primary_rules: str = "",
 ) -> Writer:
-    """Base: f <- g (fresh) <- h (fresh); tn pins g stale. Candidate: f + refresh."""
+    """Base: f <- g (fresh) <- h (fresh); tn pins g stale. Candidate: f + refresh.
+
+    ``manual_ok`` is the owner decision ``PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER``
+    (by default the pinner owner is a v1 manual manifest, the deep pinner has
+    none).
+    """
+    pinner_owner = V1_MANUAL_PINNER if pinner_owner is None else pinner_owner
     monkeypatch.setattr(pc, "PIN_CASCADE_ENABLED", cascade_on)
+    monkeypatch.setattr(pc, "PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER", manual_ok)
     monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", True)
     monkeypatch.setattr(universe, "UNIVERSE_VALIDATION_ENABLED", True)
     run = Writer(tmp_path, "no-owner")
@@ -125,7 +143,9 @@ def cascade_writer(
         "sha256:" + sha(old_primary),
     )
     run.write(PINNER, pinner)
-    run.write(P_JURISDICTION, V1_MANUAL_PINNER)
+    run.write(P_JURISDICTION, pinner_owner)
+    if deep_owner is not None:
+        run.write(D_CANONICAL, deep_owner)
     run.write(
         DEEP,
         reader(
@@ -148,7 +168,7 @@ def cascade_writer(
     )
     run.base = run.commit("base: a pinned limit, two pinners and a stale pin")
     run.owners = {}
-    new_primary = module("new", rules=LIMIT.format(value=new_limit))
+    new_primary = module("new", rules=LIMIT.format(value=new_limit) + primary_rules)
     run.write(PRIMARY, new_primary)
     run.write(COMPANION, b"[]  # new\n")
     files = {path: run.blob(run.base, path) for path in (PRIMARY, PINNER, DEEP, STALE)}
@@ -245,7 +265,14 @@ def test_pin_cascade_end_to_end(tmp_path, monkeypatch, tools):
         assert refreshed["applied_files"] == [
             {"path": pinner, "sha256": run.derived.pinner(pinner).after_sha256}
         ]
-        assert cli._applied_manifest_counts_as_generated(refreshed)
+        # Its own owner kind: never a generator owner. The v1 manual owner it
+        # superseded (owner decision on in this test) is recorded.
+        assert cli._applied_manifest_counts_as_generated(refreshed) is False
+        assert pc.owner_class(raw) == pc.OWNER_PIN_REFRESH
+        assert refreshed[pc.PIN_REFRESH_FIELD]["prior_owner_class"] in {
+            pc.OWNER_NOT_GENERATED,
+            pc.OWNER_NONE,
+        }
     # The downstream guard accepts what was installed.
     changed = [
         CANONICAL,
@@ -418,3 +445,247 @@ def test_the_receipt_must_list_each_installed_pin_refresh(tmp_path, monkeypatch,
     assert any(i.startswith(D_CANONICAL) and "is not listed" in i for i in issues), (
         issues
     )
+
+
+# --- Owner decision (PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER) -----------------------
+
+
+def test_the_owner_decision_is_off_and_pinned():
+    from pathlib import Path
+
+    source = Path(pc.__file__).read_text(encoding="utf-8")
+    assert pc.PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER is False
+    assert "\nPIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER: Final[bool] = False\n" in source
+
+
+@pytest.mark.parametrize("owner", ["manual", "generated"])
+def test_owner_decision_off_refuses_a_non_generator_pinner_owner(
+    tmp_path, monkeypatch, tools, owner
+):
+    """A v1 manual pinner owner, or a pinner without any owner (the deep one)."""
+    pinner_owner = V1_MANUAL_PINNER if owner == "manual" else V1_GENERATED_PINNER
+    with pytest.raises(admission.AdmissionError, match="owner class is") as caught:
+        cascade_writer(
+            tmp_path, tools, monkeypatch, manual_ok=False, pinner_owner=pinner_owner
+        )
+    expected = PINNER if owner == "manual" else DEEP
+    assert f"pinner {expected} owner class" in str(caught.value)
+
+
+def test_owner_decision_off_supersedes_generator_owners(tmp_path, monkeypatch, tools):
+    run = cascade_writer(
+        tmp_path,
+        tools,
+        monkeypatch,
+        manual_ok=False,
+        pinner_owner=V1_GENERATED_PINNER,
+        deep_owner=V1_GENERATED_DEEP,
+    )
+    run.run(monkeypatch)
+    for manifest in (P_CANONICAL, D_CANONICAL):
+        raw = (run.repo / manifest).read_bytes()
+        refreshed = json.loads(raw)
+        binding = refreshed[pc.PIN_REFRESH_FIELD]
+        assert binding["prior_owner_class"] == pc.OWNER_GENERATED
+        assert {o["owner_class"] for o in binding["superseded_manifests"]} == {
+            pc.OWNER_GENERATED
+        }
+        assert pc.owner_class(raw) == pc.OWNER_PIN_REFRESH_OF_GENERATED
+        assert cli._applied_manifest_counts_as_generated(refreshed) is False
+    assert run.status() == {
+        "?? " + CANONICAL,
+        "?? " + P_CANONICAL,
+        " M " + D_CANONICAL,
+        " D " + P_JURISDICTION,
+    }
+
+
+def test_the_owner_decision_is_read_again_at_signing(tmp_path, monkeypatch, tools):
+    run = cascade_writer(tmp_path, tools, monkeypatch)  # admitted with it on
+    monkeypatch.setattr(pc, "PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER", False)
+    run.admitted = None
+    with pytest.raises(ValueError, match="owner class is"):
+        run.run(monkeypatch)
+    run.assert_untouched()
+
+
+@pytest.mark.parametrize(
+    ("prior", "decision", "passes"),
+    [
+        ("generated", False, True),
+        ("not-generated", False, False),
+        ("none", False, False),
+        ("not-generated", True, True),
+        (None, True, False),
+    ],
+)
+def test_the_protected_content_gate_reads_the_prior_owner_class(
+    monkeypatch, lane_on, prior, decision, passes
+):
+    monkeypatch.setattr(pc, "PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER", decision)
+    record = {
+        "manifest": "m",
+        "backend": "",
+        "is_generated": False,
+        "pin_refresh_prior": prior,
+    }
+    assert cli._pin_refresh_owner_satisfies_provenance(record) is passes
+    monkeypatch.setattr(pc, "PIN_CASCADE_ENABLED", False)
+    assert cli._pin_refresh_owner_satisfies_provenance(record) is False
+
+
+def test_owner_class_agrees_with_the_cli_classifier():
+    samples = [
+        {"backend": "openai", "tool": "axiom-encode encode --apply"},
+        {"backend": " Codex ", "tool": "x"},
+        {"backend": "manual"},
+        {"runner": "deterministic-repair"},
+        {"tool": "axiom-encode promote-reviewed-candidate"},
+        {"tool": "axiom-encode apply-reviewed-repair"},
+        {"tool": cli.APPLIED_ENCODING_LEGACY_EXACT_DEPENDENT_TOOL},
+        {"tool": cli.APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL},
+        {
+            "tool": cli.APPLIED_ENCODING_PATH_MIGRATION_TOOL,
+            "migrated_manifest": {"backend": "claude"},
+        },
+        {
+            "tool": cli.APPLIED_ENCODING_PATH_MIGRATION_TOOL,
+            "migrated_manifest": {"backend": "manual"},
+        },
+        {
+            "tool": cli.APPLIED_ENCODING_LEGACY_REPLACEMENT_TOOL,
+            "replacement_manifest": {"backend": "openai"},
+        },
+        {
+            "tool": cli.RETIRED_SOURCE_METADATA_TOOL,
+            "prior_manifest": {"manifest": {"backend": "openai"}},
+        },
+        {"tool": cli.APPLIED_ENCODING_PIN_REFRESH_TOOL},
+    ]
+    for payload in samples:
+        raw = json.dumps(payload).encode()
+        expected = cli._applied_manifest_counts_as_generated(payload)
+        assert (pc.owner_class(raw) == pc.OWNER_GENERATED) is expected, payload
+    assert pc.GENERATED_BACKENDS == cli.APPLIED_ENCODING_GENERATED_BACKENDS
+
+
+# --- Declared changes and captured names -------------------------------------------
+
+
+def test_a_declared_change_of_a_pinned_name_refuses_the_writer(
+    tmp_path, monkeypatch, tools
+):
+    run = cascade_writer(tmp_path, tools, monkeypatch)
+    monkeypatch.setattr(
+        universe,
+        "declared_changes",
+        lambda report: {"limit": universe.Permission(definitions_from="0001-01-01")},
+    )
+    with pytest.raises(ValueError, match="declares as changed"):
+        run.run(monkeypatch)
+    run.assert_untouched()
+
+
+CAPTURE_INPUT = """\
+  - name: demo_income
+    kind: derived
+    entity: Person
+    dtype: Money
+    period: Year
+    unit: USD
+    versions:
+      - effective_from: '2020-01-01'
+        formula: '7'
+"""
+
+
+def _compile(tools, tree, module_path):
+    import tempfile
+    from pathlib import Path
+
+    (tree.parent / universe.WORK_DIRECTORY).mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=tree.parent / universe.WORK_DIRECTORY) as work:
+        return universe.compile_module(tools, tree, module_path, Path(work).resolve())
+
+
+def test_an_added_rule_that_captures_an_input_refuses(tmp_path, monkeypatch, tools):
+    """Case 2, engine-verified: the pinner imports the primary whole and reads
+    its own input ``demo_income``; the replacement adds a rule of that name.
+    The real engine binds the pinner to the new rule; admission refuses."""
+    import shutil
+
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    with pytest.raises(admission.AdmissionError, match="could now bind"):
+        cascade_writer(run_dir, tools, monkeypatch, primary_rules=CAPTURE_INPUT)
+    repo = run_dir / "rulespec-us"
+    outcomes = {}
+    for label, extra in (("before", ""), ("after", CAPTURE_INPUT)):
+        tree = (tmp_path / label / "rulespec-us").resolve()
+        shutil.copytree(repo, tree, ignore=shutil.ignore_patterns(".git"))
+        (tree / PRIMARY).write_bytes(module("x", rules=LIMIT.format(value="1") + extra))
+        outcomes[label] = _compile(tools, tree, PINNER)
+    assert outcomes["before"].ok and outcomes["after"].ok
+    assert outcomes["before"].artifact_sha256 != outcomes["after"].artifact_sha256
+
+
+CASE_ONE_PRIMARY = """\
+format: rulespec/v1
+module:
+  summary: A derived amount that reads an input.
+rules:
+  - name: a
+    kind: derived
+    entity: Person
+    dtype: Money
+    period: Year
+    unit: USD
+    versions:
+      - effective_from: '2020-01-01'
+        formula: x * 2
+"""
+CASE_ONE_ADDED = """\
+  - name: x
+    kind: derived
+    entity: Person
+    dtype: Money
+    period: Year
+    unit: USD
+    versions:
+      - effective_from: '2020-01-01'
+        formula: '5'
+"""
+
+
+def test_an_added_rule_that_captures_a_guarded_input_refuses(
+    tmp_path, monkeypatch, tools, lane_on
+):
+    """Case 1, engine-verified: the pinned rule ``a`` reads ``x`` as an input;
+    the replacement adds a rule ``x``. The engine binds ``a`` to it; the guard
+    refuses (the pinner imports by fragment only)."""
+    primary_path = "us/statutes/9/f.yaml"
+    old = CASE_ONE_PRIMARY.encode()
+    new = (CASE_ONE_PRIMARY + CASE_ONE_ADDED).encode()
+    pinner = reader(
+        "g", "us:statutes/9/f", "a * 2", "us:statutes/9/f#a", "sha256:" + sha(old)
+    ).replace(b"imports:\n  - us:statutes/9/f\n", b"")
+    files = {primary_path: old, "us/statutes/9/g.yaml": pinner}
+    with pytest.raises(pc.PinCascadeError, match="could now bind") as caught:
+        pc.admit_cascade(files, primary_path, new)
+    assert {i.found for i in caught.value.issues} == {pc.FINDING_CAPTURE}
+    outcomes = {}
+    for label, raw in (("before", old), ("after", new)):
+        tree = (tmp_path / label / "rulespec-us").resolve()
+        (tree / primary_path).parent.mkdir(parents=True)
+        (tree / primary_path).write_bytes(raw)
+        outcomes[label] = _compile(tools, tree, primary_path)
+    assert outcomes["before"].ok and outcomes["after"].ok
+    entries = {
+        label: next(
+            entry
+            for entry in result.artifact["program"]["derived"]
+            if entry.get("id", "").endswith("#a")
+        )
+        for label, result in outcomes.items()
+    }
+    assert entries["before"] != entries["after"]

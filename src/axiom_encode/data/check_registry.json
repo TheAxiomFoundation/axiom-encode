@@ -1396,6 +1396,18 @@
     {
       "category": "manifest:reviewed-replacement",
       "cause": "encoder_output",
+      "fix": "Give the pinner its own reviewed unit (a fresh encode), or ask the owner to decide PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER; then admit and sign the replacement again on current main.",
+      "gate": "manifest",
+      "id": "manifest:reviewed-replacement/pin-owner-class",
+      "requires": "Every pinner has an owner manifest, and each one the pin refresh supersedes counts as generated, unless the owner decision PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER is on.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_replacement_pin_cascade.py:owner_class_issues",
+      "title": "A pin refresh would supersede an owner that is not a generator owner",
+      "why": "A hash-only pin refresh does not re-encode its pinner. Superseding a manual or deterministic owner with it would change who vouches for the pinner's content without any encode or owner consent."
+    },
+    {
+      "category": "manifest:reviewed-replacement",
+      "cause": "encoder_output",
       "fix": "Do not edit pins by hand. Put exactly the derived pin rewrites in the candidate, keep every imported name's meaning, or give the pinner its own reviewed unit; then admit and sign the replacement again on current main.",
       "gate": "manifest",
       "id": "manifest:reviewed-replacement/pin-refresh",

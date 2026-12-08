@@ -964,7 +964,7 @@ def replacement_admission_record(
 
 
 _CASCADE_OWNER_KEYS: Final = frozenset(
-    {"path", "layout", "blob_sha", "sha256", "size", "evidence"}
+    {"path", "layout", "blob_sha", "sha256", "size", "evidence", "owner_class"}
 )
 _CASCADE_IGNORED_KEYS: Final = frozenset(
     {"path", "layout", "blob_sha", "sha256", "size"}
@@ -990,12 +990,14 @@ def pin_cascade_record_problems(record: object, primary: str) -> list[str]:
             {
                 "pinner_path": item.get("pinner_path"),
                 "companion_sha256": item.get("companion_sha256"),
+                "prior_owner_class": item.get("prior_owner_class"),
                 "superseded_manifests": [
                     {
                         "path": owner.get("path"),
                         "sha256": owner.get("sha256"),
                         "layout": owner.get("layout"),
                         "evidence": owner.get("evidence"),
+                        "owner_class": owner.get("owner_class"),
                     }
                     for owner in item.get("superseded_manifests") or []
                     if isinstance(owner, dict)
@@ -1032,6 +1034,7 @@ def pin_cascade_record_problems(record: object, primary: str) -> list[str]:
             "companion_sha256",
             "superseded_manifests",
             "ignored_at_position",
+            "prior_owner_class",
         }:
             problems.append("record pin_cascade owner entry is malformed")
             continue
@@ -1359,7 +1362,13 @@ def _admit_pin_cascade(
             if coverage == COVERAGE_UNRELATED:
                 ignored.append(entry)
             elif coverage == COVERAGE_EXACT:
-                superseded.append(entry | {"evidence": evidence_label(owner["raw"])})
+                superseded.append(
+                    entry
+                    | {
+                        "evidence": evidence_label(owner["raw"]),
+                        "owner_class": pin_cascade.owner_class(owner["raw"]),
+                    }
+                )
             elif coverage == COVERAGE_PARTIAL:
                 raise AdmissionError(
                     f"owner manifest {owner['path']} of pinner {pinner.path} also "
@@ -1376,9 +1385,13 @@ def _admit_pin_cascade(
                 f"the canonical owner position of pinner {pinner.path} holds a "
                 "manifest of another module"
             )
+        refused = pin_cascade.owner_class_issues(pinner.path, superseded)
+        if refused:
+            raise AdmissionError("; ".join(str(item) for item in refused))
         owners.append(
             {
                 "companion_sha256": companion_sha256,
+                "prior_owner_class": pin_cascade.prior_owner_class(superseded),
                 "ignored_at_position": sorted(ignored, key=lambda item: item["path"]),
                 "pinner_path": pinner.path,
                 "superseded_manifests": sorted(

@@ -78,6 +78,7 @@
     "manifest:reviewed-replacement/installation": "out_of_encoder",
     "manifest:reviewed-replacement/persistent": "out_of_encoder",
     "manifest:reviewed-replacement/pin-cascade": "out_of_encoder",
+    "manifest:reviewed-replacement/pin-owner-class": "out_of_encoder",
     "manifest:reviewed-replacement/pin-refresh": "out_of_encoder",
     "manifest:reviewed-replacement/pin-semantics": "out_of_encoder",
     "manifest:reviewed-replacement/shape": "out_of_encoder",

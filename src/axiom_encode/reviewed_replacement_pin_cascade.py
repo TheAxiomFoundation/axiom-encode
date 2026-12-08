@@ -43,7 +43,7 @@ See ``docs/reviewed-replacement-cross-jurisdiction.md``, section 10.1.
 
 from __future__ import annotations
 
-import datetime
+import contextvars
 import hashlib
 import re
 from collections import defaultdict
@@ -62,6 +62,53 @@ from .checks import ValidationIssue, declare_check
 PIN_CASCADE_ENABLED: Final[bool] = False
 SWITCHED_OFF: Final = "reviewed replacement pin cascade is switched off"
 
+# --- The owner decision. OFF. -------------------------------------------------
+#
+# Whether a pin refresh may supersede a pinner owner that does not count as
+# generated (a v1 manual or deterministic-repair manifest, or no owner).
+# Off: a cascade is admitted only when every pinner has at least one owner
+# and each owner it supersedes counts as generated; otherwise it refuses
+# (``CHECK_PIN_OWNER``). Turning it on is the owner's decision, in a reviewed
+# change of this line. Either way, a pin-refresh manifest is its own owner
+# kind (``OWNER_PIN_REFRESH``), never a generator owner.
+PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER: Final[bool] = False
+
+OWNER_GENERATED: Final = "generated"
+OWNER_NOT_GENERATED: Final = "not-generated"
+OWNER_PIN_REFRESH: Final = "pin-refresh"
+OWNER_NONE: Final = "none"
+# A pin refresh that superseded only generator owners: it may itself be
+# superseded by a later pin refresh with the owner decision off.
+OWNER_PIN_REFRESH_OF_GENERATED: Final = "pin-refresh-of-generated"
+OWNER_CLASSES: Final = frozenset(
+    {
+        OWNER_GENERATED,
+        OWNER_NOT_GENERATED,
+        OWNER_PIN_REFRESH,
+        OWNER_PIN_REFRESH_OF_GENERATED,
+    }
+)
+_ACCEPTED_PRIOR: Final = frozenset({OWNER_GENERATED, OWNER_PIN_REFRESH_OF_GENERATED})
+# ``cli.APPLIED_ENCODING_GENERATED_BACKENDS`` and the tools
+# ``cli._applied_manifest_counts_as_generated`` counts (a test keeps them
+# equal), read here without importing the CLI.
+GENERATED_BACKENDS: Final = frozenset({"codex", "openai", "claude"})
+GENERATED_TOOLS: Final = frozenset(
+    {
+        "axiom-encode encode --apply --legacy-exact-dependent-rulespec-path",
+        "axiom-encode encode --apply --legacy-retained-successor-rulespec-path",
+        "axiom-encode promote-reviewed-candidate",
+        "axiom-encode apply-reviewed-repair",
+    }
+)
+NESTED_OWNER_FIELDS: Final = {
+    "axiom-encode migrate-rulespec-paths": "migrated_manifest",
+    "axiom-encode encode --apply --replace-legacy-rulespec-path": (
+        "replacement_manifest"
+    ),
+    "axiom-encode migrate-retired-source-metadata": "prior_manifest",
+}
+
 CASCADE_SCHEMA: Final = "axiom-encode/reviewed-replacement-pin-cascade/v1"
 PIN_REFRESH_FIELD: Final = "reviewed_replacement_pin_refresh"
 PIN_REFRESH_SCHEMA: Final = "axiom-encode/reviewed-replacement-pin-refresh/v1"
@@ -70,13 +117,18 @@ PIN_REFRESH_SCHEMA: Final = "axiom-encode/reviewed-replacement-pin-refresh/v1"
 PIN_REFRESH_TOOL: Final = "axiom-encode promote-reviewed-candidate pin-refresh"
 LOCAL_HASH: Final = "sha256:local"
 
-# Positive allow-lists: the only parsed fields that may differ between the
-# old and the new bytes of a changed file without changing what a pinner
-# imports from it. Every other field, a field that no list here knows
-# included, is compared.
-DESCRIPTIVE_RULE_FIELDS: Final = frozenset({"metadata", "source"})
+# Positive allow-lists: the only fields that may differ between the old and
+# the new bytes of a changed file without changing what a pinner imports
+# from it. They agree with ``replacement_check``: rule ``source`` and
+# ``summary`` (``NON_INTERFACE_KEYS``), rule ``metadata.proof`` only
+# (``_RULE_METADATA_PROVENANCE_KEYS``; ``metadata.private`` and every other
+# metadata key are interface), and module ``summary``,
+# ``source_verification`` and ``proof_validation``
+# (``_MODULE_METADATA_KEYS``). Every other field is compared.
+DESCRIPTIVE_RULE_FIELDS: Final = frozenset({"source", "summary"})
+DESCRIPTIVE_RULE_METADATA_FIELDS: Final = frozenset({"proof"})
 DESCRIPTIVE_MODULE_FIELDS: Final = frozenset(
-    {"summary", "source_verification", "source_claims"}
+    {"summary", "source_verification", "proof_validation"}
 )
 # Rule fields that make up a name's interface (what an importer binds to).
 INTERFACE_RULE_FIELDS: Final = (
@@ -98,8 +150,14 @@ FINDING_VALUE: Final = "value"
 FINDING_DEFINITION: Final = "definition"
 FINDING_MODULE: Final = "module"
 FINDING_UNREADABLE: Final = "unreadable"
+FINDING_NONCANONICAL: Final = "non-canonical-scalar"
+FINDING_CAPTURE: Final = "captured-name"
+FINDING_DECLARED: Final = "declared-change"
 FINDINGS: Final = frozenset(
     {
+        FINDING_NONCANONICAL,
+        FINDING_CAPTURE,
+        FINDING_DECLARED,
         FINDING_REMOVED,
         FINDING_UNKNOWN,
         FINDING_INTERFACE,
@@ -171,6 +229,113 @@ CHECK_PIN_REFRESH = declare_check(
     gate="manifest",
     site=f"{_CHECK_SITE}:pin_refresh_issues",
 )
+
+
+CHECK_PIN_OWNER = declare_check(
+    "manifest:reviewed-replacement/pin-owner-class",
+    title="A pin refresh would supersede an owner that is not a generator owner",
+    requires=(
+        "Every pinner has an owner manifest, and each one the pin refresh "
+        "supersedes counts as generated, unless the owner decision "
+        "PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER is on."
+    ),
+    why=(
+        "A hash-only pin refresh does not re-encode its pinner. Superseding a "
+        "manual or deterministic owner with it would change who vouches for the "
+        "pinner's content without any encode or owner consent."
+    ),
+    fix=(
+        "Give the pinner its own reviewed unit (a fresh encode), or ask the owner "
+        "to decide PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER; then admit and sign "
+        "the replacement again on current main."
+    ),
+    cause="encoder_output",
+    gate="manifest",
+    site=f"{_CHECK_SITE}:owner_class_issues",
+)
+
+
+def owner_class(raw: bytes) -> str:
+    """The owner kind of one owner manifest's bytes, as the guard counts it.
+
+    ``generated``: what ``cli._applied_manifest_counts_as_generated`` counts
+    (an encoder backend, a reviewed or legacy-migrated promotion, or a
+    migration whose nested prior manifest counts); ``pin-refresh``: a pin
+    refresh (never a generator owner); ``not-generated``: anything else.
+    """
+    import json
+
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeError, ValueError, RecursionError):
+        return OWNER_NOT_GENERATED
+    return _payload_owner_class(payload, depth=0)
+
+
+def _payload_owner_class(payload: object, *, depth: int) -> str:
+    if not isinstance(payload, dict) or depth >= 32:
+        return OWNER_NOT_GENERATED
+    tool = payload.get("tool")
+    if tool == PIN_REFRESH_TOOL:
+        binding = payload.get(PIN_REFRESH_FIELD)
+        return (
+            OWNER_PIN_REFRESH_OF_GENERATED
+            if isinstance(binding, dict)
+            and binding.get("prior_owner_class") == OWNER_GENERATED
+            else OWNER_PIN_REFRESH
+        )
+    if str(payload.get("backend") or "").strip().lower() in GENERATED_BACKENDS:
+        return OWNER_GENERATED
+    if tool in NESTED_OWNER_FIELDS:
+        prior = payload.get(NESTED_OWNER_FIELDS[tool])
+        if tool == "axiom-encode migrate-retired-source-metadata" and isinstance(
+            prior, dict
+        ):
+            prior = prior.get("manifest")
+        return (
+            OWNER_GENERATED
+            if _payload_owner_class(prior, depth=depth + 1) == OWNER_GENERATED
+            else OWNER_NOT_GENERATED
+        )
+    return OWNER_GENERATED if tool in GENERATED_TOOLS else OWNER_NOT_GENERATED
+
+
+def prior_owner_class(superseded: Iterable[Mapping]) -> str:
+    """``generated`` when there is an owner and each superseded one counts."""
+    classes = [item.get("owner_class") for item in superseded]
+    if not classes:
+        return OWNER_NONE
+    return (
+        OWNER_GENERATED
+        if all(value in _ACCEPTED_PRIOR for value in classes)
+        else OWNER_NOT_GENERATED
+    )
+
+
+def owner_class_issues(pinner: str, superseded: Iterable[Mapping]) -> list[str]:
+    """Refuse, with the switch off, a pinner whose owners are not all generated."""
+    superseded = list(superseded)
+    if PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER is True:
+        return []
+    summary = prior_owner_class(superseded)
+    if summary == OWNER_GENERATED:
+        return []
+    found = ", ".join(
+        f"{item.get('path')} ({item.get('owner_class')})" for item in superseded
+    )
+    from .checks import IssueSubject
+
+    return [
+        ValidationIssue(
+            f"pinner {pinner} owner class is {summary}"
+            + (f": {found}" if found else ": it has no owner manifest")
+            + "; a pin refresh supersedes only generator owners while "
+            "PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER is off",
+            check=CHECK_PIN_OWNER,
+            subject=IssueSubject(module=pinner),
+            found=summary,
+        )
+    ]
 
 
 class PinCascadeError(ValueError):
@@ -336,15 +501,31 @@ def _names_target(target: object, path: str) -> bool:
 
 
 def load_module(raw: bytes, path: str) -> object:
-    """Parse one module as the lane does: PyYAML safe loading, no duplicate key.
+    """Parse one module with the lane's own loader, or refuse.
 
-    serde_yaml (both engines) refuses a duplicated mapping key where PyYAML
-    keeps the last one, so a duplicate refuses here too.
+    ``replacement_check._UniqueKeyLoader``: PyYAML safe loading that refuses
+    a repeated mapping key (serde_yaml, in both engines, refuses one where
+    PyYAML keeps the last) and keeps every number that is not a plain
+    decimal as its text (YAML 1.1 reads ``010`` as 8, YAML 1.2 as 10). The
+    values of guarded names are compared on their source tokens as well
+    (``token_tree``), so no YAML-version difference decides a comparison.
     """
-    from .reviewed_replacement_universe import _load_yaml_with_duplicates
+    import yaml
+
+    from .replacement_check import _DuplicateKeyError, _UniqueKeyLoader
 
     try:
-        data, duplicates = _load_yaml_with_duplicates(raw.decode("utf-8"))
+        return yaml.load(raw.decode("utf-8"), Loader=_UniqueKeyLoader)  # noqa: S506
+    except _DuplicateKeyError as exc:
+        raise PinCascadeError(
+            [
+                _cascade_issue(
+                    f"{path} repeats a mapping key ({exc}); the engines refuse a "
+                    "duplicate key",
+                    module=path,
+                )
+            ]
+        ) from exc
     except Exception as exc:  # yaml.YAMLError, UnicodeError, RecursionError
         raise PinCascadeError(
             [
@@ -353,17 +534,6 @@ def load_module(raw: bytes, path: str) -> object:
                 )
             ]
         ) from exc
-    if duplicates:
-        raise PinCascadeError(
-            [
-                _cascade_issue(
-                    f"{path} repeats the mapping key {duplicates[0][1]!r}; "
-                    "the engines refuse a duplicate key",
-                    module=path,
-                )
-            ]
-        )
-    return data
 
 
 def _import_targets(node: object) -> Iterable[object]:
@@ -459,14 +629,18 @@ class _Tree:
         return self._exact[path]
 
     def may_name(self, path: str, target: str) -> bool:
-        """A cheap, sound pre-filter: only literal text or an escape can name it.
+        """A cheap, sound pre-filter: a pin needs an ``import`` key.
 
-        A decoded string can hold the target only if the raw bytes hold it
-        literally, or through a YAML escape (a backslash). A folded line
-        break turns into a space, which no target contains.
+        A decoded mapping can hold an ``import`` key only if the raw bytes
+        hold the word literally or through a YAML escape (a backslash). The
+        filter does not look for the target's text: a target can name a
+        module in more than one spelling (``us:statutes/9/./f`` resolves to
+        ``us:statutes/9/f``), and every spelling is read by the target
+        resolvers below, never by text search.
         """
+        del target
         raw = self.files[path]
-        return target_of(target).encode("utf-8") in raw or b"\\" in raw
+        return b"import" in raw or b"\\" in raw
 
     def pinners_of(self, target: str) -> dict[str, list[object]]:
         """{module: [decoded targets naming ``target``]} by the lane's rule."""
@@ -813,113 +987,334 @@ def derive_cascade(
 
 
 # --- The semantic guard ------------------------------------------------------
+#
+# The comparison reads the SOURCE TOKENS of each guarded definition, not the
+# values one YAML reader builds from them. PyYAML (YAML 1.1) and serde_yaml
+# (YAML 1.2, both engines) read some plain scalars differently (``0321``,
+# ``010``, ``1:20``, ``1_000``, ``yes``, a merge key ``<<``). So every plain
+# scalar of a guarded definition, keys included, must be in a canonical form
+# that every YAML version reads the same way, or the replacement refuses:
+#
+# - an integer: ``0`` or ``-?[1-9][0-9]*`` (no leading zero, sign ``+``,
+#   underscore, hex, octal, binary or sexagesimal form);
+# - a decimal: ``-?(0|[1-9][0-9]*)\.[0-9]+`` (no exponent, no leading dot);
+# - a boolean: ``true`` or ``false`` only;
+# - a plain string that starts with a letter or ``_`` and is not one of the
+#   YAML 1.1 or 1.2 boolean or null words in any case (``y``, ``n``, ``yes``,
+#   ``no``, ``on``, ``off``, ``true``, ``false``, ``null``);
+# - and any quoted (``'...'``, ``"..."``) or block (``|``, ``>``) scalar,
+#   which both versions read as a string.
+#
+# An empty plain value, a plain date, a timestamp, an explicit tag, an alias
+# and a merge key refuse. Two definitions are equal only when their token
+# trees are equal: the same scalar kind and text at every position, mappings
+# compared regardless of key order.
+
+_CANONICAL_INT = re.compile(r"0|-?[1-9][0-9]*")
+_CANONICAL_DECIMAL = re.compile(r"-?(?:0|[1-9][0-9]*)\.[0-9]+")
+_CANONICAL_WORD = re.compile(r"[A-Za-z_][^\n]*")
+_YAML_SPECIAL_WORDS: Final = frozenset(
+    {"y", "n", "yes", "no", "on", "off", "true", "false", "null"}
+)
+_PLAIN_TAGS: Final = {
+    "tag:yaml.org,2002:str",
+    "tag:yaml.org,2002:int",
+    "tag:yaml.org,2002:float",
+    "tag:yaml.org,2002:bool",
+    "tag:yaml.org,2002:null",
+    "tag:yaml.org,2002:timestamp",
+    "tag:yaml.org,2002:merge",
+    "tag:yaml.org,2002:value",
+}
 
 
-def _canonical(value: object) -> object:
-    """A tagged, hashable form in which only equal YAML values are equal.
-
-    Python compares ``True == 1 == 1.0`` and JSON folds an integer mapping
-    key into a string; neither may make two different values equal here.
-    A date and its ISO text are one value (a quoted and an unquoted date in
-    YAML load differently and mean the same date).
-    """
-    if isinstance(value, bool):
-        return ("bool", value)
-    if isinstance(value, int):
-        return ("int", value)
-    if isinstance(value, float):
-        return ("float", repr(value))
-    if isinstance(value, datetime.datetime):
-        return ("datetime", value.isoformat())
-    if isinstance(value, datetime.date):
-        return ("str", value.isoformat())
-    if isinstance(value, str):
-        return ("str", value)
-    if value is None:
-        return ("null",)
-    if isinstance(value, list):
-        return ("list", tuple(_canonical(item) for item in value))
-    if isinstance(value, dict):
-        return (
-            "map",
-            tuple(
-                sorted(
-                    (
-                        (_canonical(key), _canonical(item))
-                        for key, item in value.items()
-                    ),
-                    key=repr,
-                )
-            ),
-        )
-    return ("other", type(value).__name__, repr(value))
+# The aliased nodes of the module whose tokens are being read.
+_ALIASED: "contextvars.ContextVar[frozenset[int]]" = contextvars.ContextVar(
+    "_ALIASED", default=frozenset()
+)
 
 
-def _rules_by_name(payload: object, path: str) -> dict[str, dict]:
-    if not isinstance(payload, dict):
+class _NonCanonical(Exception):
+    """A guarded scalar or structure that two YAML readers could read apart."""
+
+
+def _plain_token(text: str) -> tuple[str, str]:
+    """The token of a plain scalar in a canonical form, or refuse."""
+    if _CANONICAL_INT.fullmatch(text):
+        return ("int", text)
+    if _CANONICAL_DECIMAL.fullmatch(text):
+        return ("decimal", text)
+    if text in {"true", "false"}:
+        return ("bool", text)
+    if (
+        _CANONICAL_WORD.fullmatch(text)
+        and text.strip().lower() not in _YAML_SPECIAL_WORDS
+        and text == text.strip()
+    ):
+        return ("str", text)
+    raise _NonCanonical(f"plain scalar {text!r} is not in a canonical form")
+
+
+def _token(node, seen: set[int]) -> object:
+    """The token tree of one node: kinds and source texts, key order free."""
+    from yaml.nodes import MappingNode, ScalarNode, SequenceNode
+
+    if id(node) in seen or id(node) in _ALIASED.get():
+        raise _NonCanonical("an alias repeats a node")
+    seen.add(id(node))
+    if isinstance(node, ScalarNode):
+        if node.style is None or node.style == "":
+            if node.tag not in _PLAIN_TAGS or node.tag.endswith(":merge"):
+                raise _NonCanonical(f"scalar {node.value!r} has a tag or merge key")
+            return _plain_token(node.value)
+        if node.tag != "tag:yaml.org,2002:str":
+            raise _NonCanonical(f"quoted scalar {node.value!r} has an explicit tag")
+        return ("str", node.value)
+    if isinstance(node, SequenceNode):
+        if node.tag != "tag:yaml.org,2002:seq":
+            raise _NonCanonical("a sequence has an explicit tag")
+        return ("seq", tuple(_token(item, seen) for item in node.value))
+    if isinstance(node, MappingNode):
+        if node.tag != "tag:yaml.org,2002:map":
+            raise _NonCanonical("a mapping has an explicit tag")
+        pairs = []
+        keys = set()
+        for key, value in node.value:
+            if not isinstance(key, ScalarNode) or key.value == "<<":
+                raise _NonCanonical("a mapping has a non-scalar or merge key")
+            key_token = _token(key, seen)
+            if key_token in keys:
+                raise _NonCanonical(f"mapping key {key.value!r} is repeated")
+            keys.add(key_token)
+            pairs.append((key_token, _token(value, seen)))
+        return ("map", tuple(sorted(pairs, key=repr)))
+    raise _NonCanonical("an unknown node kind")
+
+
+def _entries(node) -> dict[str, object]:
+    """{plain or quoted key text: value node} of a mapping node, else {}."""
+    from yaml.nodes import MappingNode, ScalarNode
+
+    if not isinstance(node, MappingNode):
+        return {}
+    return {
+        key.value: value for key, value in node.value if isinstance(key, ScalarNode)
+    }
+
+
+@dataclass(frozen=True)
+class _Definitions:
+    """The guarded parts of one module, as nodes."""
+
+    rules: dict[str, object]  # name -> rule mapping node
+    root: object
+    aliased: frozenset[int] = frozenset()
+    # Character offsets of every explicit tag and anchor in the document.
+    properties: tuple[int, ...] = ()
+
+
+def _aliased_nodes(root) -> set[int]:
+    """Ids of the nodes that the document reaches more than once (aliases)."""
+    from yaml.nodes import MappingNode, SequenceNode
+
+    seen: set[int] = set()
+    repeated: set[int] = set()
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if id(node) in seen:
+            repeated.add(id(node))
+            continue
+        seen.add(id(node))
+        if isinstance(node, SequenceNode):
+            stack.extend(node.value)
+        elif isinstance(node, MappingNode):
+            for key, value in node.value:
+                stack.extend((key, value))
+    return repeated
+
+
+def _compose(raw: bytes, path: str) -> _Definitions:
+    """The node graph of a module (one document), with its rules by name."""
+    import yaml
+    from yaml.nodes import MappingNode, ScalarNode, SequenceNode
+
+    try:
+        root = yaml.compose(raw.decode("utf-8"), Loader=yaml.SafeLoader)
+    except Exception as exc:  # yaml.YAMLError, UnicodeError, RecursionError
+        raise PinCascadeError(
+            [_cascade_issue(f"{path} cannot be read: {exc}", module=path)]
+        ) from exc
+    if not isinstance(root, MappingNode):
         raise PinCascadeError(
             [_cascade_issue(f"{path} is not a RuleSpec mapping", module=path)]
         )
-    rules = payload.get("rules")
-    if rules is None:
-        return {}
-    if not isinstance(rules, list):
+    rules: dict[str, object] = {}
+    sequence = _entries(root).get("rules")
+    if sequence is not None and not isinstance(sequence, SequenceNode):
         raise PinCascadeError(
             [_cascade_issue(f"{path} rules is not a list", module=path)]
         )
-    named: dict[str, dict] = {}
-    for item in rules:
-        name = item.get("name") if isinstance(item, dict) else None
-        if not isinstance(name, str) or not name:
+    for rule in sequence.value if sequence is not None else []:
+        name = _entries(rule).get("name")
+        if not isinstance(name, ScalarNode) or not name.value:
             raise PinCascadeError(
                 [_cascade_issue(f"{path} has a rule without a name", module=path)]
             )
-        if name in named:
+        if name.value in rules:
             raise PinCascadeError(
                 [
                     _cascade_issue(
-                        f"{path} defines the rule {name} twice", module=path, rule=name
+                        f"{path} defines the rule {name.value} twice",
+                        module=path,
+                        rule=name.value,
                     )
                 ]
             )
-        named[name] = item
-    return named
+        rules[name.value] = rule
+    from yaml.tokens import AnchorToken, TagToken
+
+    properties = tuple(
+        token.start_mark.index
+        for token in yaml.scan(raw.decode("utf-8"), Loader=yaml.SafeLoader)
+        if isinstance(token, (TagToken, AnchorToken))
+    )
+    return _Definitions(
+        rules=rules,
+        root=root,
+        aliased=frozenset(_aliased_nodes(root)),
+        properties=properties,
+    )
 
 
-def _semantic_part(rule: Mapping) -> dict:
-    return {
-        key: value for key, value in rule.items() if key not in DESCRIPTIVE_RULE_FIELDS
-    }
+def _semantic_token(rule) -> dict[str, object]:
+    """{field: token tree} of a rule outside the descriptive allow-list.
+
+    ``metadata`` is kept without its ``proof`` key; a metadata mapping with
+    nothing else left is dropped, as ``replacement_check`` drops it.
+    """
+    from yaml.nodes import MappingNode, ScalarNode
+
+    if not isinstance(rule, MappingNode) or any(
+        not isinstance(key, ScalarNode) for key, _value in rule.value
+    ):
+        raise _NonCanonical("a rule is not a mapping with text keys")
+    result: dict[str, object] = {}
+    for key, value in _entries(rule).items():
+        if key in DESCRIPTIVE_RULE_FIELDS:
+            continue
+        if key == "metadata" and isinstance(value, MappingNode):
+            if any(not isinstance(inner, ScalarNode) for inner, _item in value.value):
+                raise _NonCanonical("rule metadata has a non-text key")
+            kept = tuple(
+                sorted(
+                    (inner, _token(item, set()))
+                    for inner, item in _entries(value).items()
+                    if inner not in DESCRIPTIVE_RULE_METADATA_FIELDS
+                )
+            )
+            if kept:
+                result[key] = kept
+            continue
+        result[key] = _token(value, set())
+    return result
 
 
-def _strings(node: object) -> Iterable[str]:
-    stack = [node]
+def _module_token(definitions: "_Definitions") -> object:
+    """Everything outside ``rules`` and the descriptive module fields.
+
+    An explicit tag or anchor inside a compared field refuses.
+    """
+    root = definitions.root
+
+    def check(node) -> None:
+        if any(
+            node.start_mark.index <= index < node.end_mark.index
+            for index in definitions.properties
+        ):
+            raise _NonCanonical("a module field holds an explicit tag or an anchor")
+
+    rest = {}
+    for key, value in _entries(root).items():
+        if key == "rules":
+            continue
+        if key == "module":
+            kept = {
+                inner: item
+                for inner, item in _entries(value).items()
+                if inner not in DESCRIPTIVE_MODULE_FIELDS
+            }
+            for item in kept.values():
+                check(item)
+            rest[key] = tuple(
+                sorted((inner, _token(item, set())) for inner, item in kept.items())
+            )
+            continue
+        check(value)
+        rest[key] = _token(value, set())
+    return rest
+
+
+def _token_strings(token: object) -> Iterable[str]:
+    stack = [token]
     while stack:
         current = stack.pop()
-        if isinstance(current, str):
-            yield current
-        elif isinstance(current, dict):
+        if isinstance(current, dict):
             stack.extend(current.keys())
             stack.extend(current.values())
-        elif isinstance(current, list):
-            stack.extend(current)
+        elif isinstance(current, tuple):
+            if (
+                len(current) == 2
+                and current[0] in {"str", "int", "decimal", "bool"}
+                and isinstance(current[1], str)
+            ):
+                yield current[1]
+            else:
+                stack.extend(current)
+        elif isinstance(current, str):
+            yield current
 
 
-def _module_level(payload: Mapping) -> object:
-    """Everything outside ``rules`` that is not on the descriptive allow-list."""
-    rest = {
-        key: value for key, value in payload.items() if key not in {"rules", "module"}
+def _identifiers(token: object) -> set[str]:
+    return {
+        word for text in _token_strings(token) for word in _IDENTIFIER.findall(text)
     }
-    module = payload.get("module")
-    if isinstance(module, dict):
-        rest["module"] = {
-            key: value
-            for key, value in module.items()
-            if key not in DESCRIPTIVE_MODULE_FIELDS
-        }
-    elif "module" in payload:
-        rest["module"] = module
-    return _canonical(rest)
+
+
+def _redated(before: Mapping, after: Mapping) -> bool:
+    def dates(rule: Mapping) -> object:
+        versions = rule.get("versions")
+        if not (isinstance(versions, tuple) and versions[:1] == ("seq",)):
+            return versions
+        rows = []
+        for version in versions[1]:
+            fields = dict(version[1]) if version[:1] == ("map",) else {}
+            rows.append(tuple(fields.get(("str", key)) for key in VERSION_DATE_FIELDS))
+        return tuple(rows)
+
+    return dates(before) != dates(after)
+
+
+def _rule_findings(before: Mapping, after: Mapping) -> list[str]:
+    """The finding kinds of one name whose token tree differs."""
+    findings = []
+    if any(
+        before.get(key) != after.get(key)
+        for key in (*INTERFACE_RULE_FIELDS, "metadata")
+    ):
+        findings.append(FINDING_INTERFACE)
+    if _redated(before, after):
+        findings.append(FINDING_REDATED)
+    elif before.get("versions") != after.get("versions"):
+        findings.append(FINDING_VALUE)
+    others = (
+        (set(before) | set(after))
+        - set(INTERFACE_RULE_FIELDS)
+        - {"versions", "metadata"}
+    )
+    if any(before.get(key) != after.get(key) for key in others):
+        findings.append(FINDING_DEFINITION)
+    return findings or [FINDING_DEFINITION]
 
 
 def _imports_whole_module(payload: object, target_path: str) -> bool:
@@ -946,46 +1341,24 @@ def _imports_whole_module(payload: object, target_path: str) -> bool:
     return False
 
 
-def _redated(before: Mapping, after: Mapping) -> bool:
-    def dates(rule: Mapping) -> object:
-        versions = rule.get("versions")
-        if not isinstance(versions, list):
-            return _canonical(versions)
-        return tuple(
-            tuple(
-                _canonical(version.get(key)) if isinstance(version, dict) else None
-                for key in VERSION_DATE_FIELDS
-            )
-            for version in versions
-        )
-
-    return dates(before) != dates(after)
-
-
-def _rule_findings(before: Mapping, after: Mapping) -> list[str]:
-    """The finding kinds of one name whose semantic part differs."""
-    old, new = _semantic_part(before), _semantic_part(after)
-    findings = []
-    if any(
-        _canonical(old.get(key)) != _canonical(new.get(key))
-        for key in INTERFACE_RULE_FIELDS
-    ):
-        findings.append(FINDING_INTERFACE)
-    if _redated(old, new):
-        findings.append(FINDING_REDATED)
-    elif _canonical(old.get("versions")) != _canonical(new.get("versions")):
-        findings.append(FINDING_VALUE)
-    others = (set(old) | set(new)) - set(INTERFACE_RULE_FIELDS) - {"versions"}
-    if any(_canonical(old.get(key)) != _canonical(new.get(key)) for key in others):
-        findings.append(FINDING_DEFINITION)
-    return findings
+def _decoded_strings(node: object) -> Iterable[str]:
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, str):
+            yield current
+        elif isinstance(current, dict):
+            stack.extend(current.keys())
+            stack.extend(current.values())
+        elif isinstance(current, list):
+            stack.extend(current)
 
 
 def imported_names(
     importer_payload: object,
     importer_named_targets: Iterable[object],
     target_path: str,
-    target_rules: Mapping[str, Mapping],
+    target_tokens: Mapping[str, Mapping],
 ) -> tuple[bool, set[str]]:
     """(whole module, names) that an importer takes from ``target_path``.
 
@@ -1003,16 +1376,34 @@ def imported_names(
                 names.add(fragment)
     whole = _imports_whole_module(importer_payload, target_path)
     if whole:
-        names |= set(target_rules)
-    pending = [name for name in names if name in target_rules]
+        names |= set(target_tokens)
+    pending = [name for name in names if name in target_tokens]
     while pending:
         name = pending.pop()
-        for text in _strings(_semantic_part(target_rules[name])):
-            for word in _IDENTIFIER.findall(text):
-                if word in target_rules and word not in names:
-                    names.add(word)
-                    pending.append(word)
+        for word in _identifiers(target_tokens[name]):
+            if word in target_tokens and word not in names:
+                names.add(word)
+                pending.append(word)
     return whole, names
+
+
+def _tokens_of(definitions: _Definitions, path: str, side: str) -> tuple[dict, list]:
+    """{name: token dict} of every rule, and findings for unreadable ones."""
+    tokens = {}
+    problems = []
+    _ALIASED.set(definitions.aliased)
+    for name, rule in definitions.rules.items():
+        try:
+            if any(
+                rule.start_mark.index <= index < rule.end_mark.index
+                for index in definitions.properties
+            ):
+                raise _NonCanonical("the rule holds an explicit tag or an anchor")
+            tokens[name] = _semantic_token(rule)
+        except _NonCanonical as exc:
+            tokens[name] = None
+            problems.append((name, f"{side} {path}#{name}: {exc}"))
+    return tokens, problems
 
 
 def semantic_issues(
@@ -1025,12 +1416,22 @@ def semantic_issues(
 
     For each importer that pins a changed file, fresh or stale: the names it
     imports (``imported_names``) must keep their meaning between the base
-    bytes and the new bytes of the changed file. Allowed to differ are only
-    the fields on the descriptive allow-lists. Any other difference of an
-    imported name, its removal, or a change of the module-level definition
-    (imports, inputs, non-descriptive module fields) refuses with a typed
-    finding naming the importer and the name. Added names are allowed: no
-    importer could read them before.
+    bytes and the new bytes of the changed file, compared on source tokens
+    in canonical form (see the comment above ``_plain_token``). Allowed to
+    differ are only the fields on the descriptive allow-lists. Refused, each
+    with a typed finding naming the importer and the name:
+
+    - a guarded scalar in a non-canonical form, on either side;
+    - a removed name, or a changed interface, date, value or definition;
+    - a change of the module-level definition;
+    - an added name that could capture a guarded reference: for an importer
+      of the whole module, any added name; otherwise any added name that
+      occurs as an identifier in a guarded definition (a formula that read
+      ``x`` as an input would read the new rule ``x``).
+
+    Over-refusal, by design: a pre-existing stale importer is guarded like
+    a fresh one, so a change it would not notice through its broken pin
+    still refuses.
     """
     _require_enabled()
     tree = _Tree(base_files)
@@ -1038,22 +1439,47 @@ def semantic_issues(
     new_bytes.update({item.path: item.after for item in cascade.pinners})
     issues: list[str] = []
     guarded: list[Guarded] = []
+    sides: dict[str, tuple] = {}
     for importer, target in cascade.importers:
         if target not in new_bytes:
             issues.append(
                 _cascade_issue(f"{target} is not a changed file of the cascade")
             )
             continue
-        old_payload = tree.decoded(target)
-        new_payload = load_module(new_bytes[target], target)
-        old_rules = _rules_by_name(old_payload, target)
-        new_rules = _rules_by_name(new_payload, target)
+        if target not in sides:
+            old_defs = _compose(tree.files[target], target)
+            new_defs = _compose(new_bytes[target], target)
+            old_tokens, old_problems = _tokens_of(old_defs, target, "base")
+            new_tokens, new_problems = _tokens_of(new_defs, target, "replacement")
+            try:
+                _ALIASED.set(old_defs.aliased)
+                old_module = _module_token(old_defs)
+                _ALIASED.set(new_defs.aliased)
+                module_changed = old_module != _module_token(new_defs)
+            except _NonCanonical:
+                module_changed = True
+            finally:
+                _ALIASED.set(frozenset())
+            sides[target] = (
+                old_tokens,
+                new_tokens,
+                dict(old_problems),
+                dict(new_problems),
+                module_changed,
+            )
+        old_tokens, new_tokens, old_problems, new_problems, module_changed = sides[
+            target
+        ]
         named = [
             item
             for item in _import_targets(tree.decoded(importer))
             if _names_target(item, target)
         ]
-        whole, names = imported_names(tree.decoded(importer), named, target, old_rules)
+        readable = {
+            name: value for name, value in old_tokens.items() if value is not None
+        }
+        whole, names = imported_names(tree.decoded(importer), named, target, readable)
+        names |= {name for name in old_problems if whole}
         guarded.append(
             Guarded(
                 importer_path=importer,
@@ -1062,21 +1488,51 @@ def semantic_issues(
                 names=tuple(sorted(names)),
             )
         )
-        if names and _module_level(old_payload) != _module_level(new_payload):
+        if names and module_changed:
             issues.append(
                 _pin_semantic_issue(
                     f"{importer} imports from {target}, whose module-level "
                     "definition (imports, inputs or a non-descriptive module "
-                    "field) changes",
+                    "field) changes or is not in canonical form",
                     module=importer,
                     rule=None,
                     finding=FINDING_MODULE,
                 )
             )
+        added = set(new_tokens) - set(old_tokens)
+        if whole:
+            captured = added
+        else:
+            captured = added & {
+                word
+                for name in names
+                if readable.get(name) is not None
+                for word in _identifiers(readable[name])
+            }
+        for name in sorted(captured):
+            issues.append(
+                _pin_semantic_issue(
+                    f"{importer} imports from {target}, where the replacement adds "
+                    f"{name}, which a guarded reference could now bind to",
+                    module=importer,
+                    rule=name,
+                    finding=FINDING_CAPTURE,
+                )
+            )
         for name in sorted(names):
-            before = old_rules.get(name)
-            after = new_rules.get(name)
-            if before is None:
+            if name in old_problems or name in new_problems:
+                issues.append(
+                    _pin_semantic_issue(
+                        f"{importer} imports {target}#{name}, whose definition is "
+                        "not in a canonical form that every YAML reader reads the "
+                        f"same way: {old_problems.get(name) or new_problems.get(name)}",
+                        module=importer,
+                        rule=name,
+                        finding=FINDING_NONCANONICAL,
+                    )
+                )
+                continue
+            if name not in old_tokens:
                 issues.append(
                     _pin_semantic_issue(
                         f"{importer} pins {target}#{name}, which the base module "
@@ -1087,7 +1543,7 @@ def semantic_issues(
                     )
                 )
                 continue
-            if after is None:
+            if name not in new_tokens:
                 issues.append(
                     _pin_semantic_issue(
                         f"{importer} imports {target}#{name}, which the "
@@ -1098,7 +1554,8 @@ def semantic_issues(
                     )
                 )
                 continue
-            if _canonical(_semantic_part(before)) == _canonical(_semantic_part(after)):
+            before, after = old_tokens[name], new_tokens[name]
+            if before == after:
                 continue
             for finding in _rule_findings(before, after):
                 issues.append(
@@ -1111,6 +1568,34 @@ def semantic_issues(
                     )
                 )
     return issues, guarded
+
+
+def declared_name_issues(
+    guarded: Sequence[Guarded], primary: str, declared: Iterable[str]
+) -> list[str]:
+    """Refuse a guarded name of the primary that ``replacement_check`` declares.
+
+    A declared behaviour, interface, addition or removal of a name that a
+    pinner imports is a change of what the pin certifies, even when the token
+    comparison saw none (a declaration is the replacement's own statement).
+    """
+    _require_enabled()
+    declared = set(declared)
+    issues = []
+    for item in guarded:
+        if item.target_path != primary:
+            continue
+        for name in sorted(declared & set(item.names)):
+            issues.append(
+                _pin_semantic_issue(
+                    f"{item.importer_path} imports {primary}#{name}, which the "
+                    "replacement declares as changed",
+                    module=item.importer_path,
+                    rule=name,
+                    finding=FINDING_DECLARED,
+                )
+            )
+    return issues
 
 
 def admit_cascade(
@@ -1392,7 +1877,13 @@ def rewrite_shape_issues(rewrites: object, label: str) -> list[str]:
 
 
 _OWNER_ENTRY_KEYS: Final = frozenset(
-    {"pinner_path", "companion_sha256", "superseded_manifests", "ignored_at_position"}
+    {
+        "pinner_path",
+        "companion_sha256",
+        "superseded_manifests",
+        "ignored_at_position",
+        "prior_owner_class",
+    }
 )
 _NEUTRAL_KEYS: Final = frozenset({"path", "outcome", "unrelated_stale_pins"})
 _OUTCOME = re.compile(r"(?:artifact|failure):[0-9a-f]{64}")
@@ -1406,8 +1897,10 @@ def owner_entry(
     ignored_at_position: Iterable[Mapping[str, str]],
 ) -> dict:
     """One pinner's owner census as the receipt binds it."""
+    superseded_manifests = list(superseded_manifests)
     return {
         "companion_sha256": companion_sha256,
+        "prior_owner_class": prior_owner_class(superseded_manifests),
         "ignored_at_position": sorted(
             (
                 {"path": item["path"], "sha256": item["sha256"]}
@@ -1421,6 +1914,7 @@ def owner_entry(
                 {
                     "evidence": item["evidence"],
                     "layout": item["layout"],
+                    "owner_class": item["owner_class"],
                     "path": item["path"],
                     "sha256": item["sha256"],
                 }
@@ -1536,16 +2030,21 @@ def _owners_shape_issues(
                 )
             )
         superseded = item["superseded_manifests"]
-        if not isinstance(superseded, list) or not all(
-            isinstance(owner, dict)
-            and set(owner) == _SUPERSEDED_KEYS
-            and owner["path"] in layouts
-            and owner["layout"] == LAYOUTS[layouts.index(owner["path"])]
-            and isinstance(owner["sha256"], str)
-            and _SHA256.fullmatch(owner["sha256"]) is not None
-            and isinstance(owner["evidence"], str)
-            and _EVIDENCE.fullmatch(owner["evidence"]) is not None
-            for owner in superseded
+        if (
+            not isinstance(superseded, list)
+            or not all(
+                isinstance(owner, dict)
+                and set(owner) == _SUPERSEDED_KEYS
+                and owner["path"] in layouts
+                and owner["layout"] == LAYOUTS[layouts.index(owner["path"])]
+                and isinstance(owner["sha256"], str)
+                and _SHA256.fullmatch(owner["sha256"]) is not None
+                and isinstance(owner["evidence"], str)
+                and _EVIDENCE.fullmatch(owner["evidence"]) is not None
+                and owner["owner_class"] in OWNER_CLASSES
+                for owner in superseded
+            )
+            or item["prior_owner_class"] != prior_owner_class(superseded)
         ):
             issues.append(
                 _cascade_issue(
@@ -1710,10 +2209,13 @@ _REFRESH_KEYS: Final = frozenset(
         "rewrites",
         "superseded_manifests",
         "ignored_at_position",
+        "prior_owner_class",
         "validator",
     }
 )
-_SUPERSEDED_KEYS: Final = frozenset({"path", "sha256", "layout", "evidence"})
+_SUPERSEDED_KEYS: Final = frozenset(
+    {"path", "sha256", "layout", "evidence", "owner_class"}
+)
 
 
 def build_pin_refresh_binding(
@@ -1732,6 +2234,7 @@ def build_pin_refresh_binding(
 ) -> dict:
     """The ``reviewed_replacement_pin_refresh`` field of one pinner's manifest."""
     _require_enabled()
+    superseded_manifests = list(superseded_manifests)
     from .reviewed_replacement_receipt import owner_layout_paths
 
     binding = {
@@ -1751,6 +2254,7 @@ def build_pin_refresh_binding(
         "superseded_manifests": sorted(
             (dict(item) for item in superseded_manifests), key=lambda item: item["path"]
         ),
+        "prior_owner_class": prior_owner_class(list(superseded_manifests)),
         "ignored_at_position": sorted(
             (
                 {"path": item["path"], "sha256": item["sha256"]}
@@ -1885,6 +2389,7 @@ def pin_refresh_shape_issues(binding: object) -> list[str]:
                 or not _SHA256.fullmatch(owner["sha256"])
                 or not isinstance(owner["evidence"], str)
                 or not _EVIDENCE.fullmatch(owner["evidence"])
+                or owner["owner_class"] not in OWNER_CLASSES
             ):
                 issues.append(
                     _refresh_issue(
@@ -1927,6 +2432,15 @@ def pin_refresh_shape_issues(binding: object) -> list[str]:
                     "ignored_at_position is not sorted, distinct and disjoint",
                 )
             )
+    if isinstance(owners, list) and binding["prior_owner_class"] != prior_owner_class(
+        [owner for owner in owners if isinstance(owner, dict)]
+    ):
+        issues.append(
+            _refresh_issue(
+                "reviewed_replacement_pin_refresh",
+                "prior_owner_class does not follow from the superseded owners",
+            )
+        )
     validator = binding["validator"]
     if (
         not isinstance(validator, dict)

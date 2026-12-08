@@ -130,9 +130,9 @@ def module(
     return text.encode()
 
 
-def base_tree() -> dict[str, bytes]:
+def base_tree(old: bytes | None = None, *, whole: bool = True) -> dict[str, bytes]:
     """primary <- PINNER (fresh) <- DEEP (fresh); STALE pins PINNER stale."""
-    old = primary()
+    old = primary() if old is None else old
     pinner = module(
         [
             (
@@ -155,7 +155,7 @@ def base_tree() -> dict[str, bytes]:
                 ],
             ),
         ],
-        imports=["us:policies/usda/snap/fy-2026/deductions"],
+        imports=["us:policies/usda/snap/fy-2026/deductions"] if whole else [],
     )
     deep = module(
         [
@@ -572,13 +572,41 @@ def test_pin_cascade_refuses_changed_unit_or_type(switch_on, change):
     assert {i.subject.rule for i in issues} == {"snap_standard_deduction_table"}
 
 
-def test_pin_cascade_allows_added_only_names(switch_on):
-    extra = (
-        "  - name: snap_new_name\n    kind: parameter\n    dtype: Money\n"
-        "    versions:\n      - effective_from: '2025-10-01'\n        formula: 1\n"
+def _rule(name: str, formula: str = "1") -> str:
+    return (
+        f"  - name: {name}\n    kind: parameter\n    dtype: Money\n"
+        f"    versions:\n      - effective_from: '2025-10-01'\n        formula: {formula}\n"
     )
-    issues, _ = _semantic(base_tree(), primary(retired_values=False, extra_rule=extra))
+
+
+def test_pin_cascade_allows_added_only_names(switch_on):
+    """A fragment-only importer: a new name no guarded definition reads."""
+    tree = base_tree(whole=False)
+    new = primary(retired_values=False, extra_rule=_rule("snap_new_name"))
+    issues, _ = _semantic(tree, new)
     assert issues == []
+
+
+def test_pin_cascade_refuses_an_added_name_for_a_whole_module_importer(switch_on):
+    """The importer reads the module whole: any added name may capture one
+    of its own references (the rule chosen: refuse every added name)."""
+    issues, _ = _semantic(
+        base_tree(), primary(retired_values=False, extra_rule=_rule("snap_new_name"))
+    )
+    assert [(i.subject.rule, i.found) for i in issues] == [
+        ("snap_new_name", pc.FINDING_CAPTURE)
+    ]
+
+
+def test_pin_cascade_refuses_an_added_name_a_guarded_formula_reads(switch_on):
+    """Case 1: the pinned derived rule reads ``household_size`` as an input;
+    a new rule of that name would capture it."""
+    tree = base_tree(whole=False)
+    new = primary(retired_values=False, extra_rule=_rule("household_size"))
+    issues, _ = _semantic(tree, new)
+    assert [(i.subject.module, i.subject.rule, i.found) for i in issues] == [
+        (PINNER, "household_size", pc.FINDING_CAPTURE)
+    ]
 
 
 def test_pin_cascade_whole_module_import_guards_every_exported_name(switch_on):
@@ -633,9 +661,166 @@ def test_descriptive_fields_may_change(switch_on):
     assert issues == []
 
 
-def test_a_quoted_and_an_unquoted_date_are_one_date(switch_on):
+def test_an_unquoted_date_is_not_canonical(switch_on):
+    """YAML 1.1 reads a plain date as a timestamp, YAML 1.2 as text."""
     issues, _ = _semantic(base_tree(), primary(retired_values=False, date="2025-10-01"))
-    assert issues == []
+    assert issues and {i.found for i in issues} == {pc.FINDING_NONCANONICAL}
+
+
+@pytest.mark.parametrize(
+    "spelling",
+    [
+        "0321",
+        "0209",
+        "1_000",
+        "0x10",
+        "1:20",
+        "1e3",
+        "+5",
+        ".5",
+        "yes",
+        "Off",
+        "~",
+        "null",
+        "209.",
+        "-0",
+    ],
+)
+def test_pin_cascade_refuses_yaml_version_dependent_scalars(switch_on, spelling):
+    """A spelling two YAML readers could read apart refuses, whatever it means."""
+    new = primary(retired_values=False, values=f"1: {spelling}\n          2: 209")
+    issues, _ = _semantic(base_tree(), new)
+    assert [(i.subject.rule, i.found) for i in issues] == [
+        ("snap_standard_deduction_table", pc.FINDING_NONCANONICAL)
+    ], spelling
+
+
+@pytest.mark.parametrize("key", ["01", "0x1", "1_0"])
+def test_a_non_canonical_mapping_key_refuses(switch_on, key):
+    new = primary(retired_values=False, values=f"{key}: 209\n          2: 209")
+    issues, _ = _semantic(base_tree(), new)
+    assert {i.found for i in issues} == {pc.FINDING_NONCANONICAL}
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        # a merge key: serde_yaml ignores it, PyYAML merges it
+        (
+            "      - effective_from: '2025-10-01'\n        values:",
+            "      - <<: {effective_from: '2025-10-01'}\n        values:",
+        ),
+        # explicit tags
+        (
+            "        values:\n          1: 209",
+            "        values:\n          1: !!int 209",
+        ),
+        (
+            "        values:\n          1: 209",
+            "        values:\n          1: !!str 209",
+        ),
+    ],
+)
+def test_merge_keys_and_tags_refuse(switch_on, old, new):
+    replaced = primary(retired_values=False).replace(old.encode(), new.encode(), 1)
+    assert replaced != primary(retired_values=False)
+    issues, _ = _semantic(base_tree(), replaced)
+    assert pc.FINDING_NONCANONICAL in {i.found for i in issues}
+
+
+def test_an_alias_in_a_guarded_definition_refuses(switch_on):
+    new = (
+        primary(retired_values=False).replace(
+            b"    versions:\n      - effective_from: '2025-10-01'\n        values:",
+            b"    versions: &shared\n      - effective_from: '2025-10-01'\n        values:",
+            1,
+        )
+        + b"  - name: snap_copy\n    kind: parameter\n    dtype: Money\n"
+        b"    versions: *shared\n"
+    )
+    issues, _ = _semantic(base_tree(whole=False), new)
+    assert pc.FINDING_NONCANONICAL in {i.found for i in issues}
+
+
+def test_bool_and_int_tokens_differ(switch_on):
+    """``true`` and ``1`` are equal in Python; their tokens are not."""
+    tree = base_tree(primary(homeless="1"))
+    issues, _ = _semantic(tree, primary(retired_values=False, homeless="true"))
+    assert [(i.subject.rule, i.found) for i in issues] == [
+        ("snap_homeless_shelter_deduction", pc.FINDING_VALUE)
+    ]
+
+
+def test_quoted_and_plain_numbers_differ(switch_on):
+    tree = base_tree(primary(homeless="198.99"))
+    issues, _ = _semantic(tree, primary(retired_values=False, homeless="'198.99'"))
+    assert [i.found for i in issues] == [pc.FINDING_VALUE]
+
+
+def test_rule_metadata_other_than_proof_is_interface(switch_on):
+    """As in ``replacement_check``: ``metadata.private`` is visibility."""
+    private = primary(retired_values=False).replace(
+        b"    source: USDA table\n",
+        b"    source: USDA table\n    metadata:\n      private: true\n",
+        1,
+    )
+    issues, _ = _semantic(base_tree(), private)
+    assert [(i.subject.rule, i.found) for i in issues] == [
+        ("snap_standard_deduction_table", pc.FINDING_INTERFACE)
+    ]
+    proof = primary(retired_values=False).replace(
+        b"    source: USDA table\n",
+        b"    source: USDA table\n    metadata:\n      proof:\n        atoms: []\n",
+        1,
+    )
+    assert _semantic(base_tree(), proof)[0] == []
+
+
+def test_module_fields_follow_replacement_check(switch_on):
+    """``proof_validation`` is provenance; ``source_claims`` is compared."""
+    validation = primary(retired_values=False).replace(
+        b"module:\n", b"module:\n  proof_validation:\n    required: true\n", 1
+    )
+    assert _semantic(base_tree(), validation)[0] == []
+    claims = primary(retired_values=False).replace(
+        b"module:\n", b"module:\n  source_claims:\n    - claims:x#y\n", 1
+    )
+    assert [i.found for i in _semantic(base_tree(), claims)[0]] == [pc.FINDING_MODULE]
+
+
+def test_a_guarded_name_declared_as_changed_refuses(switch_on):
+    tree = base_tree()
+    _cascade, guarded = pc.admit_cascade(tree, PRIMARY, metadata_only())
+    assert pc.declared_name_issues(guarded, PRIMARY, []) == []
+    issues = pc.declared_name_issues(
+        guarded, PRIMARY, ["snap_homeless_shelter_deduction"]
+    )
+    assert {(i.subject.module, i.found) for i in issues} == {
+        (PINNER, pc.FINDING_DECLARED)
+    }
+    assert pc.declared_name_issues(guarded, PRIMARY, ["snap_unrelated"]) == []
+
+
+def test_a_dot_segment_target_is_still_a_pin(switch_on):
+    """``us:policies/usda/./x`` resolves to ``us:policies/usda/x``: it is found
+    and refreshed, although its text holds no canonical target."""
+    tree = base_tree()
+    tree[UNRELATED] = module(
+        [
+            (
+                "x",
+                [
+                    (
+                        "us:policies/usda/snap/./fy-2026/deductions"
+                        "#snap_homeless_shelter_deduction",
+                        pin(tree[PRIMARY]),
+                    )
+                ],
+            )
+        ]
+    )
+    cascade = pc.derive_cascade(tree, PRIMARY, metadata_only())
+    assert UNRELATED in {p.path for p in cascade.pinners}
 
 
 @pytest.mark.parametrize("homeless", ["198.990001", "'198.99'", "true"])
@@ -929,6 +1114,7 @@ def test_install_paths_name_every_pinner_owner(switch_on):
             "sha256": "1" * 64,
             "layout": "jurisdiction",
             "evidence": "v1",
+            "owner_class": "generated",
         }
     ]
     assert pc.install_paths(record) == {
@@ -1086,6 +1272,7 @@ def test_owner_paths_may_not_overlap_between_pinners(switch_on):
         "sha256": "5" * 64,
         "layout": "historical-root",
         "evidence": "v1",
+        "owner_class": "generated",
     }
 
     def record(first_owners, second_owners, second_ignored):
@@ -1172,6 +1359,7 @@ def test_superseded_claims_need_the_exact_digest(switch_on):
                 "sha256": "1" * 64,
                 "layout": "canonical",
                 "evidence": "v1",
+                "owner_class": "generated",
             }
         ],
         ignored_at_position=[],

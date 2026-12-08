@@ -826,6 +826,7 @@ _PIN_REFRESH_MANIFEST_FIELDS = frozenset(
         "signature",
     }
 )
+_PIN_REFRESH_FIELD_NAME = _pin_cascade.PIN_REFRESH_FIELD
 _PIN_REFRESH_SCHEMA_VARIANTS = (
     _PIN_REFRESH_MANIFEST_FIELDS,
     (_PIN_REFRESH_MANIFEST_FIELDS - _PER_FILE_WAIVER_FIELD_SWAP[0])
@@ -12344,6 +12345,20 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                 raise ValueError(
                     f"admitted owner census of pinner {pinner} differs from the base"
                 )
+            for owner in item["superseded_manifests"]:
+                if owner["owner_class"] != _pin_cascade.owner_class(
+                    found.get(owner["path"], b"")
+                ):
+                    raise ValueError(
+                        f"admitted owner class of {owner['path']} differs from "
+                        "its bytes at the base"
+                    )
+            # The owner decision is read again at signing: it may have changed.
+            refused = _pin_cascade.owner_class_issues(
+                pinner, item["superseded_manifests"]
+            )
+            if refused:
+                raise ValueError("; ".join(str(issue) for issue in refused))
             if pinner_layouts[0] in {
                 entry["path"] for entry in item["ignored_at_position"]
             }:
@@ -12508,6 +12523,18 @@ def _cmd_promote_reviewed_replacement(args) -> None:
             install,
         )
         declared = _universe.declared_changes(report)
+        if cascade is not None:
+            # A name a pinner imports may not be declared as changed: the
+            # declaration is the replacement's own statement that the pin's
+            # certificate no longer holds.
+            declared_refusals = _pin_cascade.declared_name_issues(
+                guarded, primary.as_posix(), declared
+            )
+            if declared_refusals:
+                raise ValueError(
+                    "pin cascade refused: "
+                    + "; ".join(str(item) for item in declared_refusals)
+                )
         tools = _reviewed_replacement_universe_tools(
             repo_path=repo_path,
             jurisdiction=jurisdiction,
@@ -12603,6 +12630,7 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                                 "sha256": owner["sha256"],
                                 "layout": owner["layout"],
                                 "evidence": owner["evidence"],
+                                "owner_class": owner["owner_class"],
                             }
                             for owner in item["superseded_manifests"]
                         ],
@@ -32464,6 +32492,10 @@ def _generated_provenance_gate_issues(
             continue
         if any(record["is_generated"] for record in records):
             continue
+        if _pin_cascade.readers_enabled() and all(
+            _pin_refresh_owner_satisfies_provenance(record) for record in records
+        ):
+            continue
         backends = sorted({str(record["backend"]) or "<absent>" for record in records})
         manifests = ", ".join(sorted({str(record["manifest"]) for record in records}))
         issues.append(
@@ -32767,11 +32799,13 @@ def _applied_manifest_counts_as_generated(payload: dict, *, depth: int = 0) -> b
             return isinstance(prior, dict) and _applied_manifest_counts_as_generated(
                 prior, depth=depth + 1
             )
-    if tool == APPLIED_ENCODING_PIN_REFRESH_TOOL and _pin_cascade.readers_enabled():
-        # The owner of a pinner after a reviewed replacement: the lane's
-        # design basis (2026-12-01) makes the base bytes the authority and a
-        # prior owner of any class evidence only, as for the primary.
-        return True
+    if tool == APPLIED_ENCODING_PIN_REFRESH_TOOL:
+        # A pin refresh is its own owner kind, never a generator owner: it
+        # re-encoded nothing. Gates that need a generator owner (the
+        # retired-source-metadata and path migrations, the census) refuse
+        # it; the protected-content gate reads it through
+        # ``_pin_refresh_owner_satisfies_provenance``.
+        return False
     return tool in {
         APPLIED_ENCODING_LEGACY_EXACT_DEPENDENT_TOOL,
         APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL,
@@ -32834,6 +32868,13 @@ def _manifest_coverage_by_file(
             continue
         backend = _normalized_manifest_backend(payload)
         is_generated = _applied_manifest_counts_as_generated(payload)
+        refresh = payload.get(_PIN_REFRESH_FIELD_NAME)
+        pin_refresh_prior = (
+            refresh.get("prior_owner_class")
+            if payload.get("tool") == APPLIED_ENCODING_PIN_REFRESH_TOOL
+            and isinstance(refresh, dict)
+            else None
+        )
         applied_files = payload.get("applied_files")
         if not isinstance(applied_files, list):
             continue
@@ -32851,9 +32892,27 @@ def _manifest_coverage_by_file(
                     "manifest": Path(manifest_path).as_posix(),
                     "backend": backend,
                     "is_generated": is_generated,
+                    "pin_refresh_prior": pin_refresh_prior,
                 }
             )
     return dict(result)
+
+
+def _pin_refresh_owner_satisfies_provenance(record: Mapping[str, object]) -> bool:
+    """Whether a pin-refresh owner record passes the protected-content gate.
+
+    Only with the pin cascade readers on. A pin refresh is not a generator
+    owner; it passes only when every owner it superseded counted as generated
+    (``prior_owner_class == "generated"``), or when the owner decision
+    ``PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER`` is on.
+    """
+    prior = record.get("pin_refresh_prior")
+    if prior is None or not _pin_cascade.readers_enabled():
+        return False
+    return (
+        prior == _pin_cascade.OWNER_GENERATED
+        or _pin_cascade.PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER is True
+    )
 
 
 def _canonical_rulespec_root_identity_for_path(

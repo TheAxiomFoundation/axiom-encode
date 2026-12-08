@@ -936,6 +936,7 @@ PIN_CASCADE_CLI_HELPERS = frozenset(
         "_pin_refresh_manifest_issues",
         "_guard_pin_refresh_issues",
         "_reviewed_replacement_full_cascade",
+        "_pin_refresh_owner_satisfies_provenance",
     }
 )
 
