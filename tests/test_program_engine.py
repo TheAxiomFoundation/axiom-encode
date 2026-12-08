@@ -424,18 +424,24 @@ def test_reader_refuses_a_symlinked_engine(provisioned, tmp_path):
         program_engine.trusted_program_rules_engine(COMMIT)
 
 
-def test_nothing_imports_the_reader_yet():
+def test_only_the_replacement_writer_imports_the_reader():
+    import re
+
     src = Path(program_engine.__file__).resolve().parent
+    pattern = re.compile(
+        r"(from \. import program_engine|import program_engine|from \.program_engine)"
+    )
     importers = [
         path.relative_to(src).as_posix()
         for path in src.rglob("*.py")
-        if path.name != "program_engine.py"
-        and (
-            "program_engine import" in path.read_text()
-            or "import program_engine" in path.read_text()
-        )
+        if path.name != "program_engine.py" and pattern.search(path.read_text())
     ]
-    assert importers == []
+    assert importers == ["cli.py"]
+    text = (src / "cli.py").read_text()
+    start = text.index("def _reviewed_replacement_universe_tools(")
+    end = text.index("\ndef ", start + 1)
+    assert text.count("program_engine as _program_engine") == 1
+    assert "program_engine as _program_engine" in text[start:end]
 
 
 # --- Workflow wiring --------------------------------------------------------------
