@@ -1,0 +1,746 @@
+"""The program engine of the signing runtime (switched off in the workflow).
+
+Covers the provisioner's install and attestation of the engine at the
+RuleSpec pin ``axiom_artifact_rules_engine_ref``, the encoder's reader
+(``axiom_encode.program_engine``), and the workflow wiring that keeps every
+existing lane unchanged while ``AXIOM_PROGRAM_ENGINE_PROVISIONING`` is off.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import os
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+from axiom_encode import program_engine, signing_lane
+
+_SPEC = importlib.util.spec_from_file_location(
+    "provision_verification_supervisor_program_engine",
+    Path(__file__).resolve().parent.parent
+    / "scripts"
+    / "provision_verification_supervisor.py",
+)
+provisioner = importlib.util.module_from_spec(_SPEC)
+sys.modules[_SPEC.name] = provisioner
+_SPEC.loader.exec_module(provisioner)
+
+WORKFLOW = (
+    Path(__file__).resolve().parent.parent
+    / ".github"
+    / "workflows"
+    / "targeted-signed-reencode.yml"
+)
+COMMIT = "9a" * 20
+OFFICIAL = "github.com/TheAxiomFoundation/axiom-encode"
+
+
+def _bound_engine(
+    directory: Path, *, commit: str = COMMIT, body: bytes = b"\x7fELF engine"
+) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    binary = directory / "axiom-rules-engine"
+    binary.write_bytes(body)
+    binary.chmod(0o755)
+    receipt = directory / "axiom-rules-engine.provenance.json"
+    receipt.write_text(
+        json.dumps(
+            {
+                "engine_commit": commit,
+                "binary_sha256": hashlib.sha256(body).hexdigest(),
+                "cargo_profile": "release",
+            }
+        )
+    )
+    return binary
+
+
+# --- Provisioner: install -------------------------------------------------------
+
+
+def install(runtime: Path, binary: Path, commit: str) -> dict:
+    """What provision() does: verify first, then install the verified bytes."""
+    raw, digest = provisioner._verify_program_rules_engine(binary, commit)
+    return provisioner._install_program_rules_engine(runtime, raw, digest, commit)
+
+
+def test_install_copies_exact_bytes_read_only_and_reports_them(tmp_path):
+    binary = _bound_engine(tmp_path / "engine")
+    destination = tmp_path / "opt"
+    destination.mkdir()
+    member = install(destination, binary, COMMIT)
+    installed = destination / "program-rules-engine" / "axiom-rules-engine"
+    assert member == {
+        "commit": COMMIT,
+        "sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+        "path": str(installed),
+    }
+    assert installed.read_bytes() == binary.read_bytes()
+    assert not installed.is_symlink()
+    assert stat.S_IMODE(installed.stat().st_mode) == 0o555
+
+
+@pytest.mark.parametrize("commit", ["9" * 39, "9" * 41, "G" * 40, "A" * 40, ""])
+def test_install_refuses_a_malformed_commit(tmp_path, commit):
+    binary = _bound_engine(tmp_path / "engine")
+    with pytest.raises(SystemExit, match="full lowercase 40-hex"):
+        install(tmp_path, binary, commit)
+
+
+def test_install_refuses_a_receipt_for_another_commit(tmp_path):
+    binary = _bound_engine(tmp_path / "engine", commit="8" * 40)
+    with pytest.raises(SystemExit, match="does not bind"):
+        install(tmp_path, binary, COMMIT)
+
+
+def test_install_refuses_a_receipt_for_other_bytes(tmp_path):
+    binary = _bound_engine(tmp_path / "engine")
+    binary.write_bytes(b"\x7fELF swapped after binding")
+    with pytest.raises(SystemExit, match="does not bind"):
+        install(tmp_path, binary, COMMIT)
+
+
+def test_install_refuses_a_missing_receipt(tmp_path):
+    binary = _bound_engine(tmp_path / "engine")
+    (tmp_path / "engine" / "axiom-rules-engine.provenance.json").unlink()
+    with pytest.raises(SystemExit, match="program engine receipt"):
+        install(tmp_path, binary, COMMIT)
+
+
+def test_install_refuses_a_receipt_that_is_not_json(tmp_path):
+    binary = _bound_engine(tmp_path / "engine")
+    (tmp_path / "engine" / "axiom-rules-engine.provenance.json").write_text("{")
+    with pytest.raises(SystemExit, match="not JSON"):
+        install(tmp_path, binary, COMMIT)
+
+
+def test_install_refuses_a_symlinked_binary(tmp_path):
+    real = _bound_engine(tmp_path / "engine")
+    link_dir = tmp_path / "linked"
+    link_dir.mkdir()
+    link = link_dir / "axiom-rules-engine"
+    link.symlink_to(real)
+    (link_dir / "axiom-rules-engine.provenance.json").write_bytes(
+        (tmp_path / "engine" / "axiom-rules-engine.provenance.json").read_bytes()
+    )
+    with pytest.raises(SystemExit, match="cannot open program engine"):
+        install(tmp_path, link, COMMIT)
+
+
+def test_install_refuses_a_symlinked_receipt(tmp_path):
+    binary = _bound_engine(tmp_path / "engine")
+    receipt = tmp_path / "engine" / "axiom-rules-engine.provenance.json"
+    moved = tmp_path / "receipt.json"
+    receipt.rename(moved)
+    receipt.symlink_to(moved)
+    with pytest.raises(SystemExit, match="cannot open program engine receipt"):
+        install(tmp_path, binary, COMMIT)
+
+
+def test_install_refuses_a_directory_in_place_of_the_binary(tmp_path):
+    binary = tmp_path / "engine" / "axiom-rules-engine"
+    binary.mkdir(parents=True)
+    with pytest.raises(SystemExit, match="not a regular file"):
+        install(tmp_path, binary, COMMIT)
+
+
+def test_reader_refuses_a_directory_in_place_of_the_toolchain(tmp_path):
+    (tmp_path / ".axiom" / "workflow-toolchain.toml").mkdir(parents=True)
+    with pytest.raises(program_engine.ProgramEngineError, match="not a regular file"):
+        program_engine.declared_program_engine_ref(tmp_path)
+
+
+@pytest.mark.parametrize("kind", ["directory", "symlink"])
+def test_install_refuses_a_preexisting_install_directory(tmp_path, kind):
+    binary = _bound_engine(tmp_path / "engine")
+    destination = tmp_path / "opt"
+    destination.mkdir()
+    target = destination / "program-rules-engine"
+    if kind == "directory":
+        target.mkdir()
+    else:
+        target.symlink_to(tmp_path)
+    with pytest.raises(SystemExit, match="already exists"):
+        install(destination, binary, COMMIT)
+
+
+def test_install_refuses_an_oversized_binary(tmp_path, monkeypatch):
+    binary = _bound_engine(tmp_path / "engine")
+    monkeypatch.setattr(provisioner, "_MAX_PROGRAM_ENGINE_BYTES", 4)
+    with pytest.raises(SystemExit, match="byte bound"):
+        install(tmp_path, binary, COMMIT)
+
+
+# --- Provisioner: attestation and arguments ------------------------------------
+
+
+def test_attestation_without_a_program_engine_keeps_its_shape(tmp_path):
+    runtime = tmp_path / "python"
+    runtime.mkdir()
+    out = provisioner._publish_runtime_attestation(
+        runtime, OFFICIAL, "a" * 40, "9.9.9", "b" * 64
+    )
+    payload = json.loads(out.read_text())
+    assert set(payload) == {"schema", "provisioned_at", "axiom_encode"}
+
+
+def test_attestation_records_the_program_engine(tmp_path):
+    runtime = tmp_path / "python"
+    runtime.mkdir()
+    member = {"commit": COMMIT, "sha256": "c" * 64, "path": "/opt/x"}
+    out = provisioner._publish_runtime_attestation(
+        runtime, OFFICIAL, "a" * 40, "9.9.9", "b" * 64, program_rules_engine=member
+    )
+    assert json.loads(out.read_text())["program_rules_engine"] == member
+
+
+@pytest.mark.parametrize(
+    "binary,commit",
+    [(Path("/tmp/engine"), None), (None, COMMIT)],
+)
+def test_provision_requires_both_program_engine_arguments(tmp_path, binary, commit):
+    with pytest.raises(SystemExit, match="supplied together"):
+        provisioner.provision(
+            tmp_path / "destination",
+            tmp_path / "supervisor",
+            tmp_path / "site",
+            "apply",
+            "eval",
+            "corpus",
+            Path("/usr/bin/git"),
+            program_rules_engine_binary=binary,
+            program_rules_engine_commit=commit,
+        )
+
+
+def test_provision_requires_an_attested_encoder_for_the_program_engine(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(provisioner, "_signing_trust_roots_payload", lambda *args: {})
+    with pytest.raises(SystemExit, match="requires an attested encoder snapshot"):
+        provisioner.provision(
+            tmp_path / "destination",
+            tmp_path / "supervisor",
+            tmp_path / "site",
+            "apply",
+            "eval",
+            "corpus",
+            Path("/usr/bin/git"),
+            program_rules_engine_binary=tmp_path / "engine",
+            program_rules_engine_commit=COMMIT,
+        )
+
+
+def test_argument_parser_reads_the_program_engine_unresolved():
+    base = [
+        "--destination", "/tmp/runtime",
+        "--supervisor", "/tmp/supervisor",
+        "--site-packages", "/tmp/packages",
+        "--apply-root", "a",
+        "--eval-root", "e",
+        "--corpus-release-root", "c",
+        "--git", "/tmp/git",
+    ]  # fmt: skip
+    parsed = provisioner._argument_parser().parse_args(base)
+    assert parsed.program_rules_engine_binary is None
+    assert parsed.program_rules_engine_commit is None
+    parsed = provisioner._argument_parser().parse_args(
+        [
+            *base,
+            "--program-rules-engine-binary",
+            "/tmp/e/axiom-rules-engine",
+            "--program-rules-engine-commit",
+            COMMIT,
+        ]  # fmt: skip
+    )
+    assert parsed.program_rules_engine_binary == Path("/tmp/e/axiom-rules-engine")
+    assert parsed.program_rules_engine_commit == COMMIT
+    # __main__ must not resolve the path: a symlink has to reach the
+    # no-follow open and refuse there.
+    source = Path(provisioner.__file__).read_text()
+    main = source[source.index('if __name__ == "__main__":') :]
+    assert "args.program_rules_engine_binary.absolute()" in main
+    assert "args.program_rules_engine_binary.resolve()" not in main
+
+
+# --- Encoder reader -------------------------------------------------------------
+
+
+def _toolchain(checkout: Path, text: str) -> Path:
+    (checkout / ".axiom").mkdir(parents=True, exist_ok=True)
+    (checkout / ".axiom" / "workflow-toolchain.toml").write_text(text)
+    return checkout
+
+
+def test_declared_program_engine_ref_reads_the_rulespec_pin(tmp_path):
+    checkout = _toolchain(
+        tmp_path,
+        f'[workflow_toolchain]\naxiom_rules_engine_ref = "{"1" * 40}"\n'
+        f'axiom_artifact_rules_engine_ref = "{COMMIT}"\n',
+    )
+    assert program_engine.declared_program_engine_ref(checkout) == COMMIT
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "[workflow_toolchain]\n",
+        f'[workflow_toolchain]\naxiom_rules_engine_ref = "{COMMIT}"\n',
+        '[workflow_toolchain]\naxiom_artifact_rules_engine_ref = "main"\n',
+        f'[workflow_toolchain]\naxiom_artifact_rules_engine_ref = "{COMMIT.upper()}"\n',
+        f'axiom_artifact_rules_engine_ref = "{COMMIT}"\n',
+        "not toml [",
+    ],
+)
+def test_declared_program_engine_ref_has_no_default(tmp_path, text):
+    with pytest.raises(program_engine.ProgramEngineError):
+        program_engine.declared_program_engine_ref(_toolchain(tmp_path, text))
+
+
+def test_declared_program_engine_ref_refuses_a_symlinked_toolchain(tmp_path):
+    real = tmp_path / "real.toml"
+    real.write_text(
+        f'[workflow_toolchain]\naxiom_artifact_rules_engine_ref = "{COMMIT}"\n'
+    )
+    (tmp_path / "checkout" / ".axiom").mkdir(parents=True)
+    (tmp_path / "checkout" / ".axiom" / "workflow-toolchain.toml").symlink_to(real)
+    with pytest.raises(program_engine.ProgramEngineError, match="cannot open"):
+        program_engine.declared_program_engine_ref(tmp_path / "checkout")
+
+
+@pytest.fixture
+def provisioned(tmp_path, monkeypatch):
+    """A provisioned layout: <opt>/python/runtime-attestation.json and the engine."""
+    opt = tmp_path / "opt"
+    runtime = opt / "python"
+    runtime.mkdir(parents=True)
+    binary = _bound_engine(tmp_path / "engine")
+    member = install(runtime, binary, COMMIT)
+    attestation = provisioner._publish_runtime_attestation(
+        runtime, OFFICIAL, "a" * 40, "9.9.9", "b" * 64, program_rules_engine=member
+    )
+    monkeypatch.setattr(sys, "base_prefix", str(runtime))
+    monkeypatch.setenv(signing_lane._TRUSTED_RUNTIME_ENV, "1")
+    monkeypatch.setattr(
+        signing_lane,
+        "_load_trusted_runtime_attestation",
+        lambda: {"path": str(attestation)},
+    )
+    return opt, attestation, member
+
+
+def _rewrite(attestation: Path, change) -> None:
+    payload = json.loads(attestation.read_text())
+    change(payload)
+    attestation.chmod(0o644)
+    attestation.write_text(json.dumps(payload))
+
+
+def test_reader_returns_the_attested_engine(provisioned):
+    opt, _attestation, member = provisioned
+    path = program_engine.trusted_program_rules_engine(COMMIT)
+    assert path == opt / "python" / "program-rules-engine" / "axiom-rules-engine"
+    assert str(path) == member["path"]
+
+
+def test_reader_requires_the_trusted_runtime(provisioned, monkeypatch):
+    monkeypatch.delenv(signing_lane._TRUSTED_RUNTIME_ENV)
+    with pytest.raises(program_engine.ProgramEngineError, match="trusted runtime"):
+        program_engine.trusted_program_rules_engine(COMMIT)
+
+
+def test_reader_refuses_another_commit(provisioned):
+    with pytest.raises(program_engine.ProgramEngineError, match="not the RuleSpec pin"):
+        program_engine.trusted_program_rules_engine("8" * 40)
+
+
+def test_reader_refuses_a_malformed_expected_commit(provisioned):
+    with pytest.raises(program_engine.ProgramEngineError, match="full SHA"):
+        program_engine.trusted_program_rules_engine("main")
+
+
+def test_reader_refuses_an_attestation_without_the_member(provisioned):
+    _opt, attestation, _member = provisioned
+    _rewrite(attestation, lambda payload: payload.pop("program_rules_engine"))
+    with pytest.raises(program_engine.ProgramEngineError, match="records no program"):
+        program_engine.trusted_program_rules_engine(COMMIT)
+
+
+def test_reader_refuses_an_extra_member_key(provisioned):
+    _opt, attestation, _member = provisioned
+    _rewrite(attestation, lambda p: p["program_rules_engine"].update(extra=1))
+    with pytest.raises(program_engine.ProgramEngineError, match="records no program"):
+        program_engine.trusted_program_rules_engine(COMMIT)
+
+
+def test_reader_refuses_a_path_outside_the_fixed_install(provisioned, tmp_path):
+    _opt, attestation, _member = provisioned
+    elsewhere = _bound_engine(tmp_path / "elsewhere")
+    _rewrite(
+        attestation,
+        lambda p: p["program_rules_engine"].update(path=str(elsewhere)),
+    )
+    with pytest.raises(program_engine.ProgramEngineError, match="fixed install path"):
+        program_engine.trusted_program_rules_engine(COMMIT)
+
+
+def test_reader_refuses_a_malformed_digest(provisioned):
+    _opt, attestation, _member = provisioned
+    _rewrite(attestation, lambda p: p["program_rules_engine"].update(sha256="x"))
+    with pytest.raises(program_engine.ProgramEngineError, match="malformed"):
+        program_engine.trusted_program_rules_engine(COMMIT)
+
+
+def test_reader_refuses_changed_engine_bytes(provisioned):
+    opt, _attestation, _member = provisioned
+    installed = opt / "python" / "program-rules-engine" / "axiom-rules-engine"
+    installed.chmod(0o755)
+    installed.write_bytes(b"\x7fELF replaced")
+    installed.chmod(0o555)
+    with pytest.raises(program_engine.ProgramEngineError, match="attested digest"):
+        program_engine.trusted_program_rules_engine(COMMIT)
+
+
+def test_reader_refuses_a_group_writable_engine(provisioned):
+    opt, _attestation, _member = provisioned
+    (opt / "python" / "program-rules-engine" / "axiom-rules-engine").chmod(0o575)
+    with pytest.raises(program_engine.ProgramEngineError, match="writable"):
+        program_engine.trusted_program_rules_engine(COMMIT)
+
+
+def test_reader_refuses_a_symlinked_engine(provisioned, tmp_path):
+    opt, _attestation, _member = provisioned
+    installed = opt / "python" / "program-rules-engine" / "axiom-rules-engine"
+    target = tmp_path / "copy"
+    target.write_bytes(installed.read_bytes())
+    installed.unlink()
+    installed.symlink_to(target)
+    with pytest.raises(program_engine.ProgramEngineError, match="symlink"):
+        program_engine.trusted_program_rules_engine(COMMIT)
+
+
+def test_nothing_imports_the_reader_yet():
+    src = Path(program_engine.__file__).resolve().parent
+    importers = [
+        path.relative_to(src).as_posix()
+        for path in src.rglob("*.py")
+        if path.name != "program_engine.py"
+        and (
+            "program_engine import" in path.read_text()
+            or "import program_engine" in path.read_text()
+        )
+    ]
+    assert importers == []
+
+
+# --- Workflow wiring --------------------------------------------------------------
+
+
+def _encode_job() -> dict:
+    return yaml.safe_load(WORKFLOW.read_text())["jobs"]["encode"]
+
+
+def test_program_engine_provisioning_ships_off():
+    assert _encode_job()["env"]["AXIOM_PROGRAM_ENGINE_PROVISIONING"] == "off"
+
+
+def test_every_program_engine_step_is_gated_by_the_switch():
+    gated = {
+        "Parse RuleSpec-pinned program engine reference",
+        "Checkout RuleSpec-pinned program engine",
+        "Build and bind the program engine to its RuleSpec pin",
+    }
+    steps = {step.get("name"): step for step in _encode_job()["steps"]}
+    for name in gated:
+        assert (
+            steps[name]["if"] == "${{ env.AXIOM_PROGRAM_ENGINE_PROVISIONING == 'on' }}"
+        )
+    for name, step in steps.items():
+        text = json.dumps(step)
+        if name in gated or name == "Provision protected signing supervisor":
+            continue
+        assert "program-rules-engine" not in text, name
+        assert "program_engine" not in text, name
+
+
+def test_the_provisioner_gets_the_program_engine_only_when_on():
+    steps = {step.get("name"): step for step in _encode_job()["steps"]}
+    script = steps["Provision protected signing supervisor"]["run"]
+    guard = 'if [ "$AXIOM_PROGRAM_ENGINE_PROVISIONING" = "on" ]; then'
+    assert guard in script
+    assert script.index("--program-rules-engine-binary") > script.index(guard)
+    words = script.split()
+    assert words.count('"${program_engine_args[@]}"') == 1
+    position = words.index('"${program_engine_args[@]}"')
+    assert words[position + 1 : position + 3] == ["\\", '"${reviewed_pr_args[@]}"']
+
+
+def test_program_engine_checkout_is_pinned_and_branch_bounded():
+    steps = {step.get("name"): step for step in _encode_job()["steps"]}
+    script = steps["Checkout RuleSpec-pinned program engine"]["run"]
+    assert '"+refs/heads/main:refs/remotes/origin/main"' in script
+    assert '"+refs/heads/release/v0.1:refs/remotes/origin/release/v0.1"' in script
+    assert script.count("merge-base --is-ancestor") == 2
+    assert "refs/remotes/origin/main \\\n" in script
+    assert "|| git -C axiom-program-rules-engine merge-base --is-ancestor" in script
+    assert script.lstrip().startswith("set -euo pipefail")
+    assert (
+        'test "$(git -C axiom-program-rules-engine rev-parse HEAD)" = '
+        '"$PROGRAM_ENGINE_REF"' in script
+    )
+    parse = steps["Parse RuleSpec-pinned program engine reference"]["run"]
+    assert "axiom_artifact_rules_engine_ref" in parse
+    bind = steps["Build and bind the program engine to its RuleSpec pin"]["run"]
+    assert "engine-bind" in bind and '--pin "$PROGRAM_ENGINE_REF"' in bind
+
+
+def test_bind_runs_after_the_encoder_is_installed_and_before_provisioning():
+    names = [step.get("name") for step in _encode_job()["steps"]]
+    bind = names.index("Build and bind the program engine to its RuleSpec pin")
+    assert names.index("Install encoder") < bind
+    assert bind < names.index("Provision protected signing supervisor")
+    assert names.index("Checkout RuleSpec-pinned program engine") < bind
+
+
+def test_provisioning_off_leaves_the_existing_engine_steps_unchanged():
+    steps = {step.get("name"): step for step in _encode_job()["steps"]}
+    assert steps["Checkout axiom-rules-engine"]["with"]["ref"] == (
+        "${{ inputs.rules_engine_ref }}"
+    )
+    assert "program" not in steps["Build Axiom rules engine"]["run"]
+    assert os.path.basename(str(WORKFLOW)) == "targeted-signed-reencode.yml"
+
+
+@pytest.mark.parametrize("payload", ["[]", '"x"', "null", "7"])
+def test_install_refuses_a_receipt_that_is_not_an_object(tmp_path, payload):
+    binary = _bound_engine(tmp_path / "engine")
+    (tmp_path / "engine" / "axiom-rules-engine.provenance.json").write_text(payload)
+    with pytest.raises(SystemExit, match="does not bind"):
+        install(tmp_path, binary, COMMIT)
+
+
+def test_install_refuses_when_the_installed_copy_reads_back_differently(
+    tmp_path, monkeypatch
+):
+    binary = _bound_engine(tmp_path / "engine")
+    destination = tmp_path / "opt"
+    destination.mkdir()
+    real = provisioner._read_regular_file
+
+    def read(path, *, max_bytes, label):
+        raw = real(path, max_bytes=max_bytes, label=label)
+        return raw + b"!" if label == "installed program engine" else raw
+
+    monkeypatch.setattr(provisioner, "_read_regular_file", read)
+    with pytest.raises(SystemExit, match="installed program engine differs"):
+        install(destination, binary, COMMIT)
+
+
+# --- Review round 1 of #2423 ------------------------------------------------------
+
+
+def _bounded(call, seconds: float = 10.0) -> BaseException | object:
+    """Run ``call`` in a daemon thread; a call that blocks fails the test."""
+    import threading
+
+    result: list = []
+
+    def run():
+        try:
+            result.append(call())
+        except BaseException as exc:  # noqa: BLE001 - the outcome is the result
+            result.append(exc)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(seconds)
+    if thread.is_alive():
+        pytest.fail("the call blocked on a FIFO")
+    return result[0]
+
+
+@pytest.mark.parametrize("which", ["binary", "receipt"])
+def test_install_refuses_a_fifo_without_blocking(tmp_path, which):
+    binary = _bound_engine(tmp_path / "engine")
+    target = (
+        binary
+        if which == "binary"
+        else binary.with_name(binary.name + ".provenance.json")
+    )
+    target.unlink()
+    os.mkfifo(target)
+    outcome = _bounded(lambda: install(tmp_path, binary, COMMIT))
+    assert isinstance(outcome, SystemExit) and "not a regular file" in str(outcome)
+
+
+def test_reader_refuses_a_fifo_toolchain_without_blocking(tmp_path):
+    (tmp_path / ".axiom").mkdir()
+    os.mkfifo(tmp_path / ".axiom" / "workflow-toolchain.toml")
+    outcome = _bounded(lambda: program_engine.declared_program_engine_ref(tmp_path))
+    assert isinstance(outcome, program_engine.ProgramEngineError)
+    assert "not a regular file" in str(outcome)
+
+
+def test_a_failed_install_leaves_no_engine_directory(tmp_path, monkeypatch):
+    binary = _bound_engine(tmp_path / "engine")
+    raw, digest = provisioner._verify_program_rules_engine(binary, COMMIT)
+    runtime = tmp_path / "python"
+    runtime.mkdir()
+    with pytest.raises(SystemExit, match="differs"):
+        provisioner._install_program_rules_engine(runtime, raw, "0" * 64, COMMIT)
+    assert not (runtime / "program-rules-engine").exists()
+
+
+def test_invalid_engine_arguments_refuse_before_anything_is_staged(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(provisioner, "_signing_trust_roots_payload", lambda *args: {})
+    monkeypatch.setattr(provisioner, "_resolve_trusted_git", lambda git: git)
+    monkeypatch.setattr(provisioner, "_assert_sane_source_prefix", lambda *a: None)
+    monkeypatch.setattr(
+        provisioner,
+        "_verify_and_export_encoder_snapshot",
+        lambda *a, **k: pytest.fail("staged before verifying the engine"),
+    )
+    binary = _bound_engine(tmp_path / "engine")
+    destination = tmp_path / "destination"
+    for commit in ("bad", "8" * 40):
+        with pytest.raises(SystemExit, match="commit|does not bind"):
+            provisioner.provision(
+                destination,
+                tmp_path / "supervisor",
+                tmp_path / "site",
+                "apply",
+                "eval",
+                "corpus",
+                Path("/usr/bin/git"),
+                encoder_origin_repository=OFFICIAL,
+                encoder_commit="c" * 40,
+                encoder_git_root=tmp_path,
+                program_rules_engine_binary=binary,
+                program_rules_engine_commit=commit,
+            )
+        assert not destination.exists()
+
+
+def test_reader_refuses_a_symlinked_engine_directory(provisioned, tmp_path):
+    opt, _attestation, _member = provisioned
+    directory = opt / "python" / "program-rules-engine"
+    moved = tmp_path / "elsewhere"
+    directory.rename(moved)
+    directory.symlink_to(moved)
+    with pytest.raises(program_engine.ProgramEngineError, match="symlink"):
+        program_engine.trusted_program_rules_engine(COMMIT)
+
+
+def test_reader_refuses_an_engine_of_another_owner(provisioned, monkeypatch):
+    opt, _attestation, _member = provisioned
+    engine = opt / "python" / "program-rules-engine" / "axiom-rules-engine"
+    real = os.lstat
+
+    def lstat(path, *args, **kwargs):
+        status = real(path, *args, **kwargs)
+        if Path(path) == engine:
+            values = list(status)
+            values[stat.ST_UID] = status.st_uid + 1
+            return os.stat_result(values)
+        return status
+
+    monkeypatch.setattr(program_engine.os, "lstat", lstat)
+    with pytest.raises(program_engine.ProgramEngineError, match="not owned"):
+        program_engine.trusted_program_rules_engine(COMMIT)
+
+
+@pytest.mark.parametrize("mode", [0o4555, 0o2555, 0o1555])
+def test_reader_refuses_setid_and_sticky_bits(provisioned, mode):
+    opt, _attestation, _member = provisioned
+    engine = opt / "python" / "program-rules-engine" / "axiom-rules-engine"
+    try:
+        engine.chmod(mode)
+    except PermissionError:
+        pytest.skip("the file system does not allow this mode")
+    if not os.stat(engine).st_mode & (stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX):
+        pytest.skip("the file system dropped the bit")
+    with pytest.raises(program_engine.ProgramEngineError, match="setuid"):
+        program_engine.trusted_program_rules_engine(COMMIT)
+
+
+def test_reader_refuses_a_group_writable_engine_directory(provisioned):
+    opt, _attestation, _member = provisioned
+    (opt / "python" / "program-rules-engine").chmod(0o775)
+    with pytest.raises(program_engine.ProgramEngineError, match="writable"):
+        program_engine.trusted_program_rules_engine(COMMIT)
+
+
+def test_the_engine_is_installed_inside_the_supervised_runtime_tree(provisioned):
+    opt, attestation, member = provisioned
+    assert Path(member["path"]).parent.parent == attestation.parent
+
+
+def test_provision_installs_the_engine_inside_the_runtime_prefix(tmp_path, monkeypatch):
+    """provision() hands the runtime prefix, not the destination, to the installer."""
+    destination = tmp_path / "destination"
+    destination.mkdir()
+    staging = tmp_path / "staging"
+    (staging / provisioner._REVIEWED_RULESPEC_REFS_EXPORT).mkdir(parents=True)
+    package = tmp_path / "package"
+    package.mkdir()
+    monkeypatch.setattr(provisioner, "_signing_trust_roots_payload", lambda *a: {})
+    monkeypatch.setattr(provisioner, "_resolve_trusted_git", lambda git: git)
+    monkeypatch.setattr(provisioner, "_assert_sane_source_prefix", lambda *a: None)
+    monkeypatch.setattr(
+        provisioner,
+        "_verify_and_export_encoder_snapshot",
+        lambda *a, **k: ("9.9.9", package),
+    )
+    monkeypatch.setattr(provisioner.tempfile, "mkdtemp", lambda prefix="": str(staging))
+    monkeypatch.setattr(
+        provisioner,
+        "_stage_runtime_tree",
+        lambda source, runtime, site: runtime.mkdir(),
+    )
+    for name in (
+        "_purge_interpreter_directory",
+        "_assert_self_contained",
+        "_install_trusted_git_wrapper",
+        "_relocate_elf_rpaths",
+    ):
+        monkeypatch.setattr(provisioner, name, lambda *a, **k: None)
+    monkeypatch.setattr(
+        provisioner, "_overlay_encoder_package", lambda runtime, pkg: pkg
+    )
+    monkeypatch.setattr(
+        provisioner, "_deterministic_package_tree_sha256", lambda p: "b" * 64
+    )
+    seen = []
+
+    def spy(runtime, raw, digest, commit):
+        seen.append(runtime)
+        raise SystemExit("stop after the engine installation")
+
+    monkeypatch.setattr(provisioner, "_install_program_rules_engine", spy)
+    binary = _bound_engine(tmp_path / "engine")
+    with pytest.raises(SystemExit, match="stop after the engine installation"):
+        provisioner.provision(
+            destination,
+            tmp_path / "supervisor",
+            tmp_path / "site",
+            "apply",
+            "eval",
+            "corpus",
+            Path("/usr/bin/git"),
+            patchelf="patchelf",
+            encoder_origin_repository=OFFICIAL,
+            encoder_commit="c" * 40,
+            encoder_git_root=tmp_path,
+            program_rules_engine_binary=binary,
+            program_rules_engine_commit=COMMIT,
+        )
+    assert seen == [destination / "python"]

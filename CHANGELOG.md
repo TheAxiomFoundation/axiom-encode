@@ -1,3 +1,28 @@
+## 0.2.2422
+
+- EncodeBench: paired A/B from unsigned local encode records (#2454)
+
+## 0.2.2421
+
+- Drop the digest line from the committed check registry (#2460)
+- Protect entrypoint.py and extract signing CLI and runtime attestation from cli.py (#2442)
+
+## 0.2.2420
+
+- Stop inserting unstated zero floors; convention floor demands report only (#2412)
+- Let a replacement encode run as a local trial that writes nothing to the checkout (#2444)
+- Slice eCFR paragraphs by a whole-section outline; refuse instead of a wrong span (#2418)
+
+## 0.2.2419
+
+- EncodeBench encoder-version track: staged fact table, sliced reports, paired A/B fold, US v0 suite (#2447)
+
+## 0.2.2418
+
+- Report-only oracle class for each output of a module, from files alone (#2405)
+- Test the importer interface against a disabled build, not stored prompt digests; share the formula lexer (#2439)
+- Bind the program rules engine in the signing runtime and the real-engine CI job (switched off) (#2423)
+
 ## 0.2.2417
 
 - Add property tests for the encoder version rule (#2154)

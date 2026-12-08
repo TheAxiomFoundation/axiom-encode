@@ -25,6 +25,9 @@ from .corpus_resolver import UnsafeCorpusPathError, read_bounded_regular_file
 
 ENGINE_PIN_FIELD = "axiom_rules_engine_ref"
 RECEIPT_SUFFIX = ".provenance.json"
+# Set to "1" by a replacement trial (``replacement_trial.py``): bind an
+# already receipted binary only, never start a pinned build.
+_REFUSE_BUILD_ENV = "AXIOM_ENCODE_REFUSE_ENGINE_BUILD"
 ENGINE_BINARY_NAME = "axiom-rules-engine"
 # Release-profile build CI runs for the engine (targeted-signed-reencode.yml).
 ENGINE_RELEASE_BUILD_COMMAND = ("cargo", "build", "--release", "--locked")
@@ -446,7 +449,7 @@ def resolve_pinned_engine_binary(
             "is unprovable"
             + _binding_context(pin, engine_checkout, head=head, statuses=statuses)
         )
-    if not allow_build:
+    if not allow_build or os.environ.get(_REFUSE_BUILD_ENV) == "1":
         raise EngineBindingError(
             "No candidate binary carries a verified receipt for the pinned "
             "commit and building is disabled"

@@ -271,6 +271,7 @@ from .producer_review_guidance import (
     ProducerGuidanceVerificationRequest,
     verify_guidance_for_verified_manifest,
 )
+from .replacement_trial import is_replacement_trial
 from .repo_routing import (
     canonical_rulespec_root_identity,
     find_policy_repo_root,
@@ -18767,7 +18768,7 @@ def _resolve_encode_replacement_target(
             "encode --replace-legacy-rulespec-path and "
             "--replace-rulespec-path must be supplied together"
         )
-    if getattr(args, "apply", False) is not True:
+    if getattr(args, "apply", False) is not True and not is_replacement_trial(args):
         raise ValueError("encode --replace-rulespec-path requires --apply")
     if getattr(args, "mode", None) != "repo-augmented":
         raise ValueError(
