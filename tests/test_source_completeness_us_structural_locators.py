@@ -192,13 +192,6 @@ RELEASED = [
         id="subpart-heading",
     ),
     pytest.param(
-        "Act title year",
-        MANUAL,
-        "The Consolidated Appropriations Act, 2023 (the Omnibus) ended the $25 fee.",
-        2023.0,
-        id="act-title-year",
-    ),
-    pytest.param(
         "passage",
         MANUAL,
         "Refer to passage 2640.0509 for proof. The fee is $25.",
@@ -580,6 +573,208 @@ KEPT += [
     ),
 ]
 
+# Review round 3 (nits): each input keeps its demand in both readings.
+KEPT += [
+    pytest.param(
+        "page edge: N of M before a unit word in capitals",
+        _page(3),
+        "BEM 100 3 of 12 MONTHS\n\nThe fee is $25.",
+        12.0,
+        id="labelled-of-total-before-months",
+    ),
+    pytest.param(
+        "page edge: N of M before a lower-case noun",
+        _page(3),
+        "BEM 100 3 of 12 adults\n\nThe fee is $25.",
+        12.0,
+        id="labelled-of-total-before-adults",
+    ),
+    pytest.param(
+        "page edge: bare N of M cut by a parenthesis",
+        _page(3),
+        "The fee is $25.\n\n3 of 12)",
+        12.0,
+        id="bare-of-total-before-parenthesis",
+    ),
+    pytest.param(
+        "page edge: bare N of M before a pipe and prose",
+        _page(2),
+        "2 of 3 | adults must register\n\nThe fee is $25.",
+        3.0,
+        id="bare-of-total-before-pipe-and-prose",
+    ),
+    pytest.param(
+        "page edge: | Page and the same number as a period",
+        _page(7),
+        "7 | Page 7 days to respond\n\nThe fee is $25.",
+        7.0,
+        id="page-mark-and-period-agree-in-both-readings",
+    ),
+    pytest.param(
+        "heading: title names an amount",
+        POLICY_MANUAL,
+        "TEST ASSISTANCE POLICY MANUAL, SECTION 4000 4100 Work Rules\n\n"
+        "4150 Earnings Ceiling 07/01/99\nThe ceiling is\n4150 Earnings Ceiling\n",
+        4150.0,
+        id="earnings-ceiling-heading",
+    ),
+    pytest.param(
+        "heading: a copy that continues a sentence",
+        POLICY_MANUAL,
+        "TEST ASSISTANCE POLICY MANUAL, SECTION 4000 4100 Work Rules\n\n"
+        "4150 Work Review 07/01/99\nThe review is\n4150 Work Review\n",
+        4150.0,
+        id="heading-copy-after-an-open-sentence",
+    ),
+    pytest.param(
+        "list label before a quantity word",
+        _page(3),
+        "12.5. Percent For Gross\n12.6. Percent For Net\n",
+        12.5,
+        id="list-label-before-percent",
+    ),
+    pytest.param(
+        "form designator in lower case",
+        MANUAL,
+        "The a-1500 form costs money.",
+        1500.0,
+        id="lower-case-series-before-form",
+    ),
+    pytest.param(
+        "Act title year before `is`",
+        MANUAL,
+        "The Food Stamp Act, 2025 is the year benefits start.",
+        2025.0,
+        id="act-year-before-is",
+    ),
+]
+
+KEPT += [
+    pytest.param(
+        "page edge: unit word later on the labelled N of M line",
+        _page(3),
+        "BEM 100 3 of 12 SNAP MONTHS\n\nThe fee is $25.",
+        12.0,
+        id="labelled-of-total-before-acronym-and-months",
+    ),
+    pytest.param(
+        "heading: title names a wage",
+        POLICY_MANUAL,
+        "TEST ASSISTANCE POLICY MANUAL, SECTION 4000 4100 Work Rules\n\n"
+        "4150 Wage Review 07/01/99\n\n4150 Wage Review\n",
+        4150.0,
+        id="wage-heading",
+    ),
+]
+
+KEPT += [
+    pytest.param(
+        "address: suite number before a range",
+        MANUAL,
+        "Suite 150 \u2013 200 dollars are paid.",
+        150.0,
+        id="suite-number-before-range",
+    ),
+    pytest.param(
+        "address: suite number before a fraction",
+        MANUAL,
+        "Suite 150 1/2 is counted.",
+        150.0,
+        id="suite-number-before-fraction",
+    ),
+    pytest.param(
+        "page edge: labelled N of M whose label repeats M",
+        _page(3),
+        "TANF 60 3 of 60 ABAWD\n\nThe fee is $25.",
+        60.0,
+        id="label-number-equals-total",
+    ),
+    pytest.param(
+        "page edge: Date variant outside the state-plan footer",
+        _page(60),
+        "Notice Date: 60 Review Date: next\n\nThe fee is $25.",
+        60.0,
+        id="date-shape-outside-state-plan-footer",
+    ),
+    pytest.param(
+        "page edge: | Page line with a quantity word",
+        _page(10),
+        "The fee is $25.\n\n10 | Page minimum hours",
+        10.0,
+        id="page-mark-before-quantity-words",
+    ),
+    pytest.param(
+        "page edge: | Page line with money",
+        _page(3),
+        "3 | Page $25\n\nThe fee applies.",
+        3.0,
+        id="page-mark-before-money",
+    ),
+    pytest.param(
+        "page edge: a number cut by a line break",
+        _page(2),
+        "The limit is $1,\n2 | Page",
+        2.0,
+        id="page-mark-after-cut-number",
+    ),
+]
+
+KEPT += [
+    pytest.param(
+        "page edge: the page number twice on its line",
+        _page(3),
+        "3 | Page Group 3 Households\n\nThe fee is $25.",
+        3.0,
+        id="page-number-twice-on-line",
+    ),
+    pytest.param(
+        "page edge: Date footer other than the state-plan footer",
+        _page(60),
+        "Notice Date: 60 Approval Date:\n\nThe fee is $25.",
+        60.0,
+        id="date-footer-without-effective-date",
+    ),
+]
+
+KEPT += [
+    pytest.param(
+        "list label before an amount word on its line",
+        _page(3),
+        "1.1. Income limit is $25\n1.2. Resource limit\n",
+        1.1,
+        id="list-label-before-income-limit",
+    ),
+    pytest.param(
+        "address followed by an amount word",
+        MANUAL,
+        "Families receive 300 West Virginia Street Allowance.",
+        300.0,
+        id="street-shape-before-allowance",
+    ),
+]
+
+RELEASED_ROUND3 = []
+RELEASED += RELEASED_ROUND3
+
+# The year in an Act's title is left to main: the same year can be stated as
+# an operative date (review round 3), so it keeps its demand.
+KEPT += [
+    pytest.param(
+        "Act title year (left to main)",
+        MANUAL,
+        "The Consolidated Appropriations Act, 2023 (the Omnibus) ended the $25 fee.",
+        2023.0,
+        id="act-title-year",
+    ),
+    pytest.param(
+        "Act title year (left to main)",
+        MANUAL,
+        "On that day the American Relief Act, 2025 was signed into law. Pay $25.",
+        2025.0,
+        id="act-year-before-was-signed",
+    ),
+]
+
 # Inventory review: shapes next to an existing recognizer. The reader never
 # changes the recall text, so it can only remove demands.
 MONOTONIC = [
@@ -706,3 +901,21 @@ def test_only_digits_are_blanked():
     spans = sc._us_structural_locator_spans(source, corpus_citation_path=REG)
     assert spans
     assert all(source[start:end].isdigit() for start, end in spans)
+
+
+def test_partly_covered_occurrence_is_not_a_locator():
+    source = "Code 2026-014 applies."
+    start = source.index("2026")
+    positions = frozenset(range(start, start + 4))
+    assert sc._structural_locator_occurrence(source, (start, start + 4), positions)
+    assert not sc._structural_locator_occurrence(source, (start, start + 8), positions)
+
+
+def test_both_readings_release_the_same_values(monkeypatch):
+    for citation, source in _all_cases():
+        with monkeypatch.context() as patch:
+            patch.setattr(sc, "_us_structural_locator_spans", lambda text, **_: ())
+            main_typed, main_occurrences = _readings(source, citation)
+        typed, occurrences = _readings(source, citation)
+        both = main_typed & main_occurrences
+        assert (both - typed) == (both - occurrences), source

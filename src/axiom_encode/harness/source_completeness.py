@@ -21130,41 +21130,48 @@ def _blank_titled_reference_list(match: re.Match[str]) -> str:
 # continuing digits after).
 #
 #  1. Page edge (unit path ends `/page-<N>`): on the first or last line of the
-#     text, the number N itself. N opens the line or follows only a short
-#     page label (`BEM 100`) and is followed by `of <M>` (M >= N, both
-#     released; then `|`, `)` or the line end, or a capital word after a
-#     page label; no unit or quantity word on the rest of the line: `36 of 36
-#     ABAWD` keeps its demand), by `| Page` (also letter-spaced
-#     `| P a g e`) or by a `<Word> Date:` label; or N follows `Date:` and a
-#     `<Word> Date:` label follows N. On the first line, a leading chapter
-#     number C in `C <Title> N C.<n>` (a title without digits or quantity
-#     words) too.
+#     text, the number N itself, once on its line. The line names no
+#     quantity, unit, amount or money, and the text before it does not end in
+#     a cut number (`$1,`). N opens the line or follows only a short page
+#     label (`BEM 100`), and is followed by `| Page` (also letter-spaced
+#     `| P a g e`), by a `<Word> Date:` label, or (only after a page label
+#     whose number is neither N nor M) by `of <M>` with M >= N, both
+#     released; or N sits in the state-plan footer `Effective Date: N
+#     Approval Date:`. On the first line, a leading chapter number C in
+#     `C <Title> N C.<n>` (a title without digits, quantity or amount words)
+#     too.
 #  2. Manual running header and its headings: the first line
 #     `<CAPITALS> MANUAL, SECTION <S> <N> <Title> ...` releases S and each N
 #     that heads a title. Only on such a page, a line `<N> <Title>`
 #     (optionally ending in a `MM/DD/YY` revision date) is a heading when the
 #     header names the same `<N> <Title>`, or when the line repeats, one copy
 #     carries the revision date and N continues a header number (`4100` owns
-#     `4154`). No title may name an amount (`Gross Income Standard`,
-#     `Resource Limit`). A repeated row of a table keeps its demand.
+#     `4154`). A copy counts only when it stands alone: the line before it
+#     ends a sentence or is a heading or the header. No title may name an
+#     amount (`Gross Income Standard`, `Earnings Ceiling`). A repeated row of
+#     a table keeps its demand.
 #  3. Manual code (us-il manuals): `PM` or `WAG` and `NN-NN-NN` (optionally
 #     `-x`), the Illinois policy memo and worker's action guide designators.
 #  4. Citations with a reporter or code token: `<v> N.J.R. <p>(<x>)`;
 #     `<t> CMR <nnn>.<nnn>`; `§ <t>:<c>-<s>.<n>`;
 #     `Public Act <ga>-<nnnn>`; an Illinois bill footer
-#     `LRB<ga> <nnnnn> <ABC> <nnnnn> <x>`; `Subpart <n>. <Capital>`; the year
-#     in the title of an Act, `<Capitalized words> Act, <19xx|20xx>` before
-#     `(`, `.`, `,`, `;`, `was`, `is` or the line end;
+#     `LRB<ga> <nnnnn> <ABC> <nnnnn> <x>`; `Subpart <n>. <Capital>`;
 #     `passage <nnnn>.<nn>` and a line that opens with that same number.
 #  5. Form and release designators: `item <n> of [the] <SERIES>-<nnnn>`;
 #     `<L>-<nnn[n]>` before `application` or `form`; `Release Number: NN-NN`;
 #     on the first line, `BPB <yyyy>-<nnn>` and the page date after it.
-#  6. Addresses: `Suite <n>`; `<n> <N|S|E|W|North|...> <Name> <Street|Avenue|
-#     Square|...>`.
+#  6. Addresses: `Suite <n>` (not before another number, a dash or a
+#     fraction); `<n> <N|S|E|W|North|...> <Name> <Street|Avenue|Square|...>`.
 #  7. Telephone: `1-8XX-NNN-NNNN` or `-LLLL`, and a parenthesised four-digit
 #     number right after it when it spells the letters on a keypad.
 #  8. Numbered list labels: `<a>.<b>. <Capital>` that opens a line, when a
-#     sibling label `<a>.<b+1>.` or `<a>.<b-1>.` of the same shape exists.
+#     sibling label `<a>.<b+1>.` or `<a>.<b-1>.` of the same shape exists and
+#     no quantity word follows the label and its title (up to six words
+#     before a period) names no amount (`12.5. Percent For Gross`,
+#     `1.1. Income limit`).
+#  An address is never released when it or the word after it names an amount
+#  (`300 West Virginia Street Allowance`).
+
 # ---------------------------------------------------------------------------
 _STRUCTURAL_PAGE_PATH = re.compile(r"/page-(?P<page>[1-9][0-9]{0,4})$")
 # What may stand before the page number on its line: nothing, or a short
@@ -21220,14 +21227,6 @@ _STRUCTURAL_SHAPES: tuple[tuple[str | None, re.Pattern[str]], ...] = (
         ),
     ),
     (None, re.compile(r"\bSubpart[ \t]+(?P<n1>[0-9]{1,3})\.(?=[ \t]+[A-Z])")),
-    (
-        None,
-        re.compile(
-            r"\b(?:[A-Z][a-z]+[ \t]+){1,5}Act,[ \t]+(?P<n1>(?:19|20)[0-9]{2})"
-            r"(?=[ \t]*(?:[(.,;]|$)|[ \t]+(?:was|is)\b)",
-            re.MULTILINE,
-        ),
-    ),
     # 5. Form and release designators.
     (
         None,
@@ -21239,8 +21238,7 @@ _STRUCTURAL_SHAPES: tuple[tuple[str | None, re.Pattern[str]], ...] = (
     (
         None,
         re.compile(
-            r"(?<![A-Za-z0-9-])[A-Z]-(?P<n1>[0-9]{3,4})[ \t]+(?:application|form)\b",
-            re.IGNORECASE,
+            r"(?<![A-Za-z0-9-])[A-Z]-(?P<n1>[0-9]{3,4})[ \t]+(?i:application|form)\b"
         ),
     ),
     (
@@ -21248,7 +21246,13 @@ _STRUCTURAL_SHAPES: tuple[tuple[str | None, re.Pattern[str]], ...] = (
         re.compile(r"\bRelease[ \t]+Number:[ \t]*(?P<n1>[0-9]{2}-[0-9]{2})(?![0-9-])"),
     ),
     # 6. Addresses.
-    (None, re.compile(r"\bSuite[ \t]+(?P<n1>[0-9]{1,5})(?![0-9.,]?[0-9])")),
+    (
+        None,
+        re.compile(
+            r"\bSuite[ \t]+(?P<n1>[0-9]{1,5})(?![0-9.,]?[0-9])"
+            r"(?![ \t]*(?:[0-9]|[\u2010-\u2015\u2212-]))"
+        ),
+    ),
     (
         None,
         re.compile(
@@ -21297,7 +21301,9 @@ def _structural_digit_spans(text: str, start: int, end: int) -> list[tuple[int, 
 _STRUCTURAL_POLICY_TITLE_WORD = re.compile(
     r"(?i)\b(?:amounts?|standards?|limits?|rates?|income|benefits?|allowances?|"
     r"deductions?|disregards?|maximums?|minimums?|grants?|payments?|thresholds?|"
-    r"caps?|fees?|levels?|allotments?)\b"
+    r"caps?|fees?|levels?|allotments?|ceilings?|penalt(?:y|ies)|premiums?|"
+    r"values?|costs?|copayments?|co-payments?|earnings|wages?|sanctions?|ages?|"
+    r"multipliers?)\b"
 )
 
 
@@ -21359,6 +21365,19 @@ def _us_structural_locator_spans(
         if scope is not None and not corpus_citation_path.startswith(scope):
             continue
         for match in pattern.finditer(text):
+            # An address and the word after it name no amount (`300 West
+            # Virginia Street Allowance`, `500 South Area Road Rate`).
+            following = re.match(r"[ \t]+\S+", text[match.end() :])
+            if re.search(
+                r"\b(?:Suite|Street|Avenue|Square|Road|Boulevard|Drive|"
+                r"Lane|Place|Way)\b",
+                match.group(0),
+            ) and (
+                _STRUCTURAL_POLICY_TITLE_WORD.search(
+                    match.group(0) + (following.group(0) if following else "")
+                )
+            ):
+                continue
             take_groups(
                 match,
                 [name for name in ("n1", "n2", "n3") if name in pattern.groupindex],
@@ -21389,6 +21408,15 @@ def _us_structural_locator_spans(
     present = {(int(m.group("major")), int(m.group("minor"))) for m in labels}
     for match in labels:
         major, minor = int(match.group("major")), int(match.group("minor"))
+        line_end = text.find("\n", match.end())
+        rest = text[match.end("label") : len(text) if line_end < 0 else line_end]
+        # The label's title: its first words, up to six, before a period.
+        title = " ".join(rest[1:].split(".", 1)[0].split()[:6])
+        if (
+            re.match(r"\.[ \t]+" + _US_MANUAL_QUANTITY_WORD, rest)
+            or _STRUCTURAL_POLICY_TITLE_WORD.search(title) is not None
+        ):
+            continue  # `12.5. Percent For Gross`, `1.1. Income limit`: rates
         if (major, minor + 1) in present or (major, minor - 1) in present:
             take(*match.span("label"))
     # 2. Manual running header and repeated headings.
@@ -21414,7 +21442,22 @@ def _us_structural_locator_spans(
             )
         for start, end in spans:
             take(start, end)
-    headings = list(_STRUCTURAL_HEADING_LINE.finditer(text))
+
+    def standalone(match: re.Match[str]) -> bool:
+        # A heading copy stands alone: the previous non-blank line ends a
+        # sentence or is itself a heading or the running header. After
+        # `The ceiling is`, the same words continue a sentence.
+        previous = text[: match.start()].rstrip().rpartition("\n")[2].strip()
+        return (
+            not previous
+            or previous[-1] in ".:;!?)"
+            or _STRUCTURAL_HEADING_LINE.fullmatch(previous) is not None
+            or (header is not None and previous == header.group(0).strip())
+        )
+
+    headings = [
+        match for match in _STRUCTURAL_HEADING_LINE.finditer(text) if standalone(match)
+    ]
     keys = Counter(
         f"{m.group('number')} {' '.join(m.group('title').split())}" for m in headings
     )
@@ -21450,15 +21493,43 @@ def _us_structural_locator_spans(
             edges.append((last_start, len(stripped)))
         for line_start, line_end in edges:
             line = text[line_start:line_end]
-            for match in re.finditer(
-                r"(?<![0-9A-Za-z.$,/-])" + number + r"(?![0-9A-Za-z%,/-]|\.[0-9])", line
+            copies = list(
+                re.finditer(
+                    r"(?<![0-9A-Za-z.$,/-])" + number + r"(?![0-9A-Za-z%,/-]|\.[0-9])",
+                    line,
+                )
+            )
+            if len(copies) > 1:
+                # The page number twice on one line (`7 | Page 7 days`): one
+                # copy may be an amount, so neither is released.
+                continue
+            previous = text[:line_start].rstrip()
+            if previous[-1:] in tuple("0123456789,$") or (
+                previous.endswith(".") and previous[-2:-1].isdigit()
             ):
+                # The line may continue a number cut by a line break
+                # (`The limit is $1,` / `2 | Page`).
+                continue
+            # Nothing on the line may name a quantity, a unit, an amount or
+            # money (`10 | Page minimum hours`, `3 | Page $25`).
+            furniture = (
+                re.search(
+                    _US_MANUAL_QUANTITY_WORD + "|" + _RECALL_UNIT_WORD + r"\b", line
+                )
+                is None
+                and _STRUCTURAL_POLICY_TITLE_WORD.search(line) is None
+                and not re.search(r"[$\u00a2\u00a3\u20ac%]", line)
+            )
+            for match in copies:
                 rest = line[match.end() :]
                 before = line[: match.start()]
                 # N opens the line, or follows only a short page label such
                 # as `BEM 100`; the `Date:` variant may also follow `Date:`.
                 opens = _STRUCTURAL_PAGE_LEAD.fullmatch(before) is not None
-                after_date = re.search(r"\bDate:[ \t]*$", before) is not None
+                # The CMS state-plan footer `Effective Date: N Approval Date:`.
+                after_date = (
+                    re.search(r"\bEffective[ \t]+Date:[ \t]*$", before) is not None
+                )
                 of = re.match(
                     r"[ \t]+of[ \t]+(?P<total>[0-9]{1,4})"
                     r"(?=[ \t]+[A-Z]{2,}\b|[ \t]*(?:\||\)|$))",
@@ -21470,21 +21541,19 @@ def _us_structural_locator_spans(
                     before,
                 )
                 spans = [(line_start + match.start(), line_start + match.end())]
-                labelled = bool(before.strip())
                 if (
                     opens
                     and of is not None
                     and int(of.group("total")) >= int(number)
-                    # Without a page label (`BEM 100`), `N of M` must end the
-                    # line or meet `|` or `)`: `36 of 36 ABAWD` is a count.
-                    and (
-                        labelled
-                        or re.match(r"[ \t]*(?:\||\)|$)", rest[of.end() :]) is not None
-                    )
-                    and re.search(
-                        _US_MANUAL_QUANTITY_WORD + "|" + _RECALL_UNIT_WORD + r"\b", rest
-                    )
-                    is None
+                    # Only after a page label (`BEM 100 10 of 18`): a bare
+                    # `36 of 36 ABAWD`, `3 of 12)` or `2 of 3 | adults` is a
+                    # count.
+                    and bool(before.strip())
+                    # The label's own number is neither N nor M (`TANF 60 3 of
+                    # 60 ABAWD` counts months).
+                    and not set(re.findall(r"[0-9]+", before))
+                    & {number, of.group("total")}
+                    and furniture
                 ):
                     spans.append(
                         (
@@ -21505,7 +21574,7 @@ def _us_structural_locator_spans(
                             line_start + chapter.end("chapter"),
                         )
                     )
-                elif not (
+                elif not furniture or not (
                     (
                         opens
                         and re.match(
@@ -21514,7 +21583,7 @@ def _us_structural_locator_spans(
                             rest,
                         )
                     )
-                    or (after_date and re.match(r"[ \t]+[A-Z][a-z]+[ \t]+Date:", rest))
+                    or (after_date and re.match(r"[ \t]+Approval[ \t]+Date:", rest))
                 ):
                     continue
                 if not _us_locator_is_bound(
