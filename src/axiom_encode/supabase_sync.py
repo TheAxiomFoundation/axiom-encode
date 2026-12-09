@@ -349,6 +349,10 @@ def _run_outcome(run: "EncodingRun") -> dict:
 
 def _run_has_issues(run: "EncodingRun") -> bool:
     outcome = _run_outcome(run)
+    if outcome.get("outcome") == "non_computational":
+        # Its own outcome (the unit states nothing to compute): not a
+        # success, and not a run with validation issues either.
+        return False
     if outcome.get("final_success") is False:
         return True
     skip_iteration_issues = outcome.get("final_success") is True

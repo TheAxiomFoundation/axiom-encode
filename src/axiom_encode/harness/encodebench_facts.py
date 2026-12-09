@@ -47,7 +47,10 @@ from axiom_encode.harness.eval_board import (
     result_gate_pass,
     result_is_non_computational,
 )
-from axiom_encode.harness.non_computational import NON_COMPUTATIONAL
+from axiom_encode.harness.non_computational import (
+    NON_COMPUTATIONAL,
+    NON_COMPUTATIONAL_STATUS,
+)
 
 FACT_SCHEMA = "axiom-encode/encodebench-fact/v1"
 QUEUE_ATTEMPT_SCHEMA = "axiom-encode-bulk/attempt/v1"
@@ -310,7 +313,11 @@ def queue_fact(record: Mapping[str, Any], tags: UnitTags) -> dict[str, Any]:
             row["stage_source_bound"] = "fail"
             _mark_recorded(row, failed_stages)
         else:
-            validation_ran = status in {"standalone_validated", "standalone_failed"}
+            validation_ran = status in {
+                "standalone_validated",
+                "standalone_failed",
+                NON_COMPUTATIONAL_STATUS,
+            }
             # An explicit compile result wins over inference from findings.
             recorded_compile = record.get("compile")
             if recorded_compile == "no":

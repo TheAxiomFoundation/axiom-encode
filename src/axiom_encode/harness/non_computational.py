@@ -26,6 +26,10 @@ one sentence outside the grammar has no proof.
     number (``11100 Age ........ 2``), optionally ended by the page's number.
 ``document_header``
     the Georgia DFCS policy-manual header block and nothing else.
+``authority_note``
+    a regulation's history block: an optional ``Author:`` line, one
+    ``Statutory Authority:`` citation line, and optionally the Alabama
+    Administrative Code website notice about quarterly versions.
 
 A title is made of words and full dates only: a title with an amount, a
 count, a percent or any other number outside a date or a designator is not a
@@ -72,6 +76,7 @@ NON_COMPUTATIONAL_KINDS: tuple[str, ...] = (
     "reference_list",
     "contents_list",
     "document_header",
+    "authority_note",
 )
 UNIT_OUTCOMES: tuple[str, ...] = ("pass", NON_COMPUTATIONAL, "fail")
 
@@ -84,7 +89,8 @@ CHECK_NON_COMPUTATIONAL_UNPROVEN = declare_check(
         "A module with no rules and no `module.deferred_outputs` claims that "
         "the unit states nothing to compute. The claim is accepted only when "
         "the whole unit text is a recognized non-computational form: a blank "
-        "page, a reference list, a table of contents or a document header."
+        "page, a reference list, a table of contents, a document header or a "
+        "regulation's authority note."
     ),
     why=(
         "An empty module encodes no law. Without structural proof the "
@@ -303,7 +309,44 @@ def _document_header(text: str) -> NonComputationalProof | None:
     return None
 
 
-_FORMS = (_blank_page, _reference_list, _contents_list, _document_header)
+# A regulation's authority note. The citation line holds citation tokens
+# only (words, section and title numbers, `§`, `et seq`, separators) and
+# names at least one source of law.
+_AUTHOR_LINE = re.compile(
+    r"Author: [A-Z][a-z'’-]+(?: [A-Z]\.)?(?: [A-Z][a-z'’-]+){1,2}"
+    r"(?:(?:, | and )[A-Z][a-z'’-]+(?: [A-Z]\.)?(?: [A-Z][a-z'’-]+){1,2}){0,3}"
+)
+_AUTHORITY_LINE = re.compile(
+    r"Statutory Authority: (?=[^\n]*(?:U\.S\.C\.|C\.F\.R\.|Code of|Act\b|§|"
+    r"Interpretation))[A-Za-z0-9 .,;:§()'’&-]{1,400}"
+)
+_AUTHORITY_WEBSITE_NOTICE = re.compile(
+    r"State regulations are updated quarterly; we currently have two versions "
+    r"available\. Below is a comparison between our most recent version and the "
+    r"prior quarterly release\. More comparison features will be added as we "
+    r"have more versions to compare\."
+)
+
+
+def _authority_note(text: str) -> NonComputationalProof | None:
+    lines = [_normalized(line) for line in text.splitlines() if line.strip()]
+    if lines and _AUTHOR_LINE.fullmatch(lines[0]):
+        lines = lines[1:]
+    if not lines or not _AUTHORITY_LINE.fullmatch(lines[0]):
+        return None
+    rest = lines[1:]
+    if rest and not (len(rest) == 1 and _AUTHORITY_WEBSITE_NOTICE.fullmatch(rest[0])):
+        return None
+    return NonComputationalProof("authority_note", 1)
+
+
+_FORMS = (
+    _blank_page,
+    _reference_list,
+    _contents_list,
+    _document_header,
+    _authority_note,
+)
 
 
 def _is_us_citation_path(corpus_citation_path: str) -> bool:
@@ -357,7 +400,8 @@ def non_computational_unit_issues(
         "no `module.deferred_outputs`, so it claims that "
         f"{corpus_citation_path or 'the source unit'} states nothing to "
         "compute. The unit text is not a recognized non-computational form "
-        "(blank page, reference list, table of contents, document header), "
+        "(blank page, reference list, table of contents, document header, "
+        "authority note), "
         "so the claim is not accepted. Encode every rule the unit states, or "
         "defer each operative branch with a precise reason; do not invent a "
         "rule the source does not state.",
