@@ -1,0 +1,1 @@
+Keep relation and table member records (`- '#input.amount': 80`) and the scalars of `dtype: String` outputs as the model wrote them when staging companion tests; staging collapsed one-key member records to bare values and quoted String values to numbers.

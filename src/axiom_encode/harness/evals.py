@@ -21419,6 +21419,30 @@ def _normalize_annual_test_period_value(
     return f"{year}-01-01"
 
 
+def _test_key_rule_name(key: object) -> str:
+    return str(key).rsplit("#", 1)[-1]
+
+
+def _rulespec_string_rule_names(rulespec_content: str | None) -> frozenset[str]:
+    """Names of the module's rules with `dtype: String` (their values stay as written)."""
+    if not rulespec_content:
+        return frozenset()
+    try:
+        payload = yaml.safe_load(rulespec_content)
+    except yaml.YAMLError:
+        return frozenset()
+    rules = payload.get("rules") if isinstance(payload, dict) else None
+    if not isinstance(rules, list):
+        return frozenset()
+    return frozenset(
+        rule["name"]
+        for rule in rules
+        if isinstance(rule, dict)
+        and isinstance(rule.get("name"), str)
+        and rule.get("dtype") == "String"
+    )
+
+
 def _extract_rulespec_period_granularity(rulespec_content: str | None) -> str | None:
     """Return the first declared RuleSpec period name."""
     if rulespec_content is None:
@@ -21600,10 +21624,28 @@ def _coerce_test_payload_to_case_list(payload: object) -> list[object] | None:
     return cases
 
 
+def _is_input_record(value: object) -> bool:
+    """Return True for a relation or table member record keyed by input names."""
+    return (
+        isinstance(value, dict)
+        and bool(value)
+        and all(
+            str(key).rsplit("#", 1)[-1].startswith("input.") for key in value.keys()
+        )
+    )
+
+
 def _normalize_test_case_value(value: object) -> object:
     """Collapse entity/time wrappers in generated RuleSpec test values to scalars."""
     if isinstance(value, list):
-        return [_normalize_test_case_value(item) for item in value]
+        # A member record (`- '#input.amount': 80`) names the member's input; it
+        # is not a wrapper, so only its values are normalized.
+        return [
+            {key: _normalize_test_case_value(inner) for key, inner in item.items()}
+            if _is_input_record(item)
+            else _normalize_test_case_value(item)
+            for item in value
+        ]
     if isinstance(value, str):
         expression = value.strip()
         # ISO date facts can also parse as subtraction (2024-12-31 -> 1981).
@@ -21750,6 +21792,7 @@ def _normalize_test_periods_to_effective_dates(
     """Normalize annual test periods to concrete dates that survive effective-date compilation."""
     normalized = _normalize_comma_numeric_literals(content)
     granularity = _extract_rulespec_period_granularity(rulespec_content)
+    string_outputs = _rulespec_string_rule_names(rulespec_content)
     effective_date = _extract_effective_date_for_tests(
         rulespec_content=rulespec_content,
         source_text=source_text,
@@ -21820,7 +21863,9 @@ def _normalize_test_periods_to_effective_dates(
                 }
         if "output" in normalized_case and isinstance(normalized_case["output"], dict):
             normalized_case["output"] = {
-                child_key: _normalize_test_case_output_value(child_value)
+                child_key: child_value
+                if _test_key_rule_name(child_key) in string_outputs
+                else _normalize_test_case_output_value(child_value)
                 for child_key, child_value in normalized_case["output"].items()
             }
         if "expect" in normalized_case:
