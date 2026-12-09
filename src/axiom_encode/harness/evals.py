@@ -21419,8 +21419,36 @@ def _normalize_annual_test_period_value(
     return f"{year}-01-01"
 
 
-def _test_key_rule_name(key: object) -> str:
-    return str(key).rsplit("#", 1)[-1]
+def _rulespec_module_path(rulespec_path: Path | None) -> str | None:
+    """`policies/.../block-1` for a staged RuleSpec path, or None."""
+    if rulespec_path is None:
+        return None
+    parts = rulespec_path.with_suffix("").parts
+    roots = [
+        index
+        for index, part in enumerate(parts)
+        if part in {"policies", "regulations", "statutes"}
+    ]
+    if not roots:
+        return None
+    return "/".join(parts[roots[-1] :])
+
+
+def _local_test_key_rule_name(key: object, module_path: str | None) -> str | None:
+    """The rule name of a test key that names this module, else None.
+
+    `name` and `#name` are local. `<jurisdiction>:<path>#name` is local only
+    when `<path>` is this module's path; an import (`other#name`) is not.
+    """
+    text = str(key)
+    if "#" not in text:
+        return text
+    prefix, name = text.rsplit("#", 1)
+    if not prefix:
+        return name
+    if module_path is not None and prefix.split(":", 1)[-1] == module_path:
+        return name
+    return None
 
 
 def _rulespec_string_rule_names(rulespec_content: str | None) -> frozenset[str]:
@@ -21624,25 +21652,17 @@ def _coerce_test_payload_to_case_list(payload: object) -> list[object] | None:
     return cases
 
 
-def _is_input_record(value: object) -> bool:
-    """Return True for a relation or table member record keyed by input names."""
-    return (
-        isinstance(value, dict)
-        and bool(value)
-        and all(
-            str(key).rsplit("#", 1)[-1].startswith("input.") for key in value.keys()
-        )
-    )
-
-
 def _normalize_test_case_value(value: object) -> object:
     """Collapse entity/time wrappers in generated RuleSpec test values to scalars."""
     if isinstance(value, list):
-        # A member record (`- '#input.amount': 80`) names the member's input; it
-        # is not a wrapper, so only its values are normalized.
+        # A list item that is a mapping is a member record of a relation or
+        # table input (`- '#input.amount': 80`). Its keys name the member's
+        # fields, so it is never collapsed; only its values are normalized. A
+        # field that is not an input reference is refused by the validator
+        # (`tests:relation-record/field-not-input`), not renamed here.
         return [
             {key: _normalize_test_case_value(inner) for key, inner in item.items()}
-            if _is_input_record(item)
+            if isinstance(item, dict)
             else _normalize_test_case_value(item)
             for item in value
         ]
@@ -21788,11 +21808,38 @@ def _normalize_test_periods_to_effective_dates(
     content: str,
     rulespec_content: str | None = None,
     source_text: str | None = None,
+    rulespec_path: Path | None = None,
 ) -> str:
     """Normalize annual test periods to concrete dates that survive effective-date compilation."""
     normalized = _normalize_comma_numeric_literals(content)
     granularity = _extract_rulespec_period_granularity(rulespec_content)
     string_outputs = _rulespec_string_rule_names(rulespec_content)
+    module_path = _rulespec_module_path(rulespec_path)
+    # The comma step works on text, so it also changes a String output such as
+    # "1,000". The model's own scalars of local String outputs are read from
+    # the text before that step and kept.
+    raw_string_outputs: list[dict[object, object]] = []
+    if string_outputs:
+        try:
+            raw_payload = yaml.safe_load(content)
+        except yaml.YAMLError:
+            raw_payload = None
+        raw_cases = (
+            _coerce_test_payload_to_case_list(raw_payload)
+            if raw_payload is not None
+            else None
+        ) or []
+        for raw_case in raw_cases:
+            raw_output = raw_case.get("output") if isinstance(raw_case, dict) else None
+            raw_string_outputs.append(
+                {
+                    key: value
+                    for key, value in raw_output.items()
+                    if _local_test_key_rule_name(key, module_path) in string_outputs
+                }
+                if isinstance(raw_output, dict)
+                else {}
+            )
     effective_date = _extract_effective_date_for_tests(
         rulespec_content=rulespec_content,
         source_text=source_text,
@@ -21827,7 +21874,7 @@ def _normalize_test_periods_to_effective_dates(
             ):
                 positive_output_keys.update(_case_output_keys(case))
 
-    def normalize_case(case: object) -> object:
+    def normalize_case(case: object, raw_strings: dict[object, object]) -> object:
         if not isinstance(case, dict):
             return case
         if _is_exact_repair_removal_marker(case):
@@ -21863,8 +21910,8 @@ def _normalize_test_periods_to_effective_dates(
                 }
         if "output" in normalized_case and isinstance(normalized_case["output"], dict):
             normalized_case["output"] = {
-                child_key: child_value
-                if _test_key_rule_name(child_key) in string_outputs
+                child_key: raw_strings.get(child_key, child_value)
+                if _local_test_key_rule_name(child_key, module_path) in string_outputs
                 else _normalize_test_case_output_value(child_value)
                 for child_key, child_value in normalized_case["output"].items()
             }
@@ -21875,8 +21922,13 @@ def _normalize_test_periods_to_effective_dates(
         return normalized_case
 
     if cases is not None:
-        filtered_cases: list[object] = []
-        for case in cases:
+        aligned_raw_strings: list[dict[object, object]] = (
+            raw_string_outputs
+            if len(raw_string_outputs) == len(cases)
+            else [{} for _case in cases]
+        )
+        filtered_cases: list[tuple[object, dict[object, object]]] = []
+        for case, raw_strings in zip(cases, aligned_raw_strings, strict=True):
             if (
                 granularity == "Month"
                 and effective_date is not None
@@ -21887,10 +21939,10 @@ def _normalize_test_periods_to_effective_dates(
                 and (_case_output_keys(case) & positive_output_keys)
             ):
                 continue
-            filtered_cases.append(case)
+            filtered_cases.append((case, raw_strings))
         return (
             safe_dump_yaml(
-                [normalize_case(case) for case in filtered_cases],
+                [normalize_case(case, raw) for case, raw in filtered_cases],
                 sort_keys=False,
             ).strip()
             + "\n"
@@ -22281,6 +22333,7 @@ def _materialize_eval_artifact(
                         content,
                         rulespec_content=normalized_main_content or raw_main_content,
                         source_text=source_text,
+                        rulespec_path=expected_path,
                     )
                     content = _complete_oracle_hint_test_outputs(
                         content,
@@ -23195,6 +23248,7 @@ def _materialize_workspace_artifacts(
                 test_content,
                 rulespec_content=main_content,
                 source_text=source_text,
+                rulespec_path=expected_path,
             )
             test_content = _complete_oracle_hint_test_outputs(
                 test_content,

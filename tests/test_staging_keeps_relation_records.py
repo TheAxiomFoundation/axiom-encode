@@ -2,11 +2,14 @@
 
 `_normalize_test_case_value` collapses a one-key mapping to its value, to unwrap
 entity-shaped values such as `{child: true}`. Applied to a list of relation
-member records (`- '#input.amount': 80`) it dropped the input name and left
-`[80]`, which the validator refuses ("relation item must be a mapping") or reads
-as a missing input assignment. A quoted `'93'` asserted for a `dtype: String`
-output became the integer 93.
+member records (`- '#input.amount': 80`) it dropped the field name and left
+`[80]`; a later artifact repair then attached the value to an inferred input.
+List items that are mappings are now never collapsed, and a field that names no
+input is refused by a typed check. A quoted `'93'` or `"1,000"` asserted for a
+`dtype: String` output became a number; it now stays as the model wrote it.
 """
+
+from pathlib import Path
 
 import pytest
 import yaml
@@ -15,9 +18,14 @@ from axiom_encode.harness.evals import (
     _normalize_test_case_value,
     _normalize_test_periods_to_effective_dates,
 )
-from axiom_encode.harness.validator_pipeline import _input_names_from_mapping
+from axiom_encode.harness.validator_pipeline import (
+    CHECK_RELATION_RECORD_FIELD_NOT_INPUT,
+    _input_names_from_mapping,
+    find_relation_record_field_issues,
+)
 
 P = "us-xx:policies/x/block-1#"
+RULESPEC_PATH = Path("generated/runner/policies/x/block-1.yaml")
 
 _MODULE = """format: rulespec/v1
 rules:
@@ -40,9 +48,11 @@ rules:
 """
 
 
-def _staged(case: dict) -> dict:
+def _staged(case: dict, *, raw_text: str | None = None) -> dict:
     staged = _normalize_test_periods_to_effective_dates(
-        yaml.safe_dump([case], sort_keys=False), rulespec_content=_MODULE
+        raw_text or yaml.safe_dump([case], sort_keys=False),
+        rulespec_content=_MODULE,
+        rulespec_path=RULESPEC_PATH,
     )
     return yaml.safe_load(staged)[0]
 
@@ -66,7 +76,18 @@ def test_record_values_are_still_normalized():
     assert _normalize_test_case_value([{f"{P}input.amount": "350"}]) == [
         {f"{P}input.amount": 350}
     ]
-    assert _normalize_test_case_value([{"input.flag": True}]) == [{"input.flag": True}]
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        {"child": 2},  # bare key
+        {f"{P}imput.amount": 2},  # misspelled input reference
+        {"amount": 2},
+    ],
+)
+def test_one_key_list_items_are_never_collapsed(record):
+    assert _normalize_test_case_value([record]) == [record]
 
 
 def test_table_records_keep_their_input_names():
@@ -77,15 +98,66 @@ def test_table_records_keep_their_input_names():
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
-        # Entity-shaped and period-keyed wrappers are still unwrapped.
+        # Entity-shaped and period-keyed wrappers (not list items) still unwrap.
         ({"child": True}, True),
-        ({"2026": 5}, 5),
-        ([{"child": 2}], [2]),
+        ({"2026": 100}, 100),
         ({"values": {"2026": 7}}, 7),
     ],
 )
 def test_wrappers_are_still_unwrapped(value, expected):
     assert _normalize_test_case_value(value) == expected
+
+
+def _issues(records: list[dict], *, tables: bool = False) -> list:
+    key = f"{P}relation.countable_resources"
+    case = (
+        {"name": "case", "tables": {"Asset": records}}
+        if tables
+        else {"name": "case", "input": {key: records}}
+    )
+    return find_relation_record_field_issues(_MODULE, [case])
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "child",
+        f"{P}imput.resource_value",
+        # The fragment contains `input.` but does not start with it.
+        f"{P}member_input.resource_value",
+    ],
+)
+def test_record_field_that_names_no_input_is_refused(field):
+    issues = _issues([{field: 600}])
+
+    assert len(issues) == 1
+    assert issues[0].check == CHECK_RELATION_RECORD_FIELD_NOT_INPUT.id
+    assert field in str(issues[0])
+    assert "#input.<name>" in str(issues[0])
+
+
+def test_one_bad_field_among_good_ones_is_refused():
+    issues = _issues([{f"{P}input.resource_value": 600, "amount": 1}])
+
+    assert len(issues) == 1
+    assert "`amount`" in str(issues[0])
+
+
+def test_table_record_field_is_checked_too():
+    assert len(_issues([{"amount": 1}], tables=True)) == 1
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        {f"{P}input.resource_value": 600},
+        {"input.resource_value": 600, "id": "m1"},
+        {"entity_id": "m1", f"{P}relation.owners": []},
+        {f"{P}total_resources": 5},  # a rule of the module
+    ],
+)
+def test_valid_record_fields_pass(record):
+    assert _issues([record]) == []
 
 
 def test_string_output_keeps_the_model_scalar():
@@ -101,3 +173,50 @@ def test_string_output_keeps_the_model_scalar():
     assert staged["output"][f"{P}notice_code"] == "93"
     # A non-String output is normalized as before.
     assert staged["output"][f"{P}total_resources"] == 1500
+
+
+def test_string_output_keeps_its_thousands_separator():
+    raw = (
+        "- name: case\n  period: 2026-01\n  input: {}\n  output:\n"
+        f"    {P}notice_code: '1,000'\n    {P}total_resources: 1,500\n"
+    )
+
+    staged = _staged({}, raw_text=raw)
+
+    assert staged["output"][f"{P}notice_code"] == "1,000"
+    assert staged["output"][f"{P}total_resources"] == 1500
+
+
+def test_imported_output_with_a_local_string_name_is_normalized():
+    other = "us-xx:policies/other/block-9#notice_code"
+    case = {"name": "case", "period": "2026-01", "input": {}, "output": {other: "93"}}
+
+    assert _staged(case)["output"][other] == 93
+
+
+@pytest.mark.parametrize("key", ["notice_code", "#notice_code"])
+def test_bare_local_string_output_keeps_the_model_scalar(key):
+    case = {"name": "case", "period": "2026-01", "input": {}, "output": {key: "93"}}
+    assert _staged(case)["output"][key] == "93"
+
+
+def test_companion_payload_check_reports_the_typed_issue():
+    from axiom_encode.harness.validator_pipeline import ValidatorPipeline
+
+    pipeline = object.__new__(ValidatorPipeline)
+    case = {
+        "name": "case",
+        "period": "2026-01",
+        "input": {f"{P}relation.countable_resources": [{"amount": 600}]},
+        "output": {f"{P}total_resources": 600},
+    }
+    issues = pipeline._companion_test_payload_issues(
+        _MODULE,
+        [case],
+        rules_file=RULESPEC_PATH,
+        strict_layout_checks=False,
+    )
+    assert any(
+        getattr(issue, "check", None) == CHECK_RELATION_RECORD_FIELD_NOT_INPUT.id
+        for issue in issues
+    )
