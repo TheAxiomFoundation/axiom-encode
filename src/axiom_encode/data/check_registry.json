@@ -1,6 +1,18 @@
 {
   "checks": [
     {
+      "category": "apply-plan:validation-binding",
+      "cause": "validator",
+      "fix": "Rerun overlay validation and apply with candidate files that remain readable and unchanged.",
+      "gate": "overlay",
+      "id": "apply-plan:validation-binding",
+      "requires": "The planned primary pair matches the successful validation snapshot.",
+      "severity": "important",
+      "site": "axiom_encode/encode_apply_checks.py:apply_plan_capture_issue",
+      "title": "Apply plan cannot be bound to validated artifacts",
+      "why": "Review findings must be evaluated on the same bytes that apply installs."
+    },
+    {
       "category": "compile:rules-engine",
       "cause": "infra",
       "fix": "Check the engine binding (`axiom-encode engine-bind`), the `AXIOM_RULES_ENGINE_*` environment and the runner; retry the validation without changing the RuleSpec.",
@@ -47,6 +59,18 @@
       "site": "axiom_encode/harness/source_completeness.py:_deferred_coverage",
       "title": "Deferral cites a branch that states an explicit computation",
       "why": "The source gives everything needed to compute the branch, so a deferral drops law the encoder can encode."
+    },
+    {
+      "category": "complete-source-unit:deferral",
+      "cause": "encoder_output",
+      "fix": "Remove the deferral and encode the output, with the result of the cited dependency as a local input.",
+      "gate": "ci",
+      "id": "complete-source-unit:deferral/manual-unit-uncredited",
+      "requires": "A manual or form unit encodes each output from the facts and values its source states; it does not defer an output.",
+      "severity": "important",
+      "site": "axiom_encode/harness/source_completeness.py:_deferred_coverage",
+      "title": "Deferral in a manual or form unit gets no coverage credit",
+      "why": "The dependency readers accept a reason when the deferred text cites the dependency. They do not check that the text states nothing else, so a credited deferral can hide a computation or a condition that the same text states."
     },
     {
       "category": "complete-source-unit:deferral",
@@ -350,6 +374,42 @@
       "why": "A deferral records which output is still missing so that a later encode can supply it. A target outside the RuleSpec module roots names no module, so nobody can find or close the gap."
     },
     {
+      "category": "guard:owner",
+      "cause": "encoder_output",
+      "fix": "Delete the stale old-layout owner record in the same change, or repair it so it can be read for coverage.",
+      "gate": "guard-generated",
+      "id": "guard:owner/old-layout",
+      "requires": "No jurisdiction-layout or historical-root owner record that covers the touched module, unless a verified owner binds it as its predecessor.",
+      "severity": "important",
+      "site": "axiom_encode/cli.py:_guard_old_layout_owner_issues",
+      "title": "No stale old-layout owner beside a module the change touches",
+      "why": "A stale record in an old layout leaves two owner records for one file and blocks a later legacy replacement of that module."
+    },
+    {
+      "category": "guard:owner",
+      "cause": "encoder_output",
+      "fix": "Sign the change again with the current encoder (a fresh encode, refresh or retirement); never restore an older signed owner manifest by hand.",
+      "gate": "guard-generated",
+      "id": "guard:owner/rollback",
+      "requires": "A new or changed owner manifest whose signed generated_at is later than every signature-verified base owner of the files it lists, at any path.",
+      "severity": "important",
+      "site": "axiom_encode/cli.py:_guard_owner_rollback_issues",
+      "title": "A new owner manifest must be signed after every owner it displaces",
+      "why": "An older signed manifest restored over a newer one, or copied to another manifest path, would roll a module back to superseded bytes without a new signature."
+    },
+    {
+      "category": "guard:owner",
+      "cause": "encoder_output",
+      "fix": "Keep exactly one owner manifest for the file: delete the stale copy or move the claim into the owner that the change writes.",
+      "gate": "guard-generated",
+      "id": "guard:owner/single-signed",
+      "requires": "At most one signed owner manifest that lists a touched protected RuleSpec file as live.",
+      "severity": "important",
+      "site": "axiom_encode/cli.py:_guard_single_signed_owner_issues",
+      "title": "One signed owner manifest per RuleSpec file",
+      "why": "Two signed owners of one file leave the guard to pick one record of provenance and let a stale record survive beside the current one."
+    },
+    {
       "category": "importer-interface",
       "cause": "encoder_output",
       "fix": "Read the listed name again (as an input of this module) where the source text uses it.",
@@ -547,7 +607,7 @@
       "fix": "Check `axiom_artifact_rules_engine_ref` in the RuleSpec repository's `.axiom/workflow-toolchain.toml`.",
       "gate": "workflow",
       "id": "infra:checkout-rulespec-pinned-program-engine",
-      "requires": "axiom-rules-engine holds the pinned commit on `main` or `release/v0.1`, and the checkout is clean at it.",
+      "requires": "axiom-rules-engine holds the pinned commit on `main` or `release/v0.1` before it is checked out (a git error is a failure, not a missing commit), and the checkout is clean at it.",
       "severity": "important",
       "site": ".github/workflows/targeted-signed-reencode.yml:Checkout RuleSpec-pinned program engine",
       "title": "The pinned program engine checkout failed",
@@ -686,6 +746,18 @@
       "why": "Encoding reads source text only from the signed release; without it the run has no authenticated source."
     },
     {
+      "category": "infra:fetch-rulespec-pinned-program-engine",
+      "cause": "infra",
+      "fix": "Read the step's log for the exact refusal, correct that, and dispatch again.",
+      "gate": "workflow",
+      "id": "infra:fetch-rulespec-pinned-program-engine",
+      "requires": "axiom-rules-engine clones without a checkout from its canonical origin, and its `main` and `release/v0.1` branches fetch.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Fetch RuleSpec-pinned program engine",
+      "title": "The program engine repository cannot be fetched",
+      "why": "The run builds its tools and checkouts from pinned revisions before the model runs. Nothing was encoded, so the encoder output is not at fault."
+    },
+    {
       "category": "infra:finalize-signed-re-encode-artifact-checksums",
       "cause": "infra",
       "fix": "Read the step's log for the exact refusal, correct that, and dispatch again.",
@@ -799,7 +871,7 @@
       "fix": "Dispatch with a `rulespec_ref` whose workflow toolchain pins the program engine, or correct the pin in the RuleSpec repository.",
       "gate": "workflow",
       "id": "infra:parse-rulespec-pinned-program-engine-reference",
-      "requires": "`.axiom/workflow-toolchain.toml` at `rulespec_ref` is a regular file whose `axiom_artifact_rules_engine_ref` is a full lowercase commit SHA.",
+      "requires": "`AXIOM_PROGRAM_ENGINE_PROVISIONING` is exactly `on` or `off`, and a `.axiom/workflow-toolchain.toml` at `rulespec_ref` that declares `axiom_artifact_rules_engine_ref` is a regular file whose value is a full lowercase commit SHA. A lane that does not declare it skips the program engine.",
       "severity": "important",
       "site": ".github/workflows/targeted-signed-reencode.yml:Parse RuleSpec-pinned program engine reference",
       "title": "The RuleSpec program engine pin cannot be read",
@@ -1214,6 +1286,18 @@
       "why": "The step publishes verified changes. The encode itself finished; a failure here means no pull request or no signed artifact for this run."
     },
     {
+      "category": "infra:verify-the-attested-program-engine",
+      "cause": "infra",
+      "fix": "Read the step's log for the exact refusal, correct that, and dispatch again.",
+      "gate": "workflow",
+      "id": "infra:verify-the-attested-program-engine",
+      "requires": "The runtime attestation, read by its single bounded reader, records the program engine at the RuleSpec pin, at its fixed path inside the runtime prefix, root-owned and not writable by others, with the digest of the installed bytes.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Verify the attested program engine",
+      "title": "The protected runtime does not attest the program engine",
+      "why": "Signing runs only inside a root-owned runtime built from the reviewed encoder commit. Nothing was encoded, so the encoder output is not at fault."
+    },
+    {
       "category": "manifest:generalist-review",
       "cause": "encoder_output",
       "fix": "Do not edit a signed manifest. Run encode --apply again so the encoder writes and signs the record itself.",
@@ -1430,6 +1514,30 @@
       "why": "A proof repair must not silently weaken the reviewed calculation coverage."
     },
     {
+      "category": "review-finding:unaddressed",
+      "cause": "encoder_output",
+      "fix": "Make the change requested by the finding or record the genuinely blocked output under module.deferred_outputs.",
+      "gate": "overlay",
+      "id": "review-finding:unaddressed",
+      "requires": "A replacement with mandatory review findings changes the applied pair.",
+      "severity": "important",
+      "site": "axiom_encode/encode_apply_checks.py:review_finding_noop",
+      "title": "Replacement leaves the mandatory review finding unaddressed",
+      "why": "An unchanged replacement leaves the reviewed problem in the repository."
+    },
+    {
+      "category": "rulespec:unread-input",
+      "cause": "encoder_output",
+      "fix": "If no rule should read an input, remove it with an item containing only name: <input> and repair_remove: true, and remove or rewrite any companion case that sets it. If a rule should read the input, make that rule read it.",
+      "gate": "overlay",
+      "id": "rulespec:unread-input",
+      "requires": "Declared runtime inputs have request names in the compiled catalog.",
+      "severity": "important",
+      "site": "axiom_encode/encode_apply_checks.py:unread_input_issue",
+      "title": "Declared input has no compiled slot",
+      "why": "A request built from the declarations can fail before any rule executes."
+    },
+    {
       "category": "source-binding",
       "cause": "encoder_output",
       "fix": "Write `module.source_verification` as a plain block mapping with the one line `corpus_citation_path: <the requested citation path>`. Leave `source_sha256` out: the encoder writes it. Do not use flow style, anchors, tags, merge keys, quoted keys or a multi-line value there, and no `---` line. For an existing candidate run `axiom-encode bind-source-verification`.",
@@ -1464,6 +1572,78 @@
       "site": "axiom_encode/harness/validator_pipeline.py:_run_rulespec_test_cases",
       "title": "Expected refusal has no authenticated execution context",
       "why": "An expected-error label alone cannot prove that a source restriction rejected the intended principal computation."
+    },
+    {
+      "category": "validation-waivers:corpus-release-repin",
+      "cause": "encoder_output",
+      "fix": "Keep the protected-base entry, activate its exact pending record and drop the pending state, or remove an entry with only an active record.",
+      "gate": "ci",
+      "id": "validation-waivers:corpus-release-repin/invalid-consumption",
+      "requires": "A changed retained entry contains only the exact base pending record in active state.",
+      "severity": "important",
+      "site": "axiom_encode/validation_waivers.py:corpus_release_repin_transition_issues",
+      "title": "A corpus release re-pin changes an entry without exact consumption",
+      "why": "A release re-pin can change observed failures. The protected base already authorizes the exact pending records that the re-pin can activate."
+    },
+    {
+      "category": "validation-waivers:corpus-release-repin",
+      "cause": "encoder_output",
+      "fix": "Supply the exact base and head waiver ledgers with valid waiver records.",
+      "gate": "ci",
+      "id": "validation-waivers:corpus-release-repin/invalid-ledger",
+      "requires": "Both waiver ledgers conform to the protected waiver schema.",
+      "severity": "important",
+      "site": "axiom_encode/validation_waivers.py:corpus_release_repin_ledger_change_issues",
+      "title": "A corpus release re-pin has an invalid waiver ledger",
+      "why": "A release re-pin can change observed failures. The protected base already authorizes the exact pending records that the re-pin can activate."
+    },
+    {
+      "category": "validation-waivers:corpus-release-repin",
+      "cause": "encoder_output",
+      "fix": "Keep the protected-base entry, activate its exact pending record and drop the pending state, or remove an entry with only an active record.",
+      "gate": "ci",
+      "id": "validation-waivers:corpus-release-repin/invalid-removal",
+      "requires": "A removed entry has an active record and no pending record.",
+      "severity": "important",
+      "site": "axiom_encode/validation_waivers.py:corpus_release_repin_transition_issues",
+      "title": "A corpus release re-pin removes an entry with pending or inactive state",
+      "why": "A release re-pin can change observed failures. The protected base already authorizes the exact pending records that the re-pin can activate."
+    },
+    {
+      "category": "validation-waivers:corpus-release-repin",
+      "cause": "encoder_output",
+      "fix": "Keep the protected-base entry, activate its exact pending record and drop the pending state, or remove an entry with only an active record.",
+      "gate": "ci",
+      "id": "validation-waivers:corpus-release-repin/new-entry",
+      "requires": "Every head waiver entry already exists on the protected base.",
+      "severity": "important",
+      "site": "axiom_encode/validation_waivers.py:corpus_release_repin_transition_issues",
+      "title": "A corpus release re-pin adds a waiver entry",
+      "why": "A release re-pin can change observed failures. The protected base already authorizes the exact pending records that the re-pin can activate."
+    },
+    {
+      "category": "validation-waivers:corpus-release-repin",
+      "cause": "encoder_output",
+      "fix": "Submit the RuleSpec, apply-manifest and receipt changes through their separate reviewed encoding or promotion transaction.",
+      "gate": "ci",
+      "id": "validation-waivers:corpus-release-repin/protected-files-changed",
+      "requires": "A re-pin with waiver ledger changes changes no RuleSpec files, apply manifests or receipts.",
+      "severity": "important",
+      "site": "axiom_encode/cli.py:_guard_manifest_waiver_set_identity",
+      "title": "A corpus release re-pin includes policy or provenance changes",
+      "why": "A release re-pin can change observed failures. The protected base already authorizes the exact pending records that the re-pin can activate."
+    },
+    {
+      "category": "validation-waivers:corpus-release-repin",
+      "cause": "encoder_output",
+      "fix": "Supply valid base and head toolchains for the corpus release re-pin.",
+      "gate": "ci",
+      "id": "validation-waivers:corpus-release-repin/release-not-moved",
+      "requires": "Both toolchains parse and their corpus release identities differ.",
+      "severity": "important",
+      "site": "axiom_encode/validation_waivers.py:corpus_release_repin_ledger_change_issues",
+      "title": "A waiver ledger change has no verified corpus release move",
+      "why": "A release re-pin can change observed failures. The protected base already authorizes the exact pending records that the re-pin can activate."
     },
     {
       "category": "validation-waivers:verifier-restate",

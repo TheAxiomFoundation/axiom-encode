@@ -126,6 +126,7 @@ func TestFixtureSupervisorPreservesCompleteSourceUnitArgumentThroughBootstrap(t 
 				fixture.interpreter,
 				"-I",
 				"-S",
+				"-B",
 				fixture.bootstrap,
 				"--runtime-root",
 				fixture.runtimeRoot,
