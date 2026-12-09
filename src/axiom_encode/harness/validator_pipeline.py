@@ -215,6 +215,7 @@ from .importer_interface import (
     RemovalRecord,
     run_importer_interface_check,
 )
+from .non_computational import corpus_unit_heading
 from .policyengine_runtime import (
     PolicyEngineRuntime,
     PolicyEngineRuntimeError,
@@ -39159,8 +39160,19 @@ class ValidatorPipeline:
             start_date_evidence=self._complete_source_start_date_evidence(
                 corpus_citation_path
             ),
+            unit_heading=self._complete_source_unit_heading(corpus_citation_path),
         )
         return completeness
+
+    def _complete_source_unit_heading(self, corpus_citation_path: str) -> str | None:
+        """The unit's heading in the bound corpus release, or ``None``.
+
+        Resolver-owned: the structural proof of an empty module reads it
+        (`harness/non_computational.py`); without a release nothing but a
+        blank page can be proven.
+        """
+
+        return corpus_unit_heading(corpus_citation_path, self.local_corpus_release)
 
     def _complete_source_start_date_evidence(
         self, corpus_citation_path: str

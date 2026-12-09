@@ -83,6 +83,10 @@ from axiom_encode.harness.measurement_role_evidence import (
     MeasurementSourceEvidence,
     bind_measurement_roles,
 )
+from axiom_encode.harness.non_computational import (
+    NonComputationalProof,
+    non_computational_unit_issues,
+)
 from axiom_encode.harness.partnership_reporting_evidence import (
     certify_partnership_reporting,
 )
@@ -274,6 +278,11 @@ class CompleteSourceUnitAnalysis:
     # Values of the source occurrences numeric recall demanded, in source
     # order (the source view, before represented spans are credited).
     source_numeric_occurrence_values: tuple[float, ...] = ()
+    # The structural proof of an empty claim (a module with no rules and no
+    # deferred outputs) that the unit states nothing to compute. ``None`` for
+    # every other module; an empty claim without a proof is refused instead
+    # (`complete-source-unit:non-computational/unproven`).
+    non_computational: NonComputationalProof | None = None
 
 
 @dataclass(frozen=True)
@@ -709,6 +718,21 @@ _TYPOGRAPHY_MASK = "\x00"
 _US_MANUAL_PROSE_SCOPE: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "_US_MANUAL_PROSE_SCOPE", default=False
 )
+# The same prose reading, plus the document typography below, for the other
+# US administrative document kinds: agency guidance and policy documents (state
+# plans). US regulations and statutes are not in this scope. Set together with
+# `_US_MANUAL_PROSE_SCOPE` by `_us_manual_prose_scope`.
+_US_ADMINISTRATIVE_PROSE_SCOPE: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "_US_ADMINISTRATIVE_PROSE_SCOPE", default=False
+)
+# The manual reading of word slashes and spaced word dashes, outside manuals:
+# only in a complete-source analysis of a unit whose whole text states no
+# money and no percent (`per member/per month rate $4,423,918` keeps its
+# slash). The decision is the unit's, so a clause and a proof excerpt of the
+# same unit read alike.
+_US_ADMINISTRATIVE_WORD_PROSE: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "_US_ADMINISTRATIVE_WORD_PROSE", default=False
+)
 # Whether a word states a condition can depend on the corpus: "falls" means "if"
 # in German and is a verb in English. `_condition_cue_scope` names the citation
 # path of the text the condition-cue reader sees. An empty path names no corpus.
@@ -736,6 +760,56 @@ _MANUAL_REFERENCE_TITLE_DASH = re.compile(
     r"(?P<dash>[ \t]+[-–][ \t]+)"
     r"(?=[A-Z][A-Za-z]+(?![\w$]))"
     r"(?![A-Za-z]+[ \t]+(?:[$A-Za-z]?\d|[A-Za-z]\b))"
+)
+# US administrative document typography (`_US_ADMINISTRATIVE_PROSE_SCOPE`).
+# Each shape names a place or a document, never an amount:
+#  * a designator, then a spaced dash, then a title or a second designator:
+#    a manual reference (`SI 00502.400 - SI 00502.500`, `MS 01302.002 -
+#    Processing Center Menu`), a form (`SSA-4169 - Burial Resource Statement`,
+#    `DCO-74 - DCO-103`). The reference number has a dotted part of three
+#    digits; a form is capitals, a hyphen and digits. `Line 5 - Deductions`,
+#    `Column B2 - Column A` and `5 - 2` stay subtraction.
+#  * a field label range in parentheses (`(R1 - R5)`): the same one to three
+#    capitals on each side and a higher number after the dash; `(B2 - C3)`,
+#    `(R5 - R1)` and `Column B2 - C3` stay subtraction.
+#  * the page label of a CMS state-plan footer between two dashes
+#    (`Deleted Information - 6F -`).
+_US_PROSE_REFERENCE_DESIGNATOR = (
+    r"(?:[A-Z]{2}[ \t]+\d{5}\.\d{3}(?:[A-Z](?:\.\d{1,2}){0,3}\.?)?"
+    r"|[A-Z]{2,5}-\d{2,5}[A-Z]?)"
+)
+_US_PROSE_DESIGNATOR_TITLE_DASH = re.compile(
+    r"(?<![\w$.,/-])" + _US_PROSE_REFERENCE_DESIGNATOR + r"(?P<dash>[ \t]+[-–][ \t]+)"
+    r"(?=(?:" + _US_PROSE_REFERENCE_DESIGNATOR + r"(?![\w.-])"
+    r"|[A-Z][a-z]+(?![\w$])))"
+)
+_US_PROSE_FIELD_LABEL_RANGE = re.compile(
+    r"\((?P<label>[A-Z]{1,3})(?P<low>\d{1,3})(?P<dash>[ \t]+[-\u2013][ \t]+)"
+    r"(?P=label)(?P<high>\d{1,3})\)"
+)
+_US_PROSE_AMOUNT = re.compile(r"\$[ \t]?\d|%|\bper[ \t]?cent", re.IGNORECASE)
+_US_PROSE_STATE_PLAN_FOOTER_DASHES = re.compile(
+    r"\bDeleted[ \t]+Information(?P<first>[ \t]+[-–])[ \t]+"
+    r"\d{1,3}[A-Z]?(?P<second>[ \t]+[-–])(?=[ \t]*$)",
+    re.MULTILINE,
+)
+# A revision date `Jan-95` before a list bullet in a forms table: the bullet
+# opens the next cell's list (`Jan-95 • Used to document`).
+_US_PROSE_REVISION_DATE_BEFORE = re.compile(
+    r"\b(?:Jan|Feb|Mar|Apr|May|Jun|June|Jul|July|Aug|Sep|Sept|Oct|Nov|Dec)"
+    r"-\d{2}\Z"
+)
+# A form or reference title that holds the word `Computation`: after a
+# designator and a comma, up to four capitalized title words, then the
+# capitalized word (`Schedule SE, Computation of Social Security`, `SI
+# 00501.154 , Determining When Couple Computation Rules Apply`). A sentence
+# that says to compute (`Computation: multiply`, `the computation is`) keeps
+# its reading.
+_US_PROSE_TITLE_COMPUTATION_WORD = re.compile(
+    r"(?:\b[A-Z]{2}[ \t]+\d{5}\.\d{3}[A-Z0-9.]*|\bSchedule[ \t]+[A-Z]{1,3}"
+    r"|\bForm[ \t]+\d{3,5}[A-Z]?)"
+    r"[ \t]*,[ \t]*(?:[A-Z][a-z]+[ \t]+){0,4}(?P<word>Computation)"
+    r"(?=[ \t]+(?:of|Rules)[ \t]+[A-Z])"
 )
 # An ordinal range ("the 10th - 14th of each month") names a span of days or
 # positions. Both sides carry an ordinal suffix; `10 - 14` and `10th - 4` stay
@@ -7683,6 +7757,16 @@ def _is_informational_url_referral(source_text: str) -> bool:
     )
 
 
+def _without_us_prose_title_computation_words(text: str) -> str:
+    """Blank `Computation` inside a form or reference title, keeping offsets."""
+
+    masked = list(text)
+    for match in _US_PROSE_TITLE_COMPUTATION_WORD.finditer(text):
+        start, end = match.span("word")
+        masked[start:end] = _TYPOGRAPHY_MASK * (end - start)
+    return "".join(masked)
+
+
 def source_states_explicit_computation(
     source_text: str, *, corpus_citation_path: str = ""
 ) -> bool:
@@ -7709,6 +7793,8 @@ def source_states_explicit_computation(
             )
         )
     )
+    if _US_ADMINISTRATIVE_PROSE_SCOPE.get():
+        computation_text = _without_us_prose_title_computation_words(computation_text)
     return bool(
         _has_substantive_arithmetic_expression(computation_text)
         or _source_imperative_arithmetic_operations(computation_text)
@@ -7737,6 +7823,8 @@ def _source_states_nonrounding_computation(
             )
         )
     )
+    if _US_ADMINISTRATIVE_PROSE_SCOPE.get():
+        computation_text = _without_us_prose_title_computation_words(computation_text)
     return bool(
         _has_substantive_arithmetic_expression(computation_text)
         or _source_imperative_arithmetic_operations(computation_text)
@@ -8015,7 +8103,31 @@ def _without_manual_typography_operators(source_text: str) -> str:
             masked[match.start("dash") : match.end("dash")] = _TYPOGRAPHY_MASK * (
                 match.end("dash") - match.start("dash")
             )
-    if _US_MANUAL_PROSE_SCOPE.get() and not states_formula:
+    if _US_ADMINISTRATIVE_PROSE_SCOPE.get() and not states_formula:
+        for match in (
+            *_US_PROSE_DESIGNATOR_TITLE_DASH.finditer(source_text),
+            *(
+                label_range
+                for label_range in _US_PROSE_FIELD_LABEL_RANGE.finditer(source_text)
+                if int(label_range.group("high")) > int(label_range.group("low"))
+            ),
+        ):
+            masked[match.start("dash") : match.end("dash")] = _TYPOGRAPHY_MASK * (
+                match.end("dash") - match.start("dash")
+            )
+        for match in _US_PROSE_STATE_PLAN_FOOTER_DASHES.finditer(source_text):
+            for group in ("first", "second"):
+                masked[match.start(group) : match.end(group)] = _TYPOGRAPHY_MASK * (
+                    match.end(group) - match.start(group)
+                )
+        for start, end in other_bullets:
+            if _US_PROSE_REVISION_DATE_BEFORE.search(
+                source_text[max(0, start - 16) : start].rstrip(" \t")
+            ) and re.match(r"[ \t]*[A-Za-z]{2,}", source_text[end : end + 64]):
+                masked[start] = _TYPOGRAPHY_MASK
+    if (
+        _US_MANUAL_PROSE_SCOPE.get() or _US_ADMINISTRATIVE_WORD_PROSE.get()
+    ) and not states_formula:
         for pattern in (_MANUAL_WORD_SLASH, _MANUAL_SPACED_WORD_DASH):
             for match in pattern.finditer(source_text):
                 masked[match.start() : match.end()] = _TYPOGRAPHY_MASK * (
@@ -8298,6 +8410,7 @@ def analyze_complete_source_unit(
     local_relation_context: object | None = None,
     referral_context: Any = None,
     start_date_evidence: StartDateEvidence | None = None,
+    unit_heading: str | None = None,
 ) -> CompleteSourceUnitAnalysis:
     """Analyze one artifact against its authoritative, resolver-owned body.
 
@@ -8305,10 +8418,16 @@ def analyze_complete_source_unit(
     A caller that resolves the unit from the corpus passes it, also when the
     corpus dates are missing; ``None`` means the caller holds no corpus
     metadata channel at all, and the check does not run.
+
+    ``unit_heading`` is the unit's heading in the bound corpus release; the
+    structural proof of an empty module's claim reads it
+    (`harness/non_computational.py`). ``None`` proves only a blank page.
     """
 
     with (
-        _us_manual_prose_scope(corpus_citation_path),
+        _us_manual_prose_scope(
+            corpus_citation_path, unit_source_text=authoritative_source_text
+        ),
         _condition_cue_scope(corpus_citation_path),
     ):
         source_text = authoritative_source_text.strip()
@@ -8359,6 +8478,18 @@ def analyze_complete_source_unit(
                 resolved_dependency_outputs=resolved_dependency_outputs,
                 source_context=source_context,
             )
+            empty_claim_issues, non_computational = non_computational_unit_issues(
+                payload,
+                source_text,
+                corpus_citation_path=corpus_citation_path,
+                unit_heading=unit_heading,
+            )
+            if empty_claim_issues or non_computational is not None:
+                analysis = replace(
+                    analysis,
+                    issues=(*analysis.issues, *empty_claim_issues),
+                    non_computational=non_computational,
+                )
             if start_date_evidence is None:
                 return analysis
             start_issues = date_silent_start_issues(
@@ -12044,6 +12175,21 @@ def _source_clause_links_dependency(
 
     before = clause[:reference_start]
     after = clause[reference_end:]
+    # A clause that only points to the provision states nothing of its own:
+    # `(1) For exclusion of ... , see section 106.` The pointer is the whole
+    # clause, from its (optional) label to the citation's end.
+    if re.fullmatch(
+        r"\s*(?:\([0-9A-Za-z]{1,4}\)\s*)?For\s+[^.;:,]{1,200},\s*see\s+",
+        before,
+    ) and re.fullmatch(r"\s*[.;]?\s*", after):
+        return True
+    # The provision's own rules apply: `the special rules of section 7873
+    # (relating to ...) shall apply`. Nothing but a parenthesized title may
+    # stand between the citation and `shall apply`.
+    if re.search(r"\b(?:the\s+)?(?:special\s+)?rules\s+of\s+$", before) and re.match(
+        r"\s*(?:\([^()]{1,160}\)\s*)?shall\s+apply\s*[.;]?\s*$", after
+    ):
+        return True
     dependency_link = re.search(
         r"\b(?:"
         r"nach|gemäß|laut|entsprechend|under|according\s+to|pursuant\s+to|"
@@ -19139,16 +19285,46 @@ def manual_outcome_exception_advice(
 
 
 @contextlib.contextmanager
-def _us_manual_prose_scope(corpus_citation_path: str) -> Iterator[None]:
-    """Read word slashes and spaced word dashes as prose in a US manual."""
+def _us_manual_prose_scope(
+    corpus_citation_path: str, *, unit_source_text: str | None = None
+) -> Iterator[None]:
+    """Read word slashes and spaced word dashes as prose in a US manual.
+
+    Also set the US administrative typography scope; with the unit's text,
+    the word reading extends to a non-manual unit that states no money.
+    """
 
     scope = _US_MANUAL_PROSE_SCOPE.set(
         _is_us_manual_citation_path(corpus_citation_path)
     )
+    is_administrative = _is_us_administrative_prose_citation_path(corpus_citation_path)
+    administrative = _US_ADMINISTRATIVE_PROSE_SCOPE.set(is_administrative)
+    word_prose = _US_ADMINISTRATIVE_WORD_PROSE.set(
+        is_administrative
+        and unit_source_text is not None
+        and _US_PROSE_AMOUNT.search(unit_source_text) is None
+    )
     try:
         yield
     finally:
+        _US_ADMINISTRATIVE_WORD_PROSE.reset(word_prose)
+        _US_ADMINISTRATIVE_PROSE_SCOPE.reset(administrative)
         _US_MANUAL_PROSE_SCOPE.reset(scope)
+
+
+def _is_us_administrative_prose_citation_path(corpus_citation_path: str) -> bool:
+    """A US manual, guidance or policy document.
+
+    Regulations and statutes keep the generic reading (#1834's scope decision,
+    `test_word_slash_and_word_dash_stay_scoped_to_manuals`).
+    """
+
+    parts = corpus_citation_path.strip("/").split("/")
+    return bool(
+        _US_CORPUS_CITATION_PATH.match(corpus_citation_path)
+        and len(parts) > 1
+        and parts[1] in {"manual", "guidance", "policy"}
+    )
 
 
 @contextlib.contextmanager

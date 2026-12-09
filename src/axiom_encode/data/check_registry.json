@@ -1,6 +1,18 @@
 {
   "checks": [
     {
+      "category": "admission:non-computational-module",
+      "cause": "encoder_output",
+      "fix": "Do not apply or promote the module. Record the unit as `non_computational` in the run summary and the queue ledger; encode it only if a later source states a rule.",
+      "gate": "workflow",
+      "id": "admission:non-computational-module",
+      "requires": "A module offered for apply, reviewed-candidate promotion or a review record has at least one rule or a `module.deferred_outputs` entry.",
+      "severity": "important",
+      "site": "axiom_encode/harness/non_computational.py:non_computational_admission_refusal",
+      "title": "A module that encodes nothing cannot land",
+      "why": "A non-computational unit is its own outcome, never a pass: a landed empty module would count as encoded law and hide the unit from the coverage that it does not have."
+    },
+    {
       "category": "apply-plan:validation-binding",
       "cause": "validator",
       "fix": "Rerun overlay validation and apply with candidate files that remain readable and unchanged.",
@@ -143,6 +155,18 @@
       "site": "axiom_encode/harness/source_completeness.py:analyze_complete_source_unit",
       "title": "Source unit states a computation but has no principal output",
       "why": "A parameter-only module cannot compute what the source states."
+    },
+    {
+      "category": "complete-source-unit:non-computational",
+      "cause": "encoder_output",
+      "fix": "Encode every rule the unit states, or list each operative branch that cannot be encoded in `module.deferred_outputs` with a reason that names the exact missing dependency. Do not invent a rule the source does not state.",
+      "gate": "ci",
+      "id": "complete-source-unit:non-computational/unproven",
+      "requires": "A module with no rules and no `module.deferred_outputs` claims that the unit states nothing to compute. The claim is accepted only when the whole unit text is a recognized non-computational form: a blank page, or, under the matching corpus heading, a references block, a document header or a regulation's authority note.",
+      "severity": "important",
+      "site": "axiom_encode/harness/non_computational.py:non_computational_unit_issues",
+      "title": "Empty module for a unit that is not a recognized non-computational form",
+      "why": "An empty module encodes no law. Without structural proof the validator cannot tell a unit with nothing to compute from a unit whose rule the encoder left out, so an unproven empty module would let a hard unit escape by emitting nothing."
     },
     {
       "category": "complete-source-unit:numeric-recall",

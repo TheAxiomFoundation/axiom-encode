@@ -295,6 +295,14 @@ from .harness.evals import (
     summarize_readiness,
     summarize_validation_failures,
 )
+from .harness.non_computational import (
+    DEFERRED_ONLY,
+    DEFERRED_ONLY_STATUS,
+    NON_COMPUTATIONAL,
+    NON_COMPUTATIONAL_ERROR,
+    NON_COMPUTATIONAL_STATUS,
+    non_computational_admission_refusal,
+)
 from .harness.policyengine_runtime import (
     PolicyEngineRuntime,
     PolicyEngineRuntimeError,
@@ -13016,6 +13024,11 @@ def _validate_reviewed_candidate_unit(
     one) it runs one pass, as before.
     """
 
+    refusal = non_computational_admission_refusal(before[rulespec_relative])
+    if refusal is not None:
+        # Before any validation, review or signature: a non_computational
+        # unit never enters the promotion lane.
+        raise ValueError(refusal)
     rulespec_file = repo_path / rulespec_relative
     companion_file = repo_path / companion_relative
     _verifications, rulespec_root = _manifest_primary_source_verifications(
@@ -15406,6 +15419,11 @@ def _review_record_unit_bytes(
             "the module and its companion test must be regular files committed "
             f"at HEAD: {relative.as_posix()}"
         ) from exc
+    refusal = non_computational_admission_refusal(members[0])
+    if refusal is not None:
+        # A review record admits a unit for landing; an empty module is never
+        # one, so neither a record nor a verification is made for it.
+        raise ValueError(refusal)
     return citation, relative, members[0], members[1], head
 
 
@@ -44518,11 +44536,18 @@ def _run_encode_attempts_with_retries(
         encode_succeeded = (
             execution.apply_passed if apply_requested else execution.result.success
         )
+        # A non_computational unit ends normally: the run completed, and the
+        # outcome status (not the live status) says it encoded nothing.
+        ended_non_computational = outcome.get("outcome") == NON_COMPUTATIONAL
         live_run.finish(
-            "completed" if encode_succeeded else "failed",
+            "completed" if encode_succeeded or ended_non_computational else "failed",
             run_id=logged_run.id,
             outcome_status=outcome.get("status"),
-            error_rule=None if encode_succeeded else first_typed_check_id(logged_run),
+            error_rule=(
+                None
+                if encode_succeeded or ended_non_computational
+                else first_typed_check_id(logged_run)
+            ),
         )
         if apply_requested:
             sys.exit(0 if execution.apply_passed else 1)
@@ -45370,7 +45395,21 @@ def _run_encode_attempt(
             _REPLACED_MODULE_SUMMARY_ATTR,
             _replaced_module_summary(replacement_target),
         )
-        if not _can_attempt_apply(result):
+        # A proven non_computational unit is refused before any apply work;
+        # every other candidate that encodes nothing is refused after the
+        # apply-time repairs, before review and signing (below).
+        non_computational_refusal = (
+            _encode_apply_non_computational_refusal(result)
+            if _encode_result_non_computational(result) is not None
+            else None
+        )
+        if non_computational_refusal is not None:
+            detail = non_computational_refusal
+            outcome["status"] = "apply_blocked_non_computational"
+            outcome["apply_error"] = detail
+            outcome["final_success"] = False
+            print("  apply=blocked_non_computational")
+        elif not _can_attempt_apply(result):
             detail = str(getattr(result, "error", None) or "generation failed")
             outcome["status"] = "apply_blocked_generation"
             outcome["apply_error"] = detail
@@ -48237,6 +48276,17 @@ def _run_encode_attempt(
                     _replace_overlay_validation_failures(outcome, apply_issues)
                     outcome["final_success"] = False
                     print(f"  apply=blocked_validation:{detail}")
+                if can_apply:
+                    # The bytes that would be signed: a module that encodes
+                    # nothing is never applied, in every mode (with or without
+                    # the complete-source gate), after every apply repair.
+                    empty_refusal = _encode_apply_non_computational_refusal(result)
+                    if empty_refusal is not None:
+                        can_apply = False
+                        outcome["status"] = "apply_blocked_non_computational"
+                        outcome["apply_error"] = empty_refusal
+                        outcome["final_success"] = False
+                        print("  apply=blocked_non_computational")
                 review_refusal: str | None = None
                 if can_apply:
                     review_state = _encode_generalist_review_state(
@@ -77535,6 +77585,20 @@ def _log_eval_session(
             getattr(result, "context_manifest_file", "") or ""
         ),
         "repair_manifest": str(repair_manifest) if repair_manifest else None,
+        # `pass`, `non_computational` or `fail`: an empty module with a
+        # structural proof is its own outcome, never a success.
+        "outcome": (
+            NON_COMPUTATIONAL
+            if _encode_result_non_computational(result) is not None
+            else DEFERRED_ONLY
+            if bool(getattr(result, "success", False))
+            and getattr(getattr(result, "metrics", None), "deferred_only", False)
+            is True
+            else "pass"
+            if bool(getattr(result, "success", False))
+            else "fail"
+        ),
+        "non_computational": _encode_result_non_computational(result),
     }
     db.log_event(
         session.id,
@@ -77557,6 +77621,37 @@ def _log_eval_session(
         )
     if end_session:
         db.end_session(session.id)
+
+
+def _encode_result_non_computational(result) -> dict[str, object] | None:
+    """The `non_computational` record of an eval result, or None."""
+    if result is None or getattr(result, "success", False) is True:
+        return None
+    if getattr(result, "error", None) != NON_COMPUTATIONAL_ERROR:
+        return None
+    record = getattr(getattr(result, "metrics", None), "non_computational", None)
+    return dict(record) if isinstance(record, dict) else None
+
+
+def _encode_apply_non_computational_refusal(result) -> str | None:
+    """The apply refusal of an empty module, read from the candidate bytes.
+
+    Independent of the eval verdict: an empty module is refused whether or
+    not the complete-source gate ran. A candidate file that cannot be read is
+    left to the apply checks that follow.
+    """
+    if _encode_result_non_computational(result) is not None:
+        return non_computational_admission_refusal(
+            Path(str(getattr(result, "output_file", "") or "")).read_bytes()
+        ) or str(NON_COMPUTATIONAL_ERROR)
+    output_file = str(getattr(result, "output_file", "") or "")
+    if not output_file:
+        return None
+    try:
+        raw = Path(output_file).read_bytes()
+    except OSError:
+        return None
+    return non_computational_admission_refusal(raw)
 
 
 def _initial_encode_outcome(result, *, apply_requested: bool) -> dict:
@@ -77583,6 +77678,24 @@ def _initial_encode_outcome(result, *, apply_requested: bool) -> dict:
         outcome["auto_repaired_unquoted_source_scalars"] = list(quoted_source_scalars)
         outcome["generated_output_repaired_by_encoder"] = True
     metrics = getattr(result, "metrics", None)
+    non_computational = _encode_result_non_computational(result)
+    if non_computational is not None:
+        # Its own outcome: never a pass (final_success stays false) and never
+        # a refusal (no validation failure is recorded).
+        outcome["status"] = NON_COMPUTATIONAL_STATUS
+        outcome["outcome"] = NON_COMPUTATIONAL
+        outcome["non_computational"] = non_computational
+        # The gate was clean; the candidate is not a pass only because it
+        # encodes nothing.
+        outcome["standalone_validation_success"] = True
+        outcome["primary_error"] = None
+        return outcome
+    if standalone_success and getattr(metrics, "deferred_only", False) is True:
+        # Validated, never retried, and still applied in an apply run (the
+        # deferral lane is unchanged), but not an encoded rule: its own status
+        # and outcome, so no count reads it as a rule pass.
+        outcome["status"] = DEFERRED_ONLY_STATUS
+        outcome["outcome"] = DEFERRED_ONLY
     if metrics is not None and not standalone_success:
         try:
             labeled_issues = _eval_metric_issue_groups(metrics)
@@ -77661,7 +77774,10 @@ def _record_encode_source_binding(result, outcome: dict) -> None:
         result.success = False
         result.error = _SOURCE_UNBOUND_ERROR
         outcome["primary_error"] = _SOURCE_UNBOUND_ERROR
-    if kind != "invalid_input" or outcome["status"] == "standalone_validated":
+    if kind != "invalid_input" or outcome["status"] in {
+        "standalone_validated",
+        DEFERRED_ONLY_STATUS,
+    }:
         outcome["status"] = _SOURCE_UNBOUND_STATUS
     print(f"  outcome={outcome['status']} final_success=False source_binding=unbound")
 
