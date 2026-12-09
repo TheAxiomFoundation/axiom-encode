@@ -395,7 +395,6 @@ SUPPORTED_EVAL_DTYPES = (
 )
 _PURE_NUMERIC_EXPRESSION_PATTERN = re.compile(r"^[\d\s()+\-*/.,]+$")
 _PLAIN_SIGNED_NUMERIC_LITERAL_PATTERN = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$")
-_ISO_WEEK_PERIOD_PATTERN = re.compile(r"^\d{4}-W\d{2}(?:-\d)?$")
 _ADMIN_AGENCY_AGGREGATE_SUBJECT_PATTERN = re.compile(
     r"\b(?:FNS|State\s+agenc(?:y|ies)|State(?:'s)?\s+administration|"
     r"Federal\s+(?:reviewer|case\s+reviews?|subsample)|"
@@ -21491,147 +21490,6 @@ def _extract_rulespec_period_granularity(rulespec_content: str | None) -> str | 
     return match.group(1) if match else None
 
 
-def _default_test_period_for_granularity(
-    granularity: str | None,
-    effective_date: date,
-) -> str:
-    """Return a concrete test period compatible with the test runner."""
-    return effective_date.isoformat()
-
-
-def _normalize_week_test_period_value(period: object) -> object:
-    """Convert ISO week shorthands into explicit benefit-week periods."""
-    if not isinstance(period, str) or not _ISO_WEEK_PERIOD_PATTERN.fullmatch(period):
-        return period
-    year = int(period[:4])
-    week = int(period[-2:])
-    try:
-        start = date.fromisocalendar(year, week, 1)
-    except ValueError:
-        return period
-    end = date.fromordinal(start.toordinal() + 6)
-    return {
-        "period_kind": "benefit_week",
-        "start": start.isoformat(),
-        "end": end.isoformat(),
-    }
-
-
-def _normalize_nonannual_test_period_value(
-    period: object,
-    effective_date: date,
-    granularity: str | None = None,
-) -> object:
-    """Normalize non-annual test periods while preserving explicit monthly boundary tests."""
-    if granularity == "Month":
-        effective_month = effective_date.strftime("%Y-%m")
-        if period is None:
-            return effective_month
-        if isinstance(period, date):
-            period_month = period.strftime("%Y-%m")
-            return period_month
-        if isinstance(period, int):
-            if period == effective_date.year:
-                return effective_month
-            if period > effective_date.year:
-                return f"{period}-01"
-            return period
-        if isinstance(period, str):
-            if re.fullmatch(r"\d{4}", period):
-                year = int(period)
-                if year == effective_date.year:
-                    return effective_month
-                if year > effective_date.year:
-                    return f"{year}-01"
-                return period
-            if _ISO_WEEK_PERIOD_PATTERN.fullmatch(period):
-                week_year = int(period[:4])
-                if week_year == effective_date.year:
-                    return effective_month
-                if week_year > effective_date.year:
-                    return f"{week_year}-01"
-                return period
-            if re.fullmatch(r"\d{4}-\d{2}", period):
-                return period
-            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", period):
-                try:
-                    parsed = date.fromisoformat(period)
-                except ValueError:
-                    return period
-                return parsed.strftime("%Y-%m")
-
-    if granularity == "Week":
-        normalized_week = _normalize_week_test_period_value(period)
-        if normalized_week != period:
-            return normalized_week
-
-    if period is None:
-        return effective_date.isoformat()
-    if isinstance(period, date):
-        if period < effective_date:
-            return effective_date.isoformat()
-        return period.isoformat()
-    if isinstance(period, int):
-        if period == effective_date.year:
-            return effective_date.isoformat()
-        if period > effective_date.year:
-            return f"{period}-01-01"
-        return period
-    if isinstance(period, str):
-        if re.fullmatch(r"\d{4}", period):
-            year = int(period)
-            if year == effective_date.year:
-                return effective_date.isoformat()
-            if year > effective_date.year:
-                return f"{year}-01-01"
-            return period
-        if _ISO_WEEK_PERIOD_PATTERN.fullmatch(period):
-            week_year = int(period[:4])
-            if week_year == effective_date.year:
-                return effective_date.isoformat()
-            if week_year > effective_date.year:
-                return f"{week_year}-01-01"
-            return period
-        if re.fullmatch(r"\d{4}-\d{2}", period):
-            if period == effective_date.strftime("%Y-%m"):
-                if granularity is None and effective_date.day == 1:
-                    # No rule declares a period, and the month starts on the
-                    # effective date, so it resolves the same version as the
-                    # day. A bare ISO day is a form the validator refuses.
-                    return period
-                return effective_date.isoformat()
-            return period
-        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", period):
-            try:
-                parsed = date.fromisoformat(period)
-            except ValueError:
-                return period
-            if parsed < effective_date:
-                return effective_date.isoformat()
-            return period
-    return period
-
-
-def _normalize_placeholder_monthly_test_period_value(period: object) -> object:
-    """Replace placeholder month periods with a contemporary comparable month."""
-    contemporary_month = "2024-01"
-    if period is None:
-        return contemporary_month
-    if isinstance(period, date) and period.year <= 1:
-        return contemporary_month
-    if isinstance(period, int) and period <= 1:
-        return contemporary_month
-    if isinstance(period, str):
-        stripped = period.strip()
-        if stripped in {"", "1", "0001"}:
-            return contemporary_month
-        if re.fullmatch(r"0001-\d{2}", stripped):
-            return contemporary_month
-        if re.fullmatch(r"0001-\d{2}-\d{2}", stripped):
-            return contemporary_month
-    return period
-
-
 def _coerce_test_payload_to_case_list(payload: object) -> list[object] | None:
     """Return test payloads as a plain list of case objects when recognizable."""
     if isinstance(payload, list):
@@ -21807,9 +21665,9 @@ def _normalize_test_periods_to_effective_dates(
     rulespec_content: str | None = None,
     source_text: str | None = None,
 ) -> str:
-    """Normalize annual test periods to concrete dates that survive effective-date compilation."""
+    """Normalize generated test values; keep each case period as the model wrote it."""
     normalized = _normalize_comma_numeric_literals(content)
-    granularity = _extract_rulespec_period_granularity(rulespec_content)
+    module_granularity = _extract_rulespec_period_granularity(rulespec_content)
     effective_date = _extract_effective_date_for_tests(
         rulespec_content=rulespec_content,
         source_text=source_text,
@@ -21849,28 +21707,9 @@ def _normalize_test_periods_to_effective_dates(
             return case
         if _is_exact_repair_removal_marker(case):
             return case
+        # The period stays as the model wrote it; the validator decides. Only an
+        # unambiguous misindented period mapping is moved back under `period`.
         normalized_case = _repair_misindented_period_mapping_fields(case)
-        if granularity == "Year" and effective_date is not None:
-            normalized_case["period"] = _normalize_annual_test_period_value(
-                normalized_case.get("period"),
-                effective_date,
-            )
-        elif effective_date is not None:
-            normalized_case["period"] = _normalize_nonannual_test_period_value(
-                normalized_case.get("period"),
-                effective_date,
-                granularity=granularity,
-            )
-        elif granularity == "Month":
-            normalized_case["period"] = (
-                _normalize_placeholder_monthly_test_period_value(
-                    normalized_case.get("period")
-                )
-            )
-        elif granularity == "Week":
-            normalized_case["period"] = _normalize_week_test_period_value(
-                normalized_case.get("period")
-            )
 
         for key in ("input", "inputs"):
             if key in normalized_case and isinstance(normalized_case[key], dict):
@@ -21893,7 +21732,7 @@ def _normalize_test_periods_to_effective_dates(
         filtered_cases: list[object] = []
         for case in cases:
             if (
-                granularity == "Month"
+                module_granularity == "Month"
                 and effective_date is not None
                 and isinstance(case, dict)
                 and "pre_effective" in str(case.get("name", "")).lower()
