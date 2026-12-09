@@ -302,6 +302,7 @@ from .harness.non_computational import (
     NON_COMPUTATIONAL_ERROR,
     NON_COMPUTATIONAL_STATUS,
     non_computational_admission_refusal,
+    zero_rule_admission_refusal,
 )
 from .harness.policyengine_runtime import (
     PolicyEngineRuntime,
@@ -13023,10 +13024,11 @@ def _validate_reviewed_candidate_unit(
     one) it runs one pass, as before.
     """
 
-    refusal = non_computational_admission_refusal(before[rulespec_relative])
+    refusal = zero_rule_admission_refusal(before[rulespec_relative])
     if refusal is not None:
-        # Before any validation, review or signature: a non_computational
-        # unit never enters the promotion lane.
+        # Before any validation, review or signature: a module with zero
+        # rules (non_computational or deferred_only) never enters either
+        # promotion lane, new module or replacement.
         raise ValueError(refusal)
     rulespec_file = repo_path / rulespec_relative
     companion_file = repo_path / companion_relative
@@ -15418,10 +15420,10 @@ def _review_record_unit_bytes(
             "the module and its companion test must be regular files committed "
             f"at HEAD: {relative.as_posix()}"
         ) from exc
-    refusal = non_computational_admission_refusal(members[0])
+    refusal = zero_rule_admission_refusal(members[0])
     if refusal is not None:
-        # A review record admits a unit for landing; an empty module is never
-        # one, so neither a record nor a verification is made for it.
+        # A review record admits a unit for landing; a module with zero rules
+        # is never one, so neither a record nor a verification is made for it.
         raise ValueError(refusal)
     return citation, relative, members[0], members[1], head
 
@@ -48282,10 +48284,17 @@ def _run_encode_attempt(
                     empty_refusal = _encode_apply_non_computational_refusal(result)
                     if empty_refusal is not None:
                         can_apply = False
-                        outcome["status"] = "apply_blocked_non_computational"
+                        blocked = (
+                            "deferred_only"
+                            if empty_refusal.startswith(
+                                "[admission:zero-rule-module/deferred-only]"
+                            )
+                            else "non_computational"
+                        )
+                        outcome["status"] = f"apply_blocked_{blocked}"
                         outcome["apply_error"] = empty_refusal
                         outcome["final_success"] = False
-                        print("  apply=blocked_non_computational")
+                        print(f"  apply=blocked_{blocked}")
                 review_refusal: str | None = None
                 if can_apply:
                     review_state = _encode_generalist_review_state(
@@ -77650,7 +77659,7 @@ def _encode_apply_non_computational_refusal(result) -> str | None:
         raw = Path(output_file).read_bytes()
     except OSError:
         return None
-    return non_computational_admission_refusal(raw)
+    return zero_rule_admission_refusal(raw)
 
 
 def _initial_encode_outcome(result, *, apply_requested: bool) -> dict:
@@ -77690,9 +77699,9 @@ def _initial_encode_outcome(result, *, apply_requested: bool) -> dict:
         outcome["primary_error"] = None
         return outcome
     if standalone_success and getattr(metrics, "deferred_only", False) is True:
-        # Validated, never retried, and still applied in an apply run (the
-        # deferral lane is unchanged), but not an encoded rule: its own status
-        # and outcome, so no count reads it as a rule pass.
+        # Validated and never retried, but not an encoded rule: its own status
+        # and outcome, so no count reads it as a rule pass. It never lands
+        # (zero_rule_admission_refusal at apply, promotion and review record).
         outcome["status"] = DEFERRED_ONLY_STATUS
         outcome["outcome"] = DEFERRED_ONLY
     if metrics is not None and not standalone_success:

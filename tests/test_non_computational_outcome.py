@@ -35,6 +35,7 @@ from axiom_encode.harness.encodebench_stages import stage_for_check
 from axiom_encode.harness.non_computational import (
     CHECK_NON_COMPUTATIONAL_ADMISSION,
     CHECK_NON_COMPUTATIONAL_UNPROVEN,
+    CHECK_ZERO_RULE_DEFERRED_ONLY_ADMISSION,
     NON_COMPUTATIONAL,
     NON_COMPUTATIONAL_ERROR,
     NON_COMPUTATIONAL_KINDS,
@@ -43,7 +44,9 @@ from axiom_encode.harness.non_computational import (
     non_computational_admission_refusal,
     non_computational_record,
     prove_non_computational,
+    rescored_outcome,
     unit_outcome,
+    zero_rule_admission_refusal,
 )
 from axiom_encode.harness.source_completeness import analyze_complete_source_unit
 from axiom_encode.harness.validator_pipeline import (
@@ -722,6 +725,122 @@ def test_review_record_refuses_a_non_computational_unit(tmp_path: Path):
         cli._review_record_unit_bytes(repo, MANUAL)
 
 
+# -- zero-rule modules do not land (owner decision 2026-12-09) -----------------
+
+WITH_RULE = "format: rulespec/v1\nrules:\n- name: x\n"
+
+
+def test_zero_rule_admission_refuses_deferral_only_with_its_own_reason():
+    refusal = zero_rule_admission_refusal(DEFERRAL)
+    assert refusal is not None
+    assert refusal.startswith(f"[{CHECK_ZERO_RULE_DEFERRED_ONLY_ADMISSION.id}] ")
+    assert CHECK_NON_COMPUTATIONAL_ADMISSION.id not in refusal
+    assert zero_rule_admission_refusal(DEFERRAL.encode()) == refusal
+    # An empty claim keeps the non_computational reason.
+    empty = zero_rule_admission_refusal(EMPTY.encode())
+    assert empty == non_computational_admission_refusal(EMPTY.encode())
+    # A module with a rule, with or without deferrals, is admitted.
+    assert zero_rule_admission_refusal(WITH_RULE) is None
+    assert (
+        zero_rule_admission_refusal(
+            "format: rulespec/v1\nmodule:\n  deferred_outputs:\n"
+            "  - output: y\n    reason: needs section 7873\nrules:\n- name: x\n"
+        )
+        is None
+    )
+    # Not RuleSpec, or unreadable: left to the checks that read the module.
+    assert zero_rule_admission_refusal("rules: []\n") is None
+    assert zero_rule_admission_refusal(b"\xff\xfe") is None
+    assert zero_rule_admission_refusal("format: rulespec/v1\nrules: [\n") is None
+
+
+def test_deferral_only_counts_are_unchanged_by_the_admission_rule():
+    # The queue's and EncodeBench's bucket: still deferred_only, not fail.
+    assert rescored_outcome(
+        DEFERRAL, "", recorded_pass=True, corpus_citation_path=MANUAL
+    ) == ("deferred_only", None)
+
+
+@pytest.mark.parametrize("replacement_baseline", [None, "rules", "deferral"])
+def test_promotion_refuses_a_deferral_only_unit_new_or_replacement(
+    tmp_path: Path, replacement_baseline
+):
+    """A new deferral-only module, one that replaces a module with rules, and
+    one that replaces another deferral-only module (a new signing of a
+    zero-rule module) are all refused before validation."""
+
+    relative = Path("us/manual/ssa/poms/si/00502.120/block-5.yaml")
+    baseline_root = None
+    if replacement_baseline is not None:
+        baseline_root = tmp_path / "base"
+        base_module = baseline_root / relative
+        base_module.parent.mkdir(parents=True)
+        base_module.write_text(
+            WITH_RULE if replacement_baseline == "rules" else DEFERRAL
+        )
+    kwargs = (
+        {} if baseline_root is None else {"replacement_baseline_root": baseline_root}
+    )
+    with pytest.raises(ValueError, match=r"zero-rule-module/deferred-only"):
+        cli._validate_reviewed_candidate_unit(
+            repo_path=tmp_path,
+            citation=MANUAL,
+            rulespec_relative=relative,
+            companion_relative=relative.with_name("block-5.test.yaml"),
+            before={relative: DEFERRAL.encode()},
+            local_corpus_release=None,
+            axiom_rules_path=tmp_path,
+            axiom_compose_path=None,
+            dependency_roots=(),
+            **kwargs,
+        )
+
+
+def _committed_unit(tmp_path: Path, content: str) -> Path:
+    from axiom_encode.prepare_signed_backfill import citation_rulespec_path
+
+    repo = tmp_path / "rulespec-us"
+    relative = Path(citation_rulespec_path(MANUAL))
+    module = repo / relative
+    module.parent.mkdir(parents=True)
+    module.write_text(content)
+    module.with_name(relative.name[: -len(".yaml")] + ".test.yaml").write_text("[]\n")
+    env = {
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.invalid",
+        "PATH": "/usr/bin:/bin:/opt/homebrew/bin",
+    }
+    for command in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "c"]):
+        subprocess.run(["git", "-C", str(repo), *command], check=True, env=env)
+    return repo
+
+
+def test_review_record_refuses_a_deferral_only_unit(tmp_path: Path):
+    repo = _committed_unit(tmp_path, DEFERRAL)
+    with pytest.raises(ValueError, match=r"zero-rule-module/deferred-only"):
+        cli._review_record_unit_bytes(repo, MANUAL)
+
+
+def test_review_record_reads_a_unit_with_a_rule(tmp_path: Path):
+    repo = _committed_unit(tmp_path, WITH_RULE)
+    citation, _relative, rulespec, _companion, _head = cli._review_record_unit_bytes(
+        repo, MANUAL
+    )
+    assert citation == MANUAL and rulespec == WITH_RULE.encode()
+
+
+def test_apply_refusal_reads_the_candidate_bytes(tmp_path: Path):
+    module = tmp_path / "m.yaml"
+    module.write_text(DEFERRAL)
+    result = SimpleNamespace(success=True, error=None, output_file=str(module))
+    refusal = cli._encode_apply_non_computational_refusal(result)
+    assert refusal is not None and "zero-rule-module/deferred-only" in refusal
+    module.write_text(WITH_RULE)
+    assert cli._encode_apply_non_computational_refusal(result) is None
+
+
 # -- local A/B attempt records --------------------------------------------------
 
 
@@ -985,7 +1104,8 @@ def test_encode_outcome_of_a_deferral_only_module(tmp_path: Path):
     # Not an error: exit 0, no retry.
     assert outcome["final_success"] is True
     assert cli._encode_attempt_was_validator_rejected(result, outcome) is False
-    # The deferral lane is unchanged: an apply run may still apply it.
+    # The apply attempt starts; the admission refusal on the candidate bytes
+    # (zero_rule_admission_refusal) stops it before review and signing.
     assert cli._can_attempt_apply(result) is True
     event = _apply_event_from_outcome(outcome)
     assert event["status"].value == "skipped"
