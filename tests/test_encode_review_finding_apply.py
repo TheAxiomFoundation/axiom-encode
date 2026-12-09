@@ -577,14 +577,14 @@ rules: []
         validate=validate,
     )
 
-    assert attempt.exit_code == 0, attempt.run.outcome
-    assert attempt.run.outcome["status"] == "apply_applied"
-    comparison = attempt.run.outcome["review_finding_noop"]
-    assert comparison["baseline_sha256"] != comparison["candidate_sha256"]
-    assert comparison["added_deferred_output"] is False
-    module = yaml.safe_load(attempt.target.read_bytes())["module"]
-    assert module["deferred_outputs"][0]["reason"] == new_reason
-    assert attempt.target.with_suffix(".test.yaml").read_bytes() == b"[]\n"
+    # A deferral-only module replaced by another deferral-only module is a new
+    # signing of a zero-rule module: refused (owner decision 2026-12-09).
+    assert attempt.exit_code == 1, attempt.run.outcome
+    assert attempt.run.outcome["status"] == "apply_blocked_deferred_only"
+    assert attempt.run.outcome["apply_error"].startswith(
+        "[admission:zero-rule-module/deferred-only]"
+    )
+    assert attempt.target.read_text() == replaced
 
 
 @pytest.fixture
@@ -644,8 +644,10 @@ def fallback_deferred_replacement(tmp_path):
     ("generated_tests", "retained_output_resolves", "status"),
     [
         (None, False, "apply_blocked_validation"),
-        (None, True, "apply_applied"),
-        ("[]\n", False, "apply_applied"),
+        # A replacement that leaves the module with zero rules does not land
+        # (owner decision 2026-12-09).
+        (None, True, "apply_blocked_deferred_only"),
+        ("[]\n", False, "apply_blocked_deferred_only"),
     ],
     ids=["unresolved-case", "runnable-case", "explicit-empty-suite"],
 )
@@ -678,13 +680,15 @@ def test_fallback_deferred_replacement_preserves_executable_companion(
 
     outcome = attempt.run.outcome
     assert outcome["status"] == status, outcome
-    assert attempt.target.with_suffix(".test.yaml").read_text() == (
-        replacement.tests if generated_tests is None else generated_tests
-    )
+    assert attempt.target.with_suffix(".test.yaml").read_text() == replacement.tests
     if status == "apply_blocked_validation":
         assert "output `sample_amount` is not a compiled" in outcome["apply_error"]
-        attempt.apply.assert_not_called()
-        assert attempt.target.read_text() == BASE_RULESPEC
+    else:
+        assert outcome["apply_error"].startswith(
+            "[admission:zero-rule-module/deferred-only]"
+        )
+    attempt.apply.assert_not_called()
+    assert attempt.target.read_text() == BASE_RULESPEC
 
 
 def test_retained_companion_changed_during_overlay_validation_blocks_signing(
@@ -766,33 +770,14 @@ def test_required_review_binds_the_validated_retained_companion(
         validate=validate,
     )
 
+    # The fallback replacement has zero rules: refused before the review and
+    # before signing (owner decision 2026-12-09).
     outcome = attempt.run.outcome
-    assert outcome["status"] == "apply_applied", outcome
-    [(module, companion)] = reviewed
-    assert reviewed == validated[-1:]
-    assert module == attempt.target.read_bytes()
-    live = attempt.target.with_suffix(".test.yaml")
-    assert companion == replacement.tests.encode() == live.read_bytes()
-    assert str(live) not in outcome["applied_files"]
-
-    checkout = attempt.policy_root.parent
-    relative = attempt.target.relative_to(checkout)
-    manifest = json.loads(
-        (
-            checkout / ".axiom/encoding-manifests" / relative.with_suffix(".json")
-        ).read_bytes()
-    )
-    record = outcome["generalist_review"]
-    assert record == manifest["generalist_review"]
-    assert record["status"] == "passed"
-    assert record["required"] is True
-    for field, raw in (("rulespec_sha256", module), ("test_sha256", companion)):
-        assert record["reviewed"][field] == hashlib.sha256(raw).hexdigest()
-        assert record["applied"][field] == record["reviewed"][field]
-    assert {
-        "path": live.relative_to(checkout).as_posix(),
-        "sha256": record["applied"]["test_sha256"],
-    } in manifest["applied_files"]
+    assert outcome["status"] == "apply_blocked_deferred_only", outcome
+    assert reviewed == []
+    assert validated
+    assert attempt.target.read_text() == BASE_RULESPEC
+    assert "generalist_review" not in outcome
 
 
 @pytest.mark.parametrize("change", ["human-ruling", "summary-only"])

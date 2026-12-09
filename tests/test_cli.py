@@ -17203,10 +17203,12 @@ rules:
         ):
             cmd_encode(args)
 
-        assert exc_info.value.code == 0
+        # The repairs still run; the result has zero rules, so it does not
+        # land (owner decision 2026-12-09: admission:zero-rule-module/deferred-only).
+        assert exc_info.value.code == 1
         assert generated_attempts == 2
         assert apply_counts_at_validation == [0, 0]
-        mock_apply.assert_called_once()
+        mock_apply.assert_not_called()
         assert [
             call.kwargs["required_deferred_output_contracts"]
             for call in mock_run.call_args_list
@@ -25436,9 +25438,11 @@ rules: []
         ):
             cmd_encode(args)
 
-        assert exc_info.value.code == 0
+        # The repairs still run; the result has zero rules, so it does not
+        # land (owner decision 2026-12-09: admission:zero-rule-module/deferred-only).
+        assert exc_info.value.code == 1
         assert mock_overlay.call_count == 2
-        mock_apply.assert_called_once()
+        mock_apply.assert_not_called()
         assert "us/regulation/7/273/10(a)(1) requires" in rules_file.read_text()
         assert "apply=auto_repaired_deferred_canonical_citations:" in (
             capsys.readouterr().out
@@ -25503,18 +25507,20 @@ rules: []
         ):
             cmd_encode(args)
 
-        assert exc_info.value.code == 0
+        # The repairs still run; the result has zero rules, so it does not
+        # land (owner decision 2026-12-09: admission:zero-rule-module/deferred-only).
+        assert exc_info.value.code == 1
         output = capsys.readouterr().out
         assert "apply=auto_repaired_empty_deferred_source_values:" in output
         assert "source_values:" not in output_file.read_text()
         assert mock_overlay.call_count == 2
-        mock_apply.assert_called_once()
+        mock_apply.assert_not_called()
         run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
         assert run.outcome["auto_repaired_empty_deferred_source_values"] == [
             "source_values[0]"
         ]
         assert run.outcome["overlay_validation_success"] is True
-        assert run.outcome["status"] == "apply_applied"
+        assert run.outcome["status"] == "apply_blocked_deferred_only"
 
     def test_encode_apply_removes_prose_deferred_source_values(self, capsys, tmp_path):
         args = self._make_args(tmp_path, backend="codex", sync=False)
@@ -25569,18 +25575,20 @@ rules: []
         ):
             cmd_encode(args)
 
-        assert exc_info.value.code == 0
+        # The repairs still run; the result has zero rules, so it does not
+        # land (owner decision 2026-12-09: admission:zero-rule-module/deferred-only).
+        assert exc_info.value.code == 1
         output = capsys.readouterr().out
         assert "apply=auto_repaired_invalid_deferred_source_values:" in output
         assert "source_values:" not in output_file.read_text()
         assert mock_overlay.call_count == 2
-        mock_apply.assert_called_once()
+        mock_apply.assert_not_called()
         run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
         assert run.outcome["auto_repaired_invalid_deferred_source_values"] == [
             "source_values[0]"
         ]
         assert run.outcome["overlay_validation_success"] is True
-        assert run.outcome["status"] == "apply_applied"
+        assert run.outcome["status"] == "apply_blocked_deferred_only"
 
     def test_encode_apply_removes_mapping_deferred_source_values(
         self, capsys, tmp_path
@@ -25802,7 +25810,9 @@ rules: []
         ):
             cmd_encode(args)
 
-        assert exc_info.value.code == 0
+        # The repairs still run; the result has zero rules, so it does not
+        # land (owner decision 2026-12-09: admission:zero-rule-module/deferred-only).
+        assert exc_info.value.code == 1
         output = capsys.readouterr().out
         assert "apply=auto_repaired_out_of_scope_deferred_outputs:" in output
         repaired = yaml.safe_load(output_file.read_text())
@@ -25812,13 +25822,13 @@ rules: []
             "us:statutes/26/3121/t/1#child_output",
         ]
         assert mock_overlay.call_count == 1
-        mock_apply.assert_called_once()
+        mock_apply.assert_not_called()
         run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
         assert run.outcome["auto_repaired_out_of_scope_deferred_outputs"] == [
             "deferred_outputs[0]"
         ]
         assert run.outcome["overlay_validation_success"] is True
-        assert run.outcome["status"] == "apply_applied"
+        assert run.outcome["status"] == "apply_blocked_deferred_only"
 
     def test_apply_scope_repair_preserves_requested_source_root_deferral(
         self,
@@ -25905,7 +25915,9 @@ rules: []
         ):
             cmd_encode(args)
 
-        assert exc_info.value.code == 0
+        # The repairs still run; the result has zero rules, so it does not
+        # land (owner decision 2026-12-09: admission:zero-rule-module/deferred-only).
+        assert exc_info.value.code == 1
         repaired = yaml.safe_load(output_file.read_text())
         assert [
             record["output"] for record in repaired["module"]["deferred_outputs"]
@@ -37008,7 +37020,9 @@ rules:
         ):
             cmd_encode(args)
 
-        assert exc_info.value.code == 0
+        # The repairs still run; the result has zero rules, so it does not
+        # land (owner decision 2026-12-09: admission:zero-rule-module/deferred-only).
+        assert exc_info.value.code == 1
         output = capsys.readouterr().out
         positive_case = "auto_positive_standard_eligibility_resources_value_considered"
         deferred_target = (
@@ -37018,7 +37032,7 @@ rules:
         assert f"apply=auto_repaired_judgment_positive_tests:{positive_case}" in output
         assert f"apply=auto_deferred_unsafe_formula_outputs:{deferred_target}" in output
         assert mock_overlay.call_count == 3
-        mock_apply.assert_called_once()
+        mock_apply.assert_not_called()
         content = output_file.read_text()
         assert "#standard_eligibility_household" not in content
         payload = yaml.safe_load(content)
@@ -37036,7 +37050,7 @@ rules:
         assert run.outcome["auto_repaired_judgment_positive_tests"] == [positive_case]
         assert run.outcome["auto_deferred_unsafe_formula_outputs"] == [deferred_target]
         assert run.outcome["overlay_validation_success"] is True
-        assert run.outcome["status"] == "apply_applied"
+        assert run.outcome["status"] == "apply_blocked_deferred_only"
 
     def test_encode_apply_repeats_scalar_relation_row_repair(self, capsys, tmp_path):
         policy_checkout = tmp_path / "rulespec-us"
