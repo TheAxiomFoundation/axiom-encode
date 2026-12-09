@@ -218,6 +218,7 @@ from .importer_interface import (
 from .importer_interface import (
     RemovalRecord as ImporterInterfaceRemovalRecord,
 )
+from .named_value_obligations import format_named_value_checklist
 from .observability import emit_eval_result, extract_reasoning_output_tokens
 from .policyengine_runtime import (
     POLICYENGINE_RUNTIME_PIN_PATH,
@@ -240,6 +241,7 @@ from .start_date_evidence import (
     is_manual_citation,
     start_date_evidence_from_metadata,
 )
+from .test_obligations import format_test_obligation_checklist
 from .validator_pipeline import (
     ExistingTargetOracleContract,
     NumericOccurrence,
@@ -14603,6 +14605,20 @@ Preferred principal output:
         corpus_citation_path,
         complete_source_unit=require_complete_source_unit,
     )
+    # The numbers that numeric recall counts in this source, listed where
+    # the model reads the source.
+    named_value_checklist = format_named_value_checklist(
+        source_text,
+        corpus_citation_path,
+        complete_source_unit=require_complete_source_unit,
+    )
+    # The pair conditions and formula branches that the tests check reads
+    # from this source, listed where the model reads the source.
+    test_obligation_checklist = format_test_obligation_checklist(
+        source_text,
+        corpus_citation_path,
+        complete_source_unit=require_complete_source_unit,
+    )
     taiwan_paragraph_checklist = _format_taiwan_paragraph_checklist(
         source_text,
         corpus_citation_path,
@@ -14614,7 +14630,7 @@ Preferred principal output:
 === BEGIN SOURCE.TXT ===
 {source_text}
 === END SOURCE.TXT ===
-{subparagraph_coverage_checklist}{taiwan_paragraph_checklist}"""
+{subparagraph_coverage_checklist}{taiwan_paragraph_checklist}{named_value_checklist}{test_obligation_checklist}"""
     corpus_source_section = ""
     corpus_rulespec_requirement = ""
     if corpus_citation_path:
