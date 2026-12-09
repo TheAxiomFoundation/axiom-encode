@@ -45,6 +45,8 @@ from axiom_encode.bare_structure import (
     bare_definition_headers,
     bare_outline,
     mask_bare_labels,
+    nz_example_prefix_label_spans,
+    nz_example_spans,
 )
 from axiom_encode.bound_form_structure import (
     BoundFormStructure,
@@ -3319,14 +3321,40 @@ _ENGLISH_SUBDIVISION_NUMERIC_RECALL_LOCATOR = (
 _ENGLISH_SUBDIVISION_LOCATOR_TOKEN = re.compile(
     _ENGLISH_SUBDIVISION_NUMERIC_RECALL_LOCATOR, flags=re.ASCII
 )
-_ENGLISH_SUBDIVISION_NUMERIC_RECALL_CITATION = re.compile(
-    r"\b(?P<keyword>subdivisions?)[ \t]+(?P<labels>"
+_ENGLISH_SUBDIVISION_NUMERIC_RECALL_CITATION_PATTERN = (
+    r"\b(?P<keyword>{keywords})[ \t]+(?P<labels>"
     + _ENGLISH_SUBDIVISION_NUMERIC_RECALL_LOCATOR
     + r"(?:[ \t]*(?:,[ \t]*(?:(?:and|or)[ \t]+)?|"
     r"(?:and|or|through|to)[ \t]+|[-–—][ \t]*)"
     + _ENGLISH_SUBDIVISION_NUMERIC_RECALL_LOCATOR
-    + r")*)",
+    + r")*)"
+)
+_ENGLISH_SUBDIVISION_NUMERIC_RECALL_CITATION = re.compile(
+    _ENGLISH_SUBDIVISION_NUMERIC_RECALL_CITATION_PATTERN.format(
+        keywords="subdivisions?"
+    ),
     flags=re.IGNORECASE | re.ASCII,
+)
+_NZ_SUBDIVISION_NUMERIC_RECALL_CITATION = re.compile(
+    _ENGLISH_SUBDIVISION_NUMERIC_RECALL_CITATION_PATTERN.format(
+        keywords=(r"subdivisions?|(?:sub-?)?clause|sub-?part|subsection|sub-?paragraph")
+    ),
+    flags=re.IGNORECASE | re.ASCII,
+)
+_NZ_SUBDIVISION_STATUTORY_PARENT = re.compile(
+    r"[ \t]+of[ \t]+(?P<parent>Schedule|Part|section|clause|paragraph)[ \t]+"
+    r"[1-9][0-9]*+(?=[ \t]*(?:\Z|[,.;:](?![0-9])|[ \t]of[ \t]+(?:the|this)[ \t]))",
+    flags=re.IGNORECASE,
+)
+_NZ_SUBDIVISION_PARENTS = {
+    "clause": {"schedule", "part"},
+    "subclause": {"clause"},
+    "subpart": {"part"},
+    "subsection": {"section"},
+    "subparagraph": {"paragraph"},
+}
+_NZ_SUBDIVISION_REFERENCE_INTRO = re.compile(
+    r"\b(?:under|see|in|of|to|by|with|or|and)[ \t]+\Z", flags=re.IGNORECASE
 )
 _ENGLISH_SUBDIVISION_STATUTORY_TAIL = re.compile(
     r"[ \t]+of[ \t]+(?:(?:this|the|that)[ \t]+"
@@ -8470,6 +8498,14 @@ def _apply_currency_output_rounding(
     )
 
 
+def _in_example_span(
+    span: tuple[int, int] | None, example_spans: Sequence[tuple[int, int]]
+) -> bool:
+    return span is not None and any(
+        start <= span[0] < span[1] <= end for start, end in example_spans
+    )
+
+
 def _analyze_rulespec_payload(
     payload: dict[str, Any],
     *,
@@ -8494,6 +8530,9 @@ def _analyze_rulespec_payload(
     local_relation_context: object | None = None,
     referral_context: Any = None,
 ) -> CompleteSourceUnitAnalysis:
+    example_spans = nz_example_spans(
+        source_text, corpus_citation_path=corpus_citation_path
+    )
     if execution_evidence is not None and not execution_evidence.bound(
         content, imported_export_bindings
     ):
@@ -8893,6 +8932,12 @@ def _analyze_rulespec_payload(
             corpus_citation_path
         ),
         corpus_citation_path=corpus_citation_path,
+        example_spans=example_spans,
+    )
+    formula_branches = tuple(
+        branch
+        for branch in formula_branches
+        if not _in_example_span((branch.start, branch.end), example_spans)
     )
     principal_formula_clause_rules = _principal_formula_clause_rules(
         formula_branches,
@@ -9123,6 +9168,7 @@ def _analyze_rulespec_payload(
                 source_text=source_text,
                 raw_source_text=raw_source_text,
                 corpus_citation_path=corpus_citation_path,
+                example_spans=example_spans,
                 deferred_paths=deferred_paths,
                 deferred_clauses=deferred_clauses,
                 test_cases=test_cases,
@@ -9352,6 +9398,13 @@ def _analyze_rulespec_payload(
                 occurrence,
                 numeric_recall_text,
             )
+            and not (
+                example_spans
+                and _in_example_span(
+                    source_recall_map.source_span(occurrence.start, occurrence.end),
+                    example_spans,
+                )
+            )
         ),
         source_text,
         source_recall_map,
@@ -9373,6 +9426,13 @@ def _analyze_rulespec_payload(
             if not _temporal_occurrence_is_recall_exempt_preface(
                 occurrence,
                 unrepresented_recall_text,
+            )
+            and not (
+                example_spans
+                and _in_example_span(
+                    recall_map.source_span(occurrence.start, occurrence.end),
+                    example_spans,
+                )
             )
         )
     named_values = (
@@ -20900,13 +20960,20 @@ class _NumericRecallSourceMap:
 
 def _english_subdivision_numeric_recall_spans(
     source_text: str,
+    *,
+    corpus_citation_path: str = "",
 ) -> Iterable[tuple[int, int]]:
     """Yield only digits in positively completed subdivision references."""
 
     # Scan one-to-one typography variants, then mask the original digit spans.
     # Lowercasing the entire source could expand characters and move offsets.
     source_text = source_text.translate(_NUMERIC_RECALL_IDENTIFIER_TRANSLATION)
-    for citation in _ENGLISH_SUBDIVISION_NUMERIC_RECALL_CITATION.finditer(source_text):
+    pattern = (
+        _NZ_SUBDIVISION_NUMERIC_RECALL_CITATION
+        if corpus_citation_path.startswith("nz/")
+        else _ENGLISH_SUBDIVISION_NUMERIC_RECALL_CITATION
+    )
+    for citation in pattern.finditer(source_text):
         labels = tuple(
             _ENGLISH_SUBDIVISION_LOCATOR_TOKEN.finditer(
                 source_text, citation.start("labels"), citation.end("labels")
@@ -20914,6 +20981,24 @@ def _english_subdivision_numeric_recall_spans(
         )
         if not labels:
             # An unrecognized label proves no locator; keep every demand.
+            continue
+        keyword = citation.group("keyword").lower()
+        if keyword not in {"subdivision", "subdivisions"}:
+            # A single plain ordinal is supported in a positively identified
+            # parent reference or as a complete bare citation. Lists, suffixes
+            # and quantities require their own evidence.
+            if len(labels) == 1 and re.fullmatch(r"[1-9][0-9]*", labels[0].group()):
+                end = labels[0].end()
+                parent = _NZ_SUBDIVISION_STATUTORY_PARENT.match(source_text, end)
+                parents = _NZ_SUBDIVISION_PARENTS.get(keyword.replace("-", ""), ())
+                if parent and parent["parent"].lower() in parents:
+                    yield labels[0].span()
+                elif citation.start() == 0 and end == len(source_text):
+                    yield labels[0].span()
+                elif _NZ_SUBDIVISION_REFERENCE_INTRO.search(
+                    source_text, max(0, citation.start() - 40), citation.start()
+                ) and _ENGLISH_SUBDIVISION_REFERENCE_BOUNDARY.match(source_text, end):
+                    yield labels[0].span()
             continue
         statutory_tail = _ENGLISH_SUBDIVISION_STATUTORY_TAIL.match(
             source_text, citation.end()
@@ -20940,15 +21025,13 @@ def _english_subdivision_numeric_recall_spans(
             )
             for left, right in zip(labels, labels[1:])
         )
-        if has_range and not (
-            citation.group("keyword").lower() == "subdivisions" and statutory_tail
-        ):
+        if has_range and not (keyword == "subdivisions" and statutory_tail):
             # A range needs an explicit plural legal reference and its object.
             complete = False
         if complete:
             selected = labels
         elif (
-            citation.group("keyword").lower() == "subdivision"
+            keyword == "subdivision"
             and _ENGLISH_SUBDIVISION_QUANTITY_CLAUSE_BOUNDARY.match(
                 source_text, labels[0].end()
             )
@@ -22167,9 +22250,19 @@ def authoritative_numeric_recall_text(
     source_text = mask_bare_labels(
         source_text, corpus_citation_path=corpus_citation_path
     )
-    source_text = mask(
-        source_text, _english_subdivision_numeric_recall_spans(source_text)
-    )
+    if corpus_citation_path.startswith("nz/"):
+        source_text = mask(
+            source_text,
+            nz_example_prefix_label_spans(
+                source_text, corpus_citation_path=corpus_citation_path
+            ),
+        )
+        subdivision_spans = _english_subdivision_numeric_recall_spans(
+            source_text, corpus_citation_path=corpus_citation_path
+        )
+    else:
+        subdivision_spans = _english_subdivision_numeric_recall_spans(source_text)
+    source_text = mask(source_text, subdivision_spans)
     source_text = mask(
         source_text, _example_cross_reference_numeric_recall_spans(source_text)
     )
@@ -28580,6 +28673,7 @@ def _companion_test_issues(
     branches: Sequence[SourceStructureBranch],
     source_text: str,
     corpus_citation_path: str,
+    example_spans: Sequence[tuple[int, int]] = (),
     deferred_paths: set[tuple[str, ...]],
     test_cases: Sequence[object] | None,
     extract_numeric_occurrences: NumericOccurrenceExtractor,
@@ -28992,6 +29086,7 @@ def _companion_test_issues(
         extract_numeric_occurrences=extract_numeric_occurrences,
         source_text=source_text,
         corpus_citation_path=corpus_citation_path,
+        example_spans=example_spans,
     )
     # A fragment that states several thresholds composes them into one
     # interval, which keeps only the tighter of two same-direction bounds
@@ -29003,6 +29098,8 @@ def _companion_test_issues(
         branches=branches,
         existing=boundary_obligations,
         extract_numeric_occurrences=extract_numeric_occurrences,
+        source_text=source_text,
+        example_spans=example_spans,
     )
     # Keyed by the branch object: a narrative formula clause can share its
     # paragraph's path while its offsets are in its own first-line frame.
@@ -29142,6 +29239,7 @@ def _companion_test_issues(
         # Manual procedure needs no paired witnesses either.
         numeric_limits_only=_is_us_manual_citation_path(corpus_citation_path),
         corpus_citation_path=corpus_citation_path,
+        example_spans=example_spans,
     )
     if investment_evidence is not None:
         exception_branches, investment_missing = investment_evidence.partition(
@@ -30908,6 +31006,7 @@ def _source_control_branches(
     numeric_exception_controls_only: bool = False,
     raw_source_text: str | None = None,
     corpus_citation_path: str = "",
+    example_spans: Sequence[tuple[int, int]] = (),
 ) -> tuple[SourceStructureBranch, ...]:
     """Return active boundary, exception, and applicability control clauses.
 
@@ -30933,6 +31032,7 @@ def _source_control_branches(
             extract_numeric_occurrences=extract_numeric_occurrences,
             source_text=source_text,
             corpus_citation_path=corpus_citation_path,
+            example_spans=example_spans,
         )
         if not _source_boundary_is_temporal(branch, boundary)
     ]
@@ -30947,6 +31047,7 @@ def _source_control_branches(
             deferred_clauses=deferred_clauses,
             numeric_limits_only=numeric_exception_controls_only,
             corpus_citation_path=corpus_citation_path,
+            example_spans=example_spans,
         )
     )
     return tuple(
@@ -40462,6 +40563,7 @@ def _source_exception_branches(
     numeric_limits_only: bool = False,
     raw_source_text: str | None = None,
     corpus_citation_path: str = "",
+    example_spans: Sequence[tuple[int, int]] = (),
 ) -> tuple[SourceStructureBranch, ...]:
     obligations: list[SourceStructureBranch] = []
     source_clauses = tuple(
@@ -40564,6 +40666,8 @@ def _source_exception_branches(
                     else clause_end
                 )
                 branch_text = source_text[branch_start:branch_end]
+            if _in_example_span((branch_start, branch_end), example_spans):
+                continue
             if (
                 _EXCEPTION_LANGUAGE.search(branch_text) is None
                 and _source_has_arithmetic_comparison_condition(branch_text)
@@ -48059,6 +48163,7 @@ def _source_boundary_obligations(
     extract_numeric_occurrences: NumericOccurrenceExtractor,
     source_text: str | None = None,
     corpus_citation_path: str = "",
+    example_spans: Sequence[tuple[int, int]] = (),
 ) -> tuple[tuple[SourceStructureBranch, NumericOccurrenceLike], ...]:
     # Physical deduplication belongs only to positively recognized bare
     # outlines. Ambiguous sources retain the existing fallback obligations.
@@ -48080,7 +48185,7 @@ def _source_boundary_obligations(
     ) -> tuple[str, _NumericRecallSourceMap | None]:
         source_map = (
             _NumericRecallSourceMap(list(range(len(raw_text))))
-            if physical_coordinates
+            if physical_coordinates or example_spans
             else None
         )
         return (
@@ -48227,6 +48332,7 @@ def _source_boundary_obligations(
                 else (occurrence.start, occurrence.end),
             ): (branch, occurrence)
             for index, (branch, occurrence, raw_span) in enumerate(obligations)
+            if not _in_example_span(raw_span, example_spans)
         }.values()
     )
 
@@ -48326,6 +48432,8 @@ def _source_conjoined_threshold_obligations(
     branches: Sequence[SourceStructureBranch],
     existing: Sequence[tuple[SourceStructureBranch, NumericOccurrenceLike]],
     extract_numeric_occurrences: NumericOccurrenceExtractor,
+    source_text: str = "",
+    example_spans: Sequence[tuple[int, int]] = (),
 ) -> tuple[
     tuple[SourceStructureBranch, NumericOccurrenceLike, _NumericInterval, int], ...
 ]:
@@ -48378,8 +48486,14 @@ def _source_conjoined_threshold_obligations(
         # Read the same text _source_boundary_obligations reads: it stops only
         # at a descendant that is itself a boundary branch, so an inactive
         # child's thresholds are inventoried on the active parent.
+        raw_direct_text = _source_branch_direct_text(branch, branches=boundary_branches)
+        source_map = (
+            _NumericRecallSourceMap(list(range(len(raw_direct_text))))
+            if example_spans and source_text.startswith(raw_direct_text, branch.start)
+            else None
+        )
         direct_text = authoritative_numeric_recall_text(
-            _source_branch_direct_text(branch, branches=boundary_branches)
+            raw_direct_text, _source_map=source_map
         )
         direct_inventory = tuple(extract_numeric_occurrences(direct_text))
         for fragment_start, fragment in _source_boundary_fragments(direct_text):
@@ -48469,6 +48583,13 @@ def _source_conjoined_threshold_obligations(
                 ):
                     if occurrence is None:
                         continue
+                    if source_map is not None:
+                        span = source_map.source_span(occurrence.start, occurrence.end)
+                        if span is not None and _in_example_span(
+                            (branch.start + span[0], branch.start + span[1]),
+                            example_spans,
+                        ):
+                            continue
                     branch_claims = claimed.setdefault(branch.path, [])
                     if any(
                         (

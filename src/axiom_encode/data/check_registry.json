@@ -1,6 +1,18 @@
 {
   "checks": [
     {
+      "category": "apply-plan:validation-binding",
+      "cause": "validator",
+      "fix": "Rerun overlay validation and apply with candidate files that remain readable and unchanged.",
+      "gate": "overlay",
+      "id": "apply-plan:validation-binding",
+      "requires": "The planned primary pair matches the successful validation snapshot.",
+      "severity": "important",
+      "site": "axiom_encode/encode_apply_checks.py:apply_plan_capture_issue",
+      "title": "Apply plan cannot be bound to validated artifacts",
+      "why": "Review findings must be evaluated on the same bytes that apply installs."
+    },
+    {
       "category": "compile:rules-engine",
       "cause": "infra",
       "fix": "Check the engine binding (`axiom-encode engine-bind`), the `AXIOM_RULES_ENGINE_*` environment and the runner; retry the validation without changing the RuleSpec.",
@@ -1500,6 +1512,30 @@
       "site": "axiom_encode/cli.py:cmd_guard_generated",
       "title": "The repair must retain the authenticated companion contract",
       "why": "A proof repair must not silently weaken the reviewed calculation coverage."
+    },
+    {
+      "category": "review-finding:unaddressed",
+      "cause": "encoder_output",
+      "fix": "Make the change requested by the finding or record the genuinely blocked output under module.deferred_outputs.",
+      "gate": "overlay",
+      "id": "review-finding:unaddressed",
+      "requires": "A replacement with mandatory review findings changes the applied pair.",
+      "severity": "important",
+      "site": "axiom_encode/encode_apply_checks.py:review_finding_noop",
+      "title": "Replacement leaves the mandatory review finding unaddressed",
+      "why": "An unchanged replacement leaves the reviewed problem in the repository."
+    },
+    {
+      "category": "rulespec:unread-input",
+      "cause": "encoder_output",
+      "fix": "If no rule should read an input, remove it with an item containing only name: <input> and repair_remove: true, and remove or rewrite any companion case that sets it. If a rule should read the input, make that rule read it.",
+      "gate": "overlay",
+      "id": "rulespec:unread-input",
+      "requires": "Declared runtime inputs have request names in the compiled catalog.",
+      "severity": "important",
+      "site": "axiom_encode/encode_apply_checks.py:unread_input_issue",
+      "title": "Declared input has no compiled slot",
+      "why": "A request built from the declarations can fail before any rule executes."
     },
     {
       "category": "source-binding",
