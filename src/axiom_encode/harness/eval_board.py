@@ -44,12 +44,18 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from statistics import mean, median
 from typing import Literal
 
+from axiom_encode.harness.non_computational import NON_COMPUTATIONAL
 from axiom_encode.harness.policyengine_runtime import (
     POLICYENGINE_RUNTIME_PIN_SCHEMA,
     POLICYENGINE_RUNTIME_SCHEMA,
 )
 
-BoardCellState = Literal["pass", "fail", "timeout", "error", "missing"]
+#: ``non_computational``: a gate-clean empty module with structural proof that
+#: the unit states nothing to compute (``harness/non_computational.py``). Its
+#: own bucket: never a pass, never a failure, outside the gate-pass rate.
+BoardCellState = Literal[
+    "pass", "fail", "timeout", "error", "missing", "non_computational"
+]
 
 _RESULTS_FILE_NAME = "results.json"
 
@@ -144,6 +150,7 @@ class BoardRunnerStats:
     admission_scorer_error_count: int = 0
     admission_not_applicable_count: int = 0
     infrastructure_error_count: int = 0
+    non_computational_count: int = 0
     durations_ms: list[int] = field(default_factory=list)
     costs_usd: list[float] = field(default_factory=list)
 
@@ -1448,8 +1455,25 @@ def _validate_result_artifact_bindings(result: dict, *, context: str) -> None:
         )
 
 
+def result_is_non_computational(result: dict) -> bool:
+    """Whether a result is the ``non_computational`` outcome.
+
+    Its own bucket: :func:`result_gate_pass` is False for it, and the board
+    and EncodeBench count it apart from passes and failures.
+    """
+    if result.get("failure_kind") == NON_COMPUTATIONAL:
+        return True
+    metrics = _result_metrics(result)
+    return isinstance((metrics or {}).get("non_computational"), dict)
+
+
 def result_gate_pass(result: dict) -> bool:
-    """The deterministic gate battery for one case x runner result."""
+    """The deterministic gate battery for one case x runner result.
+
+    A ``non_computational`` result is never a pass.
+    """
+    if result_is_non_computational(result):
+        return False
     if (
         result.get("success") is not True
         or result.get("error")
@@ -1473,9 +1497,10 @@ def _validate_result_types(result: dict, *, context: str) -> None:
     if error is not None and not isinstance(error, str):
         raise EvalBoardError(f"{context} error must be null or a string, got {error!r}")
     failure_kind = result.get("failure_kind")
-    if failure_kind not in {None, "timeout", "validation", "error"}:
+    if failure_kind not in {None, "timeout", "validation", "error", NON_COMPUTATIONAL}:
         raise EvalBoardError(
-            f"{context} failure_kind must be null, timeout, validation, or error"
+            f"{context} failure_kind must be null, timeout, validation, error, "
+            "or non_computational"
         )
     timed_out = result.get("timed_out")
     if not isinstance(timed_out, bool):
@@ -1537,6 +1562,12 @@ def _validate_result_types(result: dict, *, context: str) -> None:
         )
     if failure_kind == "validation" and metrics is None:
         raise EvalBoardError(f"{context} validation failure has no artifact metrics")
+    if failure_kind == NON_COMPUTATIONAL and (
+        metrics is None or not isinstance(metrics.get("non_computational"), dict)
+    ):
+        raise EvalBoardError(
+            f"{context} non_computational row has no non_computational record"
+        )
     if metrics is None:
         return
     _require_bool(metrics.get("compile_pass"), context=f"{context} compile_pass")
@@ -1857,6 +1888,13 @@ def _cell_for_result(result: dict) -> BoardCell:
         detail = str(error)[:200] if error else "encoder or case budget timed out"
         return BoardCell(state="timeout", duration_ms=duration_ms, detail=detail)
     metrics = _result_metrics(result)
+    if result_is_non_computational(result):
+        record = (metrics or {}).get("non_computational") or {}
+        return BoardCell(
+            state=NON_COMPUTATIONAL,
+            duration_ms=duration_ms,
+            detail=f"non_computational: {record.get('kind')}",
+        )
     failed: list[str] = []
     if metrics is not None:
         if metrics.get("compile_pass") is not True:
@@ -2351,6 +2389,10 @@ def fold_eval_board(
                 # artifact existed. Keep its diagnostic, exclude model scoring.
                 stats.infrastructure_error_count += 1
                 continue
+            if cell.state == NON_COMPUTATIONAL:
+                # Neither a pass nor a failure: outside every rate.
+                stats.non_computational_count += 1
+                continue
             stats.cases_run += 1
             if cell.duration_ms is not None:
                 stats.durations_ms.append(cell.duration_ms)
@@ -2425,6 +2467,7 @@ _CELL_GLYPHS: dict[BoardCellState, str] = {
     "timeout": "T",
     "error": "E",
     "missing": "·",
+    "non_computational": "N",
 }
 
 
@@ -2473,6 +2516,7 @@ def eval_board_to_json(board: EvalBoard) -> dict:
                 "timeout_count": stats.timeout_count,
                 "gate_pass_count": stats.gate_pass_count,
                 "gate_pass_rate": stats.gate_pass_rate,
+                "non_computational_count": stats.non_computational_count,
                 "admission_case_count": stats.admission_case_count,
                 "admitted_count": stats.admitted_count,
                 "admission_refusal_count": stats.admission_refusal_count,

@@ -218,6 +218,11 @@ from .importer_interface import (
 from .importer_interface import (
     RemovalRecord as ImporterInterfaceRemovalRecord,
 )
+from .non_computational import (
+    NON_COMPUTATIONAL,
+    NON_COMPUTATIONAL_ERROR,
+    non_computational_record,
+)
 from .observability import emit_eval_result, extract_reasoning_output_tokens
 from .policyengine_runtime import (
     POLICYENGINE_RUNTIME_PIN_PATH,
@@ -284,7 +289,7 @@ from .validator_pipeline import (
 
 EvalMode = Literal["cold", "repo-augmented"]
 EvalOracleMode = Literal["none", "policyengine"]
-EvalFailureKind = Literal["timeout", "validation", "error"]
+EvalFailureKind = Literal["timeout", "validation", "error", "non_computational"]
 
 
 class _PreservedRepairOverlayError(ValueError):
@@ -1075,6 +1080,12 @@ class EvalArtifactMetrics:
     # never decide ``ci_pass``, are never in ``ci_issues`` and are not shown
     # to the reviewer or the model.
     source_statement_report: list[dict[str, object]] = field(default_factory=list)
+    # The `non_computational` outcome record of a gate-clean complete-source
+    # candidate whose module has no rules and no deferred outputs
+    # (`harness/non_computational.py`): `{"outcome", "kind", "items"}`. Set
+    # only when compile and CI pass; the result is then neither a pass nor a
+    # refusal (`EvalResult.error` is `NON_COMPUTATIONAL_ERROR`).
+    non_computational: dict[str, object] | None = None
     # Findings left out of ``source_statement_report`` by its bounds, per check.
     source_statement_report_truncated: dict[str, int] = field(default_factory=dict)
 
@@ -6616,6 +6627,11 @@ def _eval_result_from_payload(
             source_statement_report_truncated=dict(
                 metrics_payload.get("source_statement_report_truncated") or {}
             ),
+            non_computational=(
+                dict(metrics_payload["non_computational"])
+                if isinstance(metrics_payload.get("non_computational"), dict)
+                else None
+            ),
             embedded_source_present=bool(
                 metrics_payload.get("embedded_source_present", False)
             ),
@@ -10192,7 +10208,7 @@ def evaluate_artifact(
         _authoritative_corpus_scope(local_corpus_release),
         _authoritative_rulespec_dependency_scope(rulespec_dependency_roots),
     ):
-        return _evaluate_artifact_in_scope(
+        metrics = _evaluate_artifact_in_scope(
             rulespec_file=rulespec_file,
             policy_repo_root=policy_repo_root,
             axiom_rules_path=axiom_rules_path,
@@ -10222,6 +10238,40 @@ def evaluate_artifact(
                 else {}
             ),
         )
+    if require_complete_source_unit:
+        _record_non_computational_outcome(
+            metrics,
+            rulespec_file=rulespec_file,
+            source_text=source_text,
+            source_citation_path=source_citation_path,
+        )
+    return metrics
+
+
+def _record_non_computational_outcome(
+    metrics: EvalArtifactMetrics,
+    *,
+    rulespec_file: Path,
+    source_text: str,
+    source_citation_path: str | None,
+) -> None:
+    """Mark a gate-clean empty claim as `non_computational` (never a pass).
+
+    The complete-source gate already refused an empty claim without a
+    structural proof (`complete-source-unit:non-computational/unproven`), so
+    a clean empty claim here was proven; the record names the proof's kind.
+    """
+
+    if not (metrics.compile_pass and metrics.ci_pass):
+        return
+    try:
+        content = rulespec_file.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return
+    citation_path = source_citation_path or _module_corpus_citation_path(content) or ""
+    metrics.non_computational = non_computational_record(
+        content, source_text, corpus_citation_path=citation_path
+    )
 
 
 def _module_corpus_citation_path(content: str) -> str | None:
@@ -12862,6 +12912,8 @@ def _eval_artifact_validation_error(
         return "Generated RuleSpec failed CI validation"
     if require_policyengine and metrics.policyengine_pass is not True:
         return "Generated RuleSpec failed PolicyEngine oracle validation"
+    if metrics.non_computational is not None:
+        return NON_COMPUTATIONAL_ERROR
     return None
 
 
@@ -12880,6 +12932,8 @@ def _eval_result_outcome(
     failure_kind: EvalFailureKind | None
     if terminal_timeout:
         failure_kind = "timeout"
+    elif validation_error == NON_COMPUTATIONAL_ERROR:
+        failure_kind = NON_COMPUTATIONAL
     elif validation_error is not None:
         failure_kind = "validation"
     elif response.error is not None or not wrote_artifact:

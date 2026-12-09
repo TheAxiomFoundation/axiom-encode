@@ -75,6 +75,9 @@ def rate_cell(
 def metric_gate_pass(row: Row) -> bool | None:
     if row.get("stage_infra") == "fail":
         return None  # infra rows are excluded from encoder rates
+    if row.get("non_computational"):
+        # Neither a pass nor a failure: counted apart (``non_computational``).
+        return None
     return bool(row.get("gate_pass"))
 
 
@@ -142,7 +145,11 @@ def stage_shares(
     """First failed stage counts per slice (non-infra rows that did not pass)."""
     shares: dict[tuple[str, ...], Counter[str]] = defaultdict(Counter)
     for row in rows:
-        if row.get("stage_infra") == "fail" or row.get("gate_pass"):
+        if (
+            row.get("stage_infra") == "fail"
+            or row.get("gate_pass")
+            or row.get("non_computational")
+        ):
             continue
         key = tuple(str(row.get(k)) for k in keys)
         shares[key][str(row.get("first_failed_stage") or NO_FINDING)] += 1
@@ -308,6 +315,9 @@ def ops_summary_row(
         "tokens_total": sum(tokens) if tokens else None,
         "wall_hours_total": round(sum(wall) / 3600.0, 2) if wall else None,
         "gate_passes": gate_passes,
+        # Units with nothing to compute: their own bucket, outside the
+        # gate-pass rate (neither its successes nor its n).
+        "non_computational": sum(1 for r in rows if r.get("non_computational")),
         "tokens_per_gate_pass": round(sum(tokens) / gate_passes)
         if tokens and gate_passes
         else None,

@@ -261,24 +261,36 @@ def _apply_event_from_outcome(outcome: dict[str, Any]) -> Optional[dict[str, Any
         return None
     final_success = outcome.get("final_success")
     status = outcome.get("status")
-    if final_success is True:
+    non_computational = outcome.get("outcome") == "non_computational"
+    if non_computational:
+        # Its own outcome: nothing to apply, and not a failure.
+        stage_status = StageStatus.skipped
+    elif final_success is True:
         stage_status = StageStatus.passed
     elif final_success is False:
         stage_status = StageStatus.failed
     else:
         stage_status = StageStatus.skipped
+    attrs: dict[str, Any] = {
+        "status": status,
+        "applied_files": outcome.get("applied_files"),
+        "standalone_validation_success": outcome.get("standalone_validation_success"),
+    }
+    if non_computational:
+        attrs["outcome"] = "non_computational"
+        attrs["non_computational"] = outcome.get("non_computational")
     return {
         "stage": "apply",
         "status": stage_status,
-        "reason_code": status if stage_status is not StageStatus.passed else None,
+        "reason_code": (
+            "non_computational"
+            if non_computational
+            else status
+            if stage_status is not StageStatus.passed
+            else None
+        ),
         "reason": outcome.get("apply_error"),
-        "attrs": {
-            "status": status,
-            "applied_files": outcome.get("applied_files"),
-            "standalone_validation_success": outcome.get(
-                "standalone_validation_success"
-            ),
-        },
+        "attrs": attrs,
     }
 
 

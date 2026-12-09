@@ -83,6 +83,10 @@ from axiom_encode.harness.measurement_role_evidence import (
     MeasurementSourceEvidence,
     bind_measurement_roles,
 )
+from axiom_encode.harness.non_computational import (
+    NonComputationalProof,
+    non_computational_unit_issues,
+)
 from axiom_encode.harness.partnership_reporting_evidence import (
     certify_partnership_reporting,
 )
@@ -274,6 +278,11 @@ class CompleteSourceUnitAnalysis:
     # Values of the source occurrences numeric recall demanded, in source
     # order (the source view, before represented spans are credited).
     source_numeric_occurrence_values: tuple[float, ...] = ()
+    # The structural proof of an empty claim (a module with no rules and no
+    # deferred outputs) that the unit states nothing to compute. ``None`` for
+    # every other module; an empty claim without a proof is refused instead
+    # (`complete-source-unit:non-computational/unproven`).
+    non_computational: NonComputationalProof | None = None
 
 
 @dataclass(frozen=True)
@@ -8464,6 +8473,17 @@ def analyze_complete_source_unit(
                 resolved_dependency_outputs=resolved_dependency_outputs,
                 source_context=source_context,
             )
+            empty_claim_issues, non_computational = non_computational_unit_issues(
+                payload,
+                source_text,
+                corpus_citation_path=corpus_citation_path,
+            )
+            if empty_claim_issues or non_computational is not None:
+                analysis = replace(
+                    analysis,
+                    issues=(*analysis.issues, *empty_claim_issues),
+                    non_computational=non_computational,
+                )
             if start_date_evidence is None:
                 return analysis
             start_issues = date_silent_start_issues(

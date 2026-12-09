@@ -68,11 +68,20 @@ from axiom_encode.harness.encodebench_facts import (
 )
 from axiom_encode.harness.encodebench_tags import UNKNOWN
 from axiom_encode.harness.eval_board import result_gate_pass
+from axiom_encode.harness.non_computational import (
+    NON_COMPUTATIONAL,
+    NON_COMPUTATIONAL_ERROR,
+    NON_COMPUTATIONAL_KINDS,
+)
 
 LOCAL_ATTEMPT_SCHEMA = "axiom-encode/encodebench-local-attempt/v1"
 LOCAL_ATTEMPT_SCHEMA_RESOURCE = "data/encodebench_local_attempt.schema.json"
 
-EXIT_STATUSES = ("ok", "refused", "error", "timeout", "infra")
+EXIT_STATUSES = ("ok", "refused", "error", "timeout", "infra", NON_COMPUTATIONAL)
+#: ``exit.error`` of a ``non_computational`` exit: the typed reason.
+NON_COMPUTATIONAL_EXIT_ERROR = re.compile(
+    r"non_computational:(?:" + "|".join(NON_COMPUTATIONAL_KINDS) + r")"
+)
 REVIEWER_STATUSES = ("pass", "fail", "error", "not_run", "skipped")
 ORACLE_STATUSES = ("pass", "fail", "not_measured")
 
@@ -361,6 +370,12 @@ def validate_local_attempt(record: Any) -> None:
     code = exit_["code"]
     if status == "ok" and code != 0:
         raise _fail("exit.code", "must be 0 on an 'ok' exit")
+    if status == NON_COMPUTATIONAL and (code is None or code == 0):
+        raise _fail(
+            "exit.code",
+            "must be non-zero on a 'non_computational' exit (the encode is not "
+            "a success)",
+        )
     if status == "refused" and (code is None or code == 0):
         raise _fail(
             "exit.code",
@@ -377,6 +392,15 @@ def validate_local_attempt(record: Any) -> None:
         raise _fail("exit.error", f"must describe a {status!r} exit")
     if status in {"ok", "refused"} and exit_["error"] is not None:
         raise _fail("exit.error", f"must be null on a {status!r} exit")
+    if status == NON_COMPUTATIONAL and (
+        not isinstance(exit_["error"], str)
+        or NON_COMPUTATIONAL_EXIT_ERROR.fullmatch(exit_["error"]) is None
+    ):
+        raise _fail(
+            "exit.error",
+            "must name the typed reason on a 'non_computational' exit "
+            "(non_computational:<kind>)",
+        )
     artifact = _obj(record["artifact"], _ARTIFACT, "artifact")
     _hex(artifact["rulespec_sha256"], _HEX64, "artifact.rulespec_sha256", nullable=True)
     _hex(artifact["tests_sha256"], _HEX64, "artifact.tests_sha256", nullable=True)
@@ -395,12 +419,17 @@ def validate_local_attempt(record: Any) -> None:
             "is present exactly when an artifact digest is recorded "
             "(an artifact is never left unvalidated, a result never unbound)",
         )
-    if status in {"ok", "refused"} and validation is None:
+    if status in {"ok", "refused", NON_COMPUTATIONAL} and validation is None:
         raise _fail("validation", f"is required on a {status!r} exit")
     if validation is not None:
         _validate_validation(validation, context, artifact)
         oracle_required = context["oracle"] == "policyengine"
         oracle_refused = oracle_required and validation["oracle"]["status"] != "pass"
+        if status == NON_COMPUTATIONAL and not _validation_clean(validation):
+            raise _fail(
+                "exit.status",
+                "'non_computational' needs compile, CI and grounding to pass",
+            )
         if status == "ok" and (not _validation_clean(validation) or oracle_refused):
             raise _fail(
                 "exit.status",
@@ -649,6 +678,11 @@ def records_passed(record: Mapping[str, Any]) -> bool:
     return record["exit"]["status"] == "ok"
 
 
+def record_is_non_computational(record: Mapping[str, Any]) -> bool:
+    """Whether an attempt record is the ``non_computational`` outcome."""
+    return record["exit"]["status"] == NON_COMPUTATIONAL
+
+
 # -- fold ----------------------------------------------------------------------
 
 
@@ -688,6 +722,11 @@ def local_record_as_eval_result(record: Mapping[str, Any]) -> dict[str, Any]:
             "policyengine_pass": {"pass": True, "fail": False}.get(oracle["status"]),
             "policyengine_score": oracle["score"],
         }
+        if status == NON_COMPUTATIONAL:
+            metrics["non_computational"] = {
+                "outcome": NON_COMPUTATIONAL,
+                "kind": str(exit_["error"]).partition(":")[2],
+            }
     rulespec = record["artifact"]["rulespec_sha256"]
     return {
         "citation": record["unit"]["citation"],
@@ -700,6 +739,8 @@ def local_record_as_eval_result(record: Mapping[str, Any]) -> dict[str, Any]:
         "error": (
             "Generated RuleSpec was refused by validation"
             if status == "refused"
+            else NON_COMPUTATIONAL_ERROR
+            if status == NON_COMPUTATIONAL
             else exit_["error"]
         ),
         "timed_out": status == "timeout",
@@ -708,6 +749,7 @@ def local_record_as_eval_result(record: Mapping[str, Any]) -> dict[str, Any]:
             "timeout": "timeout",
             "error": "error",
             "infra": "error",
+            NON_COMPUTATIONAL: NON_COMPUTATIONAL,
         }.get(status),
         # The output path stands for the recorded artifact digest.
         "output_file": rulespec,
@@ -750,6 +792,9 @@ def unit_cell(records: Sequence[Mapping[str, Any]], *, budget: int) -> Cell:
     if not measured:
         return Cell("infra")
     last = local_cell(measured[-1])
+    if last.state == NON_COMPUTATIONAL:
+        # Terminal, and its own bucket: never incomplete, pass or failure.
+        return last
     if last.state != "pass" and len(measured) < budget:
         return Cell("incomplete", last.artifact)
     return last
@@ -759,6 +804,10 @@ def local_cell(record: Mapping[str, Any]) -> Cell:
     """The paired-fold cell of one attempt record."""
     if record["exit"]["status"] == "infra":
         return Cell("infra")
+    if record_is_non_computational(record):
+        return Cell(
+            NON_COMPUTATIONAL, record["artifact"]["rulespec_sha256"] is not None
+        )
     result = local_record_as_eval_result(record)
     return Cell(
         "pass" if result_gate_pass(result) else "fail",
@@ -975,6 +1024,8 @@ def fold_local_encoder_track(
             for unit in units:
                 state = side.get(unit, Cell("missing")).state
                 if state in {"missing", "infra", "incomplete"}:
+                    # A non_computational cell is a measured result: listed
+                    # as unpaired by the score, not partial.
                     partial.append(f"rep {rep} {label} unit {unit} ({state})")
     if partial and not allow_partial:
         raise EncoderTrackError(

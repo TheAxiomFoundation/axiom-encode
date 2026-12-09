@@ -43,6 +43,7 @@
     "complete-source-unit:formula-output/branch-without-output": "structure",
     "complete-source-unit:formula-output/control-without-output": "structure",
     "complete-source-unit:formula-output/unit-without-output": "structure",
+    "complete-source-unit:non-computational/unproven": "structure",
     "complete-source-unit:numeric-recall/value-unnamed": "values",
     "complete-source-unit:schedule-n-evidence/missing": "tests",
     "complete-source-unit:source-explicit-conditions/gates-collapsed": "structure",

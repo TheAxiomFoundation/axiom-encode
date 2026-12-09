@@ -204,7 +204,8 @@
             "refused",
             "error",
             "timeout",
-            "infra"
+            "infra",
+            "non_computational"
           ]
         },
         "code": {
@@ -262,6 +263,29 @@
                 "not": {
                   "const": 0
                 }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "non_computational"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "code": {
+                "type": "integer",
+                "not": {
+                  "const": 0
+                }
+              },
+              "error": {
+                "type": "string",
+                "pattern": "^non_computational:(blank_page|reference_list|contents_list|document_header)$"
               }
             }
           }

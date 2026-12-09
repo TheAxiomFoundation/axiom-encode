@@ -88,7 +88,10 @@ MIN_UNITS_FOR_INTERVAL = 5
 SIGNED_EVIDENCE = "signed-eval-suite"
 LOCAL_UNSIGNED_EVIDENCE = "local-unsigned"
 #: Cell states left out of the pairing (listed as unpaired).
-EXCLUDED_STATES = frozenset({"missing", "infra", "incomplete"})
+#: ``non_computational`` (a unit with nothing to compute, proven from its
+#: source) is a measured result but neither a pass nor a failure, so a pair
+#: with one is listed, never scored.
+EXCLUDED_STATES = frozenset({"missing", "infra", "incomplete", "non_computational"})
 
 
 class EncoderTrackError(EvalBoardError):
@@ -484,7 +487,9 @@ def fold_encoder_track(
                 state = (
                     "missing"
                     if cell is None or cell.state == "missing"
-                    else ("pass" if cell.state == "pass" else "fail")
+                    else cell.state
+                    if cell.state in {"pass", "non_computational"}
+                    else "fail"
                 )
                 side[unit_of[case.index]] = Cell(
                     state, arm_input.artifact.get(key, False)
@@ -526,9 +531,10 @@ class Cell:
 
     ``state`` is ``pass``, ``fail`` (timeouts and encode errors included),
     ``missing`` (not run), ``infra`` (no measured attempt: only
-    infrastructure failures) or ``incomplete`` (no pass and fewer measured
-    attempts than the budget). The last three are excluded and listed,
-    never a pass or a failure.
+    infrastructure failures), ``incomplete`` (no pass and fewer measured
+    attempts than the budget) or ``non_computational`` (the unit states
+    nothing to compute). The last four are excluded and listed, never a
+    pass or a failure.
     """
 
     state: str
