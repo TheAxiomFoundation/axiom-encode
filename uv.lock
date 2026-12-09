@@ -59,7 +59,7 @@ wheels = [
 
 [[package]]
 name = "axiom-encode"
-version = "0.2.2428"
+version = "0.2.2429"
 source = { editable = "." }
 dependencies = [
     { name = "axiom-oracles" },
