@@ -23,6 +23,7 @@ import hashlib
 import re
 import unicodedata
 from array import array
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Mapping, Sequence
@@ -1048,6 +1049,7 @@ def _validate_source_proof_atom(
                             evidence_text=evidence_text,
                             citation_path=citation_path,
                             rule_source=rule_source,
+                            scoped=True,
                         )
                         scope_issues = [
                             retype(issue, str(issue) + hint) for issue in scope_issues
@@ -1160,14 +1162,26 @@ def _nearest_exact_excerpt_hint(
     evidence_text: str,
     citation_path: str,
     rule_source: Any = None,
+    scoped: bool = False,
 ) -> str:
-    """A refusal hint naming the exact source span nearest to the excerpt.
+    """A refusal hint: where the excerpt must come from, and a span if safe.
 
     The pipeline does not rewrite a proof excerpt into a span the model did
-    not quote (only a typographic alignment is stored); the model reads the
-    nearest exact span here and chooses. A hint never changes the verdict, so
-    any failure to compute one gives no hint.
+    not quote (only a typographic alignment is stored). The hint names an
+    exact source span only when that span holds exactly the excerpt's numbers
+    (the same multiset of numeric tokens), so it cannot lead the model to a
+    wider proof with other values; otherwise it names only the location. For
+    an out-of-scope excerpt (``scoped``) the search stays inside the rule's
+    declared subsection, and without a declared subsection there is no hint.
+    A hint never changes the verdict, so any failure gives no span.
     """
+    if scoped and not isinstance(rule_source, str):
+        return ""
+    where = f"`{citation_path}`" + (f" inside `{rule_source}`" if scoped else "")
+    location_only = (
+        f" The excerpt must be an exact span of {where} that states this "
+        "rule's value; it is not re-anchored for you."
+    )
     try:
         # Lazy: the span search lives with the repair helpers in the CLI module,
         # which imports this module.
@@ -1177,29 +1191,19 @@ def _nearest_exact_excerpt_hint(
             source_text=source_text,
             excerpt=evidence_text,
             citation_path=citation_path,
-            rule_source=rule_source if isinstance(rule_source, str) else None,
+            rule_source=rule_source if scoped else None,
         )
     except Exception:  # noqa: BLE001 - a hint is advisory text only
-        return ""
-    if not nearest:
-        return ""
-    where = (
-        f"inside `{rule_source}`"
-        if isinstance(rule_source, str)
-        else "in the provision"
-    )
-    if len(nearest) > _NEAREST_EXCERPT_HINT_MAX_CHARACTERS:
-        return (
-            f" The nearest exact span {where} is longer than "
-            f"{_NEAREST_EXCERPT_HINT_MAX_CHARACTERS} characters and begins: "
-            f'"{nearest[:_NEAREST_EXCERPT_HINT_MAX_CHARACTERS]}". Quote exactly '
-            "the words that state this rule's value; the excerpt is not re-anchored "
-            "for you."
-        )
+        return location_only
+    if (
+        not nearest
+        or len(nearest) > _NEAREST_EXCERPT_HINT_MAX_CHARACTERS
+        or excerpt_numeric_tokens(nearest) != excerpt_numeric_tokens(evidence_text)
+    ):
+        return location_only
     return (
-        f' The nearest exact span {where} is: "{nearest}". Quote it, or other '
-        "words exactly as printed, if they state this rule's value; the excerpt "
-        "is not re-anchored for you."
+        f' The exact span of {where} with the same numbers is: "{nearest}".'
+        + location_only
     )
 
 
@@ -1393,9 +1397,10 @@ def align_proof_excerpt(*, source_text: str, excerpt: str) -> str | None:
 # replace the model's excerpt by an exact source span only when the two differ
 # by nothing else (``is_typographic_excerpt_alignment``):
 # - whitespace of any kind, in any amount, or none (line breaks, tabs, a
-#   non-breaking or narrow space): the word sequence must stay the same;
-# - an invisible format character (Unicode category Cf: a soft hyphen, a
-#   zero-width space or joiner, a bidirectional control);
+#   non-breaking or narrow space): the token sequence must stay the same, and
+#   a number with its separators is one token, so no space may enter a number;
+# - an invisible format character of _TYPOGRAPHIC_EXCERPT_INVISIBLES (soft
+#   hyphen, zero-width space or joiners, word joiner, BOM, bidi controls);
 # - a hyphen or dash variant (one of _TYPOGRAPHIC_EXCERPT_DASHES);
 # - a quotation-mark variant (curly, low-9 or straight; single or double);
 # - a Latin presentation ligature (U+FB00-U+FB06) for its letters.
@@ -1413,7 +1418,19 @@ _TYPOGRAPHIC_EXCERPT_LIGATURES = {
     "ﬅ": "st",
     "ﬆ": "st",
 }
-_TYPOGRAPHIC_EXCERPT_WORD_PATTERN = re.compile(r"\w+")
+# A number with its internal separators is one token, so a space inside a
+# number ("1. 5", "$1, 500") changes the token sequence.
+_TYPOGRAPHIC_EXCERPT_WORD_PATTERN = re.compile(r"\d+(?:[.,]\d+)*|\w+")
+_EXCERPT_NUMBER_PATTERN = re.compile(r"\d+(?:[.,]\d+)*")
+# Invisible format characters that carry no content: soft hyphen, zero-width
+# space/non-joiner/joiner, word joiner, byte-order mark and the bidirectional
+# controls. Other Cf characters (invisible times, invisible separator, ...)
+# can carry meaning and are compared as written.
+_TYPOGRAPHIC_EXCERPT_INVISIBLES = frozenset(
+    "\u00ad\u200b\u200c\u200d\u2060\ufeff"
+    "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e"
+    "\u2066\u2067\u2068\u2069"
+)
 
 
 def _typographic_excerpt_text(value: str) -> str:
@@ -1423,7 +1440,7 @@ def _typographic_excerpt_text(value: str) -> str:
     """
     characters: list[str] = []
     for character in value:
-        if unicodedata.category(character) == "Cf":
+        if character in _TYPOGRAPHIC_EXCERPT_INVISIBLES:
             continue
         if character.isspace():
             characters.append(" ")
@@ -1438,12 +1455,18 @@ def _typographic_excerpt_text(value: str) -> str:
     return "".join(characters)
 
 
+def excerpt_numeric_tokens(value: str) -> Counter[str]:
+    """The numbers of an excerpt as written (with separators), as a multiset."""
+    return Counter(_EXCERPT_NUMBER_PATTERN.findall(_typographic_excerpt_text(value)))
+
+
 def is_typographic_excerpt_alignment(excerpt: str, aligned: str) -> bool:
     """Whether ``aligned`` is ``excerpt`` up to typography alone.
 
     True exactly when, after the closed set of mappings above, the two texts
-    are equal once all whitespace is removed and have the same word sequence
-    (so whitespace can neither join nor split a word). Letters, digits, case,
+    are equal once all whitespace is removed and have the same token sequence
+    (words, and numbers with their separators), so whitespace can neither
+    join nor split a word or a number. Letters, digits, case,
     signs and all other punctuation are compared as written, so the numbers,
     in order and with their separators, are the same too.
     """

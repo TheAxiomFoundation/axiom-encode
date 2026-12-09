@@ -13194,7 +13194,10 @@ rules:
     )
     assert not validation.passed
     (issue,) = [i for i in validation.issues if "evidence not found" in str(i)]
-    assert "nearest exact span in the provision is:" in str(issue)
+    # The model's excerpt has no numbers; the hint names the location and the
+    # requirement, and no "Quote it" instruction.
+    assert "must be an exact span of `us/regulation/42/435/552`" in str(issue)
+    assert "Quote it" not in str(issue)
 
 
 def test_proof_excerpt_from_wrong_declared_subsection_is_refused_with_scoped_hint(

@@ -6,7 +6,8 @@ model's excerpt by an exact source span only when the two differ by the closed
 set of typographic variants of `is_typographic_excerpt_alignment`. A wider,
 narrower, re-cased or other span stays unwritten: the excerpt stays as the
 model wrote it, `proof:source-evidence/not-found` refuses it, and the message
-names the nearest exact span for the model to choose.
+names an exact span only when that span holds exactly the excerpt's numbers;
+otherwise it names only the location and the requirement.
 """
 
 import string
@@ -22,6 +23,8 @@ from axiom_encode.cli import (
 )
 from axiom_encode.harness.proof_validator import (
     CHECK_PROOF_EVIDENCE_NOT_FOUND,
+    _nearest_exact_excerpt_hint,
+    excerpt_numeric_tokens,
     find_rulespec_proof_issues,
     is_typographic_excerpt_alignment,
 )
@@ -83,6 +86,14 @@ NOT_TYPOGRAPHIC_PAIRS = [
     ("80 hours", "800 hours"),
     # a dash added or dropped is not a variant
     ("self employment", "self-employment"),
+    # a space inside a number is not typography
+    ("1.5 percent", "1. 5 percent"),
+    ("$1,500", "$1, 500"),
+    ("3.25%", "3. 25%"),
+    ("0.5", "0 . 5"),
+    # meaningful invisible characters are compared as written
+    ("12", "1\u20622"),
+    ("12", "1\u20632"),
 ]
 
 
@@ -108,6 +119,26 @@ _WORDS = st.lists(
     max_size=8,
 )
 _SPACES = st.sampled_from([" ", "  ", "\n", " ", " ", "\t", " ­"])
+
+
+@settings(max_examples=300, deadline=None)
+@given(
+    whole=st.integers(min_value=0, max_value=99999),
+    fraction=st.integers(min_value=0, max_value=999),
+    separator=st.sampled_from([".", ","]),
+    space=st.sampled_from([" ", "\u00a0", "\n", " \u200b"]),
+    before=st.booleans(),
+)
+def test_property_a_space_inside_a_number_is_never_an_alignment(
+    whole, fraction, separator, space, before
+):
+    number = f"{whole}{separator}{fraction}"
+    split = (
+        f"{whole}{space}{separator}{fraction}"
+        if before
+        else f"{whole}{separator}{space}{fraction}"
+    )
+    assert not is_typographic_excerpt_alignment(f"${number} a year", f"${split} a year")
 
 
 def _typographic_variant(text: str, draw) -> str:
@@ -252,28 +283,70 @@ def test_a_recased_first_letter_is_not_stored(tmp_path):
 # --- the refusal and its hint ------------------------------------------------
 
 
-def test_refusal_names_the_nearest_exact_span():
-    source = "Food - $9 a day or $3 per meal per person."
-    content = _module("$9 a day", source=source)
+def _not_found(content, source):
     issues = find_rulespec_proof_issues(
         content, source_texts={"us-xx/manual/food": source}
     )
     (issue,) = [i for i in issues if "Proof source evidence not found" in str(i)]
+    return issue
+
+
+def test_a_wider_span_with_other_numbers_is_not_named():
+    """The span would add $3 to the $9 excerpt: only the location is named."""
+    source = "Food - $9 a day or $3 per meal per person."
+    issue = _not_found(_module("$9 a day", source=source), source)
     assert issue.check == CHECK_PROOF_EVIDENCE_NOT_FOUND.id
-    assert f'"{source}"' in str(issue)
-    assert "not re-anchored" in str(issue)
+    assert source not in str(issue)
+    assert "Quote it" not in str(issue)
+    assert (
+        "The excerpt must be an exact span of `us-xx/manual/food` that states "
+        "this rule's value; it is not re-anchored for you."
+    ) in str(issue)
     # The message still starts as the repair's target pattern expects.
     assert str(issue).startswith(ISSUE[:-1])
 
 
-def test_refusal_without_a_near_span_has_no_hint():
-    source = "Food - $9 a day or $3 per meal per person."
-    content = _module("vehicle mileage is reimbursed", source=source)
-    issues = find_rulespec_proof_issues(
-        content, source_texts={"us-xx/manual/food": source}
+def test_a_span_with_the_same_numbers_is_named():
+    source = "The daily food rate is $9 for each day of travel."
+    issue = _not_found(
+        _module("daily food rate of $9 for each day", source=source), source
     )
-    (issue,) = [i for i in issues if "Proof source evidence not found" in str(i)]
-    assert "nearest exact span" not in str(issue)
+    assert '"The daily food rate is $9 for each day of travel."' in str(issue)
+    assert "with the same numbers" in str(issue)
+    assert "Quote it" not in str(issue)
+
+
+def test_refusal_without_a_near_span_names_only_the_location():
+    source = "Food - $9 a day or $3 per meal per person."
+    issue = _not_found(_module("vehicle mileage is reimbursed", source=source), source)
+    assert "same numbers" not in str(issue)
+    assert "must be an exact span of `us-xx/manual/food`" in str(issue)
+
+
+@pytest.mark.parametrize(
+    ("excerpt", "span", "same"),
+    [
+        ("$150", "$150 or $160", False),
+        ("$150 and $150", "$150", False),
+        ("1.5 percent", "1. 5 percent", False),
+        ("$1,500 a year", "the sum of $1,500 a year", True),
+    ],
+)
+def test_numeric_token_multisets(excerpt, span, same):
+    assert (excerpt_numeric_tokens(excerpt) == excerpt_numeric_tokens(span)) is same
+
+
+def test_out_of_scope_hint_needs_a_declared_scope():
+    assert (
+        _nearest_exact_excerpt_hint(
+            source_text="(a) $9 a day.",
+            evidence_text="$9 a day",
+            citation_path="us-xx/manual/food",
+            rule_source=None,
+            scoped=True,
+        )
+        == ""
+    )
 
 
 def test_nearest_span_is_never_the_excerpt_itself():
