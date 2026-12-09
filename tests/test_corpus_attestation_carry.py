@@ -2330,3 +2330,145 @@ def test_refinement_b_unreadable_replaced_file_is_refused(gained):
     verdict = _carry(attestation, new, old, view_a=view, view_b=view)
     assert verdict.status is CarryStatus.CONTEXT_CHANGED
     assert any("cannot be read" in reason for reason in verdict.reasons)
+
+
+# --- Refinement (b): every reference kind takes part in the lineage rule ------
+
+
+def _lineage_case(root: Path, old, *, sibling_left: bool):
+    """B changes (or drops) the SIBLING file of the unit's pair."""
+
+    if sibling_left:
+        return _signed(root, "carry-lineage-left", [UNIT, OTHER_PAIR])
+    _write_scope(root, SIBLING, "us/statute/7/2015", "changed sibling words")
+    return _signed(root, "carry-lineage-changed", [UNIT, SIBLING, OTHER_PAIR])
+
+
+def _lineage_verdict(
+    root,
+    old,
+    new,
+    attestation,
+    *,
+    rows_a=(),
+    rows_b=(),
+    cited=(),
+    dependencies=(),
+    amendment=(),
+):
+    unit_file = ((attestation["provision_file"], attestation["provision_file_sha256"]),)
+    same = _cited(unit_file)
+    references = {
+        *cited,
+        *dependencies,
+        *amendment,
+    }
+    unit = _evidence(attestation, has_amendment_context=bool(amendment))
+    if amendment:
+        unit = dataclasses.replace(
+            unit, amendment_context="ctx", amendment_citations=tuple(amendment)
+        )
+
+    def view(rows):
+        return dataclasses.replace(
+            _view(unit, {path: same for path in references}),
+            row_citations=lambda _path: frozenset(rows),
+        )
+
+    return _carry(
+        attestation,
+        new,
+        old,
+        cited_paths=list(cited),
+        dependency_paths=list(dependencies),
+        view_a=view(rows_a),
+        view_b=view(rows_b),
+    )
+
+
+def _assert_lineage_refusal(verdict, control):
+    assert control.status is CarryStatus.CARRIED, control
+    assert verdict.status is CarryStatus.CONTEXT_CHANGED, verdict
+    assert any("near a reference" in reason for reason in verdict.reasons)
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["requested", "resolved", "component", "cited", "dependency", "amendment", "short"],
+)
+def test_refinement_b_each_reference_kind_is_in_the_lineage(base, kind):
+    root, old = base
+    attestation = _attestation(root, old, component_scope=UNIT)
+    # Distinct paths, so that only the reference of this kind is an ancestor
+    # of the replaced row.
+    attestation["resolved_corpus_citation_path"] = "us/statute/8/1"
+    attestation["row"]["citation_path"] = "us/statute/8/1"
+    attestation["component_rows"][0]["citation_path"] = "us/statute/8/2"
+    args = {
+        "cited": ("us/statute/9/9",),
+        "dependencies": ("us/statute/10/1",),
+        "amendment": ("us/statute/pl-1/sec-2",),
+    }
+    rows = {
+        "requested": UNIT_CITATION + "/9",
+        "resolved": "us/statute/8/1/a",
+        "component": "us/statute/8/2/a",
+        "cited": "us/statute/9/9/a",
+        "dependency": "us/statute/10/1/a",
+        "amendment": "us/statute/pl-1/sec-2/a",
+        "short": "us/statute/11/1",
+    }
+    if kind == "short":
+        args["cited"] = ("us/statute/9/9", "us/statute/11")
+    new = _lineage_case(root, old, sibling_left=False)
+    verdict = _lineage_verdict(
+        root, old, new, attestation, rows_a=[rows[kind]], rows_b=[rows[kind]], **args
+    )
+    control = _lineage_verdict(
+        root, old, new, attestation, rows_a=["us/statute/12/1"], rows_b=[], **args
+    )
+    _assert_lineage_refusal(verdict, control)
+
+
+def test_refinement_b_lineage_row_only_in_a_version_is_refused(base):
+    root, old = base
+    attestation = _attestation(root, old)
+    new = _lineage_case(root, old, sibling_left=True)
+    verdict = _lineage_verdict(
+        root, old, new, attestation, rows_a=[UNIT_CITATION + "/9"], rows_b=[]
+    )
+    control = _lineage_verdict(
+        root, old, new, attestation, rows_a=["us/statute/12/1"], rows_b=[]
+    )
+    _assert_lineage_refusal(verdict, control)
+
+
+def test_refinement_b_lineage_row_only_in_b_version_is_refused(base):
+    root, old = base
+    attestation = _attestation(root, old)
+    new = _lineage_case(root, old, sibling_left=False)
+    verdict = _lineage_verdict(
+        root, old, new, attestation, rows_a=[], rows_b=[UNIT_CITATION + "/9"]
+    )
+    control = _lineage_verdict(
+        root, old, new, attestation, rows_a=[], rows_b=["us/statute/12/1"]
+    )
+    _assert_lineage_refusal(verdict, control)
+
+
+def test_refinement_b_slice_unit_with_a_new_sibling_row_is_refused(base):
+    # The unit is a slice of its parent row: the resolved path is the parent.
+    # A new sibling of the requested path is a descendant of the parent, so it
+    # is in the lineage of the resolved reference.
+    root, old = base
+    attestation = _attestation(root, old)
+    attestation["resolved_corpus_citation_path"] = "us/statute/7/2014"
+    attestation["row"]["citation_path"] = "us/statute/7/2014"
+    new = _lineage_case(root, old, sibling_left=False)
+    verdict = _lineage_verdict(
+        root, old, new, attestation, rows_a=[], rows_b=["us/statute/7/2014/f"]
+    )
+    control = _lineage_verdict(
+        root, old, new, attestation, rows_a=[], rows_b=["us/statute/7/2099"]
+    )
+    _assert_lineage_refusal(verdict, control)

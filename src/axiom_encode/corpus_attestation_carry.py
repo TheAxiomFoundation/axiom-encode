@@ -6,9 +6,16 @@ pin move therefore turns every signed manifest into a finding, even when the
 new release serves the same source bytes. This module answers, per manifest,
 whether a weaker statement still holds after the move:
 
-    every corpus row that the encoder could read for the unit, and every
-    corpus row that validation reads for the module, is byte-identical in the
-    new release B and resolves there as it did in the attested release A.
+    everything the corpus resolver supplied for the unit (the unit object,
+    including amendment discovery), every reference that validation resolves
+    for the module (route, text and files), the probe paths and the
+    execution adapters' fixed rows are byte-identical in the new release B
+    and resolve there as they did in the attested release A.
+
+It does NOT prove what a generation agent read outside the resolver: the
+Codex sandbox (``workspace-write``) and Claude's Read tool can open corpus
+files that no resolver call recorded. No rule of this module, including the
+earlier same-title margin, covers such reads.
 
 It does NOT verify manifest signatures (the guard does). It checks the
 release objects' signatures, and from them:
@@ -721,14 +728,14 @@ def _replaced_file_reasons(
     """Why a replaced closed-pair file could affect what the unit reads.
 
     Resolution identity of every reference is checked separately, and so are
-    the unit object and the generation input the encoder reads. On top of
-    that, no row of a replaced file (its A version and its B version) may be
-    in the lineage of a reference: the reference itself (it could shadow it),
-    an ancestor (it could re-split or contain it) or a descendant (it could
-    compose into it). A row elsewhere under the same title (for example
-    another section of the same U.S. Code title) is not read for the
-    reference by the resolver, the encoder input or validation, all of which
-    are compared above, so it does not refuse.
+    the unit object and the generation input that the resolver supplied. On
+    top of that, no row of a replaced file (its A version and its B version)
+    may be in the lineage of a reference: the reference itself (it could
+    shadow it), an ancestor (it could re-split or contain it) or a descendant
+    (it could compose into it). A row elsewhere under the same title (for
+    example another section of the same U.S. Code title) is in no resolver
+    result for a reference, so it does not refuse. Reads that an agent makes
+    outside the resolver are not covered (see the module docstring).
     """
 
     refs = {ref for ref in references if isinstance(ref, str) and ref}
