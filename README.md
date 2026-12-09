@@ -664,23 +664,36 @@ test that proof validation uses:
 
 - `found`: the validator would accept the excerpt today.
 - `not_found`: it would not. The report adds `nearest_text` (the closest
-  stretch of current text, at most 40 words) and two labels:
-  `number_changed` (the nearest text keeps the excerpt's words in order but a
-  number differs, for example 185% and 200%) and `loose_match` (the excerpt is
-  present once case, quotation marks, dashes, soft hyphens, line structure and
-  `...` gaps are ignored, so the finding is about quoting, not text that is
-  gone).
+  stretch of current text, at most 40 words, searched around the excerpt's
+  rarest words) and these labels:
+  - `number_changed`: the excerpt's words align with the source and every
+    alignment prints a different amount where the excerpt prints one
+    (`number_changes` lists the pairs). Amounts are typed: money (`$132`),
+    percent (`185%` equals `185 percent`) and other quantities. Dates,
+    years, times, citations, section references (`3211(a)`, `273.10`), list
+    markers (`(1)`) and numbers after words such as "section" or "heading"
+    are never compared. Numbers between source words (PDF line numbers,
+    footnote marks) do not break the alignment, and up to three leading
+    label words of the excerpt may be dropped.
+  - `number_changed_low_confidence`: the same, but only across the
+    excerpt's `...` gaps.
+  - `loose_match`: the excerpt is present once case, quotation marks,
+    dashes, soft hyphens, line structure and `...` gaps are ignored, so the
+    finding is about quoting, not text that is gone.
 - `unresolved`: the citation path no longer resolves in the release.
 
-For `found` excerpts the report lists, under `found_annotations`, the same
-words printed elsewhere in the unit with a different number
-(`other_number_text`) and the number that directly follows an excerpt that
-stops before one (`following_number`).
+For `found` excerpts the report lists, under `found_annotations`, amounts
+printed elsewhere in the same record with the excerpt's words
+(`other_amounts`) and the amount that directly follows an excerpt that ends
+on a word (`following_number`).
 
 Not detected: a unit that keeps the old sentence and states the new limit in
-other words ("Effective March 1, 2026, the limit is 200 percent"), and an
-excerpt that ends before a number that changed (the report shows that number
-as `following_number` but does not compare it with the rule's value).
+other words ("Effective March 1, 2026, the limit is 200 percent"); an excerpt
+that ends before a number that changed (the report shows that number as
+`following_number` but does not compare it with the rule's value); a change in
+a date, year or citation; and an excerpt whose words also appear elsewhere in
+the unit with its old amount. Table rows can align across columns, so
+`number_changed` in a table needs a look at the source.
 
 A candidate file the scan refuses is listed under `scan_refusals` and the scan
 continues. The command exits `0` when the report was produced, `1` with

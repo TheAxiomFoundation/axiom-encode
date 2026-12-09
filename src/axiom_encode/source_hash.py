@@ -1552,8 +1552,10 @@ def run_check_source_staleness(argv: Sequence[str] | None = None) -> int:
             "another money/percent/quantity; dates, citations and list markers "
             "are not compared), number_changed_low_confidence (only across a "
             "'...' gap) or loose_match (quoting only). Not detected: a unit that keeps the old sentence "
-            "and adds the new limit in other words, and an excerpt that stops "
-            "before the number that changed (see found_annotations). Exits 0 "
+            "and adds the new limit in other words, an excerpt that stops "
+            "before the number that changed (see found_annotations), a changed "
+            "date or citation, and an excerpt whose words also appear with the "
+            "old amount elsewhere in the unit. Exits 0 "
             "with findings unless --strict."
         ),
     )
