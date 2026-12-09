@@ -77581,6 +77581,14 @@ def _initial_encode_outcome(result, *, apply_requested: bool) -> dict:
         # entry for a repair in an earlier attempt or an earlier command.
         outcome["auto_repaired_unquoted_source_scalars"] = list(quoted_source_scalars)
         outcome["generated_output_repaired_by_encoder"] = True
+    pipeline_repairs = getattr(result, "pipeline_repairs", None)
+    if isinstance(pipeline_repairs, list):
+        # Every deterministic step that changed the model's module or test
+        # bytes in this attempt (name, phase, file, before/after sha256,
+        # count). Recorded only; nothing reads it to decide an outcome.
+        outcome["pipeline_repair_count"] = len(pipeline_repairs)
+        if pipeline_repairs:
+            outcome["pipeline_repairs"] = [dict(item) for item in pipeline_repairs]
     metrics = getattr(result, "metrics", None)
     if metrics is not None and not standalone_success:
         try:

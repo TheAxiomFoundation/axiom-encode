@@ -213,6 +213,45 @@ def _mark_recorded(row: dict[str, Any], failed_stages: set[str]) -> None:
             row[f"stage_{name}"] = "fail"
 
 
+def pipeline_repair_columns(record: Mapping[str, Any]) -> dict[str, Any]:
+    """The pipeline repair columns of one attempt.
+
+    ``pipeline_repair_count`` is the number of deterministic pipeline steps
+    (staging and eval repairs) that changed the model's module or test bytes
+    in the attempt, and ``pipeline_repairs`` their sorted distinct names. A
+    gate pass with a count above 0 needed a pipeline repair. An input that
+    did not record repairs gives ``None`` and ``[]``: not measured, not zero.
+    An eval result carries the list (``pipeline_repairs``); a queue record may
+    carry the list or only ``pipeline_repair_count``.
+    """
+    repairs = record.get("pipeline_repairs")
+    count = record.get("pipeline_repair_count")
+    if repairs is not None:
+        if not isinstance(repairs, list) or not all(
+            isinstance(item, Mapping) and isinstance(item.get("repair"), str)
+            for item in repairs
+        ):
+            raise ValueError(
+                f"Attempt {record.get('citation')!r} has malformed pipeline_repairs"
+            )
+        if count is not None and count != len(repairs):
+            raise ValueError(
+                f"Attempt {record.get('citation')!r} has a pipeline_repair_count "
+                "that does not match its pipeline_repairs"
+            )
+        return {
+            "pipeline_repair_count": len(repairs),
+            "pipeline_repairs": sorted({str(item["repair"]) for item in repairs}),
+        }
+    if count is None:
+        return {"pipeline_repair_count": None, "pipeline_repairs": []}
+    if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+        raise ValueError(
+            f"Attempt {record.get('citation')!r} has a malformed pipeline_repair_count"
+        )
+    return {"pipeline_repair_count": count, "pipeline_repairs": []}
+
+
 def queue_fact(record: Mapping[str, Any], tags: UnitTags) -> dict[str, Any]:
     """One fact row from one queue attempt record."""
     if record.get("schema") != QUEUE_ATTEMPT_SCHEMA:
@@ -256,6 +295,7 @@ def queue_fact(record: Mapping[str, Any], tags: UnitTags) -> dict[str, Any]:
         "output_tokens": record.get("output_tokens"),
         "cache_read_tokens": record.get("cache_read_tokens"),
         "wall_s": record.get("wall_s"),
+        **pipeline_repair_columns(record),
     }
     counts = record.get("validation_failure_counts")
     if counts is None:
@@ -442,6 +482,7 @@ def eval_result_fact(
             if isinstance(result.get("duration_ms"), int)
             else None
         ),
+        **pipeline_repair_columns(result),
     }
     # The eval output does not separate infrastructure failures from an
     # encoder that produced no artifact, so a timeout or an encode error

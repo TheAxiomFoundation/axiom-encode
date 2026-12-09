@@ -1509,9 +1509,16 @@ class EvalResult:
     # `claude-api` run keeps no pre-repair text.
     auto_repaired_unquoted_source_scalars: list[str] = field(default_factory=list)
     generated_output_repaired_by_encoder: bool = False
+    # Every deterministic pipeline step that changed the model's module or
+    # test bytes in this invocation (`_PIPELINE_REPAIRS`), in order. A list
+    # (possibly empty) for a recorded invocation; `None` for a result built
+    # before the record existed, which keeps the bytes that were bound then.
+    pipeline_repairs: list[dict[str, object]] | None = None
 
     def to_dict(self) -> dict:
         data = asdict(self)
+        if self.pipeline_repairs is None:
+            data.pop("pipeline_repairs", None)
         if self.amendment_request is None:
             data.pop("amendment_request", None)
         if not self.auto_repaired_unquoted_source_scalars:
@@ -6703,6 +6710,11 @@ def _eval_result_from_payload(
         generated_output_repaired_by_encoder=(
             _ENCODER_QUOTE_REPAIR_FLAG_FIELD in quote_repair_record
         ),
+        pipeline_repairs=(
+            [dict(record) for record in payload["pipeline_repairs"]]
+            if isinstance(payload.get("pipeline_repairs"), list)
+            else None
+        ),
         source_attestation=(
             dict(payload["source_attestation"])
             if isinstance(payload.get("source_attestation"), dict)
@@ -11057,6 +11069,107 @@ def generalist_review_source(
     )
 
 
+#: The record of every deterministic pipeline step that changed the model's
+#: module or test bytes in one eval invocation, in order: staging
+#: (`_materialize_eval_artifact`) and the eval repair phase
+#: (`_apply_generated_eval_repairs`). Each entry names the step, the phase,
+#: the file name, the sha256 of the text before and after the step, and the
+#: number of items the step changed (1 when it reports no items). Recorded
+#: only: no step and no gate reads it. Trimming leading or trailing whitespace
+#: and binding `module.source_verification` are not repairs and are not
+#: recorded. `None` outside a recording invocation.
+_PIPELINE_REPAIRS: ContextVar[list[dict[str, object]] | None] = ContextVar(
+    "axiom_encode_pipeline_repairs", default=None
+)
+
+
+def _pipeline_repair_sha256(value: str | bytes | None) -> str | None:
+    if value is None:
+        return None
+    raw = value.encode("utf-8") if isinstance(value, str) else value
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _record_pipeline_repair(
+    repair: str,
+    *,
+    phase: str,
+    target: Path | str,
+    before: str | bytes | None,
+    after: str | bytes | None,
+    count: int = 0,
+) -> None:
+    """Append one record when a recording invocation's step changed bytes."""
+
+    records = _PIPELINE_REPAIRS.get()
+    if records is None or before == after:
+        return
+    records.append(
+        {
+            "phase": phase,
+            "repair": repair,
+            "file": Path(target).name,
+            "before_sha256": _pipeline_repair_sha256(before),
+            "after_sha256": _pipeline_repair_sha256(after),
+            "count": count if count > 0 else 1,
+        }
+    )
+
+
+class _PipelineFileChanges:
+    """Record which deterministic eval repair changed the module or test file."""
+
+    def __init__(self, phase: str, *paths: Path) -> None:
+        self.phase = phase
+        self.paths = paths
+        self.active = _PIPELINE_REPAIRS.get() is not None
+        self.state = self._read() if self.active else {}
+
+    def _read(self) -> dict[Path, bytes | None]:
+        state: dict[Path, bytes | None] = {}
+        for path in self.paths:
+            try:
+                state[path] = path.read_bytes()
+            except OSError:
+                state[path] = None
+        return state
+
+    def step(self, repair: str, count: int) -> None:
+        if not self.active:
+            return
+        current = self._read()
+        for path in self.paths:
+            _record_pipeline_repair(
+                repair,
+                phase=self.phase,
+                target=path,
+                before=self.state.get(path),
+                after=current.get(path),
+                count=count,
+            )
+        self.state = current
+
+
+def _records_pipeline_repairs(function):
+    """Collect the pipeline repair record of one eval invocation into its result."""
+
+    @functools.wraps(function)
+    def wrapper(*args, **kwargs):
+        if _PIPELINE_REPAIRS.get() is not None:
+            return function(*args, **kwargs)
+        records: list[dict[str, object]] = []
+        token = _PIPELINE_REPAIRS.set(records)
+        try:
+            result = function(*args, **kwargs)
+        finally:
+            _PIPELINE_REPAIRS.reset(token)
+        if isinstance(result, EvalResult):
+            result.pipeline_repairs = list(records)
+        return result
+
+    return wrapper
+
+
 _GENERATED_EVAL_REPAIR_LIMIT = 50
 
 
@@ -11202,6 +11315,14 @@ def _rebind_retained_candidate_proof_import_hashes(
     ):
         return []
     rulespec_file.write_text(repaired)
+    _record_pipeline_repair(
+        "proof_import_hash",
+        phase="retained",
+        target=rulespec_file,
+        before=original,
+        after=repaired,
+        count=repair_count,
+    )
     return [f"hash[{index}]" for index in range(repair_count)]
 
 
@@ -11282,6 +11403,9 @@ def _apply_generated_eval_repairs(
 ) -> list[str]:
     """Apply deterministic generated-artifact repairs before final eval scoring."""
     cli_helpers = None
+    changes = _PipelineFileChanges(
+        "eval", rulespec_file, _rulespec_test_path(rulespec_file)
+    )
     unquoted_colon_issue = (
         f"{rulespec_file.name} YAML parse failed: mapping values are not allowed here"
     )
@@ -11293,6 +11417,7 @@ def _apply_generated_eval_repairs(
             rules_file=rulespec_file
         )
         print("  auto_quoted_source_scalars:" + (",".join(quoted_scalars) or "none"))
+        changes.step("source_scalar_quote", len(quoted_scalars))
         if quoted_scalars:
             # Score the now-parseable artifact before a repair that reads it.
             return [f"source_scalar_quote:{item}" for item in quoted_scalars]
@@ -11300,8 +11425,10 @@ def _apply_generated_eval_repairs(
     repairs: list[str] = []
     proof_repairs = _remove_unreferenced_proof_import_atoms(rulespec_file, issues)
     repairs.extend(f"proof_import:{name}" for name in proof_repairs)
+    changes.step("proof_import", len(proof_repairs))
     unused_import_repairs = _prune_unused_imports_from_file(rulespec_file, issues)
     repairs.extend(f"unused_import:{name}" for name in unused_import_repairs)
+    changes.step("unused_import", len(unused_import_repairs))
 
     if any("Proof source evidence not found:" in str(issue) for issue in issues):
         # Import lazily to avoid the startup cycle: cli imports this module.
@@ -11317,6 +11444,7 @@ def _apply_generated_eval_repairs(
         repairs.extend(
             f"proof_excerpt:{reference}" for reference in reanchored_excerpts
         )
+        changes.step("proof_excerpt", len(reanchored_excerpts))
         if attempted_refs:
             repair_log = ",".join(reanchored_excerpts)
             if not repair_log:
@@ -11376,7 +11504,7 @@ def _apply_generated_eval_repairs(
         if parsed is not None:
             scalar_relation_issues.append(parsed)
     if scalar_relation_issues:
-        repairs.extend(
+        relation_row_repairs = [
             f"relation_row:{name}"
             for name in cli_helpers._repair_scalar_relation_rows(
                 rules_file=rulespec_file,
@@ -11387,10 +11515,12 @@ def _apply_generated_eval_repairs(
                     relative_output, policy_repo_path=policy_repo_root
                 ),
             )
-        )
+        ]
+        repairs.extend(relation_row_repairs)
+        changes.step("relation_row", len(relation_row_repairs))
 
     if any("mixes derived output entities" in str(issue) for issue in companion_issues):
-        repairs.extend(
+        mixed_entity_repairs = [
             f"mixed_entity:{name}"
             for name in cli_helpers._repair_mixed_derived_entity_output_tests(
                 rules_file=rulespec_file,
@@ -11398,8 +11528,10 @@ def _apply_generated_eval_repairs(
                 repo_path=policy_repo_root,
                 relative_output=relative_output,
             )
-        )
-    repairs.extend(
+        ]
+        repairs.extend(mixed_entity_repairs)
+        changes.step("mixed_entity", len(mixed_entity_repairs))
+    derived_output_repairs = [
         f"derived_output:{name}"
         for name in cli_helpers._append_generated_derived_output_tests_in_overlay(
             rules_file=rulespec_file,
@@ -11410,8 +11542,10 @@ def _apply_generated_eval_repairs(
             relative_output=relative_output,
             issues=companion_issues,
         )
-    )
-    repairs.extend(
+    ]
+    repairs.extend(derived_output_repairs)
+    changes.step("derived_output", len(derived_output_repairs))
+    judgment_positive_repairs = [
         f"judgment_positive:{name}"
         for name in cli_helpers._append_generated_judgment_positive_tests_in_overlay(
             rules_file=rulespec_file,
@@ -11422,8 +11556,10 @@ def _apply_generated_eval_repairs(
             issues=companion_issues,
             rulespec_dependency_roots=rulespec_dependency_roots,
         )
-    )
-    repairs.extend(
+    ]
+    repairs.extend(judgment_positive_repairs)
+    changes.step("judgment_positive", len(judgment_positive_repairs))
+    zero_branch_repairs = [
         f"zero_branch:{name}"
         for name in cli_helpers._append_generated_zero_branch_tests_if_missing(
             rules_file=rulespec_file,
@@ -11432,7 +11568,9 @@ def _apply_generated_eval_repairs(
             relative_output=relative_output,
             issues=companion_issues,
         )
-    )
+    ]
+    repairs.extend(zero_branch_repairs)
+    changes.step("zero_branch", len(zero_branch_repairs))
     return repairs
 
 
@@ -12242,6 +12380,7 @@ def _eval_review_contract_manifest_payload(
     return payload
 
 
+@_records_pipeline_repairs
 def _run_single_eval(
     citation: str,
     runner: EvalRunnerSpec,
@@ -12895,6 +13034,7 @@ def _eval_result_outcome(
     }
 
 
+@_records_pipeline_repairs
 def _run_single_source_eval(
     source_identifier: str,
     source_text: str,
@@ -20935,34 +21075,53 @@ def _normalize_main_eval_content(
     """Normalize generated main artifacts according to their format."""
     if target_path.suffix != RULESPEC_FILE_SUFFIX:
         raise ValueError("RuleSpec artifacts must use canonical .yaml paths")
-    content = _clean_generated_file_content(content)
+    content = _clean_generated_file_content(content, record_target=target_path)
     try:
         if find_interpretation_yaml_issues(content):
             return content
     except (yaml.YAMLError, RecursionError):
         pass
     normalized = _normalize_rulespec_content(content)
-    normalized, _lifted_inputs = _repair_misplaced_module_inputs(normalized)
-    normalized, _repaired_rules = repair_source_table_band_scalar_parameters(
-        normalized,
-        source_text=source_text,
+    steps = (
+        ("module_inputs_lift", _repair_misplaced_module_inputs),
+        (
+            "table_band_scalar_parameters",
+            lambda text: repair_source_table_band_scalar_parameters(
+                text, source_text=source_text
+            ),
+        ),
+        (
+            "table_open_ended_bound_sentinels",
+            lambda text: repair_source_table_open_ended_bound_sentinels(
+                text, source_text=source_text
+            ),
+        ),
+        (
+            "table_interval_row_alignment",
+            lambda text: repair_source_table_interval_row_alignment(
+                text, source_text=source_text
+            ),
+        ),
+        (
+            "copied_cross_reference_summary",
+            lambda text: repair_copied_cross_reference_summary(
+                text, rules_file=target_path
+            ),
+        ),
+        ("formula_let_bindings", repair_formula_let_bindings),
+        ("chained_conditionals", repair_unsupported_chained_conditionals),
     )
-    normalized, _bound_repairs = repair_source_table_open_ended_bound_sentinels(
-        normalized,
-        source_text=source_text,
-    )
-    normalized, _interval_repairs = repair_source_table_interval_row_alignment(
-        normalized,
-        source_text=source_text,
-    )
-    normalized, _summary_repairs = repair_copied_cross_reference_summary(
-        normalized,
-        rules_file=target_path,
-    )
-    normalized, _let_binding_repairs = repair_formula_let_bindings(normalized)
-    normalized, _conditional_repairs = repair_unsupported_chained_conditionals(
-        normalized
-    )
+    for repair, step in steps:
+        before = normalized
+        normalized, changed_items = step(normalized)
+        _record_pipeline_repair(
+            repair,
+            phase="staging",
+            target=target_path,
+            before=before,
+            after=normalized,
+            count=len(changed_items),
+        )
     return normalized
 
 
@@ -21057,7 +21216,9 @@ def _rulespec_output_key_name(key: object) -> str | None:
     return key.strip() or None
 
 
-def _extract_generated_file_bundle(llm_response: str) -> dict[str, str]:
+def _extract_generated_file_bundle(
+    llm_response: str, *, record: bool = False
+) -> dict[str, str]:
     """Extract a small multi-file bundle emitted by eval backends."""
     if not llm_response or "=== FILE:" not in llm_response:
         return {}
@@ -21077,12 +21238,21 @@ def _extract_generated_file_bundle(llm_response: str) -> dict[str, str]:
         )
         content = llm_response[start:end].strip()
         if content:
-            files[match.group("name").strip()] = _clean_generated_file_content(content)
+            name = match.group("name").strip()
+            files[name] = _clean_generated_file_content(
+                content, record_target=name if record else None
+            )
     return files
 
 
-def _clean_generated_file_content(content: str) -> str:
-    """Strip common wrapper noise from bundled file content."""
+def _clean_generated_file_content(
+    content: str, *, record_target: str | Path | None = None
+) -> str:
+    """Strip common wrapper noise from bundled file content.
+
+    With ``record_target`` each cleaning step that changed the text is
+    recorded (`_PIPELINE_REPAIRS`). Trimming outer whitespace is not.
+    """
     stripped = content.strip()
     fenced = re.match(
         r"^```[a-zA-Z0-9_-]*\s*\n(.*?)\n```(?:\s|$)",
@@ -21090,14 +21260,46 @@ def _clean_generated_file_content(content: str) -> str:
         re.DOTALL,
     )
     if fenced:
-        stripped = fenced.group(1).strip()
+        unfenced = fenced.group(1).strip()
+        if record_target is not None:
+            _record_pipeline_repair(
+                "code_fence_strip",
+                phase="staging",
+                target=record_target,
+                before=stripped,
+                after=unfenced,
+            )
+        stripped = unfenced
+    before = stripped
+    currency_suffixes = 0
+
+    def drop_currency_suffix(match: re.Match[str]) -> str:
+        nonlocal currency_suffixes
+        currency_suffixes += 1
+        return match.group(1)
+
     stripped = re.sub(
         r"(?<![\d.])(-?\d+(?:,\d{3})*(?:\.\d+)?)\s+(GBP|USD|EUR)\b",
-        lambda match: match.group(1),
+        drop_currency_suffix,
         stripped,
     )
-    stripped = _normalize_backslash_escaped_yaml_apostrophes(stripped)
-    stripped = _normalize_semicolon_separated_yaml_excerpts(stripped)
+    for repair, step in (
+        ("currency_suffix_strip", None),
+        ("escaped_apostrophe", _normalize_backslash_escaped_yaml_apostrophes),
+        ("excerpt_scalar_join", _normalize_semicolon_separated_yaml_excerpts),
+    ):
+        if step is not None:
+            before = stripped
+            stripped = step(stripped)
+        if record_target is not None:
+            _record_pipeline_repair(
+                repair,
+                phase="staging",
+                target=record_target,
+                before=before,
+                after=stripped,
+                count=currency_suffixes if step is None else 0,
+            )
     return stripped + ("\n" if stripped and not stripped.endswith("\n") else "")
 
 
@@ -21957,6 +22159,65 @@ def _complete_oracle_hint_test_outputs(
     return safe_dump_yaml(normalized_cases, sort_keys=False).strip() + "\n"
 
 
+def _stage_companion_test_content(
+    content: str,
+    *,
+    test_path: Path,
+    rulespec_path: Path,
+    rulespec_content: str | None,
+    single_amount_table_slice: bool,
+    source_text: str | None,
+    policyengine_rule_hint: str | None,
+    stripped_test_output_names: set[str],
+) -> str:
+    """Run the staging steps on a companion test file and record each change."""
+
+    def run(repair: str, step: Callable[[str], str]) -> None:
+        nonlocal content
+        before = content
+        content = step(content)
+        _record_pipeline_repair(
+            repair, phase="staging", target=test_path, before=before, after=content
+        )
+
+    if single_amount_table_slice:
+        run(
+            "single_amount_test_slice",
+            lambda text: _normalize_single_amount_row_test_content(
+                text, rulespec_content=rulespec_content, source_text=source_text
+            ),
+        )
+    else:
+        run(
+            "test_case_normalization",
+            lambda text: _normalize_test_periods_to_effective_dates(
+                text, rulespec_content=rulespec_content, source_text=source_text
+            ),
+        )
+        run(
+            "oracle_hint_test_outputs",
+            lambda text: _complete_oracle_hint_test_outputs(
+                text,
+                rulespec_content=rulespec_content,
+                policyengine_rule_hint=policyengine_rule_hint,
+                rulespec_path=rulespec_path,
+            ),
+        )
+        run(
+            "table_interval_tests",
+            lambda text: repair_source_table_interval_tests(
+                text, rulespec_content=rulespec_content, source_text=source_text
+            )[0],
+        )
+    run(
+        "removed_rule_test_outputs",
+        lambda text: _strip_test_outputs_for_rule_names(
+            text, rule_names=stripped_test_output_names
+        ),
+    )
+    return content
+
+
 def _materialize_eval_artifact(
     llm_response: str,
     expected_path: Path,
@@ -21969,6 +22230,13 @@ def _materialize_eval_artifact(
     required_test_case_contracts: Sequence[Mapping[str, object]] = (),
 ) -> bool:
     """Write an eval artifact and optional companion test file from model output."""
+    records = _PIPELINE_REPAIRS.get()
+    if records is not None:
+        # The record follows the bytes on disk: a new materialization replaces
+        # the files, so the records of an earlier model attempt no longer
+        # apply. A tests-only repair keeps an earlier attempt's module; the
+        # repairs that earlier attempt made to it are not repeated here.
+        records.clear()
     single_amount_table_slice = bool(
         source_text and _is_single_amount_table_slice(source_text)
     )
@@ -22000,7 +22268,7 @@ def _materialize_eval_artifact(
         if wrote_from_workspace:
             return True
 
-    bundle = _extract_generated_file_bundle(llm_response)
+    bundle = _extract_generated_file_bundle(llm_response, record=True)
     if bundle:
         wrote_main = False
         bundle_by_candidate_name = {
@@ -22064,35 +22332,15 @@ def _materialize_eval_artifact(
                     continue
                 content = normalized_main_content
             elif target_path == expected_test_path:
-                if single_amount_table_slice:
-                    content = _normalize_single_amount_row_test_content(
-                        content,
-                        rulespec_content=normalized_main_content or raw_main_content,
-                        source_text=source_text,
-                    )
-                else:
-                    content = _normalize_test_periods_to_effective_dates(
-                        content,
-                        rulespec_content=normalized_main_content or raw_main_content,
-                        source_text=source_text,
-                    )
-                    content = _complete_oracle_hint_test_outputs(
-                        content,
-                        rulespec_content=normalized_main_content or raw_main_content,
-                        policyengine_rule_hint=policyengine_rule_hint,
-                        rulespec_path=expected_path,
-                    )
-                    content, _interval_test_repairs = (
-                        repair_source_table_interval_tests(
-                            content,
-                            rulespec_content=normalized_main_content
-                            or raw_main_content,
-                            source_text=source_text,
-                        )
-                    )
-                content = _strip_test_outputs_for_rule_names(
+                content = _stage_companion_test_content(
                     content,
-                    rule_names=stripped_test_output_names,
+                    test_path=expected_test_path,
+                    rulespec_path=expected_path,
+                    rulespec_content=normalized_main_content or raw_main_content,
+                    single_amount_table_slice=single_amount_table_slice,
+                    source_text=source_text,
+                    policyengine_rule_hint=policyengine_rule_hint,
+                    stripped_test_output_names=stripped_test_output_names,
                 )
             _write_eval_artifact_text(target_path, content, artifact_root)
             if materialized_paths is not None:
@@ -22909,7 +23157,7 @@ def _materialize_tests_only_repair_artifact(
             return False
         if workspace_test.exists():
             test_content = workspace_test.read_text()
-    bundle = _extract_generated_file_bundle(llm_response)
+    bundle = _extract_generated_file_bundle(llm_response, record=True)
     if bundle:
         if set(bundle) != {expected_test_path.name}:
             return False
@@ -22922,6 +23170,7 @@ def _materialize_tests_only_repair_artifact(
     if not _preserves_companion_test_cases(
         repair_candidate.tests, test_content, required_test_case_contracts
     ):
+        model_test_content = test_content
         test_content = _append_contract_test_fragment(
             repair_candidate.tests,
             test_content,
@@ -22929,6 +23178,13 @@ def _materialize_tests_only_repair_artifact(
         )
         if test_content is None:
             return False
+        _record_pipeline_repair(
+            "contract_test_fragment",
+            phase="staging",
+            target=expected_test_path,
+            before=model_test_content,
+            after=test_content,
+        )
     if hashlib.sha256(repair_candidate.rulespec.encode("utf-8")).hexdigest() != (
         repair_candidate.rulespec_sha256
     ):
@@ -22977,33 +23233,15 @@ def _materialize_workspace_artifacts(
         materialized_paths.add(expected_path)
 
     if workspace_test.exists():
-        test_content = workspace_test.read_text()
-        if single_amount_table_slice:
-            test_content = _normalize_single_amount_row_test_content(
-                test_content,
-                rulespec_content=main_content,
-                source_text=source_text,
-            )
-        else:
-            test_content = _normalize_test_periods_to_effective_dates(
-                test_content,
-                rulespec_content=main_content,
-                source_text=source_text,
-            )
-            test_content = _complete_oracle_hint_test_outputs(
-                test_content,
-                rulespec_content=main_content,
-                policyengine_rule_hint=policyengine_rule_hint,
-                rulespec_path=expected_path,
-            )
-            test_content, _interval_test_repairs = repair_source_table_interval_tests(
-                test_content,
-                rulespec_content=main_content,
-                source_text=source_text,
-            )
-        test_content = _strip_test_outputs_for_rule_names(
-            test_content,
-            rule_names=stripped_test_output_names,
+        test_content = _stage_companion_test_content(
+            workspace_test.read_text(),
+            test_path=expected_test_path,
+            rulespec_path=expected_path,
+            rulespec_content=main_content,
+            single_amount_table_slice=single_amount_table_slice,
+            source_text=source_text,
+            policyengine_rule_hint=policyengine_rule_hint,
+            stripped_test_output_names=stripped_test_output_names,
         )
         _write_eval_artifact_text(expected_test_path, test_content, artifact_root)
         if materialized_paths is not None:

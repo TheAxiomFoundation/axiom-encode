@@ -1,0 +1,385 @@
+"""Every deterministic pipeline step that changes the model's bytes is recorded.
+
+Staging (`_materialize_eval_artifact`) and the eval repair phase
+(`_apply_generated_eval_repairs`) append one record per step that changed the
+module or test text: the step name, the phase, the file name, the sha256 of the
+text before and after, and a count. The record goes into the eval result and
+the encode outcome, and EncodeBench counts it per attempt. Recording changes no
+byte and no decision.
+"""
+
+import hashlib
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from axiom_encode import cli
+from axiom_encode.harness import evals
+from axiom_encode.harness.encodebench_facts import (
+    eval_result_fact,
+    pipeline_repair_columns,
+    queue_fact,
+)
+from axiom_encode.harness.encodebench_tags import compute_tags
+from axiom_encode.harness.evals import EvalArtifactMetrics, EvalResult
+from axiom_encode.harness.validator_pipeline import (
+    ValidationResult,
+    ValidatorPipeline,
+)
+from tests.test_encodebench import _queue_record
+from tests.test_evals import (
+    _canonical_rulespec_content_root,
+    _write_test_corpus_provision,
+)
+
+
+def _sha(text: str | bytes) -> str:
+    raw = text.encode("utf-8") if isinstance(text, str) else text
+    return hashlib.sha256(raw).hexdigest()
+
+
+_MAIN = """format: rulespec/v1
+rules:
+  - name: benefit_amount
+    kind: parameter
+    dtype: Money
+    period: Month
+    versions:
+      - effective_from: '2025-01-01'
+        formula: 100
+"""
+_TESTS = """- name: model_case
+  period: 2026-01
+  input: {}
+  output:
+    benefit_amount: 100
+"""
+
+
+def _bundle(main: str, tests: str = _TESTS) -> str:
+    return (
+        f"=== FILE: example.yaml ===\n{main}\n=== FILE: example.test.yaml ===\n{tests}"
+    )
+
+
+def _stage(tmp_path: Path, response: str, *, record: bool):
+    out = tmp_path / ("recorded" if record else "plain") / "example.yaml"
+    out.parent.mkdir(parents=True)
+    records: list[dict] = []
+    token = evals._PIPELINE_REPAIRS.set(records) if record else None
+    try:
+        assert evals._materialize_eval_artifact(response, out, source_text="Text.")
+    finally:
+        if token is not None:
+            evals._PIPELINE_REPAIRS.reset(token)
+    return out.read_bytes(), out.with_name("example.test.yaml").read_bytes(), records
+
+
+def test_staging_records_each_step_that_changed_the_text(tmp_path):
+    fenced = "```yaml\n" + _MAIN.replace("formula: 100", "formula: 100 USD") + "```"
+    main, tests, records = _stage(tmp_path, _bundle(fenced), record=True)
+
+    by_name = {record["repair"]: record for record in records}
+    assert set(by_name) == {"code_fence_strip", "currency_suffix_strip"}
+    fence = by_name["code_fence_strip"]
+    assert fence["phase"] == "staging" and fence["file"] == "example.yaml"
+    assert fence["before_sha256"] != fence["after_sha256"]
+    currency = by_name["currency_suffix_strip"]
+    assert currency["count"] == 1
+    assert currency["before_sha256"] == fence["after_sha256"]
+    # The last step's output is the staged file.
+    assert currency["after_sha256"] == _sha(main.decode().rstrip("\n"))
+    assert b"USD" not in main and b"```" not in main
+    assert tests == _TESTS.encode()
+
+
+def test_staging_bytes_are_the_same_with_and_without_the_record(tmp_path):
+    fenced = "```yaml\n" + _MAIN.replace("formula: 100", "formula: 100 USD") + "```"
+    recorded = _stage(tmp_path, _bundle(fenced), record=True)
+    plain = _stage(tmp_path, _bundle(fenced), record=False)
+    assert recorded[:2] == plain[:2]
+    assert plain[2] == []
+
+
+def test_model_bytes_that_need_no_step_leave_no_record(tmp_path):
+    main, tests, records = _stage(tmp_path, _bundle(_MAIN), record=True)
+    assert records == []
+    assert main == _MAIN.encode() and tests == _TESTS.encode()
+
+
+def test_a_new_materialization_replaces_the_earlier_record(tmp_path):
+    records: list[dict] = [{"phase": "eval", "repair": "unused_import"}]
+    out = tmp_path / "example.yaml"
+    token = evals._PIPELINE_REPAIRS.set(records)
+    try:
+        evals._materialize_eval_artifact(_bundle(_MAIN), out, source_text="Text.")
+    finally:
+        evals._PIPELINE_REPAIRS.reset(token)
+    assert records == []
+
+
+def _unused_import_module(tmp_path: Path) -> tuple[Path, Path]:
+    repo = _canonical_rulespec_content_root(tmp_path, "us")
+    rulespec_file = repo / "statutes" / "26" / "example.yaml"
+    rulespec_file.parent.mkdir(parents=True)
+    rulespec_file.write_text(
+        """format: rulespec/v1
+imports:
+  - us:statutes/26/source#unused_rate
+  - us:statutes/26/source#used_rate
+rules:
+  - name: copied_rate
+    kind: derived
+    dtype: Rate
+    period: Year
+    versions:
+      - effective_from: '2025-01-01'
+        formula: used_rate
+"""
+    )
+    return repo, rulespec_file
+
+
+_UNUSED_IMPORT_ISSUE = (
+    "Unused import `us:statutes/26/source#unused_rate`: imported symbol "
+    "`unused_rate` is not referenced by any formula or proof import."
+)
+
+
+@pytest.mark.parametrize("record", [True, False])
+def test_eval_repair_phase_records_the_repair_and_its_digests(tmp_path, record):
+    repo, rulespec_file = _unused_import_module(tmp_path)
+    before = rulespec_file.read_bytes()
+    records: list[dict] = []
+    token = evals._PIPELINE_REPAIRS.set(records) if record else None
+    try:
+        repairs = evals._apply_generated_eval_repairs(
+            rulespec_file=rulespec_file,
+            policy_repo_root=repo,
+            axiom_rules_path=tmp_path / "engine",
+            issues=[_UNUSED_IMPORT_ISSUE],
+            local_corpus_release=object(),
+        )
+    finally:
+        if token is not None:
+            evals._PIPELINE_REPAIRS.reset(token)
+
+    assert repairs == ["unused_import:us:statutes/26/source#unused_rate"]
+    after = rulespec_file.read_bytes()
+    assert b"unused_rate" not in after
+    if record:
+        assert records == [
+            {
+                "phase": "eval",
+                "repair": "unused_import",
+                "file": "example.yaml",
+                "before_sha256": _sha(before),
+                "after_sha256": _sha(after),
+                "count": 1,
+            }
+        ]
+    else:
+        assert records == []
+
+
+def test_the_eval_loop_records_every_round(tmp_path):
+    repo, rulespec_file = _unused_import_module(tmp_path)
+    records: list[dict] = []
+    token = evals._PIPELINE_REPAIRS.set(records)
+    try:
+        with (
+            patch.object(
+                ValidatorPipeline,
+                "_run_compile_check",
+                return_value=ValidationResult("compile", passed=True),
+            ),
+            patch.object(
+                ValidatorPipeline,
+                "_run_ci",
+                side_effect=[
+                    ValidationResult("ci", passed=False, issues=[_UNUSED_IMPORT_ISSUE]),
+                    ValidationResult("ci", passed=True, issues=[]),
+                ],
+            ),
+        ):
+            metrics = evals._evaluate_generated_artifact_with_repairs(
+                local_corpus_release=_write_test_corpus_provision(tmp_path / "rel"),
+                rulespec_file=rulespec_file,
+                policy_repo_root=repo,
+                axiom_rules_path=tmp_path / "engine",
+                source_text="The copied rate uses the used rate.",
+                skip_reviewers=True,
+            )
+    finally:
+        evals._PIPELINE_REPAIRS.reset(token)
+    assert metrics.ci_pass
+    assert [record["repair"] for record in records] == ["unused_import"]
+    assert records[0]["after_sha256"] == _sha(rulespec_file.read_bytes())
+
+
+def _eval_result(**overrides) -> EvalResult:
+    values = dict(
+        citation="us/statute/7/2017",
+        runner="codex-test",
+        backend="codex",
+        model="test",
+        mode="cold",
+        output_file="candidate.yaml",
+        trace_file="candidate.trace.json",
+        context_manifest_file="candidate.context.json",
+        generated_output_sha256="a" * 64,
+        trace_sha256="b" * 64,
+        context_manifest_sha256="c" * 64,
+        duration_ms=0,
+        success=True,
+        error=None,
+        input_tokens=0,
+        output_tokens=0,
+        cache_read_tokens=0,
+        cache_creation_tokens=0,
+        reasoning_output_tokens=0,
+        estimated_cost_usd=None,
+        actual_cost_usd=None,
+        retrieved_files=[],
+        unexpected_accesses=[],
+        metrics=EvalArtifactMetrics(
+            compile_pass=True,
+            compile_issues=[],
+            ci_pass=True,
+            ci_issues=[],
+            embedded_source_present=False,
+            grounded_numeric_count=0,
+            ungrounded_numeric_count=0,
+            grounding=[],
+        ),
+    )
+    values.update(overrides)
+    return EvalResult(**values)
+
+
+_RECORD = {
+    "phase": "eval",
+    "repair": "unused_import",
+    "file": "candidate.yaml",
+    "before_sha256": "1" * 64,
+    "after_sha256": "2" * 64,
+    "count": 1,
+}
+
+
+def test_the_decorator_puts_the_record_on_the_result():
+    @evals._records_pipeline_repairs
+    def invocation():
+        evals._record_pipeline_repair(
+            "unused_import", phase="eval", target="x.yaml", before="a", after="b"
+        )
+        return _eval_result()
+
+    result = invocation()
+    assert [record["repair"] for record in result.pipeline_repairs] == ["unused_import"]
+    assert evals._PIPELINE_REPAIRS.get() is None
+    assert invocation().pipeline_repairs == result.pipeline_repairs
+
+
+def test_result_json_keeps_old_bytes_and_round_trips_the_record():
+    old = _eval_result().to_dict()
+    assert "pipeline_repairs" not in old
+    assert evals._eval_result_from_payload(old).pipeline_repairs is None
+
+    empty = _eval_result(pipeline_repairs=[]).to_dict()
+    assert empty["pipeline_repairs"] == []
+
+    payload = _eval_result(pipeline_repairs=[_RECORD]).to_dict()
+    assert payload["pipeline_repairs"] == [_RECORD]
+    restored = evals._eval_result_from_payload(payload)
+    assert restored.pipeline_repairs == [_RECORD]
+    assert restored.to_dict() == payload
+
+
+def test_the_encode_outcome_carries_the_record_and_its_count():
+    outcome = cli._initial_encode_outcome(
+        _eval_result(pipeline_repairs=[_RECORD]), apply_requested=False
+    )
+    assert outcome["pipeline_repair_count"] == 1
+    assert outcome["pipeline_repairs"] == [_RECORD]
+
+    clean = cli._initial_encode_outcome(
+        _eval_result(pipeline_repairs=[]), apply_requested=False
+    )
+    assert clean["pipeline_repair_count"] == 0
+    assert "pipeline_repairs" not in clean
+
+    unrecorded = cli._initial_encode_outcome(_eval_result(), apply_requested=False)
+    assert "pipeline_repair_count" not in unrecorded
+
+
+def _tags(citation, _result=None):
+    return compute_tags(citation, "Benefits are $10.", programs=["snap"])
+
+
+def _fact(result: dict) -> dict:
+    return eval_result_fact(
+        result,
+        _tags,
+        run="r",
+        input_name="eval-suite",
+        encoder_version="0.0.0",
+        encoder_commit="a" * 40,
+        corpus_ref="c" * 40,
+        skip_reviewers=True,
+    )
+
+
+def test_encodebench_counts_the_repairs_of_an_eval_result():
+    row = _fact(_eval_result(pipeline_repairs=[_RECORD, _RECORD]).to_dict())
+    assert row["pipeline_repair_count"] == 2
+    assert row["pipeline_repairs"] == ["unused_import"]
+    assert row["gate_pass"] is True
+
+    assert _fact(_eval_result(pipeline_repairs=[]).to_dict())[
+        "pipeline_repair_count"
+    ] == (0)
+    unrecorded = _fact(_eval_result().to_dict())
+    assert unrecorded["pipeline_repair_count"] is None
+    assert unrecorded["pipeline_repairs"] == []
+
+
+def test_encodebench_reads_a_queue_record_count_when_present():
+    record = _queue_record(pipeline_repair_count=3)
+    assert queue_fact(record, _tags(record["citation"]))["pipeline_repair_count"] == 3
+    absent = _queue_record()
+    assert (
+        queue_fact(absent, _tags(absent["citation"]))["pipeline_repair_count"] is None
+    )
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        {"pipeline_repairs": "unused_import"},
+        {"pipeline_repairs": [{"phase": "eval"}]},
+        {"pipeline_repairs": [_RECORD], "pipeline_repair_count": 2},
+        {"pipeline_repair_count": -1},
+        {"pipeline_repair_count": True},
+    ],
+)
+def test_a_malformed_record_is_refused_not_counted(record):
+    with pytest.raises(ValueError):
+        pipeline_repair_columns(record)
+
+
+def test_a_staged_test_file_step_is_recorded_on_the_test_file(tmp_path):
+    quoted = _TESTS.replace("benefit_amount: 100", "benefit_amount: '100'")
+    main, tests, records = _stage(tmp_path, _bundle(_MAIN, quoted), record=True)
+    assert [(r["repair"], r["file"]) for r in records] == [
+        ("test_case_normalization", "example.test.yaml")
+    ]
+    assert records[0]["after_sha256"] == _sha(tests)
+    assert main == _MAIN.encode()
+
+
+def test_both_eval_entry_points_record_their_invocation():
+    for entry in (evals._run_single_eval, evals._run_single_source_eval):
+        assert entry.__wrapped__ is not entry
+        assert entry.__code__ is evals._records_pipeline_repairs(lambda: 0).__code__
