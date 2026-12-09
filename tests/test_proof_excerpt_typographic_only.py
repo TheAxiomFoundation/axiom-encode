@@ -338,8 +338,8 @@ def test_numeric_token_multisets(excerpt, span, same):
 def test_out_of_scope_hint_needs_a_declared_scope():
     assert (
         _nearest_exact_excerpt_hint(
-            source_text="(a) $9 a day.",
-            evidence_text="$9 a day",
+            source_text="(a) The daily food rate is $9 for each day of travel.",
+            evidence_text="daily food rate of $9 for each day",
             citation_path="us-xx/manual/food",
             rule_source=None,
             scoped=True,
