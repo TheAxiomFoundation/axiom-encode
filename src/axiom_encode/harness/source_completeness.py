@@ -21608,17 +21608,14 @@ def _us_structural_locator_spans(
 # shape passes `_us_locator_is_bound`, and both readings drop by position only
 # an occurrence whose digits all lie in a shape.
 #
-#  9. Mid-line list markers: `N.` or `N)` after the end of a sentence or a
-#     clause (`.`, `:`, `;`, optionally `or`/`and`), before a word, when a
-#     sibling marker `N-1` or `N+1` of the same kind exists in the text and
-#     no quantity or unit word follows the marker.
-# 10. Letter-spaced headings: a section number written digit by digit
-#     (`8 . 1 3`) directly before a heading spelled letter by letter
-#     (`A B A W D`); and on a page unit, the page number that opens the line
-#     after a letter-spaced running header (`S N A P M A N U A L`).
-# 11. Dotted contents leaders: `<Title> ....... N` when the text holds at
-#     least three such entries whose numbers never decrease and whose titles
-#     name no money, percent, quantity or amount.
+#  9. Mid-line list markers: members of one contiguous ordered run of at
+#     least three item-start markers `N.` or `N)` (line start, or after a
+#     sentence end or a semicolon; never after a colon, `or` or `and`, an
+#     abbreviation, or before a quantity word), each next member within a
+#     short window.
+# 10. On a page unit, the page number alone on its line (or before a
+#     section number) under a letter-spaced manual running header
+#     (`S N A P M A N U A L`).
 # 12. Manual headers: Georgia `Chapter: N Policy Number: M` (and `MT-N`);
 #     `Change #N-YYYY <Month> D, YYYY` with the `Section N` or `FNS N` before
 #     it; a North Carolina `NNN.NN <CAPITAL TITLE>` heading whose part is the
@@ -21632,7 +21629,8 @@ def _us_structural_locator_spans(
 #     immigration forms; New Jersey register numbers `R.YYYY d.NNN`.
 # 14. Code citations: `<t> NYCRR <s>`, `<t> IAC <s>`, `<t> NCAC <c> .<s>`,
 #     `<t> CFR part <p>`, `<t> Pa. Code § <s>`; `SECTION .NNNN`; citation
-#     lists after `G.S.`, `T.C.A.` and the Tennessee code tokens; Florida
+#     lists after `G.S.`, `T.C.A.` and the Tennessee code tokens whose items
+#     repeat the citation's chapter pattern; Florida
 #     headings `NNNN.NNNN <Title>` that continue the path's chapter number;
 #     Massachusetts page footers `Chapter | 704 .00 3/2018 | (1 of 3) | Page
 #     | 704.235` of the unit's own part.
@@ -21645,24 +21643,16 @@ _MORE_MONTH = (
     r"October|November|December)"
 )
 _MORE_LIST_MARKER = re.compile(
-    r"(?:(?<=[.:;][ \t])|(?<=[.:;,][ \t]or[ \t])|(?<=[.:;,][ \t]and[ \t]))"
-    r"(?P<n1>[1-9][0-9]?)(?P<kind>[.)])[ \t]+(?=[A-Za-z(])"
+    r"(?<=[.;?!][ \t])(?P<n1>[1-9][0-9]?)(?P<kind>[.)])[ \t]+(?=[A-Za-z(])"
 )
 _MORE_LINE_MARKER = re.compile(
     r"^[ \t]*\(?(?P<n1>[1-9][0-9]?)(?P<kind>[.)])[ \t]+(?=[A-Za-z(])", re.MULTILINE
-)
-_MORE_SPACED_HEADING = re.compile(
-    r"(?<![0-9A-Za-z.$,])(?P<n1>(?:[0-9][ \t]?){1,3}[ \t]?\.[ \t]?[0-9]"
-    r"(?:[ \t]?[0-9]){0,2})[ \t]+(?P<letters>(?:[A-Z][ \t]){4,}[A-Z])"
 )
 _MORE_SPACED_RUNNING_HEADER = re.compile(
     r"^[ \t]*(?P<head>(?:[A-Z][ \t]){3,}[A-Z])[ \t]*\n(?:[ \t]*\n)*[ \t]*"
     r"(?P<n1>[1-9][0-9]{0,3})(?=[ \t]*$|[ \t]+(?:[0-9][ \t]?){1,2}\.[ \t]?[0-9]{1,2}"
     r"[ \t]+(?:\(|[A-Z]))",
     re.MULTILINE,
-)
-_MORE_LEADER_ENTRY = re.compile(
-    r"(?P<title>[^.\n]{3,90}?)[ \t]*\.{4,}[ \t]*(?P<n1>[0-9]{1,3})(?![0-9.,%/])"
 )
 _MORE_SHAPES: tuple[tuple[str | None, re.Pattern[str]], ...] = (
     (
@@ -21808,28 +21798,13 @@ _MORE_VALUE_AFTER = re.compile(
     r"individuals?|recipients?|applicants?|limits?|dollars?|cents?|percent|"
     r"months?|weeks?|years?|days?|hours?|times)\b)"
 )
-_MORE_VALUE_TITLE = re.compile(
-    r"(?i)\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
-    r"household[ \t]+(?:of|size)|persons?|people|each[ \t]+additional|"
-    r"telephone|phone|water|sewer|heating|cooling|electric(?:ity)?|gas|fuel|"
-    r"utilit(?:y|ies)|trash|garbage|ages?|aged|under|over|years?)\b"
-)
-_MORE_CONTENTS_CUE = re.compile(
-    r"\b(?:TABLE[ \t]+OF[ \t]+CONTENTS|Table[ \t]+of[ \t]+Contents|CONTENTS|"
-    r"Contents|INDEX|Index)\b"
-)
-_MORE_SECTION_NUMBER_TITLE = re.compile(
-    r"[ \t]*[0-9]{1,4}(?:\.[0-9A-Z]{1,3}){1,3}[ \t]+[A-Z]"
-)
 _MORE_WORD = re.compile(r"[A-Za-z]+")
 _MORE_FOLLOWING = re.compile(r"[ \t,]+\S+")
 _MORE_IA_LEAD = re.compile(
     r"(?:\b(?:[Ss]ee|also|in|under|to|at|with|and|or|Refer)|[,(])[ \t]*\Z"
 )
-_MORE_SPACED_STOP = re.compile(
-    r"(?:PERCENT|PER|EACH|MONTH|YEAR|WEEK|DAY|DOLLAR|CENT|ANNUAL|TIMES|HOUR)"
-)
 _MORE_RUN_WINDOW = 600
+_MORE_CHAPTER = re.compile(r"[0-9]{1,4}(?P<letter>[A-Z]?)")
 
 
 def _more_title_ok(title: str) -> bool:
@@ -21842,7 +21817,6 @@ def _more_title_ok(title: str) -> bool:
         and not re.search(r"[0-9$%¢£€]", bare)
         and re.search(_US_MANUAL_QUANTITY_WORD, title) is None
         and _STRUCTURAL_POLICY_TITLE_WORD.search(title) is None
-        and _MORE_VALUE_TITLE.search(title) is None
     )
 
 
@@ -21933,20 +21907,33 @@ def _us_structural_locator_spans_more(
             continue
         take_groups(match, ["n1", "n2", "n3", "n4", "n5"])
     # 14. Citation lists after a code abbreviation (`G.S. 108A-25; 143B-153`,
-    # `T.C.A. §§ 4-3-1105, 71-1-105`): each further token has the shape of the
-    # first citation (as many segments) and no count or unit after it.
+    # `T.C.A. §§ 4-3-1105, 71-1-105`): the first token is the cited
+    # provision; each further token repeats the citation's chapter pattern:
+    # an alphanumeric chapter (`143B-`), the first token's own chapter
+    # (`71-`), or three or more segments like the first token. A bare
+    # `NN-NN` (`18-64`) is never an item. A count or unit after a token ends
+    # the list.
     for anchor in _MORE_CODE_LIST.finditer(text):
         position = anchor.end()
-        segments = None
+        first: re.Match[str] | None = None
         while True:
             token = _MORE_CODE_TOKEN.match(text, position)
             if token is None:
                 break
             start, end = token.span("n1")
-            shape = token.group("n1").count("-")
-            if segments is None:
-                segments = shape
-            if shape != segments or value_after(token.end()):
+            parts = token.group("n1").split("-")
+            chapter = _MORE_CHAPTER.fullmatch(parts[0])
+            if first is None:
+                first = token
+            else:
+                first_parts = first.group("n1").split("-")
+                if not (
+                    (chapter is not None and chapter.group("letter"))
+                    or parts[0] == first_parts[0]
+                    or (len(parts) >= 3 and len(first_parts) >= 3)
+                ):
+                    break
+            if value_after(token.end()):
                 break
             # The list's own separators and the code token before it are the
             # shape: only what follows the citation can bind it.
@@ -21954,19 +21941,21 @@ def _us_structural_locator_spans_more(
             if not _us_locator_is_bound(window, 1, 1 + end - start):
                 found.extend(_structural_digit_spans(text, start, end))
             position = token.end()
-    # 9. Mid-line list markers in a local run of three consecutive markers of
-    # the same kind. A marker opens an item: after a sentence end, a
-    # semicolon or a line start (after a colon only as `1.`); never after an
-    # abbreviation (`pp. 4.`) or before a quantity word (`5. Days`).
-    markers: list[tuple[int, int, str]] = []
+    # 9. Mid-line list markers: members of one contiguous ordered run of at
+    # least three item-start markers of the same kind. A marker starts an
+    # item when it opens a line or follows a sentence end or a semicolon
+    # (never a colon: `size: 1.`); never after an abbreviation (`pp. 4.`) or
+    # before a quantity word (`5. Days`). The run is walked from its first
+    # member: each next item-start marker of the kind, in text order, must
+    # carry the next number within the run window, so a nearby second list
+    # is never joined.
+    candidates: list[tuple[int, int, str, bool]] = []
     for match in _MORE_LINE_MARKER.finditer(text):
-        markers.append((match.start("n1"), int(match.group("n1")), match.group("kind")))
-    mid: list[re.Match[str]] = []
+        candidates.append(
+            (match.start("n1"), int(match.group("n1")), match.group("kind"), False)
+        )
     for match in _MORE_LIST_MARKER.finditer(text):
         number = int(match.group("n1"))
-        lead = text[max(0, match.start() - 2) : match.start()].rstrip(" \t")
-        if lead.endswith(":") and number != 1:
-            continue
         before = text[max(0, match.start() - 12) : match.start()].rstrip(" \t")
         if _US_MANUAL_ABBREVIATION_BEFORE.search(before):
             continue
@@ -21975,88 +21964,39 @@ def _us_structural_locator_spans_more(
             _US_MANUAL_QUANTITY_WORD + "|" + _RECALL_UNIT_WORD, word.group(0)
         ):
             continue
-        markers.append((match.start("n1"), number, match.group("kind")))
-        mid.append(match)
-    by_key: dict[tuple[int, str], list[int]] = {}
-    for position, number, kind in markers:
-        by_key.setdefault((number, kind), []).append(position)
-
-    for positions in by_key.values():
-        positions.sort()
-
-    def near(number: int, kind: str, position: int, forward: bool) -> int | None:
-        # The nearest marker `number` of the kind within the run window, on
-        # the given side (bisect: no scan of the whole list).
-        positions = by_key.get((number, kind), [])
-        if forward:
-            index = bisect.bisect_right(positions, position)
+        candidates.append((match.start("n1"), number, match.group("kind"), True))
+    for kind in ".)":
+        ordered = sorted(c for c in candidates if c[2] == kind)
+        run: list[tuple[int, int, str, bool]] = []
+        for candidate in ordered + [
+            (len(text) + _MORE_RUN_WINDOW + 1, -1, kind, False)
+        ]:
             if (
-                index < len(positions)
-                and positions[index] - position <= _MORE_RUN_WINDOW
+                run
+                and candidate[1] == run[-1][1] + 1
+                and candidate[0] - run[-1][0] <= _MORE_RUN_WINDOW
             ):
-                return positions[index]
-            return None
-        index = bisect.bisect_left(positions, position) - 1
-        if index >= 0 and position - positions[index] <= _MORE_RUN_WINDOW:
-            return positions[index]
-        return None
-
-    def chain(number: int, kind: str, position: int) -> bool:
-        before = near(number - 1, kind, position, False)
-        after = near(number + 1, kind, position, True)
-        if before is not None and after is not None:
-            return True
-        if before is not None and near(number - 2, kind, before, False) is not None:
-            return True
-        return after is not None and near(number + 2, kind, after, True) is not None
-
-    for match in mid:
-        if chain(int(match.group("n1")), match.group("kind"), match.start("n1")):
-            # The shape itself fences the marker: punctuation and a space
-            # before it, `.` or `)` and a word after it.
-            found.extend(_structural_digit_spans(text, *match.span("n1")))
-    # 10. Letter-spaced headings (`8 . 1 3 A B A W D`) that open a line or
-    # follow a sentence end and spell no unit (`2 . 5 P E R C E N T`); and
-    # the page number alone on its line (or before a section number) under a
-    # letter-spaced running header of a manual (`S N A P M A N U A L`).
-    for match in _MORE_SPACED_HEADING.finditer(text):
-        letters = re.sub(r"[ \t]", "", match.group("letters"))
-        if _MORE_SPACED_STOP.match(letters) or not _more_opens_item(
-            text, match.start()
-        ):
-            continue
-        take_groups(match, ["n1"])
+                run.append(candidate)
+                continue
+            if len(run) >= 3:
+                for position, number, _kind, mid_line in run:
+                    if mid_line:
+                        found.extend(
+                            _structural_digit_spans(
+                                text, position, position + len(str(number))
+                            )
+                        )
+            run = [candidate]
+    # 10. The page number alone on its line (or before a section number)
+    # under a letter-spaced running header of a manual (`S N A P M A N U A L`).
     page = _MORE_PAGE_PATH.search(corpus_citation_path)
     if page is not None:
         for match in _MORE_SPACED_RUNNING_HEADER.finditer(text):
             letters = re.sub(r"[ \t]", "", match.group("head"))
             if match.group("n1") == page.group("page") and re.search(
-                r"(?:MANUAL|HANDBOOK|GUIDE)\Z", letters
+                r"(?:MANUAL|HANDBOOK)\Z", letters
             ):
                 take_groups(match, ["n1"])
-    # 11. Dotted contents leaders: three or more non-decreasing entries under
-    # a `Contents` or `Index` heading, or whose titles open with a section
-    # number of the document; a title that names a count, a household size,
-    # an age, a utility or an amount keeps its number.
-    entries = list(_MORE_LEADER_ENTRY.finditer(text))
-    numbers = [int(match.group("n1")) for match in entries]
-    if len(entries) >= 3 and numbers == sorted(numbers):
-        cue = _MORE_CONTENTS_CUE.search(text, 0, entries[0].start("n1")) is not None
-        for match in entries:
-            # The entry's own title: after the previous entry's number.
-            raw = re.sub(r"\A[ \t]*[0-9]{1,3}(?=[ \t])", "", match.group("title"))
-            title = " ".join(raw.split()[-12:])
-            if not (cue or _MORE_SECTION_NUMBER_TITLE.match(raw)):
-                continue
-            if _more_title_ok(re.sub(r"\A[ \t]*[0-9.A-Z]*[0-9][0-9.A-Z]*", "", title)):
-                # Only what follows the number can bind it: the leader dots
-                # before it are the shape itself.
-                start, end = match.span("n1")
-                window = " " + text[start : end + 2 * _US_LOCATOR_WINDOW]
-                if not _us_locator_is_bound(
-                    window, 1, 1 + end - start
-                ) and not value_after(end):
-                    found.extend(_structural_digit_spans(text, start, end))
     # 12. North Carolina section headings and 14. Florida headings: a heading
     # number whose part is the path's section (or continues it), that opens a
     # line or follows a sentence end, never under a caption.
