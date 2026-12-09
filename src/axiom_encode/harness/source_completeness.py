@@ -9331,6 +9331,12 @@ def _analyze_rulespec_payload(
                     titled_unrepresented,
                     True,
                 )
+    # One decision for both readings: an occurrence whose digits all lie in a
+    # structural locator shape is not a source occurrence that numeric recall
+    # demands, here as in `complete_source_numeric_recall_occurrences`.
+    structural_locators = _us_structural_locator_positions(
+        source_text, corpus_citation_path=corpus_citation_path
+    )
     source_occurrences = tuple(
         occurrence
         for occurrence in (
@@ -9339,6 +9345,11 @@ def _analyze_rulespec_payload(
         if not _temporal_occurrence_is_recall_exempt_preface(
             occurrence,
             numeric_recall_text,
+        )
+        and not _structural_locator_occurrence(
+            source_text,
+            recall_map.source_span(occurrence.start, occurrence.end),
+            structural_locators,
         )
     )
     unrepresented_occurrences = source_occurrences
@@ -9369,9 +9380,6 @@ def _analyze_rulespec_payload(
         )
     )
     covered_source_values = len(source_occurrences) - len(unrepresented_occurrences)
-    structural_locators = _us_structural_locator_positions(
-        source_text, corpus_citation_path=corpus_citation_path
-    )
     missing_source_values: list[float] = []
     missing_occurrences: list[NumericOccurrenceLike] = []
     for occurrence in unrepresented_occurrences:

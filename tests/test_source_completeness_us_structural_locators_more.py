@@ -21,7 +21,9 @@ All source text in this file is synthetic.
 from __future__ import annotations
 
 import functools
+import json
 from collections import Counter
+from pathlib import Path
 
 import pytest
 import yaml
@@ -1379,3 +1381,54 @@ def test_property_only_removes_demands_and_readings_agree(monkeypatch, parts, ci
     assert typed <= main_typed
     both = main_typed & main_values
     assert (both - typed) == (both - occurrences)
+
+
+_REPLAY_FIXTURES = sorted(
+    path
+    for path in (Path(__file__).parent / "fixtures" / "us_replay_benchmark").iterdir()
+    if (path / "fixture.json").exists() and (path / "source.txt").exists()
+)
+
+
+def _fixture_readings(fixture: Path) -> tuple[Counter, Counter]:
+    citation = json.loads((fixture / "fixture.json").read_text())["citation"]
+    source = (fixture / "source.txt").read_text()
+    candidate = (fixture / "candidate.yaml").read_text()
+    analysis = sc.analyze_complete_source_unit(
+        candidate,
+        source,
+        corpus_citation_path=citation,
+        test_cases=[],
+        extract_numeric_occurrences=_extractor(),
+        extract_numeric_grounding_occurrences=functools.partial(
+            extract_typed_numeric_occurrences_from_text, profile="legacy"
+        ),
+        extract_named_scalars=extract_named_scalar_occurrences,
+        numeric_value_is_grounded=numeric_value_is_grounded,
+    )
+    view = Counter(
+        float(occurrence.value)
+        for occurrence in sc.complete_source_numeric_recall_occurrences(
+            source,
+            corpus_citation_path=citation,
+            extract_numeric_occurrences=_extractor(),
+        )
+    )
+    return Counter(analysis.source_numeric_occurrence_values), view
+
+
+@pytest.mark.parametrize("fixture", _REPLAY_FIXTURES, ids=lambda path: path.name)
+def test_both_readings_release_the_same_occurrences_on_replay_fixtures(
+    monkeypatch, fixture
+):
+    """Over every replay fixture, the second-set reader removes the same
+    occurrences from typed recall's source view and from the occurrence view."""
+
+    if not (fixture / "candidate.yaml").exists():
+        pytest.skip("fixture has no candidate")
+    with monkeypatch.context() as patch:
+        _main(patch)
+        main_typed, main_view = _fixture_readings(fixture)
+    typed, view = _fixture_readings(fixture)
+    assert main_typed - typed == main_view - view
+    assert not typed - main_typed and not view - main_view
