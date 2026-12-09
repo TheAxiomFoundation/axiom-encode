@@ -6,6 +6,7 @@ import pytest
 
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness.validator_pipeline import NumericOccurrence
+from tests.scaling import assert_linear_growth, lowest_work
 from tests.test_source_completeness import EN_NUMERIC_OCCURRENCE_EXTRACTOR, _analyze
 
 NZ = "nz/statute/example/section/72"
@@ -144,6 +145,37 @@ def test_programme_year_discharges_only_nz_title_year(ending):
 
 
 @pytest.mark.parametrize(
+    "separator",
+    ["\t", "     ", "\n", "\u00a0", "\u202f"],
+    ids=["tab", "five-spaces", "line-break", "nbsp", "narrow-nbsp"],
+)
+@pytest.mark.parametrize("consumer", ["analyzer", "evaluator"])
+def test_programme_year_requires_one_ascii_space(separator, consumer):
+    source = f"Use the Regional Permit Programme{separator}2004."
+    if consumer == "analyzer":
+        assert 2004 in _missing(source, extractor=_digits)
+    else:
+        assert _positions(source, 2004, extractor=_digits) == [source.index("2004")]
+
+
+def test_programme_year_scan_grows_linearly_on_one_capitalized_line():
+    def check(spans):
+        assert not spans
+
+    def work(words):
+        source = "THE " * words
+        return lowest_work(
+            lambda: sc._nz_numeric_recall_discharge_spans(
+                source, corpus_citation_path=NZ
+            ),
+            check,
+            runs=1,
+        )
+
+    assert_linear_growth(work(400), work(3200), input_ratio=8)
+
+
+@pytest.mark.parametrize(
     "title",
     [
         "the Regional Permit Programme 2004 participants.",
@@ -174,6 +206,34 @@ def test_programme_year_requires_a_complete_capitalized_title(title):
 @pytest.mark.parametrize("act", ["the Act", "this Act", "the Harbour Permits Act 1998"])
 def test_section_alternative_discharges_only_nz_second_number(act):
     _assert_position_only(f"The permit under section 54 or 83 of {act} applies.", 83)
+
+
+def test_plural_section_alternative_discharges_recall_only_occurrence():
+    source = "The permit under sections 12 or 14 of the Act applies."
+    # Only the cleaned recall text exposes 14 to the extractor in this form.
+    assert all(occ.value != 14 for occ in EN_NUMERIC_OCCURRENCE_EXTRACTOR(source))
+    assert not _missing(source)
+    assert not sc.complete_source_numeric_recall_occurrences(
+        source,
+        corpus_citation_path=NZ,
+        extract_numeric_occurrences=EN_NUMERIC_OCCURRENCE_EXTRACTOR,
+    )
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "\u017fection 5 or 6 of the Act",
+        "caf\u00e9section 5 or 6 of the Act",
+        "section 5 or 6 of the Act\u00e9",
+        "section 5 or 6 of the Harbour Permits Act 1998.\u0663",
+    ],
+    ids=["long-s", "attached-keyword", "attached-act", "attached-decimal"],
+)
+def test_section_alternative_requires_ascii_evidence_and_whole_tokens(reference):
+    source = f"The permit under {reference} applies."
+    assert 6 in _missing(source, extractor=_digits)
+    assert _positions(source, 6, extractor=_digits) == [source.index("6")]
 
 
 @pytest.mark.parametrize(
@@ -228,6 +288,31 @@ def test_plural_list_requires_every_member_and_compatible_closing_parent(referen
     for number in (47, 48):
         assert number in _missing(source, extractor=_digits)
         assert _positions(source, number, extractor=_digits)
+
+
+@pytest.mark.parametrize(
+    ("reference", "numbers"),
+    [
+        ("clauses 47, 48 and 49A of Schedule 9.", (47, 48)),
+        ("clauses 47 of Schedule 9.", (47,)),
+    ],
+    ids=["untyped-lettered-member", "single-member"],
+)
+def test_plural_list_requires_two_plain_members_and_no_untyped_lettered_member(
+    reference, numbers
+):
+    source = f"The notice refers to {reference}"
+    assert set(numbers) <= _missing(source, extractor=_digits)
+    for number in numbers:
+        assert _positions(source, number, extractor=_digits) == [
+            source.index(str(number))
+        ]
+
+
+def test_plural_list_does_not_split_comma_joined_lead_ordinal():
+    source = "subclauses 2,5 and 3 of clause 7 of Schedule 1"
+    assert _missing(source) == {3}
+    assert _positions(source, 3) == [source.index("3")]
 
 
 @pytest.mark.parametrize("suffix", ["(a)", "(ab)"])

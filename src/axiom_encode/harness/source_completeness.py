@@ -3370,7 +3370,7 @@ _NZ_RECALL_ORDINAL = r"[1-9][0-9]*+"
 _NZ_RECALL_SUBDIVISION = r"(?:sub-?)?clause|sub-?part|subsection|sub-?paragraph"
 _NZ_RECALL_LOCATOR_LEAD = re.compile(
     rf"\b(?a:(?P<kind>{_NZ_RECALL_SUBDIVISION})(?P<plural>s)?)"
-    rf"[ \t]+(?P<ordinal>{_NZ_RECALL_ORDINAL})",
+    rf"[ \t]+(?P<ordinal>{_NZ_RECALL_ORDINAL})(?!\w|[.,]\d)",
     flags=re.IGNORECASE,
 )
 _NZ_RECALL_LOCATOR_HEADING = re.compile(
@@ -3392,20 +3392,23 @@ _NZ_RECALL_LIST_MEMBER = re.compile(
 )
 _NZ_RECALL_PARAGRAPH_ID = re.compile(r"\([a-z]{1,3}\)")
 _NZ_RECALL_TITLE_WORD = r"[A-Z][^\W\d_]*(?:[-'’][^\W\d_]+)*"
+# Limit the title to 12 words, including Programme, to bound work at each "the".
 _NZ_RECALL_PROGRAMME_YEAR = re.compile(
     rf"\b(?i:the){_SAME_LINE_SPACE}+"
-    rf"(?:{_NZ_RECALL_TITLE_WORD}{_SAME_LINE_SPACE}+)+Programme{_SAME_LINE_SPACE}+"
+    rf"(?:{_NZ_RECALL_TITLE_WORD}{_SAME_LINE_SPACE}+){{1,11}}Programme "
     r"(?P<year>(?:19|20)[0-9]{2})"
     rf"(?=[.;:!?](?=\s|\Z)|{_SAME_LINE_SPACE}*(?:[{_LINE_BREAK_CHARS}]|\Z))"
 )
 _NZ_RECALL_SECTION_ALTERNATIVE = re.compile(
-    rf"\b(?i:sections?){_SAME_LINE_SPACE}+{_NZ_RECALL_ORDINAL}{_SAME_LINE_SPACE}+"
+    # Keep Unicode token boundaries while requiring ASCII citation evidence.
+    rf"(?u:\b)(?i:sections?){_SAME_LINE_SPACE}+{_NZ_RECALL_ORDINAL}{_SAME_LINE_SPACE}+"
     rf"(?i:or){_SAME_LINE_SPACE}+(?P<second>{_NZ_RECALL_ORDINAL})"
     rf"{_SAME_LINE_SPACE}+(?i:of){_SAME_LINE_SPACE}+"
-    rf"(?:(?i:the|this){_SAME_LINE_SPACE}+Act(?![\w'’-])|"
+    rf"(?:(?i:the|this){_SAME_LINE_SPACE}+Act(?u:(?![\w'’-]))|"
     rf"(?:(?i:the){_SAME_LINE_SPACE}+)?{_NZ_RECALL_TITLE_WORD}{_SAME_LINE_SPACE}+"
     rf"(?:(?:{_NZ_RECALL_TITLE_WORD}|and|of|the|for){_SAME_LINE_SPACE}+)*"
-    rf"Act{_SAME_LINE_SPACE}+[1-9][0-9]{{3}}(?![\w/-]|[.,]\d))"
+    rf"Act{_SAME_LINE_SPACE}+[1-9][0-9]{{3}}(?u:(?![\w/-]|[.,]\d)))",
+    flags=re.ASCII,
 )
 _NZ_SUBDIVISION_REFERENCE_INTRO = re.compile(
     r"\b(?:under|see|in|of|to|by|with|or|and)[ \t]+\Z", flags=re.IGNORECASE
@@ -21086,12 +21089,14 @@ def _nz_numeric_recall_discharge_spans(
     text = source_text.translate(_NUMERIC_RECALL_IDENTIFIER_TRANSLATION)
     heading_positions: set[int] = set()
     locator_spans = frozenset(_nz_recall_locator_spans(text, heading_positions))
-    # Numbers inside the provision heading retain their round-one demands.
+    # Shield numbers inside a heading only when a legal parent closes the reference.
     return locator_spans.union(
         (
             match.span("year")
             for match in _NZ_RECALL_PROGRAMME_YEAR.finditer(text)
             if match.start("year") not in heading_positions
+            # The typography translation can turn a nonbreaking space into a space.
+            and source_text[match.start("year") - 1] == " "
         ),
         (
             match.span("second")
