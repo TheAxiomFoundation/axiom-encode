@@ -80,3 +80,17 @@ Social Security (Jobseeker Support and Accommodation Supplement) Amendment Act
 SHA-256 (with the trailing newline) is `82263c4886395f02eda335092c6a530dabbdd73d6dd35ad4eaa18d4a9c71163e`. Its
 "(and their other circumstances were unchanged)" holds a counterfactual rate
 fixed and is not a fact the encoder must prove.
+
+## NZ numeric recall round 2
+
+`nz_numeric_recall_round2_receipts.json` records the complete-source-unit
+replay for NZ provision references and programme titles. Each unit includes
+its corpus citation, body hash, candidate ref and module, counts by registered
+check, and the values and source code-point offsets of dropped findings. The
+first offset is the location reported by the analyzer. A second offset, where
+present, records another occurrence of the dropped value in the base inventory.
+An additional proven span identifies a citation already absent from that
+inventory. The head commit is `null` because the replay ran on an uncommitted
+worktree. Its validator source SHA-256 identifies the code tested. The corpus
+bodies are held outside this repository, so no test replays this receipt.
+Synthetic tests cover the same evidence and fail-closed cases.
