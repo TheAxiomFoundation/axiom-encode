@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import contextvars
 import hashlib
+import json
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -1819,11 +1820,28 @@ def base_stub(raw: bytes, path: str) -> tuple[bytes, tuple[str, ...]]:
             if (
                 not isinstance(value, SequenceNode)
                 or not value.value
-                or not isinstance(value.value[0], ScalarNode)
-                or not value.value[0].value
+                or not all(
+                    isinstance(item, ScalarNode) and item.style in (None, "")
+                    for item in value.value
+                )
             ):
-                raise refuse("corpus_citation_paths is not a list of paths")
+                raise refuse("corpus_citation_paths is not a list of plain paths")
             first = value.value[0].value
+            # Written back as a plain scalar: only an exact canonical citation
+            # path may be, so the stub can never gain structure from it.
+            from .corpus_resolver import (
+                InvalidCorpusCitationError,
+                require_canonical_corpus_citation_path,
+            )
+
+            try:
+                canonical = require_canonical_corpus_citation_path(first)
+            except (InvalidCorpusCitationError, ValueError) as exc:
+                raise refuse(
+                    f"the first citation path is not canonical: {exc}"
+                ) from exc
+            if canonical != first or not re.fullmatch(r"[A-Za-z0-9._/-]+", first):
+                raise refuse("the first citation path is not canonical")
             # A block sequence ends where the next token starts, after that
             # line's indentation; the replacement keeps that indentation.
             end = value.end_mark.index
@@ -1857,6 +1875,46 @@ def base_stub(raw: bytes, path: str) -> tuple[bytes, tuple[str, ...]]:
     stub = text.encode("utf-8")
     load_module(stub, path)
     return stub, tuple(steps)
+
+
+def engine_commit_issues(identity: Mapping, toolchain_raw: bytes | None) -> list[str]:
+    """The validation engine must be the one the target repository pins.
+
+    The engine gate's meaning is the engine's: its bound commit
+    (``validation_engine_identity``) must equal
+    ``workflow_toolchain.axiom_rules_engine_ref`` of the repository's
+    ``.axiom/workflow-toolchain.toml`` at the base commit. A missing or
+    different pin refuses.
+    """
+    import tomllib
+
+    pinned = None
+    if toolchain_raw is not None:
+        try:
+            table = tomllib.loads(toolchain_raw.decode("utf-8"))
+        except (UnicodeError, tomllib.TOMLDecodeError):
+            table = {}
+        section = table.get("workflow_toolchain")
+        if isinstance(section, dict):
+            pinned = section.get("axiom_rules_engine_ref")
+    commit = identity.get("commit") if isinstance(identity, Mapping) else None
+    if not isinstance(pinned, str) or not _SHA1.fullmatch(pinned):
+        return [
+            ValidationIssue(
+                "the engine gate needs the base's pinned validation engine "
+                "(workflow_toolchain.axiom_rules_engine_ref), and it has none",
+                check=CHECK_PIN_ENGINE,
+            )
+        ]
+    if commit != pinned:
+        return [
+            ValidationIssue(
+                f"the engine gate ran validation engine {commit}, but the base pins "
+                f"{pinned}",
+                check=CHECK_PIN_ENGINE,
+            )
+        ]
+    return []
 
 
 def admit_cascade(
@@ -2192,6 +2250,7 @@ def cascade_record(
     *,
     owners: Sequence[Mapping],
     neutral: Sequence[Mapping],
+    engine_gate: Mapping,
 ) -> dict:
     """The receipt's ``pin_cascade`` field.
 
@@ -2210,6 +2269,7 @@ def cascade_record(
         "owners": sorted(
             (dict(item) for item in owners), key=lambda item: item["pinner_path"]
         ),
+        "engine_gate": json.loads(json.dumps(engine_gate)),
         "pinners": cascade.pinner_records(),
         "preexisting_stale": cascade.stale_records(),
         "schema": CASCADE_SCHEMA,
@@ -2217,8 +2277,91 @@ def cascade_record(
 
 
 _RECORD_KEYS: Final = frozenset(
-    {"schema", "pinners", "preexisting_stale", "guarded", "owners", "neutral"}
+    {
+        "schema",
+        "pinners",
+        "preexisting_stale",
+        "guarded",
+        "owners",
+        "neutral",
+        "engine_gate",
+    }
 )
+_ENGINE_GATE_KEYS: Final = frozenset(
+    {"validation_engine_commit", "stub_steps", "environment", "importers"}
+)
+_ENGINE_ROW_KEYS: Final = frozenset(
+    {"path", "candidate_sha256", "base_stub_sha256", "identical"}
+)
+STUB_STEPS: Final = frozenset({STUB_STEP_VALUES, STUB_STEP_PLURAL})
+
+
+def engine_gate_record(engine: Mapping, commit: str) -> dict:
+    """The signed form of an engine gate result (no timings)."""
+    return {
+        "environment": sorted(
+            (
+                {"path": item["path"], "steps": list(item["steps"])}
+                for item in engine["environment"]
+            ),
+            key=lambda item: item["path"],
+        ),
+        "importers": sorted(
+            (
+                {key: row[key] for key in sorted(_ENGINE_ROW_KEYS)}
+                for row in engine["importers"]
+            ),
+            key=lambda item: item["path"],
+        ),
+        "stub_steps": list(engine["stub_steps"]),
+        "validation_engine_commit": commit,
+    }
+
+
+def engine_gate_record_issues(
+    record: object, label: str, importers: set[str]
+) -> list[str]:
+    """The engine gate record: exact shape, every importer present and equal."""
+    if not isinstance(record, dict) or set(record) != _ENGINE_GATE_KEYS:
+        return [_cascade_issue(f"{label} pin_cascade engine_gate is not exact")]
+    issues = []
+    if not isinstance(record["validation_engine_commit"], str) or not _SHA1.fullmatch(
+        record["validation_engine_commit"]
+    ):
+        issues.append(_cascade_issue(f"{label} engine_gate commit is invalid"))
+    steps = record["stub_steps"]
+    if not isinstance(steps, list) or not set(steps) <= STUB_STEPS:
+        issues.append(_cascade_issue(f"{label} engine_gate stub_steps are invalid"))
+    environment = record["environment"]
+    if not isinstance(environment, list) or not all(
+        isinstance(item, dict)
+        and set(item) == {"path", "steps"}
+        and _safe_repo_path(item["path"])
+        and isinstance(item["steps"], list)
+        and item["steps"]
+        and set(item["steps"]) <= STUB_STEPS
+        for item in environment
+    ):
+        issues.append(_cascade_issue(f"{label} engine_gate environment is invalid"))
+    rows = record["importers"]
+    if not isinstance(rows, list) or not all(
+        isinstance(row, dict)
+        and set(row) == _ENGINE_ROW_KEYS
+        and _safe_repo_path(row["path"])
+        and isinstance(row["candidate_sha256"], str)
+        and _SHA256.fullmatch(row["candidate_sha256"]) is not None
+        and row["identical"] is True
+        and row["base_stub_sha256"] == row["candidate_sha256"]
+        for row in rows
+    ):
+        issues.append(
+            _cascade_issue(f"{label} engine_gate does not show every importer equal")
+        )
+    elif {row["path"] for row in rows} != importers:
+        issues.append(
+            _cascade_issue(f"{label} engine_gate does not cover exactly the importers")
+        )
+    return issues
 
 
 def _pinners_shape_issues(pinners: object, label: str) -> tuple[list[str], list[str]]:
@@ -2423,6 +2566,17 @@ def cascade_record_issues(record: object, label: str) -> list[str]:
         for item in guarded
     ):
         issues.append(_cascade_issue(f"{label} pin_cascade guarded is invalid"))
+    issues.extend(
+        engine_gate_record_issues(
+            record["engine_gate"],
+            label,
+            {
+                item.get("importer_path")
+                for item in record["guarded"]
+                if isinstance(record["guarded"], list) and isinstance(item, dict)
+            },
+        )
+    )
     neutral = record["neutral"]
     if (
         not isinstance(neutral, list)

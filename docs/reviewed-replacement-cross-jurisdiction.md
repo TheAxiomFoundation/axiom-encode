@@ -694,6 +694,28 @@ transaction, when all of this holds:
    Since the old roots do not compile with the validation engine, whole-tree
    validation compares no primary entry for them; this gate is what makes
    "the pinner computes the same thing" an engine fact.
+   The gate runs only with the validation engine that the target
+   repository pins (`workflow_toolchain.axiom_rules_engine_ref` at the base
+   commit); another or no pin refuses. The receipt signs its result
+   (`pin_cascade.engine_gate`: the engine commit, the stub steps, each
+   stubbed neighbour with its steps, and per importer the digests of both
+   compiled views and their equality); the guard replays the stub steps from
+   the base bytes without an engine.
+
+   **What the gate proves.** Each importer's compiled program (under the
+   pinned validation engine the artifact is the importer's whole flattened
+   program, every imported entry with its versions, values, dates, unit and
+   expression) is identical against the replacement and against the base
+   minus retired metadata, on a tree where neighbouring modules with
+   retired metadata are stubbed identically on both sides. **What it does
+   not prove.** That the landed pinner compiles on the real tree (273/11/c
+   still fails under `89571cc2` until 273/24 is replaced); the served path
+   uses the program engine, compared separately by the whole-tree program
+   step. In effect the gate admits only metadata-only replacements of a
+   pinned primary: a change to any rule of the primary refuses, read or not.
+   A parameter `dtype` or rule `source` change passes the gate (the engine
+   does not compute with them); the YAML guard refuses a `dtype` change and a
+   `source` change of a name another import declares.
 7. **Neutral for the engine, passing for CI.** Whole-tree validation compiles
    each pinner once more on the candidate tree with its stale bytes in place
    (same tree path) and requires the same outcome; it then applies the CI
@@ -732,6 +754,12 @@ class:
 | `_cmd_migrate_rulespec_paths` (path migration) | refuses: needs one generated owner |
 | `_manifest_census` (census report) | not counted as an encoder owner |
 | `cmd_retire` | reads coverage only (sole owner), not the class: unchanged |
+
+Turn `PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER` on only after the engine gate
+is in place, and one owner at a time. The residual risks: the signed
+equivalence rests on stubbed neighbours and on one validation engine
+version (both recorded in the receipt), and the author of a manual owner
+record loses that record without a consent step.
 
 **Scope.** Still exactly one primary per replacement; the cascade adds only
 pin-refresh files. No multi-primary lane.

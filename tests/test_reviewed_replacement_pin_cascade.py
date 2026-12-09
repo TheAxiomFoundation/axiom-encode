@@ -1077,7 +1077,23 @@ def _record(cascade, guarded):
         }
         for item in cascade.pinners
     ]
-    return pc.cascade_record(cascade, guarded, owners=owners, neutral=neutral)
+    engine_gate = {
+        "validation_engine_commit": "a" * 40,
+        "stub_steps": [],
+        "environment": [],
+        "importers": [
+            {
+                "path": path,
+                "candidate_sha256": "b" * 64,
+                "base_stub_sha256": "b" * 64,
+                "identical": True,
+            }
+            for path in sorted({item.importer_path for item in guarded})
+        ],
+    }
+    return pc.cascade_record(
+        cascade, guarded, owners=owners, neutral=neutral, engine_gate=engine_gate
+    )
 
 
 def test_the_cascade_record_is_exact(switch_on):
@@ -1281,6 +1297,12 @@ def test_owner_paths_may_not_overlap_between_pinners(switch_on):
             "pinners": pinners,
             "preexisting_stale": [],
             "guarded": [],
+            "engine_gate": {
+                "validation_engine_commit": "a" * 40,
+                "stub_steps": [],
+                "environment": [],
+                "importers": [],
+            },
             "neutral": [
                 {
                     "path": p,
@@ -1631,3 +1653,61 @@ def test_a_base_with_a_repeated_key_refuses_for_a_fragment_importer(switch_on):
     new = metadata_only().replace(b"imports:\n  - us:statutes/7/2012/j\n", b"")
     with pytest.raises(pc.PinCascadeError, match="repeats a mapping key"):
         _semantic(tree, new)
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        '"us/guidance/x/page-1\\n    values: injected"',
+        "'us/guidance/x/page-1'",
+        "us/guidance//x",
+        "us/guidance/x/page-1 # c",
+    ],
+)
+def test_the_base_stub_refuses_a_non_plain_or_non_canonical_first_path(
+    switch_on, first
+):
+    raw = (
+        "format: rulespec/v1\nmodule:\n  summary: s\n  source_verification:\n"
+        f"    corpus_citation_paths:\n      - {first}\n      - us/guidance/x/page-2\n"
+        "rules:\n" + _rule("a")
+    ).encode()
+    if first.endswith("# c"):
+        # A comment is not part of the scalar: the plain path is canonical.
+        stub, _steps = pc.base_stub(raw, PRIMARY)
+        assert b"injected" not in stub
+        return
+    with pytest.raises(pc.PinCascadeError, match="base stub"):
+        pc.base_stub(raw, PRIMARY)
+
+
+def test_engine_commit_issues(switch_on):
+    toml = b'[workflow_toolchain]\naxiom_rules_engine_ref = "' + b"a" * 40 + b'"\n'
+    assert pc.engine_commit_issues({"commit": "a" * 40}, toml) == []
+    assert pc.engine_commit_issues({"commit": "b" * 40}, toml)
+    assert pc.engine_commit_issues({"commit": "a" * 40}, None)
+    assert pc.engine_commit_issues({"commit": "a" * 40}, b"[toolchain]\n")
+    assert all(
+        i.check == pc.CHECK_PIN_ENGINE.id
+        for i in pc.engine_commit_issues({"commit": "b" * 40}, toml)
+    )
+
+
+def test_the_engine_gate_record_must_show_every_importer_equal(switch_on):
+    tree = base_tree()
+    cascade, guarded = pc.admit_cascade(tree, PRIMARY, metadata_only())
+    record = _record(cascade, guarded)
+    assert pc.cascade_record_issues(record, "r") == []
+    for mutate in (
+        lambda r: r["engine_gate"]["importers"][0].update(identical=False),
+        lambda r: r["engine_gate"]["importers"][0].update(base_stub_sha256="c" * 64),
+        lambda r: r["engine_gate"]["importers"].pop(),
+        lambda r: r["engine_gate"].update(stub_steps=["other"]),
+        lambda r: r["engine_gate"].update(validation_engine_commit="x"),
+        lambda r: r["engine_gate"]["environment"].append(
+            {"path": "a/b.yaml", "steps": []}
+        ),
+    ):
+        broken = _record(cascade, guarded)
+        mutate(broken)
+        assert pc.cascade_record_issues(broken, "r"), mutate

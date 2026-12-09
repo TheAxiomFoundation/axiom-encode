@@ -116,6 +116,7 @@ def cascade_writer(
     pinner_owner: bytes | None = None,
     deep_owner: bytes | None = None,
     primary_rules: str = "",
+    engine_pin: str | None = None,
 ) -> Writer:
     """Base: f <- g (fresh) <- h (fresh); tn pins g stale. Candidate: f + refresh.
 
@@ -166,6 +167,13 @@ def cascade_writer(
             "sha256:" + "c9" * 32,
         ),
     )
+    if engine_pin is None:
+        engine_pin = tools.identities["validation_engine"]["commit"]
+    if engine_pin:
+        run.write(
+            ".axiom/workflow-toolchain.toml",
+            f'[workflow_toolchain]\naxiom_rules_engine_ref = "{engine_pin}"\n'.encode(),
+        )
     run.base = run.commit("base: a pinned limit, two pinners and a stale pin")
     run.owners = {}
     new_primary = module("new", rules=LIMIT.format(value=new_limit) + primary_rules)
@@ -912,5 +920,132 @@ def test_the_engine_gate_stubs_an_unrelated_retired_import(tmp_path, tools, lane
     engine, refusals = universe.pin_cascade_engine_gate(
         tools, tree, primary=R2_PRIMARY, base_primary=old, cascade=cascade
     )
-    assert refusals == [] and engine["environment"] == ["us/statutes/9/z.yaml"]
+    assert refusals == [] and engine["environment"] == [
+        {"path": "us/statutes/9/z.yaml", "steps": [pc.STUB_STEP_VALUES]}
+    ]
     assert (tree / "us/statutes/9/z.yaml").read_bytes() == retired
+
+
+# --- Round 3 of the review: gate wiring, engine pin, signed gate record ------------
+
+
+def test_a_changed_value_ends_in_an_engine_refusal_with_the_yaml_guard_off(
+    tmp_path, monkeypatch, tools
+):
+    """The YAML guard returns nothing; the value change is declared, so
+    replacement_check and the whole-tree comparison accept it. Only the
+    engine gate can refuse it, and only with a stub of the GIT BASE (a stub
+    of the candidate would compile the same as the candidate)."""
+    from tests.test_reviewed_replacement_promotion import LIMIT_CHANGE
+
+    monkeypatch.setattr(pc, "semantic_issues", lambda *a, **k: ([], []))
+    run = cascade_writer(tmp_path, tools, monkeypatch, new_limit="2")
+    run.behavior_change_record = LIMIT_CHANGE
+    with pytest.raises(ValueError, match="whole-tree validation refused") as caught:
+        run.run(monkeypatch)
+    assert "compiles differently against the replacement" in str(caught.value)
+    run.assert_untouched()
+
+
+@pytest.mark.parametrize(
+    ("pin", "message"), [("0" * 40, "but the base pins"), ("", "it has none")]
+)
+def test_the_engine_gate_needs_the_pinned_validation_engine(
+    tmp_path, monkeypatch, tools, pin, message
+):
+    run = cascade_writer(tmp_path, tools, monkeypatch, engine_pin=pin)
+    with pytest.raises(ValueError, match=message):
+        run.run(monkeypatch)
+    run.assert_untouched()
+
+
+def test_the_receipt_signs_the_engine_gate_and_the_guard_replays_it(
+    tmp_path, monkeypatch, tools
+):
+    run = cascade_writer(tmp_path, tools, monkeypatch)
+    run.run(monkeypatch)
+    payload = json.loads((run.repo / CANONICAL).read_text())
+    binding = payload[receipt.BINDING_FIELD]
+    gate = binding["pin_cascade"]["engine_gate"]
+    assert (
+        gate["validation_engine_commit"]
+        == tools.identities["validation_engine"]["commit"]
+    )
+    assert (
+        gate["validation_engine_commit"]
+        == (binding["cross_jurisdiction"]["tools"]["validation_engine"]["commit"])
+    )
+    assert {row["path"] for row in gate["importers"]} == {PINNER, DEEP, STALE}
+    assert all(
+        row["identical"] and row["candidate_sha256"] == row["base_stub_sha256"]
+        for row in gate["importers"]
+    )
+    assert gate["stub_steps"] == [] and gate["environment"] == []
+    changed = [CANONICAL, P_CANONICAL, D_CANONICAL]
+    assert _guard(run, changed, run.base) == []
+    # A stub step the base bytes do not give is caught without an engine.
+    binding["pin_cascade"]["engine_gate"]["stub_steps"] = [pc.STUB_STEP_VALUES]
+    (run.repo / CANONICAL).write_text(json.dumps(payload, indent=2, sort_keys=True))
+    issues = _guard(run, changed, run.base)
+    assert any("do not replay from its base bytes" in i for i in issues)
+
+
+def _gate(tmp_path, tools, files, old, new):
+    cascade = pc.derive_cascade(files, R2_PRIMARY, new)
+    tree = (tmp_path / "c" / "rulespec-us").resolve()
+    candidate = dict(files, **{R2_PRIMARY: new})
+    candidate.update({item.path: item.after for item in cascade.pinners})
+    for path, raw in candidate.items():
+        (tree / path).parent.mkdir(parents=True, exist_ok=True)
+        (tree / path).write_bytes(raw)
+    return cascade, universe.pin_cascade_engine_gate(
+        tools, tree, primary=R2_PRIMARY, base_primary=old, cascade=cascade
+    )
+
+
+def test_the_engine_gate_compiles_a_stale_only_importer(tmp_path, tools, lane_on):
+    """The cascade's only importer holds a pre-existing stale pin."""
+    old = r2_mod(r2_par("a", 1))
+    new = r2_mod(r2_par("a", 2))
+    files = {
+        R2_PRIMARY: old,
+        R2_PINNER: r2_pinner("sha256:" + "c9" * 32, "a", ["us:statutes/9/f"], "a[0]"),
+    }
+    cascade, (engine, refusals) = _gate(tmp_path, tools, files, old, new)
+    assert cascade.pinners == () and cascade.importers == ((R2_PINNER, R2_PRIMARY),)
+    assert [row["path"] for row in engine["importers"]] == [R2_PINNER]
+    assert any("compiles differently" in item for item in refusals)
+
+
+def test_the_engine_gate_checks_every_importer(tmp_path, tools, lane_on):
+    """Two importers: the first does not import the primary's values and is
+    equal; only the SECOND differs."""
+    old = r2_mod(r2_par("a", 1))
+    new = r2_mod(r2_par("a", 2))
+    first = "us/statutes/9/a_first.yaml"
+    files = {
+        R2_PRIMARY: old,
+        first: r2_pinner("sha256:" + sha(old), "a", [], "'1'"),
+        R2_PINNER: r2_pinner("sha256:" + sha(old), "a", ["us:statutes/9/f"], "a[0]"),
+    }
+    _cascade, (engine, refusals) = _gate(tmp_path, tools, files, old, new)
+    rows = {row["path"]: row["identical"] for row in engine["importers"]}
+    assert rows == {first: True, R2_PINNER: False}
+    assert [item.split(":", 1)[0] for item in refusals] == [R2_PINNER]
+
+
+def test_the_engine_gate_compiles_the_replacement_as_it_is(tmp_path, tools, lane_on):
+    """The replacement is never stubbed: one that still carries retired
+    source metadata cannot be compiled, and the gate refuses."""
+    old = r2_mod(r2_par("a", 1))
+    new = old.replace(
+        b"  summary: s\n",
+        b"  summary: s\n  source_verification:\n    corpus_citation_path: us/statute/9/f\n"
+        b"    values:\n      a: 1\n",
+    )
+    files = {
+        R2_PRIMARY: old,
+        R2_PINNER: r2_pinner("sha256:" + sha(old), "a", ["us:statutes/9/f"], "a[0]"),
+    }
+    _cascade, (_engine, refusals) = _gate(tmp_path, tools, files, old, new)
+    assert any("cannot decide" in item for item in refusals)

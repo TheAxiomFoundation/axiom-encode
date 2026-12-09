@@ -1024,6 +1024,13 @@ def pin_cascade_record_problems(record: object, primary: str) -> list[str]:
         ]
         if isinstance(pinners, list)
         else None,
+        # Admission runs no engine: the gate's record exists only in the receipt.
+        "engine_gate": {
+            "validation_engine_commit": "0" * 40,
+            "stub_steps": [],
+            "environment": [],
+            "importers": [],
+        },
     }
     problems = [
         str(item) for item in pin_cascade.cascade_record_issues(shaped, "record")

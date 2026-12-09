@@ -719,6 +719,25 @@ def _shape_issues(binding: object) -> list[str]:
                 record, "reviewed_replacement"
             )
         )
+        engine = record.get("engine_gate") if isinstance(record, dict) else None
+        whole_tools = (
+            binding["cross_jurisdiction"].get("tools")
+            if isinstance(binding["cross_jurisdiction"], dict)
+            else None
+        )
+        if isinstance(engine, dict) and (
+            not isinstance(whole_tools, dict)
+            or not isinstance(whole_tools.get("validation_engine"), dict)
+            or engine.get("validation_engine_commit")
+            != whole_tools["validation_engine"].get("commit")
+        ):
+            issues.append(
+                ValidationIssue(
+                    "reviewed_replacement pin_cascade engine_gate names another "
+                    "validation engine than the whole-tree validation",
+                    check=CHECK_RECEIPT_SHAPE,
+                )
+            )
         if isinstance(record, dict) and isinstance(record.get("owners"), list):
             # A pinner's owner census can never name the primary's own
             # owner paths, and no pinner is the primary or its companion.
@@ -1206,6 +1225,37 @@ def base_issues(
         )
     record = binding.get("pin_cascade")
     if isinstance(record, dict):
+        # Replay what the engine gate stubbed, without an engine: the stub
+        # steps of the base primary and of each stubbed neighbour follow from
+        # their bytes at the base.
+        from . import reviewed_replacement_pin_cascade as pin_cascade
+
+        engine = record["engine_gate"]
+        expected_stubs = [(primary, list(engine["stub_steps"]))] + [
+            (item["path"], list(item["steps"])) for item in engine["environment"]
+        ]
+        for path, steps in expected_stubs:
+            raw, faults = read_base(path)
+            issues.extend(
+                ValidationIssue(f"{manifest_label} {fault}", check=CHECK_RECEIPT_BASE)
+                for fault in faults
+            )
+            if faults:
+                continue
+            try:
+                replayed = (
+                    None if raw is None else list(pin_cascade.base_stub(raw, path)[1])
+                )
+            except pin_cascade.PinCascadeError:
+                replayed = None
+            if replayed != steps:
+                issues.append(
+                    ValidationIssue(
+                        f"{manifest_label} reviewed_replacement engine gate stub "
+                        f"steps of {path} do not replay from its base bytes",
+                        check=CHECK_RECEIPT_BASE,
+                    )
+                )
         befores = {item["path"]: item["before_sha256"] for item in record["pinners"]}
         for item in record["owners"]:
             pinner = item["pinner_path"]

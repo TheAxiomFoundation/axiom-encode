@@ -12541,6 +12541,17 @@ def _cmd_promote_reviewed_replacement(args) -> None:
             axiom_rules_path=axiom_rules_path,
             axiom_compose_path=axiom_compose_path,
         )
+        if cascade is not None:
+            # The engine gate means what the pinned validation engine means.
+            engine_refusals = _pin_cascade.engine_commit_issues(
+                tools.identities.get("validation_engine", {}),
+                blob(base, ".axiom/workflow-toolchain.toml"),
+            )
+            if engine_refusals:
+                raise ValueError(
+                    "pin cascade refused: "
+                    + "; ".join(str(item) for item in engine_refusals)
+                )
         try:
             whole_tree = _universe.validate_replacement(
                 tools,
@@ -12692,6 +12703,10 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                                     guarded,
                                     owners=pin_owner_entries,
                                     neutral=whole_tree["pin_cascade"]["neutral"],
+                                    engine_gate=_pin_cascade.engine_gate_record(
+                                        whole_tree["pin_cascade"]["engine_gate"],
+                                        tools.identities["validation_engine"]["commit"],
+                                    ),
                                 )
                             }
                             if cascade is not None

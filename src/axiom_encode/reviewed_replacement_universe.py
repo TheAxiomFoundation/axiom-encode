@@ -2495,6 +2495,7 @@ def pin_cascade_engine_gate(
     for importer in importers:
         reach |= _pin_cascade.import_closure(view, importer)
     environment: dict[str, bytes] = {}
+    environment_steps: dict[str, tuple[str, ...]] = {}
     for module in sorted(reach - {primary}):
         if module not in view.files:
             continue
@@ -2508,6 +2509,7 @@ def pin_cascade_engine_gate(
             ]
         if module_steps:
             environment[module] = module_stub
+            environment_steps[module] = module_steps
 
     def compile_all() -> dict[str, tuple["UnitResult", float]]:
         results = {}
@@ -2550,6 +2552,8 @@ def pin_cascade_engine_gate(
                 "path": path,
                 "candidate": "artifact" if a.ok else "failure",
                 "base_stub": "artifact" if b.ok else "failure",
+                "candidate_sha256": None if a_view is None else _digest_text(a_view),
+                "base_stub_sha256": None if b_view is None else _digest_text(b_view),
                 "identical": identical,
                 "seconds": round(a_seconds + b_seconds, 3),
             }
@@ -2567,7 +2571,10 @@ def pin_cascade_engine_gate(
             )
     return {
         "stub_steps": list(steps),
-        "environment": sorted(environment),
+        "environment": [
+            {"path": path, "steps": list(environment_steps[path])}
+            for path in sorted(environment)
+        ],
         "importers": rows,
     }, refusals
 
