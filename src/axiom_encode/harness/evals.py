@@ -21431,6 +21431,52 @@ def _extract_rulespec_period_granularity(rulespec_content: str | None) -> str | 
     return match.group(1) if match else None
 
 
+def _extract_rulespec_rule_periods(rulespec_content: str | None) -> dict[str, str]:
+    """Return the declared `period:` of each named rule of a RuleSpec module."""
+    if not rulespec_content:
+        return {}
+    try:
+        payload = yaml.safe_load(rulespec_content)
+    except yaml.YAMLError:
+        return {}
+    rules = payload.get("rules") if isinstance(payload, dict) else None
+    if not isinstance(rules, list):
+        return {}
+    periods: dict[str, str] = {}
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        name = rule.get("name")
+        period = rule.get("period")
+        if isinstance(name, str) and period in {"Year", "Month", "Week", "Day"}:
+            periods[name] = period
+    return periods
+
+
+def _case_period_granularity(
+    case: dict,
+    module_granularity: str | None,
+    rule_periods: dict[str, str],
+) -> str | None:
+    """Return the granularity that a test case's period must follow.
+
+    A module can declare rules of more than one period. The module granularity
+    is the first declared one, so a case that asserts only `period: Month`
+    rules of a module whose first rule is a `Day` rule got the day treatment,
+    which turns its valid `YYYY-MM` period into a refused ISO day string. A
+    case whose every asserted output is a local Month rule follows the Month
+    treatment instead.
+    """
+    if module_granularity == "Month" or not rule_periods:
+        return module_granularity
+    output_keys = _case_output_keys(case)
+    if not output_keys:
+        return module_granularity
+    if all(rule_periods.get(key.rsplit("#", 1)[-1]) == "Month" for key in output_keys):
+        return "Month"
+    return module_granularity
+
+
 def _default_test_period_for_granularity(
     granularity: str | None,
     effective_date: date,
@@ -21749,7 +21795,8 @@ def _normalize_test_periods_to_effective_dates(
 ) -> str:
     """Normalize annual test periods to concrete dates that survive effective-date compilation."""
     normalized = _normalize_comma_numeric_literals(content)
-    granularity = _extract_rulespec_period_granularity(rulespec_content)
+    module_granularity = _extract_rulespec_period_granularity(rulespec_content)
+    rule_periods = _extract_rulespec_rule_periods(rulespec_content)
     effective_date = _extract_effective_date_for_tests(
         rulespec_content=rulespec_content,
         source_text=source_text,
@@ -21790,6 +21837,9 @@ def _normalize_test_periods_to_effective_dates(
         if _is_exact_repair_removal_marker(case):
             return case
         normalized_case = _repair_misindented_period_mapping_fields(case)
+        granularity = _case_period_granularity(
+            normalized_case, module_granularity, rule_periods
+        )
         if granularity == "Year" and effective_date is not None:
             normalized_case["period"] = _normalize_annual_test_period_value(
                 normalized_case.get("period"),
@@ -21833,7 +21883,7 @@ def _normalize_test_periods_to_effective_dates(
         filtered_cases: list[object] = []
         for case in cases:
             if (
-                granularity == "Month"
+                module_granularity == "Month"
                 and effective_date is not None
                 and isinstance(case, dict)
                 and "pre_effective" in str(case.get("name", "")).lower()
