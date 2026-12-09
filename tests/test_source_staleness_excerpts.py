@@ -358,6 +358,11 @@ def test_same_numbers_with_different_words_is_not_number_changed(tmp_path):
         ("exceed the level", "exceed the level", False),
         ("185%", "200%", False),
         ("exceed 185% of the level", None, False),
+        (
+            "A Individual ... 2026 ... $994",
+            "A Individual $914 2026 $943 $967 $994",
+            False,
+        ),
     ],
 )
 def test_excerpt_number_changed_requires_same_words(excerpt, nearest, expected):

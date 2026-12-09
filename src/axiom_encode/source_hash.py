@@ -1159,8 +1159,12 @@ def _number_variant_windows(
 
 
 def excerpt_number_changed(excerpt: str, nearest_text: str | None) -> bool:
-    """Whether ``nearest_text`` keeps the excerpt's words but not its numbers."""
-    if not nearest_text:
+    """Whether ``nearest_text`` keeps the excerpt's words but not its numbers.
+
+    An excerpt with a ``...`` gap is never contiguous source text, so its
+    tokens cannot be aligned to a stretch of the source and it is not flagged.
+    """
+    if not nearest_text or _LOOSE_ELLIPSIS.search(excerpt):
         return False
     return (
         next(
