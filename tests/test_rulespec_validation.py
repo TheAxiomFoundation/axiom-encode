@@ -3598,7 +3598,9 @@ rules:
     assert issues == [
         "Derived rule missing companion output coverage: "
         "`us:statutes/7/2015/e#student_single_parent_exception_applies` "
-        "is not asserted by the companion `.test.yaml` file."
+        "is not asserted by the companion `.test.yaml` file. "
+        "Add a companion case whose `output` asserts `us:statutes/7/2015/e#student_single_parent_exception_applies` with the "
+        "value that the source text gives for the case's inputs."
     ]
 
 
@@ -3654,7 +3656,9 @@ rules:
     assert issues == [
         "Derived rule missing companion output coverage: "
         "`us:statutes/26/63/f#blind_under_subsection_f` "
-        "is not asserted by the companion `.test.yaml` file."
+        "is not asserted by the companion `.test.yaml` file. "
+        "Add a companion case whose `output` asserts `us:statutes/26/63/f#blind_under_subsection_f` with the "
+        "value that the source text gives for the case's inputs."
     ]
 
 
@@ -3732,7 +3736,10 @@ rules:
     assert issues == [
         "Judgment rule missing positive companion output coverage: "
         "`us:statutes/26/3102/f/1#subsection_a_applies_to_additional_medicare_tax_wages_above_employer_threshold` "
-        "is not asserted as `holds` by the companion `.test.yaml` file."
+        "is not asserted as `holds` by the companion `.test.yaml` file. "
+        "Add a companion case whose inputs meet the "
+        "conditions that the source text states for `us:statutes/26/3102/f/1#subsection_a_applies_to_additional_medicare_tax_wages_above_employer_threshold` and whose "
+        "`output` asserts it as `holds`."
     ]
 
 
@@ -3878,7 +3885,10 @@ rules:
     assert issues == [
         "Judgment rule missing positive companion output coverage: "
         "`us-nj:statutes/54a/4-7#subsection_f_applies` is not asserted as "
-        "`holds` by the companion `.test.yaml` file."
+        "`holds` by the companion `.test.yaml` file. "
+        "Add a companion case whose inputs meet the "
+        "conditions that the source text states for `us-nj:statutes/54a/4-7#subsection_f_applies` and whose "
+        "`output` asserts it as `holds`."
     ]
 
 
@@ -4020,7 +4030,10 @@ rules:
     assert issues == [
         "Judgment rule missing positive companion output coverage: "
         "`us-co:regulations/10-ccr-2506-1/4.801.43#terminated_claim_reactivation_prohibited` "
-        "is not asserted as `holds` by the companion `.test.yaml` file."
+        "is not asserted as `holds` by the companion `.test.yaml` file. "
+        "Add a companion case whose inputs meet the "
+        "conditions that the source text states for `us-co:regulations/10-ccr-2506-1/4.801.43#terminated_claim_reactivation_prohibited` and whose "
+        "`output` asserts it as `holds`."
     ]
 
 
