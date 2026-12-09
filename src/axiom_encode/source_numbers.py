@@ -26,8 +26,9 @@ on its own against every place its words occur in the unit. Words are
 aligned on word tokens, so numbers and locators between source words (PDF
 line numbers, footnote marks) do not break an alignment; up to three leading
 label words of a piece may be dropped ("MSA: The allowance is $132" aligns
-with "The allowance is $104"). At the edges of a piece only the amount next
-to the words is read, so an alignment never takes a value from the next
+with "The allowance is $104"). At the edges of a piece amounts are read
+in order away from the words (the excerpt's first trailing amount against
+the source's first), so an alignment never takes a value from the next
 table column.
 
 A piece reports a change only when one of its amounts is absent, at the
