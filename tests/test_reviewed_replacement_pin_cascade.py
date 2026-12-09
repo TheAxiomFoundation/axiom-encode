@@ -1661,6 +1661,8 @@ def test_a_base_with_a_repeated_key_refuses_for_a_fragment_importer(switch_on):
         '"us/guidance/x/page-1\\n    values: injected"',
         "'us/guidance/x/page-1'",
         "us/guidance//x",
+        "us/guidance/x y",
+        "us/guidance/x:y",
         "us/guidance/x/page-1 # c",
     ],
 )

@@ -716,6 +716,11 @@ transaction, when all of this holds:
    A parameter `dtype` or rule `source` change passes the gate (the engine
    does not compute with them); the YAML guard refuses a `dtype` change and a
    `source` change of a name another import declares.
+   The bound engine's identity comes from an `engine-bind` receipt beside the
+   binary, whose `binary_sha256` must match the binary: a consistency check,
+   not proof of origin (the same trust as the whole-tree validation's tool
+   identity). The guard re-checks that the signed engine commit equals the
+   base's pinned `axiom_rules_engine_ref`.
 7. **Neutral for the engine, passing for CI.** Whole-tree validation compiles
    each pinner once more on the candidate tree with its stale bytes in place
    (same tree path) and requires the same outcome; it then applies the CI

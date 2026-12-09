@@ -1231,6 +1231,22 @@ def base_issues(
         from . import reviewed_replacement_pin_cascade as pin_cascade
 
         engine = record["engine_gate"]
+        # The engine the gate ran must be the one the base pins.
+        toolchain, faults = read_base(".axiom/workflow-toolchain.toml")
+        issues.extend(
+            ValidationIssue(f"{manifest_label} {fault}", check=CHECK_RECEIPT_BASE)
+            for fault in faults
+        )
+        if not faults:
+            issues.extend(
+                ValidationIssue(
+                    f"{manifest_label} reviewed_replacement {item}",
+                    check=CHECK_RECEIPT_BASE,
+                )
+                for item in pin_cascade.engine_commit_issues(
+                    {"commit": engine["validation_engine_commit"]}, toolchain
+                )
+            )
         expected_stubs = [(primary, list(engine["stub_steps"]))] + [
             (item["path"], list(item["steps"])) for item in engine["environment"]
         ]

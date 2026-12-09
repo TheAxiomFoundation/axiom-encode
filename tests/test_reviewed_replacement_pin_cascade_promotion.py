@@ -1049,3 +1049,38 @@ def test_the_engine_gate_compiles_the_replacement_as_it_is(tmp_path, tools, lane
     }
     _cascade, (_engine, refusals) = _gate(tmp_path, tools, files, old, new)
     assert any("cannot decide" in item for item in refusals)
+
+
+# --- Round 4 of the review: nits ----------------------------------------------------
+
+
+def _tamper_receipt(run, change):
+    payload = json.loads((run.repo / CANONICAL).read_text())
+    change(payload[receipt.BINDING_FIELD])
+    (run.repo / CANONICAL).write_text(json.dumps(payload, indent=2, sort_keys=True))
+    return _guard(run, [CANONICAL, P_CANONICAL, D_CANONICAL], run.base)
+
+
+def test_the_guard_rechecks_the_engine_pin_of_the_base(tmp_path, monkeypatch, tools):
+    run = cascade_writer(tmp_path, tools, monkeypatch)
+    run.run(monkeypatch)
+
+    def both(binding):
+        binding["pin_cascade"]["engine_gate"]["validation_engine_commit"] = "1" * 40
+        binding["cross_jurisdiction"]["tools"]["validation_engine"]["commit"] = "1" * 40
+
+    issues = _tamper_receipt(run, both)
+    assert any("but the base pins" in i for i in issues), issues
+
+
+def test_the_receipt_engine_commit_must_equal_the_tools_commit(
+    tmp_path, monkeypatch, tools
+):
+    run = cascade_writer(tmp_path, tools, monkeypatch)
+    run.run(monkeypatch)
+
+    def gate_only(binding):
+        binding["pin_cascade"]["engine_gate"]["validation_engine_commit"] = "1" * 40
+
+    issues = _tamper_receipt(run, gate_only)
+    assert any("names another validation engine" in i for i in issues), issues
