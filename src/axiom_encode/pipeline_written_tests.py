@@ -44,6 +44,8 @@ from pathlib import Path
 
 import yaml
 
+from axiom_encode.yaml_serialization import safe_dump_yaml
+
 REGISTRY_FILE = "known-pipeline-written-tests.yaml"
 SCHEMA_VERSION = 1
 TEST_SUFFIX = ".test.yaml"
@@ -175,7 +177,7 @@ def render(cases: Iterable[Key], *, ceiling: int | None = None) -> str:
             for (test, reason), names in sorted(grouped.items())
         ],
     }
-    body = yaml.safe_dump(
+    body = safe_dump_yaml(
         document,
         sort_keys=False,
         allow_unicode=False,
