@@ -855,3 +855,14 @@ def test_nearest_text_falls_back_when_the_rarest_words_are_elsewhere():
     nearest = nearest_source_text("qqq rrr sss the cat sat on the mat", text)
     assert nearest is not None
     assert "cat sat on the mat" in nearest
+
+
+def test_a_row_with_several_year_columns_holds_the_excerpt_amount():
+    source = (
+        "Type 2023 2024 2025 2026 Couple, one eligible (C1) $1,300 $1,320 "
+        "$1,350 $1,380 Couple, both eligible (C2) $1,800 $1,830 $1,860 $1,900"
+    )
+    assert _numbers("Couple, one eligible (C1) $1,380", source).changed is False
+    result = _numbers("Couple, one eligible (C1) $1,395", source)
+    assert result.changed is True
+    assert result.changes == (("$1,395", "$1,300"),)

@@ -26,10 +26,10 @@ on its own against every place its words occur in the unit. Words are
 aligned on word tokens, so numbers and locators between source words (PDF
 line numbers, footnote marks) do not break an alignment; up to three leading
 label words of a piece may be dropped ("MSA: The allowance is $132" aligns
-with "The allowance is $104"). At the edges of a piece amounts are read
-in order away from the words (the excerpt's first trailing amount against
-the source's first), so an alignment never takes a value from the next
-table column.
+with "The allowance is $104"). At the edges of a piece the excerpt's amount
+counts as present when the run of amounts beside the words holds it (a row
+with several year columns); the reported source amount is the one at the
+same position, so a reported pair never mixes columns.
 
 A piece reports a change only when one of its amounts is absent, at the
 same place, from every occurrence of its words in the unit. An amount
@@ -263,15 +263,21 @@ class SourceNumberIndex:
                     yield segment, start
 
     def gap_amounts(
-        self, segment: int, word_start: int, gap: int, size: int, rank: int = 0
+        self,
+        segment: int,
+        word_start: int,
+        gap: int,
+        size: int,
+        rank: int | None = 0,
     ) -> list[NumberToken]:
         """Compared tokens in the source gap matching excerpt gap ``gap``.
 
-        Inside the words, every amount between the two words. At the edges
-        the amounts are read by position: after the last word, the excerpt's
-        ``rank``-th amount there is compared with the source's ``rank``-th
-        amount after it; before the first word, counting back from the word.
-        So an edge never reads a value from the next table column.
+        Inside the words, every amount between the two words. At the edges,
+        with a ``rank``, the amount at that position counted away from the
+        words (the source amount shown beside the excerpt's): so a reported
+        pair never mixes table columns. With ``rank=None``, the whole run of
+        amounts up to the next (or previous) word, for the presence test: a
+        row that prints several columns still holds the excerpt's value.
         """
         tokens = self.segments[segment]
         positions = self.word_positions[segment]
@@ -279,12 +285,14 @@ class SourceNumberIndex:
             begin = positions[word_start - 1] + 1 if word_start > 0 else 0
             span = tokens[begin : positions[word_start]]
             amounts = [token for token in span if token.kind in COMPARED_KINDS]
+            if rank is None:
+                return amounts
             return [amounts[-1 - rank]] if rank < len(amounts) else []
         begin = positions[word_start + gap] + 1
         following = word_start + gap + 1
         end = positions[following] if following < len(positions) else len(tokens)
         amounts = [token for token in tokens[begin:end] if token.kind in COMPARED_KINDS]
-        if gap < size - 1:
+        if gap < size - 1 or rank is None:
             return amounts
         return [amounts[rank]] if rank < len(amounts) else []
 
@@ -370,15 +378,16 @@ def _piece_changes(piece: _Piece, index: SourceNumberIndex) -> list[tuple[str, s
             ),
         )
         changes: list[tuple[str, str]] = []
-        for position, (_, amount) in enumerate(candidate.amounts):
+        for position, (gap, amount) in enumerate(candidate.amounts):
             # The amount is unchanged when any occurrence of the piece's words
-            # prints it at the same place. An amount printed elsewhere in the
+            # prints it at the same place (at an edge: anywhere in the run of
+            # amounts beside the words). An amount printed elsewhere in the
             # unit (another row, a history sentence, another limit) does not
             # count.
             if any(
-                token.value == amount.value
-                for reading in readings
-                for token in reading[position]
+                _compatible(amount, token) and token.value == amount.value
+                for segment, start in occurrences
+                for token in index.gap_amounts(segment, start, gap, size, None)
             ):
                 continue
             shown = readings[best][position] or next(
