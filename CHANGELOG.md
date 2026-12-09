@@ -1,3 +1,7 @@
+## 0.2.2428
+
+- Discharge proven NZ example and locator obligations (#2485)
+
 ## 0.2.2427
 
 - Admit verified waiver ledger transitions in corpus attestation carry (#2483)
