@@ -96,6 +96,7 @@ CHECK_MODULES: tuple[str, ...] = (
     "axiom_encode.harness.importer_interface",
     "axiom_encode.harness.source_statement_checks",
     "axiom_encode.harness.validator_pipeline",
+    "axiom_encode.encode_apply_checks",
     "axiom_encode.generalist_review_record",
     "axiom_encode.infra_checks",
     "axiom_encode.owner_checks",
