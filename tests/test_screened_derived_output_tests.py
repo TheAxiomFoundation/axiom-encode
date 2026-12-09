@@ -227,7 +227,12 @@ def test_eval_phase_writes_no_derived_output_case(tmp_path, monkeypatch):
         rulespec_file=args["rules_file"],
         policy_repo_root=args["repo_path"],
         axiom_rules_path=tmp_path / "engine",
-        issues=args["issues"],
+        # A remaining companion marker keeps the companion block reachable.
+        issues=[
+            *args["issues"],
+            "Test case `model_case` mixes derived output entities: "
+            "`ca:policies/example#a` and `ca:policies/example#b`.",
+        ],
         local_corpus_release=None,
     )
     assert result == []

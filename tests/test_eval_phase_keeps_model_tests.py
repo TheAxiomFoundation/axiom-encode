@@ -147,7 +147,7 @@ def _validator_issues(kind: str, repo: Path, rulespec_file: Path) -> list[str]:
 
 
 @pytest.mark.parametrize("kind", sorted(KINDS))
-def test_refusal_names_the_uncovered_output_with_a_hint(tmp_path, kind):
+def test_refusal_names_the_uncovered_output_and_the_case_to_add(tmp_path, kind):
     repo, rulespec_file, _test_file = _module(tmp_path, kind)
 
     [issue] = _validator_issues(kind, repo, rulespec_file)
