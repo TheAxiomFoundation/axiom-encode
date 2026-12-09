@@ -2,6 +2,8 @@
 
 from functools import partial
 
+import pytest
+
 from axiom_encode.bare_structure import nz_example_spans
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
@@ -117,14 +119,25 @@ def test_terminal_example_includes_unlabelled_prose_until_boundary():
     )
 
 
-def test_example_definition_guard_recognizes_predicates_but_not_refers_to():
-    prefix = "The board must publish awards.\nExample\n"
-    for predicate in ("is", "denotes"):
-        definition = f"{prefix}{predicate} an award worth $71."
+DEFINITION_PREFIX = "The board must publish awards.\nExample\n"
+
+
+def test_example_definition_guard_recognizes_both_predicate_arms():
+    # "includes" matches only the predicate pattern and "denotes" only the
+    # variable-meaning pattern, so each arm of the guard is pinned on its own.
+    for predicate in ("includes", "denotes"):
+        definition = f"{DEFINITION_PREFIX}{predicate} an award worth $71."
         assert nz_example_spans(definition, corpus_citation_path=NZ) == ()
         assert 71 in _analyze(definition).source_numeric_occurrence_values
 
-    # Known limit: "refers to" could also introduce a definition, but neither
-    # the predicate guard nor the variable-meaning guard recognizes it.
-    definition = f"{prefix}refers to an award worth $71."
-    assert 71 not in _analyze(definition).source_numeric_occurrence_values
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        'Known limit: "refers to" could also introduce a definition, but '
+        "neither the predicate guard nor the variable-meaning guard recognizes it."
+    ),
+)
+def test_example_definition_guard_recognizes_refers_to():
+    definition = f"{DEFINITION_PREFIX}refers to an award worth $71."
+    assert 71 in _analyze(definition).source_numeric_occurrence_values

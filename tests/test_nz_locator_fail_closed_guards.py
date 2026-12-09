@@ -28,16 +28,20 @@ def test_nz_locator_requires_compatible_statutory_parent():
     assert 41 not in _demanded_values(source.replace("section", "Schedule"))
 
 
-def test_nz_locator_does_not_mask_lettered_label_without_parent():
-    # The single spaced suffix letter is part of the label. An intro word
-    # and sentence end would suffice for a plain ordinal, but not this atom.
-    # There is no parent tail that could corroborate the suffix.
+def test_nz_locator_masks_only_a_plain_ordinal_not_a_lettered_label():
+    # The single spaced suffix letter is part of the label. For these
+    # keywords only a single plain ordinal is ever masked, so a lettered
+    # label stays demanded with or without a compatible parent tail.
     source = "The fee is $53 under clause 41 a."
     assert "clause 41 a." in authoritative_numeric_recall_text(
         source, corpus_citation_path=NZ
     )
     assert _demanded_values(source) == {41, 53}
     assert _demanded_values(source.replace("41 a", "41")) == {53}
+
+    with_parent = "The fee is $53 under clause 41 a of Schedule 2."
+    assert _demanded_values(with_parent) == {41, 53}
+    assert _demanded_values(with_parent.replace("41 a", "41")) == {53}
 
 
 def test_nz_bare_locator_requires_start_of_text():

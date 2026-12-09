@@ -775,9 +775,9 @@ def nz_example_spans(
     starting ``Note: This example ``; later nonempty text other than a number
     label, a new Example heading or another such marker voids all spans.
 
-    A bare ``Example`` heading is rejected as a possible definition subject
-    when the next line starts with any word in ``_PREDICATE``, or with
-    ``represents``, ``denotes`` or ``equals``.
+    A bare ``Example`` heading could be the subject of a definition: when the
+    next line starts with any word in ``_PREDICATE`` (ignoring case), or with
+    ``represents``, ``denotes`` or ``equals``, it voids all spans.
     """
     if not corpus_citation_path.startswith("nz/") or "Example" not in text:
         return ()
