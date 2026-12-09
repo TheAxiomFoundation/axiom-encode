@@ -14440,7 +14440,7 @@ class TestCmdEncode:
         dependency_root = tmp_path / "rulespec-uk"
         dependency_file = dependency_root / "uk/statutes/1/target.yaml"
         dependency_file.parent.mkdir(parents=True)
-        dependency_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
+        dependency_file.write_text("format: rulespec/v1\nrules: []\n")
         args = SimpleNamespace(rulespec_dependency_root=[dependency_root])
 
         def command_body(_args):
@@ -17257,7 +17257,9 @@ rules:
             result.generation_prompt_sha256 = f"prompt-{generated_attempts}"
             generated = args.output / result.runner / "statutes/26/1/j/2.yaml"
             generated.parent.mkdir(parents=True, exist_ok=True)
-            generated.write_text("format: rulespec/v1\nmodule: {}\nrules: []\n")
+            generated.write_text(
+                "format: rulespec/v1\nmodule: {}\nrules:\n- name: probe_value\n"
+            )
             candidate_input = {input_key: True}
             if generated_attempts == 1:
                 candidate_input[f"{input_key}.unsigned_prior_year"] = 0
@@ -18363,7 +18365,7 @@ rules:
         output_file.parent.mkdir(parents=True)
         if unsafe_kind == "symlink":
             external = tmp_path / "external.yaml"
-            external.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
+            external.write_text("format: rulespec/v1\nrules: []\n")
             output_file.symlink_to(external)
         elif unsafe_kind == "invalid-utf8":
             output_file.write_bytes(b"\xff\xfe")
@@ -22385,7 +22387,7 @@ cli._install_apply_transaction(
         )
         imported = content_root / "statutes/26/2.yaml"
         imported.parent.mkdir(parents=True)
-        imported.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
+        imported.write_text("format: rulespec/v1\nrules: []\n")
         engine_input = tmp_path / "axiom-rules-engine/engine-input.txt"
         engine_input.write_text("validated engine bytes\n")
         self._record_apply_validation(
@@ -24274,7 +24276,7 @@ rules: []
                 "  source_verification:\n"
                 "    corpus_citation_path: us/statute/26/63\n"
                 "    source_sha256: " + "5" * 64 + "\n"
-                "rules: []\n"
+                "rules:\n- name: probe_value\n"
             )
         applied_file = args.policy_repo_path / "statutes/26/63.yaml"
         with (
@@ -25060,7 +25062,8 @@ module:
     values:
       maximum_allotment_for_one_person: 298
   summary: SNAP state plan composition.
-rules: []
+rules:
+- name: probe_value
 """
         )
         result.output_file = str(output_file)
@@ -31269,7 +31272,7 @@ rules:
         args.apply = True
         imported_file = args.policy_repo_path / "us/statutes/26/3241/b.yaml"
         imported_file.parent.mkdir(parents=True)
-        imported_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
+        imported_file.write_text("format: rulespec/v1\nrules: []\n")
         expected_hash = _sha256_file(imported_file)
         result = self._make_eval_result(False)
         result.error = "Generated RuleSpec failed CI validation"
@@ -32727,7 +32730,7 @@ rules:
           if individual_is_nonresident_alien: 0 else: net_earnings
 """
         )
-        dependent_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
+        dependent_file.write_text("format: rulespec/v1\nrules: []\n")
         test_file.write_text(
             """- name: dependent_case
   input:
@@ -33238,7 +33241,7 @@ rules:
         policy_repo = tmp_path / "rulespec-us"
         imported_file = policy_repo / "statutes" / "26" / "1402" / "b.yaml"
         imported_file.parent.mkdir(parents=True)
-        imported_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
+        imported_file.write_text("format: rulespec/v1\nrules: []\n")
         imported_hash = _sha256_file(imported_file)
         output_file = (
             output_root
@@ -38104,7 +38107,7 @@ rules:
         repo_path = tmp_path / "rulespec-us" / "us"
         imported = repo_path / "statutes" / "26" / "3306" / "c" / "9.yaml"
         imported.parent.mkdir(parents=True)
-        imported.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
+        imported.write_text("format: rulespec/v1\nrules: []\n")
 
         assert (
             _import_base_to_repo_file(
@@ -38132,7 +38135,7 @@ rules:
         target = repo_path / "statutes" / "26" / "3306" / "d.yaml"
         imported.parent.mkdir(parents=True)
         target.parent.mkdir(parents=True, exist_ok=True)
-        imported.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
+        imported.write_text("format: rulespec/v1\nrules: []\n")
         target.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
 
         assert (
@@ -39273,7 +39276,8 @@ rules:
             """format: rulespec/v1
 imports:
   - us:statutes/26/1/h#net_capital_gain
-rules: []
+rules:
+- name: probe_value
 """
         )
         test_file = output_file.with_name("199A.test.yaml")
@@ -39951,7 +39955,7 @@ rules:
         target = repo / "statutes/26/163/h/4/C/ii/I.yaml"
         for path in (ancestor, ancestor_test, target):
             path.parent.mkdir(parents=True, exist_ok=True)
-        ancestor.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
+        ancestor.write_text("format: rulespec/v1\nrules: []\n")
         ancestor_test.write_text("[]\n")
         target.write_text(
             "format: rulespec/v1\n"
@@ -42092,7 +42096,7 @@ rules:
         policy_repo = tmp_path / "rulespec-us" / "us-wa"
         imported_file = policy_repo / "regulations/388/388-450/388-450-0170.yaml"
         imported_file.parent.mkdir(parents=True)
-        imported_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
+        imported_file.write_text("format: rulespec/v1\nrules: []\n")
         rules_file.write_text(
             """format: rulespec/v1
 imports:
@@ -42216,7 +42220,7 @@ rules:
         policy_repo = tmp_path / "rulespec-us" / "us"
         cited_file = policy_repo / "statutes" / "26" / "3406" / "a.yaml"
         cited_file.parent.mkdir(parents=True)
-        cited_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
+        cited_file.write_text("format: rulespec/v1\nrules: []\n")
         rules_file.write_text(
             """format: rulespec/v1
 module:
@@ -42488,7 +42492,7 @@ rules: []
         policy_repo = tmp_path / "rulespec-us" / "us"
         cited_file = policy_repo / "statutes" / "42" / "1396a" / "e.yaml"
         cited_file.parent.mkdir(parents=True)
-        cited_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
+        cited_file.write_text("format: rulespec/v1\nrules: []\n")
         rules_file.write_text(
             """format: rulespec/v1
 imports:
