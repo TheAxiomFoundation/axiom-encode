@@ -180,14 +180,9 @@ def test_production_overlay_missing_engine_preserves_original(tmp_path, monkeypa
     assert args["test_file"].read_bytes() == before
 
 
-@pytest.mark.parametrize("caller", ["cli", "harness"])
 @pytest.mark.parametrize("failure", [False, True])
-def test_production_callers_execute_shared_screen(
-    tmp_path, monkeypatch, caller, failure
-):
+def test_apply_caller_executes_shared_screen(tmp_path, monkeypatch, failure):
     from types import SimpleNamespace
-
-    from axiom_encode.harness import evals
 
     args = fixture(tmp_path)
     before = args["test_file"].read_bytes()
@@ -202,23 +197,39 @@ def test_production_callers_execute_shared_screen(
         return [{"message": "division by zero"}] if failure else []
 
     monkeypatch.setattr(cli, "_rulespec_companion_test_failures", execute)
-    if caller == "cli":
-        result = cli._try_repair_generated_derived_output_tests_for_apply(
-            SimpleNamespace(output_file=str(args["rules_file"])),
-            output_root=args["repo_path"],
-            policy_repo_path=args["repo_path"],
-            axiom_rules_path=tmp_path / "engine",
-            issues=args["issues"],
-        )
-    else:
-        result = evals._apply_generated_eval_repairs(
-            rulespec_file=args["rules_file"],
-            policy_repo_root=args["repo_path"],
-            axiom_rules_path=tmp_path / "engine",
-            issues=args["issues"],
-            local_corpus_release=None,
-        )
+    result = cli._try_repair_generated_derived_output_tests_for_apply(
+        SimpleNamespace(output_file=str(args["rules_file"])),
+        output_root=args["repo_path"],
+        policy_repo_path=args["repo_path"],
+        axiom_rules_path=tmp_path / "engine",
+        issues=args["issues"],
+    )
     assert len(calls) == 1
     assert bool(result) is not failure
     if failure:
         assert args["test_file"].read_bytes() == before
+
+
+def test_eval_phase_writes_no_derived_output_case(tmp_path, monkeypatch):
+    """The eval phase leaves the model's tests as written: no `auto_output_*`."""
+
+    from axiom_encode.harness import evals
+
+    args = fixture(tmp_path)
+    before = args["test_file"].read_bytes()
+    calls = []
+    monkeypatch.setattr(
+        cli,
+        "_rulespec_companion_test_failures",
+        lambda path, **kwargs: calls.append(kwargs) or [],
+    )
+    result = evals._apply_generated_eval_repairs(
+        rulespec_file=args["rules_file"],
+        policy_repo_root=args["repo_path"],
+        axiom_rules_path=tmp_path / "engine",
+        issues=args["issues"],
+        local_corpus_release=None,
+    )
+    assert result == []
+    assert calls == []
+    assert args["test_file"].read_bytes() == before

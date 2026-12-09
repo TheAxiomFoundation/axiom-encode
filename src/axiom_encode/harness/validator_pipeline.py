@@ -23903,7 +23903,9 @@ def find_missing_derived_companion_output_issues(
             continue
         issues.append(
             "Derived rule missing companion output coverage: "
-            f"`{target}` is not asserted by the companion `.test.yaml` file."
+            f"`{target}` is not asserted by the companion `.test.yaml` file. "
+            f"Add a companion case whose `output` asserts `{target}` with the "
+            "value that the source text gives for the case's inputs."
         )
 
     return issues
@@ -23971,7 +23973,9 @@ def find_judgment_positive_companion_output_issues(
         issues.append(
             "Judgment rule missing positive companion output coverage: "
             f"`{target}` is not asserted as `holds` by the companion "
-            "`.test.yaml` file."
+            "`.test.yaml` file. Add a companion case whose inputs meet the "
+            f"conditions that the source text states for `{target}` and whose "
+            "`output` asserts it as `holds`."
         )
 
     return issues
