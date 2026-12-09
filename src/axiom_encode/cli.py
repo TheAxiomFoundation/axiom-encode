@@ -118,6 +118,7 @@ from axiom_encode.yaml_serialization import (
 
 from . import applied_manifest_v6 as _manifest_v6
 from . import corpus_attestation_carry as _attestation_carry
+from . import reviewed_replacement_pin_cascade as _pin_cascade
 from . import reviewed_replacement_receipt as _replacement_receipt
 from . import validation_waiver_partition as _waiver_partition
 from . import validation_waivers as _validation_waivers
@@ -695,6 +696,12 @@ APPLIED_ENCODING_SIGNATURE_ALGORITHM = "ed25519-domain-v1"
 APPLIED_ENCODING_DELETED_MARKER = "deleted"
 APPLIED_ENCODING_MODEL_TOOL = "axiom-encode encode --apply"
 APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL = "axiom-encode promote-reviewed-candidate"
+# The owner manifest of one pinner whose proof-import pins a reviewed
+# replacement refreshed (reviewed_replacement_pin_cascade). Read only while
+# the pin cascade switch and the three replacement switches are on.
+APPLIED_ENCODING_PIN_REFRESH_TOOL = (
+    "axiom-encode promote-reviewed-candidate pin-refresh"
+)
 APPLIED_ENCODING_RETIRE_TOOL = "axiom-encode retire"
 APPLIED_ENCODING_UNRECEIPTED_RETIRE_TOOL = "axiom-encode retire-unreceipted"
 APPLIED_ENCODING_LEGACY_REPLACEMENT_RECEIPT_DIR = Path(
@@ -810,6 +817,32 @@ _MODEL_CODEX_APPLY_PER_FILE_WAIVER_MANIFEST_FIELDS = (
 _REVIEWED_CANDIDATE_PER_FILE_WAIVER_MANIFEST_FIELDS = (
     _REVIEWED_CANDIDATE_MANIFEST_FIELDS - _PER_FILE_WAIVER_FIELD_SWAP[0]
 ) | _PER_FILE_WAIVER_FIELD_SWAP[1]
+# A pin refresh (switched off): the provenance, waiver and signature fields of
+# a promotion, the pinner's applied files, and the replay binding instead of
+# a source attestation and a validation execution (the bytes are derived; the
+# whole-tree validation of the replacement covered them).
+_PIN_REFRESH_MANIFEST_FIELDS = frozenset(
+    {
+        "schema_version",
+        "generated_at",
+        "tool",
+        "axiom_encode_version",
+        "axiom_encode_git",
+        "run_id",
+        VALIDATION_WAIVER_SET_SHA256_FIELD,
+        "applied_files",
+        _pin_cascade.PIN_REFRESH_FIELD,
+        "signature",
+    }
+)
+_PIN_REFRESH_FIELD_NAME = _pin_cascade.PIN_REFRESH_FIELD
+_PIN_REFRESH_PER_FILE_WAIVER_MANIFEST_FIELDS = (
+    _PIN_REFRESH_MANIFEST_FIELDS - _PER_FILE_WAIVER_FIELD_SWAP[0]
+) | _PER_FILE_WAIVER_FIELD_SWAP[1]
+_PIN_REFRESH_SCHEMA_VARIANTS = (
+    _PIN_REFRESH_MANIFEST_FIELDS,
+    _PIN_REFRESH_PER_FILE_WAIVER_MANIFEST_FIELDS,
+)
 # Generalist review record (#2146): the model contracts, in either waiver
 # shape, plus the record of the encode's one model review. A verifier older than #2146
 # rejects the field, so the writer emits it only for a target whose protected
@@ -1193,6 +1226,37 @@ for _model_fields in (
         | {"repair_companion_preservation"},
     )
 del _model_fields
+# The pin-refresh schemas are admitted only while the pin cascade readers are
+# on, so the retirement scan recognizes them only then
+# (``_unreceipted_retirement_field_classes``); switched off, an unknown
+# shape scans every value, as on main. The binding names the pinner and its
+# superseded owners, so it is scanned like the applied files; ``run_id`` is
+# descriptive, as in a promotion manifest.
+_PIN_REFRESH_SCAN_CLASSES = {
+    _PIN_REFRESH_MANIFEST_FIELDS: (
+        frozenset({"run_id"}),
+        _UNRECEIPTED_RETIREMENT_COMMON_SCANNED_FIELDS
+        | {"applied_files", _PIN_REFRESH_FIELD_NAME},
+    ),
+    _PIN_REFRESH_PER_FILE_WAIVER_MANIFEST_FIELDS: (
+        frozenset({"run_id"}),
+        (_UNRECEIPTED_RETIREMENT_COMMON_SCANNED_FIELDS - _PER_FILE_WAIVER_FIELD_SWAP[0])
+        | _PER_FILE_WAIVER_FIELD_SWAP[1]
+        | {"applied_files", _PIN_REFRESH_FIELD_NAME},
+    ),
+}
+
+
+def _unreceipted_retirement_field_classes() -> Mapping[frozenset, tuple]:
+    """The retirement scan's field classes, with the switch-gated schemas."""
+    if _pin_cascade.readers_enabled():
+        return {
+            **_UNRECEIPTED_RETIREMENT_MANIFEST_FIELD_CLASSES,
+            **_PIN_REFRESH_SCAN_CLASSES,
+        }
+    return _UNRECEIPTED_RETIREMENT_MANIFEST_FIELD_CLASSES
+
+
 _UNRECEIPTED_RETIREMENT_NESTED_RECEIPT_FIELDS = frozenset(
     {
         "retired_manifest",
@@ -12005,6 +12069,52 @@ def _trusted_reviewed_replacement_admission() -> dict:
     return live
 
 
+def _reviewed_replacement_full_cascade(
+    base_tree: Path,
+    *,
+    primary: str,
+    new_primary: bytes,
+    record: Mapping,
+    head_bytes: Callable[[str], bytes],
+):
+    """The pin cascade derived from the complete base tree, or refuse.
+
+    The admission derived the cascade from the PR's own changed modules; it
+    could not see a pinner the PR leaves out. Here every module of the base
+    tree (materialized from Git objects) is read: the derived pinners must
+    equal the recorded ones field for field, each candidate pinner must hold
+    exactly its derived bytes, and the semantic guard runs again over every
+    importer, pre-existing stale ones included. Returns the cascade and what
+    the guard compared.
+    """
+    root = Path(base_tree)
+    files: dict[str, bytes] = {}
+    for current, _directories, names in os.walk(root, followlinks=False):
+        for name in names:
+            relative = (Path(current) / name).relative_to(root).as_posix()
+            if _pin_cascade.is_module_path(relative):
+                files[relative] = (Path(current) / name).read_bytes()
+    try:
+        cascade, guarded = _pin_cascade.admit_cascade(files, primary, new_primary)
+    except _pin_cascade.PinCascadeError as exc:
+        raise ValueError(f"pin cascade refused: {exc}") from exc
+    if not _pin_cascade.record_matches(record, cascade):
+        raise ValueError(
+            "the pin cascade derived from the whole base tree differs from the "
+            "admitted cascade (a pinner is missing, extra or different)"
+        )
+    if [item["pinner_path"] for item in record["owners"]] != [
+        item.path for item in cascade.pinners
+    ]:
+        raise ValueError("admitted pinner owner census does not name the pinners")
+    for pinner in cascade.pinners:
+        if head_bytes(pinner.path) != pinner.after:
+            raise ValueError(
+                f"the candidate bytes of {pinner.path} are not its derived pin refresh"
+            )
+    return cascade, guarded
+
+
 def _cmd_promote_reviewed_replacement(args) -> None:
     """Validate, sign and install one reviewed same-path replacement.
 
@@ -12193,8 +12303,18 @@ def _cmd_promote_reviewed_replacement(args) -> None:
     # base commit, the old primary and companion digests, and the full owner
     # census (evidence only). Each must equal what this run reads from Git.
     predecessor = record.get("predecessor")
-    if record.get("schema") != replacement_admission.RECORD_SCHEMA or (
-        not isinstance(predecessor, dict)
+    # v3 (a derived pin cascade) only with the pin cascade switch on; a v2
+    # record carries none, and the lane keeps refusing a pinned primary.
+    cascade_mode = (
+        record.get("schema") == replacement_admission.RECORD_SCHEMA_V3
+        and _pin_cascade.enabled()
+        and isinstance(record.get("pin_cascade"), dict)
+    )
+    if (
+        record.get("schema") != replacement_admission.RECORD_SCHEMA and not cascade_mode
+    ) or (
+        ("pin_cascade" in record) is not cascade_mode
+        or not isinstance(predecessor, dict)
         or set(predecessor)
         != {
             "base_commit",
@@ -12255,6 +12375,80 @@ def _cmd_promote_reviewed_replacement(args) -> None:
         b" D " + os.fsencode(path.relative_to(repo_path).as_posix())
         for path in deleted_owners
     }
+    # The pinners of the cascade (v3 only): each one's owner census from Git,
+    # exactly as recorded, its companion unchanged, and its owner manifests
+    # unchanged by the candidate. Derivation from the full base tree follows.
+    pinner_census: dict[str, dict[str, bytes]] = {}
+    if cascade_mode:
+        for item in record["pin_cascade"]["owners"]:
+            pinner = str(item["pinner_path"])
+            pinner_layouts = _replacement_receipt.owner_layout_paths(pinner)
+            found: dict[str, bytes] = {}
+            for path in pinner_layouts:
+                raw = blob(base, path)
+                if raw is None:
+                    continue
+                if blob("HEAD", path) != raw:
+                    raise ValueError(f"candidate changes owner manifest {path}")
+                found[path] = raw
+            recorded_pinner = sorted(
+                (owner["path"], owner["layout"], owner["sha256"])
+                for owner in [
+                    *item["superseded_manifests"],
+                    *item["ignored_at_position"],
+                ]
+            )
+            actual_pinner = sorted(
+                (
+                    path,
+                    _replacement_receipt.LAYOUTS[pinner_layouts.index(path)],
+                    digest(raw),
+                )
+                for path, raw in found.items()
+            )
+            if recorded_pinner != actual_pinner:
+                raise ValueError(
+                    f"admitted owner census of pinner {pinner} differs from the base"
+                )
+            for owner in item["superseded_manifests"]:
+                if owner["owner_class"] != _pin_cascade.owner_class(
+                    found.get(owner["path"], b"")
+                ):
+                    raise ValueError(
+                        f"admitted owner class of {owner['path']} differs from "
+                        "its bytes at the base"
+                    )
+            # The owner decision is read again at signing: it may have changed.
+            refused = _pin_cascade.owner_class_issues(
+                pinner, item["superseded_manifests"]
+            )
+            if refused:
+                raise ValueError("; ".join(str(issue) for issue in refused))
+            if pinner_layouts[0] in {
+                entry["path"] for entry in item["ignored_at_position"]
+            }:
+                raise ValueError(
+                    f"the canonical owner position of pinner {pinner} holds a "
+                    "manifest of another module"
+                )
+            companion_raw = blob(base, _replacement_receipt.companion_path(pinner))
+            if (
+                digest(companion_raw) != item["companion_sha256"]
+                or blob("HEAD", _replacement_receipt.companion_path(pinner))
+                != companion_raw
+            ):
+                raise ValueError(f"the companion of pinner {pinner} differs")
+            pinner_census[pinner] = found
+            ignored_pinner = {entry["path"] for entry in item["ignored_at_position"]}
+            expected_records.add(
+                (b" M " if pinner_layouts[0] in found else b"?? ")
+                + os.fsencode(pinner_layouts[0])
+            )
+            expected_records.update(
+                b" D " + os.fsencode(path)
+                for path in found
+                if path not in ignored_pinner and path != pinner_layouts[0]
+            )
 
     def checkout_status(*, exclude_transaction: bool) -> set[bytes]:
         records = {
@@ -12291,6 +12485,18 @@ def _cmd_promote_reviewed_replacement(args) -> None:
         _materialize_reviewed_replacement_base(
             repo_path, base, base_tree, full_tree=True
         )
+        cascade = None
+        guarded: list = []
+        if cascade_mode:
+            cascade, guarded = _reviewed_replacement_full_cascade(
+                base_tree,
+                primary=primary.as_posix(),
+                new_primary=new[primary],
+                record=record["pin_cascade"],
+                head_bytes=lambda path: head_bytes(
+                    Path(path), label="reviewed candidate pinner"
+                ),
+            )
         record_file = None
         if behavior_record is not None:
             record_file = Path(temporary) / "behavior-change-record.json"
@@ -12330,16 +12536,50 @@ def _cmd_promote_reviewed_replacement(args) -> None:
             raise ValueError("materialized candidate differs from the reviewed bytes")
         # Every tree entry is bound except the exact paths the install
         # writes (the canonical owner) or deletes (the superseded owners).
-        install = frozenset({layouts[0], *superseded})
+        pinner_superseded = {
+            pinner: {
+                path: raw
+                for path, raw in found.items()
+                if path
+                not in {
+                    entry["path"]
+                    for item in record["pin_cascade"]["owners"]
+                    if item["pinner_path"] == pinner
+                    for entry in item["ignored_at_position"]
+                }
+            }
+            for pinner, found in pinner_census.items()
+        }
+        install = frozenset(
+            {layouts[0], *superseded}
+            | {
+                path
+                for pinner, owners in pinner_superseded.items()
+                for path in (
+                    _replacement_receipt.owner_layout_paths(pinner)[0],
+                    *owners,
+                )
+            }
+        )
         # Validate the tree that installation produces: the superseded owners
         # are deleted and the canonical owner exists. Its signed bytes cannot
         # be known before signing, so validation holds a placeholder there;
         # the reference scan proves that no unit reads any install path.
-        for path in superseded:
+        for path in [
+            *superseded,
+            *(path for owners in pinner_superseded.values() for path in owners),
+        ]:
             (candidate_tree / path).unlink()
-        canonical_placeholder = candidate_tree / layouts[0]
-        canonical_placeholder.parent.mkdir(parents=True, exist_ok=True)
-        canonical_placeholder.write_bytes(_REVIEWED_REPLACEMENT_INSTALL_PLACEHOLDER)
+        for path in [
+            layouts[0],
+            *(
+                _replacement_receipt.owner_layout_paths(pinner)[0]
+                for pinner in pinner_superseded
+            ),
+        ]:
+            canonical_placeholder = candidate_tree / path
+            canonical_placeholder.parent.mkdir(parents=True, exist_ok=True)
+            canonical_placeholder.write_bytes(_REVIEWED_REPLACEMENT_INSTALL_PLACEHOLDER)
         base_read_set = _replacement_receipt.read_set(
             git_output("ls-tree", "-r", "-l", "-z", "--full-tree", base), install
         )
@@ -12348,12 +12588,35 @@ def _cmd_promote_reviewed_replacement(args) -> None:
             install,
         )
         declared = _universe.declared_changes(report)
+        if cascade is not None:
+            # A name a pinner imports may not be declared as changed: the
+            # declaration is the replacement's own statement that the pin's
+            # certificate no longer holds.
+            declared_refusals = _pin_cascade.declared_name_issues(
+                guarded, primary.as_posix(), declared
+            )
+            if declared_refusals:
+                raise ValueError(
+                    "pin cascade refused: "
+                    + "; ".join(str(item) for item in declared_refusals)
+                )
         tools = _reviewed_replacement_universe_tools(
             repo_path=repo_path,
             jurisdiction=jurisdiction,
             axiom_rules_path=axiom_rules_path,
             axiom_compose_path=axiom_compose_path,
         )
+        if cascade is not None:
+            # The engine gate means what the pinned validation engine means.
+            engine_refusals = _pin_cascade.engine_commit_issues(
+                tools.identities.get("validation_engine", {}),
+                blob(base, ".axiom/workflow-toolchain.toml"),
+            )
+            if engine_refusals:
+                raise ValueError(
+                    "pin cascade refused: "
+                    + "; ".join(str(item) for item in engine_refusals)
+                )
         try:
             whole_tree = _universe.validate_replacement(
                 tools,
@@ -12362,6 +12625,7 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                 primary=primary.as_posix(),
                 declared=declared,
                 workers=max(1, os.cpu_count() or 1),
+                **({"pin_cascade": cascade} if cascade is not None else {}),
             )
         except (_universe.UniverseError, OSError) as exc:
             raise ValueError(f"whole-tree validation refused: {exc}") from exc
@@ -12432,6 +12696,26 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                     payload[VALIDATION_WAIVER_SET_SHA256_FIELD] = (
                         verify_rulespec_validation_waiver_set(repo_path)
                     )
+                pin_owner_entries = [
+                    _pin_cascade.owner_entry(
+                        item["pinner_path"],
+                        companion_sha256=item["companion_sha256"],
+                        superseded_manifests=[
+                            {
+                                "path": owner["path"],
+                                "sha256": owner["sha256"],
+                                "layout": owner["layout"],
+                                "evidence": owner["evidence"],
+                                "owner_class": owner["owner_class"],
+                            }
+                            for owner in item["superseded_manifests"]
+                        ],
+                        ignored_at_position=item["ignored_at_position"],
+                    )
+                    for item in (
+                        record["pin_cascade"]["owners"] if cascade_mode else []
+                    )
+                ]
                 payload[_replacement_receipt.BINDING_FIELD] = (
                     _replacement_receipt.build_binding(
                         repository=selector.repository,
@@ -12477,6 +12761,22 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                         generator=generator,
                         axiom_encode_version=__version__,
                         axiom_encode_commit=str(axiom_encode_git.get("commit")),
+                        **(
+                            {
+                                "pin_cascade": _pin_cascade.cascade_record(
+                                    cascade,
+                                    guarded,
+                                    owners=pin_owner_entries,
+                                    neutral=whole_tree["pin_cascade"]["neutral"],
+                                    engine_gate=_pin_cascade.engine_gate_record(
+                                        whole_tree["pin_cascade"]["engine_gate"],
+                                        tools.identities["validation_engine"]["commit"],
+                                    ),
+                                )
+                            }
+                            if cascade is not None
+                            else {}
+                        ),
                     )
                 )
                 # Validation may take time: the PR must still be what was admitted.
@@ -12491,8 +12791,72 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                 manifest_bytes = (
                     json.dumps(payload, indent=2, sort_keys=True) + "\n"
                 ).encode("utf-8")
+                # One signed pin-refresh manifest per pinner, at its canonical
+                # owner path. Nothing is written before every signature exists.
+                pinner_manifests: dict[str, bytes] = {}
+                for owner in pin_owner_entries:
+                    pinner = owner["pinner_path"]
+                    refreshed = cascade.pinner(pinner)
+                    applied = [{"path": pinner, "sha256": refreshed.after_sha256}]
+                    if owner["companion_sha256"] is not None:
+                        applied.append(
+                            {
+                                "path": _replacement_receipt.companion_path(pinner),
+                                "sha256": owner["companion_sha256"],
+                            }
+                        )
+                    refresh_payload: dict[str, object] = {
+                        "schema_version": APPLIED_ENCODING_MANIFEST_SCHEMA,
+                        "generated_at": payload["generated_at"],
+                        "tool": APPLIED_ENCODING_PIN_REFRESH_TOOL,
+                        "axiom_encode_version": __version__,
+                        "axiom_encode_git": axiom_encode_git,
+                        "run_id": args.run_id,
+                        "applied_files": applied,
+                    }
+                    if VALIDATION_WAIVER_BINDINGS_FIELD in payload:
+                        refresh_payload[VALIDATION_WAIVER_BINDINGS_FIELD] = (
+                            _build_applied_manifest_file_waiver_bindings(
+                                repo_path,
+                                covered_paths={item["path"] for item in applied},
+                                validated_waiver_set_sha256=(
+                                    validated_waiver_set_sha256
+                                ),
+                            )
+                        )
+                    else:
+                        refresh_payload[VALIDATION_WAIVER_SET_SHA256_FIELD] = payload[
+                            VALIDATION_WAIVER_SET_SHA256_FIELD
+                        ]
+                    refresh_payload[_pin_cascade.PIN_REFRESH_FIELD] = (
+                        _pin_cascade.build_pin_refresh_binding(
+                            repository=selector.repository,
+                            pr=selector.pr,
+                            base_commit=base,
+                            candidate_commit=reviewed_ref,
+                            replacement_path=primary.as_posix(),
+                            pinner=refreshed.record(),
+                            companion_sha256=owner["companion_sha256"],
+                            superseded_manifests=owner["superseded_manifests"],
+                            ignored_at_position=owner["ignored_at_position"],
+                            axiom_encode_version=__version__,
+                            axiom_encode_commit=str(axiom_encode_git.get("commit")),
+                        )
+                    )
+                    _sign_applied_encoding_manifest(refresh_payload, signing_broker)
+                    pinner_manifests[pinner] = (
+                        json.dumps(refresh_payload, indent=2, sort_keys=True) + "\n"
+                    ).encode("utf-8")
 
                 def require_unchanged_reviewed_head() -> None:
+                    for pinner in pinner_manifests:
+                        if (
+                            head_bytes(Path(pinner), label="reviewed candidate pinner")
+                            != cascade.pinner(pinner).after
+                        ):
+                            raise RuntimeError(
+                                "reviewed candidate pinner changed after validation"
+                            )
                     for relative, expected in new.items():
                         if (
                             head_bytes(relative, label="reviewed candidate file")
@@ -12523,9 +12887,35 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                             ),
                         )
                     )
+                    pinner_paths = [
+                        _replacement_receipt.owner_layout_paths(pinner)[0]
+                        for pinner in pinner_manifests
+                    ]
+                    for pinner_manifest in pinner_paths:
+                        refreshed_payload, _p, _d, refreshed_issues = (
+                            _load_verified_applied_encoding_manifest_payload(
+                                repo_path,
+                                pinner_manifest,
+                                roots=tuple(sorted(RULESPEC_ATOMIC_MODULE_ROOTS)),
+                                signing_broker=signing_broker,
+                                expected_waiver_set_sha256=payload.get(
+                                    VALIDATION_WAIVER_SET_SHA256_FIELD,
+                                    validated_waiver_set_sha256,
+                                ),
+                                local_corpus_release=local_corpus_release,
+                                expected_encoder_identity=(
+                                    _current_guard_encoder_execution_identity()
+                                ),
+                            )
+                        )
+                        if refreshed_payload is None:
+                            issues = list(issues) + [
+                                f"{pinner_manifest} failed verification"
+                            ]
+                        issues = list(issues) + list(refreshed_issues)
                     issues = list(issues) + _guard_reviewed_replacement_issues(
                         repo_path,
-                        changed=[relative_manifest],
+                        changed=[relative_manifest, *pinner_paths],
                         base_ref=base,
                         head_ref="HEAD",
                         base_tree_cache={},
@@ -12543,9 +12933,27 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                             "owner manifests"
                         )
 
+                pinner_writes = []
+                pinner_deletions = []
+                pinner_originals: dict[Path, str | None] = {}
+                for pinner, refresh_bytes in pinner_manifests.items():
+                    pinner_canonical = _replacement_receipt.owner_layout_paths(pinner)[
+                        0
+                    ]
+                    found = pinner_census[pinner]
+                    pinner_writes.append((repo_path / pinner_canonical, refresh_bytes))
+                    pinner_originals[repo_path / pinner_canonical] = digest(
+                        found.get(pinner_canonical)
+                    )
+                    for path in pinner_superseded[pinner]:
+                        if path == pinner_canonical:
+                            continue
+                        pinner_deletions.append(repo_path / path)
+                        pinner_originals[repo_path / path] = digest(found[path])
                 _install_apply_transaction(
                     [(canonical_manifest, manifest_bytes)]
-                    + [(path, None) for path in deleted_owners],
+                    + pinner_writes
+                    + [(path, None) for path in [*deleted_owners, *pinner_deletions]],
                     checkout_root=repo_path,
                     expected_originals={
                         canonical_manifest: digest(census.get(layouts[0])),
@@ -12553,10 +12961,13 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                             path: digest(census[path.relative_to(repo_path).as_posix()])
                             for path in deleted_owners
                         },
+                        **pinner_originals,
                     },
                     pre_install_check=require_unchanged_reviewed_head,
                     post_install_check=verify_installed_manifest,
-                    historical_manifest_deletions=frozenset(deleted_owners),
+                    historical_manifest_deletions=frozenset(
+                        [*deleted_owners, *pinner_deletions]
+                    ),
                 )
 
     if checkout_status(exclude_transaction=False) != expected_records:
@@ -28716,6 +29127,23 @@ def _guard_reviewed_replacement_issues(
         except (UnicodeError, ValueError, RecursionError):
             continue  # Not JSON: the ordinary head verification refuses it.
         if (
+            isinstance(payload, dict)
+            and _pin_cascade.PIN_REFRESH_FIELD in payload
+            and _pin_cascade.readers_enabled()
+        ):
+            issues.extend(
+                _guard_pin_refresh_issues(
+                    raw,
+                    repo_root=repo_root,
+                    manifest_path=manifest_path,
+                    changed=changed,
+                    base_ref=base_ref,
+                    read_head=read_head,
+                    read_base=read_base,
+                )
+            )
+            continue
+        if (
             not isinstance(payload, dict)
             or _replacement_receipt.BINDING_FIELD not in payload
         ):
@@ -28790,6 +29218,161 @@ def _guard_reviewed_replacement_issues(
                 read_head=read_head,
                 head_read_set=lambda: tree_read_set(
                     head_ref, _replacement_receipt.install_paths(binding)
+                ),
+            )
+        )
+    return issues
+
+
+def _pin_refresh_receipt_binding(repo_path: Path, path: str) -> dict | None:
+    """The ``reviewed_replacement`` binding of the head manifest at ``path``."""
+    relative = Path(path)
+    if _is_unambiguously_absent_repo_path(Path(repo_path), relative):
+        return None
+    try:
+        raw = read_bounded_regular_file(
+            Path(repo_path),
+            Path(repo_path) / relative,
+            label="reviewed replacement receipt",
+            max_bytes=1024 * 1024,
+        )
+        payload = _replacement_receipt.strict_loads(raw)
+    except (OSError, UnsafeCorpusPathError, UnicodeError, ValueError, RecursionError):
+        return None
+    if (
+        not isinstance(payload, dict)
+        or payload.get("tool") != APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL
+    ):
+        return None
+    binding = payload.get(_replacement_receipt.BINDING_FIELD)
+    return binding if isinstance(binding, dict) else None
+
+
+def _pin_refresh_manifest_issues(
+    repo_path: Path,
+    payload: Mapping[str, object],
+    *,
+    manifest_bytes: bytes,
+    manifest_label: str,
+) -> list[str]:
+    """The verified loader's checks of one pin-refresh manifest.
+
+    Only called while the pin cascade switch is on. Strict JSON, then
+    ``reviewed_replacement_pin_cascade.pin_refresh_issues``: the binding is
+    exact, at the pinner's canonical owner path, its applied files are the
+    pinner and its companion, the replacement receipt in the head lists the
+    pinner with the same digests and rewrites, and the pinner's bytes at the
+    recorded base replay through the rewrites to the signed digest.
+    """
+    repo_root = Path(repo_path)
+    issues: list[str] = []
+    try:
+        _replacement_receipt.strict_loads(manifest_bytes)
+    except (UnicodeError, ValueError, RecursionError) as exc:
+        issues.append(
+            ValidationIssue(
+                f"{manifest_label} is not strict JSON: {exc}",
+                check=_pin_cascade.CHECK_PIN_REFRESH,
+            )
+        )
+
+    def read_head(path: str) -> tuple[bytes | None, list[str]]:
+        relative = Path(path)
+        if _is_unambiguously_absent_repo_path(repo_root, relative):
+            return None, []
+        try:
+            return (
+                read_bounded_regular_file(
+                    repo_root,
+                    repo_root / relative,
+                    label="pin refresh head file",
+                    max_bytes=10 * 1024 * 1024,
+                ),
+                [],
+            )
+        except (OSError, UnsafeCorpusPathError):
+            return None, [f"cannot read {path} in the head safely"]
+
+    def read_recorded_base(commit: str, path: str) -> tuple[bytes | None, list[str]]:
+        return _guard_base_receipt_bytes(
+            repo_root, commit, Path(path), max_bytes=10 * 1024 * 1024
+        )
+
+    issues.extend(
+        _pin_cascade.pin_refresh_issues(
+            payload,
+            manifest_label=manifest_label,
+            manifest_path=manifest_label,
+            read_head=read_head,
+            read_recorded_base=read_recorded_base,
+        )
+    )
+    return issues
+
+
+def _guard_pin_refresh_issues(
+    raw: bytes,
+    *,
+    repo_root: Path,
+    manifest_path: str,
+    changed: Sequence[str],
+    base_ref: str | None,
+    read_head,
+    read_base,
+) -> list[str]:
+    """The guard's checks of one pin-refresh manifest in the head.
+
+    Persistently: no other owner layout names the pinner. For a manifest
+    this change installs: the pinner's owner census at the guard's base is
+    the recorded superseded and ignored owners, and the replacement receipt
+    in the head lists the pinner with the same digests and rewrites. The
+    replay and the signature are the verified loader's.
+    """
+    try:
+        payload = _replacement_receipt.strict_loads(raw)
+    except (UnicodeError, ValueError, RecursionError) as exc:
+        return [
+            ValidationIssue(
+                f"{manifest_path} is not strict JSON: {exc}",
+                check=_pin_cascade.CHECK_PIN_REFRESH,
+            )
+        ]
+    if payload.get("tool") != APPLIED_ENCODING_PIN_REFRESH_TOOL:
+        return [
+            ValidationIssue(
+                f"{manifest_path} carries a pin refresh on another tool",
+                check=_pin_cascade.CHECK_PIN_REFRESH,
+            )
+        ]
+    binding = payload.get(_pin_cascade.PIN_REFRESH_FIELD)
+    shape = _pin_cascade.pin_refresh_shape_issues(binding)
+    if shape:
+        return [
+            ValidationIssue(
+                f"{manifest_path} {issue}", check=_pin_cascade.CHECK_PIN_REFRESH
+            )
+            for issue in shape
+        ]
+    issues = list(
+        _pin_cascade.pin_refresh_persistent_issues(
+            binding,
+            manifest_label=manifest_path,
+            manifest_path=manifest_path,
+            read_head=read_head,
+        )
+    )
+    if manifest_path in changed and base_ref is not None:
+        issues.extend(
+            _pin_cascade.pin_refresh_base_issues(
+                binding, manifest_label=manifest_path, read_base=read_base
+            )
+        )
+        issues.extend(
+            _pin_cascade.pin_refresh_receipt_issues(
+                binding,
+                manifest_label=manifest_path,
+                read_receipt_binding=lambda path: _pin_refresh_receipt_binding(
+                    repo_root, path
                 ),
             )
         )
@@ -28914,14 +29497,11 @@ def _unreceipted_retirement_manifest_strings(
     pending: list[tuple[object, bool]] = [(payload, True)]
     strings: set[str] = set()
     nonfinite_count = 0
+    field_classes = _unreceipted_retirement_field_classes()
     while pending:
         item, receipt_position = pending.pop()
         if isinstance(item, dict):
-            classes = (
-                _UNRECEIPTED_RETIREMENT_MANIFEST_FIELD_CLASSES.get(frozenset(item))
-                if receipt_position
-                else None
-            )
+            classes = field_classes.get(frozenset(item)) if receipt_position else None
             for key, value in item.items():
                 if classes is not None and key in classes[0] and isinstance(value, str):
                     continue
@@ -29740,6 +30320,12 @@ def _guard_changed_manifest_coverage_issues(
             for base_path in _replacement_receipt.superseded_claims(
                 payload, replacement_bases
             ):
+                replacement_claimants[base_path].append(manifest_path)
+                claimants.append(manifest_path)
+        if _pin_cascade.readers_enabled():
+            # A pin refresh supersedes its pinner's recorded owners the same
+            # way, and is fully verified below before it authenticates them.
+            for base_path in _pin_cascade.superseded_claims(payload, replacement_bases):
                 replacement_claimants[base_path].append(manifest_path)
                 claimants.append(manifest_path)
         entries = payload.get("applied_files")
@@ -32002,6 +32588,10 @@ def _generated_provenance_gate_issues(
             continue
         if any(record["is_generated"] for record in records):
             continue
+        if _pin_cascade.readers_enabled() and all(
+            _pin_refresh_owner_satisfies_provenance(record) for record in records
+        ):
+            continue
         backends = sorted({str(record["backend"]) or "<absent>" for record in records})
         manifests = ", ".join(sorted({str(record["manifest"]) for record in records}))
         issues.append(
@@ -32290,9 +32880,16 @@ def _applied_manifest_counts_as_generated(payload: dict, *, depth: int = 0) -> b
 
     if depth >= 32:
         return False
+    tool = payload.get("tool")
+    if tool == APPLIED_ENCODING_PIN_REFRESH_TOOL or _PIN_REFRESH_FIELD_NAME in payload:
+        # A pin refresh is its own owner kind, never a generator owner: it
+        # re-encoded nothing. Gates that need a generator owner (the
+        # retired-source-metadata and path migrations, the census) refuse
+        # it; the protected-content gate reads it through
+        # ``_pin_refresh_owner_satisfies_provenance``.
+        return False
     if _normalized_manifest_backend(payload) in APPLIED_ENCODING_GENERATED_BACKENDS:
         return True
-    tool = payload.get("tool")
     for expected_tool, field in (
         (APPLIED_ENCODING_PATH_MIGRATION_TOOL, "migrated_manifest"),
         (APPLIED_ENCODING_LEGACY_REPLACEMENT_TOOL, "replacement_manifest"),
@@ -32367,6 +32964,13 @@ def _manifest_coverage_by_file(
             continue
         backend = _normalized_manifest_backend(payload)
         is_generated = _applied_manifest_counts_as_generated(payload)
+        refresh = payload.get(_PIN_REFRESH_FIELD_NAME)
+        pin_refresh_prior = (
+            refresh.get("prior_owner_class")
+            if payload.get("tool") == APPLIED_ENCODING_PIN_REFRESH_TOOL
+            and isinstance(refresh, dict)
+            else None
+        )
         applied_files = payload.get("applied_files")
         if not isinstance(applied_files, list):
             continue
@@ -32384,9 +32988,27 @@ def _manifest_coverage_by_file(
                     "manifest": Path(manifest_path).as_posix(),
                     "backend": backend,
                     "is_generated": is_generated,
+                    "pin_refresh_prior": pin_refresh_prior,
                 }
             )
     return dict(result)
+
+
+def _pin_refresh_owner_satisfies_provenance(record: Mapping[str, object]) -> bool:
+    """Whether a pin-refresh owner record passes the protected-content gate.
+
+    Only with the pin cascade readers on. A pin refresh is not a generator
+    owner; it passes only when every owner it superseded counted as generated
+    (``prior_owner_class == "generated"``), or when the owner decision
+    ``PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER`` is on.
+    """
+    prior = record.get("pin_refresh_prior")
+    if prior is None or not _pin_cascade.readers_enabled():
+        return False
+    return (
+        prior == _pin_cascade.OWNER_GENERATED
+        or _pin_cascade.PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER is True
+    )
 
 
 def _canonical_rulespec_root_identity_for_path(
@@ -32422,6 +33044,9 @@ def _applied_manifest_source_attestation_issues(
         APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL,
         RETIRED_SOURCE_METADATA_TOOL,
     }:
+        return []
+    if tool == APPLIED_ENCODING_PIN_REFRESH_TOOL and _pin_cascade.readers_enabled():
+        # Derived bytes: the replay binding is the provenance.
         return []
     backend = _normalized_manifest_backend(payload)
     attestation_claimed = "source_attestation" in payload
@@ -33297,6 +33922,38 @@ def _applied_manifest_tool_execution_issues(
         return issues
     if backend is None:
         applied_files = payload.get("applied_files")
+        if tool == APPLIED_ENCODING_PIN_REFRESH_TOOL and _pin_cascade.readers_enabled():
+            if (
+                not isinstance(applied_files, list)
+                or not applied_files
+                or any(
+                    not isinstance(item, dict) or set(item) != {"path", "sha256"}
+                    for item in applied_files
+                )
+            ):
+                issues.append(
+                    ValidationIssue(
+                        f"{manifest_label} pin refresh has malformed file entries",
+                        check=_pin_cascade.CHECK_PIN_REFRESH,
+                    )
+                )
+            if any(
+                field in payload
+                for field in (
+                    "source_attestation",
+                    "validation_execution",
+                    "deterministic_execution",
+                )
+            ):
+                issues.append(
+                    ValidationIssue(
+                        f"{manifest_label} pin refresh may claim only "
+                        "receipt-bound replay",
+                        check=_pin_cascade.CHECK_PIN_REFRESH,
+                    )
+                )
+            check_producer("pin refresh")
+            return issues
         if tool == APPLIED_ENCODING_UNRECEIPTED_RETIRE_TOOL:
             reasons: list[str] = []
             if (
@@ -33581,6 +34238,15 @@ def _applied_manifest_exact_schema_issues(
         expected_fields = _RETIRED_SOURCE_METADATA_MANIFEST_FIELDS
         expected_item_fields = _MODEL_APPLIED_FILE_FIELDS
         contract = "retired source metadata migration"
+    elif (
+        backend is None
+        and tool == APPLIED_ENCODING_PIN_REFRESH_TOOL
+        and not v6
+        and _pin_cascade.readers_enabled()
+    ):
+        expected_fields = _PIN_REFRESH_MANIFEST_FIELDS
+        expected_item_fields = _MODEL_APPLIED_FILE_FIELDS
+        contract = "pin refresh"
     else:
         return []
 
@@ -33620,9 +34286,13 @@ def _applied_manifest_exact_schema_issues(
                 )
             )
     present_codex_fields = set(payload) & codex_fields
-    variants = _APPLIED_MANIFEST_SCHEMA_VARIANTS[
-        "codex model" if backend == "codex" else contract
-    ]
+    variants = (
+        _PIN_REFRESH_SCHEMA_VARIANTS
+        if contract == "pin refresh"
+        else _APPLIED_MANIFEST_SCHEMA_VARIANTS[
+            "codex model" if backend == "codex" else contract
+        ]
+    )
     if v6:
         # v6_admissible already proved the promotion tool and no backend.
         issues.extend(
@@ -33647,6 +34317,7 @@ def _applied_manifest_exact_schema_issues(
         if VALIDATION_WAIVER_BINDINGS_FIELD in payload and contract in {
             "model",
             "reviewed candidate promotion",
+            "pin refresh",
         }:
             expected_fields = (
                 expected_fields - _PER_FILE_WAIVER_FIELD_SWAP[0]
@@ -37326,6 +37997,15 @@ def _load_verified_applied_encoding_manifest_payload(
                     check=_replacement_receipt.CHECK_RECEIPT_SHAPE,
                 )
             )
+    if tool == APPLIED_ENCODING_PIN_REFRESH_TOOL and _pin_cascade.readers_enabled():
+        issues.extend(
+            _pin_refresh_manifest_issues(
+                repo_path,
+                payload,
+                manifest_bytes=manifest_bytes,
+                manifest_label=manifest_label,
+            )
+        )
     if expected_encoder_identity is None:
         try:
             expected_encoder_identity = _current_guard_encoder_execution_identity()

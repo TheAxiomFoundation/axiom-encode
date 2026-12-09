@@ -576,6 +576,199 @@ Also refused: an interface change that a non-primary entry reads, any
 dependent test that goes from pass to fail, any program that fails on B or C,
 composition files (#1723), and the generalist review (not run yet).
 
+### 10.1 Pin cascade (switched off)
+
+`src/axiom_encode/reviewed_replacement_pin_cascade.py` holds
+`PIN_CASCADE_ENABLED = False`. The readers (the guard and the manifest
+readers of a pin refresh) need it and the receipt switch; the admission, the
+writer and whole-tree validation need it and all three lane switches.
+Switched off, rule 7 above holds unchanged: the whole-tree validation
+refuses a primary that any module pins.
+
+**What a pin is.** A proof atom `import: {target: <module>#<name>, hash:
+sha256:<file>}` certifies that the pinner's proof was checked against exact
+bytes of the module it imports a value or a name from. The engines ignore
+`metadata.proof`; the CI `validate` stage reports `Proof import hash
+mismatch` for a stale pin, so leaving a pin stale fails the pinner forever.
+
+**What the switch admits.** A replacement whose primary is pinned, together
+with a refresh of the `hash:` values of the pins, in the same signed
+transaction, when all of this holds:
+
+1. **Derived, never supplied.** The cascade is computed from the base bytes
+   and the new primary bytes (`derive_cascade`): every module that pins a
+   changed file by target, at any nesting depth (the lane's own rule), then
+   transitively every module that pins a refreshed pinner (depth 2 and more).
+   Each pin must be an import atom of `rules[].metadata.proof.atoms` (the
+   existing exact scanner of `proof_hash_migration`), else the cascade
+   refuses. New hashes are the fixed point of
+   `proof_hash_migration._resolve_base_bound_cascade`. The new primary may not
+   pin a file of its own cascade.
+2. **Byte-exact.** Each refreshed pinner is rebuilt from its base bytes by
+   splicing only the hash spans, and compared whole with the fixed-point
+   result and with the candidate's bytes. Any other byte difference refuses.
+3. **Complete and closed.** Admission derives the cascade from the PR's own
+   changed modules (it reads blobs one by one through the API) and records
+   v3 (`axiom-encode/reviewed-rulespec-replacement-admission/v3`, the v2
+   record plus `pin_cascade`: each pinner's path, level, before and after
+   sha256, every rewrite with its old and new hash, and each pinner's owner
+   census). The signing run derives the cascade again from the complete base
+   tree and refuses unless it equals the record. Whole-tree validation checks
+   the closure on the candidate tree: every pin of every changed file is
+   fresh or a recorded pre-existing stale pin.
+4. **Pre-existing stale pins.** A pin whose declared hash is not the base
+   hash of its target is never touched. It is recorded in the receipt
+   (`preexisting_stale`) and stays exactly as it is. A pinner whose other
+   pins of unchanged modules are already stale keeps them; they are counted
+   per pinner (`unrelated_stale_pins`).
+5. **The semantic guard.** A pinner pins the file it imports values or names
+   from, so a refresh is admitted only when everything it imports keeps its
+   meaning: the fragments of its pins, every name of the module when a
+   top-level `imports` entry brings the module in whole (the engines read a
+   top-level import as the whole module), closed over the names those rules
+   read inside the module. Each such name is compared on its **source
+   tokens**, not on the values one YAML reader builds: PyYAML reads YAML 1.1
+   and the engines (serde_yaml) YAML 1.2, which read `0321`, `010`, `1:20`,
+   `1_000`, `yes` and a merge key `<<` differently. Every plain scalar of a
+   guarded definition, keys included, must be in a form that every YAML
+   version reads the same way, or the replacement refuses:
+   - an integer `0` or `-?[1-9][0-9]*` (no leading zero, `+`, underscore,
+     hex, octal or sexagesimal form);
+   - a decimal `-?(0|[1-9][0-9]*)\.[0-9]+` (no exponent, no leading dot);
+   - `true` or `false`;
+   - a plain string that starts with a letter or `_` and is not a YAML 1.1 or
+     1.2 boolean or null word in any case (`y`, `n`, `yes`, `no`, `on`,
+     `off`, `true`, `false`, `null`);
+   - any quoted or block scalar (a string in every version).
+
+   An empty plain value, a plain date or timestamp, an explicit tag, an
+   anchor, an alias and a merge key refuse. Two definitions are equal only
+   when their token trees are equal (the same scalar kind and text at every
+   position; key order is free). Allowed to differ are only the fields that
+   `replacement_check` also treats as non-interface: rule `source`,
+   `summary` and `metadata.proof` (`metadata.private` and every other
+   metadata key are compared); module `summary`, `source_verification` and
+   `proof_validation`. The module-level definition (`imports`, `inputs`,
+   every other module field) must be equal.
+
+   Refused, each with a typed finding
+   (`manifest:reviewed-replacement/pin-semantics`) naming the pinner and the
+   name: a non-canonical scalar; a removed, re-dated, re-typed or re-valued
+   imported name; a module-level change; a guarded name that the
+   `replacement_check` report declares as changed; and an **added name that
+   could capture a guarded reference**: for an importer of the whole module,
+   any added name (rule chosen because the importer's own free names cannot
+   be computed reliably); otherwise any added name that occurs as an
+   identifier in a guarded definition (a formula that read `x` as an input
+   would read the new rule `x`). Pre-existing stale importers are guarded
+   too; this over-refuses a change that only such an importer would see.
+   The comparison is on source text because the old roots do not compile
+   under the validation engine, so whole-tree validation compares no entry
+   of the primary for them (`newly-compiles`): for the Arizona tables this
+   guard is the only value gate.
+   Imports are transitive in the engine (it flattens every imported module
+   into one namespace), so an importer whose top-level import closure
+   reaches the changed file counts as a whole-module importer. A name that
+   another module of the importer's closure also declares is compared with
+   its rule `source` and the module `source_verification` (the engine
+   compares them when it merges duplicate parameters). A byte order mark
+   refuses.
+6. **The engine gate (the decisive gate).** The YAML guard above models YAML,
+   not the engine; it is the first, cheap gate and the explanation of a
+   refusal. The decisive gate asks the validation engine. In whole-tree
+   validation (the signing run; admission has no engine), every importer of
+   the cascade (each pinner at any depth and each pre-existing stale
+   importer) is compiled twice at the same tree path: (A) with the
+   replacement, (B) with the replacement swapped for a **base stub**: the
+   base primary with only its retired source metadata removed (a plural
+   `corpus_citation_paths` collapsed to its first path on the node's exact
+   span, then `source_verification.values` removed by the migration tool's
+   own `rewrite_source_metadata`; no rule is touched). Every other module of
+   the importers' import closures that carries retired source metadata gets
+   its own stub, identically in A and B, so a difference can come only from
+   the primary. The artifacts must be equal without `metadata.provenance`
+   and the descriptive entry fields `source` and `source_url` (a merge that
+   reads `source` shows in the versions or as a failure). A stub that cannot
+   be built, or an importer that does not compile on either side, refuses:
+   the gate cannot decide (`manifest:reviewed-replacement/pin-engine`).
+   Since the old roots do not compile with the validation engine, whole-tree
+   validation compares no primary entry for them; this gate is what makes
+   "the pinner computes the same thing" an engine fact.
+   The gate runs only with the validation engine that the target
+   repository pins (`workflow_toolchain.axiom_rules_engine_ref` at the base
+   commit); another or no pin refuses. The receipt signs its result
+   (`pin_cascade.engine_gate`: the engine commit, the stub steps, each
+   stubbed neighbour with its steps, and per importer the digests of both
+   compiled views and their equality); the guard replays the stub steps from
+   the base bytes without an engine.
+
+   **What the gate proves.** Each importer's compiled program (under the
+   pinned validation engine the artifact is the importer's whole flattened
+   program, every imported entry with its versions, values, dates, unit and
+   expression) is identical against the replacement and against the base
+   minus retired metadata, on a tree where neighbouring modules with
+   retired metadata are stubbed identically on both sides. **What it does
+   not prove.** That the landed pinner compiles on the real tree (273/11/c
+   still fails under `89571cc2` until 273/24 is replaced); the served path
+   uses the program engine, compared separately by the whole-tree program
+   step. In effect the gate admits only metadata-only replacements of a
+   pinned primary: a change to any rule of the primary refuses, read or not.
+   A parameter `dtype` or rule `source` change passes the gate (the engine
+   does not compute with them); the YAML guard refuses a `dtype` change and a
+   `source` change of a name another import declares.
+   The bound engine's identity comes from an `engine-bind` receipt beside the
+   binary, whose `binary_sha256` must match the binary: a consistency check,
+   not proof of origin (the same trust as the whole-tree validation's tool
+   identity). The guard re-checks that the signed engine commit equals the
+   base's pinned `axiom_rules_engine_ref`.
+7. **Neutral for the engine, passing for CI.** Whole-tree validation compiles
+   each pinner once more on the candidate tree with its stale bytes in place
+   (same tree path) and requires the same outcome; it then applies the CI
+   `validate` pin rule to each pinner: no mismatch except recorded stale pins
+   and pins that mismatched exactly so on the base.
+
+**Signing and ownership.** The transaction signs the primary's receipt
+manifest as before, with a `pin_cascade` field, and one pin-refresh manifest
+per pinner (tool `axiom-encode promote-reviewed-candidate pin-refresh`, field
+`reviewed_replacement_pin_refresh`) at the pinner's canonical owner path. Each
+supersedes the pinner's prior owners by exact digest, as the receipt does for
+the primary. Every signature exists before anything is written; one journaled
+transaction writes and deletes every owner path, with rollback. The guard
+replays each pin-refresh manifest (base blob at the recorded base plus the
+recorded rewrites equals the signed digest), requires the receipt at the
+primary's owner path to list the pinner with the same digests, and checks the
+pinner's owner census at installation and that no other owner layout names
+the pinner afterwards.
+
+**Owner class (owner decision, switched off).** A pin-refresh manifest is
+its own owner kind, never a generator owner: it re-encoded nothing. Each
+superseded owner's class (`generated`, `not-generated`, `pin-refresh`,
+`pin-refresh-of-generated`) and the pinner's `prior_owner_class` are recorded
+in the admission record, the receipt and the binding.
+`PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER = False`: a cascade is admitted only
+when every pinner has an owner and each superseded owner counts as generated
+(a pin refresh of a generator owner counts); otherwise it refuses
+(`manifest:reviewed-replacement/pin-owner-class`, naming the pinner and its
+class), at admission and again at signing. The gates that read the owner
+class:
+
+| Gate | What it does with a pin-refresh owner |
+| --- | --- |
+| `_generated_provenance_gate_issues` (protected content in the guard) | passes only when the recorded prior owner class is `generated`, or the owner decision is on |
+| `_retired_source_metadata_prior_owners` (retired-metadata migration) | refuses: needs a generator owner |
+| `_cmd_migrate_rulespec_paths` (path migration) | refuses: needs one generated owner |
+| `_manifest_census` (census report) | not counted as an encoder owner |
+| `cmd_retire` | reads coverage only (sole owner), not the class: unchanged |
+
+Turn `PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER` on only after the engine gate
+is in place, and one owner at a time. The residual risks: the signed
+equivalence rests on stubbed neighbours and on one validation engine
+version (both recorded in the receipt), and the author of a manual owner
+record loses that record without a consent step.
+
+**Scope.** Still exactly one primary per replacement; the cascade adds only
+pin-refresh files. No multi-primary lane.
+
 ## 11. Splitting a section file (design only, not built)
 
 A federal section is often encoded in one file (`us/regulations/7-cfr/273/10.yaml`)

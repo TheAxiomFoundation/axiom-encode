@@ -1201,6 +1201,17 @@ def _source_contains_proof_evidence(
     return False
 
 
+def source_contains_proof_evidence(*, source_text: str, evidence_text: str) -> bool:
+    """Public name of the excerpt test proof validation applies.
+
+    Callers outside validation (the source-staleness report) use this so an
+    excerpt is judged exactly as ``proof:source-evidence/not-found`` judges it.
+    """
+    return _source_contains_proof_evidence(
+        source_text=source_text, evidence_text=evidence_text
+    )
+
+
 def _located_proof_evidence(*, source_text: str, evidence_text: str) -> tuple[str, ...]:
     """Return the evidence as the source prints it; empty when it is absent.
 

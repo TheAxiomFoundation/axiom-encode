@@ -57,6 +57,25 @@ def _occurrence_values(source: str, citation: str) -> set[float]:
     }
 
 
+def _source_view_values(source: str, citation: str) -> set[float]:
+    """Typed recall's own source view: the occurrences it demands."""
+
+    candidate = yaml.safe_dump({"format": "rulespec/v1", "module": {}, "rules": []})
+    analysis = sc.analyze_complete_source_unit(
+        candidate,
+        source,
+        corpus_citation_path=citation,
+        test_cases=[],
+        extract_numeric_occurrences=_extractor(),
+        extract_numeric_grounding_occurrences=functools.partial(
+            extract_typed_numeric_occurrences_from_text, profile="legacy"
+        ),
+        extract_named_scalars=extract_named_scalar_occurrences,
+        numeric_value_is_grounded=numeric_value_is_grounded,
+    )
+    return {float(f"{value:g}") for value in analysis.source_numeric_occurrence_values}
+
+
 def _typed_recall(source: str, citation: str) -> set[float]:
     candidate = yaml.safe_dump({"format": "rulespec/v1", "module": {}, "rules": []})
     issues = sc.analyze_complete_source_unit(
@@ -871,6 +890,8 @@ def test_rule_releases_the_locator(monkeypatch, rule, citation, source, value):
     typed, occurrences = _readings(source, citation)
     assert value not in typed, rule
     assert value not in occurrences, rule
+    # Typed recall's source view drops the same occurrence.
+    assert value not in _source_view_values(source, citation), rule
     # The amount of the sentence keeps its demand.
     if "$25" in source:
         assert 25.0 in typed and 25.0 in occurrences
