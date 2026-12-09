@@ -40223,7 +40223,16 @@ def _capture_validation_retry_candidate(
         if test_file.exists() or test_file.is_symlink()
         else None
     )
-    return ValidationRetryCandidate(rulespec=rulespec, tests=tests)
+    records = getattr(result, "pipeline_repairs", None)
+    return ValidationRetryCandidate(
+        rulespec=rulespec,
+        tests=tests,
+        pipeline_repairs=tuple(
+            dict(record)
+            for record in (records if isinstance(records, list) else ())
+            if isinstance(record, Mapping) and record.get("file") == output_file.name
+        ),
+    )
 
 
 def _resolve_final_rejected_candidate_destination(raw_destination: object) -> Path:
@@ -40974,6 +40983,7 @@ def _encode_validation_retry_context(
             candidate.tests,
             tuple(sorted(initial_rule_names - current_rule_names)),
             tuple(sorted(initial_test_names - current_test_names)),
+            pipeline_repairs=candidate.pipeline_repairs,
         )
     return _encode_validation_retry_feedback(prior_attempts), candidate
 

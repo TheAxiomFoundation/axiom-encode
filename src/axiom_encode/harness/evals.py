@@ -300,6 +300,12 @@ class ValidationRetryCandidate:
     allowed_missing_rule_removals: tuple[str, ...] = ()
     allowed_missing_test_removals: tuple[str, ...] = ()
     context_role: Literal["rejected", "replacement_baseline"] = "rejected"
+    # The pipeline repair records of the attempt that produced this module
+    # (`_PIPELINE_REPAIRS`, module file only). A retry that keeps the module
+    # carries them into its own record. Not part of the candidate's identity.
+    pipeline_repairs: tuple[Mapping[str, object], ...] = field(
+        default=(), compare=False, repr=False
+    )
     rulespec_sha256: str = field(init=False)
     tests_sha256: str | None = field(init=False)
 
@@ -11130,6 +11136,22 @@ def _record_pipeline_repair(
     )
 
 
+def _carry_candidate_pipeline_repairs(candidate: ValidationRetryCandidate) -> None:
+    """Carry the repairs an earlier attempt made to a module that is kept.
+
+    A tests-only retry, an accepted retained candidate and a restored overlay
+    base write an earlier attempt's module again. The steps that changed that
+    module happened in the earlier attempt; they are recorded here with phase
+    ``carried`` so that the record of this attempt still names them.
+    """
+    records = _PIPELINE_REPAIRS.get()
+    if records is None:
+        return
+    records.extend(
+        {**dict(record), "phase": "carried"} for record in candidate.pipeline_repairs
+    )
+
+
 @contextlib.contextmanager
 def _pipeline_repair_scope() -> Iterator[None]:
     """Keep the records of a staging step only if the step completes.
@@ -12586,6 +12608,7 @@ def _run_single_eval(
             artifact_root,
         )
         materialized_paths.add(test_file)
+        _carry_candidate_pipeline_repairs(validation_retry_candidate)
         protected_paths = [relative_output]
         if _rulespec_test_path(output_file) in materialized_paths:
             protected_paths.append(_rulespec_test_path(relative_output))
@@ -12743,17 +12766,13 @@ def _run_single_eval(
         and not repair_candidate_tests_only
         and not retained_candidate_accepted
     ):
-        overlay_changes = _PipelineFileChanges(
-            "staging", output_file, _rulespec_test_path(output_file)
-        )
         try:
-            overlay_repairs = _overlay_validation_retry_candidate(
+            overlay_repairs = _recorded_retry_candidate_overlay(
                 output_file,
                 artifact_root=artifact_root,
                 candidate=validation_retry_candidate,
                 target_ref_prefix=target_ref_prefix,
             )
-            overlay_changes.step("retry_candidate_overlay", len(overlay_repairs))
         except _PreservedRepairOverlayError as exc:
             # Do not restore an unusable base, but also do not accept this
             # attempt: repair prompts may emit partial artifacts. Retaining the
@@ -12777,6 +12796,7 @@ def _run_single_eval(
                 validation_retry_candidate.rulespec,
                 artifact_root,
             )
+            _carry_candidate_pipeline_repairs(validation_retry_candidate)
             restored_paths = {output_file}
             if validation_retry_candidate.tests is not None:
                 restored_test_file = _rulespec_test_path(output_file)
@@ -21316,10 +21336,14 @@ def _record_generated_file_cleaning(
     """
     if _PIPELINE_REPAIRS.get() is None:
         return
+    written = None
+    # Staging keeps the last section with a given file name (a later section
+    # overwrites an earlier one), so the record is taken from that section.
     for name, content in _generated_file_bundle_sections(llm_response).items():
         if Path(name).name == bundle_name:
-            _clean_generated_file_content(content, record_target=target)
-            return
+            written = content
+    if written is not None:
+        _clean_generated_file_content(written, record_target=target)
 
 
 def _clean_generated_file_content(
@@ -22707,6 +22731,28 @@ def _preserve_repair_proof_requirement(
 
 
 @timed_phase(PHASE_REPAIR_OVERLAY)
+def _recorded_retry_candidate_overlay(
+    rulespec_file: Path,
+    *,
+    artifact_root: Path,
+    candidate: ValidationRetryCandidate,
+    target_ref_prefix: str | None = None,
+) -> tuple[str, ...]:
+    """Overlay a partial repair onto its prior candidate and record the change."""
+
+    changes = _PipelineFileChanges(
+        "staging", rulespec_file, _rulespec_test_path(rulespec_file)
+    )
+    overlay_repairs = _overlay_validation_retry_candidate(
+        rulespec_file,
+        artifact_root=artifact_root,
+        candidate=candidate,
+        target_ref_prefix=target_ref_prefix,
+    )
+    changes.step("retry_candidate_overlay", len(overlay_repairs))
+    return overlay_repairs
+
+
 def _overlay_validation_retry_candidate(
     rulespec_file: Path,
     *,
@@ -23270,6 +23316,7 @@ def _materialize_tests_only_repair_artifact(
         repair_candidate.rulespec_sha256
     ):
         return False
+    _carry_candidate_pipeline_repairs(repair_candidate)
     if bundle and expected_test_path.name in bundle:
         _record_generated_file_cleaning(
             llm_response, expected_test_path.name, expected_test_path

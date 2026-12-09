@@ -458,3 +458,233 @@ def test_a_malformed_persisted_record_is_refused():
     payload = _eval_result(pipeline_repairs=["unused_import"]).to_dict()
     with pytest.raises(ValueError, match="pipeline_repairs"):
         evals._eval_result_from_payload(payload)
+
+
+# -- one test per recording site -------------------------------------------------
+
+
+def _touch(path: Path, names: list[str]):
+    """A fake repair helper: change the file and report its items."""
+
+    def repair(*_args, **_kwargs):
+        path.write_text(path.read_text() + "# repaired\n")
+        return list(names)
+
+    return repair
+
+
+def _recorded_eval_repairs(tmp_path, monkeypatch, issue: str, patches) -> list[dict]:
+    repo = _canonical_rulespec_content_root(tmp_path, "us")
+    rulespec_file = repo / "statutes" / "26" / "example.yaml"
+    rulespec_file.parent.mkdir(parents=True)
+    rulespec_file.write_text(_MAIN)
+    test_file = rulespec_file.with_name("example.test.yaml")
+    test_file.write_text(_TESTS)
+    for module, name, target in patches:
+        monkeypatch.setattr(
+            module,
+            name,
+            _touch(rulespec_file if target == "rules" else test_file, ["x"]),
+        )
+    records: list[dict] = []
+    token = evals._PIPELINE_REPAIRS.set(records)
+    try:
+        evals._apply_generated_eval_repairs(
+            rulespec_file=rulespec_file,
+            policy_repo_root=repo,
+            axiom_rules_path=tmp_path / "engine",
+            issues=[issue.replace("<rules>", rulespec_file.name)],
+            local_corpus_release=object(),
+        )
+    finally:
+        evals._PIPELINE_REPAIRS.reset(token)
+    return records
+
+
+@pytest.mark.parametrize(
+    ("repair", "issue", "patches"),
+    [
+        (
+            "source_scalar_quote",
+            "<rules> YAML parse failed: mapping values are not allowed here",
+            [(cli, "_quote_unquoted_source_scalars", "rules")],
+        ),
+        (
+            "proof_import",
+            "Proof import not referenced: `x`",
+            [(evals, "_remove_unreferenced_proof_import_atoms", "rules")],
+        ),
+        (
+            "proof_excerpt",
+            "Proof source evidence not found: `x`",
+            [(cli, "_try_repair_generated_nonexact_proof_excerpts", "rules")],
+        ),
+        (
+            "mixed_entity",
+            "Test case `c` mixes derived output entities: `a` and `b`.",
+            [(cli, "_repair_mixed_derived_entity_output_tests", "tests")],
+        ),
+    ],
+)
+def test_each_eval_repair_is_recorded(tmp_path, monkeypatch, repair, issue, patches):
+    monkeypatch.setattr(cli, "_nonexact_proof_excerpt_targets", lambda issues: [])
+    for helper in (
+        "_append_generated_derived_output_tests_in_overlay",
+        "_append_generated_judgment_positive_tests_in_overlay",
+        "_append_generated_zero_branch_tests_if_missing",
+    ):
+        if hasattr(cli, helper):
+            monkeypatch.setattr(cli, helper, lambda **kwargs: [])
+    records = _recorded_eval_repairs(tmp_path, monkeypatch, issue, patches)
+    file = "example.yaml" if patches[0][2] == "rules" else "example.test.yaml"
+    assert [(r["phase"], r["repair"], r["file"]) for r in records] == [
+        ("eval", repair, file)
+    ]
+
+
+def test_the_retained_proof_hash_rebind_is_recorded(tmp_path, monkeypatch):
+    rulespec_file = tmp_path / "example.yaml"
+    rulespec_file.write_text(_MAIN)
+    monkeypatch.setattr(cli, "_repo_jurisdiction_prefix", lambda path: "us")
+    monkeypatch.setattr(
+        cli, "_relative_rulespec_import_target", lambda path: "statutes/26/example"
+    )
+    monkeypatch.setattr(
+        cli,
+        "_repair_proof_import_hashes",
+        lambda original, **kwargs: (original + "# rebound\n", 2),
+    )
+    monkeypatch.setattr(
+        evals, "_only_proof_import_hashes_changed", lambda *a, **k: True
+    )
+    metrics = EvalArtifactMetrics(
+        compile_pass=True,
+        compile_issues=[],
+        ci_pass=False,
+        ci_issues=["Proof import hash mismatch: `x`"],
+        embedded_source_present=False,
+        grounded_numeric_count=0,
+        ungrounded_numeric_count=0,
+        grounding=[],
+    )
+    records: list[dict] = []
+    token = evals._PIPELINE_REPAIRS.set(records)
+    try:
+        rebound = evals._rebind_retained_candidate_proof_import_hashes(
+            rulespec_file=rulespec_file,
+            relative_output=Path("statutes/26/example.yaml"),
+            policy_repo_path=tmp_path,
+            metrics=metrics,
+        )
+    finally:
+        evals._PIPELINE_REPAIRS.reset(token)
+    assert rebound == ["hash[0]", "hash[1]"]
+    assert [(r["phase"], r["repair"], r["count"]) for r in records] == [
+        ("retained", "proof_import_hash", 2)
+    ]
+    assert records[0]["after_sha256"] == _sha(rulespec_file.read_bytes())
+
+
+def test_the_retry_candidate_overlay_is_recorded(tmp_path, monkeypatch):
+    rulespec_file = tmp_path / "example.yaml"
+    rulespec_file.write_text(_MAIN)
+    monkeypatch.setattr(
+        evals,
+        "_overlay_validation_retry_candidate",
+        lambda path, **kwargs: _touch(path, ["restored_rule"])() and ("restored_rule",),
+    )
+    records: list[dict] = []
+    token = evals._PIPELINE_REPAIRS.set(records)
+    try:
+        evals._recorded_retry_candidate_overlay(
+            rulespec_file,
+            artifact_root=tmp_path,
+            candidate=evals.ValidationRetryCandidate(_MAIN, _TESTS),
+        )
+    finally:
+        evals._PIPELINE_REPAIRS.reset(token)
+    assert [(r["repair"], r["file"], r["count"]) for r in records] == [
+        ("retry_candidate_overlay", "example.yaml", 1)
+    ]
+
+
+def _tests_only_retry(tmp_path, monkeypatch, candidate) -> tuple[list[dict], bool]:
+    monkeypatch.setattr(evals, "_preserves_companion_test_cases", lambda *a: False)
+    monkeypatch.setattr(
+        evals,
+        "_append_contract_test_fragment",
+        lambda tests, content, contracts: content + "# kept contract case\n",
+    )
+    out = tmp_path / "example.yaml"
+    records: list[dict] = []
+    token = evals._PIPELINE_REPAIRS.set(records)
+    try:
+        wrote = evals._materialize_eval_artifact(
+            f"=== FILE: example.test.yaml ===\n{_TESTS}",
+            out,
+            source_text="Text.",
+            artifact_root=tmp_path,
+            repair_candidate=candidate,
+        )
+    finally:
+        evals._PIPELINE_REPAIRS.reset(token)
+    return records, wrote
+
+
+def test_the_contract_test_fragment_is_recorded(tmp_path, monkeypatch):
+    candidate = evals.ValidationRetryCandidate(_MAIN, _TESTS)
+    records, wrote = _tests_only_retry(tmp_path, monkeypatch, candidate)
+    assert wrote
+    assert [(r["phase"], r["repair"], r["file"]) for r in records] == [
+        ("staging", "contract_test_fragment", "example.test.yaml")
+    ]
+
+
+def test_a_kept_module_carries_its_earlier_repairs(tmp_path, monkeypatch):
+    candidate = evals.ValidationRetryCandidate(
+        _MAIN, _TESTS, pipeline_repairs=(dict(_RECORD, file="example.yaml"),)
+    )
+    records, wrote = _tests_only_retry(tmp_path, monkeypatch, candidate)
+    assert wrote
+    assert [(r["phase"], r["repair"]) for r in records] == [
+        ("carried", "unused_import"),
+        ("staging", "contract_test_fragment"),
+    ]
+    # The carried records are not part of the candidate's identity.
+    assert candidate == evals.ValidationRetryCandidate(_MAIN, _TESTS)
+
+
+def test_the_captured_candidate_keeps_its_module_records(tmp_path):
+    root = tmp_path / "out"
+    module = root / "codex-test" / "statutes" / "26" / "example.yaml"
+    module.parent.mkdir(parents=True)
+    module.write_text(_MAIN)
+    module.with_name("example.test.yaml").write_text(_TESTS)
+    module_record = dict(_RECORD, file="example.yaml")
+    test_record = dict(_RECORD, file="example.test.yaml")
+    result = type(
+        "Result",
+        (),
+        {
+            "output_file": str(module),
+            "runner": "codex-test",
+            "pipeline_repairs": [module_record, test_record],
+        },
+    )()
+    candidate = cli._capture_validation_retry_candidate(result, output_root=root)
+    assert candidate.pipeline_repairs == (module_record,)
+
+
+def test_staging_records_the_section_that_is_written(tmp_path):
+    response = (
+        "=== FILE: example.yaml ===\n```yaml\n"
+        + _MAIN.replace("formula: 100", "formula: 100 USD")
+        + "```\n"
+        + "=== FILE: draft/example.yaml ===\n"
+        + _MAIN
+        + "=== FILE: example.test.yaml ===\n"
+        + _TESTS
+    )
+    main, _tests, records = _stage(tmp_path, response, record=True)
+    assert main == _MAIN.encode()
+    assert records == []
