@@ -21,7 +21,11 @@ from axiom_encode.source_hash import (
     run_check_source_staleness,
     source_text_sha256,
 )
-from axiom_encode.source_numbers import SourceNumberIndex, compare_excerpt_numbers
+from axiom_encode.source_numbers import (
+    SourceNumberIndex,
+    compare_excerpt_numbers,
+    number_tokens,
+)
 from tests.test_source_hash import (
     CITATION_PATH,
     _local_release,
@@ -666,3 +670,119 @@ def test_nearest_text_search_is_bounded_on_a_long_paragraph():
     )
     assert time.perf_counter() - started < 2.0
     assert nearest is not None and "200%" in nearest
+
+
+# Shapes of the triaged report mismatches (synthetic text, same structure).
+
+
+def test_bare_table_cells_compare_with_money_amounts():
+    source = (
+        "Number of persons | Monthly grant\n"
+        "1 .......... | $ 410\n"
+        "2 .......... | 620\n"
+        "3 .......... | 755\n"
+        "Grant for two persons in the home | 620"
+    )
+    assert _numbers("Monthly grant: 1 $410; 2 $620; 3 $755", source).changed is False
+    assert _numbers("Grant for two persons in the home $620", source).changed is False
+    changed = _numbers("Grant for two persons in the home $640", source)
+    assert changed.changed is True
+    assert changed.changes == (("$640", "620"),)
+
+
+def test_semicolon_joined_excerpt_is_checked_piece_by_piece():
+    source = (
+        "Over $10,000 but not over $40,000 | $210 plus 2.5% of excess over $10,000 "
+        "| Over $40,000 | $960 plus 2.9% of excess over $40,000"
+    )
+    joined = (
+        "$210 plus 2.5% of excess over $10,000; $960 plus 2.9% of excess over $40,000"
+    )
+    assert _numbers(joined, source).changed is False
+    result = _numbers(
+        "$210 plus 2.5% of excess over $10,000; $960 plus 3.1% of excess over $40,000",
+        source,
+    )
+    assert result.changed is True
+    assert result.changes == (("3.1%", "2.9%"),)
+
+
+def test_semicolon_joined_table_blocks_do_not_borrow_the_next_cell():
+    source = (
+        "Maximum care payment $ 410 (I) $ 820 (C) $ 410 (I) $ 820 (C) "
+        "Federal benefit share $ 190.20 (I) $ 380.40 (C)"
+    )
+    excerpt = "Maximum care payment $410 (I) $820 (C); $190.20 (I) $380.40 (C)"
+    assert _numbers(excerpt, source).changed is False
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Fee Level 6 (L6)", "FEE LEVEL 7 (L7)", "Code U-5", "class B-2", "Tier 3"],
+)
+def test_label_and_code_digits_are_not_amounts(text):
+    assert all(
+        token.kind not in {"money", "percent", "quantity"}
+        for token in number_tokens(text)
+    )
+
+
+def test_fee_level_labels_are_not_compared():
+    source = "Family Size Fee Level 1 (L1) Income Maximum Fee Level 2 (L2)"
+    excerpt = "Family Size ... Fee Level 6 (L6) ... FEE LEVEL 7 (L7)"
+    assert _numbers(excerpt, source).changed is False
+
+
+def test_any_occurrence_with_the_amount_wins_over_an_earlier_one():
+    source = (
+        "1. A single person whose income is less than $9,100 for taxable years "
+        "before the change. 2. A single person whose income is less than $9,400 "
+        "for taxable years after the change."
+    )
+    excerpt = "A single person whose income is less than $9,400 for taxable years"
+    assert _numbers(excerpt, source).changed is False
+
+
+def test_gap_pieces_are_not_tied_to_the_first_occurrence_of_their_words():
+    source = (
+        "(1) disregard a difference not less than $15 in duty; and "
+        "(2) admit articles free of duty when the value is not less than "
+        "(A) $90 for gifts, or (B) $180 for returning residents."
+    )
+    excerpt = "not less than (A) $90 ... (B) $180 for returning residents"
+    assert _numbers(excerpt, source).changed is False
+
+
+def test_a_changed_amount_is_absent_from_every_occurrence():
+    source = (
+        "The standard is $500 for one person. Later: The standard is $520 "
+        "for one person."
+    )
+    result = _numbers("The standard is $540 for one person", source)
+    assert result.changed is True
+    assert result.changes == (("$540", "$500"),)
+
+
+def test_alignment_does_not_cross_table_columns():
+    source = (
+        "Family Size 100% Guideline 85% Median 1 $1,010.00 $3,600.00 "
+        "2 $1,360.00 $4,700.00 8 $3,460.00 $9,600.00 "
+        "Each Additional person $350.00 $210.00"
+    )
+    result = _numbers(
+        "Family Size ... 8 $3,990.00; Each Additional person $405.00", source
+    )
+    assert result.changed is True
+    assert result.low_confidence is True
+    assert result.changes == (("$405.00", "$350.00"),)
+
+
+def test_edge_readings_take_only_the_adjacent_column():
+    index = SourceNumberIndex(
+        ["Size $3,460.00 $9,600.00 Each Additional person $350.00 $210.00 end"]
+    )
+    [(segment, start)] = list(index.occurrences(("each", "additional", "person")))
+    after = index.gap_amounts(segment, start, 2, 3)
+    before = index.gap_amounts(segment, start, -1, 3)
+    assert [token.text for token in after] == ["$350.00"]
+    assert [token.text for token in before] == ["$9,600.00"]

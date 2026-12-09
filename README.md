@@ -666,17 +666,20 @@ test that proof validation uses:
 - `not_found`: it would not. The report adds `nearest_text` (the closest
   stretch of current text, at most 40 words, searched around the excerpt's
   rarest words) and these labels:
-  - `number_changed`: the excerpt's words align with the source and every
-    alignment prints a different amount where the excerpt prints one
-    (`number_changes` lists the pairs). Amounts are typed: money (`$132`),
-    percent (`185%` equals `185 percent`) and other quantities. Dates,
-    years, times, citations, section references (`3211(a)`, `273.10`), list
-    markers (`(1)`) and numbers after words such as "section" or "heading"
-    are never compared. Numbers between source words (PDF line numbers,
-    footnote marks) do not break the alignment, and up to three leading
-    label words of the excerpt may be dropped.
-  - `number_changed_low_confidence`: the same, but only across the
-    excerpt's `...` gaps.
+  - `number_changed`: a piece of the excerpt (split at `;` and `...`)
+    aligns with the source on its words, and one of its amounts is printed
+    nowhere in the unit (`number_changes` lists the excerpt and source
+    amounts). Amounts are typed: money (`$132`; a bare number in a table
+    cell counts as money), percent (`185%` equals `185 percent`) and other
+    quantities. Dates, years, times, citations, section references
+    (`3211(a)`, `273.10`), list markers (`(1)`), codes and labels (`U-5`,
+    `Fee Level 6 (L6)`) and numbers after words such as "section" or
+    "heading" are never compared. Numbers between source words (PDF line
+    numbers, footnote marks) do not break the alignment, up to three leading
+    label words may be dropped, and at the edges of a piece only the
+    adjacent amount is read, so no value comes from the next column.
+  - `number_changed_low_confidence`: the same, for an excerpt with a `...`
+    gap.
   - `loose_match`: the excerpt is present once case, quotation marks,
     dashes, soft hyphens, line structure and `...` gaps are ignored, so the
     finding is about quoting, not text that is gone.
@@ -691,9 +694,18 @@ Not detected: a unit that keeps the old sentence and states the new limit in
 other words ("Effective March 1, 2026, the limit is 200 percent"); an excerpt
 that ends before a number that changed (the report shows that number as
 `following_number` but does not compare it with the rule's value); a change in
-a date, year or citation; and an excerpt whose words also appear elsewhere in
-the unit with its old amount. Table rows can align across columns, so
-`number_changed` in a table needs a look at the source.
+a date, year or citation; and an old amount the unit still prints anywhere.
+
+How to read a flag: `number_changed` means the quoted text and the corpus
+text disagree, not that the rule is wrong. Check the official source and
+place each flag in one class:
+
+- rule value wrong: the source changed or was always different; re-encode.
+- missing dated version: the old value was right until a date; add a dated
+  version.
+- corpus text wrong: the corpus serves an old or wrong document; fix the
+  corpus, keep the rule.
+- report mismatch: the texts agree; the report aligned the wrong place.
 
 A candidate file the scan refuses is listed under `scan_refusals` and the scan
 continues. The command exits `0` when the report was produced, `1` with

@@ -992,15 +992,17 @@ class ExcerptCheck(NamedTuple):
 
     - ``nearest_text``: for ``not_found``, the closest stretch of the current
       text (at most 40 words).
-    - ``number_changed``: for ``not_found``, the excerpt's words align with
-      the source (amounts, locators, line numbers and footnote marks between
-      words do not break the alignment; up to three leading label words may
-      be dropped) and every alignment prints a different money, percent or
-      quantity value where the excerpt prints one (185% -> 200 percent).
-      Dates, years, citations, section references and list markers are
-      never compared. ``number_changes`` lists (excerpt, source) amounts.
-    - ``number_changed_low_confidence``: the same, but the alignment needed
-      the excerpt's ``...`` gaps.
+    - ``number_changed``: for ``not_found``, a piece of the excerpt (split
+      at ``;`` and ``...``) aligns with the source on its words (amounts,
+      locators, line numbers and footnote marks between words do not break
+      the alignment; up to three leading label words may be dropped; at the
+      edges only the adjacent amount is read) and one of its money, percent
+      or quantity values is printed nowhere in the unit (185% -> 200
+      percent; a bare table cell counts as money). Dates, years, citations,
+      section references, list markers and label or code digits are never
+      compared. ``number_changes`` lists (excerpt, source) amounts.
+    - ``number_changed_low_confidence``: the same, for an excerpt with a
+      ``...`` gap.
     - ``loose_match``: for ``not_found``, the excerpt is in the text once
       case, quotation marks, dashes, soft hyphens, line structure and
       ``...`` gaps are ignored, so the finding is about quoting, not about
@@ -1548,14 +1550,16 @@ def run_check_source_staleness(argv: Sequence[str] | None = None) -> int:
             "Report mode: also check every module without source_sha256 by "
             "its proof-atom excerpts against the pinned release, with the "
             "validator's excerpt test (found / not_found / unresolved). "
-            "not_found excerpts are labelled number_changed (same words, "
-            "another money/percent/quantity; dates, citations and list markers "
-            "are not compared), number_changed_low_confidence (only across a "
-            "'...' gap) or loose_match (quoting only). Not detected: a unit that keeps the old sentence "
-            "and adds the new limit in other words, an excerpt that stops "
-            "before the number that changed (see found_annotations), a changed "
-            "date or citation, and an excerpt whose words also appear with the "
-            "old amount elsewhere in the unit. Exits 0 "
+            "not_found excerpts are labelled number_changed (a piece of the "
+            "excerpt aligns and one of its money/percent/quantity values is "
+            "printed nowhere in the unit; dates, citations, codes and list "
+            "markers are not compared), number_changed_low_confidence (excerpt "
+            "with a '...' gap) or loose_match (quoting only). A flag means the "
+            "quoted and corpus texts disagree, not that the rule is wrong. Not "
+            "detected: a unit that keeps the old sentence and adds the new "
+            "limit in other words, an excerpt that stops before the number "
+            "that changed (see found_annotations), a changed date or citation, "
+            "and an old amount the unit still prints anywhere. Exits 0 "
             "with findings unless --strict."
         ),
     )

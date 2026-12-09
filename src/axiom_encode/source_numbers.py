@@ -18,19 +18,26 @@ Numbers are typed before they are compared:
 Locator shapes are kept local on purpose: the report must not depend on the
 gate's structural reading, so a change there cannot change the report.
 
-Only money, percent and quantity tokens are compared. The excerpt is aligned
-to the source on its word tokens; numbers and locators between words do not
-break the alignment, so PDF line numbers and footnote marks inside the
-source are skipped. Up to three leading label words of the excerpt may be
-dropped ("MSA: The allowance is $132" aligns with "The allowance is $104").
-A ``...`` in the excerpt is a gap: each fragment is aligned in order, and a
-result that needed a gap is low confidence.
+Only money, percent and quantity tokens are compared. A bare number in a
+table cell (right after a ``|``) is compared with money and quantities alike.
+
+The excerpt is split into pieces at ``;`` and ``...``; each piece is checked
+on its own against every place its words occur in the unit. Words are
+aligned on word tokens, so numbers and locators between source words (PDF
+line numbers, footnote marks) do not break an alignment; up to three leading
+label words of a piece may be dropped ("MSA: The allowance is $132" aligns
+with "The allowance is $104"). At the edges of a piece only the amount next
+to the words is read, so an alignment never takes a value from the next
+table column.
+
+A piece reports a change only when one of its amounts is absent from every
+occurrence of its words and is printed nowhere in the unit with a compatible
+type. A change found in an excerpt that has a ``...`` gap is low confidence.
 """
 
 from __future__ import annotations
 
 import re
-from bisect import bisect_right
 from dataclasses import dataclass
 from typing import Iterator, Sequence
 
@@ -39,6 +46,7 @@ MONEY = "money"
 PERCENT = "percent"
 QUANTITY = "quantity"
 LOCATOR = "locator"
+CELL = "cell"
 COMPARED_KINDS = frozenset({MONEY, PERCENT, QUANTITY})
 
 _MONTH = (
@@ -57,7 +65,9 @@ _TOKEN = re.compile(
             rf"(?P<money>[$£€]\s?{_AMOUNT})",
             rf"(?P<percent>{_AMOUNT}\s?(?:%|percent\b|per\s+cent\b))",
             r"(?P<code>\b\d+(?:\.\d+){2,}[A-Za-z]?\b|\b\d+[A-Za-z]?(?:-\d+[A-Za-z]?)+\b"
-            r"|\b\d+[A-Za-z]+\d*\b)",
+            r"|\b\d+[A-Za-z]+\d*\b|\b[A-Za-z]{1,4}-\d+[A-Za-z]?\b"
+            r"|\b[A-Za-z]+\d+[A-Za-z\d]*\b)",
+            r"(?P<cell>\|)",
             rf"(?P<number>{_AMOUNT})",
             r"(?P<word>[^\W\d_]+|§)",
         )
@@ -71,6 +81,15 @@ _LOCATOR_WORDS = frozenset(
         "§",
         "act",
         "appendix",
+        "category",
+        "class",
+        "grade",
+        "group",
+        "level",
+        "size",
+        "tier",
+        "type",
+        "zone",
         "article",
         "articles",
         "cfr",
@@ -118,6 +137,7 @@ _LOCATOR_WORDS = frozenset(
     }
 )
 _ELLIPSIS = re.compile(r"\.\s*\.\s*\.|…")
+_PIECE_SPLIT = re.compile(r"\.\s*\.\s*\.|…|;")
 _MAX_LABEL_WORDS = 3
 _MIN_ALIGNED_WORDS = 3
 
@@ -127,17 +147,20 @@ class NumberToken:
     kind: str
     value: str
     text: str
+    # A bare number that opens a table cell ("| 535"): its unit is set by
+    # the column, so it compares with money and quantities alike.
+    cell: bool = False
 
 
 @dataclass(frozen=True)
 class NumberComparison:
     """Outcome of comparing an excerpt's amounts with the source.
 
-    ``changed`` is set when every alignment of the excerpt's words in the
-    source holds a different amount where the excerpt holds one, and no
-    alignment repeats the excerpt's amounts. ``low_confidence`` is set when
-    that alignment needed a ``...`` gap. ``changes`` pairs the excerpt's
-    amount with the source's amount, as printed.
+    ``changed`` is set when some piece of the excerpt (split at ``;`` and
+    ``...``) aligns with the source and one of its amounts is printed
+    nowhere in the unit in a compatible type. ``low_confidence`` is set when
+    the excerpt has a ``...`` gap. ``changes`` pairs the excerpt's amount
+    with the source amount at the same place, as printed.
     """
 
     changed: bool
@@ -186,7 +209,10 @@ def number_tokens(text: str) -> list[NumberToken]:
             ):
                 tokens.append(NumberToken(LOCATOR, raw, raw))
             else:
-                tokens.append(NumberToken(QUANTITY, value, raw))
+                cell = text[: match.start()].rstrip().endswith("|")
+                tokens.append(NumberToken(QUANTITY, value, raw, cell))
+        elif kind == "cell":
+            tokens.append(NumberToken(CELL, raw, raw))
         else:
             tokens.append(NumberToken(LOCATOR, raw, raw))
     return tokens
@@ -211,6 +237,15 @@ def _fragment(tokens: Sequence[NumberToken]) -> _Fragment:
     return _Fragment(tuple(words), tuple(amounts))
 
 
+def _compatible(excerpt: NumberToken, source: NumberToken) -> bool:
+    if excerpt.kind == source.kind:
+        return True
+    pair = {excerpt.kind, source.kind}
+    if pair == {MONEY, QUANTITY}:
+        return excerpt.cell or source.cell
+    return False
+
+
 class SourceNumberIndex:
     """Per-segment typed tokens of one source text, built once per unit."""
 
@@ -219,6 +254,9 @@ class SourceNumberIndex:
         self.word_positions: list[list[int]] = []
         self.word_values: list[list[str]] = []
         self.first_word: list[dict[str, list[int]]] = []
+        # Every amount the unit prints, by kind, for the "printed anywhere"
+        # test; a table-cell number also counts as money.
+        self.printed: set[tuple[str, str]] = set()
         for segment in segments:
             tokens = number_tokens(segment)
             positions = [i for i, token in enumerate(tokens) if token.kind == WORD]
@@ -226,6 +264,11 @@ class SourceNumberIndex:
             index: dict[str, list[int]] = {}
             for word_index, value in enumerate(values):
                 index.setdefault(value, []).append(word_index)
+            for token in tokens:
+                if token.kind in COMPARED_KINDS:
+                    self.printed.add((token.kind, token.value))
+                    if token.cell:
+                        self.printed.add((MONEY, token.value))
             self.segments.append(tokens)
             self.word_positions.append(positions)
             self.word_values.append(values)
@@ -237,142 +280,168 @@ class SourceNumberIndex:
 
         return cls(split_proof_evidence_text(source_text))
 
-    def _word_matches(
-        self, segment: int, words: Sequence[str], after: int
-    ) -> Iterator[int]:
-        """Word indexes (>= after) where ``words`` occur contiguously."""
-        values = self.word_values[segment]
-        starts = self.first_word[segment].get(words[0], ())
-        for start in starts[bisect_right(starts, after - 1) :]:
-            if list(values[start : start + len(words)]) == list(words):
-                yield start
+    def prints(self, amount: NumberToken) -> bool:
+        """Whether the unit prints this amount anywhere, in a compatible type."""
+        return (amount.kind, amount.value) in self.printed
 
-    def _gap_amounts(
-        self, segment: int, word_start: int, gap: int
+    def occurrences(self, words: Sequence[str]) -> Iterator[tuple[int, int]]:
+        """Every (segment, word index) where ``words`` occur contiguously."""
+        for segment, values in enumerate(self.word_values):
+            for start in self.first_word[segment].get(words[0], ()):
+                if values[start : start + len(words)] == list(words):
+                    yield segment, start
+
+    def gap_amounts(
+        self, segment: int, word_start: int, gap: int, size: int
     ) -> list[NumberToken]:
-        """Compared tokens in the source gap matching excerpt gap ``gap``."""
+        """Compared tokens in the source gap matching excerpt gap ``gap``.
+
+        Inside the words, every amount between the two words. Before the
+        first word, only the nearest amount; after the last word, only the
+        next amount, and never past a table cell boundary that follows it.
+        """
         tokens = self.segments[segment]
         positions = self.word_positions[segment]
         if gap < 0:
-            end = positions[word_start]
             begin = positions[word_start - 1] + 1 if word_start > 0 else 0
-        else:
-            begin = positions[word_start + gap] + 1
-            following = word_start + gap + 1
-            end = positions[following] if following < len(positions) else len(tokens)
-        return [token for token in tokens[begin:end] if token.kind in COMPARED_KINDS]
+            span = tokens[begin : positions[word_start]]
+            amounts = [token for token in span if token.kind in COMPARED_KINDS]
+            return amounts[-1:]
+        begin = positions[word_start + gap] + 1
+        following = word_start + gap + 1
+        end = positions[following] if following < len(positions) else len(tokens)
+        span = tokens[begin:end]
+        if gap < size - 1:
+            return [token for token in span if token.kind in COMPARED_KINDS]
+        for token in span:
+            if token.kind in COMPARED_KINDS:
+                return [token]
+        return []
 
 
-def _compare_amounts(
-    fragment: _Fragment,
-    index: SourceNumberIndex,
-    segment: int,
-    word_start: int,
-) -> tuple[int, list[tuple[str, str]]]:
-    """(amounts compared, differing pairs) for one fragment alignment."""
-    compared = 0
-    differences: list[tuple[str, str]] = []
-    for gap, amount in fragment.amounts:
-        candidates = [
-            token
-            for token in index._gap_amounts(segment, word_start, gap)
-            if token.kind == amount.kind
-        ]
-        if not candidates:
+@dataclass(frozen=True)
+class _Piece:
+    words: tuple[str, ...]
+    # (gap, token): gap i means after the piece's i-th word (0-based);
+    # gap -1 means before the first word.
+    amounts: tuple[tuple[int, NumberToken], ...]
+
+
+def _piece(tokens: Sequence[NumberToken]) -> _Piece:
+    words: list[str] = []
+    amounts: list[tuple[int, NumberToken]] = []
+    for token in tokens:
+        if token.kind == WORD:
+            words.append(token.value)
+        elif token.kind in COMPARED_KINDS:
+            amounts.append((len(words) - 1, token))
+    return _Piece(tuple(words), tuple(amounts))
+
+
+def _without_label(piece: _Piece, label: int) -> _Piece:
+    return _Piece(
+        piece.words[label:],
+        tuple((gap - label, amount) for gap, amount in piece.amounts if gap >= label),
+    )
+
+
+def _piece_changes(piece: _Piece, index: SourceNumberIndex) -> list[tuple[str, str]]:
+    """Amounts of one piece that no occurrence of its words prints."""
+    for label in range(_MAX_LABEL_WORDS + 1):
+        candidate = _without_label(piece, label) if label else piece
+        if len(candidate.words) < _MIN_ALIGNED_WORDS or not candidate.amounts:
+            return []
+        occurrences = list(index.occurrences(candidate.words))
+        if not occurrences:
             continue
-        compared += 1
-        if all(token.value != amount.value for token in candidates):
-            differences.append((amount.text, candidates[0].text))
-    return compared, differences
+        size = len(candidate.words)
+        # Per occurrence, the compatible source amounts at each excerpt gap.
+        readings = [
+            [
+                [
+                    token
+                    for token in index.gap_amounts(segment, start, gap, size)
+                    if _compatible(amount, token)
+                ]
+                for gap, amount in candidate.amounts
+            ]
+            for segment, start in occurrences
+        ]
+        # Report against the occurrence that repeats most of the piece's
+        # other amounts (the same row or clause), first in source order.
+        best = max(
+            range(len(readings)),
+            key=lambda number: (
+                sum(
+                    any(token.value == amount.value for token in tokens)
+                    for (_, amount), tokens in zip(candidate.amounts, readings[number])
+                ),
+                -number,
+            ),
+        )
+        changes: list[tuple[str, str]] = []
+        for position, (_, amount) in enumerate(candidate.amounts):
+            # An amount the unit prints anywhere (in any occurrence of the
+            # words, or elsewhere) is not a change. This also covers "some
+            # occurrence of the words carries the excerpt's amount".
+            if index.prints(amount):
+                continue
+            shown = readings[best][position] or next(
+                (reading[position] for reading in readings if reading[position]),
+                [],
+            )
+            if shown:
+                changes.append((amount.text, shown[0].text))
+        return changes
+    return []
+
+
+def _pieces(excerpt: str) -> list[_Piece]:
+    return [
+        _piece(number_tokens(text))
+        for text in _PIECE_SPLIT.split(excerpt)
+        if text.strip()
+    ]
 
 
 def compare_excerpt_numbers(excerpt: str, index: SourceNumberIndex) -> NumberComparison:
     """Compare the excerpt's amounts with the amounts the source prints."""
-    pieces = [piece for piece in _ELLIPSIS.split(excerpt) if piece.strip()]
-    fragments = [_fragment(number_tokens(piece)) for piece in pieces]
-    if not any(fragment.amounts for fragment in fragments):
+    changes = [
+        change for piece in _pieces(excerpt) for change in _piece_changes(piece, index)
+    ]
+    if not changes:
         return NO_CHANGE
-    low_confidence = len(fragments) > 1
-    best_change: NumberComparison | None = None
-    for label in range(_MAX_LABEL_WORDS + 1):
-        first = fragments[0]
-        if label:
-            if len(first.words) - label < _MIN_ALIGNED_WORDS:
-                break
-            first = _Fragment(
-                first.words[label:],
-                tuple(
-                    (gap - label, amount)
-                    for gap, amount in first.amounts
-                    if gap >= label
-                ),
-            )
-        trimmed = [first, *fragments[1:]]
-        anchored = [fragment for fragment in trimmed if fragment.words]
-        if sum(len(fragment.words) for fragment in anchored) < _MIN_ALIGNED_WORDS:
-            continue
-        if not any(fragment.amounts for fragment in anchored):
-            continue
-        any_alignment = False
-        for segment in range(len(index.segments)):
-            for result in _align(anchored, index, segment):
-                any_alignment = True
-                compared, differences = result
-                if compared and not differences:
-                    return NO_CHANGE
-                if differences and best_change is None:
-                    best_change = NumberComparison(
-                        True, low_confidence, tuple(differences)
-                    )
-        if any_alignment:
-            break
-    return best_change or NO_CHANGE
-
-
-def _align(
-    fragments: Sequence[_Fragment],
-    index: SourceNumberIndex,
-    segment: int,
-) -> Iterator[tuple[int, list[tuple[str, str]]]]:
-    """Each in-order alignment of the fragments in one segment.
-
-    The first fragment may start anywhere; each later fragment is aligned at
-    its first occurrence after the previous one (a ``...`` gap).
-    """
-    head, *rest = fragments
-    for start in index._word_matches(segment, head.words, 0):
-        compared, differences = _compare_amounts(head, index, segment, start)
-        position = start + len(head.words)
-        complete = True
-        for fragment in rest:
-            match = next(index._word_matches(segment, fragment.words, position), None)
-            if match is None:
-                complete = False
-                break
-            more, extra = _compare_amounts(fragment, index, segment, match)
-            compared += more
-            differences.extend(extra)
-            position = match + len(fragment.words)
-        if complete:
-            yield compared, differences
+    return NumberComparison(True, bool(_ELLIPSIS.search(excerpt)), tuple(changes))
 
 
 def other_amounts(
     excerpt: str, index: SourceNumberIndex
 ) -> tuple[tuple[str, str], ...]:
-    """For an excerpt the source still prints: amounts printed elsewhere.
+    """For an excerpt the source still prints: other amounts with its words.
 
-    The first alignment of the whole excerpt (no label drop, no gap) whose
-    amounts differ from the excerpt's, as (excerpt amount, source amount)
-    pairs; empty when every alignment repeats the excerpt's amounts.
+    For each piece, the first occurrence of its words (no label drop) whose
+    amounts differ from the piece's, as (excerpt amount, source amount)
+    pairs; empty when every occurrence repeats the piece's amounts.
     """
     if _ELLIPSIS.search(excerpt):
         return ()
-    fragment = _fragment(number_tokens(excerpt))
-    if not fragment.amounts or len(fragment.words) < _MIN_ALIGNED_WORDS:
-        return ()
-    for segment in range(len(index.segments)):
-        for _, differences in _align([fragment], index, segment):
+    for piece in _pieces(excerpt):
+        if not piece.amounts or len(piece.words) < _MIN_ALIGNED_WORDS:
+            continue
+        for segment, start in index.occurrences(piece.words):
+            differences: list[tuple[str, str]] = []
+            for gap, amount in piece.amounts:
+                candidates = [
+                    token
+                    for token in index.gap_amounts(
+                        segment, start, gap, len(piece.words)
+                    )
+                    if _compatible(amount, token)
+                ]
+                if candidates and all(
+                    token.value != amount.value for token in candidates
+                ):
+                    differences.append((amount.text, candidates[0].text))
             if differences:
                 return tuple(differences)
     return ()
@@ -381,14 +450,13 @@ def other_amounts(
 def following_amount(excerpt: str, index: SourceNumberIndex) -> str | None:
     """The amount printed right after an excerpt that ends on a word."""
     tokens = number_tokens(excerpt)
-    if not tokens or tokens[-1].kind != WORD or _ELLIPSIS.search(excerpt):
+    if not tokens or tokens[-1].kind != WORD or _PIECE_SPLIT.search(excerpt):
         return None
     words = tuple(token.value for token in tokens if token.kind == WORD)
-    for segment in range(len(index.segments)):
-        for start in index._word_matches(segment, words, 0):
-            last = index.word_positions[segment][start + len(words) - 1]
-            following = index.segments[segment][last + 1 : last + 2]
-            if following and following[0].kind in COMPARED_KINDS:
-                return following[0].text
-            return None
+    for segment, start in index.occurrences(words):
+        last = index.word_positions[segment][start + len(words) - 1]
+        following = index.segments[segment][last + 1 : last + 2]
+        if following and following[0].kind in COMPARED_KINDS:
+            return following[0].text
+        return None
     return None
