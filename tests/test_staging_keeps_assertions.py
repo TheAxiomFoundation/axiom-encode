@@ -15,11 +15,13 @@ Removed staging steps (each changed or dropped model content without a record):
 import json
 from pathlib import Path
 
+import pytest
 import yaml
 
 from axiom_encode.harness import evals as E
 from axiom_encode.harness.validator_pipeline import (
     CHECK_TABLE_CELL_UNEVALUABLE,
+    CHECK_TEST_OUTPUT_VALUE_NOT_SCALAR,
     ValidatorPipeline,
     find_indexed_table_output_issues,
 )
@@ -204,6 +206,79 @@ def test_table_cell_check_accepts_one_cell_at_an_assigned_index():
         }
     ]
     assert find_indexed_table_output_issues(TABLE_RULES, cases) == []
+
+
+@pytest.mark.parametrize(
+    "index_key",
+    [
+        f"{MODULE}#input.child_count",
+        f"{MODULE}#child_count",
+        "dummy.child_count",
+        "child_count",
+    ],
+)
+def test_table_cell_check_accepts_every_key_form_the_runner_reads(index_key):
+    """The check reads the index with the runner's own lookup, so it cannot
+    refuse a cell that the runner evaluates."""
+    cases = [
+        {
+            "name": "one_child",
+            "period": "2026-06",
+            "input": {index_key: 1},
+            "output": {f"{MODULE}#premium_by_children": 0},
+        }
+    ]
+    assert (
+        ValidatorPipeline._rulespec_test_input_value({index_key: 1}, "child_count") == 1
+    )
+    assert find_indexed_table_output_issues(TABLE_RULES, cases) == []
+
+
+def test_table_cell_check_names_each_index_of_a_list():
+    rules = TABLE_RULES.replace(
+        "indexed_by: child_count", "indexed_by: [child_count, adult_count]"
+    )
+    cases = [
+        {
+            "name": "two_indexes",
+            "period": "2026-06",
+            "input": {f"{MODULE}#input.child_count": 1},
+            "output": {f"{MODULE}#premium_by_children": 0},
+        }
+    ]
+    (issue,) = find_indexed_table_output_issues(rules, cases)
+    assert "`child_count`, `adult_count`" in str(issue)
+    assert "[" not in str(issue)
+
+
+def test_table_cell_check_accepts_a_one_item_index_list():
+    rules = TABLE_RULES.replace("indexed_by: child_count", "indexed_by: [child_count]")
+    cases = [
+        {
+            "name": "one_child",
+            "period": "2026-06",
+            "input": {f"{MODULE}#input.child_count": 1},
+            "output": {f"{MODULE}#premium_by_children": 0},
+        }
+    ]
+    assert find_indexed_table_output_issues(rules, cases) == []
+
+
+def test_a_mapping_expected_value_is_a_typed_refusal(tmp_path):
+    """Without the static check, the runner used to raise an untyped error."""
+    pipeline = ValidatorPipeline(
+        policy_repo_path=tmp_path,
+        axiom_rules_path=tmp_path,
+        local_corpus_release=None,
+        enable_oracles=False,
+    )
+    issue = pipeline._compare_rulespec_output(
+        case_name="snapshot",
+        output_name="premium_by_children",
+        expected_value={1: 0, 2: 0},
+        actual_output={"kind": "scalar", "value": {"kind": "integer", "value": 0}},
+    )
+    assert getattr(issue, "check", None) == CHECK_TEST_OUTPUT_VALUE_NOT_SCALAR.id
 
 
 def test_table_cell_check_refuses_a_whole_table():

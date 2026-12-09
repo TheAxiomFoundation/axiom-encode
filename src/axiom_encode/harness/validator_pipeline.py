@@ -342,6 +342,23 @@ CHECK_TABLE_CELL_UNEVALUABLE = declare_check(
         "axiom_encode/harness/validator_pipeline.py:find_indexed_table_output_issues"
     ),
 )
+CHECK_TEST_OUTPUT_VALUE_NOT_SCALAR = declare_check(
+    "tests:value/not-scalar",
+    title="A companion case expects a mapping where one value is compared",
+    requires=(
+        "Each expected output of a companion case is one value: a number, "
+        "date, text or judgment."
+    ),
+    why=(
+        "The runner compares one value per output (or one per row for a "
+        "row-ordered list); a mapping, such as a whole table, cannot be "
+        "compared and used to stop the run with an untyped error."
+    ),
+    fix="Expect one value per output; assert one table cell per case.",
+    cause="encoder_output",
+    gate="tests",
+    site="axiom_encode/harness/validator_pipeline.py:_compare_rulespec_output",
+)
 CHECK_SCOPED_EXECUTION_PAIRS = declare_check(
     "tests:scoped-execution/incomplete",
     title="Scoped execution records or refusal pairs are incomplete",
@@ -28021,23 +28038,6 @@ def _rulespec_import_item_symbol_names(import_item: str) -> set[str]:
     return {fragment}
 
 
-def _case_assigns_index_input(case_input: Any, indexed_by: str) -> bool:
-    """Whether a case assigns ``indexed_by`` as the test runner reads it."""
-    if not isinstance(case_input, dict):
-        return False
-    fragment = indexed_by.split("#", 1)[-1]
-    name = fragment.removeprefix("input.")
-    for key, value in case_input.items():
-        if isinstance(value, (dict, list)):
-            continue
-        key_text = str(key)
-        if key_text in {indexed_by, f"dummy#input.{fragment}"} or key_text.endswith(
-            f"#input.{name}"
-        ):
-            return True
-    return False
-
-
 def find_indexed_table_output_issues(
     content: str, test_cases: Any
 ) -> list[ValidationIssue]:
@@ -28065,8 +28065,13 @@ def find_indexed_table_output_issues(
             continue
         indexed_by = rule.get("indexed_by")
         name = str(rule.get("name") or "").strip()
-        if name and indexed_by is not None:
-            tables[name] = str(indexed_by).strip()
+        if name and indexed_by:
+            # As the runner reads it: one index name, or a list of them.
+            tables[name] = (
+                [str(indexed_by)]
+                if isinstance(indexed_by, str)
+                else [str(item) for item in indexed_by]
+            )
     if not tables:
         return []
     issues: list[ValidationIssue] = []
@@ -28078,11 +28083,23 @@ def find_indexed_table_output_issues(
             table = str(key).rsplit("#", 1)[-1].strip()
             if table not in tables:
                 continue
-            indexed_by = tables[table]
+            index_names = tables[table]
+            case_input = (
+                case.get("input") if isinstance(case.get("input"), dict) else {}
+            )
             if isinstance(expected, (dict, list)):
-                problem = "expects the whole table, not one cell"
-            elif not _case_assigns_index_input(case.get("input"), indexed_by):
-                problem = f"does not assign the table's index input `{indexed_by}`"
+                problem = "expects a mapping or list (the whole table), not one cell"
+            elif len(index_names) != 1:
+                problem = (
+                    "the table has more than one index ("
+                    + ", ".join(f"`{name}`" for name in index_names)
+                    + "), which the test runner does not read"
+                )
+            elif (
+                ValidatorPipeline._rulespec_test_input_value(case_input, index_names[0])
+                is None
+            ):
+                problem = f"does not assign the table's index input `{index_names[0]}`"
             else:
                 continue
             issues.append(
@@ -40790,7 +40807,18 @@ class ValidatorPipeline:
             expected_numeric_text = expected_value.strip()
             if re.fullmatch(r"-?(?:\d+(?:\.\d*)?|\.\d+)", expected_numeric_text):
                 expected_value = Decimal(expected_numeric_text)
-        expected_scalar = self._rulespec_expected_scalar_value(expected_value)
+        try:
+            expected_scalar = self._rulespec_expected_scalar_value(expected_value)
+        except ValueError:
+            return ValidationIssue(
+                f"Test case `{case_name}` output `{output_name}` expects "
+                f"{expected_value!r}, a mapping, not one value. Expect one number, "
+                "date, text or judgment per output.",
+                check=CHECK_TEST_OUTPUT_VALUE_NOT_SCALAR,
+                subject=IssueSubject(field=f"{case_name} output {output_name}"),
+                expected="one scalar value",
+                found=type(expected_value).__name__,
+            )
         if not self._rulespec_scalar_values_equal(actual_scalar, expected_scalar):
             mismatch = (
                 f"Test case `{case_name}` output `{output_name}` expected "

@@ -1646,6 +1646,18 @@
       "why": "The runner reads one table cell at the index the case assigns. Staging used to delete every such assertion without a record; a whole-table value or a missing or derived index cannot be checked."
     },
     {
+      "category": "tests:value",
+      "cause": "encoder_output",
+      "fix": "Expect one value per output; assert one table cell per case.",
+      "gate": "tests",
+      "id": "tests:value/not-scalar",
+      "requires": "Each expected output of a companion case is one value: a number, date, text or judgment.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:_compare_rulespec_output",
+      "title": "A companion case expects a mapping where one value is compared",
+      "why": "The runner compares one value per output (or one per row for a row-ordered list); a mapping, such as a whole table, cannot be compared and used to stop the run with an untyped error."
+    },
+    {
       "category": "validation-waivers:corpus-release-repin",
       "cause": "encoder_output",
       "fix": "Keep the protected-base entry, activate its exact pending record and drop the pending state, or remove an entry with only an active record.",
