@@ -9322,6 +9322,8 @@ def _analyze_rulespec_payload(
         payload, source_text, corpus_citation_path, source_context
     )
     recall_map = _NumericRecallSourceMap(list(range(len(source_text))))
+    # The source view's own map: `recall_map` is rebound below to the
+    # unrepresented text's map when represented spans exist.
     source_recall_map = recall_map
 
     numeric_recall_text = authoritative_numeric_recall_text(
@@ -9435,22 +9437,35 @@ def _analyze_rulespec_payload(
                     titled_unrepresented,
                     True,
                 )
-    source_occurrences = tuple(
-        occurrence
-        for occurrence in (
-            source_inventory.kept if drop_us_locators else source_inventory.occurrences
-        )
-        if not _temporal_occurrence_is_recall_exempt_preface(
-            occurrence,
-            numeric_recall_text,
-        )
-        and not (
-            example_spans
-            and _in_example_span(
-                source_recall_map.source_span(occurrence.start, occurrence.end),
-                example_spans,
+    # One decision for both readings: an occurrence whose digits all lie in a
+    # structural locator shape is not a source occurrence that numeric recall
+    # demands, here as in `complete_source_numeric_recall_occurrences`.
+    structural_locators = _us_structural_locator_positions(
+        source_text, corpus_citation_path=corpus_citation_path
+    )
+    source_occurrences = _structural_source_view(
+        tuple(
+            occurrence
+            for occurrence in (
+                source_inventory.kept
+                if drop_us_locators
+                else source_inventory.occurrences
             )
-        )
+            if not _temporal_occurrence_is_recall_exempt_preface(
+                occurrence,
+                numeric_recall_text,
+            )
+            and not (
+                example_spans
+                and _in_example_span(
+                    source_recall_map.source_span(occurrence.start, occurrence.end),
+                    example_spans,
+                )
+            )
+        ),
+        source_text,
+        source_recall_map,
+        structural_locators,
     )
     unrepresented_occurrences = source_occurrences
     if (
@@ -9487,9 +9502,6 @@ def _analyze_rulespec_payload(
         )
     )
     covered_source_values = len(source_occurrences) - len(unrepresented_occurrences)
-    structural_locators = _us_structural_locator_positions(
-        source_text, corpus_citation_path=corpus_citation_path
-    )
     nz_discharges = _nz_numeric_recall_discharge_spans(
         source_text, corpus_citation_path=corpus_citation_path
     )
@@ -21838,7 +21850,461 @@ def _us_structural_locator_spans(
         bulletin = _STRUCTURAL_BULLETIN.search(text, 0, first_end)
         if bulletin is not None:
             take_groups(bulletin, ["n1", "n2"])
+    found.extend(
+        _us_structural_locator_spans_more(
+            text, corpus_citation_path=corpus_citation_path
+        )
+    )
     return tuple(sorted(set(found)))
+
+
+# ---------------------------------------------------------------------------
+# Structural locator reader, second set of shapes (US). Same contract as
+# `_us_structural_locator_spans`: each rule is a positive structure, each
+# shape passes `_us_locator_is_bound`, and both readings drop by position only
+# an occurrence whose digits all lie in a shape.
+#
+#  9. Mid-line list markers: members of one contiguous ordered run of at
+#     least three item-start markers `N.` or `N)` (line start, or after a
+#     sentence end or a semicolon; never after a colon, `or` or `and`, an
+#     abbreviation, or before a quantity word), each next member within a
+#     short window.
+# 10. On a page unit, the page number alone on its line (or before a
+#     section number) under a letter-spaced manual running header
+#     (`S N A P M A N U A L`).
+# 12. Manual headers: Georgia `Chapter: N Policy Number: M` (and `MT-N`);
+#     `Change #N-YYYY <Month> D, YYYY` with the `Section N` or `FNS N` before
+#     it; a North Carolina `NNN.NN <CAPITAL TITLE>` heading whose part is the
+#     unit path's section; a South Carolina change-log heading
+#     `N.N [(n)] <Title>: This section`.
+# 13. Cross-reference designators: Iowa chapter references `See 7-E, Title`;
+#     `Fig. N`,
+#     `Figure N-M`; New York directives `NN-ADM-NN`; `I-N` and `N-N`
+#     immigration forms; New Jersey register numbers `R.YYYY d.NNN`.
+# 14. Code citations: `<t> NYCRR <s>`, `<t> IAC <s>`, `<t> NCAC <c> .<s>`,
+#     `<t> CFR part <p>`, `<t> Pa. Code § <s>`; `SECTION .NNNN`; citation
+#     lists after `G.S.`, `T.C.A.` and the Tennessee code tokens whose items
+#     repeat the citation's chapter pattern; Florida
+#     headings `NNNN.NNNN <Title>` that continue the path's chapter number;
+#     Massachusetts page footers `Chapter | 704 .00 3/2018 | (1 of 3) | Page
+#     | 704.235` of the unit's own part.
+# 15. Addresses: `<n> N. <Name> Avenue` before a comma or line end, never
+#     next to an amount word.
+# ---------------------------------------------------------------------------
+_MORE_MONTH = (
+    r"(?i:January|February|March|April|May|June|July|August|September|"
+    r"October|November|December)"
+)
+_MORE_LIST_MARKER = re.compile(
+    r"(?<=[.;!][ \t])(?P<n1>[1-9][0-9]?)(?P<kind>[.)])[ \t]+(?=[A-Za-z(])"
+)
+_MORE_LINE_MARKER = re.compile(
+    r"^[ \t]*\(?(?P<n1>[1-9][0-9]?)(?P<kind>[.)])[ \t]+(?=[A-Za-z(])", re.MULTILINE
+)
+_MORE_SPACED_RUNNING_HEADER = re.compile(
+    r"^[ \t]*(?P<head>(?:[A-Z][ \t]){3,}[A-Z])[ \t]*\n(?:[ \t]*\n)*[ \t]*"
+    r"(?P<n1>[1-9][0-9]{0,3})(?=[ \t]*$|[ \t]+(?:[0-9][ \t]?){1,2}\.[ \t]?[0-9]{1,2}"
+    r"[ \t]+(?:\(|[A-Z]))",
+    re.MULTILINE,
+)
+_MORE_SHAPES: tuple[tuple[str | None, re.Pattern[str]], ...] = (
+    (
+        r"us-ga/",
+        re.compile(
+            r"\bChapter:[ \t]*(?P<n1>[0-9]{4})[ \t]+Policy[ \t]+Number:[ \t]*"
+            r"(?P<n2>[0-9]{4})(?![0-9])"
+        ),
+    ),
+    (r"us-ga/", re.compile(r"\bMT[ \t]+Number\(s\):[ \t]*MT-(?P<n1>[0-9]{1,3})\b")),
+    (
+        r"us-ga/",
+        re.compile(r"\bReviewed[ \t]+in[ \t]+MT:[ \t]*MT-(?P<n1>[0-9]{1,3})\b"),
+    ),
+    (
+        r"us-ia/",
+        re.compile(
+            r"(?<![\w$.,/-])(?P<n1>[0-9]{1,2})-[A-Z](?![\w-])"
+            r"(?=,[ \t]+(?:[A-Z]|[0-9]{1,2}-[A-Z]\b)|[ \t]*[.)]|[ \t]+for[ \t])"
+        ),
+    ),
+    (
+        None,
+        re.compile(
+            r"\b(?:Fig\.|Figure)[ \t]+(?P<n1>[0-9]{1,3}(?:-[0-9]{1,3})?)(?![0-9.,])"
+        ),
+    ),
+    (None, re.compile(r"\b(?P<n1>[0-9]{2})-(?:ADM|INF|LCM|GIS)-(?P<n2>[0-9]{2})\b")),
+    (
+        None,
+        re.compile(
+            r"(?<![\w-])(?:I-(?P<n1>[0-9]{2,4})|N-(?P<n2>[4-6][0-9]{2}))[A-Za-z]?(?![\w-])"
+        ),
+    ),
+    (
+        r"us-sc/",
+        re.compile(
+            r"(?:(?<=[.:;)][ \t])|(?<=\n)|(?<=[0-9][ \t]))(?P<n1>[0-9]{1,2}\.[0-9]{1,2})"
+            r"[ \t]+(?:\((?P<n2>[0-9]{1,2})\)[ \t]+)?(?:\([IVXA-Z]{1,4}\)[ \t]+)?"
+            r"[A-Z][A-Za-z/&’'()-]*(?:[ \t]+[A-Za-z][A-Za-z/&’'()-]*){0,9}:[ \t]+"
+            r"This[ \t]+section[ \t]+(?:has|have|was|were|is)\b"
+        ),
+    ),
+    (
+        None,
+        re.compile(
+            r"\bR\.[ \t]?(?P<n1>(?:19|20)[0-9]{2})[ \t]+d\.(?P<n2>[0-9]{1,4})\b"
+        ),
+    ),
+    (
+        None,
+        re.compile(
+            r"(?<![0-9.$])(?P<n1>[0-9]{1,3})[ \t]+(?:NYCRR|IAC)[ \t]+(?:§+[ \t]*)?"
+            r"(?P<n2>[0-9]{1,4}(?:\.[0-9]{1,4})?)(?:\((?P<n3>[0-9]{1,2})\))?(?![0-9])"
+        ),
+    ),
+    (
+        None,
+        re.compile(
+            r"(?<![0-9.$])(?P<n1>[0-9]{1,2})[A-Z]?[ \t]+NCAC[ \t]+(?P<n2>[0-9]{1,3})"
+            r"[A-Z]{0,2}[ \t]+\.(?P<n3>[0-9]{4})(?![0-9])"
+        ),
+    ),
+    (None, re.compile(r"\bSECTION[ \t]+\.(?P<n1>[0-9]{4})(?![0-9])")),
+    (
+        None,
+        re.compile(
+            r"(?:(?<=reference:[ \t])|(?<=[(;,][ \t])|(?<=\b[Ss]ee[ \t])"
+            r"|(?<=\bunder[ \t])|(?<=\bin[ \t])|(?<=\bof[ \t])|(?<=\band[ \t])"
+            r"|(?<=\n))(?P<n1>[0-9]{1,2})[ \t]+(?:CFR|C\.F\.R\.)[ \t]+[Pp]art[ \t]+"
+            r"(?P<n2>[0-9]{2,3})(?![0-9.])"
+        ),
+    ),
+    (
+        None,
+        re.compile(
+            r"(?<![0-9.$])(?P<n1>[0-9]{1,3})[ \t]+Pa\.[ \t]+Code[ \t]+§[ \t]*"
+            r"(?P<n2>[0-9]{1,4}\.[0-9]{1,4})(?:\([a-z]\))?(?:\((?P<n3>[0-9]{1,2})\))?"
+            r"(?![0-9])"
+        ),
+    ),
+    (
+        None,
+        re.compile(
+            r"(?<![0-9.$,])(?P<n1>[0-9]{1,5})[ \t]+[NSEW]\.[ \t]+(?:[A-Z][a-z]+[ \t]+){1,3}"
+            r"(?:Street|Avenue|Square|Road|Boulevard|Drive|Lane|Place|Way)\b"
+            r"(?=[ \t]*(?:,|$))",
+            re.MULTILINE,
+        ),
+    ),
+)
+_MORE_CHANGE_NOTICE = re.compile(
+    r"(?:(?<![0-9A-Za-z.$,])(?P<page>[0-9]{1,4})[ \t]+)?"
+    r"(?:\b(?:Sec(?:ti|Ɵ)on|FNS)[ \t]+(?P<n1>[0-9]{3,4})[ \t]+"
+    r"(?:[A-Z]{2,}[ \t]+){0,4})?(?i:change)[ \t]*#[ \t]*(?P<n2>[0-9]{1,2})[ \t]*-"
+    r"[ \t]*(?P<n3>(?:19|20)[0-9]{2})[ \t]+"
+    + _MORE_MONTH
+    + r"[ \t]+(?P<n4>[0-9]{1,2}),[ \t]+(?P<n5>(?:19|20)[0-9]{2})(?![0-9])"
+)
+_MORE_CODE_LIST = re.compile(
+    r"(?:\bG\.S\.|\bT\.C\.A\.[ \t]*§{0,2}|\bTenn\.[ \t]+Code[ \t]+Ann\.[ \t]*§{0,2}"
+    r"|\bTenn\.[ \t]+Comp\.[ \t]+R\.[ \t]+&[ \t]+Regs\.)"
+)
+_MORE_CODE_TOKEN = re.compile(
+    r"(?:[ \t]*(?:,|;)?[ \t]*(?:and[ \t]+)?)(?P<n1>[0-9]{1,4}[A-Z]?(?:-\.?[0-9]{1,4}[A-Z]?)+"
+    r"(?:\.[0-9]{1,3})?)(?:\([a-z0-9]{1,3}\))*(?![0-9A-Za-z-])"
+)
+_MORE_PAGE_PATH = re.compile(r"/(?:page|p)-(?P<page>[1-9][0-9]{0,4})$")
+_MORE_SECTION_PATH = re.compile(r"/(?:fns-)?(?P<section>[0-9]{3,4})-[a-z0-9-]+/")
+_MORE_MA_FOOTER = re.compile(
+    r"\bChapter[ \t]*\|[ \t]*(?P<n1>[0-9]{3})[ \t]*\.(?P<n2>00)[ \t]+"
+    r"(?P<n3>[0-9]{1,2}/[ \t]?[0-9]{4})[ \t]*\|[ \t]*\((?P<n4>[0-9])[ \t]+of[ \t]+"
+    r"(?P<n5>[0-9])\)[ \t]*\|[ \t]*Page[ \t]*\|[ \t]*(?P<n6>[0-9]{3}\.[0-9]{3})(?![0-9])"
+)
+
+
+_MORE_VALUE_AFTER = re.compile(
+    r"[ \t]*(?:(?i:per)[ \t]+[A-Za-z]+|(?i:for)[ \t]+(?i:each|every)\b"
+    r"|(?i:households?|persons?|people|members?|adults?|children|child|residents?|"
+    r"families|family|students?|cases?|"
+    r"individuals?|recipients?|applicants?|limits?|dollars?|cents?|percent|"
+    r"months?|weeks?|years?|days?|hours?|times)\b)"
+)
+_MORE_WORD = re.compile(r"[A-Za-z]+")
+_MORE_FOLLOWING = re.compile(r"[ \t,]+\S+")
+_MORE_IA_LEAD = re.compile(
+    r"(?:\b(?:[Ss]ee|also|in|under|to|at|with|and|or|Refer)|[,(])[ \t]*\Z"
+)
+_MORE_RUN_WINDOW = 600
+_MORE_CHAPTER = re.compile(r"[0-9]{1,4}(?P<letter>[A-Z]?)")
+
+
+def _more_title_ok(title: str) -> bool:
+    """A contents title: no money, percent or quantity word, no word that names
+    an amount; digits only inside a form designator (`LDSS-4958`)."""
+
+    bare = re.sub(r"\b[A-Z]{1,6}-?[0-9]{1,5}[A-Z]?\b", "", title)
+    return (
+        re.search(r"[A-Za-z]", title) is not None
+        and not re.search(r"[0-9$%¢£€]", bare)
+        and re.search(_US_MANUAL_QUANTITY_WORD, title) is None
+        and _STRUCTURAL_POLICY_TITLE_WORD.search(title) is None
+    )
+
+
+def _more_line_before(text: str, start: int) -> str:
+    """The last non-blank line before `start` (bounded window)."""
+
+    window = text[max(0, start - 400) : start].rstrip()
+    return window.rpartition("\n")[2].strip()
+
+
+def _more_under_caption(text: str, start: int) -> bool:
+    """Whether the line before `start` is a caption (`Benefit amounts, in
+    dollars:`): a heading under it is a row of the table, not a heading."""
+
+    return _more_line_before(text, start).endswith(":")
+
+
+def _more_opens_item(text: str, start: int) -> bool:
+    """Whether `start` opens the text or a line, or follows a sentence end,
+    a colon or a closing parenthesis and a space (bounded look-back)."""
+
+    index = start - 1
+    while index >= 0 and start - index <= 4 and text[index] in " \t":
+        index -= 1
+    if index < 0 or text[index] == "\n":
+        return True
+    return text[index] in ".;:)" and index < start - 1
+
+
+def _us_structural_locator_spans_more(
+    text: str, *, corpus_citation_path: str
+) -> list[tuple[int, int]]:
+    """Digit spans of the second set of structural locator shapes (above)."""
+
+    if not _US_CORPUS_CITATION_PATH.match(corpus_citation_path):
+        return []
+    found: list[tuple[int, int]] = []
+
+    def value_after(end: int) -> bool:
+        return _MORE_VALUE_AFTER.match(text, end) is not None
+
+    def take_groups(match: re.Match[str], names: Sequence[str]) -> None:
+        spans = [match.span(name) for name in names if match.group(name) is not None]
+        if (
+            spans
+            and not _us_locator_is_bound(text, match.start(), spans[-1][1])
+            and not _us_locator_is_bound(text, match.start(), match.end())
+            # A count or unit after the shape (`Fig. 75 per month`, `See
+            # 150.00 per month`, `Fig. 12 households`) makes it a value.
+            and not value_after(match.end())
+        ):
+            for start, end in spans:
+                found.extend(_structural_digit_spans(text, start, end))
+
+    for scope, pattern in _MORE_SHAPES:
+        if scope is not None and not corpus_citation_path.startswith(scope):
+            continue
+        for match in pattern.finditer(text):
+            if "Avenue" in match.group(0) or "Street" in match.group(0):
+                following = _MORE_FOLLOWING.match(text, match.end())
+                if _STRUCTURAL_POLICY_TITLE_WORD.search(
+                    match.group(0) + (following.group(0) if following else "")
+                ):
+                    continue
+            if scope == r"us-ia/" and "-" in match.group(0):
+                # An Iowa chapter reference follows a referring word or a
+                # list separator (`See 7-E,`, `and 7-I,`), not a count.
+                if re.search(
+                    r"\bup[ \t]+to[ \t]*\Z",
+                    text[max(0, match.start() - 8) : match.start()],
+                ) or not _MORE_IA_LEAD.search(
+                    text, max(0, match.start() - 12), match.start()
+                ):
+                    continue
+            take_groups(
+                match,
+                [n for n in ("n1", "n2", "n3", "n4", "n5") if n in pattern.groupindex],
+            )
+    # 12. Change notices: a leading page number and a section number, when
+    # given, are the unit path's own page and section.
+    path_page = _MORE_PAGE_PATH.search(corpus_citation_path)
+    path_section = _MORE_SECTION_PATH.search(corpus_citation_path)
+    for match in _MORE_CHANGE_NOTICE.finditer(text):
+        if match.group("page") is not None and (
+            path_page is None or match.group("page") != path_page.group("page")
+        ):
+            continue
+        if match.group("n1") is not None and (
+            path_section is None or match.group("n1") != path_section.group("section")
+        ):
+            continue
+        # The notice date (`October 1, 2024`) is released only in the page
+        # header or footer of a page unit (the first or last line); in running
+        # text it may be an effective date and stays demanded.
+        names = ["n1", "n2", "n3"]
+        if path_page is not None:
+            first_end = text.find("\n")
+            last_start = text.rstrip().rfind("\n") + 1
+            if (
+                first_end < 0 or match.end() <= first_end
+            ) or match.start() >= last_start:
+                names += ["n4", "n5"]
+        take_groups(match, names)
+    # 14. Citation lists after a code abbreviation (`G.S. 108A-25; 143B-153`,
+    # `T.C.A. §§ 4-3-1105, 71-1-105`): the first token is the cited
+    # provision; each further token repeats the citation's chapter pattern:
+    # an alphanumeric chapter (`143B-`), the first token's own chapter
+    # (`71-`), or three or more segments like the first token. A bare
+    # `NN-NN` (`18-64`) is never an item. A count or unit after a token ends
+    # the list.
+    for anchor in _MORE_CODE_LIST.finditer(text):
+        position = anchor.end()
+        first: re.Match[str] | None = None
+        while True:
+            token = _MORE_CODE_TOKEN.match(text, position)
+            if token is None:
+                break
+            start, end = token.span("n1")
+            parts = token.group("n1").split("-")
+            chapter = _MORE_CHAPTER.fullmatch(parts[0])
+            if first is None:
+                first = token
+            else:
+                first_parts = first.group("n1").split("-")
+                if not (
+                    (chapter is not None and chapter.group("letter"))
+                    or parts[0] == first_parts[0]
+                    or (len(parts) >= 3 and len(first_parts) >= 3)
+                ):
+                    break
+            if value_after(token.end()):
+                break
+            # The list's own separators and the code token before it are the
+            # shape: only what follows the citation can bind it.
+            window = " " + text[start : end + 2 * _US_LOCATOR_WINDOW]
+            if not _us_locator_is_bound(window, 1, 1 + end - start):
+                found.extend(_structural_digit_spans(text, start, end))
+            position = token.end()
+    # 9. Mid-line list markers: members of one contiguous ordered run of at
+    # least three item-start markers of the same kind. A marker starts an
+    # item when it opens a line or follows a sentence end or a semicolon
+    # (never a colon: `size: 1.`); never after an abbreviation (`pp. 4.`) or
+    # before a quantity word (`5. Days`). The run is walked from its first
+    # member: each next item-start marker of the kind, in text order, must
+    # carry the next number within the run window, so a nearby second list
+    # is never joined.
+    candidates: list[tuple[int, int, str, bool]] = []
+    for match in _MORE_LINE_MARKER.finditer(text):
+        candidates.append(
+            (match.start("n1"), int(match.group("n1")), match.group("kind"), False)
+        )
+    for match in _MORE_LIST_MARKER.finditer(text):
+        number = int(match.group("n1"))
+        before = text[max(0, match.start() - 12) : match.start()].rstrip(" \t")
+        if _US_MANUAL_ABBREVIATION_BEFORE.search(before):
+            continue
+        word = _MORE_WORD.match(text, match.end())
+        if word is not None and re.fullmatch(
+            _US_MANUAL_QUANTITY_WORD + "|" + _RECALL_UNIT_WORD, word.group(0)
+        ):
+            continue
+        if value_after(match.end()):
+            continue  # `1. Adult. 2. Adults.`: a count, not an item
+        candidates.append((match.start("n1"), number, match.group("kind"), True))
+    for kind in ".)":
+        ordered = sorted(c for c in candidates if c[2] == kind)
+        run: list[tuple[int, int, str, bool]] = []
+        for candidate in ordered + [
+            (len(text) + _MORE_RUN_WINDOW + 1, -1, kind, False)
+        ]:
+            if (
+                run
+                and candidate[1] == run[-1][1] + 1
+                and candidate[0] - run[-1][0] <= _MORE_RUN_WINDOW
+            ):
+                run.append(candidate)
+                continue
+            # A list starts at 1: a run that starts at 12 or 19 is not a list.
+            if len(run) >= 3 and run[0][1] == 1:
+                for position, number, _kind, mid_line in run:
+                    if mid_line:
+                        found.extend(
+                            _structural_digit_spans(
+                                text, position, position + len(str(number))
+                            )
+                        )
+            run = [candidate]
+    # 10. The page number alone on its line (or before a section number)
+    # under a letter-spaced running header of a manual (`S N A P M A N U A L`).
+    page = _MORE_PAGE_PATH.search(corpus_citation_path)
+    if page is not None:
+        for match in _MORE_SPACED_RUNNING_HEADER.finditer(text):
+            letters = re.sub(r"[ \t]", "", match.group("head"))
+            if match.group("n1") == page.group("page") and re.search(
+                r"(?:MANUAL|HANDBOOK)\Z", letters
+            ):
+                take_groups(match, ["n1"])
+    # 12. North Carolina section headings and 14. Florida headings: a heading
+    # number whose part is the path's section (or continues it), that opens a
+    # line or follows a sentence end, never under a caption.
+    section = _MORE_SECTION_PATH.search(corpus_citation_path)
+    if section is not None:
+        part = section.group("section")
+        if corpus_citation_path.startswith("us-nc/"):
+            for match in re.finditer(
+                r"(?<![0-9A-Za-z.$,])(?P<n1>" + part + r"\.[0-9]{2})"
+                r"(?=[ \t\n]+(?:[A-Z][A-Z-]{1,}(?:[ \t]+[A-Z&/,-]{2,})+|[A-Z]{5,})\b)",
+                text,
+            ):
+                title = text[match.end() : match.end() + 80].lstrip().split("\n\n")[0]
+                if (
+                    _more_title_ok(title)
+                    and (
+                        _more_opens_item(text, match.start())
+                        # after the change-notice date of the page header
+                        or re.search(
+                            r"(?:19|20)[0-9]{2}[ \t]*\Z",
+                            text[max(0, match.start() - 8) : match.start()],
+                        )
+                        is not None
+                    )
+                    and not _more_under_caption(text, match.start())
+                ):
+                    take_groups(match, ["n1"])
+        if corpus_citation_path.startswith("us-fl/"):
+            for match in re.finditer(
+                r"^(?P<n1>(?P<head>[0-9]{4})\.[0-9]{2,4})(?=[ \t]+[A-Z][a-z])",
+                text,
+                re.MULTILINE,
+            ):
+                line_end = text.find("\n", match.end(), match.end() + 400)
+                title = text[
+                    match.end() : line_end if line_end >= 0 else match.end() + 400
+                ]
+                if (
+                    (
+                        match.group("head") == part
+                        or _structural_number_in_family(match.group("head"), [part])
+                    )
+                    and _structural_title_ok(" ".join(title.split()[:8]))
+                    and not _more_under_caption(text, match.start())
+                ):
+                    take_groups(match, ["n1"])
+
+    # 14. Massachusetts page footer of the unit's own part.
+    ma = re.match(
+        r"us-ma/regulation/.*/(?P<part>[0-9]{3})/[0-9]{3}\.[0-9]", corpus_citation_path
+    )
+    if ma is not None:
+        for match in _MORE_MA_FOOTER.finditer(text):
+            if match.group("n1") == ma.group("part") and match.group("n6").startswith(
+                ma.group("part") + "."
+            ):
+                spans = [match.span(n) for n in ("n1", "n2", "n3", "n4", "n5", "n6")]
+                for start, end in spans:
+                    found.extend(_structural_digit_spans(text, start, end))
+    return found
 
 
 def _us_structural_locator_positions(
@@ -21859,6 +22325,28 @@ def _us_structural_locator_positions(
             source_text, corpus_citation_path=corpus_citation_path
         )
         for position in range(start, end)
+    )
+
+
+def _structural_source_view(
+    occurrences: tuple[NumericOccurrenceLike, ...],
+    source_text: str,
+    source_map: _NumericRecallSourceMap,
+    positions: frozenset[int],
+) -> tuple[NumericOccurrenceLike, ...]:
+    """The source occurrences numeric recall demands: every occurrence of the
+    recall text (mapped to the source by `source_map`, the map of that text)
+    except one whose digits all lie in a structural locator shape. The same
+    decision as `complete_source_numeric_recall_occurrences`."""
+
+    return tuple(
+        occurrence
+        for occurrence in occurrences
+        if not _structural_locator_occurrence(
+            source_text,
+            source_map.source_span(occurrence.start, occurrence.end),
+            positions,
+        )
     )
 
 
