@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import subprocess
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -30,6 +31,8 @@ from axiom_encode.corpus_attestation_carry import (
 )
 from axiom_encode.corpus_resolver import LocalCorpusRelease
 from axiom_encode.harness.evals import resolve_corpus_source_unit
+from axiom_encode.toolchain import local_corpus_release_verification
+from axiom_encode.validation_waivers import DEFAULT_WAIVER_PATH
 from tests.release_object_fixtures import (
     TEST_RELEASE_PUBLIC_KEY,
     write_test_release_object,
@@ -71,12 +74,13 @@ def _release(root: Path, name: str, scopes, created_at: str) -> LocalCorpusRelea
     return LocalCorpusRelease(root, name, digest, TEST_RELEASE_PUBLIC_KEY)
 
 
-def _toolchain(release) -> bytes:
+def _toolchain(release, ledger: bytes | None = None) -> bytes:
+    waiver_digest = "0" * 64 if ledger is None else hashlib.sha256(ledger).hexdigest()
     return (
         "[toolchain]\n"
         f'axiom_corpus_release = "{release.name}"\n'
         f'axiom_corpus_release_content_sha256 = "{release.content_sha256}"\n'
-        f'validation_waiver_set_sha256 = "{"0" * 64}"\n'
+        f'validation_waiver_set_sha256 = "{waiver_digest}"\n'
     ).encode()
 
 
@@ -549,6 +553,118 @@ def _git(repo: Path, *args: str) -> str:
         text=True,
         env={**os.environ, "GIT_CONFIG_GLOBAL": os.devnull},
     ).stdout.strip()
+
+
+@pytest.mark.parametrize(
+    ("case", "refusal"),
+    [
+        ("activate", None),
+        ("add-entry", "validation-waivers:corpus-release-repin/new-entry"),
+        ("edit-field", "validation-waivers:corpus-release-repin/invalid-consumption"),
+        ("keep-pending", "validation-waivers:corpus-release-repin/invalid-consumption"),
+        ("remove-pending", "validation-waivers:corpus-release-repin/invalid-removal"),
+        ("same-release", "validation-waivers:corpus-release-repin/release-not-moved"),
+        ("rulespec-rider", "the change touches files other than the corpus pin"),
+        ("manifest-rider", "the change touches files other than the corpus pin"),
+        ("ledger-only", "sha256 does not match"),
+        ("disk-mismatch", f"{DEFAULT_WAIVER_PATH} differs from the head commit"),
+    ],
+    ids=[
+        "activate",
+        "add-entry",
+        "edit-field",
+        "keep-pending",
+        "remove-pending",
+        "same-release",
+        "rulespec-rider",
+        "manifest-rider",
+        "ledger-only",
+        "disk-mismatch",
+    ],
+)
+def test_wrapper_waiver_ledger_transition(world, monkeypatch, case, refusal):
+    corpus, old, new, repo, holder = world
+    module_path = holder["applied_files"][0]["path"]
+    other_path = Path(module_path).with_name("2015.yaml").as_posix()
+    record = (
+        f'      fingerprint: "sha256:{"a" * 64}"\n'
+        '      owner: "@reviewer"\n'
+        '      issue: "https://github.com/TheAxiomFoundation/rulespec-us/issues/1"\n'
+        f'      expires: "{date.today() + timedelta(days=30)}"\n'
+    )
+    base_entry = f"  {module_path}:\n    pending:\n{record}"
+    active_entry = base_entry.replace("pending:", "active:")
+    header = "validate_failures:"
+    base_ledger = f"{header}\n{base_entry}".encode()
+    head_ledger = {
+        "add-entry": f"{header}\n{active_entry}{active_entry.replace(module_path, other_path)}",
+        "edit-field": f"{header}\n{active_entry.replace('@reviewer', '@another')}",
+        "keep-pending": f"{header}\n{active_entry}    pending:\n{record}",
+        "remove-pending": f"{header} {{}}\n",
+    }.get(case, f"{header}\n{active_entry}").encode()
+
+    def commit(message):
+        _git(repo, "add", "-A")
+        _git(
+            repo,
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@e",
+            "commit",
+            "-q",
+            "-m",
+            message,
+        )
+        return _git(repo, "rev-parse", "HEAD")
+
+    _git(repo, "init", "-q")
+    (repo / ".axiom").mkdir()
+    (repo / WORKFLOW).write_text(SWITCH)
+    (repo / TOOLCHAIN).write_bytes(_toolchain(old, base_ledger))
+    ledger = repo / DEFAULT_WAIVER_PATH
+    ledger.write_bytes(base_ledger)
+    base = commit("base")
+
+    ledger.write_bytes(head_ledger)
+    if case != "ledger-only":
+        target = old if case == "same-release" else new
+        (repo / TOOLCHAIN).write_bytes(_toolchain(target, head_ledger))
+    if case == "rulespec-rider":
+        (repo / module_path).write_bytes((repo / module_path).read_bytes() + b"\n")
+    if case == "manifest-rider":
+        manifest = repo / ".axiom/encoding-manifests/us/statutes/7/2014.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text("{}\n")
+    commit("head")
+    if case == "disk-mismatch":
+        change_paths = cli._carry_change_paths
+
+        def change_paths_then_edit(*args):
+            changed = change_paths(*args)
+            # A concurrent edit can land after the clean-checkout check.
+            ledger.write_bytes(head_ledger + b"\n")
+            return changed
+
+        monkeypatch.setattr(cli, "_carry_change_paths", change_paths_then_edit)
+
+    with local_corpus_release_verification(TEST_RELEASE_PUBLIC_KEY):
+        carry, report = cli._open_guard_attestation_carry(
+            repo, corpus_path=corpus, base_ref=base, head_ref="HEAD"
+        )
+
+    if refusal is None:
+        assert carry is not None and report["active"] is True, report
+        assert report["ledger_transition"] == "admitted"
+        assert "Waiver ledger transition: admitted" in guard_carry_report_text(report)
+    else:
+        assert carry is None and report["active"] is False, report
+        assert refusal in report["reason"], report
+        assert report.get("ledger_transition") == report["reason"], report
+        assert (
+            f"Waiver ledger transition: {report['reason']}"
+            in guard_carry_report_text(report)
+        )
 
 
 def test_wrapper_without_switch_calls_the_guard_unchanged(tmp_path, monkeypatch):

@@ -1,6 +1,18 @@
 {
   "checks": [
     {
+      "category": "apply-plan:validation-binding",
+      "cause": "validator",
+      "fix": "Rerun overlay validation and apply with candidate files that remain readable and unchanged.",
+      "gate": "overlay",
+      "id": "apply-plan:validation-binding",
+      "requires": "The planned primary pair matches the successful validation snapshot.",
+      "severity": "important",
+      "site": "axiom_encode/encode_apply_checks.py:apply_plan_capture_issue",
+      "title": "Apply plan cannot be bound to validated artifacts",
+      "why": "Review findings must be evaluated on the same bytes that apply installs."
+    },
+    {
       "category": "compile:rules-engine",
       "cause": "infra",
       "fix": "Check the engine binding (`axiom-encode engine-bind`), the `AXIOM_RULES_ENGINE_*` environment and the runner; retry the validation without changing the RuleSpec.",
@@ -1502,6 +1514,30 @@
       "why": "A proof repair must not silently weaken the reviewed calculation coverage."
     },
     {
+      "category": "review-finding:unaddressed",
+      "cause": "encoder_output",
+      "fix": "Make the change requested by the finding or record the genuinely blocked output under module.deferred_outputs.",
+      "gate": "overlay",
+      "id": "review-finding:unaddressed",
+      "requires": "A replacement with mandatory review findings changes the applied pair.",
+      "severity": "important",
+      "site": "axiom_encode/encode_apply_checks.py:review_finding_noop",
+      "title": "Replacement leaves the mandatory review finding unaddressed",
+      "why": "An unchanged replacement leaves the reviewed problem in the repository."
+    },
+    {
+      "category": "rulespec:unread-input",
+      "cause": "encoder_output",
+      "fix": "If no rule should read an input, remove it with an item containing only name: <input> and repair_remove: true, and remove or rewrite any companion case that sets it. If a rule should read the input, make that rule read it.",
+      "gate": "overlay",
+      "id": "rulespec:unread-input",
+      "requires": "Declared runtime inputs have request names in the compiled catalog.",
+      "severity": "important",
+      "site": "axiom_encode/encode_apply_checks.py:unread_input_issue",
+      "title": "Declared input has no compiled slot",
+      "why": "A request built from the declarations can fail before any rule executes."
+    },
+    {
       "category": "source-binding",
       "cause": "encoder_output",
       "fix": "Write `module.source_verification` as a plain block mapping with the one line `corpus_citation_path: <the requested citation path>`. Leave `source_sha256` out: the encoder writes it. Do not use flow style, anchors, tags, merge keys, quoted keys or a multi-line value there, and no `---` line. For an existing candidate run `axiom-encode bind-source-verification`.",
@@ -1536,6 +1572,78 @@
       "site": "axiom_encode/harness/validator_pipeline.py:_run_rulespec_test_cases",
       "title": "Expected refusal has no authenticated execution context",
       "why": "An expected-error label alone cannot prove that a source restriction rejected the intended principal computation."
+    },
+    {
+      "category": "validation-waivers:corpus-release-repin",
+      "cause": "encoder_output",
+      "fix": "Keep the protected-base entry, activate its exact pending record and drop the pending state, or remove an entry with only an active record.",
+      "gate": "ci",
+      "id": "validation-waivers:corpus-release-repin/invalid-consumption",
+      "requires": "A changed retained entry contains only the exact base pending record in active state.",
+      "severity": "important",
+      "site": "axiom_encode/validation_waivers.py:corpus_release_repin_transition_issues",
+      "title": "A corpus release re-pin changes an entry without exact consumption",
+      "why": "A release re-pin can change observed failures. The protected base already authorizes the exact pending records that the re-pin can activate."
+    },
+    {
+      "category": "validation-waivers:corpus-release-repin",
+      "cause": "encoder_output",
+      "fix": "Supply the exact base and head waiver ledgers with valid waiver records.",
+      "gate": "ci",
+      "id": "validation-waivers:corpus-release-repin/invalid-ledger",
+      "requires": "Both waiver ledgers conform to the protected waiver schema.",
+      "severity": "important",
+      "site": "axiom_encode/validation_waivers.py:corpus_release_repin_ledger_change_issues",
+      "title": "A corpus release re-pin has an invalid waiver ledger",
+      "why": "A release re-pin can change observed failures. The protected base already authorizes the exact pending records that the re-pin can activate."
+    },
+    {
+      "category": "validation-waivers:corpus-release-repin",
+      "cause": "encoder_output",
+      "fix": "Keep the protected-base entry, activate its exact pending record and drop the pending state, or remove an entry with only an active record.",
+      "gate": "ci",
+      "id": "validation-waivers:corpus-release-repin/invalid-removal",
+      "requires": "A removed entry has an active record and no pending record.",
+      "severity": "important",
+      "site": "axiom_encode/validation_waivers.py:corpus_release_repin_transition_issues",
+      "title": "A corpus release re-pin removes an entry with pending or inactive state",
+      "why": "A release re-pin can change observed failures. The protected base already authorizes the exact pending records that the re-pin can activate."
+    },
+    {
+      "category": "validation-waivers:corpus-release-repin",
+      "cause": "encoder_output",
+      "fix": "Keep the protected-base entry, activate its exact pending record and drop the pending state, or remove an entry with only an active record.",
+      "gate": "ci",
+      "id": "validation-waivers:corpus-release-repin/new-entry",
+      "requires": "Every head waiver entry already exists on the protected base.",
+      "severity": "important",
+      "site": "axiom_encode/validation_waivers.py:corpus_release_repin_transition_issues",
+      "title": "A corpus release re-pin adds a waiver entry",
+      "why": "A release re-pin can change observed failures. The protected base already authorizes the exact pending records that the re-pin can activate."
+    },
+    {
+      "category": "validation-waivers:corpus-release-repin",
+      "cause": "encoder_output",
+      "fix": "Submit the RuleSpec, apply-manifest and receipt changes through their separate reviewed encoding or promotion transaction.",
+      "gate": "ci",
+      "id": "validation-waivers:corpus-release-repin/protected-files-changed",
+      "requires": "A re-pin with waiver ledger changes changes no RuleSpec files, apply manifests or receipts.",
+      "severity": "important",
+      "site": "axiom_encode/cli.py:_guard_manifest_waiver_set_identity",
+      "title": "A corpus release re-pin includes policy or provenance changes",
+      "why": "A release re-pin can change observed failures. The protected base already authorizes the exact pending records that the re-pin can activate."
+    },
+    {
+      "category": "validation-waivers:corpus-release-repin",
+      "cause": "encoder_output",
+      "fix": "Supply valid base and head toolchains for the corpus release re-pin.",
+      "gate": "ci",
+      "id": "validation-waivers:corpus-release-repin/release-not-moved",
+      "requires": "Both toolchains parse and their corpus release identities differ.",
+      "severity": "important",
+      "site": "axiom_encode/validation_waivers.py:corpus_release_repin_ledger_change_issues",
+      "title": "A waiver ledger change has no verified corpus release move",
+      "why": "A release re-pin can change observed failures. The protected base already authorizes the exact pending records that the re-pin can activate."
     },
     {
       "category": "validation-waivers:verifier-restate",

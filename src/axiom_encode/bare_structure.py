@@ -426,7 +426,7 @@ def _numeric_follower_is_independent_prose(text: str) -> bool:
 
 
 def bare_outline(
-    text: str, *, corpus_citation_path: str = ""
+    text: str, *, corpus_citation_path: str = "", _nz_example_prefix: bool = False
 ) -> tuple[BareLabel, ...] | None:
     """Return one positively ordered outline, otherwise retain all obligations.
 
@@ -448,6 +448,7 @@ def bare_outline(
     """
     section_scope = is_complete_section_path(corpus_citation_path)
     legal_subject_roots = False
+    local_override = False
     lines = text.splitlines(keepends=True)
     starts: list[int] = []
     offset = 0
@@ -535,6 +536,26 @@ def bare_outline(
         depth = options[0]
         if depth == 0 and root_kind == "number":
             independent = _numeric_follower_is_independent_prose(following)
+            if _nz_example_prefix:
+                override = _NZ_SUBCLAUSE_OVERRIDE.fullmatch(following)
+                if override:
+                    references = {
+                        (override[f"root{side}"], override[f"child{side}"])
+                        for side in (1, 2)
+                    }
+                    independent = len(references) == 2 and references <= {
+                        label.path for label in labels
+                    }
+                    local_override |= independent
+                elif index == 0 and following.startswith("The amount of "):
+                    # A list chapeau can leave its predicate to its children.
+                    # The local subclause override must prove those children
+                    # and this root belong to the regulation before we return.
+                    independent = (
+                        _LIST_INTRO.search(following) is not None
+                        and index + 2 < len(lines)
+                        and lines[index + 2].strip() == "a"
+                    )
             # Provisional: the self-citation proof below must still hold.
             cited_unit_subject = (
                 not independent and section_scope and _legal_subject_follower(following)
@@ -594,7 +615,7 @@ def bare_outline(
                 len(text),
             )
         )
-    if len(labels) < 2:
+    if len(labels) < 2 or (_nz_example_prefix and not local_override):
         return None
     if root_kind == "number" and not any(len(label.path) > 1 for label in labels):
         # Ordered numbers and complete prose do not establish legal identity,
@@ -718,6 +739,153 @@ def bare_definition_headers(
             definitions.append((offset + match.start(), match.group("term").strip()))
         offset += len(line)
     return tuple(definitions)
+
+
+_NZ_EXAMPLE_HEADING = re.compile(r"Example(?: [1-9][0-9]*—[ \t]*\S.*)?\Z")
+_NZ_EXAMPLE_SUBSECTION_SUBJECT = re.compile(
+    r"(?:Subsection|Subclause)\s+\([1-9][0-9]*\)(?:\ufeff?\([a-z]+\))*\s+"
+)
+_NZ_EXAMPLE_LABEL = re.compile(
+    r"(?:\d[\dA-Za-z]*(?=\Z|[\s.():\ufeff（]|[-–—])|"
+    r"[a-z]{1,32}(?=\Z|[.):])|[(（][ \t]*(?:\d[\dA-Za-z]*|[a-z]+)[ \t]*[)）])"
+)
+_NZ_EXAMPLE_TABLE_ROW = re.compile(r"(?P<label>[0-9]+)[ \t]*\|")
+_NZ_EXAMPLE_OPERAND = re.compile(r"\$[0-9][0-9., \t]*,[ \t]+which\b")
+_NZ_SUBCLAUSE_OVERRIDE = re.compile(
+    r"Subclause \((?P<root1>[1-9][0-9]*)\)\ufeff?\((?P<child1>[a-z]+)\) overrides "
+    r"subclause \((?P<root2>[1-9][0-9]*)\)\ufeff?\((?P<child2>[a-z]+)\)\."
+)
+_NZ_COMPLETE_REGULATION = re.compile(
+    r"nz/regulation/(?:[a-z0-9-]+/)+regulation/[1-9][0-9]*"
+)
+
+
+def nz_example_spans(
+    text: str, *, corpus_citation_path: str
+) -> tuple[tuple[int, int], ...]:
+    """Locate NZ worked examples using their heading and the bare root sequence."""
+    if not corpus_citation_path.startswith("nz/") or "Example" not in text:
+        return ()
+    lines = text.splitlines(keepends=True)
+    spans: list[tuple[int, int]] = []
+    example_start: int | None = None
+    last_root: str | None = None
+    root_sequence = True
+    closing_note = False
+    in_worked_table = False
+    offset = 0
+    for index, raw_line in enumerate(lines):
+        line = raw_line.strip()
+        start = offset
+        offset += len(raw_line)
+        following = lines[index + 1].strip() if index + 1 < len(lines) else ""
+        if _NZ_EXAMPLE_HEADING.fullmatch(line):
+            if index and _LIST_INTRO.search(lines[index - 1]):
+                return ()
+            if line == "Example" and (
+                _NUMERIC_LOCAL_PREDICATE.match(following)
+                or _VARIABLE_MEANING.match(following.lower())
+            ):
+                # The apparent heading could be the subject of this prose.
+                return ()
+            if example_start is not None:
+                spans.append((example_start, start))
+            example_start = start
+            closing_note = False
+            in_worked_table = False
+            continue
+        if example_start is not None and line.startswith("Note: This example "):
+            closing_note = True
+            continue
+        if closing_note and line and not _NUMBER.fullmatch(line):
+            return ()
+        if example_start is not None:
+            table_row = _NZ_EXAMPLE_TABLE_ROW.match(line)
+            if table_row is not None:
+                if (
+                    not in_worked_table
+                    and last_root is not None
+                    and _successor(last_root, table_row["label"], "number")
+                ):
+                    return ()
+                in_worked_table = True
+                continue
+            in_worked_table &= line.startswith("$") and "|" in line
+        if not _NUMBER.fullmatch(line):
+            if (
+                example_start is not None
+                and _NZ_EXAMPLE_LABEL.match(line)
+                # A lower-case label followed by a bare dollar operand is a
+                # worked breakdown only when it continues the example's list.
+                and not (
+                    _NZ_EXAMPLE_OPERAND.match(following)
+                    and (
+                        (
+                            line == "a"
+                            and index
+                            and lines[index - 1].strip().endswith(" is the sum of—")
+                        )
+                        or (
+                            line == "b"
+                            and index >= 2
+                            and lines[index - 2].strip() == "a"
+                            and _NZ_EXAMPLE_OPERAND.match(lines[index - 1].strip())
+                            and re.search(r";\s+and\s*$", lines[index - 1])
+                        )
+                    )
+                )
+            ):
+                return ()
+            continue
+        subject = _NZ_EXAMPLE_SUBSECTION_SUBJECT.match(following)
+        independent = _numeric_follower_is_independent_prose(
+            following.removeprefix("All or part of ")
+        ) or bool(subject and _NUMERIC_LOCAL_PREDICATE.match(following, subject.end()))
+        continues = independent and (
+            (last_root is None and index == 0 and line == "1")
+            or (last_root is not None and _successor(last_root, line, "number"))
+        )
+        if example_start is not None:
+            # Keep everything if an apparent label could be a different root,
+            # an amount on a line of its own, or the first label of a new list.
+            previous = lines[index - 1].strip()
+            if not root_sequence or not continues or not _SENTENCE_END.search(previous):
+                return ()
+            spans.append((example_start, start))
+            example_start = None
+            closing_note = False
+        if continues:
+            last_root = line
+        else:
+            root_sequence = False
+    if example_start is not None:
+        spans.append((example_start, len(text)))
+    return tuple(spans)
+
+
+def nz_example_prefix_label_spans(
+    text: str, *, corpus_citation_path: str
+) -> tuple[tuple[int, int], ...]:
+    """Find bare regulation labels when a terminal example breaks the whole walk."""
+    if not _NZ_COMPLETE_REGULATION.fullmatch(corpus_citation_path):
+        return ()
+    examples = nz_example_spans(text, corpus_citation_path=corpus_citation_path)
+    if not examples or examples[-1][1] != len(text):
+        return ()
+    first_example = examples[0][0]
+    if any(left[1] != right[0] for left, right in zip(examples, examples[1:])):
+        return ()
+    prefix = text[:first_example]
+    if not prefix.startswith(("1\n", "1\r\n")):
+        return ()
+    outline = bare_outline(prefix, _nz_example_prefix=True)
+    if not outline or not all(label.proven for label in outline):
+        return ()
+    return tuple(
+        (label.start, label.marker_end)
+        for label in outline
+        if len(label.path) == 1 and label.token.isascii() and label.token.isdecimal()
+    )
 
 
 def mask_bare_labels(
