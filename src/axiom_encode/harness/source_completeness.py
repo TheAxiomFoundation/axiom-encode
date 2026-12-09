@@ -21622,10 +21622,8 @@ def _us_structural_locator_spans(
 #     unit path's section; a South Carolina change-log heading
 #     `N.N [(n)] <Title>: This section`.
 # 13. Cross-reference designators: Iowa chapter references `See 7-E, Title`;
-#     North Carolina section references `refer to 255.01`; `Fig. N`,
-#     `Figure N-M`; `<label> Code N[, N or N]` (needs, cause, reason, charge,
-#     status, assessment, ETP, qual, entitlement, notice); New York
-#     directives `NN-ADM-NN`; `I-N` and `N-N`
+#     `Fig. N`,
+#     `Figure N-M`; New York directives `NN-ADM-NN`; `I-N` and `N-N`
 #     immigration forms; New Jersey register numbers `R.YYYY d.NNN`.
 # 14. Code citations: `<t> NYCRR <s>`, `<t> IAC <s>`, `<t> NCAC <c> .<s>`,
 #     `<t> CFR part <p>`, `<t> Pa. Code § <s>`; `SECTION .NNNN`; citation
@@ -21635,15 +21633,14 @@ def _us_structural_locator_spans(
 #     Massachusetts page footers `Chapter | 704 .00 3/2018 | (1 of 3) | Page
 #     | 704.235` of the unit's own part.
 # 15. Addresses: `<n> N. <Name> Avenue` before a comma or line end, never
-#     next to an amount word; a ZIP code after a two-letter State code or a
-#     State name.
+#     next to an amount word.
 # ---------------------------------------------------------------------------
 _MORE_MONTH = (
     r"(?i:January|February|March|April|May|June|July|August|September|"
     r"October|November|December)"
 )
 _MORE_LIST_MARKER = re.compile(
-    r"(?<=[.;?!][ \t])(?P<n1>[1-9][0-9]?)(?P<kind>[.)])[ \t]+(?=[A-Za-z(])"
+    r"(?<=[.;!][ \t])(?P<n1>[1-9][0-9]?)(?P<kind>[.)])[ \t]+(?=[A-Za-z(])"
 )
 _MORE_LINE_MARKER = re.compile(
     r"^[ \t]*\(?(?P<n1>[1-9][0-9]?)(?P<kind>[.)])[ \t]+(?=[A-Za-z(])", re.MULTILINE
@@ -21680,26 +21677,11 @@ _MORE_SHAPES: tuple[tuple[str | None, re.Pattern[str]], ...] = (
             r"\b(?:Fig\.|Figure)[ \t]+(?P<n1>[0-9]{1,3}(?:-[0-9]{1,3})?)(?![0-9.,])"
         ),
     ),
-    (
-        None,
-        re.compile(
-            r"\b(?i:needs|cause|reason|charge|status|assessment|ETP|qual|entitlement|notice)"
-            r"[ \t]+(?i:codes?)[ \t]+(?P<n1>[0-9]{1,3}(?:[ \t]*,[ \t]*[0-9]{1,3})*"
-            r"(?:,?[ \t]+(?:or|and)[ \t]+[0-9]{1,3})?)(?![0-9.,%])"
-        ),
-    ),
     (None, re.compile(r"\b(?P<n1>[0-9]{2})-(?:ADM|INF|LCM|GIS)-(?P<n2>[0-9]{2})\b")),
     (
         None,
         re.compile(
             r"(?<![\w-])(?:I-(?P<n1>[0-9]{2,4})|N-(?P<n2>[4-6][0-9]{2}))[A-Za-z]?(?![\w-])"
-        ),
-    ),
-    (
-        r"us-nc/",
-        re.compile(
-            r"\b(?:[Rr]efer(?:enced)?[ \t]+(?:to|in)|[Ss]ee|FNS)[ \t]+"
-            r"(?P<n1>[0-9]{3}\.[0-9]{2})(?![0-9.,%])"
         ),
     ),
     (
@@ -21758,14 +21740,6 @@ _MORE_SHAPES: tuple[tuple[str | None, re.Pattern[str]], ...] = (
             re.MULTILINE,
         ),
     ),
-    (
-        None,
-        re.compile(
-            r"(?<=[a-z]),?[ \t]+(?:[A-Z]{2}|Maryland|Pennsylvania|Georgia|Virginia|"
-            r"Iowa|Missouri|Tennessee|Carolina|York|Columbia)[ \t]+"
-            r"(?P<n1>[0-9]{5})(?:-(?P<n2>[0-9]{4}))?(?![0-9])"
-        ),
-    ),
 )
 _MORE_CHANGE_NOTICE = re.compile(
     r"(?:(?<![0-9A-Za-z.$,])(?P<page>[0-9]{1,4})[ \t]+)?"
@@ -21794,7 +21768,8 @@ _MORE_MA_FOOTER = re.compile(
 
 _MORE_VALUE_AFTER = re.compile(
     r"[ \t]*(?:(?i:per)[ \t]+[A-Za-z]+|(?i:for)[ \t]+(?i:each|every)\b"
-    r"|(?i:households?|persons?|people|members?|adults?|children|child|"
+    r"|(?i:households?|persons?|people|members?|adults?|children|child|residents?|"
+    r"families|family|students?|cases?|"
     r"individuals?|recipients?|applicants?|limits?|dollars?|cents?|percent|"
     r"months?|weeks?|years?|days?|hours?|times)\b)"
 )
@@ -21884,7 +21859,10 @@ def _us_structural_locator_spans_more(
             if scope == r"us-ia/" and "-" in match.group(0):
                 # An Iowa chapter reference follows a referring word or a
                 # list separator (`See 7-E,`, `and 7-I,`), not a count.
-                if not _MORE_IA_LEAD.search(
+                if re.search(
+                    r"\bup[ \t]+to[ \t]*\Z",
+                    text[max(0, match.start() - 8) : match.start()],
+                ) or not _MORE_IA_LEAD.search(
                     text, max(0, match.start() - 12), match.start()
                 ):
                     continue
@@ -21905,7 +21883,18 @@ def _us_structural_locator_spans_more(
             path_section is None or match.group("n1") != path_section.group("section")
         ):
             continue
-        take_groups(match, ["n1", "n2", "n3", "n4", "n5"])
+        # The notice date (`October 1, 2024`) is released only in the page
+        # header or footer of a page unit (the first or last line); in running
+        # text it may be an effective date and stays demanded.
+        names = ["n1", "n2", "n3"]
+        if path_page is not None:
+            first_end = text.find("\n")
+            last_start = text.rstrip().rfind("\n") + 1
+            if (
+                first_end < 0 or match.end() <= first_end
+            ) or match.start() >= last_start:
+                names += ["n4", "n5"]
+        take_groups(match, names)
     # 14. Citation lists after a code abbreviation (`G.S. 108A-25; 143B-153`,
     # `T.C.A. §§ 4-3-1105, 71-1-105`): the first token is the cited
     # provision; each further token repeats the citation's chapter pattern:
@@ -21964,6 +21953,8 @@ def _us_structural_locator_spans_more(
             _US_MANUAL_QUANTITY_WORD + "|" + _RECALL_UNIT_WORD, word.group(0)
         ):
             continue
+        if value_after(match.end()):
+            continue  # `1. Adult. 2. Adults.`: a count, not an item
         candidates.append((match.start("n1"), number, match.group("kind"), True))
     for kind in ".)":
         ordered = sorted(c for c in candidates if c[2] == kind)
@@ -21978,7 +21969,8 @@ def _us_structural_locator_spans_more(
             ):
                 run.append(candidate)
                 continue
-            if len(run) >= 3:
+            # A list starts at 1: a run that starts at 12 or 19 is not a list.
+            if len(run) >= 3 and run[0][1] == 1:
                 for position, number, _kind, mid_line in run:
                     if mid_line:
                         found.extend(

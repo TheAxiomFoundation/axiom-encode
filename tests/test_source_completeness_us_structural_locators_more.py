@@ -126,9 +126,9 @@ RELEASED = [
     pytest.param(
         "list-marker-paren",
         MANUAL,
-        "the official shall act; 3) a recipient may apply. 4) A plan is due. 5) Close "
+        "the official shall act; 1) a recipient may apply. 2) A plan is due. 3) Close "
         "it. Pay $25.",
-        4.0,
+        2.0,
         id="list-marker-parenthesis",
     ),
     pytest.param(
@@ -176,14 +176,6 @@ RELEASED = [
         id="figure-number",
     ),
     pytest.param(
-        "code",
-        NY,
-        "Safety Net families (State/Federal Charge Code 60, 63 or 64) apply. "
-        "The fee is $25.",
-        63.0,
-        id="charge-code-list",
-    ),
-    pytest.param(
         "directive",
         NY,
         "See 09-INF-20 for job search. The fee is $25.",
@@ -196,13 +188,6 @@ RELEASED = [
         "Accept an I-551 with category code CU6. The fee is $25.",
         551.0,
         id="uscis-form-number",
-    ),
-    pytest.param(
-        "nc-section-ref",
-        NC,
-        "If the member fails, refer to 255.01 for time frames. The fee is $25.",
-        255.01,
-        id="north-carolina-section-reference",
     ),
     pytest.param(
         "sc-change-log",
@@ -263,18 +248,18 @@ RELEASED = [
         id="address-with-initial",
     ),
     pytest.param(
-        "zip",
-        MANUAL,
-        "Write to the office in Baltimore, Maryland 21290-3016 now. The fee is $25.",
-        21290.0,
-        id="zip-code",
-    ),
-    pytest.param(
         "code-list",
         NCREG,
         "History Note: Authority G.S. 108A-25; 143B-153; 7 U.S.C. 2016. The fee is $25.",
         153.0,
         id="general-statutes-list",
+    ),
+    pytest.param(
+        "code-list-same-chapter",
+        NCREG,
+        "History Note: Authority G.S. 108-25, 108-64 apply. The fee is $25.",
+        64.0,
+        id="same-chapter-citation-list",
     ),
     pytest.param(
         "fl-heading",
@@ -320,8 +305,8 @@ KEPT = [
     pytest.param(
         "list-marker",
         MANUAL,
-        "See pp. 4. Ask the unit. 5. Ask the provider. 6. Close it.",
-        4.0,
+        "See pp. 1. Ask the unit. 2. Ask the provider. 3. Close it.",
+        1.0,
         id="number-after-an-abbreviation",
     ),
     pytest.param(
@@ -405,7 +390,7 @@ KEPT = [
     pytest.param(
         "list-marker",
         MANUAL,
-        "Rules: 1. Ask. 2. Verify. 3. Record."
+        "Rules. 1. Ask. 2. Verify. 3. Record."
         + " Staff keep the file." * 80
         + " The fee is due. 4. Then pay it.",
         4.0,
@@ -460,6 +445,98 @@ KEPT = [
         "Steps. 1. Ask. 3. Verify. 5. Record.",
         3.0,
         id="markers-that-skip-numbers",
+    ),
+    pytest.param(
+        "list-marker",
+        MANUAL,
+        "Certification period? 12. Households report. Interim? 13. Households "
+        "report. Final? 14. Households close.",
+        12.0,
+        id="answers-after-questions",
+    ),
+    pytest.param(
+        "list-marker",
+        MANUAL,
+        "How many? 1. Then what? 2. And next? 3. Done.",
+        2.0,
+        id="numbers-after-question-marks",
+    ),
+    pytest.param(
+        "list-marker",
+        MANUAL,
+        "Steps. 1. Ask the office. 2. Verify it. 3. Calendar quarters end.",
+        3.0,
+        id="number-before-a-calendar-word",
+    ),
+    pytest.param(
+        "list-marker",
+        MANUAL,
+        "Go. 19. Ask the office. 20. File the form. 21. Wait for it.",
+        20.0,
+        id="run-that-does-not-start-at-one",
+    ),
+    pytest.param(
+        "list-marker",
+        MANUAL,
+        "Size. 1. Adult. 2. Adults. 3. Adults.",
+        2.0,
+        id="count-nouns-after-numbers",
+    ),
+    pytest.param(
+        "ia-chapter-ref",
+        IA,
+        "Benefits last up to 7-E.",
+        7.0,
+        id="number-after-up-to",
+    ),
+    pytest.param(
+        "uscis-form",
+        MANUAL,
+        "Tier I-50 residents qualify.",
+        50.0,
+        id="form-shape-before-a-population-noun",
+    ),
+    pytest.param(
+        "nc-section-ref",
+        NC,
+        "The shelter cap is (see 198.00).",
+        198.0,
+        id="bare-amount-after-see",
+    ),
+    pytest.param(
+        "list-marker",
+        MANUAL,
+        "Go. 1) Ask. 2. Verify. 3) Record. Size. 2. Ask. 4. Go.",
+        3.0,
+        id="mixed-marker-kinds-are-not-one-run",
+    ),
+    pytest.param(
+        "code-list",
+        NCREG,
+        "G.S. 108A-25, 18-64 apply.",
+        18.0,
+        id="bare-range-after-a-citation",
+    ),
+    pytest.param(
+        "spaced-header-page",
+        "us-zz/manual/agency/food-manual/page-12",
+        "S N A P M A N U A L\n30\n\nThe household applies.",
+        30.0,
+        id="header-number-is-not-the-page",
+    ),
+    pytest.param(
+        "zip",
+        MANUAL,
+        "Benefits go to residents of Pennsylvania 15000 families.",
+        15000.0,
+        id="state-name-before-a-count",
+    ),
+    pytest.param(
+        "code",
+        MANUAL,
+        "The reason 3 applies and status 2 households and charge 25 count.",
+        25.0,
+        id="code-label-nouns-without-code",
     ),
     pytest.param(
         "code-list",
@@ -1134,6 +1211,11 @@ POSITIONAL_KEPT = [
         id="value-after-a-run",
     ),
     pytest.param(
+        "Go. 1. Ask. 2. Verify. 2. Record. Done.",
+        "Verify. ",
+        id="duplicate-number-is-not-a-run-member",
+    ),
+    pytest.param(
         "Minimum household size: 1. Larger households use the table. Steps. 1. Ask. "
         "2. Verify. 3. Record.",
         "size: ",
@@ -1216,7 +1298,12 @@ def test_every_rule_has_a_look_alike():
     kept = {param.values[0] for param in KEPT}
     # The phone, CFR-part and Pa. Code shapes are pinned by their positive
     # case and the property test; every other rule has its own look-alike.
-    assert released - kept <= {"list-marker-paren", "pa-code", "iac"}
+    assert released - kept <= {
+        "list-marker-paren",
+        "pa-code",
+        "iac",
+        "code-list-same-chapter",
+    }
 
 
 def test_reader_only_removes_demands(monkeypatch):
