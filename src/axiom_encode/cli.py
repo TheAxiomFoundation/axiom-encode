@@ -836,10 +836,12 @@ _PIN_REFRESH_MANIFEST_FIELDS = frozenset(
     }
 )
 _PIN_REFRESH_FIELD_NAME = _pin_cascade.PIN_REFRESH_FIELD
+_PIN_REFRESH_PER_FILE_WAIVER_MANIFEST_FIELDS = (
+    _PIN_REFRESH_MANIFEST_FIELDS - _PER_FILE_WAIVER_FIELD_SWAP[0]
+) | _PER_FILE_WAIVER_FIELD_SWAP[1]
 _PIN_REFRESH_SCHEMA_VARIANTS = (
     _PIN_REFRESH_MANIFEST_FIELDS,
-    (_PIN_REFRESH_MANIFEST_FIELDS - _PER_FILE_WAIVER_FIELD_SWAP[0])
-    | _PER_FILE_WAIVER_FIELD_SWAP[1],
+    _PIN_REFRESH_PER_FILE_WAIVER_MANIFEST_FIELDS,
 )
 # Generalist review record (#2146): the model contracts, in either waiver
 # shape, plus the record of the encode's one model review. A verifier older than #2146
@@ -1224,6 +1226,37 @@ for _model_fields in (
         | {"repair_companion_preservation"},
     )
 del _model_fields
+# The pin-refresh schemas are admitted only while the pin cascade readers are
+# on, so the retirement scan recognizes them only then
+# (``_unreceipted_retirement_field_classes``); switched off, an unknown
+# shape scans every value, as on main. The binding names the pinner and its
+# superseded owners, so it is scanned like the applied files; ``run_id`` is
+# descriptive, as in a promotion manifest.
+_PIN_REFRESH_SCAN_CLASSES = {
+    _PIN_REFRESH_MANIFEST_FIELDS: (
+        frozenset({"run_id"}),
+        _UNRECEIPTED_RETIREMENT_COMMON_SCANNED_FIELDS
+        | {"applied_files", _PIN_REFRESH_FIELD_NAME},
+    ),
+    _PIN_REFRESH_PER_FILE_WAIVER_MANIFEST_FIELDS: (
+        frozenset({"run_id"}),
+        (_UNRECEIPTED_RETIREMENT_COMMON_SCANNED_FIELDS - _PER_FILE_WAIVER_FIELD_SWAP[0])
+        | _PER_FILE_WAIVER_FIELD_SWAP[1]
+        | {"applied_files", _PIN_REFRESH_FIELD_NAME},
+    ),
+}
+
+
+def _unreceipted_retirement_field_classes() -> Mapping[frozenset, tuple]:
+    """The retirement scan's field classes, with the switch-gated schemas."""
+    if _pin_cascade.readers_enabled():
+        return {
+            **_UNRECEIPTED_RETIREMENT_MANIFEST_FIELD_CLASSES,
+            **_PIN_REFRESH_SCAN_CLASSES,
+        }
+    return _UNRECEIPTED_RETIREMENT_MANIFEST_FIELD_CLASSES
+
+
 _UNRECEIPTED_RETIREMENT_NESTED_RECEIPT_FIELDS = frozenset(
     {
         "retired_manifest",
@@ -29464,14 +29497,11 @@ def _unreceipted_retirement_manifest_strings(
     pending: list[tuple[object, bool]] = [(payload, True)]
     strings: set[str] = set()
     nonfinite_count = 0
+    field_classes = _unreceipted_retirement_field_classes()
     while pending:
         item, receipt_position = pending.pop()
         if isinstance(item, dict):
-            classes = (
-                _UNRECEIPTED_RETIREMENT_MANIFEST_FIELD_CLASSES.get(frozenset(item))
-                if receipt_position
-                else None
-            )
+            classes = field_classes.get(frozenset(item)) if receipt_position else None
             for key, value in item.items():
                 if classes is not None and key in classes[0] and isinstance(value, str):
                     continue
