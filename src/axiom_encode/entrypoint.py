@@ -59,6 +59,10 @@ def main() -> int | None:
         )
 
         return run_corpus_attestation_carry(dispatch_argv[1:])
+    if dispatch_argv and dispatch_argv[0] == "pipeline-written-tests":
+        from axiom_encode.pipeline_written_tests import run_pipeline_written_tests
+
+        return run_pipeline_written_tests(dispatch_argv[1:])
     from axiom_encode.cli import main as cli_main
 
     return cli_main()
