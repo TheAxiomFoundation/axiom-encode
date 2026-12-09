@@ -3167,7 +3167,7 @@ def complete_source_numeric_recall_occurrences(
     The view is positional. It is the inventory of the source text itself,
     minus each occurrence whose characters the numeric-recall reading removes
     in place: a mask or deletion of `authoritative_numeric_recall_text`, or
-    the US locator or temporal-preface filter of `analyze_complete_source_unit`
+    the locator or temporal-preface filter of `analyze_complete_source_unit`
     applied to the occurrence at that place. The masked text is never read
     again for this view, so a number whose characters survive the masks stays
     demanded even when the masked text happens to tokenize differently.
@@ -3191,6 +3191,9 @@ def complete_source_numeric_recall_occurrences(
         for position in range(start, end)
     }
     structural = _us_structural_locator_positions(
+        source_text, corpus_citation_path=corpus_citation_path
+    )
+    nz_discharges = _nz_numeric_recall_discharge_spans(
         source_text, corpus_citation_path=corpus_citation_path
     )
     exempt |= structural
@@ -3259,7 +3262,9 @@ def complete_source_numeric_recall_occurrences(
     added = []
     for occurrence in demanded:
         span = source_map.source_span(occurrence.start, occurrence.end)
-        if _structural_locator_occurrence(source_text, span, structural):
+        if span in nz_discharges or _structural_locator_occurrence(
+            source_text, span, structural
+        ):
             continue
         if span is not None and (
             all(position in exempt for position in range(*span))
@@ -3272,6 +3277,14 @@ def complete_source_numeric_recall_occurrences(
         ):
             continue
         added.append(occurrence)
+    if nz_discharges:
+        # Use the original kept inventory above when deciding whether an
+        # overlapping recall occurrence would have been added.
+        kept = tuple(
+            occurrence
+            for occurrence in kept
+            if (occurrence.start, occurrence.end) not in nz_discharges
+        )
     return kept + tuple(added)
 
 
@@ -3353,6 +3366,47 @@ _NZ_SUBDIVISION_PARENTS = {
     "subsection": {"section"},
     "subparagraph": {"paragraph"},
 }
+_NZ_RECALL_ORDINAL = r"[1-9][0-9]*+"
+_NZ_RECALL_SUBDIVISION = r"(?:sub-?)?clause|sub-?part|subsection|sub-?paragraph"
+_NZ_RECALL_LOCATOR_LEAD = re.compile(
+    rf"\b(?a:(?P<kind>{_NZ_RECALL_SUBDIVISION})(?P<plural>s)?)"
+    rf"[ \t]+(?P<ordinal>{_NZ_RECALL_ORDINAL})",
+    flags=re.IGNORECASE,
+)
+_NZ_RECALL_LOCATOR_HEADING = re.compile(
+    rf"{_ENGLISH_TITLE_GAP}(?!(?-i:\([a-z]{{1,3}}\))){_ENGLISH_REFERENCE_TITLE}",
+    flags=re.IGNORECASE,
+)
+_NZ_RECALL_PARENT_LINK = re.compile(
+    rf"[ \t]+of[ \t]+(?P<parent>{_NZ_RECALL_SUBDIVISION}|Schedule|Part|section|paragraph)"
+    rf"[ \t]+"
+    rf"{_NZ_RECALL_ORDINAL}(?!\w|[.,]\d)",
+    flags=re.IGNORECASE,
+)
+_NZ_RECALL_PARENTS = {**_NZ_SUBDIVISION_PARENTS, "part": {"schedule"}}
+_NZ_RECALL_LIST_MEMBER = re.compile(
+    r"(?:[ \t]*,[ \t]*(?:(?:and|or)[ \t]+)?|[ \t]+(?:and|or)[ \t]+)"
+    rf"(?:(?P<kind>{_NZ_RECALL_SUBDIVISION}|Part|section|paragraph)[ \t]+)?"
+    rf"(?P<ordinal>{_NZ_RECALL_ORDINAL})(?P<letter>(?-i:[A-Z])?)(?!\w|[.,]\d)",
+    flags=re.IGNORECASE,
+)
+_NZ_RECALL_PARAGRAPH_ID = re.compile(r"\([a-z]{1,3}\)")
+_NZ_RECALL_TITLE_WORD = r"[A-Z][^\W\d_]*(?:[-'’][^\W\d_]+)*"
+_NZ_RECALL_PROGRAMME_YEAR = re.compile(
+    rf"\b(?i:the){_SAME_LINE_SPACE}+"
+    rf"(?:{_NZ_RECALL_TITLE_WORD}{_SAME_LINE_SPACE}+)+Programme{_SAME_LINE_SPACE}+"
+    r"(?P<year>(?:19|20)[0-9]{2})"
+    rf"(?=[.;:!?](?=\s|\Z)|{_SAME_LINE_SPACE}*(?:[{_LINE_BREAK_CHARS}]|\Z))"
+)
+_NZ_RECALL_SECTION_ALTERNATIVE = re.compile(
+    rf"\b(?i:sections?){_SAME_LINE_SPACE}+{_NZ_RECALL_ORDINAL}{_SAME_LINE_SPACE}+"
+    rf"(?i:or){_SAME_LINE_SPACE}+(?P<second>{_NZ_RECALL_ORDINAL})"
+    rf"{_SAME_LINE_SPACE}+(?i:of){_SAME_LINE_SPACE}+"
+    rf"(?:(?i:the|this){_SAME_LINE_SPACE}+Act(?![\w'’-])|"
+    rf"(?:(?i:the){_SAME_LINE_SPACE}+)?{_NZ_RECALL_TITLE_WORD}{_SAME_LINE_SPACE}+"
+    rf"(?:(?:{_NZ_RECALL_TITLE_WORD}|and|of|the|for){_SAME_LINE_SPACE}+)*"
+    rf"Act{_SAME_LINE_SPACE}+[1-9][0-9]{{3}}(?![\w/-]|[.,]\d))"
+)
 _NZ_SUBDIVISION_REFERENCE_INTRO = re.compile(
     r"\b(?:under|see|in|of|to|by|with|or|and)[ \t]+\Z", flags=re.IGNORECASE
 )
@@ -9433,6 +9487,9 @@ def _analyze_rulespec_payload(
     structural_locators = _us_structural_locator_positions(
         source_text, corpus_citation_path=corpus_citation_path
     )
+    nz_discharges = _nz_numeric_recall_discharge_spans(
+        source_text, corpus_citation_path=corpus_citation_path
+    )
     missing_source_values: list[float] = []
     missing_occurrences: list[NumericOccurrenceLike] = []
     for occurrence in unrepresented_occurrences:
@@ -9448,8 +9505,9 @@ def _analyze_rulespec_payload(
             covered_source_values += 1
             continue
         raw_span = recall_map.source_span(occurrence.start, occurrence.end)
-        if _structural_locator_occurrence(source_text, raw_span, structural_locators):
-            # A structural locator (see `_us_structural_locator_spans`).
+        if raw_span in nz_discharges or _structural_locator_occurrence(
+            source_text, raw_span, structural_locators
+        ):
             covered_source_values += 1
             continue
         if local_relation_context is not None:
@@ -20944,6 +21002,103 @@ class _NumericRecallSourceMap:
         ):
             return None
         return origin, origin + end - start
+
+
+def _nz_recall_parent_tail(text: str, start: int, kinds: set[str]) -> tuple[int, int]:
+    """Return the consumed end and the number of links if the tail closes."""
+
+    end = start
+    links = 0
+    compatible = True
+    while link := _NZ_RECALL_PARENT_LINK.match(text, end):
+        parent = link["parent"].lower().replace("-", "")
+        compatible &= all(parent in _NZ_RECALL_PARENTS.get(kind, ()) for kind in kinds)
+        links += 1
+        closes = _NZ_SUBDIVISION_STATUTORY_PARENT.match(text, end) is not None
+        end = link.end()
+        if closes:
+            return end, links if compatible else 0
+        kinds = {parent}
+    return end, 0
+
+
+def _nz_recall_plural_list(
+    text: str, lead: re.Match[str], kind: str
+) -> tuple[int, tuple[tuple[int, int], ...]]:
+    """Resolve one shared parent for all members before releasing any digits."""
+
+    end = lead.end()
+    kinds = {kind}
+    plain_members = 1
+    spans = [lead.span("ordinal")]
+    valid = True
+    while member := _NZ_RECALL_LIST_MEMBER.match(text, end):
+        end = member.end()
+        member_kind = (
+            member["kind"].lower().replace("-", "") if member["kind"] else kind
+        )
+        kinds.add(member_kind)
+        if not member["letter"]:
+            spans.append(member.span("ordinal"))
+            plain_members += member_kind == kind
+        elif member["kind"] is None:
+            valid = False
+    end, links = _nz_recall_parent_tail(text, end, kinds)
+    return end, tuple(spans) if valid and plain_members >= 2 and links else ()
+
+
+def _nz_recall_locator_spans(
+    text: str, heading_positions: set[int]
+) -> Iterable[tuple[int, int]]:
+    end = 0
+    for lead in _NZ_RECALL_LOCATOR_LEAD.finditer(text):
+        if lead.start() < end:
+            # Parent labels belong to the same reference.
+            continue
+        kind = lead["kind"].lower().replace("-", "")
+        if lead["plural"]:
+            end, spans = _nz_recall_plural_list(text, lead, kind)
+            yield from spans
+            continue
+        heading = _NZ_RECALL_LOCATOR_HEADING.match(text, lead.end())
+        suffix = _NZ_RECALL_PARAGRAPH_ID.match(text, lead.end())
+        detail = heading or suffix
+        tail_start = detail.end() if detail else lead.end()
+        end, links = _nz_recall_parent_tail(text, tail_start, {kind})
+        if links >= 2 or (detail and links):
+            if heading:
+                heading_positions.update(range(*heading.span()))
+            yield lead.span("ordinal")
+
+
+def _nz_numeric_recall_discharge_spans(
+    source_text: str, *, corpus_citation_path: str
+) -> frozenset[tuple[int, int]]:
+    """Identify digit spans in the source before recall text is rewritten.
+
+    The callers use the original coordinates of whole extracted occurrences.
+    Keeping the round-one tokenization prevents an erased label from changing
+    the interpretation of nearby text.
+    """
+
+    if not corpus_citation_path.startswith("nz/"):
+        return frozenset()
+    text = source_text.translate(_NUMERIC_RECALL_IDENTIFIER_TRANSLATION)
+    heading_positions: set[int] = set()
+    locator_spans = frozenset(_nz_recall_locator_spans(text, heading_positions))
+    # Numbers inside the provision heading retain their round-one demands.
+    return locator_spans.union(
+        (
+            match.span("year")
+            for match in _NZ_RECALL_PROGRAMME_YEAR.finditer(text)
+            if match.start("year") not in heading_positions
+        ),
+        (
+            match.span("second")
+            for match in _NZ_RECALL_SECTION_ALTERNATIVE.finditer(text)
+            if match.start("second") not in heading_positions
+        ),
+    )
 
 
 def _english_subdivision_numeric_recall_spans(
