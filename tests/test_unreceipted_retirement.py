@@ -1648,6 +1648,14 @@ _SCAN_SCHEMA_NAMES = (
     "_MODEL_APPLY_PER_FILE_WAIVER_REVIEW_RECORD_MANIFEST_FIELDS",
     "_MODEL_CODEX_APPLY_PER_FILE_WAIVER_REVIEW_RECORD_MANIFEST_FIELDS",
 )
+# Schemas admitted only while a switch is on (the pin cascade readers,
+# ``reviewed_replacement_pin_cascade``). They are classified, and checked
+# against admission, by ``test_switch_gated_manifest_schemas_*`` below, with
+# the switch off and on.
+_SWITCH_GATED_SCAN_SCHEMA_NAMES = (
+    "_PIN_REFRESH_MANIFEST_FIELDS",
+    "_PIN_REFRESH_PER_FILE_WAIVER_MANIFEST_FIELDS",
+)
 # Independent audited sets: adding a field requires an explicit classification.
 _EXPECTED_COMMON_SCANNED = frozenset(
     {
@@ -1868,7 +1876,7 @@ def test_manifest_scan_classes_cover_each_schema_and_all_schema_constants():
         for name, value in vars(cli).items()
         if name.endswith("_MANIFEST_FIELDS") and isinstance(value, frozenset)
     }
-    recognized = set(_SCAN_SCHEMA_NAMES)
+    recognized = set(_SCAN_SCHEMA_NAMES) | set(_SWITCH_GATED_SCAN_SCHEMA_NAMES)
     assert discovered <= recognized
     classes = cli._UNRECEIPTED_RETIREMENT_MANIFEST_FIELD_CLASSES
     assert set(classes) == set(_SCAN_SCHEMAS.values())
@@ -2386,3 +2394,64 @@ def test_group_signed_before_the_retirement_cannot_reclaim_its_files(tmp_path):
         and issue.startswith(f"{claimant} does not supersede the verified base owner")
     ]
     assert refusals, issues
+
+
+_EXPECTED_SWITCH_GATED_CLASSES = {
+    "_PIN_REFRESH_MANIFEST_FIELDS": (
+        frozenset({"run_id"}),
+        _EXPECTED_COMMON_SCANNED
+        | {"applied_files", "reviewed_replacement_pin_refresh"},
+    ),
+    "_PIN_REFRESH_PER_FILE_WAIVER_MANIFEST_FIELDS": (
+        frozenset({"run_id"}),
+        (_EXPECTED_COMMON_SCANNED - {"validation_waiver_set_sha256"})
+        | {
+            "validation_waiver_bindings",
+            "applied_files",
+            "reviewed_replacement_pin_refresh",
+        },
+    ),
+}
+
+
+def _pin_cascade_readers(monkeypatch, on: bool) -> None:
+    from axiom_encode import reviewed_replacement_pin_cascade as pin_cascade
+    from axiom_encode import reviewed_replacement_receipt as replacement_receipt
+
+    monkeypatch.setattr(pin_cascade, "PIN_CASCADE_ENABLED", on)
+    monkeypatch.setattr(replacement_receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", on)
+
+
+@pytest.mark.parametrize("schema_name", _SWITCH_GATED_SCAN_SCHEMA_NAMES)
+def test_switch_gated_manifest_schemas_scan_as_admitted(monkeypatch, schema_name):
+    """Recognition follows admission with the readers on and with them off."""
+    schema = getattr(cli, schema_name)
+    payload = dict.fromkeys(schema, "")
+    payload["tool"] = cli.APPLIED_ENCODING_PIN_REFRESH_TOOL
+    expected_descriptive, expected_scanned = _EXPECTED_SWITCH_GATED_CLASSES[schema_name]
+    assert expected_descriptive | expected_scanned == schema
+    assert not expected_descriptive & expected_scanned
+    _pin_cascade_readers(monkeypatch, True)
+    shape = cli._applied_manifest_exact_schema_issues(payload, manifest_label="m")
+    assert not [issue for issue in shape if "does not match the exact" in issue]
+    assert cli._unreceipted_retirement_field_classes()[schema] == (
+        expected_descriptive,
+        expected_scanned,
+    )
+    # One field fewer is neither admitted nor recognized.
+    smaller = dict(payload)
+    del smaller["run_id"]
+    shape = cli._applied_manifest_exact_schema_issues(smaller, manifest_label="m")
+    assert [issue for issue in shape if "does not match the exact" in issue]
+    assert frozenset(smaller) not in cli._unreceipted_retirement_field_classes()
+    # Switched off: not admitted (an unknown tool), not recognized, so the
+    # scan reads every value of it, as on main.
+    _pin_cascade_readers(monkeypatch, False)
+    assert schema not in cli._unreceipted_retirement_field_classes()
+    assert cli._unreceipted_retirement_field_classes() is (
+        cli._UNRECEIPTED_RETIREMENT_MANIFEST_FIELD_CLASSES
+    )
+    strings, _count = cli._unreceipted_retirement_manifest_strings(
+        dict(payload, run_id="us/policies/council/second.yaml")
+    )
+    assert "us/policies/council/second.yaml" in strings

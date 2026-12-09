@@ -74,6 +74,11 @@ TYPED_ISSUE_FACTORIES = frozenset(
         "_out_of_scope_issue",
         "_source_binding_issue",
         "_nonnegative_floor_issue",
+        # reviewed_replacement_pin_cascade: each wraps ValidationIssue with
+        # one of the module's declared pin cascade checks.
+        "_cascade_issue",
+        "_pin_semantic_issue",
+        "_refresh_issue",
     }
 )
 
@@ -164,6 +169,7 @@ def _untyped_issue_collections() -> int:
 UNTYPED_ISSUE_RETURN_BASELINE = 110
 #: Modules where no untyped issue return may exist at all.
 TYPED_ISSUE_RETURN_MODULES = (
+    "reviewed_replacement_pin_cascade.py",
     "reviewed_replacement_receipt.py",
     "reviewed_replacement_universe.py",
     "reviewed_replacement_admission.py",
