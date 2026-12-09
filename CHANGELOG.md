@@ -1,3 +1,8 @@
+## 0.2.2430
+
+- Retry transient corpus-fetch source failures, never wrong bytes (#2469)
+- Test the generated-file guard with retained companion manifests (#2504)
+
 ## 0.2.2429
 
 - Refresh proof import pins inside a reviewed replacement (switched off) (#2484)
