@@ -14,9 +14,12 @@ from axiom_encode.source_hash import (
     EXCERPT_NOT_FOUND,
     EXCERPT_UNRESOLVED,
     check_excerpt_drift,
+    excerpt_loose_match,
+    excerpt_number_changed,
     iter_scanned_modules_keep_going,
     nearest_source_text,
     run_check_source_staleness,
+    source_sentences,
     source_text_sha256,
 )
 from tests.test_source_hash import (
@@ -199,7 +202,7 @@ def test_report_mode_exits_zero_with_findings_and_writes_json(tmp_path, capsys):
     assert _cli(root, corpus_root, "--report-json", str(report_path)) == 0
 
     output = capsys.readouterr().out
-    assert "DRIFT statutes/7/2014/e.yaml us/statute/7/2014/e" in output
+    assert "NUMBER statutes/7/2014/e.yaml us/statute/7/2014/e" in output
     assert "1 of 1 unpinned module(s) with excerpts" in output
     report = json.loads(report_path.read_text(encoding="utf-8"))
     assert report["schema"] == "axiom.source_staleness.report/v1"
@@ -316,3 +319,185 @@ def test_retired_key_requires_a_current_key(tmp_path):
             "AAAA",
         )
     assert excinfo.value.code == 2
+
+
+def test_changed_number_sets_number_changed(tmp_path):
+    corpus_root = _write_corpus(tmp_path, body=CURRENT_TEXT)
+    root, _ = _write_unpinned_module(
+        tmp_path,
+        _proof_rule("limit", "Gross income does not exceed 185% of the poverty level"),
+    )
+
+    [check] = _checks(root, corpus_root)
+
+    assert check.status == EXCERPT_NOT_FOUND
+    assert check.number_changed is True
+    assert check.loose_match is False
+
+
+def test_same_numbers_with_different_words_is_not_number_changed(tmp_path):
+    corpus_root = _write_corpus(tmp_path, body=CURRENT_TEXT)
+    root, _ = _write_unpinned_module(
+        tmp_path,
+        _proof_rule("limit", "Gross income does not exceed 200% of the median wage"),
+    )
+
+    [check] = _checks(root, corpus_root)
+
+    assert check.status == EXCERPT_NOT_FOUND
+    assert check.number_changed is False
+
+
+@pytest.mark.parametrize(
+    ("excerpt", "nearest", "expected"),
+    [
+        ("exceed 185% of the level", "does not exceed 200% of the level now", True),
+        ("exceed 185% of the level", "exceed 185% of the level", False),
+        ("exceed 185% of the level", "surpass 185% of the level", False),
+        ("exceed 185% of the level", "exceed two hundred percent of the level", False),
+        ("exceed the level", "exceed the level", False),
+        ("185%", "200%", False),
+        ("exceed 185% of the level", None, False),
+    ],
+)
+def test_excerpt_number_changed_requires_same_words(excerpt, nearest, expected):
+    assert excerpt_number_changed(excerpt, nearest) is expected
+
+
+@pytest.mark.parametrize(
+    ("excerpt", "expected"),
+    [
+        ("the household\u2019s income is counted", True),
+        ("The Household's Income Is Counted", True),
+        ("the household's income ... before the deduction", True),
+        ("\u201cthe household's income is counted\u201d.", True),
+        ("the household's income is excluded", False),
+        ("before the deduction ... the household's income", False),
+    ],
+)
+def test_excerpt_loose_match_separates_quoting_from_missing_text(excerpt, expected):
+    source = "Then the household's income is counted\n\nbefore the deduction applies."
+    assert excerpt_loose_match(excerpt, source) is expected
+
+
+def test_quoting_difference_is_not_found_with_loose_match(tmp_path):
+    corpus_root = _write_corpus(tmp_path, body=CURRENT_TEXT)
+    root, _ = _write_unpinned_module(
+        tmp_path,
+        _proof_rule("basic", "the household ... does not meet the BASIC test"),
+    )
+
+    [check] = _checks(root, corpus_root)
+
+    # The validator's verdict is unchanged; the flag only labels it.
+    assert check.status == EXCERPT_NOT_FOUND
+    assert check.loose_match is True
+    assert check.number_changed is False
+
+
+def test_found_excerpt_reports_a_later_limit_with_the_same_words(tmp_path):
+    corpus_root = _write_corpus(
+        tmp_path,
+        body=(
+            "Before March 2026, gross income does not exceed 185% of the poverty "
+            "level. From March 2026, gross income does not exceed 200% of the "
+            "poverty level."
+        ),
+    )
+    root, _ = _write_unpinned_module(
+        tmp_path,
+        _proof_rule("limit", "gross income does not exceed 185% of the poverty level"),
+    )
+
+    [check] = _checks(root, corpus_root)
+
+    assert check.status == EXCERPT_FOUND
+    assert check.other_number_text is not None
+    assert "200%" in check.other_number_text
+
+
+def test_found_excerpt_without_a_variant_has_no_other_number(tmp_path):
+    corpus_root = _write_corpus(tmp_path, body=CURRENT_TEXT)
+    root, _ = _write_unpinned_module(
+        tmp_path,
+        _proof_rule("limit", "Gross income does not exceed 200% of the poverty level"),
+    )
+
+    [check] = _checks(root, corpus_root)
+
+    assert check.status == EXCERPT_FOUND
+    assert check.other_number_text is None
+    assert check.following_number is None
+
+
+def test_excerpt_that_stops_before_the_number_reports_the_following_number(
+    tmp_path,
+):
+    corpus_root = _write_corpus(tmp_path, body=CURRENT_TEXT)
+    root, _ = _write_unpinned_module(
+        tmp_path, _proof_rule("limit", "Gross income does not exceed")
+    )
+
+    [check] = _checks(root, corpus_root)
+
+    assert check.status == EXCERPT_FOUND
+    assert check.following_number == "200%"
+
+
+def test_nearest_text_uses_a_window_inside_a_long_sentence():
+    filler = " ".join(f"filler{index}" for index in range(60))
+    text = f"{filler} gross income does not exceed 200% of the poverty level {filler}."
+    nearest = nearest_source_text(
+        "gross income does not exceed 185% of the poverty level", text
+    )
+    assert nearest is not None
+    assert "200%" in nearest
+    assert len(nearest.split()) <= 12
+
+
+def test_nearest_text_with_cached_sentences_matches_uncached():
+    excerpt = "Gross income does not exceed 185% of the poverty level"
+    assert nearest_source_text(
+        excerpt, CURRENT_TEXT, sentences=source_sentences(CURRENT_TEXT)
+    ) == nearest_source_text(excerpt, CURRENT_TEXT)
+
+
+def test_strict_counts_a_scan_refusal_as_a_finding(tmp_path):
+    corpus_root = _write_corpus(tmp_path, body=CURRENT_TEXT)
+    root, _ = _write_unpinned_module(
+        tmp_path,
+        _proof_rule("limit", "Gross income does not exceed 200% of the poverty level"),
+    )
+    (root / "statutes" / "7" / "2014" / "retired.yaml").write_text(
+        "format: rulespec/v1\n"
+        "module:\n"
+        "  source_verification:\n"
+        "    corpus_citation_paths: [us/statute/7/2014/e]\n",
+        encoding="utf-8",
+    )
+
+    assert _cli(root, corpus_root) == 0
+    assert _cli(root, corpus_root, "--strict") == 1
+
+
+def test_report_json_keeps_unresolved_and_number_changed_rows(tmp_path):
+    corpus_root = _write_corpus(tmp_path, body=CURRENT_TEXT)
+    root, _ = _write_unpinned_module(
+        tmp_path,
+        _proof_rule("limit", "Gross income does not exceed 185% of the poverty level")
+        + _proof_rule("gone", "Gross income", citation_path="us/statute/7/2014/z"),
+    )
+    report_path = tmp_path / "report.json"
+
+    assert _cli(root, corpus_root, "--report-json", str(report_path)) == 0
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    by_rule = {finding["rule"]: finding for finding in report["excerpt_findings"]}
+    assert by_rule["gone"]["status"] == "unresolved"
+    assert by_rule["gone"]["resolution_error"]
+    assert by_rule["limit"]["number_changed"] is True
+    summary = report["summary"]
+    assert summary["excerpts_by_status"]["unresolved"] == 1
+    assert summary["not_found_number_changed"] == 1
+    assert summary["unpinned_modules_with_number_changed"] == 1
+    assert summary["unpinned_modules_with_unresolved"] == 1

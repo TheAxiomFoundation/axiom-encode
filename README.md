@@ -647,6 +647,48 @@ same release-aware resolver. Metadata-only parent nodes are composed from their
 unambiguous active descendants; child requests resolved from a stored parent
 pin the complete parent body so any parent-body change flips staleness red.
 
+Modules without a `source_sha256` pin can be checked by their proof-atom
+excerpts instead. This is a report mode; it changes no gate:
+
+```bash
+axiom-encode check-source-staleness \
+  --rulespec-root ~/TheAxiomFoundation/rulespec-us \
+  --corpus-path ~/TheAxiomFoundation/axiom-corpus \
+  --excerpts --report-json staleness.json
+```
+
+Pinned modules still get the hash check. For every unpinned module, each
+rule proof-atom `excerpt`/`quote` is tested against the text the pinned
+release serves for its `corpus_citation_path`, with the resolver and excerpt
+test that proof validation uses:
+
+- `found`: the validator would accept the excerpt today.
+- `not_found`: it would not. The report adds `nearest_text` (the closest
+  stretch of current text, at most 40 words) and two labels:
+  `number_changed` (the nearest text keeps the excerpt's words in order but a
+  number differs, for example 185% and 200%) and `loose_match` (the excerpt is
+  present once case, quotation marks, dashes, soft hyphens, line structure and
+  `...` gaps are ignored, so the finding is about quoting, not text that is
+  gone).
+- `unresolved`: the citation path no longer resolves in the release.
+
+For `found` excerpts the report lists, under `found_annotations`, the same
+words printed elsewhere in the unit with a different number
+(`other_number_text`) and the number that directly follows an excerpt that
+stops before one (`following_number`).
+
+Not detected: a unit that keeps the old sentence and states the new limit in
+other words ("Effective March 1, 2026, the limit is 200 percent"), and an
+excerpt that ends before a number that changed (the report shows that number
+as `following_number` but does not compare it with the rule's value).
+
+A candidate file the scan refuses is listed under `scan_refusals` and the scan
+continues. The command exits `0` when the report was produced, `1` with
+`--strict` when there is any stale pin, excerpt finding or refused file, and
+`2` when no report could be produced. Without a signing broker, pass the
+verification-only release key with `--corpus-release-public-key` (and any
+`--corpus-release-retired-public-key`).
+
 `axiom_encode.source_hash` exposes release-bound building blocks for stamping
 at encode time:
 
