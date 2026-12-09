@@ -11451,25 +11451,6 @@ def _apply_generated_eval_repairs(
     if cli_helpers is None:
         from axiom_encode import cli as cli_helpers
 
-    scalar_relation_issues = []
-    for issue in companion_issues:
-        parsed = cli_helpers._parse_scalar_relation_row_issue(str(issue))
-        if parsed is not None:
-            scalar_relation_issues.append(parsed)
-    if scalar_relation_issues:
-        repairs.extend(
-            f"relation_row:{name}"
-            for name in cli_helpers._repair_scalar_relation_rows(
-                rules_file=rulespec_file,
-                test_file=test_file,
-                policy_repo_path=policy_repo_root,
-                parsed_issues=scalar_relation_issues,
-                generated_anchor=cli_helpers._relative_output_to_anchor(
-                    relative_output, policy_repo_path=policy_repo_root
-                ),
-            )
-        )
-
     if any("mixes derived output entities" in str(issue) for issue in companion_issues):
         repairs.extend(
             f"mixed_entity:{name}"

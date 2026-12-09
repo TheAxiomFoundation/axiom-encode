@@ -219,10 +219,7 @@ from .generalist_review_record import (
     review_requirement_refusal,
 )
 from .harness.amendment_timing import amendment_timing_issues
-from .harness.dependency_stubs import (
-    UnsafeRulespecContextPath,
-    validate_rulespec_context_file,
-)
+from .harness.dependency_stubs import UnsafeRulespecContextPath
 from .harness.encoding_db import (
     TOKEN_USAGE_FIELDS,
     EncodingDB,
@@ -45890,37 +45887,6 @@ def _run_encode_attempt(
                     )
                     outcome["overlay_validation_success"] = bool(can_apply)
             if not can_apply:
-                repaired_scalar_rows: list[str] = []
-                while not can_apply:
-                    repaired_batch = (
-                        _try_repair_generated_scalar_relation_rows_for_apply(
-                            result,
-                            output_root=args.output,
-                            policy_repo_path=policy_repo_path,
-                            issues=apply_issues,
-                        )
-                    )
-                    if not repaired_batch:
-                        break
-                    repaired_scalar_rows.extend(repaired_batch)
-                    outcome["auto_repaired_scalar_relation_rows"] = repaired_scalar_rows
-                    print(
-                        "  apply=auto_repaired_scalar_relation_rows:"
-                        + ",".join(repaired_batch)
-                    )
-                    can_apply, apply_issues, supplemental_files = (
-                        _validate_generated_encoding_in_policy_overlay(
-                            result,
-                            output_root=args.output,
-                            policy_repo_path=policy_repo_path,
-                            axiom_rules_path=axiom_rules_path,
-                            validate_dependents=not bool(
-                                getattr(args, "apply_target_only", False)
-                            ),
-                        )
-                    )
-                    outcome["overlay_validation_success"] = bool(can_apply)
-            if not can_apply:
                 repaired_module_layout = _try_repair_generated_module_layout_for_apply(
                     result,
                     output_root=args.output,
@@ -47829,49 +47795,28 @@ def _run_encode_attempt(
                         repaired_invalid_input_refs
                     )
             if not can_apply:
-                repaired_scalar_rows = list(
-                    outcome.get("auto_repaired_scalar_relation_rows") or []
-                )
                 repaired_input_cases = list(
                     outcome.get("auto_repaired_test_input_assignments") or []
                 )
                 while not can_apply:
-                    repaired_batch = (
-                        _try_repair_generated_scalar_relation_rows_for_apply(
+                    repaired_test_cases = (
+                        _try_repair_generated_test_input_assignments_for_apply(
                             result,
                             output_root=args.output,
                             policy_repo_path=policy_repo_path,
                             issues=apply_issues,
                         )
                     )
-                    if not repaired_batch:
-                        repaired_test_cases = (
-                            _try_repair_generated_test_input_assignments_for_apply(
-                                result,
-                                output_root=args.output,
-                                policy_repo_path=policy_repo_path,
-                                issues=apply_issues,
-                            )
-                        )
-                        if not repaired_test_cases:
-                            break
-                        repaired_input_cases.extend(repaired_test_cases)
-                        outcome["auto_repaired_test_input_assignments"] = (
-                            repaired_input_cases
-                        )
-                        print(
-                            "  apply=auto_repaired_test_input_assignments:"
-                            + ",".join(repaired_test_cases)
-                        )
-                    else:
-                        repaired_scalar_rows.extend(repaired_batch)
-                        outcome["auto_repaired_scalar_relation_rows"] = (
-                            repaired_scalar_rows
-                        )
-                        print(
-                            "  apply=auto_repaired_scalar_relation_rows:"
-                            + ",".join(repaired_batch)
-                        )
+                    if not repaired_test_cases:
+                        break
+                    repaired_input_cases.extend(repaired_test_cases)
+                    outcome["auto_repaired_test_input_assignments"] = (
+                        repaired_input_cases
+                    )
+                    print(
+                        "  apply=auto_repaired_test_input_assignments:"
+                        + ",".join(repaired_test_cases)
+                    )
                     can_apply, apply_issues, supplemental_files = (
                         _validate_generated_encoding_in_policy_overlay(
                             result,
@@ -53556,62 +53501,6 @@ def _remove_stale_relation_scalar_inputs(
     return removed
 
 
-_SCALAR_RELATION_ROW_ISSUE_PATTERN = re.compile(
-    r"Test case `(?P<case>[^`]+)` input invalid: relation "
-    r"`(?P<relation>[^`]+)` item #(?P<index>\d+) must be a mapping"
-)
-
-_TEST_INPUT_ASSIGNMENT_MISSING_CASE_PATTERN = re.compile(
-    r"Test input assignment missing:\s*`(?P<case>[^`]+)`"
-)
-
-
-def _try_repair_generated_scalar_relation_rows_for_apply(
-    result,
-    *,
-    output_root: Path,
-    policy_repo_path: Path,
-    issues: list[str],
-) -> list[str]:
-    """Replace scalar relation rows with companion-test row mappings.
-
-    Generated tests occasionally write relation inputs as `- true` or `- 300`.
-    The engine needs each relation row to be a mapping of child facts. Prefer
-    exact row-shape validator issues, and fall back to missing-input-assignment
-    issues only when the named generated test case still contains scalar rows.
-    """
-    parsed_issues = [
-        parsed
-        for issue in issues
-        if (parsed := _parse_scalar_relation_row_issue(str(issue))) is not None
-    ]
-    try:
-        relative_output = _relative_generated_output_path(
-            result, output_root=output_root
-        )
-    except RuntimeError:
-        return []
-
-    rules_file = Path(str(getattr(result, "output_file", "") or ""))
-    test_file = _rulespec_test_path(rules_file)
-    if not parsed_issues:
-        parsed_issues = _scalar_relation_row_issues_from_missing_input_assignment(
-            test_file,
-            issues=issues,
-        )
-    if not parsed_issues:
-        return []
-    return _repair_scalar_relation_rows(
-        rules_file=rules_file,
-        test_file=test_file,
-        policy_repo_path=policy_repo_path,
-        parsed_issues=parsed_issues,
-        generated_anchor=_relative_output_to_anchor(
-            relative_output, policy_repo_path=policy_repo_path
-        ),
-    )
-
-
 _CHILD_NUMERIC_REENCODING_ISSUE_PATTERN = re.compile(
     r"Child fragment numeric output re-encoded: .*? in rule\(s\) "
     r"(?P<parents>.+?)\. Import and reference the child "
@@ -53848,142 +53737,6 @@ def _rewrite_child_numeric_reencoding_references(
     return value
 
 
-def _parse_scalar_relation_row_issue(
-    issue: str,
-) -> tuple[str, str, int] | None:
-    match = _SCALAR_RELATION_ROW_ISSUE_PATTERN.search(issue)
-    if match is None:
-        return None
-    return (
-        match.group("case"),
-        match.group("relation"),
-        int(match.group("index")),
-    )
-
-
-def _scalar_relation_row_issues_from_missing_input_assignment(
-    test_file: Path,
-    *,
-    issues: list[str],
-) -> list[tuple[str, str, int]]:
-    case_names = {
-        match.group("case").strip()
-        for issue in issues
-        if (match := _TEST_INPUT_ASSIGNMENT_MISSING_CASE_PATTERN.search(str(issue)))
-    }
-    if not case_names or not test_file.exists():
-        return []
-    try:
-        payload = yaml.safe_load(test_file.read_text()) or []
-    except (OSError, ValueError, yaml.YAMLError):
-        return []
-    if isinstance(payload, dict) and isinstance(payload.get("cases"), list):
-        cases = payload["cases"]
-    elif isinstance(payload, list):
-        cases = payload
-    else:
-        return []
-
-    parsed_issues: list[tuple[str, str, int]] = []
-    for case in cases:
-        if not isinstance(case, dict):
-            continue
-        case_name = str(case.get("name") or "").strip()
-        if case_name not in case_names:
-            continue
-        inputs = case.get("input")
-        if not isinstance(inputs, dict):
-            continue
-        for relation_ref, rows in inputs.items():
-            relation_key = str(relation_ref)
-            if "#relation." not in relation_key or not isinstance(rows, list):
-                continue
-            for index, row in enumerate(rows, start=1):
-                if not isinstance(row, dict):
-                    parsed_issues.append((case_name, relation_key, index))
-    return parsed_issues
-
-
-def _repair_scalar_relation_rows(
-    *,
-    rules_file: Path | None = None,
-    test_file: Path,
-    policy_repo_path: Path,
-    parsed_issues: list[tuple[str, str, int]],
-    generated_anchor: str | None = None,
-) -> list[str]:
-    if not test_file.exists():
-        return []
-    try:
-        payload = yaml.safe_load(test_file.read_text()) or []
-    except (OSError, ValueError, yaml.YAMLError):
-        return []
-    if not isinstance(payload, list):
-        return []
-
-    repairs_by_case_relation: dict[tuple[str, str], set[int]] = defaultdict(set)
-    for case_name, relation_ref, row_index in parsed_issues:
-        repairs_by_case_relation[(case_name, relation_ref)].add(row_index)
-
-    repaired: list[str] = []
-    for case in payload:
-        if not isinstance(case, dict):
-            continue
-        case_name = str(case.get("name") or "")
-        inputs = case.get("input")
-        if not isinstance(inputs, dict):
-            continue
-        for relation_ref, rows in list(inputs.items()):
-            relation_key = str(relation_ref)
-            repair_rows = repairs_by_case_relation.get((case_name, relation_key))
-            if not repair_rows or not isinstance(rows, list):
-                continue
-            for row_index in sorted(repair_rows):
-                list_index = row_index - 1
-                if list_index < 0 or list_index >= len(rows):
-                    continue
-                scalar_value = rows[list_index]
-                if isinstance(scalar_value, dict):
-                    continue
-                companion_replacement = _relation_row_replacement_from_companion_tests(
-                    relation_key,
-                    scalar_value,
-                    policy_repo_path=policy_repo_path,
-                )
-                generated_replacement = _relation_row_replacement_from_generated_rules(
-                    relation_key,
-                    scalar_value,
-                    rules_file=rules_file,
-                )
-                generated_owns_relation = _generated_file_defines_relation(
-                    rules_file,
-                    relation_key,
-                    generated_anchor=generated_anchor,
-                )
-                # A protected replacement can rename the relation's child input.
-                # An older companion test then has a plausible row shape whose
-                # input is no longer declared by the generated module. Prefer
-                # the generated formula's single child fact in that case.
-                if (
-                    companion_replacement is not None
-                    and generated_replacement is not None
-                    and generated_owns_relation
-                    and not generated_replacement.keys() <= companion_replacement.keys()
-                ):
-                    replacement = generated_replacement
-                else:
-                    replacement = companion_replacement or generated_replacement
-                if replacement is None:
-                    continue
-                rows[list_index] = replacement
-                repaired.append(f"{case_name}:{relation_key}[{row_index}]")
-
-    if not repaired:
-        return []
-    test_file.write_text(safe_dump_yaml(payload, sort_keys=False, allow_unicode=True))
-    return repaired
-
-
 def _repair_aca_36b_b_premium_assistance_compat(rules_file: Path) -> list[str]:
     """Normalize generated ACA 36B(b) premium-assistance shape.
 
@@ -54146,201 +53899,6 @@ def _remove_rule_proof_import(rule: dict[str, object], target: str) -> bool:
     if removed:
         proof["atoms"] = filtered_atoms
     return removed
-
-
-def _relation_row_replacement_from_companion_tests(
-    relation_ref: str,
-    scalar_value: object,
-    *,
-    policy_repo_path: Path,
-) -> dict[str, object] | None:
-    exemplar_rows = _relation_rows_from_companion_tests(
-        relation_ref,
-        policy_repo_path=policy_repo_path,
-    )
-    if not exemplar_rows:
-        return None
-    for row in exemplar_rows:
-        if _relation_row_matches_scalar_value(row, scalar_value):
-            return copy.deepcopy(row)
-    if isinstance(scalar_value, bool):
-        template = copy.deepcopy(exemplar_rows[0])
-        boolean_keys = [
-            key for key, value in template.items() if isinstance(value, bool)
-        ]
-        if len(boolean_keys) == 1:
-            template[boolean_keys[0]] = scalar_value
-            return template
-    return None
-
-
-def _relation_row_replacement_from_generated_rules(
-    relation_ref: str,
-    scalar_value: object,
-    *,
-    rules_file: Path | None,
-) -> dict[str, object] | None:
-    """Infer a relation row mapping when a generated formula uses one child fact.
-
-    Companion tests are preferred because they preserve established row shape.
-    New generated files can define a relation and immediately test it before any
-    companion exists; in that case a scalar row like `- 30000` is unambiguous
-    only when the formulas reference exactly one child fact through
-    `relation_name.child_fact` or a boolean aggregate such as
-    `count_where(relation_name, child_fact)`.
-    """
-    if rules_file is None or not rules_file.exists():
-        return None
-    relation_name = _relation_name_from_relation_ref(relation_ref)
-    if not relation_name:
-        return None
-    try:
-        payload = yaml.safe_load(rules_file.read_text()) or {}
-    except (OSError, ValueError, yaml.YAMLError):
-        return None
-    child_names = _single_relation_child_fact_names(payload, relation_name)
-    if len(child_names) != 1:
-        return None
-    relation_base = relation_ref.split("#", 1)[0].strip()
-    child_ref = f"{relation_base}#input.{next(iter(child_names))}"
-    return {child_ref: copy.deepcopy(scalar_value)}
-
-
-def _generated_file_defines_relation(
-    rules_file: Path | None,
-    relation_ref: str,
-    *,
-    generated_anchor: str | None,
-) -> bool:
-    """Whether the generated module owns the relation being repaired."""
-    if rules_file is None or not rules_file.exists():
-        return False
-    module_ref = relation_ref.split("#", 1)[0].strip()
-    if generated_anchor != module_ref:
-        return False
-    relation_name = _relation_name_from_relation_ref(relation_ref)
-    if not relation_name:
-        return False
-    try:
-        payload = yaml.safe_load(rules_file.read_text()) or {}
-    except (OSError, ValueError, yaml.YAMLError):
-        return False
-    rules = payload.get("rules") if isinstance(payload, dict) else None
-    return isinstance(rules, list) and any(
-        isinstance(rule, dict)
-        and rule.get("name") == relation_name
-        and rule.get("kind") == "data_relation"
-        for rule in rules
-    )
-
-
-def _relation_name_from_relation_ref(relation_ref: str) -> str:
-    fragment = relation_ref.split("#", 1)[1] if "#" in relation_ref else relation_ref
-    fragment = fragment.strip()
-    if fragment.startswith("relation."):
-        return fragment.removeprefix("relation.").strip()
-    return ""
-
-
-def _single_relation_child_fact_names(
-    payload: object,
-    relation_name: str,
-) -> set[str]:
-    if not isinstance(payload, dict) or not relation_name:
-        return set()
-    rules = payload.get("rules")
-    if not isinstance(rules, list):
-        return set()
-    escaped_relation = re.escape(relation_name)
-    child_pattern = re.compile(
-        rf"(?<![A-Za-z0-9_]){escaped_relation}\."
-        r"(?P<child>[A-Za-z_][A-Za-z0-9_]*)\b"
-    )
-    aggregate_pattern = re.compile(
-        rf"\b(?:count_where|any_where|all_where)\(\s*{escaped_relation}\s*,\s*"
-        r"(?P<child>[A-Za-z_][A-Za-z0-9_]*)\b(?!\s*\.)"
-    )
-    child_names: set[str] = set()
-    for rule in rules:
-        if not isinstance(rule, dict):
-            continue
-        versions = rule.get("versions")
-        if not isinstance(versions, list):
-            continue
-        for version in versions:
-            if not isinstance(version, dict):
-                continue
-            formula = version.get("formula")
-            if not isinstance(formula, str):
-                continue
-            child_names.update(
-                match.group("child") for match in child_pattern.finditer(formula)
-            )
-            child_names.update(
-                match.group("child") for match in aggregate_pattern.finditer(formula)
-            )
-    return child_names
-
-
-def _relation_row_matches_scalar_value(
-    row: dict[str, object],
-    scalar_value: object,
-) -> bool:
-    if isinstance(scalar_value, bool):
-        boolean_values = [value for value in row.values() if isinstance(value, bool)]
-        return len(boolean_values) == 1 and boolean_values[0] is scalar_value
-    return False
-
-
-def _relation_rows_from_companion_tests(
-    relation_ref: str,
-    *,
-    policy_repo_path: Path,
-) -> list[dict[str, object]]:
-    relation_test_file = _companion_test_file_for_relation_ref(
-        relation_ref,
-        policy_repo_path=policy_repo_path,
-    )
-    if relation_test_file is None or not relation_test_file.exists():
-        return []
-    try:
-        payload = yaml.safe_load(relation_test_file.read_text()) or []
-    except (OSError, ValueError, yaml.YAMLError):
-        return []
-    if not isinstance(payload, list):
-        return []
-    rows: list[dict[str, object]] = []
-    for case in payload:
-        if not isinstance(case, dict):
-            continue
-        inputs = case.get("input")
-        if not isinstance(inputs, dict):
-            continue
-        relation_rows = inputs.get(relation_ref)
-        if not isinstance(relation_rows, list):
-            continue
-        for row in relation_rows:
-            if isinstance(row, dict):
-                rows.append(copy.deepcopy(row))
-    return rows
-
-
-def _companion_test_file_for_relation_ref(
-    relation_ref: str,
-    *,
-    policy_repo_path: Path,
-) -> Path | None:
-    relation_base = relation_ref.split("#", 1)[0].strip().strip("/")
-    target_ref = _parse_rulespec_target(relation_base)
-    if target_ref is None:
-        return None
-    target_file = _resolve_rulespec_target_file(target_ref, policy_repo_path)
-    if target_file is None:
-        return None
-    test_file = _rulespec_test_path(target_file)
-    if not test_file.exists() and not test_file.is_symlink():
-        return None
-    return validate_rulespec_context_file(test_file, target_file.parent)
 
 
 def _split_table_row_relation_test_cases(test_file: Path) -> list[str]:
