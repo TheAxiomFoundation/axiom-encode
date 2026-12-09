@@ -6544,6 +6544,22 @@ def _eval_suite_case_result_citation(
     return _eval_suite_case_corpus_citation_path(case)
 
 
+def _pipeline_repairs_from_payload(
+    payload: Mapping[str, object], *, artifact_name: str
+) -> list[dict[str, object]] | None:
+    """Return the persisted pipeline repair record, or `None` when absent."""
+
+    if "pipeline_repairs" not in payload:
+        return None
+    records = payload["pipeline_repairs"]
+    if not isinstance(records, list) or not all(
+        isinstance(record, dict) and isinstance(record.get("repair"), str)
+        for record in records
+    ):
+        raise ValueError(f"{artifact_name} has a malformed pipeline_repairs record")
+    return [dict(record) for record in records]
+
+
 def _eval_result_from_payload(
     payload: dict,
     *,
@@ -6710,10 +6726,8 @@ def _eval_result_from_payload(
         generated_output_repaired_by_encoder=(
             _ENCODER_QUOTE_REPAIR_FLAG_FIELD in quote_repair_record
         ),
-        pipeline_repairs=(
-            [dict(record) for record in payload["pipeline_repairs"]]
-            if isinstance(payload.get("pipeline_repairs"), list)
-            else None
+        pipeline_repairs=_pipeline_repairs_from_payload(
+            payload, artifact_name=artifact_name
         ),
         source_attestation=(
             dict(payload["source_attestation"])
@@ -11116,6 +11130,26 @@ def _record_pipeline_repair(
     )
 
 
+@contextlib.contextmanager
+def _pipeline_repair_scope() -> Iterator[None]:
+    """Keep the records of a staging step only if the step completes.
+
+    A step that raises (for example a module that is then not written) adds
+    no record; a step that completes adds its records in order.
+    """
+    outer = _PIPELINE_REPAIRS.get()
+    if outer is None:
+        yield
+        return
+    pending: list[dict[str, object]] = []
+    token = _PIPELINE_REPAIRS.set(pending)
+    try:
+        yield
+    finally:
+        _PIPELINE_REPAIRS.reset(token)
+    outer.extend(pending)
+
+
 class _PipelineFileChanges:
     """Record which deterministic eval repair changed the module or test file."""
 
@@ -11155,8 +11189,7 @@ def _records_pipeline_repairs(function):
 
     @functools.wraps(function)
     def wrapper(*args, **kwargs):
-        if _PIPELINE_REPAIRS.get() is not None:
-            return function(*args, **kwargs)
+        # A nested invocation keeps its own record.
         records: list[dict[str, object]] = []
         token = _PIPELINE_REPAIRS.set(records)
         try:
@@ -12710,6 +12743,9 @@ def _run_single_eval(
         and not repair_candidate_tests_only
         and not retained_candidate_accepted
     ):
+        overlay_changes = _PipelineFileChanges(
+            "staging", output_file, _rulespec_test_path(output_file)
+        )
         try:
             overlay_repairs = _overlay_validation_retry_candidate(
                 output_file,
@@ -12717,6 +12753,7 @@ def _run_single_eval(
                 candidate=validation_retry_candidate,
                 target_ref_prefix=target_ref_prefix,
             )
+            overlay_changes.step("retry_candidate_overlay", len(overlay_repairs))
         except _PreservedRepairOverlayError as exc:
             # Do not restore an unusable base, but also do not accept this
             # attempt: repair prompts may emit partial artifacts. Retaining the
@@ -13430,6 +13467,10 @@ def _clear_eval_target_artifacts(
 ) -> None:
     """Remove stale main and companion artifacts without following symlinks."""
 
+    records = _PIPELINE_REPAIRS.get()
+    if records is not None:
+        # The recorded steps changed bytes that are now removed.
+        records.clear()
     for target_path in (expected_path, _rulespec_test_path(expected_path)):
         root, relative = _eval_artifact_write_location(target_path, artifact_root)
         _ensure_secure_eval_root(root)
@@ -21073,6 +21114,22 @@ def _normalize_main_eval_content(
     source_text: str | None = None,
 ) -> str:
     """Normalize generated main artifacts according to their format."""
+    with _pipeline_repair_scope():
+        return _normalize_main_eval_content_steps(
+            content,
+            target_path=target_path,
+            single_amount_table_slice=single_amount_table_slice,
+            source_text=source_text,
+        )
+
+
+def _normalize_main_eval_content_steps(
+    content: str,
+    *,
+    target_path: Path,
+    single_amount_table_slice: bool,
+    source_text: str | None = None,
+) -> str:
     if target_path.suffix != RULESPEC_FILE_SUFFIX:
         raise ValueError("RuleSpec artifacts must use canonical .yaml paths")
     content = _clean_generated_file_content(content, record_target=target_path)
@@ -21216,10 +21273,16 @@ def _rulespec_output_key_name(key: object) -> str | None:
     return key.strip() or None
 
 
-def _extract_generated_file_bundle(
-    llm_response: str, *, record: bool = False
-) -> dict[str, str]:
+def _extract_generated_file_bundle(llm_response: str) -> dict[str, str]:
     """Extract a small multi-file bundle emitted by eval backends."""
+    return {
+        name: _clean_generated_file_content(content)
+        for name, content in _generated_file_bundle_sections(llm_response).items()
+    }
+
+
+def _generated_file_bundle_sections(llm_response: str) -> dict[str, str]:
+    """Return each `=== FILE:` section of a bundle as written, before cleaning."""
     if not llm_response or "=== FILE:" not in llm_response:
         return {}
 
@@ -21238,11 +21301,25 @@ def _extract_generated_file_bundle(
         )
         content = llm_response[start:end].strip()
         if content:
-            name = match.group("name").strip()
-            files[name] = _clean_generated_file_content(
-                content, record_target=name if record else None
-            )
+            files[match.group("name").strip()] = content
     return files
+
+
+def _record_generated_file_cleaning(
+    llm_response: str, bundle_name: str, target: Path
+) -> None:
+    """Record the cleaning steps of one bundle file that is materialized.
+
+    Bundle extraction cleans every section before staging chooses the files it
+    writes, so the record is taken here, for a written file only, under the
+    name of the file it is written to. The cleaned text is not used.
+    """
+    if _PIPELINE_REPAIRS.get() is None:
+        return
+    for name, content in _generated_file_bundle_sections(llm_response).items():
+        if Path(name).name == bundle_name:
+            _clean_generated_file_content(content, record_target=target)
+            return
 
 
 def _clean_generated_file_content(
@@ -21266,8 +21343,8 @@ def _clean_generated_file_content(
                 "code_fence_strip",
                 phase="staging",
                 target=record_target,
-                before=stripped,
-                after=unfenced,
+                before=_with_final_newline(stripped),
+                after=_with_final_newline(unfenced),
             )
         stripped = unfenced
     before = stripped
@@ -21296,11 +21373,15 @@ def _clean_generated_file_content(
                 repair,
                 phase="staging",
                 target=record_target,
-                before=before,
-                after=stripped,
+                before=_with_final_newline(before),
+                after=_with_final_newline(stripped),
                 count=currency_suffixes if step is None else 0,
             )
-    return stripped + ("\n" if stripped and not stripped.endswith("\n") else "")
+    return _with_final_newline(stripped)
+
+
+def _with_final_newline(text: str) -> str:
+    return text + ("\n" if text and not text.endswith("\n") else "")
 
 
 def _normalize_semicolon_separated_yaml_excerpts(content: str) -> str:
@@ -22268,7 +22349,7 @@ def _materialize_eval_artifact(
         if wrote_from_workspace:
             return True
 
-    bundle = _extract_generated_file_bundle(llm_response, record=True)
+    bundle = _extract_generated_file_bundle(llm_response)
     if bundle:
         wrote_main = False
         bundle_by_candidate_name = {
@@ -22303,12 +22384,16 @@ def _materialize_eval_artifact(
         raw_main_content = bundle_by_candidate_name.get(main_bundle_name)
         if raw_main_content is not None:
             try:
-                normalized_main_content = _normalize_main_eval_content(
-                    raw_main_content,
-                    target_path=expected_path,
-                    single_amount_table_slice=single_amount_table_slice,
-                    source_text=source_text,
-                )
+                with _pipeline_repair_scope():
+                    _record_generated_file_cleaning(
+                        llm_response, main_bundle_name, expected_path
+                    )
+                    normalized_main_content = _normalize_main_eval_content(
+                        raw_main_content,
+                        target_path=expected_path,
+                        single_amount_table_slice=single_amount_table_slice,
+                        source_text=source_text,
+                    )
                 stripped_test_output_names = _removed_rulespec_rule_names(
                     raw_main_content,
                     normalized_main_content,
@@ -22332,6 +22417,9 @@ def _materialize_eval_artifact(
                     continue
                 content = normalized_main_content
             elif target_path == expected_test_path:
+                _record_generated_file_cleaning(
+                    llm_response, test_bundle_name, expected_test_path
+                )
                 content = _stage_companion_test_content(
                     content,
                     test_path=expected_test_path,
@@ -23157,7 +23245,7 @@ def _materialize_tests_only_repair_artifact(
             return False
         if workspace_test.exists():
             test_content = workspace_test.read_text()
-    bundle = _extract_generated_file_bundle(llm_response, record=True)
+    bundle = _extract_generated_file_bundle(llm_response)
     if bundle:
         if set(bundle) != {expected_test_path.name}:
             return False
@@ -23167,10 +23255,10 @@ def _materialize_tests_only_repair_artifact(
             test_content = bundled_test
     if test_content is None:
         return False
+    model_test_content = test_content
     if not _preserves_companion_test_cases(
         repair_candidate.tests, test_content, required_test_case_contracts
     ):
-        model_test_content = test_content
         test_content = _append_contract_test_fragment(
             repair_candidate.tests,
             test_content,
@@ -23178,17 +23266,21 @@ def _materialize_tests_only_repair_artifact(
         )
         if test_content is None:
             return False
-        _record_pipeline_repair(
-            "contract_test_fragment",
-            phase="staging",
-            target=expected_test_path,
-            before=model_test_content,
-            after=test_content,
-        )
     if hashlib.sha256(repair_candidate.rulespec.encode("utf-8")).hexdigest() != (
         repair_candidate.rulespec_sha256
     ):
         return False
+    if bundle and expected_test_path.name in bundle:
+        _record_generated_file_cleaning(
+            llm_response, expected_test_path.name, expected_test_path
+        )
+    _record_pipeline_repair(
+        "contract_test_fragment",
+        phase="staging",
+        target=expected_test_path,
+        before=model_test_content,
+        after=test_content,
+    )
     _write_eval_artifact_text(expected_path, repair_candidate.rulespec, artifact_root)
     _write_eval_artifact_text(expected_test_path, test_content, artifact_root)
     if materialized_paths is not None:

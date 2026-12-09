@@ -89,7 +89,7 @@ def test_staging_records_each_step_that_changed_the_text(tmp_path):
     assert currency["count"] == 1
     assert currency["before_sha256"] == fence["after_sha256"]
     # The last step's output is the staged file.
-    assert currency["after_sha256"] == _sha(main.decode().rstrip("\n"))
+    assert currency["after_sha256"] == _sha(main)
     assert b"USD" not in main and b"```" not in main
     assert tests == _TESTS.encode()
 
@@ -381,7 +381,6 @@ def test_a_staged_test_file_step_is_recorded_on_the_test_file(tmp_path):
 
 def test_both_eval_entry_points_record_their_invocation():
     for entry in (evals._run_single_eval, evals._run_single_source_eval):
-        assert entry.__wrapped__ is not entry
         assert entry.__code__ is evals._records_pipeline_repairs(lambda: 0).__code__
 
 
@@ -396,3 +395,66 @@ def test_a_main_module_step_is_recorded_with_its_item_count(tmp_path):
         ("module_inputs_lift", "example.yaml", 2)
     ]
     assert records[0]["after_sha256"] == _sha(main)
+
+
+def test_a_bundle_file_that_is_not_written_leaves_no_record(tmp_path):
+    response = _bundle(_MAIN) + "\n=== FILE: notes.md ===\n```md\nnotes 5 USD\n```\n"
+    _main, _tests, records = _stage(tmp_path, response, record=True)
+    assert records == []
+
+
+def test_a_module_that_staging_refuses_leaves_no_record(tmp_path):
+    out = tmp_path / "example.yaml"
+    records: list[dict] = []
+    token = evals._PIPELINE_REPAIRS.set(records)
+    try:
+        wrote = evals._materialize_eval_artifact(
+            "=== FILE: example.yaml ===\n```yaml\nnot a rulespec 5 USD\n```\n",
+            out,
+            source_text="Text.",
+        )
+    finally:
+        evals._PIPELINE_REPAIRS.reset(token)
+    assert not wrote
+    assert records == []
+
+
+def test_clearing_the_target_files_clears_their_record(tmp_path):
+    out = tmp_path / "example.yaml"
+    out.write_text(_MAIN)
+    records: list[dict] = [dict(_RECORD)]
+    token = evals._PIPELINE_REPAIRS.set(records)
+    try:
+        evals._clear_eval_target_artifacts(out, tmp_path)
+    finally:
+        evals._PIPELINE_REPAIRS.reset(token)
+    assert records == [] and not out.exists()
+
+
+def test_a_nested_invocation_keeps_its_own_record():
+    @evals._records_pipeline_repairs
+    def inner():
+        evals._record_pipeline_repair(
+            "inner", phase="eval", target="x.yaml", before="a", after="b"
+        )
+        return _eval_result()
+
+    nested = []
+
+    @evals._records_pipeline_repairs
+    def outer():
+        nested.append(inner())
+        evals._record_pipeline_repair(
+            "outer", phase="eval", target="x.yaml", before="a", after="b"
+        )
+        return _eval_result()
+
+    result = outer()
+    assert [r["repair"] for r in nested[0].pipeline_repairs] == ["inner"]
+    assert [r["repair"] for r in result.pipeline_repairs] == ["outer"]
+
+
+def test_a_malformed_persisted_record_is_refused():
+    payload = _eval_result(pipeline_repairs=["unused_import"]).to_dict()
+    with pytest.raises(ValueError, match="pipeline_repairs"):
+        evals._eval_result_from_payload(payload)
