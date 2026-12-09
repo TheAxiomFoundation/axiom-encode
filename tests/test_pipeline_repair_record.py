@@ -383,3 +383,16 @@ def test_both_eval_entry_points_record_their_invocation():
     for entry in (evals._run_single_eval, evals._run_single_source_eval):
         assert entry.__wrapped__ is not entry
         assert entry.__code__ is evals._records_pipeline_repairs(lambda: 0).__code__
+
+
+def test_a_main_module_step_is_recorded_with_its_item_count(tmp_path):
+    nested = _MAIN.replace(
+        "rules:\n",
+        "module:\n  inputs:\n    - name: household_size\n      dtype: Integer\n"
+        "    - name: county\n      dtype: String\nrules:\n",
+    )
+    main, _tests, records = _stage(tmp_path, _bundle(nested), record=True)
+    assert [(r["repair"], r["file"], r["count"]) for r in records] == [
+        ("module_inputs_lift", "example.yaml", 2)
+    ]
+    assert records[0]["after_sha256"] == _sha(main)
