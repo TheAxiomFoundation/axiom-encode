@@ -1,3 +1,7 @@
+## 0.2.2432
+
+- Remove the scalar relation-row repair; refuse a bare row with a hint (#2505)
+
 ## 0.2.2431
 
 - Add a non_computational outcome and refuse unproven empty modules (#2494)
