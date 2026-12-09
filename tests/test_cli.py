@@ -14440,7 +14440,7 @@ class TestCmdEncode:
         dependency_root = tmp_path / "rulespec-uk"
         dependency_file = dependency_root / "uk/statutes/1/target.yaml"
         dependency_file.parent.mkdir(parents=True)
-        dependency_file.write_text("format: rulespec/v1\nrules: []\n")
+        dependency_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         args = SimpleNamespace(rulespec_dependency_root=[dependency_root])
 
         def command_body(_args):
@@ -15232,7 +15232,7 @@ class TestCmdEncode:
             output_file.parent.mkdir(parents=True, exist_ok=True)
             attempt_number = len(generated_models)
             output_file.write_text(
-                f"format: rulespec/v1\n# rejected-attempt-{attempt_number}\nrules: []\n"
+                f"format: rulespec/v1\n# rejected-attempt-{attempt_number}\nrules:\n- name: probe_value\n"
             )
             if not (omit_final_tests and attempt_number == total_attempts):
                 output_file.with_suffix(".test.yaml").write_text(
@@ -15371,7 +15371,7 @@ class TestCmdEncode:
         if plural:
             lines.append("    corpus_citation_paths:")
             lines.extend(f"    - {item}" for item in plural)
-        lines.append("rules: []")
+        lines.extend(["rules:", "- name: probe_value"])
         path.write_text("\n".join(lines) + "\n")
 
     def test_encode_federal_register_target_without_explicit_output_refuses(
@@ -15854,7 +15854,7 @@ class TestCmdEncode:
             patch(
                 "axiom_encode.cli._capture_validation_retry_candidate",
                 return_value=ValidationRetryCandidate(
-                    "format: rulespec/v1\nrules: []\n", "[]\n"
+                    "format: rulespec/v1\nrules:\n- name: probe_value\n", "[]\n"
                 ),
             ),
             patch("axiom_encode.cli._clear_retry_destination"),
@@ -16014,7 +16014,7 @@ class TestCmdEncode:
             )
         old_source = args.policy_repo_path / "us/statutes/47:32.yaml"
         old_source.parent.mkdir(parents=True)
-        old_source.write_text("format: rulespec/v1\nrules: []\n")
+        old_source.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         old_source_sha256 = hashlib.sha256(old_source.read_bytes()).hexdigest()
         old_manifest = (
             args.policy_repo_path / ".axiom/encoding-manifests/us/statutes/47:32.json"
@@ -16584,7 +16584,7 @@ class TestCmdEncode:
             assert candidate.rulespec == (
                 "format: rulespec/v1\n"
                 f"# rejected-attempt-{attempt_number}\n"
-                "rules: []\n"
+                "rules:\n- name: probe_value\n"
                 f"# deterministic-post-repair-{attempt_number}\n"
             )
             assert candidate.tests is not None
@@ -17063,7 +17063,7 @@ rules:
         )
         generated_attempts = 0
         applied_contents: list[str] = []
-        valid = "format: rulespec/v1\nrules: []\n"
+        valid = "format: rulespec/v1\nrules:\n- name: probe_value\n"
 
         def generate(**kwargs):
             nonlocal generated_attempts
@@ -17583,7 +17583,7 @@ rules:
             result=SimpleNamespace(),
             error=first,
             candidate=cli_module.ValidationRetryCandidate(
-                rulespec="format: rulespec/v1\nrules: []\n",
+                rulespec="format: rulespec/v1\nrules:\n- name: probe_value\n",
                 tests="[]\n",
             ),
             validation_issues=snapshot,
@@ -17675,7 +17675,7 @@ rules:
         output_root = tmp_path / "out"
         output_file = output_root / "codex-terra" / "statutes/26/1.yaml"
         output_file.parent.mkdir(parents=True)
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
 
         candidate = cli_module._capture_validation_retry_candidate(
             SimpleNamespace(runner="codex-terra", output_file=str(output_file)),
@@ -17933,7 +17933,7 @@ rules:
         output_root = tmp_path / "out"
         output_file = output_root / "codex-terra" / relative_output
         output_file.parent.mkdir(parents=True)
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         output_file.with_suffix(".test.yaml").write_text("[]\n")
 
         with pytest.raises(RuntimeError, match="canonical RuleSpec module"):
@@ -17977,7 +17977,7 @@ rules:
         import axiom_encode.cli as cli_module
 
         candidate = cli_module.ValidationRetryCandidate(
-            rulespec="format: rulespec/v1\nrules: []\n",
+            rulespec="format: rulespec/v1\nrules:\n- name: probe_value\n",
             tests="[]\n",
         )
         test_case = cli_module._RequiredTestCaseContract(
@@ -18070,7 +18070,7 @@ rules:
             tests="- name: obsolete_case\n  input: {}\n  output: {}\n",
         )
         rejected = cli_module.ValidationRetryCandidate(
-            rulespec="format: rulespec/v1\nrules: []\n",
+            rulespec="format: rulespec/v1\nrules:\n- name: probe_value\n",
             tests="[]\n",
         )
         failed_attempt = cli_module._FailedEncodeAttempt(
@@ -18189,7 +18189,7 @@ rules:
             cli_module._encode_validation_retry_context(
                 [failed_attempt],
                 initial_retry_candidate=cli_module.ValidationRetryCandidate(
-                    rulespec="format: rulespec/v1\nrules: []\n",
+                    rulespec="format: rulespec/v1\nrules:\n- name: probe_value\n",
                     tests="[]\n",
                 ),
             )
@@ -18273,7 +18273,7 @@ rules:
         candidate_path = Path("statutes/26/1/j/2.yaml")
         output_file = candidate_root / candidate_path
         output_file.parent.mkdir(parents=True)
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         test_file = output_file.with_suffix(".test.yaml")
         test_file.write_text("[]\n")
         expected_rulespec_sha256 = hashlib.sha256(output_file.read_bytes()).hexdigest()
@@ -18310,7 +18310,7 @@ rules:
         candidate_path = Path("statutes/26/1/j/2.yaml")
         output_file = candidate_root / candidate_path
         output_file.parent.mkdir(parents=True)
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         test_file = output_file.with_suffix(".test.yaml")
         test_file.write_text("[]\n")
         rulespec_sha256 = hashlib.sha256(output_file.read_bytes()).hexdigest()
@@ -18359,7 +18359,7 @@ rules:
         output_file.parent.mkdir(parents=True)
         if unsafe_kind == "symlink":
             external = tmp_path / "external.yaml"
-            external.write_text("format: rulespec/v1\nrules: []\n")
+            external.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
             output_file.symlink_to(external)
         elif unsafe_kind == "invalid-utf8":
             output_file.write_bytes(b"\xff\xfe")
@@ -18389,7 +18389,7 @@ rules:
         output_root = tmp_path / "out"
         output_file = output_root / runner / relative_output
         output_file.parent.mkdir(parents=True)
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
 
         with pytest.raises(RuntimeError):
             cli_module._capture_validation_retry_candidate(
@@ -18436,7 +18436,7 @@ rules:
         output_root = tmp_path / "out"
         current_output = output_root / "codex-terra" / "statutes/26/1.yaml"
         current_output.parent.mkdir(parents=True)
-        current_output.write_text("format: rulespec/v1\nrules: []\n")
+        current_output.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         external_root = tmp_path / "external"
         external_output = external_root / "statutes/26/1.yaml"
         external_output.parent.mkdir(parents=True)
@@ -18582,7 +18582,9 @@ rules:
             args.output / result.runner / "statutes" / "26" / "1" / "j" / "2.yaml"
         )
         Path(result.output_file).parent.mkdir(parents=True, exist_ok=True)
-        Path(result.output_file).write_text("format: rulespec/v1\nrules: []\n")
+        Path(result.output_file).write_text(
+            "format: rulespec/v1\nrules:\n- name: probe_value\n"
+        )
 
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
@@ -18799,7 +18801,7 @@ rules:
         result = self._make_eval_result(True)
         output_file = args.output / "codex-test-model/statutes/26/1.yaml"
         output_file.parent.mkdir(parents=True)
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         result.output_file = str(output_file)
 
         def apply_guard(_result, **kwargs):
@@ -19153,7 +19155,7 @@ rules:
             / "c.yaml"
         )
         generated.parent.mkdir(parents=True)
-        generated.write_text("format: rulespec/v1\nrules: []\n")
+        generated.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         companion = (
             '- name: retained\n  period: "2025"\n  input: {}\n  output: {result: 0}\n'
             if preserve_companion
@@ -20171,8 +20173,12 @@ rules:
         unrelated_sibling.parent.mkdir(parents=True)
         unrelated_sibling_manifest.parent.mkdir(parents=True)
         orphan_sibling_manifest.parent.mkdir(parents=True)
-        federal_ancestor.write_text("format: rulespec/v1\nrules: []\n")
-        unrelated_sibling.write_text("format: rulespec/v1\nrules: []\n")
+        federal_ancestor.write_text(
+            "format: rulespec/v1\nrules:\n- name: probe_value\n"
+        )
+        unrelated_sibling.write_text(
+            "format: rulespec/v1\nrules:\n- name: probe_value\n"
+        )
         unrelated_sibling_manifest.write_text("{}\n")
         orphan_sibling_manifest.write_text("{}\n")
         unrelated_sibling_before = unrelated_sibling.read_bytes()
@@ -22375,7 +22381,7 @@ cli._install_apply_transaction(
         )
         imported = content_root / "statutes/26/2.yaml"
         imported.parent.mkdir(parents=True)
-        imported.write_text("format: rulespec/v1\nrules: []\n")
+        imported.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         engine_input = tmp_path / "axiom-rules-engine/engine-input.txt"
         engine_input.write_text("validated engine bytes\n")
         self._record_apply_validation(
@@ -22785,7 +22791,7 @@ rules: []
         policy_content_root = policy_repo / "us"
         generated = output_root / "codex-test-model" / "statutes" / "26" / "1.yaml"
         generated.parent.mkdir(parents=True)
-        generated.write_text("format: rulespec/v1\nrules: []\n")
+        generated.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         policy_content_root.mkdir(parents=True)
         result = self._make_eval_result(True)
         result.output_file = str(generated)
@@ -23019,7 +23025,7 @@ rules: []
         policy_repo = tmp_path / "rulespec-us"
         generated = output_root / "codex-test-model" / "statutes" / "26" / "36B.yaml"
         generated.parent.mkdir(parents=True)
-        generated.write_text("format: rulespec/v1\nrules: []\n")
+        generated.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         generated.with_name("36B.test.yaml").write_text("[]\n")
         (policy_repo / "us").mkdir(parents=True)
         _write_test_rulespec_toolchain(policy_repo)
@@ -23224,7 +23230,7 @@ rules: []
         policy_repo = tmp_path / "rulespec-uk"
         generated = output_root / "codex-test-model" / "statutes" / "26" / "36B.yaml"
         generated.parent.mkdir(parents=True)
-        generated.write_text("format: rulespec/v1\nrules: []\n")
+        generated.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         generated.with_name("36B.test.yaml").write_text("[]\n")
         (policy_repo / "uk").mkdir(parents=True)
         (policy_repo / ".axiom").mkdir(parents=True)
@@ -23330,7 +23336,7 @@ rules: []
         policy_repo = tmp_path / "rulespec-us"
         generated = output_root / "codex-test-model" / "statutes" / "26" / "36B.yaml"
         generated.parent.mkdir(parents=True)
-        generated.write_text("format: rulespec/v1\nrules: []\n")
+        generated.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         generated.with_name("36B.test.yaml").write_text("[]\n")
         (policy_repo / "us").mkdir(parents=True)
         (policy_repo / ".axiom").mkdir(parents=True)
@@ -23407,7 +23413,7 @@ rules: []
         relative_output = Path(source_root) / "example.yaml"
         output = checkout / relative_output
         output.parent.mkdir(parents=True)
-        output.write_text("format: rulespec/v1\nrules: []\n")
+        output.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
 
         content_root = _rulespec_apply_content_root(checkout, relative_output)
         manifest_root, manifest_relative = _resolve_applied_manifest_placement(
@@ -23686,7 +23692,7 @@ rules: []
             / "keesm7410.yaml"
         )
         generated.parent.mkdir(parents=True)
-        generated.write_text("format: rulespec/v1\nrules: []\n")
+        generated.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         generated.with_name("keesm7410.test.yaml").write_text("[]\n")
         (policy_repo / "us-ks").mkdir(parents=True)
         result = self._make_eval_result(True)
@@ -23857,7 +23863,7 @@ rules: []
         policy_content_root = policy_repo / "us"
         generated = output_root / "codex-test-model" / "statutes" / "26" / "25B.yaml"
         generated.parent.mkdir(parents=True)
-        generated.write_text("format: rulespec/v1\nrules: []\n")
+        generated.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         policy_content_root.mkdir(parents=True)
         result = self._make_eval_result(True)
         result.output_file = str(generated)
@@ -23892,7 +23898,7 @@ rules: []
         policy_content_root = policy_repo / "us"
         generated = output_root / "codex-test-model" / "statutes" / "26" / "25B.yaml"
         generated.parent.mkdir(parents=True)
-        generated.write_text("format: rulespec/v1\nrules: []\n")
+        generated.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         policy_content_root.mkdir(parents=True)
         result = self._make_eval_result(True)
         result.output_file = str(generated)
@@ -23999,7 +24005,7 @@ rules: []
             / "c.yaml"
         )
         generated.parent.mkdir(parents=True)
-        generated.write_text("format: rulespec/v1\nrules: []\n")
+        generated.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         policy_content_root.mkdir(parents=True)
         result = self._make_eval_result(True)
         result.output_file = str(generated)
@@ -24115,7 +24121,7 @@ rules: []
         result.citation = args.citation
         output_file = args.output / result.runner / "statutes/estg/66.yaml"
         output_file.parent.mkdir(parents=True)
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         result.output_file = str(output_file)
         manifest_path = Path(result.context_manifest_file)
         manifest = json.loads(manifest_path.read_text())
@@ -24206,7 +24212,7 @@ rules: []
             tmp_path / "out" / "codex-test-model" / "statutes" / "26" / "63.yaml"
         )
         output_file.parent.mkdir(parents=True)
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         test_file = output_file.with_name("63.test.yaml")
         test_file.write_text("[]\n")
         result.output_file = str(output_file)
@@ -24524,10 +24530,12 @@ rules: []
             # A repaired dependent companion with the bytes of the reviewed one.
             {"statutes/26/64.test.yaml": "[]\n"},
             # A dependent module with the bytes of the reviewed module.
-            {"statutes/26/64.yaml": "format: rulespec/v1\nrules: []\n"},
+            {
+                "statutes/26/64.yaml": "format: rulespec/v1\nrules:\n- name: probe_value\n"
+            },
             # Both: the whole reviewed pair again at another path.
             {
-                "statutes/26/64.yaml": "format: rulespec/v1\nrules: []\n",
+                "statutes/26/64.yaml": "format: rulespec/v1\nrules:\n- name: probe_value\n",
                 "statutes/26/64.test.yaml": "[]\n",
             },
         ],
@@ -24641,11 +24649,13 @@ rules: []
             issue_count=0,
             prompt_sha256=review["prompt_sha256"],
             evidence={
-                **review_evidence_digests(b"format: rulespec/v1\nrules: []\n", b"[]\n"),
+                **review_evidence_digests(
+                    b"format: rulespec/v1\nrules:\n- name: probe_value\n", b"[]\n"
+                ),
                 "rulespec_complete": True,
                 "test_complete": True,
                 "coverage": whole_review_coverage(
-                    b"format: rulespec/v1\nrules: []\n", b"[]\n"
+                    b"format: rulespec/v1\nrules:\n- name: probe_value\n", b"[]\n"
                 ),
                 "explicit_passed": True,
                 "reviewer_backend": "codex",
@@ -24775,7 +24785,7 @@ rules: []
     ):
         # The writer's plan has a companion that the gate's own plan did
         # not list: two files are applied where the gate's record lists one.
-        rulespec = b"format: rulespec/v1\nrules: []\n"
+        rulespec = b"format: rulespec/v1\nrules:\n- name: probe_value\n"
         writer_record = self._writer_record(
             self._REVIEW_PASSED, (rulespec, b"[]\n"), (rulespec, b"[]\n")
         )
@@ -25127,7 +25137,8 @@ module:
     values:
       earned_income_deduction_rate: 0.2
   summary: SNAP earned income deduction.
-rules: []
+rules:
+- name: probe_value
 """
         )
         result.output_file = str(output_file)
@@ -31254,7 +31265,7 @@ rules:
         args.apply = True
         imported_file = args.policy_repo_path / "us/statutes/26/3241/b.yaml"
         imported_file.parent.mkdir(parents=True)
-        imported_file.write_text("format: rulespec/v1\nrules: []\n")
+        imported_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         expected_hash = _sha256_file(imported_file)
         result = self._make_eval_result(False)
         result.error = "Generated RuleSpec failed CI validation"
@@ -32290,7 +32301,7 @@ rules:
     formula: snap_countable_earned_income
 """
         )
-        target_file.write_text("format: rulespec/v1\nrules: []\n")
+        target_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         test_file.write_text(
             """- name: mixed_case
   period:
@@ -32345,7 +32356,7 @@ rules:
     formula: snap_countable_earned_income
 """
         )
-        target_file.write_text("format: rulespec/v1\nrules: []\n")
+        target_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         test_file.write_text(
             """- name: stale_cross_module_input
   period:
@@ -32479,8 +32490,8 @@ rules:
         target_file = repo / "regulations/10-ccr-2506-1/4.403.yaml"
         rules_file.parent.mkdir(parents=True)
         target_file.parent.mkdir(parents=True)
-        rules_file.write_text("format: rulespec/v1\nrules: []\n")
-        target_file.write_text("format: rulespec/v1\nrules: []\n")
+        rules_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
+        target_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         test_file.write_text(
             """- name: ongoing_month_derives_income_eligibility_and_colorado_allotment
   period:
@@ -32544,7 +32555,7 @@ rules:
     formula: snap_countable_earned_income
 """
         )
-        target_file.write_text("format: rulespec/v1\nrules: []\n")
+        target_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         test_file.write_text(
             """- name: ongoing_month
   period: 2026-01
@@ -32712,7 +32723,7 @@ rules:
           if individual_is_nonresident_alien: 0 else: net_earnings
 """
         )
-        dependent_file.write_text("format: rulespec/v1\nrules: []\n")
+        dependent_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         test_file.write_text(
             """- name: dependent_case
   input:
@@ -33223,7 +33234,7 @@ rules:
         policy_repo = tmp_path / "rulespec-us"
         imported_file = policy_repo / "statutes" / "26" / "1402" / "b.yaml"
         imported_file.parent.mkdir(parents=True)
-        imported_file.write_text("format: rulespec/v1\nrules: []\n")
+        imported_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         imported_hash = _sha256_file(imported_file)
         output_file = (
             output_root
@@ -34895,7 +34906,7 @@ rules:
             tmp_path / "out" / "codex-test-model" / "statutes" / "26" / "24.yaml"
         )
         output_file.parent.mkdir(parents=True)
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         test_file = output_file.with_name("24.test.yaml")
         test_file.write_text(
             """- name: noncitizen_exception_denies_qualifying_child
@@ -38089,7 +38100,7 @@ rules:
         repo_path = tmp_path / "rulespec-us" / "us"
         imported = repo_path / "statutes" / "26" / "3306" / "c" / "9.yaml"
         imported.parent.mkdir(parents=True)
-        imported.write_text("format: rulespec/v1\nrules: []\n")
+        imported.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
 
         assert (
             _import_base_to_repo_file(
@@ -38117,8 +38128,8 @@ rules:
         target = repo_path / "statutes" / "26" / "3306" / "d.yaml"
         imported.parent.mkdir(parents=True)
         target.parent.mkdir(parents=True, exist_ok=True)
-        imported.write_text("format: rulespec/v1\nrules: []\n")
-        target.write_text("format: rulespec/v1\nrules: []\n")
+        imported.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
+        target.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
 
         assert (
             _expected_proof_import_hash(
@@ -39052,7 +39063,8 @@ rules:
             """format: rulespec/v1
 imports:
   - us:statutes/26/151#exemption_individual_eligible
-rules: []
+rules:
+- name: probe_value
 """
         )
         test_file = output_file.with_name("f.test.yaml")
@@ -39914,7 +39926,7 @@ rules:
         sibling = repo / "statutes/26/152.yaml"
         for path in (ancestor, ancestor_test, target, sibling):
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("format: rulespec/v1\nrules: []\n")
+            path.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
 
         suppressed = _suppress_rulespec_ancestor_targets_for_subsection_overlay(
             repo,
@@ -39935,7 +39947,7 @@ rules:
         target = repo / "statutes/26/163/h/4/C/ii/I.yaml"
         for path in (ancestor, ancestor_test, target):
             path.parent.mkdir(parents=True, exist_ok=True)
-        ancestor.write_text("format: rulespec/v1\nrules: []\n")
+        ancestor.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         ancestor_test.write_text("[]\n")
         target.write_text(
             "format: rulespec/v1\n"
@@ -39963,7 +39975,7 @@ rules:
         result.error = "Generated RuleSpec failed CI validation"
         output_file = tmp_path / "out" / "codex-test-model" / "regulations/example.yaml"
         output_file.parent.mkdir(parents=True)
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         result.output_file = str(output_file)
         applied_file = args.policy_repo_path / "regulations/example.yaml"
 
@@ -40464,7 +40476,7 @@ rules:
         result.error = "backend timed out"
         output_file = tmp_path / "out" / "codex-test-model" / "regulations/example.yaml"
         output_file.parent.mkdir(parents=True)
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         result.output_file = str(output_file)
         original_source_unit = resolve_corpus_source_unit(
             args.citation,
@@ -40552,7 +40564,7 @@ rules:
         )
         output_file = tmp_path / "out" / "codex-test-model" / "regulations/example.yaml"
         output_file.parent.mkdir(parents=True)
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         result.output_file = str(output_file)
 
         with (
@@ -40602,7 +40614,7 @@ rules:
         result = self._make_eval_result(True)
         output_file = tmp_path / "out" / "codex-test-model" / "regulations/example.yaml"
         output_file.parent.mkdir(parents=True)
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         result.output_file = str(output_file)
         applied_file = args.policy_repo_path / "regulations/example.yaml"
 
@@ -42076,7 +42088,7 @@ rules:
         policy_repo = tmp_path / "rulespec-us" / "us-wa"
         imported_file = policy_repo / "regulations/388/388-450/388-450-0170.yaml"
         imported_file.parent.mkdir(parents=True)
-        imported_file.write_text("format: rulespec/v1\nrules: []\n")
+        imported_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         rules_file.write_text(
             """format: rulespec/v1
 imports:
@@ -42200,7 +42212,7 @@ rules:
         policy_repo = tmp_path / "rulespec-us" / "us"
         cited_file = policy_repo / "statutes" / "26" / "3406" / "a.yaml"
         cited_file.parent.mkdir(parents=True)
-        cited_file.write_text("format: rulespec/v1\nrules: []\n")
+        cited_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         rules_file.write_text(
             """format: rulespec/v1
 module:
@@ -42472,7 +42484,7 @@ rules: []
         policy_repo = tmp_path / "rulespec-us" / "us"
         cited_file = policy_repo / "statutes" / "42" / "1396a" / "e.yaml"
         cited_file.parent.mkdir(parents=True)
-        cited_file.write_text("format: rulespec/v1\nrules: []\n")
+        cited_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         rules_file.write_text(
             """format: rulespec/v1
 imports:
@@ -44192,7 +44204,7 @@ rules:
         rules_file = output_root / runner / "policies/des/ccap/reimbursement-rates.yaml"
         test_file = rules_file.with_name("reimbursement-rates.test.yaml")
         rules_file.parent.mkdir(parents=True)
-        rules_file.write_text("format: rulespec/v1\nrules: []\n")
+        rules_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         test_file.write_text(
             """- name: daily_case
   period: '2024-08-01'
@@ -44322,7 +44334,7 @@ rules:
         )
         test_file = rules_file.with_name("snap-alien-status.test.yaml")
         rules_file.parent.mkdir(parents=True)
-        rules_file.write_text("format: rulespec/v1\nrules: []\n")
+        rules_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         test_file.write_text(
             """- name: auto_output_quality_control
   period:
@@ -44503,7 +44515,7 @@ rules:
         test_file = output_root / "openai-gpt-5.5" / "statutes/26/3221.test.yaml"
         rules_file.parent.mkdir(parents=True)
         policy_repo = _canonical_rulespec_content_root(tmp_path)
-        rules_file.write_text("format: rulespec/v1\nrules: []\n")
+        rules_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         test_file.write_text(
             """- name: tier_rates
   output:
@@ -44549,7 +44561,7 @@ rules:
             "medicaid-chip-bhp-eligibility-levels.test.yaml"
         )
         rules_file.parent.mkdir(parents=True)
-        rules_file.write_text("format: rulespec/v1\nrules: []\n")
+        rules_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         test_file.write_text(
             """- name: alabama_selected_magi_fpl_rates
   output: {}

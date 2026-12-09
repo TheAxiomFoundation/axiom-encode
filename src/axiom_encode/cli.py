@@ -44712,10 +44712,16 @@ def _run_encode_attempt(
             _REPLACED_MODULE_SUMMARY_ATTR,
             _replaced_module_summary(replacement_target),
         )
-        non_computational_refusal = _encode_apply_non_computational_refusal(result)
+        # A failed generation keeps its own status; every other candidate
+        # that encodes nothing is refused before overlay validation and
+        # signing, in every mode (with or without the complete-source gate).
+        non_computational_refusal = (
+            _encode_apply_non_computational_refusal(result)
+            if _encode_result_non_computational(result) is not None
+            or _can_attempt_apply(result)
+            else None
+        )
         if non_computational_refusal is not None:
-            # A module that encodes nothing is never applied or signed, in
-            # every mode: with or without --require-complete-source-unit.
             detail = non_computational_refusal
             outcome["status"] = "apply_blocked_non_computational"
             outcome["apply_error"] = detail
