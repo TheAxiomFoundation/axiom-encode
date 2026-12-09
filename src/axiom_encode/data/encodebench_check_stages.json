@@ -98,6 +98,7 @@
     "source-binding/unbound": "source_bound",
     "tests:scoped-execution/incomplete": "tests",
     "tests:scoped-refusal/context-unbound": "tests",
+    "tests:table-cell/unevaluable": "tests",
     "validation-waivers:corpus-release-repin/invalid-consumption": "out_of_encoder",
     "validation-waivers:corpus-release-repin/invalid-ledger": "out_of_encoder",
     "validation-waivers:corpus-release-repin/invalid-removal": "out_of_encoder",

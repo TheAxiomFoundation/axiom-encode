@@ -320,6 +320,28 @@ CHECK_SCOPED_REFUSAL_CONTEXT = declare_check(
     gate="tests",
     site="axiom_encode/harness/validator_pipeline.py:_run_rulespec_test_cases",
 )
+CHECK_TABLE_CELL_UNEVALUABLE = declare_check(
+    "tests:table-cell/unevaluable",
+    title="A companion case asserts a table parameter the test runner cannot evaluate",
+    requires=(
+        "A companion output that names a local `indexed_by` parameter expects "
+        "one cell (a scalar) in a case that assigns the table's index input."
+    ),
+    why=(
+        "The runner reads one table cell at the index the case assigns. Staging "
+        "used to delete every such assertion without a record; a whole-table "
+        "value or a missing or derived index cannot be checked."
+    ),
+    fix=(
+        "Assign the table's index input in the case and expect the one cell "
+        "value, or assert the derived rule that reads the table instead."
+    ),
+    cause="encoder_output",
+    gate="tests",
+    site=(
+        "axiom_encode/harness/validator_pipeline.py:find_indexed_table_output_issues"
+    ),
+)
 CHECK_SCOPED_EXECUTION_PAIRS = declare_check(
     "tests:scoped-execution/incomplete",
     title="Scoped execution records or refusal pairs are incomplete",
@@ -21050,149 +21072,6 @@ def _single_version_effective_from(rule: dict[str, Any]) -> str | None:
     return str(effective_from) if effective_from is not None else None
 
 
-def repair_unsupported_chained_conditionals(content: str) -> tuple[str, list[str]]:
-    """Rewrite generated multiline `elif`/`else if` formulas into expressions."""
-    payload = _rulespec_payload(content)
-    if payload is None or payload.get("format") != "rulespec/v1":
-        return content, []
-
-    rules = payload.get("rules")
-    if not isinstance(rules, list):
-        return content, []
-
-    changed_rules: set[str] = set()
-    for rule in rules:
-        if not isinstance(rule, dict):
-            continue
-        versions = rule.get("versions")
-        if not isinstance(versions, list):
-            continue
-        rule_name = str(rule.get("name") or "<unknown>").strip() or "<unknown>"
-        for version in versions:
-            if not isinstance(version, dict):
-                continue
-            formula = version.get("formula")
-            if not isinstance(formula, str):
-                continue
-            repaired = _repair_then_conditional_formula(formula)
-            repaired = _repair_python_ternary_formula(repaired)
-            repaired = _repair_else_if_formula(repaired)
-            if repaired == formula:
-                continue
-            if _formula_has_unsupported_chained_conditional(repaired):
-                continue
-            version["formula"] = repaired
-            changed_rules.add(rule_name)
-
-    if not changed_rules:
-        return content, []
-
-    repaired_content = safe_dump_yaml(payload, sort_keys=False).strip() + "\n"
-    return repaired_content, sorted(changed_rules)
-
-
-def repair_formula_let_bindings(content: str) -> tuple[str, list[str]]:
-    """Inline simple generated formula-local assignments."""
-    payload = _rulespec_payload(content)
-    if payload is None or payload.get("format") != "rulespec/v1":
-        return content, []
-
-    rules = payload.get("rules")
-    if not isinstance(rules, list):
-        return content, []
-
-    changed_rules: set[str] = set()
-    for rule in rules:
-        if not isinstance(rule, dict):
-            continue
-        versions = rule.get("versions")
-        if not isinstance(versions, list):
-            continue
-        rule_name = str(rule.get("name") or "<unknown>").strip() or "<unknown>"
-        for version in versions:
-            if not isinstance(version, dict):
-                continue
-            formula = version.get("formula")
-            if not isinstance(formula, str):
-                continue
-            repaired = _repair_formula_let_binding_text(formula)
-            if repaired == formula:
-                continue
-            version["formula"] = repaired
-            changed_rules.add(rule_name)
-
-    if not changed_rules:
-        return content, []
-
-    repaired_content = safe_dump_yaml(payload, sort_keys=False).strip() + "\n"
-    return repaired_content, sorted(changed_rules)
-
-
-_FORMULA_LET_BINDING_PATTERN = re.compile(
-    r"^(?P<indent>\s*)(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*=(?![=>])\s*(?P<expr>.*)$"
-)
-
-
-def _repair_formula_let_binding_text(formula: str) -> str:
-    lines = formula.splitlines()
-    if not any(_FORMULA_LET_BINDING_PATTERN.match(line) for line in lines):
-        return formula
-
-    replacements: dict[str, str] = {}
-    repaired_lines: list[str] = []
-    changed = False
-    index = 0
-    while index < len(lines):
-        line = lines[index]
-        match = _FORMULA_LET_BINDING_PATTERN.match(line)
-        if match is None:
-            repaired_lines.append(
-                _replace_formula_let_binding_names(line, replacements)
-            )
-            index += 1
-            continue
-
-        name = match.group("name")
-        indent = len(match.group("indent"))
-        expr_parts: list[str] = []
-        inline_expr = match.group("expr").strip()
-        if inline_expr:
-            expr_parts.append(inline_expr)
-            index += 1
-        else:
-            index += 1
-            while index < len(lines):
-                continuation = lines[index]
-                if continuation.strip() == "":
-                    index += 1
-                    continue
-                continuation_indent = len(continuation) - len(continuation.lstrip(" "))
-                if continuation_indent <= indent:
-                    break
-                expr_parts.append(continuation.strip())
-                index += 1
-
-        if not expr_parts:
-            repaired_lines.append(line)
-            continue
-
-        expression = " ".join(expr_parts)
-        expression = _replace_formula_let_binding_names(expression, replacements)
-        replacements[name] = f"({expression})"
-        changed = True
-
-    if not changed:
-        return formula
-    return "\n".join(repaired_lines)
-
-
-def _replace_formula_let_binding_names(line: str, replacements: dict[str, str]) -> str:
-    repaired = line
-    for name, expression in replacements.items():
-        repaired = re.sub(rf"\b{re.escape(name)}\b", expression, repaired)
-    return repaired
-
-
 def repair_source_table_open_ended_bound_sentinels(
     content: str,
     *,
@@ -22409,49 +22288,6 @@ def _repair_else_if_formula(formula: str) -> str:
     for condition, result in reversed(branches[:-1]):
         tail = f"if {condition}: {result} else: {tail}"
     return tail
-
-
-def _repair_then_conditional_formula(formula: str) -> str:
-    compact = " ".join(line.strip() for line in formula.strip().splitlines())
-    match = re.fullmatch(
-        r"if\s+(?P<condition>.+?)\s+then:\s+"
-        r"(?P<true_result>.+?)\s+else:\s+(?P<false_result>.+)",
-        compact,
-    )
-    if match is None:
-        return formula
-
-    true_result = match["true_result"].strip()
-    false_result = match["false_result"].strip()
-    if re.match(r"(?:if|elif|else\b)", true_result) or re.match(
-        r"(?:elif|else\b)", false_result
-    ):
-        return formula
-    return f"if {match['condition'].strip()}: {true_result} else: {false_result}"
-
-
-def _repair_python_ternary_formula(formula: str) -> str:
-    compact = " ".join(line.strip() for line in formula.strip().splitlines())
-    if compact.startswith("if "):
-        return formula
-    match = re.fullmatch(
-        r"(?P<true_result>.+?)\s+if\s+(?P<condition>.+?)\s+else\s+"
-        r"(?P<false_result>.+)",
-        compact,
-    )
-    if match is None:
-        return formula
-
-    true_result = match["true_result"].strip()
-    condition = match["condition"].strip()
-    false_result = match["false_result"].strip()
-    if not true_result or not condition or not false_result:
-        return formula
-    if re.search(r"\b(?:if|else)\b", true_result) or re.search(
-        r"\b(?:if|else)\b", false_result
-    ):
-        return formula
-    return f"if {condition}: {true_result} else: {false_result}"
 
 
 def _parse_multiline_else_if_formula(
@@ -28183,6 +28019,84 @@ def _rulespec_import_item_symbol_names(import_item: str) -> set[str]:
     if not re.fullmatch(r"[A-Za-z_]\w*", fragment):
         return set()
     return {fragment}
+
+
+def _case_assigns_index_input(case_input: Any, indexed_by: str) -> bool:
+    """Whether a case assigns ``indexed_by`` as the test runner reads it."""
+    if not isinstance(case_input, dict):
+        return False
+    fragment = indexed_by.split("#", 1)[-1]
+    name = fragment.removeprefix("input.")
+    for key, value in case_input.items():
+        if isinstance(value, (dict, list)):
+            continue
+        key_text = str(key)
+        if key_text in {indexed_by, f"dummy#input.{fragment}"} or key_text.endswith(
+            f"#input.{name}"
+        ):
+            return True
+    return False
+
+
+def find_indexed_table_output_issues(
+    content: str, test_cases: Any
+) -> list[ValidationIssue]:
+    """Refuse an assertion of a local table parameter that cannot be evaluated.
+
+    The test runner evaluates a `kind: parameter` rule with `indexed_by` at
+    the index the case assigns as an input, and compares one cell. An
+    expected mapping or list (the whole table), or a case without the index
+    input (a missing or derived index), cannot be checked.
+    """
+    if not isinstance(test_cases, list):
+        return []
+    try:
+        payload = yaml.safe_load(content)
+    except (yaml.YAMLError, ValueError):
+        return []
+    rules = payload.get("rules") if isinstance(payload, dict) else None
+    if not isinstance(rules, list):
+        return []
+    tables: dict[str, str] = {}
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        if str(rule.get("kind") or "").strip().lower() != "parameter":
+            continue
+        indexed_by = rule.get("indexed_by")
+        name = str(rule.get("name") or "").strip()
+        if name and indexed_by is not None:
+            tables[name] = str(indexed_by).strip()
+    if not tables:
+        return []
+    issues: list[ValidationIssue] = []
+    for index, case in enumerate(test_cases, 1):
+        if not isinstance(case, dict) or not isinstance(case.get("output"), dict):
+            continue
+        case_name = str(case.get("name") or f"#{index}")
+        for key, expected in case["output"].items():
+            table = str(key).rsplit("#", 1)[-1].strip()
+            if table not in tables:
+                continue
+            indexed_by = tables[table]
+            if isinstance(expected, (dict, list)):
+                problem = "expects the whole table, not one cell"
+            elif not _case_assigns_index_input(case.get("input"), indexed_by):
+                problem = f"does not assign the table's index input `{indexed_by}`"
+            else:
+                continue
+            issues.append(
+                ValidationIssue(
+                    f"Test case `{case_name}` asserts table parameter `{key}` but "
+                    f"{problem}. Assign the index input and expect the one cell "
+                    "value, or assert the derived rule that reads the table.",
+                    check=CHECK_TABLE_CELL_UNEVALUABLE,
+                    subject=IssueSubject(field=f"{case_name} output {key}"),
+                    expected="one cell at an assigned index",
+                    found=problem,
+                )
+            )
+    return issues
 
 
 def _rulespec_indexed_by_names(indexed_by: Any) -> set[str]:
@@ -41529,6 +41443,7 @@ class ValidatorPipeline:
         """Static companion-case checks that gate executing the test file."""
 
         issues: list[str] = []
+        issues.extend(find_indexed_table_output_issues(content, payload))
         if strict_layout_checks:
             issues.extend(
                 find_missing_derived_companion_output_issues(

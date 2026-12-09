@@ -1634,6 +1634,18 @@
       "why": "An expected-error label alone cannot prove that a source restriction rejected the intended principal computation."
     },
     {
+      "category": "tests:table-cell",
+      "cause": "encoder_output",
+      "fix": "Assign the table's index input in the case and expect the one cell value, or assert the derived rule that reads the table instead.",
+      "gate": "tests",
+      "id": "tests:table-cell/unevaluable",
+      "requires": "A companion output that names a local `indexed_by` parameter expects one cell (a scalar) in a case that assigns the table's index input.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:find_indexed_table_output_issues",
+      "title": "A companion case asserts a table parameter the test runner cannot evaluate",
+      "why": "The runner reads one table cell at the index the case assigns. Staging used to delete every such assertion without a record; a whole-table value or a missing or derived index cannot be checked."
+    },
+    {
       "category": "validation-waivers:corpus-release-repin",
       "cause": "encoder_output",
       "fix": "Keep the protected-base entry, activate its exact pending record and drop the pending state, or remove an entry with only an active record.",
