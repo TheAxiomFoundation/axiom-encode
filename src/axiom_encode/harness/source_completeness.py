@@ -9219,6 +9219,9 @@ def _analyze_rulespec_payload(
         payload, source_text, corpus_citation_path, source_context
     )
     recall_map = _NumericRecallSourceMap(list(range(len(source_text))))
+    # The source view's own map: `recall_map` is rebound below to the
+    # unrepresented text's map when represented spans exist.
+    source_recall_map = recall_map
 
     numeric_recall_text = authoritative_numeric_recall_text(
         source_text, corpus_citation_path=corpus_citation_path, _source_map=recall_map
@@ -9337,20 +9340,22 @@ def _analyze_rulespec_payload(
     structural_locators = _us_structural_locator_positions(
         source_text, corpus_citation_path=corpus_citation_path
     )
-    source_occurrences = tuple(
-        occurrence
-        for occurrence in (
-            source_inventory.kept if drop_us_locators else source_inventory.occurrences
-        )
-        if not _temporal_occurrence_is_recall_exempt_preface(
-            occurrence,
-            numeric_recall_text,
-        )
-        and not _structural_locator_occurrence(
-            source_text,
-            recall_map.source_span(occurrence.start, occurrence.end),
-            structural_locators,
-        )
+    source_occurrences = _structural_source_view(
+        tuple(
+            occurrence
+            for occurrence in (
+                source_inventory.kept
+                if drop_us_locators
+                else source_inventory.occurrences
+            )
+            if not _temporal_occurrence_is_recall_exempt_preface(
+                occurrence,
+                numeric_recall_text,
+            )
+        ),
+        source_text,
+        source_recall_map,
+        structural_locators,
     )
     unrepresented_occurrences = source_occurrences
     if (
@@ -22077,6 +22082,28 @@ def _us_structural_locator_positions(
             source_text, corpus_citation_path=corpus_citation_path
         )
         for position in range(start, end)
+    )
+
+
+def _structural_source_view(
+    occurrences: tuple[NumericOccurrenceLike, ...],
+    source_text: str,
+    source_map: _NumericRecallSourceMap,
+    positions: frozenset[int],
+) -> tuple[NumericOccurrenceLike, ...]:
+    """The source occurrences numeric recall demands: every occurrence of the
+    recall text (mapped to the source by `source_map`, the map of that text)
+    except one whose digits all lie in a structural locator shape. The same
+    decision as `complete_source_numeric_recall_occurrences`."""
+
+    return tuple(
+        occurrence
+        for occurrence in occurrences
+        if not _structural_locator_occurrence(
+            source_text,
+            source_map.source_span(occurrence.start, occurrence.end),
+            positions,
+        )
     )
 
 

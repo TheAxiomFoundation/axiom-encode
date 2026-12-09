@@ -24,6 +24,7 @@ import functools
 import json
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -78,6 +79,25 @@ def _occurrence_multiset(source: str, citation: str):
             extract_numeric_occurrences=_extractor(),
         )
     )
+
+
+def _source_view_values(source: str, citation: str) -> set[float]:
+    """Typed recall's own source view: the occurrences it demands."""
+
+    candidate = yaml.safe_dump({"format": "rulespec/v1", "module": {}, "rules": []})
+    analysis = sc.analyze_complete_source_unit(
+        candidate,
+        source,
+        corpus_citation_path=citation,
+        test_cases=[],
+        extract_numeric_occurrences=_extractor(),
+        extract_numeric_grounding_occurrences=functools.partial(
+            extract_typed_numeric_occurrences_from_text, profile="legacy"
+        ),
+        extract_named_scalars=extract_named_scalar_occurrences,
+        numeric_value_is_grounded=numeric_value_is_grounded,
+    )
+    return {float(f"{value:g}") for value in analysis.source_numeric_occurrence_values}
 
 
 def _typed_recall(source: str, citation: str) -> set[float]:
@@ -1268,6 +1288,8 @@ def test_rule_releases_the_locator(monkeypatch, rule, citation, source, value):
     typed, occurrences = _readings(source, citation)
     assert value not in typed, rule
     assert value not in occurrences, rule
+    # Typed recall's source view drops the same occurrence.
+    assert value not in _source_view_values(source, citation), rule
     assert 25.0 in typed and 25.0 in occurrences
 
 
@@ -1432,3 +1454,52 @@ def test_both_readings_release_the_same_occurrences_on_replay_fixtures(
     typed, view = _fixture_readings(fixture)
     assert main_typed - typed == main_view - view
     assert not typed - main_typed and not view - main_view
+
+
+def test_source_view_maps_positions_with_its_own_map():
+    """The structural decision reads the source position of an occurrence
+    through the map of the text the occurrence came from. With a shifted map
+    the same recall occurrence lands on other source digits."""
+
+    source = "Steps. 1. Ask. 2. Verify. 3. Record. 7 apples."
+    positions = frozenset(
+        position
+        for start, end in sc._us_structural_locator_spans(
+            source, corpus_citation_path=MANUAL
+        )
+        for position in range(start, end)
+    )
+    marker = source.index("2. Verify")
+    occurrence = SimpleNamespace(value=2.0, start=marker, end=marker + 1)
+    identity = sc._NumericRecallSourceMap(list(range(len(source))))
+    shift = source.index("7 apples") - marker
+    shifted = sc._NumericRecallSourceMap([i + shift for i in range(len(source))])
+    assert sc._structural_source_view((occurrence,), source, identity, positions) == ()
+    assert sc._structural_source_view((occurrence,), source, shifted, positions) == (
+        occurrence,
+    )
+
+
+def test_analysis_uses_the_source_text_map_for_its_source_view(monkeypatch):
+    """`analyze_complete_source_unit` builds a second map for the
+    unrepresented text when represented spans exist; the source view must use
+    the first one, the map of the recall text its occurrences come from."""
+
+    maps = []
+    real_text = sc.authoritative_numeric_recall_text
+    real_view = sc._structural_source_view
+    used = []
+
+    def recording_text(*args, **kwargs):
+        maps.append(kwargs.get("_source_map"))
+        return real_text(*args, **kwargs)
+
+    def recording_view(occurrences, source_text, source_map, positions):
+        used.append(source_map)
+        return real_view(occurrences, source_text, source_map, positions)
+
+    monkeypatch.setattr(sc, "authoritative_numeric_recall_text", recording_text)
+    monkeypatch.setattr(sc, "_structural_source_view", recording_view)
+    _source_view_values("Steps. 1. Ask. 2. Verify. 3. Record. The fee is $25.", MANUAL)
+    first = next(item for item in maps if item is not None)
+    assert used and all(item is first for item in used)
