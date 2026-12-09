@@ -16386,6 +16386,101 @@ class TestCmdEncode:
         assert run.outcome["status"] == "apply_blocked_generation"
         mock_report_phase.assert_not_called()
 
+    @pytest.mark.parametrize("complete_source", [True, False])
+    def test_encode_apply_refuses_an_empty_module_in_every_mode(
+        self, tmp_path, complete_source
+    ):
+        """An empty module is never applied, with or without the gate's record."""
+        from axiom_encode.harness.evals import EvalArtifactMetrics
+        from axiom_encode.harness.non_computational import (
+            NON_COMPUTATIONAL_ERROR,
+        )
+        from axiom_encode.live_run_telemetry import LiveRunTelemetry
+
+        args = self._make_args(tmp_path, apply=True, sync=False)
+        empty = tmp_path / "empty.yaml"
+        empty.write_text("format: rulespec/v1\nmodule:\n  summary: x\nrules: []\n")
+        result = self._make_eval_result(not complete_source)
+        result.output_file = str(empty)
+        if complete_source:
+            result.error = NON_COMPUTATIONAL_ERROR
+            result.metrics = EvalArtifactMetrics(
+                compile_pass=True,
+                compile_issues=[],
+                ci_pass=True,
+                ci_issues=[],
+                embedded_source_present=False,
+                grounded_numeric_count=0,
+                ungrounded_numeric_count=0,
+                grounding=[],
+                non_computational={
+                    "outcome": "non_computational",
+                    "kind": "blank_page",
+                },
+            )
+
+        with (
+            patch("axiom_encode.cli.report_phase") as mock_report_phase,
+            patch.object(LiveRunTelemetry, "finish") as mock_finish,
+            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch(
+                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay"
+            ) as mock_overlay,
+            patch.dict(os.environ, TEST_APPLY_SIGNING_ENV, clear=True),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            cmd_encode(args)
+
+        assert exc_info.value.code == 1
+        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        assert run.outcome["status"] == "apply_blocked_non_computational"
+        assert "admission:non-computational-module" in run.outcome["apply_error"]
+        assert run.outcome["final_success"] is False
+        mock_overlay.assert_not_called()
+        mock_report_phase.assert_not_called()
+        explicit = mock_finish.call_args_list[0]
+        # A proven non_computational unit ends its run normally; an empty
+        # module without the gate's record is a failed apply.
+        assert explicit.args == (("completed",) if complete_source else ("failed",))
+
+    def test_encode_without_apply_records_non_computational(self, tmp_path):
+        from axiom_encode.harness.evals import EvalArtifactMetrics
+        from axiom_encode.harness.non_computational import (
+            NON_COMPUTATIONAL_ERROR,
+        )
+        from axiom_encode.live_run_telemetry import LiveRunTelemetry
+
+        args = self._make_args(tmp_path, apply=False, sync=False)
+        result = self._make_eval_result(False)
+        result.error = NON_COMPUTATIONAL_ERROR
+        result.metrics = EvalArtifactMetrics(
+            compile_pass=True,
+            compile_issues=[],
+            ci_pass=True,
+            ci_issues=[],
+            embedded_source_present=False,
+            grounded_numeric_count=0,
+            ungrounded_numeric_count=0,
+            grounding=[],
+            non_computational={"outcome": "non_computational", "kind": "blank_page"},
+        )
+
+        with (
+            patch.object(LiveRunTelemetry, "finish") as mock_finish,
+            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch.dict(os.environ, TEST_APPLY_SIGNING_ENV, clear=True),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            cmd_encode(args)
+
+        assert exc_info.value.code == 1
+        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        assert run.outcome["outcome"] == "non_computational"
+        assert run.outcome["final_success"] is False
+        explicit = mock_finish.call_args_list[0]
+        assert explicit.args == ("completed",)
+        assert explicit.kwargs["error_rule"] is None
+
     def test_encode_finish_reports_outcome_status_to_live_run(self, tmp_path):
         from axiom_encode.live_run_telemetry import LiveRunTelemetry
 

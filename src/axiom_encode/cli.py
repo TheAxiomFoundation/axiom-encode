@@ -44712,11 +44712,11 @@ def _run_encode_attempt(
             _REPLACED_MODULE_SUMMARY_ATTR,
             _replaced_module_summary(replacement_target),
         )
-        if _encode_result_non_computational(result) is not None:
-            # A unit with nothing to compute is never applied or signed.
-            detail = non_computational_admission_refusal(
-                Path(str(getattr(result, "output_file", "") or "")).read_bytes()
-            ) or str(NON_COMPUTATIONAL_ERROR)
+        non_computational_refusal = _encode_apply_non_computational_refusal(result)
+        if non_computational_refusal is not None:
+            # A module that encodes nothing is never applied or signed, in
+            # every mode: with or without --require-complete-source-unit.
+            detail = non_computational_refusal
             outcome["status"] = "apply_blocked_non_computational"
             outcome["apply_error"] = detail
             outcome["final_success"] = False
@@ -76928,6 +76928,27 @@ def _encode_result_non_computational(result) -> dict[str, object] | None:
         return None
     record = getattr(getattr(result, "metrics", None), "non_computational", None)
     return dict(record) if isinstance(record, dict) else None
+
+
+def _encode_apply_non_computational_refusal(result) -> str | None:
+    """The apply refusal of an empty module, read from the candidate bytes.
+
+    Independent of the eval verdict: an empty module is refused whether or
+    not the complete-source gate ran. A candidate file that cannot be read is
+    left to the apply checks that follow.
+    """
+    if _encode_result_non_computational(result) is not None:
+        return non_computational_admission_refusal(
+            Path(str(getattr(result, "output_file", "") or "")).read_bytes()
+        ) or str(NON_COMPUTATIONAL_ERROR)
+    output_file = str(getattr(result, "output_file", "") or "")
+    if not output_file:
+        return None
+    try:
+        raw = Path(output_file).read_bytes()
+    except OSError:
+        return None
+    return non_computational_admission_refusal(raw)
 
 
 def _initial_encode_outcome(result, *, apply_requested: bool) -> dict:

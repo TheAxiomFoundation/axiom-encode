@@ -17,23 +17,22 @@ one sentence outside the grammar has no proof.
     a "This page (is) (left) intentionally (left) blank." notice, optionally
     inside the page header and footer of a CMS State-plan page.
 ``reference_list``
-    a list of manual references, each item a title and one or more manual
-    designators (``Basic Alien Eligibility Requirements, SI 00502.100``,
-    ``SI 00830.741 - Exclusion of EEOICP payments from income``), optionally
-    after one fixed lead-in line.
-``contents_list``
-    a table of contents: entries of a title and a dotted leader to a page
-    number (``11100 Age ........ 2``), optionally ended by the page's number.
+    a block whose corpus heading names it a references section
+    (``D. References``), each item one or more SSA manual designators and a
+    title (``Basic Alien Eligibility Requirements, SI 00502.100``),
+    optionally after one fixed lead-in line.
 ``document_header``
-    the Georgia DFCS policy-manual header block and nothing else.
+    the Georgia DFCS policy-manual header block and nothing else, whose
+    policy title is the unit's own corpus heading.
 ``authority_note``
-    a regulation's history block: an optional ``Author:`` line, one
-    ``Statutory Authority:`` citation line, and optionally the Alabama
-    Administrative Code website notice about quarterly versions.
+    a block whose corpus heading is ``Notes``: an optional ``Author:`` line,
+    one ``Statutory Authority:`` line of citations only, and optionally the
+    Alabama Administrative Code website notice about quarterly versions.
 
-A title is made of words and full dates only: a title with an amount, a
-count, a percent or any other number outside a date or a designator is not a
-title, so its item has no proof. The other checks of the gate still run on an
+The unit heading comes from the bound corpus release, never from the model.
+A title has no sentence boundary and no number outside a date, a year or a
+system code, so its item has no proof otherwise. A table of contents has no
+form: the corpus gives its entries no heading to prove them by. The other checks of the gate still run on an
 empty claim (numeric recall demands every source amount), so a proof never
 releases a value.
 
@@ -74,7 +73,6 @@ NON_COMPUTATIONAL_ERROR = "Generated RuleSpec states no computable rule"
 NON_COMPUTATIONAL_KINDS: tuple[str, ...] = (
     "blank_page",
     "reference_list",
-    "contents_list",
     "document_header",
     "authority_note",
 )
@@ -89,8 +87,8 @@ CHECK_NON_COMPUTATIONAL_UNPROVEN = declare_check(
         "A module with no rules and no `module.deferred_outputs` claims that "
         "the unit states nothing to compute. The claim is accepted only when "
         "the whole unit text is a recognized non-computational form: a blank "
-        "page, a reference list, a table of contents, a document header or a "
-        "regulation's authority note."
+        "page, or, under the matching corpus heading, a references block, a "
+        "document header or a regulation's authority note."
     ),
     why=(
         "An empty module encodes no law. Without structural proof the "
@@ -137,7 +135,7 @@ class NonComputationalProof:
     """The structural proof that a unit states nothing to compute."""
 
     kind: str
-    #: Number of structural items the unit parsed into (list items, contents
+    #: Number of structural items the unit parsed into (list items,
     #: entries, the notice), for the record.
     items: int
 
@@ -183,36 +181,65 @@ def is_empty_module_claim_text(content: str | bytes) -> bool:
 
 
 # -- structural forms ----------------------------------------------------------
+#
+# Every form needs two proofs. The document's own structure: the unit's
+# heading in the corpus release (resolver-owned, never model text) names the
+# block's role (`D. References`, `Notes`) or carries the title the text
+# repeats. And the unit's whole text: it parses, with nothing left over, as
+# the grammar of that role. A title is a noun-phrase slot between fixed
+# fields (a manual designator, a field label); its grammar has no sentence
+# boundary, so two sentences, a period inside an item or a number outside a
+# date, a year or a code is never a title. Without the heading (no bound
+# corpus release) only the blank-page form, which has no title, can be proven.
 
 _DATE = r"\d{1,2}/\d{1,2}/\d{2,4}"
-# A title word: letters, with inner apostrophes, dots (`U.S.`) and hyphens or
-# slashes between letter groups (`AR/AER`, `Non-SSI`), optionally in
-# parentheses. No digit.
+_YEAR = r"(?:19|20)\d{2}(?![\d.,/$%-])"
+# A title word: letters with inner apostrophes and hyphen or slash joins
+# (`AR/AER`, `Non-SSI`), optionally in parentheses; or a dotted initialism
+# (`U.S.`). No other period, so a title never ends a sentence.
 _TITLE_WORD = (
-    r"\(?[A-Za-z][A-Za-z'’]*(?:\.[A-Za-z]+)*\.?(?:[-/][A-Za-z][A-Za-z'’]*)*\)?"
+    r"[(\"“]{0,2}[A-Za-z][A-Za-z'’]*(?:[-/][A-Za-z][A-Za-z'’]*)*(?:\(s\))?"
+    r"[)\"”]{0,2}"
 )
+_INITIALISM = r"\(?(?:[A-Z]\.){2,}\)?"
 # A system code inside a title (`A5 Diary`): one to three capitals, then one
 # or two digits, as a whole word. It names a code, never a quantity.
-_TITLE_CODE = r"[A-Z]{1,3}\d{1,2}(?![\w.,/$%-])"
-_TITLE_TOKEN = rf"(?:{_TITLE_CODE}|{_TITLE_WORD}|{_DATE})"
-_TITLE_SEPARATOR = r"(?:,?[ ]|[ ]?--[ ]?|[ ][-–—][ ]|-[ ])"
+# A form or event name with a hyphenated code (`SSA-L1103-U3`, `COVID-19`)
+# is a code too: letters, then hyphen-joined letter-digit groups.
+_TITLE_CODE = r"(?:[A-Z]{1,3}\d{1,2}|[A-Za-z]{2,6}(?:-[A-Z0-9]{1,6}){1,3})(?![\w./$%-])"
+_TITLE_TOKEN = rf"(?:{_TITLE_CODE}|{_INITIALISM}|{_TITLE_WORD}|{_DATE}|{_YEAR})"
+_TITLE_SEPARATOR = r"(?:,?[ ]|[ ]?--[ ]?|[ ][-–—][ ]|—)"
 _TITLE = rf"{_TITLE_TOKEN}(?:{_TITLE_SEPARATOR}{_TITLE_TOKEN}){{0,24}}"
 # An SSA POMS designator: two capitals, a five-digit chapter and a three-digit
 # section, then an optional subsection path (`SI 00502.100B.1.`, `SM
 # 01601.475C.`) and `ff.`.
 _DESIGNATOR = r"[A-Z]{2}[ ]\d{5}\.\d{3}(?:[A-Z](?:\.\d{1,2})*)?\.?(?:[ ]ff\.)?"
-_DESIGNATOR_JOIN = r"(?:[ ]?,[ ]|[ ][-–][ ]|[ ]and[ ])"
+_DESIGNATOR_JOIN = r"(?:[ ]?,[ ]|[ ][-–][ ]|[ ]and[ ]|[ ]through[ ])"
 _DESIGNATORS = rf"{_DESIGNATOR}(?:{_DESIGNATOR_JOIN}{_DESIGNATOR})*"
+# Between a designator and its title: a comma, a spaced dash, a double dash,
+# an em dash, a spaced period, or one space.
+# The designator may also touch its title (`SI 00810.410Infrequent`).
+_DESIGNATOR_TITLE_SEPARATOR = (
+    r"(?:[ ]?,[ ]|[ ][-–—][ ]|[ ]?--[ ]?|[ ]?—[ ]?|[ ]\.[ ]|[ ]|(?=[A-Z][a-z]))"
+)
+# An item: one or more title-designator pairs, or designators then a title.
+# It may end with a comma or a period, never inside a title.
+_TITLE_FIRST_PAIR = rf"{_TITLE}[ ]?,[ ]{_DESIGNATORS}"
 _REFERENCE_ITEM = re.compile(
     rf"(?:[A-Z][a-z]+:[ ])?"
-    rf"(?:{_TITLE}[ ]?,[ ]{_DESIGNATORS}"
-    rf"|{_DESIGNATORS}[ ]?,[ ]{_TITLE}"
-    rf"|{_DESIGNATORS}(?:[ ][-–—][ ]{_TITLE})?)"
-    rf"[ ]?\.?"
+    rf"(?:{_TITLE_FIRST_PAIR}(?:[ ]{_TITLE_FIRST_PAIR})*"
+    rf"|{_DESIGNATORS}{_DESIGNATOR_TITLE_SEPARATOR}{_TITLE}"
+    rf"|{_DESIGNATORS})"
+    rf"(?:[ ]?[.,])?"
 )
 _REFERENCE_LEAD_IN = re.compile(
-    r"(?:The following is a (?:partial )?list of references that relate to "
+    r"(?:The following is a (?:partial )?list of (?:references|topics) that "
+    r"relate to "
     r"these instructions|References|Related references|See also):"
+)
+# The corpus heading of a manual's references block (`D. REFERENCES`).
+_REFERENCES_HEADING = re.compile(
+    r"(?:[A-Z]\.[ ])?(?:References|REFERENCES|Related [Rr]eferences)"
 )
 _BULLET = re.compile(r"[ ]*[•▪◦·][ ]*")
 
@@ -232,26 +259,45 @@ _BLANK_PAGE = re.compile(
     rf"(?:{_STATE_PLAN_HEADER} )?{_BLANK_NOTICE}(?: {_STATE_PLAN_FOOTER})?"
 )
 
-_CONTENTS_TITLE = (
-    rf"(?:(?:Chapter|Section|Part|Appendix)[ ][0-9A-Z]{{1,4}}|\d{{3,6}}(?:\.\d{{1,3}})?"
-    rf"(?:[ ]{_TITLE})?|{_TITLE})"
-)
-_CONTENTS_ENTRY = re.compile(
-    rf"({_CONTENTS_TITLE})[ ]?\.{{4,}}[ ]?(\d{{1,4}})(?:[ ]|$)"
-)
-_PAGE_NUMBER_END = re.compile(r"\d{1,4}")
-
 _MONTH = (
     r"(?:January|February|March|April|May|June|July|August|September|October|"
     r"November|December)"
 )
 _GEORGIA_HEADER = re.compile(
     r"Georgia Division of Family and Children Services SNAP Policy Manual "
-    rf"Policy Title: {_TITLE} Effective Date: {_MONTH} \d{{4}} "
+    rf"Policy Title: (?P<title>{_TITLE}) Effective Date: {_MONTH} \d{{4}} "
     r"Chapter: (?:Appendix [A-Z]|\d{4}) "
     r"Policy Number: (?:Appendix [A-Z]|\d{4}(?:\.\d{1,2})?) "
     r"Previous MT Number\(s\): (?:MT-\d{1,3}(?:, ?MT-\d{1,3})*|None|N/A) "
     r"Updated or Reviewed in MT: MT-\d{1,3}"
+)
+
+# A regulation's authority note: citation tokens only.
+_AUTHOR_LINE = re.compile(
+    r"Author: [A-Z][a-z'’-]+(?: [A-Z]\.)?(?: [A-Z][a-z'’-]+){1,2}"
+    r"(?:(?:, | and )[A-Z][a-z'’-]+(?: [A-Z]\.)?(?: [A-Z][a-z'’-]+){1,2}){0,3}"
+)
+_SUBDIVISION = r"(?:\([0-9A-Za-z]{1,4}\))"
+_SECTION_NUMBER = rf"\d{{1,5}}(?:\.\d{{1,4}})?{_SUBDIVISION}*"
+_ET_SEQ = r"(?:[ ]et[ ]seq\.?)?"
+_CITATION = (
+    rf"(?:\d{{1,2}}[ ]U\.S\.C\.[ ](?:§[ ])?{_SECTION_NUMBER}{_ET_SEQ}"
+    rf"|\d{{1,2}}[ ]C\.F\.R\.[ ](?:§[ ])?{_SECTION_NUMBER}"
+    rf"(?:[ ]?,[ ]?(?:{_SECTION_NUMBER}|{_SUBDIVISION}+))*{_ET_SEQ}"
+    rf"|Code[ ]of[ ]Ala\.[ ]\d{{4}}[ ]?,[ ]§[ ]\d{{1,3}}(?:-\d{{1,3}}){{1,3}}"
+    rf"{_SUBDIVISION}*"
+    rf"|(?:[A-Z][a-z]+[ ]){{1,4}}Act[ ]of[ ]\d{{4}}"
+    rf"|(?:[A-Z][a-z]+[ ]){{1,3}}Office,[ ](?:[A-Z][a-z]+[ ]|and[ ]){{1,6}}"
+    rf"Interpretation)"
+)
+_AUTHORITY_LINE = re.compile(
+    rf"Statutory Authority: {_CITATION}(?:[ ]?[;,][ ]?{_CITATION})*[ ]?\."
+)
+_AUTHORITY_WEBSITE_NOTICE = re.compile(
+    r"State regulations are updated quarterly; we currently have two versions "
+    r"available\. Below is a comparison between our most recent version and the "
+    r"prior quarterly release\. More comparison features will be added as we "
+    r"have more versions to compare\."
 )
 
 
@@ -270,13 +316,19 @@ def _lines(text: str) -> list[str]:
     return pieces
 
 
-def _blank_page(text: str) -> NonComputationalProof | None:
+def _words(text: str) -> set[str]:
+    return {word.casefold() for word in re.findall(r"[A-Za-z0-9]+", text)}
+
+
+def _blank_page(text: str, heading: str | None) -> NonComputationalProof | None:
     if _BLANK_PAGE.fullmatch(_normalized(text)):
         return NonComputationalProof("blank_page", 1)
     return None
 
 
-def _reference_list(text: str) -> NonComputationalProof | None:
+def _reference_list(text: str, heading: str | None) -> NonComputationalProof | None:
+    if heading is None or not _REFERENCES_HEADING.fullmatch(_normalized(heading)):
+        return None
     items = _lines(text)
     if items and _REFERENCE_LEAD_IN.fullmatch(items[0]):
         items = items[1:]
@@ -285,50 +337,20 @@ def _reference_list(text: str) -> NonComputationalProof | None:
     return NonComputationalProof("reference_list", len(items))
 
 
-def _contents_list(text: str) -> NonComputationalProof | None:
-    normalized = _normalized(text)
-    position = 0
-    entries = 0
-    while position < len(normalized):
-        match = _CONTENTS_ENTRY.match(normalized, position)
-        if match is None:
-            break
-        entries += 1
-        position = match.end()
-    rest = normalized[position:].strip()
-    if rest and not (entries and _PAGE_NUMBER_END.fullmatch(rest)):
+def _document_header(text: str, heading: str | None) -> NonComputationalProof | None:
+    match = _GEORGIA_HEADER.fullmatch(_normalized(text))
+    if match is None or heading is None:
         return None
-    if entries < 3:
+    # The policy title is the document's own title: every word of it is in the
+    # unit's corpus heading.
+    if not _words(match.group("title")) <= _words(heading):
         return None
-    return NonComputationalProof("contents_list", entries)
+    return NonComputationalProof("document_header", 1)
 
 
-def _document_header(text: str) -> NonComputationalProof | None:
-    if _GEORGIA_HEADER.fullmatch(_normalized(text)):
-        return NonComputationalProof("document_header", 1)
-    return None
-
-
-# A regulation's authority note. The citation line holds citation tokens
-# only (words, section and title numbers, `§`, `et seq`, separators) and
-# names at least one source of law.
-_AUTHOR_LINE = re.compile(
-    r"Author: [A-Z][a-z'’-]+(?: [A-Z]\.)?(?: [A-Z][a-z'’-]+){1,2}"
-    r"(?:(?:, | and )[A-Z][a-z'’-]+(?: [A-Z]\.)?(?: [A-Z][a-z'’-]+){1,2}){0,3}"
-)
-_AUTHORITY_LINE = re.compile(
-    r"Statutory Authority: (?=[^\n]*(?:U\.S\.C\.|C\.F\.R\.|Code of|Act\b|§|"
-    r"Interpretation))[A-Za-z0-9 .,;:§()'’&-]{1,400}"
-)
-_AUTHORITY_WEBSITE_NOTICE = re.compile(
-    r"State regulations are updated quarterly; we currently have two versions "
-    r"available\. Below is a comparison between our most recent version and the "
-    r"prior quarterly release\. More comparison features will be added as we "
-    r"have more versions to compare\."
-)
-
-
-def _authority_note(text: str) -> NonComputationalProof | None:
+def _authority_note(text: str, heading: str | None) -> NonComputationalProof | None:
+    if heading is None or _normalized(heading) != "Notes":
+        return None
     lines = [_normalized(line) for line in text.splitlines() if line.strip()]
     if lines and _AUTHOR_LINE.fullmatch(lines[0]):
         lines = lines[1:]
@@ -340,13 +362,7 @@ def _authority_note(text: str) -> NonComputationalProof | None:
     return NonComputationalProof("authority_note", 1)
 
 
-_FORMS = (
-    _blank_page,
-    _reference_list,
-    _contents_list,
-    _document_header,
-    _authority_note,
-)
+_FORMS = (_blank_page, _reference_list, _document_header, _authority_note)
 
 
 def _is_us_citation_path(corpus_citation_path: str) -> bool:
@@ -355,11 +371,15 @@ def _is_us_citation_path(corpus_citation_path: str) -> bool:
 
 
 def prove_non_computational(
-    source_text: str, *, corpus_citation_path: str
+    source_text: str,
+    *,
+    corpus_citation_path: str,
+    unit_heading: str | None = None,
 ) -> NonComputationalProof | None:
     """The structural proof that a US unit states nothing to compute, or None.
 
-    The whole text must parse as one form; there is no partial proof.
+    ``unit_heading`` is the unit's heading in the bound corpus release. The
+    whole text must parse as one form; there is no partial proof.
     """
 
     if not _is_us_citation_path(corpus_citation_path):
@@ -367,11 +387,32 @@ def prove_non_computational(
     text = source_text.strip()
     if not text or len(text) > 20_000:
         return None
+    heading = unit_heading.strip() if isinstance(unit_heading, str) else None
     for form in _FORMS:
-        proof = form(text)
+        proof = form(text, heading or None)
         if proof is not None:
             return proof
     return None
+
+
+def corpus_unit_heading(corpus_citation_path: str, release: object) -> str | None:
+    """The heading of one unit in a bound corpus release, or ``None``."""
+
+    from axiom_encode.corpus_resolver import (
+        LocalCorpusRelease,
+        resolve_local_corpus_source,
+    )
+
+    if not corpus_citation_path or not isinstance(release, LocalCorpusRelease):
+        return None
+    try:
+        record = resolve_local_corpus_source(
+            corpus_citation_path, release
+        ).selected_record
+    except Exception:  # noqa: BLE001 - no heading means no proof, never a pass
+        return None
+    heading = getattr(record, "heading", None)
+    return heading if isinstance(heading, str) and heading.strip() else None
 
 
 # -- gate ----------------------------------------------------------------------
@@ -382,6 +423,7 @@ def non_computational_unit_issues(
     source_text: str,
     *,
     corpus_citation_path: str,
+    unit_heading: str | None = None,
 ) -> tuple[tuple[ValidationIssue, ...], NonComputationalProof | None]:
     """The gate's reading of an empty claim: a refusal or a proof.
 
@@ -391,7 +433,9 @@ def non_computational_unit_issues(
     if not is_empty_module_claim(payload):
         return (), None
     proof = prove_non_computational(
-        source_text, corpus_citation_path=corpus_citation_path
+        source_text,
+        corpus_citation_path=corpus_citation_path,
+        unit_heading=unit_heading,
     )
     if proof is not None:
         return (), proof
@@ -400,8 +444,8 @@ def non_computational_unit_issues(
         "no `module.deferred_outputs`, so it claims that "
         f"{corpus_citation_path or 'the source unit'} states nothing to "
         "compute. The unit text is not a recognized non-computational form "
-        "(blank page, reference list, table of contents, document header, "
-        "authority note), "
+        "(a blank page, or, under the matching corpus heading, a references "
+        "block, a document header or an authority note), "
         "so the claim is not accepted. Encode every rule the unit states, or "
         "defer each operative branch with a precise reason; do not invent a "
         "rule the source does not state.",
@@ -413,7 +457,11 @@ def non_computational_unit_issues(
 
 
 def non_computational_record(
-    content: str, source_text: str, *, corpus_citation_path: str
+    content: str,
+    source_text: str,
+    *,
+    corpus_citation_path: str,
+    unit_heading: str | None = None,
 ) -> dict[str, object] | None:
     """The outcome record of a gate-clean candidate, or None for a pass.
 
@@ -424,7 +472,9 @@ def non_computational_record(
     if not is_empty_module_claim_text(content):
         return None
     proof = prove_non_computational(
-        source_text, corpus_citation_path=corpus_citation_path
+        source_text,
+        corpus_citation_path=corpus_citation_path,
+        unit_heading=unit_heading,
     )
     if proof is None:
         # Fail closed: an empty claim is never a pass.
@@ -440,15 +490,66 @@ def unit_outcome(*, gate_clean: bool, content: str) -> str:
     return NON_COMPUTATIONAL if is_empty_module_claim_text(content) else "pass"
 
 
+#: A gate-clean module with no rule that only defers outputs. Not a rule pass:
+#: EncodeBench and the queue facts count it apart (``deferred_module`` in the
+#: queue). It may still land through the deferral lane.
+DEFERRED_ONLY = "deferred_only"
+
+
+def is_deferred_only_module(payload: object) -> bool:
+    """A module with no rules and at least one ``module.deferred_outputs`` entry."""
+
+    if not isinstance(payload, Mapping) or payload.get("rules") not in (None, []):
+        return False
+    module = payload.get("module")
+    return isinstance(module, Mapping) and bool(module.get("deferred_outputs"))
+
+
+def rescored_outcome(
+    content: str,
+    source_text: str,
+    *,
+    recorded_pass: bool,
+    corpus_citation_path: str,
+    unit_heading: str | None = None,
+) -> tuple[str, str | None]:
+    """The outcome bucket of a stored result under this module's rule.
+
+    For results recorded before the outcome existed: a recorded refusal stays
+    ``fail``; a recorded pass becomes ``non_computational`` (an empty module
+    with a proof, its kind returned), ``fail`` (an empty module without one:
+    the gate now refuses it), ``deferred_only`` (no rule, deferrals only) or
+    stays ``pass`` (at least one rule).
+    """
+
+    if not recorded_pass:
+        return "fail", None
+    try:
+        payload = yaml.safe_load(content)
+    except (yaml.YAMLError, ValueError, TypeError, RecursionError):
+        return "pass", None
+    if is_deferred_only_module(payload):
+        return DEFERRED_ONLY, None
+    if not is_empty_module_claim(payload):
+        return "pass", None
+    proof = prove_non_computational(
+        source_text,
+        corpus_citation_path=corpus_citation_path,
+        unit_heading=unit_heading,
+    )
+    return (NON_COMPUTATIONAL, proof.kind) if proof else ("fail", None)
+
+
 # -- admission -----------------------------------------------------------------
 
 
 def non_computational_admission_refusal(rulespec: str | bytes) -> str | None:
     """The refusal of a module that encodes nothing, or None.
 
-    Every landing entry point calls this on the exact module bytes: a
-    non-computational unit can never be applied, promoted or reviewed for
-    landing, whatever its run record says.
+    Every landing entry point calls this on the exact module bytes, in every
+    validation mode (an apply without the complete-source gate included): a
+    module that encodes nothing can never be applied, promoted or reviewed
+    for landing, whatever its run record says.
     """
 
     if not is_empty_module_claim_text(rulespec):

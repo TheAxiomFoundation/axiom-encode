@@ -221,6 +221,7 @@ from .importer_interface import (
 from .non_computational import (
     NON_COMPUTATIONAL,
     NON_COMPUTATIONAL_ERROR,
+    corpus_unit_heading,
     non_computational_record,
 )
 from .observability import emit_eval_result, extract_reasoning_output_tokens
@@ -10244,6 +10245,7 @@ def evaluate_artifact(
             rulespec_file=rulespec_file,
             source_text=source_text,
             source_citation_path=source_citation_path,
+            local_corpus_release=local_corpus_release,
         )
     return metrics
 
@@ -10254,6 +10256,7 @@ def _record_non_computational_outcome(
     rulespec_file: Path,
     source_text: str,
     source_citation_path: str | None,
+    local_corpus_release: object = None,
 ) -> None:
     """Mark a gate-clean empty claim as `non_computational` (never a pass).
 
@@ -10270,7 +10273,10 @@ def _record_non_computational_outcome(
         return
     citation_path = source_citation_path or _module_corpus_citation_path(content) or ""
     metrics.non_computational = non_computational_record(
-        content, source_text, corpus_citation_path=citation_path
+        content,
+        source_text,
+        corpus_citation_path=citation_path,
+        unit_heading=corpus_unit_heading(citation_path, local_corpus_release),
     )
 
 

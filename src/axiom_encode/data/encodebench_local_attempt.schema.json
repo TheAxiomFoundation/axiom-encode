@@ -285,7 +285,7 @@
               },
               "error": {
                 "type": "string",
-                "pattern": "^non_computational:(blank_page|reference_list|contents_list|document_header|authority_note)$"
+                "pattern": "^non_computational:(blank_page|reference_list|document_header|authority_note)$"
               }
             }
           }

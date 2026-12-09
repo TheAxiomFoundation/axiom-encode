@@ -162,7 +162,7 @@
       "fix": "Encode every rule the unit states, or list each operative branch that cannot be encoded in `module.deferred_outputs` with a reason that names the exact missing dependency. Do not invent a rule the source does not state.",
       "gate": "ci",
       "id": "complete-source-unit:non-computational/unproven",
-      "requires": "A module with no rules and no `module.deferred_outputs` claims that the unit states nothing to compute. The claim is accepted only when the whole unit text is a recognized non-computational form: a blank page, a reference list, a table of contents, a document header or a regulation's authority note.",
+      "requires": "A module with no rules and no `module.deferred_outputs` claims that the unit states nothing to compute. The claim is accepted only when the whole unit text is a recognized non-computational form: a blank page, or, under the matching corpus heading, a references block, a document header or a regulation's authority note.",
       "severity": "important",
       "site": "axiom_encode/harness/non_computational.py:non_computational_unit_issues",
       "title": "Empty module for a unit that is not a recognized non-computational form",

@@ -84,11 +84,6 @@ REFERENCES = (
     "• GN 00301.285 , Statements and Other Documentation\n\n"
     "• A5 Diary, SI 02305.013"
 )
-CONTENTS = (
-    "Chapter 11 ........................ 2 Requirements Other Than Need"
-    "............ 2 11000 General .............. 2 11100 Age ............ 2 "
-    "11200 Residence .............. 3 11204 Where to Apply ........ 3 1"
-)
 GEORGIA_HEADER = (
     "Georgia Division of Family and Children Services SNAP Policy Manual "
     "Policy Title: Financial Standards Overview Effective Date: October 2024 "
@@ -107,7 +102,7 @@ AUTHORITY = (
 )
 
 
-def _analysis(content: str, source: str, citation: str):
+def _analysis(content: str, source: str, citation: str, heading: str | None = None):
     return analyze_complete_source_unit(
         content,
         source,
@@ -121,6 +116,7 @@ def _analysis(content: str, source: str, citation: str):
         ),
         extract_named_scalars=extract_named_scalar_occurrences,
         numeric_value_is_grounded=numeric_value_is_grounded,
+        unit_heading=heading,
     )
 
 
@@ -130,44 +126,189 @@ def _checks(analysis) -> set[str]:
     }
 
 
+REFS_HEADING = "D. References"
+GEORGIA_HEADING = "Appendix A Financial Standards Overview | SNAP"
+NOTES = "Notes"
+AL_REGULATION = "us-al/regulation/660-4/1/01/block-2"
+
+
+def _prove(source, citation=MANUAL, heading=None):
+    return prove_non_computational(
+        source, corpus_citation_path=citation, unit_heading=heading
+    )
+
+
 # -- the structural proof ------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    ("source", "citation", "kind", "items"),
+    ("source", "citation", "heading", "kind", "items"),
     [
-        (BLANK, POLICY, "blank_page", 1),
+        (BLANK, POLICY, None, "blank_page", 1),
+        (BLANK, POLICY, "Page 21", "blank_page", 1),
         (
             f"{HEADER} This page intentionally left blank.\n\n{FOOTER}",
             POLICY,
+            None,
             "blank_page",
             1,
         ),
-        ("This page is intentionally blank.", MANUAL, "blank_page", 1),
-        (REFERENCES, MANUAL, "reference_list", 7),
+        ("This page is intentionally blank.", MANUAL, None, "blank_page", 1),
+        (REFERENCES, MANUAL, REFS_HEADING, "reference_list", 7),
+        (REFERENCES, MANUAL, "G. REFERENCES", "reference_list", 7),
         (
             "The following is a partial list of references that relate to these "
             "instructions:\n\n• Absence from the U.S., SI 00501.410\n\n"
             "• Development through OIO, GN 00904.000 and GN 00905.000",
             MANUAL,
+            "I. References",
             "reference_list",
             2,
         ),
-        (CONTENTS, "us-al/policy/dhr/manual/appendix-n/page-86", "contents_list", 6),
-        (GEORGIA_HEADER, STATE_MANUAL, "document_header", 1),
-        (AUTHORITY, "us-al/regulation/660-4/1/01/block-2", "authority_note", 1),
+        (
+            # Shapes the first grammar missed: no dash, a double dash, an em
+            # dash, a touching title, `through`, a code and a quoted word.
+            "• DI 11005.016 Forms Used in Disability Claims\n\n"
+            "• SI 01140.206--Electronic Financial Institution Verification\n\n"
+            "• SI 01110.600 —First-of-the-Month (FOM) Rule\n\n"
+            "• SI 00810.410Infrequent or Irregular Income Exclusion\n\n"
+            "• SI 00502.400 through SI 00502.500 Notices\n\n"
+            "• SI 00830.320 , Form SSA-L1103-U3, Request for Information\n\n"
+            "• SI 01130.611 Payments Under ZRBG (“Ghetto Pension” Law)\n\n"
+            "• SI 00830.622 Effect of COVID-19 Assistance\n\n"
+            "• Presence in the United States, SI 00501.410 .",
+            MANUAL,
+            REFS_HEADING,
+            "reference_list",
+            9,
+        ),
+        (GEORGIA_HEADER, STATE_MANUAL, GEORGIA_HEADING, "document_header", 1),
+        (AUTHORITY, AL_REGULATION, NOTES, "authority_note", 1),
         (
             AUTHORITY.split("\n\n", 1)[1],
             "us-al/regulation/660-4/7/15/block-2",
+            NOTES,
+            "authority_note",
+            1,
+        ),
+        (
+            "Statutory Authority: Southeast Region Office, Food and Nutrition "
+            "Service Interpretation; Code of Ala. 1975 , § 38-2-6 .",
+            AL_REGULATION,
+            NOTES,
+            "authority_note",
+            1,
+        ),
+        (
+            "Statutory Authority: 7 C.F.R. 273.21(K),(K)(i),(K)(ii) ; Code of "
+            "Ala. 1975 , § 38-2-6 .",
+            AL_REGULATION,
+            NOTES,
             "authority_note",
             1,
         ),
     ],
 )
-def test_each_form_is_a_positive_whole_unit_proof(source, citation, kind, items):
-    proof = prove_non_computational(source, corpus_citation_path=citation)
+def test_each_form_is_a_positive_whole_unit_proof(
+    source, citation, heading, kind, items
+):
+    proof = _prove(source, citation, heading)
     assert proof is not None and (proof.kind, proof.items) == (kind, items)
     assert proof.kind in NON_COMPUTATIONAL_KINDS
+
+
+@pytest.mark.parametrize(
+    ("source", "heading"),
+    [
+        # Without the corpus heading only a blank page is ever proven.
+        (REFERENCES, None),
+        (GEORGIA_HEADER, None),
+        (AUTHORITY, None),
+        # The heading must name the role the text has.
+        (REFERENCES, "D. Policy"),
+        (REFERENCES, "Page 4"),
+        (AUTHORITY, "D. References"),
+        (GEORGIA_HEADER, "Appendix B Administrative Disqualification Hearings"),
+    ],
+)
+def test_the_corpus_heading_is_part_of_every_titled_proof(source, heading):
+    citation = AL_REGULATION if source is AUTHORITY else MANUAL
+    assert _prove(source, citation, heading) is None
+
+
+# The independent review's inputs, and more in every form. Each states a rule
+# with no number, so only the structural proof stands between it and a pass.
+_REVIEW_INPUTS = [
+    ("• SI 00502.100 - Households that reside in the State are eligible", None),
+    (
+        "• SI 00502.100 - Benefits are denied to any applicant who refuses to "
+        "cooperate",
+        None,
+    ),
+    ("• SI 00502.100 - Notices. Benefits are denied to any applicant.", REFS_HEADING),
+    (
+        "• SI 00502.100 - Households that reside in the State are eligible. The "
+        "household must reapply.",
+        REFS_HEADING,
+    ),
+    (
+        "Chapter 11 ............ 2 Households residing in the State are eligible "
+        "............ 2 11000 Students are ineligible unless employed .......... 2 "
+        "11100 Age ......... 3",
+        None,
+    ),
+    (
+        "Chapter 11 ............ 2 11000 Students are ineligible unless employed "
+        ".......... 2 11100 Age ......... 3 11200 Residence ...... 3",
+        REFS_HEADING,
+    ),
+    (
+        GEORGIA_HEADER.replace(
+            "Financial Standards Overview", "Students are ineligible unless they work"
+        ),
+        GEORGIA_HEADING,
+    ),
+    (
+        GEORGIA_HEADER.replace(
+            "Financial Standards Overview", "Students Are Ineligible Unless Employed"
+        ),
+        GEORGIA_HEADING,
+    ),
+    (
+        "Statutory Authority: Code of Ala. 1975, § 38-2-6; households that include "
+        "a striker shall be denied benefits.",
+        NOTES,
+    ),
+    ("Statutory Authority: 7 C.F.R. 273.1 ; the household is eligible .", NOTES),
+    ("Statutory Authority: Food Stamp Act of 1977. Students are ineligible.", NOTES),
+    ("Author: Jane Q. Example\n\nThe household is eligible.", NOTES),
+    # A reference item with trailing text after its designator.
+    ("• Notices, SI 00502.400 unless the household refuses", REFS_HEADING),
+    (
+        "• Notices, SI 00502.400\n\nA child who lives with a parent is eligible.",
+        REFS_HEADING,
+    ),
+    (
+        f"{HEADER}\n\nThis page left intentionally blank. The household is "
+        f"eligible.\n\n{FOOTER}",
+        None,
+    ),
+    (f"{HEADER}\n\nStudents are ineligible unless employed.\n\n{FOOTER}", None),
+]
+
+
+@pytest.mark.parametrize(("source", "heading"), _REVIEW_INPUTS)
+def test_a_rule_without_a_number_has_no_proof(source, heading):
+    citation = AL_REGULATION if "Statutory" in source or "Author" in source else MANUAL
+    assert _prove(source, citation, heading) is None
+
+
+@pytest.mark.parametrize(("source", "heading"), _REVIEW_INPUTS)
+def test_the_gate_refuses_an_empty_module_for_those_inputs(source, heading):
+    citation = AL_REGULATION if "Statutory" in source or "Author" in source else MANUAL
+    analysis = _analysis(EMPTY, source, citation, heading)
+    assert analysis.non_computational is None
+    assert CHECK_NON_COMPUTATIONAL_UNPROVEN.id in _checks(analysis)
 
 
 @pytest.mark.parametrize(
@@ -190,12 +331,8 @@ def test_each_form_is_a_positive_whole_unit_proof(source, citation, kind, items)
         # A reference list with one operative sentence among its items.
         "• General Development, SI 00502.110\n\n"
         "• A child who lives with a parent is eligible.",
-        # A contents entry with an amount, and a contents list then a sentence.
-        "11000 General ........ 2 11100 Payment of $500 to each applicant ....... 3"
-        " 11200 Age ...... 4",
-        CONTENTS + " The benefit is $25.",
-        # Two entries are not a table of contents.
-        "11000 General ........ 2 11100 Age ......... 3",
+        # A table of contents has no form at all.
+        "11000 General ........ 2 11100 Age ......... 3 11200 Residence .... 4",
         # An authority note followed by an operative sentence, and a label
         # that names no source of law.
         AUTHORITY + "\n\nThe standard deduction is $198 per month.",
@@ -205,13 +342,15 @@ def test_each_form_is_a_positive_whole_unit_proof(source, citation, kind, items)
         "",
     ],
 )
-def test_text_outside_the_grammar_has_no_proof(source):
-    assert prove_non_computational(source, corpus_citation_path=MANUAL) is None
+@pytest.mark.parametrize("heading", [None, REFS_HEADING, NOTES, GEORGIA_HEADING])
+def test_text_outside_the_grammar_has_no_proof(source, heading):
+    assert _prove(source, MANUAL, heading) is None
+    assert _prove(source, AL_REGULATION, heading) is None
 
 
 def test_non_us_sources_have_no_proof():
-    assert prove_non_computational(REFERENCES, corpus_citation_path=FOREIGN) is None
-    assert prove_non_computational(BLANK, corpus_citation_path=FOREIGN) is None
+    assert _prove(REFERENCES, FOREIGN, REFS_HEADING) is None
+    assert _prove(BLANK, FOREIGN) is None
 
 
 def test_empty_claim_is_no_rules_and_no_deferred_outputs():
@@ -230,31 +369,33 @@ def test_empty_claim_is_no_rules_and_no_deferred_outputs():
 
 
 @pytest.mark.parametrize(
-    ("source", "citation", "kind"),
+    ("source", "citation", "heading", "kind"),
     [
-        (BLANK, POLICY, "blank_page"),
-        (REFERENCES, MANUAL, "reference_list"),
-        (GEORGIA_HEADER, STATE_MANUAL, "document_header"),
+        (BLANK, POLICY, None, "blank_page"),
+        (REFERENCES, MANUAL, REFS_HEADING, "reference_list"),
+        (GEORGIA_HEADER, STATE_MANUAL, GEORGIA_HEADING, "document_header"),
+        (AUTHORITY, AL_REGULATION, NOTES, "authority_note"),
     ],
 )
 @pytest.mark.parametrize("content", [EMPTY, EMPTY_NO_STATUS])
 def test_gate_accepts_a_proven_empty_claim_as_non_computational(
-    content, source, citation, kind
+    content, source, citation, heading, kind
 ):
-    analysis = _analysis(content, source, citation)
+    analysis = _analysis(content, source, citation, heading)
     assert analysis.issues == ()
     assert analysis.non_computational is not None
     assert analysis.non_computational.kind == kind
 
 
 @pytest.mark.parametrize(
-    ("name", "source", "citation", "expected"),
+    ("name", "source", "citation", "heading", "expected"),
     [
         (
             "one dollar amount and a condition",
             f"{HEADER}\n\nA household with three members receives $500 each month "
             f"if its income is below the limit.\n\n{FOOTER}",
             POLICY,
+            None,
             {
                 CHECK_NON_COMPUTATIONAL_UNPROVEN.id,
                 "complete-source-unit:numeric-recall/value-unnamed",
@@ -265,6 +406,7 @@ def test_gate_accepts_a_proven_empty_claim_as_non_computational(
             GEORGIA_HEADER
             + "\n\nThe agency pays each applicant age 60 or older a payment of $25.",
             STATE_MANUAL,
+            GEORGIA_HEADING,
             {
                 CHECK_NON_COMPUTATIONAL_UNPROVEN.id,
                 "complete-source-unit:numeric-recall/value-unnamed",
@@ -275,6 +417,7 @@ def test_gate_accepts_a_proven_empty_claim_as_non_computational(
             "Definitions\n\nLow income means household income below 130 percent "
             "of the poverty line.",
             MANUAL,
+            REFS_HEADING,
             {
                 CHECK_NON_COMPUTATIONAL_UNPROVEN.id,
                 "complete-source-unit:numeric-recall/value-unnamed",
@@ -285,6 +428,7 @@ def test_gate_accepts_a_proven_empty_claim_as_non_computational(
             "Eligibility\n\nA child who lives with a parent is eligible for the "
             "program.",
             MANUAL,
+            None,
             {CHECK_NON_COMPUTATIONAL_UNPROVEN.id},
         ),
         (
@@ -292,6 +436,7 @@ def test_gate_accepts_a_proven_empty_claim_as_non_computational(
             "• Pay $500 if the household has 3 members, SI 00502.100\n\n"
             "• General Development, SI 00502.110",
             MANUAL,
+            REFS_HEADING,
             {
                 CHECK_NON_COMPUTATIONAL_UNPROVEN.id,
                 "complete-source-unit:numeric-recall/value-unnamed",
@@ -300,9 +445,9 @@ def test_gate_accepts_a_proven_empty_claim_as_non_computational(
     ],
 )
 def test_gate_refuses_an_empty_claim_for_a_unit_that_states_a_rule(
-    name, source, citation, expected
+    name, source, citation, heading, expected
 ):
-    analysis = _analysis(EMPTY, source, citation)
+    analysis = _analysis(EMPTY, source, citation, heading)
     assert analysis.non_computational is None, name
     assert expected <= _checks(analysis), (name, _checks(analysis))
 
@@ -314,7 +459,7 @@ def test_a_proof_never_releases_a_value_the_other_checks_demand():
         "• Income below one hundred thirty percent of poverty, SI 00502.100\n\n"
         "• Notices, SI 00502.400"
     )
-    analysis = _analysis(EMPTY, source, MANUAL)
+    analysis = _analysis(EMPTY, source, MANUAL, REFS_HEADING)
     assert analysis.issues, "the stated percent must still be demanded"
 
 
@@ -332,6 +477,13 @@ def test_unproven_check_is_declared_blocking_and_staged():
     assert stage_for_check(check.id, gate=check.gate) == "structure"
     admission = registry[CHECK_NON_COMPUTATIONAL_ADMISSION.id]
     assert stage_for_check(admission.id, gate=admission.gate) == "out_of_encoder"
+
+
+def test_the_pipeline_reads_the_unit_heading_from_the_bound_release():
+    from axiom_encode.harness.non_computational import corpus_unit_heading
+
+    assert corpus_unit_heading(MANUAL, None) is None
+    assert corpus_unit_heading("", object()) is None
 
 
 # -- eval result and encode outcome --------------------------------------------
@@ -359,13 +511,13 @@ def test_eval_marks_a_clean_empty_claim_non_computational(tmp_path: Path):
     ev._record_non_computational_outcome(
         metrics,
         rulespec_file=rulespec,
-        source_text=REFERENCES,
-        source_citation_path=MANUAL,
+        source_text=BLANK,
+        source_citation_path=POLICY,
     )
     assert metrics.non_computational == {
         "outcome": NON_COMPUTATIONAL,
-        "kind": "reference_list",
-        "items": 7,
+        "kind": "blank_page",
+        "items": 1,
     }
     assert ev._eval_artifact_validation_error(metrics) == NON_COMPUTATIONAL_ERROR
     refused = _metrics(ci_pass=False, ci_issues=["x"])
@@ -634,3 +786,91 @@ def test_synced_run_is_not_a_run_with_issues():
     assert _run_has_issues(run) is False
     run.outcome = {"status": "standalone_failed", "final_success": False}
     assert _run_has_issues(run) is True
+
+
+def test_board_fold_counts_non_computational_apart_from_every_rate(tmp_path: Path):
+    from tests.test_eval_board import (
+        CASE_IDENTITIES,
+        _payload,
+        _result,
+        _write_payload,
+    )
+    from tests.test_eval_board import (
+        _metrics as board_metrics,
+    )
+
+    metrics = {
+        **board_metrics(),
+        "non_computational": {"outcome": NON_COMPUTATIONAL, "kind": "blank_page"},
+    }
+    results = [
+        _result("terra", CASE_IDENTITIES[0]),
+        _result(
+            "terra",
+            CASE_IDENTITIES[1],
+            success=False,
+            error=NON_COMPUTATIONAL_ERROR,
+            failure_kind=NON_COMPUTATIONAL,
+            metrics=metrics,
+        ),
+        _result("terra", CASE_IDENTITIES[2]),
+    ]
+    path = _write_payload(
+        tmp_path, "r.json", _payload([("terra", "codex", "gpt-5.6-terra")], results)
+    )
+    (stats,) = eval_board.fold_eval_board([path]).runners
+    assert stats.non_computational_count == 1
+    assert (stats.gate_pass_count, stats.cases_run) == (2, 2)
+    assert stats.gate_pass_rate == 1.0
+
+
+def test_a_success_row_with_a_non_computational_record_is_not_a_pass():
+    row = _row(success=True, error=None, failure_kind=None)
+    assert eval_board.result_gate_pass(row) is False
+
+
+def test_deferral_only_rows_are_not_rule_passes():
+    rows = [
+        {"unit": "a", "gate_pass": True, "stage_infra": "pass"},
+        {
+            "unit": "b",
+            "gate_pass": True,
+            "deferred_module": True,
+            "stage_infra": "pass",
+        },
+    ]
+    (cell,) = report.slice_rates(rows, (), "gate_pass", min_n=1)
+    assert (cell.successes, cell.n) == (1, 1)
+    ops = report.ops_summary_row(rows, suite="s", arm="a", min_n=1)
+    assert (ops["gate_passes"], ops["deferred_only"]) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    ("content", "source", "heading", "recorded", "expected"),
+    [
+        ("format: rulespec/v1\nrules:\n- name: x\n", "", None, True, ("pass", None)),
+        (DEFERRAL, "", None, True, ("deferred_only", None)),
+        (EMPTY, BLANK, None, True, (NON_COMPUTATIONAL, "blank_page")),
+        (
+            EMPTY,
+            "A child who lives with a parent is eligible.",
+            None,
+            True,
+            ("fail", None),
+        ),
+        (EMPTY, BLANK, None, False, ("fail", None)),
+    ],
+)
+def test_rescore_of_stored_results(content, source, heading, recorded, expected):
+    from axiom_encode.harness.non_computational import rescored_outcome
+
+    assert (
+        rescored_outcome(
+            content,
+            source,
+            recorded_pass=recorded,
+            corpus_citation_path=POLICY,
+            unit_heading=heading,
+        )
+        == expected
+    )

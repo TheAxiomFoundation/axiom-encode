@@ -8410,6 +8410,7 @@ def analyze_complete_source_unit(
     local_relation_context: object | None = None,
     referral_context: Any = None,
     start_date_evidence: StartDateEvidence | None = None,
+    unit_heading: str | None = None,
 ) -> CompleteSourceUnitAnalysis:
     """Analyze one artifact against its authoritative, resolver-owned body.
 
@@ -8417,6 +8418,10 @@ def analyze_complete_source_unit(
     A caller that resolves the unit from the corpus passes it, also when the
     corpus dates are missing; ``None`` means the caller holds no corpus
     metadata channel at all, and the check does not run.
+
+    ``unit_heading`` is the unit's heading in the bound corpus release; the
+    structural proof of an empty module's claim reads it
+    (`harness/non_computational.py`). ``None`` proves only a blank page.
     """
 
     with (
@@ -8477,6 +8482,7 @@ def analyze_complete_source_unit(
                 payload,
                 source_text,
                 corpus_citation_path=corpus_citation_path,
+                unit_heading=unit_heading,
             )
             if empty_claim_issues or non_computational is not None:
                 analysis = replace(
