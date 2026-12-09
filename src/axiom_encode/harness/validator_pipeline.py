@@ -29732,9 +29732,10 @@ def find_zero_branch_test_coverage_issues(
             continue
         issues.append(
             "Zero branch test coverage missing: "
-            f"`{name}` has a formula branch that returns 0, but no companion test "
-            "asserts that output is zero. Add a case that exercises the zero branch "
-            "rather than only above-threshold positive cases."
+            f"`{name}` can be zero, but no companion test asserts that output "
+            "is zero. Add a case for a situation in which the source text gives "
+            f"no amount for `{name}`; take its inputs from that situation and "
+            "assert 0."
         )
     return issues
 

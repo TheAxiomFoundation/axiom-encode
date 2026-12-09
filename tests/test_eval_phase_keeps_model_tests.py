@@ -111,7 +111,9 @@ rules:
     us-co:regulations/example#benefit_amount: 100
 """,
         "uncovered": "benefit_amount",
-        "hint": "Add a case that exercises the zero branch",
+        "hint": "Add a case for a situation in which the source text gives no "
+        "amount for `benefit_amount`; take its inputs from that situation and "
+        "assert 0.",
     },
 }
 
@@ -157,6 +159,38 @@ def test_refusal_names_the_uncovered_output_and_the_case_to_add(tmp_path, kind):
     # The retry prompt carries the message, so the model sees the hint.
     feedback = evals._format_validation_retry_feedback([issue])
     assert KINDS[kind]["hint"] in feedback
+
+
+_KIND_PREFIX = {
+    "derived_output": "Derived rule missing companion output coverage:",
+    "judgment_positive": "Judgment rule missing positive companion output coverage:",
+    "zero_branch": "Zero branch test coverage missing:",
+}
+
+
+@pytest.mark.parametrize("kind", sorted(KINDS))
+def test_the_validator_refuses_the_uncovered_obligation(tmp_path, kind):
+    """The obligation is the validator's: its static companion checks refuse."""
+    repo, rulespec_file, test_file = _module(tmp_path, kind)
+    pipeline = ValidatorPipeline(
+        policy_repo_path=repo,
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        enable_oracles=False,
+        local_corpus_release=_write_test_corpus_provision(tmp_path / "release"),
+    )
+
+    issues = pipeline._companion_test_payload_issues(
+        rulespec_file.read_text(),
+        yaml.safe_load(test_file.read_text()),
+        rules_file=rulespec_file,
+        strict_layout_checks=True,
+    )
+
+    [issue] = [str(i) for i in issues if str(i).startswith(_KIND_PREFIX[kind])]
+    assert f"`{KINDS[kind]['uncovered']}`" in issue
+    assert KINDS[kind]["hint"] in issue
+    # The retry classifier still places the finding with the companion tests.
+    assert evals.classify_validation_issue(issue) == "companion_coverage"
 
 
 @pytest.mark.parametrize("with_other_companion_issue", [False, True])
