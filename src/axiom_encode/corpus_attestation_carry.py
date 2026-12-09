@@ -53,9 +53,9 @@ RuleSpec repository. In a lock-file corpus checkout, loading a release places
 verified provisions files the checkout's locks pin, as ``corpus-fetch`` does;
 a plain materialized corpus is only read. A guard that adopts the rule must
 verify A with the organization's trust root only (the retired release key for
-A only, never for B), fetch A by the manifest's name and content sha256, read
-any list of admissible releases from the protected base, and apply the carry
-only in a pull request that changes nothing but the corpus pin.
+A only, never for B), fetch A by the manifest's name and content sha256, and
+read any list of admissible releases from the protected base. The carry is
+limited to toolchain changes and an optional verified waiver ledger transition.
 """
 
 from __future__ import annotations
@@ -79,6 +79,7 @@ from typing import Any
 import yaml
 from yaml.nodes import MappingNode
 
+from axiom_encode import validation_waivers
 from axiom_encode.corpus_release import (
     RELEASE_OBJECT_PUBLIC_KEY_ENV,
     CorpusReleaseObjectError,
@@ -1572,7 +1573,8 @@ def run_corpus_attestation_carry(argv: Sequence[str]) -> int:
 GUARD_SWITCH_PATH = ".axiom/workflow-toolchain.toml"
 GUARD_SWITCH_KEY = "corpus_attestation_carry"
 GUARD_SWITCH_ON = "verified-carry"
-_GUARD_PIN_PATHS = frozenset({".axiom/toolchain.toml", GUARD_SWITCH_PATH})
+_GUARD_TOOLCHAIN_PATH = ".axiom/toolchain.toml"
+_GUARD_PIN_PATHS = frozenset({_GUARD_TOOLCHAIN_PATH, GUARD_SWITCH_PATH})
 
 
 @dataclass
@@ -1787,6 +1789,7 @@ def open_guard_carry(
     repo_path: Path,
     *,
     base_ref: str,
+    head_ref: str | None = None,
     local_corpus_release: Any,
     changed: Sequence[str],
     git_show: Callable[[Path, str, str], bytes | None],
@@ -1799,11 +1802,12 @@ def open_guard_carry(
     reason in the report.
 
     The switch and the attested release A come from the protected base
-    commit, never from the change. A is admissible only when it is the pin of
-    the protected base, the change touches nothing but the two toolchain
-    files, A's release object verifies with the guard's own corpus trust root
-    (the keyring that verified B), and A was signed before B. Every failure
-    after the switch is on keeps today's refusal and is reported.
+    commit. A is admissible only when it is the protected base's pin, its
+    release object verifies with the keyring that verified B, and it was
+    signed before B. The change may touch the two toolchain files and, when
+    the toolchain pin changes, a waiver ledger approved from the commit blobs.
+    Ledger changes require a head ref. Every failure after the switch is on
+    keeps today's refusal and is reported.
     """
 
     if not guard_carry_switch_on(git_show(repo_path, base_ref, GUARD_SWITCH_PATH)):
@@ -1815,8 +1819,14 @@ def open_guard_carry(
         "refused": {},
     }
 
+    changed_set = {Path(path).as_posix() for path in changed}
+    waiver_path = validation_waivers.DEFAULT_WAIVER_PATH
+    ledger_changed = waiver_path in changed_set
+
     def inactive(reason: str) -> tuple[None, dict[str, Any]]:
         report["reason"] = reason
+        if ledger_changed:
+            report.setdefault("ledger_transition", reason)
         return None, report
 
     from axiom_encode.toolchain import (
@@ -1824,12 +1834,27 @@ def open_guard_carry(
         parse_rulespec_toolchain_bytes,
     )
 
-    changed_set = {Path(path).as_posix() for path in changed}
     if not changed_set:
         return inactive("the change is empty")
-    if not changed_set <= _GUARD_PIN_PATHS:
+    pin_changes = changed_set - {waiver_path}
+    if not pin_changes <= _GUARD_PIN_PATHS or (
+        ledger_changed and _GUARD_TOOLCHAIN_PATH not in pin_changes
+    ):
         return inactive("the change touches files other than the corpus pin")
-    base_toolchain = git_show(repo_path, base_ref, ".axiom/toolchain.toml")
+    base_toolchain = git_show(repo_path, base_ref, _GUARD_TOOLCHAIN_PATH)
+    if ledger_changed:
+        if head_ref is None:
+            return inactive("the waiver ledger change requires a head commit")
+        issues = validation_waivers.corpus_release_repin_ledger_change_issues(
+            base_toolchain or b"",
+            git_show(repo_path, head_ref, _GUARD_TOOLCHAIN_PATH) or b"",
+            git_show(repo_path, base_ref, waiver_path) or b"",
+            git_show(repo_path, head_ref, waiver_path) or b"",
+        )
+        if issues:
+            first = issues[0]
+            return inactive(f"the waiver ledger change failed {first.check} ({first})")
+        report["ledger_transition"] = "admitted"
     if base_toolchain is None:
         return inactive("the protected base has no .axiom/toolchain.toml")
     try:
@@ -1967,11 +1992,15 @@ def guard_carry_report_text(report: Mapping[str, Any]) -> str:
 
     carried = list(report.get("carried", []))
     refused = dict(report.get("refused", {}))
+    reason = report.get("reason")
+    ledger_transition = report.get("ledger_transition")
     lines = [
         "Corpus attestation carry: "
         + ("active" if report.get("active") else "inactive")
-        + (f" ({report['reason']})" if report.get("reason") else "")
+        + (f" ({reason})" if reason and reason != ledger_transition else "")
     ]
+    if ledger_transition is not None:
+        lines.append(f"Waiver ledger transition: {ledger_transition}")
     if report.get("active"):
         if "guard_passed" in report:
             lines.append("Guard passed: " + ("yes" if report["guard_passed"] else "no"))
