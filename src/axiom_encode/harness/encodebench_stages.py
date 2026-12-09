@@ -27,7 +27,13 @@ UNMAPPED = "unmapped"
 
 #: Gate prefixes of the queue's ``validation_failure_counts`` keys
 #: (``<gate>:<class or check id>``).
-QUEUE_GATE_PREFIXES = ("ci:", "compile:", "numeric_occurrence:", "validation:")
+QUEUE_GATE_PREFIXES = (
+    "ci:",
+    "compile:",
+    "numeric_occurrence:",
+    "overlay:",
+    "validation:",
+)
 
 
 @functools.lru_cache(maxsize=1)
