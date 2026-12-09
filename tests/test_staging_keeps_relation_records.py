@@ -284,3 +284,27 @@ def test_string_output_of_a_legislation_module_keeps_the_model_scalar():
         rulespec_path=Path("generated/runner/legislation/ukpga/2020/1/section/2.yaml"),
     )
     assert yaml.safe_load(staged)[0]["output"][uk_key] == "93"
+
+
+@pytest.mark.parametrize("row", [True, 80, "Other"])
+def test_bare_relation_row_is_refused_with_the_typed_hint(row):
+    issues = _issues([row])
+
+    assert len(issues) == 1
+    assert issues[0].check == CHECK_RELATION_RECORD_FIELD_NOT_INPUT.id
+    assert "bare value" in str(issues[0])
+    assert "#input.<name>" in str(issues[0])
+
+
+def test_bare_table_row_is_refused():
+    assert len(_issues([5], tables=True)) == 1
+
+
+def test_bare_items_of_a_plain_list_input_are_not_member_rows():
+    case = {"name": "case", "input": {f"{P}input.codes": ["a", "b"]}}
+    assert find_relation_record_field_issues(_MODULE, [case]) == []
+
+
+def test_staging_keeps_a_bare_relation_row_for_the_validator():
+    # Staging neither wraps nor renames a bare row; the typed check refuses it.
+    assert _normalize_test_case_value([True]) == [True]

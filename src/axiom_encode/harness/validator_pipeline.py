@@ -347,12 +347,13 @@ CHECK_RELATION_RECORD_FIELD_NOT_INPUT = declare_check(
     requires=(
         "Each field of a member record in a relation or table test input is an "
         "input reference (`<module>#input.<name>`), a relation reference, or "
-        "a row id key (`id`, `entity_id`, `<entity>_id` for a table row)."
+        "a row id key (`id`, `entity_id`, `<entity>_id` for a table row); a "
+        "row is a mapping, not a bare value."
     ),
     why=(
-        "A misspelled or bare field name does not bind the member's fact; "
-        "staging used to collapse such a record to its value, and a later repair "
-        "could then attach the value to an inferred input the model never named."
+        "A misspelled field, a rule name or a bare value does not bind the "
+        "member's fact; the engine refuses a rule name, and an inferred input "
+        "name would be a fact that the model never wrote."
     ),
     fix=(
         "Write each member field as `<module>#input.<name>: <value>`, with the "
@@ -28292,32 +28293,49 @@ def find_relation_record_field_issues(
         if not isinstance(case, dict):
             continue
         case_name = str(case.get("name") or f"#{index}")
-        # (label, rows, row id keys): relation lists keep `id`/`entity_id`;
-        # table rows also accept `<entity>_id`, as the test runner does.
-        record_lists: list[tuple[str, list[Any], frozenset[str]]] = []
+        # (label, rows, row id keys, member rows): relation lists keep
+        # `id`/`entity_id`; table rows also accept `<entity>_id`, as the test
+        # runner does. A bare value in a relation or table list is refused.
+        record_lists: list[tuple[str, list[Any], frozenset[str], bool]] = []
         inputs = case.get("input")
         if isinstance(inputs, dict):
             for key, value in inputs.items():
                 if isinstance(value, list):
                     record_lists.append(
-                        (str(key), value, frozenset({"id", "entity_id"}))
+                        (
+                            str(key),
+                            value,
+                            frozenset({"id", "entity_id"}),
+                            str(key).rsplit("#", 1)[-1].startswith("relation."),
+                        )
                     )
                 elif isinstance(value, dict):
                     record_lists.extend(
-                        (f"{key}/{table}", rows, _table_row_id_keys(str(table)))
+                        (f"{key}/{table}", rows, _table_row_id_keys(str(table)), True)
                         for table, rows in value.items()
                         if isinstance(rows, list)
                     )
         tables = case.get("tables")
         if isinstance(tables, dict):
             record_lists.extend(
-                (f"tables/{table}", rows, _table_row_id_keys(str(table)))
+                (f"tables/{table}", rows, _table_row_id_keys(str(table)), True)
                 for table, rows in tables.items()
                 if isinstance(rows, list)
             )
-        for list_key, items, id_keys in record_lists:
+        for list_key, items, id_keys, member_rows in record_lists:
             for item_index, item in enumerate(items, 1):
                 if not isinstance(item, dict):
+                    if member_rows:
+                        issues.append(
+                            ValidationIssue(
+                                f"Test case `{case_name}` record #{item_index} of "
+                                f"`{list_key}` is a bare value ({item!r}), not a "
+                                "member record. Write the member as "
+                                "`- <module>#input.<name>: <value>`, naming the "
+                                "input that the value sets.",
+                                check=CHECK_RELATION_RECORD_FIELD_NOT_INPUT,
+                            )
+                        )
                     continue
                 bad = [
                     str(field)
