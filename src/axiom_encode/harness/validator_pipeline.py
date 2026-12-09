@@ -347,7 +347,8 @@ CHECK_RELATION_RECORD_FIELD_NOT_INPUT = declare_check(
     requires=(
         "Each field of a member record in a relation or table test input is an "
         "input reference (`<module>#input.<name>`), a relation reference, or "
-        "a row id key (`id`, `entity_id`, `<entity>_id` for a table row)."
+        "a row id key (`id`, `entity_id`, `<entity>_id` for a table row); a "
+        "bare friendly name is left to the test runner."
     ),
     why=(
         "A misspelled or bare field name does not bind the member's fact; "
@@ -28268,14 +28269,18 @@ def _table_row_id_keys(table_entity: str) -> frozenset[str]:
 def _relation_record_field_is_allowed(
     field: object, id_keys: frozenset[str] = frozenset({"id", "entity_id"})
 ) -> bool:
-    """A member field binds a fact only as an input or relation reference.
+    """A referenced member field binds a fact only as an input or relation.
 
-    The engine refuses a dataset input that names a derived rule or a
-    parameter (`DerivedRuleDatasetInput`, `ParameterDatasetInput`), so a rule
-    name is not an accepted field.
+    A field with a module reference (`<module>#...`) must name an input or a
+    relation: `#imput.x` or `#<rule>` binds nothing (the engine refuses a
+    dataset input that names a derived rule or a parameter,
+    `DerivedRuleDatasetInput`, `ParameterDatasetInput`). A bare friendly name
+    (`snap_member_is_elderly_or_disabled`) is left to the test runner: it
+    refuses one in a module with legal ids and names the exact legal id to
+    use, and it binds one in a module without legal ids.
     """
     text = str(field)
-    if text in id_keys:
+    if text in id_keys or "#" not in text:
         return True
     return text.rsplit("#", 1)[-1].startswith(("input.", "relation."))
 

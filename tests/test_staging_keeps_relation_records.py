@@ -121,7 +121,7 @@ def _issues(records: list[dict], *, tables: bool = False) -> list:
 @pytest.mark.parametrize(
     "field",
     [
-        "child",
+        f"{P}child",
         f"{P}imput.resource_value",
         # The fragment contains `input.` but does not start with it.
         f"{P}member_input.resource_value",
@@ -137,14 +137,14 @@ def test_record_field_that_names_no_input_is_refused(field):
 
 
 def test_one_bad_field_among_good_ones_is_refused():
-    issues = _issues([{f"{P}input.resource_value": 600, "amount": 1}])
+    issues = _issues([{f"{P}input.resource_value": 600, f"{P}amount": 1}])
 
     assert len(issues) == 1
-    assert "`amount`" in str(issues[0])
+    assert f"`{P}amount`" in str(issues[0])
 
 
 def test_table_record_field_is_checked_too():
-    assert len(_issues([{"amount": 1}], tables=True)) == 1
+    assert len(_issues([{f"{P}amount": 1}], tables=True)) == 1
 
 
 @pytest.mark.parametrize(
@@ -163,9 +163,8 @@ def test_valid_record_fields_pass(record):
     "field",
     [
         # The engine refuses a dataset input that names a derived rule
-        # (`DerivedRuleDatasetInput`), so a rule name is refused here first.
+        # (`DerivedRuleDatasetInput`), so a referenced rule is refused here.
         f"{P}total_resources",
-        "total_resources",
         # A rule of another module with a local rule's name.
         "us-xx:policies/other/block-9#total_resources",
     ],
@@ -183,14 +182,63 @@ def test_table_row_entity_id_key_passes(table, id_key):
     assert find_relation_record_field_issues(_MODULE, [case]) == []
 
 
-def test_entity_id_key_of_another_entity_is_refused_in_a_table_row():
-    case = {"name": "case", "tables": {"Person": [{"tax_unit_id": "r1"}]}}
-    assert len(find_relation_record_field_issues(_MODULE, [case])) == 1
+@pytest.mark.parametrize(
+    "field", ["snap_member_is_elderly_or_disabled", "child", "total_resources"]
+)
+def test_bare_friendly_field_is_left_to_the_test_runner(field):
+    # The runner refuses a bare friendly name in a module with legal ids and
+    # names the exact legal id (the real-engine test
+    # test_rulespec_ci_rejects_repo_backed_friendly_relation_child_input_keys
+    # pins that message); in a module without legal ids it binds the name.
+    assert _issues([{field: True}]) == []
 
 
-def test_relation_record_does_not_accept_an_entity_id_key():
-    # Only table rows read `<entity>_id`; a relation item reads `id`/`entity_id`.
-    assert len(_issues([{"person_id": "p1", f"{P}input.resource_value": 1}])) == 1
+def test_repo_backed_friendly_relation_child_key_reaches_the_runner_refusal():
+    # The case of the real-engine test, without the engine: the static
+    # companion checks must not refuse it first, so the runner's message
+    # ("must use an absolute legal RuleSpec id", with the exact id) is shown.
+    from axiom_encode.harness.validator_pipeline import ValidatorPipeline
+
+    module = """format: rulespec/v1
+module:
+  summary: 7 USC 2012(j) defines SNAP elderly or disabled household members.
+rules:
+  - name: member_of_household
+    kind: data_relation
+    data_relation:
+      arity: 2
+      arguments: [Person, Household]
+  - name: snap_household_has_elderly_or_disabled_member
+    kind: derived
+    entity: Household
+    dtype: Judgment
+    period: Month
+    versions:
+      - effective_from: '2025-10-01'
+        formula: count_where(member_of_household, snap_member_is_elderly_or_disabled) > 0
+"""
+    case = {
+        "name": "base",
+        "period": "2026-01",
+        "input": {
+            "us:statutes/7/2012/j#relation.member_of_household": [
+                {"snap_member_is_elderly_or_disabled": True}
+            ]
+        },
+        "output": {
+            "us:statutes/7/2012/j#snap_household_has_elderly_or_disabled_member": "holds"
+        },
+    }
+    issues = object.__new__(ValidatorPipeline)._companion_test_payload_issues(
+        module,
+        [case],
+        rules_file=Path("us/statutes/7/2012/j.yaml"),
+        strict_layout_checks=False,
+    )
+    assert not any(
+        getattr(issue, "check", None) == CHECK_RELATION_RECORD_FIELD_NOT_INPUT.id
+        for issue in issues
+    )
 
 
 def test_table_row_id_keys_are_the_runner_keys():
@@ -251,7 +299,7 @@ def test_companion_payload_check_reports_the_typed_issue():
     case = {
         "name": "case",
         "period": "2026-01",
-        "input": {f"{P}relation.countable_resources": [{"amount": 600}]},
+        "input": {f"{P}relation.countable_resources": [{f"{P}amount": 600}]},
         "output": {f"{P}total_resources": 600},
     }
     issues = pipeline._companion_test_payload_issues(
