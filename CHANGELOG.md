@@ -1,3 +1,8 @@
+## 0.2.2431
+
+- Add a non_computational outcome and refuse unproven empty modules (#2494)
+- Keep relation member records and String outputs when staging tests (#2497)
+
 ## 0.2.2430
 
 - Refuse a replaced corpus file in the carry only for rows in a reference's lineage (#2498)
