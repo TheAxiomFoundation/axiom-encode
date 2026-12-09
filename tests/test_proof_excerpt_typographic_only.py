@@ -300,7 +300,7 @@ def test_a_wider_span_with_other_numbers_is_not_named():
     assert "Quote it" not in str(issue)
     assert (
         "The excerpt must be an exact span of `us-xx/manual/food` that states "
-        "this rule's value; it is not re-anchored for you."
+        "what it proves; it is not re-anchored for you."
     ) in str(issue)
     # The message still starts as the repair's target pattern expects.
     assert str(issue).startswith(ISSUE[:-1])
@@ -316,11 +316,10 @@ def test_a_span_with_the_same_numbers_is_named():
     assert "Quote it" not in str(issue)
 
 
-def test_refusal_without_a_near_span_names_only_the_location():
+def test_refusal_without_a_near_span_has_no_hint():
     source = "Food - $9 a day or $3 per meal per person."
     issue = _not_found(_module("vehicle mileage is reimbursed", source=source), source)
-    assert "same numbers" not in str(issue)
-    assert "must be an exact span of `us-xx/manual/food`" in str(issue)
+    assert str(issue) == ISSUE
 
 
 @pytest.mark.parametrize(

@@ -1170,7 +1170,8 @@ def _nearest_exact_excerpt_hint(
     not quote (only a typographic alignment is stored). The hint names an
     exact source span only when that span holds exactly the excerpt's numbers
     (the same multiset of numeric tokens), so it cannot lead the model to a
-    wider proof with other values; otherwise it names only the location. For
+    wider proof with other values; when the near span holds other numbers it
+    names only the location, and without a near span there is no hint. For
     an out-of-scope excerpt (``scoped``) the search stays inside the rule's
     declared subsection, and without a declared subsection there is no hint.
     A hint never changes the verdict, so any failure gives no span.
@@ -1179,8 +1180,8 @@ def _nearest_exact_excerpt_hint(
         return ""
     where = f"`{citation_path}`" + (f" inside `{rule_source}`" if scoped else "")
     location_only = (
-        f" The excerpt must be an exact span of {where} that states this "
-        "rule's value; it is not re-anchored for you."
+        f" The excerpt must be an exact span of {where} that states what it "
+        "proves; it is not re-anchored for you."
     )
     try:
         # Lazy: the span search lives with the repair helpers in the CLI module,
@@ -1194,12 +1195,13 @@ def _nearest_exact_excerpt_hint(
             rule_source=rule_source if scoped else None,
         )
     except Exception:  # noqa: BLE001 - a hint is advisory text only
-        return location_only
-    if (
-        not nearest
-        or len(nearest) > _NEAREST_EXCERPT_HINT_MAX_CHARACTERS
-        or excerpt_numeric_tokens(nearest) != excerpt_numeric_tokens(evidence_text)
-    ):
+        return ""
+    if not nearest:
+        # No near span at all: the message stays as the check states it.
+        return ""
+    if len(nearest) > _NEAREST_EXCERPT_HINT_MAX_CHARACTERS or excerpt_numeric_tokens(
+        nearest
+    ) != excerpt_numeric_tokens(evidence_text):
         return location_only
     return (
         f' The exact span of {where} with the same numbers is: "{nearest}".'
