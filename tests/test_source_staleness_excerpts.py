@@ -786,3 +786,72 @@ def test_edge_readings_take_only_the_adjacent_column():
     before = index.gap_amounts(segment, start, -1, 3)
     assert [token.text for token in after] == ["$350.00"]
     assert [token.text for token in before] == ["$9,600.00"]
+
+
+@pytest.mark.parametrize(
+    ("excerpt", "source", "change"),
+    [
+        # The old amount is still another household size's value.
+        (
+            "The personal needs allowance is $140",
+            "The personal needs allowance is $110. A household of two gets $140.",
+            ("$140", "$110"),
+        ),
+        # The old percent survives in a history sentence.
+        (
+            "Gross income does not exceed 185% of the poverty level",
+            "Gross income does not exceed 200% of the poverty level. "
+            "Before March the limit was 185%.",
+            ("185%", "200%"),
+        ),
+        # The old gross limit equals another limit in the same unit.
+        (
+            "The gross income limit is 130% of poverty",
+            "The gross income limit is 165% of poverty. "
+            "The net income limit is 130% of poverty.",
+            ("130%", "165%"),
+        ),
+    ],
+)
+def test_an_amount_printed_elsewhere_in_the_unit_does_not_hide_a_change(
+    excerpt, source, change
+):
+    result = _numbers(excerpt, source)
+    assert result.changed is True
+    assert result.changes == (change,)
+
+
+def test_trailing_amounts_are_read_in_order():
+    source = "Maximum care payment $ 410 (I) $ 820 (C) then more text"
+    assert _numbers("Maximum care payment $410 (I) $820 (C)", source).changed is False
+    result = _numbers("Maximum care payment $410 (I) $860 (C)", source)
+    assert result.changes == (("$860", "$ 820"),)
+
+
+def test_a_year_is_a_locator_not_an_amount():
+    assert [token.kind for token in number_tokens("for 2026 only")] == [
+        "word",
+        "locator",
+        "word",
+    ]
+    source = "The standard amount for 2025 is $500 per person"
+    assert (
+        _numbers("The standard amount for 2026 is $500 per person", source).changed
+        is False
+    )
+
+
+def test_money_and_a_plain_number_outside_a_cell_are_not_compared():
+    source = "Grant for two persons is 620 dollars"
+    assert _numbers("Grant for two persons is $640 dollars", source).changed is False
+
+
+def test_nearest_text_falls_back_when_the_rarest_words_are_elsewhere():
+    text = (
+        "Qqq. Rrr. Sss. "
+        + "The cat sat on the mat today. " * 5
+        + "A dog ran past the cat."
+    )
+    nearest = nearest_source_text("qqq rrr sss the cat sat on the mat", text)
+    assert nearest is not None
+    assert "cat sat on the mat" in nearest

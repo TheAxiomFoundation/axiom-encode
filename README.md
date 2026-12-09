@@ -665,19 +665,21 @@ test that proof validation uses:
 - `found`: the validator would accept the excerpt today.
 - `not_found`: it would not. The report adds `nearest_text` (the closest
   stretch of current text, at most 40 words, searched around the excerpt's
-  rarest words) and these labels:
+  rarest words, with a full scan when that finds nothing close) and these labels:
   - `number_changed`: a piece of the excerpt (split at `;` and `...`)
-    aligns with the source on its words, and one of its amounts is printed
-    nowhere in the unit (`number_changes` lists the excerpt and source
-    amounts). Amounts are typed: money (`$132`; a bare number in a table
+    aligns with the source on its words, and one of its amounts is absent,
+    at the same place, from every occurrence of the piece's words
+    (`number_changes` lists the excerpt and source amounts). An amount
+    printed elsewhere in the unit (another row, a history sentence, another
+    limit) does not count. Amounts are typed: money (`$132`; a bare number in a table
     cell counts as money), percent (`185%` equals `185 percent`) and other
     quantities. Dates, years, times, citations, section references
     (`3211(a)`, `273.10`), list markers (`(1)`), codes and labels (`U-5`,
     `Fee Level 6 (L6)`) and numbers after words such as "section" or
     "heading" are never compared. Numbers between source words (PDF line
     numbers, footnote marks) do not break the alignment, up to three leading
-    label words may be dropped, and at the edges of a piece only the
-    adjacent amount is read, so no value comes from the next column.
+    label words may be dropped, and at the edges of a piece amounts are read
+    in order from the words, so no value comes from the next column.
   - `number_changed_low_confidence`: the same, for an excerpt with a `...`
     gap.
   - `loose_match`: the excerpt is present once case, quotation marks,
@@ -694,7 +696,8 @@ Not detected: a unit that keeps the old sentence and states the new limit in
 other words ("Effective March 1, 2026, the limit is 200 percent"); an excerpt
 that ends before a number that changed (the report shows that number as
 `following_number` but does not compare it with the rule's value); a change in
-a date, year or citation; and an old amount the unit still prints anywhere.
+a date, year or citation; and an old amount that another occurrence of the
+same words still prints at the same place.
 
 How to read a flag: `number_changed` means the quoted text and the corpus
 text disagree, not that the rule is wrong. Check the official source and

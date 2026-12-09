@@ -996,9 +996,11 @@ class ExcerptCheck(NamedTuple):
       at ``;`` and ``...``) aligns with the source on its words (amounts,
       locators, line numbers and footnote marks between words do not break
       the alignment; up to three leading label words may be dropped; at the
-      edges only the adjacent amount is read) and one of its money, percent
-      or quantity values is printed nowhere in the unit (185% -> 200
-      percent; a bare table cell counts as money). Dates, years, citations,
+      edges amounts are read in order from the words) and one of its money,
+      percent or quantity values is absent, at the same place, from every
+      occurrence of the piece's words (185% -> 200 percent; a bare table
+      cell counts as money). An amount printed elsewhere in the unit does
+      not count. Dates, years, citations,
       section references, list markers and label or code digits are never
       compared. ``number_changes`` lists (excerpt, source) amounts.
     - ``number_changed_low_confidence``: the same, for an excerpt with a
@@ -1090,6 +1092,7 @@ def source_sentences(source_text: str) -> tuple[str, ...]:
 
 _NEAREST_ANCHOR_WORDS = 3
 _NEAREST_MAX_ANCHORS = 400
+_NEAREST_FULL_SCAN_BELOW = 0.5
 
 
 def _nearest_word_key(word: str) -> str:
@@ -1130,11 +1133,11 @@ def nearest_source_text(
     Candidates are the sentences, or excerpt-length windows (plus two words)
     of longer sentences, that contain one of the excerpt's three rarest words
     in this text, at most 400 occurrences. They are scored by character
-    similarity; ties keep the first candidate in source order. ``None`` when
-    the text shares no word with the excerpt.
+    similarity; ties keep the first candidate in source order. When the best
+    bounded score is below 0.5 (the rarest words can all sit in another
+    sentence), every sentence and window is scored instead. ``None`` when
+    the text has no words.
     """
-    import difflib
-
     target = " ".join(excerpt.split()).casefold()
     if not target:
         return None
@@ -1166,9 +1169,36 @@ def nearest_source_text(
         last = min(word_index, len(words) - width)
         for start in range(first, last + 1):
             candidates[(sentence_index, start)] = None
+    best, best_score = _best_nearest_candidate(target, index, width, sorted(candidates))
+    if best_score < _NEAREST_FULL_SCAN_BELOW:
+        # The rarest words can all sit in another sentence; a weak bounded
+        # result falls back to scoring every candidate.
+        every = [
+            (sentence_index, start)
+            for sentence_index, words in enumerate(index.words)
+            for start in (
+                range(len(words) - width + 1) if len(words) > width + 2 else (0,)
+            )
+            if words
+        ]
+        best, best_score = _best_nearest_candidate(target, index, width, every)
+    if best is None:
+        return None
+    return " ".join(best.split()[:_NEAREST_TEXT_MAX_WORDS])
+
+
+def _best_nearest_candidate(
+    target: str,
+    index: NearestTextIndex,
+    width: int,
+    candidates: Sequence[tuple[int, int]],
+) -> tuple[str | None, float]:
+    """The highest-scoring candidate window, first in source order on ties."""
+    import difflib
+
     best: str | None = None
     best_score = 0.0
-    for sentence_index, start in sorted(candidates):
+    for sentence_index, start in candidates:
         words = index.words[sentence_index]
         if len(words) <= width + 2:
             candidate = " ".join(words)
@@ -1179,9 +1209,7 @@ def nearest_source_text(
         ).ratio()
         if score > best_score:
             best, best_score = candidate, score
-    if best is None:
-        return None
-    return " ".join(best.split()[:_NEAREST_TEXT_MAX_WORDS])
+    return best, best_score
 
 
 def _loose_view(text: str) -> str:
@@ -1552,14 +1580,16 @@ def run_check_source_staleness(argv: Sequence[str] | None = None) -> int:
             "validator's excerpt test (found / not_found / unresolved). "
             "not_found excerpts are labelled number_changed (a piece of the "
             "excerpt aligns and one of its money/percent/quantity values is "
-            "printed nowhere in the unit; dates, citations, codes and list "
+            "absent at the same place from every occurrence of its words; "
+            "dates, citations, codes and list "
             "markers are not compared), number_changed_low_confidence (excerpt "
             "with a '...' gap) or loose_match (quoting only). A flag means the "
             "quoted and corpus texts disagree, not that the rule is wrong. Not "
             "detected: a unit that keeps the old sentence and adds the new "
             "limit in other words, an excerpt that stops before the number "
             "that changed (see found_annotations), a changed date or citation, "
-            "and an old amount the unit still prints anywhere. Exits 0 "
+            "and an old amount another occurrence of the same words still "
+            "prints at the same place. Exits 0 "
             "with findings unless --strict."
         ),
     )

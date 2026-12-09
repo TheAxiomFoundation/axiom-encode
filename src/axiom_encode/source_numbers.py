@@ -30,9 +30,10 @@ with "The allowance is $104"). At the edges of a piece only the amount next
 to the words is read, so an alignment never takes a value from the next
 table column.
 
-A piece reports a change only when one of its amounts is absent from every
-occurrence of its words and is printed nowhere in the unit with a compatible
-type. A change found in an excerpt that has a ``...`` gap is low confidence.
+A piece reports a change only when one of its amounts is absent, at the
+same place, from every occurrence of its words in the unit. An amount
+printed elsewhere (another row, a history sentence, another limit) does
+not count. A change found in an excerpt that has a ``...`` gap is low confidence.
 """
 
 from __future__ import annotations
@@ -157,9 +158,9 @@ class NumberComparison:
     """Outcome of comparing an excerpt's amounts with the source.
 
     ``changed`` is set when some piece of the excerpt (split at ``;`` and
-    ``...``) aligns with the source and one of its amounts is printed
-    nowhere in the unit in a compatible type. ``low_confidence`` is set when
-    the excerpt has a ``...`` gap. ``changes`` pairs the excerpt's amount
+    ``...``) aligns with the source and one of its amounts is absent, at
+    the same place, from every occurrence of the piece's words.
+    ``low_confidence`` is set when the excerpt has a ``...`` gap. ``changes`` pairs the excerpt's amount
     with the source amount at the same place, as printed.
     """
 
@@ -218,25 +219,6 @@ def number_tokens(text: str) -> list[NumberToken]:
     return tokens
 
 
-@dataclass(frozen=True)
-class _Fragment:
-    words: tuple[str, ...]
-    # (gap, token): gap i means after the fragment's i-th word (0-based);
-    # gap -1 means before the first word.
-    amounts: tuple[tuple[int, NumberToken], ...]
-
-
-def _fragment(tokens: Sequence[NumberToken]) -> _Fragment:
-    words: list[str] = []
-    amounts: list[tuple[int, NumberToken]] = []
-    for token in tokens:
-        if token.kind == WORD:
-            words.append(token.value)
-        elif token.kind in COMPARED_KINDS:
-            amounts.append((len(words) - 1, token))
-    return _Fragment(tuple(words), tuple(amounts))
-
-
 def _compatible(excerpt: NumberToken, source: NumberToken) -> bool:
     if excerpt.kind == source.kind:
         return True
@@ -254,9 +236,6 @@ class SourceNumberIndex:
         self.word_positions: list[list[int]] = []
         self.word_values: list[list[str]] = []
         self.first_word: list[dict[str, list[int]]] = []
-        # Every amount the unit prints, by kind, for the "printed anywhere"
-        # test; a table-cell number also counts as money.
-        self.printed: set[tuple[str, str]] = set()
         for segment in segments:
             tokens = number_tokens(segment)
             positions = [i for i, token in enumerate(tokens) if token.kind == WORD]
@@ -264,11 +243,6 @@ class SourceNumberIndex:
             index: dict[str, list[int]] = {}
             for word_index, value in enumerate(values):
                 index.setdefault(value, []).append(word_index)
-            for token in tokens:
-                if token.kind in COMPARED_KINDS:
-                    self.printed.add((token.kind, token.value))
-                    if token.cell:
-                        self.printed.add((MONEY, token.value))
             self.segments.append(tokens)
             self.word_positions.append(positions)
             self.word_values.append(values)
@@ -280,10 +254,6 @@ class SourceNumberIndex:
 
         return cls(split_proof_evidence_text(source_text))
 
-    def prints(self, amount: NumberToken) -> bool:
-        """Whether the unit prints this amount anywhere, in a compatible type."""
-        return (amount.kind, amount.value) in self.printed
-
     def occurrences(self, words: Sequence[str]) -> Iterator[tuple[int, int]]:
         """Every (segment, word index) where ``words`` occur contiguously."""
         for segment, values in enumerate(self.word_values):
@@ -292,13 +262,15 @@ class SourceNumberIndex:
                     yield segment, start
 
     def gap_amounts(
-        self, segment: int, word_start: int, gap: int, size: int
+        self, segment: int, word_start: int, gap: int, size: int, rank: int = 0
     ) -> list[NumberToken]:
         """Compared tokens in the source gap matching excerpt gap ``gap``.
 
-        Inside the words, every amount between the two words. Before the
-        first word, only the nearest amount; after the last word, only the
-        next amount, and never past a table cell boundary that follows it.
+        Inside the words, every amount between the two words. At the edges
+        the amounts are read by position: after the last word, the excerpt's
+        ``rank``-th amount there is compared with the source's ``rank``-th
+        amount after it; before the first word, counting back from the word.
+        So an edge never reads a value from the next table column.
         """
         tokens = self.segments[segment]
         positions = self.word_positions[segment]
@@ -306,17 +278,14 @@ class SourceNumberIndex:
             begin = positions[word_start - 1] + 1 if word_start > 0 else 0
             span = tokens[begin : positions[word_start]]
             amounts = [token for token in span if token.kind in COMPARED_KINDS]
-            return amounts[-1:]
+            return [amounts[-1 - rank]] if rank < len(amounts) else []
         begin = positions[word_start + gap] + 1
         following = word_start + gap + 1
         end = positions[following] if following < len(positions) else len(tokens)
-        span = tokens[begin:end]
+        amounts = [token for token in tokens[begin:end] if token.kind in COMPARED_KINDS]
         if gap < size - 1:
-            return [token for token in span if token.kind in COMPARED_KINDS]
-        for token in span:
-            if token.kind in COMPARED_KINDS:
-                return [token]
-        return []
+            return amounts
+        return [amounts[rank]] if rank < len(amounts) else []
 
 
 @dataclass(frozen=True)
@@ -338,6 +307,25 @@ def _piece(tokens: Sequence[NumberToken]) -> _Piece:
     return _Piece(tuple(words), tuple(amounts))
 
 
+def _edge_ranks(piece: _Piece) -> list[int]:
+    """Each amount's position in its edge gap, counted away from the words."""
+    last = len(piece.words) - 1
+    ranks: list[int] = []
+    seen_after = 0
+    leading = sum(1 for gap, _ in piece.amounts if gap < 0)
+    seen_before = 0
+    for gap, _ in piece.amounts:
+        if gap < 0:
+            ranks.append(leading - 1 - seen_before)
+            seen_before += 1
+        elif gap == last:
+            ranks.append(seen_after)
+            seen_after += 1
+        else:
+            ranks.append(0)
+    return ranks
+
+
 def _without_label(piece: _Piece, label: int) -> _Piece:
     return _Piece(
         piece.words[label:],
@@ -356,14 +344,15 @@ def _piece_changes(piece: _Piece, index: SourceNumberIndex) -> list[tuple[str, s
             continue
         size = len(candidate.words)
         # Per occurrence, the compatible source amounts at each excerpt gap.
+        ranks = _edge_ranks(candidate)
         readings = [
             [
                 [
                     token
-                    for token in index.gap_amounts(segment, start, gap, size)
+                    for token in index.gap_amounts(segment, start, gap, size, rank)
                     if _compatible(amount, token)
                 ]
-                for gap, amount in candidate.amounts
+                for (gap, amount), rank in zip(candidate.amounts, ranks)
             ]
             for segment, start in occurrences
         ]
@@ -381,10 +370,15 @@ def _piece_changes(piece: _Piece, index: SourceNumberIndex) -> list[tuple[str, s
         )
         changes: list[tuple[str, str]] = []
         for position, (_, amount) in enumerate(candidate.amounts):
-            # An amount the unit prints anywhere (in any occurrence of the
-            # words, or elsewhere) is not a change. This also covers "some
-            # occurrence of the words carries the excerpt's amount".
-            if index.prints(amount):
+            # The amount is unchanged when any occurrence of the piece's words
+            # prints it at the same place. An amount printed elsewhere in the
+            # unit (another row, a history sentence, another limit) does not
+            # count.
+            if any(
+                token.value == amount.value
+                for reading in readings
+                for token in reading[position]
+            ):
                 continue
             shown = readings[best][position] or next(
                 (reading[position] for reading in readings if reading[position]),
@@ -430,11 +424,11 @@ def other_amounts(
             continue
         for segment, start in index.occurrences(piece.words):
             differences: list[tuple[str, str]] = []
-            for gap, amount in piece.amounts:
+            for (gap, amount), rank in zip(piece.amounts, _edge_ranks(piece)):
                 candidates = [
                     token
                     for token in index.gap_amounts(
-                        segment, start, gap, len(piece.words)
+                        segment, start, gap, len(piece.words), rank
                     )
                     if _compatible(amount, token)
                 ]
