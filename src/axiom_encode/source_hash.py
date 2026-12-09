@@ -952,9 +952,10 @@ EXCERPT_UNRESOLVED = "unresolved"
 EXCERPT_STATUSES = (EXCERPT_FOUND, EXCERPT_NOT_FOUND, EXCERPT_UNRESOLVED)
 _NEAREST_TEXT_MAX_WORDS = 40
 _NEAREST_SENTENCE_SPLIT = re.compile(r"(?<=[.;:])\s+|\n+|\s*●\s*")
-# A token is a number (digits with separators, an optional decimal part and
-# an optional percent sign) or a run of letters. Punctuation is not a token.
-_EXCERPT_TOKEN = re.compile(r"\d[\d,]*(?:\.\d+)?%?|[^\W\d_]+")
+# A token is a number (digit groups joined by "." or "," with no trailing
+# separator, and an optional percent sign) or a run of letters. Punctuation,
+# including a sentence comma or period after a number, is not a token.
+_EXCERPT_TOKEN = re.compile(r"\d+(?:[.,]\d+)*%?|[^\W\d_]+")
 _LOOSE_CHARACTERS = str.maketrans(
     {
         "‘": "'",

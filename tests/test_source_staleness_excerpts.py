@@ -501,3 +501,16 @@ def test_report_json_keeps_unresolved_and_number_changed_rows(tmp_path):
     assert summary["not_found_number_changed"] == 1
     assert summary["unpinned_modules_with_number_changed"] == 1
     assert summary["unpinned_modules_with_unresolved"] == 1
+
+
+@pytest.mark.parametrize(
+    ("excerpt", "nearest"),
+    [
+        ("not exceeding $800", "not exceeding $800, and"),
+        ("before 12:01 a.m. on the date", "before 12:01 a.m. on the date."),
+        ("headings 9903.01.34 and 9903.02.01", "headings 9903.01.34 and 9903.02.01,"),
+        ("a payment of $1,304.17 per month", "a payment of $1,304.17 per month."),
+    ],
+)
+def test_trailing_punctuation_is_not_a_number_change(excerpt, nearest):
+    assert excerpt_number_changed(excerpt, nearest) is False
