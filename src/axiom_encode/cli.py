@@ -379,6 +379,7 @@ from .harness.validator_pipeline import (
     _rulespec_rule_formula_rule_records,
     _rulespec_target_is_descendant_of,
     _safe_load_unique_keys,
+    _table_row_id_keys,
     extract_embedded_source_text,
     extract_typed_numeric_occurrences_from_text,
     find_interval_table_reencoding_candidates,
@@ -7686,7 +7687,7 @@ def _execute_rulespec_test_case(
                 )
                 return failures
             resolved_rows: list[tuple[list[str], dict]] = []
-            row_id_keys = {"id", "entity_id", f"{_snake_case(table_entity)}_id"}
+            row_id_keys = _table_row_id_keys(table_entity)
             for row_index, row in enumerate(rows, 1):
                 if not isinstance(row, dict):
                     failures.append(
