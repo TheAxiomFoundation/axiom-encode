@@ -10271,6 +10271,8 @@ def _record_non_computational_outcome(
     a clean empty claim here was proven; the record names the proof's kind.
     """
 
+    if not isinstance(metrics, EvalArtifactMetrics):
+        return
     if not (metrics.compile_pass and metrics.ci_pass):
         return
     try:
@@ -10291,6 +10293,8 @@ def _record_deferred_only_outcome(
 ) -> None:
     """Mark a gate-clean module with no rule that only defers outputs."""
 
+    if not isinstance(metrics, EvalArtifactMetrics):
+        return
     if not (metrics.compile_pass and metrics.ci_pass):
         return
     try:
