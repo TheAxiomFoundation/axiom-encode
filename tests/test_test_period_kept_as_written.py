@@ -87,6 +87,21 @@ DAY_THEN_MONTH = _module(("ending_event_today", "Day"), ("ends_this_month", "Mon
         ),
         # A quoted first-of-month day written by the model is not repaired.
         (DAY_THEN_MONTH, "'2026-10-01'", "us:x#ends_this_month", "2026-10-01", False),
+        # Same in a Month-only module: it used to become an accepted `2023-10`;
+        # now the validator's message names what the model wrote.
+        (
+            _module(("ends_this_month", "Month"), effective_from="2023-10-01"),
+            "'2023-10-01'",
+            "us:x#ends_this_month",
+            "2023-10-01",
+            False,
+        ),
+        # Year module, bare year in the effective year: kept (used to become the
+        # effective day), and the validator refuses a bare year.
+        (_module(("annual_flag", "Year")), "2026", "us:x#annual_flag", 2026, False),
+        (_module(("annual_flag", "Year")), "'2026'", "us:x#annual_flag", "2026", False),
+        # A later bare year is kept too (used to become `2027-01-01`).
+        (_module(("annual_flag", "Year")), "2027", "us:x#annual_flag", 2027, False),
     ],
 )
 def test_staged_period_is_the_model_period(module, period_yaml, output, kept, accepted):
@@ -99,6 +114,17 @@ def test_staged_period_is_the_model_period(module, period_yaml, output, kept, ac
 def test_month_before_a_mid_month_effective_date_is_kept():
     module = _module(("ends_this_month", "Month"), effective_from="2018-12-03")
     assert _staged_period(module, "2018-12", "us:x#ends_this_month") == "2018-12"
+
+
+@pytest.mark.parametrize("granularity", ["Month", "Day", "Year"])
+def test_missing_period_is_not_filled_in(granularity):
+    # A Month module used to get the effective month, others the effective day.
+    module = _module(("flag", granularity))
+    staged = _normalize_test_periods_to_effective_dates(
+        "- name: case\n  input:\n    input.fact: true\n  output:\n    us:x#flag: holds\n",
+        rulespec_content=module,
+    )
+    assert "period" not in yaml.safe_load(staged)[0]
 
 
 def test_misindented_period_mapping_is_still_repaired():

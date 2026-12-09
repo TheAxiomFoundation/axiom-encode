@@ -389,7 +389,6 @@ SUPPORTED_EVAL_DTYPES = (
 )
 _PURE_NUMERIC_EXPRESSION_PATTERN = re.compile(r"^[\d\s()+\-*/.,]+$")
 _PLAIN_SIGNED_NUMERIC_LITERAL_PATTERN = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$")
-_ISO_WEEK_PERIOD_PATTERN = re.compile(r"^\d{4}-W\d{2}(?:-\d)?$")
 _ADMIN_AGENCY_AGGREGATE_SUBJECT_PATTERN = re.compile(
     r"\b(?:FNS|State\s+agenc(?:y|ies)|State(?:'s)?\s+administration|"
     r"Federal\s+(?:reviewer|case\s+reviews?|subsample)|"
@@ -21429,14 +21428,6 @@ def _extract_rulespec_period_granularity(rulespec_content: str | None) -> str | 
         flags=re.MULTILINE,
     )
     return match.group(1) if match else None
-
-
-def _default_test_period_for_granularity(
-    granularity: str | None,
-    effective_date: date,
-) -> str:
-    """Return a concrete test period compatible with the test runner."""
-    return effective_date.isoformat()
 
 
 def _coerce_test_payload_to_case_list(payload: object) -> list[object] | None:
