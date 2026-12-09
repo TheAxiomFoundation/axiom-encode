@@ -1848,7 +1848,10 @@ def _reviewed_candidate_checkout(tmp_path: Path) -> tuple[Path, Path, Path, str]
         "  source_verification:\n"
         "    corpus_citation_path: us/statute/7/2015/f\n"
         f"    source_sha256: {'a' * 64}\n"
-        "rules: []\n"
+        # One rule: a module that encodes nothing is a non_computational unit,
+        # which promotion and review records refuse.
+        "rules:\n"
+        "  - name: probe_value\n"
     )
     companion.write_text("[]\n")
     subprocess.run(["git", "add", "."], cwd=repo, check=True)

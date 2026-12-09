@@ -1601,7 +1601,7 @@ def _validate_eval_result_artifact_binding(
                 f"'{field_name}'"
             )
     failure_kind = payload.get("failure_kind")
-    if failure_kind not in {None, "timeout", "validation", "error"}:
+    if failure_kind not in {None, "timeout", "validation", "error", NON_COMPUTATIONAL}:
         raise ValueError(f"{artifact_name} has an invalid failure_kind")
     timed_out = payload.get("timed_out", False)
     if not isinstance(timed_out, bool):
