@@ -1,3 +1,7 @@
+## 0.2.2427
+
+- Admit verified waiver ledger transitions in corpus attestation carry (#2483)
+
 ## 0.2.2426
 
 - Start the trusted Python without bytecode writes so a replacement trial can run (#2481)
