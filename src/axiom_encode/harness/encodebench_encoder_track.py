@@ -91,7 +91,9 @@ LOCAL_UNSIGNED_EVIDENCE = "local-unsigned"
 #: ``non_computational`` (a unit with nothing to compute, proven from its
 #: source) is a measured result but neither a pass nor a failure, so a pair
 #: with one is listed, never scored.
-EXCLUDED_STATES = frozenset({"missing", "infra", "incomplete", "non_computational"})
+EXCLUDED_STATES = frozenset(
+    {"missing", "infra", "incomplete", "non_computational", "deferred_only"}
+)
 
 
 class EncoderTrackError(EvalBoardError):
@@ -488,7 +490,7 @@ def fold_encoder_track(
                     "missing"
                     if cell is None or cell.state == "missing"
                     else cell.state
-                    if cell.state in {"pass", "non_computational"}
+                    if cell.state in {"pass", "non_computational", "deferred_only"}
                     else "fail"
                 )
                 side[unit_of[case.index]] = Cell(

@@ -222,6 +222,7 @@ from .non_computational import (
     NON_COMPUTATIONAL,
     NON_COMPUTATIONAL_ERROR,
     corpus_unit_heading,
+    is_deferred_only_module,
     non_computational_record,
 )
 from .observability import emit_eval_result, extract_reasoning_output_tokens
@@ -1086,6 +1087,10 @@ class EvalArtifactMetrics:
     # only when compile and CI pass; the result is then neither a pass nor a
     # refusal (`EvalResult.error` is `NON_COMPUTATIONAL_ERROR`).
     non_computational: dict[str, object] | None = None
+    # A gate-clean module with no rule that only defers outputs
+    # (`harness/non_computational.py`, ``DEFERRED_ONLY``). It validates and
+    # may still apply, but it is never counted as an encoded rule.
+    deferred_only: bool = False
     # Findings left out of ``source_statement_report`` by its bounds, per check.
     source_statement_report_truncated: dict[str, int] = field(default_factory=dict)
 
@@ -6632,6 +6637,7 @@ def _eval_result_from_payload(
                 if isinstance(metrics_payload.get("non_computational"), dict)
                 else None
             ),
+            deferred_only=metrics_payload.get("deferred_only") is True,
             embedded_source_present=bool(
                 metrics_payload.get("embedded_source_present", False)
             ),
@@ -10238,6 +10244,7 @@ def evaluate_artifact(
                 else {}
             ),
         )
+    _record_deferred_only_outcome(metrics, rulespec_file=rulespec_file)
     if require_complete_source_unit:
         _record_non_computational_outcome(
             metrics,
@@ -10277,6 +10284,20 @@ def _record_non_computational_outcome(
         corpus_citation_path=citation_path,
         unit_heading=corpus_unit_heading(citation_path, local_corpus_release),
     )
+
+
+def _record_deferred_only_outcome(
+    metrics: EvalArtifactMetrics, *, rulespec_file: Path
+) -> None:
+    """Mark a gate-clean module with no rule that only defers outputs."""
+
+    if not (metrics.compile_pass and metrics.ci_pass):
+        return
+    try:
+        payload = yaml.safe_load(rulespec_file.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError, ValueError, RecursionError):
+        return
+    metrics.deferred_only = is_deferred_only_module(payload)
 
 
 def _module_corpus_citation_path(content: str) -> str | None:

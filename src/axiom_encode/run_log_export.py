@@ -262,8 +262,9 @@ def _apply_event_from_outcome(outcome: dict[str, Any]) -> Optional[dict[str, Any
     final_success = outcome.get("final_success")
     status = outcome.get("status")
     non_computational = outcome.get("outcome") == "non_computational"
-    if non_computational:
-        # Its own outcome: nothing to apply, and not a failure.
+    deferred_only = outcome.get("outcome") == "deferred_only"
+    if non_computational or status == "standalone_deferred_only":
+        # Its own outcome: nothing applied, and not a failure.
         stage_status = StageStatus.skipped
     elif final_success is True:
         stage_status = StageStatus.passed
@@ -279,12 +280,17 @@ def _apply_event_from_outcome(outcome: dict[str, Any]) -> Optional[dict[str, Any
     if non_computational:
         attrs["outcome"] = "non_computational"
         attrs["non_computational"] = outcome.get("non_computational")
+    if deferred_only:
+        # Validated and possibly applied, but never an encoded rule.
+        attrs["outcome"] = "deferred_only"
     return {
         "stage": "apply",
         "status": stage_status,
         "reason_code": (
             "non_computational"
             if non_computational
+            else "deferred_only"
+            if status == "standalone_deferred_only"
             else status
             if stage_status is not StageStatus.passed
             else None

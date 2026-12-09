@@ -296,6 +296,8 @@ from .harness.evals import (
     summarize_validation_failures,
 )
 from .harness.non_computational import (
+    DEFERRED_ONLY,
+    DEFERRED_ONLY_STATUS,
     NON_COMPUTATIONAL,
     NON_COMPUTATIONAL_ERROR,
     NON_COMPUTATIONAL_STATUS,
@@ -77587,6 +77589,10 @@ def _log_eval_session(
         "outcome": (
             NON_COMPUTATIONAL
             if _encode_result_non_computational(result) is not None
+            else DEFERRED_ONLY
+            if bool(getattr(result, "success", False))
+            and getattr(getattr(result, "metrics", None), "deferred_only", False)
+            is True
             else "pass"
             if bool(getattr(result, "success", False))
             else "fail"
@@ -77683,6 +77689,12 @@ def _initial_encode_outcome(result, *, apply_requested: bool) -> dict:
         outcome["standalone_validation_success"] = True
         outcome["primary_error"] = None
         return outcome
+    if standalone_success and getattr(metrics, "deferred_only", False) is True:
+        # Validated, never retried, and still applied in an apply run (the
+        # deferral lane is unchanged), but not an encoded rule: its own status
+        # and outcome, so no count reads it as a rule pass.
+        outcome["status"] = DEFERRED_ONLY_STATUS
+        outcome["outcome"] = DEFERRED_ONLY
     if metrics is not None and not standalone_success:
         try:
             labeled_issues = _eval_metric_issue_groups(metrics)
@@ -77761,7 +77773,10 @@ def _record_encode_source_binding(result, outcome: dict) -> None:
         result.success = False
         result.error = _SOURCE_UNBOUND_ERROR
         outcome["primary_error"] = _SOURCE_UNBOUND_ERROR
-    if kind != "invalid_input" or outcome["status"] == "standalone_validated":
+    if kind != "invalid_input" or outcome["status"] in {
+        "standalone_validated",
+        DEFERRED_ONLY_STATUS,
+    }:
         outcome["status"] = _SOURCE_UNBOUND_STATUS
     print(f"  outcome={outcome['status']} final_success=False source_binding=unbound")
 

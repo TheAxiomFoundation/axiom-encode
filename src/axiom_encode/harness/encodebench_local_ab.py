@@ -69,6 +69,7 @@ from axiom_encode.harness.encodebench_facts import (
 from axiom_encode.harness.encodebench_tags import UNKNOWN
 from axiom_encode.harness.eval_board import result_gate_pass
 from axiom_encode.harness.non_computational import (
+    DEFERRED_ONLY,
     NON_COMPUTATIONAL,
     NON_COMPUTATIONAL_ERROR,
     NON_COMPUTATIONAL_KINDS,
@@ -77,7 +78,17 @@ from axiom_encode.harness.non_computational import (
 LOCAL_ATTEMPT_SCHEMA = "axiom-encode/encodebench-local-attempt/v1"
 LOCAL_ATTEMPT_SCHEMA_RESOURCE = "data/encodebench_local_attempt.schema.json"
 
-EXIT_STATUSES = ("ok", "refused", "error", "timeout", "infra", NON_COMPUTATIONAL)
+#: ``deferred_only``: a validated module with no rule that only defers outputs
+#: (exit 0); measured, but never a rule pass.
+EXIT_STATUSES = (
+    "ok",
+    "refused",
+    "error",
+    "timeout",
+    "infra",
+    NON_COMPUTATIONAL,
+    DEFERRED_ONLY,
+)
 #: ``exit.error`` of a ``non_computational`` exit: the typed reason.
 NON_COMPUTATIONAL_EXIT_ERROR = re.compile(
     r"non_computational:(?:" + "|".join(NON_COMPUTATIONAL_KINDS) + r")"
@@ -368,8 +379,8 @@ def validate_local_attempt(record: Any) -> None:
     if exit_["code"] is not None and exit_["code"] > 2**31 - 1:
         raise _fail("exit.code", "must fit a 32-bit exit status")
     code = exit_["code"]
-    if status == "ok" and code != 0:
-        raise _fail("exit.code", "must be 0 on an 'ok' exit")
+    if status in {"ok", DEFERRED_ONLY} and code != 0:
+        raise _fail("exit.code", f"must be 0 on an {status!r} exit")
     if status == NON_COMPUTATIONAL and (code is None or code == 0):
         raise _fail(
             "exit.code",
@@ -390,7 +401,7 @@ def validate_local_attempt(record: Any) -> None:
         raise _fail("exit.infra_kind", "is set exactly when exit.status is 'infra'")
     if status in {"error", "timeout", "infra"} and exit_["error"] is None:
         raise _fail("exit.error", f"must describe a {status!r} exit")
-    if status in {"ok", "refused"} and exit_["error"] is not None:
+    if status in {"ok", "refused", DEFERRED_ONLY} and exit_["error"] is not None:
         raise _fail("exit.error", f"must be null on a {status!r} exit")
     if status == NON_COMPUTATIONAL and (
         not isinstance(exit_["error"], str)
@@ -419,16 +430,20 @@ def validate_local_attempt(record: Any) -> None:
             "is present exactly when an artifact digest is recorded "
             "(an artifact is never left unvalidated, a result never unbound)",
         )
-    if status in {"ok", "refused", NON_COMPUTATIONAL} and validation is None:
+    if status in {"ok", "refused", NON_COMPUTATIONAL, DEFERRED_ONLY} and (
+        validation is None
+    ):
         raise _fail("validation", f"is required on a {status!r} exit")
     if validation is not None:
         _validate_validation(validation, context, artifact)
         oracle_required = context["oracle"] == "policyengine"
         oracle_refused = oracle_required and validation["oracle"]["status"] != "pass"
-        if status == NON_COMPUTATIONAL and not _validation_clean(validation):
+        if status in {NON_COMPUTATIONAL, DEFERRED_ONLY} and not _validation_clean(
+            validation
+        ):
             raise _fail(
                 "exit.status",
-                "'non_computational' needs compile, CI and grounding to pass",
+                f"{status!r} needs compile, CI and grounding to pass",
             )
         if status == "ok" and (not _validation_clean(validation) or oracle_refused):
             raise _fail(
@@ -722,6 +737,8 @@ def local_record_as_eval_result(record: Mapping[str, Any]) -> dict[str, Any]:
             "policyengine_pass": {"pass": True, "fail": False}.get(oracle["status"]),
             "policyengine_score": oracle["score"],
         }
+        if status == DEFERRED_ONLY:
+            metrics["deferred_only"] = True
         if status == NON_COMPUTATIONAL:
             metrics["non_computational"] = {
                 "outcome": NON_COMPUTATIONAL,
@@ -735,7 +752,7 @@ def local_record_as_eval_result(record: Mapping[str, Any]) -> dict[str, Any]:
         "model": record["runner"]["model"],
         # As eval-suite: a refused candidate is not a success, and its
         # refusal is the row's error.
-        "success": status == "ok",
+        "success": status in {"ok", DEFERRED_ONLY},
         "error": (
             "Generated RuleSpec was refused by validation"
             if status == "refused"
@@ -792,7 +809,7 @@ def unit_cell(records: Sequence[Mapping[str, Any]], *, budget: int) -> Cell:
     if not measured:
         return Cell("infra")
     last = local_cell(measured[-1])
-    if last.state == NON_COMPUTATIONAL:
+    if last.state in {NON_COMPUTATIONAL, DEFERRED_ONLY}:
         # Terminal, and its own bucket: never incomplete, pass or failure.
         return last
     if last.state != "pass" and len(measured) < budget:
@@ -804,9 +821,10 @@ def local_cell(record: Mapping[str, Any]) -> Cell:
     """The paired-fold cell of one attempt record."""
     if record["exit"]["status"] == "infra":
         return Cell("infra")
-    if record_is_non_computational(record):
+    if record_is_non_computational(record) or record["exit"]["status"] == DEFERRED_ONLY:
         return Cell(
-            NON_COMPUTATIONAL, record["artifact"]["rulespec_sha256"] is not None
+            str(record["exit"]["status"]),
+            record["artifact"]["rulespec_sha256"] is not None,
         )
     result = local_record_as_eval_result(record)
     return Cell(

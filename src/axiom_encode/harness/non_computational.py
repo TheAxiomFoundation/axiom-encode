@@ -494,6 +494,11 @@ def unit_outcome(*, gate_clean: bool, content: str) -> str:
 #: EncodeBench and the queue facts count it apart (``deferred_module`` in the
 #: queue). It may still land through the deferral lane.
 DEFERRED_ONLY = "deferred_only"
+#: Re-score bucket of a stored module that cannot be read as RuleSpec.
+UNREADABLE = "unreadable"
+#: ``outcome.status`` of a validated deferral-only encode without apply. Exit
+#: 0 and no retry: it is not an error, but it is not an encoded rule either.
+DEFERRED_ONLY_STATUS = "standalone_deferred_only"
 
 
 def is_deferred_only_module(payload: object) -> bool:
@@ -527,7 +532,11 @@ def rescored_outcome(
     try:
         payload = yaml.safe_load(content)
     except (yaml.YAMLError, ValueError, TypeError, RecursionError):
-        return "pass", None
+        # Never a pass by default: a module that cannot be read is its own
+        # bucket.
+        return UNREADABLE, None
+    if not isinstance(payload, Mapping) or payload.get("format") != "rulespec/v1":
+        return UNREADABLE, None
     if is_deferred_only_module(payload):
         return DEFERRED_ONLY, None
     if not is_empty_module_claim(payload):

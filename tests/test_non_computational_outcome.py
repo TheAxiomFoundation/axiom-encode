@@ -874,3 +874,183 @@ def test_rescore_of_stored_results(content, source, heading, recorded, expected)
         )
         == expected
     )
+
+
+# -- deferral-only modules: validated, never an encoded rule -------------------
+
+
+def test_eval_marks_a_clean_deferral_only_module(tmp_path: Path):
+    deferral = tmp_path / "d.yaml"
+    deferral.write_text(DEFERRAL)
+    metrics = _metrics()
+    ev._record_deferred_only_outcome(metrics, rulespec_file=deferral)
+    assert metrics.deferred_only is True
+    # Still a validation success: it may apply through the deferral lane.
+    assert ev._eval_artifact_validation_error(metrics) is None
+    refused = _metrics(ci_pass=False, ci_issues=["x"])
+    ev._record_deferred_only_outcome(refused, rulespec_file=deferral)
+    assert refused.deferred_only is False
+    rules = tmp_path / "r.yaml"
+    rules.write_text("format: rulespec/v1\nrules:\n- name: x\n")
+    with_rule = _metrics()
+    ev._record_deferred_only_outcome(with_rule, rulespec_file=rules)
+    assert with_rule.deferred_only is False
+
+
+def _deferral_row(**overrides) -> dict:
+    row = {
+        "success": True,
+        "error": None,
+        "failure_kind": None,
+        "timed_out": False,
+        "metrics": {
+            "compile_pass": True,
+            "ci_pass": True,
+            "ungrounded_numeric_count": 0,
+            "source_numeric_occurrence_count": 0,
+            "missing_source_numeric_occurrence_count": 0,
+            "deferred_only": True,
+        },
+    }
+    row.update(overrides)
+    return row
+
+
+def test_board_and_facts_never_count_a_deferral_only_module_as_a_rule_pass():
+    from axiom_encode.harness.encodebench_facts import eval_result_fact
+    from axiom_encode.harness.encodebench_tags import compute_tags
+
+    row = _deferral_row()
+    assert eval_board.result_is_deferred_only(row)
+    assert eval_board.result_gate_pass(row) is False
+    assert eval_board._cell_for_result(row).state == "deferred_only"
+    fact = eval_result_fact(
+        {
+            **row,
+            "citation": MANUAL,
+            "runner": "r",
+            "backend": "codex",
+            "model": "m",
+            "output_file": "/eval/r/1.yaml",
+            "generated_output_sha256": "d0" * 32,
+        },
+        lambda citation, result: compute_tags(citation, "Notices.", programs=["snap"]),
+        run="run",
+        input_name="local",
+        encoder_version="v",
+        encoder_commit="c",
+        corpus_ref="x",
+        skip_reviewers=True,
+    )
+    assert fact["outcome"] == "deferred_only" and fact["deferred_module"] is True
+    assert fact["gate_pass"] is False and fact["first_failed_stage"] is None
+    assert report.metric_gate_pass(fact) is None
+    assert "deferred_only" in EXCLUDED_STATES
+    assert QUEUE_OUTCOME_CLASSES["deferred_only"] == "attempt"
+
+
+def test_board_fold_counts_deferral_only_apart(tmp_path: Path):
+    from tests.test_eval_board import (
+        CASE_IDENTITIES,
+        _payload,
+        _result,
+        _write_payload,
+    )
+    from tests.test_eval_board import _metrics as board_metrics
+
+    results = [
+        _result("terra", CASE_IDENTITIES[0]),
+        _result(
+            "terra",
+            CASE_IDENTITIES[1],
+            metrics={**board_metrics(), "deferred_only": True},
+        ),
+        _result("terra", CASE_IDENTITIES[2]),
+    ]
+    path = _write_payload(
+        tmp_path, "r.json", _payload([("terra", "codex", "gpt-5.6-terra")], results)
+    )
+    (stats,) = eval_board.fold_eval_board([path]).runners
+    assert stats.deferred_only_count == 1
+    assert (stats.gate_pass_count, stats.cases_run) == (2, 2)
+
+
+def test_encode_outcome_of_a_deferral_only_module(tmp_path: Path):
+    result = SimpleNamespace(
+        success=True, error=None, metrics=_metrics(deferred_only=True)
+    )
+    outcome = cli._initial_encode_outcome(result, apply_requested=False)
+    assert outcome["status"] == "standalone_deferred_only"
+    assert outcome["outcome"] == "deferred_only"
+    # Not an error: exit 0, no retry.
+    assert outcome["final_success"] is True
+    assert cli._encode_attempt_was_validator_rejected(result, outcome) is False
+    # The deferral lane is unchanged: an apply run may still apply it.
+    assert cli._can_attempt_apply(result) is True
+    event = _apply_event_from_outcome(outcome)
+    assert event["status"].value == "skipped"
+    assert event["reason_code"] == "deferred_only"
+    assert event["attrs"]["outcome"] == "deferred_only"
+    applied = {**outcome, "status": "apply_applied", "final_success": True}
+    applied_event = _apply_event_from_outcome(applied)
+    assert applied_event["status"].value == "passed"
+    assert applied_event["attrs"]["outcome"] == "deferred_only"
+
+
+def test_synced_run_carries_the_outcome_bucket():
+    from axiom_encode.harness.encoding_db import EncodingRun
+    from axiom_encode.supabase_sync import encoding_run_payload
+
+    run = EncodingRun(citation=MANUAL, agent_type="codex:encoder", agent_model="m")
+    run.outcome = {
+        "status": "standalone_deferred_only",
+        "outcome": "deferred_only",
+        "final_success": True,
+    }
+    payload = encoding_run_payload(run, "mock")
+    assert payload["outcome"]["outcome"] == "deferred_only"
+    assert payload["has_issues"] is False
+
+
+def test_local_record_has_a_deferral_only_exit(tmp_path: Path):
+    from axiom_encode.harness.encodebench_local_ab import (
+        local_attempt_facts,
+        local_cell,
+        read_local_run,
+        unit_cell,
+        validate_local_attempt,
+    )
+    from tests.test_encodebench_local_ab import _record, _tag, _write
+
+    record = _record(1, outcome=True)
+    record["exit"] = {
+        "status": "deferred_only",
+        "code": 0,
+        "error": None,
+        "infra_kind": None,
+    }
+    validate_local_attempt(record)
+    assert local_cell(record).state == "deferred_only"
+    assert unit_cell([record], budget=3).state == "deferred_only"
+    [row] = local_attempt_facts(
+        read_local_run(_write(tmp_path, "r.json", [record])), _tag
+    )
+    assert row["deferred_module"] is True and row["gate_pass"] is False
+    bad = _record(1, outcome=True)
+    bad["exit"] = {
+        "status": "deferred_only",
+        "code": 1,
+        "error": None,
+        "infra_kind": None,
+    }
+    with pytest.raises(Exception, match="exit.code"):
+        validate_local_attempt(bad)
+
+
+def test_rescore_never_keeps_an_unreadable_module_as_a_pass():
+    from axiom_encode.harness.non_computational import rescored_outcome
+
+    for content in ("rules: [\n", "- not a mapping\n", ""):
+        assert rescored_outcome(
+            content, BLANK, recorded_pass=True, corpus_citation_path=POLICY
+        ) == ("unreadable", None)

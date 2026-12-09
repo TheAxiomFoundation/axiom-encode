@@ -61,7 +61,9 @@ def rescore(records: Path, runs: Path, headings: dict) -> dict:
             unit_dir.glob("generated/_eval_workspaces/*/*/workspace/source.txt")
         )
         if recorded_pass and (module is None or not sources):
-            counts["pass_unreadable"] += 1
+            # A recorded pass whose bytes are gone is never kept as a pass.
+            counts["unreadable"] += 1
+            units.append({"citation": citation, "outcome": "unreadable", "kind": None})
             continue
         outcome, kind = rescored_outcome(
             module.read_text() if module else "",
