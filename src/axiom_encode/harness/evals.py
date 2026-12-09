@@ -218,6 +218,13 @@ from .importer_interface import (
 from .importer_interface import (
     RemovalRecord as ImporterInterfaceRemovalRecord,
 )
+from .non_computational import (
+    NON_COMPUTATIONAL,
+    NON_COMPUTATIONAL_ERROR,
+    corpus_unit_heading,
+    is_deferred_only_module,
+    non_computational_record,
+)
 from .observability import emit_eval_result, extract_reasoning_output_tokens
 from .policyengine_runtime import (
     POLICYENGINE_RUNTIME_PIN_PATH,
@@ -282,7 +289,7 @@ from .validator_pipeline import (
 
 EvalMode = Literal["cold", "repo-augmented"]
 EvalOracleMode = Literal["none", "policyengine"]
-EvalFailureKind = Literal["timeout", "validation", "error"]
+EvalFailureKind = Literal["timeout", "validation", "error", "non_computational"]
 
 
 class _PreservedRepairOverlayError(ValueError):
@@ -1078,6 +1085,16 @@ class EvalArtifactMetrics:
     # never decide ``ci_pass``, are never in ``ci_issues`` and are not shown
     # to the reviewer or the model.
     source_statement_report: list[dict[str, object]] = field(default_factory=list)
+    # The `non_computational` outcome record of a gate-clean complete-source
+    # candidate whose module has no rules and no deferred outputs
+    # (`harness/non_computational.py`): `{"outcome", "kind", "items"}`. Set
+    # only when compile and CI pass; the result is then neither a pass nor a
+    # refusal (`EvalResult.error` is `NON_COMPUTATIONAL_ERROR`).
+    non_computational: dict[str, object] | None = None
+    # A gate-clean module with no rule that only defers outputs
+    # (`harness/non_computational.py`, ``DEFERRED_ONLY``). It validates and
+    # may still apply, but it is never counted as an encoded rule.
+    deferred_only: bool = False
     # Findings left out of ``source_statement_report`` by its bounds, per check.
     source_statement_report_truncated: dict[str, int] = field(default_factory=dict)
 
@@ -1600,7 +1617,7 @@ def _validate_eval_result_artifact_binding(
                 f"'{field_name}'"
             )
     failure_kind = payload.get("failure_kind")
-    if failure_kind not in {None, "timeout", "validation", "error"}:
+    if failure_kind not in {None, "timeout", "validation", "error", NON_COMPUTATIONAL}:
         raise ValueError(f"{artifact_name} has an invalid failure_kind")
     timed_out = payload.get("timed_out", False)
     if not isinstance(timed_out, bool):
@@ -6642,6 +6659,12 @@ def _eval_result_from_payload(
             source_statement_report_truncated=dict(
                 metrics_payload.get("source_statement_report_truncated") or {}
             ),
+            non_computational=(
+                dict(metrics_payload["non_computational"])
+                if isinstance(metrics_payload.get("non_computational"), dict)
+                else None
+            ),
+            deferred_only=metrics_payload.get("deferred_only") is True,
             embedded_source_present=bool(
                 metrics_payload.get("embedded_source_present", False)
             ),
@@ -10221,7 +10244,7 @@ def evaluate_artifact(
         _authoritative_corpus_scope(local_corpus_release),
         _authoritative_rulespec_dependency_scope(rulespec_dependency_roots),
     ):
-        return _evaluate_artifact_in_scope(
+        metrics = _evaluate_artifact_in_scope(
             rulespec_file=rulespec_file,
             policy_repo_root=policy_repo_root,
             axiom_rules_path=axiom_rules_path,
@@ -10251,6 +10274,64 @@ def evaluate_artifact(
                 else {}
             ),
         )
+    _record_deferred_only_outcome(metrics, rulespec_file=rulespec_file)
+    if require_complete_source_unit:
+        _record_non_computational_outcome(
+            metrics,
+            rulespec_file=rulespec_file,
+            source_text=source_text,
+            source_citation_path=source_citation_path,
+            local_corpus_release=local_corpus_release,
+        )
+    return metrics
+
+
+def _record_non_computational_outcome(
+    metrics: EvalArtifactMetrics,
+    *,
+    rulespec_file: Path,
+    source_text: str,
+    source_citation_path: str | None,
+    local_corpus_release: object = None,
+) -> None:
+    """Mark a gate-clean empty claim as `non_computational` (never a pass).
+
+    The complete-source gate already refused an empty claim without a
+    structural proof (`complete-source-unit:non-computational/unproven`), so
+    a clean empty claim here was proven; the record names the proof's kind.
+    """
+
+    if not isinstance(metrics, EvalArtifactMetrics):
+        return
+    if not (metrics.compile_pass and metrics.ci_pass):
+        return
+    try:
+        content = rulespec_file.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return
+    citation_path = source_citation_path or _module_corpus_citation_path(content) or ""
+    metrics.non_computational = non_computational_record(
+        content,
+        source_text,
+        corpus_citation_path=citation_path,
+        unit_heading=corpus_unit_heading(citation_path, local_corpus_release),
+    )
+
+
+def _record_deferred_only_outcome(
+    metrics: EvalArtifactMetrics, *, rulespec_file: Path
+) -> None:
+    """Mark a gate-clean module with no rule that only defers outputs."""
+
+    if not isinstance(metrics, EvalArtifactMetrics):
+        return
+    if not (metrics.compile_pass and metrics.ci_pass):
+        return
+    try:
+        payload = yaml.safe_load(rulespec_file.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError, ValueError, RecursionError):
+        return
+    metrics.deferred_only = is_deferred_only_module(payload)
 
 
 def _module_corpus_citation_path(content: str) -> str | None:
@@ -11525,27 +11606,6 @@ def _apply_generated_eval_repairs(
     # avoid an import cycle: cli imports this module during startup.
     if cli_helpers is None:
         from axiom_encode import cli as cli_helpers
-
-    scalar_relation_issues = []
-    for issue in companion_issues:
-        parsed = cli_helpers._parse_scalar_relation_row_issue(str(issue))
-        if parsed is not None:
-            scalar_relation_issues.append(parsed)
-    if scalar_relation_issues:
-        relation_row_repairs = [
-            f"relation_row:{name}"
-            for name in cli_helpers._repair_scalar_relation_rows(
-                rules_file=rulespec_file,
-                test_file=test_file,
-                policy_repo_path=policy_repo_root,
-                parsed_issues=scalar_relation_issues,
-                generated_anchor=cli_helpers._relative_output_to_anchor(
-                    relative_output, policy_repo_path=policy_repo_root
-                ),
-            )
-        ]
-        repairs.extend(relation_row_repairs)
-        changes.step("relation_row", len(relation_row_repairs))
 
     if any("mixes derived output entities" in str(issue) for issue in companion_issues):
         mixed_entity_repairs = [
@@ -12990,6 +13050,8 @@ def _eval_artifact_validation_error(
         return "Generated RuleSpec failed CI validation"
     if require_policyengine and metrics.policyengine_pass is not True:
         return "Generated RuleSpec failed PolicyEngine oracle validation"
+    if metrics.non_computational is not None:
+        return NON_COMPUTATIONAL_ERROR
     return None
 
 
@@ -13008,6 +13070,8 @@ def _eval_result_outcome(
     failure_kind: EvalFailureKind | None
     if terminal_timeout:
         failure_kind = "timeout"
+    elif validation_error == NON_COMPUTATIONAL_ERROR:
+        failure_kind = NON_COMPUTATIONAL
     elif validation_error is not None:
         failure_kind = "validation"
     elif response.error is not None or not wrote_artifact:
@@ -21658,6 +21722,58 @@ def _normalize_annual_test_period_value(
     return f"{year}-01-01"
 
 
+def _rulespec_module_path(rulespec_path: Path | None) -> str | None:
+    """`policies/.../block-1` for a staged RuleSpec path, or None."""
+    if rulespec_path is None:
+        return None
+    parts = rulespec_path.with_suffix("").parts
+    roots = [
+        index
+        for index, part in enumerate(parts)
+        if part in RULESPEC_ATOMIC_MODULE_ROOTS
+    ]
+    if not roots:
+        return None
+    return "/".join(parts[roots[-1] :])
+
+
+def _local_test_key_rule_name(key: object, module_path: str | None) -> str | None:
+    """The rule name of a test key that names this module, else None.
+
+    `name` and `#name` are local. `<jurisdiction>:<path>#name` is local only
+    when `<path>` is this module's path; an import (`other#name`) is not.
+    """
+    text = str(key)
+    if "#" not in text:
+        return text
+    prefix, name = text.rsplit("#", 1)
+    if not prefix:
+        return name
+    if module_path is not None and prefix.split(":", 1)[-1] == module_path:
+        return name
+    return None
+
+
+def _rulespec_string_rule_names(rulespec_content: str | None) -> frozenset[str]:
+    """Names of the module's rules with `dtype: String` (their values stay as written)."""
+    if not rulespec_content:
+        return frozenset()
+    try:
+        payload = yaml.safe_load(rulespec_content)
+    except yaml.YAMLError:
+        return frozenset()
+    rules = payload.get("rules") if isinstance(payload, dict) else None
+    if not isinstance(rules, list):
+        return frozenset()
+    return frozenset(
+        rule["name"]
+        for rule in rules
+        if isinstance(rule, dict)
+        and isinstance(rule.get("name"), str)
+        and rule.get("dtype") == "String"
+    )
+
+
 def _extract_rulespec_period_granularity(rulespec_content: str | None) -> str | None:
     """Return the first declared RuleSpec period name."""
     if rulespec_content is None:
@@ -21701,7 +21817,17 @@ def _coerce_test_payload_to_case_list(payload: object) -> list[object] | None:
 def _normalize_test_case_value(value: object) -> object:
     """Collapse entity/time wrappers in generated RuleSpec test values to scalars."""
     if isinstance(value, list):
-        return [_normalize_test_case_value(item) for item in value]
+        # A list item that is a mapping is a member record of a relation or
+        # table input (`- '#input.amount': 80`). Its keys name the member's
+        # fields, so it is never collapsed; only its values are normalized. A
+        # field that is not an input reference is refused by the validator
+        # (`tests:relation-record/field-not-input`), not renamed here.
+        return [
+            {key: _normalize_test_case_value(inner) for key, inner in item.items()}
+            if isinstance(item, dict)
+            else _normalize_test_case_value(item)
+            for item in value
+        ]
     if isinstance(value, str):
         expression = value.strip()
         # ISO date facts can also parse as subtraction (2024-12-31 -> 1981).
@@ -21844,10 +21970,38 @@ def _normalize_test_periods_to_effective_dates(
     content: str,
     rulespec_content: str | None = None,
     source_text: str | None = None,
+    rulespec_path: Path | None = None,
 ) -> str:
     """Normalize generated test values; keep each case period as the model wrote it."""
     normalized = _normalize_comma_numeric_literals(content)
     module_granularity = _extract_rulespec_period_granularity(rulespec_content)
+    string_outputs = _rulespec_string_rule_names(rulespec_content)
+    module_path = _rulespec_module_path(rulespec_path)
+    # The comma step works on text, so it also changes a String output such as
+    # "1,000". The model's own scalars of local String outputs are read from
+    # the text before that step and kept.
+    raw_string_outputs: list[dict[object, object]] = []
+    if string_outputs:
+        try:
+            raw_payload = yaml.safe_load(content)
+        except yaml.YAMLError:
+            raw_payload = None
+        raw_cases = (
+            _coerce_test_payload_to_case_list(raw_payload)
+            if raw_payload is not None
+            else None
+        ) or []
+        for raw_case in raw_cases:
+            raw_output = raw_case.get("output") if isinstance(raw_case, dict) else None
+            raw_string_outputs.append(
+                {
+                    key: value
+                    for key, value in raw_output.items()
+                    if _local_test_key_rule_name(key, module_path) in string_outputs
+                }
+                if isinstance(raw_output, dict)
+                else {}
+            )
     effective_date = _extract_effective_date_for_tests(
         rulespec_content=rulespec_content,
         source_text=source_text,
@@ -21882,7 +22036,7 @@ def _normalize_test_periods_to_effective_dates(
             ):
                 positive_output_keys.update(_case_output_keys(case))
 
-    def normalize_case(case: object) -> object:
+    def normalize_case(case: object, raw_strings: dict[object, object]) -> object:
         if not isinstance(case, dict):
             return case
         if _is_exact_repair_removal_marker(case):
@@ -21899,7 +22053,9 @@ def _normalize_test_periods_to_effective_dates(
                 }
         if "output" in normalized_case and isinstance(normalized_case["output"], dict):
             normalized_case["output"] = {
-                child_key: _normalize_test_case_output_value(child_value)
+                child_key: raw_strings.get(child_key, child_value)
+                if _local_test_key_rule_name(child_key, module_path) in string_outputs
+                else _normalize_test_case_output_value(child_value)
                 for child_key, child_value in normalized_case["output"].items()
             }
         if "expect" in normalized_case:
@@ -21909,8 +22065,13 @@ def _normalize_test_periods_to_effective_dates(
         return normalized_case
 
     if cases is not None:
-        filtered_cases: list[object] = []
-        for case in cases:
+        aligned_raw_strings: list[dict[object, object]] = (
+            raw_string_outputs
+            if len(raw_string_outputs) == len(cases)
+            else [{} for _case in cases]
+        )
+        filtered_cases: list[tuple[object, dict[object, object]]] = []
+        for case, raw_strings in zip(cases, aligned_raw_strings, strict=True):
             if (
                 module_granularity == "Month"
                 and effective_date is not None
@@ -21921,10 +22082,10 @@ def _normalize_test_periods_to_effective_dates(
                 and (_case_output_keys(case) & positive_output_keys)
             ):
                 continue
-            filtered_cases.append(case)
+            filtered_cases.append((case, raw_strings))
         return (
             safe_dump_yaml(
-                [normalize_case(case) for case in filtered_cases],
+                [normalize_case(case, raw) for case, raw in filtered_cases],
                 sort_keys=False,
             ).strip()
             + "\n"
@@ -22229,7 +22390,10 @@ def _stage_companion_test_content(
         run(
             "test_case_normalization",
             lambda text: _normalize_test_periods_to_effective_dates(
-                text, rulespec_content=rulespec_content, source_text=source_text
+                text,
+                rulespec_content=rulespec_content,
+                source_text=source_text,
+                rulespec_path=rulespec_path,
             ),
         )
         run(

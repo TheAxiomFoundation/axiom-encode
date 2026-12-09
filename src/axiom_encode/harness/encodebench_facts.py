@@ -45,6 +45,14 @@ from axiom_encode.harness.eval_board import (
     load_eval_suite_results,
     resolve_board_input_path,
     result_gate_pass,
+    result_is_deferred_only,
+    result_is_non_computational,
+)
+from axiom_encode.harness.non_computational import (
+    DEFERRED_ONLY,
+    DEFERRED_ONLY_STATUS,
+    NON_COMPUTATIONAL,
+    NON_COMPUTATIONAL_STATUS,
 )
 
 FACT_SCHEMA = "axiom-encode/encodebench-fact/v1"
@@ -81,6 +89,13 @@ ADVISORY_STAGES = ("reviewer", "record_review", "oracle")
 QUEUE_OUTCOME_CLASSES: Mapping[str, str] = {
     "clean_candidate": "attempt",
     "deferred_module": "attempt",
+    # A gate-clean empty module with structural proof that the unit states
+    # nothing to compute: a terminal encoder result, but neither a gate pass
+    # nor a refusal; rates leave it out (``non_computational`` column).
+    "non_computational": "attempt",
+    # The runner's name for a validated deferral-only encode (status
+    # `standalone_deferred_only`), counted apart as `deferred_module` is.
+    "deferred_only": "attempt",
     "refused": "attempt",
     "timeout": "attempt",
     "unknown": "attempt",
@@ -116,6 +131,11 @@ def _first_failed(row: Mapping[str, Any]) -> str | None:
             return name
     if row.get("unmapped_keys"):
         return UNMAPPED
+    if row.get("non_computational") or (
+        row.get("deferred_module") and row.get("stage_infra") != "fail"
+    ):
+        # Its own outcome: nothing failed.
+        return None
     if not row.get("gate_pass") and row.get("stage_infra") != "fail":
         return UNLOCATED
     return None
@@ -280,7 +300,8 @@ def queue_fact(record: Mapping[str, Any], tags: UnitTags) -> dict[str, Any]:
         **_stage_columns(),
         "outcome": outcome,
         "gate_pass": outcome in {"clean_candidate", "deferred_module"},
-        "deferred_module": outcome == "deferred_module",
+        "deferred_module": outcome in {"deferred_module", DEFERRED_ONLY},
+        "non_computational": outcome == NON_COMPUTATIONAL,
         "failed_keys": [],
         "unmapped_keys": [],
         "reviewer": UNKNOWN,
@@ -340,7 +361,12 @@ def queue_fact(record: Mapping[str, Any], tags: UnitTags) -> dict[str, Any]:
             row["stage_source_bound"] = "fail"
             _mark_recorded(row, failed_stages)
         else:
-            validation_ran = status in {"standalone_validated", "standalone_failed"}
+            validation_ran = status in {
+                "standalone_validated",
+                "standalone_failed",
+                NON_COMPUTATIONAL_STATUS,
+                DEFERRED_ONLY_STATUS,
+            }
             # An explicit compile result wins over inference from findings.
             recorded_compile = record.get("compile")
             if recorded_compile == "no":
@@ -466,6 +492,7 @@ def eval_result_fact(
         "outcome": UNKNOWN,
         "gate_pass": False,
         "deferred_module": False,
+        "non_computational": False,
         "failed_keys": [],
         "unmapped_keys": [],
         "reviewer": "not_run",
@@ -596,7 +623,13 @@ def eval_result_fact(
                 else "not_measured"
             )
         row["gate_pass"] = result_gate_pass(dict(result))
-        if row["gate_pass"]:
+        if result_is_non_computational(dict(result)):
+            row["outcome"] = NON_COMPUTATIONAL
+            row["non_computational"] = True
+        elif result_is_deferred_only(dict(result)):
+            row["outcome"] = DEFERRED_ONLY
+            row["deferred_module"] = True
+        elif row["gate_pass"]:
             row["outcome"] = "gate_pass"
         elif result.get("timed_out") is True or result.get("failure_kind") in {
             "timeout",

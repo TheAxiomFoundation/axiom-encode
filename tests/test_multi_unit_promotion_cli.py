@@ -72,7 +72,10 @@ def rule_text(name: str, imports: tuple[str, ...] = ()) -> str:
         "  source_verification:\n"
         f"    corpus_citation_path: {citation(name)}\n"
         f"    source_sha256: {'a' * 64}\n"
-        "rules: []\n"
+        # One rule: a module that encodes nothing is a non_computational unit,
+        # which promotion refuses before any validation.
+        "rules:\n"
+        "  - name: probe_value\n"
     )
 
 
