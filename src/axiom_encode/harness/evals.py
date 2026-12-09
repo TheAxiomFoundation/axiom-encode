@@ -21426,7 +21426,7 @@ def _rulespec_module_path(rulespec_path: Path | None) -> str | None:
     roots = [
         index
         for index, part in enumerate(parts)
-        if part in {"policies", "regulations", "statutes"}
+        if part in RULESPEC_ATOMIC_MODULE_ROOTS
     ]
     if not roots:
         return None

@@ -153,11 +153,55 @@ def test_table_record_field_is_checked_too():
         {f"{P}input.resource_value": 600},
         {"input.resource_value": 600, "id": "m1"},
         {"entity_id": "m1", f"{P}relation.owners": []},
-        {f"{P}total_resources": 5},  # a rule of the module
     ],
 )
 def test_valid_record_fields_pass(record):
     assert _issues([record]) == []
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        # The engine refuses a dataset input that names a derived rule
+        # (`DerivedRuleDatasetInput`), so a rule name is refused here first.
+        f"{P}total_resources",
+        "total_resources",
+        # A rule of another module with a local rule's name.
+        "us-xx:policies/other/block-9#total_resources",
+    ],
+)
+def test_rule_name_in_a_member_record_is_refused(field):
+    assert len(_issues([{field: 5}])) == 1
+
+
+@pytest.mark.parametrize(
+    ("table", "id_key"),
+    [("Person", "person_id"), ("TaxUnit", "tax_unit_id"), ("Asset", "asset_id")],
+)
+def test_table_row_entity_id_key_passes(table, id_key):
+    case = {"name": "case", "tables": {table: [{id_key: "r1", f"{P}input.x": 1}]}}
+    assert find_relation_record_field_issues(_MODULE, [case]) == []
+
+
+def test_entity_id_key_of_another_entity_is_refused_in_a_table_row():
+    case = {"name": "case", "tables": {"Person": [{"tax_unit_id": "r1"}]}}
+    assert len(find_relation_record_field_issues(_MODULE, [case])) == 1
+
+
+def test_relation_record_does_not_accept_an_entity_id_key():
+    # Only table rows read `<entity>_id`; a relation item reads `id`/`entity_id`.
+    assert len(_issues([{"person_id": "p1", f"{P}input.resource_value": 1}])) == 1
+
+
+def test_table_row_id_keys_are_the_runner_keys():
+    from axiom_encode.harness.validator_pipeline import (
+        ValidatorPipeline,
+        _table_row_id_keys,
+    )
+
+    pipeline = object.__new__(ValidatorPipeline)
+    for entity in ("Person", "TaxUnit", "SnapUnit", "Asset"):
+        assert f"{pipeline._snake_case(entity)}_id" in _table_row_id_keys(entity)
 
 
 def test_string_output_keeps_the_model_scalar():
@@ -220,3 +264,23 @@ def test_companion_payload_check_reports_the_typed_issue():
         getattr(issue, "check", None) == CHECK_RELATION_RECORD_FIELD_NOT_INPUT.id
         for issue in issues
     )
+
+
+def test_string_output_of_a_legislation_module_keeps_the_model_scalar():
+    uk_key = "uk:legislation/ukpga/2020/1/section/2#notice_code"
+    staged = _normalize_test_periods_to_effective_dates(
+        yaml.safe_dump(
+            [
+                {
+                    "name": "case",
+                    "period": "2026-01",
+                    "input": {},
+                    "output": {uk_key: "93"},
+                }
+            ],
+            sort_keys=False,
+        ),
+        rulespec_content=_MODULE,
+        rulespec_path=Path("generated/runner/legislation/ukpga/2020/1/section/2.yaml"),
+    )
+    assert yaml.safe_load(staged)[0]["output"][uk_key] == "93"

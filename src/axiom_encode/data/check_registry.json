@@ -1615,7 +1615,7 @@
       "fix": "Write each member field as `<module>#input.<name>: <value>`, with the input name that the module's formula reads.",
       "gate": "tests",
       "id": "tests:relation-record/field-not-input",
-      "requires": "Each field of a member record in a relation or table test input is an input reference (`<module>#input.<name>`), a relation reference, an `id`, or a rule of the module.",
+      "requires": "Each field of a member record in a relation or table test input is an input reference (`<module>#input.<name>`), a relation reference, or a row id key (`id`, `entity_id`, `<entity>_id` for a table row).",
       "severity": "important",
       "site": "axiom_encode/harness/validator_pipeline.py:find_relation_record_field_issues",
       "title": "A relation or table member record has a field that is not an input",
