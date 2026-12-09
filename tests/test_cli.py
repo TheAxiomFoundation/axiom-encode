@@ -125,6 +125,7 @@ from axiom_encode.cli import (
     _manifest_coverage_by_file,
     _medicaid_magi_income_helper_issue_names,
     _missing_input_assignments_from_validation,
+    _nearest_exact_proof_excerpt,
     _normalize_invalid_proof_atom_kinds,
     _normalize_invalid_proof_atom_kinds_file,
     _normalize_top_level_parameter_values_to_versions,
@@ -10131,12 +10132,15 @@ rules:
     assert payload["units"] == [{"name": "CAD", "kind": "currency", "minor_units": 2}]
 
 
-def test_repair_generated_nonexact_proof_excerpt(tmp_path):
+def test_repair_generated_nonexact_proof_excerpt_is_refused_with_nearest_span(
+    tmp_path,
+):
+    """A paraphrase is not re-anchored to another span; the hint names that span."""
     output_root = tmp_path / "out"
     rules_file = output_root / "model" / "policies" / "benefit.yaml"
     rules_file.parent.mkdir(parents=True)
     rules_file.write_text(
-        """format: rulespec/v1
+        original := """format: rulespec/v1
 module:
   summary: |-
     Single individuals or single parent families
@@ -10170,12 +10174,19 @@ rules:
         ],
     )
 
-    assert repaired == ["additional_child_amount[0]"]
-    payload = yaml.safe_load(rules_file.read_text())
-    assert payload["rules"][0]["metadata"]["proof"]["atoms"][0]["source"] == {
-        "corpus_citation_path": "ca/policy/example",
-        "excerpt": "$533 with 2 children",
-    }
+    assert repaired == []
+    assert rules_file.read_text() == original
+    assert (
+        _nearest_exact_proof_excerpt(
+            source_text=(
+                "Single individuals or single parent families\n"
+                "$267 with no children\n$533 with 2 children"
+            ),
+            excerpt="maximum payment of $533 for 2 children",
+            citation_path="ca/policy/example",
+        )
+        == "$533 with 2 children"
+    )
 
 
 def test_repair_nonexact_proof_excerpt_does_not_abort_without_bound_corpus(
@@ -10225,12 +10236,12 @@ rules:
     assert rules_file.read_text() == original
 
 
-def test_repair_generated_nonexact_proof_excerpt_uses_atom_numeric_profile(tmp_path):
+def test_nearest_proof_excerpt_hint_uses_atom_numeric_profile(tmp_path):
     output_root = tmp_path / "out"
     rules_file = output_root / "model" / "policies" / "benefit.yaml"
     rules_file.parent.mkdir(parents=True)
     rules_file.write_text(
-        """format: rulespec/v1
+        original := """format: rulespec/v1
 module:
   summary: |-
     Der Betrag ist laut Tabelle 34,87 Euro.
@@ -10264,12 +10275,19 @@ rules:
         ],
     )
 
-    assert repaired == ["german_amount[0]"]
-    payload = yaml.safe_load(rules_file.read_text())
-    assert payload["rules"][0]["metadata"]["proof"]["atoms"][0]["source"] == {
-        "corpus_citation_path": "de/statute/example/1",
-        "excerpt": "Der maßgebliche Betrag ist laut Gesetz 1 034,87 Euro.",
-    }
+    assert repaired == []
+    assert rules_file.read_text() == original
+    assert (
+        _nearest_exact_proof_excerpt(
+            source_text=(
+                "Der Betrag ist laut Tabelle 34,87 Euro.\n\n"
+                "Der maßgebliche Betrag ist laut Gesetz 1 034,87 Euro."
+            ),
+            excerpt="Der Betrag ist laut Tabelle 1 034,87 Euro.",
+            citation_path="de/statute/example/1",
+        )
+        == "Der maßgebliche Betrag ist laut Gesetz 1 034,87 Euro."
+    )
 
 
 def test_quoted_review_finding_excerpts_extracts_mandatory_phrases(tmp_path):
@@ -10483,14 +10501,14 @@ rules:
     assert rules_file.read_text() == original
 
 
-def test_repair_generated_nonexact_proof_excerpt_uses_child_citation(
+def test_repair_generated_nonexact_proof_excerpt_reads_child_citation(
     tmp_path, monkeypatch
 ):
     output_root = tmp_path / "out"
     rules_file = output_root / "model" / "policies" / "benefit.yaml"
     rules_file.parent.mkdir(parents=True)
     rules_file.write_text(
-        """format: rulespec/v1
+        original := """format: rulespec/v1
 module:
   summary: Parent source does not contain the Alberta amount.
 rules:
@@ -10531,13 +10549,11 @@ rules:
         ],
     )
 
-    assert repaired == ["alberta_age_amount[0]"]
+    # The child citation's text is read; the paraphrase is not re-anchored to
+    # the sentence there (a different wording is not typography).
     assert requested_paths == [("ca/policy/example/alberta", corpus_release)]
-    payload = yaml.safe_load(rules_file.read_text())
-    assert (
-        payload["rules"][0]["metadata"]["proof"]["atoms"][0]["source"]["excerpt"]
-        == "The maximum amount for age is $6,100."
-    )
+    assert repaired == []
+    assert rules_file.read_text() == original
 
 
 def test_reanchor_legacy_exact_dependent_proof_excerpt_binds_signed_body(
@@ -13123,7 +13139,7 @@ def test_exact_source_excerpt_candidates_do_not_split_legal_abbreviations(citati
     assert first_sentence in candidates
 
 
-def test_repair_generated_wrapped_proof_excerpt_passes_literal_validation(
+def test_repair_generated_paraphrased_proof_excerpt_is_not_reanchored(
     tmp_path, monkeypatch
 ):
     source_text = """(ii) If the agency uses the option under paragraph (e)(2)(i) of
@@ -13136,7 +13152,7 @@ by the applicable Federal minimum wage requirement under 29 U.S.C.
     rules_file = output_root / "model" / "regulations" / "435" / "552.yaml"
     rules_file.parent.mkdir(parents=True)
     rules_file.write_text(
-        """format: rulespec/v1
+        original := """format: rulespec/v1
 rules:
 - name: work_hours
   kind: derived
@@ -13170,18 +13186,18 @@ rules:
         ],
     )
 
-    assert repaired == ["work_hours[0]"]
-    payload = yaml.safe_load(rules_file.read_text())
-    excerpt = payload["rules"][0]["metadata"]["proof"]["atoms"][0]["source"]["excerpt"]
-    assert excerpt in source_text
+    assert repaired == []
+    assert rules_file.read_text() == original
     validation = validate_rulespec_proofs(
         rules_file.read_text(),
         source_texts={"us/regulation/42/435/552": source_text},
     )
-    assert validation.passed, validation.issues
+    assert not validation.passed
+    (issue,) = [i for i in validation.issues if "evidence not found" in str(i)]
+    assert "nearest exact span in the provision is:" in str(issue)
 
 
-def test_repair_generated_proof_excerpt_from_wrong_declared_subsection(
+def test_proof_excerpt_from_wrong_declared_subsection_is_refused_with_scoped_hint(
     tmp_path, monkeypatch
 ):
     correct_excerpt = (
@@ -13202,7 +13218,7 @@ def test_repair_generated_proof_excerpt_from_wrong_declared_subsection(
     rules_file = output_root / "model" / "regulations" / "435" / "552.yaml"
     rules_file.parent.mkdir(parents=True)
     rules_file.write_text(
-        f"""format: rulespec/v1
+        original := f"""format: rulespec/v1
 rules:
 - name: monthly_income_threshold_for_community_engagement
   kind: derived
@@ -13240,16 +13256,20 @@ rules:
         ],
     )
 
-    payload = yaml.safe_load(rules_file.read_text())
-    repaired_excerpt = payload["rules"][0]["metadata"]["proof"]["atoms"][0]["source"][
-        "excerpt"
-    ]
-    assert repaired == ["monthly_income_threshold_for_community_engagement[0]"]
-    assert repaired_excerpt == correct_excerpt
-    assert repaired_excerpt in source_text
+    # Another subsection's sentence is not stored as the proof; the refusal's
+    # hint names an in-scope span instead.
+    assert repaired == []
+    assert rules_file.read_text() == original
+    nearest = _nearest_exact_proof_excerpt(
+        source_text=source_text,
+        excerpt=wrong_excerpt,
+        citation_path="us/regulation/42/435/552",
+        rule_source="42 CFR 435.552(a)(6), (f)(1)",
+    )
+    assert nearest == correct_excerpt
 
 
-def test_repair_generated_proof_excerpt_from_wrong_numeric_subsection(
+def test_proof_excerpt_from_wrong_numeric_subsection_is_refused_with_scoped_hint(
     tmp_path, monkeypatch
 ):
     correct_excerpt = (
@@ -13276,7 +13296,7 @@ def test_repair_generated_proof_excerpt_from_wrong_numeric_subsection(
     rules_file = output_root / "model" / "regulations" / "435" / "552.yaml"
     rules_file.parent.mkdir(parents=True)
     rules_file.write_text(
-        f"""format: rulespec/v1
+        original := f"""format: rulespec/v1
 rules:
 - name: monthly_income_threshold_for_community_engagement
   kind: derived
@@ -13314,17 +13334,18 @@ rules:
         ],
     )
 
-    payload = yaml.safe_load(rules_file.read_text())
-    repaired_excerpt = payload["rules"][0]["metadata"]["proof"]["atoms"][0]["source"][
-        "excerpt"
-    ]
-    assert repaired == ["monthly_income_threshold_for_community_engagement[0]"]
-    assert repaired_excerpt != wrong_excerpt
-    validation = validate_rulespec_proofs(
-        rules_file.read_text(),
-        source_texts={"us/regulation/42/435/552": source_text},
+    # Another subsection's sentence is not stored as the proof; the refusal's
+    # hint names an in-scope span instead.
+    assert repaired == []
+    assert rules_file.read_text() == original
+    nearest = _nearest_exact_proof_excerpt(
+        source_text=source_text,
+        excerpt=wrong_excerpt,
+        citation_path="us/regulation/42/435/552",
+        rule_source="42 CFR 435.552(a)(6), (f)(1)",
     )
-    assert validation.passed, validation.issues
+    assert nearest is not None and nearest != wrong_excerpt
+    assert nearest in source_text
 
 
 def test_declared_subsection_source_keeps_corpus_evidence_segments_separate():
@@ -31055,12 +31076,14 @@ rules:
             tmp_path / "out" / "codex-test-model" / "policies" / "benefit.yaml"
         )
         output_file.parent.mkdir(parents=True)
+        # The model's excerpts differ from the source only by a dash variant
+        # (typography), so the repair stores the printed text.
         output_file.write_text(
             """format: rulespec/v1
 module:
   summary: |-
-    $533 with 2 children
-    $267 with no children
+    Two-children payment $533
+    No-children payment $267
 rules:
 - name: two_children
   kind: parameter
@@ -31071,7 +31094,7 @@ rules:
         kind: parameter
         source:
           corpus_citation_path: ca/policy/example
-          excerpt: maximum payment of $533 for 2 children
+          excerpt: Two\u2013children payment $533
   versions:
   - effective_from: '2026-01-01'
     formula: 533
@@ -31084,7 +31107,7 @@ rules:
         kind: parameter
         source:
           corpus_citation_path: ca/policy/example
-          excerpt: maximum payment of $267 for no children
+          excerpt: No\u2013children payment $267
   versions:
   - effective_from: '2026-01-01'
     formula: 267

@@ -10844,9 +10844,13 @@ rules:
         mock_evaluate.assert_called_once()
         mock_repair.assert_not_called()
 
-    def test_generated_eval_reanchors_same_and_amendment_document_proofs(
+    def test_generated_eval_reanchors_only_typographic_proofs_across_documents(
         self, capsys, tmp_path
     ):
+        """Each atom reads its own cited document. The amendment excerpt differs
+        only by whitespace and is stored as printed; the current-law excerpt
+        respells letters ("Grosse" for "Größe"), a bullet and joins "3Die", so
+        it is not re-anchored and stays refused."""
         current_citation = "de/statute/estg/32a"
         amendment_citation = (
             "de/statute/bgbl-2024-i-449/steuerfortentwicklungsgesetz/document-1"
@@ -10944,9 +10948,12 @@ rules:
             "`basic_allowance_upper_income` proof atom 0 `source.excerpt` "
             f"does not appear in `{amendment_citation}`."
         )
-        before = SimpleNamespace(ci_issues=[fifth_band_issue])
-        after_first_repair = SimpleNamespace(ci_issues=[basic_allowance_issue])
-        after = SimpleNamespace(ci_issues=[], ci_pass=True)
+        before = SimpleNamespace(ci_issues=[fifth_band_issue, basic_allowance_issue])
+        after = SimpleNamespace(ci_issues=[fifth_band_issue], ci_pass=False)
+        model_fifth_band_excerpt = (
+            "5. von 277 826 Euro an: 0,45 * x - 19 470,38. 3 Die Grosse "
+            '"y" ist ein Zehntausendstel'
+        )
         release = object()
         requested_paths = []
 
@@ -10960,8 +10967,8 @@ rules:
         with (
             patch(
                 "axiom_encode.harness.evals.evaluate_artifact",
-                side_effect=[before, after_first_repair, after],
-            ) as mock_evaluate,
+                side_effect=[before, after, after],
+            ),
             patch(
                 "axiom_encode.cli._local_source_text_for_corpus_path",
                 side_effect=source_for_citation,
@@ -10982,18 +10989,17 @@ rules:
             for rule in repaired["rules"]
         ]
         assert result is after
-        assert mock_evaluate.call_count == 3
-        assert requested_paths == [
+        assert requested_paths[:2] == [
             (current_citation, release),
             (amendment_citation, release),
         ]
-        assert repaired_sources[0]["excerpt"] == current_source
+        assert repaired_sources[0]["excerpt"] == model_fifth_band_excerpt
         assert repaired_sources[1]["excerpt"] == amendment_source
         output = capsys.readouterr().out
-        assert "auto_reanchored_proof_excerpts:fifth_band_rate[0]" in output
         assert (
             "auto_reanchored_proof_excerpts:basic_allowance_upper_income[0]" in output
         )
+        assert "auto_reanchored_proof_excerpts:fifth_band_rate[0]" not in output
 
     def test_generated_eval_logs_failed_closed_reanchor_attempt(self, capsys, tmp_path):
         citation = "de/statute/estg/32a"

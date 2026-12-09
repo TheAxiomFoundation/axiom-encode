@@ -30,7 +30,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from ..checks import IssueSubject, ValidationIssue, declare_check
+from ..checks import IssueSubject, ValidationIssue, declare_check, retype
 from ..corpus_resolver import (
     PROOF_EVIDENCE_SEGMENT_SEPARATOR,
     InvalidCorpusCitationError,
@@ -1018,7 +1018,12 @@ def _validate_source_proof_atom(
                         ValidationIssue(
                             "Proof source evidence not found: "
                             f"{label} `source.{field}` does not appear in "
-                            f"`{citation_path}`.",
+                            f"`{citation_path}`."
+                            + _nearest_exact_excerpt_hint(
+                                source_text=resolved_text,
+                                evidence_text=evidence_text,
+                                citation_path=citation_path,
+                            ),
                             check=CHECK_PROOF_EVIDENCE_NOT_FOUND,
                             subject=IssueSubject(
                                 citation=citation_path,
@@ -1030,15 +1035,24 @@ def _validate_source_proof_atom(
                         )
                     )
                 else:
-                    issues.extend(
-                        _proof_excerpt_subsection_scope_issues(
+                    scope_issues = _proof_excerpt_subsection_scope_issues(
+                        source_text=resolved_text,
+                        evidence_text=evidence_text,
+                        rule_source=rule_source,
+                        label=label,
+                        field=field,
+                    )
+                    if scope_issues:
+                        hint = _nearest_exact_excerpt_hint(
                             source_text=resolved_text,
                             evidence_text=evidence_text,
+                            citation_path=citation_path,
                             rule_source=rule_source,
-                            label=label,
-                            field=field,
                         )
-                    )
+                        scope_issues = [
+                            retype(issue, str(issue) + hint) for issue in scope_issues
+                        ]
+                    issues.extend(scope_issues)
 
     table = source.get("table")
     if kind == "table_cell":
@@ -1134,6 +1148,59 @@ HEBREW_MAQAF_WRAP_SPACE_PATTERN = re.compile(
     + WRAP_SPACE_FRAGMENT
     + "+)(?=[\u0590-\u05ff\\d.\u00bc-\u00be\u2150-\u215e])"
 )
+
+
+# Longest nearest-span hint quoted in full; a longer span is quoted by its start.
+_NEAREST_EXCERPT_HINT_MAX_CHARACTERS = 600
+
+
+def _nearest_exact_excerpt_hint(
+    *,
+    source_text: str,
+    evidence_text: str,
+    citation_path: str,
+    rule_source: Any = None,
+) -> str:
+    """A refusal hint naming the exact source span nearest to the excerpt.
+
+    The pipeline does not rewrite a proof excerpt into a span the model did
+    not quote (only a typographic alignment is stored); the model reads the
+    nearest exact span here and chooses. A hint never changes the verdict, so
+    any failure to compute one gives no hint.
+    """
+    try:
+        # Lazy: the span search lives with the repair helpers in the CLI module,
+        # which imports this module.
+        from axiom_encode import cli
+
+        nearest = cli._nearest_exact_proof_excerpt(
+            source_text=source_text,
+            excerpt=evidence_text,
+            citation_path=citation_path,
+            rule_source=rule_source if isinstance(rule_source, str) else None,
+        )
+    except Exception:  # noqa: BLE001 - a hint is advisory text only
+        return ""
+    if not nearest:
+        return ""
+    where = (
+        f"inside `{rule_source}`"
+        if isinstance(rule_source, str)
+        else "in the provision"
+    )
+    if len(nearest) > _NEAREST_EXCERPT_HINT_MAX_CHARACTERS:
+        return (
+            f" The nearest exact span {where} is longer than "
+            f"{_NEAREST_EXCERPT_HINT_MAX_CHARACTERS} characters and begins: "
+            f'"{nearest[:_NEAREST_EXCERPT_HINT_MAX_CHARACTERS]}". Quote exactly '
+            "the words that state this rule's value; the excerpt is not re-anchored "
+            "for you."
+        )
+    return (
+        f' The nearest exact span {where} is: "{nearest}". Quote it, or other '
+        "words exactly as printed, if they state this rule's value; the excerpt "
+        "is not re-anchored for you."
+    )
 
 
 def _bind_maqaf_chain(match: "re.Match[str]") -> str:
@@ -1319,6 +1386,74 @@ def align_proof_excerpt(*, source_text: str, excerpt: str) -> str | None:
     if not _source_contains_proof_evidence(source_text=source_text, evidence_text=form):
         return None
     return form
+
+
+# The closed set of character differences under which a stored excerpt is
+# still the model's own quotation, only printed differently. A repair may
+# replace the model's excerpt by an exact source span only when the two differ
+# by nothing else (``is_typographic_excerpt_alignment``):
+# - whitespace of any kind, in any amount, or none (line breaks, tabs, a
+#   non-breaking or narrow space): the word sequence must stay the same;
+# - an invisible format character (Unicode category Cf: a soft hyphen, a
+#   zero-width space or joiner, a bidirectional control);
+# - a hyphen or dash variant (one of _TYPOGRAPHIC_EXCERPT_DASHES);
+# - a quotation-mark variant (curly, low-9 or straight; single or double);
+# - a Latin presentation ligature (U+FB00-U+FB06) for its letters.
+# Nothing else: no letter, digit, case, sign, end mark, list marker or word may
+# be added, dropped or changed.
+_TYPOGRAPHIC_EXCERPT_DASHES = frozenset("-‐‑‒–—―−﹘﹣－")
+_TYPOGRAPHIC_EXCERPT_SINGLE_QUOTES = frozenset("'‘’‚‛")
+_TYPOGRAPHIC_EXCERPT_DOUBLE_QUOTES = frozenset('"“”„‟')
+_TYPOGRAPHIC_EXCERPT_LIGATURES = {
+    "ﬀ": "ff",
+    "ﬁ": "fi",
+    "ﬂ": "fl",
+    "ﬃ": "ffi",
+    "ﬄ": "ffl",
+    "ﬅ": "st",
+    "ﬆ": "st",
+}
+_TYPOGRAPHIC_EXCERPT_WORD_PATTERN = re.compile(r"\w+")
+
+
+def _typographic_excerpt_text(value: str) -> str:
+    """``value`` with the closed set of typographic variants mapped to one form.
+
+    Whitespace is kept (as one space per run) so the words stay separable.
+    """
+    characters: list[str] = []
+    for character in value:
+        if unicodedata.category(character) == "Cf":
+            continue
+        if character.isspace():
+            characters.append(" ")
+        elif character in _TYPOGRAPHIC_EXCERPT_DASHES:
+            characters.append("-")
+        elif character in _TYPOGRAPHIC_EXCERPT_SINGLE_QUOTES:
+            characters.append("'")
+        elif character in _TYPOGRAPHIC_EXCERPT_DOUBLE_QUOTES:
+            characters.append('"')
+        else:
+            characters.append(_TYPOGRAPHIC_EXCERPT_LIGATURES.get(character, character))
+    return "".join(characters)
+
+
+def is_typographic_excerpt_alignment(excerpt: str, aligned: str) -> bool:
+    """Whether ``aligned`` is ``excerpt`` up to typography alone.
+
+    True exactly when, after the closed set of mappings above, the two texts
+    are equal once all whitespace is removed and have the same word sequence
+    (so whitespace can neither join nor split a word). Letters, digits, case,
+    signs and all other punctuation are compared as written, so the numbers,
+    in order and with their separators, are the same too.
+    """
+    model = _typographic_excerpt_text(str(excerpt))
+    source = _typographic_excerpt_text(str(aligned))
+    if "".join(model.split()) != "".join(source.split()):
+        return False
+    return _TYPOGRAPHIC_EXCERPT_WORD_PATTERN.findall(
+        model
+    ) == _TYPOGRAPHIC_EXCERPT_WORD_PATTERN.findall(source)
 
 
 # Typographic normalization for proof evidence. A PDF, an HTML export and a
