@@ -13,15 +13,15 @@ from axiom_encode.source_hash import (
     EXCERPT_FOUND,
     EXCERPT_NOT_FOUND,
     EXCERPT_UNRESOLVED,
+    NearestTextIndex,
     check_excerpt_drift,
     excerpt_loose_match,
-    excerpt_number_changed,
     iter_scanned_modules_keep_going,
     nearest_source_text,
     run_check_source_staleness,
-    source_sentences,
     source_text_sha256,
 )
+from axiom_encode.source_numbers import SourceNumberIndex, compare_excerpt_numbers
 from tests.test_source_hash import (
     CITATION_PATH,
     _local_release,
@@ -349,27 +349,6 @@ def test_same_numbers_with_different_words_is_not_number_changed(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("excerpt", "nearest", "expected"),
-    [
-        ("exceed 185% of the level", "does not exceed 200% of the level now", True),
-        ("exceed 185% of the level", "exceed 185% of the level", False),
-        ("exceed 185% of the level", "surpass 185% of the level", False),
-        ("exceed 185% of the level", "exceed two hundred percent of the level", False),
-        ("exceed the level", "exceed the level", False),
-        ("185%", "200%", False),
-        ("exceed 185% of the level", None, False),
-        (
-            "A Individual ... 2026 ... $994",
-            "A Individual $914 2026 $943 $967 $994",
-            False,
-        ),
-    ],
-)
-def test_excerpt_number_changed_requires_same_words(excerpt, nearest, expected):
-    assert excerpt_number_changed(excerpt, nearest) is expected
-
-
-@pytest.mark.parametrize(
     ("excerpt", "expected"),
     [
         ("the household\u2019s income is counted", True),
@@ -417,8 +396,7 @@ def test_found_excerpt_reports_a_later_limit_with_the_same_words(tmp_path):
     [check] = _checks(root, corpus_root)
 
     assert check.status == EXCERPT_FOUND
-    assert check.other_number_text is not None
-    assert "200%" in check.other_number_text
+    assert check.other_amounts == (("185%", "200%"),)
 
 
 def test_found_excerpt_without_a_variant_has_no_other_number(tmp_path):
@@ -431,7 +409,7 @@ def test_found_excerpt_without_a_variant_has_no_other_number(tmp_path):
     [check] = _checks(root, corpus_root)
 
     assert check.status == EXCERPT_FOUND
-    assert check.other_number_text is None
+    assert check.other_amounts == ()
     assert check.following_number is None
 
 
@@ -460,10 +438,10 @@ def test_nearest_text_uses_a_window_inside_a_long_sentence():
     assert len(nearest.split()) <= 12
 
 
-def test_nearest_text_with_cached_sentences_matches_uncached():
+def test_nearest_text_with_a_cached_index_matches_uncached():
     excerpt = "Gross income does not exceed 185% of the poverty level"
     assert nearest_source_text(
-        excerpt, CURRENT_TEXT, sentences=source_sentences(CURRENT_TEXT)
+        excerpt, CURRENT_TEXT, index=NearestTextIndex.from_text(CURRENT_TEXT)
     ) == nearest_source_text(excerpt, CURRENT_TEXT)
 
 
@@ -508,14 +486,183 @@ def test_report_json_keeps_unresolved_and_number_changed_rows(tmp_path):
     assert summary["unpinned_modules_with_unresolved"] == 1
 
 
+def _numbers(excerpt: str, source: str):
+    return compare_excerpt_numbers(excerpt, SourceNumberIndex([source]))
+
+
+# (excerpt, source, changed, low_confidence). Each pair runs in both
+# directions below; a locator change must never flag either way.
+NUMBER_CASES = [
+    # A changed amount, as a percent sign, the word "percent", or money.
+    (
+        "Gross income does not exceed 185% of the poverty level",
+        "Gross income does not exceed 200% of the poverty level",
+        True,
+        False,
+    ),
+    (
+        "Gross income does not exceed 185% of the poverty level",
+        "Gross income does not exceed 200 percent of the poverty level",
+        True,
+        False,
+    ),
+    (
+        "The asset limit is $6,000 for a needs group of two",
+        "The asset limit is $3,000 for a needs group of two",
+        True,
+        False,
+    ),
+    # A leading label the source prints elsewhere.
+    (
+        "MSA: The personal needs allowance is $132.",
+        "The personal needs allowance is $104.",
+        True,
+        False,
+    ),
+    # PDF line numbers inside the source sentence.
+    (
+        "married taxpayer filing a separate return, $15,000.00",
+        "married taxpayer filing a 219 separate return, $12,000.00",
+        True,
+        False,
+    ),
+    # A "..." gap: flagged, at low confidence.
+    (
+        "Gross income ... does not exceed 185% of the poverty level",
+        "Gross income for the unit does not exceed 200% of the poverty level",
+        True,
+        True,
+    ),
+    # Locators and dates are never compared.
+    (
+        "as defined in 7 CFR 273.9 for the household",
+        "as defined in 7 CFR 273.10 for the household",
+        False,
+        False,
+    ),
+    (
+        "(1) the household must report income",
+        "(2) the household must report income",
+        False,
+        False,
+    ),
+    (
+        "subject to the limits of section 3211(a) of the code",
+        "subject to the limits of section 3201(a) of the code",
+        False,
+        False,
+    ),
+    (
+        "on or after January 1, 2026 the amount applies",
+        "on or after January 1, 2018 the amount applies",
+        False,
+        False,
+    ),
+    (
+        "headings 9903.01.34 and 9903.02.01 apply to goods",
+        "headings 9903.01.35 and 9903.02.01 apply to goods",
+        False,
+        False,
+    ),
+    # Same amounts, different words: nothing aligns.
+    (
+        "Gross income does not exceed 200% of the median wage",
+        "Gross income does not exceed 200% of the poverty level",
+        False,
+        False,
+    ),
+]
+
+
+@pytest.mark.parametrize(("excerpt", "source", "changed", "low"), NUMBER_CASES)
+@pytest.mark.parametrize("swap", [False, True])
+def test_typed_number_comparison(excerpt, source, changed, low, swap):
+    if swap:
+        excerpt, source = source, excerpt
+        # A "..." gap only exists on the excerpt side; the swapped excerpt's
+        # words are not contiguous in the swapped source. A label on the
+        # source side does not stop the alignment.
+        if "..." in source:
+            changed, low = False, False
+    result = _numbers(excerpt, source)
+    assert (result.changed, result.low_confidence) == (changed, low)
+
+
 @pytest.mark.parametrize(
-    ("excerpt", "nearest"),
+    "source",
     [
-        ("not exceeding $800", "not exceeding $800, and"),
-        ("before 12:01 a.m. on the date", "before 12:01 a.m. on the date."),
-        ("headings 9903.01.34 and 9903.02.01", "headings 9903.01.34 and 9903.02.01,"),
-        ("a payment of $1,304.17 per month", "a payment of $1,304.17 per month."),
+        "the allowance1 is $132 per month",
+        "the allowance is 1 $132 per month",
+        "the allowance is $132.00 per month",
+        "the allowance is $ 132 per month.",
     ],
 )
-def test_trailing_punctuation_is_not_a_number_change(excerpt, nearest):
-    assert excerpt_number_changed(excerpt, nearest) is False
+def test_footnote_marks_and_formatting_are_not_a_number_change(source):
+    assert _numbers("the allowance is $132 per month", source).changed is False
+
+
+def test_number_changes_pair_the_printed_amounts():
+    result = _numbers(
+        "The asset limit is $6,000 for a needs group of two",
+        "The asset limit is $3,000 for a needs group of two",
+    )
+    assert result.changes == (("$6,000", "$3,000"),)
+
+
+def test_an_alignment_that_repeats_the_amount_wins():
+    source = (
+        "The asset limit is $3,000 for a needs group of two. "
+        "The asset limit is $6,000 for a needs group of two."
+    )
+    assert (
+        _numbers("The asset limit is $6,000 for a needs group of two", source).changed
+        is False
+    )
+
+
+def test_low_confidence_flag_is_reported_separately(tmp_path):
+    corpus_root = _write_corpus(tmp_path, body=CURRENT_TEXT)
+    root, _ = _write_unpinned_module(
+        tmp_path,
+        _proof_rule(
+            "limit", "Gross income ... does not exceed 185% of the poverty level"
+        ),
+    )
+
+    [check] = _checks(root, corpus_root)
+
+    assert check.status == EXCERPT_NOT_FOUND
+    assert check.number_changed is False
+    assert check.number_changed_low_confidence is True
+    assert check.number_changes == (("185%", "200%"),)
+
+
+@pytest.mark.parametrize(
+    ("excerpt", "expected"),
+    [
+        (f"the household{mark}s income is counted", True)
+        for mark in "\u2018\u2019\u201a\u201b"
+    ]
+    + [
+        (f"{open_}the household's income is counted{close}", True)
+        for open_, close in (("\u201c", "\u201d"), ("\u201e", "\u201f"))
+    ],
+)
+def test_every_quote_form_is_a_loose_match(excerpt, expected):
+    source = "Then the household's income is counted before the deduction."
+    assert excerpt_loose_match(excerpt, source) is expected
+
+
+def test_nearest_text_search_is_bounded_on_a_long_paragraph():
+    import time
+
+    words = [f"w{index % 997}" for index in range(30_000)]
+    words[15_000:15_009] = "gross income does not exceed 200% of the level".split()
+    text = " ".join(words)
+    index = NearestTextIndex.from_text(text)
+    started = time.perf_counter()
+    nearest = nearest_source_text(
+        "gross income does not exceed 185% of the level", text, index=index
+    )
+    assert time.perf_counter() - started < 2.0
+    assert nearest is not None and "200%" in nearest

@@ -46,6 +46,12 @@ from axiom_encode.repo_routing import (
     canonical_rulespec_root_identity,
     is_composition_policy_repo_root,
 )
+from axiom_encode.source_numbers import (
+    SourceNumberIndex,
+    compare_excerpt_numbers,
+    following_amount,
+    other_amounts,
+)
 from axiom_encode.toolchain import load_rulespec_local_corpus_release
 
 
@@ -952,10 +958,6 @@ EXCERPT_UNRESOLVED = "unresolved"
 EXCERPT_STATUSES = (EXCERPT_FOUND, EXCERPT_NOT_FOUND, EXCERPT_UNRESOLVED)
 _NEAREST_TEXT_MAX_WORDS = 40
 _NEAREST_SENTENCE_SPLIT = re.compile(r"(?<=[.;:])\s+|\n+|\s*●\s*")
-# A token is a number (digit groups joined by "." or "," with no trailing
-# separator, and an optional percent sign) or a run of letters. Punctuation,
-# including a sentence comma or period after a number, is not a token.
-_EXCERPT_TOKEN = re.compile(r"\d+(?:[.,]\d+)*%?|[^\W\d_]+")
 _LOOSE_CHARACTERS = str.maketrans(
     {
         "‘": "'",
@@ -990,18 +992,24 @@ class ExcerptCheck(NamedTuple):
 
     - ``nearest_text``: for ``not_found``, the closest stretch of the current
       text (at most 40 words).
-    - ``number_changed``: for ``not_found``, ``nearest_text`` holds the
-      excerpt's words in the same order but at least one of its numbers
-      differs (185% -> 200%).
+    - ``number_changed``: for ``not_found``, the excerpt's words align with
+      the source (amounts, locators, line numbers and footnote marks between
+      words do not break the alignment; up to three leading label words may
+      be dropped) and every alignment prints a different money, percent or
+      quantity value where the excerpt prints one (185% -> 200 percent).
+      Dates, years, citations, section references and list markers are
+      never compared. ``number_changes`` lists (excerpt, source) amounts.
+    - ``number_changed_low_confidence``: the same, but the alignment needed
+      the excerpt's ``...`` gaps.
     - ``loose_match``: for ``not_found``, the excerpt is in the text once
       case, quotation marks, dashes, soft hyphens, line structure and
       ``...`` gaps are ignored, so the finding is about quoting, not about
       text that is gone.
-    - ``other_number_text``: for ``found``, the same text elsewhere in the
-      unit repeats the excerpt's words with a different number (an old and a
-      new limit printed side by side).
-    - ``following_number``: for ``found`` excerpts that do not end in a
-      number, the number that directly follows the excerpt in the source.
+    - ``other_amounts``: for ``found``, another alignment of the whole
+      excerpt in the same source record prints different amounts (an old
+      and a new limit side by side), as (excerpt, source) pairs.
+    - ``following_number``: for ``found`` excerpts that end on a word, the
+      amount printed directly after the excerpt.
     """
 
     module_path: Path
@@ -1015,8 +1023,10 @@ class ExcerptCheck(NamedTuple):
     resolution_error: str | None = None
     number_changed: bool = False
     loose_match: bool = False
-    other_number_text: str | None = None
+    other_amounts: tuple[tuple[str, str], ...] = ()
     following_number: str | None = None
+    number_changed_low_confidence: bool = False
+    number_changes: tuple[tuple[str, str], ...] = ()
 
 
 def module_excerpt_atoms(
@@ -1076,141 +1086,100 @@ def source_sentences(source_text: str) -> tuple[str, ...]:
     )
 
 
+_NEAREST_ANCHOR_WORDS = 3
+_NEAREST_MAX_ANCHORS = 400
+
+
+def _nearest_word_key(word: str) -> str:
+    return re.sub(r"[\W_]+", "", word.casefold())
+
+
+class NearestTextIndex:
+    """Sentences of one source text and where each word occurs, built once.
+
+    Nearest-text search scores only windows around the excerpt's rarest
+    words in this text, so its cost does not grow with paragraph length.
+    """
+
+    def __init__(self, sentences: Sequence[str]) -> None:
+        self.words = [sentence.split() for sentence in sentences]
+        self.positions: dict[str, list[tuple[int, int]]] = {}
+        for sentence_index, words in enumerate(self.words):
+            for word_index, word in enumerate(words):
+                key = _nearest_word_key(word)
+                if key:
+                    self.positions.setdefault(key, []).append(
+                        (sentence_index, word_index)
+                    )
+
+    @classmethod
+    def from_text(cls, source_text: str) -> "NearestTextIndex":
+        return cls(source_sentences(source_text))
+
+
 def nearest_source_text(
     excerpt: str,
     source_text: str,
     *,
-    sentences: Sequence[str] | None = None,
+    index: NearestTextIndex | None = None,
 ) -> str | None:
     """The stretch of ``source_text`` closest to ``excerpt`` (bounded length).
 
-    Deterministic: ties keep the first candidate in source order. A sentence
-    longer than the excerpt is compared through windows of the excerpt's
-    length (plus two words), so a one-number change inside a long paragraph
-    still ranks first.
+    Candidates are the sentences, or excerpt-length windows (plus two words)
+    of longer sentences, that contain one of the excerpt's three rarest words
+    in this text, at most 400 occurrences. They are scored by character
+    similarity; ties keep the first candidate in source order. ``None`` when
+    the text shares no word with the excerpt.
     """
     import difflib
 
     target = " ".join(excerpt.split()).casefold()
     if not target:
         return None
+    if index is None:
+        index = NearestTextIndex.from_text(source_text)
     width = len(target.split()) + 2
+    keys = list(
+        dict.fromkeys(
+            key
+            for key in (_nearest_word_key(word) for word in target.split())
+            if key in index.positions
+        )
+    )
+    keys.sort(key=lambda key: len(index.positions[key]))
+    anchors = sorted(
+        {
+            position
+            for key in keys[:_NEAREST_ANCHOR_WORDS]
+            for position in index.positions[key]
+        }
+    )[:_NEAREST_MAX_ANCHORS]
+    candidates: dict[tuple[int, int], None] = {}
+    for sentence_index, word_index in anchors:
+        words = index.words[sentence_index]
+        if len(words) <= width + 2:
+            candidates[(sentence_index, 0)] = None
+            continue
+        first = max(0, word_index - width + 1)
+        last = min(word_index, len(words) - width)
+        for start in range(first, last + 1):
+            candidates[(sentence_index, start)] = None
     best: str | None = None
     best_score = 0.0
-    for sentence in source_sentences(source_text) if sentences is None else sentences:
-        words = sentence.split()
-        if not words:
-            continue
-        if len(words) > width + 2:
-            candidates = [
-                " ".join(words[start : start + width])
-                for start in range(len(words) - width + 1)
-            ]
+    for sentence_index, start in sorted(candidates):
+        words = index.words[sentence_index]
+        if len(words) <= width + 2:
+            candidate = " ".join(words)
         else:
-            candidates = [" ".join(words)]
-        for candidate in candidates:
-            score = difflib.SequenceMatcher(
-                None, target, candidate.casefold(), autojunk=False
-            ).ratio()
-            if score > best_score:
-                best, best_score = candidate, score
+            candidate = " ".join(words[start : start + width])
+        score = difflib.SequenceMatcher(
+            None, target, candidate.casefold(), autojunk=False
+        ).ratio()
+        if score > best_score:
+            best, best_score = candidate, score
     if best is None:
         return None
     return " ".join(best.split()[:_NEAREST_TEXT_MAX_WORDS])
-
-
-def _excerpt_tokens(text: str) -> list[str]:
-    return [token.casefold() for token in _EXCERPT_TOKEN.findall(text)]
-
-
-def _is_number_token(token: str) -> bool:
-    return token[:1].isdigit()
-
-
-def _number_variant_windows(
-    excerpt_tokens: Sequence[str],
-    text_tokens: Sequence[str],
-) -> Iterator[tuple[int, int]]:
-    """Token windows of the text with the excerpt's words but other numbers.
-
-    A window matches when every word token equals the excerpt's word at the
-    same position, every number position holds a number, and at least one
-    number differs. Windows that repeat the excerpt exactly do not match.
-    """
-    size = len(excerpt_tokens)
-    if size == 0 or not any(_is_number_token(token) for token in excerpt_tokens):
-        return
-    if all(_is_number_token(token) for token in excerpt_tokens):
-        # Numbers alone carry no words to anchor the comparison.
-        return
-    for start in range(len(text_tokens) - size + 1):
-        differs = False
-        for offset, expected in enumerate(excerpt_tokens):
-            actual = text_tokens[start + offset]
-            if _is_number_token(expected):
-                if not _is_number_token(actual):
-                    break
-                differs = differs or actual != expected
-            elif actual != expected:
-                break
-        else:
-            if differs:
-                yield start, start + size
-
-
-def excerpt_number_changed(excerpt: str, nearest_text: str | None) -> bool:
-    """Whether ``nearest_text`` keeps the excerpt's words but not its numbers.
-
-    An excerpt with a ``...`` gap is never contiguous source text, so its
-    tokens cannot be aligned to a stretch of the source and it is not flagged.
-    """
-    if not nearest_text or _LOOSE_ELLIPSIS.search(excerpt):
-        return False
-    return (
-        next(
-            _number_variant_windows(
-                _excerpt_tokens(excerpt), _excerpt_tokens(nearest_text)
-            ),
-            None,
-        )
-        is not None
-    )
-
-
-def _segment_tokens(source_text: str) -> list[list[str]]:
-    """Tokens per evidence segment, so no match crosses a source record."""
-    from axiom_encode.corpus_resolver import split_proof_evidence_text
-
-    return [
-        _excerpt_tokens(segment) for segment in split_proof_evidence_text(source_text)
-    ]
-
-
-def _other_number_text(excerpt: str, segments: Sequence[Sequence[str]]) -> str | None:
-    """Text in the unit with the excerpt's words and a different number."""
-    excerpt_tokens = _excerpt_tokens(excerpt)
-    for text_tokens in segments:
-        window = next(_number_variant_windows(excerpt_tokens, text_tokens), None)
-        if window is not None:
-            return " ".join(text_tokens[window[0] : window[1]])
-    return None
-
-
-def _following_number(excerpt: str, segments: Sequence[Sequence[str]]) -> str | None:
-    """The number token directly after the excerpt's first occurrence."""
-    excerpt_tokens = _excerpt_tokens(excerpt)
-    if not excerpt_tokens or _is_number_token(excerpt_tokens[-1]):
-        return None
-    size = len(excerpt_tokens)
-    for text_tokens in segments:
-        for start in range(len(text_tokens) - size):
-            if (
-                text_tokens[start] == excerpt_tokens[0]
-                and list(text_tokens[start : start + size]) == excerpt_tokens
-            ):
-                following = text_tokens[start + size]
-                return following if _is_number_token(following) else None
-    return None
 
 
 def _loose_view(text: str) -> str:
@@ -1260,7 +1229,7 @@ def check_excerpt_drift(
     Known false negatives: an excerpt stays ``found`` when the unit keeps
     the old sentence and adds a new one in other words ("Effective March 1,
     2026, the limit is 200 percent"), or when the excerpt stops before the
-    number that changed. ``other_number_text`` and ``following_number`` show
+    number that changed. ``other_amounts`` and ``following_number`` show
     the structurally matchable part of those cases; the rest is not
     detected.
     """
@@ -1270,8 +1239,8 @@ def check_excerpt_drift(
 
     release = release.with_fresh_reads()
     texts: dict[str, tuple[str | None, str | None]] = {}
-    sentences: dict[str, tuple[str, ...]] = {}
-    tokens: dict[str, list[list[str]]] = {}
+    nearest_indexes: dict[str, NearestTextIndex] = {}
+    number_indexes: dict[str, SourceNumberIndex] = {}
     checks: list[ExcerptCheck] = []
     for scanned in scanned_modules:
         if scanned.pinned.pinned_sha != "<missing>":
@@ -1302,32 +1271,37 @@ def check_excerpt_drift(
             elif source_contains_proof_evidence(
                 source_text=text, evidence_text=excerpt
             ):
-                if citation_path not in tokens:
-                    tokens[citation_path] = _segment_tokens(text)
+                if citation_path not in number_indexes:
+                    number_indexes[citation_path] = SourceNumberIndex.from_text(text)
+                numbers = number_indexes[citation_path]
                 checks.append(
                     ExcerptCheck(
                         *common,
                         EXCERPT_FOUND,
-                        other_number_text=_other_number_text(
-                            excerpt, tokens[citation_path]
-                        ),
-                        following_number=_following_number(
-                            excerpt, tokens[citation_path]
-                        ),
+                        other_amounts=other_amounts(excerpt, numbers),
+                        following_number=following_amount(excerpt, numbers),
                     )
                 )
             else:
-                if citation_path not in sentences:
-                    sentences[citation_path] = source_sentences(text)
-                nearest = nearest_source_text(
-                    excerpt, text, sentences=sentences[citation_path]
+                if citation_path not in nearest_indexes:
+                    nearest_indexes[citation_path] = NearestTextIndex.from_text(text)
+                if citation_path not in number_indexes:
+                    number_indexes[citation_path] = SourceNumberIndex.from_text(text)
+                comparison = compare_excerpt_numbers(
+                    excerpt, number_indexes[citation_path]
                 )
                 checks.append(
                     ExcerptCheck(
                         *common,
                         EXCERPT_NOT_FOUND,
-                        nearest_text=nearest,
-                        number_changed=excerpt_number_changed(excerpt, nearest),
+                        nearest_text=nearest_source_text(
+                            excerpt, text, index=nearest_indexes[citation_path]
+                        ),
+                        number_changed=comparison.changed
+                        and not comparison.low_confidence,
+                        number_changed_low_confidence=comparison.changed
+                        and comparison.low_confidence,
+                        number_changes=comparison.changes,
                         loose_match=excerpt_loose_match(excerpt, text),
                     )
                 )
@@ -1379,11 +1353,14 @@ def _run_excerpt_staleness_report(args: argparse.Namespace) -> int:
     )
     not_found = [check for check in excerpts if check.status == EXCERPT_NOT_FOUND]
     number_changed = [check for check in not_found if check.number_changed]
+    number_changed_low = [
+        check for check in not_found if check.number_changed_low_confidence
+    ]
     loose = [check for check in not_found if check.loose_match]
     other_number = [
         check
         for check in excerpts
-        if check.status == EXCERPT_FOUND and check.other_number_text is not None
+        if check.status == EXCERPT_FOUND and check.other_amounts
     ]
     summary = {
         "modules_scanned": len(scanned),
@@ -1397,6 +1374,7 @@ def _run_excerpt_staleness_report(args: argparse.Namespace) -> int:
         "excerpts_by_status": status_counts,
         "not_found_loose_match": len(loose),
         "not_found_number_changed": len(number_changed),
+        "not_found_number_changed_low_confidence": len(number_changed_low),
         "found_with_other_number": len(other_number),
         "unpinned_modules_with_drift": len(drifted_modules),
         "unpinned_modules_with_not_found": len(
@@ -1407,6 +1385,9 @@ def _run_excerpt_staleness_report(args: argparse.Namespace) -> int:
         ),
         "unpinned_modules_with_number_changed": len(
             {check.module_path for check in number_changed}
+        ),
+        "unpinned_modules_with_number_changed_low_confidence": len(
+            {check.module_path for check in number_changed_low}
         ),
         "unpinned_modules_with_unresolved": len(
             {
@@ -1441,6 +1422,8 @@ def _run_excerpt_staleness_report(args: argparse.Namespace) -> int:
                 "status": check.status,
                 "nearest_text": check.nearest_text,
                 "number_changed": check.number_changed,
+                "number_changed_low_confidence": check.number_changed_low_confidence,
+                "number_changes": [list(pair) for pair in check.number_changes],
                 "loose_match": check.loose_match,
                 "resolution_error": check.resolution_error,
             }
@@ -1454,15 +1437,12 @@ def _run_excerpt_staleness_report(args: argparse.Namespace) -> int:
                 "atom_path": check.atom_path,
                 "citation_path": check.citation_path,
                 "excerpt": check.excerpt,
-                "other_number_text": check.other_number_text,
+                "other_amounts": [list(pair) for pair in check.other_amounts],
                 "following_number": check.following_number,
             }
             for check in excerpts
             if check.status == EXCERPT_FOUND
-            and (
-                check.other_number_text is not None
-                or check.following_number is not None
-            )
+            and (check.other_amounts or check.following_number is not None)
         ],
         "scan_refusals": [
             {
@@ -1489,6 +1469,8 @@ def _run_excerpt_staleness_report(args: argparse.Namespace) -> int:
             label = "UNRESOLVED"
         elif finding["number_changed"]:
             label = "NUMBER"
+        elif finding["number_changed_low_confidence"]:
+            label = "NUMBER?"
         elif finding["loose_match"]:
             label = "QUOTING"
         else:
@@ -1497,6 +1479,8 @@ def _run_excerpt_staleness_report(args: argparse.Namespace) -> int:
         print(f"  excerpt {finding['excerpt']}")
         if finding["nearest_text"] is not None:
             print(f"  nearest {finding['nearest_text']}")
+        for old, new in finding["number_changes"]:
+            print(f"  amount  {old} -> {new}")
         if finding["resolution_error"] is not None:
             print(f"  error   {finding['resolution_error']}")
     for refusal in report["scan_refusals"]:
@@ -1514,13 +1498,16 @@ def _run_excerpt_staleness_report(args: argparse.Namespace) -> int:
     )
     print(
         f"  Of the {status_counts[EXCERPT_NOT_FOUND]} not found: "
-        f"{len(number_changed)} keep the words with a different number "
+        f"{len(number_changed)} keep the words with a different amount "
         f"({summary['unpinned_modules_with_number_changed']} module(s)), "
+        f"{len(number_changed_low)} more only across a '...' gap "
+        f"({summary['unpinned_modules_with_number_changed_low_confidence']} "
+        "module(s)), "
         f"{len(loose)} match once quoting differences are ignored."
     )
     print(
         f"  {len(other_number)} found excerpt(s) share their words with a "
-        "different number elsewhere in the same unit."
+        "different amount elsewhere in the same source record."
     )
     print(
         f"  {summary['unpinned_modules_without_excerpts']} unpinned module(s) "
@@ -1561,8 +1548,10 @@ def run_check_source_staleness(argv: Sequence[str] | None = None) -> int:
             "Report mode: also check every module without source_sha256 by "
             "its proof-atom excerpts against the pinned release, with the "
             "validator's excerpt test (found / not_found / unresolved). "
-            "not_found excerpts are labelled number_changed or loose_match "
-            "(quoting only). Not detected: a unit that keeps the old sentence "
+            "not_found excerpts are labelled number_changed (same words, "
+            "another money/percent/quantity; dates, citations and list markers "
+            "are not compared), number_changed_low_confidence (only across a "
+            "'...' gap) or loose_match (quoting only). Not detected: a unit that keeps the old sentence "
             "and adds the new limit in other words, and an excerpt that stops "
             "before the number that changed (see found_annotations). Exits 0 "
             "with findings unless --strict."
