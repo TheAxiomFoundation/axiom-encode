@@ -1,3 +1,10 @@
+## 0.2.2429
+
+- Keep more structural locators of State manuals out of numeric recall (#2486)
+- Stop rewriting the model's test periods (#2493)
+- Pin NZ locator and terminal-example guards (#2496)
+- Cover waiver ledger transitions in the corpus attestation carry guard (#2495)
+
 ## 0.2.2428
 
 - Block no-op review-finding replacements and unread inputs before apply (#2421)
