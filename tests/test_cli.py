@@ -16182,7 +16182,7 @@ class TestCmdEncode:
             "    corpus_citation_path: us/statute/26/1/j/2\n"
             "imports:\n"
             f"  - {new_reference}\n"
-            "rules: []\n"
+            "rules:\n- name: probe_value\n"
         )
         if reference_in_companion:
             generated.with_name("dependent.test.yaml").write_text(
@@ -16398,7 +16398,8 @@ class TestCmdEncode:
         from axiom_encode.live_run_telemetry import LiveRunTelemetry
 
         args = self._make_args(tmp_path, apply=True, sync=False)
-        empty = tmp_path / "empty.yaml"
+        empty = tmp_path / "out" / "codex-test-model" / "statutes" / "26" / "1.yaml"
+        empty.parent.mkdir(parents=True)
         empty.write_text("format: rulespec/v1\nmodule:\n  summary: x\nrules: []\n")
         result = self._make_eval_result(not complete_source)
         result.output_file = str(empty)
@@ -16424,7 +16425,8 @@ class TestCmdEncode:
             patch.object(LiveRunTelemetry, "finish") as mock_finish,
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay"
+                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                return_value=(True, [], {}),
             ) as mock_overlay,
             patch.dict(os.environ, TEST_APPLY_SIGNING_ENV, clear=True),
             pytest.raises(SystemExit) as exc_info,
@@ -16436,8 +16438,10 @@ class TestCmdEncode:
         assert run.outcome["status"] == "apply_blocked_non_computational"
         assert "admission:non-computational-module" in run.outcome["apply_error"]
         assert run.outcome["final_success"] is False
-        mock_overlay.assert_not_called()
-        mock_report_phase.assert_not_called()
+        if complete_source:
+            # A proven unit is refused before any apply work.
+            mock_overlay.assert_not_called()
+            mock_report_phase.assert_not_called()
         explicit = mock_finish.call_args_list[0]
         # A proven non_computational unit ends its run normally; an empty
         # module without the gate's record is a failed apply.

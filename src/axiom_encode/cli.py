@@ -44712,13 +44712,12 @@ def _run_encode_attempt(
             _REPLACED_MODULE_SUMMARY_ATTR,
             _replaced_module_summary(replacement_target),
         )
-        # A failed generation keeps its own status; every other candidate
-        # that encodes nothing is refused before overlay validation and
-        # signing, in every mode (with or without the complete-source gate).
+        # A proven non_computational unit is refused before any apply work;
+        # every other candidate that encodes nothing is refused after the
+        # apply-time repairs, before review and signing (below).
         non_computational_refusal = (
             _encode_apply_non_computational_refusal(result)
             if _encode_result_non_computational(result) is not None
-            or _can_attempt_apply(result)
             else None
         )
         if non_computational_refusal is not None:
@@ -47594,6 +47593,17 @@ def _run_encode_attempt(
                     _replace_overlay_validation_failures(outcome, apply_issues)
                     outcome["final_success"] = False
                     print(f"  apply=blocked_validation:{detail}")
+                if can_apply:
+                    # The bytes that would be signed: a module that encodes
+                    # nothing is never applied, in every mode (with or without
+                    # the complete-source gate), after every apply repair.
+                    empty_refusal = _encode_apply_non_computational_refusal(result)
+                    if empty_refusal is not None:
+                        can_apply = False
+                        outcome["status"] = "apply_blocked_non_computational"
+                        outcome["apply_error"] = empty_refusal
+                        outcome["final_success"] = False
+                        print("  apply=blocked_non_computational")
                 review_refusal: str | None = None
                 if can_apply:
                     review_state = _encode_generalist_review_state(
