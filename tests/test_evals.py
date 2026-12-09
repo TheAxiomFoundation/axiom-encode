@@ -75,7 +75,6 @@ from axiom_encode.harness.evals import (
     _imported_named_scalar_occurrences,
     _is_single_amount_table_slice,
     _materialize_eval_artifact,
-    _normalize_nonannual_test_period_value,
     _normalize_test_case_value,
     _normalize_test_periods_to_effective_dates,
     _numeric_occurrence_source_text,
@@ -15443,7 +15442,9 @@ class TestGeneratedBundleCleaning:
         assert output_file.read_text().startswith("format: rulespec/v1\n")
         test_text = output_file.with_suffix(".test.yaml").read_text()
         assert "child_benefit_enhanced_rate: 26.05" in test_text
-        assert "period: '2025-04-07'" in test_text
+        # A missing test period is not filled in: staging keeps the model's
+        # period, and the validator refuses a case without one.
+        assert "period" not in yaml.safe_load(test_text)[0]
 
     def test_materialize_eval_artifact_salvages_rulespec_workspace_files_when_response_is_summary(
         self, tmp_path
@@ -15612,7 +15613,9 @@ rules:
         }
         assert "end" not in cases[0]
 
-    def test_normalize_test_periods_rewrites_iso_week_shorthand(self):
+    def test_normalize_test_periods_keeps_iso_week_shorthand(self):
+        # Staging no longer rewrites test periods: the model's ISO week stays,
+        # and the validator refuses it (a benefit week needs an explicit mapping).
         rulespec_text = """format: rulespec/v1
 module:
   summary: Weekly child benefit rate.
@@ -15638,11 +15641,11 @@ rules:
 
         cases = yaml.safe_load(test_text)
 
-        assert cases[0]["period"] == {
-            "period_kind": "benefit_week",
-            "start": "2024-12-30",
-            "end": "2025-01-05",
-        }
+        assert cases[0]["period"] == "2025-W01"
+        with pytest.raises(ValueError, match="unsupported period shorthand"):
+            object.__new__(ValidatorPipeline)._coerce_rulespec_period(
+                cases[0]["period"]
+            )
 
     def test_materialize_eval_artifact_normalizes_mapping_style_tests_to_list(
         self, tmp_path
@@ -26143,66 +26146,6 @@ rules: []
                 "£20 is disregarded if the claimant is in receipt of Scottish adult disability living allowance."
             )
             is False
-        )
-
-    def test_normalize_nonannual_test_period_value_converts_iso_week_to_effective_date(
-        self,
-    ):
-        assert (
-            _normalize_nonannual_test_period_value("2025-W13", date(2025, 3, 21))
-            == "2025-03-21"
-        )
-
-    def test_normalize_nonannual_test_period_value_bumps_explicit_day_before_effective_date(
-        self,
-    ):
-        assert (
-            _normalize_nonannual_test_period_value("2026-04-01", date(2026, 4, 2))
-            == "2026-04-02"
-        )
-
-    def test_normalize_nonannual_test_period_value_bumps_yaml_date_before_effective_date(
-        self,
-    ):
-        assert (
-            _normalize_nonannual_test_period_value(date(2026, 4, 1), date(2026, 4, 2))
-            == "2026-04-02"
-        )
-
-    def test_normalize_nonannual_test_period_value_uses_month_period_for_monthly_rules(
-        self,
-    ):
-        assert (
-            _normalize_nonannual_test_period_value(
-                "2025-10-01",
-                date(2025, 10, 1),
-                granularity="Month",
-            )
-            == "2025-10"
-        )
-
-    def test_normalize_nonannual_test_period_value_preserves_prior_month_for_monthly_rules(
-        self,
-    ):
-        assert (
-            _normalize_nonannual_test_period_value(
-                "2025-09",
-                date(2025, 10, 1),
-                granularity="Month",
-            )
-            == "2025-09"
-        )
-
-    def test_normalize_nonannual_test_period_value_preserves_prior_day_month_for_monthly_rules(
-        self,
-    ):
-        assert (
-            _normalize_nonannual_test_period_value(
-                "2025-09-30",
-                date(2025, 10, 1),
-                granularity="Month",
-            )
-            == "2025-09"
         )
 
     def test_allows_relative_workspace_reads(self, tmp_path):

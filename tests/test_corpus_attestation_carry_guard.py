@@ -669,6 +669,292 @@ def test_wrapper_waiver_ledger_transition(world, monkeypatch, case, refusal):
         )
 
 
+def _staged_ledgers(module_path: str) -> tuple[bytes, bytes]:
+    """A base ledger with one pending record and the head that activates it.
+
+    Matches the ``activate`` case of ``test_wrapper_waiver_ledger_transition``.
+    """
+
+    record = (
+        f'      fingerprint: "sha256:{"a" * 64}"\n'
+        '      owner: "@reviewer"\n'
+        '      issue: "https://github.com/TheAxiomFoundation/rulespec-us/issues/1"\n'
+        f'      expires: "{date.today() + timedelta(days=30)}"\n'
+    )
+    base = f"validate_failures:\n  {module_path}:\n    pending:\n{record}"
+    return base.encode(), base.replace("pending:", "active:").encode()
+
+
+def _commit_all(repo: Path, message: str) -> str:
+    _git(repo, "add", "-A")
+    _git(
+        repo,
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@e",
+        "commit",
+        "-q",
+        "-m",
+        message,
+    )
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _ledger_repin_checkout(world):
+    """A committed re-pin that activates the staged waiver, checked out clean.
+
+    Returns ``(repo, corpus, base, head_ledger)``. Opened unchanged, the
+    wrapper admits it (the ``activate`` case of the parametrized test).
+    """
+
+    corpus, old, new, repo, holder = world
+    base_ledger, head_ledger = _staged_ledgers(holder["applied_files"][0]["path"])
+    _git(repo, "init", "-q")
+    (repo / ".axiom").mkdir()
+    (repo / WORKFLOW).write_text(SWITCH)
+    (repo / TOOLCHAIN).write_bytes(_toolchain(old, base_ledger))
+    (repo / DEFAULT_WAIVER_PATH).write_bytes(base_ledger)
+    base = _commit_all(repo, "base")
+    (repo / DEFAULT_WAIVER_PATH).write_bytes(head_ledger)
+    (repo / TOOLCHAIN).write_bytes(_toolchain(new, head_ledger))
+    _commit_all(repo, "head")
+    return repo, corpus, base, head_ledger
+
+
+def _bounded(call, seconds: float = 60.0):
+    """Run ``call`` in a daemon thread; a call that blocks fails the test.
+
+    The shape of ``tests/test_program_engine.py::_bounded``. The bound is long
+    because the call starts about twenty Git subprocesses before the read; it
+    is only reached when the read blocks.
+    """
+
+    import threading
+
+    result: list = []
+
+    def run():
+        try:
+            result.append(call())
+        except BaseException as exc:  # noqa: BLE001 - the outcome is the result
+            result.append(exc)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(seconds)
+    if thread.is_alive():
+        pytest.fail("the carry blocked on a file that is not regular")
+    return result[0]
+
+
+def _release_blocked_reader(path: Path) -> None:
+    """Release a reader waiting in ``open()`` on the test FIFO."""
+
+    import stat
+
+    try:
+        if not stat.S_ISFIFO(os.lstat(path).st_mode):
+            return
+        writer = os.open(path, os.O_WRONLY | os.O_NONBLOCK)
+    except OSError:
+        return  # ENXIO: no reader is waiting, which is the passing case
+    os.close(writer)
+
+
+# --- P3-1: the bounded checkout read -----------------------------------------
+#
+# Kills, one statement:
+#     live_blob = read_bounded_regular_file(
+#         repo_path, on_disk, label=relative, max_bytes=len(blob)
+#     )
+#  -> live_blob = on_disk.read_bytes()
+# fifo-*: the mutant blocks in open(); _bounded fails the test after 60 s.
+# directory-ledger: the mutant raises IsADirectoryError, which the opener
+# reports as "cannot inspect the change: ...", so the reason assertion fails
+# at once (no timeout involved).
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+@pytest.mark.parametrize(
+    ("kind", "relative"),
+    [
+        ("fifo", DEFAULT_WAIVER_PATH),
+        ("fifo", TOOLCHAIN),
+        ("directory", DEFAULT_WAIVER_PATH),
+    ],
+    ids=["fifo-ledger", "fifo-toolchain", "directory-ledger"],
+)
+def test_wrapper_refuses_a_protected_path_that_is_not_regular_without_blocking(
+    world, monkeypatch, kind, relative
+):
+    repo, corpus, base, _head_ledger = _ledger_repin_checkout(world)
+    target = repo / relative
+    change_paths = cli._carry_change_paths
+
+    def change_paths_then_swap(*args):
+        changed = change_paths(*args)
+        # A swap can land after the clean-checkout check.
+        target.unlink()
+        if kind == "fifo":
+            os.mkfifo(target)
+        else:
+            target.mkdir()
+        return changed
+
+    monkeypatch.setattr(cli, "_carry_change_paths", change_paths_then_swap)
+
+    def call():
+        # The trust roots are ContextVars; a new thread starts without them.
+        with local_corpus_release_verification(TEST_RELEASE_PUBLIC_KEY):
+            return cli._open_guard_attestation_carry(
+                repo, corpus_path=corpus, base_ref=base, head_ref="HEAD"
+            )
+
+    try:
+        outcome = _bounded(call)
+    finally:
+        _release_blocked_reader(target)
+    assert isinstance(outcome, tuple), outcome
+    carry, report = outcome
+    assert carry is None and report["active"] is False, report
+    assert report["reason"] == f"{relative} differs from the head commit"
+
+
+# Kills both of these (each alone):
+#   the checkout read -> live_blob = on_disk.read_bytes()
+#       (no bounded read is recorded)
+#   max_bytes=len(blob) -> max_bytes=_CARRY_MAX_BLOB_BYTES
+#       (the recorded bound is 16 MiB, not the head blob's length)
+# It pins the argument, not an outcome: a longer read of a longer file is
+# refused either way, so only a recorder can see the bound.
+
+
+def test_wrapper_bounds_each_checkout_read_by_the_head_blob(world, monkeypatch):
+    repo, corpus, base, head_ledger = _ledger_repin_checkout(world)
+    protected = (TOOLCHAIN, WORKFLOW, DEFAULT_WAIVER_PATH)
+    # The checkout is clean here, so each file's length is its head blob's.
+    head_sizes = [
+        (relative, len((repo / relative).read_bytes())) for relative in protected
+    ]
+    change_paths = cli._carry_change_paths
+
+    def change_paths_then_grow(*args):
+        changed = change_paths(*args)
+        # The checkout ledger grows after the clean-checkout check.
+        (repo / DEFAULT_WAIVER_PATH).write_bytes(head_ledger + b"#" * 65536)
+        return changed
+
+    monkeypatch.setattr(cli, "_carry_change_paths", change_paths_then_grow)
+    reads: list[tuple[str, int]] = []
+    bounded_read = cli.read_bounded_regular_file
+
+    def recording_read(root, candidate, *, label, max_bytes, **kwargs):
+        reads.append((label, max_bytes))
+        return bounded_read(root, candidate, label=label, max_bytes=max_bytes, **kwargs)
+
+    monkeypatch.setattr(cli, "read_bounded_regular_file", recording_read)
+
+    with local_corpus_release_verification(TEST_RELEASE_PUBLIC_KEY):
+        carry, report = cli._open_guard_attestation_carry(
+            repo, corpus_path=corpus, base_ref=base, head_ref="HEAD"
+        )
+
+    assert carry is None and report["active"] is False, report
+    assert report["reason"] == f"{DEFAULT_WAIVER_PATH} differs from the head commit"
+    # Each protected file goes through the bounded reader, capped at the head
+    # blob's length: the oversized ledger is refused by size, not read.
+    assert [read for read in reads if read[0] in protected] == head_sizes
+
+
+# --- P3-2 and P3-3: open_guard_carry called directly ---------------------------
+
+
+def _open_ledger_repin(world, *, changed):
+    """``open_guard_carry`` over the blobs of a valid ledger re-pin.
+
+    The base has the old pin and one pending record. The head has the
+    new pin and that record active.
+    """
+
+    _corpus, old, new, repo, holder = world
+    base_ledger, head_ledger = _staged_ledgers(holder["applied_files"][0]["path"])
+    trees = {
+        "base": {
+            WORKFLOW: SWITCH.encode(),
+            TOOLCHAIN: _toolchain(old, base_ledger),
+            DEFAULT_WAIVER_PATH: base_ledger,
+        },
+        "head": {
+            WORKFLOW: SWITCH.encode(),
+            TOOLCHAIN: _toolchain(new, head_ledger),
+            DEFAULT_WAIVER_PATH: head_ledger,
+        },
+    }
+    return open_guard_carry(
+        repo,
+        base_ref="base",
+        head_ref="head",
+        local_corpus_release=new,
+        changed=list(changed),
+        git_show=lambda _repo, ref, path: trees[ref].get(path),
+    )
+
+
+# P3-2. Kills:
+#     if not pin_changes <= _GUARD_PIN_PATHS or (
+#         ledger_changed and _GUARD_TOOLCHAIN_PATH not in pin_changes
+#     ):
+#  -> if not pin_changes <= _GUARD_PIN_PATHS or (False):
+# With the mutant the two refused cases reach the predicate, which approves
+# these blobs, and the carry opens: ``carry is None`` fails. The blobs are a
+# valid re-pin on purpose, so the scope rule is the only thing that refuses.
+# (The wrapper cannot produce this: Git lists the toolchain whenever its blob
+# moves. With consistent blobs the mutant is still refused, as
+# release-not-moved, and only the reason assertion would catch it.)
+
+
+@pytest.mark.parametrize(
+    ("changed", "admitted"),
+    [
+        ((TOOLCHAIN, DEFAULT_WAIVER_PATH), True),
+        ((TOOLCHAIN, WORKFLOW, DEFAULT_WAIVER_PATH), True),
+        ((DEFAULT_WAIVER_PATH,), False),
+        ((WORKFLOW, DEFAULT_WAIVER_PATH), False),
+    ],
+    ids=["pin-and-ledger", "pin-switch-and-ledger", "ledger-only", "switch-and-ledger"],
+)
+def test_ledger_change_is_in_scope_only_beside_the_toolchain_pin(
+    world, changed, admitted
+):
+    carry, report = _open_ledger_repin(world, changed=changed)
+    if admitted:
+        assert carry is not None and report["active"] is True, report
+        assert report["ledger_transition"] == "admitted"
+    else:
+        assert carry is None and report["active"] is False, report
+        assert report["reason"] == "the change touches files other than the corpus pin"
+
+
+# P3-3. Kills:
+#     report.setdefault("ledger_transition", reason)
+#  -> report["ledger_transition"] = reason
+# With the mutant the later refusal overwrites "admitted", and the text drops
+# the reason from the "inactive" line.
+
+
+def test_refusal_after_the_ledger_was_admitted_reports_both(world):
+    corpus, old, *_rest = world
+    (corpus / "releases" / old.name / f"{old.content_sha256}.json").unlink()
+    carry, report = _open_ledger_repin(world, changed=(TOOLCHAIN, DEFAULT_WAIVER_PATH))
+    assert carry is None and report["active"] is False, report
+    assert report["reason"] == f"no release object for the base pin {old.name}"
+    assert report["ledger_transition"] == "admitted"
+    text = guard_carry_report_text(report)
+    assert f"Corpus attestation carry: inactive ({report['reason']})" in text
+    assert "Waiver ledger transition: admitted" in text
+
+
 def test_wrapper_without_switch_calls_the_guard_unchanged(tmp_path, monkeypatch):
     repo = tmp_path / "rulespec-us"
     repo.mkdir()
@@ -883,9 +1169,13 @@ class TestGuardEndToEnd:
         workflow_extra: str = "",
         before_base=None,
         with_pin=None,
+        base_ledger: bytes | None = None,
+        head_ledger: bytes | None = None,
     ):
         from tests.test_cli import TEST_VALIDATION_WAIVER_TEXT, _signed_manifest_payload
 
+        if base_ledger is None:
+            base_ledger = TEST_VALIDATION_WAIVER_TEXT.encode()
         corpus = tmp_path / "axiom-corpus"
         citation = "us/statute/26/1"
         _write(corpus, self.SCOPE, [{"citation_path": citation, "body": "words"}])
@@ -893,10 +1183,10 @@ class TestGuardEndToEnd:
         repo = tmp_path / "rulespec-us"
         (repo / ".axiom").mkdir(parents=True)
         _git(repo, "init", "-q")
-        (repo / "known-validation-gaps.yaml").write_text(TEST_VALIDATION_WAIVER_TEXT)
-        waiver = hashlib.sha256(TEST_VALIDATION_WAIVER_TEXT.encode()).hexdigest()
+        (repo / DEFAULT_WAIVER_PATH).write_bytes(base_ledger)
+        base_waiver = hashlib.sha256(base_ledger).hexdigest()
 
-        def toolchain(release) -> str:
+        def toolchain(release, waiver: str = base_waiver) -> str:
             return (
                 "[toolchain]\n"
                 f'axiom_corpus_release = "{release.name}"\n'
@@ -935,18 +1225,29 @@ class TestGuardEndToEnd:
                                 "sha256": hashlib.sha256(rule.read_bytes()).hexdigest(),
                             }
                         ],
+                        # Signed under the protected-base ledger: on a re-pin
+                        # that changes the ledger the guard keeps that identity
+                        # for manifests.
+                        "validation_waiver_set_sha256": base_waiver,
                     }
                 )
             )
             + "\n"
         )
+        manifest.chmod(0o644)
         if before_base is not None:
             before_base(repo)
         base = self._commit(repo, "base")
         if new_body != "words":
             _write(corpus, self.SCOPE, [{"citation_path": citation, "body": new_body}])
         new = _release(corpus, "rel-b", [self.SCOPE], NEW)
-        (repo / TOOLCHAIN).write_text(toolchain(new))
+        if head_ledger is None:
+            (repo / TOOLCHAIN).write_text(toolchain(new))
+        else:
+            (repo / DEFAULT_WAIVER_PATH).write_bytes(head_ledger)
+            (repo / TOOLCHAIN).write_text(
+                toolchain(new, hashlib.sha256(head_ledger).hexdigest())
+            )
         if with_pin is not None:
             with_pin(repo)
         self._commit(repo, "re-pin")
@@ -1010,6 +1311,56 @@ class TestGuardEndToEnd:
         issues = self._guard(repo, corpus, base, report)
         assert report["active"] is False
         assert len(self._identity(issues)) == 5
+
+    # The unwrapped guard tests cover the digest mutations, and the wrapper's
+    # activate case covers deleting the admitted label. This fixture runs the
+    # guard's ledger transition with the carry active.
+    def test_ledger_consumption_beside_the_pin_is_carried(self, tmp_path):
+        base_ledger, head_ledger = _staged_ledgers("us/statutes/26/1.yaml")
+        repo, corpus, base = self._build(
+            tmp_path, switch=True, base_ledger=base_ledger, head_ledger=head_ledger
+        )
+        report: dict = {}
+        issues = self._guard(repo, corpus, base, report)
+        unwrapped = cli._guard_generated_change_issues(
+            repo, corpus_path=corpus, base_ref=base, all_files=True
+        )
+        # Without the carry only release identity refuses: the guard's re-pin
+        # branch accepts the transition, and the manifest carries the
+        # protected-base ledger digest it was signed under.
+        assert len(unwrapped) == 5
+        assert unwrapped == self._identity(unwrapped)
+        assert issues == []
+        assert report["active"] is True and report["guard_passed"] is True
+        assert report["ledger_transition"] == "admitted"
+        assert report["carried"] == [".axiom/encoding-manifests/us/statutes/26/1.json"]
+        assert "Waiver ledger transition: admitted" in guard_carry_report_text(report)
+
+    def test_invalid_ledger_beside_the_pin_keeps_the_refusal(self, tmp_path):
+        from axiom_encode.checks import ValidationIssue
+
+        base_ledger, head_ledger = _staged_ledgers("us/statutes/26/1.yaml")
+        repo, corpus, base = self._build(
+            tmp_path,
+            switch=True,
+            base_ledger=base_ledger,
+            # Activated, but with another owner: not the exact pending record.
+            head_ledger=head_ledger.replace(b"@reviewer", b"@another"),
+        )
+        report: dict = {}
+        issues = self._guard(repo, corpus, base, report)
+        check = "validation-waivers:corpus-release-repin/invalid-consumption"
+        (issue,) = issues
+        assert isinstance(issue, ValidationIssue)
+        assert issue.check == check
+        assert issue.startswith("RuleSpec corpus release re-pin is invalid: ")
+        # The same single issue with or without the carry.
+        assert issues == cli._guard_generated_change_issues(
+            repo, corpus_path=corpus, base_ref=base, all_files=True
+        )
+        assert report["active"] is False
+        assert check in report["reason"]
+        assert report["ledger_transition"] == report["reason"]
 
 
 @pytest.mark.parametrize("as_json", [True, False])
@@ -1086,6 +1437,8 @@ class TestReviewR1(TestGuardEndToEnd):
     test_switch_on_carries_the_unchanged_manifest = None
     test_switch_on_refuses_a_changed_unit = None
     test_change_beyond_the_pin_keeps_today_s_refusal = None
+    test_ledger_consumption_beside_the_pin_is_carried = None
+    test_invalid_ledger_beside_the_pin_keeps_the_refusal = None
 
     def _commit(self, repo, message):
         # ``git add -A`` would stage the gitlink path as a directory; keep the index.
@@ -1329,6 +1682,8 @@ class TestReviewR2(TestGuardEndToEnd):
     test_switch_on_carries_the_unchanged_manifest = None
     test_switch_on_refuses_a_changed_unit = None
     test_change_beyond_the_pin_keeps_today_s_refusal = None
+    test_ledger_consumption_beside_the_pin_is_carried = None
+    test_invalid_ledger_beside_the_pin_keeps_the_refusal = None
 
     def _manifest(self, repo, old, citation, rel):
         from tests.test_cli import _signed_manifest_payload
