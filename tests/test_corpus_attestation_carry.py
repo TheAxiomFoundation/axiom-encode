@@ -2216,12 +2216,41 @@ def test_refinement_b_replaced_scope_that_changes_the_unit_is_refused(tmp_path):
     assert checked.resolution_checked is True
 
 
-def test_refinement_b_replaced_scope_under_the_unit_title_is_refused(tmp_path):
+def test_refinement_b_replaced_sibling_under_the_unit_title_carries(tmp_path):
+    # Another section of the unit's title is not in the lineage of any
+    # reference: the unit object, the generation input and every reference
+    # are compared across the releases, so the changed file cannot change
+    # what is read.
     attestation = _unit_with_other(
         tmp_path, [{"citation_path": "us/statute/7/2099", "body": "old"}]
     )
     _write_rows(
         tmp_path, OTHER_2, [{"citation_path": "us/statute/7/2099", "body": "new"}]
+    )
+    plain, checked = _attack(
+        tmp_path,
+        attestation,
+        [STATUTE_BASE, OTHER_1],
+        [STATUTE_BASE, OTHER_2],
+        cited=[UNIT_CITATION],
+    )
+    assert plain.status is CarryStatus.CONTEXT_CHANGED
+    assert checked.status is CarryStatus.CARRIED, checked
+    assert checked.resolution_checked is True
+
+
+def test_refinement_b_replaced_descendant_of_a_reference_is_refused(tmp_path):
+    # A row below a reference could compose into it in a later resolver.
+    attestation = _unit_with_other(
+        tmp_path, [{"citation_path": "us/statute/7/2099", "body": "old"}]
+    )
+    _write_rows(
+        tmp_path,
+        OTHER_2,
+        [
+            {"citation_path": "us/statute/7/2099", "body": "new"},
+            {"citation_path": UNIT_CITATION + "/z", "body": "a new child"},
+        ],
     )
     _plain, checked = _attack(
         tmp_path,
@@ -2230,8 +2259,52 @@ def test_refinement_b_replaced_scope_under_the_unit_title_is_refused(tmp_path):
         [STATUTE_BASE, OTHER_2],
         cited=[UNIT_CITATION],
     )
-    assert checked.status is CarryStatus.CONTEXT_CHANGED
-    assert any("near a reference" in reason for reason in checked.reasons)
+    assert checked.status is not CarryStatus.CARRIED
+    assert checked.resolution_checked is True
+
+
+def test_refinement_b_replaced_descendant_of_a_cited_path_is_refused(tmp_path):
+    attestation = _unit_with_other(
+        tmp_path, [{"citation_path": "us/statute/42/1396a/b", "body": "old"}]
+    )
+    _write_rows(
+        tmp_path,
+        OTHER_2,
+        [{"citation_path": "us/statute/42/1396a/b", "body": "new"}],
+    )
+    _plain, checked = _attack(
+        tmp_path,
+        attestation,
+        [STATUTE_BASE, OTHER_1],
+        [STATUTE_BASE, OTHER_2],
+        cited=[UNIT_CITATION, "us/statute/42/1396a"],
+    )
+    assert checked.status is not CarryStatus.CARRIED
+    assert checked.resolution_checked is True
+
+
+def test_refinement_b_replaced_lineage_rules_on_synthetic_rows():
+    from axiom_encode.corpus_attestation_carry import _replaced_file_reasons
+
+    def reasons(rows):
+        view = dataclasses.replace(_view(None), row_citations=lambda _path: tuple(rows))
+        return _replaced_file_reasons(
+            ["f.jsonl"],
+            old_files={"f.jsonl": "a"},
+            new_files={"f.jsonl": "b"},
+            view_a=view,
+            view_b=view,
+            references=("us/statute/7/2011/a",),
+        )
+
+    assert reasons(["us/statute/7/2011/a"])  # the reference itself
+    assert reasons(["us/statute/7/2011"])  # an ancestor
+    assert reasons(["us/statute/7"])  # a higher ancestor
+    assert reasons(["us/statute/7/2011/a/1"])  # a descendant
+    assert not reasons(["us/statute/7/2011/b"])  # a sibling
+    assert not reasons(["us/statute/7/2011/ab"])  # a prefix that is no segment
+    assert not reasons(["us/statute/7/2012"])  # another section of the title
+    assert not reasons(["us/statute/42/1396a/xx"])  # another title
 
 
 def test_refinement_b_replaced_ancestor_row_is_refused(tmp_path):

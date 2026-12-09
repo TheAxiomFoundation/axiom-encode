@@ -24,8 +24,8 @@ release objects' signatures, and from them:
    themselves, are corpus lookups), each provisions artifact that A held for the pair is in B at
    the same sha256. With both corpora (rule 4), a closed-pair file that
    changed, left or was replaced is admitted instead when no row of it, in A
-   or in B, sits under the title of a reference (the first three citation
-   segments) or above one, and every reference resolves identically.
+   or in B, is a reference, an ancestor of one or a descendant of one, and
+   every reference resolves identically.
 4. Resolution in materialized corpora of both A and B: the unit, every cited
    path and every import candidate resolve identically in A and B (same
    route, same text, same rows in artifacts byte-identical in both); the
@@ -709,12 +709,6 @@ def classify_attestation_carry(
     return checked(CarryStatus.CARRIED)
 
 
-def _title(citation: str) -> str:
-    """The first three segments: jurisdiction, document class, title or body."""
-
-    return "/".join(citation.split("/")[:3])
-
-
 def _replaced_file_reasons(
     replaced: Sequence[str],
     *,
@@ -726,15 +720,18 @@ def _replaced_file_reasons(
 ) -> list[str]:
     """Why a replaced closed-pair file could affect what the unit reads.
 
-    Resolution identity of every reference is checked separately. On top of
-    that, no row of a replaced file (its A version and its B version) may sit
-    under the same title as a reference (same first three citation segments),
-    or be an ancestor of one: such a row could compose, shadow or re-split
-    what a reference reads in a later resolver or encoder.
+    Resolution identity of every reference is checked separately, and so are
+    the unit object and the generation input the encoder reads. On top of
+    that, no row of a replaced file (its A version and its B version) may be
+    in the lineage of a reference: the reference itself (it could shadow it),
+    an ancestor (it could re-split or contain it) or a descendant (it could
+    compose into it). A row elsewhere under the same title (for example
+    another section of the same U.S. Code title) is not read for the
+    reference by the resolver, the encoder input or validation, all of which
+    are compared above, so it does not refuse.
     """
 
     refs = {ref for ref in references if isinstance(ref, str) and ref}
-    titles = {_title(ref) for ref in refs}
     reasons: list[str] = []
     for path in replaced:
         for label, view, held in (("A", view_a, old_files), ("B", view_b, new_files)):
@@ -751,8 +748,11 @@ def _replaced_file_reasons(
             near = sorted(
                 row
                 for row in rows
-                if _title(row) in titles
-                or any(ref.startswith(row + "/") for ref in refs)
+                if row in refs
+                or any(
+                    ref.startswith(row + "/") or row.startswith(ref + "/")
+                    for ref in refs
+                )
             )
             if near:
                 reasons.append(
