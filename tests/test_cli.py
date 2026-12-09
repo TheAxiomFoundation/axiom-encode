@@ -25646,18 +25646,23 @@ rules: []
         ):
             cmd_encode(args)
 
-        assert exc_info.value.code == 0
+        # The repair still runs; a module with zero rules then does not land
+        # (owner decision 2026-12-09: admission:zero-rule-module/deferred-only).
+        assert exc_info.value.code == 1
         output = capsys.readouterr().out
         assert "apply=auto_repaired_invalid_deferred_source_values:" in output
         assert "source_values:" not in output_file.read_text()
         assert mock_overlay.call_count == 2
-        mock_apply.assert_called_once()
+        mock_apply.assert_not_called()
         run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
         assert run.outcome["auto_repaired_invalid_deferred_source_values"] == [
             "source_values[0]"
         ]
         assert run.outcome["overlay_validation_success"] is True
-        assert run.outcome["status"] == "apply_applied"
+        assert run.outcome["status"] == "apply_blocked_deferred_only"
+        assert run.outcome["apply_error"].startswith(
+            "[admission:zero-rule-module/deferred-only]"
+        )
 
     def test_encode_apply_canonicalizes_local_deferred_source_values(
         self, capsys, tmp_path
@@ -40061,7 +40066,9 @@ rules: []
         ):
             cmd_encode(args)
 
-        assert exc_info.value.code == 0
+        # The repair still runs; a module with zero rules then does not land
+        # (owner decision 2026-12-09: admission:zero-rule-module/deferred-only).
+        assert exc_info.value.code == 1
         output = capsys.readouterr().out
         assert "apply=auto_repaired_unquoted_source_scalars:source:7" in output
         repaired = yaml.safe_load(output_file.read_text())
@@ -40070,11 +40077,14 @@ rules: []
             == "42 USC 426(b): Individuals under 65 years"
         )
         assert mock_overlay.call_count == 1
-        mock_apply.assert_called_once()
+        mock_apply.assert_not_called()
         run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
         assert run.outcome["auto_repaired_unquoted_source_scalars"] == ["source:7"]
         assert run.outcome["overlay_validation_success"] is True
-        assert run.outcome["status"] == "apply_applied"
+        assert run.outcome["status"] == "apply_blocked_deferred_only"
+        assert run.outcome["apply_error"].startswith(
+            "[admission:zero-rule-module/deferred-only]"
+        )
 
     def test_encode_apply_repairs_unquoted_proof_excerpt_colons(self, capsys, tmp_path):
         args = self._make_args(tmp_path, backend="codex", sync=False)
