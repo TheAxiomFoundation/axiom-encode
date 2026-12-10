@@ -1,3 +1,17 @@
+## 0.2.2433
+
+- Use positive NZ source evidence for paired-case validation (#2516)
+
+## 0.2.2432
+
+- Discharge proven NZ numeric recall locators (#2499)
+- Remove the scalar relation-row repair; refuse a bare row with a hint (#2505)
+
+## 0.2.2431
+
+- Add a non_computational outcome and refuse unproven empty modules (#2494)
+- Keep relation member records and String outputs when staging tests (#2497)
+
 ## 0.2.2430
 
 - Refuse a replaced corpus file in the carry only for rows in a reference's lineage (#2498)
