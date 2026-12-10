@@ -218,6 +218,7 @@ from .generalist_review_record import (
     generalist_review_record_issues,
     review_requirement_refusal,
 )
+from .harness import import_load_guard as _import_load_guard
 from .harness.amendment_timing import amendment_timing_issues
 from .harness.dependency_stubs import UnsafeRulespecContextPath
 from .harness.encoding_db import (
@@ -77499,6 +77500,9 @@ def _write_eval_repair_manifest(result, run: EncodingRun) -> Path | None:
             "model": getattr(result, "model", ""),
             "mode": str(getattr(result, "mode", "")),
             "error": getattr(result, "error", None),
+            # Why the gate refused, so a person can see it without the run
+            # database: bounded, machine paths replaced, typed when it can be.
+            **_eval_compile_failure_record(result),
             "files": {
                 "output": str(getattr(result, "output_file", "") or ""),
                 "trace": str(getattr(result, "trace_file", "") or ""),
@@ -77525,6 +77529,49 @@ def _write_eval_repair_manifest(result, run: EncodingRun) -> Path | None:
     except OSError:
         return None
     return manifest_path
+
+
+#: Bounds of the compile reasons printed and kept in a repair manifest.
+_COMPILE_FAILURE_SHOWN_ISSUES = 5
+_COMPILE_FAILURE_DOCUMENT_BYTES = 32 * 1024
+
+
+def _eval_compile_issue_lines(result) -> list[str]:
+    """The first compile issues of a failed compile, bounded and sanitized."""
+
+    metrics = getattr(result, "metrics", None)
+    if metrics is None or getattr(metrics, "compile_pass", True):
+        return []
+    issues = [
+        issue
+        for issue in (getattr(metrics, "compile_issues", None) or [])
+        if isinstance(issue, str) and issue.strip()
+    ]
+    return [
+        _import_load_guard.sanitize_engine_detail(issue)
+        for issue in issues[:_COMPILE_FAILURE_SHOWN_ISSUES]
+    ]
+
+
+def _eval_compile_failure_record(result) -> dict[str, Any]:
+    """Repair-manifest fields for a failed compile; empty otherwise."""
+
+    lines = _eval_compile_issue_lines(result)
+    if not lines:
+        return {}
+    record: dict[str, Any] = {"compile_issues": lines}
+    document = None
+    try:
+        document = typed_issue_document(
+            [("compile", list(result.metrics.compile_issues or []))],
+            max_issues=_COMPILE_FAILURE_SHOWN_ISSUES,
+            max_bytes=_COMPILE_FAILURE_DOCUMENT_BYTES,
+        )
+    except Exception:
+        document = None
+    if document is not None:
+        record["compile_issue_document"] = _import_load_guard.sanitize_paths(document)
+    return record
 
 
 def _eval_repair_manifest_path(result) -> Path | None:
@@ -77688,6 +77735,8 @@ def _print_eval_metrics(result) -> None:
     print(
         f"  compile={'yes' if result.metrics.compile_pass else 'no'} ci={'yes' if result.metrics.ci_pass else 'no'}"
     )
+    for line in _eval_compile_issue_lines(result):
+        print(f"  compile_issue={line}")
     print(
         f"  grounded={result.metrics.grounded_numeric_count} ungrounded={result.metrics.ungrounded_numeric_count} embedded_source={'yes' if result.metrics.embedded_source_present else 'no'}"
     )

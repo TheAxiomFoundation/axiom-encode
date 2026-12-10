@@ -32,6 +32,8 @@
   },
   "checks": {
     "apply-plan:validation-binding": "out_of_encoder",
+    "compile:import/ancestor-module": "compile",
+    "compile:import/target-does-not-load": "compile",
     "compile:rules-engine/crashed": "compile",
     "compile:rules-engine/failed": "compile",
     "complete-source-unit:deferral/branch-dropped-from-output": "structure",

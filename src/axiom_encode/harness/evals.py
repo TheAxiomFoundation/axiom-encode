@@ -164,6 +164,7 @@ from axiom_encode.toolchain import (
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
 from ..replacement_check import _load_yaml as load_replacement_record_yaml
+from . import import_load_guard as _import_load_guard
 from .amendment_timing import amendment_timing_issues
 from .context_budget import (
     CONTEXT_INTERFACE_KIND,
@@ -260,6 +261,7 @@ from .validator_pipeline import (
     _normalize_rulespec_dependency_roots,
     _numeric_profile_for_citation_path,
     _parse_rulespec_target,
+    _resolve_rulespec_import_file_static,
     _resolve_rulespec_target_file,
     _rulespec_rule_names_from_file,
     _source_text_looks_like_table,
@@ -1299,6 +1301,21 @@ class EvalWorkspace:
     # from the existing target (`importer_interface.py`); None when the unit
     # replaces no module that other modules read.
     importer_interface_text: str | None = None
+    # `excluded-import-modules.txt`: context modules left out as import
+    # targets (`import_load_guard.py`); None unless the default-off context
+    # import guard ran and left a module out.
+    excluded_import_text: str | None = None
+
+
+#: Default-off EncodeBench arm: leave ancestor-unit modules and modules that
+#: do not load out of the copied context, with a note naming them. It changes
+#: what the model reads, so it stays off until an EncodeBench run measures it.
+CONTEXT_IMPORT_GUARD_ENV = "AXIOM_ENCODE_CONTEXT_IMPORT_GUARD"
+EXCLUDED_IMPORT_FILE_NAME = "excluded-import-modules.txt"
+
+
+def context_import_guard_enabled() -> bool:
+    return os.environ.get(CONTEXT_IMPORT_GUARD_ENV, "").strip() == "1"
 
 
 @dataclass(frozen=True)
@@ -7271,8 +7288,13 @@ def prepare_eval_workspace(
     target_relative_output: Path | None = None,
     review_contract: Mapping[str, object] | None = None,
     producer_review_guidance: ProducerReviewGuidance | None = None,
+    context_import_probe: Callable[[Path], _import_load_guard.LoadProbe] | None = None,
 ) -> EvalWorkspace:
-    """Create an isolated workspace bundle for a single eval."""
+    """Create an isolated workspace bundle for a single eval.
+
+    ``context_import_probe`` turns on the context import guard (see
+    `_context_import_exclusions`); without it the workspace is unchanged.
+    """
     if producer_review_guidance is not None:
         if review_findings_paths:
             raise ValueError(
@@ -7498,6 +7520,7 @@ def prepare_eval_workspace(
             context_priorities.append((ContextPriority.TEST, len(context_files) - 2))
 
     sibling_module_rule_names: tuple[SiblingModuleRuleNames, ...] = ()
+    excluded_imports: dict[str, tuple[str, list[str]]] = {}
     if mode == "repo-augmented":
         sibling_module_rule_names = _same_directory_sibling_rule_names(
             target_rel, context_corpus_root
@@ -7576,6 +7599,13 @@ def prepare_eval_workspace(
             )
             if path.resolve() not in cited_cfr_tests
         ]
+        if context_import_probe is not None:
+            expanded_context, excluded_imports = _context_import_exclusions(
+                expanded_context,
+                context_corpus_root,
+                target_rel,
+                probe=context_import_probe,
+            )
 
         for source_path, kind in expanded_context:
             relative_target = _context_import_relative_target(
@@ -7610,6 +7640,12 @@ def prepare_eval_workspace(
     workspace_inputs.extend(
         (item.workspace_path, "required") for item in review_findings_files
     )
+    excluded_import_text = (
+        _import_load_guard.format_excluded_import_note(excluded_imports) or None
+    )
+    if excluded_import_text is not None:
+        (workspace_root / EXCLUDED_IMPORT_FILE_NAME).write_text(excluded_import_text)
+        workspace_inputs.append((EXCLUDED_IMPORT_FILE_NAME, "required"))
     importer_interface_text: str | None = None
     if target_rel is not None and any(
         item.kind == "existing_target" for item in context_files
@@ -7664,6 +7700,10 @@ def prepare_eval_workspace(
             manifest_payload["review_contract"] = dict(review_contract)
         if importer_interface_text is not None:
             manifest_payload["importer_interface_file"] = IMPORTER_INTERFACE_FILE_NAME
+        if excluded_import_text is not None:
+            manifest_payload["excluded_import_modules"] = {
+                base: reason for base, (reason, _names) in excluded_imports.items()
+            }
         if rendered_context.dropped_amendment_documents:
             manifest_payload["dropped_amendment_documents"] = list(
                 rendered_context.dropped_amendment_documents
@@ -7715,6 +7755,7 @@ def prepare_eval_workspace(
         provision_metadata_file=provision_metadata_file,
         provision_metadata_text=provision_metadata_text or None,
         importer_interface_text=importer_interface_text,
+        excluded_import_text=excluded_import_text,
         amendment_documents=rendered_context.amendment_documents,
         dropped_amendment_documents=rendered_context.dropped_amendment_documents,
         context_files=context_files,
@@ -10634,6 +10675,118 @@ def _eval_validator_pipeline(
     )
 
 
+def _context_import_probe(
+    policy_path: Path,
+    runtime_axiom_rules_path: Path,
+    *,
+    local_corpus_release: _corpus_resolver.LocalCorpusRelease | None,
+    rulespec_dependency_roots: Sequence[Path] = (),
+    axiom_rules_engine_ref: str | None = None,
+) -> Callable[[Path], _import_load_guard.LoadProbe] | None:
+    """The context import guard's load probe, or None while the arm is off."""
+
+    if not context_import_guard_enabled():
+        return None
+    pipeline = ValidatorPipeline(
+        policy_path,
+        runtime_axiom_rules_path,
+        local_corpus_release=local_corpus_release,
+        enable_oracles=False,
+        rulespec_dependency_roots=rulespec_dependency_roots,
+        **(
+            {"axiom_rules_engine_ref": axiom_rules_engine_ref}
+            if axiom_rules_engine_ref is not None
+            else {}
+        ),
+    )
+    return _pipeline_module_load_probe(pipeline)
+
+
+def _pipeline_module_load_probe(
+    pipeline: ValidatorPipeline,
+) -> Callable[[Path], _import_load_guard.LoadProbe]:
+    """Probe with the pipeline's own engine binding and compile roots."""
+
+    roots = tuple(pipeline._rulespec_compile_roots())
+
+    def compile_module(module_file: Path) -> tuple[int, str]:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result, _payload = pipeline._compile_rulespec_to_artifact(
+                module_file, Path(tmpdir) / "probe.json"
+            )
+        return result.returncode, (result.stderr or "") + (result.stdout or "")
+
+    def probe(module_file: Path) -> _import_load_guard.LoadProbe:
+        binary = pipeline._axiom_rules_binary()
+        return _import_load_guard.probe_module_loads(
+            module_file,
+            engine_identity=f"{binary}:{pipeline._binary_stat_signature(binary)}",
+            roots=roots,
+            compile_module=compile_module,
+        )
+
+    return probe
+
+
+def _eval_import_guard_issues(
+    validation_file: Path,
+    pipeline: ValidatorPipeline,
+    *,
+    compile_passed: bool,
+) -> list[str]:
+    """Typed refusals for imports that a generated module cannot use.
+
+    An import of the module of the candidate's own ancestor unit is refused
+    whether or not it compiles (static, no engine call). The imported modules
+    are probed on the engine only when the compile failed: a candidate that
+    compiles has imports that load, so its outcome never changes here.
+    """
+
+    root = pipeline.policy_repo_path
+    try:
+        target_rel = validation_file.relative_to(root)
+    except ValueError:
+        return []
+    payload = _import_load_guard.parse_module(validation_file.read_text())
+    if payload is None:
+        return []
+    prefix = jurisdiction_prefix(root)
+    module = f"{prefix}:{target_rel.with_suffix('').as_posix()}"
+    issues = _import_load_guard.ancestor_import_issues(
+        payload, target_rel=target_rel, prefix=prefix, module=module
+    )
+    if compile_passed:
+        return issues
+    refused = {issue.found for issue in issues if hasattr(issue, "found")}
+
+    def resolve(base: str) -> Path | None:
+        try:
+            return _resolve_rulespec_import_file_static(
+                base,
+                rules_file=validation_file,
+                policy_repo_path=root,
+                rulespec_dependency_roots=pipeline.rulespec_dependency_roots,
+            )
+        except Exception:
+            return None
+
+    try:
+        issues.extend(
+            _import_load_guard.unloadable_import_issues(
+                payload,
+                module=module,
+                resolve=resolve,
+                probe=_pipeline_module_load_probe(pipeline),
+                skip_bases=refused,
+            )
+        )
+    except Exception:
+        # A probe that cannot run is not a verdict: the engine's own compile
+        # failure stays the reason.
+        pass
+    return issues
+
+
 def _evaluate_artifact_in_scope(
     rulespec_file: Path,
     policy_repo_root: Path,
@@ -10711,6 +10864,15 @@ def _evaluate_artifact_in_scope(
         )
         report_phase(PHASE_VALIDATE)
         compile_result = pipeline._run_compile_check(validation_file)
+        import_guard_issues = _eval_import_guard_issues(
+            validation_file, pipeline, compile_passed=compile_result.passed
+        )
+        if import_guard_issues:
+            # The typed reason comes first: it is what the retry feedback,
+            # the run record and a person read before the engine message.
+            compile_result.passed = False
+            compile_result.issues[:0] = import_guard_issues
+            compile_result.error = import_guard_issues[0]
         timing_issues = amendment_timing_issues(
             validation_file.read_text(), amendment_documents
         )
@@ -12416,6 +12578,13 @@ def _run_single_eval(
         ),
         target_relative_output=target_relative_output,
         review_contract=review_contract,
+        context_import_probe=_context_import_probe(
+            policy_path,
+            runtime_axiom_rules_path,
+            local_corpus_release=corpus_release,
+            rulespec_dependency_roots=rulespec_dependency_roots,
+            axiom_rules_engine_ref=axiom_rules_engine_ref,
+        ),
     )
     target_ref_source = citation if is_corpus_path else source_unit.citation_path
     target_ref_prefix = _canonical_target_ref_prefix(
@@ -12997,6 +13166,12 @@ def _run_single_source_eval(
         amendment_documents=amendment_documents,
         extra_context_paths=extra_context_paths,
         review_findings_paths=review_findings_paths,
+        context_import_probe=_context_import_probe(
+            policy_path,
+            runtime_axiom_rules_path,
+            local_corpus_release=local_corpus_release,
+            rulespec_dependency_roots=rulespec_dependency_roots,
+        ),
     )
 
     relative_output = _resolve_eval_output_path(source_identifier)
@@ -14875,7 +15050,7 @@ Primary legal authority:
 {legal_authority_instruction}
 {corpus_source_section.rstrip()}
 {inline_source}
-{source_metadata_section}{provision_metadata_section}{amendment_section}{context_section}{missing_cited_source_section}{mandatory_review_findings_section}{required_deferred_output_contract_section}{required_test_case_contract_section}{required_import_section}
+{source_metadata_section}{provision_metadata_section}{amendment_section}{context_section}{_format_excluded_import_guidance(workspace.excluded_import_text)}{missing_cited_source_section}{mandatory_review_findings_section}{required_deferred_output_contract_section}{required_test_case_contract_section}{required_import_section}
 {backend_section}
 {canonical_concept_section}{complete_source_unit_section}
 {INTERPRETATIONS_PROTOCOL}
@@ -16596,6 +16771,19 @@ def _existing_target_compatibility_line(importer_interface_text: str | None) -> 
         "interface when the source text states it; when the source text does "
         "not state one, leave it out and do not invent a rule for it."
     )
+
+
+def _format_excluded_import_guidance(text: str | None) -> str:
+    """The context import guard note; empty when the guard left nothing out."""
+
+    if not text:
+        return ""
+    return f"""
+Modules that are not import targets (`./{EXCLUDED_IMPORT_FILE_NAME}`):
+=== BEGIN {EXCLUDED_IMPORT_FILE_NAME} ===
+{text.rstrip()}
+=== END {EXCLUDED_IMPORT_FILE_NAME} ===
+"""
 
 
 def _format_importer_interface_guidance(text: str | None) -> str:
@@ -19001,6 +19189,74 @@ def _collect_scaffold_dates(
             continue
         dates.update(re.findall(r"\b\d{4}-\d{2}-\d{2}\b", text))
     return sorted(dates)
+
+
+_CONTEXT_IMPORT_GUARD_KINDS = frozenset(
+    {"implementation_precedent", "implementation_dependency", "implementation_external"}
+)
+
+
+def _context_import_exclusions(
+    expanded_context: list[tuple[Path, str]],
+    policy_root: Path,
+    target_rel: Path | None,
+    *,
+    probe: Callable[[Path], _import_load_guard.LoadProbe],
+) -> tuple[list[tuple[Path, str]], dict[str, tuple[str, list[str]]]]:
+    """Leave out context modules that the target must not import.
+
+    A module of a unit that contains the target, and a module that does not
+    load on the pinned engine, are left out with their companion tests. The
+    exclusions map each import base to the reason and the names it exports,
+    so the model can declare same-name inputs. A probe that cannot run keeps
+    the module.
+    """
+
+    prefix = jurisdiction_prefix(policy_root)
+    ancestors = (
+        _import_load_guard.ancestor_module_bases(target_rel, prefix)
+        if target_rel is not None
+        else set()
+    )
+    excluded: dict[str, tuple[str, list[str]]] = {}
+    excluded_modules: set[Path] = set()
+    for source_path, kind in expanded_context:
+        if kind not in _CONTEXT_IMPORT_GUARD_KINDS or source_path.name.endswith(
+            RULESPEC_TEST_FILE_SUFFIX
+        ):
+            continue
+        relative_target = _context_import_relative_target(source_path, policy_root)
+        base = _context_import_target(source_path, relative_target)
+        if not base:
+            continue
+        if base in ancestors:
+            reason = "the module of a unit that contains this unit"
+        else:
+            try:
+                verdict = probe(source_path)
+            except Exception:
+                continue
+            if verdict.loads:
+                continue
+            reason = (
+                "does not load on the pinned rules engine ("
+                + (verdict.detail or "load failed")
+                + ")"
+            )
+        names = _import_load_guard.exported_rule_names(
+            _import_load_guard.parse_module(source_path.read_text())
+        )
+        excluded[base] = (reason, names)
+        excluded_modules.add(source_path.resolve())
+    if not excluded_modules:
+        return expanded_context, excluded
+    excluded_tests = {_rulespec_test_path(path).resolve() for path in excluded_modules}
+    kept = [
+        (path, kind)
+        for path, kind in expanded_context
+        if path.resolve() not in excluded_modules | excluded_tests
+    ]
+    return kept, excluded
 
 
 def _expand_context_files(
