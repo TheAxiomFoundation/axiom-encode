@@ -1646,6 +1646,18 @@
       "why": "A candidate is promoted and signed as the bytes it is. Without the attested source pin the protected binding check refuses it, after the signing approval, and a pin that names another source would bind the rule to text it was not encoded from."
     },
     {
+      "category": "tests:relation-record",
+      "cause": "encoder_output",
+      "fix": "Write each member field as `<module>#input.<name>: <value>`, with the input name that the module's formula reads.",
+      "gate": "tests",
+      "id": "tests:relation-record/field-not-input",
+      "requires": "Each field of a member record in a relation or table test input is an input reference (`<module>#input.<name>`), a relation reference, or a row id key (`id`, `entity_id`, `<entity>_id` for a table row); a row is a mapping, not a bare value; a bare friendly name is left to the test runner.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:find_relation_record_field_issues",
+      "title": "A relation or table member record has a field that is not an input",
+      "why": "A misspelled field, a rule name or a bare value does not bind the member's fact; the engine refuses a rule name, and an inferred input name would be a fact that the model never wrote."
+    },
+    {
       "category": "tests:scoped-execution",
       "cause": "encoder_output",
       "fix": "Correct the companion's factual cases and matching positive/refusal pairs, then rerun the whole module with the authenticated source and pinned engine. Keep failed records instead of borrowing older results.",

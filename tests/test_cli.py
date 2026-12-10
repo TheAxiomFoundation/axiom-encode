@@ -185,7 +185,6 @@ from axiom_encode.cli import (
     _repair_new_york_snap_categorical_eligibility_tests,
     _repair_person_scoped_definition_entities,
     _repair_predecessor_scalar_limits,
-    _repair_scalar_relation_rows,
     _repair_shared_statutory_rate_names,
     _repair_snap_2014c_income_standard_test_inputs,
     _repair_snap_2739_income_test_inputs,
@@ -260,7 +259,6 @@ from axiom_encode.cli import (
     _try_repair_generated_negated_sum_where_predicates_for_apply,
     _try_repair_generated_nonexact_proof_excerpts_for_apply,
     _try_repair_generated_nonoperative_source_coverage_for_apply,
-    _try_repair_generated_scalar_relation_rows_for_apply,
     _try_repair_generated_section_1401_b_1_self_employment_income_for_apply,
     _try_repair_generated_source_child_corpus_paths_for_apply,
     _try_repair_generated_source_relation_delegations_for_apply,
@@ -37052,7 +37050,9 @@ rules:
         assert run.outcome["overlay_validation_success"] is True
         assert run.outcome["status"] == "apply_blocked_deferred_only"
 
-    def test_encode_apply_repeats_scalar_relation_row_repair(self, capsys, tmp_path):
+    def test_encode_apply_refuses_scalar_relation_row_without_renaming(
+        self, capsys, tmp_path
+    ):
         policy_checkout = tmp_path / "rulespec-us"
         policy_repo = policy_checkout / "us-ny"
         policy_repo.mkdir(parents=True)
@@ -37142,34 +37142,24 @@ rules:
         result.output_file = str(output_file)
         applied_file = policy_repo / "regulations/18-nycrr/387/14/a/5.yaml"
 
+        original_test = test_file.read_text()
+        failure = (
+            False,
+            [
+                "regulations/18-nycrr/387/14/a/5.yaml: ci: "
+                "Test case `first_generated_case` input invalid: relation "
+                "`us:statutes/7/2012/j#relation.member_of_household` "
+                "item #1 must be a mapping"
+            ],
+            {},
+        )
+
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
-                side_effect=[
-                    (
-                        False,
-                        [
-                            "regulations/18-nycrr/387/14/a/5.yaml: ci: "
-                            "Test case `first_generated_case` input invalid: relation "
-                            "`us:statutes/7/2012/j#relation.member_of_household` "
-                            "item #1 must be a mapping"
-                        ],
-                        {},
-                    ),
-                    (
-                        False,
-                        [
-                            "regulations/18-nycrr/387/14/a/5.yaml: ci: "
-                            "Test case `second_generated_case` input invalid: relation "
-                            "`us:statutes/7/2012/j#relation.member_of_household` "
-                            "item #1 must be a mapping"
-                        ],
-                        {},
-                    ),
-                    (True, [], {}),
-                ],
-            ) as mock_overlay,
+                return_value=failure,
+            ),
             patch(
                 "axiom_encode.cli._apply_generated_encoding_result",
                 return_value=[applied_file],
@@ -37179,181 +37169,16 @@ rules:
         ):
             cmd_encode(args)
 
-        assert exc_info.value.code == 0
+        # The model wrote a bare `true` as the relation row. Apply no longer
+        # attaches it to an input that the model did not name (the companion
+        # test's `snap_member_is_elderly_or_disabled`); the refusal stands.
+        assert exc_info.value.code != 0
         output = capsys.readouterr().out
-        assert (
-            "apply=auto_repaired_scalar_relation_rows:"
-            "first_generated_case:us:statutes/7/2012/j#relation.member_of_household[1]"
-        ) in output
-        assert (
-            "apply=auto_repaired_scalar_relation_rows:"
-            "second_generated_case:us:statutes/7/2012/j#relation.member_of_household[1]"
-        ) in output
-        assert mock_overlay.call_count == 3
-        mock_apply.assert_called_once()
-        test_payload = yaml.safe_load(test_file.read_text())
-        for case in test_payload:
-            assert case["input"][
-                "us:statutes/7/2012/j#relation.member_of_household"
-            ] == [
-                {"us:statutes/7/2012/j#input.snap_member_is_elderly_or_disabled": True}
-            ]
+        assert "auto_repaired_scalar_relation_rows" not in output
+        assert test_file.read_text() == original_test
+        mock_apply.assert_not_called()
         run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
-        assert run.outcome["auto_repaired_scalar_relation_rows"] == [
-            "first_generated_case:us:statutes/7/2012/j#relation.member_of_household[1]",
-            "second_generated_case:us:statutes/7/2012/j#relation.member_of_household[1]",
-        ]
-        assert run.outcome["overlay_validation_success"] is True
-        assert run.outcome["status"] == "apply_applied"
-
-    def test_encode_apply_repairs_scalar_rows_after_test_input_repair(
-        self, capsys, tmp_path
-    ):
-        policy_repo = tmp_path / "rulespec-uk"
-        policy_repo.mkdir()
-        args = self._make_args(
-            tmp_path,
-            backend="codex",
-            citation="uk/statute/ukpga/2007/3/23",
-            policy_repo_path=policy_repo,
-            sync=False,
-        )
-        args.apply = True
-        result = self._make_eval_result(False)
-        result.error = "Generated RuleSpec failed CI validation"
-        output_file = (
-            tmp_path
-            / "out"
-            / "codex-test-model"
-            / "statutes"
-            / "ukpga"
-            / "2007"
-            / "3"
-            / "23.yaml"
-        )
-        output_file.parent.mkdir(parents=True)
-        output_file.write_text(
-            """format: rulespec/v1
-rules:
-  - name: income_components_charged_to_income_tax
-    kind: data_relation
-    data_relation:
-      arity: 2
-  - name: total_income
-    kind: derived
-    entity: Person
-    dtype: Money
-    period: Year
-    versions:
-      - effective_from: '2026-04-06'
-        formula: sum(income_components_charged_to_income_tax.amount_charged_to_income_tax_for_tax_year)
-"""
-        )
-        test_file = output_file.with_name("23.test.yaml")
-        test_file.write_text(
-            """- name: ordinary_taxpayer_liability_steps
-  period: 2026
-  input:
-    uk:statutes/ukpga/2007/3/23#relation.income_components_charged_to_income_tax:
-      - 30000
-  output:
-    uk:statutes/ukpga/2007/3/23#total_income: 30000
-"""
-        )
-        result.output_file = str(output_file)
-        applied_file = policy_repo / "statutes/ukpga/2007/3/23.yaml"
-
-        with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
-            patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
-                side_effect=[
-                    (
-                        False,
-                        [
-                            "statutes/ukpga/2007/3/23.yaml: ci: "
-                            "Test case `ordinary_taxpayer_liability_steps` "
-                            "assigns computed RuleSpec output(s) as input"
-                        ],
-                        {},
-                    ),
-                    (
-                        False,
-                        [
-                            "statutes/ukpga/2007/3/23.yaml: ci: "
-                            "Test case `ordinary_taxpayer_liability_steps` input invalid: relation "
-                            "`uk:statutes/ukpga/2007/3/23#relation.income_components_charged_to_income_tax` "
-                            "item #1 must be a mapping"
-                        ],
-                        {},
-                    ),
-                    (
-                        False,
-                        [
-                            "statutes/ukpga/2007/3/23.yaml: ci: "
-                            "Test input assignment missing: "
-                            "`ordinary_taxpayer_liability_steps` does not assign "
-                            "#input.amount_charged_to_income_tax_for_tax_year."
-                        ],
-                        {},
-                    ),
-                    (True, [], {}),
-                ],
-            ) as mock_overlay,
-            patch(
-                "axiom_encode.cli._try_repair_generated_test_input_assignments_for_apply",
-                side_effect=[
-                    ["ordinary_taxpayer_liability_steps"],
-                    [],
-                    ["ordinary_taxpayer_liability_steps_child_fact"],
-                ],
-            ) as mock_assignment_repair,
-            patch(
-                "axiom_encode.cli._apply_generated_encoding_result",
-                return_value=[applied_file],
-            ) as mock_apply,
-            patch.dict(os.environ, TEST_APPLY_SIGNING_ENV, clear=True),
-            pytest.raises(SystemExit) as exc_info,
-        ):
-            cmd_encode(args)
-
-        assert exc_info.value.code == 0
-        output = capsys.readouterr().out
-        assert (
-            "apply=auto_repaired_test_input_assignments:"
-            "ordinary_taxpayer_liability_steps"
-        ) in output
-        assert (
-            "apply=auto_repaired_scalar_relation_rows:"
-            "ordinary_taxpayer_liability_steps:"
-            "uk:statutes/ukpga/2007/3/23#relation.income_components_charged_to_income_tax[1]"
-        ) in output
-        assert (
-            "apply=auto_repaired_test_input_assignments:"
-            "ordinary_taxpayer_liability_steps_child_fact"
-        ) in output
-        assert mock_overlay.call_count == 4
-        assert mock_assignment_repair.call_count == 3
-        mock_apply.assert_called_once()
-        [case] = yaml.safe_load(test_file.read_text())
-        assert case["input"][
-            "uk:statutes/ukpga/2007/3/23#relation.income_components_charged_to_income_tax"
-        ] == [
-            {
-                "uk:statutes/ukpga/2007/3/23#input.amount_charged_to_income_tax_for_tax_year": 30000
-            }
-        ]
-        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
-        assert run.outcome["auto_repaired_test_input_assignments"] == [
-            "ordinary_taxpayer_liability_steps",
-            "ordinary_taxpayer_liability_steps_child_fact",
-        ]
-        assert run.outcome["auto_repaired_scalar_relation_rows"] == [
-            "ordinary_taxpayer_liability_steps:"
-            "uk:statutes/ukpga/2007/3/23#relation.income_components_charged_to_income_tax[1]"
-        ]
-        assert run.outcome["overlay_validation_success"] is True
-        assert run.outcome["status"] == "apply_applied"
+        assert "auto_repaired_scalar_relation_rows" not in run.outcome
 
     def test_encode_apply_auto_repairs_missing_derived_output_coverage(
         self, capsys, tmp_path
@@ -52119,331 +51944,6 @@ rules:
             is False
         )
 
-    def test_repair_scalar_relation_rows_from_companion_tests(self, tmp_path):
-        policy_repo = tmp_path / "rulespec-us" / "us-ny"
-        policy_repo.mkdir(parents=True)
-        dependency_root = tmp_path / "rulespec-us"
-        dependency_module = (
-            dependency_root / "us" / "statutes" / "7" / "2012" / "j.yaml"
-        )
-        dependency_module.parent.mkdir(parents=True)
-        dependency_module.write_text("format: rulespec/v1\nrules: []\n")
-        companion_test = (
-            dependency_root / "us" / "statutes" / "7" / "2012" / "j.test.yaml"
-        )
-        companion_test.write_text(
-            """- name: household_has_elderly_or_disabled_member
-  period: 2026-01
-  input:
-    us:statutes/7/2012/j#relation.member_of_household:
-      - us:statutes/7/2012/j#input.snap_member_is_elderly_or_disabled: true
-  output:
-    us:statutes/7/2012/j#snap_household_has_elderly_or_disabled_member: holds
-"""
-        )
-        test_file = tmp_path / "a" / "5.test.yaml"
-        test_file.parent.mkdir()
-        test_file.write_text(
-            """- name: elderly_or_disabled_member_household
-  period: 2026-01
-  input:
-    us:statutes/7/2012/j#relation.member_of_household:
-      - true
-  output:
-    us-ny:regulations/18-nycrr/387/14/a/5#elderly_or_disabled_categorical_eligibility_group: holds
-"""
-        )
-
-        with _authoritative_rulespec_dependency_scope((dependency_root,)):
-            repaired = _repair_scalar_relation_rows(
-                test_file=test_file,
-                policy_repo_path=policy_repo,
-                parsed_issues=[
-                    (
-                        "elderly_or_disabled_member_household",
-                        "us:statutes/7/2012/j#relation.member_of_household",
-                        1,
-                    )
-                ],
-            )
-
-        assert repaired == [
-            "elderly_or_disabled_member_household:"
-            "us:statutes/7/2012/j#relation.member_of_household[1]"
-        ]
-        [case] = yaml.safe_load(test_file.read_text())
-        assert case["input"]["us:statutes/7/2012/j#relation.member_of_household"] == [
-            {"us:statutes/7/2012/j#input.snap_member_is_elderly_or_disabled": True}
-        ]
-
-    def test_repair_scalar_relation_rows_prefers_new_generated_child_input(
-        self, tmp_path
-    ):
-        policy_repo = tmp_path / "rulespec-us" / "us"
-        policy_repo.mkdir(parents=True)
-        relation_ref = "us:statutes/7/2012/j#relation.member_of_household"
-        companion_test = policy_repo / "statutes" / "7" / "2012" / "j.test.yaml"
-        companion_test.parent.mkdir(parents=True)
-        companion_test.with_name("j.yaml").write_text(
-            "format: rulespec/v1\nrules: []\n"
-        )
-        companion_test.write_text(
-            f"""- name: old_companion_case
-  period: 2026-01
-  input:
-    {relation_ref}:
-      - us:statutes/7/2012/j#input.snap_member_is_elderly_or_disabled: true
-  output: {{}}
-"""
-        )
-        rules_file = tmp_path / "generated" / "statutes" / "7" / "2012" / "j.yaml"
-        rules_file.parent.mkdir(parents=True)
-        rules_file.write_text(
-            """format: rulespec/v1
-rules:
-  - name: member_of_household
-    kind: data_relation
-    data_relation:
-      predicate: member_of_household
-      arity: 2
-      arguments: [Household, Person]
-  - name: snap_household_has_elderly_or_disabled_member
-    kind: derived
-    entity: Household
-    dtype: Judgment
-    period: Month
-    versions:
-      - effective_from: '2008-10-01'
-        formula: count_where(member_of_household, member_meets_elderly_or_disabled_definition) > 0
-inputs:
-  - name: member_meets_elderly_or_disabled_definition
-    entity: Person
-    dtype: Boolean
-    period: Month
-"""
-        )
-        test_file = rules_file.with_name("j.test.yaml")
-        test_file.write_text(
-            f"""- name: new_household_case
-  period: 2026-01
-  input:
-    {relation_ref}:
-      - true
-  output: {{}}
-"""
-        )
-
-        with _authoritative_rulespec_dependency_scope((policy_repo.parent,)):
-            repaired = _repair_scalar_relation_rows(
-                rules_file=rules_file,
-                test_file=test_file,
-                policy_repo_path=policy_repo,
-                parsed_issues=[("new_household_case", relation_ref, 1)],
-                generated_anchor="us:statutes/7/2012/j",
-            )
-
-        assert repaired == [f"new_household_case:{relation_ref}[1]"]
-        [case] = yaml.safe_load(test_file.read_text())
-        assert case["input"][relation_ref] == [
-            {
-                "us:statutes/7/2012/j#input.member_meets_elderly_or_disabled_definition": True
-            }
-        ]
-
-    @pytest.mark.parametrize(
-        ("generated_relative", "generated_anchor"),
-        [
-            ("statutes/7/2012/k.yaml", "us:statutes/7/2012/k"),
-            ("us-ny/statutes/7/2012/j.yaml", "us-ny:statutes/7/2012/j"),
-        ],
-    )
-    def test_repair_scalar_relation_rows_keeps_imported_companion_shape(
-        self, tmp_path, generated_relative, generated_anchor
-    ):
-        policy_repo = tmp_path / "rulespec-us" / "us"
-        policy_repo.mkdir(parents=True)
-        relation_ref = "us:statutes/7/2012/j#relation.member_of_household"
-        companion_test = policy_repo / "statutes" / "7" / "2012" / "j.test.yaml"
-        companion_test.parent.mkdir(parents=True)
-        companion_test.with_name("j.yaml").write_text(
-            "format: rulespec/v1\nrules: []\n"
-        )
-        companion_test.write_text(
-            f"""- name: imported_relation_case
-  period: 2026-01
-  input:
-    {relation_ref}:
-      - us:statutes/7/2012/j#input.snap_member_is_elderly_or_disabled: true
-  output: {{}}
-"""
-        )
-        rules_file = tmp_path / "generated" / generated_relative
-        rules_file.parent.mkdir(parents=True)
-        rules_file.write_text(
-            """format: rulespec/v1
-rules:
-  - name: member_of_household
-    kind: data_relation
-  - name: another_rule
-    kind: derived
-    versions:
-      - formula: count_where(member_of_household, wrong_child_fact) > 0
-"""
-        )
-        test_file = rules_file.with_name(f"{rules_file.stem}.test.yaml")
-        test_file.write_text(
-            f"""- name: new_case
-  period: 2026-01
-  input:
-    {relation_ref}:
-      - true
-  output: {{}}
-"""
-        )
-
-        with _authoritative_rulespec_dependency_scope((policy_repo.parent,)):
-            repaired = _repair_scalar_relation_rows(
-                rules_file=rules_file,
-                test_file=test_file,
-                policy_repo_path=policy_repo,
-                parsed_issues=[("new_case", relation_ref, 1)],
-                generated_anchor=generated_anchor,
-            )
-
-        assert repaired == [f"new_case:{relation_ref}[1]"]
-        [case] = yaml.safe_load(test_file.read_text())
-        assert case["input"][relation_ref] == [
-            {"us:statutes/7/2012/j#input.snap_member_is_elderly_or_disabled": True}
-        ]
-
-    def test_repair_scalar_relation_rows_rejects_ambiguous_boolean_row(self, tmp_path):
-        policy_repo = tmp_path / "rulespec-us" / "us-az"
-        policy_repo.mkdir(parents=True)
-        dependency_root = tmp_path / "rulespec-us"
-        dependency_module = (
-            dependency_root / "us-az" / "policies" / "des" / "faa5" / "categorical.yaml"
-        )
-        dependency_module.parent.mkdir(parents=True)
-        dependency_module.write_text("format: rulespec/v1\nrules: []\n")
-        companion_test = dependency_module.with_name("categorical.test.yaml")
-        relation_ref = (
-            "us-az:policies/des/faa5/categorical#relation.member_of_budgetary_unit"
-        )
-        companion_test.write_text(
-            f"""- name: tanf_services_member
-  period: 2026-07
-  input:
-    {relation_ref}:
-      - us-az:policies/des/faa5/categorical#input.receives_tanf_services: true
-        us-az:policies/des/faa5/categorical#input.is_elderly_or_disabled: false
-  output: {{}}
-"""
-        )
-        test_file = tmp_path / "generated" / "categorical.test.yaml"
-        test_file.parent.mkdir()
-        test_file.write_text(
-            f"""- name: elderly_or_disabled_special_considerations
-  period: 2026-07
-  input:
-    {relation_ref}:
-      - true
-  output: {{}}
-"""
-        )
-
-        with _authoritative_rulespec_dependency_scope((dependency_root,)):
-            repaired = _repair_scalar_relation_rows(
-                test_file=test_file,
-                policy_repo_path=policy_repo,
-                parsed_issues=[
-                    (
-                        "elderly_or_disabled_special_considerations",
-                        relation_ref,
-                        1,
-                    )
-                ],
-            )
-
-        assert repaired == []
-        [case] = yaml.safe_load(test_file.read_text())
-        assert case["input"][relation_ref] == [True]
-
-    def test_repair_scalar_relation_rows_from_generated_formula(self, tmp_path):
-        policy_repo = tmp_path / "rulespec-uk" / "uk"
-        policy_repo.mkdir(parents=True)
-        rules_file = (
-            tmp_path / "generated" / "statutes" / "ukpga" / "2007" / "3" / "23.yaml"
-        )
-        rules_file.parent.mkdir(parents=True)
-        rules_file.write_text(
-            """format: rulespec/v1
-module:
-  summary: ITA 2007 section 23 calculates liability steps.
-rules:
-  - name: income_components_charged_to_income_tax
-    kind: data_relation
-    data_relation:
-      arity: 2
-  - name: total_income
-    kind: derived
-    entity: Person
-    dtype: Money
-    period: Year
-    versions:
-      - effective_from: '2026-04-06'
-        formula: sum(income_components_charged_to_income_tax.amount_charged_to_income_tax_for_tax_year)
-"""
-        )
-        test_file = rules_file.with_name("23.test.yaml")
-        test_file.write_text(
-            """- name: charged_income_less_reliefs_and_allowances
-  period: 2026
-  input:
-    uk:statutes/ukpga/2007/3/23#relation.income_components_charged_to_income_tax:
-      - 30000
-      - 5000
-  output:
-    uk:statutes/ukpga/2007/3/23#total_income: 35000
-"""
-        )
-
-        repaired = _repair_scalar_relation_rows(
-            rules_file=rules_file,
-            test_file=test_file,
-            policy_repo_path=policy_repo,
-            generated_anchor="uk:statutes/ukpga/2007/3/23",
-            parsed_issues=[
-                (
-                    "charged_income_less_reliefs_and_allowances",
-                    "uk:statutes/ukpga/2007/3/23#relation.income_components_charged_to_income_tax",
-                    1,
-                ),
-                (
-                    "charged_income_less_reliefs_and_allowances",
-                    "uk:statutes/ukpga/2007/3/23#relation.income_components_charged_to_income_tax",
-                    2,
-                ),
-            ],
-        )
-
-        assert repaired == [
-            "charged_income_less_reliefs_and_allowances:"
-            "uk:statutes/ukpga/2007/3/23#relation.income_components_charged_to_income_tax[1]",
-            "charged_income_less_reliefs_and_allowances:"
-            "uk:statutes/ukpga/2007/3/23#relation.income_components_charged_to_income_tax[2]",
-        ]
-        [case] = yaml.safe_load(test_file.read_text())
-        assert case["input"][
-            "uk:statutes/ukpga/2007/3/23#relation.income_components_charged_to_income_tax"
-        ] == [
-            {
-                "uk:statutes/ukpga/2007/3/23#input.amount_charged_to_income_tax_for_tax_year": 30000
-            },
-            {
-                "uk:statutes/ukpga/2007/3/23#input.amount_charged_to_income_tax_for_tax_year": 5000
-            },
-        ]
-
     def test_repair_missing_data_relation_from_generated_aggregate(self, tmp_path):
         output_root = tmp_path / "out"
         rules_file = (
@@ -52529,87 +52029,6 @@ rules:
             "us-wa:regulations/388/388-450/388-450-0170#relation.dependent_care_recipients"
             in case["input"]
         )
-
-    def test_try_repair_scalar_relation_rows_from_missing_input_assignment(
-        self, tmp_path
-    ):
-        policy_repo = tmp_path / "rulespec-us" / "us"
-        policy_repo.mkdir(parents=True)
-        output_root = tmp_path / "out"
-        rules_file = (
-            output_root / "codex-test-model" / "statutes" / "26" / "36B" / "b.yaml"
-        )
-        rules_file.parent.mkdir(parents=True)
-        rules_file.write_text(
-            """format: rulespec/v1
-module:
-  summary: Section 36B(b) computes premium assistance amounts.
-rules:
-  - name: coverage_months
-    kind: data_relation
-    data_relation:
-      arity: 2
-  - name: premium_assistance_credit_amount
-    kind: derived
-    entity: TaxUnit
-    dtype: Money
-    period: Year
-    versions:
-      - effective_from: '2026-01-01'
-        formula: sum(coverage_months.premium_assistance_amount_determined_for_coverage_month)
-"""
-        )
-        test_file = rules_file.with_name("b.test.yaml")
-        test_file.write_text(
-            """- name: annual_credit_sums_coverage_month_amounts
-  period: 2026
-  input:
-    us:statutes/26/36B/b#relation.coverage_months:
-      - 300
-      - 480
-      - 0
-  output:
-    us:statutes/26/36B/b#premium_assistance_credit_amount: 780
-"""
-        )
-        result = SimpleNamespace(
-            runner="codex-test-model",
-            output_file=str(rules_file),
-        )
-
-        repaired = _try_repair_generated_scalar_relation_rows_for_apply(
-            result,
-            output_root=output_root,
-            policy_repo_path=policy_repo,
-            issues=[
-                "statutes/26/36B/b.yaml: ci: Test input assignment missing: "
-                "`annual_credit_sums_coverage_month_amounts` must provide "
-                "`input` facts or `tables` rows assigning every local factual "
-                "`#input.premium_assistance_amount_determined_for_coverage_month` "
-                "referenced by this module's formulas."
-            ],
-        )
-
-        assert repaired == [
-            "annual_credit_sums_coverage_month_amounts:"
-            "us:statutes/26/36B/b#relation.coverage_months[1]",
-            "annual_credit_sums_coverage_month_amounts:"
-            "us:statutes/26/36B/b#relation.coverage_months[2]",
-            "annual_credit_sums_coverage_month_amounts:"
-            "us:statutes/26/36B/b#relation.coverage_months[3]",
-        ]
-        [case] = yaml.safe_load(test_file.read_text())
-        assert case["input"]["us:statutes/26/36B/b#relation.coverage_months"] == [
-            {
-                "us:statutes/26/36B/b#input.premium_assistance_amount_determined_for_coverage_month": 300
-            },
-            {
-                "us:statutes/26/36B/b#input.premium_assistance_amount_determined_for_coverage_month": 480
-            },
-            {
-                "us:statutes/26/36B/b#input.premium_assistance_amount_determined_for_coverage_month": 0
-            },
-        ]
 
     def test_repair_aca_36b_b_premium_assistance_compat(self, tmp_path):
         output_root = tmp_path / "out"
@@ -52719,86 +52138,6 @@ rules:
             == "adjusted_monthly_premium_for_applicable_second_lowest_cost_silver_plan - required_monthly_contribution"
         )
         assert rules["premium_assistance_credit_amount"]["source"] == "paragraph (1)"
-
-    def test_repair_scalar_relation_rows_from_generated_count_where_formula(
-        self, tmp_path
-    ):
-        policy_repo = tmp_path / "rulespec-us" / "us-co"
-        policy_repo.mkdir(parents=True)
-        rules_file = (
-            tmp_path / "generated" / "regulations" / "10-ccr-2506-1" / "4.208.1.yaml"
-        )
-        rules_file.parent.mkdir(parents=True)
-        rules_file.write_text(
-            """format: rulespec/v1
-module:
-  summary: Colorado SNAP certification-period guidelines.
-rules:
-  - name: member_of_certification_household
-    kind: data_relation
-    data_relation:
-      arity: 2
-  - name: household_qualifies_for_twenty_four_month_certification_period
-    kind: derived
-    entity: Household
-    dtype: Judgment
-    period: Month
-    versions:
-      - effective_from: '2025-10-01'
-        formula: |-
-          len(member_of_certification_household) > 0
-          and count_where(member_of_certification_household, member_is_aged_60_or_older_or_has_disability) == len(member_of_certification_household)
-"""
-        )
-        test_file = rules_file.with_name("4.208.1.test.yaml")
-        test_file.write_text(
-            """- name: mixed_age_household_does_not_qualify
-  period: 2026-01
-  input:
-    us-co:regulations/10-ccr-2506-1/4.208.1#relation.member_of_certification_household:
-      - true
-      - false
-  output:
-    us-co:regulations/10-ccr-2506-1/4.208.1#household_qualifies_for_twenty_four_month_certification_period: not_holds
-"""
-        )
-
-        repaired = _repair_scalar_relation_rows(
-            rules_file=rules_file,
-            test_file=test_file,
-            policy_repo_path=policy_repo,
-            generated_anchor="us-co:regulations/10-ccr-2506-1/4.208.1",
-            parsed_issues=[
-                (
-                    "mixed_age_household_does_not_qualify",
-                    "us-co:regulations/10-ccr-2506-1/4.208.1#relation.member_of_certification_household",
-                    1,
-                ),
-                (
-                    "mixed_age_household_does_not_qualify",
-                    "us-co:regulations/10-ccr-2506-1/4.208.1#relation.member_of_certification_household",
-                    2,
-                ),
-            ],
-        )
-
-        assert repaired == [
-            "mixed_age_household_does_not_qualify:"
-            "us-co:regulations/10-ccr-2506-1/4.208.1#relation.member_of_certification_household[1]",
-            "mixed_age_household_does_not_qualify:"
-            "us-co:regulations/10-ccr-2506-1/4.208.1#relation.member_of_certification_household[2]",
-        ]
-        [case] = yaml.safe_load(test_file.read_text())
-        assert case["input"][
-            "us-co:regulations/10-ccr-2506-1/4.208.1#relation.member_of_certification_household"
-        ] == [
-            {
-                "us-co:regulations/10-ccr-2506-1/4.208.1#input.member_is_aged_60_or_older_or_has_disability": True
-            },
-            {
-                "us-co:regulations/10-ccr-2506-1/4.208.1#input.member_is_aged_60_or_older_or_has_disability": False
-            },
-        ]
 
     def test_apply_overlay_validation_rejects_dropped_source_relation(self, tmp_path):
         output_root = tmp_path / "out"
