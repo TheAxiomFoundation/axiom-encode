@@ -1,3 +1,7 @@
+## 0.2.2433
+
+- Use positive NZ source evidence for paired-case validation (#2516)
+
 ## 0.2.2432
 
 - Discharge proven NZ numeric recall locators (#2499)
