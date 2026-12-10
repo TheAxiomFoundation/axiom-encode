@@ -11367,84 +11367,11 @@ rules:
             for case in repaired_tests
         )
 
-    def test_generated_eval_repairs_scalar_relation_rows(self, tmp_path):
-        repo = _canonical_rulespec_content_root(tmp_path, "us-co")
-        rulespec_file = repo / "regulations" / "example.yaml"
-        rulespec_file.parent.mkdir(parents=True)
-        rulespec_file.write_text(
-            """format: rulespec/v1
-imports:
-  - us:statutes/7/2012/j#relation.member_of_household
-rules:
-  - name: household_has_elderly_or_disabled_member
-    kind: derived
-    entity: Household
-    dtype: Judgment
-    period: Month
-    versions:
-      - effective_from: '2025-10-01'
-        formula: count_where(member_of_household, member_of_household.snap_member_is_elderly_or_disabled) > 0
-"""
-        )
-        rulespec_file.with_name("example.test.yaml").write_text(
-            """- name: elderly_case
-  period: 2026-01
-  input:
-    us:statutes/7/2012/j#relation.member_of_household:
-      - true
-  output:
-    us-co:regulations/example#household_has_elderly_or_disabled_member: holds
-"""
-        )
-        relation_issue = (
-            "Test case `elderly_case` input invalid: relation "
-            "`us:statutes/7/2012/j#relation.member_of_household` item #1 "
-            "must be a mapping"
-        )
-        with (
-            patch.object(
-                ValidatorPipeline,
-                "_run_compile_check",
-                return_value=ValidationResult("compile", passed=True),
-            ),
-            patch.object(
-                ValidatorPipeline,
-                "_run_ci",
-                side_effect=[
-                    ValidationResult("ci", passed=False, issues=[relation_issue]),
-                    ValidationResult("ci", passed=True, issues=[]),
-                ],
-            ) as mock_ci,
-        ):
-            metrics = _evaluate_generated_artifact_with_repairs(
-                local_corpus_release=_write_test_corpus_provision(
-                    tmp_path / "bound-release"
-                ),
-                rulespec_file=rulespec_file,
-                policy_repo_root=repo,
-                axiom_rules_path=Path("/tmp/axiom-rules-engine"),
-                source_text="An elderly or disabled member qualifies the household.",
-                skip_reviewers=True,
-            )
-
-        repaired_tests = yaml.safe_load(
-            rulespec_file.with_name("example.test.yaml").read_text()
-        )
-        rows = repaired_tests[0]["input"][
-            "us:statutes/7/2012/j#relation.member_of_household"
-        ]
-        assert mock_ci.call_count == 2
-        assert metrics.ci_pass
-        assert rows == [
-            {"us:statutes/7/2012/j#input.snap_member_is_elderly_or_disabled": True}
-        ]
-
-    def test_generated_eval_repairs_local_scalar_relation_from_formula(self, tmp_path):
-        repo = _canonical_rulespec_content_root(tmp_path, "us-co")
-        rulespec_file = repo / "regulations" / "example.yaml"
-        rulespec_file.parent.mkdir(parents=True)
-        rulespec_file.write_text(
-            """format: rulespec/v1
+    @pytest.mark.parametrize(
+        ("rules", "relation_ref"),
+        [
+            (
+                """format: rulespec/v1
 rules:
   - name: household_members
     kind: data_relation
@@ -11458,23 +11385,36 @@ rules:
     versions:
       - effective_from: '2025-10-01'
         formula: count_where(household_members, member_is_eligible) > 0
-"""
-        )
+""",
+                "us-co:regulations/example#relation.household_members",
+            ),
+        ],
+    )
+    def test_generated_eval_keeps_a_bare_relation_row_refused(
+        self, tmp_path, rules, relation_ref
+    ):
+        # The eval no longer attaches a bare row to an inferred input name
+        # (formerly `snap_member_is_elderly_or_disabled` / `member_is_eligible`,
+        # names the model did not write); the row stays and the refusal stands.
+        repo = _canonical_rulespec_content_root(tmp_path, "us-co")
+        rulespec_file = repo / "regulations" / "example.yaml"
+        rulespec_file.parent.mkdir(parents=True)
+        rulespec_file.write_text(rules)
         test_file = rulespec_file.with_name("example.test.yaml")
         test_file.write_text(
-            """- name: eligible_case
+            f"""- name: bare_row_case
   period: 2026-01
   input:
-    us-co:regulations/example#relation.household_members:
+    {relation_ref}:
       - true
   output:
     us-co:regulations/example#household_has_eligible_member: holds
 """
         )
+        original = test_file.read_text()
         relation_issue = (
-            "Test case `eligible_case` input invalid: relation "
-            "`us-co:regulations/example#relation.household_members` item #1 "
-            "must be a mapping"
+            "Test case `bare_row_case` input invalid: relation "
+            f"`{relation_ref}` item #1 must be a mapping"
         )
         with (
             patch.object(
@@ -11485,11 +11425,10 @@ rules:
             patch.object(
                 ValidatorPipeline,
                 "_run_ci",
-                side_effect=[
-                    ValidationResult("ci", passed=False, issues=[relation_issue]),
-                    ValidationResult("ci", passed=True, issues=[]),
-                ],
-            ) as mock_ci,
+                return_value=ValidationResult(
+                    "ci", passed=False, issues=[relation_issue]
+                ),
+            ),
         ):
             metrics = _evaluate_generated_artifact_with_repairs(
                 local_corpus_release=_write_test_corpus_provision(
@@ -11502,12 +11441,8 @@ rules:
                 skip_reviewers=True,
             )
 
-        [case] = yaml.safe_load(test_file.read_text())
-        assert mock_ci.call_count == 2
-        assert metrics.ci_pass
-        assert case["input"][
-            "us-co:regulations/example#relation.household_members"
-        ] == [{"us-co:regulations/example#input.member_is_eligible": True}]
+        assert not metrics.ci_pass
+        assert test_file.read_text() == original
 
     def test_generated_eval_repairs_zero_branch_companions(self, tmp_path):
         repo = _canonical_rulespec_content_root(tmp_path, "us-co")

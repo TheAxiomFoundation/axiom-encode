@@ -94,6 +94,7 @@ CHECK_MODULES: tuple[str, ...] = (
     "axiom_encode.harness.start_date_evidence",
     "axiom_encode.harness.proof_validator",
     "axiom_encode.harness.importer_interface",
+    "axiom_encode.harness.non_computational",
     "axiom_encode.harness.source_statement_checks",
     "axiom_encode.harness.validator_pipeline",
     "axiom_encode.encode_apply_checks",

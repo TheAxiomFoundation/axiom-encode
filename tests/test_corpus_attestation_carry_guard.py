@@ -288,11 +288,13 @@ def test_dropped_unit_scope_is_refused(world):
     assert report["refused"]["m.json"] == CarryStatus.UNIT_MISSING.value
 
 
-def test_dropped_sibling_scope_is_refused(world):
+def test_dropped_scope_with_another_section_of_the_title_carries(world):
+    # The dropped scope holds us/statute/7/2015 only: no reference, ancestor
+    # or descendant of anything the unit, the module or validation reads.
     *_rest, holder = world
     carry, report = _carry_to(world, [UNIT, ADDED])
-    assert _accepts(carry, holder) is False
-    assert report["refused"]["m.json"] == CarryStatus.CONTEXT_CHANGED.value
+    assert _accepts(carry, holder) is True
+    assert "m.json" not in report["refused"]
 
 
 def test_added_scope_that_shadows_the_unit_is_refused(world):
