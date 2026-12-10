@@ -279,6 +279,42 @@ def test_a_mapping_expected_value_is_a_typed_refusal(tmp_path):
         actual_output={"kind": "scalar", "value": {"kind": "integer", "value": 0}},
     )
     assert getattr(issue, "check", None) == CHECK_TEST_OUTPUT_VALUE_NOT_SCALAR.id
+    assert "(a dict)" in str(issue)
+
+
+def _pipeline(tmp_path):
+    return ValidatorPipeline(
+        policy_repo_path=tmp_path,
+        axiom_rules_path=tmp_path,
+        local_corpus_release=None,
+        enable_oracles=False,
+    )
+
+
+def test_an_expected_null_names_its_type(tmp_path):
+    issue = _pipeline(tmp_path)._compare_rulespec_output(
+        case_name="nothing",
+        output_name="amount",
+        expected_value=None,
+        actual_output={"kind": "scalar", "value": {"kind": "integer", "value": 0}},
+    )
+    assert getattr(issue, "check", None) == CHECK_TEST_OUTPUT_VALUE_NOT_SCALAR.id
+    assert "(a NoneType)" in str(issue)
+    assert "mapping" not in str(issue).split("not one")[0]
+
+
+def test_a_typed_row_mismatch_keeps_its_type(tmp_path):
+    issue = _pipeline(tmp_path)._compare_rulespec_output(
+        case_name="rows",
+        output_name="amount",
+        expected_value=[0, {"a": 1}],
+        actual_output=[
+            {"kind": "scalar", "value": {"kind": "integer", "value": 0}},
+            {"kind": "scalar", "value": {"kind": "integer", "value": 1}},
+        ],
+    )
+    assert str(issue).endswith("(row #2)")
+    assert getattr(issue, "check", None) == CHECK_TEST_OUTPUT_VALUE_NOT_SCALAR.id
 
 
 def test_table_cell_check_refuses_a_whole_table():
@@ -362,12 +398,13 @@ def test_static_companion_checks_run_the_table_cell_check(tmp_path):
     )
 
 
-def test_table_cell_check_is_registered_with_a_stage():
+def test_new_checks_are_registered_with_a_stage():
     root = Path(E.__file__).resolve().parents[1] / "data"
     registry = json.loads((root / "check_registry.json").read_text())
     stages = json.loads((root / "encodebench_check_stages.json").read_text())
-    assert CHECK_TABLE_CELL_UNEVALUABLE.id in {c["id"] for c in registry["checks"]}
-    assert stages["checks"][CHECK_TABLE_CELL_UNEVALUABLE.id] == "tests"
+    for check in (CHECK_TABLE_CELL_UNEVALUABLE, CHECK_TEST_OUTPUT_VALUE_NOT_SCALAR):
+        assert check.id in {c["id"] for c in registry["checks"]}
+        assert stages["checks"][check.id] == "tests"
 
 
 FORMULAS = {

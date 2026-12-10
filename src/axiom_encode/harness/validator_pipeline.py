@@ -79,6 +79,7 @@ from axiom_encode.checks import (
     declare_check,
     map_issue_text,
     partition_by_enforcement,
+    retype,
 )
 from axiom_encode.codex_cli import (
     codex_auth_secrets,
@@ -215,6 +216,7 @@ from .importer_interface import (
     RemovalRecord,
     run_importer_interface_check,
 )
+from .non_computational import corpus_unit_heading
 from .policyengine_runtime import (
     PolicyEngineRuntime,
     PolicyEngineRuntimeError,
@@ -344,15 +346,15 @@ CHECK_TABLE_CELL_UNEVALUABLE = declare_check(
 )
 CHECK_TEST_OUTPUT_VALUE_NOT_SCALAR = declare_check(
     "tests:value/not-scalar",
-    title="A companion case expects a mapping where one value is compared",
+    title="A companion case expects something other than one value",
     requires=(
         "Each expected output of a companion case is one value: a number, "
         "date, text or judgment."
     ),
     why=(
         "The runner compares one value per output (or one per row for a "
-        "row-ordered list); a mapping, such as a whole table, cannot be "
-        "compared and used to stop the run with an untyped error."
+        "row-ordered list); a mapping such as a whole table, or a null, cannot "
+        "be compared and used to stop the run with an untyped error."
     ),
     fix="Expect one value per output; assert one table cell per case.",
     cause="encoder_output",
@@ -378,6 +380,32 @@ CHECK_SCOPED_EXECUTION_PAIRS = declare_check(
     cause="encoder_output",
     gate="tests",
     site="axiom_encode/harness/validator_pipeline.py:_run_rulespec_test_cases",
+)
+
+CHECK_RELATION_RECORD_FIELD_NOT_INPUT = declare_check(
+    "tests:relation-record/field-not-input",
+    title="A relation or table member record has a field that is not an input",
+    requires=(
+        "Each field of a member record in a relation or table test input is an "
+        "input reference (`<module>#input.<name>`), a relation reference, or "
+        "a row id key (`id`, `entity_id`, `<entity>_id` for a table row); a "
+        "row is a mapping, not a bare value; a bare friendly name is left to "
+        "the test runner."
+    ),
+    why=(
+        "A misspelled field, a rule name or a bare value does not bind the "
+        "member's fact; the engine refuses a rule name, and an inferred input "
+        "name would be a fact that the model never wrote."
+    ),
+    fix=(
+        "Write each member field as `<module>#input.<name>: <value>`, with the "
+        "input name that the module's formula reads."
+    ),
+    cause="encoder_output",
+    gate="tests",
+    site=(
+        "axiom_encode/harness/validator_pipeline.py:find_relation_record_field_issues"
+    ),
 )
 
 CHECK_RULES_ENGINE_COMPILE_FAILED = declare_check(
@@ -28160,6 +28188,112 @@ def _match_fragment_has_named_arm(fragment: str) -> bool:
     )
 
 
+def _entity_snake_case(value: str) -> str:
+    """Convert a PascalCase/CamelCase label to snake_case."""
+    value = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", value)
+    value = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", value)
+    return value.replace("-", "_").lower()
+
+
+def _table_row_id_keys(table_entity: str) -> frozenset[str]:
+    """Row keys that the test runner reads as a table row's entity id."""
+    return frozenset({"id", "entity_id", f"{_entity_snake_case(str(table_entity))}_id"})
+
+
+def _relation_record_field_is_allowed(
+    field: object, id_keys: frozenset[str] = frozenset({"id", "entity_id"})
+) -> bool:
+    """A referenced member field binds a fact only as an input or relation.
+
+    A field with a module reference (`<module>#...`) must name an input or a
+    relation: `#imput.x` or `#<rule>` binds nothing (the engine refuses a
+    dataset input that names a derived rule or a parameter,
+    `DerivedRuleDatasetInput`, `ParameterDatasetInput`). A bare friendly name
+    (`snap_member_is_elderly_or_disabled`) is left to the test runner: it
+    refuses one in a module with legal ids and names the exact legal id to
+    use, and it binds one in a module without legal ids.
+    """
+    text = str(field)
+    if text in id_keys or "#" not in text:
+        return True
+    return text.rsplit("#", 1)[-1].startswith(("input.", "relation."))
+
+
+def find_relation_record_field_issues(
+    content: str, test_cases: Any
+) -> list[ValidationIssue]:
+    """Refuse member-record fields that name no input or relation."""
+    del content  # The field test needs no module facts.
+    if not isinstance(test_cases, list):
+        return []
+    issues: list[ValidationIssue] = []
+    for index, case in enumerate(test_cases, 1):
+        if not isinstance(case, dict):
+            continue
+        case_name = str(case.get("name") or f"#{index}")
+        # (label, rows, row id keys, member rows): relation lists keep
+        # `id`/`entity_id`; table rows also accept `<entity>_id`, as the test
+        # runner does. A bare value in a relation or table list is refused.
+        record_lists: list[tuple[str, list[Any], frozenset[str], bool]] = []
+        inputs = case.get("input")
+        if isinstance(inputs, dict):
+            for key, value in inputs.items():
+                if isinstance(value, list):
+                    record_lists.append(
+                        (
+                            str(key),
+                            value,
+                            frozenset({"id", "entity_id"}),
+                            str(key).rsplit("#", 1)[-1].startswith("relation."),
+                        )
+                    )
+                elif isinstance(value, dict):
+                    record_lists.extend(
+                        (f"{key}/{table}", rows, _table_row_id_keys(str(table)), True)
+                        for table, rows in value.items()
+                        if isinstance(rows, list)
+                    )
+        tables = case.get("tables")
+        if isinstance(tables, dict):
+            record_lists.extend(
+                (f"tables/{table}", rows, _table_row_id_keys(str(table)), True)
+                for table, rows in tables.items()
+                if isinstance(rows, list)
+            )
+        for list_key, items, id_keys, member_rows in record_lists:
+            for item_index, item in enumerate(items, 1):
+                if not isinstance(item, dict):
+                    if member_rows:
+                        issues.append(
+                            ValidationIssue(
+                                f"Test case `{case_name}` record #{item_index} of "
+                                f"`{list_key}` is a bare value ({item!r}), not a "
+                                "member record. Write the member as "
+                                "`- <module>#input.<name>: <value>`, naming the "
+                                "input that the value sets.",
+                                check=CHECK_RELATION_RECORD_FIELD_NOT_INPUT,
+                            )
+                        )
+                    continue
+                bad = [
+                    str(field)
+                    for field in item
+                    if not _relation_record_field_is_allowed(field, id_keys)
+                ]
+                if bad:
+                    issues.append(
+                        ValidationIssue(
+                            f"Test case `{case_name}` record #{item_index} of "
+                            f"`{list_key}` has field(s) "
+                            f"{', '.join(f'`{field}`' for field in bad)} that name "
+                            "no input. Write each member field as "
+                            "`<module>#input.<name>: <value>`.",
+                            check=CHECK_RELATION_RECORD_FIELD_NOT_INPUT,
+                        )
+                    )
+    return issues
+
+
 def find_tax_filing_status_test_input_issues(test_cases: Any) -> list[str]:
     """Reject non-enum `#input.filing_status` and local alias test assignments."""
     if not isinstance(test_cases, list):
@@ -38976,8 +39110,19 @@ class ValidatorPipeline:
             start_date_evidence=self._complete_source_start_date_evidence(
                 corpus_citation_path
             ),
+            unit_heading=self._complete_source_unit_heading(corpus_citation_path),
         )
         return completeness
+
+    def _complete_source_unit_heading(self, corpus_citation_path: str) -> str | None:
+        """The unit's heading in the bound corpus release, or ``None``.
+
+        Resolver-owned: the structural proof of an empty module reads it
+        (`harness/non_computational.py`); without a release nothing but a
+        blank page can be proven.
+        """
+
+        return corpus_unit_heading(corpus_citation_path, self.local_corpus_release)
 
     def _complete_source_start_date_evidence(
         self, corpus_citation_path: str
@@ -40144,9 +40289,7 @@ class ValidatorPipeline:
 
     def _snake_case(self, value: str) -> str:
         """Convert a PascalCase/CamelCase label to snake_case."""
-        value = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", value)
-        value = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", value)
-        return value.replace("-", "_").lower()
+        return _entity_snake_case(value)
 
     def _related_entity_from_relation(self, relation_name: str) -> str:
         """Infer a readable related-entity label for relation test inputs."""
@@ -40409,11 +40552,7 @@ class ValidatorPipeline:
                     raise ValueError(
                         f"tables.{table_entity} must be a list of row mappings"
                     )
-                row_id_keys = {
-                    "id",
-                    "entity_id",
-                    f"{self._snake_case(table_entity)}_id",
-                }
+                row_id_keys = _table_row_id_keys(table_entity)
                 for row_index, row in enumerate(rows, 1):
                     if not isinstance(row, dict):
                         raise ValueError(
@@ -40761,7 +40900,8 @@ class ValidatorPipeline:
                     period=period,
                 )
                 if mismatch:
-                    return f"{mismatch} (row #{row_index})"
+                    # Keep the typed fields of a typed row mismatch.
+                    return retype(mismatch, f"{mismatch} (row #{row_index})")
             return None
 
         if isinstance(actual_output, list):
@@ -40812,8 +40952,8 @@ class ValidatorPipeline:
         except ValueError:
             return ValidationIssue(
                 f"Test case `{case_name}` output `{output_name}` expects "
-                f"{expected_value!r}, a mapping, not one value. Expect one number, "
-                "date, text or judgment per output.",
+                f"{expected_value!r} (a {type(expected_value).__name__}), not one "
+                "value. Expect one number, date, text or judgment per output.",
                 check=CHECK_TEST_OUTPUT_VALUE_NOT_SCALAR,
                 subject=IssueSubject(field=f"{case_name} output {output_name}"),
                 expected="one scalar value",
@@ -41501,6 +41641,7 @@ class ValidatorPipeline:
                     content, payload, execution_capture=execution_capture
                 )
             )
+        issues.extend(find_relation_record_field_issues(content, payload))
         issues.extend(find_tax_filing_status_test_input_issues(payload))
         issues.extend(find_exception_test_coverage_issues(content, payload))
         issues.extend(find_zero_branch_test_coverage_issues(content, payload))

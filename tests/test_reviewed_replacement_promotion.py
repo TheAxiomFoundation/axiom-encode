@@ -99,7 +99,20 @@ def git(repo: Path, *args: str) -> str:
     ).stdout.strip()
 
 
-def module(comment: str, *, rules: str = "rules: []\n") -> bytes:
+# One rule: a module that encodes nothing is a non_computational unit, which
+# promotion refuses before any validation.
+STAND_IN_RULES = (
+    "rules:\n"
+    "  - name: probe_flag\n"
+    "    kind: parameter\n"
+    "    dtype: Judgment\n"
+    "    versions:\n"
+    "      - effective_from: '2020-01-01'\n"
+    "        formula: 'true'\n"
+)
+
+
+def module(comment: str, *, rules: str = STAND_IN_RULES) -> bytes:
     return (
         "format: rulespec/v1\n"
         "module:\n"
@@ -1067,7 +1080,7 @@ def test_canonical_position_holding_another_module_refuses(tmp_path, monkeypatch
     run.assert_untouched()
 
 
-def _rebase(run: Writer, files: dict, candidate_rules: str = "rules: []\n") -> None:
+def _rebase(run: Writer, files: dict, candidate_rules: str = STAND_IN_RULES) -> None:
     """Rebuild main with ``files`` and the candidate on top; re-admit it."""
     git(run.repo, "checkout", "-q", run.base)
     git(run.repo, "checkout", "-q", "-B", "main")

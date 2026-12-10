@@ -185,7 +185,6 @@ from axiom_encode.cli import (
     _repair_new_york_snap_categorical_eligibility_tests,
     _repair_person_scoped_definition_entities,
     _repair_predecessor_scalar_limits,
-    _repair_scalar_relation_rows,
     _repair_shared_statutory_rate_names,
     _repair_snap_2014c_income_standard_test_inputs,
     _repair_snap_2739_income_test_inputs,
@@ -260,7 +259,6 @@ from axiom_encode.cli import (
     _try_repair_generated_negated_sum_where_predicates_for_apply,
     _try_repair_generated_nonexact_proof_excerpts_for_apply,
     _try_repair_generated_nonoperative_source_coverage_for_apply,
-    _try_repair_generated_scalar_relation_rows_for_apply,
     _try_repair_generated_section_1401_b_1_self_employment_income_for_apply,
     _try_repair_generated_source_child_corpus_paths_for_apply,
     _try_repair_generated_source_relation_delegations_for_apply,
@@ -1848,7 +1846,10 @@ def _reviewed_candidate_checkout(tmp_path: Path) -> tuple[Path, Path, Path, str]
         "  source_verification:\n"
         "    corpus_citation_path: us/statute/7/2015/f\n"
         f"    source_sha256: {'a' * 64}\n"
-        "rules: []\n"
+        # One rule: a module that encodes nothing is a non_computational unit,
+        # which promotion and review records refuse.
+        "rules:\n"
+        "  - name: probe_value\n"
     )
     companion.write_text("[]\n")
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
@@ -15229,7 +15230,7 @@ class TestCmdEncode:
             output_file.parent.mkdir(parents=True, exist_ok=True)
             attempt_number = len(generated_models)
             output_file.write_text(
-                f"format: rulespec/v1\n# rejected-attempt-{attempt_number}\nrules: []\n"
+                f"format: rulespec/v1\n# rejected-attempt-{attempt_number}\nrules:\n- name: probe_value\n"
             )
             if not (omit_final_tests and attempt_number == total_attempts):
                 output_file.with_suffix(".test.yaml").write_text(
@@ -15368,7 +15369,7 @@ class TestCmdEncode:
         if plural:
             lines.append("    corpus_citation_paths:")
             lines.extend(f"    - {item}" for item in plural)
-        lines.append("rules: []")
+        lines.extend(["rules:", "- name: probe_value"])
         path.write_text("\n".join(lines) + "\n")
 
     def test_encode_federal_register_target_without_explicit_output_refuses(
@@ -15851,7 +15852,7 @@ class TestCmdEncode:
             patch(
                 "axiom_encode.cli._capture_validation_retry_candidate",
                 return_value=ValidationRetryCandidate(
-                    "format: rulespec/v1\nrules: []\n", "[]\n"
+                    "format: rulespec/v1\nrules:\n- name: probe_value\n", "[]\n"
                 ),
             ),
             patch("axiom_encode.cli._clear_retry_destination"),
@@ -16011,7 +16012,7 @@ class TestCmdEncode:
             )
         old_source = args.policy_repo_path / "us/statutes/47:32.yaml"
         old_source.parent.mkdir(parents=True)
-        old_source.write_text("format: rulespec/v1\nrules: []\n")
+        old_source.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         old_source_sha256 = hashlib.sha256(old_source.read_bytes()).hexdigest()
         old_manifest = (
             args.policy_repo_path / ".axiom/encoding-manifests/us/statutes/47:32.json"
@@ -16179,7 +16180,7 @@ class TestCmdEncode:
             "    corpus_citation_path: us/statute/26/1/j/2\n"
             "imports:\n"
             f"  - {new_reference}\n"
-            "rules: []\n"
+            "rules:\n- name: probe_value\n"
         )
         if reference_in_companion:
             generated.with_name("dependent.test.yaml").write_text(
@@ -16383,6 +16384,105 @@ class TestCmdEncode:
         assert run.outcome["status"] == "apply_blocked_generation"
         mock_report_phase.assert_not_called()
 
+    @pytest.mark.parametrize("complete_source", [True, False])
+    def test_encode_apply_refuses_an_empty_module_in_every_mode(
+        self, tmp_path, complete_source
+    ):
+        """An empty module is never applied, with or without the gate's record."""
+        from axiom_encode.harness.evals import EvalArtifactMetrics
+        from axiom_encode.harness.non_computational import (
+            NON_COMPUTATIONAL_ERROR,
+        )
+        from axiom_encode.live_run_telemetry import LiveRunTelemetry
+
+        args = self._make_args(tmp_path, apply=True, sync=False)
+        empty = tmp_path / "out" / "codex-test-model" / "statutes" / "26" / "1.yaml"
+        empty.parent.mkdir(parents=True)
+        empty.write_text("format: rulespec/v1\nmodule:\n  summary: x\nrules: []\n")
+        result = self._make_eval_result(not complete_source)
+        result.output_file = str(empty)
+        if complete_source:
+            result.error = NON_COMPUTATIONAL_ERROR
+            result.metrics = EvalArtifactMetrics(
+                compile_pass=True,
+                compile_issues=[],
+                ci_pass=True,
+                ci_issues=[],
+                embedded_source_present=False,
+                grounded_numeric_count=0,
+                ungrounded_numeric_count=0,
+                grounding=[],
+                non_computational={
+                    "outcome": "non_computational",
+                    "kind": "blank_page",
+                },
+            )
+
+        with (
+            patch("axiom_encode.cli.report_phase") as mock_report_phase,
+            patch.object(LiveRunTelemetry, "finish") as mock_finish,
+            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch(
+                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                return_value=(True, [], {}),
+            ) as mock_overlay,
+            patch.dict(os.environ, TEST_APPLY_SIGNING_ENV, clear=True),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            cmd_encode(args)
+
+        assert exc_info.value.code == 1
+        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        assert run.outcome["status"] == "apply_blocked_non_computational"
+        assert "admission:non-computational-module" in run.outcome["apply_error"]
+        assert run.outcome["final_success"] is False
+        if complete_source:
+            # A proven unit is refused before any apply work.
+            mock_overlay.assert_not_called()
+            mock_report_phase.assert_not_called()
+        explicit = mock_finish.call_args_list[0]
+        # A proven non_computational unit ends its run normally; an empty
+        # module without the gate's record is a failed apply.
+        assert explicit.args == (("completed",) if complete_source else ("failed",))
+
+    def test_encode_without_apply_records_non_computational(self, tmp_path):
+        from axiom_encode.harness.evals import EvalArtifactMetrics
+        from axiom_encode.harness.non_computational import (
+            NON_COMPUTATIONAL_ERROR,
+        )
+        from axiom_encode.live_run_telemetry import LiveRunTelemetry
+
+        args = self._make_args(tmp_path, apply=False, sync=False)
+        result = self._make_eval_result(False)
+        result.error = NON_COMPUTATIONAL_ERROR
+        result.metrics = EvalArtifactMetrics(
+            compile_pass=True,
+            compile_issues=[],
+            ci_pass=True,
+            ci_issues=[],
+            embedded_source_present=False,
+            grounded_numeric_count=0,
+            ungrounded_numeric_count=0,
+            grounding=[],
+            non_computational={"outcome": "non_computational", "kind": "blank_page"},
+        )
+
+        with (
+            patch.object(LiveRunTelemetry, "finish") as mock_finish,
+            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch.dict(os.environ, TEST_APPLY_SIGNING_ENV, clear=True),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            cmd_encode(args)
+
+        assert exc_info.value.code == 1
+        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        assert run.outcome["outcome"] == "non_computational"
+        assert run.outcome["final_success"] is False
+        explicit = mock_finish.call_args_list[0]
+        assert explicit.args == ("completed",)
+        assert explicit.kwargs["error_rule"] is None
+
     def test_encode_finish_reports_outcome_status_to_live_run(self, tmp_path):
         from axiom_encode.live_run_telemetry import LiveRunTelemetry
 
@@ -16486,7 +16586,7 @@ class TestCmdEncode:
             assert candidate.rulespec == (
                 "format: rulespec/v1\n"
                 f"# rejected-attempt-{attempt_number}\n"
-                "rules: []\n"
+                "rules:\n- name: probe_value\n"
                 f"# deterministic-post-repair-{attempt_number}\n"
             )
             assert candidate.tests is not None
@@ -16965,7 +17065,7 @@ rules:
         )
         generated_attempts = 0
         applied_contents: list[str] = []
-        valid = "format: rulespec/v1\nrules: []\n"
+        valid = "format: rulespec/v1\nrules:\n- name: probe_value\n"
 
         def generate(**kwargs):
             nonlocal generated_attempts
@@ -17155,7 +17255,9 @@ rules:
             result.generation_prompt_sha256 = f"prompt-{generated_attempts}"
             generated = args.output / result.runner / "statutes/26/1/j/2.yaml"
             generated.parent.mkdir(parents=True, exist_ok=True)
-            generated.write_text("format: rulespec/v1\nmodule: {}\nrules: []\n")
+            generated.write_text(
+                "format: rulespec/v1\nmodule: {}\nrules:\n- name: probe_value\n"
+            )
             candidate_input = {input_key: True}
             if generated_attempts == 1:
                 candidate_input[f"{input_key}.unsigned_prior_year"] = 0
@@ -17485,7 +17587,7 @@ rules:
             result=SimpleNamespace(),
             error=first,
             candidate=cli_module.ValidationRetryCandidate(
-                rulespec="format: rulespec/v1\nrules: []\n",
+                rulespec="format: rulespec/v1\nrules:\n- name: probe_value\n",
                 tests="[]\n",
             ),
             validation_issues=snapshot,
@@ -17577,7 +17679,7 @@ rules:
         output_root = tmp_path / "out"
         output_file = output_root / "codex-terra" / "statutes/26/1.yaml"
         output_file.parent.mkdir(parents=True)
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
 
         candidate = cli_module._capture_validation_retry_candidate(
             SimpleNamespace(runner="codex-terra", output_file=str(output_file)),
@@ -17835,7 +17937,7 @@ rules:
         output_root = tmp_path / "out"
         output_file = output_root / "codex-terra" / relative_output
         output_file.parent.mkdir(parents=True)
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         output_file.with_suffix(".test.yaml").write_text("[]\n")
 
         with pytest.raises(RuntimeError, match="canonical RuleSpec module"):
@@ -17879,7 +17981,7 @@ rules:
         import axiom_encode.cli as cli_module
 
         candidate = cli_module.ValidationRetryCandidate(
-            rulespec="format: rulespec/v1\nrules: []\n",
+            rulespec="format: rulespec/v1\nrules:\n- name: probe_value\n",
             tests="[]\n",
         )
         test_case = cli_module._RequiredTestCaseContract(
@@ -17972,7 +18074,7 @@ rules:
             tests="- name: obsolete_case\n  input: {}\n  output: {}\n",
         )
         rejected = cli_module.ValidationRetryCandidate(
-            rulespec="format: rulespec/v1\nrules: []\n",
+            rulespec="format: rulespec/v1\nrules:\n- name: probe_value\n",
             tests="[]\n",
         )
         failed_attempt = cli_module._FailedEncodeAttempt(
@@ -18091,7 +18193,7 @@ rules:
             cli_module._encode_validation_retry_context(
                 [failed_attempt],
                 initial_retry_candidate=cli_module.ValidationRetryCandidate(
-                    rulespec="format: rulespec/v1\nrules: []\n",
+                    rulespec="format: rulespec/v1\nrules:\n- name: probe_value\n",
                     tests="[]\n",
                 ),
             )
@@ -18175,7 +18277,7 @@ rules:
         candidate_path = Path("statutes/26/1/j/2.yaml")
         output_file = candidate_root / candidate_path
         output_file.parent.mkdir(parents=True)
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         test_file = output_file.with_suffix(".test.yaml")
         test_file.write_text("[]\n")
         expected_rulespec_sha256 = hashlib.sha256(output_file.read_bytes()).hexdigest()
@@ -18212,7 +18314,7 @@ rules:
         candidate_path = Path("statutes/26/1/j/2.yaml")
         output_file = candidate_root / candidate_path
         output_file.parent.mkdir(parents=True)
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         test_file = output_file.with_suffix(".test.yaml")
         test_file.write_text("[]\n")
         rulespec_sha256 = hashlib.sha256(output_file.read_bytes()).hexdigest()
@@ -18291,7 +18393,7 @@ rules:
         output_root = tmp_path / "out"
         output_file = output_root / runner / relative_output
         output_file.parent.mkdir(parents=True)
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
 
         with pytest.raises(RuntimeError):
             cli_module._capture_validation_retry_candidate(
@@ -18338,7 +18440,7 @@ rules:
         output_root = tmp_path / "out"
         current_output = output_root / "codex-terra" / "statutes/26/1.yaml"
         current_output.parent.mkdir(parents=True)
-        current_output.write_text("format: rulespec/v1\nrules: []\n")
+        current_output.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         external_root = tmp_path / "external"
         external_output = external_root / "statutes/26/1.yaml"
         external_output.parent.mkdir(parents=True)
@@ -18484,7 +18586,9 @@ rules:
             args.output / result.runner / "statutes" / "26" / "1" / "j" / "2.yaml"
         )
         Path(result.output_file).parent.mkdir(parents=True, exist_ok=True)
-        Path(result.output_file).write_text("format: rulespec/v1\nrules: []\n")
+        Path(result.output_file).write_text(
+            "format: rulespec/v1\nrules:\n- name: probe_value\n"
+        )
 
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
@@ -18701,7 +18805,7 @@ rules:
         result = self._make_eval_result(True)
         output_file = args.output / "codex-test-model/statutes/26/1.yaml"
         output_file.parent.mkdir(parents=True)
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         result.output_file = str(output_file)
 
         def apply_guard(_result, **kwargs):
@@ -19055,7 +19159,7 @@ rules:
             / "c.yaml"
         )
         generated.parent.mkdir(parents=True)
-        generated.write_text("format: rulespec/v1\nrules: []\n")
+        generated.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         companion = (
             '- name: retained\n  period: "2025"\n  input: {}\n  output: {result: 0}\n'
             if preserve_companion
@@ -20073,8 +20177,12 @@ rules:
         unrelated_sibling.parent.mkdir(parents=True)
         unrelated_sibling_manifest.parent.mkdir(parents=True)
         orphan_sibling_manifest.parent.mkdir(parents=True)
-        federal_ancestor.write_text("format: rulespec/v1\nrules: []\n")
-        unrelated_sibling.write_text("format: rulespec/v1\nrules: []\n")
+        federal_ancestor.write_text(
+            "format: rulespec/v1\nrules:\n- name: probe_value\n"
+        )
+        unrelated_sibling.write_text(
+            "format: rulespec/v1\nrules:\n- name: probe_value\n"
+        )
         unrelated_sibling_manifest.write_text("{}\n")
         orphan_sibling_manifest.write_text("{}\n")
         unrelated_sibling_before = unrelated_sibling.read_bytes()
@@ -22687,7 +22795,7 @@ rules: []
         policy_content_root = policy_repo / "us"
         generated = output_root / "codex-test-model" / "statutes" / "26" / "1.yaml"
         generated.parent.mkdir(parents=True)
-        generated.write_text("format: rulespec/v1\nrules: []\n")
+        generated.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         policy_content_root.mkdir(parents=True)
         result = self._make_eval_result(True)
         result.output_file = str(generated)
@@ -22921,7 +23029,7 @@ rules: []
         policy_repo = tmp_path / "rulespec-us"
         generated = output_root / "codex-test-model" / "statutes" / "26" / "36B.yaml"
         generated.parent.mkdir(parents=True)
-        generated.write_text("format: rulespec/v1\nrules: []\n")
+        generated.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         generated.with_name("36B.test.yaml").write_text("[]\n")
         (policy_repo / "us").mkdir(parents=True)
         _write_test_rulespec_toolchain(policy_repo)
@@ -23126,7 +23234,7 @@ rules: []
         policy_repo = tmp_path / "rulespec-uk"
         generated = output_root / "codex-test-model" / "statutes" / "26" / "36B.yaml"
         generated.parent.mkdir(parents=True)
-        generated.write_text("format: rulespec/v1\nrules: []\n")
+        generated.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         generated.with_name("36B.test.yaml").write_text("[]\n")
         (policy_repo / "uk").mkdir(parents=True)
         (policy_repo / ".axiom").mkdir(parents=True)
@@ -23232,7 +23340,7 @@ rules: []
         policy_repo = tmp_path / "rulespec-us"
         generated = output_root / "codex-test-model" / "statutes" / "26" / "36B.yaml"
         generated.parent.mkdir(parents=True)
-        generated.write_text("format: rulespec/v1\nrules: []\n")
+        generated.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         generated.with_name("36B.test.yaml").write_text("[]\n")
         (policy_repo / "us").mkdir(parents=True)
         (policy_repo / ".axiom").mkdir(parents=True)
@@ -23309,7 +23417,7 @@ rules: []
         relative_output = Path(source_root) / "example.yaml"
         output = checkout / relative_output
         output.parent.mkdir(parents=True)
-        output.write_text("format: rulespec/v1\nrules: []\n")
+        output.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
 
         content_root = _rulespec_apply_content_root(checkout, relative_output)
         manifest_root, manifest_relative = _resolve_applied_manifest_placement(
@@ -23588,7 +23696,7 @@ rules: []
             / "keesm7410.yaml"
         )
         generated.parent.mkdir(parents=True)
-        generated.write_text("format: rulespec/v1\nrules: []\n")
+        generated.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         generated.with_name("keesm7410.test.yaml").write_text("[]\n")
         (policy_repo / "us-ks").mkdir(parents=True)
         result = self._make_eval_result(True)
@@ -23759,7 +23867,7 @@ rules: []
         policy_content_root = policy_repo / "us"
         generated = output_root / "codex-test-model" / "statutes" / "26" / "25B.yaml"
         generated.parent.mkdir(parents=True)
-        generated.write_text("format: rulespec/v1\nrules: []\n")
+        generated.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         policy_content_root.mkdir(parents=True)
         result = self._make_eval_result(True)
         result.output_file = str(generated)
@@ -23794,7 +23902,7 @@ rules: []
         policy_content_root = policy_repo / "us"
         generated = output_root / "codex-test-model" / "statutes" / "26" / "25B.yaml"
         generated.parent.mkdir(parents=True)
-        generated.write_text("format: rulespec/v1\nrules: []\n")
+        generated.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         policy_content_root.mkdir(parents=True)
         result = self._make_eval_result(True)
         result.output_file = str(generated)
@@ -23901,7 +24009,7 @@ rules: []
             / "c.yaml"
         )
         generated.parent.mkdir(parents=True)
-        generated.write_text("format: rulespec/v1\nrules: []\n")
+        generated.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         policy_content_root.mkdir(parents=True)
         result = self._make_eval_result(True)
         result.output_file = str(generated)
@@ -24017,7 +24125,7 @@ rules: []
         result.citation = args.citation
         output_file = args.output / result.runner / "statutes/estg/66.yaml"
         output_file.parent.mkdir(parents=True)
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         result.output_file = str(output_file)
         manifest_path = Path(result.context_manifest_file)
         manifest = json.loads(manifest_path.read_text())
@@ -24108,7 +24216,7 @@ rules: []
             tmp_path / "out" / "codex-test-model" / "statutes" / "26" / "63.yaml"
         )
         output_file.parent.mkdir(parents=True)
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         test_file = output_file.with_name("63.test.yaml")
         test_file.write_text("[]\n")
         result.output_file = str(output_file)
@@ -24166,7 +24274,7 @@ rules: []
                 "  source_verification:\n"
                 "    corpus_citation_path: us/statute/26/63\n"
                 "    source_sha256: " + "5" * 64 + "\n"
-                "rules: []\n"
+                "rules:\n- name: probe_value\n"
             )
         applied_file = args.policy_repo_path / "statutes/26/63.yaml"
         with (
@@ -24426,10 +24534,12 @@ rules: []
             # A repaired dependent companion with the bytes of the reviewed one.
             {"statutes/26/64.test.yaml": "[]\n"},
             # A dependent module with the bytes of the reviewed module.
-            {"statutes/26/64.yaml": "format: rulespec/v1\nrules: []\n"},
+            {
+                "statutes/26/64.yaml": "format: rulespec/v1\nrules:\n- name: probe_value\n"
+            },
             # Both: the whole reviewed pair again at another path.
             {
-                "statutes/26/64.yaml": "format: rulespec/v1\nrules: []\n",
+                "statutes/26/64.yaml": "format: rulespec/v1\nrules:\n- name: probe_value\n",
                 "statutes/26/64.test.yaml": "[]\n",
             },
         ],
@@ -24543,11 +24653,13 @@ rules: []
             issue_count=0,
             prompt_sha256=review["prompt_sha256"],
             evidence={
-                **review_evidence_digests(b"format: rulespec/v1\nrules: []\n", b"[]\n"),
+                **review_evidence_digests(
+                    b"format: rulespec/v1\nrules:\n- name: probe_value\n", b"[]\n"
+                ),
                 "rulespec_complete": True,
                 "test_complete": True,
                 "coverage": whole_review_coverage(
-                    b"format: rulespec/v1\nrules: []\n", b"[]\n"
+                    b"format: rulespec/v1\nrules:\n- name: probe_value\n", b"[]\n"
                 ),
                 "explicit_passed": True,
                 "reviewer_backend": "codex",
@@ -24677,7 +24789,7 @@ rules: []
     ):
         # The writer's plan has a companion that the gate's own plan did
         # not list: two files are applied where the gate's record lists one.
-        rulespec = b"format: rulespec/v1\nrules: []\n"
+        rulespec = b"format: rulespec/v1\nrules:\n- name: probe_value\n"
         writer_record = self._writer_record(
             self._REVIEW_PASSED, (rulespec, b"[]\n"), (rulespec, b"[]\n")
         )
@@ -24948,7 +25060,8 @@ module:
     values:
       maximum_allotment_for_one_person: 298
   summary: SNAP state plan composition.
-rules: []
+rules:
+- name: probe_value
 """
         )
         result.output_file = str(output_file)
@@ -25029,7 +25142,8 @@ module:
     values:
       earned_income_deduction_rate: 0.2
   summary: SNAP earned income deduction.
-rules: []
+rules:
+- name: probe_value
 """
         )
         result.output_file = str(output_file)
@@ -32192,7 +32306,7 @@ rules:
     formula: snap_countable_earned_income
 """
         )
-        target_file.write_text("format: rulespec/v1\nrules: []\n")
+        target_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         test_file.write_text(
             """- name: mixed_case
   period:
@@ -32247,7 +32361,7 @@ rules:
     formula: snap_countable_earned_income
 """
         )
-        target_file.write_text("format: rulespec/v1\nrules: []\n")
+        target_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         test_file.write_text(
             """- name: stale_cross_module_input
   period:
@@ -32381,8 +32495,8 @@ rules:
         target_file = repo / "regulations/10-ccr-2506-1/4.403.yaml"
         rules_file.parent.mkdir(parents=True)
         target_file.parent.mkdir(parents=True)
-        rules_file.write_text("format: rulespec/v1\nrules: []\n")
-        target_file.write_text("format: rulespec/v1\nrules: []\n")
+        rules_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
+        target_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         test_file.write_text(
             """- name: ongoing_month_derives_income_eligibility_and_colorado_allotment
   period:
@@ -32446,7 +32560,7 @@ rules:
     formula: snap_countable_earned_income
 """
         )
-        target_file.write_text("format: rulespec/v1\nrules: []\n")
+        target_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         test_file.write_text(
             """- name: ongoing_month
   period: 2026-01
@@ -34797,7 +34911,7 @@ rules:
             tmp_path / "out" / "codex-test-model" / "statutes" / "26" / "24.yaml"
         )
         output_file.parent.mkdir(parents=True)
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         test_file = output_file.with_name("24.test.yaml")
         test_file.write_text(
             """- name: noncitizen_exception_denies_qualifying_child
@@ -36917,7 +37031,9 @@ rules:
         assert run.outcome["overlay_validation_success"] is True
         assert run.outcome["status"] == "apply_applied"
 
-    def test_encode_apply_repeats_scalar_relation_row_repair(self, capsys, tmp_path):
+    def test_encode_apply_refuses_scalar_relation_row_without_renaming(
+        self, capsys, tmp_path
+    ):
         policy_checkout = tmp_path / "rulespec-us"
         policy_repo = policy_checkout / "us-ny"
         policy_repo.mkdir(parents=True)
@@ -37007,34 +37123,24 @@ rules:
         result.output_file = str(output_file)
         applied_file = policy_repo / "regulations/18-nycrr/387/14/a/5.yaml"
 
+        original_test = test_file.read_text()
+        failure = (
+            False,
+            [
+                "regulations/18-nycrr/387/14/a/5.yaml: ci: "
+                "Test case `first_generated_case` input invalid: relation "
+                "`us:statutes/7/2012/j#relation.member_of_household` "
+                "item #1 must be a mapping"
+            ],
+            {},
+        )
+
         with (
             patch("axiom_encode.cli.run_model_eval", return_value=[result]),
             patch(
                 "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
-                side_effect=[
-                    (
-                        False,
-                        [
-                            "regulations/18-nycrr/387/14/a/5.yaml: ci: "
-                            "Test case `first_generated_case` input invalid: relation "
-                            "`us:statutes/7/2012/j#relation.member_of_household` "
-                            "item #1 must be a mapping"
-                        ],
-                        {},
-                    ),
-                    (
-                        False,
-                        [
-                            "regulations/18-nycrr/387/14/a/5.yaml: ci: "
-                            "Test case `second_generated_case` input invalid: relation "
-                            "`us:statutes/7/2012/j#relation.member_of_household` "
-                            "item #1 must be a mapping"
-                        ],
-                        {},
-                    ),
-                    (True, [], {}),
-                ],
-            ) as mock_overlay,
+                return_value=failure,
+            ),
             patch(
                 "axiom_encode.cli._apply_generated_encoding_result",
                 return_value=[applied_file],
@@ -37044,181 +37150,16 @@ rules:
         ):
             cmd_encode(args)
 
-        assert exc_info.value.code == 0
+        # The model wrote a bare `true` as the relation row. Apply no longer
+        # attaches it to an input that the model did not name (the companion
+        # test's `snap_member_is_elderly_or_disabled`); the refusal stands.
+        assert exc_info.value.code != 0
         output = capsys.readouterr().out
-        assert (
-            "apply=auto_repaired_scalar_relation_rows:"
-            "first_generated_case:us:statutes/7/2012/j#relation.member_of_household[1]"
-        ) in output
-        assert (
-            "apply=auto_repaired_scalar_relation_rows:"
-            "second_generated_case:us:statutes/7/2012/j#relation.member_of_household[1]"
-        ) in output
-        assert mock_overlay.call_count == 3
-        mock_apply.assert_called_once()
-        test_payload = yaml.safe_load(test_file.read_text())
-        for case in test_payload:
-            assert case["input"][
-                "us:statutes/7/2012/j#relation.member_of_household"
-            ] == [
-                {"us:statutes/7/2012/j#input.snap_member_is_elderly_or_disabled": True}
-            ]
+        assert "auto_repaired_scalar_relation_rows" not in output
+        assert test_file.read_text() == original_test
+        mock_apply.assert_not_called()
         run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
-        assert run.outcome["auto_repaired_scalar_relation_rows"] == [
-            "first_generated_case:us:statutes/7/2012/j#relation.member_of_household[1]",
-            "second_generated_case:us:statutes/7/2012/j#relation.member_of_household[1]",
-        ]
-        assert run.outcome["overlay_validation_success"] is True
-        assert run.outcome["status"] == "apply_applied"
-
-    def test_encode_apply_repairs_scalar_rows_after_test_input_repair(
-        self, capsys, tmp_path
-    ):
-        policy_repo = tmp_path / "rulespec-uk"
-        policy_repo.mkdir()
-        args = self._make_args(
-            tmp_path,
-            backend="codex",
-            citation="uk/statute/ukpga/2007/3/23",
-            policy_repo_path=policy_repo,
-            sync=False,
-        )
-        args.apply = True
-        result = self._make_eval_result(False)
-        result.error = "Generated RuleSpec failed CI validation"
-        output_file = (
-            tmp_path
-            / "out"
-            / "codex-test-model"
-            / "statutes"
-            / "ukpga"
-            / "2007"
-            / "3"
-            / "23.yaml"
-        )
-        output_file.parent.mkdir(parents=True)
-        output_file.write_text(
-            """format: rulespec/v1
-rules:
-  - name: income_components_charged_to_income_tax
-    kind: data_relation
-    data_relation:
-      arity: 2
-  - name: total_income
-    kind: derived
-    entity: Person
-    dtype: Money
-    period: Year
-    versions:
-      - effective_from: '2026-04-06'
-        formula: sum(income_components_charged_to_income_tax.amount_charged_to_income_tax_for_tax_year)
-"""
-        )
-        test_file = output_file.with_name("23.test.yaml")
-        test_file.write_text(
-            """- name: ordinary_taxpayer_liability_steps
-  period: 2026
-  input:
-    uk:statutes/ukpga/2007/3/23#relation.income_components_charged_to_income_tax:
-      - 30000
-  output:
-    uk:statutes/ukpga/2007/3/23#total_income: 30000
-"""
-        )
-        result.output_file = str(output_file)
-        applied_file = policy_repo / "statutes/ukpga/2007/3/23.yaml"
-
-        with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
-            patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
-                side_effect=[
-                    (
-                        False,
-                        [
-                            "statutes/ukpga/2007/3/23.yaml: ci: "
-                            "Test case `ordinary_taxpayer_liability_steps` "
-                            "assigns computed RuleSpec output(s) as input"
-                        ],
-                        {},
-                    ),
-                    (
-                        False,
-                        [
-                            "statutes/ukpga/2007/3/23.yaml: ci: "
-                            "Test case `ordinary_taxpayer_liability_steps` input invalid: relation "
-                            "`uk:statutes/ukpga/2007/3/23#relation.income_components_charged_to_income_tax` "
-                            "item #1 must be a mapping"
-                        ],
-                        {},
-                    ),
-                    (
-                        False,
-                        [
-                            "statutes/ukpga/2007/3/23.yaml: ci: "
-                            "Test input assignment missing: "
-                            "`ordinary_taxpayer_liability_steps` does not assign "
-                            "#input.amount_charged_to_income_tax_for_tax_year."
-                        ],
-                        {},
-                    ),
-                    (True, [], {}),
-                ],
-            ) as mock_overlay,
-            patch(
-                "axiom_encode.cli._try_repair_generated_test_input_assignments_for_apply",
-                side_effect=[
-                    ["ordinary_taxpayer_liability_steps"],
-                    [],
-                    ["ordinary_taxpayer_liability_steps_child_fact"],
-                ],
-            ) as mock_assignment_repair,
-            patch(
-                "axiom_encode.cli._apply_generated_encoding_result",
-                return_value=[applied_file],
-            ) as mock_apply,
-            patch.dict(os.environ, TEST_APPLY_SIGNING_ENV, clear=True),
-            pytest.raises(SystemExit) as exc_info,
-        ):
-            cmd_encode(args)
-
-        assert exc_info.value.code == 0
-        output = capsys.readouterr().out
-        assert (
-            "apply=auto_repaired_test_input_assignments:"
-            "ordinary_taxpayer_liability_steps"
-        ) in output
-        assert (
-            "apply=auto_repaired_scalar_relation_rows:"
-            "ordinary_taxpayer_liability_steps:"
-            "uk:statutes/ukpga/2007/3/23#relation.income_components_charged_to_income_tax[1]"
-        ) in output
-        assert (
-            "apply=auto_repaired_test_input_assignments:"
-            "ordinary_taxpayer_liability_steps_child_fact"
-        ) in output
-        assert mock_overlay.call_count == 4
-        assert mock_assignment_repair.call_count == 3
-        mock_apply.assert_called_once()
-        [case] = yaml.safe_load(test_file.read_text())
-        assert case["input"][
-            "uk:statutes/ukpga/2007/3/23#relation.income_components_charged_to_income_tax"
-        ] == [
-            {
-                "uk:statutes/ukpga/2007/3/23#input.amount_charged_to_income_tax_for_tax_year": 30000
-            }
-        ]
-        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
-        assert run.outcome["auto_repaired_test_input_assignments"] == [
-            "ordinary_taxpayer_liability_steps",
-            "ordinary_taxpayer_liability_steps_child_fact",
-        ]
-        assert run.outcome["auto_repaired_scalar_relation_rows"] == [
-            "ordinary_taxpayer_liability_steps:"
-            "uk:statutes/ukpga/2007/3/23#relation.income_components_charged_to_income_tax[1]"
-        ]
-        assert run.outcome["overlay_validation_success"] is True
-        assert run.outcome["status"] == "apply_applied"
+        assert "auto_repaired_scalar_relation_rows" not in run.outcome
 
     def test_encode_apply_auto_repairs_missing_derived_output_coverage(
         self, capsys, tmp_path
@@ -38020,7 +37961,7 @@ rules:
         imported.parent.mkdir(parents=True)
         target.parent.mkdir(parents=True, exist_ok=True)
         imported.write_text("format: rulespec/v1\nrules: []\n")
-        target.write_text("format: rulespec/v1\nrules: []\n")
+        target.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
 
         assert (
             _expected_proof_import_hash(
@@ -38954,7 +38895,8 @@ rules:
             """format: rulespec/v1
 imports:
   - us:statutes/26/151#exemption_individual_eligible
-rules: []
+rules:
+- name: probe_value
 """
         )
         test_file = output_file.with_name("f.test.yaml")
@@ -39159,7 +39101,8 @@ rules:
             """format: rulespec/v1
 imports:
   - us:statutes/26/1/h#net_capital_gain
-rules: []
+rules:
+- name: probe_value
 """
         )
         test_file = output_file.with_name("199A.test.yaml")
@@ -39816,7 +39759,7 @@ rules:
         sibling = repo / "statutes/26/152.yaml"
         for path in (ancestor, ancestor_test, target, sibling):
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("format: rulespec/v1\nrules: []\n")
+            path.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
 
         suppressed = _suppress_rulespec_ancestor_targets_for_subsection_overlay(
             repo,
@@ -39865,7 +39808,7 @@ rules:
         result.error = "Generated RuleSpec failed CI validation"
         output_file = tmp_path / "out" / "codex-test-model" / "regulations/example.yaml"
         output_file.parent.mkdir(parents=True)
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         result.output_file = str(output_file)
         applied_file = args.policy_repo_path / "regulations/example.yaml"
 
@@ -40366,7 +40309,7 @@ rules:
         result.error = "backend timed out"
         output_file = tmp_path / "out" / "codex-test-model" / "regulations/example.yaml"
         output_file.parent.mkdir(parents=True)
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         result.output_file = str(output_file)
         original_source_unit = resolve_corpus_source_unit(
             args.citation,
@@ -40454,7 +40397,7 @@ rules:
         )
         output_file = tmp_path / "out" / "codex-test-model" / "regulations/example.yaml"
         output_file.parent.mkdir(parents=True)
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         result.output_file = str(output_file)
 
         with (
@@ -40504,7 +40447,7 @@ rules:
         result = self._make_eval_result(True)
         output_file = tmp_path / "out" / "codex-test-model" / "regulations/example.yaml"
         output_file.parent.mkdir(parents=True)
-        output_file.write_text("format: rulespec/v1\nrules: []\n")
+        output_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         result.output_file = str(output_file)
         applied_file = args.policy_repo_path / "regulations/example.yaml"
 
@@ -44094,7 +44037,7 @@ rules:
         rules_file = output_root / runner / "policies/des/ccap/reimbursement-rates.yaml"
         test_file = rules_file.with_name("reimbursement-rates.test.yaml")
         rules_file.parent.mkdir(parents=True)
-        rules_file.write_text("format: rulespec/v1\nrules: []\n")
+        rules_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         test_file.write_text(
             """- name: daily_case
   period: '2024-08-01'
@@ -44224,7 +44167,7 @@ rules:
         )
         test_file = rules_file.with_name("snap-alien-status.test.yaml")
         rules_file.parent.mkdir(parents=True)
-        rules_file.write_text("format: rulespec/v1\nrules: []\n")
+        rules_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         test_file.write_text(
             """- name: auto_output_quality_control
   period:
@@ -44405,7 +44348,7 @@ rules:
         test_file = output_root / "openai-gpt-5.5" / "statutes/26/3221.test.yaml"
         rules_file.parent.mkdir(parents=True)
         policy_repo = _canonical_rulespec_content_root(tmp_path)
-        rules_file.write_text("format: rulespec/v1\nrules: []\n")
+        rules_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         test_file.write_text(
             """- name: tier_rates
   output:
@@ -44451,7 +44394,7 @@ rules:
             "medicaid-chip-bhp-eligibility-levels.test.yaml"
         )
         rules_file.parent.mkdir(parents=True)
-        rules_file.write_text("format: rulespec/v1\nrules: []\n")
+        rules_file.write_text("format: rulespec/v1\nrules:\n- name: probe_value\n")
         test_file.write_text(
             """- name: alabama_selected_magi_fpl_rates
   output: {}
@@ -51977,331 +51920,6 @@ rules:
             is False
         )
 
-    def test_repair_scalar_relation_rows_from_companion_tests(self, tmp_path):
-        policy_repo = tmp_path / "rulespec-us" / "us-ny"
-        policy_repo.mkdir(parents=True)
-        dependency_root = tmp_path / "rulespec-us"
-        dependency_module = (
-            dependency_root / "us" / "statutes" / "7" / "2012" / "j.yaml"
-        )
-        dependency_module.parent.mkdir(parents=True)
-        dependency_module.write_text("format: rulespec/v1\nrules: []\n")
-        companion_test = (
-            dependency_root / "us" / "statutes" / "7" / "2012" / "j.test.yaml"
-        )
-        companion_test.write_text(
-            """- name: household_has_elderly_or_disabled_member
-  period: 2026-01
-  input:
-    us:statutes/7/2012/j#relation.member_of_household:
-      - us:statutes/7/2012/j#input.snap_member_is_elderly_or_disabled: true
-  output:
-    us:statutes/7/2012/j#snap_household_has_elderly_or_disabled_member: holds
-"""
-        )
-        test_file = tmp_path / "a" / "5.test.yaml"
-        test_file.parent.mkdir()
-        test_file.write_text(
-            """- name: elderly_or_disabled_member_household
-  period: 2026-01
-  input:
-    us:statutes/7/2012/j#relation.member_of_household:
-      - true
-  output:
-    us-ny:regulations/18-nycrr/387/14/a/5#elderly_or_disabled_categorical_eligibility_group: holds
-"""
-        )
-
-        with _authoritative_rulespec_dependency_scope((dependency_root,)):
-            repaired = _repair_scalar_relation_rows(
-                test_file=test_file,
-                policy_repo_path=policy_repo,
-                parsed_issues=[
-                    (
-                        "elderly_or_disabled_member_household",
-                        "us:statutes/7/2012/j#relation.member_of_household",
-                        1,
-                    )
-                ],
-            )
-
-        assert repaired == [
-            "elderly_or_disabled_member_household:"
-            "us:statutes/7/2012/j#relation.member_of_household[1]"
-        ]
-        [case] = yaml.safe_load(test_file.read_text())
-        assert case["input"]["us:statutes/7/2012/j#relation.member_of_household"] == [
-            {"us:statutes/7/2012/j#input.snap_member_is_elderly_or_disabled": True}
-        ]
-
-    def test_repair_scalar_relation_rows_prefers_new_generated_child_input(
-        self, tmp_path
-    ):
-        policy_repo = tmp_path / "rulespec-us" / "us"
-        policy_repo.mkdir(parents=True)
-        relation_ref = "us:statutes/7/2012/j#relation.member_of_household"
-        companion_test = policy_repo / "statutes" / "7" / "2012" / "j.test.yaml"
-        companion_test.parent.mkdir(parents=True)
-        companion_test.with_name("j.yaml").write_text(
-            "format: rulespec/v1\nrules: []\n"
-        )
-        companion_test.write_text(
-            f"""- name: old_companion_case
-  period: 2026-01
-  input:
-    {relation_ref}:
-      - us:statutes/7/2012/j#input.snap_member_is_elderly_or_disabled: true
-  output: {{}}
-"""
-        )
-        rules_file = tmp_path / "generated" / "statutes" / "7" / "2012" / "j.yaml"
-        rules_file.parent.mkdir(parents=True)
-        rules_file.write_text(
-            """format: rulespec/v1
-rules:
-  - name: member_of_household
-    kind: data_relation
-    data_relation:
-      predicate: member_of_household
-      arity: 2
-      arguments: [Household, Person]
-  - name: snap_household_has_elderly_or_disabled_member
-    kind: derived
-    entity: Household
-    dtype: Judgment
-    period: Month
-    versions:
-      - effective_from: '2008-10-01'
-        formula: count_where(member_of_household, member_meets_elderly_or_disabled_definition) > 0
-inputs:
-  - name: member_meets_elderly_or_disabled_definition
-    entity: Person
-    dtype: Boolean
-    period: Month
-"""
-        )
-        test_file = rules_file.with_name("j.test.yaml")
-        test_file.write_text(
-            f"""- name: new_household_case
-  period: 2026-01
-  input:
-    {relation_ref}:
-      - true
-  output: {{}}
-"""
-        )
-
-        with _authoritative_rulespec_dependency_scope((policy_repo.parent,)):
-            repaired = _repair_scalar_relation_rows(
-                rules_file=rules_file,
-                test_file=test_file,
-                policy_repo_path=policy_repo,
-                parsed_issues=[("new_household_case", relation_ref, 1)],
-                generated_anchor="us:statutes/7/2012/j",
-            )
-
-        assert repaired == [f"new_household_case:{relation_ref}[1]"]
-        [case] = yaml.safe_load(test_file.read_text())
-        assert case["input"][relation_ref] == [
-            {
-                "us:statutes/7/2012/j#input.member_meets_elderly_or_disabled_definition": True
-            }
-        ]
-
-    @pytest.mark.parametrize(
-        ("generated_relative", "generated_anchor"),
-        [
-            ("statutes/7/2012/k.yaml", "us:statutes/7/2012/k"),
-            ("us-ny/statutes/7/2012/j.yaml", "us-ny:statutes/7/2012/j"),
-        ],
-    )
-    def test_repair_scalar_relation_rows_keeps_imported_companion_shape(
-        self, tmp_path, generated_relative, generated_anchor
-    ):
-        policy_repo = tmp_path / "rulespec-us" / "us"
-        policy_repo.mkdir(parents=True)
-        relation_ref = "us:statutes/7/2012/j#relation.member_of_household"
-        companion_test = policy_repo / "statutes" / "7" / "2012" / "j.test.yaml"
-        companion_test.parent.mkdir(parents=True)
-        companion_test.with_name("j.yaml").write_text(
-            "format: rulespec/v1\nrules: []\n"
-        )
-        companion_test.write_text(
-            f"""- name: imported_relation_case
-  period: 2026-01
-  input:
-    {relation_ref}:
-      - us:statutes/7/2012/j#input.snap_member_is_elderly_or_disabled: true
-  output: {{}}
-"""
-        )
-        rules_file = tmp_path / "generated" / generated_relative
-        rules_file.parent.mkdir(parents=True)
-        rules_file.write_text(
-            """format: rulespec/v1
-rules:
-  - name: member_of_household
-    kind: data_relation
-  - name: another_rule
-    kind: derived
-    versions:
-      - formula: count_where(member_of_household, wrong_child_fact) > 0
-"""
-        )
-        test_file = rules_file.with_name(f"{rules_file.stem}.test.yaml")
-        test_file.write_text(
-            f"""- name: new_case
-  period: 2026-01
-  input:
-    {relation_ref}:
-      - true
-  output: {{}}
-"""
-        )
-
-        with _authoritative_rulespec_dependency_scope((policy_repo.parent,)):
-            repaired = _repair_scalar_relation_rows(
-                rules_file=rules_file,
-                test_file=test_file,
-                policy_repo_path=policy_repo,
-                parsed_issues=[("new_case", relation_ref, 1)],
-                generated_anchor=generated_anchor,
-            )
-
-        assert repaired == [f"new_case:{relation_ref}[1]"]
-        [case] = yaml.safe_load(test_file.read_text())
-        assert case["input"][relation_ref] == [
-            {"us:statutes/7/2012/j#input.snap_member_is_elderly_or_disabled": True}
-        ]
-
-    def test_repair_scalar_relation_rows_rejects_ambiguous_boolean_row(self, tmp_path):
-        policy_repo = tmp_path / "rulespec-us" / "us-az"
-        policy_repo.mkdir(parents=True)
-        dependency_root = tmp_path / "rulespec-us"
-        dependency_module = (
-            dependency_root / "us-az" / "policies" / "des" / "faa5" / "categorical.yaml"
-        )
-        dependency_module.parent.mkdir(parents=True)
-        dependency_module.write_text("format: rulespec/v1\nrules: []\n")
-        companion_test = dependency_module.with_name("categorical.test.yaml")
-        relation_ref = (
-            "us-az:policies/des/faa5/categorical#relation.member_of_budgetary_unit"
-        )
-        companion_test.write_text(
-            f"""- name: tanf_services_member
-  period: 2026-07
-  input:
-    {relation_ref}:
-      - us-az:policies/des/faa5/categorical#input.receives_tanf_services: true
-        us-az:policies/des/faa5/categorical#input.is_elderly_or_disabled: false
-  output: {{}}
-"""
-        )
-        test_file = tmp_path / "generated" / "categorical.test.yaml"
-        test_file.parent.mkdir()
-        test_file.write_text(
-            f"""- name: elderly_or_disabled_special_considerations
-  period: 2026-07
-  input:
-    {relation_ref}:
-      - true
-  output: {{}}
-"""
-        )
-
-        with _authoritative_rulespec_dependency_scope((dependency_root,)):
-            repaired = _repair_scalar_relation_rows(
-                test_file=test_file,
-                policy_repo_path=policy_repo,
-                parsed_issues=[
-                    (
-                        "elderly_or_disabled_special_considerations",
-                        relation_ref,
-                        1,
-                    )
-                ],
-            )
-
-        assert repaired == []
-        [case] = yaml.safe_load(test_file.read_text())
-        assert case["input"][relation_ref] == [True]
-
-    def test_repair_scalar_relation_rows_from_generated_formula(self, tmp_path):
-        policy_repo = tmp_path / "rulespec-uk" / "uk"
-        policy_repo.mkdir(parents=True)
-        rules_file = (
-            tmp_path / "generated" / "statutes" / "ukpga" / "2007" / "3" / "23.yaml"
-        )
-        rules_file.parent.mkdir(parents=True)
-        rules_file.write_text(
-            """format: rulespec/v1
-module:
-  summary: ITA 2007 section 23 calculates liability steps.
-rules:
-  - name: income_components_charged_to_income_tax
-    kind: data_relation
-    data_relation:
-      arity: 2
-  - name: total_income
-    kind: derived
-    entity: Person
-    dtype: Money
-    period: Year
-    versions:
-      - effective_from: '2026-04-06'
-        formula: sum(income_components_charged_to_income_tax.amount_charged_to_income_tax_for_tax_year)
-"""
-        )
-        test_file = rules_file.with_name("23.test.yaml")
-        test_file.write_text(
-            """- name: charged_income_less_reliefs_and_allowances
-  period: 2026
-  input:
-    uk:statutes/ukpga/2007/3/23#relation.income_components_charged_to_income_tax:
-      - 30000
-      - 5000
-  output:
-    uk:statutes/ukpga/2007/3/23#total_income: 35000
-"""
-        )
-
-        repaired = _repair_scalar_relation_rows(
-            rules_file=rules_file,
-            test_file=test_file,
-            policy_repo_path=policy_repo,
-            generated_anchor="uk:statutes/ukpga/2007/3/23",
-            parsed_issues=[
-                (
-                    "charged_income_less_reliefs_and_allowances",
-                    "uk:statutes/ukpga/2007/3/23#relation.income_components_charged_to_income_tax",
-                    1,
-                ),
-                (
-                    "charged_income_less_reliefs_and_allowances",
-                    "uk:statutes/ukpga/2007/3/23#relation.income_components_charged_to_income_tax",
-                    2,
-                ),
-            ],
-        )
-
-        assert repaired == [
-            "charged_income_less_reliefs_and_allowances:"
-            "uk:statutes/ukpga/2007/3/23#relation.income_components_charged_to_income_tax[1]",
-            "charged_income_less_reliefs_and_allowances:"
-            "uk:statutes/ukpga/2007/3/23#relation.income_components_charged_to_income_tax[2]",
-        ]
-        [case] = yaml.safe_load(test_file.read_text())
-        assert case["input"][
-            "uk:statutes/ukpga/2007/3/23#relation.income_components_charged_to_income_tax"
-        ] == [
-            {
-                "uk:statutes/ukpga/2007/3/23#input.amount_charged_to_income_tax_for_tax_year": 30000
-            },
-            {
-                "uk:statutes/ukpga/2007/3/23#input.amount_charged_to_income_tax_for_tax_year": 5000
-            },
-        ]
-
     def test_repair_missing_data_relation_from_generated_aggregate(self, tmp_path):
         output_root = tmp_path / "out"
         rules_file = (
@@ -52387,87 +52005,6 @@ rules:
             "us-wa:regulations/388/388-450/388-450-0170#relation.dependent_care_recipients"
             in case["input"]
         )
-
-    def test_try_repair_scalar_relation_rows_from_missing_input_assignment(
-        self, tmp_path
-    ):
-        policy_repo = tmp_path / "rulespec-us" / "us"
-        policy_repo.mkdir(parents=True)
-        output_root = tmp_path / "out"
-        rules_file = (
-            output_root / "codex-test-model" / "statutes" / "26" / "36B" / "b.yaml"
-        )
-        rules_file.parent.mkdir(parents=True)
-        rules_file.write_text(
-            """format: rulespec/v1
-module:
-  summary: Section 36B(b) computes premium assistance amounts.
-rules:
-  - name: coverage_months
-    kind: data_relation
-    data_relation:
-      arity: 2
-  - name: premium_assistance_credit_amount
-    kind: derived
-    entity: TaxUnit
-    dtype: Money
-    period: Year
-    versions:
-      - effective_from: '2026-01-01'
-        formula: sum(coverage_months.premium_assistance_amount_determined_for_coverage_month)
-"""
-        )
-        test_file = rules_file.with_name("b.test.yaml")
-        test_file.write_text(
-            """- name: annual_credit_sums_coverage_month_amounts
-  period: 2026
-  input:
-    us:statutes/26/36B/b#relation.coverage_months:
-      - 300
-      - 480
-      - 0
-  output:
-    us:statutes/26/36B/b#premium_assistance_credit_amount: 780
-"""
-        )
-        result = SimpleNamespace(
-            runner="codex-test-model",
-            output_file=str(rules_file),
-        )
-
-        repaired = _try_repair_generated_scalar_relation_rows_for_apply(
-            result,
-            output_root=output_root,
-            policy_repo_path=policy_repo,
-            issues=[
-                "statutes/26/36B/b.yaml: ci: Test input assignment missing: "
-                "`annual_credit_sums_coverage_month_amounts` must provide "
-                "`input` facts or `tables` rows assigning every local factual "
-                "`#input.premium_assistance_amount_determined_for_coverage_month` "
-                "referenced by this module's formulas."
-            ],
-        )
-
-        assert repaired == [
-            "annual_credit_sums_coverage_month_amounts:"
-            "us:statutes/26/36B/b#relation.coverage_months[1]",
-            "annual_credit_sums_coverage_month_amounts:"
-            "us:statutes/26/36B/b#relation.coverage_months[2]",
-            "annual_credit_sums_coverage_month_amounts:"
-            "us:statutes/26/36B/b#relation.coverage_months[3]",
-        ]
-        [case] = yaml.safe_load(test_file.read_text())
-        assert case["input"]["us:statutes/26/36B/b#relation.coverage_months"] == [
-            {
-                "us:statutes/26/36B/b#input.premium_assistance_amount_determined_for_coverage_month": 300
-            },
-            {
-                "us:statutes/26/36B/b#input.premium_assistance_amount_determined_for_coverage_month": 480
-            },
-            {
-                "us:statutes/26/36B/b#input.premium_assistance_amount_determined_for_coverage_month": 0
-            },
-        ]
 
     def test_repair_aca_36b_b_premium_assistance_compat(self, tmp_path):
         output_root = tmp_path / "out"
@@ -52577,86 +52114,6 @@ rules:
             == "adjusted_monthly_premium_for_applicable_second_lowest_cost_silver_plan - required_monthly_contribution"
         )
         assert rules["premium_assistance_credit_amount"]["source"] == "paragraph (1)"
-
-    def test_repair_scalar_relation_rows_from_generated_count_where_formula(
-        self, tmp_path
-    ):
-        policy_repo = tmp_path / "rulespec-us" / "us-co"
-        policy_repo.mkdir(parents=True)
-        rules_file = (
-            tmp_path / "generated" / "regulations" / "10-ccr-2506-1" / "4.208.1.yaml"
-        )
-        rules_file.parent.mkdir(parents=True)
-        rules_file.write_text(
-            """format: rulespec/v1
-module:
-  summary: Colorado SNAP certification-period guidelines.
-rules:
-  - name: member_of_certification_household
-    kind: data_relation
-    data_relation:
-      arity: 2
-  - name: household_qualifies_for_twenty_four_month_certification_period
-    kind: derived
-    entity: Household
-    dtype: Judgment
-    period: Month
-    versions:
-      - effective_from: '2025-10-01'
-        formula: |-
-          len(member_of_certification_household) > 0
-          and count_where(member_of_certification_household, member_is_aged_60_or_older_or_has_disability) == len(member_of_certification_household)
-"""
-        )
-        test_file = rules_file.with_name("4.208.1.test.yaml")
-        test_file.write_text(
-            """- name: mixed_age_household_does_not_qualify
-  period: 2026-01
-  input:
-    us-co:regulations/10-ccr-2506-1/4.208.1#relation.member_of_certification_household:
-      - true
-      - false
-  output:
-    us-co:regulations/10-ccr-2506-1/4.208.1#household_qualifies_for_twenty_four_month_certification_period: not_holds
-"""
-        )
-
-        repaired = _repair_scalar_relation_rows(
-            rules_file=rules_file,
-            test_file=test_file,
-            policy_repo_path=policy_repo,
-            generated_anchor="us-co:regulations/10-ccr-2506-1/4.208.1",
-            parsed_issues=[
-                (
-                    "mixed_age_household_does_not_qualify",
-                    "us-co:regulations/10-ccr-2506-1/4.208.1#relation.member_of_certification_household",
-                    1,
-                ),
-                (
-                    "mixed_age_household_does_not_qualify",
-                    "us-co:regulations/10-ccr-2506-1/4.208.1#relation.member_of_certification_household",
-                    2,
-                ),
-            ],
-        )
-
-        assert repaired == [
-            "mixed_age_household_does_not_qualify:"
-            "us-co:regulations/10-ccr-2506-1/4.208.1#relation.member_of_certification_household[1]",
-            "mixed_age_household_does_not_qualify:"
-            "us-co:regulations/10-ccr-2506-1/4.208.1#relation.member_of_certification_household[2]",
-        ]
-        [case] = yaml.safe_load(test_file.read_text())
-        assert case["input"][
-            "us-co:regulations/10-ccr-2506-1/4.208.1#relation.member_of_certification_household"
-        ] == [
-            {
-                "us-co:regulations/10-ccr-2506-1/4.208.1#input.member_is_aged_60_or_older_or_has_disability": True
-            },
-            {
-                "us-co:regulations/10-ccr-2506-1/4.208.1#input.member_is_aged_60_or_older_or_has_disability": False
-            },
-        ]
 
     def test_apply_overlay_validation_rejects_dropped_source_relation(self, tmp_path):
         output_root = tmp_path / "out"

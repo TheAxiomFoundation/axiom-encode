@@ -33,6 +33,18 @@ unverified bytes and no temporary file ever sits inside a scope. An existing
 file is never replaced, and no symlink is followed or created under the
 corpus root. Only single-file artifact classes are placed: axiom-corpus
 fetches a scope's ``sources/`` directory all or nothing.
+
+A source that fails in a way that may pass on a second request (an R2 HTTP
+408, 429 or most 5xx statuses, a request that failed, a body framed by the
+release's own Content-Length that broke off or ended before it) raises
+:class:`TransientSourceError`. When no source places an artifact,
+:class:`RetryPolicy` asks those sources, and only those, again, a bounded
+number of times with backoff, within one time budget per run. A source that
+supplied bytes that do not verify (wrong sha256, more bytes than the release
+lists, or fewer from a local cache, from git, or from an R2 response that
+declared no length or used chunked framing), whose R2 body with such framing
+broke off, answered absent, or failed any other way is never asked again for
+that artifact, so a retry can only ever place bytes that hash to the release.
 """
 
 from __future__ import annotations
@@ -45,6 +57,7 @@ import hmac
 import http.client
 import json
 import os
+import random
 import re
 import shutil
 import stat
@@ -98,7 +111,12 @@ _GIT_BLOB_RE = re.compile(r"^[0-9a-f]{40}$")
 _SCOPE_COMPONENT_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,255}$")
 _ASCII_CONTROL = frozenset(chr(code) for code in (*range(0x20), 0x7F))
 _EMPTY_PAYLOAD_SHA256 = hashlib.sha256(b"").hexdigest()
-_RETRYABLE_HTTP_STATUS = frozenset({429, 500, 502, 503, 504})
+# 408, 429 and 5xx, less the 5xx statuses that name a condition a second
+# request cannot change: 501 Not Implemented, 505 HTTP Version Not Supported,
+# 510 Not Extended and 511 Network Authentication Required.
+_RETRYABLE_HTTP_STATUS = frozenset({408, 429, *range(500, 600)} - {501, 505, 510, 511})
+# The longest delay or retry budget a RetryPolicy accepts: a day.
+_MAX_RETRY_SECONDS = 24 * 3600
 # link(2) errors that mean "this filesystem has no hard links" (axiom-corpus
 # content_store._NO_HARDLINK_ERRNOS, less EXDEV, which is refused here).
 _NO_HARDLINK_ERRNOS = frozenset(
@@ -121,6 +139,117 @@ class CorpusMaterializationError(ValueError):
 
 class SourceError(Exception):
     """One source could not supply one artifact's exact bytes."""
+
+
+class TransientSourceError(SourceError):
+    """A failure that may not recur: asking the same source again may succeed.
+
+    Never raise it for bytes that arrived in full and do not match the
+    release; those are final. A body framed by the release's own
+    Content-Length that breaks off or ends before it is transient: the
+    connection dropped, http.client never reads past that length, so nothing
+    beyond it went unseen, and every byte of the next answer is verified
+    again.
+    """
+
+
+@dataclass(frozen=True)
+class RetryPolicy:
+    """How a materialization asks again the sources that failed transiently.
+
+    ``attempts`` counts the passes over one artifact's sources, the first
+    included; 1 turns retrying off. Before retry ``n`` (1 for the second pass)
+    it waits a random time between half and all of
+    ``min(max_delay, base_delay * 2 ** (n - 1))`` seconds (2-4 s, then 4-8 s
+    with the defaults), cut short to what is left of ``budget``.
+
+    ``budget`` bounds, in seconds of ``clock``, the time one materialization
+    spends retrying, summed over all of its artifacts: each wait and each pass
+    after a wait. First passes, and the downloads between two failures, do
+    not count, so failures far apart in a long fetch are each retried, and an
+    artifact placed on a retry gives nothing back. Once the budget is spent
+    no artifact waits or retries again; a retry pass already under way
+    finishes, so a run can overrun it by one pass.
+
+    ``base_delay``, ``max_delay`` and ``budget`` are seconds from 0 to a day.
+    """
+
+    attempts: int = 3
+    base_delay: float = 4.0
+    max_delay: float = 30.0
+    budget: float = 60.0
+    sleep: Callable[[float], None] = time.sleep
+    clock: Callable[[], float] = time.monotonic
+    jitter: Callable[[], float] = random.random
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.attempts, int)
+            or isinstance(self.attempts, bool)
+            or self.attempts < 1
+        ):
+            raise ValueError("RetryPolicy.attempts must be an integer of at least 1")
+        for name in ("base_delay", "max_delay", "budget"):
+            value = getattr(self, name)
+            # The chained comparison also refuses NaN, infinities and ints too
+            # large for a float, and keeps every sleep within what time.sleep
+            # takes.
+            if (
+                not isinstance(value, int | float)
+                or isinstance(value, bool)
+                or not 0 <= value <= _MAX_RETRY_SECONDS
+            ):
+                raise ValueError(
+                    f"RetryPolicy.{name} must be a number of seconds from 0 to "
+                    f"{_MAX_RETRY_SECONDS}"
+                )
+
+    def delay(self, retry: int) -> float:
+        # Cap the exponent: past it the delay is max_delay for any sane policy,
+        # and an unbounded one overflows a float.
+        exponent = min(max(retry - 1, 0), 64)
+        ceiling = min(self.max_delay, self.base_delay * 2.0**exponent)
+        jitter = self.jitter()
+        if not 0.0 <= jitter <= 1.0:  # also NaN
+            jitter = 1.0
+        return ceiling * (0.5 + 0.5 * jitter)
+
+
+class _RetryBudget:
+    """One materialization's retry time, spent by all of its artifacts in turn."""
+
+    def __init__(self, policy: RetryPolicy):
+        self.policy = policy
+        self._spent = 0.0
+        # When the artifact being placed last finished waiting: the retry pass
+        # running since then is charged at its next wait or at settle().
+        self._since: float | None = None
+
+    def _charge(self, now: float) -> None:
+        if self._since is not None:
+            self._spent += max(0.0, now - self._since)
+            self._since = None
+
+    def wait(self, retry: int) -> bool:
+        """Wait before retry ``retry``; False when no retry is left to make."""
+
+        now = self.policy.clock()
+        self._charge(now)
+        if retry >= self.policy.attempts:
+            return False
+        remaining = self.policy.budget - self._spent
+        if remaining <= 0:
+            return False
+        self.policy.sleep(min(self.policy.delay(retry), remaining))
+        after = self.policy.clock()
+        self._spent += max(0.0, after - now)
+        self._since = after
+        return True
+
+    def settle(self) -> None:
+        """Charge the current artifact's last retry pass, if it made one."""
+
+        self._charge(self.policy.clock())
 
 
 class ObjectSource(Protocol):
@@ -183,7 +312,8 @@ class MaterializationReport:
     file present by size whose lock pins other bytes. None of these is a
     failure; a read of that scope fails instead, as before the switch.
     ``failed`` holds unsafe paths and artifacts the lock pins that no source
-    could place.
+    could place. ``retried`` counts, by artifact path, the extra passes an
+    artifact took after transient source failures, placed or not.
     """
 
     selected: int = 0
@@ -193,6 +323,7 @@ class MaterializationReport:
     modified: dict[str, str] = field(default_factory=dict)
     failed: dict[str, str] = field(default_factory=dict)
     notes: dict[str, str] = field(default_factory=dict)
+    retried: dict[str, int] = field(default_factory=dict)
     bytes_materialized: int = 0
 
     @property
@@ -231,6 +362,7 @@ class MaterializationReport:
             "modified": dict(sorted(self.modified.items())),
             "failed": dict(sorted(self.failed.items())),
             "notes": dict(sorted(self.notes.items())),
+            "retried": dict(sorted(self.retried.items())),
         }
 
 
@@ -258,6 +390,7 @@ def materialize_release_artifacts(
     verify: bool = False,
     release_commit: str = "",
     note_present: bool = True,
+    retry: RetryPolicy | None = None,
 ) -> MaterializationReport:
     """Place every missing artifact the checkout's lock pins, from the first source that verifies.
 
@@ -274,11 +407,14 @@ def materialize_release_artifacts(
     present file and notes one the lock pins to other bytes (``report.notes``;
     not under ``verify``, which has hashed it). ``sources`` is opened only
     when an artifact is to be placed, so a fully materialized checkout starts
-    no process and reads no credentials.
+    no process and reads no credentials. When no source places an artifact,
+    ``retry`` (default :class:`RetryPolicy`) decides whether to ask the sources
+    that failed transiently again (``report.retried``).
     """
 
     root = _require_root(root)
     report = MaterializationReport()
+    budget = _RetryBudget(retry if retry is not None else RetryPolicy())
     locks = CheckoutLocks(root)
     missing: list[VerifiedReleaseArtifact] = []
     for artifact in artifacts:
@@ -318,7 +454,9 @@ def materialize_release_artifacts(
         return report
     with sources() as opened:
         for artifact in missing:
-            _materialize_one(root, artifact, opened, report, locks, release_commit)
+            _materialize_one(
+                root, artifact, opened, report, locks, release_commit, budget
+            )
     return report
 
 
@@ -441,8 +579,13 @@ def _materialize_one(
     report: MaterializationReport,
     locks: CheckoutLocks,
     release_commit: str,
+    budget: _RetryBudget,
 ) -> None:
-    reasons: list[str] = []
+    # The latest reason each source gave, and how often it was asked, by its
+    # position in ``sources``.
+    reasons: dict[int, str] = {}
+    asked: dict[int, int] = {}
+    passes = 0
     created: list[tuple[int, str]] = []
     descriptors: list[int] = []
     settled = False
@@ -456,33 +599,54 @@ def _materialize_one(
         staging_fd = _open_directories(root, FETCH_TEMP_DIR, [])
         descriptors.append(staging_fd)
         _prune_stale_fetch_temporaries(root / FETCH_TEMP_DIR, staging_fd)
-        for source in sources:
-            try:
-                chunks = source.open(artifact)
-            except SourceError as exc:
-                reasons.append(f"{source.label}: {exc}")
-                continue
-            if chunks is None:
-                reasons.append(f"{source.label}: absent")
-                continue
-            try:
-                placed = _place_verified(
-                    root, staging_fd, parent, chunks, artifact, locks
-                )
-            except SourceError as exc:
-                reasons.append(f"{source.label}: {exc}")
-                continue
-            finally:
-                descriptors[0] = parent.fd
-            settled = True
-            if placed:
-                report.materialized[artifact.path] = source.label
-                report.bytes_materialized += artifact.byte_count
-            else:
-                # Another process placed the release's bytes first.
-                report.present.append(artifact.path)
-            return
-        report.failed[artifact.path] = "; ".join(reasons) or "no source is configured"
+        pending = list(range(len(sources)))
+        while pending:
+            passes += 1
+            # Only a source whose failure this pass was transient is asked
+            # again; bytes that did not verify, absence and any other error
+            # are final for this artifact.
+            transient: list[int] = []
+            for index in pending:
+                source = sources[index]
+                asked[index] = asked.get(index, 0) + 1
+                try:
+                    chunks = source.open(artifact)
+                except SourceError as exc:
+                    reasons[index] = f"{source.label}: {exc}"
+                    if isinstance(exc, TransientSourceError):
+                        transient.append(index)
+                    continue
+                if chunks is None:
+                    reasons[index] = f"{source.label}: absent"
+                    continue
+                try:
+                    placed = _place_verified(
+                        root, staging_fd, parent, chunks, artifact, locks
+                    )
+                except SourceError as exc:
+                    reasons[index] = f"{source.label}: {exc}"
+                    if isinstance(exc, TransientSourceError):
+                        transient.append(index)
+                    continue
+                finally:
+                    descriptors[0] = parent.fd
+                settled = True
+                if placed:
+                    report.materialized[artifact.path] = source.label
+                    report.bytes_materialized += artifact.byte_count
+                else:
+                    # Another process placed the release's bytes first.
+                    report.present.append(artifact.path)
+                return
+            pending = transient if transient and budget.wait(passes) else []
+        report.failed[artifact.path] = (
+            "; ".join(
+                reasons[index]
+                + (f" (asked {asked[index]} times)" if asked[index] > 1 else "")
+                for index in sorted(reasons)
+            )
+            or "no source is configured"
+        )
     except _LockChangedError as exc:
         report.skipped[artifact.path] = _reason(
             "not placed: during placement", str(exc), release_commit
@@ -493,6 +657,9 @@ def _materialize_one(
     except CorpusMaterializationError as exc:
         report.failed[artifact.path] = str(exc)
     finally:
+        budget.settle()
+        if passes > 1:
+            report.retried[artifact.path] = passes - 1
         if not settled:
             # Attempt to remove the scope directory names this call created.
             # A failed reachability check can leave a published file in a
@@ -1002,6 +1169,43 @@ def _iter_handle(handle: BinaryIO) -> Iterator[bytes]:
             yield chunk
     finally:
         handle.close()
+
+
+def _iter_network_body(handle: BinaryIO, declared: int | None) -> Iterator[bytes]:
+    """Stream a response body. When it is framed by the release's own length
+    (``declared``), a broken read, and a body that ends before that length,
+    are transient.
+
+    http.client never reads past a declared length, and its sized reads
+    return short, without raising, when the peer closes early, so a failure
+    there lost at most part of a body of the right size. With any other
+    framing, a read can fail while http.client holds bytes the placement never
+    sees, more than the release lists among them (up to one read's worth,
+    from one or more chunks or a close-delimited buffer), so a broken read is
+    final for this source. A
+    short body with no declared length is left to the placement, which
+    refuses it as bytes that do not match the release, as it does a body
+    longer than the release lists.
+    """
+
+    received = 0
+    try:
+        while True:
+            try:
+                chunk = handle.read(_CHUNK_BYTES)
+            except (OSError, http.client.HTTPException) as exc:
+                error = SourceError if declared is None else TransientSourceError
+                raise error(f"read failed: {exc!r}") from exc
+            if not chunk:
+                break
+            received += len(chunk)
+            yield chunk
+    finally:
+        handle.close()
+    if declared is not None and received < declared:
+        raise TransientSourceError(
+            f"read failed: the response ended after {received} of {declared} bytes"
+        )
 
 
 # --------------------------------------------------------------------- sources
@@ -1664,7 +1868,17 @@ _R2_OPENER = urllib.request.build_opener(_RefuseRedirects)
 
 
 class R2ObjectSource:
-    """Content-addressed objects in the release's R2 bucket, over the S3 API."""
+    """Content-addressed objects in the release's R2 bucket, over the S3 API.
+
+    One :meth:`open` tries a request ``attempts`` times on HTTP 408, 429 and
+    5xx (less 501, 505, 510 and 511) and on failed requests, then raises
+    :class:`TransientSourceError`, as it does for a body framed by the
+    release's Content-Length that breaks off or ends before it. Any other HTTP
+    error, a Content-Length other than the release's byte count, and a body
+    with no Content-Length or with chunked framing that breaks off, is final;
+    a body longer than the release lists, or short with no Content-Length or
+    with chunked framing, streams on for the placement to refuse.
+    """
 
     label = "r2"
 
@@ -1735,8 +1949,21 @@ class R2ObjectSource:
                     f"object holds {length} bytes but the release lists "
                     f"{artifact.byte_count}"
                 )
-            return _iter_handle(response)
-        raise SourceError(failure)
+            # A declared length equals the release's byte count by now. A
+            # chunked body is framed by its chunks, not by Content-Length:
+            # when a read breaks off, http.client may hold up to one read's
+            # worth of it, from one or more chunks, unseen, and it takes a cut
+            # that leaves a chunk-size line reading 0 for the last chunk. So a
+            # chunked body counts as
+            # undeclared: breaking off is final, and ending short is refused
+            # as wrong bytes.
+            chunked = getattr(response, "chunked", False) is True
+            declared = (
+                artifact.byte_count if length is not None and not chunked else None
+            )
+            return _iter_network_body(response, declared)
+        # Only retryable statuses and failed requests get here.
+        raise TransientSourceError(failure)
 
 
 @contextmanager
@@ -1863,6 +2090,11 @@ def run_corpus_fetch(argv: Sequence[str] | None = None) -> int:
             print(
                 "sources: "
                 + ", ".join(f"{k} {v}" for k, v in report.source_counts().items())
+            )
+        if report.retried:
+            print(
+                f"asked again after transient source errors: {len(report.retried)} "
+                "artifact(s)"
             )
         if report.skipped:
             print(
