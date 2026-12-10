@@ -1,0 +1,531 @@
+{
+  "encoder_base_commit": "2b1f22b9b25956c2e1ca113c6c305278ec9d7e8a",
+  "encoder_head_commit": null,
+  "encoder_head_source_sha256": {
+    "src/axiom_encode/harness/source_completeness.py": "fc3ac2b7339f6547fc78cab0a6cd97ca98ee44c716d1609b390e0f4675fa5ae8"
+  },
+  "unavailable_units": [
+    "u217"
+  ],
+  "units": {
+    "u211": {
+      "after": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:formula-output/control-without-output": 1,
+          "complete-source-unit:structure/branch-unencoded": 3,
+          "complete-source-unit:tests/exception-pair-missing": 1
+        }
+      },
+      "before": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:formula-output/control-without-output": 1,
+          "complete-source-unit:structure/branch-unencoded": 3,
+          "complete-source-unit:tests/exception-pair-missing": 1
+        }
+      },
+      "body_sha256": "5f1f86bf9a34413803cf06dbdc95c7089e0efed0ec74e3076221c3585342693f",
+      "candidate_module": "nz/statutes/act/public/2018/0032/section/92.yaml",
+      "candidate_ref": "93cff21947e5ea82dba3b3cc2bb692bef7b0c98a",
+      "candidate_repository": "TheAxiomFoundation/rulespec-nz",
+      "citation": "nz/statute/act/public/2018/0032/section/92",
+      "corpus_commit": "4aa31fa00fec0706f00cbda3bd4fb53fb0adf3ca",
+      "dropped_findings": [],
+      "removed_conditions_from_surviving_findings": []
+    },
+    "u212": {
+      "after": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:numeric-recall/value-unnamed": 1
+        }
+      },
+      "before": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:numeric-recall/value-unnamed": 1
+        }
+      },
+      "body_sha256": "8b778677881dbaa7757d8c1d7f3d71c248929d9d800fb57153352b9ff8930ad9",
+      "candidate_module": "nz/statutes/act/public/2018/0032/section/97.yaml",
+      "candidate_ref": "6d86c1c7808f89af34ae930fc857319e5c2c5702",
+      "candidate_repository": "TheAxiomFoundation/rulespec-nz",
+      "citation": "nz/statute/act/public/2018/0032/section/97",
+      "corpus_commit": "4aa31fa00fec0706f00cbda3bd4fb53fb0adf3ca",
+      "dropped_findings": [],
+      "removed_conditions_from_surviving_findings": []
+    },
+    "u214": {
+      "after": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:formula-output/control-without-output": 1,
+          "complete-source-unit:numeric-recall/value-unnamed": 2,
+          "complete-source-unit:structure/branch-unencoded": 7,
+          "complete-source-unit:tests/boundary-unexercised": 1,
+          "complete-source-unit:tests/exception-pair-missing": 1,
+          "complete-source-unit:tests/formula-branch-unwitnessed": 1
+        }
+      },
+      "before": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:formula-output/control-without-output": 1,
+          "complete-source-unit:numeric-recall/value-unnamed": 2,
+          "complete-source-unit:structure/branch-unencoded": 7,
+          "complete-source-unit:tests/boundary-unexercised": 1,
+          "complete-source-unit:tests/exception-pair-missing": 1,
+          "complete-source-unit:tests/formula-branch-unwitnessed": 1
+        }
+      },
+      "body_sha256": "377d5a4211b060e290fa32ea11b5510f52bcd3b21b41dd27377a7400bddc821d",
+      "candidate_module": "nz/statutes/act/public/2018/0032/section/91.yaml",
+      "candidate_ref": "c01146f7f585a1db630b219fcf99b56b1c0d59fb",
+      "candidate_repository": "TheAxiomFoundation/rulespec-nz",
+      "citation": "nz/statute/act/public/2018/0032/section/91",
+      "corpus_commit": "4aa31fa00fec0706f00cbda3bd4fb53fb0adf3ca",
+      "dropped_findings": [],
+      "removed_conditions_from_surviving_findings": []
+    },
+    "u215": {
+      "after": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:deferral/reason-imprecise": 4,
+          "complete-source-unit:structure/branch-unencoded": 3
+        }
+      },
+      "before": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:deferral/reason-imprecise": 4,
+          "complete-source-unit:structure/branch-unencoded": 3
+        }
+      },
+      "body_sha256": "ebc4ded647fedd65626caded51751a5cd7d158d3c6865f1f969f4301b3a71de4",
+      "candidate_module": "nz/statutes/act/public/2018/0032/section/98.yaml",
+      "candidate_ref": "2730e391f79b1d9bebf339ded87d36530b8421af",
+      "candidate_repository": "TheAxiomFoundation/rulespec-nz",
+      "citation": "nz/statute/act/public/2018/0032/section/98",
+      "corpus_commit": "4aa31fa00fec0706f00cbda3bd4fb53fb0adf3ca",
+      "dropped_findings": [],
+      "removed_conditions_from_surviving_findings": []
+    },
+    "u216": {
+      "after": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:formula-output/control-without-output": 1,
+          "complete-source-unit:structure/branch-unencoded": 5,
+          "complete-source-unit:tests/exception-pair-missing": 1
+        }
+      },
+      "before": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:formula-output/control-without-output": 1,
+          "complete-source-unit:structure/branch-unencoded": 5,
+          "complete-source-unit:tests/exception-pair-missing": 1
+        }
+      },
+      "body_sha256": "be37a69e300d2d63afd94332c400676cc534bac64eb85178ab7558eaa6286db7",
+      "candidate_module": "nz/statutes/act/public/2018/0032/section/94.yaml",
+      "candidate_ref": "404bfc0f2818f6e0578968c240df7647256b1a6d",
+      "candidate_repository": "TheAxiomFoundation/rulespec-nz",
+      "citation": "nz/statute/act/public/2018/0032/section/94",
+      "corpus_commit": "4aa31fa00fec0706f00cbda3bd4fb53fb0adf3ca",
+      "dropped_findings": [],
+      "removed_conditions_from_surviving_findings": []
+    },
+    "u218": {
+      "after": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:structure/branch-unencoded": 6
+        }
+      },
+      "before": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:structure/branch-unencoded": 6
+        }
+      },
+      "body_sha256": "129e754ac6ec9a4d284f4f5654eb7ed063f16f0f9d76a94c6f0cd35e58d112ae",
+      "candidate_module": "nz/regulations/regulation/public/2018/0202/regulation/53.yaml",
+      "candidate_ref": "a56f347593d1b473edcb413917b828ac7892f1f0",
+      "candidate_repository": "TheAxiomFoundation/rulespec-nz",
+      "citation": "nz/regulation/regulation/public/2018/0202/regulation/53",
+      "corpus_commit": "4aa31fa00fec0706f00cbda3bd4fb53fb0adf3ca",
+      "dropped_findings": [],
+      "removed_conditions_from_surviving_findings": []
+    },
+    "u219": {
+      "after": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:tests/exception-pair-missing": 1
+        }
+      },
+      "before": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:tests/exception-pair-missing": 1
+        }
+      },
+      "body_sha256": "087b646a1f54949793a0eca54229fa55de47b5a1703c4cb2ebd5e7f36fbc02a0",
+      "candidate_module": "nz/statutes/act/public/2018/0032/section/93.yaml",
+      "candidate_ref": "2abd380a0035fb0c205d2e0e4f937d17aeed1914",
+      "candidate_repository": "TheAxiomFoundation/rulespec-nz",
+      "citation": "nz/statute/act/public/2018/0032/section/93",
+      "corpus_commit": "4aa31fa00fec0706f00cbda3bd4fb53fb0adf3ca",
+      "dropped_findings": [],
+      "removed_conditions_from_surviving_findings": []
+    },
+    "u220": {
+      "after": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:formula-output/control-without-output": 1,
+          "complete-source-unit:numeric-recall/value-unnamed": 3,
+          "complete-source-unit:tests/exception-pair-missing": 1
+        }
+      },
+      "before": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:formula-output/control-without-output": 1,
+          "complete-source-unit:numeric-recall/value-unnamed": 3,
+          "complete-source-unit:tests/exception-pair-missing": 1
+        }
+      },
+      "body_sha256": "e0088071c805e2f176a0377acc9c41aa023e3a692ef5a2c4910854a545176119",
+      "candidate_module": "nz/regulations/regulation/public/2018/0202/regulation/54.yaml",
+      "candidate_ref": "7e9938d9521f92a4614948eb4bd7d1c40ffac636",
+      "candidate_repository": "TheAxiomFoundation/rulespec-nz",
+      "citation": "nz/regulation/regulation/public/2018/0202/regulation/54",
+      "corpus_commit": "4aa31fa00fec0706f00cbda3bd4fb53fb0adf3ca",
+      "dropped_findings": [],
+      "removed_conditions_from_surviving_findings": []
+    },
+    "u221": {
+      "after": {
+        "advisory": {
+          "complete-source-unit:source-explicit-conditions/gates-collapsed": 1
+        },
+        "blocking": {
+          "complete-source-unit:deferral/reason-imprecise": 1,
+          "complete-source-unit:numeric-recall/value-unnamed": 3,
+          "complete-source-unit:tests/exception-pair-missing": 1,
+          "complete-source-unit:tests/formula-branch-unwitnessed": 1
+        }
+      },
+      "before": {
+        "advisory": {
+          "complete-source-unit:source-explicit-conditions/gates-collapsed": 1
+        },
+        "blocking": {
+          "complete-source-unit:deferral/reason-imprecise": 1,
+          "complete-source-unit:numeric-recall/value-unnamed": 3,
+          "complete-source-unit:tests/exception-pair-missing": 1,
+          "complete-source-unit:tests/formula-branch-unwitnessed": 1
+        }
+      },
+      "body_sha256": "d9361a1a281340706121ef45cdd7fac985bdcca48a6b343fc61944744b24b0d9",
+      "candidate_module": "nz/regulations/regulation/public/2018/0202/regulation/62.yaml",
+      "candidate_ref": "c69372e4d0386e216138d85776e5ef30ae928600",
+      "candidate_repository": "TheAxiomFoundation/rulespec-nz",
+      "citation": "nz/regulation/regulation/public/2018/0202/regulation/62",
+      "corpus_commit": "4aa31fa00fec0706f00cbda3bd4fb53fb0adf3ca",
+      "dropped_findings": [],
+      "removed_conditions_from_surviving_findings": []
+    },
+    "u222": {
+      "after": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:formula-output/control-without-output": 1,
+          "complete-source-unit:numeric-recall/value-unnamed": 3,
+          "complete-source-unit:tests/exception-pair-missing": 1
+        }
+      },
+      "before": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:formula-output/control-without-output": 1,
+          "complete-source-unit:numeric-recall/value-unnamed": 3,
+          "complete-source-unit:tests/exception-pair-missing": 1
+        }
+      },
+      "body_sha256": "3028b82e9983af672ceed01151b677e860783efabc595b010ae6aa5d59cd55ae",
+      "candidate_module": "nz/regulations/regulation/public/2018/0202/regulation/61.yaml",
+      "candidate_ref": "d0da6fac2af2bac8bb14a34520bec872172e54f7",
+      "candidate_repository": "TheAxiomFoundation/rulespec-nz",
+      "citation": "nz/regulation/regulation/public/2018/0202/regulation/61",
+      "corpus_commit": "4aa31fa00fec0706f00cbda3bd4fb53fb0adf3ca",
+      "dropped_findings": [],
+      "removed_conditions_from_surviving_findings": []
+    },
+    "u223": {
+      "after": {
+        "advisory": {},
+        "blocking": {}
+      },
+      "before": {
+        "advisory": {},
+        "blocking": {}
+      },
+      "body_sha256": "e6776979a0621089d9d5d57e18383f31724ba9d43f59d3f8108e18e7f3419820",
+      "candidate_module": "nz/regulations/regulation/public/2018/0202/regulation/294.yaml",
+      "candidate_ref": "8d010a96ebb26251f5e9f757b1a1e20e784a73b5",
+      "candidate_repository": "TheAxiomFoundation/rulespec-nz",
+      "citation": "nz/regulation/regulation/public/2018/0202/regulation/294",
+      "corpus_commit": "4aa31fa00fec0706f00cbda3bd4fb53fb0adf3ca",
+      "dropped_findings": [],
+      "removed_conditions_from_surviving_findings": []
+    },
+    "u224": {
+      "after": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:numeric-recall/value-unnamed": 2,
+          "complete-source-unit:tests/boundary-unexercised": 1,
+          "complete-source-unit:tests/exception-pair-missing": 1
+        }
+      },
+      "before": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:numeric-recall/value-unnamed": 2,
+          "complete-source-unit:tests/boundary-unexercised": 1,
+          "complete-source-unit:tests/exception-pair-missing": 1
+        }
+      },
+      "body_sha256": "7368cb6dd501d2fd1f4b4fe26d435f950bcdd78fa5319b20dc4bff3c41034b53",
+      "candidate_module": "nz/regulations/regulation/public/2018/0202/regulation/60.yaml",
+      "candidate_ref": "a675b84d8b892d979b2b3f97853a4812d01862ff",
+      "candidate_repository": "TheAxiomFoundation/rulespec-nz",
+      "citation": "nz/regulation/regulation/public/2018/0202/regulation/60",
+      "corpus_commit": "4aa31fa00fec0706f00cbda3bd4fb53fb0adf3ca",
+      "dropped_findings": [],
+      "removed_conditions_from_surviving_findings": []
+    },
+    "u225": {
+      "after": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:deferral/reason-imprecise": 1
+        }
+      },
+      "before": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:deferral/reason-imprecise": 1
+        }
+      },
+      "body_sha256": "f5701990ce358ae6da98392c5f40f9c22a56ca39515b17b4f3d6478b0647379b",
+      "candidate_module": "nz/regulations/regulation/public/2018/0202/regulation/70.yaml",
+      "candidate_ref": "29cb57974d05f7f5876ea1ab74da00bafd910438",
+      "candidate_repository": "TheAxiomFoundation/rulespec-nz",
+      "citation": "nz/regulation/regulation/public/2018/0202/regulation/70",
+      "corpus_commit": "4aa31fa00fec0706f00cbda3bd4fb53fb0adf3ca",
+      "dropped_findings": [],
+      "removed_conditions_from_surviving_findings": []
+    },
+    "u226": {
+      "after": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:numeric-recall/value-unnamed": 2,
+          "complete-source-unit:tests/exception-pair-missing": 1
+        }
+      },
+      "before": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:numeric-recall/value-unnamed": 2,
+          "complete-source-unit:tests/exception-pair-missing": 1
+        }
+      },
+      "body_sha256": "d97db18dab62399342fa803781ba02602909298c74346ead1092f10ba15568c2",
+      "candidate_module": "nz/regulations/regulation/public/2018/0202/regulation/63.yaml",
+      "candidate_ref": "2a51c2b1359977957891247cb94488c5dbd1b95d",
+      "candidate_repository": "TheAxiomFoundation/rulespec-nz",
+      "citation": "nz/regulation/regulation/public/2018/0202/regulation/63",
+      "corpus_commit": "4aa31fa00fec0706f00cbda3bd4fb53fb0adf3ca",
+      "dropped_findings": [],
+      "removed_conditions_from_surviving_findings": [
+        {
+          "branch": "<source-unit>",
+          "check": "complete-source-unit:tests/exception-pair-missing",
+          "source_offsets": "897:899",
+          "value": null
+        }
+      ]
+    },
+    "u227": {
+      "after": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:formula-output/control-without-output": 1,
+          "complete-source-unit:numeric-recall/value-unnamed": 8,
+          "complete-source-unit:structure/branch-unencoded": 1,
+          "complete-source-unit:tests/exception-pair-missing": 1,
+          "complete-source-unit:tests/output-unasserted": 1
+        }
+      },
+      "before": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:formula-output/control-without-output": 1,
+          "complete-source-unit:numeric-recall/value-unnamed": 8,
+          "complete-source-unit:structure/branch-unencoded": 1,
+          "complete-source-unit:tests/exception-pair-missing": 1,
+          "complete-source-unit:tests/output-unasserted": 1
+        }
+      },
+      "body_sha256": "47d0784e09a295a33587ab89ca9badc75fb46bfa7625d357598c42b1d664f727",
+      "candidate_module": "nz/regulations/regulation/public/2018/0202/regulation/69.yaml",
+      "candidate_ref": "b114035b50d3a8ba0c3234593ec6465f5b69a46b",
+      "candidate_repository": "TheAxiomFoundation/rulespec-nz",
+      "citation": "nz/regulation/regulation/public/2018/0202/regulation/69",
+      "corpus_commit": "4aa31fa00fec0706f00cbda3bd4fb53fb0adf3ca",
+      "dropped_findings": [],
+      "removed_conditions_from_surviving_findings": []
+    },
+    "u228": {
+      "after": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:tests/exception-pair-missing": 1
+        }
+      },
+      "before": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:tests/exception-pair-missing": 1
+        }
+      },
+      "body_sha256": "25c7fab19adfb24114ea08dd4b1acde60fc8c4b6a3d3341afbd0d03cea4bc222",
+      "candidate_module": "nz/regulations/regulation/public/2018/0202/regulation/66.yaml",
+      "candidate_ref": "ef9cb1f388a946add8d26b3eacbadad7b802e6ff",
+      "candidate_repository": "TheAxiomFoundation/rulespec-nz",
+      "citation": "nz/regulation/regulation/public/2018/0202/regulation/66",
+      "corpus_commit": "4aa31fa00fec0706f00cbda3bd4fb53fb0adf3ca",
+      "dropped_findings": [],
+      "removed_conditions_from_surviving_findings": []
+    },
+    "u230": {
+      "after": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:formula-output/control-without-output": 4,
+          "complete-source-unit:structure/branch-unencoded": 6,
+          "complete-source-unit:tests/exception-pair-missing": 1
+        }
+      },
+      "before": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:formula-output/control-without-output": 4,
+          "complete-source-unit:structure/branch-unencoded": 6,
+          "complete-source-unit:tests/exception-pair-missing": 1
+        }
+      },
+      "body_sha256": "a4ee8d720a1ae04981fc3b5a91637b27616b6efd4901d3e7843c8857f1238cc3",
+      "candidate_module": "nz/statutes/act/public/2018/0032/section/346.yaml",
+      "candidate_ref": "85c7c467a7da2e6cad6da8c13417afb0675a0dc3",
+      "candidate_repository": "TheAxiomFoundation/rulespec-nz",
+      "citation": "nz/statute/act/public/2018/0032/section/346",
+      "corpus_commit": "4aa31fa00fec0706f00cbda3bd4fb53fb0adf3ca",
+      "dropped_findings": [],
+      "removed_conditions_from_surviving_findings": []
+    },
+    "u231": {
+      "after": {
+        "advisory": {
+          "complete-source-unit:source-explicit-conditions/gates-collapsed": 1
+        },
+        "blocking": {
+          "complete-source-unit:deferral/reason-imprecise": 2,
+          "complete-source-unit:numeric-recall/value-unnamed": 4
+        }
+      },
+      "before": {
+        "advisory": {
+          "complete-source-unit:source-explicit-conditions/gates-collapsed": 1
+        },
+        "blocking": {
+          "complete-source-unit:deferral/reason-imprecise": 2,
+          "complete-source-unit:numeric-recall/value-unnamed": 4,
+          "complete-source-unit:tests/exception-pair-missing": 1
+        }
+      },
+      "body_sha256": "cad6e5811b173ee2ab07a1f6bd38499e517b4d45064bc3ec46b2cab496e7a4df",
+      "candidate_module": "nz/statutes/act/public/2018/0032/section/101.yaml",
+      "candidate_ref": "42c413d31101e7c3cef2dbc992d4c92a7f40d53f",
+      "candidate_repository": "TheAxiomFoundation/rulespec-nz",
+      "citation": "nz/statute/act/public/2018/0032/section/101",
+      "corpus_commit": "4aa31fa00fec0706f00cbda3bd4fb53fb0adf3ca",
+      "dropped_findings": [
+        {
+          "branch": "<source-unit>",
+          "check": "complete-source-unit:tests/exception-pair-missing",
+          "source_offsets": "482:666",
+          "value": null
+        }
+      ],
+      "removed_conditions_from_surviving_findings": []
+    },
+    "u232": {
+      "after": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:formula-output/control-without-output": 1,
+          "complete-source-unit:numeric-recall/value-unnamed": 3,
+          "complete-source-unit:tests/exception-pair-missing": 1
+        }
+      },
+      "before": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:formula-output/control-without-output": 1,
+          "complete-source-unit:numeric-recall/value-unnamed": 3,
+          "complete-source-unit:tests/exception-pair-missing": 1
+        }
+      },
+      "body_sha256": "653e2789c42bc90c38bb235449667c76d37f63ffca3248c5721942d082556840",
+      "candidate_module": "nz/statutes/act/public/2018/0032/section/340.yaml",
+      "candidate_ref": "c0693a8912fab44d26c1d751e7ac8fd15032dac4",
+      "candidate_repository": "TheAxiomFoundation/rulespec-nz",
+      "citation": "nz/statute/act/public/2018/0032/section/340",
+      "corpus_commit": "4aa31fa00fec0706f00cbda3bd4fb53fb0adf3ca",
+      "dropped_findings": [],
+      "removed_conditions_from_surviving_findings": []
+    },
+    "u233": {
+      "after": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:numeric-recall/value-unnamed": 3,
+          "complete-source-unit:tests/exception-pair-missing": 1
+        }
+      },
+      "before": {
+        "advisory": {},
+        "blocking": {
+          "complete-source-unit:numeric-recall/value-unnamed": 3,
+          "complete-source-unit:tests/exception-pair-missing": 1
+        }
+      },
+      "body_sha256": "d908c3ba56419005b2b9eca9414f2541b2fcf1d33de5cc55afc28d7237830963",
+      "candidate_module": "nz/statutes/act/public/2018/0032/section/339.yaml",
+      "candidate_ref": "a97de796d8ef1450abf6b8ad54b40af42760c11d",
+      "candidate_repository": "TheAxiomFoundation/rulespec-nz",
+      "citation": "nz/statute/act/public/2018/0032/section/339",
+      "corpus_commit": "4aa31fa00fec0706f00cbda3bd4fb53fb0adf3ca",
+      "dropped_findings": [],
+      "removed_conditions_from_surviving_findings": []
+    }
+  }
+}

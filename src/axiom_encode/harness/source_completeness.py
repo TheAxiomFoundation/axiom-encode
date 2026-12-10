@@ -44,6 +44,7 @@ import yaml
 from axiom_encode.bare_structure import (
     bare_definition_headers,
     bare_outline,
+    is_complete_section_path,
     mask_bare_labels,
     nz_example_prefix_label_spans,
     nz_example_spans,
@@ -3241,7 +3242,7 @@ def complete_source_numeric_recall_occurrences(
     The view is positional. It is the inventory of the source text itself,
     minus each occurrence whose characters the numeric-recall reading removes
     in place: a mask or deletion of `authoritative_numeric_recall_text`, or
-    the US locator or temporal-preface filter of `analyze_complete_source_unit`
+    the locator or temporal-preface filter of `analyze_complete_source_unit`
     applied to the occurrence at that place. The masked text is never read
     again for this view, so a number whose characters survive the masks stays
     demanded even when the masked text happens to tokenize differently.
@@ -3265,6 +3266,9 @@ def complete_source_numeric_recall_occurrences(
         for position in range(start, end)
     }
     structural = _us_structural_locator_positions(
+        source_text, corpus_citation_path=corpus_citation_path
+    )
+    nz_discharges = _nz_numeric_recall_discharge_spans(
         source_text, corpus_citation_path=corpus_citation_path
     )
     exempt |= structural
@@ -3333,7 +3337,9 @@ def complete_source_numeric_recall_occurrences(
     added = []
     for occurrence in demanded:
         span = source_map.source_span(occurrence.start, occurrence.end)
-        if _structural_locator_occurrence(source_text, span, structural):
+        if span in nz_discharges or _structural_locator_occurrence(
+            source_text, span, structural
+        ):
             continue
         if span is not None and (
             all(position in exempt for position in range(*span))
@@ -3346,6 +3352,14 @@ def complete_source_numeric_recall_occurrences(
         ):
             continue
         added.append(occurrence)
+    if nz_discharges:
+        # Use the original kept inventory above when deciding whether an
+        # overlapping recall occurrence would have been added.
+        kept = tuple(
+            occurrence
+            for occurrence in kept
+            if (occurrence.start, occurrence.end) not in nz_discharges
+        )
     return kept + tuple(added)
 
 
@@ -3427,6 +3441,50 @@ _NZ_SUBDIVISION_PARENTS = {
     "subsection": {"section"},
     "subparagraph": {"paragraph"},
 }
+_NZ_RECALL_ORDINAL = r"[1-9][0-9]*+"
+_NZ_RECALL_SUBDIVISION = r"(?:sub-?)?clause|sub-?part|subsection|sub-?paragraph"
+_NZ_RECALL_LOCATOR_LEAD = re.compile(
+    rf"\b(?a:(?P<kind>{_NZ_RECALL_SUBDIVISION})(?P<plural>s)?)"
+    rf"[ \t]+(?P<ordinal>{_NZ_RECALL_ORDINAL})(?!\w|[.,]\d)",
+    flags=re.IGNORECASE,
+)
+_NZ_RECALL_LOCATOR_HEADING = re.compile(
+    rf"{_ENGLISH_TITLE_GAP}(?!(?-i:\([a-z]{{1,3}}\))){_ENGLISH_REFERENCE_TITLE}",
+    flags=re.IGNORECASE,
+)
+_NZ_RECALL_PARENT_LINK = re.compile(
+    rf"[ \t]+of[ \t]+(?P<parent>{_NZ_RECALL_SUBDIVISION}|Schedule|Part|section|paragraph)"
+    rf"[ \t]+"
+    rf"{_NZ_RECALL_ORDINAL}(?!\w|[.,]\d)",
+    flags=re.IGNORECASE,
+)
+_NZ_RECALL_PARENTS = {**_NZ_SUBDIVISION_PARENTS, "part": {"schedule"}}
+_NZ_RECALL_LIST_MEMBER = re.compile(
+    r"(?:[ \t]*,[ \t]*(?:(?:and|or)[ \t]+)?|[ \t]+(?:and|or)[ \t]+)"
+    rf"(?:(?P<kind>{_NZ_RECALL_SUBDIVISION}|Part|section|paragraph)[ \t]+)?"
+    rf"(?P<ordinal>{_NZ_RECALL_ORDINAL})(?P<letter>(?-i:[A-Z])?)(?!\w|[.,]\d)",
+    flags=re.IGNORECASE,
+)
+_NZ_RECALL_PARAGRAPH_ID = re.compile(r"\([a-z]{1,3}\)")
+_NZ_RECALL_TITLE_WORD = r"[A-Z][^\W\d_]*(?:[-'’][^\W\d_]+)*"
+# Limit the title to 12 words, including Programme, to bound work at each "the".
+_NZ_RECALL_PROGRAMME_YEAR = re.compile(
+    rf"\b(?i:the){_SAME_LINE_SPACE}+"
+    rf"(?:{_NZ_RECALL_TITLE_WORD}{_SAME_LINE_SPACE}+){{1,11}}Programme "
+    r"(?P<year>(?:19|20)[0-9]{2})"
+    rf"(?=[.;:!?](?=\s|\Z)|{_SAME_LINE_SPACE}*(?:[{_LINE_BREAK_CHARS}]|\Z))"
+)
+_NZ_RECALL_SECTION_ALTERNATIVE = re.compile(
+    # Keep Unicode token boundaries while requiring ASCII citation evidence.
+    rf"(?u:\b)(?i:sections?){_SAME_LINE_SPACE}+{_NZ_RECALL_ORDINAL}{_SAME_LINE_SPACE}+"
+    rf"(?i:or){_SAME_LINE_SPACE}+(?P<second>{_NZ_RECALL_ORDINAL})"
+    rf"{_SAME_LINE_SPACE}+(?i:of){_SAME_LINE_SPACE}+"
+    rf"(?:(?i:the|this){_SAME_LINE_SPACE}+Act(?u:(?![\w'’-]))|"
+    rf"(?:(?i:the){_SAME_LINE_SPACE}+)?{_NZ_RECALL_TITLE_WORD}{_SAME_LINE_SPACE}+"
+    rf"(?:(?:{_NZ_RECALL_TITLE_WORD}|and|of|the|for){_SAME_LINE_SPACE}+)*"
+    rf"Act{_SAME_LINE_SPACE}+[1-9][0-9]{{3}}(?u:(?![\w/-]|[.,]\d)))",
+    flags=re.ASCII,
+)
 _NZ_SUBDIVISION_REFERENCE_INTRO = re.compile(
     r"\b(?:under|see|in|of|to|by|with|or|and)[ \t]+\Z", flags=re.IGNORECASE
 )
@@ -9576,6 +9634,9 @@ def _analyze_rulespec_payload(
         )
     )
     covered_source_values = len(source_occurrences) - len(unrepresented_occurrences)
+    nz_discharges = _nz_numeric_recall_discharge_spans(
+        source_text, corpus_citation_path=corpus_citation_path
+    )
     missing_source_values: list[float] = []
     missing_occurrences: list[NumericOccurrenceLike] = []
     for occurrence in unrepresented_occurrences:
@@ -9591,8 +9652,9 @@ def _analyze_rulespec_payload(
             covered_source_values += 1
             continue
         raw_span = recall_map.source_span(occurrence.start, occurrence.end)
-        if _structural_locator_occurrence(source_text, raw_span, structural_locators):
-            # A structural locator (see `_us_structural_locator_spans`).
+        if raw_span in nz_discharges or _structural_locator_occurrence(
+            source_text, raw_span, structural_locators
+        ):
             covered_source_values += 1
             continue
         if local_relation_context is not None:
@@ -21134,6 +21196,105 @@ class _NumericRecallSourceMap:
         return origin, origin + end - start
 
 
+def _nz_recall_parent_tail(text: str, start: int, kinds: set[str]) -> tuple[int, int]:
+    """Return the consumed end and the number of links if the tail closes."""
+
+    end = start
+    links = 0
+    compatible = True
+    while link := _NZ_RECALL_PARENT_LINK.match(text, end):
+        parent = link["parent"].lower().replace("-", "")
+        compatible &= all(parent in _NZ_RECALL_PARENTS.get(kind, ()) for kind in kinds)
+        links += 1
+        closes = _NZ_SUBDIVISION_STATUTORY_PARENT.match(text, end) is not None
+        end = link.end()
+        if closes:
+            return end, links if compatible else 0
+        kinds = {parent}
+    return end, 0
+
+
+def _nz_recall_plural_list(
+    text: str, lead: re.Match[str], kind: str
+) -> tuple[int, tuple[tuple[int, int], ...]]:
+    """Resolve one shared parent for all members before releasing any digits."""
+
+    end = lead.end()
+    kinds = {kind}
+    plain_members = 1
+    spans = [lead.span("ordinal")]
+    valid = True
+    while member := _NZ_RECALL_LIST_MEMBER.match(text, end):
+        end = member.end()
+        member_kind = (
+            member["kind"].lower().replace("-", "") if member["kind"] else kind
+        )
+        kinds.add(member_kind)
+        if not member["letter"]:
+            spans.append(member.span("ordinal"))
+            plain_members += member_kind == kind
+        elif member["kind"] is None:
+            valid = False
+    end, links = _nz_recall_parent_tail(text, end, kinds)
+    return end, tuple(spans) if valid and plain_members >= 2 and links else ()
+
+
+def _nz_recall_locator_spans(
+    text: str, heading_positions: set[int]
+) -> Iterable[tuple[int, int]]:
+    end = 0
+    for lead in _NZ_RECALL_LOCATOR_LEAD.finditer(text):
+        if lead.start() < end:
+            # Parent labels belong to the same reference.
+            continue
+        kind = lead["kind"].lower().replace("-", "")
+        if lead["plural"]:
+            end, spans = _nz_recall_plural_list(text, lead, kind)
+            yield from spans
+            continue
+        heading = _NZ_RECALL_LOCATOR_HEADING.match(text, lead.end())
+        suffix = _NZ_RECALL_PARAGRAPH_ID.match(text, lead.end())
+        detail = heading or suffix
+        tail_start = detail.end() if detail else lead.end()
+        end, links = _nz_recall_parent_tail(text, tail_start, {kind})
+        if links >= 2 or (detail and links):
+            if heading:
+                heading_positions.update(range(*heading.span()))
+            yield lead.span("ordinal")
+
+
+def _nz_numeric_recall_discharge_spans(
+    source_text: str, *, corpus_citation_path: str
+) -> frozenset[tuple[int, int]]:
+    """Identify digit spans in the source before recall text is rewritten.
+
+    The callers use the original coordinates of whole extracted occurrences.
+    Keeping the round-one tokenization prevents an erased label from changing
+    the interpretation of nearby text.
+    """
+
+    if not corpus_citation_path.startswith("nz/"):
+        return frozenset()
+    text = source_text.translate(_NUMERIC_RECALL_IDENTIFIER_TRANSLATION)
+    heading_positions: set[int] = set()
+    locator_spans = frozenset(_nz_recall_locator_spans(text, heading_positions))
+    # Shield numbers inside a heading only when a legal parent closes the reference.
+    return locator_spans.union(
+        (
+            match.span("year")
+            for match in _NZ_RECALL_PROGRAMME_YEAR.finditer(text)
+            if match.start("year") not in heading_positions
+            # The typography translation can turn a nonbreaking space into a space.
+            and source_text[match.start("year") - 1] == " "
+        ),
+        (
+            match.span("second")
+            for match in _NZ_RECALL_SECTION_ALTERNATIVE.finditer(text)
+            if match.start("second") not in heading_positions
+        ),
+    )
+
+
 def _english_subdivision_numeric_recall_spans(
     source_text: str,
     *,
@@ -29970,6 +30131,24 @@ def _companion_test_issues(
                 *retirement_transfer.unmatched(retirement_exception_branches),
             )
         if missing_exception_branches:
+            # The first condition supplies the aggregate finding's source key.
+            # Keep that key if later conditions still require pairs.
+            exception_subject = _branch_subject(
+                corpus_citation_path, missing_exception_branches[0]
+            )
+            missing_exception_branches = tuple(
+                branch
+                for branch in missing_exception_branches
+                if not _nz_external_reference_reservation(
+                    branch.text, corpus_citation_path=corpus_citation_path
+                )
+                and not _nz_cited_counterfactual(
+                    branch,
+                    source_text=source_text,
+                    corpus_citation_path=corpus_citation_path,
+                )
+            )
+        if missing_exception_branches:
             unsupported_row_outputs = [
                 f"case `{case.get('name') or '<unnamed>'}` output `{key}` "
                 f"({len(value)} rows)"
@@ -30025,9 +30204,7 @@ def _companion_test_issues(
                     f"missing: {missing_conditions}.{recognized_pair_feedback}"
                     f"{row_output_feedback}",
                     check=CHECK_TESTS_EXCEPTION_PAIR_MISSING,
-                    subject=_branch_subject(
-                        corpus_citation_path, missing_exception_branches[0]
-                    ),
+                    subject=exception_subject,
                     expected="same-period positive/blocking case pair",
                     found=f"{len(missing_exception_branches)} condition(s) unpaired",
                     evidence=missing_exception_branches[0].text,
@@ -41164,6 +41341,129 @@ def _source_exception_requires_paired_witness(
     ) and _source_reference_reservation_is_only_references(collapsed):
         return False
     return True
+
+
+_NZ_RESERVATION_SEPARATOR = re.compile(r"(?ai:, *(?:(?:and|or) )?| (?:and|or) )")
+
+
+def _nz_external_reference_reservation(text: str, *, corpus_citation_path: str) -> bool:
+    """Prove a reservation cites only provisions outside the current unit."""
+
+    if not corpus_citation_path.startswith("nz/"):
+        return False
+    # A Schedule clause or a separately numbered section is outside a whole
+    # section or regulation. A unit inside a Schedule could cite itself.
+    whole_section = is_complete_section_path(corpus_citation_path)
+    whole_regulation = re.fullmatch(
+        r"nz/regulation/regulation/[^/]+/[0-9]+/[0-9]+/regulation/[^/]+",
+        corpus_citation_path,
+    )
+    if not (whole_section or whole_regulation):
+        return False
+    unit_number = corpus_citation_path.rsplit("/", 1)[-1]
+    plain_unit_number = re.fullmatch(r"[1-9][0-9]*", unit_number)
+    # The producer can retain an isolated number line even when the outline
+    # is unproven. Prove the following sentence without classifying the number.
+    line, newline, rest = text.lstrip().partition("\n")
+    if newline and re.fullmatch(r"[1-9][0-9]*", line.strip()):
+        text = rest
+    if len(_source_exception_or_applicability_matches(text)) != 1:
+        return False
+    clause = (
+        _strip_source_clause_marker(_collapse_text(text)).removesuffix(".").rstrip()
+    )
+    marker = re.search(r"\b(?ai:subject to) ", clause)
+    if marker is None:
+        return False
+    prefix = clause[: marker.start()].rstrip()
+    if prefix and not (
+        re.fullmatch(
+            r"(?ai:(?:this|the) (?:section|regulation|subsection|subclause|clause|provision) is)",
+            prefix,
+        )
+        or _source_is_simple_main_proposition(prefix)
+    ):
+        return False
+    start = marker.end()
+    while lead := _NZ_RECALL_LOCATOR_LEAD.match(clause, start):
+        if lead["plural"]:
+            return False
+        kind = lead["kind"].lower().replace("-", "")
+        heading = _NZ_RECALL_LOCATOR_HEADING.match(clause, lead.end())
+        end = heading.end() if heading else lead.end()
+        parent_number = None
+        while link := _NZ_RECALL_PARENT_LINK.match(clause, end):
+            parent = link["parent"].lower().replace("-", "")
+            if parent not in _NZ_RECALL_PARENTS.get(kind, ()):
+                return False
+            kind = parent
+            parent_number = link[0].split()[-1]
+            end = link.end()
+        if kind != "schedule" and not (
+            kind == "section"
+            and (whole_regulation or plain_unit_number and parent_number != unit_number)
+        ):
+            return False
+        if end == len(clause):
+            return True
+        separator = _NZ_RESERVATION_SEPARATOR.match(clause, end)
+        if separator is None:
+            return False
+        start = separator.end()
+    return False
+
+
+_NZ_COUNTERFACTUAL_GOVERNOR = re.compile(
+    r"\b(?ai:would)\s+(?:(?ai:apply)|(?ai:be)\s+(?ai:applicable))\s+\Z"
+)
+_NZ_COUNTERFACTUAL_PROVISION = re.compile(
+    r"\s+(?ai:section|subsection|regulation|clause|subclause|paragraph)\s+"
+    r"[1-9][0-9]*[A-Z]*(?:\([A-Za-z0-9]+\))*"
+    r"(?:\s+(?ai:of)\s+(?ai:the|this)\s+(?ai:Act))?"
+    r"\s+(?ai:did)\s+(?ai:not)\s+(?P<verb>(?ai:apply|prohibit|prevent))\b"
+)
+_NZ_COUNTERFACTUAL_NOUN = r"[^\W\d_]+(?:[-’'][^\W\d_]+)*"
+_NZ_COUNTERFACTUAL_OBJECT = re.compile(
+    rf"(?ai:an?|the) {_NZ_COUNTERFACTUAL_NOUN}"
+    rf"(?: (?ai:(?:from )?receiving (?:an?|the)) {_NZ_COUNTERFACTUAL_NOUN})?"
+)
+
+
+def _nz_cited_counterfactual(
+    branch: SourceStructureBranch, *, source_text: str, corpus_citation_path: str
+) -> bool:
+    """Recognize a counterfactual about a cited provision's legal operation."""
+
+    if not corpus_citation_path.startswith("nz/"):
+        return False
+    text = branch.text
+    cues = _source_exception_or_applicability_matches(text)
+    if len(cues) != 1 or cues[0][0].lower() != "if":
+        return False
+    cue = cues[0]
+    prefix = text[: cue.start()]
+    if not prefix:
+        # The producer starts a separately grouped condition at its cue.
+        # Both its offset and this prefix belong to the same source view.
+        if source_text[branch.start : branch.end] != text:
+            return False
+        line_start = source_text.rfind("\n", 0, branch.start) + 1
+        prefix = re.split(
+            rf"[{_LINE_BREAK_CHARS}]", source_text[line_start : branch.start]
+        )[-1]
+    if not _NZ_COUNTERFACTUAL_GOVERNOR.search(prefix):
+        return False
+    subject = _NZ_COUNTERFACTUAL_PROVISION.match(text, cue.end())
+    if subject is None:
+        return False
+    tail = _collapse_text(
+        re.sub(r"(?:;[ \t]*(?ai:and|or)|[.;])\s*\Z", "", text[subject.end() :])
+    )
+    if subject["verb"].lower() == "apply":
+        return not tail
+    # A plain object or a receiving phrase completes the negative predicate.
+    # Additional prose can state a local fact and keeps the demand.
+    return _NZ_COUNTERFACTUAL_OBJECT.fullmatch(tail) is not None
 
 
 def _source_collective_reference_condition_is_nonlocal(text: str) -> bool:
