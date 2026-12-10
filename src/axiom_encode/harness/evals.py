@@ -22827,7 +22827,6 @@ def _preserve_repair_proof_requirement(
     return ("module:proof_validation.required",)
 
 
-@timed_phase(PHASE_REPAIR_OVERLAY)
 def _recorded_retry_candidate_overlay(
     rulespec_file: Path,
     *,
@@ -22850,6 +22849,7 @@ def _recorded_retry_candidate_overlay(
     return overlay_repairs
 
 
+@timed_phase(PHASE_REPAIR_OVERLAY)
 def _overlay_validation_retry_candidate(
     rulespec_file: Path,
     *,
