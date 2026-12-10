@@ -1422,8 +1422,15 @@ _TYPOGRAPHIC_EXCERPT_LIGATURES = {
 }
 # A number with its internal separators is one token, so a space inside a
 # number ("1. 5", "$1, 500") changes the token sequence.
-_TYPOGRAPHIC_EXCERPT_WORD_PATTERN = re.compile(r"\d+(?:[.,]\d+)*|\w+")
-_EXCERPT_NUMBER_PATTERN = re.compile(r"\d+(?:[.,]\d+)*")
+# A minus sign is part of its number when it stands directly before the
+# digits and does not follow a letter or digit ("-5", "x -5"; not the range
+# "1-2"). Dash variants are mapped to "-" first, so "−5" and "–5" read as "-5".
+# "- 5" is a dash and the number 5, so "-5" and "- 5" differ, as do "1-2" and
+# "1 -2". A space between a currency or percent mark and its number ("$ 5",
+# "50 %") changes no value or sign and stays typographic.
+_EXCERPT_NUMBER_TOKEN = r"(?:(?<!\w)-)?\d+(?:[.,]\d+)*"
+_TYPOGRAPHIC_EXCERPT_WORD_PATTERN = re.compile(_EXCERPT_NUMBER_TOKEN + r"|\w+")
+_EXCERPT_NUMBER_PATTERN = re.compile(_EXCERPT_NUMBER_TOKEN)
 # Invisible format characters that carry no content: soft hyphen, zero-width
 # space/non-joiner/joiner, word joiner, byte-order mark and the bidirectional
 # controls. Other Cf characters (invisible times, invisible separator, ...)

@@ -91,6 +91,11 @@ NOT_TYPOGRAPHIC_PAIRS = [
     ("$1,500", "$1, 500"),
     ("3.25%", "3. 25%"),
     ("0.5", "0 . 5"),
+    # a minus sign belongs to its number
+    ("-5 dollars", "- 5 dollars"),
+    ("\u22125 dollars", "\u2212 5 dollars"),
+    ("1-2", "1 -2"),
+    ("pages 1\u20132", "pages 1 \u20132"),
     # meaningful invisible characters are compared as written
     ("12", "1\u20622"),
     ("12", "1\u20632"),
@@ -139,6 +144,38 @@ def test_property_a_space_inside_a_number_is_never_an_alignment(
         else f"{whole}{separator}{space}{fraction}"
     )
     assert not is_typographic_excerpt_alignment(f"${number} a year", f"${split} a year")
+
+
+@settings(max_examples=300, deadline=None)
+@given(
+    value=st.integers(min_value=0, max_value=99999),
+    minus=st.sampled_from(["-", "\u2212", "\u2013"]),
+    space=st.sampled_from([" ", "\u00a0", "\n"]),
+    word=st.sampled_from(["a credit of ", "", "("]),
+)
+def test_property_a_sign_split_from_its_number_is_never_an_alignment(
+    value, minus, space, word
+):
+    assert not is_typographic_excerpt_alignment(
+        f"{word}-{value} dollars", f"{word}{minus}{space}{value} dollars"
+    )
+    assert excerpt_numeric_tokens(f"{word}-{value}") != excerpt_numeric_tokens(
+        f"{word}{minus}{space}{value}"
+    )
+
+
+@settings(max_examples=300, deadline=None)
+@given(
+    low=st.integers(min_value=0, max_value=999),
+    high=st.integers(min_value=0, max_value=999),
+    dash=st.sampled_from(["-", "\u2013", "\u2212"]),
+    space=st.sampled_from([" ", "\u00a0", "\n"]),
+)
+def test_property_a_range_is_not_a_signed_number(low, high, dash, space):
+    assert not is_typographic_excerpt_alignment(
+        f"{low}{dash}{high}", f"{low}{space}{dash}{high}"
+    )
+    assert is_typographic_excerpt_alignment(f"{low}-{high}", f"{low}{dash}{high}")
 
 
 def _typographic_variant(text: str, draw) -> str:
