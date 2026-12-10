@@ -44,6 +44,7 @@ import yaml
 from axiom_encode.bare_structure import (
     bare_definition_headers,
     bare_outline,
+    is_complete_section_path,
     mask_bare_labels,
     nz_example_prefix_label_spans,
     nz_example_spans,
@@ -30130,6 +30131,24 @@ def _companion_test_issues(
                 *retirement_transfer.unmatched(retirement_exception_branches),
             )
         if missing_exception_branches:
+            # The first condition supplies the aggregate finding's source key.
+            # Keep that key if later conditions still require pairs.
+            exception_subject = _branch_subject(
+                corpus_citation_path, missing_exception_branches[0]
+            )
+            missing_exception_branches = tuple(
+                branch
+                for branch in missing_exception_branches
+                if not _nz_external_reference_reservation(
+                    branch.text, corpus_citation_path=corpus_citation_path
+                )
+                and not _nz_cited_counterfactual(
+                    branch,
+                    source_text=source_text,
+                    corpus_citation_path=corpus_citation_path,
+                )
+            )
+        if missing_exception_branches:
             unsupported_row_outputs = [
                 f"case `{case.get('name') or '<unnamed>'}` output `{key}` "
                 f"({len(value)} rows)"
@@ -30185,9 +30204,7 @@ def _companion_test_issues(
                     f"missing: {missing_conditions}.{recognized_pair_feedback}"
                     f"{row_output_feedback}",
                     check=CHECK_TESTS_EXCEPTION_PAIR_MISSING,
-                    subject=_branch_subject(
-                        corpus_citation_path, missing_exception_branches[0]
-                    ),
+                    subject=exception_subject,
                     expected="same-period positive/blocking case pair",
                     found=f"{len(missing_exception_branches)} condition(s) unpaired",
                     evidence=missing_exception_branches[0].text,
@@ -41324,6 +41341,129 @@ def _source_exception_requires_paired_witness(
     ) and _source_reference_reservation_is_only_references(collapsed):
         return False
     return True
+
+
+_NZ_RESERVATION_SEPARATOR = re.compile(r"(?ai:, *(?:(?:and|or) )?| (?:and|or) )")
+
+
+def _nz_external_reference_reservation(text: str, *, corpus_citation_path: str) -> bool:
+    """Prove a reservation cites only provisions outside the current unit."""
+
+    if not corpus_citation_path.startswith("nz/"):
+        return False
+    # A Schedule clause or a separately numbered section is outside a whole
+    # section or regulation. A unit inside a Schedule could cite itself.
+    whole_section = is_complete_section_path(corpus_citation_path)
+    whole_regulation = re.fullmatch(
+        r"nz/regulation/regulation/[^/]+/[0-9]+/[0-9]+/regulation/[^/]+",
+        corpus_citation_path,
+    )
+    if not (whole_section or whole_regulation):
+        return False
+    unit_number = corpus_citation_path.rsplit("/", 1)[-1]
+    plain_unit_number = re.fullmatch(r"[1-9][0-9]*", unit_number)
+    # The producer can retain an isolated number line even when the outline
+    # is unproven. Prove the following sentence without classifying the number.
+    line, newline, rest = text.lstrip().partition("\n")
+    if newline and re.fullmatch(r"[1-9][0-9]*", line.strip()):
+        text = rest
+    if len(_source_exception_or_applicability_matches(text)) != 1:
+        return False
+    clause = (
+        _strip_source_clause_marker(_collapse_text(text)).removesuffix(".").rstrip()
+    )
+    marker = re.search(r"\b(?ai:subject to) ", clause)
+    if marker is None:
+        return False
+    prefix = clause[: marker.start()].rstrip()
+    if prefix and not (
+        re.fullmatch(
+            r"(?ai:(?:this|the) (?:section|regulation|subsection|subclause|clause|provision) is)",
+            prefix,
+        )
+        or _source_is_simple_main_proposition(prefix)
+    ):
+        return False
+    start = marker.end()
+    while lead := _NZ_RECALL_LOCATOR_LEAD.match(clause, start):
+        if lead["plural"]:
+            return False
+        kind = lead["kind"].lower().replace("-", "")
+        heading = _NZ_RECALL_LOCATOR_HEADING.match(clause, lead.end())
+        end = heading.end() if heading else lead.end()
+        parent_number = None
+        while link := _NZ_RECALL_PARENT_LINK.match(clause, end):
+            parent = link["parent"].lower().replace("-", "")
+            if parent not in _NZ_RECALL_PARENTS.get(kind, ()):
+                return False
+            kind = parent
+            parent_number = link[0].split()[-1]
+            end = link.end()
+        if kind != "schedule" and not (
+            kind == "section"
+            and (whole_regulation or plain_unit_number and parent_number != unit_number)
+        ):
+            return False
+        if end == len(clause):
+            return True
+        separator = _NZ_RESERVATION_SEPARATOR.match(clause, end)
+        if separator is None:
+            return False
+        start = separator.end()
+    return False
+
+
+_NZ_COUNTERFACTUAL_GOVERNOR = re.compile(
+    r"\b(?ai:would)\s+(?:(?ai:apply)|(?ai:be)\s+(?ai:applicable))\s+\Z"
+)
+_NZ_COUNTERFACTUAL_PROVISION = re.compile(
+    r"\s+(?ai:section|subsection|regulation|clause|subclause|paragraph)\s+"
+    r"[1-9][0-9]*[A-Z]*(?:\([A-Za-z0-9]+\))*"
+    r"(?:\s+(?ai:of)\s+(?ai:the|this)\s+(?ai:Act))?"
+    r"\s+(?ai:did)\s+(?ai:not)\s+(?P<verb>(?ai:apply|prohibit|prevent))\b"
+)
+_NZ_COUNTERFACTUAL_NOUN = r"[^\W\d_]+(?:[-’'][^\W\d_]+)*"
+_NZ_COUNTERFACTUAL_OBJECT = re.compile(
+    rf"(?ai:an?|the) {_NZ_COUNTERFACTUAL_NOUN}"
+    rf"(?: (?ai:(?:from )?receiving (?:an?|the)) {_NZ_COUNTERFACTUAL_NOUN})?"
+)
+
+
+def _nz_cited_counterfactual(
+    branch: SourceStructureBranch, *, source_text: str, corpus_citation_path: str
+) -> bool:
+    """Recognize a counterfactual about a cited provision's legal operation."""
+
+    if not corpus_citation_path.startswith("nz/"):
+        return False
+    text = branch.text
+    cues = _source_exception_or_applicability_matches(text)
+    if len(cues) != 1 or cues[0][0].lower() != "if":
+        return False
+    cue = cues[0]
+    prefix = text[: cue.start()]
+    if not prefix:
+        # The producer starts a separately grouped condition at its cue.
+        # Both its offset and this prefix belong to the same source view.
+        if source_text[branch.start : branch.end] != text:
+            return False
+        line_start = source_text.rfind("\n", 0, branch.start) + 1
+        prefix = re.split(
+            rf"[{_LINE_BREAK_CHARS}]", source_text[line_start : branch.start]
+        )[-1]
+    if not _NZ_COUNTERFACTUAL_GOVERNOR.search(prefix):
+        return False
+    subject = _NZ_COUNTERFACTUAL_PROVISION.match(text, cue.end())
+    if subject is None:
+        return False
+    tail = _collapse_text(
+        re.sub(r"(?:;[ \t]*(?ai:and|or)|[.;])\s*\Z", "", text[subject.end() :])
+    )
+    if subject["verb"].lower() == "apply":
+        return not tail
+    # A plain object or a receiving phrase completes the negative predicate.
+    # Additional prose can state a local fact and keeps the demand.
+    return _NZ_COUNTERFACTUAL_OBJECT.fullmatch(tail) is not None
 
 
 def _source_collective_reference_condition_is_nonlocal(text: str) -> bool:

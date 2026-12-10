@@ -94,3 +94,15 @@ inventory. The head commit is `null` because the replay ran on an uncommitted
 worktree. Its validator source SHA-256 identifies the code tested. The corpus
 bodies are held outside this repository, so no test replays this receipt.
 Synthetic tests cover the same evidence and fail-closed cases.
+
+## NZ paired cases round 2
+
+`nz_paired_cases_round2_receipts.json` records the complete-source-unit replay
+for NZ external provision reservations and cited-provision counterfactuals.
+It lists the corpus and candidate provenance,
+the replayed body SHA-256, and before and after counts by registered check for
+each available unit. It also records the source code-point offsets of each
+dropped finding or removed condition. The encoder head is `null` because the
+replay used an uncommitted worktree, identified by its validator source SHA-256.
+No test replays this receipt because its source bodies are held outside the
+repository. Synthetic tests cover the corresponding evidence and refusal cases.
