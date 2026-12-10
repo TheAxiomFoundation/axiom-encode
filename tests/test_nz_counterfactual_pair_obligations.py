@@ -100,6 +100,11 @@ def test_negated_provision_subject_requires_a_positive_ordinal():
         CF.replace("an award", "an award expires"),
         CF.replace("an award", "the applicant receiving an award receiving a grant"),
         CF.replace(" an award", ""),
+        pytest.param(
+            "The comparison rate is the rate that would apply "
+            "if section 19 did not apply to the person.",
+            id="apply-with-tail",
+        ),
     ],
 )
 def test_counterfactual_near_misses_keep_base_pair_demand(source):

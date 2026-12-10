@@ -98,7 +98,8 @@ Synthetic tests cover the same evidence and fail-closed cases.
 ## NZ paired cases round 2
 
 `nz_paired_cases_round2_receipts.json` records the complete-source-unit replay
-for NZ paired-case obligations. It lists the corpus and candidate provenance,
+for NZ external provision reservations and cited-provision counterfactuals.
+It lists the corpus and candidate provenance,
 the replayed body SHA-256, and before and after counts by registered check for
 each available unit. It also records the source code-point offsets of each
 dropped finding or removed condition. The encoder head is `null` because the

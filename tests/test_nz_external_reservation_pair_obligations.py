@@ -33,6 +33,16 @@ def test_external_nz_reservation_needs_no_paired_case(reference):
     assert _pair_issues(_analyze(source, principal=True)) == []
 
 
+def test_reservation_accepts_simple_main_proposition_prefix():
+    source = "The section applies subject to clause 7 of Schedule 4."
+    assert sc._nz_external_reference_reservation(source, corpus_citation_path=NZ)
+
+
+def test_reservation_rejects_condition_bearing_prefix():
+    source = "A resident applicant is eligible subject to clause 7 of Schedule 4."
+    assert not sc._nz_external_reference_reservation(source, corpus_citation_path=NZ)
+
+
 @pytest.mark.parametrize(
     "reference",
     [
@@ -46,6 +56,7 @@ def test_external_nz_reservation_needs_no_paired_case(reference):
         "clause 7 (Permit review if the claimant holds a permit) of Schedule 4",
         "clause 7 (Permit review) (Renewals) of Schedule 4",
         "clause 7 of Schedule 4 months",
+        pytest.param("clauses 7 of Schedule 4", id="plural-single-clause"),
     ],
 )
 def test_ambiguous_reservation_retains_paired_case(reference):

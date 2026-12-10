@@ -42,7 +42,6 @@ from typing import TYPE_CHECKING, Any, Mapping, Protocol
 import yaml
 
 from axiom_encode.bare_structure import (
-    BareLabel,
     bare_definition_headers,
     bare_outline,
     is_complete_section_path,
@@ -29765,15 +29764,8 @@ def _companion_test_issues(
             and branch not in retirement_exception_branches
             and branch not in reserved_signed_branches
         )
-        witnessed_nz_chapeaux: set[SourceStructureBranch] = set()
         missing_exception_branches = _unwitnessed_exception_branches(
             ordinary_exception_branches,
-            witnessed_nz_chapeaux=(
-                witnessed_nz_chapeaux
-                if corpus_citation_path.startswith("nz/")
-                and ordinary_exception_branches == paired_exception_branches
-                else None
-            ),
             certified_composition=certified_composition,
             certified_replacement=certified_replacement,
             certified_paths=certified_paths,
@@ -29791,7 +29783,6 @@ def _companion_test_issues(
             toggled_exception_selectors=toggled_exception_selectors,
             extract_numeric_occurrences=extract_numeric_occurrences,
         )
-        ordinary_missing = missing_exception_branches
         if (
             missing_exception_branches
             and execution_evidence is not None
@@ -30139,10 +30130,6 @@ def _companion_test_issues(
                 *missing_exception_branches,
                 *retirement_transfer.unmatched(retirement_exception_branches),
             )
-        if witnessed_nz_chapeaux and ordinary_missing != missing_exception_branches:
-            # Other evidence resolved a listed condition, so the ordinary
-            # allocation alone cannot identify the available case pairs.
-            witnessed_nz_chapeaux.clear()
         if missing_exception_branches:
             # The first condition supplies the aggregate finding's source key.
             # Keep that key if later conditions still require pairs.
@@ -30160,12 +30147,6 @@ def _companion_test_issues(
                     source_text=source_text,
                     corpus_citation_path=corpus_citation_path,
                 )
-            )
-        if witnessed_nz_chapeaux:
-            missing_exception_branches = tuple(
-                branch
-                for branch in missing_exception_branches
-                if branch not in witnessed_nz_chapeaux
             )
         if missing_exception_branches:
             unsupported_row_outputs = [
@@ -31845,8 +31826,6 @@ def _unwitnessed_formula_branches(
 
 def _unmatched_evidence_obligations(
     candidate_witnesses: dict[Any, set[Any]],
-    *,
-    matched_resources: set[Any] | None = None,
 ) -> tuple[Any, ...]:
     """Return obligations excluded by a maximum one-witness-per-item match."""
 
@@ -31870,8 +31849,6 @@ def _unmatched_evidence_obligations(
     ):
         if not assign(obligation, set()):
             missing.append(obligation)
-    if matched_resources is not None:
-        matched_resources.update(assigned_obligation_by_witness)
     return tuple(missing)
 
 
@@ -42120,32 +42097,29 @@ def _unwitnessed_exception_branches(
     certified_transfers: Any = None,
     certified_paths: Any = None,
     certified_operations: Any = None,
-    witnessed_nz_chapeaux: set[SourceStructureBranch] | None = None,
 ) -> tuple[SourceStructureBranch, ...]:
-    outline = bare_outline(source_text, corpus_citation_path=corpus_citation_path)
     bare_branches = (
         recognize_source_structure(
             source_text, corpus_citation_path=corpus_citation_path
         )
-        if outline
+        if bare_outline(source_text, corpus_citation_path=corpus_citation_path)
         else ()
-    )
-    witnesses_for_branch = functools.partial(
-        _exception_witnesses_for_branch,
-        source_text=source_text,
-        input_declarations=input_declarations,
-        formula_environment=formula_environment,
-        parameter_rules=parameter_rules,
-        corpus_citation_path=corpus_citation_path,
-        principal_rules=principal_rules,
-        principal_rule_paths=principal_rule_paths,
-        asserted_by_rule=asserted_by_rule,
-        toggled_exception_selectors=toggled_exception_selectors,
-        extract_numeric_occurrences=extract_numeric_occurrences,
     )
     candidate_witnesses: dict[SourceStructureBranch, set[_ExceptionWitness]] = {}
     for branch in exception_branches:
-        witnesses = witnesses_for_branch(branch)
+        witnesses = _exception_witnesses_for_branch(
+            branch,
+            source_text=source_text,
+            input_declarations=input_declarations,
+            formula_environment=formula_environment,
+            parameter_rules=parameter_rules,
+            corpus_citation_path=corpus_citation_path,
+            principal_rules=principal_rules,
+            principal_rule_paths=principal_rule_paths,
+            asserted_by_rule=asserted_by_rule,
+            toggled_exception_selectors=toggled_exception_selectors,
+            extract_numeric_occurrences=extract_numeric_occurrences,
+        )
         affected_outputs = _bare_definition_condition_outputs(
             branch,
             branches=bare_branches,
@@ -42165,19 +42139,7 @@ def _unwitnessed_exception_branches(
             candidate_witnesses[scoped] = {
                 witness for witness in witnesses if witness.rule_name == rule_name
             }
-    ordinary_witnesses: set[_ExceptionWitness] | None = None
-    if (
-        witnessed_nz_chapeaux is not None
-        and outline
-        and certified_replacement is None
-        and certified_composition is None
-        and certified_transfers is None
-    ):
-        ordinary_witnesses = set()
-    missing = _unmatched_evidence_obligations(
-        candidate_witnesses, matched_resources=ordinary_witnesses
-    )
-    ordinary_missing = missing
+    missing = _unmatched_evidence_obligations(candidate_witnesses)
     if represented_annual_spans is not None:
         for branch, witnesses in candidate_witnesses.items():
             if branch in missing:
@@ -42266,115 +42228,7 @@ def _unwitnessed_exception_branches(
             )
         )
 
-    if (
-        witnessed_nz_chapeaux is not None
-        and ordinary_witnesses is not None
-        and outline
-        and missing == ordinary_missing
-    ):
-        witnessed_nz_chapeaux.update(
-            _nz_chapeaux_with_child_pairs(
-                missing,
-                source_text=source_text,
-                outline=outline,
-                bare_branches=bare_branches,
-                witnesses_for_branch=witnesses_for_branch,
-                principal_rules=principal_rules,
-                used_pairs={
-                    witness.case_pair_identity for witness in ordinary_witnesses
-                },
-            )
-        )
     return missing
-
-
-def _nz_chapeaux_with_child_pairs(
-    missing: Sequence[SourceStructureBranch],
-    *,
-    source_text: str,
-    outline: Sequence[BareLabel],
-    bare_branches: Sequence[SourceStructureBranch],
-    witnesses_for_branch: Callable[..., set[_ExceptionWitness]],
-    principal_rules: Mapping[str, dict[str, Any]],
-    used_pairs: set[tuple[int, ...]],
-) -> set[SourceStructureBranch]:
-    """Use distinct ordinary case pairs for each direct child of a bare cue."""
-
-    structure_by_start = {
-        branch.start: branch
-        for branch in bare_branches
-        if branch.kind in {"letter", "paragraph"}
-    }
-    witnessed = set()
-    for branch in missing:
-        if not (
-            re.fullmatch(
-                r"(?ai:if)[ \t]*[-–—:]",
-                _source_exception_condition_text(branch.text).strip(),
-            )
-            and len(_source_exception_or_applicability_matches(branch.text)) == 1
-        ):
-            continue
-        children = [
-            label
-            for label in outline
-            if len(label.path) == len(branch.path) + 1
-            and tuple(part.lower() for part in label.path[:-1]) == branch.path
-        ]
-        if (
-            len(children) < 2
-            or not all(child.proven for child in children)
-            or children[0].start < branch.end
-            or source_text[branch.end : children[0].start].strip()
-            or any(
-                left.end != right.start for left, right in zip(children, children[1:])
-            )
-        ):
-            continue
-        required_effect = _source_exception_effect_requirement(branch.text)
-        by_child = {}
-        for label in children:
-            child = structure_by_start[label.start]
-            # The recognized branch masks its label with equal-length spaces.
-            # Bound a nested child's evidence at its first sub-label.
-            child_text = _source_branch_direct_text(child, branches=bare_branches)
-            child = replace(child, text=child_text, end=child.start + len(child_text))
-            if any(
-                re.search(r"[.;!?]\s+", child_text[: cue.start()])
-                for cue in _source_exception_or_applicability_matches(child_text)
-            ):
-                # A later condition cannot serve as evidence for the earlier child.
-                by_child[child] = set()
-                continue
-            by_child[child] = {
-                witness.case_pair_identity
-                for witness in witnesses_for_branch(
-                    child,
-                    enclosing_chapeau_path=branch.path,
-                )
-                if witness.case_pair_identity
-                and witness.case_pair_identity not in used_pairs
-                and (
-                    branch.required_principal_output is None
-                    or witness.rule_name == branch.required_principal_output
-                )
-                and _source_exception_selector_is_relevant(
-                    child_text, witness.selector_name
-                )
-                and _exception_witness_satisfies_requirement(
-                    witness,
-                    required_effect,
-                    rule=principal_rules.get(witness.rule_name),
-                )
-            }
-        allocated_pairs: set[tuple[int, ...]] = set()
-        missing_children = _unmatched_evidence_obligations(
-            by_child, matched_resources=allocated_pairs
-        )
-        if not missing_children:
-            used_pairs.update(allocated_pairs)
-            witnessed.add(branch)
-    return witnessed
 
 
 def _bare_definition_condition_outputs(
@@ -44286,7 +44140,6 @@ def _exception_witnesses_for_branch(
     asserted_by_rule: dict[str, list[dict[str, Any]]],
     toggled_exception_selectors: set[_ExceptionWitness],
     extract_numeric_occurrences: NumericOccurrenceExtractor,
-    enclosing_chapeau_path: tuple[str, ...] | None = None,
 ) -> set[_ExceptionWitness]:
     # Neither a numeric operand switch nor a named Judgment selector proves
     # an independent condition combined with the greater-alternative clause.
@@ -44298,7 +44151,6 @@ def _exception_witnesses_for_branch(
         rule_name
         for rule_name, paths in principal_rule_paths.items()
         if not branch.path
-        or (enclosing_chapeau_path is not None and paths == {enclosing_chapeau_path})
         or any(
             path == branch.path[: len(path)] or branch.path == path[: len(branch.path)]
             for path in paths
