@@ -72671,7 +72671,10 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                 ] = target_test_path.read_text()
                 validations = validate_overlay()
                 continue
-            if target_validation is not None:
+            # Only the signed apply lane writes a zero-branch case. The
+            # admission scorer shares this check and must score the model's
+            # own tests: a pipeline-written case never decides admission.
+            if target_validation is not None and record_apply_snapshot:
                 zero_branch_issues = _zero_branch_coverage_issues_for_files(
                     rules_file=overlay_target,
                     test_file=target_test_path,

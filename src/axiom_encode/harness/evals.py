@@ -271,8 +271,6 @@ from .validator_pipeline import (
     extract_numeric_occurrences_from_text,
     extract_typed_numeric_inventory_occurrences_from_text,
     find_deferred_output_issues,
-    find_judgment_positive_companion_output_issues,
-    find_missing_derived_companion_output_issues,
     find_ungrounded_numeric_issues_scoped,
     find_unused_import_issues,
     find_unused_modifier_parameter_issues,
@@ -11337,10 +11335,11 @@ def _only_proof_import_hashes_changed(
     return compare(before, after, ()) and changed == expected_change_count
 
 
+# The eval phase never writes a companion case that the model did not write.
+# A missing derived-output, positive-Judgment or zero-branch case stays a
+# refusal whose message names the uncovered output; the model writes the case
+# on its next attempt. (The `encode --apply` lane keeps its own repairs.)
 _EVAL_COMPANION_REPAIR_MARKERS = (
-    "Judgment rule missing positive companion output coverage:",
-    "Derived rule missing companion output coverage:",
-    "Zero branch test coverage missing:",
     "mixes derived output entities",
     "input invalid: relation ",
 )
@@ -11420,32 +11419,6 @@ def _apply_generated_eval_repairs(
     if relative_output is None or not test_file.exists():
         return repairs
 
-    try:
-        rules_content = rulespec_file.read_text()
-        test_cases = yaml.safe_load(test_file.read_text()) or []
-    except (OSError, ValueError, yaml.YAMLError):
-        return repairs
-    if isinstance(test_cases, list):
-        exhaustive_coverage_issues = [
-            *find_missing_derived_companion_output_issues(
-                rules_content,
-                test_cases,
-                rules_file=rulespec_file,
-                policy_repo_path=policy_repo_root,
-            ),
-            *find_judgment_positive_companion_output_issues(
-                rules_content,
-                test_cases,
-                rules_file=rulespec_file,
-                policy_repo_path=policy_repo_root,
-            ),
-        ]
-        companion_issues.extend(
-            issue
-            for issue in exhaustive_coverage_issues
-            if issue not in companion_issues
-        )
-
     # Reuse the CLI's deterministic companion-test repair helpers lazily to
     # avoid an import cycle: cli imports this module during startup.
     if cli_helpers is None:
@@ -11461,40 +11434,6 @@ def _apply_generated_eval_repairs(
                 relative_output=relative_output,
             )
         )
-    repairs.extend(
-        f"derived_output:{name}"
-        for name in cli_helpers._append_generated_derived_output_tests_in_overlay(
-            rules_file=rulespec_file,
-            test_file=test_file,
-            policy_repo_path=policy_repo_root,
-            axiom_rules_path=axiom_rules_path,
-            rulespec_dependency_roots=rulespec_dependency_roots,
-            relative_output=relative_output,
-            issues=companion_issues,
-        )
-    )
-    repairs.extend(
-        f"judgment_positive:{name}"
-        for name in cli_helpers._append_generated_judgment_positive_tests_in_overlay(
-            rules_file=rulespec_file,
-            test_file=test_file,
-            policy_repo_path=policy_repo_root,
-            axiom_rules_path=axiom_rules_path,
-            relative_output=relative_output,
-            issues=companion_issues,
-            rulespec_dependency_roots=rulespec_dependency_roots,
-        )
-    )
-    repairs.extend(
-        f"zero_branch:{name}"
-        for name in cli_helpers._append_generated_zero_branch_tests_if_missing(
-            rules_file=rulespec_file,
-            test_file=test_file,
-            repo_path=policy_repo_root,
-            relative_output=relative_output,
-            issues=companion_issues,
-        )
-    )
     return repairs
 
 

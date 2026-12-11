@@ -53781,6 +53781,87 @@ rules:
         assert "us:statutes/26/151#input.amount_allowed: false" in updated
         assert "us:statutes/26/151#section_151_amount: 0" in updated
 
+    def test_admission_overlay_validation_writes_no_zero_branch_case(self, tmp_path):
+        """The admission scorer shares the overlay check but writes no case."""
+        import axiom_encode.cli as cli_module
+
+        output_root = tmp_path / "out"
+        policy_repo = tmp_path / "rulespec-us" / "us"
+        generated = output_root / "codex-test-model" / "statutes/26/151.yaml"
+        generated_test = generated.with_name("151.test.yaml")
+        generated.parent.mkdir(parents=True)
+        policy_repo.mkdir(parents=True)
+        generated.write_text(
+            """format: rulespec/v1
+rules:
+  - name: section_151_amount
+    kind: derived
+    entity: TaxUnit
+    dtype: Money
+    period: Year
+    versions:
+      - effective_from: '2026-01-01'
+        formula: |-
+          if amount_allowed:
+              amount
+          else:
+              0
+"""
+        )
+        model_tests = """- name: positive_amount
+  period: 2026
+  input:
+    us:statutes/26/151#input.amount_allowed: true
+    us:statutes/26/151#input.amount: 5
+  output:
+    us:statutes/26/151#section_151_amount: 5
+"""
+        generated_test.write_text(model_tests)
+        result = SimpleNamespace(
+            output_file=str(generated), runner="codex-test-model", backend="codex"
+        )
+        validation_attempts: list[str] = []
+        zero_issue = (
+            "Zero branch test coverage missing: `section_151_amount` has no "
+            "companion case that asserts it is zero."
+        )
+
+        class FakePipeline:
+            policy_repo_path = policy_repo
+
+            def __init__(self, **kwargs):
+                self.policy_repo_path = Path(kwargs["policy_repo_path"])
+
+            def validate(self, path, *, skip_reviewers):
+                test_content = Path(path).with_name("151.test.yaml").read_text()
+                validation_attempts.append(test_content)
+                if "auto_zero_section_151_amount" in test_content:
+                    return SimpleNamespace(all_passed=True, results={})
+                return SimpleNamespace(
+                    all_passed=False,
+                    results={"ci": SimpleNamespace(error=zero_issue)},
+                )
+
+        with patch("axiom_encode.cli.ValidatorPipeline", FakePipeline):
+            ok, issues, supplemental = (
+                cli_module._validate_generated_encoding_candidate_in_policy_overlay_with_release(
+                    result,
+                    output_root=output_root,
+                    policy_repo_path=policy_repo,
+                    axiom_rules_path=tmp_path / "axiom-rules-engine",
+                    local_corpus_release=_bind_test_corpus_release(
+                        policy_repo, tmp_path / "axiom-corpus"
+                    ),
+                    normalize_staging_paths=True,
+                )
+            )
+
+        assert ok is False
+        assert any("Zero branch test coverage missing" in issue for issue in issues)
+        assert validation_attempts == [model_tests]
+        assert not any("auto_zero" in text for text in supplemental.values())
+        assert generated_test.read_text() == model_tests
+
     def test_apply_overlay_validation_skips_sibling_with_active_canonical_name(
         self, tmp_path
     ):
