@@ -16,8 +16,8 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     Each item text starts with a letter (an item that starts with a number or an
     amount is a table row, whose key may be a quantity). The run must match one
     list grammar as a whole: a line list, an enumeration (``when: 1) ...; 2)
-    ...; and 3) ...``), a sentence list that opens a line, or a list flattened
-    into running text (see ``_run_is_proven``).
+    ...; and 3) ...``) or a sentence list that opens a line (see
+    ``_run_is_proven``). Lists flattened into running text are not admitted.
 ``register-history/state-register-note``
     A state register history note, as one whole citation: volume, the
     jurisdiction's own register reporter (a closed list per State), page, and a
@@ -34,9 +34,9 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     (``SECTION_LABEL_DOCUMENTS``).
 ``rounding-band/whole-dollar-ceiling``
     The band ``1-99¢`` (or ``1 through 99 cents``) of an instruction to round up
-    to the next whole dollar. Discharged only when the module rounds a money
-    amount up (a currency rule with ``ceil(`` in its formula or ``rounding:
-    ceil``); the caller checks that and passes the module evidence.
+    to the next whole dollar. Discharged only when a money rule of the module
+    rounds up (``ceil(`` in its formula or ``rounding: ceil``) and its proof
+    cites that whole instruction (``ceiling_citations``).
 
 No rule is a list of words near which numbers are ignored: each matches the
 whole label, and a number that the grammar does not cover keeps its demand.
@@ -133,20 +133,14 @@ _ITEM_LETTER = re.compile(r"[ \t]+[\"“‘'(]?(?P<first>[^\W\d_])")
 # The position of a label inside its line, read from the text before it on
 # that line. `line`: nothing (or only a list conjunction). `lead`: the colon of
 # a lead-in clause. `semicolon`: an item separator `;`, optionally with a list
-# conjunction (`; or 2)`). `sentence`: a full stop. `word`: directly after a
-# word, as in a list flattened into running text; `outline`: a word after a
-# parent outline label on the same line (`A. Liquid Assets 1.`). Anything else:
-# `other`.
+# conjunction (`; or 2)`). `sentence`: a full stop after a word. Anything else
+# (a label directly after a word, `household size is 2. Bob`) stands in no list
+# position: `other`.
 _LABEL_POSITIONS = (
     ("line", re.compile(r"\A[ \t]*(?:(?:and|or)[ \t]+)?\Z", re.IGNORECASE)),
     ("lead", re.compile(r":[ \t]*\Z")),
     ("semicolon", re.compile(r";[ \t]*(?:(?:and|or)[ \t]+)?\Z", re.IGNORECASE)),
     ("sentence", re.compile(r"[^\W\d_)\]][.][ \t]+\Z|[)\]][.][ \t]+\Z")),
-    (
-        "outline",
-        re.compile(r"(?:\A|[ \t])[A-Z]\.[ \t]+[A-Z][^.;:\n]*[^\W\d_][ \t]+\Z"),
-    ),
-    ("word", re.compile(r"[^\W\d_][ \t]+\Z")),
 )
 #: The longest distance between two labels of one run, in characters.
 LIST_RUN_WINDOW = 600
@@ -193,7 +187,7 @@ def _list_labels(text: str, form: re.Pattern[str]) -> list[_ListLabel]:
             continue  # `pp. 4.`, `e.g. 1.`: a number after an abbreviation
         position = _label_position(text, match.start())
         capital = item["first"].isupper()
-        if position == "other" or (position in {"word", "outline"} and not capital):
+        if position == "other":
             continue  # no list grammar admits this position
         word = re.match(r"[ \t]+[\"“‘'(]?([^\W\d_]+)", text[match.end() :])
         stem = word.group(1).lower() if word else ""
@@ -217,7 +211,7 @@ def _list_labels(text: str, form: re.Pattern[str]) -> list[_ListLabel]:
 
 
 def _run_is_proven(run: Sequence[_ListLabel]) -> bool:
-    """One of four list grammars, each a whole run from 1 with no gap.
+    """One of three list grammars, each a whole run from 1 with no gap.
 
     - Line list: every label opens a line (k >= 2).
     - Enumeration: label 1 opens a line or follows a lead-in colon; every
@@ -225,10 +219,11 @@ def _run_is_proven(run: Sequence[_ListLabel]) -> bool:
       line (k >= 2).
     - Sentence list: label 1 opens a line; every later label opens a line or
       follows a full stop; every item starts with a capital (k >= 3).
-    - Flattened list: label 1 opens a line, follows a lead-in colon, a
-      sentence end or a parent outline label (`A. Assets 1. Cash`); every
-      later label directly follows a word of the item before it; every item
-      starts with a capital (k >= 3).
+
+    A list flattened into running text (`A. Assets 1. Cash 2. Bonds`) is not
+    admitted: between two labels that directly follow words, nothing proves
+    that the text is an item and not a sentence that ends in a quantity
+    (`Ann lives alone 2. Bob ...`).
     """
 
     if len(run) < 2:
@@ -246,26 +241,15 @@ def _run_is_proven(run: Sequence[_ListLabel]) -> bool:
             return True
         if first.position in {"line", "lead"} and positions <= {"line", "semicolon"}:
             return True
-    # Sentence and flattened lists also refuse any count or unit word after a
-    # label, as the structural locator reader does (`5. Days later`).
+    # A sentence list also refuses any count or unit word after a label, as
+    # the structural locator reader does (`5. Days later`).
     if (
         len(run) < 3
         or not all(label.capital for label in run)
         or any(label.count_word for label in run)
     ):
         return False
-    if first.position == "line" and positions <= {"line", "sentence"}:
-        return True
-    # A flattened list needs a proven opening: label 1 opens a line, follows a
-    # lead-in colon or a sentence end, or follows a parent outline label
-    # (`A. Liquid Assets 1. Cash`). A number that ends a sentence after a word
-    # (`household size is 1.`) opens nothing.
-    return positions <= {"word", "outline"} and first.position in {
-        "line",
-        "lead",
-        "sentence",
-        "outline",
-    }
+    return first.position == "line" and positions <= {"line", "sentence"}
 
 
 def _proven_runs(labels: Sequence[_ListLabel]) -> Iterable[list[_ListLabel]]:
@@ -490,34 +474,57 @@ def _currency_units(payload: Mapping[str, Any]) -> set[str]:
     }
 
 
-def module_encodes_ceiling(payload: object) -> bool:
-    """Whether a RuleSpec payload rounds a money amount up.
+def _normalized(text: str) -> str:
+    return " ".join(text.split())
 
-    The rule must be a currency rule (`dtype: Money`, `unit: USD`, or a unit
-    the module declares with `kind: currency`) and round up: `rounding: ceil`
-    or a `ceil(` call in its formula. A `ceil` of a count (`ceil(months / 12)`)
-    or another rounding mode proves nothing about a cent band.
+
+def _proof_excerpts(rule: Mapping[str, Any]) -> list[str]:
+    metadata = rule.get("metadata")
+    proof = metadata.get("proof") if isinstance(metadata, Mapping) else None
+    atoms = proof.get("atoms") if isinstance(proof, Mapping) else None
+    excerpts = []
+    for atom in atoms if isinstance(atoms, list) else ():
+        source = atom.get("source") if isinstance(atom, Mapping) else None
+        excerpt = source.get("excerpt") if isinstance(source, Mapping) else None
+        if isinstance(excerpt, str) and excerpt.strip():
+            excerpts.append(_normalized(excerpt))
+    return excerpts
+
+
+def ceiling_citations(payload: object) -> tuple[str, ...]:
+    """The proof excerpts of the module's money rules that round up.
+
+    A rule counts when it is a currency rule (`dtype: Money`, `unit: USD`, or
+    a unit the module declares with `kind: currency`) and rounds up
+    (`rounding: ceil`, or a `ceil(` call in its formula). Its proof excerpts
+    (`metadata.proof.atoms[].source.excerpt`, whitespace-normalized) are what
+    it cites; a cent band is released only when one of them holds the whole
+    round-up instruction. A `ceil` that cites no such instruction (`ceil(months
+    / 12) * 100`) releases nothing.
     """
 
     if not isinstance(payload, Mapping):
-        return False
+        return ()
     rules = payload.get("rules")
     if not isinstance(rules, list):
-        return False
+        return ()
     currency_units = {"USD"} | _currency_units(payload)
+    citations: list[str] = []
     for rule in rules:
         if not isinstance(rule, Mapping):
             continue
         if not (rule.get("dtype") == "Money" or rule.get("unit") in currency_units):
             continue
-        if rule.get("rounding") == "ceil":
-            return True
         versions = rule.get("versions")
-        for version in versions if isinstance(versions, list) else ():
-            formula = version.get("formula") if isinstance(version, Mapping) else None
-            if isinstance(formula, str) and _CEIL_CALL.search(formula):
-                return True
-    return False
+        rounds_up = rule.get("rounding") == "ceil" or any(
+            isinstance(version, Mapping)
+            and isinstance(version.get("formula"), str)
+            and _CEIL_CALL.search(version["formula"])
+            for version in (versions if isinstance(versions, list) else ())
+        )
+        if rounds_up:
+            citations.extend(_proof_excerpts(rule))
+    return tuple(citations)
 
 
 # -- digit joiner records --------------------------------------------------------
@@ -568,12 +575,13 @@ def structural_label_discharges(
     source_text: str,
     *,
     corpus_citation_path: str,
-    module_encodes_ceiling: bool = False,
+    ceiling_citations: Sequence[str] = (),
 ) -> tuple[StructuralLabelDischarge, ...]:
     """Every proven structural label of a US unit, in source order.
 
     ``source_text`` is the stripped authoritative text; spans are positions in
-    it. Units outside the US have none.
+    it. Units outside the US have none. ``ceiling_citations`` are the excerpts
+    that the module's money round-up rules cite (``ceiling_citations()``).
     """
 
     if not _is_us(corpus_citation_path):
@@ -587,6 +595,12 @@ def structural_label_discharges(
             source_text, corpus_citation_path=corpus_citation_path
         ),
     ]
-    if module_encodes_ceiling:
-        found.extend(ceiling_band_discharges(source_text))
+    found.extend(
+        band
+        for band in ceiling_band_discharges(source_text)
+        if any(
+            _normalized(source_text[band.matched[0] : band.matched[1]]) in citation
+            for citation in ceiling_citations
+        )
+    )
     return tuple(sorted(found, key=lambda item: (item.span, item.rule)))

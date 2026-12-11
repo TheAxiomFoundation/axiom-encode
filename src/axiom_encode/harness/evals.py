@@ -794,18 +794,19 @@ def _ceiling_band_exemptions(
 
     from .numeric_recall_structural_labels import (
         RULE_CEILING_BAND,
-        module_encodes_ceiling,
+        ceiling_citations,
         structural_label_discharges,
     )
 
     with contextlib.suppress(yaml.YAMLError, TypeError, ValueError):
-        if module_encodes_ceiling(yaml.safe_load(content)):
+        citations = ceiling_citations(yaml.safe_load(content))
+        if citations:
             return tuple(
                 item
                 for item in structural_label_discharges(
                     source_text,
                     corpus_citation_path=corpus_citation_path,
-                    module_encodes_ceiling=True,
+                    ceiling_citations=citations,
                 )
                 if item.rule == RULE_CEILING_BAND
             )

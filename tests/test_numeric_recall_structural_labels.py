@@ -29,10 +29,22 @@ ME = "us-me/regulation/dhhs/ofi/chapter-301/block-12"
 NON_US = "nz/regulation/agency/chapter-9/block-4"
 PROFILES = ("legacy", "en-US")
 VALUE_UNNAMED = "complete-source-unit:numeric-recall/value-unnamed"
+ROUND_UP = "Round the product up to the next whole dollar if it ends in 1-99¢."
+
+
+def _cites(excerpt: str) -> dict:
+    return {
+        "proof": {
+            "atoms": [{"path": "versions[0].formula", "source": {"excerpt": excerpt}}]
+        }
+    }
+
+
 CEIL_RULE = {
     "name": "rounded_reduction",
     "kind": "derived",
     "dtype": "Money",
+    "metadata": _cites(ROUND_UP),
     "versions": [{"formula": "ceil(unrounded_reduction)"}],
 }
 
@@ -238,12 +250,6 @@ LIST_RELEASED = [
         # The structural locator reader already drops the later members.
         [1.0],
         id="sentence-list-opening-a-line",
-    ),
-    pytest.param(
-        "Count these: A. Liquid Assets 1. Cash on hand 2. Money in banks "
-        "3. Savings bonds B. Other assets. The fee is $25.",
-        [1.0, 2.0, 3.0],
-        id="flattened-list",
     ),
     pytest.param(
         "Rules: 1) Report; 2) Keep records; but 3) never later. The fee is $25.",
@@ -714,11 +720,31 @@ def test_ordinal_and_quantity_of_one_value_are_separate_occurrences():
     assert 3.0 in _typed(source, REG)
 
 
-def test_flattened_list_under_an_outline_label_still_releases(switched_off):
-    source = (
-        "Count: A. Liquid Assets 1. Cash on hand 2. Money in banks 3. Savings bonds"
-    )
-    _assert_released(switched_off, source, REG, [], [1.0, 2.0, 3.0])
+@pytest.mark.parametrize(
+    "source",
+    [
+        # Review round 2: a proven opening, then sentences that end in numbers.
+        "See the examples below. 1. Ann lives with her son, so her household "
+        "size is 2. Bob lives with two sons, so his household size is 3. Each "
+        "example uses the same rule.",
+        "Household sizes: 1. Ann is single. Bob's household is 2. Carl's "
+        "household is 3. Each household applies.",
+        "A. Household Size 1. Ann is single and the size is 2. Bob has a son and "
+        "the size is 3. Each example applies.",
+        "Count: A. Liquid Assets 1. Cash on hand 2. Money in banks 3. Savings bonds",
+        # Short sentences without punctuation between the labels.
+        "Examples: 1. Ann lives alone 2. Bob lives with one son 3. Carl applies",
+        "1. Ann lives alone\nHer size is 1 Bob pays rent 2. Carl pays 3. Done",
+        "Rules. 1. Cash counts Age limit 2. Bonds count Age limit 3. Stocks count",
+        "A. Limits 1. Ann earns Over 2. Bob earns Under 3. Carl earns",
+    ],
+)
+def test_no_list_flattened_into_running_text_is_released(switched_off, source):
+    for profile in PROFILES:
+        off = switched_off(source, REG, profile)
+        on = _readings(source, REG, profile)
+        assert set(on[0]) == set(off[0]) and on[1] == off[1], (profile, off, on)
+    assert labels.RULE_LIST_ORDINAL not in _rules(source, REG)
 
 
 # -- R3 anchor and boundaries ----------------------------------------------------
@@ -904,9 +930,45 @@ def test_a_span_that_overlaps_a_discharge_is_not_covered():
                 "name": "amount",
                 "dtype": "Money",
                 "rounding": "floor",
+                "metadata": _cites(ROUND_UP),
                 "versions": [{"formula": "income * 0.3"}],
             },
             id="money-rounded-down",
+        ),
+        pytest.param(
+            {
+                "name": "fee",
+                "dtype": "Money",
+                "versions": [{"formula": "ceil(months / 12) * 100"}],
+            },
+            id="money-ceil-of-a-count-without-citation",
+        ),
+        pytest.param(
+            {
+                "name": "fee",
+                "dtype": "Money",
+                "metadata": _cites("Pay $40."),
+                "versions": [{"formula": "ceil(months / 12) * 100"}],
+            },
+            id="money-ceil-citing-another-sentence",
+        ),
+        pytest.param(
+            {
+                "name": "years",
+                "metadata": _cites(ROUND_UP),
+                "versions": [{"formula": "ceil(months / 12)"}],
+            },
+            id="cited-ceil-of-a-count",
+        ),
+        pytest.param(
+            {
+                "name": "amount",
+                "unit": "points",
+                "rounding": "ceil",
+                "metadata": _cites(ROUND_UP),
+                "versions": [{"formula": "income * 0.3"}],
+            },
+            id="cited-ceil-in-a-non-currency-unit",
         ),
     ],
 )
@@ -924,6 +986,7 @@ def test_ceiling_band_kept_without_a_money_ceiling(rule):
                 "name": "amount",
                 "unit": "USD",
                 "rounding": "ceil",
+                "metadata": _cites(ROUND_UP),
                 "versions": [{"formula": "income * 0.3"}],
             },
             id="usd-rounded-up",
@@ -933,6 +996,26 @@ def test_ceiling_band_kept_without_a_money_ceiling(rule):
 def test_ceiling_band_released_with_a_money_ceiling(rule):
     source = BAND + "Pay $40.\n"
     assert not {99.0} & _typed(source, REG, scalars=(0.3,), extra_rules=(rule,))
+
+
+@pytest.mark.parametrize(("kind", "released"), [("currency", True), ("count", False)])
+def test_declared_unit_must_be_a_currency(kind, released):
+    rule = {
+        "name": "amount",
+        "unit": "dollars",
+        "rounding": "ceil",
+        "metadata": _cites(ROUND_UP),
+        "versions": [{"formula": "income * 0.3"}],
+    }
+    module = {"units": [{"name": "dollars", "kind": kind, "minor_units": 2}]}
+    payload = {"format": "rulespec/v1", "module": {}, "rules": [rule], **module}
+    assert bool(labels.ceiling_citations(payload)) is released
+
+
+def test_joiner_record_needs_a_digit_before_the_dash():
+    assert labels.digit_joiner_records("Form W-2 copies", [(7, 8)]) == ()
+    (record,) = labels.digit_joiner_records("FS 888-1 copies", [(7, 8)])
+    assert record["text"] == "888-1"
 
 
 def test_eval_records_the_ceiling_band():
