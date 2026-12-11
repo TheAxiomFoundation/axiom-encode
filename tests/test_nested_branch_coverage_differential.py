@@ -26,6 +26,7 @@ import yaml
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
+from axiom_encode.harness import numeric_recall_structural_labels as structural_labels
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
 from tests.process_limits import HANG_TIMEOUT_SECONDS
@@ -1161,6 +1162,17 @@ def _complete_source_obligations(module, complete_source_module, outline):
         (),
     )
 )
+@example(
+    # A proven list run: its ordinals 1, 2 and 3 are released; the fee stays.
+    outline=Outline(
+        "The notice is adequate when: 1) It is in writing; 2) It names the "
+        "action; and 3) It gives a contact. The fee is $25.\n",
+        "us-zz/regulation/agency/chapter-9/block-4",
+        (),
+        (),
+        (),
+    )
+)
 @settings(max_examples=500, deadline=None, derandomize=True)
 def test_generated_noncoverage_obligations_are_identical_to_main(
     baseline_worker, outline
@@ -1171,8 +1183,85 @@ def test_generated_noncoverage_obligations_are_identical_to_main(
         "cross_references": _cross_references(vp, outline.source),
         "complete_source": _complete_source_obligations(vp, sc, outline),
     }
+    # The structural-label discharge records postdate the baseline. They are
+    # head-only audit data; they decide below which comparison applies.
+    discharges = head["complete_source"].pop("numeric_recall_discharges")
     # JSON changes tuple containers to lists on both sides without truncating
     # any source span, branch, finding, or numeric occurrence count.
-    assert json.loads(json.dumps(head)) == baseline_worker.request(
-        "noncoverage", outline
+    head = json.loads(json.dumps(head))
+    baseline = baseline_worker.request("noncoverage", outline)
+    released = [
+        record
+        for record in discharges
+        if record["rule"] != structural_labels.RULE_DIGIT_JOINER
+    ]
+    if not released:
+        assert head == baseline
+        return
+    _assert_only_structural_labels_released(head, baseline, released)
+
+
+_RECALL_VALUE = re.compile(
+    r"^\[complete-source-unit:numeric-recall\] Authoritative corpus numeric "
+    r"value (?P<value>\S+) has no named scalar representation\."
+)
+
+
+def _assert_only_structural_labels_released(head, baseline, released):
+    """Head may only drop numeric-recall demands for the released labels.
+
+    Each released record names the source span that a structural label rule
+    (`numeric_recall_structural_labels`) proved. Everything else stays exact:
+    segments, cross-references, branches and every other finding. A dropped
+    finding must be a numeric-recall demand for a number inside a released
+    span, and no count may change by more than those numbers.
+    """
+
+    assert head["segments"] == baseline["segments"]
+    assert head["cross_references"] == baseline["cross_references"]
+    head_source = head["complete_source"]
+    base_source = baseline["complete_source"]
+    assert head_source.keys() == base_source.keys()
+    counts = (
+        "source_numeric_occurrence_count",
+        "covered_source_numeric_occurrence_count",
+        "missing_source_numeric_occurrence_count",
     )
+    for key in head_source.keys() - {"issues", *counts}:
+        assert head_source[key] == base_source[key], key
+    # The numbers inside each discharged span (the record's text is the
+    # whole grammar match, which holds the span).
+    released_values = []
+    for record in released:
+        offset = record["matched"][0]
+        start, end = (position - offset for position in record["span"])
+        released_values.extend(
+            float(token)
+            for token in re.findall(r"\d+(?:\.\d+)?", record["text"][start:end])
+        )
+    head_issues = list(head_source["issues"])
+    base_issues = list(base_source["issues"])
+    # Head adds and alters nothing: its findings are the baseline's, in order.
+    assert [issue for issue in base_issues if issue in head_issues] == head_issues
+    for issue in base_issues:
+        if issue in head_issues:
+            continue
+        match = _RECALL_VALUE.match(issue)
+        assert match is not None, issue
+        assert float(match.group("value")) in released_values, issue
+    bound = len(released_values)
+    source_drop = (
+        base_source["source_numeric_occurrence_count"]
+        - head_source["source_numeric_occurrence_count"]
+    )
+    missing_drop = (
+        base_source["missing_source_numeric_occurrence_count"]
+        - head_source["missing_source_numeric_occurrence_count"]
+    )
+    covered_change = (
+        head_source["covered_source_numeric_occurrence_count"]
+        - base_source["covered_source_numeric_occurrence_count"]
+    )
+    assert 0 <= source_drop <= bound
+    assert 0 <= missing_drop <= bound
+    assert abs(covered_change) <= bound
