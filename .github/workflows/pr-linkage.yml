@@ -9,9 +9,11 @@ on:
   # 2026-12-02 (every such run ended as a startup failure), so this check runs
   # under pull_request. The checker still comes from the base branch: the
   # checkout below takes the base branch's tip, never the pull request's code.
-  # The workflow file itself now comes from the pull request's merge commit;
-  # CODEOWNERS requires a code-owner review for every change to it. Two limits
-  # of pull_request: a conflicted pull request (no merge ref) gets no run
+  # The workflow file itself now comes from the pull request's merge commit,
+  # so a pull request that edits this file changes its own check. CODEOWNERS
+  # names the owners of the file; a review of such a change is enforced only
+  # while the code-owner rule is on. Two more limits of pull_request: a
+  # conflicted pull request (no merge ref) gets no run
   # until the conflict is resolved, and the token is read-only on a fork's
   # pull request, which is all this check needs.
   pull_request:

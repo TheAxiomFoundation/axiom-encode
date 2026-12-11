@@ -8,8 +8,10 @@ name: Validation effect
 # 2026-12-02, so this check runs under pull_request. The checker still comes
 # from the base branch (the checkout below takes its tip), so a pull request
 # cannot edit the script that judges it. The workflow file comes from the pull
-# request's merge commit; CODEOWNERS requires a code-owner review for every
-# change to it. The job checks out no pull request code, holds a read-only
+# request's merge commit, so a pull request that edits this file changes its
+# own check. CODEOWNERS names the owners of the file; a review of such a
+# change is enforced only while the code-owner rule is on. The job checks out
+# no pull request code, holds a read-only
 # token, and reads the body only from the environment. A conflicted pull
 # request gets no run until the conflict is resolved.
 on:
