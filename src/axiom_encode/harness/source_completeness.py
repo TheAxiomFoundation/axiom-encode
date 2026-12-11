@@ -42174,13 +42174,11 @@ class _RowExceptionAllocation:
         """Extend the original match after independent evidence has been applied."""
         pending = set(remaining)
         missing = set(self.missing)
+        # Independently discharged branches still compete for witnesses, as
+        # they do when the equivalent flat cases are matched before discharge.
         still_missing = set(
             _unmatched_evidence_obligations(
-                {
-                    branch: resources
-                    for branch, resources in self.candidates.items()
-                    if branch not in missing or branch in pending
-                },
+                self.candidates,
                 previously_missing=self.missing,
             )
         )

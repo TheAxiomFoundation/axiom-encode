@@ -255,6 +255,63 @@ def test_us_row_pair_credits_the_same_source_condition_as_flat_cases():
     assert not pair_findings(_rows())
 
 
+def test_sole_row_pair_cannot_reuse_independently_discharged_branch_witness():
+    citation = "nz/statute/act/public/2025/0101/section/17"
+    reference = "nz:statutes/act/public/2025/0101/section/17#"
+    counterfactual = (
+        "The comparison rate is the rate that would be applicable if section 19(1) "
+        "of the Act did not prohibit an award."
+    )
+    payment = "The payment is payable if an award is not prohibited."
+    source = f"(1) {counterfactual}\n(2) {payment}"
+    payload = _payload()
+    payload["module"]["source_verification"]["corpus_citation_path"] = citation
+    payload["inputs"][0]["name"] = "award_prohibited"
+    payload["rules"][0].update(
+        source=citation,
+        versions=[{"formula": "not award_prohibited"}],
+        metadata={
+            "proof": {
+                "atoms": [
+                    {
+                        "path": "versions[0].formula",
+                        "kind": "exception",
+                        "source": {"corpus_citation_path": citation, "excerpt": clause},
+                    }
+                    for clause in (counterfactual, payment)
+                ]
+            }
+        },
+    )
+    flat = _pair()
+    for case, prohibited in zip(flat, (False, True), strict=True):
+        case["input"] = {reference + "input.award_prohibited": prohibited}
+        case["output"] = {reference + OUTPUT: case["output"][REFERENCE + OUTPUT]}
+        del case["tables"]
+    repeat = [
+        {
+            **case,
+            "tables": {"Payment": [dict(case["input"])]},
+            "output": {reference + OUTPUT: [case["output"][reference + OUTPUT]]},
+        }
+        for case in flat
+    ]
+    rows = [{**case, "input": {}} for case in repeat]
+
+    # The first condition takes the shared pair before the NZ counterfactual
+    # filter runs. Changing how the same facts are written cannot free that pair.
+    for shape, cases in (("flat", flat), ("repeat", repeat), ("row", rows)):
+        findings = [
+            issue
+            for issue in _issues(payload, source, cases, citation=citation)
+            if issue.check == sc.CHECK_TESTS_EXCEPTION_PAIR_MISSING.id
+        ]
+        assert len(findings) == 1, shape
+        (finding,) = findings
+        assert finding.found == "1 condition(s) unpaired", shape
+        assert finding.evidence == f"(2) {payment}", shape
+
+
 @pytest.mark.parametrize("matching_boundary", [True, False])
 def test_row_boundary_credit_matches_flat_replay(matching_boundary):
     source = "(1) The payment is payable if income is at least $10."
@@ -374,7 +431,7 @@ def test_row_allocation_can_reassign_a_witness_without_losing_covered_conditions
     )
 
 
-def test_independent_evidence_leaves_row_pair_for_remaining_condition():
+def test_independently_discharged_branches_compete_for_row_pairs():
     branches = tuple(
         sc.SourceStructureBranch((str(i),), "paragraph", str(i), text, i, i + 1)
         for i, text in enumerate(("covered", "competing", "independent", "transfer"))
@@ -385,13 +442,33 @@ def test_independent_evidence_leaves_row_pair_for_remaining_condition():
         {},
         set(),
         candidates={
-            covered: {(0, "original"), (0, "row")},
+            covered: {(0, "original")},
             independent: {(0, "row")},
-            competing: {(0, "original")},
+            competing: {(0, "original"), (0, "row")},
         },
         missing=(competing, independent),
     )
-    assert allocation.unmatched((competing, transfer)) == (transfer,)
+    assert sc._unmatched_evidence_obligations(allocation.candidates) == (competing,)
+    assert allocation.unmatched((competing, transfer)) == (competing, transfer)
+
+
+def test_row_exception_allocation_prefers_main_covered_branch():
+    covered, competing, other = (
+        sc.SourceStructureBranch((str(i),), "paragraph", str(i), text, i, i + 1)
+        for i, text in enumerate(("covered", "competing", "other"))
+    )
+    allocation = sc._RowExceptionAllocation(
+        {},
+        {},
+        set(),
+        candidates={
+            covered: {(0, "original"), (0, "row")},
+            competing: {(0, "original")},
+            other: {(0, "row")},
+        },
+        missing=(competing, other),
+    )
+    assert allocation.unmatched((competing, other)) == (other,)
 
 
 def test_row_pair_only_covers_its_affected_principal_output(monkeypatch):
@@ -427,3 +504,105 @@ def test_row_pair_only_covers_its_affected_principal_output(monkeypatch):
     assert allocation.unmatched(missing) == (
         replace(branch, required_principal_output="other"),
     )
+
+
+def _nonapplicability_payload(**rule_excerpts):
+    payload = _payload()
+    template = payload["rules"][0]
+    payload["rules"] = [
+        {
+            **template,
+            "name": name,
+            "source": CITATION,
+            "metadata": {
+                "proof": {
+                    "atoms": [
+                        {
+                            "path": "versions[0].formula",
+                            "kind": "exception",
+                            "source": {
+                                "corpus_citation_path": CITATION,
+                                "excerpt": text,
+                            },
+                        }
+                        for text in excerpts
+                    ]
+                }
+            },
+        }
+        for name, excerpts in rule_excerpts.items()
+    ]
+    return payload
+
+
+def _nonapplicability_case(rule_name, *, row=False):
+    case = _rows()[1] if row else _pair()[1]
+    case["output"][REFERENCE + rule_name] = case["output"].pop(REFERENCE + OUTPUT)
+    if not row:
+        del case["tables"]
+    return case
+
+
+def _nonapplicability_findings(payload, source, cases):
+    return [
+        issue
+        for issue in _issues(payload, source, cases)
+        if issue.check == sc.CHECK_TESTS_NONAPPLICABILITY_UNWITNESSED.id
+    ]
+
+
+def _missing_nonapplicability_excerpts(issue):
+    return issue.split("missing: ", 1)[1].split("`")[1::2]
+
+
+def test_nonapplicability_row_false_case_matches_flat_credit():
+    condition = "Subsection (f) shall not apply."
+    source = f"(1) {condition}"
+    payload = _nonapplicability_payload(r_one=(condition,))
+    row_case = _nonapplicability_case("r_one", row=True)
+    flat_case = _nonapplicability_case("r_one")
+
+    (without_row_facts,) = _nonapplicability_findings(
+        payload, source, [{**row_case, "tables": {}}]
+    )
+    assert without_row_facts.subject.span == "0:35"
+    assert not _nonapplicability_findings(payload, source, [flat_case])
+    assert not _nonapplicability_findings(payload, source, [row_case])
+
+
+def test_nonapplicability_row_pass_preserves_main_allocation():
+    first, second, third = (f"Subsection ({label}) shall not apply." for label in "fgh")
+    source = f"(1) {first}\n(2) {second}\n(3) {third}"
+    payload = _nonapplicability_payload(r_one=(first, second), r_two=(first, third))
+    flat_case = _nonapplicability_case("r_one")
+    row_case = _nonapplicability_case("r_two", row=True)
+
+    (before,) = _nonapplicability_findings(payload, source, [flat_case])
+    (after,) = _nonapplicability_findings(payload, source, [flat_case, row_case])
+
+    assert before.subject.span == "72:107"
+    third_excerpt, second_excerpt = _missing_nonapplicability_excerpts(before)
+    assert third_excerpt.endswith(third)
+    assert second_excerpt.endswith(second)
+    assert _missing_nonapplicability_excerpts(after) == [third_excerpt]
+    assert after.fingerprint == before.fingerprint
+
+
+def test_nonapplicability_row_credit_keeps_subject_of_surviving_finding():
+    first, second = (f"Subsection ({label}) shall not apply." for label in "fg")
+    source = f"(1) {first}\n(2) {second}"
+    payload = _nonapplicability_payload(r_one=(first,), r_two=(second,))
+    row_case = _nonapplicability_case("r_one", row=True)
+
+    (before,) = _nonapplicability_findings(
+        payload, source, [{**row_case, "tables": {}}]
+    )
+    (after,) = _nonapplicability_findings(payload, source, [row_case])
+
+    assert before.subject.span == "0:35"
+    first_excerpt, second_excerpt = _missing_nonapplicability_excerpts(before)
+    assert first_excerpt.endswith(first)
+    assert second_excerpt.endswith(second)
+    assert _missing_nonapplicability_excerpts(after) == [second_excerpt]
+    assert after.subject == before.subject
+    assert after.fingerprint == before.fingerprint

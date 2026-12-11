@@ -2,7 +2,7 @@
   "encoder_base_commit": "fa9c9e8576e550db9ae8d9e55a7fb7fcb3966142",
   "encoder_head_commit": null,
   "encoder_head_source_sha256": {
-    "src/axiom_encode/harness/source_completeness.py": "37baa593c403c1eb329ae461cb27f9a08fc4a1b365304d56b2ad2153d3a1e34b"
+    "src/axiom_encode/harness/source_completeness.py": "40eefd4e6f12c5ea1ef0d6e03ff6fbc872b3f713757dc8e92409bfe08824dd7e"
   },
   "unavailable_units": [
     "u217"
