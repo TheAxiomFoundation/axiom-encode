@@ -40262,7 +40262,16 @@ def _capture_validation_retry_candidate(
         if test_file.exists() or test_file.is_symlink()
         else None
     )
-    return ValidationRetryCandidate(rulespec=rulespec, tests=tests)
+    records = getattr(result, "pipeline_repairs", None)
+    return ValidationRetryCandidate(
+        rulespec=rulespec,
+        tests=tests,
+        pipeline_repairs=tuple(
+            dict(record)
+            for record in (records if isinstance(records, list) else ())
+            if isinstance(record, Mapping) and record.get("file") == output_file.name
+        ),
+    )
 
 
 def _resolve_final_rejected_candidate_destination(raw_destination: object) -> Path:
@@ -40483,6 +40492,9 @@ def _load_initial_validation_retry_candidate(
     return ValidationRetryCandidate(
         rulespec=rulespec_bytes.decode("utf-8", errors="strict"),
         tests=tests_bytes.decode("utf-8", errors="strict"),
+        # The earlier command's repair record is not stored with the
+        # candidate: unknown, not "none".
+        pipeline_repairs=None,
     )
 
 
@@ -41013,6 +41025,7 @@ def _encode_validation_retry_context(
             candidate.tests,
             tuple(sorted(initial_rule_names - current_rule_names)),
             tuple(sorted(initial_test_names - current_test_names)),
+            pipeline_repairs=candidate.pipeline_repairs,
         )
     return _encode_validation_retry_feedback(prior_attempts), candidate
 
@@ -76353,6 +76366,23 @@ def _initial_encode_outcome(result, *, apply_requested: bool) -> dict:
         # entry for a repair in an earlier attempt or an earlier command.
         outcome["auto_repaired_unquoted_source_scalars"] = list(quoted_source_scalars)
         outcome["generated_output_repaired_by_encoder"] = True
+    pipeline_repairs = getattr(result, "pipeline_repairs", None)
+    if isinstance(pipeline_repairs, list):
+        # Every deterministic step that changed the model's module or test
+        # bytes in this attempt (name, phase, file, before/after sha256,
+        # count). Recorded only; nothing reads it to decide an outcome. A
+        # kept module with unknown earlier repairs makes the count unknown.
+        outcome["pipeline_repair_count"] = (
+            None
+            if any(
+                isinstance(item, Mapping)
+                and item.get("repair") == "earlier_repairs_unknown"
+                for item in pipeline_repairs
+            )
+            else len(pipeline_repairs)
+        )
+        if pipeline_repairs:
+            outcome["pipeline_repairs"] = [dict(item) for item in pipeline_repairs]
     metrics = getattr(result, "metrics", None)
     non_computational = _encode_result_non_computational(result)
     if non_computational is not None:
