@@ -1,3 +1,17 @@
+## 0.2.2437
+
+- Carry a source attestation to a successor corpus file when unit, input and text digests are identical (#2529)
+- Record every pipeline repair in the run result (#2509)
+
+## 0.2.2436
+
+- Keep only typographic alignment of proof excerpts; refuse a re-anchored quote with a hint (#2510)
+- Deferral-only modules do not land: refuse on apply, promotion lanes and review records (#2521)
+- Retire local encode --apply as a landing path; refuse instead of overwriting expected values (#2520)
+- Keep the model's assertions and formulas in staging (#2511)
+- Stop adding pipeline-written test cases in the eval repair phase (#2508)
+- Keep failing tests from printing whole environments (#2013)
+
 ## 0.2.2435
 
 - Drop the pair demand for a "subject to" inside an "other than" list (#2145)

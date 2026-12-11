@@ -1,0 +1,1 @@
+Refuse a generated module that imports the module of its own ancestor unit, or a module that does not load on the pinned rules engine, with a typed compile issue that says to declare same-name inputs; print and keep the compile reason in the run output and the repair manifest; add a default-off context import guard arm (AXIOM_ENCODE_CONTEXT_IMPORT_GUARD=1).
