@@ -103,6 +103,19 @@ def test_excepted_item_parent_parity(source, nz_expected, us_expected, citation)
     assert actual == expected
 
 
+def test_nz_external_reservation_preserves_excepted_item_cue():
+    citation = "nz/statute/act/public/2025/0101/section/17"
+    # Main d50b0016 rejects probe B as a reference-only reservation because
+    # the nested excepted item supplies a second condition cue.
+    with sc._condition_cue_scope(citation):
+        assert (
+            sc._nz_external_reference_reservation(
+                _PROBE_B, corpus_citation_path=citation
+            )
+            is False
+        )
+
+
 # Constructed citations.
 CITATION = "us/regulation/99/9999/6"
 STATUTE_CITATION = "us/statute/12/9999"
