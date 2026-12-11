@@ -59,6 +59,14 @@ def main() -> int | None:
         )
 
         return run_corpus_attestation_carry(dispatch_argv[1:])
+    if dispatch_argv and dispatch_argv[0] == "queue":
+        from axiom_encode.encode_queue.cli import run_queue
+
+        return run_queue(dispatch_argv[1:])
+    if dispatch_argv and dispatch_argv[0] == "contributor":
+        from axiom_encode.encode_queue.kit import run_contributor
+
+        return run_contributor(dispatch_argv[1:])
     from axiom_encode.cli import main as cli_main
 
     return cli_main()

@@ -199,3 +199,7 @@ ignore = ["E501"]
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["E402"]
 "src/axiom_encode/supabase_sync.py" = ["F821"]
+# Byte copies of the live local runner and its test encoders (see
+# scripts/local_encode_runner/README.md); kept identical to the live files.
+"scripts/local_encode_runner/*.py" = ["F401", "F541"]
+"scripts/local_encode_runner/testing/*.py" = ["E402", "F401", "F541", "F841", "I001"]
