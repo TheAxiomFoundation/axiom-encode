@@ -15,7 +15,7 @@ import json
 import os
 import tempfile
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -930,6 +930,9 @@ def test_unchanged_receipt_cannot_retire_recreated_pair(
     if restoration == "model-group":
         group = json.loads(original_model)
         group["applied_files"].extend(replacement_entries)
+        # A restoration is signed now, after the retirement it displaces, as
+        # every writer stamps its signing time.
+        group["generated_at"] = datetime.now(timezone.utc).isoformat()
         fixtures._signed_manifest_payload(group)
         model_path.write_text(json.dumps(group) + "\n")
     elif restoration == "receipt-owner":
@@ -1640,6 +1643,18 @@ _SCAN_SCHEMA_NAMES = (
     "_MODEL_APPLY_PER_FILE_WAIVER_MANIFEST_FIELDS",
     "_MODEL_CODEX_APPLY_PER_FILE_WAIVER_MANIFEST_FIELDS",
     "_REVIEWED_CANDIDATE_PER_FILE_WAIVER_MANIFEST_FIELDS",
+    "_MODEL_APPLY_REVIEW_RECORD_MANIFEST_FIELDS",
+    "_MODEL_CODEX_APPLY_REVIEW_RECORD_MANIFEST_FIELDS",
+    "_MODEL_APPLY_PER_FILE_WAIVER_REVIEW_RECORD_MANIFEST_FIELDS",
+    "_MODEL_CODEX_APPLY_PER_FILE_WAIVER_REVIEW_RECORD_MANIFEST_FIELDS",
+)
+# Schemas admitted only while a switch is on (the pin cascade readers,
+# ``reviewed_replacement_pin_cascade``). They are classified, and checked
+# against admission, by ``test_switch_gated_manifest_schemas_*`` below, with
+# the switch off and on.
+_SWITCH_GATED_SCAN_SCHEMA_NAMES = (
+    "_PIN_REFRESH_MANIFEST_FIELDS",
+    "_PIN_REFRESH_PER_FILE_WAIVER_MANIFEST_FIELDS",
 )
 # Independent audited sets: adding a field requires an explicit classification.
 _EXPECTED_COMMON_SCANNED = frozenset(
@@ -1769,6 +1784,28 @@ for _set_name, _per_file_name in (
         (_EXPECTED_MANIFEST_CLASSES[_set_name][1] - {"validation_waiver_set_sha256"})
         | {"validation_waiver_bindings"},
     )
+# Generalist review record variants (#2146): the model shapes, in either waiver
+# shape, plus the record, which is scanned. It holds digests and enumerated
+# words only.
+for _per_file_name, _review_name in (
+    ("_MODEL_APPLY_MANIFEST_FIELDS", "_MODEL_APPLY_REVIEW_RECORD_MANIFEST_FIELDS"),
+    (
+        "_MODEL_CODEX_APPLY_MANIFEST_FIELDS",
+        "_MODEL_CODEX_APPLY_REVIEW_RECORD_MANIFEST_FIELDS",
+    ),
+    (
+        "_MODEL_APPLY_PER_FILE_WAIVER_MANIFEST_FIELDS",
+        "_MODEL_APPLY_PER_FILE_WAIVER_REVIEW_RECORD_MANIFEST_FIELDS",
+    ),
+    (
+        "_MODEL_CODEX_APPLY_PER_FILE_WAIVER_MANIFEST_FIELDS",
+        "_MODEL_CODEX_APPLY_PER_FILE_WAIVER_REVIEW_RECORD_MANIFEST_FIELDS",
+    ),
+):
+    _EXPECTED_MANIFEST_CLASSES[_review_name] = (
+        _EXPECTED_MANIFEST_CLASSES[_per_file_name][0],
+        _EXPECTED_MANIFEST_CLASSES[_per_file_name][1] | {"generalist_review"},
+    )
 _EXPECTED_DESCRIPTIVE_FIELDS = frozenset({"reason", "run_id", "runner", "model"})
 _SCAN_SCHEMAS = {name: getattr(cli, name) for name in _SCAN_SCHEMA_NAMES}
 # Explicit opt-in model variants: the entire preservation record is scanned,
@@ -1778,6 +1815,10 @@ for _model_name in (
     "_MODEL_CODEX_APPLY_MANIFEST_FIELDS",
     "_MODEL_APPLY_PER_FILE_WAIVER_MANIFEST_FIELDS",
     "_MODEL_CODEX_APPLY_PER_FILE_WAIVER_MANIFEST_FIELDS",
+    "_MODEL_APPLY_REVIEW_RECORD_MANIFEST_FIELDS",
+    "_MODEL_CODEX_APPLY_REVIEW_RECORD_MANIFEST_FIELDS",
+    "_MODEL_APPLY_PER_FILE_WAIVER_REVIEW_RECORD_MANIFEST_FIELDS",
+    "_MODEL_CODEX_APPLY_PER_FILE_WAIVER_REVIEW_RECORD_MANIFEST_FIELDS",
 ):
     _preserved_name = _model_name + "_WITH_COMPANION_PRESERVATION"
     _SCAN_SCHEMAS[_preserved_name] = _SCAN_SCHEMAS[_model_name] | {
@@ -1835,7 +1876,7 @@ def test_manifest_scan_classes_cover_each_schema_and_all_schema_constants():
         for name, value in vars(cli).items()
         if name.endswith("_MANIFEST_FIELDS") and isinstance(value, frozenset)
     }
-    recognized = set(_SCAN_SCHEMA_NAMES)
+    recognized = set(_SCAN_SCHEMA_NAMES) | set(_SWITCH_GATED_SCAN_SCHEMA_NAMES)
     assert discovered <= recognized
     classes = cli._UNRECEIPTED_RETIREMENT_MANIFEST_FIELD_CLASSES
     assert set(classes) == set(_SCAN_SCHEMAS.values())
@@ -1979,13 +2020,22 @@ def test_manifest_scan_recognition_matches_direct_schema_admission(schema_name):
                 in {
                     "_MODEL_CODEX_APPLY_MANIFEST_FIELDS",
                     "_MODEL_CODEX_APPLY_PER_FILE_WAIVER_MANIFEST_FIELDS",
+                    "_MODEL_CODEX_APPLY_REVIEW_RECORD_MANIFEST_FIELDS",
+                    "_MODEL_CODEX_APPLY_PER_FILE_WAIVER_REVIEW_RECORD_MANIFEST_FIELDS",
                 }
                 and backend != "codex"
             )
             or (
                 # A per-file Codex manifest must carry CLI provenance; only
                 # historical set-digest Codex receipts may omit it.
-                base_schema_name == "_MODEL_APPLY_PER_FILE_WAIVER_MANIFEST_FIELDS"
+                base_schema_name
+                in {
+                    "_MODEL_APPLY_PER_FILE_WAIVER_MANIFEST_FIELDS",
+                    # A review record is new, so a Codex manifest with one
+                    # carries CLI provenance on either waiver shape.
+                    "_MODEL_APPLY_REVIEW_RECORD_MANIFEST_FIELDS",
+                    "_MODEL_APPLY_PER_FILE_WAIVER_REVIEW_RECORD_MANIFEST_FIELDS",
+                }
                 and backend == "codex"
             )
         )
@@ -2310,3 +2360,98 @@ def test_manifest_scan_caller_chosen_nested_provenance_still_owns(field, depth):
             covered=True,
             context=(field, position, depth),
         )
+
+
+def test_group_signed_before_the_retirement_cannot_reclaim_its_files(tmp_path):
+    """A manifest whose signed time is earlier than a retirement may no longer
+    re-claim the retired files (rule 1, ``guard:owner/rollback``)."""
+
+    checkout = _repo(tmp_path)
+    model_path = checkout.repo / cli._applied_encoding_manifest_path(
+        Path("us/statutes/26/1.yaml")
+    )
+    original_model = model_path.read_bytes()
+    checkout.retire()
+    first_retirement = checkout.commit()
+    retirement = json.loads(checkout.manifest.read_text())
+    for path, raw in checkout.originals.items():
+        (checkout.repo / path).write_bytes(raw + b"# fresh replacement\n")
+    group = json.loads(original_model)
+    group["applied_files"].extend(
+        {"path": path, "sha256": _sha256((checkout.repo / path).read_bytes())}
+        for path in checkout.originals
+    )
+    retired_at = datetime.fromisoformat(retirement["generated_at"])
+    group["generated_at"] = (retired_at - timedelta(days=1)).isoformat()
+    fixtures._signed_manifest_payload(group)
+    model_path.write_text(json.dumps(group) + "\n")
+    issues = checkout.guard(base=first_retirement)
+    claimant = model_path.relative_to(checkout.repo).as_posix()
+    refusals = [
+        issue
+        for issue in issues
+        if getattr(issue, "check", None) == "guard:owner/rollback"
+        and issue.startswith(f"{claimant} does not supersede the verified base owner")
+    ]
+    assert refusals, issues
+
+
+_EXPECTED_SWITCH_GATED_CLASSES = {
+    "_PIN_REFRESH_MANIFEST_FIELDS": (
+        frozenset({"run_id"}),
+        _EXPECTED_COMMON_SCANNED
+        | {"applied_files", "reviewed_replacement_pin_refresh"},
+    ),
+    "_PIN_REFRESH_PER_FILE_WAIVER_MANIFEST_FIELDS": (
+        frozenset({"run_id"}),
+        (_EXPECTED_COMMON_SCANNED - {"validation_waiver_set_sha256"})
+        | {
+            "validation_waiver_bindings",
+            "applied_files",
+            "reviewed_replacement_pin_refresh",
+        },
+    ),
+}
+
+
+def _pin_cascade_readers(monkeypatch, on: bool) -> None:
+    from axiom_encode import reviewed_replacement_pin_cascade as pin_cascade
+    from axiom_encode import reviewed_replacement_receipt as replacement_receipt
+
+    monkeypatch.setattr(pin_cascade, "PIN_CASCADE_ENABLED", on)
+    monkeypatch.setattr(replacement_receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", on)
+
+
+@pytest.mark.parametrize("schema_name", _SWITCH_GATED_SCAN_SCHEMA_NAMES)
+def test_switch_gated_manifest_schemas_scan_as_admitted(monkeypatch, schema_name):
+    """Recognition follows admission with the readers on and with them off."""
+    schema = getattr(cli, schema_name)
+    payload = dict.fromkeys(schema, "")
+    payload["tool"] = cli.APPLIED_ENCODING_PIN_REFRESH_TOOL
+    expected_descriptive, expected_scanned = _EXPECTED_SWITCH_GATED_CLASSES[schema_name]
+    assert expected_descriptive | expected_scanned == schema
+    assert not expected_descriptive & expected_scanned
+    _pin_cascade_readers(monkeypatch, True)
+    shape = cli._applied_manifest_exact_schema_issues(payload, manifest_label="m")
+    assert not [issue for issue in shape if "does not match the exact" in issue]
+    assert cli._unreceipted_retirement_field_classes()[schema] == (
+        expected_descriptive,
+        expected_scanned,
+    )
+    # One field fewer is neither admitted nor recognized.
+    smaller = dict(payload)
+    del smaller["run_id"]
+    shape = cli._applied_manifest_exact_schema_issues(smaller, manifest_label="m")
+    assert [issue for issue in shape if "does not match the exact" in issue]
+    assert frozenset(smaller) not in cli._unreceipted_retirement_field_classes()
+    # Switched off: not admitted (an unknown tool), not recognized, so the
+    # scan reads every value of it, as on main.
+    _pin_cascade_readers(monkeypatch, False)
+    assert schema not in cli._unreceipted_retirement_field_classes()
+    assert cli._unreceipted_retirement_field_classes() is (
+        cli._UNRECEIPTED_RETIREMENT_MANIFEST_FIELD_CLASSES
+    )
+    strings, _count = cli._unreceipted_retirement_manifest_strings(
+        dict(payload, run_id="us/policies/council/second.yaml")
+    )
+    assert "us/policies/council/second.yaml" in strings

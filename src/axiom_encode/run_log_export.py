@@ -90,6 +90,34 @@ def _issue_finding(issue: Any, *, code: str, severity: Severity) -> Finding:
     return Finding(code=code, severity=severity, message=issue)
 
 
+def _advisory_findings(metrics: Any) -> list[Finding]:
+    """Advisory CI findings of the metrics, labeled and at ``info`` severity.
+
+    They do not decide the gate status. The message starts with
+    ``[advisory]`` so a reader of the findings list can tell them from the
+    blocking ones without the stage attributes.
+    """
+    findings: list[Finding] = []
+    for record in getattr(metrics, "advisory_issues", None) or []:
+        if not (
+            isinstance(record, dict)
+            and record.get("enforcement") == "advisory"
+            and isinstance(record.get("check"), str)
+            and isinstance(record.get("message"), str)
+        ):
+            continue
+        findings.append(
+            Finding(
+                code=record["check"],
+                severity=Severity.info,
+                message=f"[advisory] {record['message']}",
+                locator=record.get("locator"),
+                evidence=record.get("evidence"),
+            )
+        )
+    return findings
+
+
 def _severity_for(kind: str) -> Severity:
     return {
         "critical": Severity.critical,
@@ -155,15 +183,29 @@ def _gate_events_from_metrics(metrics: Any) -> list[dict[str, Any]]:
 
     ci_pass = getattr(metrics, "ci_pass", None)
     if ci_pass is not None:
+        advisory_findings = _advisory_findings(metrics)
         events.append(
             {
                 "stage": "gate.ci",
                 "status": StageStatus.passed if ci_pass else StageStatus.failed,
                 "reason_code": None if ci_pass else "ci_failure",
+                **(
+                    {
+                        "attrs": {
+                            "advisory_finding_count": len(advisory_findings),
+                            "advisory_checks": sorted(
+                                {finding.code for finding in advisory_findings}
+                            ),
+                        }
+                    }
+                    if advisory_findings
+                    else {}
+                ),
                 "findings": [
                     _issue_finding(m, code="ci_failure", severity=Severity.critical)
                     for m in (getattr(metrics, "ci_issues", None) or [])
-                ],
+                ]
+                + advisory_findings,
             }
         )
 
@@ -219,24 +261,42 @@ def _apply_event_from_outcome(outcome: dict[str, Any]) -> Optional[dict[str, Any
         return None
     final_success = outcome.get("final_success")
     status = outcome.get("status")
-    if final_success is True:
+    non_computational = outcome.get("outcome") == "non_computational"
+    deferred_only = outcome.get("outcome") == "deferred_only"
+    if non_computational or status == "standalone_deferred_only":
+        # Its own outcome: nothing applied, and not a failure.
+        stage_status = StageStatus.skipped
+    elif final_success is True:
         stage_status = StageStatus.passed
     elif final_success is False:
         stage_status = StageStatus.failed
     else:
         stage_status = StageStatus.skipped
+    attrs: dict[str, Any] = {
+        "status": status,
+        "applied_files": outcome.get("applied_files"),
+        "standalone_validation_success": outcome.get("standalone_validation_success"),
+    }
+    if non_computational:
+        attrs["outcome"] = "non_computational"
+        attrs["non_computational"] = outcome.get("non_computational")
+    if deferred_only:
+        # Validated and possibly applied, but never an encoded rule.
+        attrs["outcome"] = "deferred_only"
     return {
         "stage": "apply",
         "status": stage_status,
-        "reason_code": status if stage_status is not StageStatus.passed else None,
+        "reason_code": (
+            "non_computational"
+            if non_computational
+            else "deferred_only"
+            if status == "standalone_deferred_only"
+            else status
+            if stage_status is not StageStatus.passed
+            else None
+        ),
         "reason": outcome.get("apply_error"),
-        "attrs": {
-            "status": status,
-            "applied_files": outcome.get("applied_files"),
-            "standalone_validation_success": outcome.get(
-                "standalone_validation_success"
-            ),
-        },
+        "attrs": attrs,
     }
 
 

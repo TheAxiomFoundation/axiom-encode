@@ -587,7 +587,7 @@ def test_python_build_probe_matches_the_in_process_label() -> None:
         sysconfig.get_config_var("Py_DEBUG"),
     )
     probed = ci_parity._python_build_of(
-        Path(sys.executable), {"PATH": environment_variable("PATH")}
+        Path(sys.executable), {"PATH": os.environ.get("PATH", "")}
     )
     assert probed == in_process
 

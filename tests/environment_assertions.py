@@ -28,7 +28,7 @@ that copies the environment it is passed into a dict and launches with the copy
 (``run_rulespec_compile``, ``ci_parity._python_build_of``) hands those frames
 the copy, which prints its values, ``Names`` or not. A test therefore passes such
 code only the variables the launch needs, read by name
-(``{"PATH": environment_variable("PATH")}``), and
+(``{"PATH": os.environ.get("PATH", "")}``), and
 ``tests/test_environment_assertions.py`` does not catch a ``Names`` handed to
 it. ``os.environ``'s own methods raise from frames whose ``self`` is the whole
 environment: a read or ``del`` of a variable that is not set, and so

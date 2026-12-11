@@ -75,7 +75,6 @@ from axiom_encode.harness.evals import (
     _imported_named_scalar_occurrences,
     _is_single_amount_table_slice,
     _materialize_eval_artifact,
-    _normalize_nonannual_test_period_value,
     _normalize_test_case_value,
     _normalize_test_periods_to_effective_dates,
     _numeric_occurrence_source_text,
@@ -154,6 +153,30 @@ _TEST_POLICYENGINE_RUNTIME_IDENTITY_SHA256 = hashlib.sha256(
         separators=(",", ":"),
     ).encode()
 ).hexdigest()
+
+
+class _EveryBody:
+    def __contains__(self, item: object) -> bool:
+        return True
+
+
+@pytest.fixture
+def old_walk_for_unread_bodies(monkeypatch):
+    """Route section bodies the block walk cannot read to the bare old walk.
+
+    These tests pin the old walk's own disambiguation on synthetic section
+    fragments (for example a body that starts at "(d)"). Outside tests such a
+    body is refused unless its digest is on the confirmed list, and every
+    old-walk span must then pass ``check_old_walk_slice``; both gates are
+    lifted here so the old walk is tested by itself.
+    """
+
+    monkeypatch.setattr(
+        corpus_resolver, "_OLD_WALK_CONFIRMED_CFR_SECTION_SHA256", _EveryBody()
+    )
+    monkeypatch.setattr(
+        corpus_resolver, "check_old_walk_slice", lambda text, sliced: None
+    )
 
 
 def _test_policyengine_runtime(country: str = "us") -> PolicyEngineRuntime:
@@ -1523,6 +1546,9 @@ def test_repair_candidate_overlay_normalizes_destination_root_deferrals(tmp_path
 def test_run_model_eval_appends_repair_parameters_after_existing_public_parameters():
     signature = inspect.signature(run_model_eval)
     parameters = list(signature.parameters)
+    # Appended last, and off unless a non-apply encode asks for it.
+    assert parameters.pop() == "bind_source_verification"
+    assert signature.parameters["bind_source_verification"].default is False
     assert parameters.pop() == "producer_review_guidance"
     assert signature.parameters["producer_review_guidance"].default is None
 
@@ -4557,6 +4583,7 @@ def test_resolve_corpus_source_unit_parses_bare_cfr_citation(tmp_path):
     )
 
 
+@pytest.mark.usefixtures("old_walk_for_unread_bodies")
 def test_resolve_corpus_source_unit_ignores_cfr_through_references(tmp_path):
     citation = "us/regulation/42/435/601"
     corpus_release = _write_test_corpus_release(
@@ -5242,6 +5269,7 @@ class TestCorpusSourceResolution:
         assert source.citation_path == "us/statute/7/2015"
         assert source.body == "(C) Student exemption states 20 hours."
 
+    @pytest.mark.usefixtures("old_walk_for_unread_bodies")
     def test_resolves_nested_cfr_child_path_to_sliced_section_provision(self, tmp_path):
         corpus_release = _write_test_corpus_release(
             tmp_path,
@@ -9059,6 +9087,28 @@ def test_codex_prompt_timeouts_use_long_limits_for_large_source(tmp_path):
     assert _codex_prompt_timeouts(workspace) == (1800, 900)
 
 
+@pytest.mark.parametrize(
+    ("source_chars", "expected"),
+    [(3_999, (600, 300)), (4_000, (1800, 900)), (13_770, (1800, 900))],
+)
+def test_codex_prompt_timeouts_switch_to_long_limits_at_4000_chars(
+    tmp_path, source_chars, expected
+):
+    # 7 CFR 273.1 (13,770 characters) was stopped twice by the 300 s idle
+    # limit while the model wrote its answer: it now gets the long limits.
+    workspace = prepare_eval_workspace(
+        citation="us/statute/7/2014",
+        runner=parse_runner_spec("codex:gpt-5.4"),
+        output_root=tmp_path / "out",
+        source_text="x" * source_chars,
+        axiom_rules_path=_canonical_rulespec_content_root(tmp_path, "us"),
+        mode="cold",
+        extra_context_paths=[],
+    )
+
+    assert _codex_prompt_timeouts(workspace) == expected
+
+
 def test_codex_prompt_timeouts_use_long_env_for_large_source(tmp_path, monkeypatch):
     monkeypatch.setenv("AXIOM_ENCODE_CODEX_LONG_TIMEOUT_SECONDS", "240")
     monkeypatch.setenv("AXIOM_ENCODE_CODEX_LONG_IDLE_TIMEOUT_SECONDS", "60")
@@ -9124,6 +9174,150 @@ def test_run_codex_prompt_eval_records_idle_timeout_threshold(tmp_path):
     assert response.timeout_seconds == 300
     assert response.trace["timeout_reason"] == "idle"
     assert response.trace["timeout_seconds"] == 300
+
+
+def test_codex_timeout_error_names_limit_last_event_and_its_age(tmp_path):
+    runner = parse_runner_spec("codex:gpt-5.4")
+    workspace = prepare_eval_workspace(
+        citation="us/statute/7/2014",
+        runner=runner,
+        output_root=tmp_path / "out",
+        source_text="short source",
+        axiom_rules_path=_canonical_rulespec_content_root(tmp_path, "us"),
+        mode="cold",
+        extra_context_paths=[],
+    )
+    events = [
+        {"type": "thread.started", "thread_id": "t"},
+        {"type": "turn.started"},
+        {
+            "type": "item.completed",
+            "item": {"type": "command_execution", "command": "cat a", "id": "1"},
+        },
+    ]
+
+    class FakePopen:
+        @hides_environment
+        def __init__(self, cmd, stdout, stderr, text, cwd, stdin=None, env=None):
+            self.args = cmd
+            self.returncode = None
+            stdout.write("".join(json.dumps(event) + "\n" for event in events))
+            stdout.flush()
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+        def kill(self):
+            self.returncode = -9
+
+    timeout = subprocess.TimeoutExpired(cmd=["codex", "exec"], timeout=300)
+    timeout.timeout_reason = "idle"
+    timeout.last_activity_age_seconds = 300.4
+    with (
+        patch("axiom_encode.harness.evals.subprocess.Popen", FakePopen),
+        patch(
+            "axiom_encode.harness.evals._wait_for_codex_process",
+            side_effect=raising(timeout),
+        ),
+    ):
+        response = _run_codex_prompt_eval(runner, workspace, "prompt")
+
+    assert response.error == (
+        "Codex eval timed out: idle limit 300 s; last event `item.completed` "
+        "(command_execution); last output activity 300 s before the stop; "
+        "3 events, 1 completed commands, no final answer"
+    )
+    assert response.timed_out is True
+    assert "timed out" in response.error.lower()
+
+
+def test_codex_timeout_error_without_events():
+    assert evals_module._codex_timeout_error(
+        timeout_reason="wall",
+        timeout_seconds=600.0,
+        last_activity_age_seconds=None,
+        events=[],
+    ) == (
+        "Codex eval timed out: wall limit 600 s; no event; 0 events, "
+        "0 completed commands, no final answer"
+    )
+
+
+def test_wait_for_codex_process_reports_activity_age_at_wall_timeout(tmp_path):
+    class NeverEnds:
+        args = ["codex"]
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            pass
+
+        def wait(self, timeout=None):
+            return 0
+
+        def kill(self):
+            pass
+
+    with pytest.raises(subprocess.TimeoutExpired) as caught:
+        evals_module._wait_for_codex_process(
+            NeverEnds(),
+            last_message_file=tmp_path / "last.txt",
+            timeout=0.3,
+            heartbeat_paths=[tmp_path / "stdout"],
+            max_idle_seconds=30,
+            poll_interval=0.01,
+        )
+    assert caught.value.timeout_reason == "wall"
+    assert caught.value.last_activity_age_seconds >= 0.2
+
+
+def test_codex_timeout_error_counts_only_completed_commands():
+    started = {"type": "item.started", "item": {"type": "command_execution"}}
+    completed = {"type": "item.completed", "item": {"type": "command_execution"}}
+    message = {"type": "item.completed", "item": {"type": "agent_message"}}
+    assert evals_module._codex_timeout_error(
+        timeout_reason="idle",
+        timeout_seconds=300.0,
+        last_activity_age_seconds=301.0,
+        events=[started, completed, started, message],
+    ) == (
+        "Codex eval timed out: idle limit 300 s; last event `item.completed` "
+        "(agent_message); last output activity 301 s before the stop; "
+        "4 events, 1 completed commands, no final answer"
+    )
+
+
+def test_wait_for_codex_process_reports_age_of_last_activity(tmp_path):
+    class NeverEnds:
+        args = ["codex"]
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            pass
+
+        def wait(self, timeout=None):
+            return 0
+
+        def kill(self):
+            pass
+
+    with pytest.raises(subprocess.TimeoutExpired) as caught:
+        evals_module._wait_for_codex_process(
+            NeverEnds(),
+            last_message_file=tmp_path / "last.txt",
+            timeout=30,
+            heartbeat_paths=[tmp_path / "stdout"],
+            max_idle_seconds=0.2,
+            poll_interval=0.01,
+        )
+    assert caught.value.timeout_reason == "idle"
+    assert caught.value.last_activity_age_seconds >= 0.2
 
 
 def test_codex_idle_timeout_precedes_longer_case_budget(tmp_path, monkeypatch):
@@ -9235,6 +9429,8 @@ def test_wait_for_codex_process_rejects_completion_after_wall_timeout(
 
     assert exc_info.value.timeout == 5
     assert exc_info.value.timeout_reason == "wall"
+    # Activity was last seen at the start (t=100); the wall stop is at t=106.
+    assert exc_info.value.last_activity_age_seconds == 6
 
 
 def test_run_source_eval_does_not_retry_when_first_response_writes_rulespec(tmp_path):
@@ -11194,84 +11390,11 @@ rules:
             for case in repaired_tests
         )
 
-    def test_generated_eval_repairs_scalar_relation_rows(self, tmp_path):
-        repo = _canonical_rulespec_content_root(tmp_path, "us-co")
-        rulespec_file = repo / "regulations" / "example.yaml"
-        rulespec_file.parent.mkdir(parents=True)
-        rulespec_file.write_text(
-            """format: rulespec/v1
-imports:
-  - us:statutes/7/2012/j#relation.member_of_household
-rules:
-  - name: household_has_elderly_or_disabled_member
-    kind: derived
-    entity: Household
-    dtype: Judgment
-    period: Month
-    versions:
-      - effective_from: '2025-10-01'
-        formula: count_where(member_of_household, member_of_household.snap_member_is_elderly_or_disabled) > 0
-"""
-        )
-        rulespec_file.with_name("example.test.yaml").write_text(
-            """- name: elderly_case
-  period: 2026-01
-  input:
-    us:statutes/7/2012/j#relation.member_of_household:
-      - true
-  output:
-    us-co:regulations/example#household_has_elderly_or_disabled_member: holds
-"""
-        )
-        relation_issue = (
-            "Test case `elderly_case` input invalid: relation "
-            "`us:statutes/7/2012/j#relation.member_of_household` item #1 "
-            "must be a mapping"
-        )
-        with (
-            patch.object(
-                ValidatorPipeline,
-                "_run_compile_check",
-                return_value=ValidationResult("compile", passed=True),
-            ),
-            patch.object(
-                ValidatorPipeline,
-                "_run_ci",
-                side_effect=[
-                    ValidationResult("ci", passed=False, issues=[relation_issue]),
-                    ValidationResult("ci", passed=True, issues=[]),
-                ],
-            ) as mock_ci,
-        ):
-            metrics = _evaluate_generated_artifact_with_repairs(
-                local_corpus_release=_write_test_corpus_provision(
-                    tmp_path / "bound-release"
-                ),
-                rulespec_file=rulespec_file,
-                policy_repo_root=repo,
-                axiom_rules_path=Path("/tmp/axiom-rules-engine"),
-                source_text="An elderly or disabled member qualifies the household.",
-                skip_reviewers=True,
-            )
-
-        repaired_tests = yaml.safe_load(
-            rulespec_file.with_name("example.test.yaml").read_text()
-        )
-        rows = repaired_tests[0]["input"][
-            "us:statutes/7/2012/j#relation.member_of_household"
-        ]
-        assert mock_ci.call_count == 2
-        assert metrics.ci_pass
-        assert rows == [
-            {"us:statutes/7/2012/j#input.snap_member_is_elderly_or_disabled": True}
-        ]
-
-    def test_generated_eval_repairs_local_scalar_relation_from_formula(self, tmp_path):
-        repo = _canonical_rulespec_content_root(tmp_path, "us-co")
-        rulespec_file = repo / "regulations" / "example.yaml"
-        rulespec_file.parent.mkdir(parents=True)
-        rulespec_file.write_text(
-            """format: rulespec/v1
+    @pytest.mark.parametrize(
+        ("rules", "relation_ref"),
+        [
+            (
+                """format: rulespec/v1
 rules:
   - name: household_members
     kind: data_relation
@@ -11285,23 +11408,36 @@ rules:
     versions:
       - effective_from: '2025-10-01'
         formula: count_where(household_members, member_is_eligible) > 0
-"""
-        )
+""",
+                "us-co:regulations/example#relation.household_members",
+            ),
+        ],
+    )
+    def test_generated_eval_keeps_a_bare_relation_row_refused(
+        self, tmp_path, rules, relation_ref
+    ):
+        # The eval no longer attaches a bare row to an inferred input name
+        # (formerly `snap_member_is_elderly_or_disabled` / `member_is_eligible`,
+        # names the model did not write); the row stays and the refusal stands.
+        repo = _canonical_rulespec_content_root(tmp_path, "us-co")
+        rulespec_file = repo / "regulations" / "example.yaml"
+        rulespec_file.parent.mkdir(parents=True)
+        rulespec_file.write_text(rules)
         test_file = rulespec_file.with_name("example.test.yaml")
         test_file.write_text(
-            """- name: eligible_case
+            f"""- name: bare_row_case
   period: 2026-01
   input:
-    us-co:regulations/example#relation.household_members:
+    {relation_ref}:
       - true
   output:
     us-co:regulations/example#household_has_eligible_member: holds
 """
         )
+        original = test_file.read_text()
         relation_issue = (
-            "Test case `eligible_case` input invalid: relation "
-            "`us-co:regulations/example#relation.household_members` item #1 "
-            "must be a mapping"
+            "Test case `bare_row_case` input invalid: relation "
+            f"`{relation_ref}` item #1 must be a mapping"
         )
         with (
             patch.object(
@@ -11312,11 +11448,10 @@ rules:
             patch.object(
                 ValidatorPipeline,
                 "_run_ci",
-                side_effect=[
-                    ValidationResult("ci", passed=False, issues=[relation_issue]),
-                    ValidationResult("ci", passed=True, issues=[]),
-                ],
-            ) as mock_ci,
+                return_value=ValidationResult(
+                    "ci", passed=False, issues=[relation_issue]
+                ),
+            ),
         ):
             metrics = _evaluate_generated_artifact_with_repairs(
                 local_corpus_release=_write_test_corpus_provision(
@@ -11329,12 +11464,8 @@ rules:
                 skip_reviewers=True,
             )
 
-        [case] = yaml.safe_load(test_file.read_text())
-        assert mock_ci.call_count == 2
-        assert metrics.ci_pass
-        assert case["input"][
-            "us-co:regulations/example#relation.household_members"
-        ] == [{"us-co:regulations/example#input.member_is_eligible": True}]
+        assert not metrics.ci_pass
+        assert test_file.read_text() == original
 
     def test_generated_eval_repairs_zero_branch_companions(self, tmp_path):
         repo = _canonical_rulespec_content_root(tmp_path, "us-co")
@@ -15269,7 +15400,9 @@ class TestGeneratedBundleCleaning:
         assert output_file.read_text().startswith("format: rulespec/v1\n")
         test_text = output_file.with_suffix(".test.yaml").read_text()
         assert "child_benefit_enhanced_rate: 26.05" in test_text
-        assert "period: '2025-04-07'" in test_text
+        # A missing test period is not filled in: staging keeps the model's
+        # period, and the validator refuses a case without one.
+        assert "period" not in yaml.safe_load(test_text)[0]
 
     def test_materialize_eval_artifact_salvages_rulespec_workspace_files_when_response_is_summary(
         self, tmp_path
@@ -15438,7 +15571,9 @@ rules:
         }
         assert "end" not in cases[0]
 
-    def test_normalize_test_periods_rewrites_iso_week_shorthand(self):
+    def test_normalize_test_periods_keeps_iso_week_shorthand(self):
+        # Staging no longer rewrites test periods: the model's ISO week stays,
+        # and the validator refuses it (a benefit week needs an explicit mapping).
         rulespec_text = """format: rulespec/v1
 module:
   summary: Weekly child benefit rate.
@@ -15464,11 +15599,11 @@ rules:
 
         cases = yaml.safe_load(test_text)
 
-        assert cases[0]["period"] == {
-            "period_kind": "benefit_week",
-            "start": "2024-12-30",
-            "end": "2025-01-05",
-        }
+        assert cases[0]["period"] == "2025-W01"
+        with pytest.raises(ValueError, match="unsupported period shorthand"):
+            object.__new__(ValidatorPipeline)._coerce_rulespec_period(
+                cases[0]["period"]
+            )
 
     def test_materialize_eval_artifact_normalizes_mapping_style_tests_to_list(
         self, tmp_path
@@ -16172,7 +16307,7 @@ class TestEvalPrompt:
     ):
         from axiom_encode.prompts.encoder import _FORMULA_PROTOCOL
 
-        start = "- A single source-stated amount or a bare input that a rule returns"
+        start = "- A `max(0, ...)` floor, any other `min`/`max` bound, and a"
         begin = _FORMULA_PROTOCOL.index(start)
         end = _FORMULA_PROTOCOL.index("\n- ", begin)
         rule = " ".join(_FORMULA_PROTOCOL[begin:end].split())
@@ -16198,19 +16333,75 @@ class TestEvalPrompt:
             ).split()
         )
 
-        # The eval prompt carries the same rule as the encoder prompt, after
-        # the floors that the validators require.
-        assert "unless the source states a floor for it" in rule
-        assert "If the rule returns that amount, return it without a floor" in rule
-        assert rule.endswith(
-            "an excess, or a cap: those keep the forms required above and below."
-        )
-        assert "`if amount_qualifies: stated_amount else: 0`" in rule
+        # The eval prompt carries the same single floor rule as the encoder
+        # prompt, and no bullet asks for a floor from a rule's name.
+        assert "write one only when a sentence of the source states it" in rule
+        assert "A rule's name never calls for a floor" in rule
+        assert "an income base inside `min(...)`" in rule
         assert rule in prompt
-        assert prompt.index("Wrap the final selected branch at zero") < prompt.index(
-            rule
+        assert prompt.count("A rule's name never calls for a floor") == 1
+        for removed in (
+            "must never emit negative money",
+            "Wrap the final selected branch at zero",
+            "every branch must be floored",
+            "This takes precedence over the floor bullets",
+            "min(max(0, amount), cap)",
+        ):
+            assert removed not in prompt, removed
+
+    def test_build_eval_prompt_carries_block_scalar_and_below_zero_clamp_rules(
+        self, tmp_path
+    ):
+        from axiom_encode.prompts.encoder import _FORMULA_PROTOCOL, _TESTS_PROTOCOL
+
+        def bullet(block: str, start: str) -> str:
+            begin = block.index(start)
+            end = block.find("\n- ", begin)
+            return " ".join(block[begin : end if end != -1 else None].split())
+
+        workspace = prepare_eval_workspace(
+            citation="us/guidance/example/fee",
+            runner=parse_runner_spec("codex:gpt-5.4"),
+            output_root=tmp_path / "out",
+            source_text="Mandatory association fees are an allowable expense.",
+            axiom_rules_path=_canonical_rulespec_content_root(tmp_path, "us"),
+            mode="cold",
+            extra_context_paths=[],
         )
-        assert "must never emit negative money" in prompt
+
+        def prompt(include_tests: bool) -> str:
+            return " ".join(
+                _build_eval_prompt(
+                    "us/guidance/example/fee",
+                    "cold",
+                    workspace,
+                    [],
+                    target_file_name="fee.yaml",
+                    include_tests=include_tests,
+                ).split()
+            )
+
+        # The eval prompt carries the same two rules as the encoder prompt.
+        formula_rule = bullet(_FORMULA_PROTOCOL, "- A formula that holds `: `")
+        tests_rule = bullet(_TESTS_PROTOCOL, "- For every `max(0, <local input>)`")
+        assert "must be a `formula: |-` block scalar" in formula_rule
+        assert "read as a nested YAML mapping" in formula_rule
+        assert formula_rule.endswith("and the file does not parse.")
+        assert "sets that input below zero" in tests_rule
+        assert "zero does not exercise the floor" in tests_rule
+        assert "Keep these cases when a retry rewrites the tests." in tests_rule
+        assert "If guards in the formula prevent every below-zero input" in tests_rule
+        assert tests_rule.endswith(
+            "restate the formula or remove the redundant clamp instead of adding a "
+            "case."
+        )
+        with_tests = prompt(True)
+        assert formula_rule in with_tests
+        assert tests_rule in with_tests
+        assert with_tests.index("and `formula: |-`.") < with_tests.index(formula_rule)
+        without_tests = prompt(False)
+        assert formula_rule in without_tests
+        assert tests_rule not in without_tests
 
     def test_build_eval_prompt_requires_rulespec_conditional_expression_syntax(
         self, tmp_path
@@ -16266,7 +16457,11 @@ class TestEvalPrompt:
             in prompt
         )
         assert "never as arithmetic like `25 / 100`" in prompt
-        assert "source.corpus_citation_path` is sufficient" in prompt
+        assert "source.corpus_citation_path` is sufficient" not in prompt
+        assert "the sentence of that unit that states the" in prompt
+        assert "A citation path alone, or an `import` atom alone" in prompt
+        assert "write no floor or clamp" in prompt
+        assert "do not write the conditional" in prompt
         assert (
             "Do not respond with summaries, markdown prose, or file-write confirmations"
             in prompt
@@ -17401,9 +17596,10 @@ rules:
         assert "round the" in prompt
         assert "increase before adding it to the base amount" in prompt
         assert "17300, not 17325" in prompt
-        assert "Outputs named `taxable_income`" in prompt
-        assert "if condition: max(0, branch_a) else: max(0, branch_b)" in prompt
-        assert "rate * min(max(0, earned_income), cap)" in prompt
+        assert "Outputs named `taxable_income`" not in prompt
+        assert "if condition: max(0, branch_a) else: max(0, branch_b)" not in prompt
+        assert "rate * min(max(0, earned_income), cap)" not in prompt
+        assert "A rule's name never calls for a floor" in prompt
         assert "says a value is determined `in accordance with section X`" in prompt
         assert "do not invent `import` statements or `imports:` blocks" in prompt
         assert "Importing a child rate or threshold is not enough" in prompt
@@ -17935,7 +18131,7 @@ rules:
 
         assert "Target-specific schema limit" not in prompt
         assert "Taxpayer elections such as electing to itemize deductions" in prompt
-        assert "Outputs named `taxable_income`" in prompt
+        assert "Outputs named `taxable_income`" not in prompt
 
     def test_build_eval_prompt_scopes_partial_extent_to_target_paragraph(
         self, tmp_path
@@ -21527,7 +21723,7 @@ cases:
                     "wall_seconds": 2345,
                     "idle_seconds": 678,
                 },
-                "long_source_char_threshold": 40_000,
+                "long_source_char_threshold": 4_000,
             },
             "openai": {
                 "request_connect_seconds": 30,
@@ -25913,66 +26109,6 @@ rules: []
                 "£20 is disregarded if the claimant is in receipt of Scottish adult disability living allowance."
             )
             is False
-        )
-
-    def test_normalize_nonannual_test_period_value_converts_iso_week_to_effective_date(
-        self,
-    ):
-        assert (
-            _normalize_nonannual_test_period_value("2025-W13", date(2025, 3, 21))
-            == "2025-03-21"
-        )
-
-    def test_normalize_nonannual_test_period_value_bumps_explicit_day_before_effective_date(
-        self,
-    ):
-        assert (
-            _normalize_nonannual_test_period_value("2026-04-01", date(2026, 4, 2))
-            == "2026-04-02"
-        )
-
-    def test_normalize_nonannual_test_period_value_bumps_yaml_date_before_effective_date(
-        self,
-    ):
-        assert (
-            _normalize_nonannual_test_period_value(date(2026, 4, 1), date(2026, 4, 2))
-            == "2026-04-02"
-        )
-
-    def test_normalize_nonannual_test_period_value_uses_month_period_for_monthly_rules(
-        self,
-    ):
-        assert (
-            _normalize_nonannual_test_period_value(
-                "2025-10-01",
-                date(2025, 10, 1),
-                granularity="Month",
-            )
-            == "2025-10"
-        )
-
-    def test_normalize_nonannual_test_period_value_preserves_prior_month_for_monthly_rules(
-        self,
-    ):
-        assert (
-            _normalize_nonannual_test_period_value(
-                "2025-09",
-                date(2025, 10, 1),
-                granularity="Month",
-            )
-            == "2025-09"
-        )
-
-    def test_normalize_nonannual_test_period_value_preserves_prior_day_month_for_monthly_rules(
-        self,
-    ):
-        assert (
-            _normalize_nonannual_test_period_value(
-                "2025-09-30",
-                date(2025, 10, 1),
-                granularity="Month",
-            )
-            == "2025-09"
         )
 
     def test_allows_relative_workspace_reads(self, tmp_path):

@@ -1,0 +1,1450 @@
+"""The reviewed replacement writer: promote-reviewed-candidate --replace.
+
+Slice 4 of the reviewed replacement lane. Switched off; with the switches on
+(tests only) it signs one receipt manifest and installs it in one journaled
+transaction that supersedes every owner manifest of the path.
+"""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+
+import axiom_encode.cli as cli
+from axiom_encode import reviewed_replacement_admission as admission
+from axiom_encode import reviewed_replacement_receipt as receipt
+from axiom_encode import reviewed_replacement_universe as universe
+from tests.environment_assertions import Names, environment_variable, hides_environment
+from tests.test_cli import AXIOM_ENCODE_TEST_VERSION, TEST_APPLY_SIGNING_BROKER
+
+# Test Git calls use the real binary by absolute path: the trusted wrapper
+# that some tests put on PATH admits only the writer's own commands.
+GIT = shutil.which("git")
+REAL_VERIFY = admission.verify_replacement_candidate
+ROOT = "/repos/TheAxiomFoundation/rulespec-us"
+PR_PATH = ROOT + "/pulls/42"
+CITATION = "us/statute/7/2015/f"
+PRIMARY = "us/statutes/7/2015/f.yaml"
+COMPANION = "us/statutes/7/2015/f.test.yaml"
+IMPORTER = "us/statutes/7/2015/g.yaml"
+CANONICAL, JURISDICTION, HISTORICAL = receipt.owner_layout_paths(PRIMARY)
+GIT_ENV = {
+    "GIT_AUTHOR_DATE": "2026-01-01T00:00:00+00:00",
+    "GIT_COMMITTER_DATE": "2026-01-01T00:00:00+00:00",
+}
+PAIR = [{"path": PRIMARY}, {"path": COMPANION}]
+# The same pair, as a jurisdiction-layout manifest lists it (relative).
+PAIR_IN_JURISDICTION = [
+    {"path": PRIMARY.split("/", 1)[1]},
+    {"path": COMPANION.split("/", 1)[1]},
+]
+V5 = {
+    "schema_version": "axiom-encode/applied-rulespec/v5",
+    "tool": receipt.TOOL,
+    "applied_files": PAIR,
+}
+V1_MANUAL = {
+    "schema_version": "axiom-encode/applied-rulespec/v1",
+    "backend": "manual",
+    "applied_files": PAIR_IN_JURISDICTION,
+}
+V1_GENERATED = {
+    "schema_version": "axiom-encode/applied-rulespec/v1",
+    "backend": "openai",
+    "applied_files": PAIR,
+}
+REPAIR = {
+    "schema_version": "axiom-encode/applied-rulespec/v1",
+    "runner": "deterministic-repair",
+    "applied_files": PAIR,
+}
+# A manifest of another module that only stands at an owner position.
+OTHER_MODULE = {
+    "schema_version": "axiom-encode/applied-rulespec/v1",
+    "backend": "manual",
+    "applied_files": [{"path": "us-tn/statutes/7/2015/f.yaml"}],
+}
+SITUATIONS = {
+    "verified-v5": {CANONICAL: V5},
+    "v1-manual": {JURISDICTION: V1_MANUAL},
+    "v1-generated": {CANONICAL: V1_GENERATED},
+    "deterministic-repair": {HISTORICAL: REPAIR},
+    "two-owners": {CANONICAL: V1_GENERATED, JURISDICTION: V1_MANUAL},
+    "ignored-at-position": {JURISDICTION: V1_MANUAL, HISTORICAL: OTHER_MODULE},
+    "no-owner": {},
+}
+
+
+def sha(raw: bytes | None) -> str | None:
+    return None if raw is None else hashlib.sha256(raw).hexdigest()
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        [GIT, "-C", str(repo), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=Names({"PATH": os.environ.get("PATH", os.defpath), **GIT_ENV}),
+    ).stdout.strip()
+
+
+# One rule: a module that encodes nothing is a non_computational unit, which
+# promotion refuses before any validation.
+STAND_IN_RULES = (
+    "rules:\n"
+    "  - name: probe_flag\n"
+    "    kind: parameter\n"
+    "    dtype: Judgment\n"
+    "    versions:\n"
+    "      - effective_from: '2020-01-01'\n"
+    "        formula: 'true'\n"
+)
+
+
+def module(comment: str, *, rules: str = STAND_IN_RULES) -> bytes:
+    return (
+        "format: rulespec/v1\n"
+        "module:\n"
+        "  source_verification:\n"
+        f"    corpus_citation_path: {CITATION}\n"
+        f"    source_sha256: {'a' * 64}\n" + rules + f"# {comment}\n"
+    ).encode()
+
+
+class Writer:
+    """A candidate checkout and one replacement promotion run, stubbed outside."""
+
+    def __init__(self, tmp_path: Path, situation: str, *, importer: bool = False):
+        self.tmp_path = tmp_path
+        self.repo = tmp_path / "rulespec-us"
+        self.repo.mkdir()
+        git(self.repo, "init", "-b", "main")
+        git(self.repo, "config", "user.email", "test@example.com")
+        git(self.repo, "config", "user.name", "Test User")
+        self.owners = {
+            path: (json.dumps(payload, sort_keys=True) + "\n").encode()
+            for path, payload in SITUATIONS[situation].items()
+        }
+        self.write(PRIMARY, module("old"))
+        self.write(COMPANION, b"[]  # old\n")
+        if importer:
+            self.write(
+                IMPORTER,
+                b"format: rulespec/v1\nimports:\n  - us:statutes/7/2015/f\nrules: []\n",
+            )
+        for path, raw in self.owners.items():
+            self.write(path, raw)
+        self.base = self.commit("base")
+        self.write(PRIMARY, module("new"))
+        self.write(COMPANION, b"[]  # new\n")
+        self.head = self.commit("candidate")
+        self.record = self.admission_record()
+        self.admitted = self.record
+        self.live_record = self.record
+        self.verifications = 0
+        self.real_verifications = 0
+        self.wrapper = False
+        self.signed = 0
+        self.validated: list[object] = []
+        self.fail_post_install = False
+        self.args = SimpleNamespace(
+            repo=self.repo,
+            axiom_rules_path=tmp_path / "axiom-rules-engine",
+            corpus_path=tmp_path / "axiom-corpus",
+            rulespec_dependency_root=[],
+            rulespec_path=PRIMARY,
+            citation=CITATION,
+            reviewed_rulespec_ref=self.head,
+            run_id="12345",
+            replace=True,
+        )
+        for directory in (self.args.axiom_rules_path, self.args.corpus_path):
+            directory.mkdir(exist_ok=True)
+        self.behavior_change_record = None
+        self.generator = {"identity": "codex:gpt-5", "evidence_sha256": "3" * 64}
+        # The real tools of whole-tree validation (the ``tools`` fixture);
+        # a test that reaches that stage without them fails.
+        self.tools: universe.Tools | None = None
+        self.tool_requests: list[dict] = []
+
+    @hides_environment
+    def _tools(self, **kwargs):
+        self.tool_requests.append(kwargs)
+        if self.tools is None:
+            raise ValueError("this test supplies no whole-tree validation tools")
+        return self.tools
+
+    def read_set(self, commit: str) -> dict:
+        listing = subprocess.run(
+            [
+                GIT,
+                "-C",
+                str(self.repo),
+                "ls-tree",
+                "-r",
+                "-l",
+                "-z",
+                "--full-tree",
+                commit,
+            ],
+            check=True,
+            capture_output=True,
+        ).stdout
+        ignored = {
+            item["path"] for item in self.record["predecessor"]["ignored_at_position"]
+        }
+        install = frozenset({CANONICAL, *(p for p in self.owners if p not in ignored)})
+        return receipt.read_set(listing, install)
+
+    def write(self, path: str, raw: bytes) -> None:
+        target = self.repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(raw)
+
+    def commit(self, message: str) -> str:
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", message)
+        return git(self.repo, "rev-parse", "HEAD")
+
+    def blob(self, commit: str, path: str) -> bytes | None:
+        try:
+            return subprocess.run(
+                [GIT, "-C", str(self.repo), "show", f"{commit}:{path}"],
+                check=True,
+                capture_output=True,
+            ).stdout
+        except subprocess.CalledProcessError:
+            return None
+
+    def github(self) -> dict:
+        """GitHub's JSON for PR 42 (base -> head), served from the local Git."""
+
+        def tree(commit: str) -> dict:
+            listing = subprocess.run(
+                [GIT, "-C", str(self.repo), "ls-tree", "-r", "-t", "-z", commit],
+                check=True,
+                capture_output=True,
+            ).stdout
+            entries = []
+            for record in filter(None, listing.split(b"\0")):
+                meta, _tab, path = record.partition(b"\t")
+                mode, kind, oid = meta.decode().split()
+                entries.append(
+                    {"path": path.decode(), "mode": mode, "type": kind, "sha": oid}
+                )
+            return {"truncated": False, "tree": entries}
+
+        names = subprocess.run(
+            [
+                GIT,
+                "-C",
+                str(self.repo),
+                "diff",
+                "--name-status",
+                "-z",
+                self.base,
+                self.head,
+            ],
+            check=True,
+            capture_output=True,
+        ).stdout.split(b"\0")
+        status = {"M": "modified", "A": "added", "D": "removed"}
+        changed = [
+            {"filename": names[i + 1].decode(), "status": status[names[i].decode()]}
+            for i in range(0, len(names) - 1, 2)
+        ]
+        identity = {
+            "number": 42,
+            "state": "open",
+            "merged": False,
+            "changed_files": len(changed),
+            "head": {
+                "sha": self.head,
+                "ref": "codex/candidate",
+                "repo": {"full_name": "TheAxiomFoundation/rulespec-us"},
+            },
+            "base": {
+                "sha": self.base,
+                "ref": "main",
+                "repo": {"full_name": "TheAxiomFoundation/rulespec-us"},
+            },
+            "user": {"id": 110687043},
+        }
+        api = {
+            PR_PATH: identity,
+            ROOT + "/git/ref/heads/main": {"object": {"sha": self.base}},
+            ROOT + f"/compare/{self.base}...{self.head}": {
+                "status": "ahead",
+                "merge_base_commit": {"sha": self.base},
+                "files": changed,
+            },
+            ROOT + "/git/ref/heads/codex%2Fcandidate": {"object": {"sha": self.head}},
+            PR_PATH + "/files?per_page=100&page=1": changed,
+        }
+        for commit in (self.base, self.head):
+            listed = tree(commit)
+            api[ROOT + f"/git/trees/{commit}?recursive=1"] = listed
+            for item in listed["tree"]:
+                if item["type"] != "blob":
+                    continue
+                raw = subprocess.run(
+                    [GIT, "-C", str(self.repo), "cat-file", "blob", item["sha"]],
+                    check=True,
+                    capture_output=True,
+                ).stdout
+                api[ROOT + f"/git/blobs/{item['sha']}"] = {
+                    "sha": item["sha"],
+                    "size": len(raw),
+                    "encoding": "base64",
+                    "content": base64.b64encode(raw).decode(),
+                    "node_id": "x",
+                    "url": "x",
+                }
+        return api
+
+    def fetch(self, path: str):
+        return json.loads(json.dumps(self.api[path]))
+
+    def admission_record(self) -> dict:
+        """What the real slice 1-2 verifier admits, read from fake GitHub."""
+        self.api = self.github()
+        with pytest.MonkeyPatch.context() as switch:
+            switch.setattr(admission, "REVIEWED_REPLACEMENT_ENABLED", True)
+            return REAL_VERIFY(self.selector(), fetch=self.fetch)
+
+    def selector(self):
+        return admission.ReplacementSelector(
+            "us", 42, self.head, CITATION, PRIMARY, "codex/candidate"
+        )
+
+    def builder_record(self) -> dict:
+        """The record of the real slice 1-2 builder, census from the base."""
+        with pytest.MonkeyPatch.context() as switch:
+            switch.setattr(admission, "REVIEWED_REPLACEMENT_ENABLED", True)
+            expected_files = {PRIMARY: sha(self.blob(self.base, PRIMARY))}
+            if self.blob(self.base, COMPANION) is not None:
+                expected_files[COMPANION] = sha(self.blob(self.base, COMPANION))
+            owners = []
+            for layout, path in zip(
+                admission.LAYOUTS, (CANONICAL, JURISDICTION, HISTORICAL)
+            ):
+                raw = self.blob(self.base, path)
+                if raw is None:
+                    continue
+                evidence = admission.owner_evidence(
+                    raw,
+                    expected_files=expected_files,
+                    primary=PRIMARY,
+                    citation=CITATION,
+                    layout=layout,
+                )
+                owners.append(
+                    {
+                        "path": path,
+                        "layout": layout,
+                        "blob_sha": admission._git_blob_sha(raw),
+                        "sha256": sha(raw),
+                        "size": len(raw),
+                        "evidence": evidence["label"],
+                        "reasons": evidence["reasons"],
+                        "signature_verified": False,
+                        "binds_current_bytes": evidence["binds_current_bytes"],
+                        "coverage": "exact",
+                    }
+                )
+            return admission.replacement_admission_record(
+                repository="TheAxiomFoundation/rulespec-us",
+                pr=42,
+                base_commit=self.base,
+                candidate_commit=self.head,
+                citation=CITATION,
+                rulespec_path=PRIMARY,
+                old_primary_sha256=sha(self.blob(self.base, PRIMARY)),
+                new_primary_sha256=sha(self.blob(self.head, PRIMARY)),
+                old_companion_sha256=sha(self.blob(self.base, COMPANION)),
+                new_companion_sha256=sha(self.blob(self.head, COMPANION)),
+                owners=owners,
+            )
+
+    def _verify_candidate(self, selector):
+        assert selector.head == self.head and selector.rulespec_path == PRIMARY
+        self.verifications += 1
+        if self.record is self.admitted and self.live_record is self.record:
+            # The real verifier, live, on what GitHub serves now.
+            self.real_verifications += 1
+            return REAL_VERIFY(selector, fetch=self.fetch)
+        # A test that tampers with the attested record reaches the writer's
+        # own checks only when the live re-verification agrees with it.
+        return self.live_record if self.verifications > 1 else self.record
+
+    @hides_environment
+    def _validate(self, result, **_kwargs):
+        self.validated.append(vars(result).get(cli._REVIEWED_REPLACEMENT_BASELINE_ATTR))
+        setattr(
+            result,
+            cli._APPLY_VALIDATION_SNAPSHOT_ATTR,
+            {
+                "manifest_validation_execution": {
+                    "schema": "axiom-encode/apply-validation-execution/v2"
+                }
+            },
+        )
+        return True, [], {}
+
+    def _sign(self, payload, broker):
+        self.signed += 1
+        return self._real_sign(payload, broker)
+
+    @hides_environment
+    def _verify_installed(self, repo, relative, **_kwargs):
+        if self.fail_post_install:
+            return None, "", "d" * 64, ["signature mismatch"]
+        return {}, "", "d" * 64, []
+
+    def run(self, monkeypatch, *, receipt_on=True, admission_on=True):
+        monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", receipt_on)
+        monkeypatch.setattr(admission, "REVIEWED_REPLACEMENT_ENABLED", admission_on)
+        monkeypatch.setattr(universe, "UNIVERSE_VALIDATION_ENABLED", True)
+        runtime = self.tmp_path / "runtime-attestation.json"
+        runtime.write_text(
+            json.dumps(
+                {
+                    "reviewed_replacement_admission": {
+                        "workflow_commit": "e" * 40,
+                        "selector": {
+                            "country": "us",
+                            "pr": 42,
+                            "head": self.head,
+                            "citation": CITATION,
+                            "rulespec_path": PRIMARY,
+                            "branch": "codex/candidate",
+                            "run_id": "12345",
+                        },
+                        "record": self.record,
+                        "generator": self.generator,
+                        "behavior_change_record": self.behavior_change_record,
+                    }
+                }
+            )
+        )
+        monkeypatch.setenv(cli._TRUSTED_RUNTIME_ENV, "1")
+        if self.wrapper:
+            # The provisioned trusted Git wrapper, with its real argument
+            # policy, is the only `git` the writer finds.
+            from scripts.provision_verification_supervisor import (
+                _install_trusted_git_wrapper,
+            )
+
+            tools = self.tmp_path / "trusted-tools"
+            tools.mkdir(exist_ok=True)
+            if not (tools / "git").exists():
+                _install_trusted_git_wrapper(tools, Path(sys.executable), Path(GIT))
+            monkeypatch.setenv(
+                "PATH", f"{tools}{os.pathsep}{environment_variable('PATH')}"
+            )
+        self._real_sign = cli._sign_applied_encoding_manifest
+        stubs = {
+            "_load_trusted_runtime_attestation": {
+                "return_value": {"path": str(runtime), "commit": "e" * 40}
+            },
+            # The replacement admission takes the runtime and its document
+            # from one bounded read.
+            "_load_trusted_runtime_attestation_document": {
+                "side_effect": lambda: (
+                    {"path": str(runtime), "commit": "e" * 40},
+                    json.loads(runtime.read_text()),
+                )
+            },
+            "_recover_apply_transaction": {},
+            "load_rulespec_local_corpus_release": {"return_value": object()},
+            "_manifest_primary_source_verifications": {
+                "return_value": ([], "rulespec-us/us")
+            },
+            "resolve_corpus_source_unit": {
+                "return_value": SimpleNamespace(
+                    body="source\n",
+                    amendment_documents=(),
+                    source_attestation={"requested_corpus_citation_path": CITATION},
+                )
+            },
+            "_run_generated_encoding_overlay_validation": {
+                "side_effect": self._validate
+            },
+            "_require_clean_axiom_encode_git_provenance": {
+                "return_value": {
+                    "root": "/opt/axiom-verification",
+                    "commit": "b" * 40,
+                    "dirty_tracked": False,
+                    "version": AXIOM_ENCODE_TEST_VERSION,
+                    "version_commit": "b" * 40,
+                    "identity_source": "trusted-runtime-attestation",
+                }
+            },
+            "verify_rulespec_validation_waiver_set": {"return_value": "c" * 64},
+            "_target_uses_per_file_waiver_bindings": {"return_value": False},
+            "_current_guard_encoder_execution_identity": {"return_value": {}},
+            "_load_verified_applied_encoding_manifest_payload": {
+                "side_effect": self._verify_installed
+            },
+            "_sign_applied_encoding_manifest": {"side_effect": self._sign},
+            # Only where the tools are; whole-tree validation runs for real.
+            "_reviewed_replacement_universe_tools": {"side_effect": self._tools},
+        }
+        with contextlib.ExitStack() as stack:
+            for name, kwargs in stubs.items():
+                stack.enter_context(patch(f"axiom_encode.cli.{name}", **kwargs))
+            stack.enter_context(
+                patch.object(
+                    admission,
+                    "verify_replacement_candidate",
+                    side_effect=self._verify_candidate,
+                )
+            )
+            signer = stack.enter_context(
+                patch("axiom_encode.cli._isolated_apply_manifest_signer")
+            )
+            signer.return_value.__enter__.return_value = TEST_APPLY_SIGNING_BROKER
+            cli.cmd_promote_reviewed_candidate(self.args)
+
+    def status(self) -> set[str]:
+        return set(
+            subprocess.run(
+                [GIT, "-C", str(self.repo), "status", "--porcelain=v1", "-uall"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.splitlines()
+        )
+
+    def assert_untouched(self):
+        assert self.status() == set()
+        assert self.signed == 0
+
+
+@pytest.fixture
+def tools(real_engine, real_program_tools, monkeypatch) -> universe.Tools:
+    """The real validation engine, program engine and composer."""
+    monkeypatch.setattr(universe, "UNIVERSE_VALIDATION_ENABLED", True)
+    composer = real_program_tools.composer
+    return universe.Tools(
+        validation_engine=real_engine.binary,
+        program_engine=real_program_tools.program_engine,
+        composer=composer,
+        identities={
+            "validation_engine": universe.validation_engine_identity(
+                real_engine.binary
+            ),
+            "program_engine": universe.program_engine_identity(
+                real_program_tools.program_engine,
+                real_program_tools.program_engine_commit,
+            ),
+            # The CI composer has no provisioned runtime attestation.
+            "composer": {
+                "commit": os.environ.get("AXIOM_COMPOSE_REF") or "0" * 40,
+                "package_tree_sha256": "0" * 64,
+                "launcher_sha256": sha(composer.read_bytes()),
+            },
+        },
+        validation_engine_checkout=real_engine.root,
+    )
+
+
+@pytest.mark.parametrize("situation", sorted(SITUATIONS))
+def test_replacement_supersedes_every_owner(tmp_path, monkeypatch, situation, tools):
+    run = Writer(tmp_path, situation)
+    run.tools = tools
+    run.run(monkeypatch)
+    payload = json.loads((run.repo / CANONICAL).read_text())
+    binding = payload[receipt.BINDING_FIELD]
+    assert payload["tool"] == cli.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL
+    assert binding["base_commit"] == run.base
+    assert binding["candidate_commit"] == run.head
+    assert binding["predecessor"]["primary_sha256"] == sha(run.blob(run.base, PRIMARY))
+    ignored = {
+        item["path"] for item in run.record["predecessor"]["ignored_at_position"]
+    }
+    superseded = {p: raw for p, raw in run.owners.items() if p not in ignored}
+    assert {
+        o["path"]: o["sha256"] for o in binding["predecessor"]["superseded_manifests"]
+    } == {path: sha(raw) for path, raw in superseded.items()}
+    assert binding["predecessor"]["ignored_at_position"] == [
+        {"path": path, "sha256": sha(run.owners[path])} for path in sorted(ignored)
+    ]
+    assert (situation == "ignored-at-position") == bool(ignored)
+    assert {
+        o["path"]: o["evidence"] for o in binding["predecessor"]["superseded_manifests"]
+    } == {o["path"]: o["evidence"] for o in run.record["predecessor"]["owners"]}
+    assert run.record["schema"] == admission.RECORD_SCHEMA
+    assert binding["admission_record_sha256"] == receipt.canonical_json_sha256(
+        run.record
+    )
+    assert binding["generator"] == run.generator
+    assert binding["validator"]["axiom_encode_commit"] == "b" * 40
+    assert not cli._applied_encoding_manifest_signature_issue(
+        payload, TEST_APPLY_SIGNING_BROKER
+    )
+    expected = {(" M " if CANONICAL in run.owners else "?? ") + CANONICAL} | {
+        " D " + path for path in superseded if path != CANONICAL
+    }
+    assert run.status() == expected
+    # The dependents baseline is the base tree's jurisdiction, not the checkout.
+    assert len(run.validated) == 1
+    baseline = run.validated[0]
+    assert baseline.name == "us" and baseline.parent.name == "rulespec-us"
+    assert baseline.parent != run.repo
+    assert run.verifications == 2 and run.signed == 1
+    assert run.real_verifications == 2  # the real slice 1-2 verifier, twice
+    # The whole-tree validation that ran is bound: real read sets of both
+    # commits, the tool identities, every unit, and no resolver output.
+    whole = binding["cross_jurisdiction"]
+    assert whole["base_read_set"] == run.read_set(run.base)
+    assert whole["candidate_read_set"] == run.read_set(run.head)
+    assert whole["tools"] == {k: dict(v) for k, v in tools.identities.items()}
+    assert whole["units"] == 1
+    assert whole["dependents"] == []
+    assert run.tool_requests == [
+        {
+            "repo_path": run.repo.resolve(),
+            "jurisdiction": "us",
+            "axiom_rules_path": run.args.axiom_rules_path.resolve(),
+            "axiom_compose_path": None,
+        }
+    ]
+    # The downstream guard check accepts what was installed.
+    assert (
+        cli._guard_reviewed_replacement_issues(
+            run.repo,
+            changed=[CANONICAL, PRIMARY, COMPANION, *run.owners],
+            base_ref=run.base,
+            head_ref="HEAD",
+            base_tree_cache={},
+            roots=tuple(sorted(cli.RULESPEC_ATOMIC_MODULE_ROOTS)),
+        )
+        == []
+    )
+
+
+@pytest.mark.parametrize(
+    ("receipt_on", "admission_on"), [(False, False), (False, True), (True, False)]
+)
+def test_switches_off_refuse_before_anything(
+    tmp_path, monkeypatch, receipt_on, admission_on
+):
+    run = Writer(tmp_path, "v1-manual")
+    with pytest.raises(ValueError, match="switched off"):
+        run.run(monkeypatch, receipt_on=receipt_on, admission_on=admission_on)
+    run.assert_untouched()
+    assert run.verifications == 0
+
+
+def test_without_replace_the_new_module_branch_runs(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "no-owner")
+    run.args.replace = False
+    with patch.object(cli, "_cmd_promote_reviewed_replacement") as writer:
+        with pytest.raises(ValueError):
+            run.run(monkeypatch)
+    writer.assert_not_called()
+
+
+def test_unadmitted_head_refuses(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "v1-manual")
+    run.record = dict(run.record, candidate_commit="f" * 40)
+    with pytest.raises(ValueError, match="does not match this operation"):
+        run.run(monkeypatch)
+    run.assert_untouched()
+
+
+def test_admission_that_moved_before_signing_refuses(tmp_path, monkeypatch, tools):
+    run = Writer(tmp_path, "v1-manual")
+    run.tools = tools
+    run.live_record = dict(run.record, pr=43)
+    with pytest.raises(ValueError, match="no longer current"):
+        run.run(monkeypatch)
+    run.assert_untouched()
+
+
+@pytest.mark.parametrize("which", ["primary", "companion"])
+def test_candidate_bytes_other_than_admitted_refuse(tmp_path, monkeypatch, which):
+    run = Writer(tmp_path, "v1-manual")
+    run.record = json.loads(json.dumps(run.record))
+    run.record[which]["new_sha256"] = "9" * 64
+    with pytest.raises(ValueError, match="differ from its admission record"):
+        run.run(monkeypatch)
+    run.assert_untouched()
+
+
+def test_wrong_predecessor_digest_refuses(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "v1-manual")
+    run.record = json.loads(json.dumps(run.record))
+    run.record["primary"]["old_sha256"] = "9" * 64
+    with pytest.raises(ValueError, match="differ from its admission record"):
+        run.run(monkeypatch)
+    run.assert_untouched()
+
+
+def test_stale_base_refuses(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "v1-manual")
+    git(run.repo, "checkout", "-q", "-b", "side", run.base)
+    run.write("us/other.txt", b"x\n")
+    side = run.commit("side")
+    git(run.repo, "checkout", "-q", "main")
+    run.record = dict(run.record, base_commit=side)
+    with pytest.raises(ValueError, match="not an ancestor"):
+        run.run(monkeypatch)
+    run.assert_untouched()
+
+
+def _owner(path: str, raw: bytes) -> dict:
+    layout = receipt.LAYOUTS[receipt.owner_layout_paths(PRIMARY).index(path)]
+    return {
+        "path": path,
+        "layout": layout,
+        "blob_sha": admission._git_blob_sha(raw),
+        "sha256": sha(raw),
+        "size": len(raw),
+        "evidence": "other",
+        "reasons": [],
+        "signature_verified": False,
+        "binds_current_bytes": False,
+    }
+
+
+@pytest.mark.parametrize(
+    "defect", ["owner-dropped", "owner-added", "owner-digest", "owner-layout", "base"]
+)
+def test_census_other_than_admitted_refuses(tmp_path, monkeypatch, defect):
+    run = Writer(tmp_path, "two-owners")
+    run.record = json.loads(json.dumps(run.record))
+    owners = run.record["predecessor"]["owners"]
+    if defect == "owner-dropped":
+        owners.pop()
+        match = "owner census differs"
+    elif defect == "owner-added":
+        owners.append(_owner(HISTORICAL, b"{}\n"))
+        match = "owner census differs"
+    elif defect == "owner-digest":
+        owners[0]["sha256"] = "9" * 64
+        match = "owner census differs"
+    elif defect == "owner-layout":
+        owners[0]["layout"] = "historical-root"
+        match = "owner census differs"
+    else:
+        run.record["predecessor"]["base_commit"] = run.head
+        match = "predecessor differs from the bytes at the base"
+    with pytest.raises(ValueError, match=match):
+        run.run(monkeypatch)
+    run.assert_untouched()
+
+
+@pytest.mark.parametrize("which", ["primary_sha256", "companion_sha256"])
+def test_predecessor_digest_other_than_base_refuses(tmp_path, monkeypatch, which):
+    run = Writer(tmp_path, "v1-manual")
+    run.record = json.loads(json.dumps(run.record))
+    run.record["predecessor"][which] = "9" * 64
+    with pytest.raises(ValueError, match="predecessor differs"):
+        run.run(monkeypatch)
+    run.assert_untouched()
+
+
+def test_v1_admission_record_refuses(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "v1-manual")
+    owner = run.record["predecessor"]["owners"][0]
+    run.record = dict(
+        run.record,
+        schema="axiom-encode/reviewed-rulespec-replacement-admission/v1",
+        predecessor={
+            "class": "v1-manual",
+            "path": owner["path"],
+            "sha256": owner["sha256"],
+            "signature_verified": False,
+        },
+    )
+    with pytest.raises(
+        ValueError,
+        match="is not axiom-encode/reviewed-rulespec-replacement-admission/v2",
+    ):
+        run.run(monkeypatch)
+    run.assert_untouched()
+
+
+def test_undeclared_rule_removal_refuses(tmp_path, monkeypatch, tools):
+    run = Writer(tmp_path, "v1-manual")
+    run.tools = tools
+    git(run.repo, "checkout", "-q", run.base)
+    git(run.repo, "checkout", "-q", "-B", "main")
+    rule = (
+        "rules:\n  - name: limit\n    kind: parameter\n    dtype: Rate\n"
+        "    versions:\n      - effective_from: '0001-01-01'\n        formula: '1'\n"
+    )
+    run.write(PRIMARY, module("old", rules=rule))
+    run.base = run.commit("base with a rule")
+    run.owners = {JURISDICTION: run.blob(run.base, JURISDICTION)}
+    run.write(PRIMARY, module("new"))
+    run.head = run.commit("candidate removes the rule")
+    run.record = run.admission_record()
+    run.admitted = run.live_record = run.record
+    run.args.reviewed_rulespec_ref = run.head
+    with pytest.raises(ValueError, match="replacement_check refused"):
+        run.run(monkeypatch)
+    run.assert_untouched()
+    # Declared, with no reader: admitted.
+    run.behavior_change_record = {
+        "schema": "axiom-encode/replacement-behavior-change/v1",
+        "replaced": PRIMARY,
+        "source_change": {"citation": CITATION},
+        "removed_exports": [{"name": "limit", "reason": "repealed"}],
+    }
+    run.verifications = 0
+    run.run(monkeypatch)
+    binding = json.loads((run.repo / CANONICAL).read_text())[receipt.BINDING_FIELD]
+    assert binding["replacement_check"]["removed_exports"] == ["limit"]
+    assert binding["replacement_check"]["declared_changes_sha256"] == (
+        receipt.canonical_json_sha256(run.behavior_change_record)
+    )
+
+
+def test_failed_post_install_check_rolls_back(tmp_path, monkeypatch, tools):
+    run = Writer(tmp_path, "two-owners")
+    run.tools = tools
+    run.fail_post_install = True
+    with pytest.raises(RuntimeError, match="failed verification"):
+        run.run(monkeypatch)
+    assert run.status() == set()
+    for path, raw in run.owners.items():
+        assert (run.repo / path).read_bytes() == raw
+
+
+def test_generator_named_as_validator_refuses(tmp_path, monkeypatch, tools):
+    run = Writer(tmp_path, "v1-manual")
+    run.tools = tools
+    run.generator = {"identity": "axiom-encode", "evidence_sha256": "3" * 64}
+    with pytest.raises(receipt.ReceiptError, match="generator names the central"):
+        run.run(monkeypatch)
+    run.assert_untouched()
+
+
+def test_review_is_not_supported_yet(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "v1-manual")
+    run.args.require_review = True
+    with pytest.raises(ValueError, match="generalist review"):
+        run.run(monkeypatch)
+    run.assert_untouched()
+
+
+def test_candidate_that_changes_an_owner_manifest_refuses(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "v1-manual")
+    run.write(JURISDICTION, b"{}\n")
+    run.head = run.commit("candidate also edits the owner")
+    run.record = run.builder_record()  # the real verifier refuses it first
+    run.live_record = run.record
+    run.args.reviewed_rulespec_ref = run.head
+    with pytest.raises(ValueError, match="changes owner manifest"):
+        run.run(monkeypatch)
+    run.assert_untouched()
+
+
+@pytest.mark.parametrize("value", ["yes", 1])
+def test_only_exact_true_selects_the_replacement_mode(tmp_path, monkeypatch, value):
+    run = Writer(tmp_path, "no-owner")
+    run.args.replace = value
+    with patch.object(cli, "_cmd_promote_reviewed_replacement") as writer:
+        with pytest.raises(ValueError):
+            run.run(monkeypatch)
+    writer.assert_not_called()
+
+
+# --- Review round 1 ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "situation", ["two-owners", "no-owner", "deterministic-repair"]
+)
+def test_writer_runs_under_the_trusted_git_wrapper(
+    tmp_path, monkeypatch, situation, tools
+):
+    run = Writer(tmp_path, situation, importer=True)
+    run.tools = tools
+    run.wrapper = True
+    run.run(monkeypatch)
+    assert (run.repo / CANONICAL).is_file()
+    assert run.real_verifications == 2
+
+
+def test_wrapper_refuses_the_commands_the_writer_no_longer_uses(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "no-owner")
+    run.wrapper = True
+    with pytest.raises(ValueError):  # anything: we only want PATH set up
+        run.args.require_review = True
+        run.run(monkeypatch)
+    wrapper = str(tmp_path / "trusted-tools" / "git")
+    for arguments in (
+        ["archive", "--format=tar", run.base],
+        ["cat-file", "blob", f"{run.base}:{PRIMARY}"],
+    ):
+        refused = subprocess.run(
+            [wrapper, "-C", str(run.repo), *arguments], capture_output=True
+        )
+        assert refused.returncode == 126, arguments
+
+
+def test_stray_change_during_the_run_rolls_back(tmp_path, monkeypatch, tools):
+    run = Writer(tmp_path, "two-owners")
+    run.tools = tools
+    validate = run._validate
+
+    def stray(result, **kwargs):
+        (run.repo / "stray.txt").write_text("left by validation\n")
+        return validate(result, **kwargs)
+
+    run._validate = stray
+    with pytest.raises(RuntimeError, match="changed paths other than"):
+        run.run(monkeypatch)
+    # Rolled back: the owners are back, no receipt, only the stray file.
+    assert run.status() == {"?? stray.txt"}
+    for path, raw in run.owners.items():
+        assert (run.repo / path).read_bytes() == raw
+
+
+def test_head_moved_after_admission_refuses(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "v1-manual")
+    run.write("us/other.yaml", b"format: rulespec/v1\nrules: []\n")
+    run.commit("HEAD moves past the admitted candidate")
+    with pytest.raises(ValueError, match="does not match its exact ref"):
+        run.run(monkeypatch)
+    assert run.signed == 0 and not (run.repo / CANONICAL).exists()
+
+
+def _help(monkeypatch) -> str:
+    import io
+
+    monkeypatch.setenv("COLUMNS", "100")
+    monkeypatch.setattr(
+        sys, "argv", ["axiom-encode", "promote-reviewed-candidate", "--help"]
+    )
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), pytest.raises(SystemExit):
+        cli.main()
+    return out.getvalue()
+
+
+def test_switched_off_help_is_mains(monkeypatch):
+    pinned = (
+        Path(__file__).parent
+        / "fixtures/reviewed_replacement/promote_reviewed_candidate_help_main.txt"
+    ).read_text()
+    assert _help(monkeypatch) == pinned
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", True)
+    assert _help(monkeypatch) == pinned  # the admission switch is still off
+    monkeypatch.setattr(admission, "REVIEWED_REPLACEMENT_ENABLED", True)
+    assert "--replace" in _help(monkeypatch)
+
+
+def test_switched_off_replace_is_an_unrecognized_argument(tmp_path):
+    code = (
+        "import sys\n"
+        "import axiom_encode.cli as cli\n"
+        "sys.argv = ['axiom-encode', 'promote-reviewed-candidate', '--repo', 'r',"
+        " '--rulespec-path', 'p', '--citation', 'c', '--reviewed-rulespec-ref', 'x',"
+        " '--axiom-rules-engine-path', 'e', '--corpus-path', 'k', '--replace']\n"
+        "try:\n"
+        "    cli.main()\n"
+        "except SystemExit as exit:\n"
+        "    print('exit', exit.code)\n"
+        "print('admission imported',"
+        " 'axiom_encode.reviewed_replacement_admission' in sys.modules)\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, cwd=tmp_path
+    )
+    assert "unrecognized arguments: --replace" in done.stderr
+    assert "exit 2" in done.stdout
+    assert "admission imported False" in done.stdout
+
+
+CTC_BASE = (
+    b"format: rulespec/v1\nrules:\n  - name: ctc_phaseout_increment\n"
+    b"    kind: parameter\n    dtype: Money\n    unit: USD\n    period: Year\n"
+    b"    versions:\n      - effective_from: '2018-01-01'\n        formula: '1000'\n"
+)
+
+
+def test_existing_target_contract_comes_from_the_protected_base(tmp_path):
+    """The reviewer's case: a registry-mapped export removed by the candidate."""
+    from axiom_encode.harness.evals import (
+        _build_existing_target_oracle_contract_for_file as contract_of,
+    )
+
+    checkout = tmp_path / "checkout" / "us"
+    base = tmp_path / "base" / "us"
+    relative = Path("statutes/26/24.yaml")
+    for root, raw in (
+        (checkout, b"format: rulespec/v1\nrules: []\n"),
+        (base, CTC_BASE),
+    ):
+        (root / relative).parent.mkdir(parents=True)
+        (root / relative).write_bytes(raw)
+    plain = SimpleNamespace()
+    replacement = SimpleNamespace()
+    setattr(replacement, cli._REVIEWED_REPLACEMENT_BASELINE_ATTR, base)
+    assert cli._reviewed_replacement_baseline_root(plain, checkout) == checkout
+    assert cli._reviewed_replacement_baseline_root(replacement, checkout) == base
+    target = "us:statutes/26/24"
+    from_base = contract_of(
+        cli._reviewed_replacement_baseline_root(replacement, checkout) / relative,
+        target=target,
+    )
+    assert [surface.name for surface in from_base.surfaces] == [
+        "ctc_phaseout_increment"
+    ]
+    # The candidate checkout alone gives no contract: nothing to preserve.
+    assert contract_of(checkout / relative, target=target) is None
+
+
+def test_overlay_validation_reads_both_baselines_through_the_helper():
+    """The existing target and the dependent baseline both use the base root."""
+    import ast
+    import inspect
+
+    source = inspect.getsource(
+        cli._validate_generated_encoding_candidate_in_policy_overlay_with_release
+    )
+    tree = ast.parse(source)
+    assigned = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+            if isinstance(target, ast.Name) and target.id in {
+                "existing_output",
+                "dependent_baseline_root",
+            }:
+                assigned[target.id] = ast.unparse(node.value)
+    assert (
+        "_reviewed_replacement_baseline_root(result, policy_content_root)"
+        in (assigned["existing_output"])
+    )
+    assert assigned["dependent_baseline_root"] == (
+        "_reviewed_replacement_baseline_root(result, policy_content_root)"
+    )
+    assert "baseline_root=dependent_baseline_root" in source
+    assert "policy_repo_path=dependent_baseline_root" in source
+
+
+@pytest.mark.parametrize("entry", ["symlink", "gitlink"])
+def test_base_with_an_unsafe_entry_is_not_materialized(tmp_path, entry):
+    run = Writer(tmp_path, "no-owner")
+    if entry == "symlink":
+        (run.repo / "us/link.yaml").symlink_to("statutes/7/2015/f.yaml")
+        git(run.repo, "add", "us/link.yaml")
+        git(run.repo, "commit", "-q", "-m", "unsafe entry")
+    else:
+        git(
+            run.repo,
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            f"160000,{run.base},us/vendored",
+        )
+        git(run.repo, "commit", "-q", "-m", "unsafe entry")
+    commit = git(run.repo, "rev-parse", "HEAD")
+    with pytest.raises(ValueError, match="not a regular file"):
+        cli._materialize_reviewed_replacement_base(
+            run.repo, commit, tmp_path / "materialized"
+        )
+    # Outside the selected roots an unsafe entry is skipped, not written.
+    assert (
+        cli._materialize_reviewed_replacement_base(
+            run.repo, run.base, tmp_path / "base"
+        )
+        is None
+    )
+    assert (tmp_path / "base" / PRIMARY).read_bytes() == run.blob(run.base, PRIMARY)
+
+
+def test_canonical_position_holding_another_module_refuses(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "verified-v5")
+    run.record = json.loads(json.dumps(run.record))
+    predecessor = run.record["predecessor"]
+    owner = predecessor["owners"].pop()
+    predecessor["ignored_at_position"] = [
+        {key: owner[key] for key in ("path", "layout", "blob_sha", "sha256", "size")}
+        | {"coverage": "unrelated"}
+    ]
+    with pytest.raises(ValueError, match="canonical owner position holds"):
+        run.run(monkeypatch)
+    run.assert_untouched()
+
+
+def _rebase(run: Writer, files: dict, candidate_rules: str = STAND_IN_RULES) -> None:
+    """Rebuild main with ``files`` and the candidate on top; re-admit it."""
+    git(run.repo, "checkout", "-q", run.base)
+    git(run.repo, "checkout", "-q", "-B", "main")
+    for path, raw in files.items():
+        run.write(path, raw)
+    run.base = run.commit("base")
+    run.write(PRIMARY, module("new", rules=candidate_rules))
+    run.write(COMPANION, b"[]  # new\n")
+    run.head = run.commit("candidate")
+    run.args.reviewed_rulespec_ref = run.head
+    run.record = run.admitted = run.live_record = run.admission_record()
+
+
+def test_base_with_an_undecodable_name_is_not_materialized(tmp_path):
+    run = Writer(tmp_path, "no-owner")
+    blob = (
+        subprocess.run(
+            [GIT, "-C", str(run.repo), "hash-object", "-w", "--stdin"],
+            input=b"x\n",
+            capture_output=True,
+            check=True,
+        )
+        .stdout.decode()
+        .strip()
+    )
+    subprocess.run(
+        [
+            GIT,
+            "-C",
+            str(run.repo),
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            f"100644,{blob},".encode() + b"us/\xff.yaml",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    git(run.repo, "commit", "-q", "-m", "undecodable name")
+    with pytest.raises(ValueError, match="unsafe"):
+        cli._materialize_reviewed_replacement_base(
+            run.repo, git(run.repo, "rev-parse", "HEAD"), tmp_path / "out"
+        )
+    # Valid UTF-8 names (main has an en dash) are materialized.
+    run.write("us/.axiom/encoding-manifests/statutes/42/1437c–1.json", b"{}\n")
+    commit = run.commit("en dash")
+    cli._materialize_reviewed_replacement_base(run.repo, commit, tmp_path / "ok")
+    assert (
+        tmp_path / "ok/us/.axiom/encoding-manifests/statutes/42/1437c–1.json"
+    ).read_bytes() == b"{}\n"
+
+
+# --- Executed whole-tree validation through the writer ------------------------------
+
+LIMIT = (
+    "rules:\n  - name: limit\n    kind: parameter\n    dtype: Rate\n"
+    "    versions:\n      - effective_from: '0001-01-01'\n        formula: '{value}'\n"
+)
+TN_MODULE = """\
+format: rulespec/v1
+module:
+  summary: Tennessee amount, reading the federal limit.
+imports:
+  - us:statutes/7/2015/f
+rules:
+  - name: tn_amount
+    kind: derived
+    entity: Person
+    dtype: Money
+    period: Year
+    unit: USD
+    versions:
+      - effective_from: '2020-01-01'
+        formula: demo_income * limit
+"""
+TN_TEST = """\
+- name: amount_of_1000
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us-tn:statutes/1/tn#input.demo_income: 1000
+  output:
+    us-tn:statutes/1/tn#tn_amount: {value}
+"""
+TN_PROGRAM = """\
+program: us-tn/demo
+period: '2026'
+outputs:
+  - tn_amount
+scope:
+  state:
+    - statutes/1/tn
+"""
+LIMIT_CHANGE = {
+    "schema": "axiom-encode/replacement-behavior-change/v1",
+    "replaced": PRIMARY,
+    "source_change": {"citation": CITATION},
+    "changes": [
+        {"output": "limit", "effective_from": "0001-01-01", "reason": "amended"}
+    ],
+}
+
+
+def _federal_writer(tmp_path, tools, *, tn_expected: str) -> Writer:
+    """A federal primary read by a Tennessee module and a Tennessee program."""
+    run = Writer(tmp_path, "v1-manual")
+    run.tools = tools
+    git(run.repo, "checkout", "-q", run.base)
+    git(run.repo, "checkout", "-q", "-B", "main")
+    run.write(PRIMARY, module("old", rules=LIMIT.format(value="1")))
+    run.write("us-tn/statutes/1/tn.yaml", TN_MODULE.encode())
+    run.write(
+        "us-tn/statutes/1/tn.test.yaml", TN_TEST.format(value=tn_expected).encode()
+    )
+    run.write("programs/us-tn/demo/fy-2026.yaml", TN_PROGRAM.encode())
+    run.base = run.commit("base with a federal limit and a Tennessee reader")
+    run.owners = {JURISDICTION: run.blob(run.base, JURISDICTION)}
+    run.write(PRIMARY, module("new", rules=LIMIT.format(value="2")))
+    run.head = run.commit("candidate raises the limit")
+    run.record = run.admission_record()
+    run.admitted = run.live_record = run.record
+    run.args.reviewed_rulespec_ref = run.head
+    run.behavior_change_record = LIMIT_CHANGE
+    return run
+
+
+def test_foreign_importer_and_program_are_validated_and_bound(
+    tmp_path, monkeypatch, tools
+):
+    # The Tennessee case expects the candidate's value (1000 * 2): it fails
+    # on the base and passes on the candidate, which is not worse.
+    run = _federal_writer(tmp_path, tools, tn_expected="2000")
+    run.run(monkeypatch)
+    binding = json.loads((run.repo / CANONICAL).read_text())[receipt.BINDING_FIELD]
+    whole = binding["cross_jurisdiction"]
+    assert {
+        item["path"]: (item["kind"], item["status"]) for item in whole["dependents"]
+    } == {
+        "us-tn/statutes/1/tn.yaml": ("module", "changed"),
+        "programs/us-tn/demo/fy-2026.yaml": ("program", "changed"),
+    }
+    assert whole["declared_names"] == ["limit"]
+    assert whole["units"] == 3
+    for item in whole["dependents"]:
+        assert item["base_artifact_sha256"] != item["candidate_artifact_sha256"]
+
+
+def test_a_foreign_companion_case_that_fails_refuses_the_writer(
+    tmp_path, monkeypatch, tools
+):
+    run = _federal_writer(tmp_path, tools, tn_expected="1000")
+    with pytest.raises(ValueError, match="whole-tree validation refused") as caught:
+        run.run(monkeypatch)
+    assert "us-tn/statutes/1/tn.yaml: companion case amount_of_1000 fails on C" in str(
+        caught.value
+    )
+    run.assert_untouched()
+
+
+def test_an_undeclared_foreign_program_change_refuses_the_writer(
+    tmp_path, monkeypatch, tools
+):
+    run = _federal_writer(tmp_path, tools, tn_expected="2000")
+    # replacement_check sees the change too; the record declares it, but the
+    # whole-tree comparison is given no declaration of it.
+    monkeypatch.setattr(
+        "axiom_encode.reviewed_replacement_universe.declared_changes",
+        lambda report: {},
+    )
+    with pytest.raises(ValueError, match="whole-tree validation refused") as caught:
+        run.run(monkeypatch)
+    assert "programs/us-tn/demo/fy-2026.yaml: primary entry" in str(caught.value)
+    run.assert_untouched()
+
+
+def test_whole_tree_validation_without_tools_refuses_the_writer(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "v1-manual")
+    with pytest.raises(ValueError, match="supplies no whole-tree validation tools"):
+        run.run(monkeypatch)
+    run.assert_untouched()
+
+
+def test_both_trees_are_materialized_in_full(tmp_path, monkeypatch, tools):
+    run = Writer(tmp_path, "v1-manual")
+    run.tools = tools
+    real = cli._materialize_reviewed_replacement_base
+    calls = []
+
+    def spy(repo_path, commit, destination, **kwargs):
+        calls.append((commit, kwargs))
+        return real(repo_path, commit, destination, **kwargs)
+
+    monkeypatch.setattr(cli, "_materialize_reviewed_replacement_base", spy)
+    run.run(monkeypatch)
+    assert calls == [(run.base, {"full_tree": True}), (run.head, {"full_tree": True})]
+
+
+def test_a_materialized_candidate_other_than_the_reviewed_bytes_refuses(
+    tmp_path, monkeypatch, tools
+):
+    run = Writer(tmp_path, "v1-manual")
+    run.tools = tools
+    real = cli._materialize_reviewed_replacement_base
+
+    def tampered(repo_path, commit, destination, **kwargs):
+        real(repo_path, commit, destination, **kwargs)
+        if commit == run.head:
+            (destination / PRIMARY).write_bytes(b"format: rulespec/v1\nrules: []\n")
+
+    monkeypatch.setattr(cli, "_materialize_reviewed_replacement_base", tampered)
+    with pytest.raises(ValueError, match="materialized candidate differs"):
+        run.run(monkeypatch)
+    run.assert_untouched()
+
+
+@pytest.mark.parametrize("situation", sorted(SITUATIONS))
+def test_r2_1_the_validated_candidate_is_the_installed_layout(
+    tmp_path, monkeypatch, situation, tools
+):
+    # Review round 2 of #2424, finding 1: validation runs on the tree that
+    # installation produces. Superseded owners are gone and the canonical
+    # owner holds a placeholder (its signed bytes exist only after signing);
+    # the base tree keeps every owner it has.
+    run = Writer(tmp_path, situation)
+    run.tools = tools
+    real = universe.validate_replacement
+    seen = {}
+
+    def spy(tools_, base_tree, candidate_tree, **kwargs):
+        ignored = {
+            item["path"] for item in run.record["predecessor"]["ignored_at_position"]
+        }
+        seen["candidate"] = {
+            path: (candidate_tree / path).read_bytes()
+            if (candidate_tree / path).exists()
+            else None
+            for path in {*run.owners, CANONICAL}
+        }
+        seen["base"] = {path: (base_tree / path).read_bytes() for path in run.owners}
+        seen["ignored"] = ignored
+        return real(tools_, base_tree, candidate_tree, **kwargs)
+
+    monkeypatch.setattr(universe, "validate_replacement", spy)
+    run.run(monkeypatch)
+    assert seen["base"] == run.owners
+    for path, raw in seen["candidate"].items():
+        if path == CANONICAL:
+            assert raw == cli._REVIEWED_REPLACEMENT_INSTALL_PLACEHOLDER
+        elif path in seen["ignored"]:
+            assert raw == run.owners[path]
+        else:
+            assert raw is None, path
+
+
+def _tools_checkout(tmp_path: Path, program_commit: str, compose_commit) -> Path:
+    repo = tmp_path / "rulespec-us"
+    (repo / "us").mkdir(parents=True)
+    (repo / ".axiom").mkdir()
+    lines = [
+        "[workflow_toolchain]",
+        f'axiom_artifact_rules_engine_ref = "{program_commit}"',
+    ]
+    if compose_commit is not None:
+        lines.append(f'axiom_compose_ref = "{compose_commit}"')
+    (repo / ".axiom" / "workflow-toolchain.toml").write_text("\n".join(lines) + "\n")
+    return repo
+
+
+def _attested_launcher(tmp_path: Path, source: Path, commit: str) -> Path:
+    directory = tmp_path / "compose-runtime"
+    directory.mkdir()
+    launcher = directory / "axiom-compose"
+    launcher.write_bytes(source.read_bytes())
+    launcher.chmod(0o755)
+    (directory / universe.COMPOSER_ATTESTATION).write_text(
+        json.dumps(
+            {
+                "schema": universe.COMPOSER_ATTESTATION_SCHEMA,
+                "commit": commit,
+                "package_tree_sha256": "a" * 64,
+            }
+        )
+    )
+    return launcher
+
+
+def test_the_universe_tools_helper_binds_the_three_tools(
+    tmp_path, monkeypatch, real_engine, real_program_tools
+):
+    # Executes cli._reviewed_replacement_universe_tools (the writer tests
+    # stub it). The only stand-in is the trusted runtime's program-engine
+    # attestation, which exists only in the signing runtime: it returns the
+    # real program engine binary.
+    from axiom_encode import program_engine
+
+    monkeypatch.setattr(universe, "UNIVERSE_VALIDATION_ENABLED", True)
+    compose_commit = "c" * 40
+    program_commit = real_program_tools.program_engine_commit
+    repo = _tools_checkout(tmp_path, program_commit, compose_commit)
+    launcher = _attested_launcher(tmp_path, real_program_tools.composer, compose_commit)
+    requested = []
+    monkeypatch.setattr(
+        program_engine,
+        "trusted_program_rules_engine",
+        lambda commit: requested.append(commit) or real_program_tools.program_engine,
+    )
+    tools = cli._reviewed_replacement_universe_tools(
+        repo_path=repo,
+        jurisdiction="us",
+        axiom_rules_path=real_engine.root,
+        axiom_compose_path=launcher,
+    )
+    assert requested == [program_commit]
+    assert Path(tools.validation_engine).resolve() == real_engine.binary.resolve()
+    assert tools.program_engine == real_program_tools.program_engine
+    assert tools.composer == launcher
+    assert tools.validation_engine_checkout == real_engine.root
+    assert tools.identities["validation_engine"]["sha256"] == real_engine.sha256
+    assert tools.identities["program_engine"] == {
+        "commit": program_commit,
+        "sha256": hashlib.sha256(
+            real_program_tools.program_engine.read_bytes()
+        ).hexdigest(),
+    }
+    assert tools.identities["composer"] == {
+        "commit": compose_commit,
+        "package_tree_sha256": "a" * 64,
+        "launcher_sha256": hashlib.sha256(launcher.read_bytes()).hexdigest(),
+    }
+
+
+def test_the_universe_tools_helper_refuses_without_composer_or_pin(
+    tmp_path, monkeypatch, real_engine, real_program_tools
+):
+    from axiom_encode import program_engine
+
+    monkeypatch.setattr(universe, "UNIVERSE_VALIDATION_ENABLED", True)
+    monkeypatch.setattr(
+        program_engine,
+        "trusted_program_rules_engine",
+        lambda commit: real_program_tools.program_engine,
+    )
+    program_commit = real_program_tools.program_engine_commit
+    repo = _tools_checkout(tmp_path, program_commit, None)
+    with pytest.raises(ValueError, match="requires --axiom-compose-path"):
+        cli._reviewed_replacement_universe_tools(
+            repo_path=repo,
+            jurisdiction="us",
+            axiom_rules_path=real_engine.root,
+            axiom_compose_path=None,
+        )
+    launcher = _attested_launcher(tmp_path, real_program_tools.composer, "c" * 40)
+    with pytest.raises(ValueError, match="pins no axiom_compose_ref"):
+        cli._reviewed_replacement_universe_tools(
+            repo_path=repo,
+            jurisdiction="us",
+            axiom_rules_path=real_engine.root,
+            axiom_compose_path=launcher,
+        )

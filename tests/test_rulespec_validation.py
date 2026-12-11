@@ -4,11 +4,13 @@ import hashlib
 import json
 import math
 import os
+import random
 import re
 import shutil
 import subprocess
 import sys
 import textwrap
+import time
 import tomllib
 from decimal import Decimal
 from pathlib import Path
@@ -34,7 +36,7 @@ from axiom_encode.engine_binding import (
     EngineBindingError,
     write_engine_binding_receipt,
 )
-from axiom_encode.harness import validator_pipeline
+from axiom_encode.harness import proof_validator, validator_pipeline
 from axiom_encode.harness.evals import _rulespec_validation_target
 from axiom_encode.harness.policyengine_runtime import (
     PolicyEngineRuntime,
@@ -29232,6 +29234,1030 @@ def test_rulespec_proof_validator_rejects_wrong_flat_alpha_numeric_roman_parent(
     )
 
 
+# Trimmed from the corrected 2026-06-29 CMS-2454 IFC row for 42 CFR 435.554
+# (axiom-corpus, us/regulation/42/435/554): whole paragraphs, trailing spaces
+# removed. GPO prints every paragraph at the same four-space indent and wraps
+# cross-references such as "(c)(1)(i)(A) through (C)" to column 0, so
+# indentation carries no ancestry here.
+_FR_42_CFR_435_554_SOURCE = """Sec.  435.554  Specified excluded individuals.
+
+    (a) For purposes of this section--
+    Caretaker relative means a relative of a dependent child or a
+disabled individual, as those terms are defined in this section, by
+blood, adoption, or marriage with whom the child or disabled individual
+is living, who assumes primary responsibility for the dependent child's
+or disabled individual's care, and who is one of the following--
+    (i) The dependent child's or disabled individual's father, mother,
+grandfather, grandmother, brother, sister, stepfather, stepmother,
+stepbrother, stepsister, uncle, aunt, first cousin, nephew, or niece.
+    (ii) The disabled individual's husband, wife, son, daughter,
+stepson, stepdaughter, grandson, or granddaughter.
+    (iii) The spouse of such parent or relative, even after the
+marriage is terminated by death or divorce.
+    Dependent child means a child 13 years of age or under who relies
+on another individual for care.
+    (b) An individual who meets the criteria for one or more of the
+categories described in paragraph (c) of this section is excluded from
+the definition of an applicable individual as defined at Sec.  435.551.
+Community engagement is not a condition of eligibility for specified
+excluded individuals.
+    (c) An individual is a specified excluded individual if he or she
+meets one of the following:
+
+[[Page 33472]]
+
+    (3) The individual is a parent, guardian, caretaker relative, or
+family caregiver, as each is defined in this section, and for family
+caregivers, meets one of the criteria identified at paragraphs
+(c)(1)(i)(A) through (C) of this section. For purposes of this
+exclusion:
+    (i) An individual who is a family caregiver as defined in this
+section is a specified excluded individual if he or she meets one of
+the following criteria:
+    (A) The individual primarily resides with a dependent child or
+disabled individual, as these terms are defined in this section, for
+whom he or she provides assistance that occurs on a regular basis and
+is not solely incidental in nature.
+    (ii) In residences with more than one parent, guardian, caretaker
+relative, or family caregiver, multiple individuals who meet the
+relevant definitions at paragraph (a) of this section may qualify as a
+specified excluded individual as described in this section.
+    (4) The individual is a veteran with a temporary or permanent
+disability from the Department of Veterans Affairs, rated as 100
+percent (total) under 38 U.S.C. 1155.
+    (5) The individual is medically frail or otherwise has special
+medical needs. For purposes of this exclusion:
+    (i) An individual who is medically frail or otherwise has special
+medical needs is defined as an individual whose physical, mental, or
+other behavioral health condition significantly impairs the
+individual's ability to comply with the community engagement
+requirement in this subpart and is an individual:
+    (A) Who is blind or disabled (as defined in section 1614 of the
+Social Security Act);
+    (ii) The State must develop a list of diseases, diagnoses,
+disorders, or other health conditions to identify individuals who meet
+the criteria in paragraphs (a)(5)(i)(A) through (E) of this section.
+"""
+
+
+def _federal_register_paragraphs(source_text: str) -> list[str]:
+    """Unwrap GPO text: drop page blocks and join column-0 continuations."""
+    source_text = re.sub(r"\n\n\[\[Page \d+\]\]\n\n", "\n", source_text)
+    paragraphs: list[str] = []
+    for line in source_text.split("\n"):
+        if paragraphs and line and not line.startswith(" "):
+            paragraphs[-1] += " " + line
+        elif line.strip():
+            paragraphs.append(line.strip())
+    return paragraphs
+
+
+def _normalized_federal_register_shape(source_text: str) -> str:
+    """Keep the uniform four-space indent but remove pages and wrapped lines."""
+    return (
+        "\n".join(
+            "    " + paragraph
+            for paragraph in _federal_register_paragraphs(source_text)
+        )
+        + "\n"
+    )
+
+
+def _ecfr_shape(source_text: str) -> str:
+    """Render the corpus eCFR shape: one column-0 paragraph per block."""
+    return "\n\n".join(_federal_register_paragraphs(source_text)) + "\n"
+
+
+_FEDERAL_REGISTER_SOURCE_SHAPES = {
+    "federal_register": lambda source_text: source_text,
+    "normalized_federal_register": _normalized_federal_register_shape,
+    "ecfr": _ecfr_shape,
+}
+
+
+_435_554_C3I_EXCERPT = (
+    "(i) An individual who is a family caregiver as defined in this section "
+    "is a specified excluded individual if he or she meets one of the "
+    "following criteria:"
+)
+_435_554_C3II_EXCERPT = (
+    "(ii) In residences with more than one parent, guardian, caretaker "
+    "relative, or family caregiver,"
+)
+_435_554_C5I_EXCERPT = (
+    "(i) An individual who is medically frail or otherwise has special medical needs"
+)
+_435_554_AI_EXCERPT = (
+    "(i) The dependent child's or disabled individual's father, mother,"
+)
+_435_554_AII_EXCERPT = "(ii) The disabled individual's husband, wife, son, daughter,"
+
+_435_554_OWNER_CASES = [
+    (_435_554_C3I_EXCERPT, "42 CFR 435.554(c)(3)(i)"),
+    (_435_554_C3I_EXCERPT, "42 CFR 435.554(c)(3), (c)(3)(i)"),
+    (_435_554_C3II_EXCERPT, "42 CFR 435.554(c)(3)(ii)"),
+    (_435_554_C5I_EXCERPT, "42 CFR 435.554(c)(5)(i)"),
+    (_435_554_AI_EXCERPT, "42 CFR 435.554(a)(i)"),
+    (_435_554_AII_EXCERPT, "42 CFR 435.554(a)(ii)"),
+]
+_435_554_OWNER_IDS = ["c3i", "c3-and-c3i", "c3ii", "c5i", "ai", "aii"]
+# The paragraph-per-line shapes: GPO text with its page blocks and wrapped
+# lines rejoined, as axiom-corpus normalizes it, and the eCFR rendering.
+_UNWRAPPED_FEDERAL_SHAPES = ["ecfr", "normalized_federal_register"]
+
+
+def _listed_flat_direct_roman_records(source_text: str):
+    """List each record of ``source_text`` for the flat direct Roman list.
+
+    Production lists only the signed 42 CFR 435.554 body
+    (tests/test_flat_direct_roman_list_gate.py). Listing a synthetic record
+    here exercises the list's own outline rules on it; unlisted, the same
+    record gets the owners the flat pass assigns without the list.
+    """
+    records = tuple(
+        (
+            hashlib.sha256(record.encode("utf-8", "surrogatepass")).hexdigest(),
+            len(record),
+        )
+        for record in source_text.split(PROOF_EVIDENCE_SEGMENT_SEPARATOR)
+    )
+    patcher = pytest.MonkeyPatch()
+    patcher.setattr(proof_validator, "_FLAT_DIRECT_ROMAN_LIST_RECORDS", records)
+    return patcher
+
+
+def _validate_proof_scope(
+    *, source_text: str, content: str, citation_path: str, listed: bool
+):
+    patcher = _listed_flat_direct_roman_records(source_text) if listed else None
+    try:
+        return validate_rulespec_proofs(
+            content, source_texts={citation_path: source_text}
+        )
+    finally:
+        if patcher is not None:
+            patcher.undo()
+
+
+def _validate_435_554_roman_excerpt(
+    *, shape: str, excerpt: str, rule_source: str, listed: bool = False
+):
+    return _validate_proof_scope(
+        source_text=_FEDERAL_REGISTER_SOURCE_SHAPES[shape](_FR_42_CFR_435_554_SOURCE),
+        content=_proof_scope_fixture(
+            rule_source=rule_source,
+            excerpt=excerpt,
+            citation_path="us/regulation/42/435/554",
+        ),
+        citation_path="us/regulation/42/435/554",
+        listed=listed,
+    )
+
+
+@pytest.mark.parametrize("shape", _UNWRAPPED_FEDERAL_SHAPES)
+@pytest.mark.parametrize(
+    ("excerpt", "rule_source"), _435_554_OWNER_CASES, ids=_435_554_OWNER_IDS
+)
+def test_rulespec_proof_validator_allows_uniform_indent_federal_roman_excerpt(
+    shape, excerpt, rule_source
+):
+    # 435.554(a) lists (i)-(iv) directly under (a), with no numeric level.
+    # Read as an orphan Roman run, that list ends the flat pass, so every
+    # later (c)(3)(i)-style owner is rejected too. Listed, the direct list
+    # resolves this trimmed text in both unwrapped shapes; unlisted, it keeps
+    # that rejection. Only the signed 435.554 body is listed in production.
+    listed = _validate_435_554_roman_excerpt(
+        shape=shape, excerpt=excerpt, rule_source=rule_source, listed=True
+    )
+    unlisted = _validate_435_554_roman_excerpt(
+        shape=shape, excerpt=excerpt, rule_source=rule_source
+    )
+
+    assert listed.passed is True
+    assert listed.issues == []
+    assert unlisted.passed is False
+    assert any(
+        "outside the rule's declared subsection scope" in issue
+        for issue in unlisted.issues
+    )
+
+
+@pytest.mark.parametrize("listed", [False, True], ids=["unlisted", "listed"])
+@pytest.mark.parametrize(
+    ("excerpt", "rule_source"), _435_554_OWNER_CASES, ids=_435_554_OWNER_IDS
+)
+def test_rulespec_proof_validator_leaves_wrapped_federal_register_roman_unresolved(
+    excerpt, rule_source, listed
+):
+    # Raw GPO text wraps cross-references such as "(c)(1)(i)(A) through (C)"
+    # to column 0, where they read as headers and set the flat baseline. The
+    # ancestry stays unreadable, and the proof fails closed until the corpus
+    # rejoins the wrapped lines.
+    result = _validate_435_554_roman_excerpt(
+        shape="federal_register",
+        excerpt=excerpt,
+        rule_source=rule_source,
+        listed=listed,
+    )
+
+    assert result.passed is False
+    assert any(
+        "outside the rule's declared subsection scope" in issue
+        for issue in result.issues
+    )
+
+
+@pytest.mark.parametrize("shape", _UNWRAPPED_FEDERAL_SHAPES)
+@pytest.mark.parametrize(
+    ("excerpt", "owner_source", "sibling_source"),
+    [
+        (
+            _435_554_C3I_EXCERPT,
+            "42 CFR 435.554(c)(3)(i)",
+            "42 CFR 435.554(c)(5)(i)",
+        ),
+        (
+            _435_554_C5I_EXCERPT,
+            "42 CFR 435.554(c)(5)(i)",
+            "42 CFR 435.554(c)(3)(i)",
+        ),
+        (
+            _435_554_C3II_EXCERPT,
+            "42 CFR 435.554(c)(3)(ii)",
+            "42 CFR 435.554(c)(5)(ii)",
+        ),
+        (
+            _435_554_AI_EXCERPT,
+            "42 CFR 435.554(a)(i)",
+            "42 CFR 435.554(c)(3)(i)",
+        ),
+        (
+            _435_554_C3I_EXCERPT,
+            "42 CFR 435.554(c)(3)(i)",
+            "42 CFR 435.554(a)(i)",
+        ),
+        (
+            _435_554_AII_EXCERPT,
+            "42 CFR 435.554(a)(ii)",
+            "42 CFR 435.554(c)(3)(ii)",
+        ),
+        (
+            _435_554_C3I_EXCERPT,
+            "42 CFR 435.554(c)(3)(i)",
+            "42 CFR 435.554(b)(3)(i)",
+        ),
+        (
+            _435_554_AI_EXCERPT,
+            "42 CFR 435.554(a)(i)",
+            "42 CFR 435.554(b)(i)",
+        ),
+    ],
+    ids=[
+        "c3i-as-c5i",
+        "c5i-as-c3i",
+        "c3ii-as-c5ii",
+        "ai-as-c3i",
+        "c3i-as-ai",
+        "aii-as-c3ii",
+        "c3i-as-b3i",
+        "ai-as-bi",
+    ],
+)
+def test_rulespec_proof_validator_rejects_uniform_indent_federal_roman_sibling(
+    shape, excerpt, owner_source, sibling_source
+):
+    # Listed, so the direct list runs. The owner check keeps the rejection
+    # from passing only because the source's Roman ancestry is unreadable.
+    assert (
+        _validate_435_554_roman_excerpt(
+            shape=shape,
+            excerpt=excerpt,
+            rule_source=owner_source,
+            listed=True,
+        ).passed
+        is True
+    )
+
+    result = _validate_435_554_roman_excerpt(
+        shape=shape,
+        excerpt=excerpt,
+        rule_source=sibling_source,
+        listed=True,
+    )
+
+    assert result.passed is False
+    assert any(
+        "outside the rule's declared subsection scope" in issue
+        for issue in result.issues
+    )
+
+
+# Outline depth of each unwrapped paragraph of _FR_42_CFR_435_554_SOURCE.
+_435_554_PARAGRAPH_LEVELS = (0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 2, 3, 2, 1, 1, 2, 3, 2)
+
+
+@pytest.mark.parametrize(
+    ("excerpt", "owner_source", "sibling_source"),
+    [
+        (
+            _435_554_C3I_EXCERPT,
+            "42 CFR 435.554(c)(3)(i)",
+            "42 CFR 435.554(c)(5)(i)",
+        ),
+        (
+            _435_554_C3II_EXCERPT,
+            "42 CFR 435.554(c)(3)(ii)",
+            "42 CFR 435.554(c)(5)(ii)",
+        ),
+        (
+            _435_554_AI_EXCERPT,
+            "42 CFR 435.554(a)(i)",
+            "42 CFR 435.554(c)(3)(i)",
+        ),
+    ],
+    ids=["c3i-as-c5i", "c3ii-as-c5ii", "ai-as-c3i"],
+)
+def test_rulespec_proof_validator_keeps_indented_federal_roman_owner(
+    excerpt, owner_source, sibling_source
+):
+    # Control: indented one level per outline depth, the same text already
+    # resolves through the indentation stack, which stays authoritative.
+    paragraphs = _federal_register_paragraphs(_FR_42_CFR_435_554_SOURCE)
+    source_text = (
+        "\n".join(
+            "  " * level + paragraph
+            for level, paragraph in zip(
+                _435_554_PARAGRAPH_LEVELS, paragraphs, strict=True
+            )
+        )
+        + "\n"
+    )
+
+    def validate(rule_source: str):
+        return validate_rulespec_proofs(
+            _proof_scope_fixture(
+                rule_source=rule_source,
+                excerpt=excerpt,
+                citation_path="us/regulation/42/435/554",
+            ),
+            source_texts={"us/regulation/42/435/554": source_text},
+        )
+
+    owner_result = validate(owner_source)
+    sibling_result = validate(sibling_source)
+
+    assert owner_result.passed is True
+    assert owner_result.issues == []
+    assert sibling_result.passed is False
+
+
+def _uniform_indent_source(*paragraphs: str) -> str:
+    return "".join(f"    {paragraph}\n" for paragraph in paragraphs)
+
+
+def _validate_scope(
+    *,
+    source_text: str,
+    excerpt: str,
+    rule_source: str,
+    citation_path: str = "us-nj/statute/54a:4-7",
+    listed: bool = False,
+):
+    return _validate_proof_scope(
+        source_text=source_text,
+        content=_proof_scope_fixture(
+            rule_source=rule_source, excerpt=excerpt, citation_path=citation_path
+        ),
+        citation_path=citation_path,
+        listed=listed,
+    )
+
+
+_DIRECT_LIST_TAIL = (
+    "(i) A covered individual must apply.\n"
+    "(ii) A second filing applies.\n"
+    "(b) Other rules.\n"
+)
+
+# In each source, the Roman items after an alpha paragraph may belong to a
+# level the flat pass cannot place, so they must not be read as a list directly
+# under the alpha paragraph: a citation that skips that level is rejected.
+# Shapes from the d2932 verification and review (2026-11-26):
+# - eCFR runs a numeric child into the alpha line, after a period (7 CFR
+#   273.7(a)), a dash in any of its forms, or with an adjacent "(A)";
+# - Montana prints a section's leading "(1)" before "(a)" (MCA 15-31-510);
+# - South Carolina opens with the compound header "(B)(1)" (S.C. Code
+#   12-6-5030);
+# - a tainted suspension or an uppercase level can sit between them;
+# - a column-0 "(b)" or "(i)" can be a wrapped cross-reference;
+# - an indented level can sit between the alpha header and the "(i)".
+_HIDDEN_LEVEL_CASES = {
+    "inline-numeric-child-period": (
+        "(a) Work requirements. (1) As a condition of eligibility, each"
+        " household member must:\n"
+        "(i) Register for work or be registered by the State agency at the"
+        " time of application;\n"
+        "(ii) Participate in an employment and training program if assigned;\n"
+        "(2) Exemptions are listed in paragraph (b) of this section.\n"
+        "(b) Exemptions from work requirements.\n",
+        "(i) Register for work or be registered by the State agency at the time",
+        "7 CFR 273.7(a)(i)",
+    ),
+    "inline-numeric-child-em-dash": (
+        "(a) General rule—(1) First paragraph:\n" + _DIRECT_LIST_TAIL,
+        "(i) A covered individual must apply.",
+        "42 CFR 1.1(a)(i)",
+    ),
+    "inline-numeric-child-spaced-en-dash": (
+        "(a) General rule – (1) First paragraph:\n" + _DIRECT_LIST_TAIL,
+        "(i) A covered individual must apply.",
+        "42 CFR 1.1(a)(i)",
+    ),
+    "inline-numeric-child-double-hyphen": (
+        "(a) General rule--(1) First paragraph:\n" + _DIRECT_LIST_TAIL,
+        "(i) A covered individual must apply.",
+        "42 CFR 1.1(a)(i)",
+    ),
+    "inline-adjacent-numeric-and-upper-children": (
+        "(a) General rule—(1)(A) First paragraph:\n" + _DIRECT_LIST_TAIL,
+        "(i) A covered individual must apply.",
+        "42 CFR 1.1(a)(i)",
+    ),
+    "inline-numeric-child-on-later-line": (
+        "(a) General rule.\n"
+        "The agency applies the rule in paragraph (1) below.\n" + _DIRECT_LIST_TAIL,
+        "(i) A covered individual must apply.",
+        "42 CFR 1.1(a)(i)",
+    ),
+    "leading-numeric-owner": (
+        "15-31-510. Estimated payments. (1) A corporation shall pay its"
+        " estimated tax as follows:\n"
+        "(a) 25% of the tax due for the tax year;\n"
+        "(b) the installment is computed:\n"
+        "(i) for the first 3 months of the tax year in the case of the"
+        " installment due in the fourth month;\n"
+        "(ii) for the first 5 months of the tax year in the case of the"
+        " installment due in the sixth month;\n"
+        "(c) the remaining installments are equal.\n",
+        "(i) for the first 3 months of the tax year in the case of the installment",
+        "Mont. Code Ann. 15-31-510(b)(i)",
+    ),
+    "compound-leading-header": (
+        "(B)(1) A composite return is a single return for two or more taxpayers\n"
+        "(a) for a participant who provides an affidavit to the department\n"
+        "(i) compute the participant's South Carolina income tax\n"
+        "(ii) compute the participant's South Carolina income tax without"
+        " regard to any deductions\n",
+        "(i) compute the participant's South Carolina income tax",
+        "S.C. Code § 12-6-5030(a)(i)",
+    ),
+    "compound-leading-header-punctuated": (
+        "(B)(1) A composite return is a single return for two or more taxpayers:\n"
+        "(a) For a participant who provides an affidavit to the department:\n"
+        "(i) Compute the participant's income tax;\n"
+        "(ii) Compute the participant's income tax without regard to any"
+        " deductions.\n",
+        "(i) Compute the participant's income tax;",
+        "S.C. Code § 12-6-5030(a)(i)",
+    ),
+    "wrapped-alpha-reference": (
+        "(a) The agency must apply the conditions described in paragraph\n"
+        "(b) of this section, as follows:\n" + _DIRECT_LIST_TAIL,
+        "(i) A covered individual must apply.",
+        "42 CFR 1.1(b)(i)",
+    ),
+    "wrapped-roman-reference": (
+        "(a) The agency applies the conditions in paragraph\n"
+        "(i) of section 5 and\n"
+        "(ii) of section 6.\n"
+        "(b) Other rules.\n",
+        "(i) of section 5 and",
+        "42 CFR 1.1(a)(i)",
+    ),
+    "indented-level-between": (
+        "(a) Rule text for alpha a.\n"
+        "  (A) Upper A text under a.\n"
+        "  (B) Upper B text under a.\n"
+        "(i) Roman one text after the indented level.\n"
+        "(ii) Roman two text after the indented level.\n"
+        "(b) Rule text for alpha b.\n",
+        "(i) Roman one text after the indented level.",
+        "42 CFR 1.1(a)(i)",
+    ),
+    "tainted-suspension": (
+        _uniform_indent_source(
+            "(a) General rule. The agency must do the following:",
+            "(1) Determine eligibility as follows:",
+            "(i) Alpha one-one-i text applies to applicants.",
+            "(ii) Alpha one-one-ii text applies to recipients.",
+            "(A) Upper A text under one-ii.",
+            "(B) Upper B text under one-ii.",
+            "(2) Redetermine eligibility as follows:",
+            "(i) Two-i text about renewal forms.",
+            "(ii) Two-ii text about renewal notices.",
+            "(b) Second paragraph text.",
+        ),
+        "(i) Two-i text about renewal forms.",
+        "42 CFR 1.1(a)(i)",
+    ),
+    "uppercase-level": (
+        _uniform_indent_source(
+            "(a) Rule text for alpha a.",
+            "(A) Upper A text under a.",
+            "(B) Upper B text under a.",
+            "(i) Roman one text under a-B.",
+            "(ii) Roman two text under a-B.",
+            "(b) Rule text for alpha b.",
+        ),
+        "(i) Roman one text under a-B.",
+        "42 CFR 1.1(a)(i)",
+    ),
+    "nested-italic-level": (
+        _uniform_indent_source(
+            "(a) Rule text for alpha a--",
+            "(i) Direct roman one under a.",
+            "(ii) Direct roman two under a.",
+            "(b) Rule text for alpha b.",
+            "(1) Numeric one under b.",
+            "(i) Roman one under b-one.",
+            "(A) Upper A under b-one-i.",
+            "(1) Italic one under b-one-i-A.",
+            "(i) Italic roman one under b-one-i-A-one.",
+            "(ii) Italic roman two under b-one-i-A-one.",
+            "(B) Upper B under b-one-i.",
+            "(ii) Roman two under b-one.",
+            "(2) Numeric two under b.",
+            "(c) Rule text for alpha c.",
+        ),
+        "(i) Italic roman one under b-one-i-A-one.",
+        "42 CFR 1.1(b)(i)",
+    ),
+}
+
+
+@pytest.mark.parametrize("listed", [False, True], ids=["unlisted", "listed"])
+@pytest.mark.parametrize("case", sorted(_HIDDEN_LEVEL_CASES))
+def test_rulespec_proof_validator_rejects_roman_under_alpha_past_hidden_level(
+    case, listed
+):
+    source_text, excerpt, skipping_source = _HIDDEN_LEVEL_CASES[case]
+
+    result = _validate_scope(
+        source_text=source_text,
+        excerpt=excerpt,
+        rule_source=skipping_source,
+        listed=listed,
+    )
+
+    assert result.passed is False
+    assert any(
+        "outside the rule's declared subsection scope" in issue
+        for issue in result.issues
+    )
+
+
+@pytest.mark.parametrize(
+    ("source_text", "excerpt", "rule_source"),
+    [
+        (
+            # "(v)" after "(u)(iv)" may be Roman five under (u) or the next
+            # paragraph, so the direct list closes there unassigned.
+            "".join(
+                f"({letter}) Heading for paragraph {letter}.\n"
+                for letter in "abcdefghijklmnopqrst"
+            )
+            + "(u) Requirements for recipients:\n"
+            "(i) Verify information on the form.\n"
+            "(ii) Verify the identity of the applicant.\n"
+            "(iii) Verify the address of the applicant.\n"
+            "(iv) Verify the qualifications of the applicant.\n"
+            "(v) Appeals of the decision.\n"
+            "(A) First procedure for appeals.\n"
+            "(B) Second procedure for appeals.\n"
+            "(w) Notices sent to applicants.\n",
+            "(v) Appeals of the decision.",
+            "42 CFR 1.1(u)(v)",
+        ),
+        (
+            # An uppercase Roman item never continues a lowercase direct list.
+            "(a) General rule--\n"
+            "(i) First item under a.\n"
+            "(ii) Second item under a.\n"
+            "(III) Third item of another level.\n"
+            "(b) Other rules.\n",
+            "(III) Third item of another level.",
+            "42 CFR 1.1(a)(iii)",
+        ),
+        (
+            # A numeric paragraph after a direct list could sit under its last
+            # item or beside the list; neither reading is safe.
+            "(a) General rule--\n"
+            "(i) First item under a.\n"
+            "(ii) Second item under a.\n"
+            "(1) Numeric paragraph after the list.\n"
+            "(i) Roman item under the numeric paragraph.\n"
+            "(ii) Second Roman item under the numeric paragraph.\n"
+            "(b) Other rules.\n",
+            "(i) Roman item under the numeric paragraph.",
+            "42 CFR 1.1(a)(1)(i)",
+        ),
+    ],
+    ids=["next-alpha-sibling", "uppercase-roman", "numeric-after-list"],
+)
+@pytest.mark.parametrize("listed", [False, True], ids=["unlisted", "listed"])
+def test_rulespec_proof_validator_closes_direct_alpha_roman_list(
+    source_text, excerpt, rule_source, listed
+):
+    result = _validate_scope(
+        source_text=source_text,
+        excerpt=excerpt,
+        rule_source=rule_source,
+        listed=listed,
+    )
+
+    assert result.passed is False
+    assert any(
+        "outside the rule's declared subsection scope" in issue
+        for issue in result.issues
+    )
+
+
+_ALPHA_THROUGH_T = "".join(
+    f"({letter}) Paragraph {letter}.\n" for letter in "abcdefghijklmnopqrst"
+)
+_U_THROUGH_FOUR = (
+    _ALPHA_THROUGH_T + "(u) Requirements:\n"
+    "(i) First requirement.\n"
+    "(ii) Second requirement.\n"
+    "(iii) Third requirement.\n"
+    "(iv) Fourth requirement.\n"
+)
+_DIRECT_LIST_BEFORE_CONDITION = (
+    "(a) Application requirements:\n"
+    "(i) First genuine clause.\n"
+    "(ii) Second genuine clause.\n"
+)
+_NESTED_VERIFICATION = (
+    "(b) A nested paragraph within processing steps:\n"
+    "(1) Verification procedures under the nested paragraph:\n"
+    "(i) Verify the supplemental application.\n"
+    "(ii) Notify the applicant.\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("source_text", "excerpt", "rule_source"),
+    [
+        pytest.param(
+            "(a) Scope:\n"
+            "(i) An applicant subject to clause\n"
+            "(ii) of another section must show residency.\n"
+            "(b) Verification.\n",
+            "(ii) of another section must show residency.",
+            "42 CFR 1.1(a)(ii)",
+            id="wrapped-ii-reference",
+        ),
+        pytest.param(
+            "(a) General requirements:\n"
+            + "".join(
+                f"({item}) Item.\n" for item in "i ii iii iv v vi vii viii".split()
+            )
+            + "(ix) Review the procedure in clause\n"
+            "(x) of section 5 when applicable.\n"
+            "(b) Other rules.\n",
+            "(x) of section 5 when applicable.",
+            "42 CFR 1.1(a)(x)",
+            id="wrapped-x-reference",
+        ),
+        pytest.param(
+            "(a) Eligibility:\n"
+            "(i) File a notice.\n"
+            "(ii) Retain a copy.\n"
+            "(b) Guidance is given in paragraph\n"
+            "(c) of this section, which provides:\n"
+            "(1) File a notice under the local rules.\n"
+            "(i) For residents, file online.\n"
+            "(ii) For other applicants, file in person.\n",
+            "(i) For residents, file online.",
+            "42 CFR 1.1(c)(1)(i)",
+            id="wrapped-c-owner",
+        ),
+        pytest.param(
+            "(a) Eligibility:\n"
+            "(i) First requirement.\n"
+            "(ii) Second requirement.\n"
+            "(b) Consult paragraph\n"
+            "(c) CMS Rules:\n"
+            "(1) Files are required:\n"
+            "(i) For residents, file online.\n"
+            "(ii) For other applicants, file in person.\n",
+            "(i) For residents, file online.",
+            "42 CFR 1.1(c)(1)(i)",
+            id="wrapped-uppercase-c-owner",
+        ),
+        pytest.param(
+            _U_THROUGH_FOUR + "(v) The fifth requirement may be met by either method:\n"
+            "(1) Electronic verification:\n"
+            "(i) First method of verification.\n"
+            "(ii) Second method of verification.\n"
+            "(v) Appeals of a decision.\n"
+            "(w) Notices sent to applicants.\n",
+            "(i) First method of verification.",
+            "42 CFR 1.1(v)(1)(i)",
+            id="ambiguous-v-before-numeric",
+        ),
+        pytest.param(
+            _DIRECT_LIST_BEFORE_CONDITION + "(A) First condition.\n"
+            "(1) Processing steps under condition A:\n" + _NESTED_VERIFICATION,
+            "(i) Verify the supplemental application.",
+            "42 CFR 1.1(b)(1)(i)",
+            id="uppercase-suspension-numeric-stop",
+        ),
+        pytest.param(
+            "(a) General requirements:\n"
+            "(i) First item.\n"
+            "(ii) Second item.\n"
+            "(A) Review the procedure in clause\n"
+            "(iii) of section 5 when applicable.\n"
+            "(b) Other rules.\n",
+            "(iii) of section 5 when applicable.",
+            "42 CFR 1.1(a)(iii)",
+            id="uppercase-suspension-wrapped-iii",
+        ),
+        pytest.param(
+            "This section incorporates subsec.\n"
+            "(a) of the agreement, which lists these conditions:\n"
+            "(i) First condition of the agreement.\n"
+            "(ii) Second condition of the agreement.\n"
+            "(a) Actual scope of this section.\n"
+            "(b) Other provisions.\n",
+            "(i) First condition of the agreement.",
+            "42 CFR 1.1(a)(i)",
+            id="subsection-reference-preamble",
+        ),
+        pytest.param(
+            "(a) See Table 1 for filing codes.\n\n"
+            "Table 1—Filing codes and labels\n\n"
+            "(i) Renewal fee.\n"
+            "(ii) Transfer fee.\n"
+            "(b) Exceptions.\n",
+            "(i) Renewal fee.",
+            "42 CFR 1.1(a)(i)",
+            id="detached-table",
+        ),
+        pytest.param(
+            "Sec. 1.1 Filing codes.\n\n"
+            "(a) See Table 1 for filing codes.\n\n"
+            "Table 1—\n\n"
+            "(i) Renewal fee.\n\n"
+            "(ii) Transfer fee.\n\n"
+            "(b) Exceptions.\n",
+            "(i) Renewal fee.",
+            "42 CFR 1.1(a)(i)",
+            id="detached-table-in-uniform-blocks",
+        ),
+        pytest.param(
+            "(a) Actual first paragraph.\n"
+            "(b) Other substantive paragraph.\n"
+            + PROOF_EVIDENCE_SEGMENT_SEPARATOR
+            + "(a) The notice must reproduce the following language:\n"
+            "“Standard notice text:\n"
+            "(i) First item.\n"
+            "(ii) Second item.”\n"
+            "(b) Other rules.\n",
+            "(i) First item.",
+            "42 CFR 1.1(a)(i)",
+            id="quoted-notice-in-second-record",
+        ),
+        pytest.param(
+            "(a) General rule -- ( 1 ) First paragraph:\n"
+            "(i) First step.\n"
+            "(ii) Second step.\n"
+            "(b) Other rules.\n",
+            "(i) First step.",
+            "42 CFR 1.1(a)(i)",
+            id="inline-numeric-marker-with-spaces",
+        ),
+        pytest.param(
+            "(a) The agency applies the following guidance:\n"
+            "(i) An item may be cited.\n"
+            "(b) Other requirements.\n",
+            "(i) An item may be cited.",
+            "42 CFR 1.1(a)(i)",
+            id="lone-i-without-ii",
+        ),
+        pytest.param(
+            "(a) Review requirements:\n"
+            "(i) First item.\n"
+            "(ii) Second item.\n"
+            "(1) Apply the criteria set out in paragraph\n"
+            "(b) of section 7. The agency shall:\n"
+            "(2) Determine eligibility using the following:\n"
+            "(i) First eligibility requirement.\n"
+            "(ii) Second eligibility requirement.\n"
+            "(b) This is the real (b).\n",
+            "(i) First eligibility requirement.",
+            "42 CFR 1.1(b)(2)(i)",
+            id="numeric-taint-before-wrapped-b",
+        ),
+        pytest.param(
+            _DIRECT_LIST_BEFORE_CONDITION + "(b) Review the scope in paragraph\n"
+            "(c) of this section.\n",
+            "(i) First genuine clause.",
+            "42 CFR 1.1(a)(i)",
+            id="later-wrapped-header-vetoes-earlier-list",
+        ),
+        pytest.param(
+            _U_THROUGH_FOUR + "(v) Appeals of a decision.\n"
+            "(w) Notices sent to applicants.\n"
+            "(1) First notice.\n"
+            "(i) Notify the applicant.\n"
+            "(ii) Retain a copy.\n",
+            "(i) Notify the applicant.",
+            "42 CFR 1.1(w)(1)(i)",
+            id="ambiguous-v-without-numeric",
+        ),
+        pytest.param(
+            _DIRECT_LIST_BEFORE_CONDITION
+            + "(1) Processing steps under the second clause:\n"
+            + _NESTED_VERIFICATION,
+            "(i) Verify the supplemental application.",
+            "42 CFR 1.1(b)(1)(i)",
+            id="numeric-taint-before-uppercase-b",
+        ),
+        pytest.param(
+            _DIRECT_LIST_BEFORE_CONDITION
+            + "(A)(1) First condition.\n"
+            + _NESTED_VERIFICATION,
+            "(i) Verify the supplemental application.",
+            "42 CFR 1.1(b)(1)(i)",
+            id="compound-taint-before-uppercase-b",
+        ),
+        pytest.param(
+            "(a) General requirements:\n"
+            "(i) First item continues with clause\n"
+            "(ii) An embedded heading.\n"
+            "(b) Other rules.\n",
+            "(i) First item continues with clause",
+            "42 CFR 1.1(a)(i)",
+            id="lookahead-ii-not-starting-sentence",
+        ),
+        pytest.param(
+            "(a) General requirements:\n"
+            "(i) First item.\n"
+            "(ii) Second item continues with clause\n"
+            "(iii) An embedded heading.\n"
+            "(b) Other rules.\n",
+            "(iii) An embedded heading.",
+            "42 CFR 1.1(a)(iii)",
+            id="continuation-iii-not-starting-sentence",
+        ),
+        pytest.param(
+            "(a) General requirements.\n" + _DIRECT_LIST_TAIL,
+            "(i) A covered individual must apply.",
+            "42 CFR 1.1(a)(i)",
+            id="introducer-with-period",
+        ),
+        pytest.param(
+            "(a) General requirements.\n\n"
+            "Detached filing instructions:\n" + _DIRECT_LIST_TAIL,
+            "(i) A covered individual must apply.",
+            "42 CFR 1.1(a)(i)",
+            id="introducer-with-internal-blank-line",
+        ),
+        pytest.param(
+            "(a) General requirements:\nA. Conditions:\n" + _DIRECT_LIST_TAIL,
+            "(i) A covered individual must apply.",
+            "42 CFR 1.1(a)(i)",
+            id="introducer-with-dotted-header",
+        ),
+        pytest.param(
+            _DIRECT_LIST_BEFORE_CONDITION + "A. Conditions:\n"
+            "(iii) Check the application.\n"
+            "(b) Other rules.\n",
+            "(iii) Check the application.",
+            "42 CFR 1.1(a)(iii)",
+            id="dotted-header-taints-open-list",
+        ),
+        pytest.param(
+            _DIRECT_LIST_BEFORE_CONDITION + "( 1 ) Additional requirements:\n"
+            "(iii) Check the application.\n"
+            "(b) Other rules.\n",
+            "(iii) Check the application.",
+            "42 CFR 1.1(a)(iii)",
+            id="spaced-header-taints-open-list",
+        ),
+    ],
+)
+@pytest.mark.parametrize("listed", [False, True], ids=["unlisted", "listed"])
+def test_rulespec_proof_validator_rejects_direct_roman_outside_trusted_outline(
+    source_text, excerpt, rule_source, listed
+):
+    result = _validate_scope(
+        source_text=source_text,
+        excerpt=excerpt,
+        rule_source=rule_source,
+        citation_path="us/regulation/42/1/1",
+        listed=listed,
+    )
+
+    assert result.passed is False
+    assert any(
+        "outside the rule's declared subsection scope" in issue
+        for issue in result.issues
+    )
+
+
+@pytest.mark.parametrize(
+    ("introducer_end", "next_heading"),
+    [
+        pytest.param(".", "B.", id="review-row"),
+        pytest.param(":", "(b)", id="recognized-sibling"),
+    ],
+)
+@pytest.mark.parametrize("listed", [False, True], ids=["unlisted", "listed"])
+def test_rulespec_proof_validator_rejects_direct_roman_under_dotted_outer_owner(
+    introducer_end, next_heading, listed
+):
+    result = _validate_scope(
+        source_text=(
+            "A. General provisions.\n"
+            f"(a) Definitions{introducer_end}\n"
+            "(i) The first definition.\n"
+            "(ii) The second definition.\n"
+            f"{next_heading} Other provisions.\n"
+        ),
+        excerpt="(i) The first definition.",
+        rule_source="La. R.S. 47:1855(a)(i)",
+        citation_path="us-la/statute/47/47:1855",
+        listed=listed,
+    )
+
+    assert result.passed is False
+    assert any(
+        "outside the rule's declared subsection scope" in issue
+        for issue in result.issues
+    )
+
+
+@pytest.mark.parametrize(
+    ("source_text", "excerpt", "owner_source", "sibling_source"),
+    [
+        (
+            _HIDDEN_LEVEL_CASES["nested-italic-level"][0],
+            "(i) Direct roman one under a.",
+            "42 CFR 1.1(a)(i)",
+            "42 CFR 1.1(b)(i)",
+        ),
+        (
+            _HIDDEN_LEVEL_CASES["nested-italic-level"][0],
+            "(i) Roman one under b-one.",
+            "42 CFR 1.1(b)(1)(i)",
+            "42 CFR 1.1(b)(i)",
+        ),
+        (
+            "Sec. 1.1 Definitions.\n\n"
+            "(a) Scope. This section applies to applicants.\n"
+            "(b) For purposes of this section--\n"
+            "Covered individual means one of the following--\n"
+            "(i) A covered individual must apply.\n"
+            "(ii) A second filing applies.\n"
+            "(c) Other rules.\n",
+            "(i) A covered individual must apply.",
+            "42 CFR 1.1(b)(i)",
+            "42 CFR 1.1(a)(i)",
+        ),
+    ],
+    ids=["direct-list-under-a", "numeric-owner-under-b", "direct-list-under-b"],
+)
+def test_rulespec_proof_validator_keeps_direct_alpha_roman_list_beside_other_levels(
+    source_text, excerpt, owner_source, sibling_source
+):
+    # Listed, a direct list resolves under the first alpha paragraph with
+    # sub-items, beside later numeric, uppercase and italic levels. Unlisted,
+    # the unowned direct list ends the flat pass, so the owner is rejected.
+    owner_result = _validate_scope(
+        source_text=source_text,
+        excerpt=excerpt,
+        rule_source=owner_source,
+        listed=True,
+    )
+    sibling_result = _validate_scope(
+        source_text=source_text,
+        excerpt=excerpt,
+        rule_source=sibling_source,
+        listed=True,
+    )
+    unlisted_result = _validate_scope(
+        source_text=source_text, excerpt=excerpt, rule_source=owner_source
+    )
+
+    assert owner_result.passed is True
+    assert owner_result.issues == []
+    assert sibling_result.passed is False
+    assert unlisted_result.passed is False
+
+
 def test_rulespec_proof_validator_does_not_drop_leading_numeric_owner():
     excerpt = "(i) Roman child under outer one alpha a numeric one."
     source_text = f"""(1) Outer numeric paragraph.
@@ -37917,6 +38943,985 @@ def test_extract_json_object_repairs_missing_terminal_object_brace():
     assert data["non_blocking_issues"] == [
         "self_employment_income should eventually import IRC 1402"
     ]
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [(True, False), (False, True), (True, True), (False, False)],
+)
+@pytest.mark.parametrize("fenced", [False, True])
+def test_extract_json_object_refuses_multiple_physical_verdicts(first, second, fenced):
+    def verdict(passed):
+        return json.dumps({"passed": passed, "score": 9 if passed else 2})
+
+    draft, final = verdict(first), verdict(second)
+    if fenced:
+        draft = f"```json\n{draft}\n```"
+        final = f"```json\n{final}\n```"
+
+    with pytest.raises(ValueError, match="Multiple reviewer JSON verdict objects"):
+        _extract_json_object(f"Draft:\n{draft}\nFinal:\n{final}")
+
+
+@pytest.mark.parametrize("fragment_first", [False, True])
+@pytest.mark.parametrize("fragment", ['{"passed": false', '{"passed": fals}'])
+def test_extract_json_object_refuses_a_second_malformed_verdict(
+    fragment_first, fragment
+):
+    valid = '{"passed": true, "score": 9}'
+    output = (
+        f"{fragment}\nFinal:\n{valid}"
+        if fragment_first
+        else f"{valid}\nFinal:\n{fragment}"
+    )
+
+    with pytest.raises(ValueError, match="Multiple reviewer JSON verdict objects"):
+        _extract_json_object(output)
+
+
+@pytest.mark.parametrize("fenced", [False, True])
+@pytest.mark.parametrize("first", [True, False])
+@pytest.mark.parametrize(
+    "prefix,between",
+    [
+        ("The YAML flow map `{` is never closed.\n", 'Wait, I misread "rate.\n'),
+        (
+            "",
+            "Line 14 reads `source: {corpus_citation_path: us/statute/26/24, "
+            "excerpt: \"based on the taxpayer's` (truncated).\n",
+        ),
+        ('The flow map `{` and note "rate.\n', 'On reflection the "rate is fine.\n'),
+        # A plausible JSON prefix also must not hide a later object when its
+        # own value is malformed. Ignoring prose braces alone cannot fix this.
+        ('{"note": "unfinished\n', 'The quoted "rate is wrong.\n'),
+    ],
+)
+def test_extract_json_object_resynchronizes_after_malformed_prose(
+    prefix, between, first, fenced
+):
+    def verdict(passed):
+        value = json.dumps({"passed": passed, "score": 9 if passed else 2})
+        return f"```json\n{value}\n```" if fenced else value
+
+    output = prefix + verdict(first) + between + verdict(not first)
+    with pytest.raises(ValueError, match="Multiple reviewer JSON verdict objects"):
+        _extract_json_object(output)
+
+
+@pytest.mark.parametrize(
+    "fragment",
+    [
+        '{"score": 2, "reasoning": "bad"',
+        '{"score": "unterminated prose\n',
+        '{"sc' + chr(92) + 'u006fre" \n : 2',
+    ],
+)
+@pytest.mark.parametrize("fragment_first", [False, True])
+def test_extract_json_object_counts_score_only_malformed_fragments(
+    fragment, fragment_first
+):
+    valid = '{"passed": true, "score": 9}'
+    values = [fragment, valid] if fragment_first else [valid, fragment]
+    with pytest.raises(ValueError, match="Multiple reviewer JSON verdict objects"):
+        _extract_json_object("\n".join(values))
+
+
+@pytest.mark.parametrize("fenced_first", [False, True])
+def test_extract_json_object_refuses_fenced_and_unfenced_verdicts(fenced_first):
+    values = ['{"passed": true, "score": 9}', '{"passed": false, "score": 2}']
+    index = 0 if fenced_first else 1
+    values[index] = f"```json\n{values[index]}\n```"
+    with pytest.raises(ValueError, match="Multiple reviewer JSON verdict objects"):
+        _extract_json_object("\n".join(values))
+
+
+def test_extract_json_object_refuses_array_verdicts_with_escaped_keys():
+    escaped_key = '"pa' + chr(92) + 'u0073sed"'
+    output = '[{"passed": true, "score": 9}, {' + escaped_key + " \n : false}]"
+    with pytest.raises(ValueError, match="Multiple reviewer JSON verdict objects"):
+        _extract_json_object(output)
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    ['Stray `{` with a 5" note.\n', '{"note": "unfinished prose\n'],
+)
+def test_extract_json_object_finds_one_verdict_after_unrelated_malformed_prose(prefix):
+    payload = {"passed": True, "score": 9}
+    assert _extract_json_object(prefix + json.dumps(payload)) == payload
+
+
+def test_extract_json_object_preserves_strings_with_braces_and_repairs_fenced_end():
+    payload = {
+        "passed": True,
+        "score": 9,
+        "reasoning": 'Examples {} and {  } and {"passed": false}; slash \\ then {}.',
+    }
+    output = "```json\n" + json.dumps(payload)[:-1] + "\n```"
+    assert _extract_json_object(output) == payload
+
+
+def test_extract_json_object_counts_fenced_repaired_payload_only_once():
+    output = '```json\n{"passed": true, "score": 9, "issues": [],}\n```'
+
+    assert _extract_json_object(output) == {"passed": True, "score": 9, "issues": []}
+
+
+def test_extract_json_object_keeps_nested_metadata_and_quoted_json_in_one_payload():
+    payload = {
+        "passed": True,
+        "score": 9,
+        "metadata": {"score": 1, "transport": {"request_id": "r1"}},
+        "reasoning": 'A string example {"passed": false} is not another object.',
+    }
+    output = json.dumps({"type": "thread.started", "metadata": {"id": "r1"}})
+    output += f"\n```json\n{json.dumps(payload)}\n```\n"
+    output += json.dumps({"type": "complete", "metadata": {"id": "r1"}})
+
+    assert _extract_json_object(output) == payload
+
+
+def test_extract_json_object_accepts_one_review_inside_transport_metadata():
+    payload = {"passed": True, "score": 9, "issues": []}
+
+    assert (
+        _extract_json_object(json.dumps({"type": "message", "payload": payload}))
+        == payload
+    )
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"passed": True, "score": 9, "final": {"passed": False, "score": 1}},
+        {"passed": False, "score": 1, "draft": {"passed": True, "score": 9}},
+        {"score": 9, "payload": {"passed": False, "score": 1}},
+    ],
+)
+def test_extract_json_object_refuses_a_second_explicit_nested_verdict(payload):
+    with pytest.raises(ValueError, match="Multiple reviewer JSON verdict objects"):
+        _extract_json_object(json.dumps(payload))
+
+
+@pytest.mark.parametrize(
+    "field,first,second",
+    [
+        ("passed", False, True),
+        ("passed", True, False),
+        ("score", 1, 9),
+        ("score", 9, 1),
+        ("blocking_issues", ["bad"], []),
+    ],
+)
+@pytest.mark.parametrize("form", ["plain", "fenced", "comma", "brace", "loose"])
+def test_reviewer_duplicate_keys_fail_closed_in_repaired_objects(
+    field, first, second, form
+):
+    fields = {
+        "passed": True,
+        "score": 9,
+        "blocking_issues": [],
+    }
+    fields.pop(field)
+    items = [f"{json.dumps(key)}: {json.dumps(value)}" for key, value in fields.items()]
+    items.extend(
+        [f"{json.dumps(field)}: {json.dumps(value)}" for value in (first, second)]
+    )
+    output = "{" + ", ".join(items) + "}"
+    if form == "fenced":
+        output = f"```json\n{output}\n```"
+    elif form == "comma":
+        output = output[:-1] + ",}"
+    elif form == "brace":
+        output = output[:-1]
+    elif form == "loose":
+        output = '{"reasoning": "first\nsecond", ' + output[1:]
+
+    with pytest.raises(ValueError, match="Duplicate JSON object key"):
+        _extract_json_object(output)
+
+
+@pytest.mark.parametrize("suffix", ["", " trailing prose"])
+def test_duplicate_decoded_keys_are_refused_even_in_raw_decode_fallback(suffix):
+    escaped_key = '"pa' + chr(92) + 'u0073sed"'
+    output = '{"passed": false, ' + escaped_key + ': true, "score": 9}' + suffix
+
+    with pytest.raises(ValueError, match="Duplicate JSON object key"):
+        validator_pipeline._decode_json_object_candidate(output)
+
+
+def test_duplicate_nested_metadata_keys_cannot_be_silently_overwritten():
+    with pytest.raises(ValueError, match="Duplicate JSON object key"):
+        _extract_json_object(
+            '{"passed": true, "score": 9, "metadata": {"detail": 1, "detail": 2}}'
+        )
+
+
+def test_equal_keys_in_distinct_metadata_objects_remain_valid():
+    payload = {
+        "passed": True,
+        "score": 9,
+        "metadata": {"score": 1, "nested": {"score": 2}},
+    }
+    assert _extract_json_object(json.dumps(payload)) == payload
+
+
+_BRACE_STRING_FAILURE_FIELDS = '"passed":false,"score":1,"blocking_issues":["x"]}'
+_BRACE_STRING_PREFIXES = [
+    # An unknown string field that ends in a brace, before the verdict keys.
+    '{"note":"{",',
+    '{"note":"{  ",',
+    '{"note": "see {" ,',
+    '{"notes":["{"],',
+    '{"{":1,',
+    # The closing quote, a comma and the next key's quote spell a "key".
+    '{"note":"{",":":1,',
+    '{"note":"{  ",": ":1,',
+]
+
+
+@pytest.mark.parametrize("prefix", _BRACE_STRING_PREFIXES)
+@pytest.mark.parametrize("failure_first", [True, False])
+@pytest.mark.parametrize("fenced", [False, True])
+def test_extract_json_object_string_ending_in_brace_cannot_hide_a_failing_verdict(
+    prefix, failure_first, fenced
+):
+    values = [prefix + _BRACE_STRING_FAILURE_FIELDS, '{"passed":true,"score":9}']
+    if not failure_first:
+        values.reverse()
+    if fenced:
+        values = [f"```json\n{value}\n```" for value in values]
+
+    with pytest.raises(ValueError, match="Multiple reviewer JSON verdict objects"):
+        _extract_json_object("\n".join(values))
+
+
+@pytest.mark.parametrize("prefix", _BRACE_STRING_PREFIXES)
+@pytest.mark.parametrize("fenced", [False, True])
+def test_extract_json_object_returns_one_failing_verdict_after_brace_string(
+    prefix, fenced
+):
+    output = prefix + _BRACE_STRING_FAILURE_FIELDS
+    expected = json.loads(output)
+    assert expected["passed"] is False
+    if fenced:
+        output = f"Review:\n```json\n{output}\n```\nDone."
+
+    assert _extract_json_object(output) == expected
+
+
+@pytest.mark.parametrize("prefix", _BRACE_STRING_PREFIXES)
+def test_extract_json_object_lexer_sees_verdict_keys_after_brace_string(prefix):
+    # The lexer alone, without the decoded cross-check, must keep the keys.
+    spans = validator_pipeline._review_json_object_spans(
+        prefix + '"passed":false,"score":1,}'
+    )
+
+    assert [(span.start, span.review_like, span.has_passed) for span in spans] == [
+        (0, True, True)
+    ]
+
+
+@pytest.mark.parametrize(
+    "hidden",
+    [
+        '{"note":"{",":":1,"passed":false,"score":1}',
+        '{"type":"m","note":"{",":":1,"payload":{"passed":false,"score":1}}',
+        '[{"note":"{",":":1,"score":1,"blocking_issues":["x"]}]',
+    ],
+)
+@pytest.mark.parametrize("hidden_first", [True, False])
+def test_extract_json_object_refuses_decoded_verdict_the_lexer_did_not_select(
+    monkeypatch, hidden, hidden_first
+):
+    # Defense in depth: restore the lexer that a string ending in a brace
+    # desynchronizes. The independent decode must still fail closed.
+    monkeypatch.setattr(
+        validator_pipeline, "_brace_in_string_starts_object", lambda *_a: True
+    )
+    values = [hidden, '{"passed":true,"score":9}']
+    if not hidden_first:
+        values.reverse()
+
+    with pytest.raises(ValueError, match="Multiple reviewer JSON verdict objects"):
+        _extract_json_object("\n".join(values))
+
+
+@pytest.mark.parametrize(
+    "output,expected",
+    [
+        (
+            'Prose {x} first.\n```json\n{"passed": true, "score": 9}\n```\nEnd {}.',
+            {"passed": True, "score": 9},
+        ),
+        (
+            '{"type":"message","payload":{"passed":true,"score":9,'
+            '"details":{"score":1,"sub":[{"score":2}]}}}',
+            {
+                "passed": True,
+                "score": 9,
+                "details": {"score": 1, "sub": [{"score": 2}]},
+            },
+        ),
+        (
+            '{"passed": true, "score": 9, "metadata": {"score": 1}',
+            {"passed": True, "score": 9, "metadata": {"score": 1}},
+        ),
+        (
+            '{"passed": false, "score": 2, "reasoning": "Use '
+            '{\\"passed\\": true} and { \\"score\\": 9 } and {"}',
+            {
+                "passed": False,
+                "score": 2,
+                "reasoning": 'Use {"passed": true} and { "score": 9 } and {',
+            },
+        ),
+    ],
+)
+def test_extract_json_object_decoded_cross_check_keeps_single_verdict_shapes(
+    output, expected
+):
+    assert _extract_json_object(output) == expected
+
+
+_PASSING_VERDICT = '{"passed":true,"score":9}'
+_DAMAGED_FAILING_VERDICTS = [
+    # A brace before a quote that valid JSON could close a string with.
+    ('{"{",]":1,"passed":false,"blocking_issues":["x"],}', " "),
+    ('{"note":"{"","passed":false,"score":1,"blocking_issues":["x"]', "\n"),
+    (
+        '{"note":"{"\n ","passed":false,"score":1,"blocking_issues":["wrong and/or"]}',
+        "",
+    ),
+    (
+        '{"note":"]a{"","passed":false,"score":1,"blocking_issues":["wrong and/or"],}',
+        "\n",
+    ),
+    ('{"x":"abc\n{",":1,"passed":false,"blocking_issues":["bad"],}', "\n"),
+    # An odd number of quotes, or a string that ends in a backslash.
+    (
+        '{"note":"\\","passed":false,"score":1,"blocking_issues":["wrong and/or"]}',
+        "",
+    ),
+    ('{"note":""","passed":false,"score":1,"blocking_issues":["x"]', ""),
+    ('{""]":1,"passed":false,"blocking_issues":["x"],}', ""),
+    ('{"reasoning":"the 5" rule","passed":false,"score":1}', "\n"),
+    # The same damage before a failure that has no `passed` key.
+    ('{"note":"\\","score":1,"blocking_issues":["wrong and/or"]}', ""),
+    ('{""]":1,"blocking_issues":["x"],}', ""),
+    ('{"{",]":1,"blocking_issues":["x"],}', " "),
+    ('{"note":"{"","score":1,"blocking_issues":["x"]', "\n"),
+    ('{"note":""","reasoning":"wrong"', "\n"),
+    # Pseudo-JSON that neither the lexer nor the decoder reads.
+    ("{'passed': false, 'score': 1, 'blocking_issues': ['x']}", "\n"),
+    ("{passed: false, score: 1}", "\n"),
+    ("{\n  score: 1,\n  passed: false\n}", "\n"),
+    ("{ /* verdict */ passed: false}", "\n"),
+    ('{/*c*/"passed":false}', "\n"),
+    ("{“passed”: false}", "\n"),
+    ("{‘passed’: false}", "\n"),
+    ('{"Passed":false}', "\n"),
+    ('{"PASSED" : false}', "\n"),
+    ('{"p\\u0061ssed":false,"score":1}', "\n"),
+    ('{"P\\u0061ssed":false}', "\n"),
+    ('{"note":"\\","sc\\u006fre":1}', "\n"),
+    # Comments and U+FEFF as lenient parsers skip them.
+    ("{ # final answer\n  passed: false }", "\n"),
+    ('{"x": 1, // c\n passed: false}', "\n"),
+    ("{ // a\n # b\n /* c */ Passed /* d */ \ufeff: false}", "\n"),
+    ('{"passed" /* final */ : false}', "\n"),
+    ('{"passed"\ufeff: false}', "\n"),
+    ('{"score" /**/ : 2}', "\n"),
+    ("{\ufeffpassed: false}", "\n"),
+    ("{'passed' /* c */ /* d */: false}", "\n"),
+    ('{"p\\u0061ssed" /* c */\ufeff: false}', "\n"),
+    ('{"note":"\\","blocking_issues"/**/\ufeff:["x"]}', "\n"),
+]
+_DAMAGED_VERDICTS_THE_LEXER_READS = {
+    '{"reasoning":"the 5" rule","passed":false,"score":1}',
+    '{"p\\u0061ssed":false,"score":1}',
+}
+_KEY_OUTSIDE_VERDICT_ERROR = "Reviewer JSON key outside the verdict object in output"
+
+
+@pytest.mark.parametrize(("failing", "separator"), _DAMAGED_FAILING_VERDICTS)
+@pytest.mark.parametrize("failing_first", [True, False])
+def test_extract_json_object_damaged_failing_verdict_cannot_be_superseded(
+    failing, separator, failing_first
+):
+    values = [failing, _PASSING_VERDICT]
+    if not failing_first:
+        values.reverse()
+    # The lexer reads these two as a second verdict. The raw key scan
+    # refuses the others, with its own message.
+    expected = (
+        "Multiple reviewer JSON verdict objects"
+        if failing in _DAMAGED_VERDICTS_THE_LEXER_READS
+        else _KEY_OUTSIDE_VERDICT_ERROR
+    )
+
+    with pytest.raises(ValueError, match=expected):
+        _extract_json_object(separator.join(values))
+
+
+@pytest.mark.parametrize(
+    "reasoning",
+    [
+        "tests passed: 3",
+        "3 failed, passed: 2; score: 9 of 10",
+        'the "passed" flag and the "score" field are right',
+        'Use {"passed": false, "score": 1} when it is wrong.',
+        "Use 'passed' or {passed} or passed:true or 'passed: no' in prose",
+        "The test sets 'passed': true without checking",
+        "expected {'passed': True, 'score': 9}",
+        "returns {passed: true} always",
+        "cases ok,\npassed: 3\nfailed: 0",
+        'The field \u201cpassed\u201d: is right and "Passed": too',
+        'issues: none; reasoning: n/a; the map {"a b c is odd',
+        'a backslash \\ and a quote " before "passed" : here',
+        "ends in a backslash \\",
+    ],
+)
+@pytest.mark.parametrize("form", ["plain", "fenced", "pretty", "wrapped", "comma"])
+def test_extract_json_object_raw_key_count_accepts_one_verdict(reasoning, form):
+    payload = {
+        "score": 9,
+        "passed": True,
+        "blocking_issues": [],
+        "reasoning": reasoning,
+        "details": {"score": 8, "issues": [], "notes": [{"reasoning": reasoning}]},
+    }
+    output = json.dumps(payload)
+    if form == "fenced":
+        output = f"Review of {{x}}: it passed.\n```json\n{output}\n```\nDone: passed."
+    elif form == "pretty":
+        output = json.dumps(payload, indent=2)
+    elif form == "wrapped":
+        output = json.dumps({"type": "message", "payload": payload})
+    elif form == "comma":
+        output = output[:-1] + ",}"
+
+    assert _extract_json_object(output) == payload
+
+
+def test_extract_json_object_accepts_key_spellings_in_a_raw_newline_string():
+    output = '{"score":9,"passed":true,"reasoning":"cases ok,\npassed: 3\nfailed: 0"}'
+    assert _extract_json_object(output) == {
+        "score": 9,
+        "passed": True,
+        "reasoning": "cases ok,\npassed: 3\nfailed: 0",
+    }
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        'I set "passed": true because all checks hold.',
+        'The "score": 9 is high.',
+        "Schema: { passed: <boolean>, score: <float> }",
+        "Summary:\n  checks run: 4,\n  passed: 4",
+        "The test sets 'passed': true without checking.",
+    ],
+)
+@pytest.mark.parametrize("prose_first", [True, False])
+@pytest.mark.parametrize("fenced", [True, False])
+def test_extract_json_object_refuses_review_keys_in_prose_outside_the_verdict(
+    prose, prose_first, fenced
+):
+    # Deliberate fail-closed policy: outside the decoded verdict, a key token
+    # in prose cannot be told from a second verdict that could not be read.
+    verdict = _PASSING_VERDICT
+    if fenced:
+        verdict = f"```json\n{verdict}\n```"
+    values = [prose, verdict] if prose_first else [verdict, prose]
+
+    with pytest.raises(ValueError, match=_KEY_OUTSIDE_VERDICT_ERROR):
+        _extract_json_object("\n".join(values))
+    # The same words inside the verdict's own string are string content.
+    payload = {"passed": True, "score": 9, "reasoning": prose}
+    assert _extract_json_object(json.dumps(payload)) == payload
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "Checked rules #1, #2 // both fine\nAll tests passed.",
+        "Steps: a, b, # of cases is 4\nresult: passed",
+        "The flag /* see note */ : is described above; passed /* yes */.",
+        "{ # a map\n  status: passed }",
+        "See \ufeff: and 'passed' \ufeff here, also {// c\n failed: 0}",
+        # Disclosed limits of the raw scan: these spellings are not counted.
+        '{\\"passed\\": false}',
+        '{"x": 1, passed: false}',
+        "{'score': 1}",
+        '{"passed" // c\n : false}',
+        '{"passed"\u200b: false}',
+    ],
+)
+@pytest.mark.parametrize("prose_first", [True, False])
+def test_extract_json_object_raw_key_scan_passes_uncounted_text_outside_the_verdict(
+    prose, prose_first
+):
+    values = [prose, _PASSING_VERDICT] if prose_first else [_PASSING_VERDICT, prose]
+    assert _extract_json_object("\n".join(values)) == {"passed": True, "score": 9}
+
+
+@pytest.mark.parametrize("key", ["blocking_issues", "non_blocking_issues", "passed"])
+@pytest.mark.parametrize("fragment_first", [True, False])
+def test_extract_json_object_escaped_nested_key_cannot_absorb_a_hidden_fragment(
+    key, fragment_first
+):
+    # A fully \uXXXX-escaped key in the passing object is a decoded key that
+    # no raw token shows. It must not balance a raw key of a hidden fragment.
+    escaped = "".join(f"\\u{ord(char):04x}" for char in key)
+    passing = '{"passed":true,"score":9,"details":{"%s":[]}}' % escaped
+    if key == "passed":
+        passing = '{"score":9,"blocking_issues":[],"details":{"%s":1}}' % escaped
+    fragment = '{"note":"\\","%s":["wrong and/or"],}' % key
+    values = [fragment, passing] if fragment_first else [passing, fragment]
+    # An escaped nested `passed` is itself a second verdict for the lexer.
+    expected = (
+        "Multiple reviewer JSON verdict objects"
+        if key == "passed"
+        else _KEY_OUTSIDE_VERDICT_ERROR
+    )
+
+    with pytest.raises(ValueError, match=expected):
+        _extract_json_object("\n".join(values))
+    # The escaped spelling is also found outside a verdict, at any key length.
+    hidden = '{"note":"\\","%s":["x"],}' % escaped
+    with pytest.raises(ValueError, match=_KEY_OUTSIDE_VERDICT_ERROR):
+        _extract_json_object(hidden + "\n" + _PASSING_VERDICT)
+
+
+def test_decode_candidate_extent_ends_at_the_decoded_prefix():
+    decode = validator_pipeline._decode_json_object_candidate_extent
+    verdict = '{"passed": true, "score": 9}'
+
+    assert decode(verdict) == ({"passed": True, "score": 9}, len(verdict))
+    assert decode(f"  {verdict}\n") == ({"passed": True, "score": 9}, len(verdict) + 3)
+    data, consumed = decode(f'  {verdict} "blocking_issues": ["x"]}}')
+    assert (data, consumed) == ({"passed": True, "score": 9}, 2 + len(verdict))
+    # The count maps back through the trailing-comma repair.
+    repaired = '{"issues": [1,], "passed": true,}'
+    data, consumed = decode(repaired + ' "score": 1,}')
+    assert data == {"issues": [1], "passed": True}
+    assert consumed == len(repaired)
+
+
+@pytest.mark.parametrize(
+    "verdict",
+    ['{"passed": true, "score": 9}', '{"issues": [1,], "passed": true, "score": 9,}'],
+)
+def test_extract_json_object_refuses_a_fragment_after_a_decoded_prefix(
+    monkeypatch, verdict
+):
+    # The decoder accepts a prefix of its candidate. If the lexer ever hands
+    # it more than one object, the text after the prefix is outside.
+    output = verdict + ' "blocking_issues": ["wrong and/or"]}'
+    whole = validator_pipeline._ReviewJsonObjectSpan(
+        0, len(output), review_like=True, has_passed=True
+    )
+    monkeypatch.setattr(
+        validator_pipeline, "_review_json_object_spans", lambda _output: [whole]
+    )
+    assert validator_pipeline._decode_json_object_candidate(output)["passed"] is True
+
+    with pytest.raises(ValueError, match=_KEY_OUTSIDE_VERDICT_ERROR):
+        _extract_json_object(output)
+    assert _extract_json_object(verdict + " and no more.}")["passed"] is True
+
+
+# These inputs take about 0.3 s on a developer machine. A shared CI runner has
+# taken more than 1 s for the same work, so the bound leaves room for runner
+# variance. Without the caps and the linear scans the same inputs take minutes.
+_PARSER_TIME_BOUND_SECONDS = 5
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "{" + "/**/" * 200 + "x",
+        "{" + "/*" * 20000,
+        "{ /* " + "* " * 20000,
+        "\\" * 100000 + '"',
+        '"a' * 50000,
+        ",\n" * 50000,
+        'word "quoted": thing, {x}\n' * 20000,
+        '"passed" /*' * 20000,
+        '"passed" ' + "/**/ " * 20000,
+        '"k" /* ' * 20000,
+        "{ # c\n" * 20000,
+        ", // c\n# d\n/* e */" * 20000,
+        "\ufeff" * 50000 + '"passed" ' + "\ufeff " * 50000,
+    ],
+    ids=[
+        "closed-comments",
+        "open-comments",
+        "comment-stars",
+        "backslashes",
+        "quotes",
+        "comma-lines",
+        "prose-braces",
+        "key-open-comments",
+        "key-closed-comments",
+        "any-key-open-comments",
+        "brace-line-comments",
+        "comma-line-comments",
+        "byte-order-marks",
+    ],
+)
+def test_extract_json_object_raw_key_scan_does_not_backtrack(tail):
+    started = time.perf_counter()
+    assert _extract_json_object(_PASSING_VERDICT + "\n" + tail)["passed"] is True
+    assert time.perf_counter() - started < _PARSER_TIME_BOUND_SECONDS
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        _PASSING_VERDICT + '{"a":' * 20000,
+        _PASSING_VERDICT + '{"a":' * 80000,
+        _PASSING_VERDICT + '{"' * 80000,
+        '{"a":"' + '{ "x' * 80000 + '"}' + _PASSING_VERDICT,
+    ],
+    ids=["open-objects-20k", "open-objects-80k", "brace-quotes", "in-string-starts"],
+)
+def test_extract_json_object_caps_failed_decode_attempts_and_fails_closed(output):
+    # Every failed decode attempt can cost time in proportion to the output.
+    started = time.perf_counter()
+    with pytest.raises(ValueError, match="Too many undecodable JSON object starts"):
+        _extract_json_object(output)
+    assert time.perf_counter() - started < _PARSER_TIME_BOUND_SECONDS
+
+
+def test_extract_json_object_caps_failed_lexer_span_decodes_and_fails_closed():
+    # No review key: every lexer span is decoded in turn. Those attempts
+    # share the budget of the well-formed scan, which this input leaves
+    # one short of the cap.
+    cap = validator_pipeline._MAX_UNDECODABLE_JSON_OBJECT_STARTS
+    output = '{"a":' * (cap - 1) + "[" + "1," * 10000 + "]x"
+    assert validator_pipeline._scan_well_formed_json_objects(output) == ([], cap - 1)
+
+    started = time.perf_counter()
+    with pytest.raises(ValueError, match="Too many undecodable JSON object starts"):
+        _extract_json_object(output)
+    assert time.perf_counter() - started < _PARSER_TIME_BOUND_SECONDS
+    # Under the shared budget the fallback still finds a plain object.
+    assert _extract_json_object('see {"k": 1,\n' * 20 + '{"type": "note"}') == {
+        "type": "note"
+    }
+
+
+def test_extract_json_object_decode_attempt_cap_spares_long_legitimate_output():
+    cap = validator_pipeline._MAX_UNDECODABLE_JSON_OBJECT_STARTS
+    payload = {
+        "passed": True,
+        "score": 9,
+        # Inside the decoded verdict: the scan jumps past the whole object.
+        "reasoning": 'the map {"a": 1} and {"b ' * 5000,
+        "details": [{"note": "n"}] * 2000,
+    }
+    # Prose braces cannot start a JSON object and are not attempts at all;
+    # a few hundred starts that fail to decode stay under the cap.
+    prose = "The flow map {x: 1} and {y} here.\n" * 5000 + 'see {"k": \n' * (cap // 2)
+
+    started = time.perf_counter()
+    assert _extract_json_object(prose + json.dumps(payload) + prose) == payload
+    assert time.perf_counter() - started < _PARSER_TIME_BOUND_SECONDS
+    with pytest.raises(ValueError, match="Too many undecodable JSON object starts"):
+        _extract_json_object('see {"k": \n' * (cap + 1) + json.dumps(payload))
+
+
+def test_extract_json_object_accepts_key_spelling_in_a_well_formed_wrapper():
+    # The well-formed object around the verdict is decoded JSON too: its
+    # other fields are string content, not text outside the verdict.
+    output = (
+        '{"type":"result","note":"model said \'passed\': true",'
+        '"result":{"passed":true,"score":9}}'
+    )
+    assert _extract_json_object(output) == {"passed": True, "score": 9}
+    # The same note outside any decoded object is refused.
+    with pytest.raises(ValueError, match=_KEY_OUTSIDE_VERDICT_ERROR):
+        _extract_json_object("model said 'passed': true\n" + _PASSING_VERDICT)
+
+
+@pytest.mark.parametrize("hidden_first", [True, False])
+def test_decoded_cross_check_reads_pretty_printed_objects(monkeypatch, hidden_first):
+    # Isolate the decoded cross-check: restore the lexer that a string ending
+    # in a brace desynchronizes, and switch the raw key scan off.
+    monkeypatch.setattr(
+        validator_pipeline, "_brace_in_string_starts_object", lambda *_a: True
+    )
+    monkeypatch.setattr(
+        validator_pipeline, "_refuse_review_keys_outside_verdict", lambda *_a: None
+    )
+    hidden = '{\n  "note": "{",\n  ":": 1,\n  "passed": false,\n  "score": 1\n}'
+    assert [
+        (start, end)
+        for start, end, _data in validator_pipeline._well_formed_json_objects(
+            "x " + hidden
+        )
+    ] == [(2, 2 + len(hidden))]
+    values = [hidden, _PASSING_VERDICT]
+    if not hidden_first:
+        values.reverse()
+
+    with pytest.raises(ValueError, match="Multiple reviewer JSON verdict objects"):
+        _extract_json_object("\n".join(values))
+
+
+_REVIEWER_DUPLICATE_WRAPPERS = {
+    # The inputs of the review that found this, then the minimal shape.
+    "long": (
+        '{",": 0, "score": 2, "passed": false, "blocking_issues": ["wrong and/or"]}',
+        '{"score": 9, "passed": true, "blocking_issues": []}',
+    ),
+    "short": ('{",": 0, "passed": false}', '{"score": 9, "passed": true}'),
+    "score-only": ('{",": 0, "score": 2, "issues": ["x"]}', _PASSING_VERDICT),
+}
+
+
+def _hidden_duplicate_wrapper(wrapper_key, values, fenced):
+    # An unclosed string before the wrapper: the lexer reads a brace before
+    # a key that begins with a separator or a closer as string content, so
+    # it sees neither the wrapper nor the first object in it.
+    wrapper = '{"%s": 0, "a": %s, "a": %s}' % (wrapper_key, *values)
+    output = '{"x": "' + wrapper
+    return f"Review:\n```json\n{output}\n```\n" if fenced else output
+
+
+@pytest.mark.parametrize("form", sorted(_REVIEWER_DUPLICATE_WRAPPERS))
+@pytest.mark.parametrize("failing_first", [True, False])
+@pytest.mark.parametrize("fenced", [True, False])
+def test_extract_json_object_duplicate_wrapper_key_cannot_hide_a_failing_verdict(
+    form, failing_first, fenced
+):
+    # The standard decoder keeps the last value of a repeated key. Without
+    # the unique-key hook, the passing object replaced the failing one in the
+    # decoded wrapper, and the wrapper then covered the failing text.
+    values = list(_REVIEWER_DUPLICATE_WRAPPERS[form])
+    if not failing_first:
+        values.reverse()
+    output = _hidden_duplicate_wrapper(",", values, fenced)
+
+    with pytest.raises(ValueError, match="Duplicate JSON object key"):
+        _extract_json_object(output)
+
+
+@pytest.mark.parametrize("wrapper_key", [",", ":", "]", ", a", ":b", "][", "]}"])
+@pytest.mark.parametrize("hidden_key", [",", ":", "}", "]", ",a", ": b", "}]", "]}"])
+@pytest.mark.parametrize("failing_first", [True, False])
+def test_extract_json_object_duplicate_wrapper_key_refused_for_every_hidden_start(
+    wrapper_key, hidden_key, failing_first
+):
+    values = ['{"%s": 0, "passed": false}' % hidden_key, '{"score": 9, "passed": true}']
+    if not failing_first:
+        values.reverse()
+
+    with pytest.raises(ValueError, match="Duplicate JSON object key"):
+        _extract_json_object(_hidden_duplicate_wrapper(wrapper_key, values, False))
+
+
+@pytest.mark.parametrize("wrapper_key", ["}", "}}", "}]"])
+@pytest.mark.parametrize("hidden_key", [",", ":", "}", "]"])
+@pytest.mark.parametrize("failing_first", [True, False])
+def test_extract_json_object_wrapper_key_starting_with_a_brace_hides_nothing(
+    wrapper_key, hidden_key, failing_first
+):
+    # Not a regression of the duplicate-key defect: `{"x": "{"}` is a whole
+    # object, so the wrapper never forms and both verdicts stay visible.
+    values = ['{"%s": 0, "passed": false}' % hidden_key, '{"score": 9, "passed": true}']
+    if not failing_first:
+        values.reverse()
+
+    with pytest.raises(ValueError, match="Multiple reviewer JSON verdict objects"):
+        _extract_json_object(_hidden_duplicate_wrapper(wrapper_key, values, False))
+
+
+@pytest.mark.parametrize(
+    "wrapper",
+    [
+        # Nested deep, in an array of objects, and next to the selection.
+        '{",": 0, "m": {"n": {"a": %s, "a": %s}}}',
+        '{",": 0, "list": [1, {"a": %s, "a": %s}]}',
+        '{",": 0, "list": [{"a": %s}, {"b": [{"a": 1, "c": %s, "a": 2}]}]}',
+        '[{",": 0, "a": %s, "a": %s}]',
+    ],
+)
+@pytest.mark.parametrize("failing_first", [True, False])
+def test_extract_json_object_nested_duplicate_key_cannot_hide_a_failing_verdict(
+    wrapper, failing_first
+):
+    values = ['{",": 0, "passed": false}', '{"score": 9, "passed": true}']
+    if not failing_first:
+        values.reverse()
+
+    with pytest.raises(ValueError, match="Duplicate JSON object key"):
+        _extract_json_object('{"x": "' + wrapper % tuple(values))
+
+
+def test_well_formed_scan_refuses_a_duplicate_key_instead_of_skipping_the_object():
+    scan = validator_pipeline._well_formed_json_objects
+    assert scan('x {"a": {"k": 1}, "b": [{"k": 2}]}')[0][2] == {
+        "a": {"k": 1},
+        "b": [{"k": 2}],
+    }
+    for output in [
+        'x {"a": 1, "a": 2}',
+        'x {"a": {"k": 1, "k": 2}}',
+        'x {"a": [0, {"b": [{"k": 1, "k": 2}]}]}',
+        # A complete inner object counts although the outer one is damaged.
+        'x {"a": {"k": 1, "k": 2}, oops',
+        # Escaped spellings of one key are one key.
+        'x {"k": 1, "\\u006b": 2}',
+    ]:
+        with pytest.raises(ValueError, match="Duplicate JSON object key"):
+            scan(output)
+
+
+@pytest.mark.parametrize("duplicate_first", [True, False])
+def test_extract_json_object_refuses_a_duplicate_key_outside_the_verdict(
+    duplicate_first,
+):
+    # Deliberate fail-closed policy: a repeated key in any decodable object
+    # of the output refuses it, also an object that is not the verdict.
+    values = ['{"type": "note", "id": 1, "id": 2}', _PASSING_VERDICT]
+    if not duplicate_first:
+        values.reverse()
+
+    with pytest.raises(ValueError, match="Duplicate JSON object key"):
+        _extract_json_object("\n".join(values))
+    assert _extract_json_object('{"type": "note", "id": 1}\n' + _PASSING_VERDICT) == {
+        "passed": True,
+        "score": 9,
+    }
+
+
+def test_reviewer_duplicate_wrapper_key_fails_closed_as_parse_failure(
+    monkeypatch, tmp_path
+):
+    rules_file = tmp_path / "rules.yaml"
+    rules_file.write_text("format: rulespec/v1\nrules: []\n")
+    pipeline = ValidatorPipeline(
+        policy_repo_path=tmp_path,
+        axiom_rules_path=AXIOM_RULES_PATH,
+        enable_oracles=False,
+    )
+    output = _hidden_duplicate_wrapper(",", _REVIEWER_DUPLICATE_WRAPPERS["long"], False)
+    monkeypatch.setattr(
+        validator_pipeline, "run_claude_code", lambda *a, **k: (output, 0)
+    )
+
+    result = pipeline._run_reviewer("generalist-reviewer", rules_file)
+
+    assert result.passed is False
+    assert result.score is None
+    assert "reviewer_parse_failed" in result.issues
+    assert "Duplicate JSON object key" in result.error
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_extract_json_object_fuzzed_failing_verdict_is_never_superseded(seed):
+    rng = random.Random(seed)
+    alphabet = ["{", "}", '"', "\\", ",", ":", "[", "]", " ", "\n", "a"]
+
+    def noise(limit):
+        return "".join(rng.choice(alphabet) for _ in range(rng.randint(0, limit)))
+
+    failing_forms = [
+        '{{"note":"{0}","passed":false,"score":1,"blocking_issues":["wrong"]}}',
+        '{{"note":"{0}","passed":false,"score":1,"blocking_issues":["wrong"],}}',
+        '{{"{0}":1,"passed":false,"blocking_issues":["x"],}}',
+        '{{"passed":false,"score":1,"blocking_issues":["{0}"]}}',
+        '{{"note":"{0}","passed":false,"score":1,"blocking_issues":["x"]',
+        '{{"note":"{0}","score":1,"blocking_issues":["wrong"],}}',
+        '{{"{0}":1,"blocking_issues":["x"],}}',
+        '{{"note":"{0}","score":1,"blocking_issues":["x"]',
+    ]
+    passing_forms = [
+        _PASSING_VERDICT,
+        '{"score": 9, "passed": true, "blocking_issues": []}',
+        '```json\n{"passed": true, "score": 9}\n```',
+    ]
+    separators = ["\n", "\n\n", " ", "", "\nprose {x} here\n", "\n```\n", ","]
+    # Objects whose first key begins with a separator or a closer: after an
+    # unclosed string the lexer reads their brace as string content.
+    hidden_failing_forms = [
+        '{{"{1}":0,"passed":false,"score":1,"blocking_issues":["wrong"]}}',
+        '{{"{1}{0}":0,"passed":false}}',
+        '{{"{1}":0,"score":1,"blocking_issues":["wrong"]}}',
+        '{{"{1}":0,"note":"{0}","passed":false,"score":1,}}',
+    ]
+    duplicate_wrappers = [
+        # One key twice: the standard decoder keeps only the last value.
+        '{{"{0}":0,"{1}":{2},"{1}":{3}}}',
+        '{{"{0}":0,"m":{{"{1}":{2},"{1}":{3}}}}}',
+        '{{"{0}":0,"list":[{{"{1}":{2},"{1}":{3}}}]}}',
+        '{{"{0}":0,"{1}":{2},"k":1,"{1}":{3},}}',
+        '[{{"{0}":0,"{1}":{2},"{1}":{3}}}]',
+    ]
+    superseded = []
+    accepted = 0
+    for _ in range(750):
+        failing = rng.choice(failing_forms).format(noise(8))
+        prefix = rng.choice(["", "", "Review:\n", '{"x":"' + noise(4), noise(5)])
+        passing, separator = rng.choice(passing_forms), rng.choice(separators)
+        outputs = [
+            prefix + separator.join(values)
+            for values in ([failing, passing], [passing, failing])
+        ]
+        hidden = rng.choice(hidden_failing_forms).format(noise(3), rng.choice(",:}]"))
+        wrapper = rng.choice(duplicate_wrappers)
+        opening = rng.choice(['{"x": "', '{"x":"' + noise(2), '```json\n{"n":"'])
+        for values in ([hidden, passing_forms[0]], [passing_forms[1], hidden]):
+            outputs.append(
+                opening
+                + wrapper.format(
+                    rng.choice(",:}]"), rng.choice(["a", "passed", "x y"]), *values
+                )
+                + rng.choice(["", "\n```", separator + passing])
+            )
+        for output in outputs:
+            try:
+                data = _extract_json_object(output)
+            except ValueError:
+                continue
+            if data.get("passed") is not False:
+                superseded.append(output)
+            accepted += 1
+
+    assert superseded == []
+    # Both objects are always present, so every input is refused.
+    assert accepted == 0
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_reviewer_multiple_verdicts_fail_closed_as_parse_failure(
+    monkeypatch, tmp_path, first
+):
+    rules_file = tmp_path / "rules.yaml"
+    rules_file.write_text("format: rulespec/v1\nrules: []\n")
+    pipeline = ValidatorPipeline(
+        policy_repo_path=tmp_path,
+        axiom_rules_path=AXIOM_RULES_PATH,
+        enable_oracles=False,
+    )
+    output = "\n".join(
+        json.dumps({"passed": passed, "score": 9 if passed else 2})
+        for passed in [first, not first]
+    )
+    monkeypatch.setattr(
+        validator_pipeline, "run_claude_code", lambda *a, **k: (output, 0)
+    )
+
+    result = pipeline._run_reviewer("generalist-reviewer", rules_file)
+
+    assert result.passed is False
+    assert result.score is None
+    assert "reviewer_parse_failed" in result.issues
+    assert "Multiple reviewer JSON verdict objects" in result.error
+    assert result.raw_output == output
 
 
 def test_rulespec_ci_executes_companion_test_outputs(real_engine, tmp_path):

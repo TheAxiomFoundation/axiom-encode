@@ -76,8 +76,7 @@ def test_encoder_prompt_puts_a_gated_cap_in_its_own_rule():
     )
     assert (
         "encode the capped amount in its own `kind: derived` rule whose formula "
-        "is only the clamp, e.g. `min(max(0, amount), cap)`, with no comparison"
-        in formula
+        "is only the clamp, e.g. `min(amount, cap)`, with no comparison" in formula
     )
     assert "`if gate_measure > gate_threshold: capped_amount else: 0`" in formula
     assert (
@@ -109,79 +108,57 @@ def test_encoder_prompt_puts_a_gated_cap_in_its_own_rule():
         assert block in " ".join(ENCODER_PROMPT.split())
 
 
-_UNSTATED_FLOOR_START = (
-    "- A single source-stated amount or a bare input that a rule returns as its result"
+_FLOOR_RULE_START = (
+    "- A `max(0, ...)` floor, any other `min`/`max` bound, and a conditional "
+    "whose fallback is `0` or `false` are rules too"
 )
-_UNSTATED_FLOOR_SCOPE = (
-    "(not a difference, not an operand of the floor rules above, and not the "
-    "cap clamp or excess forms below)"
-)
-_UNSTATED_FLOOR_LAST = (
-    "This bullet does not change any rule about a difference, a subtraction, "
-    "an income base, taxable income, an excess, or a cap: those keep the forms "
-    "required above and below."
+_FLOOR_BY_NAME = (
+    "A rule's name never calls for a floor: a benefit, allotment, credit, "
+    "deduction, allowance, subsidy or taxable-income amount that the source's "
+    "arithmetic can make negative stays as computed, e.g. "
+    "`maximum_allotment - household_contribution`, not "
+    "`max(0, maximum_allotment - household_contribution)`, unless a sentence "
+    "states the floor. The same holds for a returned amount, an income base "
+    "inside `min(...)`, and each branch of a conditional."
 )
 
 
-def _unstated_floor_bullet() -> str:
+def _floor_rule_bullet(text: str) -> str:
+    begin = text.index("- A `max(0, ...)` floor, any other")
+    return " ".join(text[begin : text.index("\n- ", begin + 2)].split())
+
+
+def test_encoder_prompt_has_one_floor_rule_and_no_floor_by_name():
+    # Owner decision of 2026-12-01: a floor is written only when a sentence
+    # states it. No bullet asks for a floor from a rule's name, and no
+    # "exception" paragraph keeps the older forms.
     formula = " ".join(_FORMULA_PROTOCOL.split())
-    begin = formula.index(_UNSTATED_FLOOR_START)
-    return formula[begin : formula.index(" - ", begin + 2)]
-
-
-def test_encoder_prompt_does_not_ask_for_a_floor_the_source_does_not_state():
-    # A single returned amount wrapped in `max(0, ...)` invents a floor. The
-    # bullet changes that one thing and no other floor rule.
-    formula = " ".join(_FORMULA_PROTOCOL.split())
-    bullet = _unstated_floor_bullet()
-    assert bullet == (
-        f"{_UNSTATED_FLOOR_START} {_UNSTATED_FLOOR_SCOPE} gets no zero floor of "
-        "its own: do not wrap it in `max(0, ...)` unless the source states a "
-        'floor for it ("not less than zero", "but not below zero", "cannot be '
-        'negative") or the existing encoding of the same rule already has one. '
-        "If the rule returns that amount, return it without a floor, e.g. "
-        "`if amount_qualifies: stated_amount else: 0`, not "
-        "`if amount_qualifies: max(0, stated_amount) else: 0`. "
-        f"{_UNSTATED_FLOOR_LAST}"
-    )
-    assert bullet.endswith(_UNSTATED_FLOOR_LAST)
-    # The general guard and the floors the validators require stay, before
-    # the bullet; the excess and cap forms come after it.
-    guard = formula.index(
-        "Benefit, allotment, credit, deduction, allowance, and subsidy formulas "
-        "must never emit negative money."
-    )
-    reduction = formula.index("floor the result with `max(0, ...)`")
-    income_base = formula.index("use `rate * min(max(0, earned_income), cap)`")
-    taxable = formula.index("Wrap the final selected branch at zero")
-    scope = formula.index(_UNSTATED_FLOOR_START)
-    excess = formula.index("The excluded excess is `max(0, source_amount - cap)`")
-    cap_rule = formula.index("whose formula is only the clamp")
-    assert guard < reduction < income_base < taxable < scope < excess < cap_rule
-    assert formula in " ".join(ENCODER_PROMPT.split())
-
-
-def test_unstated_floor_bullet_says_nothing_new_about_other_floor_rules():
-    # Outside its scope parenthesis and its last sentence, the bullet gives no
-    # instruction about differences, imports, income bases, excesses or caps.
-    bullet = _unstated_floor_bullet()
-    assert bullet.count(_UNSTATED_FLOOR_SCOPE) == 1
-    assert bullet.count(_UNSTATED_FLOOR_LAST) == 1
-    rest = bullet.replace(_UNSTATED_FLOOR_SCOPE, "").replace(_UNSTATED_FLOOR_LAST, "")
-    for word in (
-        "difference",
-        "subtract",
-        "import",
-        "income",
-        "excess",
-        "cap",
-        "reduction",
-        "every",
-        "keep",
-        " - ",
+    bullet = _floor_rule_bullet(_FORMULA_PROTOCOL)
+    assert _FLOOR_BY_NAME in bullet
+    assert "write one only when a sentence of the source states it" in bullet
+    assert "When the source states no bound, write no floor or clamp." in bullet
+    for removed in (
+        "must never emit negative money",
+        "floor the result with `max(0, ...)`",
+        "use `rate * min(max(0, earned_income), cap)`",
+        "Wrap the final selected branch at zero",
+        "must also never be negative",
+        "every branch must be floored",
+        "This takes precedence over the floor bullets",
+        "those keep the forms required above and below",
+        "or the existing encoding of the same rule already has one",
+        "min(max(0, amount), cap)",
     ):
-        assert word not in rest.lower(), word
-    assert rest.count("max(0") == 2  # the "do not wrap" form and the bad example
+        assert removed not in formula, removed
+    assert formula.count(_FLOOR_RULE_START) == 1
+    assert (
+        "When the source states a floor on an amount that has rounding "
+        "alternatives, apply the stated floor in every branch" in formula
+    )
+    # The excess form is the source's own wording ("in excess of", "the
+    # excess"), which states the floor, so it stays.
+    assert "The excluded excess is `max(0, source_amount - cap)`" in formula
+    assert formula in " ".join(ENCODER_PROMPT.split())
 
 
 def test_assemble_strips_blocks_and_cannot_glue_or_stack():

@@ -84,6 +84,11 @@ def _preflight() -> list[str]:
             raise RuntimeError("trusted Python paths escape the runtime root")
     if not sys.flags.isolated or not sys.flags.no_site:
         raise RuntimeError("trusted Python must start with exact -I -S isolation")
+    # -I ignores PYTHONDONTWRITEBYTECODE, so only -B keeps this interpreter
+    # from writing bytecode beside the modules it imports (a replacement trial
+    # requires that no write reaches the RuleSpec checkout).
+    if not sys.flags.dont_write_bytecode or not sys.dont_write_bytecode:
+        raise RuntimeError("trusted Python must start with -B (no bytecode writes)")
     prefixes = (
         sys.prefix,
         sys.exec_prefix,

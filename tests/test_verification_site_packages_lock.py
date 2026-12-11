@@ -232,8 +232,84 @@ def _steps(workflows: dict[str, dict]):
             yield name, job_name, index, step
 
 
+PROGRAM_ENGINE_ARGS_DEFINITION = (
+    "program_engine_args=()",
+    'if [ "$PROGRAM_ENGINE_ENABLED" = "true" ]; then',
+    "program_engine_args+=(--program-rules-engine-binary "
+    '"$GITHUB_WORKSPACE/axiom-program-rules-engine/target/release/axiom-rules-engine" '
+    '--program-rules-engine-commit "$PROGRAM_ENGINE_REF")',
+    "fi",
+)
+PROGRAM_ENGINE_ARGS = (
+    "--program-rules-engine-binary",
+    "$GITHUB_WORKSPACE/axiom-program-rules-engine/target/release/axiom-rules-engine",
+    "--program-rules-engine-commit",
+    "$PROGRAM_ENGINE_REF",
+)
+
+
+def _program_engine_commands(script: str, commands: list[Command]) -> list[Command]:
+    """Expand the one bounded program-engine array, or leave it literal.
+
+    The array has exactly two options, neither of which names a site-packages
+    tree. Its complete definition and one expansion directly before the
+    reviewed array are recognized; any other shape stays literal and fails the
+    provisioner's parser. The expanded command must parse to the same values
+    as the command without it, apart from the two program-engine options.
+    """
+    lines = _logical_lines(script)
+    size = len(PROGRAM_ENGINE_ARGS_DEFINITION)
+    definitions = [
+        index
+        for index in range(len(lines))
+        if tuple(lines[index : index + size]) == PROGRAM_ENGINE_ARGS_DEFINITION
+    ]
+    expansion = '"${program_engine_args[@]}"'
+    if (
+        len(definitions) != 1
+        or script.count("program_engine_args") != 3
+        or script.count(expansion) != 1
+    ):
+        return commands
+    # Defined before it is used: an expansion before the definition passes
+    # an empty array, so the command would carry no engine options.
+    uses = [index for index, line in enumerate(lines) if expansion in line]
+    if len(uses) != 1 or uses[0] < definitions[0] + size:
+        return commands
+    for index, command in enumerate(commands):
+        # Directly before the reviewed array, or last when that is absent.
+        if command.words[-2:] == (
+            "${program_engine_args[@]}",
+            "${reviewed_pr_args[@]}",
+        ):
+            head, tail = command.words[:-2], command.words[-1:]
+        elif command.words[-1:] == ("${program_engine_args[@]}",):
+            head, tail = command.words[:-1], ()
+        else:
+            continue
+        without = replace(command, words=head)
+        expanded = replace(command, words=(*head, *PROGRAM_ENGINE_ARGS))
+        off, on = _provision(without), _provision(expanded)
+        if off is None or on is None or off[1] is None or on[1] is None:
+            continue
+        off_values, on_values = vars(off[1]).copy(), vars(on[1]).copy()
+        on_binary = on_values.pop("program_rules_engine_binary", None)
+        on_commit = on_values.pop("program_rules_engine_commit", None)
+        if (
+            off_values.pop("program_rules_engine_binary", None) is None
+            and off_values.pop("program_rules_engine_commit", None) is None
+            and on_binary == Path(PROGRAM_ENGINE_ARGS[1])
+            and on_commit == PROGRAM_ENGINE_ARGS[3]
+            and off_values == on_values
+        ):
+            commands[index] = replace(expanded, words=(*expanded.words, *tail))
+    return commands
+
+
 def _commands(name: str, job: str, script: str) -> list[Command]:
-    commands = list(_script_commands(script, name, job))
+    commands = _program_engine_commands(
+        script, list(_script_commands(script, name, job))
+    )
     # This one reviewed array has two bounded values, not arbitrary shell
     # arguments. Recognize its complete definition and every textual use;
     # unknown/reassigned arrays stay literal and fail the provisioner's parser.
@@ -2096,3 +2172,64 @@ def test_staging_step_fails_when_the_build_backends_cannot_be_exported(
     assert result.returncode != 0
     assert not any(call[:2] == ["pip", "install"] for call in calls)
     assert seen == []
+
+
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        (
+            "program_engine_args=()",
+            "program_engine_args=(--site-packages /tmp/unlocked)",
+        ),
+        (
+            "program_engine_args=()",
+            "program_engine_args=()\nprogram_engine_args+=(--unknown value)",
+        ),
+        ("program_engine_args=()", ""),
+        ('"${program_engine_args[@]}"', '"${program_engine_args[*]}"'),
+        ('"${program_engine_args[@]}"', '"${unknown_args[@]}"'),
+        (
+            "program_engine_args+=(--program-rules-engine-binary",
+            "program_engine_args+=(--site-packages",
+        ),
+        (
+            '--program-rules-engine-commit "$PROGRAM_ENGINE_REF")',
+            '--program-rules-engine-commit "$PROGRAM_ENGINE_REF" --unknown value)',
+        ),
+        (
+            'if [ "$PROGRAM_ENGINE_ENABLED" = "true" ]; then',
+            "if true; then",
+        ),
+    ],
+)
+def test_unrecognized_program_engine_array_still_fails_closed(old, new):
+    workflows = _load_workflows()
+    step = _provision_step("targeted-signed-reencode.yml", workflows)
+    assert old in step["run"]
+    step["run"] = step["run"].replace(old, new, 1)
+    violations, _ = _provision_violations(workflows)
+    assert any("provisioner refuses its arguments" in item for item in violations)
+
+
+def test_program_engine_array_defined_after_its_use_fails_closed():
+    workflows = _load_workflows()
+    step = _provision_step("targeted-signed-reencode.yml", workflows)
+    script = step["run"]
+    lines = script.splitlines()
+    start = next(
+        index
+        for index, line in enumerate(lines)
+        if line.strip() == PROGRAM_ENGINE_ARGS_DEFINITION[0]
+    )
+    block = lines[start : start + len(PROGRAM_ENGINE_ARGS_DEFINITION)]
+    assert [line.strip() for line in block] == list(PROGRAM_ENGINE_ARGS_DEFINITION)
+    del lines[start : start + len(PROGRAM_ENGINE_ARGS_DEFINITION)]
+    end = next(
+        index
+        for index, line in enumerate(lines)
+        if line.strip() == '"${reviewed_pr_args[@]}"'
+    )
+    lines[end + 1 : end + 1] = block
+    step["run"] = "\n".join(lines) + "\n"
+    violations, _ = _provision_violations(workflows)
+    assert any("provisioner refuses its arguments" in item for item in violations)
