@@ -273,6 +273,8 @@ def test_each_refused_name_is_one_issue_with_all_its_shapes():
     kept = json.loads(guard.fill_requirement(long_name, [shape] * 5))
     assert kept["fill"] == long_name and kept["shapes"][0] == shape
     assert guard.fill_requirement("x", []) is None
+    huge = {"entity": "E" * 200, "dtype": "D" * 200, "period": "Month"}
+    assert guard.fill_requirement("x", [huge]) is None
     assert guard.fill_requirement("n" * 201, [shape]) is None
 
 

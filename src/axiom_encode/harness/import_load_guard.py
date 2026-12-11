@@ -316,7 +316,7 @@ def fill_requirement(
     ``found``. The field is never cut: shapes beyond the bound are left out,
     but at least one is kept, so a requirement never accepts any shape. No
     requirement when the refused module has no rule of that name (nothing to
-    fill) or the name is beyond the bound.
+    fill), or when the name or one shape alone is beyond the field bound.
     """
 
     kept = [_bare(shape) for shape in shapes]
@@ -326,8 +326,12 @@ def fill_requirement(
         text = json.dumps(
             {"fill": name, "shapes": kept}, sort_keys=True, separators=(",", ":")
         )
-        if len(text) <= _FIELD_LIMIT or len(kept) == 1:
+        if len(text) <= _FIELD_LIMIT:
             return text
+        if len(kept) == 1:
+            # Even one shape does not fit: carry no requirement rather than a
+            # cut one (or one that accepts any shape).
+            return None
         kept = kept[:-1]
 
 
