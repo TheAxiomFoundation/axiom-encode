@@ -1,3 +1,7 @@
+## 0.2.2438
+
+- Show the compile error; refuse imports of a module that does not load or of the unit's own ancestor (#2519)
+
 ## 0.2.2437
 
 - Carry a source attestation to a successor corpus file when unit, input and text digests are identical (#2529)
