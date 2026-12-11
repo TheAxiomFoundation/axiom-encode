@@ -25648,31 +25648,28 @@ class TestSourceEval:
                 "axiom_encode.harness.evals.evaluate_artifact",
             ) as mock_evaluate_artifact,
         ):
-            mock_prompt_eval.return_value.text = (
-                "=== FILE: a.yaml ===\n"
-                "format: rulespec/v1\n"
-                "module:\n"
-                "  summary: The source amount is 100.\n"
-                "rules:\n"
-                "  - name: source_amount\n"
-                "    kind: parameter\n"
-                "    dtype: Number\n"
-                "    versions:\n"
-                "      - effective_from: '2025-01-01'\n"
-                "        formula: 100\n"
-                "=== FILE: a.test.yaml ===\n"
-                "- name: base\n"
-                "  input: {}\n"
-                "  output:\n"
-                "    source_amount: 100\n"
+            mock_prompt_eval.return_value = EvalPromptResponse(
+                text=(
+                    "=== FILE: a.yaml ===\n"
+                    "format: rulespec/v1\n"
+                    "module:\n"
+                    "  summary: The source amount is 100.\n"
+                    "rules:\n"
+                    "  - name: source_amount\n"
+                    "    kind: parameter\n"
+                    "    dtype: Number\n"
+                    "    versions:\n"
+                    "      - effective_from: '2025-01-01'\n"
+                    "        formula: 100\n"
+                    "=== FILE: a.test.yaml ===\n"
+                    "- name: base\n"
+                    "  input: {}\n"
+                    "  output:\n"
+                    "    source_amount: 100\n"
+                ),
+                duration_ms=123,
+                trace={},
             )
-            mock_prompt_eval.return_value.duration_ms = 123
-            mock_prompt_eval.return_value.tokens = None
-            mock_prompt_eval.return_value.estimated_cost_usd = None
-            mock_prompt_eval.return_value.actual_cost_usd = None
-            mock_prompt_eval.return_value.trace = {}
-            mock_prompt_eval.return_value.unexpected_accesses = []
-            mock_prompt_eval.return_value.error = None
             mock_evaluate_artifact.return_value = None
 
             run_model_eval(
@@ -25715,34 +25712,31 @@ class TestSourceEval:
                 "axiom_encode.harness.evals.evaluate_artifact",
             ) as mock_evaluate_artifact,
         ):
-            mock_prompt_eval.return_value.text = (
-                "=== FILE: 9-CCR-2503-6-3.606.1-F.yaml ===\n"
-                "format: rulespec/v1\n"
-                "module:\n"
-                "  summary: F. Determining Eligibility ...\n"
-                "rules:\n"
-                "  - name: grant_standard\n"
-                "    kind: parameter\n"
-                "    entity: TaxUnit\n"
-                "    dtype: Money\n"
-                "    period: Month\n"
-                "    versions:\n"
-                "      - effective_from: '2024-07-01'\n"
-                "        formula: 165\n"
-                "=== FILE: 9-CCR-2503-6-3.606.1-F.test.yaml ===\n"
-                "- name: base case\n"
-                "  period: 2024-07\n"
-                "  input: {}\n"
-                "  output:\n"
-                "    grant_standard: 165\n"
+            mock_prompt_eval.return_value = EvalPromptResponse(
+                text=(
+                    "=== FILE: 9-CCR-2503-6-3.606.1-F.yaml ===\n"
+                    "format: rulespec/v1\n"
+                    "module:\n"
+                    "  summary: F. Determining Eligibility ...\n"
+                    "rules:\n"
+                    "  - name: grant_standard\n"
+                    "    kind: parameter\n"
+                    "    entity: TaxUnit\n"
+                    "    dtype: Money\n"
+                    "    period: Month\n"
+                    "    versions:\n"
+                    "      - effective_from: '2024-07-01'\n"
+                    "        formula: 165\n"
+                    "=== FILE: 9-CCR-2503-6-3.606.1-F.test.yaml ===\n"
+                    "- name: base case\n"
+                    "  period: 2024-07\n"
+                    "  input: {}\n"
+                    "  output:\n"
+                    "    grant_standard: 165\n"
+                ),
+                duration_ms=123,
+                trace={},
             )
-            mock_prompt_eval.return_value.duration_ms = 123
-            mock_prompt_eval.return_value.tokens = None
-            mock_prompt_eval.return_value.estimated_cost_usd = None
-            mock_prompt_eval.return_value.actual_cost_usd = None
-            mock_prompt_eval.return_value.trace = {}
-            mock_prompt_eval.return_value.unexpected_accesses = []
-            mock_prompt_eval.return_value.error = None
 
             mock_evaluate_artifact.return_value = None
 
@@ -25803,32 +25797,29 @@ class TestSourceEval:
                 "axiom_encode.harness.evals.evaluate_artifact",
             ) as mock_evaluate_artifact,
         ):
-            mock_prompt_eval.return_value.text = (
-                "=== FILE: uksi-2006-965-regulation-2.yaml ===\n"
-                "format: rulespec/v1\n"
-                "module:\n"
-                "  summary: https://www.legislation.gov.uk/uksi/2006/965/regulation/2 states 26.05.\n"
-                "rules:\n"
-                "  - name: child_benefit_enhanced_rate\n"
-                "    kind: parameter\n"
-                "    dtype: Money\n"
-                "    unit: GBP\n"
-                "    versions:\n"
-                "      - effective_from: '2025-04-07'\n"
-                "        formula: 26.05\n"
-                "=== FILE: uksi-2006-965-regulation-2.test.yaml ===\n"
-                "- name: base\n"
-                "  input: {}\n"
-                "  output:\n"
-                "    child_benefit_enhanced_rate: 26.05\n"
+            mock_prompt_eval.return_value = EvalPromptResponse(
+                text=(
+                    "=== FILE: uksi-2006-965-regulation-2.yaml ===\n"
+                    "format: rulespec/v1\n"
+                    "module:\n"
+                    "  summary: https://www.legislation.gov.uk/uksi/2006/965/regulation/2 states 26.05.\n"
+                    "rules:\n"
+                    "  - name: child_benefit_enhanced_rate\n"
+                    "    kind: parameter\n"
+                    "    dtype: Money\n"
+                    "    unit: GBP\n"
+                    "    versions:\n"
+                    "      - effective_from: '2025-04-07'\n"
+                    "        formula: 26.05\n"
+                    "=== FILE: uksi-2006-965-regulation-2.test.yaml ===\n"
+                    "- name: base\n"
+                    "  input: {}\n"
+                    "  output:\n"
+                    "    child_benefit_enhanced_rate: 26.05\n"
+                ),
+                duration_ms=123,
+                trace={},
             )
-            mock_prompt_eval.return_value.duration_ms = 123
-            mock_prompt_eval.return_value.tokens = None
-            mock_prompt_eval.return_value.estimated_cost_usd = None
-            mock_prompt_eval.return_value.actual_cost_usd = None
-            mock_prompt_eval.return_value.trace = {}
-            mock_prompt_eval.return_value.unexpected_accesses = []
-            mock_prompt_eval.return_value.error = None
             mock_evaluate_artifact.return_value = None
 
             run_source_eval(
@@ -25879,32 +25870,29 @@ class TestSourceEval:
                 "axiom_encode.harness.evals.evaluate_artifact",
             ) as mock_evaluate_artifact,
         ):
-            mock_prompt_eval.return_value.text = (
-                "=== FILE: uksi-2013-376-regulation-36-3-single-under-25.yaml ===\n"
-                "format: rulespec/v1\n"
-                "module:\n"
-                "  summary: The amount is 317.82.\n"
-                "rules:\n"
-                "  - name: source_row_amount\n"
-                "    kind: parameter\n"
-                "    dtype: Money\n"
-                "    unit: GBP\n"
-                "    versions:\n"
-                "      - effective_from: '2025-04-07'\n"
-                "        formula: 317.82\n"
-                "=== FILE: uksi-2013-376-regulation-36-3-single-under-25.test.yaml ===\n"
-                "- name: base\n"
-                "  input: {}\n"
-                "  output:\n"
-                "    source_row_amount: 317.82\n"
+            mock_prompt_eval.return_value = EvalPromptResponse(
+                text=(
+                    "=== FILE: uksi-2013-376-regulation-36-3-single-under-25.yaml ===\n"
+                    "format: rulespec/v1\n"
+                    "module:\n"
+                    "  summary: The amount is 317.82.\n"
+                    "rules:\n"
+                    "  - name: source_row_amount\n"
+                    "    kind: parameter\n"
+                    "    dtype: Money\n"
+                    "    unit: GBP\n"
+                    "    versions:\n"
+                    "      - effective_from: '2025-04-07'\n"
+                    "        formula: 317.82\n"
+                    "=== FILE: uksi-2013-376-regulation-36-3-single-under-25.test.yaml ===\n"
+                    "- name: base\n"
+                    "  input: {}\n"
+                    "  output:\n"
+                    "    source_row_amount: 317.82\n"
+                ),
+                duration_ms=123,
+                trace={},
             )
-            mock_prompt_eval.return_value.duration_ms = 123
-            mock_prompt_eval.return_value.tokens = None
-            mock_prompt_eval.return_value.estimated_cost_usd = None
-            mock_prompt_eval.return_value.actual_cost_usd = None
-            mock_prompt_eval.return_value.trace = {}
-            mock_prompt_eval.return_value.unexpected_accesses = []
-            mock_prompt_eval.return_value.error = None
             mock_evaluate_artifact.return_value = None
 
             run_source_eval(
