@@ -1,3 +1,12 @@
+## 0.2.2435
+
+- Drop the pair demand for a "subject to" inside an "other than" list (#2145)
+- Accept macron NZ Act titles in section alternatives and pin round-2 review follow-ups (#2523)
+
+## 0.2.2434
+
+- Credit equivalent sole-row companion witnesses (#2518)
+
 ## 0.2.2433
 
 - Use positive NZ source evidence for paired-case validation (#2516)
