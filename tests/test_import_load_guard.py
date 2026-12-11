@@ -175,7 +175,6 @@ def test_known_bad_parent_import_is_refused_with_the_rule_shape():
     assert "as an input, not a rule, and read it in a rule" in issue
     assert json.loads(issue.expected) == {
         "fill": "exempt",
-        "from": "us:regulations/7-cfr/273/7",
         "shapes": [{"dtype": "Judgment", "entity": "Person", "period": "Month"}],
     }
 
@@ -266,7 +265,15 @@ def test_each_refused_name_is_one_issue_with_all_its_shapes():
         {"dtype": f"D{index:03d}", "entity": "Person", "period": "Month"}
         for index in range(40)
     ]
-    assert len(guard.fill_requirement("us:p", "x", many)) <= 400
+    text = guard.fill_requirement("x", many)
+    assert len(text) <= 400 and len(json.loads(text)["shapes"]) >= 1
+    # A long name still keeps one whole shape and is never cut.
+    long_name = "n" * 200
+    shape = {"entity": "TaxUnit" * 3, "dtype": "Money", "period": "Year"}
+    kept = json.loads(guard.fill_requirement(long_name, [shape] * 5))
+    assert kept["fill"] == long_name and kept["shapes"][0] == shape
+    assert guard.fill_requirement("x", []) is None
+    assert guard.fill_requirement("n" * 201, [shape]) is None
 
 
 def test_no_source_path_or_unresolved_import_refuses_nothing():
@@ -697,12 +704,12 @@ def test_retry_must_declare_each_refused_name_as_a_read_input_of_its_shape():
         assert records == []
         # The fill refusal carries the requirement on to the next attempt.
         assert guard.required_name_fills(issues) == required
-        return issues[0].found
+        return str(issues[0])
 
-    assert problem(candidate([dict(good, name="exmpt")])) == "it is not declared"
+    assert "it is not declared" in problem(candidate([dict(good, name="exmpt")]))
     assert "period Year" in problem(candidate([dict(good, period="Year")]))
-    assert (
-        problem(candidate([good], reads="other")) == "no rule of this module reads it"
+    assert "no rule of this module reads it" in problem(
+        candidate([good], reads="other")
     )
     stated = {
         "inputs": [],
@@ -724,6 +731,24 @@ def test_any_of_several_shapes_is_accepted_and_recorded():
     }
     issues, records = guard.name_fill_issues(payload, required, module="m")
     assert issues == [] and records[0]["shape_index"] == 1
+
+
+def test_a_requirement_without_a_shape_is_not_a_requirement():
+    issue = ValidationIssue(
+        "x",
+        check=guard.CHECK_IMPORT_ANCESTOR_MODULE,
+        expected=json.dumps({"fill": "exempt", "shapes": []}),
+        found="us:p",
+    )
+    assert guard.required_name_fills([issue]) == {}
+    # The refused module has no rule of that name: nothing to fill.
+    issues = _ancestor(
+        ["us:p#missing"],
+        "us/regulation/1/1/a",
+        {"us:p": _module("us/regulation/1/1", "other")},
+    )
+    assert issues and issues[0].expected is None
+    assert guard.required_name_fills(issues) == {}
 
 
 def test_requirement_survives_a_stored_issue_document():
@@ -897,3 +922,28 @@ def test_eval_guard_uses_the_fallback_rule_only_without_a_target_citation(tmp_pa
         sibling, pipeline, compile_passed=True, source_citation_path="us/statute/26/68"
     )
     assert [issue.found for issue in refused] == ["us:statutes/26/68/b"]
+
+
+def test_requirements_of_every_prior_attempt_reach_a_third_attempt():
+    from axiom_encode.cli import _encode_validation_retry_feedback, _FailedEncodeAttempt
+
+    refusal = _refusal()
+    first = _FailedEncodeAttempt(
+        result=None,
+        error="Generated RuleSpec failed compile validation",
+        validation_issues=tuple(refusal),
+        full_validation_issues=tuple(refusal),
+    )
+    # Attempt 2 met the fills and failed for many other reasons.
+    others = tuple(f"[ci] other problem {index}" for index in range(40))
+    second = _FailedEncodeAttempt(
+        result=None,
+        error="Generated RuleSpec failed CI validation",
+        validation_issues=others[:12],
+        full_validation_issues=others,
+    )
+    feedback = _encode_validation_retry_feedback([first, second])
+    assert guard.required_name_fills(feedback) == guard.required_name_fills(refusal)
+    assert str(feedback[0]) == str(refusal[0])
+    # Without an import refusal the feedback is unchanged.
+    assert guard.required_name_fills(_encode_validation_retry_feedback([second])) == {}

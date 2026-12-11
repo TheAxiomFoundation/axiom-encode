@@ -40909,6 +40909,19 @@ def _encode_validation_retry_feedback(
         feedback.append(item)
         feedback_chars += len(item)
 
+    # The import-guard requirements of every prior attempt come first, ahead of
+    # the cap: an attempt that met them and failed elsewhere must not free the
+    # next one from them (`import_load_guard.required_name_fills`).
+    for prior in prior_attempts:
+        prior_issues = getattr(prior, "full_validation_issues", None) or getattr(
+            prior, "validation_issues", None
+        )
+        if isinstance(prior_issues, Sequence) and not isinstance(
+            prior_issues, (str, bytes)
+        ):
+            for issue in prior_issues:
+                if getattr(issue, "check", None) in _import_load_guard.FILL_CHECKS:
+                    add(issue)
     failed_attempt = _best_validation_retry_attempt(prior_attempts)
     assert failed_attempt is not None
     add(failed_attempt.error)

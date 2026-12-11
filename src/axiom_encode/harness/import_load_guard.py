@@ -94,8 +94,9 @@ CHECK_IMPORT_NAME_FILL = declare_check(
     title="A refused import name is not declared with the refused rule's shape",
     requires=(
         "After an import refusal, each refused name is declared in the module "
-        "(an input, or a rule the source states) with the entity, dtype and "
-        "period of the refused rule."
+        "as an input (never as a rule of the same name) with the entity, dtype "
+        "and period of one same-name rule of the refused module, and a rule of "
+        "the module reads it."
     ),
     why=(
         "A misspelled or reshaped name becomes an input that nothing fills; "
@@ -301,23 +302,31 @@ def named_input_hint(name: str | None, shapes: Sequence[Mapping[str, str]]) -> s
 _FIELD_LIMIT = 400
 
 
-def fill_requirement(
-    base: str, name: str | None, shapes: Sequence[Mapping[str, str]]
-) -> str:
-    """The compact requirement carried in the issue's ``expected`` field.
+#: Bound of a rule name that carries a requirement (RuleSpec names are far
+#: shorter); with one shape the requirement then always fits the field.
+_MAX_FILL_NAME_CHARS = 200
 
-    It survives retry feedback, stored issue documents and new processes. When
-    the shapes do not fit the field, the last ones are dropped.
+
+def fill_requirement(
+    name: str | None, shapes: Sequence[Mapping[str, str]]
+) -> str | None:
+    """The requirement carried, whole, in the issue's ``expected`` field.
+
+    ``{"fill": name, "shapes": [...]}``; the refused module is the issue's
+    ``found``. The field is never cut: shapes beyond the bound are left out,
+    but at least one is kept, so a requirement never accepts any shape. No
+    requirement when the refused module has no rule of that name (nothing to
+    fill) or the name is beyond the bound.
     """
 
     kept = [_bare(shape) for shape in shapes]
+    if not name or not kept or len(name) > _MAX_FILL_NAME_CHARS:
+        return None
     while True:
         text = json.dumps(
-            {"fill": name, "from": base, "shapes": kept},
-            sort_keys=True,
-            separators=(",", ":"),
+            {"fill": name, "shapes": kept}, sort_keys=True, separators=(",", ":")
         )
-        if len(text) <= _FIELD_LIMIT or not kept:
+        if len(text) <= _FIELD_LIMIT or len(kept) == 1:
             return text
         kept = kept[:-1]
 
@@ -344,7 +353,7 @@ def _refusal_issues(
                 + named_input_hint(name, shapes.get(name or "", [])),
                 check=check,
                 subject=IssueSubject(module=module),
-                expected=fill_requirement(base, name, shapes.get(name or "", [])),
+                expected=fill_requirement(name, shapes.get(name or "", [])),
                 found=base,
                 evidence=evidence,
             )
@@ -409,7 +418,7 @@ def ancestor_import_issues(
     return issues
 
 
-_FILL_CHECKS = frozenset(
+FILL_CHECKS = frozenset(
     {
         "compile:import/ancestor-module",
         "compile:import/target-does-not-load",
@@ -422,12 +431,13 @@ def required_name_fills(feedback: Iterable[Any]) -> dict[str, dict[str, Any]]:
     """The names a retry must declare, read from the typed refusals' fields.
 
     Each refusal (and each fill refusal, so a later attempt stays checked)
-    carries ``{"fill", "from", "shapes"}`` in ``expected``.
+    carries ``{"fill", "shapes"}`` in ``expected`` and the refused module in
+    ``found``. A requirement without a shape is not a requirement.
     """
 
     required: dict[str, dict[str, Any]] = {}
     for issue in feedback:
-        if getattr(issue, "check", None) not in _FILL_CHECKS:
+        if getattr(issue, "check", None) not in FILL_CHECKS:
             continue
         try:
             spec = json.loads(getattr(issue, "expected", None) or "")
@@ -435,7 +445,8 @@ def required_name_fills(feedback: Iterable[Any]) -> dict[str, dict[str, Any]]:
             continue
         if not isinstance(spec, dict):
             continue
-        name, base, shapes = spec.get("fill"), spec.get("from"), spec.get("shapes")
+        name, shapes = spec.get("fill"), spec.get("shapes")
+        base = getattr(issue, "found", None)
         if not isinstance(name, str) or not name or not isinstance(base, str):
             continue
         shapes = [
@@ -443,6 +454,8 @@ def required_name_fills(feedback: Iterable[Any]) -> dict[str, dict[str, Any]]:
             for shape in (shapes if isinstance(shapes, list) else [])
             if isinstance(shape, dict)
         ]
+        if not shapes:
+            continue
         required.setdefault(name, {"from": base, "shapes": shapes})
     return required
 
@@ -506,7 +519,7 @@ def name_fill_issues(
                         declared.get(field) == value for field, value in shape.items()
                     )
                 ),
-                None if shapes else 0,
+                None,
             )
             if match is None:
                 problem = f"it is declared with {shape_text(declared)}"
@@ -529,8 +542,8 @@ def name_fill_issues(
                 f"of the refused import `{base}#{name}`; {problem}.",
                 check=CHECK_IMPORT_NAME_FILL,
                 subject=IssueSubject(module=module),
-                expected=fill_requirement(base, name, shapes),
-                found=problem,
+                expected=fill_requirement(name, shapes),
+                found=base,
             )
         )
     return issues, records
