@@ -503,11 +503,25 @@ def test_missing_requested_citation_is_malformed_when_resolving(gained):
 
 def test_artifact_refusal_happens_before_resolution(base):
     root, old = base
+    failing = _view(ValueError("must not resolve"))
+    attestation = _attestation(root, old)
+    _write_scope(root, UNIT, UNIT_CITATION, "changed unit words")
+    new = _signed(root, "carry-new", [UNIT, SIBLING, OTHER_PAIR])
+    verdict = _carry(attestation, new, old, view_a=failing, view_b=failing)
+    assert verdict.status is CarryStatus.UNIT_CHANGED
+    assert verdict.resolution_checked is False
+
+
+def test_a_unit_file_that_left_is_followed_only_by_resolution(base):
+    """Rule 5: with both corpora, a unit file absent from B is re-resolved;
+    a resolution failure is a checked refusal, never a carry."""
+
+    root, old = base
     new = _signed(root, "carry-new", [SIBLING, OTHER_PAIR])
     failing = _view(ValueError("must not resolve"))
     verdict = _carry(_attestation(root, old), new, old, view_a=failing, view_b=failing)
-    assert verdict.status is CarryStatus.UNIT_MISSING
-    assert verdict.resolution_checked is False
+    assert verdict.status is not CarryStatus.CARRIED
+    assert verdict.resolution_checked is True
 
 
 def _other_digest(root):
