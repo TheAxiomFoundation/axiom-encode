@@ -7,6 +7,8 @@ Machine commands print one JSON document on stdout. Exit codes: 0 done,
 from __future__ import annotations
 
 import argparse
+import csv
+import hashlib
 import json
 import os
 import subprocess
@@ -85,6 +87,45 @@ def _parser() -> argparse.ArgumentParser:
     package.add_argument("--status", required=True, choices=model.PACKAGE_STATUSES)
     package.add_argument("--unblock", default="", help="What unblocks it.")
     person(package)
+
+    policy = commands.add_parser(
+        "policy", help="Assign a package to a person; one attempt per unit."
+    )
+    policy.add_argument("package")
+    assign = policy.add_mutually_exclusive_group()
+    assign.add_argument(
+        "--assigned-to", help="Only this person (a GitHub login) claims its units."
+    )
+    assign.add_argument("--unassign", action="store_true")
+    attempts = policy.add_mutually_exclusive_group()
+    attempts.add_argument(
+        "--one-attempt",
+        dest="one_attempt",
+        action="store_const",
+        const=True,
+        help="Block a unit after its first attempt.",
+    )
+    attempts.add_argument(
+        "--retries",
+        dest="one_attempt",
+        action="store_const",
+        const=False,
+        help="The default: three refusals under different encoder versions.",
+    )
+    person(policy)
+
+    seed = commands.add_parser(
+        "seed",
+        help="Set the units of one package from a reviewed worklist (CSV with "
+        "a citation_path column, in claim order).",
+    )
+    seed.add_argument("--package", required=True)
+    seed.add_argument("--worklist", required=True, type=Path)
+    seed.add_argument("--rulespec", required=True, type=Path)
+    seed.add_argument("--open-prs", type=Path)
+    seed.add_argument("--corpus-ref", default="")
+    seed.add_argument("--rulespec-ref")
+    person(seed)
 
     build = commands.add_parser(
         "build", help="Derive the units of the packages from local checkouts."
@@ -299,8 +340,13 @@ def _build(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, Any]:
         if not path.is_dir():
             raise QueueError(f"--{label} is not a directory")
     status = queue.status()
+    # A seeded package keeps its worklist: a build derives it only when it is
+    # named with --package.
     packages = [
-        p for p in status["packages"] if not args.package or p["id"] in args.package
+        p
+        for p in status["packages"]
+        if (p["id"] in (args.package or []))
+        or (not args.package and not (p.get("inputs") or {}).get("worklist_sha256"))
     ]
     missing = sorted(set(args.package or []) - {p["id"] for p in packages})
     if missing:
@@ -370,6 +416,130 @@ def _build(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, Any]:
     for warning in warnings:
         print(f"queue: warning: {warning}", file=sys.stderr)
     return {**result, "warnings": warnings}
+
+
+def _open_prs(path: Path | None) -> tuple[dict[str, int], list[str]]:
+    if path is None:
+        return {}, [
+            "no open pull request list (--open-prs): a unit with an open "
+            "candidate pull request shows as ready"
+        ]
+    listed = _read_json(path)
+    if not isinstance(listed, list):
+        raise QueueError("--open-prs is not a JSON list")
+    warnings = []
+    if len(listed) == GH_PR_LIST_DEFAULT_LIMIT:
+        warnings.append(
+            f"--open-prs lists exactly {GH_PR_LIST_DEFAULT_LIMIT} pull requests; "
+            "the list may be cut. List again with --limit 1000."
+        )
+    return queue_build.open_pr_paths(listed), warnings
+
+
+def seed_document(
+    package: str,
+    rows: list[dict[str, str]],
+    *,
+    worklist_sha256: str,
+    main_modules: set[str],
+    main_cited: set[str],
+    open_prs: dict[str, int],
+    now: datetime,
+    inputs: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, list[str]]]:
+    """The units document of a seeded package, and what the seed left out.
+
+    The worklist order is the claim order. A row is left out when its
+    citation is not a valid unit citation, repeats, or is on RuleSpec main
+    (the target file exists, or a module cites it, a parent or a part). A
+    row with an open pull request for its target stays, as a candidate.
+    """
+
+    sorted_cited = sorted(main_cited)
+    units: list[dict[str, Any]] = []
+    left_out: dict[str, list[str]] = {"invalid": [], "repeated": [], "on_main": []}
+    seen: set[str] = set()
+    for row in rows:
+        citation = (row.get("citation_path") or "").strip()
+        try:
+            model.check_citation(citation)
+            target = model.target_path(citation)
+        except QueueError:
+            left_out["invalid"].append(citation)
+            continue
+        if citation in seen:
+            left_out["repeated"].append(citation)
+            continue
+        seen.add(citation)
+        if target in main_modules or queue_build._on_main(
+            citation, main_cited, sorted_cited
+        ):
+            left_out["on_main"].append(citation)
+            continue
+        unit: dict[str, Any] = {"citation": citation, "rank": len(units) + 1}
+        heading = queue_build._plain(row.get("heading"))
+        if heading:
+            unit["heading"] = heading
+        part = queue_build._plain(row.get("bundle_part"))
+        if part:
+            unit["part"] = part
+        chars = (row.get("source_chars") or "").strip()
+        if chars.isdigit():
+            unit["source_chars"] = int(chars)
+        if target in open_prs:
+            unit["open_pr"] = open_prs[target]
+        units.append(unit)
+    document = {
+        "schema": model.UNITS_SCHEMA,
+        "package": package,
+        "built_at": model.format_time(now),
+        "inputs": {**inputs, "worklist_sha256": worklist_sha256},
+        "on_main": len(left_out["on_main"]),
+        "units": units,
+    }
+    return document, left_out
+
+
+def _seed(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, Any]:
+    if not args.rulespec.is_dir():
+        raise QueueError("--rulespec is not a directory")
+    try:
+        raw = args.worklist.read_bytes()
+    except OSError as error:
+        raise QueueError(f"--worklist cannot be read: {error}") from None
+    rows = list(csv.DictReader(raw.decode("utf-8").splitlines()))
+    if not rows or "citation_path" not in rows[0]:
+        raise QueueError("--worklist has no citation_path column")
+    status = queue.status()
+    if args.package not in {p["id"] for p in status["packages"]}:
+        raise QueueError(f"package {args.package} is not in the queue; add it first")
+    rulespec_commit = _rulespec_commit(args.rulespec, args.rulespec_ref)
+    open_prs, warnings = _open_prs(args.open_prs)
+    modules, cited = queue_build.scan_rulespec(args.rulespec)
+    now = datetime.fromisoformat(status["at"].replace("Z", "+00:00"))
+    document, left_out = seed_document(
+        args.package,
+        rows,
+        worklist_sha256=hashlib.sha256(raw).hexdigest(),
+        main_modules=modules,
+        main_cited=cited,
+        open_prs=open_prs,
+        now=now,
+        inputs={
+            "corpus_ref": args.corpus_ref,
+            "rulespec_ref": rulespec_commit,
+            "open_prs_listed": bool(args.open_prs),
+        },
+    )
+    result = queue.apply_build(
+        {args.package: document},
+        person=args.person,
+        ancestry=_ancestry(args.rulespec),
+        keep_attempted=True,
+    )
+    for warning in warnings:
+        print(f"queue: warning: {warning}", file=sys.stderr)
+    return {**result, "left_out": left_out, "warnings": warnings}
 
 
 def _status_text(status: dict[str, Any]) -> str:
@@ -449,6 +619,16 @@ def _run(args: argparse.Namespace) -> Any:
         return queue.set_package_status(
             args.package, args.status, person=args.person, unblock=args.unblock
         )
+    if command == "policy":
+        return queue.set_package_policy(
+            args.package,
+            person=args.person,
+            assigned_to=args.assigned_to,
+            unassign=args.unassign,
+            one_attempt=args.one_attempt,
+        )
+    if command == "seed":
+        return _seed(queue, args)
     if command == "build":
         return _build(queue, args)
     if command == "status":

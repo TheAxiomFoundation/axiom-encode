@@ -287,6 +287,8 @@ axiom-encode queue [--store-dir DIR | --repo OWNER/NAME] <command>
 add      --program snap --jurisdiction us-nc [--before PACKAGE] --person P
 move     PACKAGE [--before PACKAGE] --person P
 package  PACKAGE --status active|paused|blocked [--unblock TEXT] --person P
+policy   PACKAGE [--assigned-to P | --unassign] [--one-attempt | --retries] --person P
+seed     --package ID --worklist FILE --rulespec DIR [--open-prs FILE] --person P
 build    --corpus DIR --rulespec DIR [--open-prs FILE] [--package ID ...] --person P
 status   [--json] [--encoder-version V]
 claim    --machine M --person P [--count N] [--package ID] [--lease-seconds S]
@@ -320,6 +322,27 @@ An operation of `apply` is the command with its options as fields:
    "request_id": "m1-000042", "machine": "m1", "person": "octocat"}
 ]
 ```
+
+## Pools, one attempt, seeded worklists
+
+- **Assignment.** `policy PACKAGE --assigned-to P` lets only person `P` claim
+  the package; a claim with `--package` of another person's package is
+  refused, and a claim without `--package` skips it. A unit belongs to one
+  package, so two people never get the same unit. `--unassign` opens it.
+- **One attempt.** `policy PACKAGE --one-attempt` blocks a unit, for every
+  encoder version, once it was refused, or once a lease expired after the
+  worker marked it `encoding` (a stop or crash may have reached the model).
+  A lease that expired while `reserved`, and a `release`, are not attempts.
+  A person requeues with `report --state ready`.
+- **Seed.** `seed` sets the units of one package from a reviewed worklist
+  (CSV with `citation_path`, in claim order) instead of a derived build. It
+  drops rows on RuleSpec main, marks rows with an open pull request as
+  `candidate`, and keeps every earlier member that has a ledger entry, so a
+  new list cannot erase an attempt. `build` skips a seeded package unless it
+  is named with `--package`.
+
+The contributor encode kit (`axiom-encode contributor`,
+`docs/contributor-encode-queue.md`) is the first worker that uses the queue.
 
 ## How a worker will use it (worker-wiring milestone, not in this change)
 

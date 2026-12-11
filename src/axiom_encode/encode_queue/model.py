@@ -333,7 +333,12 @@ def validate_packages(document: Any) -> dict[str, Any]:
                 "added_by": str,
                 "added_at": str,
             },
-            {"status_by": str, "status_at": str},
+            {
+                "status_by": str,
+                "status_at": str,
+                "assigned_to": str,
+                "one_attempt": bool,
+            },
         )
         if package_id(entry["program"], entry["jurisdiction"]) != entry["id"]:
             raise QueueError(f"{item}.id does not match program and jurisdiction")
@@ -351,6 +356,8 @@ def validate_packages(document: Any) -> dict[str, Any]:
             check_person(entry["status_by"])
         if "status_at" in entry:
             parse_time(entry["status_at"])
+        if "assigned_to" in entry:
+            check_person(entry["assigned_to"])
     return document
 
 
@@ -382,8 +389,13 @@ def validate_units(document: Any, package: str) -> dict[str, Any]:
             "rulespec_ref": str,
             "bundle_as_of": str,
             "open_prs_listed": bool,
+            "worklist_sha256": str,
         },
     )
+    if "worklist_sha256" in document["inputs"] and not re.fullmatch(
+        r"[0-9a-f]{64}", document["inputs"]["worklist_sha256"]
+    ):
+        raise QueueError(f"{where}.inputs.worklist_sha256 is not a SHA-256")
     for key in ("corpus_ref", "rulespec_ref", "bundle_as_of"):
         check_text(document["inputs"].get(key), f"{where}.inputs.{key}")
     if "documents" in document:
@@ -545,6 +557,7 @@ def effective_state(
     *,
     encoder_version: str | None = None,
     open_pr: int | None = None,
+    one_attempt: bool = False,
 ) -> str:
     """The state of one unit at ``now``.
 
@@ -556,6 +569,14 @@ def effective_state(
     version (a person refused a candidate that the build derived from an
     open pull request) holds for every version, until a person sets the unit
     ready.
+
+    ``one_attempt`` is the policy of the unit's package (``set_package_policy``):
+    a unit is attempted once. It is blocked, for every encoder version, when
+    it was refused once, or when a lease expired after the worker said the
+    encode started (``encoding``): a stopped or crashed encode may have
+    reached the model. A lease that expired while the unit was only
+    ``reserved``, and a release, are not attempts. A person requeues a
+    blocked unit with ``report --state ready``.
     """
 
     if entry is None:
@@ -564,6 +585,8 @@ def effective_state(
     if state in ACTIVE_LEASE_STATES and lease_is_live(entry, now):
         return state
     if state in ACTIVE_LEASE_STATES or state in (READY, REFUSED):
+        if one_attempt and (state in (ENCODING, REFUSED) or entry["attempts"] >= 1):
+            return BLOCKED
         if entry["attempts"] >= MAX_ATTEMPTS:
             return BLOCKED
         refused_versions = entry.get("refused_versions", [])
@@ -575,11 +598,21 @@ def effective_state(
     return state
 
 
-def blocked_reason(entry: dict[str, Any] | None) -> str:
+def blocked_reason(entry: dict[str, Any] | None, *, one_attempt: bool = False) -> str:
     """What unblocks a unit that :func:`effective_state` calls blocked."""
 
     if entry is None:
         return ""
+    if one_attempt and entry["state"] == ENCODING:
+        return (
+            "one attempt per unit: the encode started and its lease expired "
+            "(a stop or a crash); a person must requeue it"
+        )
+    if one_attempt and entry["state"] in (READY, REFUSED, RESERVED):
+        return (
+            f"one attempt per unit: attempted {entry['attempts']} times "
+            f"(last category {entry.get('category')}); a person must requeue it"
+        )
     if entry["state"] != BLOCKED:
         return (
             f"refused {entry['attempts']} times "

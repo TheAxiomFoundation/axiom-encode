@@ -296,6 +296,57 @@ class EncodeQueue:
 
         return self._transact(decide)
 
+    def set_package_policy(
+        self,
+        package: str,
+        *,
+        person: str,
+        assigned_to: str | None = None,
+        unassign: bool = False,
+        one_attempt: bool | None = None,
+    ) -> dict[str, Any]:
+        """Set who may claim a package and how often a unit is attempted.
+
+        - ``assigned_to``: only workers whose person is this login claim the
+          units of the package. A package with no assignee is open to every
+          worker. ``unassign`` opens it again. This is how pools are split
+          between machines: a unit belongs to one package, and a package to
+          one person, so two people never get the same unit.
+        - ``one_attempt``: ``True`` blocks a unit after its first attempt
+          (see :func:`model.effective_state`); ``False`` restores the default
+          of three refusals under different encoder versions.
+
+        The person is a label, like the owner of a lease: write access to the
+        store is the trust boundary.
+        """
+
+        model.check_person(person)
+        if assigned_to is not None:
+            model.check_person(assigned_to)
+            if unassign:
+                raise QueueError("give an assignee or unassign, not both")
+        if assigned_to is None and not unassign and one_attempt is None:
+            raise QueueError(
+                "nothing to change: give an assignee, unassign or a policy"
+            )
+
+        def decide(work: _Work) -> _Decision:
+            entry = work.package(package)
+            if assigned_to is not None:
+                entry["assigned_to"] = assigned_to
+            if unassign:
+                entry.pop("assigned_to", None)
+            if one_attempt is True:
+                entry["one_attempt"] = True
+            elif one_attempt is False:
+                entry.pop("one_attempt", None)
+            entry["status_by"] = person
+            entry["status_at"] = model.format_time(work.now)
+            work.touch(model.PACKAGES_DOC)
+            return f"queue: package {package} policy ({person})", entry
+
+        return self._transact(decide)
+
     # ----------------------------------------------------------------- build
 
     def apply_build(
@@ -304,6 +355,7 @@ class EncodeQueue:
         *,
         person: str,
         ancestry: Callable[[str, str], bool | None] | None = None,
+        keep_attempted: bool = False,
     ) -> dict[str, Any]:
         """Replace the derived membership with the result of a build.
 
@@ -334,6 +386,12 @@ class EncodeQueue:
           (same or descendant), ``False`` or ``None`` (cannot be decided).
           Everything but ``True`` refuses the build: a stale checkout would
           put landed units back as ready. There is no override.
+        - ``keep_attempted`` (a seeded worklist, ``queue seed``): a member of
+          the previous membership that has a ledger entry stays a member,
+          after the new units, when the new list leaves it out. So a new
+          worklist cannot drop the memory of an attempt, a lease or an
+          outcome, and a unit attempted once is never offered again by a
+          later list.
         """
 
         model.check_person(person)
@@ -350,9 +408,10 @@ class EncodeQueue:
             for package in known:
                 path = model.units_doc(package)
                 if package in built:
-                    document = model.validate_units(
-                        copy.deepcopy(built[package]), package
-                    )
+                    document = copy.deepcopy(built[package])
+                    if keep_attempted:
+                        self._keep_attempted(work, package, document)
+                    document = model.validate_units(document, package)
                     self._check_build_order(
                         package, work.units(package), document, ancestry
                     )
@@ -408,6 +467,20 @@ class EncodeQueue:
             return f"queue: build {len(built)} packages ({person})", result
 
         return self._transact(decide)
+
+    @staticmethod
+    def _keep_attempted(work: _Work, package: str, document: dict[str, Any]) -> None:
+        previous = work.units(package)
+        if previous is None or not isinstance(document.get("units"), list):
+            return
+        ledger = work.ledger(package)["units"]
+        listed = {u.get("citation") for u in document["units"]}
+        rank = max((u.get("rank", 0) for u in document["units"]), default=0)
+        for unit in sorted(previous["units"], key=lambda u: u["rank"]):
+            if unit["citation"] in listed or unit["citation"] not in ledger:
+                continue
+            rank += 1
+            document["units"].append({**unit, "rank": rank})
 
     @staticmethod
     def _check_build_order(
@@ -564,11 +637,19 @@ class EncodeQueue:
         request_id = model.check_request_id(op.get("request_id"))
         only = _field(op, "package", str)
         if only is not None:
-            work.package(only)
+            assignee = work.package(only).get("assigned_to")
+            if assignee is not None and assignee != owner["person"]:
+                raise QueueError(
+                    f"package {only} is assigned to {assignee}; only that person "
+                    "claims its units"
+                )
+        policy = {p["id"]: bool(p.get("one_attempt")) for p in work.ranked()}
         packages = [
             p["id"]
             for p in work.ranked()
-            if (only is None or p["id"] == only) and p["status"] == model.PACKAGE_ACTIVE
+            if (only is None or p["id"] == only)
+            and p["status"] == model.PACKAGE_ACTIVE
+            and p.get("assigned_to") in (None, owner["person"])
         ]
         now = work.now
         leases = self._live_leases(work)
@@ -611,7 +692,11 @@ class EncodeQueue:
                 citation = unit["citation"]
                 previous = ledger["units"].get(citation)
                 state = model.effective_state(
-                    previous, now, encoder_version=version, open_pr=unit.get("open_pr")
+                    previous,
+                    now,
+                    encoder_version=version,
+                    open_pr=unit.get("open_pr"),
+                    one_attempt=policy[package],
                 )
                 if state != model.READY:
                     continue
@@ -916,7 +1001,12 @@ class EncodeQueue:
             ledger = work.ledger(package)
             entry = ledger["units"].get(citation)
             open_pr = unit.get("open_pr")
-            current = model.effective_state(entry, now, open_pr=open_pr)
+            current = model.effective_state(
+                entry,
+                now,
+                open_pr=open_pr,
+                one_attempt=bool(work.package(package).get("one_attempt")),
+            )
             if current in model.ACTIVE_LEASE_STATES:
                 raise QueueError(
                     f"{citation} is {current} under a live lease; "
@@ -1000,6 +1090,7 @@ class EncodeQueue:
                 units or {}
             ).get("blocked")
             members = set()
+            one_attempt = bool(package.get("one_attempt"))
             for unit in sorted((units or {}).get("units", []), key=lambda u: u["rank"]):
                 members.add(unit["citation"])
                 entry = ledger.get(unit["citation"])
@@ -1008,6 +1099,7 @@ class EncodeQueue:
                     now,
                     encoder_version=encoder_version,
                     open_pr=unit.get("open_pr"),
+                    one_attempt=one_attempt,
                 )
                 moved = leases.get(unit["citation"])
                 if (
@@ -1053,7 +1145,7 @@ class EncodeQueue:
                     )
                 elif state == model.BLOCKED:
                     row["unblock"] = (
-                        model.blocked_reason(entry)
+                        model.blocked_reason(entry, one_attempt=one_attempt)
                         or package.get("unblock")
                         or (units or {}).get("blocked")
                         or f"package is {package['status']}"
@@ -1091,6 +1183,8 @@ class EncodeQueue:
                     "program": package["program"],
                     "jurisdiction": package["jurisdiction"],
                     "status": package["status"],
+                    "assigned_to": package.get("assigned_to"),
+                    "one_attempt": one_attempt,
                     "unblock": package.get("unblock")
                     or (units or {}).get("blocked")
                     or "",
