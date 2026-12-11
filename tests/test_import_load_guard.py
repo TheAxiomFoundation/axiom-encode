@@ -1012,3 +1012,20 @@ def test_containment_and_path_ancestry_are_segment_wise():
     )
     assert not guard.corpus_unit_contains("us/statute/26/16", "us/statute/26/163/a")
     assert guard.corpus_unit_contains("us/statute/26/163", "us/statute/26/163/a")
+
+
+def test_a_repair_inside_the_eval_wrapper_is_recorded_exactly_once(monkeypatch):
+    from tests.test_pipeline_repair_record import _eval_result
+
+    def once(*_args, **_kwargs):
+        evals._record_pipeline_repair(
+            "unused_import", phase="eval", target="x.yaml", before="a", after="b"
+        )
+        return _eval_result()
+
+    monkeypatch.setattr(evals, "_run_single_eval_once", once)
+    result = evals._run_single_eval(validation_retry_feedback=_refusal())
+    assert [record["repair"] for record in result.pipeline_repairs] == ["unused_import"]
+    assert evals._PIPELINE_REPAIRS.get() is None
+    assert not hasattr(evals._run_single_eval_once, "__wrapped__")
+    assert evals._run_single_eval.__wrapped__.__name__ == "_run_single_eval"
