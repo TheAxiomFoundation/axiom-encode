@@ -25,6 +25,42 @@
       "why": "Review findings must be evaluated on the same bytes that apply installs."
     },
     {
+      "category": "apply:landing-path-retired",
+      "cause": "infra",
+      "fix": "Run encode without --apply, and land the validated candidate through a reviewed pull request and promote-reviewed-candidate.",
+      "gate": "workflow",
+      "id": "apply:landing-path-retired",
+      "requires": "A new or changed module is written and signed only by the reviewed-candidate promotion lane, the protected signing runtime, or an apply that requires a passed review record (--require-review).",
+      "severity": "important",
+      "site": "axiom_encode/encode_apply_checks.py:apply_landing_path_refusal",
+      "title": "encode --apply is retired as a landing path",
+      "why": "An unreviewed local apply signs bytes that no reviewer read; units land through the local queue and the reviewed promotion lane."
+    },
+    {
+      "category": "apply:test-expectation",
+      "cause": "encoder_output",
+      "fix": "Check the rule and the expected value against the source text and correct the one that is wrong. The encoder does not copy the engine's output into a test.",
+      "gate": "overlay",
+      "id": "apply:test-expectation/engine-mismatch",
+      "requires": "Every companion test output equals the value that the engine computes for its inputs, without a rewrite of the expected value.",
+      "severity": "important",
+      "site": "axiom_encode/encode_apply_checks.py:apply_test_rewrite_refusals",
+      "title": "A test's expected value differs from the engine output",
+      "why": "An expected value overwritten with the engine's own output is a tautology: it cannot fail, and it hides a wrong rule or a wrong test."
+    },
+    {
+      "category": "apply:test-input",
+      "cause": "encoder_output",
+      "fix": "Write the test input with the type that the rule declares. The encoder does not replace a test input with a type default.",
+      "gate": "overlay",
+      "id": "apply:test-input/wrong-type",
+      "requires": "Every companion test input has the type that the rule declares.",
+      "severity": "important",
+      "site": "axiom_encode/encode_apply_checks.py:apply_test_rewrite_refusals",
+      "title": "A test input has the wrong type",
+      "why": "A wrong-typed input replaced by a type default changes what the model's test asserts, and can make it vacuous."
+    },
+    {
       "category": "compile:rules-engine",
       "cause": "infra",
       "fix": "Check the engine binding (`axiom-encode engine-bind`), the `AXIOM_RULES_ENGINE_*` environment and the runner; retry the validation without changing the RuleSpec.",

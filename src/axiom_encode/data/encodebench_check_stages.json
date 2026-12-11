@@ -32,6 +32,8 @@
   },
   "checks": {
     "apply-plan:validation-binding": "out_of_encoder",
+    "apply:test-expectation/engine-mismatch": "tests",
+    "apply:test-input/wrong-type": "tests",
     "compile:rules-engine/crashed": "compile",
     "compile:rules-engine/failed": "compile",
     "complete-source-unit:deferral/branch-dropped-from-output": "structure",

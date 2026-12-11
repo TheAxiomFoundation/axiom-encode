@@ -237,7 +237,6 @@ from axiom_encode.cli import (
     _try_repair_generated_bare_snapunit_entity_for_apply,
     _try_repair_generated_boolean_comparison_predicates_for_apply,
     _try_repair_generated_computed_output_test_inputs_for_apply,
-    _try_repair_generated_conditional_vacuity_tests_for_apply,
     _try_repair_generated_day_period_test_shorthands_for_apply,
     _try_repair_generated_deferred_canonical_citations_for_apply,
     _try_repair_generated_delegated_policy_settings_for_apply,
@@ -245,7 +244,6 @@ from axiom_encode.cli import (
     _try_repair_generated_empty_test_outputs_for_apply,
     _try_repair_generated_import_output_inputs_for_apply,
     _try_repair_generated_import_target_prefix_typos_for_apply,
-    _try_repair_generated_imported_output_test_mismatches_for_apply,
     _try_repair_generated_invalid_source_relation_types_for_apply,
     _try_repair_generated_invalid_source_verification_values_for_apply,
     _try_repair_generated_judgment_conditionals_for_apply,
@@ -14563,6 +14561,209 @@ class TestCmdEncode:
                 side_effect=load_test_release,
             ):
                 yield
+
+    # -- encode --apply retired as a landing path (owner decision 2026-12-09) --
+
+    _MISMATCH_MODULE = """format: rulespec/v1
+module:
+  proof_validation:
+    required: true
+rules:
+  - name: low_monthly_reported_tip_amount_threshold
+    kind: parameter
+    dtype: Money
+    period: Month
+    versions:
+      - effective_from: '2026-01-01'
+        formula: 20
+  - name: monthly_reported_tips_below_low_tip_threshold
+    kind: derived
+    entity: Payment
+    dtype: Judgment
+    period: Month
+    versions:
+      - effective_from: '2026-01-01'
+        formula: total_tips_in_employee_statements < low_monthly_reported_tip_amount_threshold
+"""
+
+    def _mismatch_candidate(self, tmp_path, case_name, expected):
+        args = self._make_args(
+            tmp_path, backend="codex", citation="26 USC 3402(k)", sync=False
+        )
+        args.apply = True
+        result = self._make_eval_result(False)
+        result.error = "Generated RuleSpec failed CI validation"
+        output_file = (
+            tmp_path
+            / "out"
+            / "codex-test-model"
+            / "statutes"
+            / "26"
+            / "3402"
+            / "k.yaml"
+        )
+        output_file.parent.mkdir(parents=True)
+        output_file.write_text(self._MISMATCH_MODULE)
+        test_file = output_file.with_name("k.test.yaml")
+        test_file.write_text(
+            yaml.safe_dump(
+                [
+                    {
+                        "name": case_name,
+                        "period": "2026-01",
+                        "input": {
+                            "us:statutes/26/3402/k#input.total_tips_in_employee_statements": 5
+                        },
+                        "output": {
+                            "us:statutes/26/3402/k#monthly_reported_tips_below_low_tip_threshold": expected
+                        },
+                    }
+                ],
+                sort_keys=False,
+            )
+        )
+        result.output_file = str(output_file)
+        return args, result, test_file
+
+    @pytest.mark.parametrize(
+        "case_name",
+        [
+            # auto_output_test_mismatches used to overwrite this one,
+            "auto_output_monthly_reported_tips_below_low_tip_threshold",
+            # conditional_vacuity / imported_output used to overwrite these.
+            "model_case_tips_below_threshold",
+        ],
+    )
+    def test_encode_apply_refuses_an_engine_output_mismatch_without_rewriting(
+        self, capsys, tmp_path, case_name
+    ):
+        args, result, test_file = self._mismatch_candidate(
+            tmp_path, case_name, "not_holds"
+        )
+        before = test_file.read_bytes()
+        mismatch = (
+            "statutes/26/3402/k.yaml: ci: "
+            f"Test case `{case_name}` "
+            "output `us:statutes/26/3402/k#monthly_reported_tips_below_low_tip_threshold` "
+            "expected not_holds, got holds."
+        )
+        with (
+            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch(
+                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                return_value=(False, [mismatch], {}),
+            ),
+            patch("axiom_encode.cli._apply_generated_encoding_result") as mock_apply,
+            patch.dict(os.environ, TEST_APPLY_SIGNING_ENV, clear=True),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            cmd_encode(args)
+
+        assert exc_info.value.code == 1
+        mock_apply.assert_not_called()
+        # The model's expected value is kept byte for byte.
+        assert test_file.read_bytes() == before
+        output = capsys.readouterr().out
+        assert "auto_repaired_auto_output_tests" not in output
+        assert "auto_repaired_imported_output_tests" not in output
+        assert "auto_repaired_conditional_vacuity_tests" not in output
+        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        assert run.outcome["status"] == "apply_blocked_validation"
+        assert run.outcome["apply_error"].startswith(
+            "[apply:test-expectation/engine-mismatch] "
+        )
+        assert mismatch in run.outcome["apply_error"]
+        assert "Hint:" in run.outcome["apply_error"]
+        for key in (
+            "auto_repaired_auto_output_tests",
+            "auto_repaired_imported_output_tests",
+            "auto_repaired_conditional_vacuity_tests",
+        ):
+            assert key not in run.outcome
+
+    def test_encode_apply_refuses_a_wrong_typed_test_input_without_rewriting(
+        self, capsys, tmp_path
+    ):
+        args, result, test_file = self._mismatch_candidate(
+            tmp_path, "zero_tips", "not_holds"
+        )
+        payload = yaml.safe_load(test_file.read_text())
+        payload[0]["input"][
+            "us:statutes/26/3402/k#input.total_tips_in_employee_statements"
+        ] = True
+        test_file.write_text(yaml.safe_dump(payload, sort_keys=False))
+        before = test_file.read_bytes()
+        issue = (
+            "statutes/26/3402/k.yaml: ci: Test case `zero_tips` execution failed: "
+            "type mismatch: right side of comparison is not numeric"
+        )
+        with (
+            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch(
+                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                return_value=(False, [issue], {}),
+            ),
+            patch("axiom_encode.cli._apply_generated_encoding_result") as mock_apply,
+            patch.dict(os.environ, TEST_APPLY_SIGNING_ENV, clear=True),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            cmd_encode(args)
+
+        assert exc_info.value.code == 1
+        mock_apply.assert_not_called()
+        assert test_file.read_bytes() == before
+        assert "auto_repaired_wrong_typed_test_inputs" not in capsys.readouterr().out
+        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        assert run.outcome["apply_error"].startswith("[apply:test-input/wrong-type] ")
+        assert "auto_repaired_wrong_typed_test_inputs" not in run.outcome
+
+    def test_local_encode_apply_without_review_is_refused_before_generation(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "axiom_encode.cli._encode_apply_in_protected_signing_runtime",
+            lambda: False,
+        )
+        args = self._make_args(tmp_path, backend="codex", sync=False)
+        args.apply = True
+        with (
+            patch("axiom_encode.cli.run_model_eval") as mock_eval,
+            patch("axiom_encode.cli._cmd_encode_under_current_trust") as mock_encode,
+            pytest.raises(ValueError, match=r"^\[apply:landing-path-retired\] "),
+        ):
+            cmd_encode(args)
+        mock_eval.assert_not_called()
+        mock_encode.assert_not_called()
+
+    def test_local_encode_without_apply_is_not_refused(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(
+            "axiom_encode.cli._encode_apply_in_protected_signing_runtime",
+            lambda: False,
+        )
+        args = self._make_args(tmp_path, backend="codex", sync=False)
+        args.apply = False
+        with patch(
+            "axiom_encode.cli._cmd_encode_under_current_trust", return_value=None
+        ) as mock_encode:
+            cmd_encode(args)
+        mock_encode.assert_called_once()
+
+    def test_local_encode_apply_with_required_review_is_not_refused(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "axiom_encode.cli._encode_apply_in_protected_signing_runtime",
+            lambda: False,
+        )
+        args = self._make_args(tmp_path, backend="codex", sync=False)
+        args.apply = True
+        args.require_review = True
+        args.skip_reviewers = False
+        with patch(
+            "axiom_encode.cli._cmd_encode_under_current_trust", return_value=None
+        ) as mock_encode:
+            cmd_encode(args)
+        mock_encode.assert_called_once()
 
     def _make_args(self, tmp_path, **overrides):
         """Helper to create args with sensible defaults."""
@@ -35382,214 +35583,6 @@ rules:
             == 3
         )
 
-    def test_encode_apply_auto_repairs_wrong_typed_test_input_values(
-        self, capsys, tmp_path
-    ):
-        args = self._make_args(tmp_path, backend="codex", sync=False)
-        args.apply = True
-        result = self._make_eval_result(False)
-        result.error = "Generated RuleSpec failed CI validation"
-        output_file = (
-            tmp_path / "out" / "codex-test-model" / "statutes" / "26" / "151.yaml"
-        )
-        output_file.parent.mkdir(parents=True)
-        output_file.write_text(
-            """format: rulespec/v1
-module:
-  proof_validation:
-    required: true
-rules:
-  - name: benefit_amount
-    kind: derived
-    entity: Household
-    dtype: Money
-    period: Month
-    versions:
-      - effective_from: '2026-01-01'
-        formula: |-
-          if adjusted_needs > 0:
-              adjusted_needs
-          else:
-              0
-"""
-        )
-        test_file = output_file.with_name("151.test.yaml")
-        test_file.write_text(
-            """- name: zero_adjusted_needs_produces_zero_benefit
-  period: 2026-01
-  input:
-    us:statutes/26/151#input.adjusted_needs: false
-    us:statutes/26/151#input.household_size: false
-  output:
-    us:statutes/26/151#benefit_amount: 0
-"""
-        )
-        result.output_file = str(output_file)
-        applied_file = args.policy_repo_path / "statutes/26/151.yaml"
-
-        with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
-            patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
-                side_effect=[
-                    (
-                        False,
-                        [
-                            "statutes/26/151.yaml: ci: Test case "
-                            "`zero_adjusted_needs_produces_zero_benefit` "
-                            "execution failed: type mismatch: right side of "
-                            "comparison is not numeric"
-                        ],
-                        {},
-                    ),
-                    (True, [], {}),
-                ],
-            ) as mock_overlay,
-            patch(
-                "axiom_encode.cli._apply_generated_encoding_result",
-                return_value=[applied_file],
-            ) as mock_apply,
-            patch.dict(os.environ, TEST_APPLY_SIGNING_ENV, clear=True),
-            pytest.raises(SystemExit) as exc_info,
-        ):
-            cmd_encode(args)
-
-        assert exc_info.value.code == 0
-        output = capsys.readouterr().out
-        assert (
-            "apply=auto_repaired_wrong_typed_test_inputs:"
-            "zero_adjusted_needs_produces_zero_benefit:"
-            "us:statutes/26/151#input.adjusted_needs"
-        ) in output
-        assert mock_overlay.call_count == 2
-        mock_apply.assert_called_once()
-        test_payload = yaml.safe_load(test_file.read_text())
-        assert test_payload[0]["input"]["us:statutes/26/151#input.adjusted_needs"] == 0
-        assert test_payload[0]["input"]["us:statutes/26/151#input.household_size"] == 0
-        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
-        assert run.outcome["auto_repaired_wrong_typed_test_inputs"] == [
-            "zero_adjusted_needs_produces_zero_benefit:"
-            "us:statutes/26/151#input.adjusted_needs",
-            "zero_adjusted_needs_produces_zero_benefit:"
-            "us:statutes/26/151#input.household_size",
-        ]
-        assert run.outcome["overlay_validation_success"] is True
-        assert run.outcome["status"] == "apply_applied"
-
-    def test_encode_apply_wrong_typed_repair_keeps_declared_money_values(
-        self, capsys, tmp_path
-    ):
-        # A constructed module: the generated case's `false` triggers the
-        # repair, which must turn it into 0 and leave the model's numbers
-        # alone. `payments_that_were_withheld` reads as boolean to the name
-        # guess, so only its Money declaration keeps the model's 200.
-        args = self._make_args(tmp_path, backend="codex", sync=False)
-        args.apply = True
-        result = self._make_eval_result(False)
-        result.error = "Generated RuleSpec failed CI validation"
-        output_file = (
-            tmp_path / "out" / "codex-test-model" / "statutes" / "26" / "151.yaml"
-        )
-        output_file.parent.mkdir(parents=True)
-        output_file.write_text(
-            """format: rulespec/v1
-module:
-  proof_validation:
-    required: true
-inputs:
-  - name: application_filed_during_open_season
-    entity: Person
-    dtype: Boolean
-    period: Month
-  - name: fuel_bills_before_application
-    entity: Person
-    dtype: Money
-    period: Month
-  - name: payments_that_were_withheld
-    entity: Person
-    dtype: Money
-    period: Month
-rules:
-  - name: open_season_payment
-    kind: derived
-    entity: Person
-    dtype: Money
-    period: Month
-    versions:
-      - effective_from: '2026-01-01'
-        formula: |-
-          if application_filed_during_open_season:
-            min(75, fuel_bills_before_application)
-          else:
-            min(300, min(75, fuel_bills_before_application) + payments_that_were_withheld)
-"""
-        )
-        test_file = output_file.with_name("151.test.yaml")
-        test_file.write_text(
-            """- name: open_season_caps_the_payment
-  period: 2026-10
-  input:
-    us:statutes/26/151#input.application_filed_during_open_season: true
-    us:statutes/26/151#input.fuel_bills_before_application: 100
-    us:statutes/26/151#input.payments_that_were_withheld: 200
-  output:
-    us:statutes/26/151#open_season_payment: 75
-- name: auto_zero_open_season_payment
-  period: 2026-10
-  input:
-    us:statutes/26/151#input.application_filed_during_open_season: false
-    us:statutes/26/151#input.fuel_bills_before_application: false
-    us:statutes/26/151#input.payments_that_were_withheld: false
-  output:
-    us:statutes/26/151#open_season_payment: 0
-"""
-        )
-        result.output_file = str(output_file)
-        applied_file = args.policy_repo_path / "statutes/26/151.yaml"
-
-        with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
-            patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
-                side_effect=[
-                    (
-                        False,
-                        [
-                            "statutes/26/151.yaml: ci: Test case "
-                            "`auto_zero_open_season_payment` execution failed: "
-                            "type mismatch: expected numeric scalar"
-                        ],
-                        {},
-                    ),
-                    (True, [], {}),
-                ],
-            ),
-            patch(
-                "axiom_encode.cli._apply_generated_encoding_result",
-                return_value=[applied_file],
-            ),
-            patch.dict(os.environ, TEST_APPLY_SIGNING_ENV, clear=True),
-            pytest.raises(SystemExit) as exc_info,
-        ):
-            cmd_encode(args)
-
-        assert exc_info.value.code == 0
-        test_payload = yaml.safe_load(test_file.read_text())
-        bills = "us:statutes/26/151#input.fuel_bills_before_application"
-        withheld = "us:statutes/26/151#input.payments_that_were_withheld"
-        filed = "us:statutes/26/151#input.application_filed_during_open_season"
-        for ref, model_number in ((bills, 100), (withheld, 200)):
-            model_value = test_payload[0]["input"][ref]
-            repaired_value = test_payload[1]["input"][ref]
-            assert model_value == model_number and not isinstance(model_value, bool)
-            assert repaired_value == 0 and not isinstance(repaired_value, bool)
-        assert test_payload[1]["input"][filed] is False
-        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
-        assert sorted(run.outcome["auto_repaired_wrong_typed_test_inputs"]) == sorted(
-            f"auto_zero_open_season_payment:{ref}" for ref in (bills, withheld)
-        )
-        assert run.outcome["status"] == "apply_applied"
-
     def test_size_named_string_selector_is_not_numeric(self):
         rules_payload = {
             "rules": [
@@ -35630,116 +35623,6 @@ rules:
             "household_size_category",
             rules_payload=rules_payload,
         )
-
-    def test_encode_apply_auto_repairs_string_selector_test_input_values(
-        self, capsys, tmp_path
-    ):
-        args = self._make_args(tmp_path, backend="codex", sync=False)
-        args.apply = True
-        result = self._make_eval_result(False)
-        result.error = "Generated RuleSpec failed CI validation"
-        output_file = (
-            tmp_path
-            / "out"
-            / "codex-test-model"
-            / "policies"
-            / "ssa"
-            / "poms"
-            / "dc-ossp-payment-levels.yaml"
-        )
-        output_file.parent.mkdir(parents=True)
-        output_file.write_text(
-            """format: rulespec/v1
-module:
-  proof_validation:
-    required: true
-rules:
-  - name: dc_ossp_total_payment_level
-    kind: derived
-    entity: Person
-    dtype: Money
-    period: Month
-    unit: USD
-    versions:
-      - effective_from: '2026-01-01'
-        formula: |-
-          if federal_code == "children's" and state_os_code == "A":
-              1675
-          else:
-              0
-"""
-        )
-        test_file = output_file.with_name("dc-ossp-payment-levels.test.yaml")
-        test_file.write_text(
-            """- name: auto_zero_dc_ossp_total_payment_level
-  period: 2026-01
-  input:
-    us:policies/ssa/poms/dc-ossp-payment-levels#input.federal_code: false
-    us:policies/ssa/poms/dc-ossp-payment-levels#input.state_os_code: false
-  output:
-    us:policies/ssa/poms/dc-ossp-payment-levels#dc_ossp_total_payment_level: 0
-"""
-        )
-        result.output_file = str(output_file)
-        applied_file = (
-            args.policy_repo_path / "policies/ssa/poms/dc-ossp-payment-levels.yaml"
-        )
-
-        with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
-            patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
-                side_effect=[
-                    (
-                        False,
-                        [
-                            "policies/ssa/poms/dc-ossp-payment-levels.yaml: ci: "
-                            "Test case `auto_zero_dc_ossp_total_payment_level` "
-                            "execution failed: type mismatch: left side of "
-                            "comparison is not numeric"
-                        ],
-                        {},
-                    ),
-                    (True, [], {}),
-                ],
-            ) as mock_overlay,
-            patch(
-                "axiom_encode.cli._apply_generated_encoding_result",
-                return_value=[applied_file],
-            ) as mock_apply,
-            patch.dict(os.environ, TEST_APPLY_SIGNING_ENV, clear=True),
-            pytest.raises(SystemExit) as exc_info,
-        ):
-            cmd_encode(args)
-
-        assert exc_info.value.code == 0
-        output = capsys.readouterr().out
-        assert (
-            "apply=auto_repaired_wrong_typed_test_inputs:"
-            "auto_zero_dc_ossp_total_payment_level:"
-            "us:policies/ssa/poms/dc-ossp-payment-levels#input.federal_code"
-        ) in output
-        assert mock_overlay.call_count == 2
-        mock_apply.assert_called_once()
-        test_payload = yaml.safe_load(test_file.read_text())
-        inputs = test_payload[0]["input"]
-        assert (
-            inputs["us:policies/ssa/poms/dc-ossp-payment-levels#input.federal_code"]
-            == ""
-        )
-        assert (
-            inputs["us:policies/ssa/poms/dc-ossp-payment-levels#input.state_os_code"]
-            == ""
-        )
-        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
-        assert sorted(run.outcome["auto_repaired_wrong_typed_test_inputs"]) == [
-            "auto_zero_dc_ossp_total_payment_level:"
-            "us:policies/ssa/poms/dc-ossp-payment-levels#input.federal_code",
-            "auto_zero_dc_ossp_total_payment_level:"
-            "us:policies/ssa/poms/dc-ossp-payment-levels#input.state_os_code",
-        ]
-        assert run.outcome["overlay_validation_success"] is True
-        assert run.outcome["status"] == "apply_applied"
 
     def test_encode_apply_repairs_self_referential_generated_derived_rules(
         self, capsys, tmp_path
@@ -36339,246 +36222,6 @@ rules:
         ]
         assert run.outcome["status"] == "apply_applied"
 
-    def test_encode_apply_auto_repairs_imported_output_test_mismatches(
-        self, capsys, tmp_path
-    ):
-        args = self._make_args(
-            tmp_path, backend="codex", citation="26 USC 1402(b)", sync=False
-        )
-        args.apply = True
-        result = self._make_eval_result(False)
-        result.error = "Generated RuleSpec failed CI validation"
-        output_file = (
-            tmp_path
-            / "out"
-            / "codex-test-model"
-            / "statutes"
-            / "26"
-            / "1402"
-            / "b.yaml"
-        )
-        output_file.parent.mkdir(parents=True)
-        output_file.write_text(
-            """format: rulespec/v1
-module:
-  proof_validation:
-    required: true
-imports:
-  - from: us:statutes/26/1402/a#net_earnings_from_self_employment
-rules:
-  - name: self_employment_income
-    kind: derived
-    entity: Person
-    dtype: Money
-    period: Year
-    versions:
-      - effective_from: '2026-01-01'
-        formula: net_earnings_from_self_employment
-"""
-        )
-        test_file = output_file.with_name("b.test.yaml")
-        test_file.write_text(
-            """- name: nonresident_alien_exception_for_us_territory_resident
-  period:
-    period_kind: tax_year
-    start: '2026-01-01'
-    end: '2026-12-31'
-  input:
-    us:statutes/26/1402/a#input.self_employment_trade_or_business_gross_income: 15000
-    us:statutes/26/1402/b#input.individual_is_resident_of_us_territory: true
-  output:
-    us:statutes/26/1402/b#self_employment_income: 15000
-"""
-        )
-        result.output_file = str(output_file)
-        applied_file = args.policy_repo_path / "statutes/26/1402/b.yaml"
-
-        with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
-            patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
-                side_effect=[
-                    (
-                        False,
-                        [
-                            "statutes/26/1402/b.yaml: ci: "
-                            "Test case "
-                            "nonresident_alien_exception_for_us_territory_resident "
-                            "output "
-                            "us:statutes/26/1402/b#self_employment_income "
-                            "expected integer 15000, got decimal 13852.5."
-                        ],
-                        {},
-                    ),
-                    (True, [], {}),
-                ],
-            ) as mock_overlay,
-            patch(
-                "axiom_encode.cli._apply_generated_encoding_result",
-                return_value=[applied_file],
-            ) as mock_apply,
-            patch.dict(os.environ, TEST_APPLY_SIGNING_ENV, clear=True),
-            pytest.raises(SystemExit) as exc_info,
-        ):
-            cmd_encode(args)
-
-        assert exc_info.value.code == 0
-        output = capsys.readouterr().out
-        assert (
-            "apply=auto_repaired_imported_output_tests:"
-            "nonresident_alien_exception_for_us_territory_resident"
-        ) in output
-        assert mock_overlay.call_count == 2
-        mock_apply.assert_called_once()
-        test_payload = yaml.safe_load(test_file.read_text())
-        assert (
-            test_payload[0]["output"]["us:statutes/26/1402/b#self_employment_income"]
-            == 13852.5
-        )
-        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
-        assert run.outcome["auto_repaired_imported_output_tests"] == [
-            "nonresident_alien_exception_for_us_territory_resident"
-        ]
-        assert run.outcome["overlay_validation_success"] is True
-        assert run.outcome["status"] == "apply_applied"
-
-    def test_encode_apply_repairs_positive_coverage_after_imported_output_repair(
-        self, capsys, tmp_path
-    ):
-        args = self._make_args(
-            tmp_path, backend="codex", citation="26 USC 1402(b)", sync=False
-        )
-        args.apply = True
-        result = self._make_eval_result(False)
-        result.error = "Generated RuleSpec failed CI validation"
-        output_file = (
-            tmp_path
-            / "out"
-            / "codex-test-model"
-            / "statutes"
-            / "26"
-            / "1402"
-            / "b.yaml"
-        )
-        output_file.parent.mkdir(parents=True)
-        output_file.write_text(
-            """format: rulespec/v1
-module:
-  proof_validation:
-    required: true
-imports:
-  - from: us:statutes/26/1402/a#net_earnings_from_self_employment
-rules:
-  - name: trade_or_business_income_condition
-    kind: derived
-    entity: Person
-    dtype: Judgment
-    period: Year
-    versions:
-      - effective_from: '2026-01-01'
-        formula: has_trade_or_business_income
-"""
-        )
-        test_file = output_file.with_name("b.test.yaml")
-        test_file.write_text(
-            """- name: imported_inputs_make_generated_positive_fail
-  period:
-    period_kind: tax_year
-    start: '2026-01-01'
-    end: '2026-12-31'
-  input:
-    us:statutes/26/1402/a#input.self_employment_trade_or_business_gross_income: 0
-    us:statutes/26/1402/b#input.has_trade_or_business_income: false
-  output:
-    us:statutes/26/1402/b#trade_or_business_income_condition: holds
-"""
-        )
-        result.output_file = str(output_file)
-        applied_file = args.policy_repo_path / "statutes/26/1402/b.yaml"
-
-        with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
-            patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
-                side_effect=[
-                    (
-                        False,
-                        [
-                            "statutes/26/1402/b.yaml: ci: "
-                            "Test case "
-                            "imported_inputs_make_generated_positive_fail "
-                            "output "
-                            "us:statutes/26/1402/b#trade_or_business_income_condition "
-                            "expected holds, got not_holds."
-                        ],
-                        {},
-                    ),
-                    (
-                        False,
-                        [
-                            "statutes/26/1402/b.yaml: ci: "
-                            "Judgment rule missing positive companion output coverage: "
-                            "`us:statutes/26/1402/b#trade_or_business_income_condition` "
-                            "is not asserted as `holds` by the companion `.test.yaml` file."
-                        ],
-                        {},
-                    ),
-                    (True, [], {}),
-                ],
-            ) as mock_overlay,
-            patch(
-                "axiom_encode.cli._apply_generated_encoding_result",
-                return_value=[applied_file],
-            ) as mock_apply,
-            patch.dict(os.environ, TEST_APPLY_SIGNING_ENV, clear=True),
-            pytest.raises(SystemExit) as exc_info,
-        ):
-            cmd_encode(args)
-
-        assert exc_info.value.code == 0
-        output = capsys.readouterr().out
-        assert (
-            "apply=auto_repaired_imported_output_tests:"
-            "imported_inputs_make_generated_positive_fail"
-        ) in output
-        assert (
-            "apply=auto_repaired_judgment_positive_tests:"
-            "auto_positive_trade_or_business_income_condition"
-        ) in output
-        assert mock_overlay.call_count == 3
-        mock_apply.assert_called_once()
-        test_payload = yaml.safe_load(test_file.read_text())
-        assert (
-            test_payload[0]["output"][
-                "us:statutes/26/1402/b#trade_or_business_income_condition"
-            ]
-            == "not_holds"
-        )
-        assert test_payload[1]["name"] == (
-            "auto_positive_trade_or_business_income_condition"
-        )
-        assert (
-            test_payload[1]["input"][
-                "us:statutes/26/1402/b#input.has_trade_or_business_income"
-            ]
-            is True
-        )
-        assert (
-            test_payload[1]["output"][
-                "us:statutes/26/1402/b#trade_or_business_income_condition"
-            ]
-            == "holds"
-        )
-        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
-        assert run.outcome["auto_repaired_imported_output_tests"] == [
-            "imported_inputs_make_generated_positive_fail"
-        ]
-        assert run.outcome["auto_repaired_judgment_positive_tests"] == [
-            "auto_positive_trade_or_business_income_condition"
-        ]
-        assert run.outcome["overlay_validation_success"] is True
-        assert run.outcome["status"] == "apply_applied"
-
     def test_apply_judgment_positive_repair_checks_generated_pair_in_overlay(
         self, tmp_path
     ):
@@ -36772,144 +36415,6 @@ rules:
             baseline_failures=[preexisting],
             candidate_failures=[preexisting, introduced],
         ) == [introduced]
-
-    def test_imported_output_repair_satisfies_positive_judgment_composition(
-        self, tmp_path
-    ):
-        output_root = tmp_path / "out"
-        rules_file = output_root / "codex-gpt-5.5" / "statutes/42/1396a/a/10.yaml"
-        test_file = rules_file.with_name("10.test.yaml")
-        rules_file.parent.mkdir(parents=True)
-        policy_repo = tmp_path / "rulespec-us" / "us"
-        parent_file = policy_repo / "regulations/42-cfr/435/110.yaml"
-        adult_file = policy_repo / "regulations/42-cfr/435/119.yaml"
-        engagement_file = policy_repo / "statutes/42/1396a/xx.yaml"
-        for path, output_name, formula in [
-            (
-                parent_file,
-                "parent_or_caretaker_relative_eligible",
-                "person_is_parent_or_caretaker_relative",
-            ),
-            (
-                adult_file,
-                "adult_group_eligible",
-                "household_income_as_fraction_of_fpl <= 1.38",
-            ),
-            (
-                engagement_file,
-                "demonstrated_community_engagement_for_month",
-                "monthly_work_hours >= 80",
-            ),
-        ]:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(
-                f"""format: rulespec/v1
-rules:
-  - name: {output_name}
-    kind: derived
-    dtype: Judgment
-    versions:
-      - effective_from: '2026-01-01'
-        formula: {formula}
-"""
-            )
-        parent_file.with_suffix(".test.yaml").write_text(
-            """- name: parent eligible
-  input:
-    us:regulations/42-cfr/435/110#input.person_is_parent_or_caretaker_relative: true
-  output:
-    us:regulations/42-cfr/435/110#parent_or_caretaker_relative_eligible: holds
-"""
-        )
-        adult_file.with_suffix(".test.yaml").write_text(
-            """- name: adult group eligible
-  input:
-    us:regulations/42-cfr/435/119#input.household_income_as_fraction_of_fpl: 1.0
-  output:
-    us:regulations/42-cfr/435/119#adult_group_eligible: holds
-"""
-        )
-        engagement_file.with_suffix(".test.yaml").write_text(
-            """- name: work hours satisfy monthly engagement
-  input:
-    us:statutes/42/1396a/xx#input.monthly_work_hours: 80
-  output:
-    us:statutes/42/1396a/xx#demonstrated_community_engagement_for_month: holds
-"""
-        )
-        rules_file.write_text(
-            """format: rulespec/v1
-imports:
-  - us:regulations/42-cfr/435/110#parent_or_caretaker_relative_eligible
-  - us:regulations/42-cfr/435/119#adult_group_eligible
-  - us:statutes/42/1396a/xx#demonstrated_community_engagement_for_month
-rules:
-  - name: is_medicaid_eligible
-    kind: derived
-    dtype: Judgment
-    versions:
-      - effective_from: '2026-01-01'
-        formula: |-
-          parent_or_caretaker_relative_eligible
-          or (adult_group_eligible and demonstrated_community_engagement_for_month)
-"""
-        )
-        test_file.write_text(
-            """- name: adult expansion group eligible
-  input:
-    us:regulations/42-cfr/435/110#input.person_is_parent_or_caretaker_relative: false
-    us:regulations/42-cfr/435/110#input.household_income_as_fraction_of_fpl: 2.0
-    us:regulations/42-cfr/435/119#input.household_income_as_fraction_of_fpl: 1.0
-    us:statutes/42/1396a/xx#input.monthly_work_hours: 80
-  output:
-    us:statutes/42/1396a/a/10#is_medicaid_eligible: holds
-"""
-        )
-        result = SimpleNamespace(
-            runner="codex-gpt-5.5",
-            output_file=str(rules_file),
-        )
-
-        repaired = _try_repair_generated_imported_output_test_mismatches_for_apply(
-            result,
-            output_root=output_root,
-            policy_repo_path=policy_repo,
-            issues=[
-                "statutes/42/1396a/a/10.yaml: ci: Test case "
-                "`adult expansion group eligible` output "
-                "us:statutes/42/1396a/a/10#is_medicaid_eligible "
-                "expected holds, got not_holds."
-            ],
-        )
-
-        assert repaired == [
-            "test:adult expansion group eligible:"
-            "us:regulations/42-cfr/435/110"
-            "#input.household_income_as_fraction_of_fpl="
-            "input.household_income_as_fraction_of_fpl"
-        ]
-        test_payload = yaml.safe_load(test_file.read_text())
-        inputs = test_payload[0]["input"]
-        assert (
-            inputs[
-                "us:regulations/42-cfr/435/110"
-                "#input.household_income_as_fraction_of_fpl"
-            ]
-            == 1.0
-        )
-        assert (
-            "us:regulations/42-cfr/435/110#parent_or_caretaker_relative_eligible"
-            not in inputs
-        )
-        assert "us:regulations/42-cfr/435/119#adult_group_eligible" not in inputs
-        assert (
-            "us:statutes/42/1396a/xx"
-            "#demonstrated_community_engagement_for_month" not in inputs
-        )
-        assert (
-            test_payload[0]["output"]["us:statutes/42/1396a/a/10#is_medicaid_eligible"]
-            == "holds"
-        )
 
     def test_encode_apply_retries_unsafe_deferral_after_positive_repair(
         self, capsys, tmp_path
@@ -38376,271 +37881,6 @@ rules:
         assert synthesized["output"] == {
             "us-co:regulations/10-ccr-2506-1/4.403#wioa_on_the_job_training_earnings_earned_income": "holds"
         }
-
-    def test_encode_apply_auto_repairs_auto_output_test_mismatches(
-        self, capsys, tmp_path
-    ):
-        args = self._make_args(
-            tmp_path, backend="codex", citation="26 USC 3402(k)", sync=False
-        )
-        args.apply = True
-        result = self._make_eval_result(False)
-        result.error = "Generated RuleSpec failed CI validation"
-        output_file = (
-            tmp_path
-            / "out"
-            / "codex-test-model"
-            / "statutes"
-            / "26"
-            / "3402"
-            / "k.yaml"
-        )
-        output_file.parent.mkdir(parents=True)
-        output_file.write_text(
-            """format: rulespec/v1
-module:
-  proof_validation:
-    required: true
-rules:
-  - name: low_monthly_reported_tip_amount_threshold
-    kind: parameter
-    dtype: Money
-    period: Month
-    versions:
-      - effective_from: '2026-01-01'
-        formula: 20
-  - name: monthly_reported_tips_below_low_tip_threshold
-    kind: derived
-    entity: Payment
-    dtype: Judgment
-    period: Month
-    versions:
-      - effective_from: '2026-01-01'
-        formula: total_tips_in_employee_statements < low_monthly_reported_tip_amount_threshold
-"""
-        )
-        test_file = output_file.with_name("k.test.yaml")
-        test_file.write_text("[]\n")
-        result.output_file = str(output_file)
-        applied_file = args.policy_repo_path / "statutes/26/3402/k.yaml"
-
-        with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
-            patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
-                side_effect=[
-                    (
-                        False,
-                        [
-                            "statutes/26/3402/k.yaml: ci: "
-                            "Derived rule missing companion output coverage: "
-                            "`us:statutes/26/3402/k#monthly_reported_tips_below_low_tip_threshold` "
-                            "is not asserted by the companion `.test.yaml` file."
-                        ],
-                        {},
-                    ),
-                    (
-                        False,
-                        [
-                            "statutes/26/3402/k.yaml: ci: "
-                            "Test case `auto_output_monthly_reported_tips_below_low_tip_threshold` "
-                            "output `us:statutes/26/3402/k#monthly_reported_tips_below_low_tip_threshold` "
-                            "expected not_holds, got holds."
-                        ],
-                        {},
-                    ),
-                    (True, [], {}),
-                ],
-            ) as mock_overlay,
-            patch(
-                "axiom_encode.cli._apply_generated_encoding_result",
-                return_value=[applied_file],
-            ) as mock_apply,
-            patch.dict(os.environ, TEST_APPLY_SIGNING_ENV, clear=True),
-            pytest.raises(SystemExit) as exc_info,
-        ):
-            cmd_encode(args)
-
-        assert exc_info.value.code == 0
-        output = capsys.readouterr().out
-        assert (
-            "apply=auto_repaired_derived_output_tests:"
-            "auto_output_monthly_reported_tips_below_low_tip_threshold"
-        ) in output
-        assert (
-            "apply=auto_repaired_auto_output_tests:"
-            "auto_output_monthly_reported_tips_below_low_tip_threshold"
-        ) in output
-        assert mock_overlay.call_count == 3
-        mock_apply.assert_called_once()
-        test_payload = yaml.safe_load(test_file.read_text())
-        assert test_payload[0]["output"] == {
-            "us:statutes/26/3402/k#monthly_reported_tips_below_low_tip_threshold": "holds"
-        }
-        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
-        assert run.outcome["auto_repaired_derived_output_tests"] == [
-            "auto_output_monthly_reported_tips_below_low_tip_threshold"
-        ]
-        assert run.outcome["auto_repaired_auto_output_tests"] == [
-            "auto_output_monthly_reported_tips_below_low_tip_threshold"
-        ]
-        assert run.outcome["status"] == "apply_applied"
-
-    def test_encode_apply_auto_repairs_auto_zero_output_test_mismatches(
-        self, capsys, tmp_path
-    ):
-        args = self._make_args(
-            tmp_path, backend="codex", citation="26 USC 36B", sync=False
-        )
-        args.apply = True
-        result = self._make_eval_result(False)
-        result.error = "Generated RuleSpec failed CI validation"
-        output_file = (
-            tmp_path / "out" / "codex-test-model" / "statutes" / "26" / "36B.yaml"
-        )
-        output_file.parent.mkdir(parents=True)
-        output_file.write_text(
-            """format: rulespec/v1
-module:
-  proof_validation:
-    required: true
-rules:
-  - name: temporary_applicable_percentage_band
-    kind: derived
-    entity: TaxUnit
-    dtype: Integer
-    period: Year
-    versions:
-      - effective_from: '2026-01-01'
-        formula: |-
-          if not taxable_year_is_in_temporary_effective_window: -1 else: 0
-"""
-        )
-        test_file = output_file.with_name("36B.test.yaml")
-        test_file.write_text(
-            """- name: auto_zero_temporary_applicable_percentage_band
-  period:
-    period_kind: tax_year
-    start: '2026-01-01'
-    end: '2026-12-31'
-  input:
-    us:statutes/26/36B#input.taxable_year_is_in_temporary_effective_window: false
-  output:
-    us:statutes/26/36B#temporary_applicable_percentage_band: 0
-"""
-        )
-        result.output_file = str(output_file)
-        applied_file = args.policy_repo_path / "statutes/26/36B.yaml"
-
-        with (
-            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
-            patch(
-                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
-                side_effect=[
-                    (
-                        False,
-                        [
-                            "statutes/26/36B.yaml: ci: "
-                            "Test case `auto_zero_temporary_applicable_percentage_band` "
-                            "output `us:statutes/26/36B#temporary_applicable_percentage_band` "
-                            "expected integer 0, got decimal -1."
-                        ],
-                        {},
-                    ),
-                    (True, [], {}),
-                ],
-            ) as mock_overlay,
-            patch(
-                "axiom_encode.cli._apply_generated_encoding_result",
-                return_value=[applied_file],
-            ) as mock_apply,
-            patch.dict(os.environ, TEST_APPLY_SIGNING_ENV, clear=True),
-            pytest.raises(SystemExit) as exc_info,
-        ):
-            cmd_encode(args)
-
-        assert exc_info.value.code == 0
-        output = capsys.readouterr().out
-        assert (
-            "apply=auto_repaired_auto_output_tests:"
-            "auto_zero_temporary_applicable_percentage_band"
-        ) in output
-        assert mock_overlay.call_count == 2
-        mock_apply.assert_called_once()
-        test_payload = yaml.safe_load(test_file.read_text())
-        assert test_payload[0]["output"] == {
-            "us:statutes/26/36B#temporary_applicable_percentage_band": -1
-        }
-        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
-        assert run.outcome["auto_repaired_auto_output_tests"] == [
-            "auto_zero_temporary_applicable_percentage_band"
-        ]
-        assert run.outcome["status"] == "apply_applied"
-
-    def test_repairs_conditional_vacuity_test_mismatches(self, tmp_path):
-        output_root = tmp_path / "out"
-        runner = "codex-test-model"
-        output_file = (
-            output_root / runner / "regulations" / "10-ccr-2506-1" / "4.707.3.yaml"
-        )
-        output_file.parent.mkdir(parents=True)
-        output_file.write_text(
-            """format: rulespec/v1
-rules:
-  - name: direct_shipment_office_requisition_process_compliant
-    kind: derived
-    dtype: Judgment
-    versions:
-      - effective_from: '2026-01-01'
-        formula: |-
-          (not issuance_office_receives_ebt_card_shipments_directly_from_usda_fns)
-          or (
-            requisitioning_issuance_office_notified_before_any_requisition_adjustment
-          )
-"""
-        )
-        test_file = output_file.with_name("4.707.3.test.yaml")
-        anchor = "us-co:regulations/10-ccr-2506-1/4.707.3"
-        output_ref = f"{anchor}#direct_shipment_office_requisition_process_compliant"
-        test_file.write_text(
-            f"""- name: missing_security_insurance_or_required_direct_shipment_process_fails
-  input:
-    {anchor}#input.issuance_office_receives_ebt_card_shipments_directly_from_usda_fns: false
-    {anchor}#input.requisitioning_issuance_office_notified_before_any_requisition_adjustment: false
-  output:
-    {output_ref}: not_holds
-- name: direct_shipment_guard_true_not_repaired
-  input:
-    {anchor}#input.issuance_office_receives_ebt_card_shipments_directly_from_usda_fns: true
-    {anchor}#input.requisitioning_issuance_office_notified_before_any_requisition_adjustment: false
-  output:
-    {output_ref}: not_holds
-"""
-        )
-        policy_repo = _canonical_rulespec_content_root(tmp_path, "us-co")
-        issues = [
-            "regulations/10-ccr-2506-1/4.707.3.yaml: ci: "
-            "Test case "
-            "`missing_security_insurance_or_required_direct_shipment_process_fails` "
-            f"output `{output_ref}` expected not_holds, got holds.",
-            "regulations/10-ccr-2506-1/4.707.3.yaml: ci: "
-            "Test case `direct_shipment_guard_true_not_repaired` "
-            f"output `{output_ref}` expected not_holds, got holds.",
-        ]
-
-        repaired = _try_repair_generated_conditional_vacuity_tests_for_apply(
-            SimpleNamespace(output_file=str(output_file), runner=runner),
-            output_root=output_root,
-            policy_repo_path=policy_repo,
-            issues=issues,
-        )
-
-        assert repaired == [
-            "missing_security_insurance_or_required_direct_shipment_process_fails"
-        ]
-        test_payload = yaml.safe_load(test_file.read_text())
-        assert test_payload[0]["output"][output_ref] == "holds"
-        assert test_payload[1]["output"][output_ref] == "not_holds"
 
     def test_encode_apply_removes_local_import_output_input_placeholders(
         self, capsys, tmp_path
