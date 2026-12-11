@@ -106,3 +106,14 @@ dropped finding or removed condition. The encoder head is `null` because the
 replay used an uncommitted worktree, identified by its validator source SHA-256.
 No test replays this receipt because its source bodies are held outside the
 repository. Synthetic tests cover the corresponding evidence and refusal cases.
+
+## NZ sole-row companion witnesses
+
+`nz_sole_row_witness_round2_receipts.json` records the before and after
+complete-source-unit replay for sole-row companion cases. It lists the corpus
+and candidate provenance, body hashes, counts by registered check, and
+source code-point offsets for the removed condition entries. The encoder head
+is `null` because the replay used an uncommitted worktree. Its validator source
+SHA-256 identifies the code tested. The source bodies live outside the
+repository, so no test replays the receipt. Synthetic tests exercise the row
+shape and its flat-case equivalent.
