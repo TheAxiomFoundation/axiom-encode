@@ -33,6 +33,7 @@ from axiom_encode.generalist_review_chunks import (
 from axiom_encode.harness import evals as evals_module
 from axiom_encode.harness import validator_pipeline
 from axiom_encode.reviewed_pr_admission import AdmissionError, verify_reviewed_pr
+from tests.environment_assertions import Names, hides_environment
 from tests.test_multi_unit_promotion_admission import (
     HEAD,
     ROOT,
@@ -522,7 +523,7 @@ def _serving(unbound_path: str | None = None):
 def test_the_script_checks_every_unit_of_a_batch(on):
     fetch, calls = _serving()
     status, message = pin_mod.evaluate(
-        _batch_environment(lead=1), fetch=fetch, admission=admission
+        Names(_batch_environment(lead=1)), fetch=fetch, admission=admission
     )
     assert status == 0, message
     assert calls == [
@@ -536,7 +537,7 @@ def test_the_script_refuses_the_batch_whose_unit_lacks_the_pin(on, index):
     target = UNITS3[index]
     fetch, calls = _serving(unbound_path=target[1])
     status, message = pin_mod.evaluate(
-        _batch_environment(), fetch=fetch, admission=admission
+        Names(_batch_environment()), fetch=fetch, admission=admission
     )
     assert status == 1
     assert f"unit {target[0]} ({target[1]}): " in message
@@ -549,7 +550,7 @@ def test_the_script_refuses_the_batch_whose_unit_lacks_the_pin(on, index):
 def test_the_script_refuses_a_batch_while_the_switch_is_off(off):
     assert admission.MULTI_UNIT_PROMOTION_ENABLED is False
     status, message = pin_mod.evaluate(
-        _batch_environment(), fetch=pin_mod_forbidden, admission=admission
+        Names(_batch_environment()), fetch=pin_mod_forbidden, admission=admission
     )
     assert status == 1
     assert "multi-unit promotion is switched off" in message
@@ -569,8 +570,9 @@ def test_the_switched_off_refusal_has_its_own_title(off, monkeypatch, capsys):
 
     real_evaluate = pin_mod.evaluate
 
-    def evaluate(_env):
-        return real_evaluate(environment, fetch=fetch, admission=admission)
+    @hides_environment
+    def evaluate(env):
+        return real_evaluate(Names(environment), fetch=fetch, admission=admission)
 
     monkeypatch.setattr(pin_mod, "evaluate", evaluate)
     assert pin_mod.main() == 1
@@ -597,7 +599,11 @@ def test_a_batch_unit_without_its_pin_has_the_no_pin_title(on, monkeypatch, caps
     monkeypatch.setattr(
         pin_mod,
         "evaluate",
-        lambda _env: real_evaluate(environment, fetch=fetch, admission=admission),
+        hides_environment(
+            lambda env: real_evaluate(
+                Names(environment), fetch=fetch, admission=admission
+            )
+        ),
     )
     assert pin_mod.main() == 1
     assert capsys.readouterr().out.startswith(
@@ -614,7 +620,9 @@ def test_a_batch_unit_without_its_pin_has_the_no_pin_title(on, monkeypatch, caps
 )
 def test_the_script_refuses_a_lead_that_is_not_one_of_the_units(on, overrides):
     status, message = pin_mod.evaluate(
-        _batch_environment(**overrides), fetch=pin_mod_forbidden, admission=admission
+        Names(_batch_environment(**overrides)),
+        fetch=pin_mod_forbidden,
+        admission=admission,
     )
     assert status == 1
     assert "must be one of the promotion units" in message
@@ -630,7 +638,7 @@ def test_the_script_refuses_a_malformed_unit_list_without_a_read(on, units):
     wrapper["units"] = units
     env["SOURCE_BUNDLE_JSON"] = json.dumps(wrapper)
     status, message = pin_mod.evaluate(
-        env, fetch=pin_mod_forbidden, admission=admission
+        Names(env), fetch=pin_mod_forbidden, admission=admission
     )
     assert status == 1
     assert "could not read the candidate primaries" in message

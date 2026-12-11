@@ -400,11 +400,59 @@ def test_switch_not_exactly_true_refuses_every_entry_point_without_reading(
 
 
 def test_nothing_imports_the_module():
+    """Only the inactive replacement writer imports it (slice 4).
+
+    That writer, ``cli._cmd_promote_reviewed_replacement`` with its trusted
+    admission reader, refuses unless
+    this switch and the receipt switch are both on. The receipt module only
+    names it in a comment.
+    """
+    import inspect
+
+    from axiom_encode import cli
+
     root = Path(rra.__file__).resolve().parents[2]
+    writer = (
+        inspect.getsource(cli._cmd_promote_reviewed_replacement),
+        inspect.getsource(cli._trusted_reviewed_replacement_admission),
+    )
     for path in [*(root / "src").rglob("*.py"), *(root / "scripts").rglob("*.py")]:
         if path.name == "reviewed_replacement_admission.py":
             continue
-        assert "reviewed_replacement_admission" not in path.read_text(), path
+        text = path.read_text()
+        if path.name == "cli.py":
+            for source in writer:
+                text = text.replace(source, "")
+            # The parser exposes --replace only under the receipt switch.
+            gated = (
+                "    if _replacement_receipt.enabled():\n"
+                "        # Exposed only with both replacement switches on: switched off, the\n"
+                "        # parser, its help and its errors are those of main, and the admission\n"
+                "        # module is not imported.\n"
+                "        from . import reviewed_replacement_admission as _replacement_admission\n"
+            )
+            assert text.count(gated) == 1, path
+            text = text.replace(gated, "").replace(
+                "_replacement_admission.REVIEWED_REPLACEMENT_ENABLED", ""
+            )
+        elif path.name == "reviewed_replacement_pin_cascade.py":
+            # It reads this switch only, inside ``enabled()``, after its own
+            # switch (off on main) has already returned False.
+            from axiom_encode import reviewed_replacement_pin_cascade as pc
+
+            enabled = inspect.getsource(pc.enabled)
+            assert enabled.index("if not switch_on():") < enabled.index(
+                "reviewed_replacement_admission"
+            )
+            text = text.replace(enabled, "")
+        elif path.name == "reviewed_replacement_receipt.py":
+            assert "import" not in "".join(
+                line
+                for line in text.splitlines()
+                if "reviewed_replacement_admission" in line
+            ), path
+            continue
+        assert "reviewed_replacement_admission" not in text, path
 
 
 def test_the_document_states_the_switch():

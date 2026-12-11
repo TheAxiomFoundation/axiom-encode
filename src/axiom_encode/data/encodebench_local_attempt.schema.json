@@ -1,0 +1,741 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "axiom-encode/encodebench-local-attempt/v1",
+  "title": "EncodeBench local A/B attempt record v1",
+  "description": "STRUCTURAL schema of one local A/B attempt record: keys, types, enums and a few if/then rules. It is not the authority: validate_local_attempt (harness/encodebench_local_ab.py) is, and it refuses records this schema accepts. One JSON object per line, one file per run of one arm. Unsigned local measurement. Validator-only rules: attempt <= attempt_budget; exit.error set for error/timeout/infra, null for ok/refused/deferred_only and non_computational:<kind> for non_computational (a non-zero exit whose validation is clean); deferred_only is a 0 exit whose validation is clean and whose module has no rule and only deferrals; validation present exactly when artifact.rulespec_sha256 is set (required for ok/refused, null for infra); ok needs compile and CI pass and zero ungrounded numerics, refused needs a refusal; ci_pass true needs no CI or numeric finding; compile_issues empty exactly when compile passed; companion_tests.present agrees with artifact.tests_sha256; reviewer score (0-10) set exactly for pass/fail; reviewer skipped exactly when context.skip_reviewers; oracle score (0-1) set exactly unless not_measured, and not_measured when context.oracle is none; identifiers carry no surrounding whitespace and citations no whitespace; started_at is ISO 8601 with an offset. Run-level rules (read_local_run): one run_id and arm per file; one identity per citation; case index, case name and source digest each name one unit; in file order per unit and runner, measured attempts numbered 1..k (k <= attempt_budget) and an infra attempt carrying the next measured ordinal; no attempt after an ok attempt. Identifiers: no control, format or invisible characters, NFC. With context.oracle policyengine, ok needs oracle pass and an oracle that did not pass makes the attempt refused.",
+  "type": "object",
+  "$defs": {
+    "suite": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "manifest_sha256",
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "manifest_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "sha256 of the suite manifest bytes"
+        }
+      }
+    },
+    "unit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "case_index",
+        "case_name",
+        "citation",
+        "generation_context_sha256",
+        "source_sha256"
+      ],
+      "properties": {
+        "citation": {
+          "type": "string",
+          "pattern": "^\\S+( \\S+)*$",
+          "description": "canonical corpus citation path, byte for byte as in the suite manifest; single internal ASCII spaces allowed"
+        },
+        "case_index": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "case_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "sha256 of the source text given to the encoder"
+        },
+        "generation_context_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "sha256 of every other generation input outside the encoder (context files, precedents, options)"
+        }
+      }
+    },
+    "encoder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "commit",
+        "version",
+        "worktree_clean"
+      ],
+      "properties": {
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "worktree_clean": {
+          "type": "boolean"
+        }
+      }
+    },
+    "runner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "backend",
+        "cli_sha256",
+        "cli_version",
+        "model",
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "backend": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cli_version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "cli_sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "attempt_budget",
+        "case_timeout_seconds",
+        "corpus_release",
+        "corpus_sha256",
+        "mode",
+        "oracle",
+        "policy_repo_commit",
+        "reasoning_effort",
+        "require_complete_source_unit",
+        "rules_engine_commit",
+        "skip_reviewers"
+      ],
+      "properties": {
+        "corpus_release": {
+          "type": "string",
+          "minLength": 1
+        },
+        "corpus_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "rules_engine_commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "policy_repo_commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "mode": {
+          "type": "string",
+          "minLength": 1
+        },
+        "oracle": {
+          "enum": [
+            "none",
+            "policyengine"
+          ]
+        },
+        "require_complete_source_unit": {
+          "type": "boolean"
+        },
+        "skip_reviewers": {
+          "type": "boolean"
+        },
+        "reasoning_effort": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "attempt_budget": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "case_timeout_seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "description": "identical in every record of both arms: only the encoder may differ"
+    },
+    "exit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "error",
+        "infra_kind",
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "ok",
+            "refused",
+            "error",
+            "timeout",
+            "infra",
+            "non_computational",
+            "deferred_only"
+          ]
+        },
+        "code": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": -2147483648,
+          "maximum": 2147483647
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "infra_kind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "ok",
+                  "deferred_only"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "code": {
+                "const": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "refused"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "code": {
+                "type": "integer",
+                "not": {
+                  "const": 0
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "non_computational"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "code": {
+                "type": "integer",
+                "not": {
+                  "const": 0
+                }
+              },
+              "error": {
+                "type": "string",
+                "pattern": "^non_computational:(blank_page|reference_list|document_header|authority_note)$"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "error",
+                  "timeout",
+                  "infra"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "code": {
+                "not": {
+                  "const": 0
+                }
+              },
+              "error": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "infra"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "infra_kind": {
+                "type": "string"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "infra_kind": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rulespec_sha256",
+        "tests_sha256"
+      ],
+      "properties": {
+        "rulespec_sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "tests_sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "if": {
+        "properties": {
+          "rulespec_sha256": {
+            "type": "null"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "tests_sha256": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "check",
+        "message"
+      ],
+      "properties": {
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "check": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "declared check id when the producer recorded one"
+        }
+      },
+      "description": "one validator finding"
+    },
+    "validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ci_issues",
+        "ci_pass",
+        "companion_tests",
+        "compile_issues",
+        "compile_pass",
+        "importer_interface_report",
+        "missing_source_numeric_occurrence_count",
+        "oracle",
+        "reviewer",
+        "source_numeric_occurrence_count",
+        "source_statement_report",
+        "ungrounded_numeric_count"
+      ],
+      "properties": {
+        "compile_pass": {
+          "type": "boolean"
+        },
+        "compile_issues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/finding"
+          }
+        },
+        "ci_pass": {
+          "type": "boolean"
+        },
+        "ci_issues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/finding"
+          },
+          "description": "CI findings plus the findings the evaluator appends (numeric grounding and recall, proof slices, aggregate entities, PolicyEngine hints), in producer order"
+        },
+        "ungrounded_numeric_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "source_numeric_occurrence_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "missing_source_numeric_occurrence_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "source_statement_report": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "importer_interface_report": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "companion_tests": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "case_count",
+            "present"
+          ],
+          "properties": {
+            "present": {
+              "type": "boolean"
+            },
+            "case_count": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        },
+        "reviewer": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "score",
+            "status"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "pass",
+                "fail",
+                "error",
+                "not_run",
+                "skipped"
+              ]
+            },
+            "score": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        },
+        "oracle": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "score",
+            "status"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "pass",
+                "fail",
+                "not_measured"
+              ]
+            },
+            "score": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "timing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "started_at",
+        "wall_seconds"
+      ],
+      "properties": {
+        "started_at": {
+          "type": "string",
+          "minLength": 1
+        },
+        "wall_seconds": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "tokens": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cache_read",
+        "input",
+        "output"
+      ],
+      "properties": {
+        "input": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "output": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "cache_read": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "title": "attempt",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "arm",
+        "artifact",
+        "attempt",
+        "context",
+        "encoder",
+        "evidence",
+        "exit",
+        "kind",
+        "note",
+        "run_id",
+        "runner",
+        "schema",
+        "suite",
+        "timing",
+        "tokens",
+        "unit",
+        "validation"
+      ],
+      "properties": {
+        "schema": {
+          "const": "axiom-encode/encodebench-local-attempt/v1"
+        },
+        "evidence": {
+          "const": "local-unsigned"
+        },
+        "kind": {
+          "const": "attempt"
+        },
+        "suite": {
+          "$ref": "#/$defs/suite"
+        },
+        "arm": {
+          "type": "string",
+          "minLength": 1
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "unit": {
+          "$ref": "#/$defs/unit"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "note": {
+          "type": "null"
+        },
+        "encoder": {
+          "$ref": "#/$defs/encoder"
+        },
+        "runner": {
+          "$ref": "#/$defs/runner"
+        },
+        "context": {
+          "$ref": "#/$defs/context"
+        },
+        "exit": {
+          "$ref": "#/$defs/exit"
+        },
+        "artifact": {
+          "$ref": "#/$defs/artifact"
+        },
+        "validation": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/validation"
+            }
+          ]
+        },
+        "timing": {
+          "$ref": "#/$defs/timing"
+        },
+        "tokens": {
+          "$ref": "#/$defs/tokens"
+        }
+      }
+    },
+    {
+      "title": "note",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "arm",
+        "attempt",
+        "context",
+        "encoder",
+        "evidence",
+        "kind",
+        "note",
+        "run_id",
+        "runner",
+        "schema",
+        "suite",
+        "unit"
+      ],
+      "properties": {
+        "schema": {
+          "const": "axiom-encode/encodebench-local-attempt/v1"
+        },
+        "evidence": {
+          "const": "local-unsigned"
+        },
+        "kind": {
+          "const": "note"
+        },
+        "suite": {
+          "$ref": "#/$defs/suite"
+        },
+        "arm": {
+          "type": "string",
+          "minLength": 1
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "unit": {
+          "$ref": "#/$defs/unit"
+        },
+        "attempt": {
+          "type": "null"
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1
+        },
+        "encoder": {
+          "$ref": "#/$defs/encoder"
+        },
+        "runner": {
+          "$ref": "#/$defs/runner"
+        },
+        "context": {
+          "$ref": "#/$defs/context"
+        }
+      }
+    }
+  ]
+}

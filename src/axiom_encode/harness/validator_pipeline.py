@@ -44,7 +44,16 @@ from decimal import Decimal, InvalidOperation
 from difflib import SequenceMatcher
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Callable, Iterable, Iterator, Mapping, Optional, Sequence
+from typing import (
+    Any,
+    Callable,
+    Final,
+    Iterable,
+    Iterator,
+    Mapping,
+    Optional,
+    Sequence,
+)
 
 import yaml
 from axiom_oracles.bridges.adapters import (
@@ -70,6 +79,7 @@ from axiom_encode.checks import (
     declare_check,
     map_issue_text,
     partition_by_enforcement,
+    retype,
 )
 from axiom_encode.codex_cli import (
     codex_auth_secrets,
@@ -206,6 +216,7 @@ from .importer_interface import (
     RemovalRecord,
     run_importer_interface_check,
 )
+from .non_computational import corpus_unit_heading
 from .policyengine_runtime import (
     PolicyEngineRuntime,
     PolicyEngineRuntimeError,
@@ -249,6 +260,7 @@ from .source_statement_checks import (
     bounded_report,
     find_source_statement_issues,
     partition_source_statement_issues,
+    rule_zero_floor_statement,
     source_statement_checks_refuse,
 )
 from .start_date_evidence import (
@@ -310,6 +322,45 @@ CHECK_SCOPED_REFUSAL_CONTEXT = declare_check(
     gate="tests",
     site="axiom_encode/harness/validator_pipeline.py:_run_rulespec_test_cases",
 )
+CHECK_TABLE_CELL_UNEVALUABLE = declare_check(
+    "tests:table-cell/unevaluable",
+    title="A companion case asserts a table parameter the test runner cannot evaluate",
+    requires=(
+        "A companion output that names a local `indexed_by` parameter expects "
+        "one cell (a scalar) in a case that assigns the table's index input."
+    ),
+    why=(
+        "The runner reads one table cell at the index the case assigns. Staging "
+        "used to delete every such assertion without a record; a whole-table "
+        "value or a missing or derived index cannot be checked."
+    ),
+    fix=(
+        "Assign the table's index input in the case and expect the one cell "
+        "value, or assert the derived rule that reads the table instead."
+    ),
+    cause="encoder_output",
+    gate="tests",
+    site=(
+        "axiom_encode/harness/validator_pipeline.py:find_indexed_table_output_issues"
+    ),
+)
+CHECK_TEST_OUTPUT_VALUE_NOT_SCALAR = declare_check(
+    "tests:value/not-scalar",
+    title="A companion case expects something other than one value",
+    requires=(
+        "Each expected output of a companion case is one value: a number, "
+        "date, text or judgment."
+    ),
+    why=(
+        "The runner compares one value per output (or one per row for a "
+        "row-ordered list); a mapping such as a whole table, or a null, cannot "
+        "be compared and used to stop the run with an untyped error."
+    ),
+    fix="Expect one value per output; assert one table cell per case.",
+    cause="encoder_output",
+    gate="tests",
+    site="axiom_encode/harness/validator_pipeline.py:_compare_rulespec_output",
+)
 CHECK_SCOPED_EXECUTION_PAIRS = declare_check(
     "tests:scoped-execution/incomplete",
     title="Scoped execution records or refusal pairs are incomplete",
@@ -329,6 +380,32 @@ CHECK_SCOPED_EXECUTION_PAIRS = declare_check(
     cause="encoder_output",
     gate="tests",
     site="axiom_encode/harness/validator_pipeline.py:_run_rulespec_test_cases",
+)
+
+CHECK_RELATION_RECORD_FIELD_NOT_INPUT = declare_check(
+    "tests:relation-record/field-not-input",
+    title="A relation or table member record has a field that is not an input",
+    requires=(
+        "Each field of a member record in a relation or table test input is an "
+        "input reference (`<module>#input.<name>`), a relation reference, or "
+        "a row id key (`id`, `entity_id`, `<entity>_id` for a table row); a "
+        "row is a mapping, not a bare value; a bare friendly name is left to "
+        "the test runner."
+    ),
+    why=(
+        "A misspelled field, a rule name or a bare value does not bind the "
+        "member's fact; the engine refuses a rule name, and an inferred input "
+        "name would be a fact that the model never wrote."
+    ),
+    fix=(
+        "Write each member field as `<module>#input.<name>: <value>`, with the "
+        "input name that the module's formula reads."
+    ),
+    cause="encoder_output",
+    gate="tests",
+    site=(
+        "axiom_encode/harness/validator_pipeline.py:find_relation_record_field_issues"
+    ),
 )
 
 CHECK_RULES_ENGINE_COMPILE_FAILED = declare_check(
@@ -21040,149 +21117,6 @@ def _single_version_effective_from(rule: dict[str, Any]) -> str | None:
     return str(effective_from) if effective_from is not None else None
 
 
-def repair_unsupported_chained_conditionals(content: str) -> tuple[str, list[str]]:
-    """Rewrite generated multiline `elif`/`else if` formulas into expressions."""
-    payload = _rulespec_payload(content)
-    if payload is None or payload.get("format") != "rulespec/v1":
-        return content, []
-
-    rules = payload.get("rules")
-    if not isinstance(rules, list):
-        return content, []
-
-    changed_rules: set[str] = set()
-    for rule in rules:
-        if not isinstance(rule, dict):
-            continue
-        versions = rule.get("versions")
-        if not isinstance(versions, list):
-            continue
-        rule_name = str(rule.get("name") or "<unknown>").strip() or "<unknown>"
-        for version in versions:
-            if not isinstance(version, dict):
-                continue
-            formula = version.get("formula")
-            if not isinstance(formula, str):
-                continue
-            repaired = _repair_then_conditional_formula(formula)
-            repaired = _repair_python_ternary_formula(repaired)
-            repaired = _repair_else_if_formula(repaired)
-            if repaired == formula:
-                continue
-            if _formula_has_unsupported_chained_conditional(repaired):
-                continue
-            version["formula"] = repaired
-            changed_rules.add(rule_name)
-
-    if not changed_rules:
-        return content, []
-
-    repaired_content = safe_dump_yaml(payload, sort_keys=False).strip() + "\n"
-    return repaired_content, sorted(changed_rules)
-
-
-def repair_formula_let_bindings(content: str) -> tuple[str, list[str]]:
-    """Inline simple generated formula-local assignments."""
-    payload = _rulespec_payload(content)
-    if payload is None or payload.get("format") != "rulespec/v1":
-        return content, []
-
-    rules = payload.get("rules")
-    if not isinstance(rules, list):
-        return content, []
-
-    changed_rules: set[str] = set()
-    for rule in rules:
-        if not isinstance(rule, dict):
-            continue
-        versions = rule.get("versions")
-        if not isinstance(versions, list):
-            continue
-        rule_name = str(rule.get("name") or "<unknown>").strip() or "<unknown>"
-        for version in versions:
-            if not isinstance(version, dict):
-                continue
-            formula = version.get("formula")
-            if not isinstance(formula, str):
-                continue
-            repaired = _repair_formula_let_binding_text(formula)
-            if repaired == formula:
-                continue
-            version["formula"] = repaired
-            changed_rules.add(rule_name)
-
-    if not changed_rules:
-        return content, []
-
-    repaired_content = safe_dump_yaml(payload, sort_keys=False).strip() + "\n"
-    return repaired_content, sorted(changed_rules)
-
-
-_FORMULA_LET_BINDING_PATTERN = re.compile(
-    r"^(?P<indent>\s*)(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*=(?![=>])\s*(?P<expr>.*)$"
-)
-
-
-def _repair_formula_let_binding_text(formula: str) -> str:
-    lines = formula.splitlines()
-    if not any(_FORMULA_LET_BINDING_PATTERN.match(line) for line in lines):
-        return formula
-
-    replacements: dict[str, str] = {}
-    repaired_lines: list[str] = []
-    changed = False
-    index = 0
-    while index < len(lines):
-        line = lines[index]
-        match = _FORMULA_LET_BINDING_PATTERN.match(line)
-        if match is None:
-            repaired_lines.append(
-                _replace_formula_let_binding_names(line, replacements)
-            )
-            index += 1
-            continue
-
-        name = match.group("name")
-        indent = len(match.group("indent"))
-        expr_parts: list[str] = []
-        inline_expr = match.group("expr").strip()
-        if inline_expr:
-            expr_parts.append(inline_expr)
-            index += 1
-        else:
-            index += 1
-            while index < len(lines):
-                continuation = lines[index]
-                if continuation.strip() == "":
-                    index += 1
-                    continue
-                continuation_indent = len(continuation) - len(continuation.lstrip(" "))
-                if continuation_indent <= indent:
-                    break
-                expr_parts.append(continuation.strip())
-                index += 1
-
-        if not expr_parts:
-            repaired_lines.append(line)
-            continue
-
-        expression = " ".join(expr_parts)
-        expression = _replace_formula_let_binding_names(expression, replacements)
-        replacements[name] = f"({expression})"
-        changed = True
-
-    if not changed:
-        return formula
-    return "\n".join(repaired_lines)
-
-
-def _replace_formula_let_binding_names(line: str, replacements: dict[str, str]) -> str:
-    repaired = line
-    for name, expression in replacements.items():
-        repaired = re.sub(rf"\b{re.escape(name)}\b", expression, repaired)
-    return repaired
-
-
 def repair_source_table_open_ended_bound_sentinels(
     content: str,
     *,
@@ -22399,49 +22333,6 @@ def _repair_else_if_formula(formula: str) -> str:
     for condition, result in reversed(branches[:-1]):
         tail = f"if {condition}: {result} else: {tail}"
     return tail
-
-
-def _repair_then_conditional_formula(formula: str) -> str:
-    compact = " ".join(line.strip() for line in formula.strip().splitlines())
-    match = re.fullmatch(
-        r"if\s+(?P<condition>.+?)\s+then:\s+"
-        r"(?P<true_result>.+?)\s+else:\s+(?P<false_result>.+)",
-        compact,
-    )
-    if match is None:
-        return formula
-
-    true_result = match["true_result"].strip()
-    false_result = match["false_result"].strip()
-    if re.match(r"(?:if|elif|else\b)", true_result) or re.match(
-        r"(?:elif|else\b)", false_result
-    ):
-        return formula
-    return f"if {match['condition'].strip()}: {true_result} else: {false_result}"
-
-
-def _repair_python_ternary_formula(formula: str) -> str:
-    compact = " ".join(line.strip() for line in formula.strip().splitlines())
-    if compact.startswith("if "):
-        return formula
-    match = re.fullmatch(
-        r"(?P<true_result>.+?)\s+if\s+(?P<condition>.+?)\s+else\s+"
-        r"(?P<false_result>.+)",
-        compact,
-    )
-    if match is None:
-        return formula
-
-    true_result = match["true_result"].strip()
-    condition = match["condition"].strip()
-    false_result = match["false_result"].strip()
-    if not true_result or not condition or not false_result:
-        return formula
-    if re.search(r"\b(?:if|else)\b", true_result) or re.search(
-        r"\b(?:if|else)\b", false_result
-    ):
-        return formula
-    return f"if {condition}: {true_result} else: {false_result}"
 
 
 def _parse_multiline_else_if_formula(
@@ -23893,7 +23784,9 @@ def find_missing_derived_companion_output_issues(
             continue
         issues.append(
             "Derived rule missing companion output coverage: "
-            f"`{target}` is not asserted by the companion `.test.yaml` file."
+            f"`{target}` is not asserted by the companion `.test.yaml` file. "
+            f"Add a companion case whose `output` asserts `{target}` with the "
+            "value that the source text gives for the case's inputs."
         )
 
     return issues
@@ -23961,7 +23854,9 @@ def find_judgment_positive_companion_output_issues(
         issues.append(
             "Judgment rule missing positive companion output coverage: "
             f"`{target}` is not asserted as `holds` by the companion "
-            "`.test.yaml` file."
+            "`.test.yaml` file. Add a companion case whose inputs meet the "
+            f"conditions that the source text states for `{target}` and whose "
+            "`output` asserts it as `holds`."
         )
 
     return issues
@@ -28175,6 +28070,84 @@ def _rulespec_import_item_symbol_names(import_item: str) -> set[str]:
     return {fragment}
 
 
+def find_indexed_table_output_issues(
+    content: str, test_cases: Any
+) -> list[ValidationIssue]:
+    """Refuse an assertion of a local table parameter that cannot be evaluated.
+
+    The test runner evaluates a `kind: parameter` rule with `indexed_by` at
+    the index the case assigns as an input, and compares one cell. An
+    expected mapping or list (the whole table), or a case without the index
+    input (a missing or derived index), cannot be checked.
+    """
+    if not isinstance(test_cases, list):
+        return []
+    try:
+        payload = yaml.safe_load(content)
+    except (yaml.YAMLError, ValueError):
+        return []
+    rules = payload.get("rules") if isinstance(payload, dict) else None
+    if not isinstance(rules, list):
+        return []
+    tables: dict[str, str] = {}
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        if str(rule.get("kind") or "").strip().lower() != "parameter":
+            continue
+        indexed_by = rule.get("indexed_by")
+        name = str(rule.get("name") or "").strip()
+        if name and indexed_by:
+            # As the runner reads it: one index name, or a list of them.
+            tables[name] = (
+                [str(indexed_by)]
+                if isinstance(indexed_by, str)
+                else [str(item) for item in indexed_by]
+            )
+    if not tables:
+        return []
+    issues: list[ValidationIssue] = []
+    for index, case in enumerate(test_cases, 1):
+        if not isinstance(case, dict) or not isinstance(case.get("output"), dict):
+            continue
+        case_name = str(case.get("name") or f"#{index}")
+        for key, expected in case["output"].items():
+            table = str(key).rsplit("#", 1)[-1].strip()
+            if table not in tables:
+                continue
+            index_names = tables[table]
+            case_input = (
+                case.get("input") if isinstance(case.get("input"), dict) else {}
+            )
+            if isinstance(expected, (dict, list)):
+                problem = "expects a mapping or list (the whole table), not one cell"
+            elif len(index_names) != 1:
+                problem = (
+                    "the table has more than one index ("
+                    + ", ".join(f"`{name}`" for name in index_names)
+                    + "), which the test runner does not read"
+                )
+            elif (
+                ValidatorPipeline._rulespec_test_input_value(case_input, index_names[0])
+                is None
+            ):
+                problem = f"does not assign the table's index input `{index_names[0]}`"
+            else:
+                continue
+            issues.append(
+                ValidationIssue(
+                    f"Test case `{case_name}` asserts table parameter `{key}` but "
+                    f"{problem}. Assign the index input and expect the one cell "
+                    "value, or assert the derived rule that reads the table.",
+                    check=CHECK_TABLE_CELL_UNEVALUABLE,
+                    subject=IssueSubject(field=f"{case_name} output {key}"),
+                    expected="one cell at an assigned index",
+                    found=problem,
+                )
+            )
+    return issues
+
+
 def _rulespec_indexed_by_names(indexed_by: Any) -> set[str]:
     if isinstance(indexed_by, str):
         return {indexed_by.strip()} if indexed_by.strip() else set()
@@ -28217,6 +28190,112 @@ def _match_fragment_has_named_arm(fragment: str) -> bool:
         for part in re.split(r";", fragment)
         if part.strip()
     )
+
+
+def _entity_snake_case(value: str) -> str:
+    """Convert a PascalCase/CamelCase label to snake_case."""
+    value = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", value)
+    value = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", value)
+    return value.replace("-", "_").lower()
+
+
+def _table_row_id_keys(table_entity: str) -> frozenset[str]:
+    """Row keys that the test runner reads as a table row's entity id."""
+    return frozenset({"id", "entity_id", f"{_entity_snake_case(str(table_entity))}_id"})
+
+
+def _relation_record_field_is_allowed(
+    field: object, id_keys: frozenset[str] = frozenset({"id", "entity_id"})
+) -> bool:
+    """A referenced member field binds a fact only as an input or relation.
+
+    A field with a module reference (`<module>#...`) must name an input or a
+    relation: `#imput.x` or `#<rule>` binds nothing (the engine refuses a
+    dataset input that names a derived rule or a parameter,
+    `DerivedRuleDatasetInput`, `ParameterDatasetInput`). A bare friendly name
+    (`snap_member_is_elderly_or_disabled`) is left to the test runner: it
+    refuses one in a module with legal ids and names the exact legal id to
+    use, and it binds one in a module without legal ids.
+    """
+    text = str(field)
+    if text in id_keys or "#" not in text:
+        return True
+    return text.rsplit("#", 1)[-1].startswith(("input.", "relation."))
+
+
+def find_relation_record_field_issues(
+    content: str, test_cases: Any
+) -> list[ValidationIssue]:
+    """Refuse member-record fields that name no input or relation."""
+    del content  # The field test needs no module facts.
+    if not isinstance(test_cases, list):
+        return []
+    issues: list[ValidationIssue] = []
+    for index, case in enumerate(test_cases, 1):
+        if not isinstance(case, dict):
+            continue
+        case_name = str(case.get("name") or f"#{index}")
+        # (label, rows, row id keys, member rows): relation lists keep
+        # `id`/`entity_id`; table rows also accept `<entity>_id`, as the test
+        # runner does. A bare value in a relation or table list is refused.
+        record_lists: list[tuple[str, list[Any], frozenset[str], bool]] = []
+        inputs = case.get("input")
+        if isinstance(inputs, dict):
+            for key, value in inputs.items():
+                if isinstance(value, list):
+                    record_lists.append(
+                        (
+                            str(key),
+                            value,
+                            frozenset({"id", "entity_id"}),
+                            str(key).rsplit("#", 1)[-1].startswith("relation."),
+                        )
+                    )
+                elif isinstance(value, dict):
+                    record_lists.extend(
+                        (f"{key}/{table}", rows, _table_row_id_keys(str(table)), True)
+                        for table, rows in value.items()
+                        if isinstance(rows, list)
+                    )
+        tables = case.get("tables")
+        if isinstance(tables, dict):
+            record_lists.extend(
+                (f"tables/{table}", rows, _table_row_id_keys(str(table)), True)
+                for table, rows in tables.items()
+                if isinstance(rows, list)
+            )
+        for list_key, items, id_keys, member_rows in record_lists:
+            for item_index, item in enumerate(items, 1):
+                if not isinstance(item, dict):
+                    if member_rows:
+                        issues.append(
+                            ValidationIssue(
+                                f"Test case `{case_name}` record #{item_index} of "
+                                f"`{list_key}` is a bare value ({item!r}), not a "
+                                "member record. Write the member as "
+                                "`- <module>#input.<name>: <value>`, naming the "
+                                "input that the value sets.",
+                                check=CHECK_RELATION_RECORD_FIELD_NOT_INPUT,
+                            )
+                        )
+                    continue
+                bad = [
+                    str(field)
+                    for field in item
+                    if not _relation_record_field_is_allowed(field, id_keys)
+                ]
+                if bad:
+                    issues.append(
+                        ValidationIssue(
+                            f"Test case `{case_name}` record #{item_index} of "
+                            f"`{list_key}` has field(s) "
+                            f"{', '.join(f'`{field}`' for field in bad)} that name "
+                            "no input. Write each member field as "
+                            "`<module>#input.<name>: <value>`.",
+                            check=CHECK_RELATION_RECORD_FIELD_NOT_INPUT,
+                        )
+                    )
+    return issues
 
 
 def find_tax_filing_status_test_input_issues(test_cases: Any) -> list[str]:
@@ -28483,8 +28562,177 @@ def _filing_status_codes_in_formula(formula: str) -> set[int]:
     return codes
 
 
-def find_nonnegative_amount_reduction_issues(content: str) -> list[str]:
-    """Flag benefit-style reductions that can fall below zero."""
+# --------------------------------------------------------------------------
+# Nonnegative floors demanded by convention (PR #62, 2026-05-12)
+#
+# These three checks demand `max(0, ...)` from a rule's NAME (taxable income;
+# allotment, benefit, credit, deduction, allowance, subsidy) and from the shape
+# of its formula, not from a sentence of the text it encodes. Owner decision of
+# 2026-12-01 ("no hand written rules, the definition has to come from
+# somewhere"): they only report. A floor needs a quoted sentence that states it
+# (`proof:operator-support/floor-unstated`), or the missing floor is a recorded
+# difference from the oracle. Each check has a mode read at call time:
+# "off" drops its findings, "report" records them only in the CI result's
+# `details["source_statement_report"]` (no verdict change), "refuse" makes them
+# blocking CI issues as before. No environment variable, no flag.
+# --------------------------------------------------------------------------
+
+NONNEGATIVE_FLOOR_TAXABLE_INCOME_MODE: Final[str] = "report"
+NONNEGATIVE_FLOOR_AMOUNT_REDUCTION_MODE: Final[str] = "report"
+NONNEGATIVE_FLOOR_INCOME_BASE_MODE: Final[str] = "report"
+
+#: `repair_nonnegative_amount_reductions` inserts `max(0, ...)` into the
+#: model's formulas at apply time. The model did not write that floor and the
+#: text does not state it, so the repair is off: with this ``False`` the
+#: model's formula is left as written. Only an exact ``True`` turns it on.
+NONNEGATIVE_FLOOR_REPAIR_ENABLED: Final[bool] = False
+
+
+def nonnegative_floor_repair_enabled() -> bool:
+    """Whether the apply step may insert a zero floor (read at call time)."""
+    return NONNEGATIVE_FLOOR_REPAIR_ENABLED is True
+
+
+_NONNEGATIVE_FLOOR_SITE = (
+    "axiom_encode/harness/validator_pipeline.py:"
+    "find_nonnegative_amount_reduction_issues"
+)
+_NONNEGATIVE_FLOOR_WHY = (
+    "The floor is demanded by the rule's name and the shape of its formula, "
+    "not by the text. A floor the text does not state is a hand-written rule: "
+    "it changes the result whenever the unfloored amount is negative."
+)
+_NONNEGATIVE_FLOOR_FIX = (
+    "If a sentence of the text states the floor ('but not below zero', 'if "
+    "any', 'if the result is negative, enter 0'), write `max(0, ...)` and "
+    "quote that sentence in a `source` atom of the rule. If no sentence "
+    "states it, leave the amount as the text computes it, negative included."
+)
+CHECK_NONNEGATIVE_FLOOR_TAXABLE_INCOME = declare_check(
+    "convention:nonnegative-floor/taxable-income-demanded",
+    title="Zero floor demanded on taxable income by convention",
+    requires=(
+        "A derived numeric rule named `taxable_income` or `<prefix>_taxable_income` "
+        "floors every result branch at zero."
+    ),
+    why=_NONNEGATIVE_FLOOR_WHY,
+    fix=_NONNEGATIVE_FLOOR_FIX,
+    cause="encoder_output",
+    gate="ci",
+    site=_NONNEGATIVE_FLOOR_SITE,
+)
+CHECK_NONNEGATIVE_FLOOR_AMOUNT_REDUCTION = declare_check(
+    "convention:nonnegative-floor/amount-reduction-demanded",
+    title="Zero floor demanded on a reduced benefit amount by convention",
+    requires=(
+        "A derived numeric rule whose name has an allotment, benefit, credit, "
+        "deduction, allowance, subsidy or phased_in token, and whose result "
+        "subtracts an income-, contribution- or reduction-named term from a "
+        "maximum, wraps that result in `max(0, ...)`."
+    ),
+    why=_NONNEGATIVE_FLOOR_WHY,
+    fix=_NONNEGATIVE_FLOOR_FIX,
+    cause="encoder_output",
+    gate="ci",
+    site=_NONNEGATIVE_FLOOR_SITE,
+)
+CHECK_NONNEGATIVE_FLOOR_INCOME_BASE = declare_check(
+    "convention:nonnegative-floor/income-base-demanded",
+    title="Zero floor demanded on an income base inside min() by convention",
+    requires=(
+        "A derived numeric rule whose name has an allotment, benefit, credit, "
+        "deduction, allowance, subsidy or phased_in token floors each income, "
+        "earnings or wages term inside `min(...)` at zero."
+    ),
+    why=_NONNEGATIVE_FLOOR_WHY,
+    fix=_NONNEGATIVE_FLOOR_FIX,
+    cause="encoder_output",
+    gate="ci",
+    site=_NONNEGATIVE_FLOOR_SITE,
+)
+_NONNEGATIVE_FLOOR_CHECK_MODE_NAMES: Final = {
+    CHECK_NONNEGATIVE_FLOOR_TAXABLE_INCOME.id: "NONNEGATIVE_FLOOR_TAXABLE_INCOME_MODE",
+    CHECK_NONNEGATIVE_FLOOR_AMOUNT_REDUCTION.id: (
+        "NONNEGATIVE_FLOOR_AMOUNT_REDUCTION_MODE"
+    ),
+    CHECK_NONNEGATIVE_FLOOR_INCOME_BASE.id: "NONNEGATIVE_FLOOR_INCOME_BASE_MODE",
+}
+_NONNEGATIVE_FLOOR_MODES: Final = ("off", "report", "refuse")
+
+
+def nonnegative_floor_check_mode(check_id: str) -> str:
+    """The current mode of one convention floor check; a typo raises."""
+    name = _NONNEGATIVE_FLOOR_CHECK_MODE_NAMES.get(check_id)
+    if name is None:
+        raise KeyError(check_id)
+    mode = globals()[name]
+    if not isinstance(mode, str) or mode not in _NONNEGATIVE_FLOOR_MODES:
+        raise ValueError(
+            f"{name} must be one of {_NONNEGATIVE_FLOOR_MODES}, not {mode!r}"
+        )
+    return mode
+
+
+def partition_nonnegative_floor_issues(
+    issues: Iterable[Any],
+) -> tuple[list[Any], list[Any]]:
+    """Split convention floor findings into ``(refused, reported)`` by mode.
+
+    A finding of a check in ``off`` mode is dropped; an issue that is not a
+    finding of these three checks raises, so nothing else is reclassified.
+    """
+    refused: list[Any] = []
+    reported: list[Any] = []
+    for issue in issues:
+        mode = nonnegative_floor_check_mode(getattr(issue, "check", None))
+        if mode == "refuse":
+            refused.append(issue)
+        elif mode == "report":
+            reported.append(issue)
+    return refused, reported
+
+
+def _nonnegative_floor_issue(
+    *,
+    check: Any,
+    name: str,
+    demand: str,
+    rule: Mapping[str, Any],
+    formula: str,
+    source_texts: Mapping[str, str | None] | None,
+) -> ValidationIssue:
+    phrase, stating = rule_zero_floor_statement(rule, source_texts=source_texts)
+    stated = (
+        f"an excerpt of the rule states a floor ({phrase!r})"
+        if phrase is not None
+        else "no excerpt of the rule states a floor"
+    )
+    quoted = "; ".join(f'"{re.sub(r"\s+", " ", text)[:160]}"' for text in stating)
+    return ValidationIssue(
+        f"[{check.id}] {demand} This floor is demanded by convention (the "
+        f"rule's name and formula shape), not by the text; {stated}. "
+        f"Excerpts examined: {quoted or 'none'}.",
+        check=check,
+        subject=IssueSubject(rule=name),
+        expected="a zero floor demanded by convention, not by the text",
+        found=formula,
+        evidence=(
+            f"stating phrase: {phrase}" if phrase is not None else "no stating phrase"
+        ),
+    )
+
+
+def find_nonnegative_amount_reduction_issues(
+    content: str,
+    *,
+    source_texts: Mapping[str, str | None] | None = None,
+) -> list[ValidationIssue]:
+    """Findings of the three convention floor checks, whatever their modes.
+
+    ``source_texts`` maps a corpus citation path to its proof evidence text, as
+    for ``find_source_statement_issues``; ``None`` means no corpus is bound and
+    a non-empty excerpt is not tested for being verbatim.
+    """
     payload = _rulespec_payload(content)
     if payload is None:
         return []
@@ -28493,7 +28741,7 @@ def find_nonnegative_amount_reduction_issues(content: str) -> list[str]:
     if not isinstance(rules, list):
         return []
 
-    issues: list[str] = []
+    issues: list[ValidationIssue] = []
     for rule in rules:
         if not isinstance(rule, dict):
             continue
@@ -28523,10 +28771,20 @@ def find_nonnegative_amount_reduction_issues(content: str) -> list[str]:
             if is_taxable_income:
                 if not _taxable_income_formula_has_zero_floor(formula):
                     issues.append(
-                        "Nonnegative taxable income missing floor: "
-                        f"`{name}` can return a negative amount. Taxable income "
-                        "outputs used for current-law tax calculations must floor "
-                        "the selected branch at zero."
+                        _nonnegative_floor_issue(
+                            check=CHECK_NONNEGATIVE_FLOOR_TAXABLE_INCOME,
+                            name=name,
+                            demand=(
+                                "Nonnegative taxable income missing floor: "
+                                f"`{name}` can return a negative amount. Taxable "
+                                "income outputs used for current-law tax "
+                                "calculations must floor the selected branch at "
+                                "zero."
+                            ),
+                            rule=rule,
+                            formula=formula,
+                            source_texts=source_texts,
+                        )
                     )
                 continue
             result_expressions = _formula_result_expressions(formula)
@@ -28545,20 +28803,41 @@ def find_nonnegative_amount_reduction_issues(content: str) -> list[str]:
                 if not unfloored_income_base_expressions:
                     continue
                 issues.append(
-                    "Nonnegative amount income base missing floor: "
-                    f"`{name}` uses an income, earnings, or wages base inside "
-                    "`min(...)` without flooring that base at zero. Benefit, "
-                    "allotment, credit, deduction, allowance, and subsidy outputs "
-                    "must use `max(0, income)` when a negative income input could "
-                    "otherwise produce a negative amount."
+                    _nonnegative_floor_issue(
+                        check=CHECK_NONNEGATIVE_FLOOR_INCOME_BASE,
+                        name=name,
+                        demand=(
+                            "Nonnegative amount income base missing floor: "
+                            f"`{name}` uses an income, earnings, or wages base "
+                            "inside `min(...)` without flooring that base at "
+                            "zero. Benefit, allotment, credit, deduction, "
+                            "allowance, and subsidy outputs must use "
+                            "`max(0, income)` when a negative income input "
+                            "could otherwise produce a negative amount."
+                        ),
+                        rule=rule,
+                        formula=formula,
+                        source_texts=source_texts,
+                    )
                 )
             else:
                 issues.append(
-                    "Nonnegative amount reduction missing floor: "
-                    f"`{name}` subtracts an income/contribution-style reduction from a "
-                    "maximum amount but does not floor the result at zero. Benefit, "
-                    "allotment, credit, deduction, allowance, and subsidy outputs must "
-                    "use `max(0, ...)` before downstream minimums or eligibility branches."
+                    _nonnegative_floor_issue(
+                        check=CHECK_NONNEGATIVE_FLOOR_AMOUNT_REDUCTION,
+                        name=name,
+                        demand=(
+                            "Nonnegative amount reduction missing floor: "
+                            f"`{name}` subtracts an income/contribution-style "
+                            "reduction from a maximum amount but does not floor "
+                            "the result at zero. Benefit, allotment, credit, "
+                            "deduction, allowance, and subsidy outputs must use "
+                            "`max(0, ...)` before downstream minimums or "
+                            "eligibility branches."
+                        ),
+                        rule=rule,
+                        formula=formula,
+                        source_texts=source_texts,
+                    )
                 )
     return issues
 
@@ -29518,9 +29797,10 @@ def find_zero_branch_test_coverage_issues(
             continue
         issues.append(
             "Zero branch test coverage missing: "
-            f"`{name}` has a formula branch that returns 0, but no companion test "
-            "asserts that output is zero. Add a case that exercises the zero branch "
-            "rather than only above-threshold positive cases."
+            f"`{name}` can be zero, but no companion test asserts that output "
+            "is zero. Add a case for a situation in which the source text gives "
+            f"no amount for `{name}`; take its inputs from that situation and "
+            "assert 0."
         )
     return issues
 
@@ -37702,6 +37982,15 @@ def numeric_value_is_grounded(
 
 
 @dataclass
+class RuleSpecCompanionActuals:
+    """In-memory companion results from one successful apply overlay validation."""
+
+    companion_sha256: str
+    compare_output: Callable[..., str | None] = field(repr=False)
+    outputs: dict[tuple[int, str], Any] = field(default_factory=dict, repr=False)
+
+
+@dataclass
 class ValidationResult:
     """Result from a single validator."""
 
@@ -37718,6 +38007,9 @@ class ValidationResult:
     # ``axiom_encode.checks``). They are recorded and shown to the reviewer;
     # ``passed``, ``issues`` and ``error`` hold blocking findings only.
     advisory_issues: list[str] = field(default_factory=list)
+    companion_actuals: RuleSpecCompanionActuals | None = field(
+        default=None, repr=False, compare=False
+    )
 
 
 def _normalize_validation_staging_text(
@@ -38273,12 +38565,14 @@ class ValidatorPipeline:
         existing_target_oracle_contract: ExistingTargetOracleContract | None = None,
         axiom_rules_engine_ref: str | None = None,
         execution_overlay_origin: ExecutionOverlayOrigin | None = None,
+        capture_companion_actuals_for: Path | None = None,
         importer_interface: ImporterInterface | None = None,
         importer_interface_record: RemovalRecord | None = None,
         importer_interface_record_error: str | None = None,
     ):
         self.policy_repo_path = Path(policy_repo_path)
         self.execution_overlay_origin = execution_overlay_origin
+        self.capture_companion_actuals_for = capture_companion_actuals_for
         self.axiom_rules_path = Path(axiom_rules_path)
         self.axiom_compose_path = (
             Path(axiom_compose_path) if axiom_compose_path is not None else None
@@ -38821,8 +39115,19 @@ class ValidatorPipeline:
             start_date_evidence=self._complete_source_start_date_evidence(
                 corpus_citation_path
             ),
+            unit_heading=self._complete_source_unit_heading(corpus_citation_path),
         )
         return completeness
+
+    def _complete_source_unit_heading(self, corpus_citation_path: str) -> str | None:
+        """The unit's heading in the bound corpus release, or ``None``.
+
+        Resolver-owned: the structural proof of an empty module reads it
+        (`harness/non_computational.py`); without a release nothing but a
+        blank page can be proven.
+        """
+
+        return corpus_unit_heading(corpus_citation_path, self.local_corpus_release)
 
     def _complete_source_start_date_evidence(
         self, corpus_citation_path: str
@@ -39819,12 +40124,20 @@ class ValidatorPipeline:
                         error=issues[0],
                         raw_output=result.stdout + result.stderr,
                     )
+            metadata = payload.get("metadata") if isinstance(payload, dict) else None
             return ValidationResult(
                 validator_name="compile",
                 passed=True,
                 issues=[],
                 duration_ms=int((time.time() - start) * 1000),
                 raw_output=self._rulespec_compile_success_output(payload),
+                details={
+                    "input_catalog": (
+                        metadata.get("input_catalog")
+                        if isinstance(metadata, dict)
+                        else None
+                    )
+                },
             )
         except Exception as exc:
             issues.append(
@@ -39981,9 +40294,7 @@ class ValidatorPipeline:
 
     def _snake_case(self, value: str) -> str:
         """Convert a PascalCase/CamelCase label to snake_case."""
-        value = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", value)
-        value = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", value)
-        return value.replace("-", "_").lower()
+        return _entity_snake_case(value)
 
     def _related_entity_from_relation(self, relation_name: str) -> str:
         """Infer a readable related-entity label for relation test inputs."""
@@ -40246,11 +40557,7 @@ class ValidatorPipeline:
                     raise ValueError(
                         f"tables.{table_entity} must be a list of row mappings"
                     )
-                row_id_keys = {
-                    "id",
-                    "entity_id",
-                    f"{self._snake_case(table_entity)}_id",
-                }
+                row_id_keys = _table_row_id_keys(table_entity)
                 for row_index, row in enumerate(rows, 1):
                     if not isinstance(row, dict):
                         raise ValueError(
@@ -40598,7 +40905,8 @@ class ValidatorPipeline:
                     period=period,
                 )
                 if mismatch:
-                    return f"{mismatch} (row #{row_index})"
+                    # Keep the typed fields of a typed row mismatch.
+                    return retype(mismatch, f"{mismatch} (row #{row_index})")
             return None
 
         if isinstance(actual_output, list):
@@ -40644,7 +40952,18 @@ class ValidatorPipeline:
             expected_numeric_text = expected_value.strip()
             if re.fullmatch(r"-?(?:\d+(?:\.\d*)?|\.\d+)", expected_numeric_text):
                 expected_value = Decimal(expected_numeric_text)
-        expected_scalar = self._rulespec_expected_scalar_value(expected_value)
+        try:
+            expected_scalar = self._rulespec_expected_scalar_value(expected_value)
+        except ValueError:
+            return ValidationIssue(
+                f"Test case `{case_name}` output `{output_name}` expects "
+                f"{expected_value!r} (a {type(expected_value).__name__}), not one "
+                "value. Expect one number, date, text or judgment per output.",
+                check=CHECK_TEST_OUTPUT_VALUE_NOT_SCALAR,
+                subject=IssueSubject(field=f"{case_name} output {output_name}"),
+                expected="one scalar value",
+                found=type(expected_value).__name__,
+            )
         if not self._rulespec_scalar_values_equal(actual_scalar, expected_scalar):
             mismatch = (
                 f"Test case `{case_name}` output `{output_name}` expected "
@@ -40984,6 +41303,7 @@ class ValidatorPipeline:
         compiled_payload: dict[str, Any],
         cases: list[Any],
         execution_capture: ExecutionCapture | None = None,
+        companion_actuals: RuleSpecCompanionActuals | None = None,
     ) -> list[str]:
         """Run compact RuleSpec `.test.yaml` cases against the compiled artifact."""
         with _symlink_audit_memo_scope():
@@ -40993,6 +41313,7 @@ class ValidatorPipeline:
                 compiled_payload=compiled_payload,
                 cases=cases,
                 execution_capture=execution_capture,
+                companion_actuals=companion_actuals,
             )
 
     def _run_rulespec_test_cases_impl(
@@ -41003,6 +41324,7 @@ class ValidatorPipeline:
         compiled_payload: dict[str, Any],
         cases: list[Any],
         execution_capture: ExecutionCapture | None = None,
+        companion_actuals: RuleSpecCompanionActuals | None = None,
     ) -> list[str]:
         issues: list[str] = []
         binary: Path | None = None
@@ -41255,6 +41577,8 @@ class ValidatorPipeline:
                 )
                 if mismatch:
                     issues.append(mismatch)
+                elif companion_actuals is not None:
+                    companion_actuals.outputs[index, output_key] = actual_output
 
         if execution_capture is not None and any(
             isinstance(case, dict) and "expected_refusal" in case for case in cases
@@ -41279,6 +41603,17 @@ class ValidatorPipeline:
             clear_private(execution_capture)
         return issues
 
+    def _strict_layout_checks(self, rules_file: Path) -> bool:
+        """Whether repository-layout checks (companion coverage among them) run."""
+
+        return (
+            _strict_rules_repo_layout_checks_enabled(
+                policy_repo_path=self.policy_repo_path,
+                rules_file=rules_file,
+            )
+            and self.enforce_repository_layout
+        )
+
     def _companion_test_payload_issues(
         self,
         content: str,
@@ -41292,6 +41627,7 @@ class ValidatorPipeline:
         """Static companion-case checks that gate executing the test file."""
 
         issues: list[str] = []
+        issues.extend(find_indexed_table_output_issues(content, payload))
         if strict_layout_checks:
             issues.extend(
                 find_missing_derived_companion_output_issues(
@@ -41321,6 +41657,7 @@ class ValidatorPipeline:
                     content, payload, execution_capture=execution_capture
                 )
             )
+        issues.extend(find_relation_record_field_issues(content, payload))
         issues.extend(find_tax_filing_status_test_input_issues(payload))
         issues.extend(find_exception_test_coverage_issues(content, payload))
         issues.extend(find_zero_branch_test_coverage_issues(content, payload))
@@ -41390,6 +41727,7 @@ class ValidatorPipeline:
         start = time.time()
         issues: list[str] = []
         complete_source_unit_test_cases: list[Any] | None = None
+        companion_actuals = None
         content = rules_file.read_text()
         raw_output: str | None = None
         compiled_payload: dict[str, Any] | None = None
@@ -41521,6 +41859,15 @@ class ValidatorPipeline:
         statement_report_truncated: dict[str, int] = {}
         statement_report_error: str | None = None
         refused_statement_issues: list[Any] = []
+        # Convention floor checks (a floor demanded by a rule's name, not by
+        # the text): same modes and the same report, bounded together.
+        refused_floor_issues, reported_floor_issues = (
+            partition_nonnegative_floor_issues(
+                find_nonnegative_amount_reduction_issues(
+                    content, source_texts=proof_source_texts
+                )
+            )
+        )
         # One check-timeout entry per rule whose work budget was spent.
         statement_timeouts: list[str] = []
         try:
@@ -41534,7 +41881,11 @@ class ValidatorPipeline:
                 )
             )
             statement_report, statement_report_truncated = bounded_report(
-                [*reported_statement_issues, *statement_timeouts]
+                [
+                    *reported_statement_issues,
+                    *reported_floor_issues,
+                    *statement_timeouts,
+                ]
             )
         except SourceStatementTimeout as exc:
             # A budget overrun is recorded, never a hang or a refusal.
@@ -41542,6 +41893,7 @@ class ValidatorPipeline:
             statement_report, statement_report_truncated = bounded_report(
                 [
                     *partition_source_statement_issues(exc.issues)[1],
+                    *reported_floor_issues,
                     *statement_timeouts,
                     f"[source-statement:check-timeout] Module: {exc}.",
                 ]
@@ -41552,6 +41904,12 @@ class ValidatorPipeline:
                 raise
             refused_statement_issues = []
             statement_report, statement_report_truncated = [], {}
+            # Keep the convention floor findings when only the stating-text
+            # finder failed; a failure to bound them records nothing more.
+            with contextlib.suppress(Exception):
+                statement_report, statement_report_truncated = bounded_report(
+                    reported_floor_issues
+                )
             statement_report_error = f"{type(exc).__name__}: {exc}"[:400]
         issues.extend(refused_statement_issues)
         issues.extend(find_structured_scale_parameter_issues(content))
@@ -41628,7 +41986,9 @@ class ValidatorPipeline:
         issues.extend(find_formula_date_literal_issues(content))
         issues.extend(find_temporal_value_fact_name_issues(content))
         issues.extend(find_judgment_conditional_formula_issues(content))
-        issues.extend(find_nonnegative_amount_reduction_issues(content))
+        # Convention floor checks: "refuse" findings block here, "report"
+        # findings are in `details["source_statement_report"]` (see above).
+        issues.extend(refused_floor_issues)
         issues.extend(
             find_current_year_final_amount_table_issues(
                 content,
@@ -41720,13 +42080,7 @@ class ValidatorPipeline:
                 policy_repo_path=self.policy_repo_path,
             )
         )
-        strict_layout_checks = (
-            _strict_rules_repo_layout_checks_enabled(
-                policy_repo_path=self.policy_repo_path,
-                rules_file=rules_file,
-            )
-            and self.enforce_repository_layout
-        )
+        strict_layout_checks = self._strict_layout_checks(rules_file)
         if strict_layout_checks:
             issues.extend(find_rule_source_metadata_issues(content))
 
@@ -41736,7 +42090,8 @@ class ValidatorPipeline:
         test_path = execution_pipeline._rulespec_test_path(execution_file)
         if test_path.exists():
             try:
-                payload = _safe_load_unique_keys(test_path.read_text())
+                test_bytes = test_path.read_bytes()
+                payload = _safe_load_unique_keys(test_bytes.decode("utf-8"))
             except (yaml.YAMLError, ValueError) as exc:
                 issues.append(_yaml_parse_issue(test_path, exc))
             else:
@@ -41768,6 +42123,11 @@ class ValidatorPipeline:
                     if len(issues) == pre_test_issue_count:
                         from .local_case_custody import suite_scope
 
+                        if rules_file == self.capture_companion_actuals_for:
+                            companion_actuals = RuleSpecCompanionActuals(
+                                hashlib.sha256(test_bytes).hexdigest(),
+                                execution_pipeline._compare_rulespec_output,
+                            )
                         with suite_scope(
                             execution_capture,
                             execution_pipeline,
@@ -41784,6 +42144,11 @@ class ValidatorPipeline:
                                 **(
                                     {"execution_capture": execution_capture}
                                     if execution_capture is not None
+                                    else {}
+                                ),
+                                **(
+                                    {"companion_actuals": companion_actuals}
+                                    if companion_actuals is not None
                                     else {}
                                 ),
                             )
@@ -41877,6 +42242,7 @@ class ValidatorPipeline:
                     ),
                 },
                 advisory_issues=advisory_issues,
+                companion_actuals=companion_actuals if not issues else None,
             )
         finally:
             tmpdir_cm.cleanup()

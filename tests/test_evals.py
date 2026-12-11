@@ -69,13 +69,13 @@ from axiom_encode.harness.evals import (
     _eval_suite_rulespec_roots,
     _evaluate_generated_artifact_with_repairs,
     _expected_eval_source_attestation,
+    _extract_generated_file_bundle,
     _format_existing_target_contract_guidance,
     _format_subparagraph_coverage_checklist,
     _hydrate_eval_root,
     _imported_named_scalar_occurrences,
     _is_single_amount_table_slice,
     _materialize_eval_artifact,
-    _normalize_nonannual_test_period_value,
     _normalize_test_case_value,
     _normalize_test_periods_to_effective_dates,
     _numeric_occurrence_source_text,
@@ -136,6 +136,7 @@ from axiom_encode.prompts import get_encoder_prompt
 from axiom_encode.repo_routing import find_policy_repo_root, monorepo_checkout_name
 from axiom_encode.signing_broker import get_signing_broker
 from axiom_encode.statute import CitationParts, citation_to_relative_rulespec_path
+from tests.environment_assertions import hides_environment, raising
 from tests.eval_evidence_fixtures import (
     install_test_eval_evidence_keys,
 )
@@ -153,6 +154,30 @@ _TEST_POLICYENGINE_RUNTIME_IDENTITY_SHA256 = hashlib.sha256(
         separators=(",", ":"),
     ).encode()
 ).hexdigest()
+
+
+class _EveryBody:
+    def __contains__(self, item: object) -> bool:
+        return True
+
+
+@pytest.fixture
+def old_walk_for_unread_bodies(monkeypatch):
+    """Route section bodies the block walk cannot read to the bare old walk.
+
+    These tests pin the old walk's own disambiguation on synthetic section
+    fragments (for example a body that starts at "(d)"). Outside tests such a
+    body is refused unless its digest is on the confirmed list, and every
+    old-walk span must then pass ``check_old_walk_slice``; both gates are
+    lifted here so the old walk is tested by itself.
+    """
+
+    monkeypatch.setattr(
+        corpus_resolver, "_OLD_WALK_CONFIRMED_CFR_SECTION_SHA256", _EveryBody()
+    )
+    monkeypatch.setattr(
+        corpus_resolver, "check_old_walk_slice", lambda text, sliced: None
+    )
 
 
 def _test_policyengine_runtime(country: str = "us") -> PolicyEngineRuntime:
@@ -475,6 +500,7 @@ def _bind_fake_source_results(
 def _fake_source_runner(*outcomes):
     pending = iter(outcomes)
 
+    @hides_environment
     def run(**kwargs):
         outcome = next(pending)
         if isinstance(outcome, BaseException):
@@ -529,11 +555,17 @@ def _complete_test_eval_suite(
     axiom_rules_path = tmp_path / "axiom-rules-engine"
     axiom_rules_path.mkdir(exist_ok=True)
     call_index = 0
+    signing_keys = {
+        EVAL_EVIDENCE_PRIVATE_KEY_ENV,
+        APPLY_MANIFEST_SIGNING_PRIVATE_KEY_ENV,
+    }
+    visible_signing_keys: list[str] = []
 
     def fake_source_results(**kwargs):
         nonlocal call_index
-        assert EVAL_EVIDENCE_PRIVATE_KEY_ENV not in os.environ
-        assert APPLY_MANIFEST_SIGNING_PRIVATE_KEY_ENV not in os.environ
+        # run_eval_suite records an exception raised here as a failed case, so
+        # an assert here would never fail the test. Check once the suite returns.
+        visible_signing_keys.extend(sorted(signing_keys & set(os.environ)))
         call_index += 1
         results = []
         for raw_spec in kwargs["runner_specs"]:
@@ -555,6 +587,7 @@ def _complete_test_eval_suite(
             policy_repo_path=tmp_path / "rulespec-us",
             corpus_release=corpus_release,
         )
+    assert visible_signing_keys == []
     return manifest, corpus_release, output_root, axiom_rules_path
 
 
@@ -4551,6 +4584,7 @@ def test_resolve_corpus_source_unit_parses_bare_cfr_citation(tmp_path):
     )
 
 
+@pytest.mark.usefixtures("old_walk_for_unread_bodies")
 def test_resolve_corpus_source_unit_ignores_cfr_through_references(tmp_path):
     citation = "us/regulation/42/435/601"
     corpus_release = _write_test_corpus_release(
@@ -5236,6 +5270,7 @@ class TestCorpusSourceResolution:
         assert source.citation_path == "us/statute/7/2015"
         assert source.body == "(C) Student exemption states 20 hours."
 
+    @pytest.mark.usefixtures("old_walk_for_unread_bodies")
     def test_resolves_nested_cfr_child_path_to_sliced_section_provision(self, tmp_path):
         corpus_release = _write_test_corpus_release(
             tmp_path,
@@ -5544,7 +5579,7 @@ class TestClaudePromptEval:
 
         with patch(
             "axiom_encode.harness.evals.subprocess.run",
-            side_effect=subprocess.TimeoutExpired(["claude"], timeout=1234),
+            side_effect=raising(subprocess.TimeoutExpired(["claude"], timeout=1234)),
         ):
             response = _run_claude_prompt_eval(runner, workspace, "review this")
 
@@ -5579,6 +5614,7 @@ class TestClaudePromptEval:
             stderr="",
         )
 
+        @hides_environment
         def return_after_deadline(*_args, **_kwargs):
             clock[0] = 106.0
             return completed
@@ -5694,7 +5730,7 @@ class TestClaudePromptEval:
         ):
             assert flag in command
         assert "bypassPermissions" not in command
-        child_environment = mock_run.call_args.kwargs["env"]
+        child_names = set(mock_run.call_args.kwargs["env"])
         for name in (
             EVAL_EVIDENCE_PRIVATE_KEY_ENV,
             APPLY_MANIFEST_SIGNING_PRIVATE_KEY_ENV,
@@ -5702,7 +5738,7 @@ class TestClaudePromptEval:
             "AXIOM_ENCODE_SIGNING_BROKER_PID",
             "AXIOM_ENCODE_SIGNING_BROKER_ACTIVE",
         ):
-            assert name not in child_environment
+            assert name not in child_names
         assert response.text == "review complete"
 
 
@@ -5723,6 +5759,7 @@ class TestCodexPromptEval:
         monkeypatch.setattr(evals_module.time, "monotonic", lambda: clock[0])
 
         class FakePopen:
+            @hides_environment
             def __init__(self, cmd, stdout, stderr, text, cwd, stdin=None, env=None):
                 self.args = cmd
                 self.returncode = 0
@@ -5737,6 +5774,7 @@ class TestCodexPromptEval:
             def kill(self):
                 self.returncode = -9
 
+        @hides_environment
         def return_after_deadline(*_args, **_kwargs):
             clock[0] = 106.0
             return False
@@ -7380,9 +7418,11 @@ rules:
     assert "else if" not in content
     test_content = output_file.with_name("b.test.yaml").read_text()
     assert "average_account_benefits_ratio_lower_bound_band_0" in test_content
+    # The model's table assertion is kept; the typed check
+    # `tests:table-cell/unevaluable` judges it.
     assert (
         "applicable_percentage_3201_by_average_account_benefits_ratio_band"
-        not in test_content
+        in test_content
     )
     assert "average_account_benefits_ratio_band" in test_content
 
@@ -7464,14 +7504,27 @@ rules:
     ) in content
     test_content = output_file.with_name("b.test.yaml").read_text()
     assert "average_account_benefits_ratio_band_threshold_2_5" in test_content
+    # The model's table assertion is kept; the typed check
+    # `tests:table-cell/unevaluable` judges it.
     assert (
         "applicable_percentage_3201_by_average_account_benefits_ratio_band"
-        not in test_content
+        in test_content
     )
     assert "average_account_benefits_ratio_band" in test_content
 
 
-def test_materialize_eval_artifact_repairs_chained_conditionals_without_table_scalars(
+def _model_formula(llm_response: str, rule_index: int) -> str:
+    """The formula the model wrote, from its file bundle."""
+    bundle = _extract_generated_file_bundle(llm_response)
+    main = next(
+        text
+        for name, text in bundle.items()
+        if name.endswith(".yaml") and not name.endswith(".test.yaml")
+    )
+    return yaml.safe_load(main)["rules"][rule_index]["versions"][0]["formula"]
+
+
+def test_materialize_eval_artifact_keeps_chained_conditionals_without_table_scalars(
     tmp_path,
 ):
     output_file = tmp_path / "runner" / "statutes" / "26" / "3241" / "b.yaml"
@@ -7539,17 +7592,16 @@ rules:
 
     assert wrote is True
     content = output_file.read_text()
-    assert "elif" not in content
-    assert "else if" not in content
     assert "1000000.0" not in content
     payload = yaml.safe_load(content)
     assert 2 not in payload["rules"][1]["versions"][0]["values"]
+    # The model's `else if` chain is kept as written; the engine judges it.
     formula = payload["rules"][2]["versions"][0]["formula"]
-    assert formula.startswith("if average_account_benefits_ratio < ")
-    assert " else: if average_account_benefits_ratio >= " in formula
+    assert formula == _model_formula(llm_response, 2)
+    assert "else if" in formula
 
 
-def test_materialize_eval_artifact_repairs_multiline_conditional_branch(
+def test_materialize_eval_artifact_keeps_multiline_conditional_branch(
     tmp_path,
 ):
     output_file = tmp_path / "runner" / "statutes" / "26" / "1402" / "b.yaml"
@@ -7590,20 +7642,13 @@ rules:
 
     assert wrote is True
     payload = yaml.safe_load(output_file.read_text())
-    formula = payload["rules"][0]["versions"][0]["formula"]
-    assert "else if" not in formula
-    assert "elif" not in formula
-    assert (
-        "else: if net_earnings_from_self_employment "
-        "< minimum_self_employment_income_threshold: 0 else: min("
-    ) in formula
-    assert (
-        "contribution_and_benefit_base_under_section_230_of_social_security_act"
-        in formula
+    # Staging keeps the model's formula as written; the engine judges it.
+    assert payload["rules"][0]["versions"][0]["formula"] == _model_formula(
+        llm_response, 0
     )
 
 
-def test_materialize_eval_artifact_repairs_multiline_else_if_conditions(
+def test_materialize_eval_artifact_keeps_multiline_else_if_conditions(
     tmp_path,
 ):
     output_file = tmp_path / "runner" / "statutes" / "26" / "1402" / "b.yaml"
@@ -7641,21 +7686,13 @@ rules:
 
     assert wrote is True
     payload = yaml.safe_load(output_file.read_text())
-    formula = payload["rules"][0]["versions"][0]["formula"]
-    assert "else if" not in formula
-    assert "elif" not in formula
-    assert (
-        "if church_employee_income and "
-        "apply_section_1402_j_2_special_rules_for_church_income: "
-        "self_employment_income_for_church_employee_under_section_1402_j_2"
-    ) in formula
-    assert (
-        "if net_earnings_from_self_employment "
-        "< self_employment_income_small_amount_exclusion_threshold: 0"
-    ) in formula
+    # Staging keeps the model's formula as written; the engine judges it.
+    assert payload["rules"][0]["versions"][0]["formula"] == _model_formula(
+        llm_response, 0
+    )
 
 
-def test_materialize_eval_artifact_repairs_then_conditionals(
+def test_materialize_eval_artifact_keeps_then_conditionals(
     tmp_path,
 ):
     output_file = tmp_path / "runner" / "statutes" / "26" / "1402" / "b.yaml"
@@ -7686,16 +7723,13 @@ rules:
 
     assert wrote is True
     payload = yaml.safe_load(output_file.read_text())
-    formula = payload["rules"][0]["versions"][0]["formula"]
-    assert "then:" not in formula
-    assert (
-        "if net_earnings_from_self_employment >= self_employment_income_minimum_amount "
-        "and not individual_is_nonresident_alien_individual: "
-        "net_earnings_from_self_employment else: 0"
-    ) == formula
+    # Staging keeps the model's formula as written; the engine judges it.
+    assert payload["rules"][0]["versions"][0]["formula"] == _model_formula(
+        llm_response, 0
+    )
 
 
-def test_materialize_eval_artifact_repairs_python_ternary_formulas(
+def test_materialize_eval_artifact_keeps_python_ternary_formulas(
     tmp_path,
 ):
     output_file = tmp_path / "runner" / "statutes" / "26" / "164" / "f.yaml"
@@ -7727,12 +7761,10 @@ rules:
 
     assert wrote is True
     payload = yaml.safe_load(output_file.read_text())
-    formula = payload["rules"][0]["versions"][0]["formula"]
-    assert (
-        "if taxpayer_is_individual: self_employment_tax_deduction_fraction * "
-        "( old_age_survivors_and_disability_insurance_tax + "
-        "self_employment_income_tax ) else: 0"
-    ) == formula
+    # Staging keeps the model's formula as written; the engine judges it.
+    assert payload["rules"][0]["versions"][0]["formula"] == _model_formula(
+        llm_response, 0
+    )
 
 
 def test_materialize_eval_artifact_preserves_open_interval_source_table_rows(
@@ -9102,6 +9134,7 @@ def test_run_codex_prompt_eval_records_idle_timeout_threshold(tmp_path):
     bundle = "=== FILE: example.yaml ===\nformat: rulespec/v1\nrules: []\n"
 
     class FakePopen:
+        @hides_environment
         def __init__(self, cmd, stdout, stderr, text, cwd, stdin=None, env=None):
             self.args = cmd
             self.returncode = None
@@ -9120,9 +9153,11 @@ def test_run_codex_prompt_eval_records_idle_timeout_threshold(tmp_path):
         patch("axiom_encode.harness.evals.subprocess.Popen", FakePopen),
         patch(
             "axiom_encode.harness.evals._wait_for_codex_process",
-            side_effect=subprocess.TimeoutExpired(
-                cmd=["codex", "exec"],
-                timeout=300,
+            side_effect=raising(
+                subprocess.TimeoutExpired(
+                    cmd=["codex", "exec"],
+                    timeout=300,
+                )
             ),
         ),
     ):
@@ -9157,6 +9192,7 @@ def test_codex_timeout_error_names_limit_last_event_and_its_age(tmp_path):
     ]
 
     class FakePopen:
+        @hides_environment
         def __init__(self, cmd, stdout, stderr, text, cwd, stdin=None, env=None):
             self.args = cmd
             self.returncode = None
@@ -9179,7 +9215,7 @@ def test_codex_timeout_error_names_limit_last_event_and_its_age(tmp_path):
         patch("axiom_encode.harness.evals.subprocess.Popen", FakePopen),
         patch(
             "axiom_encode.harness.evals._wait_for_codex_process",
-            side_effect=timeout,
+            side_effect=raising(timeout),
         ),
     ):
         response = _run_codex_prompt_eval(runner, workspace, "prompt")
@@ -9294,6 +9330,7 @@ def test_codex_idle_timeout_precedes_longer_case_budget(tmp_path, monkeypatch):
     monkeypatch.setattr(evals_module.time, "monotonic", lambda: 100.0)
 
     class FakePopen:
+        @hides_environment
         def __init__(self, cmd, stdout, stderr, text, cwd, stdin=None, env=None):
             self.args = cmd
             self.returncode = None
@@ -9315,9 +9352,11 @@ def test_codex_idle_timeout_precedes_longer_case_budget(tmp_path, monkeypatch):
             patch("axiom_encode.harness.evals.subprocess.Popen", FakePopen),
             patch(
                 "axiom_encode.harness.evals._wait_for_codex_process",
-                side_effect=subprocess.TimeoutExpired(
-                    cmd=["codex", "exec"],
-                    timeout=300,
+                side_effect=raising(
+                    subprocess.TimeoutExpired(
+                        cmd=["codex", "exec"],
+                        timeout=300,
+                    )
                 ),
             ),
         ):
@@ -9616,6 +9655,7 @@ def test_eval_result_payload_round_trips_prompt_digests():
         )
 
         class FakePopen:
+            @hides_environment
             def __init__(self, cmd, stdout, stderr, text, cwd, stdin=None, env=None):
                 self.args = cmd
                 self.returncode = None
@@ -9679,6 +9719,7 @@ def test_eval_result_payload_round_trips_prompt_digests():
         bundle = "=== FILE: example.yaml ===\nformat: rulespec/v1\nrules: []\n"
 
         class FakePopen:
+            @hides_environment
             def __init__(self, cmd, stdout, stderr, text, cwd, stdin=None, env=None):
                 self.args = cmd
                 self.returncode = None
@@ -9700,8 +9741,8 @@ def test_eval_result_payload_round_trips_prompt_digests():
             patch("axiom_encode.harness.evals.subprocess.Popen", FakePopen),
             patch(
                 "axiom_encode.harness.evals._wait_for_codex_process",
-                side_effect=subprocess.TimeoutExpired(
-                    cmd=["codex", "exec"], timeout=600
+                side_effect=raising(
+                    subprocess.TimeoutExpired(cmd=["codex", "exec"], timeout=600)
                 ),
             ),
         ):
@@ -9723,6 +9764,7 @@ def test_eval_result_payload_round_trips_prompt_digests():
         )
 
         class FakePopen:
+            @hides_environment
             def __init__(self, cmd, stdout, stderr, text, cwd, stdin=None, env=None):
                 self.args = cmd
                 self.returncode = 0
@@ -9787,6 +9829,7 @@ class TestEvaluateArtifact:
             observed_staging_roots.append(pipeline.validation_staging_root)
             return Path("/opt/axiom-rules-engine")
 
+        @hides_environment
         def compile_timeout(**kwargs):
             raise subprocess.TimeoutExpired(
                 [
@@ -10744,57 +10787,6 @@ rules: []
         assert mock_evaluate.call_count == 4
         assert mock_repair.call_count == 3
 
-    def test_generated_eval_repair_expands_fail_fast_coverage_issues(
-        self, tmp_path, monkeypatch
-    ):
-        monkeypatch.setattr(
-            "axiom_encode.cli._rulespec_companion_test_failures",
-            lambda *args, **kwargs: [],
-        )
-        repo_path = _canonical_rulespec_content_root(tmp_path, "us")
-        rulespec_file = repo_path / "statutes" / "7" / "2015" / "f.yaml"
-        test_file = rulespec_file.with_name("f.test.yaml")
-        rulespec_file.parent.mkdir(parents=True)
-        rulespec_file.write_text(
-            """format: rulespec/v1
-rules:
-  - name: refugee_wait_years
-    kind: derived
-    dtype: Integer
-    versions:
-      - effective_from: '2026-01-01'
-        formula: 0
-  - name: asylee_wait_years
-    kind: derived
-    dtype: Integer
-    versions:
-      - effective_from: '2026-01-01'
-        formula: 0
-"""
-        )
-        test_file.write_text("[]\n")
-
-        repairs = evals_module._apply_generated_eval_repairs(
-            rulespec_file=rulespec_file,
-            policy_repo_root=repo_path,
-            axiom_rules_path=tmp_path / "axiom-rules-engine",
-            issues=[
-                "Derived rule missing companion output coverage: "
-                "`us:statutes/7/2015/f#refugee_wait_years` is not asserted "
-                "by the companion `.test.yaml` file."
-            ],
-            local_corpus_release=object(),
-        )
-
-        assert repairs == [
-            "derived_output:auto_output_refugee_wait_years",
-            "derived_output:auto_output_asylee_wait_years",
-        ]
-        assert [case["name"] for case in yaml.safe_load(test_file.read_text())] == [
-            "auto_output_refugee_wait_years",
-            "auto_output_asylee_wait_years",
-        ]
-
     def test_generated_eval_can_disable_post_materialization_repairs(self, tmp_path):
         metrics = SimpleNamespace(ci_issues=["repairable"])
         with (
@@ -10819,9 +10811,13 @@ rules:
         mock_evaluate.assert_called_once()
         mock_repair.assert_not_called()
 
-    def test_generated_eval_reanchors_same_and_amendment_document_proofs(
+    def test_generated_eval_reanchors_only_typographic_proofs_across_documents(
         self, capsys, tmp_path
     ):
+        """Each atom reads its own cited document. The amendment excerpt differs
+        only by whitespace and is stored as printed; the current-law excerpt
+        respells letters ("Grosse" for "Größe"), a bullet and joins "3Die", so
+        it is not re-anchored and stays refused."""
         current_citation = "de/statute/estg/32a"
         amendment_citation = (
             "de/statute/bgbl-2024-i-449/steuerfortentwicklungsgesetz/document-1"
@@ -10919,9 +10915,12 @@ rules:
             "`basic_allowance_upper_income` proof atom 0 `source.excerpt` "
             f"does not appear in `{amendment_citation}`."
         )
-        before = SimpleNamespace(ci_issues=[fifth_band_issue])
-        after_first_repair = SimpleNamespace(ci_issues=[basic_allowance_issue])
-        after = SimpleNamespace(ci_issues=[], ci_pass=True)
+        before = SimpleNamespace(ci_issues=[fifth_band_issue, basic_allowance_issue])
+        after = SimpleNamespace(ci_issues=[fifth_band_issue], ci_pass=False)
+        model_fifth_band_excerpt = (
+            "5. von 277 826 Euro an: 0,45 * x - 19 470,38. 3 Die Grosse "
+            '"y" ist ein Zehntausendstel'
+        )
         release = object()
         requested_paths = []
 
@@ -10935,8 +10934,8 @@ rules:
         with (
             patch(
                 "axiom_encode.harness.evals.evaluate_artifact",
-                side_effect=[before, after_first_repair, after],
-            ) as mock_evaluate,
+                side_effect=[before, after, after],
+            ),
             patch(
                 "axiom_encode.cli._local_source_text_for_corpus_path",
                 side_effect=source_for_citation,
@@ -10957,18 +10956,17 @@ rules:
             for rule in repaired["rules"]
         ]
         assert result is after
-        assert mock_evaluate.call_count == 3
-        assert requested_paths == [
+        assert requested_paths[:2] == [
             (current_citation, release),
             (amendment_citation, release),
         ]
-        assert repaired_sources[0]["excerpt"] == current_source
+        assert repaired_sources[0]["excerpt"] == model_fifth_band_excerpt
         assert repaired_sources[1]["excerpt"] == amendment_source
         output = capsys.readouterr().out
-        assert "auto_reanchored_proof_excerpts:fifth_band_rate[0]" in output
         assert (
             "auto_reanchored_proof_excerpts:basic_allowance_upper_income[0]" in output
         )
+        assert "auto_reanchored_proof_excerpts:fifth_band_rate[0]" not in output
 
     def test_generated_eval_logs_failed_closed_reanchor_attempt(self, capsys, tmp_path):
         citation = "de/statute/estg/32a"
@@ -11149,277 +11147,11 @@ rules:
         assert "unused_rate" not in repaired_text
         assert "used_rate" in repaired_text
 
-    def test_generated_eval_repairs_positive_judgment_companions(self, tmp_path):
-        repo = _canonical_rulespec_content_root(tmp_path, "us-co")
-        dependency_content_root = _canonical_rulespec_content_root(tmp_path, "uk")
-        dependency_marker = dependency_content_root / "statutes/1/dependency.yaml"
-        dependency_marker.parent.mkdir(parents=True)
-        dependency_marker.write_text("format: rulespec/v1\nrules: []\n")
-        dependency_root = dependency_content_root.parent
-        relative_output = Path("regulations/example.yaml")
-        rulespec_file = tmp_path / "generated" / "openai" / relative_output
-        rulespec_file.parent.mkdir(parents=True)
-        rulespec_file.write_text(
-            """format: rulespec/v1
-rules:
-  - name: work_study_exemption
-    kind: derived
-    entity: Person
-    dtype: Judgment
-    period: Month
-    versions:
-      - effective_from: '2025-01-01'
-        formula: enrolled_in_work_study
-"""
-        )
-        rulespec_file.with_name("example.test.yaml").write_text(
-            """- name: existing_negative
-  period:
-    period_kind: tax_year
-    start: '2026-01-01'
-    end: '2026-12-31'
-  input:
-    us-co:regulations/example#input.enrolled_in_work_study: false
-  output:
-    us-co:regulations/example#work_study_exemption: not_holds
-"""
-        )
-        ci_issue = (
-            "Judgment rule missing positive companion output coverage: "
-            "`us-co:regulations/example#work_study_exemption` is not asserted "
-            "as `holds` by the companion `.test.yaml` file."
-        )
-        checked: dict[str, Path] = {}
-
-        def check_companion(
-            staged_test_file,
-            *,
-            root,
-            axiom_rules_path,
-            rulespec_dependency_roots=(),
-        ):
-            staged_rules_file = staged_test_file.with_name("example.yaml")
-            checked["rules"] = validator_pipeline._canonical_rulespec_compile_path(
-                staged_rules_file,
-                root,
-            )
-            checked["test"] = staged_test_file.resolve()
-            checked["root"] = root.resolve()
-            [staged_dependency_root] = rulespec_dependency_roots
-            checked["dependency"] = staged_dependency_root.resolve()
-            assert (staged_dependency_root / "uk/statutes/1/dependency.yaml").is_file()
-            return []
-
-        with (
-            patch.object(
-                ValidatorPipeline,
-                "_run_compile_check",
-                return_value=ValidationResult("compile", passed=True),
-            ),
-            patch.object(
-                ValidatorPipeline,
-                "_run_ci",
-                side_effect=[
-                    ValidationResult("ci", passed=False, issues=[ci_issue]),
-                    ValidationResult("ci", passed=True, issues=[]),
-                ],
-            ) as mock_ci,
-            patch(
-                "axiom_encode.cli._rulespec_companion_test_failures",
-                side_effect=check_companion,
-            ),
-        ):
-            metrics = _evaluate_generated_artifact_with_repairs(
-                local_corpus_release=_write_test_corpus_provision(
-                    tmp_path / "bound-release"
-                ),
-                rulespec_file=rulespec_file,
-                policy_repo_root=repo,
-                axiom_rules_path=Path("/tmp/axiom-rules-engine"),
-                source_text="Students in work study are exempt.",
-                skip_reviewers=True,
-                rulespec_dependency_roots=(dependency_root,),
-            )
-
-        repaired_tests = yaml.safe_load(
-            rulespec_file.with_name("example.test.yaml").read_text()
-        )
-        assert mock_ci.call_count == 2
-        assert metrics.ci_pass
-        assert checked["rules"].is_relative_to(checked["root"])
-        assert checked["test"].is_relative_to(checked["root"])
-        assert checked["root"] != repo.resolve()
-        assert checked["dependency"] != dependency_root.resolve()
-        assert checked["dependency"].parent == checked["root"].parent.parent
-        assert not (repo / relative_output).exists()
-        assert any(
-            case.get("output", {}).get("us-co:regulations/example#work_study_exemption")
-            == "holds"
-            for case in repaired_tests
-        )
-
-    def test_generated_eval_repairs_companions_with_unrelated_issues(self, tmp_path):
-        repo = _canonical_rulespec_content_root(tmp_path, "us-co")
-        rulespec_file = repo / "regulations" / "example.yaml"
-        rulespec_file.parent.mkdir(parents=True)
-        rulespec_file.write_text(
-            """format: rulespec/v1
-rules:
-  - name: work_study_exemption
-    kind: derived
-    entity: Person
-    dtype: Judgment
-    period: Month
-    versions:
-      - effective_from: '2025-01-01'
-        formula: enrolled_in_work_study
-"""
-        )
-        rulespec_file.with_name("example.test.yaml").write_text(
-            """- name: existing_negative
-  period:
-    period_kind: tax_year
-    start: '2026-01-01'
-    end: '2026-12-31'
-  input:
-    us-co:regulations/example#input.enrolled_in_work_study: false
-  output:
-    us-co:regulations/example#work_study_exemption: not_holds
-"""
-        )
-        companion_issue = (
-            "Judgment rule missing positive companion output coverage: "
-            "`us-co:regulations/example#work_study_exemption` is not asserted "
-            "as `holds` by the companion `.test.yaml` file."
-        )
-        unrelated_issue = (
-            "Source scope mismatch: `work_study_exemption` is declared on "
-            "`Person`, but the embedded source states a household/unit-scoped test."
-        )
-        with (
-            patch.object(
-                ValidatorPipeline,
-                "_run_compile_check",
-                return_value=ValidationResult("compile", passed=True),
-            ),
-            patch.object(
-                ValidatorPipeline,
-                "_run_ci",
-                side_effect=[
-                    ValidationResult(
-                        "ci",
-                        passed=False,
-                        issues=[companion_issue, unrelated_issue],
-                    ),
-                    ValidationResult("ci", passed=False, issues=[unrelated_issue]),
-                ],
-            ) as mock_ci,
-            patch(
-                "axiom_encode.cli._rulespec_companion_test_failures",
-                return_value=[],
-            ),
-        ):
-            metrics = _evaluate_generated_artifact_with_repairs(
-                local_corpus_release=_write_test_corpus_provision(
-                    tmp_path / "bound-release"
-                ),
-                rulespec_file=rulespec_file,
-                policy_repo_root=repo,
-                axiom_rules_path=Path("/tmp/axiom-rules-engine"),
-                source_text="Students in work study are exempt.",
-                skip_reviewers=True,
-            )
-
-        repaired_tests = yaml.safe_load(
-            rulespec_file.with_name("example.test.yaml").read_text()
-        )
-        assert mock_ci.call_count == 2
-        assert not metrics.ci_pass
-        assert metrics.ci_issues == [unrelated_issue]
-        assert any(
-            case.get("output", {}).get("us-co:regulations/example#work_study_exemption")
-            == "holds"
-            for case in repaired_tests
-        )
-
-    def test_generated_eval_repairs_scalar_relation_rows(self, tmp_path):
-        repo = _canonical_rulespec_content_root(tmp_path, "us-co")
-        rulespec_file = repo / "regulations" / "example.yaml"
-        rulespec_file.parent.mkdir(parents=True)
-        rulespec_file.write_text(
-            """format: rulespec/v1
-imports:
-  - us:statutes/7/2012/j#relation.member_of_household
-rules:
-  - name: household_has_elderly_or_disabled_member
-    kind: derived
-    entity: Household
-    dtype: Judgment
-    period: Month
-    versions:
-      - effective_from: '2025-10-01'
-        formula: count_where(member_of_household, member_of_household.snap_member_is_elderly_or_disabled) > 0
-"""
-        )
-        rulespec_file.with_name("example.test.yaml").write_text(
-            """- name: elderly_case
-  period: 2026-01
-  input:
-    us:statutes/7/2012/j#relation.member_of_household:
-      - true
-  output:
-    us-co:regulations/example#household_has_elderly_or_disabled_member: holds
-"""
-        )
-        relation_issue = (
-            "Test case `elderly_case` input invalid: relation "
-            "`us:statutes/7/2012/j#relation.member_of_household` item #1 "
-            "must be a mapping"
-        )
-        with (
-            patch.object(
-                ValidatorPipeline,
-                "_run_compile_check",
-                return_value=ValidationResult("compile", passed=True),
-            ),
-            patch.object(
-                ValidatorPipeline,
-                "_run_ci",
-                side_effect=[
-                    ValidationResult("ci", passed=False, issues=[relation_issue]),
-                    ValidationResult("ci", passed=True, issues=[]),
-                ],
-            ) as mock_ci,
-        ):
-            metrics = _evaluate_generated_artifact_with_repairs(
-                local_corpus_release=_write_test_corpus_provision(
-                    tmp_path / "bound-release"
-                ),
-                rulespec_file=rulespec_file,
-                policy_repo_root=repo,
-                axiom_rules_path=Path("/tmp/axiom-rules-engine"),
-                source_text="An elderly or disabled member qualifies the household.",
-                skip_reviewers=True,
-            )
-
-        repaired_tests = yaml.safe_load(
-            rulespec_file.with_name("example.test.yaml").read_text()
-        )
-        rows = repaired_tests[0]["input"][
-            "us:statutes/7/2012/j#relation.member_of_household"
-        ]
-        assert mock_ci.call_count == 2
-        assert metrics.ci_pass
-        assert rows == [
-            {"us:statutes/7/2012/j#input.snap_member_is_elderly_or_disabled": True}
-        ]
-
-    def test_generated_eval_repairs_local_scalar_relation_from_formula(self, tmp_path):
-        repo = _canonical_rulespec_content_root(tmp_path, "us-co")
-        rulespec_file = repo / "regulations" / "example.yaml"
-        rulespec_file.parent.mkdir(parents=True)
-        rulespec_file.write_text(
-            """format: rulespec/v1
+    @pytest.mark.parametrize(
+        ("rules", "relation_ref"),
+        [
+            (
+                """format: rulespec/v1
 rules:
   - name: household_members
     kind: data_relation
@@ -11433,23 +11165,36 @@ rules:
     versions:
       - effective_from: '2025-10-01'
         formula: count_where(household_members, member_is_eligible) > 0
-"""
-        )
+""",
+                "us-co:regulations/example#relation.household_members",
+            ),
+        ],
+    )
+    def test_generated_eval_keeps_a_bare_relation_row_refused(
+        self, tmp_path, rules, relation_ref
+    ):
+        # The eval no longer attaches a bare row to an inferred input name
+        # (formerly `snap_member_is_elderly_or_disabled` / `member_is_eligible`,
+        # names the model did not write); the row stays and the refusal stands.
+        repo = _canonical_rulespec_content_root(tmp_path, "us-co")
+        rulespec_file = repo / "regulations" / "example.yaml"
+        rulespec_file.parent.mkdir(parents=True)
+        rulespec_file.write_text(rules)
         test_file = rulespec_file.with_name("example.test.yaml")
         test_file.write_text(
-            """- name: eligible_case
+            f"""- name: bare_row_case
   period: 2026-01
   input:
-    us-co:regulations/example#relation.household_members:
+    {relation_ref}:
       - true
   output:
     us-co:regulations/example#household_has_eligible_member: holds
 """
         )
+        original = test_file.read_text()
         relation_issue = (
-            "Test case `eligible_case` input invalid: relation "
-            "`us-co:regulations/example#relation.household_members` item #1 "
-            "must be a mapping"
+            "Test case `bare_row_case` input invalid: relation "
+            f"`{relation_ref}` item #1 must be a mapping"
         )
         with (
             patch.object(
@@ -11460,11 +11205,10 @@ rules:
             patch.object(
                 ValidatorPipeline,
                 "_run_ci",
-                side_effect=[
-                    ValidationResult("ci", passed=False, issues=[relation_issue]),
-                    ValidationResult("ci", passed=True, issues=[]),
-                ],
-            ) as mock_ci,
+                return_value=ValidationResult(
+                    "ci", passed=False, issues=[relation_issue]
+                ),
+            ),
         ):
             metrics = _evaluate_generated_artifact_with_repairs(
                 local_corpus_release=_write_test_corpus_provision(
@@ -11477,89 +11221,8 @@ rules:
                 skip_reviewers=True,
             )
 
-        [case] = yaml.safe_load(test_file.read_text())
-        assert mock_ci.call_count == 2
-        assert metrics.ci_pass
-        assert case["input"][
-            "us-co:regulations/example#relation.household_members"
-        ] == [{"us-co:regulations/example#input.member_is_eligible": True}]
-
-    def test_generated_eval_repairs_zero_branch_companions(self, tmp_path):
-        repo = _canonical_rulespec_content_root(tmp_path, "us-co")
-        rulespec_file = repo / "regulations" / "example.yaml"
-        rulespec_file.parent.mkdir(parents=True)
-        rulespec_file.write_text(
-            """format: rulespec/v1
-rules:
-  - name: benefit_limit
-    kind: parameter
-    dtype: Money
-    period: Month
-    versions:
-      - effective_from: '2025-01-01'
-        formula: 100
-  - name: benefit_amount
-    kind: derived
-    entity: Household
-    dtype: Money
-    period: Month
-    versions:
-      - effective_from: '2025-01-01'
-        formula: 'if household_eligible: benefit_limit else: 0'
-"""
-        )
-        rulespec_file.with_name("example.test.yaml").write_text(
-            """- name: positive
-  period:
-    period_kind: tax_year
-    start: '2026-01-01'
-    end: '2026-12-31'
-  input:
-    us-co:regulations/example#input.household_eligible: true
-  output:
-    us-co:regulations/example#benefit_amount: 100
-"""
-        )
-        ci_issue = (
-            "Zero branch test coverage missing: `benefit_amount` has a formula "
-            "branch that returns 0, but no companion test asserts that output "
-            "is zero."
-        )
-        with (
-            patch.object(
-                ValidatorPipeline,
-                "_run_compile_check",
-                return_value=ValidationResult("compile", passed=True),
-            ),
-            patch.object(
-                ValidatorPipeline,
-                "_run_ci",
-                side_effect=[
-                    ValidationResult("ci", passed=False, issues=[ci_issue]),
-                    ValidationResult("ci", passed=True, issues=[]),
-                ],
-            ) as mock_ci,
-        ):
-            metrics = _evaluate_generated_artifact_with_repairs(
-                local_corpus_release=_write_test_corpus_provision(
-                    tmp_path / "bound-release"
-                ),
-                rulespec_file=rulespec_file,
-                policy_repo_root=repo,
-                axiom_rules_path=Path("/tmp/axiom-rules-engine"),
-                source_text="Eligible households receive a $100 benefit limit; otherwise zero.",
-                skip_reviewers=True,
-            )
-
-        repaired_tests = yaml.safe_load(
-            rulespec_file.with_name("example.test.yaml").read_text()
-        )
-        assert mock_ci.call_count == 2
-        assert metrics.ci_pass
-        assert any(
-            case.get("output", {}).get("us-co:regulations/example#benefit_amount") == 0
-            for case in repaired_tests
-        )
+        assert not metrics.ci_pass
+        assert test_file.read_text() == original
 
     @pytest.mark.parametrize(
         "date_function", ["date_add_days", "date_add_months", "date_add_years"]
@@ -15378,12 +15041,10 @@ class TestGeneratedBundleCleaning:
             "and shall not exceed $500 with respect to each half kilowatt of capacity"
         )
         formula = payload["rules"][0]["versions"][0]["formula"]
-        assert "base_expenditures =" not in formula
-        assert "credit =" not in formula
-        assert (
-            "residential_clean_energy_applicable_percentage * "
-            "(max(0, qualified_solar_electric_property_expenditures)"
-        ) in formula
+        # Formula-local assignments are kept as written; the engine refuses a
+        # let-binding with a typed compile error that names it.
+        assert "base_expenditures =" in formula
+        assert "credit =" in formula
 
     def test_materialize_eval_artifact_cleans_bundled_rulespec_fences(self, tmp_path):
         output_file = tmp_path / "source" / "uksi-2006-965-regulation-2.yaml"
@@ -15417,7 +15078,9 @@ class TestGeneratedBundleCleaning:
         assert output_file.read_text().startswith("format: rulespec/v1\n")
         test_text = output_file.with_suffix(".test.yaml").read_text()
         assert "child_benefit_enhanced_rate: 26.05" in test_text
-        assert "period: '2025-04-07'" in test_text
+        # A missing test period is not filled in: staging keeps the model's
+        # period, and the validator refuses a case without one.
+        assert "period" not in yaml.safe_load(test_text)[0]
 
     def test_materialize_eval_artifact_salvages_rulespec_workspace_files_when_response_is_summary(
         self, tmp_path
@@ -15510,7 +15173,7 @@ rules:
 
         assert wrote is True
         test_text = output_file.with_suffix(".test.yaml").read_text()
-        assert "pre_effective_zero" not in test_text
+        assert "pre_effective_zero" in test_text
         assert "period: 2026-01" in test_text
 
     def test_materialize_eval_artifact_normalizes_quoted_date_outputs(self, tmp_path):
@@ -15586,7 +15249,9 @@ rules:
         }
         assert "end" not in cases[0]
 
-    def test_normalize_test_periods_rewrites_iso_week_shorthand(self):
+    def test_normalize_test_periods_keeps_iso_week_shorthand(self):
+        # Staging no longer rewrites test periods: the model's ISO week stays,
+        # and the validator refuses it (a benefit week needs an explicit mapping).
         rulespec_text = """format: rulespec/v1
 module:
   summary: Weekly child benefit rate.
@@ -15612,11 +15277,11 @@ rules:
 
         cases = yaml.safe_load(test_text)
 
-        assert cases[0]["period"] == {
-            "period_kind": "benefit_week",
-            "start": "2024-12-30",
-            "end": "2025-01-05",
-        }
+        assert cases[0]["period"] == "2025-W01"
+        with pytest.raises(ValueError, match="unsupported period shorthand"):
+            object.__new__(ValidatorPipeline)._coerce_rulespec_period(
+                cases[0]["period"]
+            )
 
     def test_materialize_eval_artifact_normalizes_mapping_style_tests_to_list(
         self, tmp_path
@@ -15652,7 +15317,7 @@ case_branch_ii_applies:
         assert "name: case_branch_ii_applies" in test_text
         assert "case_branch_ii_applies:" not in test_text
 
-    def test_normalize_test_periods_drops_speculative_pre_effective_zero_case_for_monthly_update(
+    def test_normalize_test_periods_keeps_pre_effective_zero_case_for_monthly_update(
         self,
     ):
         rulespec_text = """format: rulespec/v1
@@ -15688,7 +15353,7 @@ rules:
             source_text=source_text,
         )
 
-        assert "pre_effective_month_zero" not in test_text
+        assert "pre_effective_month_zero" in test_text
         assert "period: 2026-01" in test_text
 
     def test_normalize_test_case_value_preserves_invalid_numeric_expression(self):
@@ -16320,7 +15985,7 @@ class TestEvalPrompt:
     ):
         from axiom_encode.prompts.encoder import _FORMULA_PROTOCOL
 
-        start = "- A single source-stated amount or a bare input that a rule returns"
+        start = "- A `max(0, ...)` floor, any other `min`/`max` bound, and a"
         begin = _FORMULA_PROTOCOL.index(start)
         end = _FORMULA_PROTOCOL.index("\n- ", begin)
         rule = " ".join(_FORMULA_PROTOCOL[begin:end].split())
@@ -16346,19 +16011,21 @@ class TestEvalPrompt:
             ).split()
         )
 
-        # The eval prompt carries the same rule as the encoder prompt, after
-        # the floors that the validators require.
-        assert "unless the source states a floor for it" in rule
-        assert "If the rule returns that amount, return it without a floor" in rule
-        assert rule.endswith(
-            "an excess, or a cap: those keep the forms required above and below."
-        )
-        assert "`if amount_qualifies: stated_amount else: 0`" in rule
+        # The eval prompt carries the same single floor rule as the encoder
+        # prompt, and no bullet asks for a floor from a rule's name.
+        assert "write one only when a sentence of the source states it" in rule
+        assert "A rule's name never calls for a floor" in rule
+        assert "an income base inside `min(...)`" in rule
         assert rule in prompt
-        assert prompt.index("Wrap the final selected branch at zero") < prompt.index(
-            rule
-        )
-        assert "must never emit negative money" in prompt
+        assert prompt.count("A rule's name never calls for a floor") == 1
+        for removed in (
+            "must never emit negative money",
+            "Wrap the final selected branch at zero",
+            "every branch must be floored",
+            "This takes precedence over the floor bullets",
+            "min(max(0, amount), cap)",
+        ):
+            assert removed not in prompt, removed
 
     def test_build_eval_prompt_carries_block_scalar_and_below_zero_clamp_rules(
         self, tmp_path
@@ -17607,9 +17274,10 @@ rules:
         assert "round the" in prompt
         assert "increase before adding it to the base amount" in prompt
         assert "17300, not 17325" in prompt
-        assert "Outputs named `taxable_income`" in prompt
-        assert "if condition: max(0, branch_a) else: max(0, branch_b)" in prompt
-        assert "rate * min(max(0, earned_income), cap)" in prompt
+        assert "Outputs named `taxable_income`" not in prompt
+        assert "if condition: max(0, branch_a) else: max(0, branch_b)" not in prompt
+        assert "rate * min(max(0, earned_income), cap)" not in prompt
+        assert "A rule's name never calls for a floor" in prompt
         assert "says a value is determined `in accordance with section X`" in prompt
         assert "do not invent `import` statements or `imports:` blocks" in prompt
         assert "Importing a child rate or threshold is not enough" in prompt
@@ -18141,7 +17809,7 @@ rules:
 
         assert "Target-specific schema limit" not in prompt
         assert "Taxpayer elections such as electing to itemize deductions" in prompt
-        assert "Outputs named `taxable_income`" in prompt
+        assert "Outputs named `taxable_income`" not in prompt
 
     def test_build_eval_prompt_scopes_partial_extent_to_target_paragraph(
         self, tmp_path
@@ -18687,6 +18355,7 @@ class TestOpenAIEvalRequest:
         monkeypatch.setattr(evals_module.time, "monotonic", lambda: clock[0])
         ok_response = Mock(status_code=200)
 
+        @hides_environment
         def return_after_deadline(*_args, **kwargs):
             assert kwargs["timeout"] == (5.0, 5.0)
             clock[0] = 106.0
@@ -18961,8 +18630,9 @@ class TestEvalSuiteManifest:
         metrics = _fake_eval_result("runner", "citation").metrics
 
         def evaluate_without_private_key(**_kwargs):
-            assert EVAL_EVIDENCE_PRIVATE_KEY_ENV not in os.environ
-            assert APPLY_MANIFEST_SIGNING_PRIVATE_KEY_ENV not in os.environ
+            names = set(os.environ)
+            assert EVAL_EVIDENCE_PRIVATE_KEY_ENV not in names
+            assert APPLY_MANIFEST_SIGNING_PRIVATE_KEY_ENV not in names
             return metrics
 
         with patch(
@@ -25060,6 +24730,7 @@ class TestCodexPromptEvalPolicyEngineSkillIsolation:
         observed_skills_dirs: list[bool] = []
 
         class FakePopen:
+            @hides_environment
             def __init__(self, cmd, stdout, stderr, text, cwd, stdin=None, env=None):
                 self.args = cmd
                 self.returncode = 0
@@ -25138,6 +24809,7 @@ class TestCodexPromptEvalPolicyEngineSkillIsolation:
         )
 
         class FakePopen:
+            @hides_environment
             def __init__(self, cmd, stdout, stderr, text, cwd, stdin=None, env=None):
                 self.args = cmd
                 self.returncode = 0
@@ -25190,6 +24862,7 @@ class TestCodexPromptEvalPolicyEngineSkillIsolation:
         event_line = json.dumps({"type": "error", "message": rejection})
 
         class FakePopen:
+            @hides_environment
             def __init__(self, cmd, stdout, stderr, text, cwd, stdin=None, env=None):
                 self.args = cmd
                 self.returncode = 1
@@ -26114,66 +25787,6 @@ rules: []
                 "£20 is disregarded if the claimant is in receipt of Scottish adult disability living allowance."
             )
             is False
-        )
-
-    def test_normalize_nonannual_test_period_value_converts_iso_week_to_effective_date(
-        self,
-    ):
-        assert (
-            _normalize_nonannual_test_period_value("2025-W13", date(2025, 3, 21))
-            == "2025-03-21"
-        )
-
-    def test_normalize_nonannual_test_period_value_bumps_explicit_day_before_effective_date(
-        self,
-    ):
-        assert (
-            _normalize_nonannual_test_period_value("2026-04-01", date(2026, 4, 2))
-            == "2026-04-02"
-        )
-
-    def test_normalize_nonannual_test_period_value_bumps_yaml_date_before_effective_date(
-        self,
-    ):
-        assert (
-            _normalize_nonannual_test_period_value(date(2026, 4, 1), date(2026, 4, 2))
-            == "2026-04-02"
-        )
-
-    def test_normalize_nonannual_test_period_value_uses_month_period_for_monthly_rules(
-        self,
-    ):
-        assert (
-            _normalize_nonannual_test_period_value(
-                "2025-10-01",
-                date(2025, 10, 1),
-                granularity="Month",
-            )
-            == "2025-10"
-        )
-
-    def test_normalize_nonannual_test_period_value_preserves_prior_month_for_monthly_rules(
-        self,
-    ):
-        assert (
-            _normalize_nonannual_test_period_value(
-                "2025-09",
-                date(2025, 10, 1),
-                granularity="Month",
-            )
-            == "2025-09"
-        )
-
-    def test_normalize_nonannual_test_period_value_preserves_prior_day_month_for_monthly_rules(
-        self,
-    ):
-        assert (
-            _normalize_nonannual_test_period_value(
-                "2025-09-30",
-                date(2025, 10, 1),
-                granularity="Month",
-            )
-            == "2025-09"
         )
 
     def test_allows_relative_workspace_reads(self, tmp_path):

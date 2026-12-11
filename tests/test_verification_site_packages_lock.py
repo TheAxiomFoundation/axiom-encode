@@ -84,6 +84,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from tests import workflow_shell
+from tests.environment_assertions import Names, environment_variable
 from tests.test_workflow_toolchain_pins import _script_commands, _strings
 from tests.workflow_shell import Command
 
@@ -233,7 +234,7 @@ def _steps(workflows: dict[str, dict]):
 
 PROGRAM_ENGINE_ARGS_DEFINITION = (
     "program_engine_args=()",
-    'if [ "$AXIOM_PROGRAM_ENGINE_PROVISIONING" = "on" ]; then',
+    'if [ "$PROGRAM_ENGINE_ENABLED" = "true" ]; then',
     "program_engine_args+=(--program-rules-engine-binary "
     '"$GITHUB_WORKSPACE/axiom-program-rules-engine/target/release/axiom-rules-engine" '
     '--program-rules-engine-commit "$PROGRAM_ENGINE_REF")',
@@ -2013,7 +2014,7 @@ def _run_staging_step(
     build_log = tmp_path / "uv-build-constraints.jsonl"
     env = {
         **os.environ,
-        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "PATH": f"{bin_dir}{os.pathsep}{environment_variable('PATH')}",
         "RUNNER_TEMP": str(runner_temp),
         "FAKE_UV_LOG": str(log),
         "FAKE_UV_BUILD_LOG": str(build_log),
@@ -2034,7 +2035,7 @@ def _run_staging_step(
     result = subprocess.run(
         ["/bin/bash", "-e", "-c", _staging_step(workflow)["run"]],
         cwd=tmp_path,
-        env=env,
+        env=Names(env),
         capture_output=True,
         text=True,
         check=False,
@@ -2196,7 +2197,7 @@ def test_staging_step_fails_when_the_build_backends_cannot_be_exported(
             '--program-rules-engine-commit "$PROGRAM_ENGINE_REF" --unknown value)',
         ),
         (
-            'if [ "$AXIOM_PROGRAM_ENGINE_PROVISIONING" = "on" ]; then',
+            'if [ "$PROGRAM_ENGINE_ENABLED" = "true" ]; then',
             "if true; then",
         ),
     ],

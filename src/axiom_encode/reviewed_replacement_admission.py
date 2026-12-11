@@ -59,6 +59,10 @@ SWITCHED_OFF: Final = "reviewed replacement admission is switched off"
 # v2 (owner decision of 2026-12-01): the base bytes are the authority; the
 # record carries the full owner census as evidence instead of one owner class.
 RECORD_SCHEMA: Final = "axiom-encode/reviewed-rulespec-replacement-admission/v2"
+# v3 = v2 plus the derived ``pin_cascade``, only for a replacement whose
+# primary other modules pin, and only while the pin cascade switch
+# (``reviewed_replacement_pin_cascade``) is on. Without a cascade a record is v2.
+RECORD_SCHEMA_V3: Final = "axiom-encode/reviewed-rulespec-replacement-admission/v3"
 
 # The manifest layouts that ``cli._legacy_replacement_base_manifest_path``
 # knows. Mirrored here (that function lives in cli.py, which this module must
@@ -117,6 +121,13 @@ _PATH = re.compile(r"[A-Za-z0-9._/-]+")
 def _require_enabled() -> None:
     if REVIEWED_REPLACEMENT_ENABLED is not True:
         raise AdmissionError(SWITCHED_OFF)
+
+
+def _cascade_enabled() -> bool:
+    """The pin cascade switch and the three lane switches, read at call time."""
+    from . import reviewed_replacement_pin_cascade as pin_cascade
+
+    return pin_cascade.enabled()
 
 
 def _fold_segment(segment: str) -> str:
@@ -333,19 +344,44 @@ def replacement_scope_issue(
                 ".axiom paths are written by the signing run, not the candidate"
             )
     primary, companion = selector.rulespec_path, selector.companion
+    # With the pin cascade switch on, other changed modules may be pin
+    # refreshes; whether each is exactly the derived refresh is decided by
+    # ``verify_replacement_candidate``. Switched off, nothing changes here.
+    extra = tuple(
+        path for path in sorted(status) if path not in {primary, companion, INDEX_PATH}
+    )
+    cascade = bool(extra) and _cascade_enabled()
     # The index, when it changes, is admitted too: no tree path may fold to it
     # or to one of its directories.
-    admitted = (primary, companion) + ((INDEX_PATH,) if INDEX_PATH in status else ())
+    admitted = (
+        (primary, companion)
+        + ((INDEX_PATH,) if INDEX_PATH in status else ())
+        + (extra if cascade else ())
+    )
     collision = _case_collision_issue(admitted, base_tree, head_tree)
     if collision is not None:
         return collision
     for path in sorted(status):
         if path not in {primary, companion, INDEX_PATH}:
-            return (
-                f"candidate PR changes {path}, which is outside the replacement "
-                f"of {primary}"
-            )
+            if not cascade:
+                return (
+                    f"candidate PR changes {path}, which is outside the replacement "
+                    f"of {primary}"
+                )
+            if not _is_refreshable_module(path) or status[path] != "modified":
+                return (
+                    f"candidate PR changes {path}, which is neither the replacement "
+                    f"of {primary} nor a modified module its pin cascade may refresh"
+                )
     base_all = {entry["path"]: entry for entry in base_tree["tree"]}
+    for path in extra if cascade else ():
+        entry = base_all.get(path)
+        if (
+            entry is None
+            or entry.get("type") != "blob"
+            or entry.get("mode") != "100644"
+        ):
+            return f"pin cascade path {path} on main is not a regular 100644 blob"
     base_primary = base_all.get(primary)
     if base_primary is None:
         return (
@@ -371,11 +407,26 @@ def replacement_scope_issue(
         return str(exc)
     if companion not in head_entries:
         return f"candidate has no companion {companion}"
-    for path in (primary, companion):
-        entry = head_entries[path]
-        if entry.get("type") != "blob" or entry.get("mode") != "100644":
+    for path in (primary, companion) + (extra if cascade else ()):
+        entry = head_entries.get(path)
+        if (
+            entry is None
+            or entry.get("type") != "blob"
+            or entry.get("mode") != "100644"
+        ):
             return f"candidate {path} is not a regular 100644 blob"
     return None
+
+
+def _is_refreshable_module(path: str) -> bool:
+    """A module unit (not a companion, not a ``.axiom`` path) with a plain path."""
+    from . import reviewed_replacement_pin_cascade as pin_cascade
+
+    return (
+        _plain_path(path)
+        and pin_cascade.is_module_path(path)
+        and not any(_fold_segment(part) == ".axiom" for part in path.split("/"))
+    )
 
 
 # --- Content -----------------------------------------------------------------
@@ -808,8 +859,13 @@ def replacement_admission_record(
     new_companion_sha256: str,
     owners: Sequence[Mapping[str, object]],
     ignored_at_position: Sequence[Mapping[str, object]] = (),
+    pin_cascade: Mapping[str, object] | None = None,
 ) -> dict:
     """The record of one admitted replacement. Authorizes no signing.
+
+    With ``pin_cascade`` (only while the pin cascade switch is on) the record
+    is v3: v2 plus the derived pinners and each pinner's owner census
+    (``pin_cascade_record``).
 
     ``predecessor`` is the authority the receipt binds: the base commit and
     the old primary and companion digests read from it, plus the owners to
@@ -870,7 +926,13 @@ def replacement_admission_record(
     paths = [item["path"] for item in census + ignored]
     if len(set(paths)) != len(paths):
         raise AdmissionError("record owner census names a path twice")
-    return {
+    if pin_cascade is not None:
+        if not _cascade_enabled():
+            raise AdmissionError("reviewed replacement pin cascade is switched off")
+        problems = pin_cascade_record_problems(pin_cascade, rulespec_path)
+        if problems:
+            raise AdmissionError("; ".join(problems))
+    record = {
         "authorizes_signing": False,
         "base_commit": base_commit,
         "candidate_commit": candidate_commit,
@@ -895,6 +957,117 @@ def replacement_admission_record(
         "rulespec_path": rulespec_path,
         "schema": RECORD_SCHEMA,
     }
+    if pin_cascade is not None:
+        record["pin_cascade"] = json.loads(json.dumps(pin_cascade))
+        record["schema"] = RECORD_SCHEMA_V3
+    return record
+
+
+_CASCADE_OWNER_KEYS: Final = frozenset(
+    {"path", "layout", "blob_sha", "sha256", "size", "evidence", "owner_class"}
+)
+_CASCADE_IGNORED_KEYS: Final = frozenset(
+    {"path", "layout", "blob_sha", "sha256", "size"}
+)
+_EVIDENCE_TEXT = re.compile(r"[A-Za-z0-9._:/@+=; -]{1,1000}")
+
+
+def pin_cascade_record_problems(record: object, primary: str) -> list[str]:
+    """The exact shape of a v3 record's ``pin_cascade``."""
+    from . import reviewed_replacement_pin_cascade as pin_cascade
+
+    if not isinstance(record, dict) or set(record) != {"schema", "pinners", "owners"}:
+        return ["record pin_cascade does not have the exact fields"]
+    if record["schema"] != pin_cascade.CASCADE_SCHEMA:
+        return ["record pin_cascade schema is unknown"]
+    pinners = record["pinners"]
+    shaped = {
+        "schema": pin_cascade.CASCADE_SCHEMA,
+        "pinners": pinners,
+        "preexisting_stale": [],
+        "guarded": [],
+        "owners": [
+            {
+                "pinner_path": item.get("pinner_path"),
+                "companion_sha256": item.get("companion_sha256"),
+                "prior_owner_class": item.get("prior_owner_class"),
+                "superseded_manifests": [
+                    {
+                        "path": owner.get("path"),
+                        "sha256": owner.get("sha256"),
+                        "layout": owner.get("layout"),
+                        "evidence": owner.get("evidence"),
+                        "owner_class": owner.get("owner_class"),
+                    }
+                    for owner in item.get("superseded_manifests") or []
+                    if isinstance(owner, dict)
+                ],
+                "ignored_at_position": [
+                    {"path": entry.get("path"), "sha256": entry.get("sha256")}
+                    for entry in item.get("ignored_at_position") or []
+                    if isinstance(entry, dict)
+                ],
+            }
+            for item in record["owners"]
+            if isinstance(item, dict)
+        ]
+        if isinstance(record["owners"], list)
+        else None,
+        "neutral": [
+            {
+                "path": item.get("path"),
+                "outcome": "artifact:" + "0" * 64,
+                "unrelated_stale_pins": 0,
+            }
+            for item in pinners
+            if isinstance(item, dict)
+        ]
+        if isinstance(pinners, list)
+        else None,
+        # Admission runs no engine: the gate's record exists only in the receipt.
+        "engine_gate": {
+            "validation_engine_commit": "0" * 40,
+            "stub_steps": [],
+            "environment": [],
+            "importers": [],
+        },
+    }
+    problems = [
+        str(item) for item in pin_cascade.cascade_record_issues(shaped, "record")
+    ]
+    for item in record["owners"] if isinstance(record["owners"], list) else []:
+        if not isinstance(item, dict) or set(item) != {
+            "pinner_path",
+            "companion_sha256",
+            "superseded_manifests",
+            "ignored_at_position",
+            "prior_owner_class",
+        }:
+            problems.append("record pin_cascade owner entry is malformed")
+            continue
+        if item["pinner_path"] in {
+            primary,
+            primary.removesuffix(".yaml") + ".test.yaml",
+        }:
+            problems.append("record pin_cascade names the primary as a pinner")
+        for owner in item["superseded_manifests"] or []:
+            if (
+                not isinstance(owner, dict)
+                or set(owner) != _CASCADE_OWNER_KEYS
+                or not _SHA1.fullmatch(str(owner["blob_sha"]))
+                or type(owner["size"]) is not int
+                or not _EVIDENCE_TEXT.fullmatch(str(owner["evidence"]))
+            ):
+                problems.append("record pin_cascade superseded owner is malformed")
+        for entry in item["ignored_at_position"] or []:
+            if (
+                not isinstance(entry, dict)
+                or set(entry) != _CASCADE_IGNORED_KEYS
+                or not _SHA1.fullmatch(str(entry["blob_sha"]))
+                or type(entry["size"]) is not int
+            ):
+                problems.append("record pin_cascade ignored owner is malformed")
+    return problems
 
 
 # --- The verifier ------------------------------------------------------------
@@ -1047,6 +1220,29 @@ def verify_replacement_candidate(
             }
         )
 
+    extra = sorted(
+        item["filename"]
+        for item in files
+        if item["filename"] not in {primary, companion, INDEX_PATH}
+    )
+    pin_cascade = (
+        _admit_pin_cascade(
+            fetch,
+            selector,
+            root=root,
+            base=base,
+            base_tree=base_tree,
+            head_tree=head_tree,
+            base_entries=base_entries,
+            head_entries=head_entries,
+            old_primary=old_primary,
+            new_primary=new_primary,
+            extra=extra,
+        )
+        if extra
+        else None
+    )
+
     after = _object(fetch(pr_path), "PR recheck")
     if _pr_identity(after, selector) != (base, author_id):
         raise AdmissionError("candidate PR moved during admission")
@@ -1064,4 +1260,154 @@ def verify_replacement_candidate(
         new_companion_sha256=digest(new_companion),
         owners=owners,
         ignored_at_position=ignored,
+        pin_cascade=pin_cascade,
     )
+
+
+def _admit_pin_cascade(
+    fetch: Callable[[str], object],
+    selector: ReplacementSelector,
+    *,
+    root: str,
+    base: str,
+    base_tree: dict,
+    head_tree: dict,
+    base_entries: Mapping[str, Mapping],
+    head_entries: Mapping[str, Mapping],
+    old_primary: bytes,
+    new_primary: bytes,
+    extra: Sequence[str],
+) -> dict:
+    """The derived pin cascade of the PR's other changed modules, or refuse.
+
+    Only reached with the pin cascade switch on (the scope check refuses any
+    other changed path otherwise). From the base and head bytes of the
+    primary and of each other changed module, the cascade is derived by
+    code (``reviewed_replacement_pin_cascade.derive_cascade``): each other
+    module must be a pinner whose head bytes are exactly its derived pin
+    refresh, and every name it imports must keep its meaning. Whether the
+    PR holds every pinner of the whole tree is checked by the signing run,
+    which derives the cascade from the complete base tree and refuses unless
+    it equals this record. Each pinner's owner census is read like the
+    primary's.
+    """
+    from . import reviewed_replacement_pin_cascade as pin_cascade
+    from .reviewed_replacement_receipt import evidence_label
+
+    if not _cascade_enabled():
+        raise AdmissionError(pin_cascade.SWITCHED_OFF)
+    primary = selector.rulespec_path
+    base_files = {primary: old_primary}
+    head_files = {}
+    for path in extra:
+        base_files[path] = _read_blob(
+            fetch, root, path, base, base_entries[path], max_bytes=MAX_MODULE_BYTES
+        )
+        head_files[path] = _read_blob(
+            fetch,
+            root,
+            path,
+            selector.head,
+            head_entries[path],
+            max_bytes=MAX_MODULE_BYTES,
+        )
+    try:
+        cascade = pin_cascade.derive_cascade(base_files, primary, new_primary)
+        problems = pin_cascade.candidate_issues(
+            cascade,
+            changed_paths=extra,
+            candidate_bytes=head_files.get,
+            admitted_paths=(),
+        )
+        semantic, _guarded = pin_cascade.semantic_issues(
+            base_files, cascade, new_primary=new_primary
+        )
+    except pin_cascade.PinCascadeError as exc:
+        raise AdmissionError(str(exc)) from exc
+    if problems or semantic:
+        raise AdmissionError("; ".join(str(item) for item in [*problems, *semantic]))
+    owners = []
+    for pinner in cascade.pinners:
+        companion = pinner.path.removesuffix(".yaml") + ".test.yaml"
+        companion_sha256 = None
+        if companion in base_entries:
+            if (
+                head_entries.get(companion, {}).get("sha")
+                != base_entries[companion]["sha"]
+            ):
+                raise AdmissionError(f"pin cascade changes the companion {companion}")
+            companion_sha256 = hashlib.sha256(
+                _read_blob(
+                    fetch,
+                    root,
+                    companion,
+                    base,
+                    base_entries[companion],
+                    max_bytes=MAX_MODULE_BYTES,
+                )
+            ).hexdigest()
+        elif companion in head_entries:
+            raise AdmissionError(f"pin cascade adds the companion {companion}")
+        superseded = []
+        ignored = []
+        for owner in predecessor_census(
+            fetch, selector.repository, base, pinner.path, base_tree=base_tree
+        ):
+            collision = _case_collision_issue((owner["path"],), head_tree)
+            if collision is not None:
+                raise AdmissionError(collision)
+            coverage, others = owner_coverage(
+                owner["raw"], layout=owner["layout"], primary=pinner.path
+            )
+            entry = {
+                "path": owner["path"],
+                "layout": owner["layout"],
+                "blob_sha": owner["blob_sha"],
+                "sha256": owner["sha256"],
+                "size": owner["size"],
+            }
+            if coverage == COVERAGE_UNRELATED:
+                ignored.append(entry)
+            elif coverage == COVERAGE_EXACT:
+                superseded.append(
+                    entry
+                    | {
+                        "evidence": evidence_label(owner["raw"]),
+                        "owner_class": pin_cascade.owner_class(owner["raw"]),
+                    }
+                )
+            elif coverage == COVERAGE_PARTIAL:
+                raise AdmissionError(
+                    f"owner manifest {owner['path']} of pinner {pinner.path} also "
+                    f"covers {', '.join(others)}; a pin refresh cannot retire it whole"
+                )
+            else:
+                raise AdmissionError(
+                    f"owner manifest {owner['path']} of pinner {pinner.path} cannot "
+                    f"be read for coverage ({coverage})"
+                )
+        canonical = _owner_manifest_candidates(pinner.path)[0]
+        if any(item["path"] == canonical for item in ignored):
+            raise AdmissionError(
+                f"the canonical owner position of pinner {pinner.path} holds a "
+                "manifest of another module"
+            )
+        refused = pin_cascade.owner_class_issues(pinner.path, superseded)
+        if refused:
+            raise AdmissionError("; ".join(str(item) for item in refused))
+        owners.append(
+            {
+                "companion_sha256": companion_sha256,
+                "prior_owner_class": pin_cascade.prior_owner_class(superseded),
+                "ignored_at_position": sorted(ignored, key=lambda item: item["path"]),
+                "pinner_path": pinner.path,
+                "superseded_manifests": sorted(
+                    superseded, key=lambda item: item["path"]
+                ),
+            }
+        )
+    return {
+        "owners": owners,
+        "pinners": cascade.pinner_records(),
+        "schema": pin_cascade.CASCADE_SCHEMA,
+    }

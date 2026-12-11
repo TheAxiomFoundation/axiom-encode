@@ -1,0 +1,1 @@
+Keep relation and table member records (`- '#input.amount': 80`) and the scalars of local `dtype: String` outputs (also `"1,000"`) as the model wrote them when staging companion tests. A member-record field that names no input is refused by the typed check `tests:relation-record/field-not-input` instead of being collapsed to its value.

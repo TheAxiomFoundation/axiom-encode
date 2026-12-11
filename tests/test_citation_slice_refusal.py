@@ -41,11 +41,12 @@ INTERPRETATION_FIELD = "module.interpretations[].texts[].corpus_citation_path"
 SOURCE_VERIFICATION_FIELD = "module.source_verification.corpus_citation_path"
 
 # Synthetic section bodies. The first holds a child marker inline after a
-# heading; the resolver cannot isolate `b/1` from it. The second repeats a
-# marker; the resolver refuses `b/2` as a malformed sequence.
+# heading with no heading punctuation; the resolver cannot isolate `b/1` from
+# it. The second repeats a marker; the resolver refuses `b/2` because the
+# path occurs twice.
 INLINE_HEADING_BODY = (
     "(a) Scope. The agency must act.\n\n"
-    "(b) Eligibility. (1) Criteria. The agency must decide within 45 days.\n\n"
+    "(b) Eligibility (1) Criteria. The agency must decide within 45 days.\n\n"
     "(2) Second item.\n\n"
     "(c) Next paragraph."
 )
@@ -61,13 +62,13 @@ SLICE_CASES = [
     pytest.param(
         INLINE_HEADING_BODY,
         f"{SECTION}/b/1",
-        "missing structural marker path",
+        "ambiguous structural target",
         id="missing-structural-marker",
     ),
     pytest.param(
         DUPLICATE_MARKER_BODY,
         f"{SECTION}/b/2",
-        "Malformed duplicate or backward legal marker sequence",
+        "occurs 2 times in one block reading",
         id="malformed-marker-sequence",
     ),
 ]

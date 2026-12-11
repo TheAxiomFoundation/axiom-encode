@@ -94,23 +94,20 @@ def _tree(tmp_path: Path) -> Path:
     return root
 
 
-def _env(**extra: str) -> dict[str, str]:
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if not key.startswith("AXIOM_RULESPEC_REPO_ROOTS")
-    }
-    env.update(extra)
-    return env
-
-
 def _run(
-    command: list[str], *, cwd: Path, env: dict[str, str], stdin: str | None = None
+    command: list[str],
+    *,
+    cwd: Path,
+    rulespec_root: Path | None = None,
+    stdin: str | None = None,
 ):
+    environment = {"PATH": os.environ.get("PATH", "")}
+    if rulespec_root is not None:
+        environment["AXIOM_RULESPEC_REPO_ROOTS"] = str(rulespec_root)
     return subprocess.run(
         command,
         cwd=cwd,
-        env=env,
+        env=environment,
         input=stdin,
         capture_output=True,
         text=True,
@@ -123,7 +120,6 @@ def _amount(engine: Path, artifact: Path, cwd: Path) -> str:
     result = _run(
         [str(engine), "run-compiled", "--artifact", str(artifact)],
         cwd=cwd,
-        env=_env(),
         stdin=json.dumps(REQUEST),
     )
     assert result.returncode == 0, result.stderr
@@ -148,7 +144,6 @@ def test_program_engine_compiles_what_the_validation_engine_executes(
             str(root),
         ],
         cwd=work,
-        env=_env(),
     )
     assert compose.returncode == 0, compose.stderr
 
@@ -164,7 +159,7 @@ def test_program_engine_compiles_what_the_validation_engine_executes(
             str(published),
         ],
         cwd=work,
-        env=_env(AXIOM_RULESPEC_REPO_ROOTS=str(root)),
+        rulespec_root=root,
     )
     assert compiled.returncode == 0, compiled.stderr
     artifact = json.loads(published.read_text())
@@ -191,7 +186,6 @@ def test_program_engine_compiles_what_the_validation_engine_executes(
             str(validated),
         ],
         cwd=work,
-        env=_env(),
     )
     assert own.returncode == 0, own.stderr
 
