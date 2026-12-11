@@ -1095,6 +1095,11 @@ class EvalArtifactMetrics:
     deferred_only: bool = False
     # Findings left out of ``source_statement_report`` by its bounds, per check.
     source_statement_report_truncated: dict[str, int] = field(default_factory=dict)
+    # Inputs that stand for a rule whose import was refused
+    # (`import_load_guard.name_fill_issues`): `{"name", "fills", "entity",
+    # "dtype", "period"}`. Composition binds and verifies them by name; the
+    # unit's own tests run against them as free inputs.
+    name_fill_inputs: list[dict[str, Any]] = field(default_factory=list)
 
 
 _VALIDATION_ISSUE_CLASSIFIERS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -6634,6 +6639,7 @@ def _eval_result_from_payload(
         metrics = EvalArtifactMetrics(
             compile_pass=bool(metrics_payload.get("compile_pass", False)),
             compile_issues=list(metrics_payload.get("compile_issues") or []),
+            name_fill_inputs=list(metrics_payload.get("name_fill_inputs") or []),
             ci_pass=bool(metrics_payload.get("ci_pass", False)),
             ci_issues=list(metrics_payload.get("ci_issues") or []),
             manual_outcome_exception_advice=list(
@@ -7605,6 +7611,9 @@ def prepare_eval_workspace(
                 context_corpus_root,
                 target_rel,
                 probe=context_import_probe,
+                source_citation_path=(
+                    citation if _looks_like_corpus_citation_path(citation) else None
+                ),
             )
 
         for source_path, kind in expanded_context:
@@ -10702,27 +10711,71 @@ def _context_import_probe(
     return _pipeline_module_load_probe(pipeline)
 
 
+#: Engine binary sha256 by (path, stat signature): hashed once per binary.
+_ENGINE_BINARY_DIGESTS: dict[tuple[str, object], str] = {}
+
+
+def _engine_binary_digest(pipeline: ValidatorPipeline) -> str:
+    binary = pipeline._axiom_rules_binary()
+    key = (str(binary), pipeline._binary_stat_signature(binary))
+    digest = _ENGINE_BINARY_DIGESTS.get(key)
+    if digest is None:
+        digest = hashlib.sha256(Path(binary).read_bytes()).hexdigest()
+        _ENGINE_BINARY_DIGESTS[key] = digest
+    return digest
+
+
 def _pipeline_module_load_probe(
     pipeline: ValidatorPipeline,
+    *,
+    max_probes: int = _import_load_guard.MAX_PROBES,
 ) -> Callable[[Path], _import_load_guard.LoadProbe]:
-    """Probe with the pipeline's own engine binding and compile roots."""
+    """Probe with the pipeline's own engine binding and compile roots.
+
+    A composition module needs the composer: without one the probe has no
+    verdict (it raises ``ProbeUnavailable``), so a missing composer never
+    caches a false "does not load". At most ``max_probes`` engine runs.
+    """
 
     roots = tuple(pipeline._rulespec_compile_roots())
+    runs = 0
 
     def compile_module(module_file: Path) -> tuple[int, str]:
+        nonlocal runs
+        if runs >= max_probes:
+            raise _import_load_guard.ProbeUnavailable("probe bound reached")
+        runs += 1
         with tempfile.TemporaryDirectory() as tmpdir:
             result, _payload = pipeline._compile_rulespec_to_artifact(
                 module_file, Path(tmpdir) / "probe.json"
             )
         return result.returncode, (result.stderr or "") + (result.stdout or "")
 
+    def resolve_imports(module_file: Path) -> list[Path]:
+        try:
+            return pipeline._resolve_import_dependencies(
+                module_file, pipeline.policy_repo_path
+            )
+        except Exception:
+            return []
+
     def probe(module_file: Path) -> _import_load_guard.LoadProbe:
-        binary = pipeline._axiom_rules_binary()
+        payload = _import_load_guard.parse_module(Path(module_file).read_text())
+        module = payload.get("module") if isinstance(payload, dict) else None
+        if (
+            isinstance(module, dict)
+            and module.get("kind") == "composition"
+            and pipeline.axiom_compose_path is None
+        ):
+            raise _import_load_guard.ProbeUnavailable("composition without composer")
         return _import_load_guard.probe_module_loads(
             module_file,
-            engine_identity=f"{binary}:{pipeline._binary_stat_signature(binary)}",
+            engine_identity=_engine_binary_digest(pipeline),
             roots=roots,
             compile_module=compile_module,
+            content_digest=_import_load_guard.closure_digest(
+                module_file, resolve_imports
+            ),
         )
 
     return probe
@@ -10744,18 +10797,32 @@ def _apply_import_guard_issues(
     compile_result.error = issues[0]
 
 
+#: The names a retry must declare after an import refusal (set by the eval
+#: loop from the typed retry feedback) and the fills-by-name record of the
+#: current evaluation.
+_REQUIRED_NAME_FILLS: ContextVar[Mapping[str, Mapping[str, Any]]] = ContextVar(
+    "axiom_encode_required_name_fills", default={}
+)
+_NAME_FILL_RECORDS: ContextVar[list[dict[str, Any]] | None] = ContextVar(
+    "axiom_encode_name_fill_records", default=None
+)
+
+
 def _eval_import_guard_issues(
     validation_file: Path,
     pipeline: ValidatorPipeline,
     *,
     compile_passed: bool,
+    source_citation_path: str | None = None,
 ) -> list[str]:
     """Typed refusals for imports that a generated module cannot use.
 
-    An import of the module of the candidate's own ancestor unit is refused
-    whether or not it compiles (static, no engine call). The imported modules
-    are probed on the engine only when the compile failed: a candidate that
-    compiles has imports that load, so its outcome never changes here.
+    An import of a module whose source contains this unit's source is refused
+    whether or not it compiles (no engine call). The imported modules are
+    probed on the engine only when the compile failed: a candidate that
+    compiles has imports that load, so its outcome never changes here. On a
+    retry after such a refusal, each refused name must be declared with the
+    refused rule's shape.
     """
 
     root = pipeline.policy_repo_path
@@ -10768,12 +10835,9 @@ def _eval_import_guard_issues(
         return []
     prefix = jurisdiction_prefix(root)
     module = f"{prefix}:{target_rel.with_suffix('').as_posix()}"
-    issues = _import_load_guard.ancestor_import_issues(
-        payload, target_rel=target_rel, prefix=prefix, module=module
-    )
-    if compile_passed:
-        return issues
-    refused = {issue.found for issue in issues if hasattr(issue, "found")}
+    if not source_citation_path:
+        own = _import_load_guard.module_corpus_citation_paths(payload)
+        source_citation_path = own[0] if len(own) == 1 else None
 
     def resolve(base: str) -> Path | None:
         try:
@@ -10785,6 +10849,32 @@ def _eval_import_guard_issues(
             )
         except Exception:
             return None
+
+    def imported(base: str) -> Any:
+        module_file = resolve(base)
+        if module_file is None:
+            return None
+        try:
+            return _import_load_guard.parse_module(module_file.read_text())
+        except OSError:
+            return None
+
+    issues = _import_load_guard.ancestor_import_issues(
+        payload,
+        source_citation_path=source_citation_path,
+        module=module,
+        imported=imported,
+    )
+    fill_issues, fill_records = _import_load_guard.name_fill_issues(
+        payload, _REQUIRED_NAME_FILLS.get(), module=module
+    )
+    issues.extend(fill_issues)
+    records = _NAME_FILL_RECORDS.get()
+    if records is not None:
+        records[:] = fill_records
+    if compile_passed:
+        return issues
+    refused = {issue.found for issue in issues if hasattr(issue, "found")}
 
     try:
         issues.extend(
@@ -10880,9 +10970,17 @@ def _evaluate_artifact_in_scope(
         )
         report_phase(PHASE_VALIDATE)
         compile_result = pipeline._run_compile_check(validation_file)
-        import_guard_issues = _eval_import_guard_issues(
-            validation_file, pipeline, compile_passed=compile_result.passed
-        )
+        name_fill_inputs: list[dict[str, Any]] = []
+        records_token = _NAME_FILL_RECORDS.set(name_fill_inputs)
+        try:
+            import_guard_issues = _eval_import_guard_issues(
+                validation_file,
+                pipeline,
+                compile_passed=compile_result.passed,
+                source_citation_path=source_citation_path,
+            )
+        finally:
+            _NAME_FILL_RECORDS.reset(records_token)
         _apply_import_guard_issues(compile_result, import_guard_issues)
         timing_issues = amendment_timing_issues(
             validation_file.read_text(), amendment_documents
@@ -11212,6 +11310,7 @@ def _evaluate_artifact_in_scope(
     metrics = EvalArtifactMetrics(
         compile_pass=compile_result.passed,
         compile_issues=compile_result.issues,
+        name_fill_inputs=name_fill_inputs,
         ci_pass=ci_pass,
         ci_issues=ci_issues,
         manual_outcome_exception_advice=list(
@@ -12477,7 +12576,25 @@ def _eval_review_contract_manifest_payload(
     return payload
 
 
-def _run_single_eval(
+def _run_single_eval(*args: Any, **kwargs: Any) -> EvalResult:
+    """Run one eval; a retry after an import refusal must declare the names.
+
+    The typed refusals in ``validation_retry_feedback`` name the refused rules
+    (`import_load_guard.required_name_fills`); every evaluation in this eval
+    checks that the candidate declares them with the refused rules' shapes.
+    """
+
+    required = _import_load_guard.required_name_fills(
+        kwargs.get("validation_retry_feedback") or ()
+    )
+    token = _REQUIRED_NAME_FILLS.set(required)
+    try:
+        return _run_single_eval_once(*args, **kwargs)
+    finally:
+        _REQUIRED_NAME_FILLS.reset(token)
+
+
+def _run_single_eval_once(
     citation: str,
     runner: EvalRunnerSpec,
     output_root: Path,
@@ -19213,22 +19330,18 @@ def _context_import_exclusions(
     target_rel: Path | None,
     *,
     probe: Callable[[Path], _import_load_guard.LoadProbe],
+    source_citation_path: str | None = None,
 ) -> tuple[list[tuple[Path, str]], dict[str, tuple[str, list[str]]]]:
     """Leave out context modules that the target must not import.
 
-    A module of a unit that contains the target, and a module that does not
-    load on the pinned engine, are left out with their companion tests. The
-    exclusions map each import base to the reason and the names it exports,
-    so the model can declare same-name inputs. A probe that cannot run keeps
-    the module.
+    A module whose source contains this unit's source (corpus containment,
+    as in the eval refusal) and a module that does not load on the pinned
+    engine are left out with their companion tests. The exclusions map each
+    import base to the reason and its rules with entity, dtype and period, so
+    the model can declare same-name inputs. A probe that cannot decide or
+    fails keeps the module.
     """
 
-    prefix = jurisdiction_prefix(policy_root)
-    ancestors = (
-        _import_load_guard.ancestor_module_bases(target_rel, prefix)
-        if target_rel is not None
-        else set()
-    )
     excluded: dict[str, tuple[str, list[str]]] = {}
     excluded_modules: set[Path] = set()
     for source_path, kind in expanded_context:
@@ -19240,8 +19353,34 @@ def _context_import_exclusions(
         base = _context_import_target(source_path, relative_target)
         if not base:
             continue
-        if base in ancestors:
-            reason = "the module of a unit that contains this unit"
+        try:
+            payload = _import_load_guard.parse_module(source_path.read_text())
+        except OSError:
+            continue
+        target_module = (
+            f"{jurisdiction_prefix(policy_root)}:{target_rel.with_suffix('').as_posix()}"
+            if target_rel is not None
+            else ""
+        )
+        container = next(
+            (
+                path
+                for path in _import_load_guard.module_corpus_citation_paths(payload)
+                if source_citation_path
+                and _import_load_guard.contains_unit_module(
+                    path,
+                    source_citation_path,
+                    container_module=base,
+                    unit_module=target_module,
+                )
+            ),
+            None,
+        )
+        if container is not None:
+            reason = (
+                f"its source `{container}` contains this unit's source; the "
+                "modules of its sub-units replace it"
+            )
         else:
             try:
                 verdict = probe(source_path)
@@ -19254,10 +19393,10 @@ def _context_import_exclusions(
                 + (verdict.detail or "load failed")
                 + ")"
             )
-        names = _import_load_guard.exported_rule_names(
-            _import_load_guard.parse_module(source_path.read_text())
+        excluded[base] = (
+            reason,
+            _import_load_guard.exported_rule_descriptions(payload),
         )
-        excluded[base] = (reason, names)
         excluded_modules.add(source_path.resolve())
     if not excluded_modules:
         return expanded_context, excluded

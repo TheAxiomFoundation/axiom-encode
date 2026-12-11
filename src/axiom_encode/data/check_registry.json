@@ -39,6 +39,18 @@
     {
       "category": "compile:import",
       "cause": "encoder_output",
+      "fix": "Declare the listed name exactly, with the listed entity, dtype and period.",
+      "gate": "compile",
+      "id": "compile:import/name-fill-mismatch",
+      "requires": "After an import refusal, each refused name is declared in the module (an input, or a rule the source states) with the entity, dtype and period of the refused rule.",
+      "severity": "important",
+      "site": "axiom_encode/harness/import_load_guard.py:name_fill_issues",
+      "title": "A refused import name is not declared with the refused rule's shape",
+      "why": "A misspelled or reshaped name becomes an input that nothing fills; the module then reads a free value instead of the rule it replaced."
+    },
+    {
+      "category": "compile:import",
+      "cause": "encoder_output",
       "fix": "Remove the import and its proof import atoms. Declare each needed quantity as an input whose name equals the imported name, so that a loadable module that states it fills it by name.",
       "gate": "compile",
       "id": "compile:import/target-does-not-load",
