@@ -36,3 +36,19 @@ def test_macrons_require_ascii_citation_evidence_and_complete_title(reference):
     source = f"The permit under {reference} applies."
     assert 6 in _missing(source, extractor=_digits)
     assert _positions(source, 6, extractor=_digits) == [source.index("6")]
+
+
+@pytest.mark.parametrize(
+    "numeric",
+    [
+        "\N{VULGAR FRACTION ONE HALF}",
+        "\N{SUPERSCRIPT TWO}",
+        "\N{ROMAN NUMERAL FOUR}",
+        "\N{TAMIL NUMBER TEN}",
+    ],
+    ids=["fraction", "superscript", "roman-numeral", "tamil-ten"],
+)
+def test_non_ascii_numerics_in_title_words_keep_the_demand(numeric):
+    source = f"The permit under section 5 or 6 of M{numeric} Act 1998 applies."
+    assert 6 in _missing(source, extractor=_digits)
+    assert _positions(source, 6, extractor=_digits) == [source.index("6")]

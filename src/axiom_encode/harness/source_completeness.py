@@ -21291,6 +21291,12 @@ def _nz_numeric_recall_discharge_spans(
             match.span("second")
             for match in _NZ_RECALL_SECTION_ALTERNATIVE.finditer(text)
             if match.start("second") not in heading_positions
+            # Unicode title words admit numerics such as fractions and Roman
+            # numerals; a citation's own numbers are ASCII digits.
+            and not any(
+                character.isnumeric() and not character.isascii()
+                for character in match.group(0)
+            )
         ),
     )
 
