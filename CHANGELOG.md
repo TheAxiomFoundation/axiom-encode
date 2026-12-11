@@ -1,3 +1,8 @@
+## 0.2.2436
+
+- Stop adding pipeline-written test cases in the eval repair phase (#2508)
+- Keep failing tests from printing whole environments (#2013)
+
 ## 0.2.2435
 
 - Drop the pair demand for a "subject to" inside an "other than" list (#2145)
