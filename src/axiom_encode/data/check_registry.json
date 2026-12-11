@@ -73,6 +73,42 @@
       "why": "A wrong-typed input replaced by a type default changes what the model's test asserts, and can make it vacuous."
     },
     {
+      "category": "compile:import",
+      "cause": "encoder_output",
+      "fix": "Remove the import and its proof import atoms. Declare each needed quantity as an input whose name equals the imported name, so that the module that states it fills it by name.",
+      "gate": "compile",
+      "id": "compile:import/ancestor-module",
+      "requires": "A module for a sub-unit (such as a paragraph) does not import the module of a unit that contains it.",
+      "severity": "important",
+      "site": "axiom_encode/harness/import_load_guard.py:ancestor_import_issues",
+      "title": "Generated module imports the module of its own ancestor unit",
+      "why": "The sub-unit modules replace the ancestor module; a sub-unit that reads from it keeps the module it replaces and makes a cycle when the ancestor becomes a composition of its sub-units."
+    },
+    {
+      "category": "compile:import",
+      "cause": "encoder_output",
+      "fix": "Declare the listed name exactly, with the listed entity, dtype and period.",
+      "gate": "compile",
+      "id": "compile:import/name-fill-mismatch",
+      "requires": "After an import refusal, each refused name is declared in the module as an input (never as a rule of the same name) with the entity, dtype and period of one same-name rule of the refused module, and a rule of the module reads it.",
+      "severity": "important",
+      "site": "axiom_encode/harness/import_load_guard.py:name_fill_issues",
+      "title": "A refused import name is not declared with the refused rule's shape",
+      "why": "A misspelled or reshaped name becomes an input that nothing fills; the module then reads a free value instead of the rule it replaced."
+    },
+    {
+      "category": "compile:import",
+      "cause": "encoder_output",
+      "fix": "Remove the import and its proof import atoms. Declare each needed quantity as an input whose name equals the imported name, so that a loadable module that states it fills it by name.",
+      "gate": "compile",
+      "id": "compile:import/target-does-not-load",
+      "requires": "Each module that a generated module imports loads on the pinned Axiom rules engine.",
+      "severity": "important",
+      "site": "axiom_encode/harness/import_load_guard.py:unloadable_import_issues",
+      "title": "Generated module imports a module that does not load",
+      "why": "The engine loads the imports of a module with the module, so no module that imports a module that does not load can compile."
+    },
+    {
       "category": "compile:rules-engine",
       "cause": "infra",
       "fix": "Check the engine binding (`axiom-encode engine-bind`), the `AXIOM_RULES_ENGINE_*` environment and the runner; retry the validation without changing the RuleSpec.",
