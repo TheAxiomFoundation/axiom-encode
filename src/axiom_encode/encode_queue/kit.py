@@ -516,9 +516,11 @@ def final_unit(
       with no record at all (the kit or the runner died) is ``unrecorded``.
     """
 
+    result = (unit or {}).get("result")
+    if result == CITED:
+        return unit  # skipped by the runner with no attempt folder; blocked
     if not started:
         return None
-    result = (unit or {}).get("result")
     if result not in (None, "pending", "rate_limited", "interrupted", "infra_error"):
         return unit
     rows = [row for row in attempts if row.get("attempt", 0) > 0]
@@ -704,8 +706,13 @@ def run_runner(call: RunnerCall, on_wait: Callable[[], None], every: float) -> i
                 try:
                     os.killpg(process.pid, signal.SIGTERM)
                     process.wait(timeout=60)
-                except (ProcessLookupError, subprocess.TimeoutExpired):
-                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
             for s, handler in previous.items():
                 signal.signal(s, handler)
 
@@ -909,6 +916,22 @@ class Kit:
             # start it. If the kit dies, the leases expire as attempts; the
             # units that never started are released below when it does not.
             lost.update(self.heartbeat(leases, set(citations), flipped))
+            if lost:
+                # A lease lost before the start: never give that unit to the runner.
+                keep = [x for x in leases if x["citation"] not in lost]
+                at = argv.index("--only") + 1
+                argv[at] = ",".join(x["citation"] for x in keep)
+                if not keep:
+                    return BatchResult(
+                        name,
+                        leases,
+                        [],
+                        [],
+                        Counter(lease_lost=len(lost)),
+                        [],
+                        False,
+                        None,
+                    )
         self.out(f"kit: {name}: {len(leases)} units claimed; runner starts")
         try:
             code: int | None = self.runner(call, on_wait, self.cfg.heartbeat_seconds)

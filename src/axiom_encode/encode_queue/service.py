@@ -471,15 +471,13 @@ class EncodeQueue:
                             superseded.append(citation)
                             work.touch(model.ledger_doc(package))
                         continue
-                    if one_attempt.get(package) and (
-                        entry["attempts"] > 0
-                        or entry["state"] in (model.ENCODING, model.REFUSED)
-                    ):
+                    if one_attempt.get(package) and _remembers(entry, work.now):
                         raise QueueError(
                             f"the build would erase the attempt of {citation} in "
                             f"the one-attempt package {package} (it left the "
-                            "package or another package lists it first); keep it "
-                            "in the list, or requeue or remove it by hand first"
+                            "package, for example it landed on main by another "
+                            "route, or another package lists it first); keep it in "
+                            "the list, or requeue it (report --state ready) first"
                         )
                     del ledger["units"][citation]
                     removed.append(citation)

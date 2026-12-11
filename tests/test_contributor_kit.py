@@ -544,13 +544,15 @@ class FakeRunner:
     def __call__(self, call: kit.RunnerCall, on_wait, every: float) -> int:
         self.calls.append(call)
         only = call.argv[call.argv.index("--only") + 1].split(",")
+        call.output_root.mkdir(parents=True, exist_ok=True)
         units = []
         for citation in only:
             result = self.results.get(citation, "clean_candidate")
             if result is None:
                 continue  # never started
-            folder = call.output_root / "workers" / "w1" / "units"
-            (folder / kit.slugify(citation) / "attempt-1").mkdir(parents=True)
+            if result != "already_cited_on_main":  # the runner skips it unstarted
+                folder = call.output_root / "workers" / "w1" / "units"
+                (folder / kit.slugify(citation) / "attempt-1").mkdir(parents=True)
             units.append(
                 {
                     "citation": citation,
@@ -562,7 +564,11 @@ class FakeRunner:
         on_wait()
         (call.output_root / "summary.json").write_text(json.dumps({"units": units}))
         rows = [
-            {"citation": u["citation"], "attempt": 1, "outcome": u["result"]}
+            {
+                "citation": u["citation"],
+                "attempt": 0 if u["result"] == "already_cited_on_main" else 1,
+                "outcome": u["result"],
+            }
             for u in units
         ]
         (call.output_root / "results.jsonl").write_text(
@@ -988,3 +994,33 @@ def test_a_new_worklist_drops_a_released_unit_it_leaves_out(queue: EncodeQueue) 
         for row in p["units"]
     }
     assert unit["citation"] not in members
+
+
+def test_a_unit_the_runner_skips_as_cited_is_blocked_not_claimed_again(
+    queue: EncodeQueue, tmp_path: Path
+) -> None:
+    runner = FakeRunner({cite("pa", 1): "already_cited_on_main"})
+    kit.Kit(
+        make_cfg(tmp_path, batch_size=1),
+        queue,
+        runner=runner,
+        stamp="20261211T160000Z",
+        out=lambda _: None,
+    ).run(max_batches=2)
+    assert state_of(queue, cite("pa", 1))["state"] == "blocked"
+    second = runner.calls[1].argv[runner.calls[1].argv.index("--only") + 1]
+    assert second == cite("pa", 2)
+
+
+def test_a_build_cannot_erase_a_blocked_or_candidate_unit(queue: EncodeQueue) -> None:
+    [unit] = claim(queue, HELPER)
+    queue.report(
+        unit["citation"],
+        "blocked",
+        lease_id=unit["lease_id"],
+        **HELPER,
+        unblock="attempted once (timeout)",
+    )
+    queue.add_package("eitc", "us-pa", person="owner", before="income_tax-us-pa")
+    with pytest.raises(QueueError, match="erase the attempt"):
+        seeded(queue, "eitc-us-pa", [unit["citation"]])
