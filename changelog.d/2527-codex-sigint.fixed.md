@@ -1,1 +1,1 @@
-Interrupt Codex with SIGINT when generation or review needs to stop it. Wait up to 95 seconds for shutdown before using SIGKILL, and record when that fallback is needed.
+Supervised Codex generation and reviewer launches send SIGINT and wait up to 95 seconds for shutdown before falling back to SIGKILL. Generation preserves output that settled within the case budget, and both paths record a fallback when Codex exits by SIGKILL. The test-only `CodexCLIBackend.encode()` still uses its subprocess timeout.

@@ -1,11 +1,20 @@
 """Codex CLI helper behavior."""
 
 import json
+import signal
+import subprocess
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
 
-from axiom_encode.codex_cli import with_codex_model_availability_hint
+from axiom_encode.codex_cli import (
+    CODEX_SHUTDOWN_GRACE_SECONDS,
+    stop_codex_process,
+    with_codex_model_availability_hint,
+)
 from axiom_encode.harness import validator_pipeline
 from axiom_encode.harness.validator_pipeline import _extract_codex_text_output
 from tests.environment_assertions import hides_environment
@@ -17,6 +26,30 @@ CHATGPT_REJECTION = (
     '"message":"The \'gpt-6-luna\' model is not supported when using Codex '
     'with a ChatGPT account."}}'
 )
+
+
+@settings(database=None)
+@given(returncode=st.integers(min_value=-31, max_value=255))
+@example(returncode=0)
+@example(returncode=-signal.SIGKILL)
+def test_stop_codex_process_reports_sigkill_from_reaped_status(returncode):
+    process = Mock(spec=subprocess.Popen)
+    process.poll.return_value = None
+    process.returncode = None
+    process.wait.side_effect = [
+        subprocess.TimeoutExpired(["codex"], CODEX_SHUTDOWN_GRACE_SECONDS),
+        returncode,
+    ]
+
+    def kill():
+        # In the exit race, kill() sees the natural exit and sends no signal.
+        process.returncode = returncode
+
+    process.kill.side_effect = kill
+
+    assert stop_codex_process(process) is (returncode == -signal.SIGKILL)
+    process.send_signal.assert_called_once_with(signal.SIGINT)
+    process.kill.assert_called_once_with()
 
 
 def test_hint_leaves_absent_and_unrelated_errors_alone():

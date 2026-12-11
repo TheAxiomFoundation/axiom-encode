@@ -19833,14 +19833,16 @@ def _active_eval_case_budget(timeout_seconds: int) -> Iterator[None]:
         _EVAL_CASE_DEADLINE_MONOTONIC.reset(deadline_token)
 
 
-def _pause_eval_case_budget() -> None:
-    """Freeze the active generation deadline during deterministic evaluation."""
+def _pause_eval_case_budget() -> bool:
+    """Freeze the active generation deadline, returning whether it was running."""
 
     if (
         _EVAL_CASE_DEADLINE_MONOTONIC.get() is not None
         and _EVAL_CASE_BUDGET_PAUSED_AT_MONOTONIC.get() is None
     ):
         _EVAL_CASE_BUDGET_PAUSED_AT_MONOTONIC.set(time.monotonic())
+        return True
+    return False
 
 
 def _resume_eval_case_budget() -> None:
@@ -19968,10 +19970,7 @@ def _wait_for_codex_process(
                 if snapshot == last_snapshot:
                     stable_since = stable_since or now
                     if now - stable_since >= settle_seconds:
-                        return _CodexWaitResult(
-                            terminated_after_output=True,
-                            codex_fallback_kill=stop_codex_process(process),
-                        )
+                        break
                 else:
                     last_snapshot = snapshot
                     stable_since = None
@@ -19979,12 +19978,21 @@ def _wait_for_codex_process(
                         output_seen_at is not None
                         and now - output_seen_at >= max_output_wait_seconds
                     ):
-                        return _CodexWaitResult(
-                            terminated_after_output=True,
-                            codex_fallback_kill=stop_codex_process(process),
-                        )
+                        break
 
         time.sleep(poll_interval)
+
+    # Output is ready. Charge the case for generation and artifact work, with
+    # the budget frozen at output readiness while Codex shuts down.
+    paused_budget = _pause_eval_case_budget()
+    try:
+        return _CodexWaitResult(
+            terminated_after_output=True,
+            codex_fallback_kill=stop_codex_process(process),
+        )
+    finally:
+        if paused_budget:
+            _resume_eval_case_budget()
 
 
 def _extract_openai_response_text(payload: dict) -> str:

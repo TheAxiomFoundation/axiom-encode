@@ -15,7 +15,7 @@ CODEX_SHUTDOWN_GRACE_SECONDS = 95
 
 
 def stop_codex_process(process: subprocess.Popen[str]) -> bool:
-    """Interrupt and reap Codex, returning whether SIGKILL was needed."""
+    """Interrupt and reap Codex, reporting a fallback that ended in SIGKILL."""
     if process.poll() is not None:
         return False
 
@@ -24,8 +24,7 @@ def stop_codex_process(process: subprocess.Popen[str]) -> bool:
         process.wait(timeout=CODEX_SHUTDOWN_GRACE_SECONDS)
     except subprocess.TimeoutExpired:
         process.kill()
-        process.wait()
-        return True
+        return process.wait() == -signal.SIGKILL
     return False
 
 

@@ -22,6 +22,8 @@ from unittest.mock import Mock, patch
 import pytest
 import requests
 import yaml
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from axiom_encode import codex_cli, corpus_resolver
 from axiom_encode.corpus_resolver import (
@@ -5982,6 +5984,125 @@ class TestCodexPromptEval:
         else:
             assert response.timed_out is True
             assert response.text == ""
+
+
+def test_codex_settled_output_survives_shutdown_past_case_deadline(
+    tmp_path, monkeypatch
+):
+    body = "format: rulespec/v1\nrules: []\n"
+    stub = tmp_path / "codex"
+    stub.write_text(
+        f"#!{sys.executable}\n"
+        + dedent(
+            f"""\
+            import signal
+            import sys
+            import time
+            from pathlib import Path
+
+            def interrupt(signum, frame):
+                Path("interrupted-at").write_text(str(time.monotonic()))
+                time.sleep(1.4)
+                Path("exited-at").write_text(str(time.monotonic()))
+                raise SystemExit(0)
+
+            signal.signal(signal.SIGINT, interrupt)
+            signal.alarm(5)
+            Path(sys.argv[sys.argv.index("-o") + 1]).write_text({body!r})
+            signal.pause()
+            """
+        )
+    )
+    stub.chmod(0o700)
+    monkeypatch.setenv("AXIOM_ENCODE_CODEX_BIN", str(stub))
+
+    def wait_for_output(process, *args, **kwargs):
+        return _wait_for_codex_process(
+            process, *args, **kwargs, settle_seconds=0.225, poll_interval=0.025
+        )
+
+    monkeypatch.setattr(evals_module, "_wait_for_codex_process", wait_for_output)
+    workspace = EvalWorkspace(
+        root=tmp_path,
+        source_text_file=tmp_path / "source.txt",
+        manifest_file=tmp_path / "context-manifest.json",
+    )
+    artifact_root = tmp_path / "out"
+    artifact_root.mkdir()
+    output_file = artifact_root / "sample.yaml"
+    with evals_module._active_eval_case_budget(1):
+        original_deadline = evals_module._EVAL_CASE_DEADLINE_MONOTONIC.get()
+        response, wrote_artifact, retry_count, materialized_paths = (
+            evals_module._run_prompt_eval_with_empty_artifact_retry(
+                parse_runner_spec("codex:gpt-5.4"),
+                workspace,
+                "prompt",
+                output_file,
+                "source",
+                output_file.name,
+                False,
+                artifact_root=artifact_root,
+            )
+        )
+
+    interrupted_at = float((tmp_path / "interrupted-at").read_text())
+    exited_at = float((tmp_path / "exited-at").read_text())
+    assert interrupted_at < original_deadline < exited_at
+    assert response.timeout_stage is None
+    assert response.timed_out is False
+    assert response.codex_fallback_kill is False
+    assert response.text == body.strip()
+    assert wrote_artifact
+    assert retry_count == 0
+    assert materialized_paths == {output_file}
+    assert yaml.safe_load(output_file.read_text()) == yaml.safe_load(body)
+
+
+@settings(max_examples=24, database=None)
+@given(
+    settle_seconds=st.integers(min_value=0, max_value=8),
+    remaining_seconds=st.integers(min_value=1, max_value=10),
+    shutdown_seconds=st.integers(min_value=0, max_value=95),
+)
+def test_codex_settled_shutdown_preserves_remaining_case_budget(
+    settle_seconds, remaining_seconds, shutdown_seconds
+):
+    clock = [100.0]
+    process = Mock(spec=subprocess.Popen)
+    process.poll.return_value = None
+    last_message = Mock(spec=Path)
+    last_message.exists.return_value = True
+    last_message.read_text.return_value = "ready"
+    last_message.stat.return_value = SimpleNamespace(st_size=5, st_mtime_ns=1)
+
+    def advance(seconds):
+        clock[0] += seconds
+
+    def stop(_process):
+        advance(shutdown_seconds)
+        return False
+
+    budget = 1 + settle_seconds + remaining_seconds
+    with (
+        patch.object(evals_module.time, "monotonic", side_effect=lambda: clock[0]),
+        patch.object(evals_module.time, "sleep", side_effect=advance),
+        patch.object(evals_module, "stop_codex_process", side_effect=stop),
+        evals_module._active_eval_case_budget(budget),
+    ):
+        result = _wait_for_codex_process(
+            process,
+            last_message,
+            budget,
+            settle_seconds=settle_seconds,
+            poll_interval=1,
+        )
+
+        assert result.terminated_after_output
+        assert evals_module._remaining_eval_case_budget_seconds() == remaining_seconds
+        advance(1)
+        assert (
+            evals_module._remaining_eval_case_budget_seconds() == remaining_seconds - 1
+        )
 
 
 def test_build_eval_prompt_targets_rulespec_yaml(tmp_path):
