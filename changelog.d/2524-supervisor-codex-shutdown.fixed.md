@@ -1,0 +1,1 @@
+The signing supervisor handles interruption signals by allowing pinned Codex descendants to exit before escalation and reports when a forced shutdown leaves credential state unknown. It validates the Codex auth snapshot before replacing the outbox.

@@ -863,11 +863,32 @@ Generation runs Codex in a temporary home whose `auth.json` symlinks or copies
 the encoder's own. A token refresh that writes through the symlink updates the
 encoder's file. A refresh that replaces the file, or any refresh of a copy,
 stays in the temporary home and is discarded with it, so the encoder's file
-keeps the older token. Under the supervisor, the encoder's file is the
-`auth.json` in the supervisor's scratch home, and at teardown the supervisor
-copies that file to the `--codex-auth-outbox` path whether or not the child
-succeeded. The outbox then receives the older token, which the provider may
-already have rotated out. The reviewer runs in the supervisor's home directly.
+keeps the older token, which the provider may already have rotated out. Under
+the supervisor, the encoder's file is the `auth.json` in the supervisor's
+scratch home. The reviewer runs in that home directly.
+
+At teardown the supervisor validates the scratch `auth.json` even if generation
+failed. It publishes the exact validated bytes to `--codex-auth-outbox`. The
+file must be valid JSON with a `tokens` object containing non-empty string values
+for `id_token`, `access_token`, and `refresh_token`. A validation error leaves
+the outbox as it was.
+
+On SIGTERM, SIGINT, or SIGHUP, the supervisor stops the generation bootstrap and
+sends one SIGINT to each descendant running the pinned Codex executable. It
+scans again after one second and allows up to 95 more seconds for those Codex
+processes to exit. It then kills the bootstrap and any remaining Codex, waits
+for the bootstrap, validates and publishes auth, removes the scratch home, and
+stops the broker. A signal received before generation starts skips the command
+and still runs teardown.
+
+- Exit **3** means generation was interrupted, Codex shutdown needed no
+  escalation, and the supervisor published validated auth.
+- Exit **4** means the caller must treat the credential state as unknown. The
+  supervisor killed a Codex process or could not verify its clean shutdown.
+  A published file can pass structural validation while its credential state
+  remains unknown.
+- Exit **2** covers other supervisor failures, including validation or
+  publication failure after an otherwise clean interruption.
 
 A supervisor runs the encoder package that was provisioned into its root-owned
 runtime. The reviewer's `CODEX_HOME` and the output redaction above therefore

@@ -229,7 +229,11 @@ def main():
         codex_auth = codex_home / "auth.json"
         codex_auth_before_refresh = codex_auth.read_text()
         codex_auth.write_text(
-            '{"token":"new"}\\n'
+            json.dumps({"tokens": {
+                "id_token": "test-id",
+                "access_token": "test-access",
+                "refresh_token": "new",
+            }}) + "\\n"
         )
     result = {
         \"isolated\": sys.flags.isolated,
@@ -977,7 +981,12 @@ def test_subscription_auth_is_isolated_refreshed_and_wiped(
     )
     config.chmod(0o444)
     auth = tmp_path / "operator-auth.json"
-    auth.write_text('{"token":"old"}\n')
+    tokens = {
+        "id_token": "test-id",
+        "access_token": "test-access",
+        "refresh_token": "old",
+    }
+    auth.write_text(json.dumps({"tokens": tokens}) + "\n")
     auth.chmod(0o600)
     outbox = tmp_path / "refreshed-auth.json"
     operator_home_auth = tmp_path / "operator-home/.codex/auth.json"
@@ -1010,7 +1019,7 @@ def test_subscription_auth_is_isolated_refreshed_and_wiped(
     assert result["codex_home_uid"] == os.geteuid()
     assert Path(result["codex_auth_read_path"]) == codex_home / "auth.json"
     assert Path(result["codex_auth_read_path"]) != operator_home_auth
-    assert json.loads(result["codex_auth_before_refresh"]) == {"token": "old"}
+    assert json.loads(result["codex_auth_before_refresh"]) == {"tokens": tokens}
     assert result["environment"]["AXIOM_ENCODE_TRUSTED_CODEX_BIN"] == str(codex)
     assert result["environment"]["AXIOM_ENCODE_TRUSTED_CODEX_SHA256"] == digest
     assert result["environment"]["AXIOM_ENCODE_TRUSTED_CODEX_VERSION"] == "test"
@@ -1018,7 +1027,9 @@ def test_subscription_auth_is_isolated_refreshed_and_wiped(
     assert result["environment"]["HOME"] != str(tmp_path / "operator-home")
     assert result["child"]["descriptor"] == "closed"
     assert json.loads(operator_home_auth.read_text()) == {"must": "not-cross"}
-    assert json.loads(outbox.read_text()) == {"token": "new"}
+    assert json.loads(outbox.read_text()) == {
+        "tokens": {**tokens, "refresh_token": "new"}
+    }
 
 
 def test_subscription_tampered_binary_hard_fails_before_child(
