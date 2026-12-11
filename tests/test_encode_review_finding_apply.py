@@ -585,6 +585,17 @@ rules: []
         "[admission:zero-rule-module/deferred-only]"
     )
     assert attempt.target.read_text() == replaced
+    # The reviewer-flagged module stays live: the finding is recorded as open.
+    finding = attempt.run.outcome["open_finding"]
+    assert finding["kind"] == "review-finding:zero-rule-replacement-refused"
+    assert finding["module"] == RELATIVE_OUTPUT.as_posix()
+    assert finding["refusal"] == attempt.run.outcome["apply_error"]
+    assert finding["flagged_module_stays_live"] is True
+    [record] = finding["review_findings"]
+    assert record["text"] == (
+        "Cite the actual reason for deferring the sample amount.\n"
+    )
+    assert record["truncated"] is False
 
 
 @pytest.fixture
@@ -636,7 +647,10 @@ def fallback_deferred_replacement(tmp_path):
         return SimpleNamespace(all_passed=ci.passed, results={"ci": ci})
 
     return SimpleNamespace(
-        rulespec=yaml.safe_dump(candidate), tests=retained_tests, validate=validate
+        rulespec=yaml.safe_dump(candidate),
+        tests=retained_tests,
+        validate=validate,
+        parameter_rule={"kind": "parameter", "dtype": "Money", **parameter},
     )
 
 
@@ -687,6 +701,12 @@ def test_fallback_deferred_replacement_preserves_executable_companion(
         assert outcome["apply_error"].startswith(
             "[admission:zero-rule-module/deferred-only]"
         )
+    if status == "apply_blocked_deferred_only" and not retained_output_resolves:
+        # Refused with a reviewer finding: the finding stays open.
+        assert outcome["open_finding"]["module"] == RELATIVE_OUTPUT.as_posix()
+    else:
+        # No reviewer finding (or not refused for zero rules): none recorded.
+        assert "open_finding" not in outcome
     attempt.apply.assert_not_called()
     assert attempt.target.read_text() == BASE_RULESPEC
 
@@ -729,7 +749,17 @@ def test_retained_companion_changed_during_overlay_validation_blocks_signing(
 def test_required_review_binds_the_validated_retained_companion(
     run_encode_apply, fallback_deferred_replacement, monkeypatch
 ):
+    # A candidate that keeps one rule (sample_amount, as a parameter) and
+    # defers the other: it can land (a zero-rule fallback cannot).
     replacement = fallback_deferred_replacement
+    candidate = yaml.safe_load(replacement.rulespec)
+    candidate["rules"] = [replacement.parameter_rule]
+    candidate["module"]["deferred_outputs"] = [
+        record
+        for record in candidate["module"]["deferred_outputs"]
+        if not record["output"].endswith("#sample_amount")
+    ]
+    rulespec = yaml.safe_dump(candidate)
     validated = []
     reviewed = []
 
@@ -759,7 +789,7 @@ def test_required_review_binds_the_validated_retained_companion(
     monkeypatch.setattr(validator_pipeline, "run_generalist_review", review)
     monkeypatch.setattr(cli, "_target_admits_generalist_review_record", lambda _: True)
     attempt = run_encode_apply(
-        replacement.rulespec,
+        rulespec,
         None,
         replaced_rulespec=BASE_RULESPEC,
         replaced_tests=replacement.tests,
@@ -770,14 +800,33 @@ def test_required_review_binds_the_validated_retained_companion(
         validate=validate,
     )
 
-    # The fallback replacement has zero rules: refused before the review and
-    # before signing (owner decision 2026-12-09).
     outcome = attempt.run.outcome
-    assert outcome["status"] == "apply_blocked_deferred_only", outcome
-    assert reviewed == []
-    assert validated
-    assert attempt.target.read_text() == BASE_RULESPEC
-    assert "generalist_review" not in outcome
+    assert outcome["status"] == "apply_applied", outcome
+    [(module, companion)] = reviewed
+    assert reviewed == validated[-1:]
+    assert module == attempt.target.read_bytes()
+    live = attempt.target.with_suffix(".test.yaml")
+    assert companion == replacement.tests.encode() == live.read_bytes()
+    assert str(live) not in outcome["applied_files"]
+
+    checkout = attempt.policy_root.parent
+    relative = attempt.target.relative_to(checkout)
+    manifest = json.loads(
+        (
+            checkout / ".axiom/encoding-manifests" / relative.with_suffix(".json")
+        ).read_bytes()
+    )
+    record = outcome["generalist_review"]
+    assert record == manifest["generalist_review"]
+    assert record["status"] == "passed"
+    assert record["required"] is True
+    for field, raw in (("rulespec_sha256", module), ("test_sha256", companion)):
+        assert record["reviewed"][field] == hashlib.sha256(raw).hexdigest()
+        assert record["applied"][field] == record["reviewed"][field]
+    assert {
+        "path": live.relative_to(checkout).as_posix(),
+        "sha256": record["applied"]["test_sha256"],
+    } in manifest["applied_files"]
 
 
 @pytest.mark.parametrize("change", ["human-ruling", "summary-only"])

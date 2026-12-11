@@ -750,6 +750,9 @@ def test_zero_rule_admission_refuses_deferral_only_with_its_own_reason():
     )
     # Not RuleSpec, or unreadable: left to the checks that read the module.
     assert zero_rule_admission_refusal("rules: []\n") is None
+    deferral_body = DEFERRAL.split("\n", 1)[1]
+    assert zero_rule_admission_refusal(deferral_body) is None
+    assert zero_rule_admission_refusal("format: rulespec/v2\n" + deferral_body) is None
     assert zero_rule_admission_refusal(b"\xff\xfe") is None
     assert zero_rule_admission_refusal("format: rulespec/v1\nrules: [\n") is None
 
