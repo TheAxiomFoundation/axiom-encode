@@ -179,11 +179,13 @@ def test_the_validator_refuses_the_uncovered_obligation(tmp_path, kind):
         local_corpus_release=_write_test_corpus_provision(tmp_path / "release"),
     )
 
+    # The canonical eval layout turns the companion coverage checks on.
+    assert pipeline._strict_layout_checks(rulespec_file) is True
     issues = pipeline._companion_test_payload_issues(
         rulespec_file.read_text(),
         yaml.safe_load(test_file.read_text()),
         rules_file=rulespec_file,
-        strict_layout_checks=True,
+        strict_layout_checks=pipeline._strict_layout_checks(rulespec_file),
     )
 
     [issue] = [str(i) for i in issues if str(i).startswith(_KIND_PREFIX[kind])]

@@ -41659,6 +41659,17 @@ class ValidatorPipeline:
             clear_private(execution_capture)
         return issues
 
+    def _strict_layout_checks(self, rules_file: Path) -> bool:
+        """Whether repository-layout checks (companion coverage among them) run."""
+
+        return (
+            _strict_rules_repo_layout_checks_enabled(
+                policy_repo_path=self.policy_repo_path,
+                rules_file=rules_file,
+            )
+            and self.enforce_repository_layout
+        )
+
     def _companion_test_payload_issues(
         self,
         content: str,
@@ -42124,13 +42135,7 @@ class ValidatorPipeline:
                 policy_repo_path=self.policy_repo_path,
             )
         )
-        strict_layout_checks = (
-            _strict_rules_repo_layout_checks_enabled(
-                policy_repo_path=self.policy_repo_path,
-                rules_file=rules_file,
-            )
-            and self.enforce_repository_layout
-        )
+        strict_layout_checks = self._strict_layout_checks(rules_file)
         if strict_layout_checks:
             issues.extend(find_rule_source_metadata_issues(content))
 
