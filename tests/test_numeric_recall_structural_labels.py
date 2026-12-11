@@ -1,0 +1,575 @@
+"""Proven structural labels leave complete-source numeric recall, one by one.
+
+All source text here is synthetic. Each rule has positive shapes (the label is
+not demanded, every value of the sentence still is) and look-alikes in the
+same surface position that keep their demand.
+"""
+
+from __future__ import annotations
+
+import functools
+
+import pytest
+import yaml
+
+from axiom_encode.harness import numeric_recall_structural_labels as labels
+from axiom_encode.harness import source_completeness as sc
+from axiom_encode.harness.validator_pipeline import (
+    extract_named_scalar_occurrences,
+    extract_typed_numeric_inventory_occurrences_from_text,
+    extract_typed_numeric_occurrences_from_text,
+    numeric_value_is_grounded,
+)
+
+REG = "us-zz/regulation/agency/chapter-9/block-4"
+DE = "us-de/regulation/title-16/9000-food-stamp-program/9046"
+DE_UNSECTIONED = "us-de/regulation/title-16/9000-food-stamp-program/block-3"
+PA = "us-pa/regulation/title-55/chapter-501/501.1"
+ME = "us-me/regulation/dhhs/ofi/chapter-301/block-12"
+NON_US = "nz/regulation/agency/chapter-9/block-4"
+PROFILES = ("legacy", "en-US")
+VALUE_UNNAMED = "complete-source-unit:numeric-recall/value-unnamed"
+CEIL_RULE = {
+    "name": "rounded_reduction",
+    "kind": "derived",
+    "versions": [{"formula": "ceil(unrounded_reduction)"}],
+}
+
+
+def _view(source: str, citation: str, profile: str = "legacy") -> list[float]:
+    """The numbers the encode eval's occurrence count demands."""
+
+    return sorted(
+        occurrence.value
+        for occurrence in sc.complete_source_numeric_recall_occurrences(
+            source,
+            corpus_citation_path=citation,
+            extract_numeric_occurrences=functools.partial(
+                extract_typed_numeric_inventory_occurrences_from_text, profile=profile
+            ),
+        )
+    )
+
+
+def _analysis(
+    source: str,
+    citation: str,
+    profile: str = "legacy",
+    *,
+    scalars: tuple[float, ...] = (),
+    extra_rules: tuple[dict, ...] = (),
+    module: dict | None = None,
+):
+    candidate = yaml.safe_dump(
+        {
+            "format": "rulespec/v1",
+            "module": module or {},
+            "rules": [
+                {"name": f"supplied_{index}", "versions": [{"formula": value}]}
+                for index, value in enumerate(scalars)
+            ]
+            + list(extra_rules),
+        }
+    )
+    return sc.analyze_complete_source_unit(
+        candidate,
+        source,
+        corpus_citation_path=citation,
+        test_cases=None,
+        extract_numeric_occurrences=functools.partial(
+            extract_typed_numeric_inventory_occurrences_from_text, profile=profile
+        ),
+        extract_numeric_grounding_occurrences=functools.partial(
+            extract_typed_numeric_occurrences_from_text, profile=profile
+        ),
+        extract_named_scalars=extract_named_scalar_occurrences,
+        numeric_value_is_grounded=numeric_value_is_grounded,
+    )
+
+
+def _typed(source: str, citation: str, profile: str = "legacy", **kwargs) -> set:
+    return {
+        float(issue.expected.removeprefix("named scalar for "))
+        for issue in _analysis(source, citation, profile, **kwargs).issues
+        if getattr(issue, "check", None) == VALUE_UNNAMED
+    }
+
+
+def _rules(source: str, citation: str) -> list[str]:
+    return [
+        item.rule
+        for item in labels.structural_label_discharges(
+            source, corpus_citation_path=citation
+        )
+    ]
+
+
+def _readings(source: str, citation: str, profile: str, **kwargs):
+    return sorted(_view(source, citation, profile)), _typed(
+        source, citation, profile, **kwargs
+    )
+
+
+@pytest.fixture
+def switched_off(monkeypatch):
+    """The readings of a source with the structural label rules switched off."""
+
+    def readings(source: str, citation: str, profile: str, **kwargs):
+        with monkeypatch.context() as patch:
+            patch.setattr(sc, "structural_label_discharges", lambda *a, **k: ())
+            return _readings(source, citation, profile, **kwargs)
+
+    return readings
+
+
+def _assert_released(switched_off, source, citation, demanded, released) -> None:
+    """With the rules off both gates demand `released`; with them on, neither
+    does, and every other demand is unchanged."""
+
+    for profile in PROFILES:
+        off_view, off_typed = switched_off(source, citation, profile)
+        on_view, on_typed = _readings(source, citation, profile)
+        assert set(released) <= set(off_view), (profile, off_view)
+        assert set(released) <= off_typed, (profile, off_typed)
+        assert set(demanded) <= set(on_view) and set(demanded) <= on_typed
+        assert not set(on_view) & set(released), (profile, on_view)
+        assert not on_typed & set(released), (profile, on_typed)
+        assert on_typed == off_typed - set(released), profile
+        assert set(on_view) <= set(off_view), profile
+
+
+def _assert_kept(switched_off, source, citation, kept) -> None:
+    """Both gates demand `kept` with the rules off and with them on, and the
+    rules never add a demand."""
+
+    for profile in PROFILES:
+        off_view, off_typed = switched_off(source, citation, profile)
+        on_view, on_typed = _readings(source, citation, profile)
+        assert set(kept) <= set(off_view) and set(kept) <= off_typed, profile
+        assert set(kept) <= set(on_view) and set(kept) <= on_typed, (profile, on_view)
+        assert set(on_view) <= set(off_view) and on_typed <= off_typed, profile
+
+
+# -- registry and records ------------------------------------------------------
+
+
+def test_every_rule_is_registered():
+    assert set(labels.STRUCTURAL_LABEL_RULES) == {
+        labels.RULE_LIST_ORDINAL,
+        labels.RULE_REGISTER_HISTORY,
+        labels.RULE_SECTION_LABEL,
+        labels.RULE_CEILING_BAND,
+    }
+
+
+def test_each_discharge_is_recorded_with_its_rule_and_spans():
+    source = (
+        "  The unit counts: 1) Cash; 2) Bonds; and 3) Stocks. The limit is $250. "
+        "See DSSM 9085.3 and 9085.4. 13 DE Reg. 1086 (02/01/10)"
+    )
+    analysis = _analysis(source, DE)
+    records = analysis.numeric_recall_discharges
+    stripped = source.strip()
+    assert {record["rule"] for record in records} == {
+        labels.RULE_LIST_ORDINAL,
+        labels.RULE_SECTION_LABEL,
+        labels.RULE_REGISTER_HISTORY,
+    }
+    for record in records:
+        assert record["rule"] in labels.STRUCTURAL_LABEL_RULES
+        start, end = record["matched"]
+        assert record["text"] == stripped[start:end]
+        assert record["matched"][0] <= record["span"][0] < record["span"][1]
+        assert record["span"][1] <= record["matched"][1]
+    ordinals = [r for r in records if r["rule"] == labels.RULE_LIST_ORDINAL]
+    assert [r["text"] for r in ordinals] == ["1)", "2)", "3)"]
+    assert 250.0 in _typed(source, DE)
+
+
+def test_no_discharge_outside_the_us():
+    source = "Rules: 1) Report; 2) Keep records; 3) Pay."
+    assert _rules(source, NON_US) == []
+    assert {1.0, 2.0, 3.0} <= set(_view(source, NON_US))
+
+
+def test_ci_result_records_the_discharges():
+    from axiom_encode.harness.validator_pipeline import ValidatorPipeline
+
+    record = {"rule": labels.RULE_LIST_ORDINAL, "span": [0, 1], "matched": [0, 2]}
+
+    class _Analysis:
+        issues = ()
+        source_numeric_occurrence_count = 1
+        covered_source_numeric_occurrence_count = 1
+        missing_source_numeric_occurrence_count = 0
+        numeric_recall_discharges = (record,)
+
+    pipeline = ValidatorPipeline.__new__(ValidatorPipeline)
+    pipeline._complete_source_unit_analysis = lambda *a, **k: _Analysis()
+    assert (
+        ValidatorPipeline._complete_source_unit_issues.__wrapped__(
+            pipeline, "", validation_source_texts=None, test_cases=None
+        )
+        == []
+    )
+    assert pipeline._complete_source_unit_discharges == [record]
+
+
+# -- R1: list ordinals ----------------------------------------------------------
+
+LIST_RELEASED = [
+    pytest.param(
+        "The notice is adequate when: 1) It is in writing; 2) It names the "
+        "action; and 3) It gives a contact. The fee is $25.",
+        [1.0, 2.0, 3.0],
+        id="enumeration-after-a-lead-in",
+    ),
+    pytest.param(
+        "Expedite service if: 1. the household has no income; or 2. the "
+        "household is destitute. The fee is $25.",
+        [1.0, 2.0],
+        id="enumeration-lower-case-items",
+    ),
+    pytest.param(
+        "1) Add the gross income. 2) Divide it by the months. 3) Round it.\n"
+        "The fee is $25.",
+        # The structural locator reader already drops the later members.
+        [1.0],
+        id="sentence-list-opening-a-line",
+    ),
+    pytest.param(
+        "Count these: A. Liquid Assets 1. Cash on hand 2. Money in banks "
+        "3. Savings bonds B. Other assets. The fee is $25.",
+        [1.0, 2.0, 3.0],
+        id="flattened-list",
+    ),
+    pytest.param(
+        "Rules: 1) Report; 2) Keep records; but 3) never later. The fee is $25.",
+        [1.0, 2.0],
+        id="proven-prefix-of-a-run",
+    ),
+]
+
+
+@pytest.mark.parametrize(("source", "released"), LIST_RELEASED)
+def test_list_run_releases_its_labels(switched_off, source, released):
+    _assert_released(switched_off, source, REG, [25.0], released)
+    assert set(_rules(source, REG)) == {labels.RULE_LIST_ORDINAL}
+
+
+LIST_KEPT = [
+    pytest.param("Wait 3 months\n4 weeks after it.", [3.0, 4.0], id="no-delimiter"),
+    pytest.param(
+        "Use these: 1. 130 percent of the line; 2. 165 percent of the line.",
+        [1.0, 2.0],
+        id="items-that-are-amounts",
+    ),
+    pytest.param(
+        "Count these: 1. Cash on hand; 2. 500 dollars; 3. Savings bonds.",
+        [1.0, 3.0, 500.0],
+        id="run-broken-by-a-quantity",
+    ),
+    pytest.param("Do this: 1. Report every change.", [1.0], id="lone-label"),
+    pytest.param(
+        "Do this: 3. Report it; 4. Keep it.", [3.0, 4.0], id="run-not-from-one"
+    ),
+    pytest.param(
+        "Do this: 1. Report it; 3. Keep it; 4. Close it.",
+        [1.0, 3.0, 4.0],
+        id="gap",
+    ),
+    pytest.param(
+        "Verify the cost; 1. Ask the unit; 2. Ask the provider.",
+        [1.0, 2.0],
+        id="no-lead-in",
+    ),
+    pytest.param(
+        "Minimum household size: 1. Larger households use the table. 2. Verify.",
+        [1.0, 2.0],
+        id="colon-value-then-sentences",
+    ),
+    pytest.param(
+        "Use e.g. 1. Ask the unit. 2. Ask the provider.", [1.0], id="abbreviation"
+    ),
+    pytest.param(
+        "How many? 1. Then what? 2. And next? 3. Done.",
+        [1.0, 2.0, 3.0],
+        id="answers-after-questions",
+    ),
+    pytest.param(
+        "Household size: 1. Adult; 2. Adults; 3. Adults.",
+        [2.0, 3.0],
+        id="count-series-enumeration",
+    ),
+    pytest.param(
+        "Steps. 1. Ask the office. 2. Verify it. 3. Calendar quarters end.",
+        [3.0],
+        id="sentence-list-with-a-quantity-word",
+    ),
+    pytest.param(
+        "Count: A. Assets 1. Cash on hand 2. Money in banks",
+        [1.0, 2.0],
+        id="flattened-pair",
+    ),
+    pytest.param(
+        "Count: A. Assets 1. Cash on hand 2. money in banks 3. Savings bonds",
+        [2.0, 3.0],
+        id="flattened-lower-case-item",
+    ),
+]
+
+
+@pytest.mark.parametrize(("source", "kept"), LIST_KEPT)
+def test_list_look_alike_keeps_its_demand(switched_off, source, kept):
+    _assert_kept(switched_off, source, REG, kept)
+
+
+def test_a_member_beyond_the_window_keeps_its_demand(switched_off):
+    source = (
+        "Rules: 1) Report; 2) Keep records."
+        + " Staff keep the file." * 40
+        + " Then; 3) Pay it."
+    )
+    _assert_released(switched_off, source, REG, [3.0], [1.0, 2.0])
+    near = "Rules: 1) Report; 2) Keep records. Then; 3) Pay it."
+    _assert_released(switched_off, near, REG, [], [1.0, 2.0, 3.0])
+
+
+def test_a_label_value_used_as_a_quantity_keeps_its_demand():
+    source = "1. Report every change.\n2. Keep the records.\nA unit of 2 persons pays."
+    occurrences = sc.complete_source_numeric_recall_occurrences(
+        source,
+        corpus_citation_path=REG,
+        extract_numeric_occurrences=functools.partial(
+            extract_typed_numeric_inventory_occurrences_from_text, profile="legacy"
+        ),
+    )
+    assert [o.start for o in occurrences if o.value == 2.0] == [source.index("2 p")]
+    assert 2.0 in _typed(source, REG)
+
+
+# -- R3: state register history notes ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("note", "released"),
+    [
+        ("13 DE Reg. 1086 (02/01/10)", [13.0]),
+        ("2 DE Reg. 2271 (06/01/1999) 8 DE Reg. 114 (07/01/2004)", [2.0, 8.0]),
+        ("15 DE Reg. 1030 (January 1, 2012)", [15.0]),
+    ],
+)
+def test_register_note_releases_every_number(switched_off, note, released):
+    source = f"The household reports within 10 days. {note}"
+    _assert_released(switched_off, source, DE, [10.0], released)
+    assert labels.RULE_REGISTER_HISTORY in _rules(source, DE)
+    assert set(_rules(source, DE)) == {labels.RULE_REGISTER_HISTORY}
+
+
+@pytest.mark.parametrize(
+    ("source", "citation", "kept"),
+    [
+        pytest.param("Pay 5 DE residents $40.", DE, [5.0], id="no-reporter"),
+        pytest.param("See 13 DE Reg. 1086 for 20 days.", DE, [13.0], id="no-date"),
+        pytest.param("13 DE Reg. (02/01/10) applies.", DE, [13.0], id="no-page"),
+        pytest.param(
+            "Wait 13 DE Reg. 1086 02/01/10 days.", DE, [13.0], id="date-unbracketed"
+        ),
+        pytest.param("13 Pa.B. 1086 (02/01/10)", DE, [13.0], id="other-state-reporter"),
+        pytest.param(
+            "13 DE Reg. 1086 (02/01/10)", PA, [13.0], id="note-in-other-state"
+        ),
+        pytest.param("13 DE Reg. 1086 (13/45/10)", DE, [13.0], id="not-a-date"),
+    ],
+)
+def test_register_look_alike_keeps_its_demand(switched_off, source, citation, kept):
+    _assert_kept(switched_off, source, citation, kept)
+
+
+def test_reporter_of_the_units_own_state():
+    assert _rules("13 Pa.B. 1086 (02/01/10)", PA) == [labels.RULE_REGISTER_HISTORY]
+
+
+# -- R4a: a dash between digit groups is not a sign ------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "values"),
+    [
+        ("noted in FS 888-1 shall apply", [1.0]),
+        ("the charts found in FS 999-3:", [3.0]),
+        ("has 1-2 persons", [1.0, 2.0]),
+        ("the total -1 is final", [-1.0]),
+        ("reduced by -1 each year", [-1.0]),
+        ("minus 1 dollar", [1.0]),
+        ("ends in 1-99 cents", [1.0, 99.0]),
+    ],
+)
+def test_digit_joiner_is_never_a_minus_sign(text, values):
+    occurrences = extract_typed_numeric_inventory_occurrences_from_text(
+        text, profile="legacy"
+    )
+    assert sorted(o.value for o in occurrences) == sorted(values)
+
+
+# -- R4b: labels of the unit's own document's sections -------------------------------
+
+
+@pytest.mark.parametrize(
+    ("source", "absent"),
+    [
+        # The tokenizer already reads `DSSM 9085.3` as a reference; the list
+        # continuation is the rule's.
+        ("Count it as in DSSM 9085.3 and 9085.4. Pay $40.", [9085.4]),
+        ("Count it per DSSM 9025 and 9026.4. Pay $40.", [9026.4]),
+        ("Count it per DSSM 9025, 9026 or 9026.4. Pay $40.", [9026.0, 9026.4]),
+    ],
+)
+def test_own_document_section_reference_is_released(switched_off, source, absent):
+    _assert_released(switched_off, source, DE, [40.0], absent)
+    assert set(_rules(source, DE)) == {labels.RULE_SECTION_LABEL}
+
+
+@pytest.mark.parametrize(
+    ("source", "citation", "kept"),
+    [
+        pytest.param("Exclude it under 9049. Pay $40.", DE, [9049.0], id="no-cue"),
+        pytest.param(
+            "Count it per DSSM 9025 and 8032.", DE, [8032.0], id="other-document"
+        ),
+        pytest.param(
+            "Count it per DSSM 9025 and 90321.", DE, [90321.0], id="too-many-digits"
+        ),
+        pytest.param("Section 9032 percent applies.", DE, [], id="unit-after-label"),
+        pytest.param(
+            "Count it per DSSM 9025 and 9026.",
+            DE_UNSECTIONED,
+            [9026.0],
+            id="no-unit-label",
+        ),
+        pytest.param(
+            "Act per FS 999-3 or 123-4 now.", ME, [123.0, 4.0], id="me-wrong-grammar"
+        ),
+        pytest.param("Use Chart 8 for it.", ME, [8.0], id="chart-without-section"),
+        pytest.param("See DSSM 999-3 now.", ME, [], id="other-states-cue"),
+    ],
+)
+def test_section_look_alike_keeps_its_demand(switched_off, source, citation, kept):
+    _assert_kept(switched_off, source, citation, kept)
+    if not kept:
+        assert labels.RULE_SECTION_LABEL not in _rules(source, citation)
+
+
+@pytest.mark.parametrize(
+    ("source", "absent"),
+    [
+        ("The limit is found in Section 999-3 Chart 8. Pay $40.", [8.0]),
+        ("The information noted in FS 888-1 shall be requested. Pay $40.", [1.0]),
+        ("Use the limit (FS 999-3 Chart 5 and 6) to pay $40.", [3.0, 5.0, 6.0]),
+        ("Act per Section 666-5 or 666-8. Pay $40.", [666.0, 8.0]),
+        ("Cooperate (see FS 999-1 pages 5 and 6). Pay $40.", [1.0, 5.0, 6.0]),
+    ],
+)
+def test_recorded_document_grammar_releases_its_labels(switched_off, source, absent):
+    _assert_released(switched_off, source, ME, [40.0], absent)
+
+
+def test_section_label_grammar_comes_from_the_path_or_the_record():
+    assert labels.section_label_grammar(DE) is not None
+    assert labels.section_label_grammar(DE_UNSECTIONED) is None
+    assert labels.section_label_grammar(ME) is not None
+    assert labels.section_label_grammar(REG) is None
+    assert labels.section_label_grammar("nz/regulation/x/9000-y/9046") is None
+
+
+# -- rounding band, and the class A and B regression fixtures ---------------------
+
+BAND = (
+    "1) Multiply the income by 30 percent.\n"
+    "2) Round the product up to the next whole dollar if it ends in 1-99¢.\n"
+)
+
+
+def test_ceiling_band_released_when_the_module_rounds_up():
+    # Class B: the module encodes the band as `ceil()`, not as two scalars.
+    typed = _typed(BAND, REG, scalars=(0.3,), extra_rules=(CEIL_RULE,))
+    assert not typed & {1.0, 99.0, 2.0}
+    analysis = _analysis(BAND, REG, scalars=(0.3,), extra_rules=(CEIL_RULE,))
+    assert labels.RULE_CEILING_BAND in {
+        record["rule"] for record in analysis.numeric_recall_discharges
+    }
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        BAND,
+        BAND.replace("1-99¢", "1-50¢"),
+        BAND.replace("up to the next whole dollar", "to the nearest dollar"),
+    ],
+)
+def test_ceiling_band_kept_without_the_ceiling(source):
+    without_ceil = _typed(source, REG, scalars=(0.3,))
+    assert 99.0 in without_ceil or 50.0 in without_ceil
+    if source != BAND:
+        with_ceil = _typed(source, REG, scalars=(0.3,), extra_rules=(CEIL_RULE,))
+        assert with_ceil & {50.0, 99.0}
+
+
+@pytest.mark.parametrize(
+    ("source", "value", "module"),
+    [
+        pytest.param(
+            "A household that reports in the fifth month, month five, keeps "
+            "its benefit.",
+            5.0,
+            None,
+            id="number-folded-into-an-input-name",
+        ),
+        pytest.param(
+            "A member age sixty or older is exempt.",
+            60.0,
+            {
+                "deferred_outputs": [
+                    {"name": "exempt", "reason": "Chart 9 is not available."}
+                ]
+            },
+            id="number-of-a-deferred-unit",
+        ),
+        pytest.param(
+            "Count applications filed in the thirty (30) preceding days.",
+            30.0,
+            None,
+            id="number-dropped",
+        ),
+    ],
+)
+def test_class_a_dropped_numbers_stay_refused(source, value, module):
+    # A real number the module does not name stays demanded, also next to a
+    # proven list run.
+    listed = "1) Report every change.\n2) Keep the records.\n" + source
+    for text in (source, listed):
+        assert value in _typed(text, REG, module=module)
+        assert value in set(_view(text, REG))
+
+
+def test_eval_exempts_the_band_only_for_a_ceiling_module():
+    from axiom_encode.harness.evals import _ceiling_band_exempt_spans
+
+    def module(*rules):
+        return yaml.safe_dump(
+            {"format": "rulespec/v1", "module": {}, "rules": list(rules)}
+        )
+
+    spans = _ceiling_band_exempt_spans(
+        module(CEIL_RULE), BAND, corpus_citation_path=REG
+    )
+    assert [BAND[start:end] for start, end in spans] == ["1-99"]
+    plain = {"name": "share", "versions": [{"formula": 0.3}]}
+    assert (
+        _ceiling_band_exempt_spans(module(plain), BAND, corpus_citation_path=REG) == ()
+    )
+    assert (
+        _ceiling_band_exempt_spans(module(CEIL_RULE), BAND, corpus_citation_path=NON_US)
+        == ()
+    )
