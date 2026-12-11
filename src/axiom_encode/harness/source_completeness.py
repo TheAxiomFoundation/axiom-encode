@@ -3475,13 +3475,13 @@ _NZ_RECALL_PROGRAMME_YEAR = re.compile(
     rf"(?=[.;:!?](?=\s|\Z)|{_SAME_LINE_SPACE}*(?:[{_LINE_BREAK_CHARS}]|\Z))"
 )
 _NZ_RECALL_SECTION_ALTERNATIVE = re.compile(
-    # Keep Unicode token boundaries while requiring ASCII citation evidence.
+    # Use Unicode for token boundaries and title words, with ASCII citation keywords.
     rf"(?u:\b)(?i:sections?){_SAME_LINE_SPACE}+{_NZ_RECALL_ORDINAL}{_SAME_LINE_SPACE}+"
     rf"(?i:or){_SAME_LINE_SPACE}+(?P<second>{_NZ_RECALL_ORDINAL})"
     rf"{_SAME_LINE_SPACE}+(?i:of){_SAME_LINE_SPACE}+"
     rf"(?:(?i:the|this){_SAME_LINE_SPACE}+Act(?u:(?![\w'’-]))|"
-    rf"(?:(?i:the){_SAME_LINE_SPACE}+)?{_NZ_RECALL_TITLE_WORD}{_SAME_LINE_SPACE}+"
-    rf"(?:(?:{_NZ_RECALL_TITLE_WORD}|and|of|the|for){_SAME_LINE_SPACE}+)*"
+    rf"(?:(?i:the){_SAME_LINE_SPACE}+)?(?u:{_NZ_RECALL_TITLE_WORD}){_SAME_LINE_SPACE}+"
+    rf"(?:(?:(?u:{_NZ_RECALL_TITLE_WORD})|and|of|the|for){_SAME_LINE_SPACE}+)*"
     rf"Act{_SAME_LINE_SPACE}+[1-9][0-9]{{3}}(?u:(?![\w/-]|[.,]\d)))",
     flags=re.ASCII,
 )
