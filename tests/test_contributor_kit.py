@@ -17,6 +17,7 @@ from axiom_encode.encode_queue.cli import run_queue, seed_document
 from axiom_encode.encode_queue.model import QueueError
 from axiom_encode.encode_queue.service import EncodeQueue
 from axiom_encode.encode_queue.store import LocalFileStore
+from tests.environment_assertions import hides_environment
 
 START = datetime(2026, 12, 11, 12, 0, 0, tzinfo=UTC)
 VERSION = "0.2.2435"
@@ -421,8 +422,8 @@ def test_api_key_variables_are_found_by_name_and_never_reach_the_runner() -> Non
         "CODEX_API_KEY",
         "OPENAI_API_KEY",
     ]
-    child = kit.child_environment(environ)
-    assert set(child) == {"HOME", "USER", "LOGNAME", "LANG", "PATH"}
+    names = sorted(kit.child_environment(environ))
+    assert names == ["HOME", "LANG", "LOGNAME", "PATH", "USER"]
 
 
 def test_busy_processes_and_power() -> None:
@@ -592,6 +593,7 @@ class FakeRunner:
         self.results = results
         self.calls: list[kit.RunnerCall] = []
 
+    @hides_environment
     def __call__(self, call: kit.RunnerCall, on_wait, every: float) -> int:
         self.calls.append(call)
         only = call.argv[call.argv.index("--only") + 1].split(",")
@@ -644,7 +646,8 @@ def test_a_batch_reports_every_unit_and_releases_only_non_attempts(
         stamp="20261211T120000Z",
         out=lines.append,
     ).run(max_batches=1)
-    assert "OPENAI_API_KEY" not in runner.calls[0].env
+    passed = sorted(runner.calls[0].env)  # names only
+    assert "OPENAI_API_KEY" not in passed
     assert "--dry-run" not in runner.calls[0].argv
     assert Counter(op["op"] for op in record["batches"][0]["operations"]) == {
         "report": 2,
@@ -660,6 +663,7 @@ def test_a_batch_reports_every_unit_and_releases_only_non_attempts(
 
 def test_a_rate_limited_batch_stops_the_run(queue: EncodeQueue, tmp_path: Path) -> None:
     class Limited(FakeRunner):
+        @hides_environment
         def __call__(self, call, on_wait, every):
             code = super().__call__(call, on_wait, every)
             path = call.output_root / "summary.json"
@@ -700,6 +704,7 @@ def test_a_lost_lease_is_not_reported(
     queue: EncodeQueue, tmp_path: Path, clock: Clock
 ) -> None:
     class Slow(FakeRunner):
+        @hides_environment
         def __call__(self, call, on_wait, every):
             clock.advance(31 * 60 + model.LEASE_GRACE_SECONDS)
             # The encode outlived its lease: the unit is blocked as attempted.
@@ -987,6 +992,7 @@ def test_the_kit_marks_every_unit_encoding_before_the_runner_starts(
     """A kit that dies mid-batch leaves attempts, never re-claimable units."""
 
     class Dies(FakeRunner):
+        @hides_environment
         def __call__(self, call, on_wait, every):
             for unit in queue.status()["active"]:
                 assert unit["state"] == "encoding"
@@ -1011,6 +1017,7 @@ def test_an_interrupt_blocks_started_units_and_releases_the_rest(
     queue: EncodeQueue, tmp_path: Path
 ) -> None:
     class Interrupted(FakeRunner):
+        @hides_environment
         def __call__(self, call, on_wait, every):
             super().__call__(call, on_wait, every)
             return kit.INTERRUPTED_EXIT
@@ -1175,6 +1182,7 @@ def test_recover_closes_the_leases_of_a_crashed_run(
     queue: EncodeQueue, tmp_path: Path
 ) -> None:
     class Dies(FakeRunner):
+        @hides_environment
         def __call__(self, call, on_wait, every):
             folder = call.output_root / "workers" / "w1" / "units"
             (folder / kit.slugify(cite("pa", 1)) / "attempt-1").mkdir(parents=True)

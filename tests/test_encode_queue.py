@@ -1726,9 +1726,11 @@ def test_a_build_from_an_older_rulespec_commit_is_refused(store):
             return None
         return order.index(previous) <= order.index(new)
 
-    def build(ref: str | None, units: list[str], **kwargs) -> dict:
+    def build(ref: str | None, units: list[str], ancestry=None) -> dict:
         document = with_ref(units_document("snap-us-az", units), ref)
-        return queue.apply_build({"snap-us-az": document}, person="alice", **kwargs)
+        return queue.apply_build(
+            {"snap-us-az": document}, person="alice", ancestry=ancestry
+        )
 
     build("r2", [B], ancestry=ancestry)  # A landed before r2
     build("r2", [B], ancestry=ancestry)  # the same commit again
