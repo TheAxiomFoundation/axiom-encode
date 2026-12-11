@@ -22,6 +22,7 @@ own file: keep it outside every repository checkout.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -65,7 +66,14 @@ def _write_ledger(path: Path, ledger: dict) -> None:
     with os.fdopen(handle, "w", encoding="utf-8") as stream:
         json.dump(ledger, stream, indent=2, sort_keys=True)
         stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
     os.replace(name, path)
+    folder = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
 
 
 def publish(
@@ -77,8 +85,14 @@ def publish(
     record_files: list[Path],
     ledger_path: Path,
     api: Api,
+    new_ledger: bool = False,
 ) -> dict:
-    """Publish the status and return the payload. Raises on every refusal."""
+    """Publish the status and return the payload. Raises on every refusal.
+
+    The ledger must exist, unless ``new_ledger`` says that this run creates
+    it: a wrong path must not silently start an empty ledger, which would
+    allow every review again.
+    """
 
     from axiom_encode import candidate_review_record as crr
     from axiom_encode import candidate_review_status as crs
@@ -131,25 +145,42 @@ def publish(
                 ).hexdigest(),
             )
         )
-    statuses, complete = crs.read_statuses(api, repository, head)
-    ledger = (
-        crs.load_ledger(ledger_path.read_text(encoding="utf-8"))
-        if ledger_path.exists()
-        else crs.empty_ledger()
-    )
-    plan = crs.plan_publication(
-        publisher=publisher,
-        units=units,
-        records=records,
-        body_records=body_records,
-        statuses=statuses,
-        statuses_complete=complete,
-        ledger=ledger,
-    )
-    # The ledger first: a status that was created but not recorded could be
-    # followed by a second review of the same bytes on another head.
-    _write_ledger(ledger_path, plan.ledger)
-    api(f"/repos/{repository}/statuses/{head}", method="POST", fields=plan.payload)
+    if new_ledger is ledger_path.exists():
+        raise crs.PublishRefused(
+            "the ledger exists already"
+            if new_ledger
+            else "the ledger file does not exist; create it with --new-ledger"
+        )
+    # One publisher at a time, from the read of the ledger to the status:
+    # two runs must not both plan from the same earlier ledger.
+    lock_path = ledger_path.with_name(ledger_path.name + ".lock")
+    with open(lock_path, "w", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        ledger = (
+            crs.empty_ledger()
+            if new_ledger
+            else crs.load_ledger(ledger_path.read_text(encoding="utf-8"))
+        )
+        statuses, complete = crs.read_statuses(api, repository, head)
+        plan = crs.plan_publication(
+            publisher=publisher,
+            units=units,
+            records=records,
+            body_records=body_records,
+            statuses=statuses,
+            statuses_complete=complete,
+            ledger=ledger,
+        )
+        # The ledger first: a status that was created but not recorded could
+        # be followed by a second review of the same bytes on another head.
+        # If the request then fails, the same record is published again by
+        # the next run.
+        _write_ledger(ledger_path, plan.ledger)
+        api(
+            f"/repos/{repository}/statuses/{head}",
+            method="POST",
+            fields=plan.payload,
+        )
     return plan.payload
 
 
@@ -160,6 +191,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--head", required=True)
     parser.add_argument("--repo", required=True, type=Path)
     parser.add_argument("--ledger", required=True, type=Path)
+    parser.add_argument("--new-ledger", action="store_true")
     parser.add_argument("--record", required=True, type=Path, action="append")
     args = parser.parse_args(argv)
     try:
@@ -171,6 +203,7 @@ def main(argv: list[str] | None = None) -> int:
             record_files=args.record,
             ledger_path=args.ledger,
             api=gh_api,
+            new_ledger=args.new_ledger,
         )
     except Exception as exc:  # noqa: BLE001 - every failure refuses
         print(f"Review status not published: {exc}", file=sys.stderr)

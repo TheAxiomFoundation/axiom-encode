@@ -93,9 +93,14 @@ The trusted review step (recommended form, "R2"):
    again for a new head with the same bytes; it does not review them again.
    An author who changes one byte gets a new review, so the ledger also
    counts the different sets of bytes of one module path and stops at three
-   (`MAX_REVIEWS_PER_MODULE`); a further review needs a person. A review from
-   before the encoder version floor does not count. These are rules of the
-   publisher (`candidate_review_status.plan_publication`), not of the gate.
+   (`MAX_REVIEWS_PER_MODULE`); a further review needs a person. The same
+   bytes may be reviewed again only when the stored review is from before
+   the encoder version floor; such a review still counts toward the three.
+   These are rules of the publisher
+   (`candidate_review_status.plan_publication`), not of the gate. They stop
+   a second trusted status, not the review itself: the machine must check
+   the ledger before it reviews, and must not show a record that it did not
+   publish.
 
 The publisher, on the review machine, for one head:
 
@@ -108,8 +113,10 @@ python scripts/publish_candidate_review.py --repository TheAxiomFoundation/rules
 ```
 
 It refuses unless the logged-in account is enrolled (nobody is), the records
-are for the bytes committed at the head, the body shows exactly these
-records and the head has no trusted status yet. A failed review is published
+are for the bytes committed at the head and from an encoder version at or
+above the floor, the body shows exactly these records and the head has no
+trusted status yet. The first run creates the ledger with `--new-ledger`; a
+later run with a ledger path that does not exist refuses. A failed review is published
 as `failure`, so that it stays on the head and in the ledger. The ledger is
 a plain file of the review machine: whoever can edit it can allow another
 review. It protects against a contributor, not against the machine's owner.
@@ -251,7 +258,7 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
 | A contributor with write access forges a `passed` record | The status must be created by an enrolled publisher; the record digest must equal the status. |
 | The same record for other bytes | File digests in the record; the status is on one commit and names one records digest. |
 | A push between review and signing | The status is on the reviewed commit; a new head has none. The admission binds the exact head and revalidates three times. |
-| Repeat the review until it passes | One trusted status for each head; the publisher's ledger refuses a second review of the same bytes and a fourth set of bytes for one module path. |
+| Repeat the review until it passes | One trusted status for each head; the publisher's ledger refuses a second trusted status for the same bytes and a fourth set of bytes for one module path. The cap is by module path: a renamed module starts a new count. |
 | A write account floods the review context with statuses | Denial only: statuses by accounts that are not enrolled have no weight, and a list that is not completely read refuses. GitHub keeps at most 1,000 statuses for one commit and context, so a flood can also stop the publisher for that head; a new head clears it. |
 | A pull request from a fork | Head and base repository must both be the RuleSpec repository. |
 | A workflow or manifest change in the candidate | Only the module and the companion may change, and a module path must lie under a RuleSpec root of a jurisdiction: a `.yaml` file under `.github/` or at the repository root is not a module. The signing workflow runs from encoder `main`, never from the candidate. |
@@ -292,13 +299,13 @@ digests, not the lane that admitted it.
 Every one is a draft with its switch off, and each gets an independent
 review-fix cycle.
 
-1. **This one.** The gate as a pure module, the tests, this document.
+1. The gate as a pure module, its tests, this document.
 2. The trusted review status: the reader of the status list, the
    publication plan, the ledger and the publisher script
    (`candidate_review_status.py`, `scripts/publish_candidate_review.py`).
 3. The reader that turns live GitHub responses into `Facts`, the `harness`
    admission basis in `reviewed_pr_admission.py` and the environment
-   selection in the workflow. Both are signing-lane files: the
+   selection in the workflow. The last two are signing-lane files: the
    merge closes signing until the next version bump, so it is planned with
    one.
 4. The dispatcher workflow and script.

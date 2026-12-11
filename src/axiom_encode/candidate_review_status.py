@@ -260,8 +260,9 @@ def plan_publication(
 ) -> Publication:
     """Return the one status to create for this head, or refuse.
 
-    ``units`` are the units at the candidate head with the digests of the
-    committed bytes; ``records`` are the review records to publish, one for
+    ``units`` are the units that the records name, with the digests of the
+    bytes committed for them at the candidate head (the gate, not this plan,
+    refuses a head that holds a unit without a record); ``records`` are the review records to publish, one for
     each unit; ``body_records`` are the records read from the candidate pull
     request body; ``statuses`` are the statuses of the head.
 
@@ -292,6 +293,8 @@ def plan_publication(
     plain = [gate._plain_record(record) for record in records]
     if any(record is None for record in plain) or len(plain) != len(units):
         raise PublishRefused("exactly one plain JSON review record for each unit")
+    floor = gate._version(gate.REVIEW_MIN_ENCODER_VERSION)
+    assert floor is not None
     by_path: dict[str, dict] = {}
     for record in plain:
         assert record is not None
@@ -301,6 +304,14 @@ def plan_publication(
             raise PublishRefused("a review record was not judged") from exc
         if issues:
             raise PublishRefused("a review record is malformed: " + "; ".join(issues))
+        # The gate admits no review from before the floor: a status for one
+        # would use the head's one status and could never admit.
+        reviewed_with = gate._version(record["encoder"]["version"])
+        if reviewed_with is None or reviewed_with < floor:
+            raise PublishRefused(
+                "a review record is from an encoder version older than "
+                f"{gate.REVIEW_MIN_ENCODER_VERSION}"
+            )
         by_path[record["rulespec_path"]] = record
     ordered: list[dict] = []
     for unit in sorted(units, key=lambda item: item.module_path):
