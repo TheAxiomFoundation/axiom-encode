@@ -25,6 +25,7 @@ import axiom_encode.cli as cli
 from axiom_encode import reviewed_replacement_admission as admission
 from axiom_encode import reviewed_replacement_receipt as receipt
 from axiom_encode import reviewed_replacement_universe as universe
+from tests.environment_assertions import Names, environment_variable, hides_environment
 from tests.test_cli import AXIOM_ENCODE_TEST_VERSION, TEST_APPLY_SIGNING_BROKER
 
 # Test Git calls use the real binary by absolute path: the trusted wrapper
@@ -95,7 +96,7 @@ def git(repo: Path, *args: str) -> str:
         check=True,
         capture_output=True,
         text=True,
-        env={**os.environ, **GIT_ENV},
+        env=Names({"PATH": os.environ.get("PATH", os.defpath), **GIT_ENV}),
     ).stdout.strip()
 
 
@@ -178,6 +179,7 @@ class Writer:
         self.tools: universe.Tools | None = None
         self.tool_requests: list[dict] = []
 
+    @hides_environment
     def _tools(self, **kwargs):
         self.tool_requests.append(kwargs)
         if self.tools is None:
@@ -387,6 +389,7 @@ class Writer:
         # own checks only when the live re-verification agrees with it.
         return self.live_record if self.verifications > 1 else self.record
 
+    @hides_environment
     def _validate(self, result, **_kwargs):
         self.validated.append(vars(result).get(cli._REVIEWED_REPLACEMENT_BASELINE_ATTR))
         setattr(
@@ -404,6 +407,7 @@ class Writer:
         self.signed += 1
         return self._real_sign(payload, broker)
 
+    @hides_environment
     def _verify_installed(self, repo, relative, **_kwargs):
         if self.fail_post_install:
             return None, "", "d" * 64, ["signature mismatch"]
@@ -447,7 +451,9 @@ class Writer:
             tools.mkdir(exist_ok=True)
             if not (tools / "git").exists():
                 _install_trusted_git_wrapper(tools, Path(sys.executable), Path(GIT))
-            monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+            monkeypatch.setenv(
+                "PATH", f"{tools}{os.pathsep}{environment_variable('PATH')}"
+            )
         self._real_sign = cli._sign_applied_encoding_manifest
         stubs = {
             "_load_trusted_runtime_attestation": {

@@ -13,6 +13,18 @@
       "why": "A non-computational unit is its own outcome, never a pass: a landed empty module would count as encoded law and hide the unit from the coverage that it does not have."
     },
     {
+      "category": "admission:zero-rule-module",
+      "cause": "encoder_output",
+      "fix": "Do not apply or promote the module. Keep the unit in the queue as `deferred_only` and encode it when the deferred dependency exists, or encode the rules the unit states with the dependency as an input.",
+      "gate": "workflow",
+      "id": "admission:zero-rule-module/deferred-only",
+      "requires": "A module offered for apply, reviewed-candidate promotion (new or replacement) or a review record has at least one rule.",
+      "severity": "important",
+      "site": "axiom_encode/harness/non_computational.py:zero_rule_admission_refusal",
+      "title": "A module that only defers outputs cannot land",
+      "why": "A deferral-only module encodes no rule: a new signing of it would count as encoded law. Deferral-only modules already on the base branch stay until they are re-encoded; no new one lands, and none replaces another module."
+    },
+    {
       "category": "apply-plan:validation-binding",
       "cause": "validator",
       "fix": "Rerun overlay validation and apply with candidate files that remain readable and unchanged.",
@@ -23,6 +35,42 @@
       "site": "axiom_encode/encode_apply_checks.py:apply_plan_capture_issue",
       "title": "Apply plan cannot be bound to validated artifacts",
       "why": "Review findings must be evaluated on the same bytes that apply installs."
+    },
+    {
+      "category": "apply:landing-path-retired",
+      "cause": "infra",
+      "fix": "Run encode without --apply, and land the validated candidate through a reviewed pull request and promote-reviewed-candidate.",
+      "gate": "workflow",
+      "id": "apply:landing-path-retired",
+      "requires": "A new or changed module is written and signed only by the reviewed-candidate promotion lane, the protected signing runtime, or an apply that requires a passed review record (--require-review).",
+      "severity": "important",
+      "site": "axiom_encode/encode_apply_checks.py:apply_landing_path_refusal",
+      "title": "encode --apply is retired as a landing path",
+      "why": "An unreviewed local apply signs bytes that no reviewer read; units land through the local queue and the reviewed promotion lane."
+    },
+    {
+      "category": "apply:test-expectation",
+      "cause": "encoder_output",
+      "fix": "Check the rule and the expected value against the source text and correct the one that is wrong. The encoder does not copy the engine's output into a test.",
+      "gate": "overlay",
+      "id": "apply:test-expectation/engine-mismatch",
+      "requires": "Every companion test output equals the value that the engine computes for its inputs, without a rewrite of the expected value.",
+      "severity": "important",
+      "site": "axiom_encode/encode_apply_checks.py:apply_test_rewrite_refusals",
+      "title": "A test's expected value differs from the engine output",
+      "why": "An expected value overwritten with the engine's own output is a tautology: it cannot fail, and it hides a wrong rule or a wrong test."
+    },
+    {
+      "category": "apply:test-input",
+      "cause": "encoder_output",
+      "fix": "Write the test input with the type that the rule declares. The encoder does not replace a test input with a type default.",
+      "gate": "overlay",
+      "id": "apply:test-input/wrong-type",
+      "requires": "Every companion test input has the type that the rule declares.",
+      "severity": "important",
+      "site": "axiom_encode/encode_apply_checks.py:apply_test_rewrite_refusals",
+      "title": "A test input has the wrong type",
+      "why": "A wrong-typed input replaced by a type default changes what the model's test asserts, and can make it vacuous."
     },
     {
       "category": "compile:rules-engine",
@@ -1668,6 +1716,30 @@
       "site": "axiom_encode/harness/validator_pipeline.py:_run_rulespec_test_cases",
       "title": "Expected refusal has no authenticated execution context",
       "why": "An expected-error label alone cannot prove that a source restriction rejected the intended principal computation."
+    },
+    {
+      "category": "tests:table-cell",
+      "cause": "encoder_output",
+      "fix": "Assign the table's index input in the case and expect the one cell value, or assert the derived rule that reads the table instead.",
+      "gate": "tests",
+      "id": "tests:table-cell/unevaluable",
+      "requires": "A companion output that names a local `indexed_by` parameter expects one cell (a scalar) in a case that assigns the table's index input.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:find_indexed_table_output_issues",
+      "title": "A companion case asserts a table parameter the test runner cannot evaluate",
+      "why": "The runner reads one table cell at the index the case assigns. Staging used to delete every such assertion without a record; a whole-table value or a missing or derived index cannot be checked."
+    },
+    {
+      "category": "tests:value",
+      "cause": "encoder_output",
+      "fix": "Expect one value per output; assert one table cell per case.",
+      "gate": "tests",
+      "id": "tests:value/not-scalar",
+      "requires": "Each expected output of a companion case is one value: a number, date, text or judgment.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:_compare_rulespec_output",
+      "title": "A companion case expects something other than one value",
+      "why": "The runner compares one value per output (or one per row for a row-ordered list); a mapping such as a whole table, or a null, cannot be compared and used to stop the run with an untyped error."
     },
     {
       "category": "validation-waivers:corpus-release-repin",

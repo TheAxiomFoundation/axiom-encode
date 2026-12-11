@@ -69,6 +69,7 @@ from axiom_encode.harness.evals import (
     _eval_suite_rulespec_roots,
     _evaluate_generated_artifact_with_repairs,
     _expected_eval_source_attestation,
+    _extract_generated_file_bundle,
     _format_existing_target_contract_guidance,
     _format_subparagraph_coverage_checklist,
     _hydrate_eval_root,
@@ -135,6 +136,7 @@ from axiom_encode.prompts import get_encoder_prompt
 from axiom_encode.repo_routing import find_policy_repo_root, monorepo_checkout_name
 from axiom_encode.signing_broker import get_signing_broker
 from axiom_encode.statute import CitationParts, citation_to_relative_rulespec_path
+from tests.environment_assertions import hides_environment, raising
 from tests.eval_evidence_fixtures import (
     install_test_eval_evidence_keys,
 )
@@ -498,6 +500,7 @@ def _bind_fake_source_results(
 def _fake_source_runner(*outcomes):
     pending = iter(outcomes)
 
+    @hides_environment
     def run(**kwargs):
         outcome = next(pending)
         if isinstance(outcome, BaseException):
@@ -552,11 +555,17 @@ def _complete_test_eval_suite(
     axiom_rules_path = tmp_path / "axiom-rules-engine"
     axiom_rules_path.mkdir(exist_ok=True)
     call_index = 0
+    signing_keys = {
+        EVAL_EVIDENCE_PRIVATE_KEY_ENV,
+        APPLY_MANIFEST_SIGNING_PRIVATE_KEY_ENV,
+    }
+    visible_signing_keys: list[str] = []
 
     def fake_source_results(**kwargs):
         nonlocal call_index
-        assert EVAL_EVIDENCE_PRIVATE_KEY_ENV not in os.environ
-        assert APPLY_MANIFEST_SIGNING_PRIVATE_KEY_ENV not in os.environ
+        # run_eval_suite records an exception raised here as a failed case, so
+        # an assert here would never fail the test. Check once the suite returns.
+        visible_signing_keys.extend(sorted(signing_keys & set(os.environ)))
         call_index += 1
         results = []
         for raw_spec in kwargs["runner_specs"]:
@@ -578,6 +587,7 @@ def _complete_test_eval_suite(
             policy_repo_path=tmp_path / "rulespec-us",
             corpus_release=corpus_release,
         )
+    assert visible_signing_keys == []
     return manifest, corpus_release, output_root, axiom_rules_path
 
 
@@ -5569,7 +5579,7 @@ class TestClaudePromptEval:
 
         with patch(
             "axiom_encode.harness.evals.subprocess.run",
-            side_effect=subprocess.TimeoutExpired(["claude"], timeout=1234),
+            side_effect=raising(subprocess.TimeoutExpired(["claude"], timeout=1234)),
         ):
             response = _run_claude_prompt_eval(runner, workspace, "review this")
 
@@ -5604,6 +5614,7 @@ class TestClaudePromptEval:
             stderr="",
         )
 
+        @hides_environment
         def return_after_deadline(*_args, **_kwargs):
             clock[0] = 106.0
             return completed
@@ -5719,7 +5730,7 @@ class TestClaudePromptEval:
         ):
             assert flag in command
         assert "bypassPermissions" not in command
-        child_environment = mock_run.call_args.kwargs["env"]
+        child_names = set(mock_run.call_args.kwargs["env"])
         for name in (
             EVAL_EVIDENCE_PRIVATE_KEY_ENV,
             APPLY_MANIFEST_SIGNING_PRIVATE_KEY_ENV,
@@ -5727,7 +5738,7 @@ class TestClaudePromptEval:
             "AXIOM_ENCODE_SIGNING_BROKER_PID",
             "AXIOM_ENCODE_SIGNING_BROKER_ACTIVE",
         ):
-            assert name not in child_environment
+            assert name not in child_names
         assert response.text == "review complete"
 
 
@@ -5748,6 +5759,7 @@ class TestCodexPromptEval:
         monkeypatch.setattr(evals_module.time, "monotonic", lambda: clock[0])
 
         class FakePopen:
+            @hides_environment
             def __init__(self, cmd, stdout, stderr, text, cwd, stdin=None, env=None):
                 self.args = cmd
                 self.returncode = 0
@@ -5762,6 +5774,7 @@ class TestCodexPromptEval:
             def kill(self):
                 self.returncode = -9
 
+        @hides_environment
         def return_after_deadline(*_args, **_kwargs):
             clock[0] = 106.0
             return False
@@ -7405,9 +7418,11 @@ rules:
     assert "else if" not in content
     test_content = output_file.with_name("b.test.yaml").read_text()
     assert "average_account_benefits_ratio_lower_bound_band_0" in test_content
+    # The model's table assertion is kept; the typed check
+    # `tests:table-cell/unevaluable` judges it.
     assert (
         "applicable_percentage_3201_by_average_account_benefits_ratio_band"
-        not in test_content
+        in test_content
     )
     assert "average_account_benefits_ratio_band" in test_content
 
@@ -7489,14 +7504,27 @@ rules:
     ) in content
     test_content = output_file.with_name("b.test.yaml").read_text()
     assert "average_account_benefits_ratio_band_threshold_2_5" in test_content
+    # The model's table assertion is kept; the typed check
+    # `tests:table-cell/unevaluable` judges it.
     assert (
         "applicable_percentage_3201_by_average_account_benefits_ratio_band"
-        not in test_content
+        in test_content
     )
     assert "average_account_benefits_ratio_band" in test_content
 
 
-def test_materialize_eval_artifact_repairs_chained_conditionals_without_table_scalars(
+def _model_formula(llm_response: str, rule_index: int) -> str:
+    """The formula the model wrote, from its file bundle."""
+    bundle = _extract_generated_file_bundle(llm_response)
+    main = next(
+        text
+        for name, text in bundle.items()
+        if name.endswith(".yaml") and not name.endswith(".test.yaml")
+    )
+    return yaml.safe_load(main)["rules"][rule_index]["versions"][0]["formula"]
+
+
+def test_materialize_eval_artifact_keeps_chained_conditionals_without_table_scalars(
     tmp_path,
 ):
     output_file = tmp_path / "runner" / "statutes" / "26" / "3241" / "b.yaml"
@@ -7564,17 +7592,16 @@ rules:
 
     assert wrote is True
     content = output_file.read_text()
-    assert "elif" not in content
-    assert "else if" not in content
     assert "1000000.0" not in content
     payload = yaml.safe_load(content)
     assert 2 not in payload["rules"][1]["versions"][0]["values"]
+    # The model's `else if` chain is kept as written; the engine judges it.
     formula = payload["rules"][2]["versions"][0]["formula"]
-    assert formula.startswith("if average_account_benefits_ratio < ")
-    assert " else: if average_account_benefits_ratio >= " in formula
+    assert formula == _model_formula(llm_response, 2)
+    assert "else if" in formula
 
 
-def test_materialize_eval_artifact_repairs_multiline_conditional_branch(
+def test_materialize_eval_artifact_keeps_multiline_conditional_branch(
     tmp_path,
 ):
     output_file = tmp_path / "runner" / "statutes" / "26" / "1402" / "b.yaml"
@@ -7615,20 +7642,13 @@ rules:
 
     assert wrote is True
     payload = yaml.safe_load(output_file.read_text())
-    formula = payload["rules"][0]["versions"][0]["formula"]
-    assert "else if" not in formula
-    assert "elif" not in formula
-    assert (
-        "else: if net_earnings_from_self_employment "
-        "< minimum_self_employment_income_threshold: 0 else: min("
-    ) in formula
-    assert (
-        "contribution_and_benefit_base_under_section_230_of_social_security_act"
-        in formula
+    # Staging keeps the model's formula as written; the engine judges it.
+    assert payload["rules"][0]["versions"][0]["formula"] == _model_formula(
+        llm_response, 0
     )
 
 
-def test_materialize_eval_artifact_repairs_multiline_else_if_conditions(
+def test_materialize_eval_artifact_keeps_multiline_else_if_conditions(
     tmp_path,
 ):
     output_file = tmp_path / "runner" / "statutes" / "26" / "1402" / "b.yaml"
@@ -7666,21 +7686,13 @@ rules:
 
     assert wrote is True
     payload = yaml.safe_load(output_file.read_text())
-    formula = payload["rules"][0]["versions"][0]["formula"]
-    assert "else if" not in formula
-    assert "elif" not in formula
-    assert (
-        "if church_employee_income and "
-        "apply_section_1402_j_2_special_rules_for_church_income: "
-        "self_employment_income_for_church_employee_under_section_1402_j_2"
-    ) in formula
-    assert (
-        "if net_earnings_from_self_employment "
-        "< self_employment_income_small_amount_exclusion_threshold: 0"
-    ) in formula
+    # Staging keeps the model's formula as written; the engine judges it.
+    assert payload["rules"][0]["versions"][0]["formula"] == _model_formula(
+        llm_response, 0
+    )
 
 
-def test_materialize_eval_artifact_repairs_then_conditionals(
+def test_materialize_eval_artifact_keeps_then_conditionals(
     tmp_path,
 ):
     output_file = tmp_path / "runner" / "statutes" / "26" / "1402" / "b.yaml"
@@ -7711,16 +7723,13 @@ rules:
 
     assert wrote is True
     payload = yaml.safe_load(output_file.read_text())
-    formula = payload["rules"][0]["versions"][0]["formula"]
-    assert "then:" not in formula
-    assert (
-        "if net_earnings_from_self_employment >= self_employment_income_minimum_amount "
-        "and not individual_is_nonresident_alien_individual: "
-        "net_earnings_from_self_employment else: 0"
-    ) == formula
+    # Staging keeps the model's formula as written; the engine judges it.
+    assert payload["rules"][0]["versions"][0]["formula"] == _model_formula(
+        llm_response, 0
+    )
 
 
-def test_materialize_eval_artifact_repairs_python_ternary_formulas(
+def test_materialize_eval_artifact_keeps_python_ternary_formulas(
     tmp_path,
 ):
     output_file = tmp_path / "runner" / "statutes" / "26" / "164" / "f.yaml"
@@ -7752,12 +7761,10 @@ rules:
 
     assert wrote is True
     payload = yaml.safe_load(output_file.read_text())
-    formula = payload["rules"][0]["versions"][0]["formula"]
-    assert (
-        "if taxpayer_is_individual: self_employment_tax_deduction_fraction * "
-        "( old_age_survivors_and_disability_insurance_tax + "
-        "self_employment_income_tax ) else: 0"
-    ) == formula
+    # Staging keeps the model's formula as written; the engine judges it.
+    assert payload["rules"][0]["versions"][0]["formula"] == _model_formula(
+        llm_response, 0
+    )
 
 
 def test_materialize_eval_artifact_preserves_open_interval_source_table_rows(
@@ -9127,6 +9134,7 @@ def test_run_codex_prompt_eval_records_idle_timeout_threshold(tmp_path):
     bundle = "=== FILE: example.yaml ===\nformat: rulespec/v1\nrules: []\n"
 
     class FakePopen:
+        @hides_environment
         def __init__(self, cmd, stdout, stderr, text, cwd, stdin=None, env=None):
             self.args = cmd
             self.returncode = None
@@ -9145,9 +9153,11 @@ def test_run_codex_prompt_eval_records_idle_timeout_threshold(tmp_path):
         patch("axiom_encode.harness.evals.subprocess.Popen", FakePopen),
         patch(
             "axiom_encode.harness.evals._wait_for_codex_process",
-            side_effect=subprocess.TimeoutExpired(
-                cmd=["codex", "exec"],
-                timeout=300,
+            side_effect=raising(
+                subprocess.TimeoutExpired(
+                    cmd=["codex", "exec"],
+                    timeout=300,
+                )
             ),
         ),
     ):
@@ -9182,6 +9192,7 @@ def test_codex_timeout_error_names_limit_last_event_and_its_age(tmp_path):
     ]
 
     class FakePopen:
+        @hides_environment
         def __init__(self, cmd, stdout, stderr, text, cwd, stdin=None, env=None):
             self.args = cmd
             self.returncode = None
@@ -9204,7 +9215,7 @@ def test_codex_timeout_error_names_limit_last_event_and_its_age(tmp_path):
         patch("axiom_encode.harness.evals.subprocess.Popen", FakePopen),
         patch(
             "axiom_encode.harness.evals._wait_for_codex_process",
-            side_effect=timeout,
+            side_effect=raising(timeout),
         ),
     ):
         response = _run_codex_prompt_eval(runner, workspace, "prompt")
@@ -9319,6 +9330,7 @@ def test_codex_idle_timeout_precedes_longer_case_budget(tmp_path, monkeypatch):
     monkeypatch.setattr(evals_module.time, "monotonic", lambda: 100.0)
 
     class FakePopen:
+        @hides_environment
         def __init__(self, cmd, stdout, stderr, text, cwd, stdin=None, env=None):
             self.args = cmd
             self.returncode = None
@@ -9340,9 +9352,11 @@ def test_codex_idle_timeout_precedes_longer_case_budget(tmp_path, monkeypatch):
             patch("axiom_encode.harness.evals.subprocess.Popen", FakePopen),
             patch(
                 "axiom_encode.harness.evals._wait_for_codex_process",
-                side_effect=subprocess.TimeoutExpired(
-                    cmd=["codex", "exec"],
-                    timeout=300,
+                side_effect=raising(
+                    subprocess.TimeoutExpired(
+                        cmd=["codex", "exec"],
+                        timeout=300,
+                    )
                 ),
             ),
         ):
@@ -9641,6 +9655,7 @@ def test_eval_result_payload_round_trips_prompt_digests():
         )
 
         class FakePopen:
+            @hides_environment
             def __init__(self, cmd, stdout, stderr, text, cwd, stdin=None, env=None):
                 self.args = cmd
                 self.returncode = None
@@ -9704,6 +9719,7 @@ def test_eval_result_payload_round_trips_prompt_digests():
         bundle = "=== FILE: example.yaml ===\nformat: rulespec/v1\nrules: []\n"
 
         class FakePopen:
+            @hides_environment
             def __init__(self, cmd, stdout, stderr, text, cwd, stdin=None, env=None):
                 self.args = cmd
                 self.returncode = None
@@ -9725,8 +9741,8 @@ def test_eval_result_payload_round_trips_prompt_digests():
             patch("axiom_encode.harness.evals.subprocess.Popen", FakePopen),
             patch(
                 "axiom_encode.harness.evals._wait_for_codex_process",
-                side_effect=subprocess.TimeoutExpired(
-                    cmd=["codex", "exec"], timeout=600
+                side_effect=raising(
+                    subprocess.TimeoutExpired(cmd=["codex", "exec"], timeout=600)
                 ),
             ),
         ):
@@ -9748,6 +9764,7 @@ def test_eval_result_payload_round_trips_prompt_digests():
         )
 
         class FakePopen:
+            @hides_environment
             def __init__(self, cmd, stdout, stderr, text, cwd, stdin=None, env=None):
                 self.args = cmd
                 self.returncode = 0
@@ -9812,6 +9829,7 @@ class TestEvaluateArtifact:
             observed_staging_roots.append(pipeline.validation_staging_root)
             return Path("/opt/axiom-rules-engine")
 
+        @hides_environment
         def compile_timeout(**kwargs):
             raise subprocess.TimeoutExpired(
                 [
@@ -10793,9 +10811,13 @@ rules: []
         mock_evaluate.assert_called_once()
         mock_repair.assert_not_called()
 
-    def test_generated_eval_reanchors_same_and_amendment_document_proofs(
+    def test_generated_eval_reanchors_only_typographic_proofs_across_documents(
         self, capsys, tmp_path
     ):
+        """Each atom reads its own cited document. The amendment excerpt differs
+        only by whitespace and is stored as printed; the current-law excerpt
+        respells letters ("Grosse" for "Größe"), a bullet and joins "3Die", so
+        it is not re-anchored and stays refused."""
         current_citation = "de/statute/estg/32a"
         amendment_citation = (
             "de/statute/bgbl-2024-i-449/steuerfortentwicklungsgesetz/document-1"
@@ -10893,9 +10915,12 @@ rules: []
             "`basic_allowance_upper_income` proof atom 0 `source.excerpt` "
             f"does not appear in `{amendment_citation}`."
         )
-        before = SimpleNamespace(ci_issues=[fifth_band_issue])
-        after_first_repair = SimpleNamespace(ci_issues=[basic_allowance_issue])
-        after = SimpleNamespace(ci_issues=[], ci_pass=True)
+        before = SimpleNamespace(ci_issues=[fifth_band_issue, basic_allowance_issue])
+        after = SimpleNamespace(ci_issues=[fifth_band_issue], ci_pass=False)
+        model_fifth_band_excerpt = (
+            "5. von 277 826 Euro an: 0,45 * x - 19 470,38. 3 Die Grosse "
+            '"y" ist ein Zehntausendstel'
+        )
         release = object()
         requested_paths = []
 
@@ -10909,8 +10934,8 @@ rules: []
         with (
             patch(
                 "axiom_encode.harness.evals.evaluate_artifact",
-                side_effect=[before, after_first_repair, after],
-            ) as mock_evaluate,
+                side_effect=[before, after, after],
+            ),
             patch(
                 "axiom_encode.cli._local_source_text_for_corpus_path",
                 side_effect=source_for_citation,
@@ -10931,18 +10956,17 @@ rules: []
             for rule in repaired["rules"]
         ]
         assert result is after
-        assert mock_evaluate.call_count == 3
-        assert requested_paths == [
+        assert requested_paths[:2] == [
             (current_citation, release),
             (amendment_citation, release),
         ]
-        assert repaired_sources[0]["excerpt"] == current_source
+        assert repaired_sources[0]["excerpt"] == model_fifth_band_excerpt
         assert repaired_sources[1]["excerpt"] == amendment_source
         output = capsys.readouterr().out
-        assert "auto_reanchored_proof_excerpts:fifth_band_rate[0]" in output
         assert (
             "auto_reanchored_proof_excerpts:basic_allowance_upper_income[0]" in output
         )
+        assert "auto_reanchored_proof_excerpts:fifth_band_rate[0]" not in output
 
     def test_generated_eval_logs_failed_closed_reanchor_attempt(self, capsys, tmp_path):
         citation = "de/statute/estg/32a"
@@ -15017,12 +15041,10 @@ class TestGeneratedBundleCleaning:
             "and shall not exceed $500 with respect to each half kilowatt of capacity"
         )
         formula = payload["rules"][0]["versions"][0]["formula"]
-        assert "base_expenditures =" not in formula
-        assert "credit =" not in formula
-        assert (
-            "residential_clean_energy_applicable_percentage * "
-            "(max(0, qualified_solar_electric_property_expenditures)"
-        ) in formula
+        # Formula-local assignments are kept as written; the engine refuses a
+        # let-binding with a typed compile error that names it.
+        assert "base_expenditures =" in formula
+        assert "credit =" in formula
 
     def test_materialize_eval_artifact_cleans_bundled_rulespec_fences(self, tmp_path):
         output_file = tmp_path / "source" / "uksi-2006-965-regulation-2.yaml"
@@ -15151,7 +15173,7 @@ rules:
 
         assert wrote is True
         test_text = output_file.with_suffix(".test.yaml").read_text()
-        assert "pre_effective_zero" not in test_text
+        assert "pre_effective_zero" in test_text
         assert "period: 2026-01" in test_text
 
     def test_materialize_eval_artifact_normalizes_quoted_date_outputs(self, tmp_path):
@@ -15295,7 +15317,7 @@ case_branch_ii_applies:
         assert "name: case_branch_ii_applies" in test_text
         assert "case_branch_ii_applies:" not in test_text
 
-    def test_normalize_test_periods_drops_speculative_pre_effective_zero_case_for_monthly_update(
+    def test_normalize_test_periods_keeps_pre_effective_zero_case_for_monthly_update(
         self,
     ):
         rulespec_text = """format: rulespec/v1
@@ -15331,7 +15353,7 @@ rules:
             source_text=source_text,
         )
 
-        assert "pre_effective_month_zero" not in test_text
+        assert "pre_effective_month_zero" in test_text
         assert "period: 2026-01" in test_text
 
     def test_normalize_test_case_value_preserves_invalid_numeric_expression(self):
@@ -18333,6 +18355,7 @@ class TestOpenAIEvalRequest:
         monkeypatch.setattr(evals_module.time, "monotonic", lambda: clock[0])
         ok_response = Mock(status_code=200)
 
+        @hides_environment
         def return_after_deadline(*_args, **kwargs):
             assert kwargs["timeout"] == (5.0, 5.0)
             clock[0] = 106.0
@@ -18607,8 +18630,9 @@ class TestEvalSuiteManifest:
         metrics = _fake_eval_result("runner", "citation").metrics
 
         def evaluate_without_private_key(**_kwargs):
-            assert EVAL_EVIDENCE_PRIVATE_KEY_ENV not in os.environ
-            assert APPLY_MANIFEST_SIGNING_PRIVATE_KEY_ENV not in os.environ
+            names = set(os.environ)
+            assert EVAL_EVIDENCE_PRIVATE_KEY_ENV not in names
+            assert APPLY_MANIFEST_SIGNING_PRIVATE_KEY_ENV not in names
             return metrics
 
         with patch(
@@ -24706,6 +24730,7 @@ class TestCodexPromptEvalPolicyEngineSkillIsolation:
         observed_skills_dirs: list[bool] = []
 
         class FakePopen:
+            @hides_environment
             def __init__(self, cmd, stdout, stderr, text, cwd, stdin=None, env=None):
                 self.args = cmd
                 self.returncode = 0
@@ -24784,6 +24809,7 @@ class TestCodexPromptEvalPolicyEngineSkillIsolation:
         )
 
         class FakePopen:
+            @hides_environment
             def __init__(self, cmd, stdout, stderr, text, cwd, stdin=None, env=None):
                 self.args = cmd
                 self.returncode = 0
@@ -24836,6 +24862,7 @@ class TestCodexPromptEvalPolicyEngineSkillIsolation:
         event_line = json.dumps({"type": "error", "message": rejection})
 
         class FakePopen:
+            @hides_environment
             def __init__(self, cmd, stdout, stderr, text, cwd, stdin=None, env=None):
                 self.args = cmd
                 self.returncode = 1

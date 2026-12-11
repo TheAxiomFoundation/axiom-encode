@@ -29,6 +29,7 @@ from axiom_encode.corpus_resolver import (
     CorpusSourceSliceError,
     slice_corpus_source_text,
 )
+from tests.environment_assertions import environment_variable
 
 FIXTURE = (
     Path(__file__).parent / "fixtures" / "cfr_block_slicer" / "part_273_skeleton.json"
@@ -220,7 +221,9 @@ ENV_BODIES = "AXIOM_ENCODE_CFR_273_SECTION_BODIES"
     reason=f"{ENV_BODIES} names a JSON file of pinned part 273 section bodies",
 )
 def test_pinned_part_273_section_bodies_match_publisher_spans():
-    bodies = json.loads(Path(os.environ[ENV_BODIES]).read_text(encoding="utf-8"))
+    bodies = json.loads(
+        Path(environment_variable(ENV_BODIES)).read_text(encoding="utf-8")
+    )
     checked = 0
     for section, data in _skeleton().items():
         body = bodies[section]

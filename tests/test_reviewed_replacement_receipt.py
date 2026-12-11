@@ -20,6 +20,7 @@ import pytest
 import axiom_encode.cli as cli
 from axiom_encode import reviewed_replacement_admission as admission
 from axiom_encode import reviewed_replacement_receipt as receipt
+from tests.environment_assertions import Names
 from tests.test_cli import TEST_APPLY_SIGNING_BROKER
 
 PRIMARY = "us-az/policies/des/faa5/expanded.yaml"
@@ -79,7 +80,7 @@ def git(repo: Path, *args: str) -> str:
         check=True,
         capture_output=True,
         text=True,
-        env={**os.environ, **GIT_ENV},
+        env=Names({"PATH": os.environ.get("PATH", os.defpath), **GIT_ENV}),
     ).stdout.strip()
 
 
@@ -195,7 +196,7 @@ class Replacement:
             ],
             check=True,
             capture_output=True,
-            env={**os.environ, **GIT_ENV},
+            env=Names({"PATH": os.environ.get("PATH", os.defpath), **GIT_ENV}),
         ).stdout
         return receipt.read_set(listing, self.install_paths())
 

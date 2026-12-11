@@ -472,7 +472,7 @@ def test_additional_closed_contract_edges(mutation):
     assert bind(value) is None
 
 
-def test_ordinary_materializer_canonical_conditionals_preserve_complete_contract(
+def test_ordinary_materializer_keeps_the_complete_contract_as_written(
     tmp_path,
 ):
     from axiom_encode.harness.evals import _normalize_main_eval_content
@@ -488,28 +488,13 @@ def test_ordinary_materializer_canonical_conditionals_preserve_complete_contract
     after = bind_capital_gift(normalized, SOURCE, GUIDE)
     assert before is not None
     assert after is not None
-    from dataclasses import replace
     from hashlib import sha256
 
+    # Staging keeps the model's formulas as written (the conditional and
+    # let-binding rewrites are removed), so the bound contract is unchanged.
+    assert normalized == original
+    assert after == before
     assert before.content_sha256 == sha256(original.encode()).hexdigest()
-    assert after.content_sha256 == sha256(normalized.encode()).hexdigest()
-    assert after.content_sha256 != before.content_sha256
-    assert replace(after, content_sha256=before.content_sha256) == before
-    changed = [
-        (a, b)
-        for a, b in zip(
-            yaml.safe_load(original)["rules"],
-            yaml.safe_load(normalized)["rules"],
-            strict=True,
-        )
-        if a != b
-    ]
-    assert len(changed) == 12
-    assert all(
-        " ".join(a["versions"][0]["formula"].split())
-        == " ".join(b["versions"][0]["formula"].split())
-        for a, b in changed
-    )
 
 
 @pytest.mark.parametrize(

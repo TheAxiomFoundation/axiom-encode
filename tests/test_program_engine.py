@@ -15,12 +15,14 @@ import json
 import os
 import stat
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 import yaml
 
 from axiom_encode import cli, program_engine
+from tests.environment_assertions import Names, hides_environment, unset_variable
 
 _SPEC = importlib.util.spec_from_file_location(
     "provision_verification_supervisor_program_engine",
@@ -348,7 +350,7 @@ def test_reader_returns_the_attested_engine(provisioned):
 
 
 def test_reader_requires_the_trusted_runtime(provisioned, monkeypatch):
-    monkeypatch.delenv(cli._TRUSTED_RUNTIME_ENV)
+    unset_variable(monkeypatch, cli._TRUSTED_RUNTIME_ENV)
     with pytest.raises(program_engine.ProgramEngineError, match="trusted runtime"):
         program_engine.trusted_program_rules_engine(COMMIT)
 
@@ -601,10 +603,11 @@ def _steps() -> dict:
     return {step.get("name"): step for step in _encode_job()["steps"]}
 
 
+@hides_environment
 def _run_step(
     script: str,
     tmp_path: Path,
-    env: dict[str, str],
+    env: Mapping[str, str],
     stubs: dict[str, str] | None = None,
 ):
     """Run one step's script under bash -e, as Actions does, with stub tools."""
@@ -624,12 +627,14 @@ def _run_step(
     result = subprocess.run(
         ["bash", "-e", "-c", script],
         cwd=tmp_path,
-        env={
-            "PATH": f"{bin_dir}:/usr/bin:/bin",
-            "GITHUB_OUTPUT": str(output),
-            "HOME": str(tmp_path),
-            **env,
-        },
+        env=Names(
+            {
+                "PATH": f"{bin_dir}:/usr/bin:/bin",
+                "GITHUB_OUTPUT": str(output),
+                "HOME": str(tmp_path),
+                **env,
+            }
+        ),
         capture_output=True,
         text=True,
         timeout=60,
