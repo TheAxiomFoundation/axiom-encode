@@ -65,6 +65,7 @@ from axiom_encode.corpus_attestation_carry import (
 )
 from axiom_encode.harness import evals
 from axiom_encode.harness.validator_pipeline import ValidatorPipeline
+from tests.environment_assertions import environment_variable
 from tests.release_object_fixtures import (
     TEST_RELEASE_PUBLIC_KEY,
     bind_test_corpus_release,
@@ -607,11 +608,11 @@ def test_repealed_status_change_is_a_unit_change(tmp_path):
 def test_closure_covers_reads_on_real_manifests(engine):
     from axiom_encode.corpus_resolver import LocalCorpusRelease
 
-    repo = Path(os.environ["AXIOM_CARRY_CLOSURE_RULESPEC"]).resolve()
-    corpus = Path(os.environ["AXIOM_CARRY_CLOSURE_CORPUS"]).resolve()
-    keys = [os.environ["AXIOM_CARRY_CLOSURE_PUBLIC_KEY"]]
+    repo = Path(environment_variable("AXIOM_CARRY_CLOSURE_RULESPEC")).resolve()
+    corpus = Path(environment_variable("AXIOM_CARRY_CLOSURE_CORPUS")).resolve()
+    keys = [environment_variable("AXIOM_CARRY_CLOSURE_PUBLIC_KEY")]
     attested = _load_verified_release(
-        Path(os.environ["AXIOM_CARRY_CLOSURE_RELEASE"]), keys
+        Path(environment_variable("AXIOM_CARRY_CLOSURE_RELEASE")), keys
     )
     release = LocalCorpusRelease(corpus, attested.name, attested.content_sha256, keys)
     view = corpus_view(corpus, attested, keys)

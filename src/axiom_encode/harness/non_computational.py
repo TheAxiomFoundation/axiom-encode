@@ -49,6 +49,10 @@ Outcome of a validated unit (``unit_outcome``):
 A ``non_computational`` unit never enters the landing lane:
 :func:`non_computational_admission_refusal` refuses an empty claim at apply,
 at reviewed-candidate promotion and in a review record.
+:func:`zero_rule_admission_refusal` refuses, at the same points, every module
+with zero rules: an empty claim, and a ``deferred_only`` module (owner decision
+2026-12-09: no new zero-rule module lands; modules already on the base branch
+stay until they are re-encoded).
 """
 
 from __future__ import annotations
@@ -567,4 +571,59 @@ def non_computational_admission_refusal(rulespec: str | bytes) -> str | None:
         f"[{CHECK_NON_COMPUTATIONAL_ADMISSION.id}] The module has no rules and "
         "no `module.deferred_outputs`: a non_computational unit is not an "
         "encoding and cannot be applied, promoted or signed."
+    )
+
+
+CHECK_ZERO_RULE_DEFERRED_ONLY_ADMISSION = declare_check(
+    "admission:zero-rule-module/deferred-only",
+    title="A module that only defers outputs cannot land",
+    requires=(
+        "A module offered for apply, reviewed-candidate promotion (new or "
+        "replacement) or a review record has at least one rule."
+    ),
+    why=(
+        "A deferral-only module encodes no rule: a new signing of it would "
+        "count as encoded law. Deferral-only modules already on the base "
+        "branch stay until they are re-encoded; no new one lands, and none "
+        "replaces another module."
+    ),
+    fix=(
+        "Do not apply or promote the module. Keep the unit in the queue as "
+        "`deferred_only` and encode it when the deferred dependency exists, "
+        "or encode the rules the unit states with the dependency as an input."
+    ),
+    cause="encoder_output",
+    gate="workflow",
+    site=f"{_SITE}:zero_rule_admission_refusal",
+)
+
+
+def zero_rule_admission_refusal(rulespec: str | bytes) -> str | None:
+    """The landing refusal of a module with zero rules, or None.
+
+    An empty claim keeps its own reason
+    (:func:`non_computational_admission_refusal`); a module with no rule and
+    at least one ``module.deferred_outputs`` entry gets
+    :data:`CHECK_ZERO_RULE_DEFERRED_ONLY_ADMISSION`. Called on the exact bytes
+    to be signed, so it never reads a module that the landing does not write.
+    """
+
+    refusal = non_computational_admission_refusal(rulespec)
+    if refusal is not None:
+        return refusal
+    try:
+        text = rulespec.decode("utf-8") if isinstance(rulespec, bytes) else rulespec
+        payload = yaml.safe_load(text)
+    except (UnicodeError, yaml.YAMLError, ValueError, TypeError, RecursionError):
+        return None
+    if (
+        not isinstance(payload, Mapping)
+        or payload.get("format") != "rulespec/v1"
+        or not is_deferred_only_module(payload)
+    ):
+        return None
+    return (
+        f"[{CHECK_ZERO_RULE_DEFERRED_ONLY_ADMISSION.id}] The module has no rules "
+        "and only `module.deferred_outputs`: a deferred_only module is not an "
+        "encoded rule and cannot be applied, promoted or signed."
     )

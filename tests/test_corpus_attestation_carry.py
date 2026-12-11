@@ -29,6 +29,7 @@ from axiom_encode.harness.evals import (
     CorpusAmendmentDocument,
     resolve_corpus_source_unit,
 )
+from tests.environment_assertions import environment_variable
 from tests.release_object_fixtures import (
     TEST_RELEASE_PUBLIC_KEY,
     bind_test_corpus_release,
@@ -1855,7 +1856,7 @@ def test_checkout_with_another_name_is_refused(tmp_path):
     reason="set AXIOM_CARRY_DIFFERENTIAL_RULESPEC to a rulespec-us checkout",
 )
 def test_import_lookups_equal_the_encoders_on_a_real_checkout():
-    repo = Path(os.environ["AXIOM_CARRY_DIFFERENTIAL_RULESPEC"]).resolve()
+    repo = Path(environment_variable("AXIOM_CARRY_DIFFERENTIAL_RULESPEC")).resolve()
     from axiom_encode.corpus_attestation_carry import encoder_import_corpus_lookups
 
     checked = 0

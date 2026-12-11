@@ -273,20 +273,16 @@ from .validator_pipeline import (
     extract_numeric_occurrences_from_text,
     extract_typed_numeric_inventory_occurrences_from_text,
     find_deferred_output_issues,
-    find_judgment_positive_companion_output_issues,
-    find_missing_derived_companion_output_issues,
     find_ungrounded_numeric_issues_scoped,
     find_unused_import_issues,
     find_unused_modifier_parameter_issues,
     normalize_source_backed_half_up_rounding_occurrence_text,
     numeric_value_is_grounded,
     repair_copied_cross_reference_summary,
-    repair_formula_let_bindings,
     repair_source_table_band_scalar_parameters,
     repair_source_table_interval_row_alignment,
     repair_source_table_interval_tests,
     repair_source_table_open_ended_bound_sentinels,
-    repair_unsupported_chained_conditionals,
     source_backed_half_up_increment_spans,
     source_backed_half_up_rounding_helper_count,
 )
@@ -11609,10 +11605,11 @@ def _only_proof_import_hashes_changed(
     return compare(before, after, ()) and changed == expected_change_count
 
 
+# The eval phase never writes a companion case that the model did not write.
+# A missing derived-output, positive-Judgment or zero-branch case stays a
+# refusal whose message names the uncovered output; the model writes the case
+# on its next attempt. (The `encode --apply` lane keeps its own repairs.)
 _EVAL_COMPANION_REPAIR_MARKERS = (
-    "Judgment rule missing positive companion output coverage:",
-    "Derived rule missing companion output coverage:",
-    "Zero branch test coverage missing:",
     "mixes derived output entities",
     "input invalid: relation ",
 )
@@ -11692,32 +11689,6 @@ def _apply_generated_eval_repairs(
     if relative_output is None or not test_file.exists():
         return repairs
 
-    try:
-        rules_content = rulespec_file.read_text()
-        test_cases = yaml.safe_load(test_file.read_text()) or []
-    except (OSError, ValueError, yaml.YAMLError):
-        return repairs
-    if isinstance(test_cases, list):
-        exhaustive_coverage_issues = [
-            *find_missing_derived_companion_output_issues(
-                rules_content,
-                test_cases,
-                rules_file=rulespec_file,
-                policy_repo_path=policy_repo_root,
-            ),
-            *find_judgment_positive_companion_output_issues(
-                rules_content,
-                test_cases,
-                rules_file=rulespec_file,
-                policy_repo_path=policy_repo_root,
-            ),
-        ]
-        companion_issues.extend(
-            issue
-            for issue in exhaustive_coverage_issues
-            if issue not in companion_issues
-        )
-
     # Reuse the CLI's deterministic companion-test repair helpers lazily to
     # avoid an import cycle: cli imports this module during startup.
     if cli_helpers is None:
@@ -11733,40 +11704,6 @@ def _apply_generated_eval_repairs(
                 relative_output=relative_output,
             )
         )
-    repairs.extend(
-        f"derived_output:{name}"
-        for name in cli_helpers._append_generated_derived_output_tests_in_overlay(
-            rules_file=rulespec_file,
-            test_file=test_file,
-            policy_repo_path=policy_repo_root,
-            axiom_rules_path=axiom_rules_path,
-            rulespec_dependency_roots=rulespec_dependency_roots,
-            relative_output=relative_output,
-            issues=companion_issues,
-        )
-    )
-    repairs.extend(
-        f"judgment_positive:{name}"
-        for name in cli_helpers._append_generated_judgment_positive_tests_in_overlay(
-            rules_file=rulespec_file,
-            test_file=test_file,
-            policy_repo_path=policy_repo_root,
-            axiom_rules_path=axiom_rules_path,
-            relative_output=relative_output,
-            issues=companion_issues,
-            rulespec_dependency_roots=rulespec_dependency_roots,
-        )
-    )
-    repairs.extend(
-        f"zero_branch:{name}"
-        for name in cli_helpers._append_generated_zero_branch_tests_if_missing(
-            rules_file=rulespec_file,
-            test_file=test_file,
-            repo_path=policy_repo_root,
-            relative_output=relative_output,
-            issues=companion_issues,
-        )
-    )
     return repairs
 
 
@@ -21431,10 +21368,10 @@ def _normalize_main_eval_content(
         normalized,
         rules_file=target_path,
     )
-    normalized, _let_binding_repairs = repair_formula_let_bindings(normalized)
-    normalized, _conditional_repairs = repair_unsupported_chained_conditionals(
-        normalized
-    )
+    # The model's formulas are kept as written. Staging used to inline
+    # formula-local assignments and rewrite `elif`/`then:`/ternary forms; the
+    # engine parses multi-line and `elif` conditionals itself and refuses a
+    # let-binding with a typed compile error that names it.
     return normalized
 
 
@@ -21460,30 +21397,6 @@ def _rulespec_rule_names(content: str) -> set[str]:
 
 def _removed_rulespec_rule_names(original: str, normalized: str) -> set[str]:
     return _rulespec_rule_names(original) - _rulespec_rule_names(normalized)
-
-
-def _indexed_parameter_rule_names(content: str) -> set[str]:
-    try:
-        payload = yaml.safe_load(content)
-    except (yaml.YAMLError, ValueError):
-        return set()
-    if not isinstance(payload, dict):
-        return set()
-    rules = payload.get("rules")
-    if not isinstance(rules, list):
-        return set()
-    names: set[str] = set()
-    for rule in rules:
-        if not isinstance(rule, dict):
-            continue
-        if str(rule.get("kind") or "").strip().lower() != "parameter":
-            continue
-        if rule.get("indexed_by") is None:
-            continue
-        name = str(rule.get("name") or "").strip()
-        if name:
-            names.add(name)
-    return names
 
 
 def _strip_test_outputs_for_rule_names(
@@ -21768,7 +21681,17 @@ def _normalize_single_amount_row_test_content(
     rulespec_content: str | None = None,
     source_text: str | None = None,
 ) -> str:
-    """Drop alternate-branch tests for one-row fixed-amount slices."""
+    """Normalize test values for one-row fixed-amount slices.
+
+    Every case, output and period stays as the model wrote it; only values are
+    normalized (comma literals, numeric strings, dates), as for other slices.
+    Staging used to drop `alternate` and annual `effective_date_boundary`
+    cases, every non-numeric output of a case with more than one output, and
+    rewrite annual periods: each removed or changed an assertion of the model
+    without a record. The validator now judges the model's own cases.
+    ``rulespec_content`` and ``source_text`` are no longer read.
+    """
+    del rulespec_content, source_text
     normalized = _normalize_comma_numeric_literals(content)
     try:
         payload = yaml.safe_load(normalized)
@@ -21778,116 +21701,30 @@ def _normalize_single_amount_row_test_content(
     if payload is None:
         return normalized
 
-    annual_period = bool(
-        rulespec_content
-        and re.search(r"^\s*period:\s*Year\s*$", rulespec_content, flags=re.MULTILINE)
-    )
-    effective_date = _extract_effective_date_for_tests(
-        rulespec_content=rulespec_content,
-        source_text=source_text,
-    )
-
-    def should_keep(case_name: str | None) -> bool:
-        if not case_name:
-            return True
-        lowered = case_name.lower()
-        if "alternate" in lowered:
-            return False
-        if annual_period and "effective_date_boundary" in lowered:
-            return False
-        return True
-
     def normalize_case(case: object) -> object:
         if not isinstance(case, dict):
             return case
         if _is_exact_repair_removal_marker(case):
             return case
         normalized_case = dict(case)
-        if annual_period and effective_date is not None:
-            normalized_case["period"] = _normalize_annual_test_period_value(
-                normalized_case.get("period"),
-                effective_date,
-            )
         for key in ("input", "inputs", "output"):
             if key in normalized_case and isinstance(normalized_case[key], dict):
                 normalized_case[key] = {
                     child_key: _normalize_test_case_value(child_value)
                     for child_key, child_value in normalized_case[key].items()
                 }
-        output = normalized_case.get("output")
-        if isinstance(output, dict) and len(output) > 1:
-            numeric_output = {
-                key: value
-                for key, value in output.items()
-                if value is None
-                or (isinstance(value, (int, float)) and not isinstance(value, bool))
-            }
-            if numeric_output:
-                normalized_case["output"] = numeric_output
         return normalized_case
 
     cases = _coerce_test_payload_to_case_list(payload)
     if cases is not None:
-        filtered = [
-            normalize_case(case)
-            for case in cases
-            if (
-                not isinstance(case, dict)
-                or _is_exact_repair_removal_marker(case)
-                or should_keep(case.get("name"))
-            )
-        ]
-        return safe_dump_yaml(filtered, sort_keys=False).strip() + "\n"
+        return (
+            safe_dump_yaml(
+                [normalize_case(case) for case in cases], sort_keys=False
+            ).strip()
+            + "\n"
+        )
 
     return normalized
-
-
-def _extract_effective_date_for_tests(
-    rulespec_content: str | None,
-    source_text: str | None,
-) -> date | None:
-    """Return the earliest explicit effective date available for test normalization."""
-    if rulespec_content:
-        if from_match := re.search(
-            r"\beffective_from:\s*['\"]?(\d{4}-\d{2}-\d{2})['\"]?",
-            rulespec_content,
-        ):
-            parsed = date.fromisoformat(from_match.group(1))
-            if parsed != date(1, 1, 1):
-                return parsed
-    if source_text and (
-        source_match := re.search(
-            r"\b(?:text|current text)\s+valid\s+from\s+(\d{4}-\d{2}-\d{2})\b",
-            source_text,
-            flags=re.IGNORECASE,
-        )
-    ):
-        parsed = date.fromisoformat(source_match.group(1))
-        if parsed != date(1, 1, 1):
-            return parsed
-    return None
-
-
-def _normalize_annual_test_period_value(
-    period: object,
-    effective_date: date,
-) -> object:
-    """Convert bare annual periods into concrete dates on or after the effective date."""
-    year: int | None = None
-    if period is None:
-        year = effective_date.year
-    elif isinstance(period, int):
-        year = period
-    elif isinstance(period, str) and re.fullmatch(r"\d{4}", period):
-        year = int(period)
-
-    if year is None:
-        return period
-    if year < effective_date.year:
-        return period
-    if year == effective_date.year:
-        return effective_date.isoformat()
-    return f"{year}-01-01"
 
 
 def _rulespec_module_path(rulespec_path: Path | None) -> str | None:
@@ -21940,18 +21777,6 @@ def _rulespec_string_rule_names(rulespec_content: str | None) -> frozenset[str]:
         and isinstance(rule.get("name"), str)
         and rule.get("dtype") == "String"
     )
-
-
-def _extract_rulespec_period_granularity(rulespec_content: str | None) -> str | None:
-    """Return the first declared RuleSpec period name."""
-    if rulespec_content is None:
-        return None
-    match = re.search(
-        r"^\s*period:\s*(Year|Month|Week|Day)\s*$",
-        rulespec_content,
-        flags=re.MULTILINE,
-    )
-    return match.group(1) if match else None
 
 
 def _coerce_test_payload_to_case_list(payload: object) -> list[object] | None:
@@ -22087,62 +21912,20 @@ def _normalize_test_case_output_value(value: object) -> object:
     return _normalize_test_case_value(value)
 
 
-def _period_precedes_effective_month(period: object, effective_date: date) -> bool:
-    """Return True when an explicit period falls before the effective month."""
-    effective_month = effective_date.strftime("%Y-%m")
-    if isinstance(period, date):
-        return period.strftime("%Y-%m") < effective_month
-    if isinstance(period, str):
-        if re.fullmatch(r"\d{4}-\d{2}", period):
-            return period < effective_month
-        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", period):
-            with contextlib.suppress(ValueError):
-                return date.fromisoformat(period).strftime("%Y-%m") < effective_month
-    return False
-
-
-def _case_outputs_only_zero_values(case: object) -> bool:
-    """Return True when a test case only asserts zero/false-like outputs."""
-    if not isinstance(case, dict):
-        return False
-    output = case.get("output")
-    if not isinstance(output, dict) or not output:
-        return False
-    saw_value = False
-    for value in output.values():
-        if value is None:
-            continue
-        saw_value = True
-        if isinstance(value, bool):
-            if value:
-                return False
-            continue
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            if float(value) != 0.0:
-                return False
-            continue
-        return False
-    return saw_value
-
-
-def _case_output_keys(case: object) -> set[str]:
-    if not isinstance(case, dict):
-        return set()
-    output = case.get("output")
-    if not isinstance(output, dict):
-        return set()
-    return {str(key) for key in output.keys()}
-
-
 def _normalize_test_periods_to_effective_dates(
     content: str,
     rulespec_content: str | None = None,
     source_text: str | None = None,
     rulespec_path: Path | None = None,
 ) -> str:
-    """Normalize generated test values; keep each case period as the model wrote it."""
+    """Normalize generated test values; keep every case and period as written.
+
+    Staging used to drop a Month case named `pre_effective` with only zero
+    outputs before the effective month; such a case now reaches the validator
+    like any other. ``source_text`` is no longer read.
+    """
+    del source_text
     normalized = _normalize_comma_numeric_literals(content)
-    module_granularity = _extract_rulespec_period_granularity(rulespec_content)
     string_outputs = _rulespec_string_rule_names(rulespec_content)
     module_path = _rulespec_module_path(rulespec_path)
     # The comma step works on text, so it also changes a String output such as
@@ -22170,10 +21953,6 @@ def _normalize_test_periods_to_effective_dates(
                 if isinstance(raw_output, dict)
                 else {}
             )
-    effective_date = _extract_effective_date_for_tests(
-        rulespec_content=rulespec_content,
-        source_text=source_text,
-    )
 
     try:
         payload = yaml.safe_load(normalized)
@@ -22184,25 +21963,6 @@ def _normalize_test_periods_to_effective_dates(
         return normalized
 
     cases = _coerce_test_payload_to_case_list(payload)
-    positive_output_keys: set[str] = set()
-    if cases is not None:
-        for case in cases:
-            if not isinstance(case, dict):
-                continue
-            output = case.get("output")
-            if not isinstance(output, dict):
-                continue
-            if any(
-                (isinstance(value, bool) and value)
-                or (
-                    isinstance(value, (int, float))
-                    and not isinstance(value, bool)
-                    and float(value) != 0.0
-                )
-                for value in output.values()
-                if value is not None
-            ):
-                positive_output_keys.update(_case_output_keys(case))
 
     def normalize_case(case: object, raw_strings: dict[object, object]) -> object:
         if not isinstance(case, dict):
@@ -22238,22 +21998,12 @@ def _normalize_test_periods_to_effective_dates(
             if len(raw_string_outputs) == len(cases)
             else [{} for _case in cases]
         )
-        filtered_cases: list[tuple[object, dict[object, object]]] = []
-        for case, raw_strings in zip(cases, aligned_raw_strings, strict=True):
-            if (
-                module_granularity == "Month"
-                and effective_date is not None
-                and isinstance(case, dict)
-                and "pre_effective" in str(case.get("name", "")).lower()
-                and _period_precedes_effective_month(case.get("period"), effective_date)
-                and _case_outputs_only_zero_values(case)
-                and (_case_output_keys(case) & positive_output_keys)
-            ):
-                continue
-            filtered_cases.append((case, raw_strings))
         return (
             safe_dump_yaml(
-                [normalize_case(case, raw) for case, raw in filtered_cases],
+                [
+                    normalize_case(case, raw)
+                    for case, raw in zip(cases, aligned_raw_strings, strict=True)
+                ],
                 sort_keys=False,
             ).strip()
             + "\n"
@@ -22613,9 +22363,6 @@ def _materialize_eval_artifact(
                 stripped_test_output_names = _removed_rulespec_rule_names(
                     raw_main_content,
                     normalized_main_content,
-                )
-                stripped_test_output_names.update(
-                    _indexed_parameter_rule_names(normalized_main_content)
                 )
             except ValueError:
                 normalized_main_content = None
@@ -23540,7 +23287,6 @@ def _materialize_workspace_artifacts(
         raw_main_content,
         main_content,
     )
-    stripped_test_output_names.update(_indexed_parameter_rule_names(main_content))
 
     _write_eval_artifact_text(expected_path, main_content, artifact_root)
     if materialized_paths is not None:

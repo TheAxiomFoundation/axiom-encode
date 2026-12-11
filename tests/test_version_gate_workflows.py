@@ -7,7 +7,6 @@ any production-signing approval; nothing else reads them, so pin them here.
 
 from __future__ import annotations
 
-import os
 import subprocess
 from pathlib import Path
 
@@ -17,6 +16,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from axiom_encode import version_provenance
+from tests.environment_assertions import environment_variable
 
 ROOT = Path(__file__).parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -240,7 +240,7 @@ def test_the_head_only_variable_fails_closed(tmp_path: Path, setting, head_only)
     completed = subprocess.run(
         ["bash", "-c", _step_run("attempt_budget", REFUSE)],
         env={
-            "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+            "PATH": f"{tmp_path / 'bin'}:{environment_variable('PATH')}",
             "HEAD_ONLY_SETTING": setting,
             "GITHUB_OUTPUT": str(output),
             "GITHUB_SHA": "a" * 40,
@@ -351,7 +351,7 @@ def _run_select(
         ["bash", "-c", _step_run("encode", SELECT)],
         cwd=tmp_path,
         env={
-            "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+            "PATH": f"{tmp_path / 'bin'}:{environment_variable('PATH')}",
             "HEAD_ONLY": head_only,
             "HEAD_ONLY_SETTING": setting,
             "BUDGET_ENCODER_COMMIT": budget.replace("OLDER", older).replace(
@@ -632,7 +632,7 @@ def test_the_refusal_step_stops_an_unversioned_head(
             ["bash", "-e", "-c", step["run"]],
             cwd=workspace,
             env={
-                "PATH": os.environ["PATH"],
+                "PATH": environment_variable("PATH"),
                 "GITHUB_WORKSPACE": str(workspace),
                 "GITHUB_SHA": head,
                 "GITHUB_OUTPUT": str(workspace / "github-output"),

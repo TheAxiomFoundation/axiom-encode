@@ -24,6 +24,7 @@ from axiom_encode.cli import (
     _load_initial_validation_retry_candidate,
     _resolve_encode_replacement_target,
 )
+from tests.environment_assertions import environment_variable
 
 
 @pytest.fixture(autouse=True)
@@ -92,7 +93,7 @@ def test_valid_trial_check_writes_nothing(tmp_path):
     trial.check_replacement_trial_request(args)
     assert not (tmp_path / "out").exists()
     assert not (tmp_path / "encodings.db").exists()
-    assert os.environ["AXIOM_ENCODE_RUN_LOG_DIR"] == str(
+    assert environment_variable("AXIOM_ENCODE_RUN_LOG_DIR") == str(
         Path(os.path.realpath(tmp_path)) / "out" / "run-logs"
     )
 
@@ -467,7 +468,7 @@ def test_the_temporary_directory_is_pinned_to_its_resolved_form(tmp_path, monkey
     monkeypatch.setenv("TMPDIR", str(tmp_path / "tmp-link"))
     monkeypatch.setattr(tempfile, "tempdir", None)
     trial.check_replacement_trial_request(args)
-    assert os.environ["TMPDIR"] == os.path.realpath(outside)
+    assert environment_variable("TMPDIR") == os.path.realpath(outside)
 
 
 @pytest.mark.parametrize(
@@ -488,7 +489,8 @@ def test_a_cache_location_inside_the_checkout_is_refused(tmp_path, monkeypatch, 
     monkeypatch.setenv(name, str(args.policy_repo_path / ".cache"))
     with pytest.raises(ValueError, match=f"refuses {name} inside"):
         trial.check_replacement_trial_request(args)
-    assert os.environ.get(trial.REFUSE_ENGINE_BUILD_ENV) is None
+    refuse_engine_build = os.environ.get(trial.REFUSE_ENGINE_BUILD_ENV)
+    assert refuse_engine_build is None
 
 
 def test_a_home_directory_inside_the_checkout_is_refused(tmp_path, monkeypatch):
@@ -673,7 +675,7 @@ def test_a_trial_never_starts_a_pinned_engine_build(tmp_path):
 
     args = _args(tmp_path)
     trial.check_replacement_trial_request(args)
-    assert os.environ[trial.REFUSE_ENGINE_BUILD_ENV] == "1"
+    assert environment_variable(trial.REFUSE_ENGINE_BUILD_ENV) == "1"
 
     engine = tmp_path / "engine"
     engine.mkdir()
@@ -737,7 +739,8 @@ def test_a_process_that_writes_bytecode_is_refused(tmp_path, monkeypatch):
     args = _args(tmp_path)
     with pytest.raises(ValueError, match="PYTHONDONTWRITEBYTECODE=1"):
         trial.check_replacement_trial_request(args)
-    assert os.environ.get(trial.REFUSE_ENGINE_BUILD_ENV) is None
+    refuse_engine_build = os.environ.get(trial.REFUSE_ENGINE_BUILD_ENV)
+    assert refuse_engine_build is None
 
 
 def test_a_process_without_bytecode_writes_is_accepted(tmp_path):

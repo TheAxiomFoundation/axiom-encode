@@ -39,6 +39,7 @@ from axiom_encode.harness.validator_pipeline import (
     _resolve_rulespec_target_file,
     _rulespec_absolute_test_reference_issue,
 )
+from tests.environment_assertions import Names, hides_environment
 from tests.test_cli import (
     AXIOM_ENCODE_TEST_VERSION,
     TEST_APPLY_SIGNING_BROKER,
@@ -151,7 +152,7 @@ def candidate(root: Path, units: dict[str, tuple]) -> tuple[Path, str]:
         ["git", "-C", str(repo), "commit", "-m", "candidate"],
         check=True,
         capture_output=True,
-        env={**os.environ, **GIT_DATE},
+        env=Names({"PATH": os.environ.get("PATH", os.defpath), **GIT_DATE}),
     )
     return repo, _git(repo, "rev-parse", "HEAD").stdout.strip()
 
@@ -292,6 +293,7 @@ class Promotion:
 
     judge = staticmethod(probe_issues)
 
+    @hides_environment
     def _validate(self, result, **kwargs):
         name = Path(result.output_file).stem
         hidden = vars(result).get(cli._PROMOTION_BATCH_ISOLATION_ATTR, ())

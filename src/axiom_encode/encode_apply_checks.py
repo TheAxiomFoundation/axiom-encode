@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from decimal import InvalidOperation
 from typing import Any, Sequence
 
@@ -292,3 +293,158 @@ def apply_plan_capture_issue(error: Exception, *, module_path: str) -> Validatio
         check=_APPLY_PLAN_VALIDATION_BINDING,
         subject=IssueSubject(module=module_path),
     )
+
+
+# -- encode --apply as a landing path (owner decision 2026-12-09) -------------
+#
+# Units land through the local queue and the reviewed-candidate promotion lane;
+# `encode --apply` is retired as a way to write and sign a new or changed
+# module without a review record. The switch below is the one place that says
+# what is turned off. Set it to False to restore the previous behaviour.
+APPLY_LANDING_PATH_RETIRED = True
+# What the retirement does NOT turn off yet: `encode --apply` inside the
+# protected signing runtime (the hosted targeted signed re-encode workflow:
+# ad hoc re-encodes, review-finding and source-bundle replacements, canonical
+# refreshes, prior-run repair candidates, queue dispatch). Ad hoc runs of that
+# lane are in use; retiring it needs the owner's and the lane author's word.
+APPLY_HOSTED_SIGNING_LANE_KEPT = True
+
+_APPLY_LANDING_PATH_RETIRED = declare_check(
+    "apply:landing-path-retired",
+    title="encode --apply is retired as a landing path",
+    requires=(
+        "A new or changed module is written and signed only by the "
+        "reviewed-candidate promotion lane, the protected signing runtime, or "
+        "an apply that requires a passed review record (--require-review)."
+    ),
+    why=(
+        "An unreviewed local apply signs bytes that no reviewer read; units "
+        "land through the local queue and the reviewed promotion lane."
+    ),
+    fix=(
+        "Run encode without --apply, and land the validated candidate through "
+        "a reviewed pull request and promote-reviewed-candidate."
+    ),
+    cause="infra",
+    gate="workflow",
+    site="axiom_encode/encode_apply_checks.py:apply_landing_path_refusal",
+)
+
+
+def apply_landing_path_refusal(
+    *, apply: bool, require_review: bool, trusted_runtime: bool
+) -> str | None:
+    """The refusal of an `encode --apply` that would land without review."""
+
+    if not APPLY_LANDING_PATH_RETIRED or not apply or require_review:
+        return None
+    if trusted_runtime and APPLY_HOSTED_SIGNING_LANE_KEPT:
+        return None
+    return (
+        f"[{_APPLY_LANDING_PATH_RETIRED.id}] encode --apply no longer writes or "
+        "signs a module without a review record. "
+        f"{_APPLY_LANDING_PATH_RETIRED.fix}"
+    )
+
+
+# -- test rewrites that the apply path no longer makes -----------------------
+
+_ENGINE_MISMATCH_FIX = (
+    "Check the rule and the expected value against the source text and "
+    "correct the one that is wrong. The encoder does not copy the engine's "
+    "output into a test."
+)
+_WRONG_TYPE_FIX = (
+    "Write the test input with the type that the rule declares. The encoder "
+    "does not replace a test input with a type default."
+)
+_TEST_EXPECTATION_ENGINE_MISMATCH = declare_check(
+    "apply:test-expectation/engine-mismatch",
+    title="A test's expected value differs from the engine output",
+    requires=(
+        "Every companion test output equals the value that the engine computes "
+        "for its inputs, without a rewrite of the expected value."
+    ),
+    why=(
+        "An expected value overwritten with the engine's own output is a "
+        "tautology: it cannot fail, and it hides a wrong rule or a wrong test."
+    ),
+    fix=_ENGINE_MISMATCH_FIX,
+    cause="encoder_output",
+    gate="overlay",
+    site="axiom_encode/encode_apply_checks.py:apply_test_rewrite_refusals",
+)
+_TEST_INPUT_WRONG_TYPE = declare_check(
+    "apply:test-input/wrong-type",
+    title="A test input has the wrong type",
+    requires="Every companion test input has the type that the rule declares.",
+    why=(
+        "A wrong-typed input replaced by a type default changes what the "
+        "model's test asserts, and can make it vacuous."
+    ),
+    fix=_WRONG_TYPE_FIX,
+    cause="encoder_output",
+    gate="overlay",
+    site="axiom_encode/encode_apply_checks.py:apply_test_rewrite_refusals",
+)
+
+# The overlay validator's message for an output that the engine computed
+# differently: "Test case <name> output <ref> expected <type> <value>, got
+# <type> <value>" (or "expected <type>, got holds|not_holds").
+_ENGINE_MISMATCH_RE = re.compile(
+    r"Test case\s+(?:`(?P<case_quoted>[^`]+)`|(?P<case>[^\s`]+))\s+"
+    r"output\s+`?(?P<output>[^\s`]+)`?\s+expected\s+\w+.*?,\s+got\s+",
+    re.IGNORECASE,
+)
+_WRONG_TYPE_PATTERNS = (
+    r"\btype mismatch\b",
+    r"\bnot numeric\b",
+    r"\bexpected (?:numeric|number|money|boolean|judgment)\b",
+    r"\bmust be (?:numeric|a number|money|boolean|a boolean)\b",
+)
+
+
+def apply_test_rewrite_refusals(
+    issues: Sequence[str], *, module_path: str
+) -> list[ValidationIssue]:
+    """Typed refusals for the test mismatches the apply path used to rewrite.
+
+    Each names the first issue it covers and a hint. The issues themselves
+    stay in the list; this only labels the refusal.
+    """
+
+    refusals: list[ValidationIssue] = []
+    mismatches = [
+        str(issue) for issue in issues if _ENGINE_MISMATCH_RE.search(str(issue))
+    ]
+    if mismatches:
+        refusals.append(
+            ValidationIssue(
+                f"[{_TEST_EXPECTATION_ENGINE_MISMATCH.id}] {mismatches[0]} "
+                f"({len(mismatches)} mismatch(es)). Hint: {_ENGINE_MISMATCH_FIX}",
+                check=_TEST_EXPECTATION_ENGINE_MISMATCH,
+                subject=IssueSubject(module=module_path),
+                found=mismatches[0],
+            )
+        )
+    wrong_types = [
+        str(issue)
+        for issue in issues
+        if not str(issue).startswith("[apply:")
+        and not _ENGINE_MISMATCH_RE.search(str(issue))
+        and any(
+            re.search(pattern, str(issue), re.IGNORECASE)
+            for pattern in _WRONG_TYPE_PATTERNS
+        )
+    ]
+    if wrong_types:
+        refusals.append(
+            ValidationIssue(
+                f"[{_TEST_INPUT_WRONG_TYPE.id}] {wrong_types[0]}. "
+                f"Hint: {_WRONG_TYPE_FIX}",
+                check=_TEST_INPUT_WRONG_TYPE,
+                subject=IssueSubject(module=module_path),
+                found=wrong_types[0],
+            )
+        )
+    return refusals
