@@ -115,8 +115,10 @@ units of the 2026-12-08 batch were refused or skipped this way).
 - Exists: lag-tolerant signing (merged 2026-11-24, commit `8ce021926`), the
   bump App and workflow, property tests for the version rule (#2154).
 - Missing: the driver uses the workflow's rule; the inert set is too narrow
-  (`.github/CODEOWNERS` in #2484 and an offline rescoring script in #2494
-  each closed signing although the signing job reads neither); one named
+  (`.github/CODEOWNERS` in #2484 closed signing although the signing job
+  does not read it; an offline script under `scripts/` in #2494 did the
+  same, but `scripts/` stays outside the set on purpose, because the job
+  runs scripts from there); one named
   version for validation, review and signing of one batch.
 
 ### Pull requests
@@ -207,8 +209,8 @@ above one.
 |---|---|---|---|---|---|
 | 2.1 | rulespec-us | Land re-pin steps a and b (shared validator pin; encoder-verifier mode) | in flight | #3617 | none |
 | 2.2 | axiom-encode | Fix #2325 (recorded trace test with its recorder); trace the engine child process and a composition | M | none | none |
-| 2.2b | rulespec-us | The four canary pull requests of the audit-scope document, never merged: a duplicate executable rule, a companion-only edit, a manifest-only backfill, an edit of a module another State imports | S | 2.1 | none |
-| 2.3 | `.github` | Enforcing mode for the incremental audit on `pull_request`, behind an input, with the two workflow guards (refuse an empty change set; pass the flag only when the comparison base is the event base) and a forced full audit when the verifier commit differs from the one of the base's last green full audit. Full audit stays on `merge_group`, `push`, `schedule` and dispatch | M | all six preconditions of the audit-scope document; 30 shadow records with no `incremental_missed` and no `inconclusive` | none |
+| 2.2b | rulespec-us | The four canary pull requests of the audit-scope document, never merged: a duplicate executable rule, a companion-only edit, a manifest-only backfill, an edit of a module another State imports. Each must also show scope `incremental` in the hosted shadow record under the signing supervisor, not a silent full fallback | S | 2.1 | none |
+| 2.3 | `.github` | Enforcing mode for the incremental audit on `pull_request`, behind an input, with the two workflow guards (refuse an empty change set; pass the flag only when the comparison base is the event base) and a forced full audit when the verifier commit differs from the one of the base's last green full audit. Full audit stays on `merge_group`, `push`, `schedule` and dispatch | M | the other four preconditions of the audit-scope document (shadow period, 2.2, 2.2b, proof that hosted runs return `incremental`); 30 shadow records with no `incremental_missed` and no `inconclusive` | none |
 | 2.3b | `.github` | The same mode on `merge_group` | S | 2.3 in use for two weeks with no post-merge failure that the selection missed; D7 | none |
 | 2.4 | rulespec-us | Pass the enforcing input and `import-aware-selection`; rebase and land #2059 (drift run opens an issue for each file) and name the control for verifier drift again, as the audit-scope document requires | M | 2.3 | none |
 | 2.5 | `.github` | Cache setup for each leg (dependency install, engine build, corpus release objects by content hash) | M | none | none |
@@ -246,7 +248,8 @@ verified here; 2.8 confirms it on a test repository first.
 
 ### Gain and measurement
 
-Estimate: after 2.3 and 2.5 the pull request check drops from about 4 h to
+Estimate: after 2.3, 2.4 (which passes the input) and 2.5 the pull request
+check drops from about 4 h to
 under 1 h (audit 74% gone for a typical change; setup cached) and a landing
 costs about 5 h. After 2.3b it costs under 2 h, and with 2.8 `main` takes
 groups, so the ceiling of about five landings a day goes away. Measure: wall time of
@@ -379,7 +382,8 @@ a formula reference or a relation target). The known-bad case for 4.1 is in
 the option B plan (a hand-written `passed` record must not sign).
 
 Gain: 79 units need at least 14 runs instead of 79; a failed batch is
-dispatched again unit by unit, so the real count is higher. With no approval
+repaired in its candidate (fix or remove the unit) and dispatched again on
+the new head, so the real count is higher. With no approval
 wait, a run is bounded by runner time only. Measure: signed units per hour of batch wall
 time; approvals clicked per signed unit (target 0).
 
@@ -594,7 +598,8 @@ Week 1 (2026-12-14 to 2026-12-18):
    multi-unit canary (4.2a).
 2. axiom-encode: widen the signing-inert set with a read-set test (1.2).
 3. rulespec-us: steps a, d, b, c of the re-pin (3.1; #3617 is in the queue).
-4. axiom-encode: run the read-set trace test (#2325) (2.2).
+4. axiom-encode: start 2.2 (the recorded trace test of #2325 with its
+   recorder; engine child process and composition tracing follow).
 5. rulespec-us: land #2387 (2.6).
 6. axiom-encode: constructed replay fixtures from the reviewer-found holes
    (5.1).
@@ -612,8 +617,8 @@ Week 2 (from 2026-12-21):
 13. axiom-encode: live queue as a central-queue client (4.5).
 14. axiom-encode and dashboard: reachable-rules metric (6.4).
 15. axiom-encode: `repin-plan` command (3.3).
-16. Read the shadow records. With 30 clean records and the six preconditions
-    met, open 2.3.
+16. Read the shadow records. With 30 clean records and the other four
+    preconditions met, open 2.3.
 
 ## Open decisions for the repository owner
 
