@@ -5491,23 +5491,18 @@ class TestCorpusSourceResolution:
 
     def test_generation_result_fails_when_post_encode_ci_fails(self, tmp_path):
         corpus_release, source_unit = _write_test_source_unit(tmp_path, "source")
-        response = Mock()
-        response.text = (
-            "=== FILE: sample.yaml ===\n"
-            "format: rulespec/v1\n"
-            "module:\n"
-            "  summary: source\n"
-            "rules: []\n"
-            "=== FILE: sample.test.yaml ===\n"
-            "[]\n"
+        response = EvalPromptResponse(
+            text=(
+                "=== FILE: sample.yaml ===\n"
+                "format: rulespec/v1\n"
+                "module:\n"
+                "  summary: source\n"
+                "rules: []\n"
+                "=== FILE: sample.test.yaml ===\n"
+                "[]\n"
+            ),
+            duration_ms=1,
         )
-        response.duration_ms = 1
-        response.tokens = None
-        response.estimated_cost_usd = None
-        response.actual_cost_usd = None
-        response.trace = {}
-        response.unexpected_accesses = []
-        response.error = None
 
         with (
             patch("axiom_encode.harness.evals._run_prompt_eval", return_value=response),
@@ -5986,10 +5981,14 @@ class TestCodexPromptEval:
             assert response.text == ""
 
 
+@pytest.mark.parametrize(
+    "replace_response", [False, True], ids=["unchanged", "replaced"]
+)
 def test_codex_settled_output_survives_shutdown_past_case_deadline(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, replace_response
 ):
     body = "format: rulespec/v1\nrules: []\n"
+    replacement = body + "module:\n  summary: Written during shutdown.\n"
     stub = tmp_path / "codex"
     stub.write_text(
         f"#!{sys.executable}\n"
@@ -6000,21 +5999,29 @@ def test_codex_settled_output_survives_shutdown_past_case_deadline(
             import time
             from pathlib import Path
 
+            output = Path(sys.argv[sys.argv.index("-o") + 1])
+
             def interrupt(signum, frame):
                 Path("interrupted-at").write_text(str(time.monotonic()))
                 time.sleep(1.4)
+                if {replace_response!r}:
+                    output.write_text({replacement!r})
+                    Path("replaced-at").write_text(str(time.monotonic()))
                 Path("exited-at").write_text(str(time.monotonic()))
                 raise SystemExit(0)
 
             signal.signal(signal.SIGINT, interrupt)
             signal.alarm(5)
-            Path(sys.argv[sys.argv.index("-o") + 1]).write_text({body!r})
+            output.write_text({body!r})
             signal.pause()
             """
         )
     )
     stub.chmod(0o700)
     monkeypatch.setenv("AXIOM_ENCODE_CODEX_BIN", str(stub))
+    codex_home = tmp_path / "empty-codex-home"
+    codex_home.mkdir()
+    monkeypatch.setenv("CODEX_HOME", str(codex_home))
 
     def wait_for_output(process, *args, **kwargs):
         return _wait_for_codex_process(
@@ -6048,6 +6055,9 @@ def test_codex_settled_output_survives_shutdown_past_case_deadline(
     interrupted_at = float((tmp_path / "interrupted-at").read_text())
     exited_at = float((tmp_path / "exited-at").read_text())
     assert interrupted_at < original_deadline < exited_at
+    if replace_response:
+        replaced_at = float((tmp_path / "replaced-at").read_text())
+        assert original_deadline < replaced_at <= exited_at
     assert response.timeout_stage is None
     assert response.timed_out is False
     assert response.codex_fallback_kill is False
@@ -6056,6 +6066,145 @@ def test_codex_settled_output_survives_shutdown_past_case_deadline(
     assert retry_count == 0
     assert materialized_paths == {output_file}
     assert yaml.safe_load(output_file.read_text()) == yaml.safe_load(body)
+
+
+@pytest.mark.parametrize(
+    "mode", ["workspace", "late-companion", "tests-only", "retry", "retry-companion"]
+)
+def test_codex_output_cap_materializes_only_pre_shutdown_workspace_artifacts(
+    tmp_path, monkeypatch, mode
+):
+    clock = [100.0]
+    case_budget = 3
+    artifact_root = tmp_path / "artifacts"
+    output_file = artifact_root / "sample.yaml"
+    workspace_root = tmp_path / "workspace"
+    workspace_root.mkdir()
+    workspace_main = workspace_root / output_file.name
+    workspace_test = workspace_main.with_suffix(".test.yaml")
+    last_message = workspace_root / ".codex-last-message.txt"
+    codex_home = tmp_path / "empty-codex-home"
+    codex_home.mkdir()
+    monkeypatch.setenv("CODEX_HOME", str(codex_home))
+    monkeypatch.setenv("AXIOM_ENCODE_CODEX_BIN", str(tmp_path / "unused-codex"))
+
+    rulespec = "format: rulespec/v1\nmodule:\n  summary: Eligible.\nrules: []\n"
+    proposed_tests = "- name: eligible\n  period: 2026-01\n  input: {}\n  output: {}\n"
+    late_rulespec = rulespec.replace("Eligible.", "Written during shutdown.")
+    late_tests = proposed_tests.replace("eligible", "late")
+    repair_candidate = None
+    contracts = ()
+    if mode == "tests-only":
+        repair_candidate = ValidationRetryCandidate(rulespec=rulespec, tests="[]\n")
+        contracts = (
+            {
+                "name": "eligible",
+                "period": "2026-01",
+                "input": {},
+                "required_output": {},
+            },
+        )
+    if mode in ("workspace", "late-companion"):
+        workspace_main.write_text(rulespec)
+    if mode in ("workspace", "tests-only", "retry-companion"):
+        workspace_test.write_text(proposed_tests)
+
+    launches = []
+    interrupted_at = []
+    changed_at = []
+
+    def advance(seconds):
+        clock[0] += seconds
+
+    class FakeProcess:
+        @hides_environment
+        def __init__(self, cmd, **_kwargs):
+            self.args = cmd
+            self.returncode = 0 if launches else None
+            if launches and mode == "retry-companion":
+                workspace_main.write_text(rulespec)
+            launches.append(self)
+
+        def poll(self):
+            if self.returncode is None:
+                progress = "." * int(clock[0] - 99)
+                last_message.write_text(f"Artifact generation{progress}")
+            return self.returncode
+
+        def send_signal(self, sig):
+            assert sig == signal.SIGINT
+            interrupted_at.append(clock[0])
+            advance(4)
+            last_message.write_text(late_rulespec)
+            workspace_main.write_text(late_rulespec)
+            workspace_test.write_text(late_tests)
+            changed_at.append(clock[0])
+            self.returncode = 0
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+    def wait_at_output_cap(process, *args, **kwargs):
+        return _wait_for_codex_process(
+            process,
+            *args,
+            **kwargs,
+            settle_seconds=20,
+            max_output_wait_seconds=1,
+            poll_interval=1,
+        )
+
+    monkeypatch.setattr(evals_module.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(evals_module.time, "sleep", advance)
+    monkeypatch.setattr(evals_module.subprocess, "Popen", FakeProcess)
+    monkeypatch.setattr(evals_module, "_wait_for_codex_process", wait_at_output_cap)
+    workspace = EvalWorkspace(
+        root=workspace_root,
+        source_text_file=workspace_root / "source.txt",
+        manifest_file=workspace_root / "context-manifest.json",
+    )
+    with evals_module._active_eval_case_budget(case_budget):
+        response, wrote_artifact, retry_count, materialized_paths = (
+            evals_module._run_prompt_eval_with_empty_artifact_retry(
+                parse_runner_spec("codex:gpt-5.4"),
+                workspace,
+                "prompt",
+                output_file,
+                "source",
+                output_file.name,
+                True,
+                artifact_root=artifact_root,
+                repair_candidate=repair_candidate,
+                required_test_case_contracts=contracts,
+            )
+        )
+
+    assert interrupted_at == [101.0]
+    assert changed_at == [105.0]
+    assert not response.timed_out
+    output_test = output_file.with_suffix(".test.yaml")
+    if mode == "retry":
+        assert retry_count == 1
+        assert not wrote_artifact
+        assert not materialized_paths
+        assert not output_file.exists()
+        assert not output_test.exists()
+    else:
+        if mode == "retry-companion":
+            assert retry_count == 1
+        else:
+            assert retry_count == 0
+            assert response.text == "Artifact generation.."
+        assert wrote_artifact
+        assert yaml.safe_load(output_file.read_text()) == yaml.safe_load(rulespec)
+        if mode == "late-companion":
+            assert materialized_paths == {output_file}
+            assert not output_test.exists()
+        else:
+            assert materialized_paths == {output_file, output_test}
+            assert yaml.safe_load(output_test.read_text()) == yaml.safe_load(
+                proposed_tests
+            )
 
 
 @settings(max_examples=24, database=None)
@@ -9797,6 +9946,7 @@ def test_eval_result_payload_round_trips_prompt_digests():
             policyengine_runtime_identity_sha256=(
                 _TEST_POLICYENGINE_RUNTIME_IDENTITY_SHA256
             ),
+            generalist_review_codex_fallback_kill=True,
         ),
         generation_prompt_sha256="generation-digest",
         source_attestation={
@@ -9815,9 +9965,18 @@ def test_eval_result_payload_round_trips_prompt_digests():
     assert restored.retry_count == 1
     assert restored.metrics is not None
     assert restored.metrics.generalist_review_prompt_sha256 == "review-digest"
+    assert strict_payload["metrics"]["generalist_review_codex_fallback_kill"] is True
+    assert restored.metrics.generalist_review_codex_fallback_kill is True
     assert restored.source_attestation == result.source_attestation
     result.require_complete_source_unit = False
     assert "require_complete_source_unit" not in result.to_dict()
+
+    result.metrics.generalist_review_codex_fallback_kill = False
+    legacy_payload = result.to_dict()
+    assert "generalist_review_codex_fallback_kill" not in legacy_payload["metrics"]
+    legacy_restored = _eval_result_from_payload(legacy_payload)
+    assert legacy_restored.metrics is not None
+    assert legacy_restored.metrics.generalist_review_codex_fallback_kill is False
 
     malformed_payload = dict(strict_payload)
     malformed_payload["require_complete_source_unit"] = "true"
@@ -9973,6 +10132,7 @@ class TestCodexPromptEvalOutputAndTimeouts:
             max_output_wait_seconds=30.0,
             max_idle_seconds=120.0,
             poll_interval=0.5,
+            workspace_artifact=None,
         ):
             process.send_signal(signal.SIGINT)
             process.wait()
@@ -10081,6 +10241,7 @@ class TestCodexPromptEvalOutputAndTimeouts:
             max_output_wait_seconds=30.0,
             max_idle_seconds=120.0,
             poll_interval=0.5,
+            workspace_artifact=None,
         ):
             observed["max_idle_seconds"] = max_idle_seconds
             process.returncode = 0
@@ -10766,7 +10927,33 @@ rules: []
         assert ci_issue in metrics.ci_issues
         assert metrics.generalist_review_score is None
 
-    def test_evaluate_artifact_reviews_rejected_candidates_by_default(self, tmp_path):
+    @pytest.mark.parametrize(
+        "review_result",
+        [
+            pytest.param(
+                ValidationResult(
+                    "generalist-reviewer",
+                    passed=False,
+                    score=3.0,
+                    issues=["magic number"],
+                ),
+                id="scored",
+            ),
+            pytest.param(
+                ValidationResult(
+                    "generalist-reviewer",
+                    passed=False,
+                    issues=["Reviewer error: Timeout after 10s"],
+                    error="Timeout after 10s",
+                    codex_fallback_kill=True,
+                ),
+                id="fallback-kill",
+            ),
+        ],
+    )
+    def test_evaluate_artifact_reviews_rejected_candidates_by_default(
+        self, tmp_path, review_result
+    ):
         rulespec_file = _generated_rulespec_file_path(tmp_path, "statutes/24/a.yaml")
         rulespec_file.write_text(
             "format: rulespec/v1\n"
@@ -10798,12 +10985,7 @@ rules: []
             patch.object(
                 ValidatorPipeline,
                 "_run_reviewer",
-                return_value=ValidationResult(
-                    "generalist-reviewer",
-                    passed=False,
-                    score=3.0,
-                    issues=["magic number"],
-                ),
+                return_value=review_result,
             ) as mock_reviewer,
         ):
             metrics = evaluate_artifact(
@@ -10817,8 +10999,12 @@ rules: []
             )
 
         mock_reviewer.assert_called_once()
-        assert metrics.generalist_review_score == 3.0
-        assert metrics.generalist_review_issues == ["magic number"]
+        assert metrics.generalist_review_score == review_result.score
+        assert metrics.generalist_review_issues == review_result.issues
+        assert (
+            metrics.generalist_review_codex_fallback_kill
+            is review_result.codex_fallback_kill
+        )
 
     def test_evaluate_artifact_reviews_when_deterministic_checks_pass(self, tmp_path):
         rulespec_file = _generated_rulespec_file_path(tmp_path, "statutes/24/a.yaml")
@@ -25725,22 +25911,16 @@ def test_run_model_eval_reports_generate_before_the_model_call(tmp_path):
 
     def prompt_eval(*_args, **_kwargs):
         events.append("model_call")
-        response = Mock()
-        response.text = (
-            "=== FILE: a.yaml ===\n"
-            "format: rulespec/v1\n"
-            "rules: []\n"
-            "=== FILE: a.test.yaml ===\n"
-            "[]\n"
+        return EvalPromptResponse(
+            text=(
+                "=== FILE: a.yaml ===\n"
+                "format: rulespec/v1\n"
+                "rules: []\n"
+                "=== FILE: a.test.yaml ===\n"
+                "[]\n"
+            ),
+            duration_ms=1,
         )
-        response.duration_ms = 1
-        response.tokens = None
-        response.estimated_cost_usd = None
-        response.actual_cost_usd = None
-        response.trace = {}
-        response.unexpected_accesses = []
-        response.error = None
-        return response
 
     def evaluate(**_kwargs):
         events.append("evaluate_artifact")
@@ -26745,7 +26925,7 @@ def _run_case_revalidation(
 
 def test_persisted_revalidation_ignores_reviewer_outcomes():
     """Advisory reviewer output is nondeterministic; it must not gate resume."""
-    persisted = _revalidation_metrics()
+    persisted = _revalidation_metrics(generalist_review_codex_fallback_kill=True)
     fresh = _revalidation_metrics(
         generalist_review_pass=None,
         generalist_review_score=None,

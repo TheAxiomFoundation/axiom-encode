@@ -1094,6 +1094,7 @@ class EvalArtifactMetrics:
     deferred_only: bool = False
     # Findings left out of ``source_statement_report`` by its bounds, per check.
     source_statement_report_truncated: dict[str, int] = field(default_factory=dict)
+    generalist_review_codex_fallback_kill: bool = False
 
 
 _VALIDATION_ISSUE_CLASSIFIERS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -1459,6 +1460,9 @@ class EvalPromptResponse:
     timeout_seconds: float | None = None
     timeout_attempts: int = 0
     codex_fallback_kill: bool = False
+    workspace_artifacts: Mapping[str, str | None] | None = field(
+        default=None, repr=False
+    )
 
 
 @dataclass
@@ -1553,6 +1557,9 @@ class EvalResult:
                 data["metrics"].pop("source_statement_report", None)
             if not self.metrics.source_statement_report_truncated:
                 data["metrics"].pop("source_statement_report_truncated", None)
+            if not self.metrics.generalist_review_codex_fallback_kill:
+                # Keep existing signed verdicts readable with the default.
+                data["metrics"].pop("generalist_review_codex_fallback_kill", None)
         return _bind_eval_result_payload(data)
 
 
@@ -3351,6 +3358,7 @@ def _combine_retry_response(
         timeout_seconds=latest_timeout[3],
         timeout_attempts=timeout_attempts,
         codex_fallback_kill=initial.codex_fallback_kill or retry.codex_fallback_kill,
+        workspace_artifacts=retry.workspace_artifacts,
     )
 
 
@@ -3915,10 +3923,10 @@ def _run_eval_suite_with_signer(
                         tuple[int, str | None, str | None, float | None],
                     ] = {}
                     for attempt_index in range(attempts):
-                        # Only deterministic validation/review work is outside
-                        # the generation budget. Resume before every suite
-                        # attempt so source resolution, workspace/prompt setup,
-                        # and failures before provider invocation are charged.
+                        # Validation, review, and Codex shutdown after output
+                        # settles or reaches its wait cap pause the budget.
+                        # Charge source resolution and workspace/prompt setup
+                        # by resuming before every suite attempt.
                         _resume_eval_case_budget()
                         try:
                             if case.kind == "citation":
@@ -5684,6 +5692,7 @@ _REVIEWER_DEPENDENT_METRIC_FIELDS = (
     "generalist_review_score",
     "generalist_review_issues",
     "generalist_review_prompt_sha256",
+    "generalist_review_codex_fallback_kill",
 )
 
 # Optional repair advice never decides a verdict, and its parser fails open
@@ -6670,6 +6679,9 @@ def _eval_result_from_payload(
             ),
             generalist_review_prompt_sha256=metrics_payload.get(
                 "generalist_review_prompt_sha256"
+            ),
+            generalist_review_codex_fallback_kill=(
+                metrics_payload.get("generalist_review_codex_fallback_kill") is True
             ),
             policyengine_pass=metrics_payload.get("policyengine_pass"),
             policyengine_score=metrics_payload.get("policyengine_score"),
@@ -11071,6 +11083,7 @@ def _evaluate_artifact_in_scope(
         generalist_review_score=generalist_review_result.score,
         generalist_review_issues=generalist_review_result.issues,
         generalist_review_prompt_sha256=generalist_review_result.prompt_sha256,
+        generalist_review_codex_fallback_kill=generalist_review_result.codex_fallback_kill,
         policyengine_pass=(
             policyengine_result.passed if policyengine_result is not None else None
         ),
@@ -12124,7 +12137,10 @@ def _run_prompt_eval_with_empty_artifact_retry(
         ):
             raise RuntimeError("_EMPTY_ARTIFACT_MAX_ATTEMPTS must be positive")
         materialized_paths: set[Path] = set()
-        response = _run_prompt_eval(runner, workspace, prompt)
+        workspace_artifact = workspace.root / output_file.name
+        response = _run_prompt_eval(
+            runner, workspace, prompt, workspace_artifact=workspace_artifact
+        )
         timed_out_attempt = _discard_artifacts_after_timed_out_attempt(
             response,
             output_file=output_file,
@@ -12144,6 +12160,7 @@ def _run_prompt_eval_with_empty_artifact_retry(
                 materialized_paths=materialized_paths,
                 repair_candidate=repair_candidate,
                 required_test_case_contracts=required_test_case_contracts,
+                workspace_artifacts=response.workspace_artifacts,
             )
         if _discard_artifacts_after_case_budget(
             response,
@@ -12164,7 +12181,18 @@ def _run_prompt_eval_with_empty_artifact_retry(
         )
         retry_count = 0
         for _attempt in range(1, _EMPTY_ARTIFACT_MAX_ATTEMPTS):
-            retry_response = _run_prompt_eval(runner, workspace, retry_prompt)
+            if response.workspace_artifacts is not None:
+                # The retry may exit naturally and read live workspace files.
+                # Restore only the candidates captured before shutdown.
+                _clear_eval_target_artifacts(workspace_artifact, workspace.root)
+                for name, content in response.workspace_artifacts.items():
+                    if content is not None:
+                        _write_eval_artifact_text(
+                            workspace.root / name, content, workspace.root
+                        )
+            retry_response = _run_prompt_eval(
+                runner, workspace, retry_prompt, workspace_artifact=workspace_artifact
+            )
             retry_count += 1
             timed_out_attempt = _discard_artifacts_after_timed_out_attempt(
                 retry_response,
@@ -12186,6 +12214,7 @@ def _run_prompt_eval_with_empty_artifact_retry(
                     materialized_paths=materialized_paths,
                     repair_candidate=repair_candidate,
                     required_test_case_contracts=required_test_case_contracts,
+                    workspace_artifacts=retry_response.workspace_artifacts,
                 )
             if _discard_artifacts_after_case_budget(
                 response,
@@ -19245,6 +19274,8 @@ def _run_prompt_eval(
     runner: EvalRunnerSpec,
     workspace: EvalWorkspace,
     prompt: str,
+    *,
+    workspace_artifact: Path | None = None,
 ) -> EvalPromptResponse:
     """Run one prompt-only eval through the selected local CLI."""
     remaining = _remaining_eval_case_budget_seconds()
@@ -19277,7 +19308,9 @@ def _run_prompt_eval(
     if runner.backend == "claude-api":
         return _run_claude_api_prompt_eval(runner, workspace, prompt)
     if runner.backend == "codex":
-        return _run_codex_prompt_eval(runner, workspace, prompt)
+        return _run_codex_prompt_eval(
+            runner, workspace, prompt, workspace_artifact=workspace_artifact
+        )
     if runner.backend == "openai":
         return _run_openai_prompt_eval(runner, workspace, prompt)
     raise ValueError(f"Unsupported backend: {runner.backend}")
@@ -19424,6 +19457,8 @@ def _run_codex_prompt_eval(
     runner: EvalRunnerSpec,
     workspace: EvalWorkspace,
     prompt: str,
+    *,
+    workspace_artifact: Path | None = None,
 ) -> EvalPromptResponse:
     """Run prompt-only eval via Codex CLI."""
     reasoning_effort = validate_codex_reasoning_effort(runner.codex_reasoning_effort)
@@ -19463,7 +19498,7 @@ def _run_codex_prompt_eval(
     ]
 
     start = time.time()
-    terminated_after_output = False
+    wait_result = _CodexWaitResult()
     codex_fallback_kill = False
     timed_out = False
     timeout_stage = None
@@ -19507,6 +19542,7 @@ def _run_codex_prompt_eval(
                 timeout=codex_timeout_seconds,
                 heartbeat_paths=[stdout_path, stderr_path],
                 max_idle_seconds=codex_idle_timeout_seconds,
+                workspace_artifact=workspace_artifact,
             )
         except subprocess.TimeoutExpired as exc:
             timed_out = True
@@ -19531,7 +19567,6 @@ def _run_codex_prompt_eval(
             if codex_fallback_kill is None:
                 codex_fallback_kill = stop_codex_process(process)
         else:
-            terminated_after_output = wait_result.terminated_after_output
             codex_fallback_kill = wait_result.codex_fallback_kill
             remaining = _remaining_eval_case_budget_seconds()
             if remaining is not None and remaining <= 0:
@@ -19611,7 +19646,12 @@ def _run_codex_prompt_eval(
         )
 
     final_text = "\n".join(assistant_messages).strip()
-    if last_message_file.exists():
+    if wait_result.output_text is not None:
+        last_message_file.unlink(missing_ok=True)
+        final_text = redact_codex_auth_secrets(
+            wait_result.output_text, auth_secrets
+        ).strip()
+    elif last_message_file.exists():
         # The raw file holds the child's unredacted text inside the workspace
         # under --output, which failure diagnostics upload. Nothing reads it
         # after this point, so remove it whether or not the read succeeds.
@@ -19642,7 +19682,7 @@ def _run_codex_prompt_eval(
     if (
         process.returncode != 0
         and not error
-        and not ((terminated_after_output and final_text) or (timed_out and final_text))
+        and not ((wait_result.terminated_after_output or timed_out) and final_text)
     ):
         error = (stdout_text + stderr_text).strip() or "Codex eval failed"
     error = with_codex_model_availability_hint(error)
@@ -19676,6 +19716,7 @@ def _run_codex_prompt_eval(
         timeout_seconds=triggering_timeout_seconds if timed_out else None,
         timeout_attempts=1 if timed_out else 0,
         codex_fallback_kill=codex_fallback_kill,
+        workspace_artifacts=wait_result.workspace_artifacts,
     )
 
 
@@ -19892,6 +19933,32 @@ def _claude_encoder_timeout_seconds() -> int:
 class _CodexWaitResult:
     terminated_after_output: bool = False
     codex_fallback_kill: bool = False
+    output_text: str | None = field(default=None, repr=False)
+    workspace_artifacts: Mapping[str, str | None] | None = field(
+        default=None, repr=False
+    )
+
+
+def _snapshot_eval_workspace_artifacts(main_path: Path) -> dict[str, str | None]:
+    """Capture both candidate files and distinguish missing from unreadable."""
+    artifacts: dict[str, str | None] = {}
+    for path in (main_path, _rulespec_test_path(main_path)):
+        try:
+            raw = _corpus_resolver.read_bounded_regular_file(
+                path.parent,
+                path,
+                label="eval workspace artifact",
+                max_bytes=32 * 1024 * 1024,
+            )
+            content = raw.decode("utf-8")
+        except _corpus_resolver.UnsafeCorpusPathError as exc:
+            if not isinstance(exc.__cause__, FileNotFoundError):
+                artifacts[path.name] = None
+        except UnicodeDecodeError:
+            artifacts[path.name] = None
+        else:
+            artifacts[path.name] = content.replace("\r\n", "\n").replace("\r", "\n")
+    return artifacts
 
 
 def _wait_for_codex_process(
@@ -19904,6 +19971,7 @@ def _wait_for_codex_process(
     max_output_wait_seconds: float = 30.0,
     max_idle_seconds: float = 120.0,
     poll_interval: float = 0.5,
+    workspace_artifact: Path | None = None,
 ) -> _CodexWaitResult:
     """Wait for Codex CLI, interrupting it once output is stable or persistent."""
     start = time.monotonic()
@@ -19958,13 +20026,13 @@ def _wait_for_codex_process(
 
         if last_message_file.exists():
             try:
-                text = last_message_file.read_text().strip()
+                text = last_message_file.read_text()
                 stat = last_message_file.stat()
             except OSError:
                 text = ""
                 stat = None
 
-            if text and stat is not None:
+            if text.strip() and stat is not None:
                 output_seen_at = output_seen_at or now
                 snapshot = (stat.st_size, stat.st_mtime_ns)
                 if snapshot == last_snapshot:
@@ -19982,13 +20050,28 @@ def _wait_for_codex_process(
 
         time.sleep(poll_interval)
 
-    # Output is ready. Charge the case for generation and artifact work, with
-    # the budget frozen at output readiness while Codex shuts down.
+    # Read the eligible workspace files while generation time still counts.
+    # The response and workspace files can change during SIGINT shutdown.
+    workspace_artifacts = (
+        _snapshot_eval_workspace_artifacts(workspace_artifact)
+        if workspace_artifact is not None
+        else None
+    )
+
+    now = time.monotonic()
+    if now - start >= timeout:
+        error = subprocess.TimeoutExpired(process.args, timeout)
+        error.timeout_reason = "wall"
+        error.last_activity_age_seconds = now - last_activity_at
+        raise error
+
     paused_budget = _pause_eval_case_budget()
     try:
         return _CodexWaitResult(
             terminated_after_output=True,
             codex_fallback_kill=stop_codex_process(process),
+            output_text=text,
+            workspace_artifacts=workspace_artifacts,
         )
     finally:
         if paused_budget:
@@ -22141,6 +22224,7 @@ def _materialize_eval_artifact(
     materialized_paths: set[Path] | None = None,
     repair_candidate: ValidationRetryCandidate | None = None,
     required_test_case_contracts: Sequence[Mapping[str, object]] = (),
+    workspace_artifacts: Mapping[str, str | None] | None = None,
 ) -> bool:
     """Write an eval artifact and optional companion test file from model output."""
     single_amount_table_slice = bool(
@@ -22158,6 +22242,7 @@ def _materialize_eval_artifact(
             materialized_paths=materialized_paths,
             repair_candidate=repair_candidate,
             required_test_case_contracts=required_test_case_contracts,
+            workspace_artifacts=workspace_artifacts,
         )
 
     if workspace_root is not None:
@@ -22170,6 +22255,7 @@ def _materialize_eval_artifact(
             policyengine_rule_hint=policyengine_rule_hint,
             artifact_root=artifact_root,
             materialized_paths=materialized_paths,
+            workspace_artifacts=workspace_artifacts,
         )
         if wrote_from_workspace:
             return True
@@ -23071,13 +23157,18 @@ def _materialize_tests_only_repair_artifact(
     materialized_paths: set[Path] | None,
     repair_candidate: ValidationRetryCandidate,
     required_test_case_contracts: Sequence[Mapping[str, object]],
+    workspace_artifacts: Mapping[str, str | None] | None,
 ) -> bool:
     """Materialize only a non-weakening test expansion over an immutable RuleSpec."""
 
     if repair_candidate.tests is None:
         return False
     test_content: str | None = None
-    if workspace_root is not None:
+    if workspace_artifacts is not None:
+        if expected_path.name in workspace_artifacts:
+            return False
+        test_content = workspace_artifacts.get(expected_test_path.name)
+    elif workspace_root is not None:
         workspace_main = workspace_root / expected_path.name
         workspace_test = workspace_root / expected_test_path.name
         if workspace_main.exists():
@@ -23124,14 +23215,20 @@ def _materialize_workspace_artifacts(
     policyengine_rule_hint: str | None = None,
     artifact_root: Path | None = None,
     materialized_paths: set[Path] | None = None,
+    workspace_artifacts: Mapping[str, str | None] | None = None,
 ) -> bool:
     """Salvage eval artifacts that a model wrote directly into the workspace."""
     workspace_main = workspace_root / expected_path.name
     workspace_test = workspace_root / expected_test_path.name
-    if not workspace_main.exists():
+    if workspace_artifacts is not None:
+        raw_main_content = workspace_artifacts.get(workspace_main.name)
+    else:
+        raw_main_content = (
+            workspace_main.read_text() if workspace_main.exists() else None
+        )
+    if raw_main_content is None:
         return False
 
-    raw_main_content = workspace_main.read_text()
     try:
         main_content = _normalize_main_eval_content(
             raw_main_content,
@@ -23151,8 +23248,11 @@ def _materialize_workspace_artifacts(
     if materialized_paths is not None:
         materialized_paths.add(expected_path)
 
-    if workspace_test.exists():
-        test_content = workspace_test.read_text()
+    if workspace_artifacts is not None:
+        test_content = workspace_artifacts.get(workspace_test.name)
+    else:
+        test_content = workspace_test.read_text() if workspace_test.exists() else None
+    if test_content is not None:
         if single_amount_table_slice:
             test_content = _normalize_single_amount_row_test_content(
                 test_content,

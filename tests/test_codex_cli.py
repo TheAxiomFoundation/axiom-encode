@@ -4,7 +4,6 @@ import json
 import signal
 import subprocess
 from types import SimpleNamespace
-from unittest.mock import Mock
 
 import pytest
 from hypothesis import example, given, settings
@@ -33,23 +32,38 @@ CHATGPT_REJECTION = (
 @example(returncode=0)
 @example(returncode=-signal.SIGKILL)
 def test_stop_codex_process_reports_sigkill_from_reaped_status(returncode):
-    process = Mock(spec=subprocess.Popen)
-    process.poll.return_value = None
-    process.returncode = None
-    process.wait.side_effect = [
-        subprocess.TimeoutExpired(["codex"], CODEX_SHUTDOWN_GRACE_SECONDS),
-        returncode,
+    calls = []
+
+    class FakeProcess:
+        def __init__(self):
+            self.returncode = None
+
+        def poll(self):
+            return self.returncode
+
+        def send_signal(self, signum):
+            calls.append(("signal", signum))
+
+        def wait(self, timeout=None):
+            calls.append(("wait", timeout))
+            if timeout is not None:
+                raise subprocess.TimeoutExpired(["codex"], timeout)
+            return self.returncode
+
+        def kill(self):
+            calls.append(("kill", None))
+            # In the exit race, kill() observes the natural exit status.
+            self.returncode = returncode
+
+    fallback_kill = stop_codex_process(FakeProcess())
+
+    assert fallback_kill is (returncode == -signal.SIGKILL)
+    assert calls == [
+        ("signal", signal.SIGINT),
+        ("wait", CODEX_SHUTDOWN_GRACE_SECONDS),
+        ("kill", None),
+        ("wait", None),
     ]
-
-    def kill():
-        # In the exit race, kill() sees the natural exit and sends no signal.
-        process.returncode = returncode
-
-    process.kill.side_effect = kill
-
-    assert stop_codex_process(process) is (returncode == -signal.SIGKILL)
-    process.send_signal.assert_called_once_with(signal.SIGINT)
-    process.kill.assert_called_once_with()
 
 
 def test_hint_leaves_absent_and_unrelated_errors_alone():
