@@ -340,6 +340,8 @@ BAD_FACTS = [
     ({"reviews_complete": False}, "changes-requested review is outstanding"),
     ({"encoder_head_versioned": False}, "not covered by a version bump"),
     ({"encoder_head_versioned": None}, "not covered by a version bump"),
+    ({"encoder_head_versioned": 1}, "not covered by a version bump"),
+    ({"encoder_head_versioned": "true"}, "not covered by a version bump"),
     ({"merge_queue_entries": 1}, "merge queue is not empty"),
     ({"merge_queue_entries": None}, "merge queue was not read"),
     ({"merge_queue_entries": False}, "merge queue was not read"),
@@ -607,6 +609,90 @@ def test_hostile_records_include_refused_ones(opened: None) -> None:
         if not gate.decide(facts(units=(unit(record=build()),))).dispatch
     ]
     assert len(refused) >= 5
+
+
+def _shaped(key: str, field: str, value: object) -> dict:
+    shaped = record()
+    shaped[key][0][field] = value
+    return shaped
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: _shaped("findings", "severity", []),
+        lambda: _shaped("calls", "status", {}),
+    ],
+)
+def test_a_plain_record_that_the_reader_cannot_judge_refuses(
+    opened: None, build: object
+) -> None:
+    """Valid JSON of a shape on which the record reader itself raises."""
+
+    decision = gate.decide(facts(units=(unit(record=build()),)))  # type: ignore[operator]
+    assert decision.dispatch is False
+    assert any("review record" in text for text in decision.reasons)
+
+
+def test_a_digest_that_cannot_be_computed_refuses(
+    opened: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(_records: object) -> str:
+        raise RecursionError
+
+    good = facts()
+    monkeypatch.setattr(gate, "records_digest", fail)
+    decision = gate.decide(good)
+    assert decision.dispatch is False
+    assert "the digest of the review records was not computed" in decision.reasons
+
+
+def test_the_digest_covers_the_plain_copy_not_the_object(opened: None) -> None:
+    class Dup(dict):
+        def items(self):  # type: ignore[override]
+            # Sorts before the real entry, so the real one is read last.
+            first = [("citation", "us-ks/statute/79-32-000")]
+            return first + list(dict.items(self))
+
+    odd = Dup(record())
+    assert gate._plain_record(odd) == record()
+    assert gate.decide(facts(units=(unit(record=odd),))) == gate.Decision(True, ())
+
+
+def test_the_digest_orders_records_by_module_path(opened: None) -> None:
+    """Not by record content: here the two orders are opposite."""
+
+    def make(citation: str, name: str) -> gate.Unit:
+        path = f"us-ks/statutes/{name}.yaml"
+        return unit(
+            citation=citation,
+            module_path=path,
+            companion_path=f"us-ks/statutes/{name}.test.yaml",
+            record=record(citation, path),
+        )
+
+    low, high = make("us-ks/statute/zz", "aa"), make("us-ks/statute/aa", "zz")
+    texts = [records.crr.canonical_json(item.record) for item in (low, high)]
+    assert texts[0] > texts[1]
+    expected = gate.REVIEW_DESCRIPTION_PREFIX + gate.records_digest(
+        [low.record, high.record]
+    )
+    changed = files(
+        *(
+            (path, "added")
+            for item in (low, high)
+            for path in (item.module_path, item.companion_path)
+        )
+    )
+    for units in ((low, high), (high, low)):
+        decision = gate.decide(
+            facts(
+                units=units,
+                changed_files=changed,
+                statuses=(status(description=expected),),
+            )
+        )
+        assert decision == gate.Decision(True, ())
 
 
 @pytest.mark.parametrize("field", ["citation", "rulespec_path"])

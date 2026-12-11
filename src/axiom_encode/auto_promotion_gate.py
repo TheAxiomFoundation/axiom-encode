@@ -353,14 +353,18 @@ def _unit_reasons(
         if record is None:
             reasons.append(f"{name}: the review record is not plain JSON")
             continue
-        issues = candidate_review_record.unit_record_issues(
-            record,
-            citation=str(citation),
-            rulespec_path=name,
-            rulespec_sha256=str(unit.module_sha256),
-            companion_sha256=str(unit.companion_sha256),
-            encoder_version=str(facts.signing_encoder_version),
-        )
+        try:
+            issues = candidate_review_record.unit_record_issues(
+                record,
+                citation=str(citation),
+                rulespec_path=name,
+                rulespec_sha256=str(unit.module_sha256),
+                companion_sha256=str(unit.companion_sha256),
+                encoder_version=str(facts.signing_encoder_version),
+            )
+        except Exception:  # noqa: BLE001 - a reader that fails refuses
+            reasons.append(f"{name}: the review record was not judged")
+            continue
         if issues:
             reasons.append(f"{name}: no admitting review record: " + "; ".join(issues))
             continue
@@ -423,9 +427,12 @@ def _review_status_reasons(
         return reasons
     # The digest of the same plain records that the unit rules judged, in the
     # order of their module paths.
-    expected = REVIEW_DESCRIPTION_PREFIX + records_digest(
-        [record for _, record in sorted(records, key=lambda item: item[0])]
-    )
+    try:
+        expected = REVIEW_DESCRIPTION_PREFIX + records_digest(
+            [record for _, record in sorted(records, key=lambda item: item[0])]
+        )
+    except Exception:  # noqa: BLE001 - a digest that fails refuses
+        return reasons + ["the digest of the review records was not computed"]
     if not (_text(status.description) and status.description == expected):
         reasons.append(
             "the trusted review status is for other review records than the "
