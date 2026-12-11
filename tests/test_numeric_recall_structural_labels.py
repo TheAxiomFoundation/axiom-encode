@@ -266,6 +266,13 @@ def test_list_run_releases_its_labels(switched_off, source, released):
 
 
 LIST_KEPT = [
+    pytest.param("1. Ask the office. 2. Verify it.", [2.0], id="sentence-list-of-two"),
+    pytest.param(
+        "Minimum household size: 1. Larger households use the table. 2. Verify "
+        "it. 3. Record it.",
+        [1.0],
+        id="sentence-list-after-a-colon-value",
+    ),
     pytest.param("Wait 3 months\n4 weeks after it.", [3.0, 4.0], id="no-delimiter"),
     pytest.param(
         "Use these: 1. 130 percent of the line; 2. 165 percent of the line.",
@@ -1027,3 +1034,10 @@ def test_eval_records_the_ceiling_band():
     (item,) = _ceiling_band_exemptions(content, BAND, corpus_citation_path=REG)
     assert item.rule == labels.RULE_CEILING_BAND
     assert item.record(BAND)["text"].endswith("1-99¢")
+
+
+def test_a_cited_band_other_than_one_to_ninety_nine_is_kept():
+    other = "Round the product up to the next whole dollar if it ends in 1-50¢."
+    rule = {**CEIL_RULE, "metadata": _cites(other)}
+    source = BAND.replace(ROUND_UP, other)
+    assert 50.0 in _typed(source, REG, scalars=(0.3,), extra_rules=(rule,))
