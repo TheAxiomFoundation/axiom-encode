@@ -592,7 +592,7 @@ def test_real_engine_public_proof_alias_preserves_program_and_companion(
             rulespec_roots=[checkout],
             output=output,
             cwd=real_engine.root,
-            env=os.environ.copy(),
+            env={"PATH": os.environ.get("PATH", "")},
         )
         assert compiled.returncode == 0, compiled.stderr or compiled.stdout
         payloads.append(output.read_bytes())

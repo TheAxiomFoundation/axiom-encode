@@ -45,6 +45,7 @@ from axiom_encode.harness.validator_pipeline import (
     numeric_value_is_grounded,
 )
 from axiom_encode.retry_feedback import bounded_validation_retry_feedback_item
+from tests.environment_assertions import Names
 
 REPO = Path(__file__).parents[1]
 SRC = REPO / "src" / "axiom_encode"
@@ -389,10 +390,8 @@ def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
         capture_output=True,
         text=True,
         env={
-            # Drop every inherited GIT_* variable: GIT_DIR, GIT_WORK_TREE or
-            # GIT_INDEX_FILE (set by a git hook or a wrapper) would override
-            # `-C` and aim these commands at the real repository.
-            **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+            # Keep inherited Git settings from redirecting commands away from cwd.
+            "PATH": os.environ.get("PATH", os.defpath),
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_AUTHOR_NAME": "test",
@@ -917,7 +916,7 @@ def test_infra_issue_script_emits_the_envelope(tmp_path):
         ],
         capture_output=True,
         text=True,
-        env=env,
+        env=Names(env),
     )
     assert completed.returncode == 0
     assert completed.stderr == ""

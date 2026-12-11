@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,12 @@ import yaml
 from axiom_encode import cli, version_provenance
 from axiom_encode.ci_parity import encoder_version_at_pin
 from axiom_encode.cli import _latest_axiom_encode_version_commit
+from tests.environment_assertions import (
+    Names,
+    changed_names,
+    environment_variable,
+    hides_environment,
+)
 
 SCRIPT = Path(version_provenance.__file__)
 ROOT = Path(__file__).parents[1]
@@ -721,7 +728,7 @@ def test_the_lint_step_refuses_a_hand_bump_as_github_runs_it(
     result = subprocess.run(
         ["bash", "-e", "-c", step["run"]],
         cwd=checkout,
-        env={"PATH": os.environ["PATH"], "GITHUB_REPOSITORY": "o/r", **env},
+        env={"PATH": environment_variable("PATH"), "GITHUB_REPOSITORY": "o/r", **env},
         capture_output=True,
         text=True,
     )
@@ -974,9 +981,10 @@ def test_the_apply_guard_reads_main_history_in_its_own_environment(
 ):
     monkeypatch.setattr(cli, "__version__", "0.2.10")
     monkeypatch.setenv("CANARY_SECRET", "x")
-    seen: list[dict[str, str] | None] = []
+    seen: list[Mapping[str, str] | None] = []
     real = version_provenance.main_history_changes
 
+    @hides_environment
     def spy(*args, environment=None, **kwargs):
         seen.append(environment)
         return real(*args, environment=environment, **kwargs)
@@ -984,7 +992,8 @@ def test_the_apply_guard_reads_main_history_in_its_own_environment(
     monkeypatch.setattr(version_provenance, "main_history_changes", spy)
     cli._require_axiom_encode_version_provenance(repo)
     assert seen and seen[0] is not None
-    assert seen[0] == cli._read_only_git_environment()
+    changed = changed_names(cli._read_only_git_environment(), seen[0])
+    assert changed == []
 
 
 def test_every_history_read_runs_under_the_callers_environment(
@@ -1005,19 +1014,28 @@ def test_every_history_read_runs_under_the_callers_environment(
     _write_version(clone, "0.2.11")
     bump = _commit(clone, "bump to 0.2.11")
     _change_encoder(clone, 1)
-    environment = {**cli._read_only_git_environment(), "GIT_DIR": str(clone / ".git")}
-
-    assert version_provenance.first_parent_versions(repo, "HEAD", environment) == [
-        (bump, "0.2.11"),
-        (first, "0.2.10"),
-    ]
-    assert set(version_provenance._changed_since(repo, bump, "HEAD", environment)) == {
-        "src/axiom_encode/cli.py"
+    git_settings = {
+        name: setting
+        for name, setting in cli._read_only_git_environment().items()
+        if name.startswith("GIT_")
     }
+    environment = Names(
+        {
+            **git_settings,
+            "PATH": os.environ.get("PATH", ""),
+            "GIT_DIR": str(clone / ".git"),
+        }
+    )
+
+    versions = version_provenance.first_parent_versions(repo, "HEAD", environment)
+    assert versions == [(bump, "0.2.11"), (first, "0.2.10")]
+    changed = version_provenance._changed_since(repo, bump, "HEAD", environment)
+    assert set(changed) == {"src/axiom_encode/cli.py"}
     # Main reached 0.2.11 at `bump`, not at `first`: rule 2 reads the clone.
-    assert version_provenance.main_history_changes(
+    changes = version_provenance.main_history_changes(
         repo, "HEAD", first, "0.2.11", environment=environment
-    ) == {"src/axiom_encode/cli.py"}
+    )
+    assert changes == {"src/axiom_encode/cli.py"}
     assert (
         version_provenance.main_history_changes(repo, "HEAD", first, "0.2.10") == set()
     )
@@ -1059,6 +1077,7 @@ def test_a_git_failure_in_main_history_is_the_guards_refusal(
 ):
     monkeypatch.setattr(cli, "__version__", "0.2.10")
 
+    @hides_environment
     def fail(*args, **kwargs):
         raise subprocess.CalledProcessError(128, ["git", "log"])
 

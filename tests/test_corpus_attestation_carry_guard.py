@@ -33,6 +33,7 @@ from axiom_encode.corpus_resolver import LocalCorpusRelease
 from axiom_encode.harness.evals import resolve_corpus_source_unit
 from axiom_encode.toolchain import local_corpus_release_verification
 from axiom_encode.validation_waivers import DEFAULT_WAIVER_PATH
+from tests.environment_assertions import Names
 from tests.release_object_fixtures import (
     TEST_RELEASE_PUBLIC_KEY,
     write_test_release_object,
@@ -553,7 +554,12 @@ def _git(repo: Path, *args: str) -> str:
         check=True,
         capture_output=True,
         text=True,
-        env={**os.environ, "GIT_CONFIG_GLOBAL": os.devnull},
+        env=Names(
+            {
+                "PATH": os.environ.get("PATH", os.defpath),
+                "GIT_CONFIG_GLOBAL": os.devnull,
+            }
+        ),
     ).stdout.strip()
 
 
