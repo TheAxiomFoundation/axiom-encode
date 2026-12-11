@@ -3,13 +3,9 @@
 The encoder prompt tells the model not to wrap a source-stated amount in
 ``max(0, ...)`` when the source states no floor. These tests pin the validator
 behavior that guidance relies on: the unfloored shape is clean, the unstated
-floor costs a below-zero companion case, and the floors the validators do
-require (a reduction subtracted from a maximum) are unchanged.
-
-The guidance says nothing new about differences. The floor check sees only
-some differences; for the others the prompt's general "never emit negative
-money" sentence is the only guard, as before. A floor on a difference needs no
-below-zero companion case.
+floor costs a below-zero companion case, and the convention floor check still
+finds a reduction subtracted from a maximum (it only reports since the owner
+decision of 2026-12-01; the prompt no longer asks for that floor by name).
 """
 
 from __future__ import annotations

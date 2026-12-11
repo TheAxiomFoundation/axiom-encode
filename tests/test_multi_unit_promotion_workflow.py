@@ -18,17 +18,20 @@ import pytest
 import yaml
 
 from axiom_encode.cli import APPLIED_ENCODING_MANIFEST_SCHEMA
+from tests.environment_assertions import Names
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/targeted-signed-reencode.yml"
 TOOL = "axiom-encode promote-reviewed-candidate"
 NAMES = ("a", "b", "c")
-# Turns the multi-unit switch on inside a child interpreter. The switch has no
-# environment variable; a test can only replace the constant.
+# Sets the multi-unit switch inside a child interpreter, on or off, so that no
+# test here depends on the shipped value. The switch has no environment
+# variable; a test can only replace the constant.
 SWITCH_ON = (
     "from axiom_encode import reviewed_pr_admission\n"
     "reviewed_pr_admission.MULTI_UNIT_PROMOTION_ENABLED = True\n"
 )
+SWITCH_OFF = SWITCH_ON.replace("= True", "= False")
 
 
 def citation(name: str) -> str:
@@ -107,17 +110,19 @@ def init(repository: Path) -> str:
     ).strip()
 
 
-def child_env(tmp_path: Path, *, switch_on: bool, **extra: str) -> dict:
+def child_variables(tmp_path: Path, *, switch_on: bool, **extra: str) -> Names:
     """The environment of a child interpreter that runs workflow code."""
     site = tmp_path / ("site-on" if switch_on else "site-off")
     site.mkdir(exist_ok=True)
-    if switch_on:
-        (site / "sitecustomize.py").write_text(SWITCH_ON)
-    return {
-        **os.environ,
-        "PYTHONPATH": os.pathsep.join([str(site), str(ROOT / "src")]),
-        **extra,
-    }
+    (site / "sitecustomize.py").write_text(SWITCH_ON if switch_on else SWITCH_OFF)
+    return Names(
+        {
+            "PATH": os.environ.get("PATH", os.defpath),
+            "PYTHONPATH": os.pathsep.join([str(site), str(ROOT / "src")]),
+            "PYTHONDONTWRITEBYTECODE": "1",
+            **extra,
+        }
+    )
 
 
 class Packaging:
@@ -172,7 +177,7 @@ class Packaging:
             check=False,
             capture_output=True,
             text=True,
-            env=child_env(
+            env=child_variables(
                 self.tmp_path,
                 switch_on=switch_on,
                 CITATION=citation(lead),
@@ -184,6 +189,8 @@ class Packaging:
                 ATOMIC_SOURCE_JSON=wrapper(units),
                 GITHUB_EVENT_PATH=str(event),
                 GITHUB_SHA="a" * 40,
+                # The versioned encoder commit that ran (axiom-encode#2333).
+                AXIOM_ENCODER_COMMIT="b" * 40,
             ),
         )
 
@@ -499,12 +506,13 @@ def run_metadata(tmp_path: Path, units, *, switch_on=True):
         check=False,
         capture_output=True,
         text=True,
-        env=child_env(
+        env=child_variables(
             tmp_path,
             switch_on=switch_on,
             CITATION=citation("a"),
             GITHUB_RUN_ATTEMPT="1",
             GITHUB_RUN_ID="5678",
+            GITHUB_SHA="a" * 40,
             PR_BASE_BRANCH="codex/candidate",
             REPLACE_RULESPEC_PATH=primary("a"),
             RULESPEC_CHECKOUT="rulespec-us",
@@ -610,11 +618,13 @@ def test_the_commit_message_names_every_unit(tmp_path, payload, message):
         ],
         capture_output=True,
         text=True,
-        env={
-            **os.environ,
-            "CITATION": citation("a"),
-            "atomic_source_payload": json.dumps(payload),
-        },
+        env=Names(
+            {
+                "PATH": os.environ.get("PATH", os.defpath),
+                "CITATION": citation("a"),
+                "atomic_source_payload": json.dumps(payload),
+            }
+        ),
     )
     assert completed.returncode == 0, completed.stderr
     assert completed.stdout.splitlines() == ["checkpoint", message]
@@ -648,7 +658,7 @@ def prepare_units(tmp_path: Path, source: str, *, switch_on: bool):
         cwd=tmp_path,
         capture_output=True,
         text=True,
-        env=child_env(tmp_path, switch_on=switch_on, ATOMIC_SOURCE_JSON=source),
+        env=child_variables(tmp_path, switch_on=switch_on, ATOMIC_SOURCE_JSON=source),
     )
 
 
@@ -719,12 +729,14 @@ def publish_title_and_body(units: str, count: str) -> list[str]:
         capture_output=True,
         text=True,
         check=True,
-        env={
-            **os.environ,
-            "CITATION": citation("a"),
-            "PROMOTION_UNITS": units,
-            "PROMOTION_UNIT_COUNT": count,
-        },
+        env=Names(
+            {
+                "PATH": os.environ.get("PATH", os.defpath),
+                "CITATION": citation("a"),
+                "PROMOTION_UNITS": units,
+                "PROMOTION_UNIT_COUNT": count,
+            }
+        ),
     )
     return completed.stdout.splitlines()
 

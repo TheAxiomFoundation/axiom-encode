@@ -22,25 +22,127 @@ published or installed.
 Install the production binary, one self-contained Python runtime, the complete
 `axiom_encode` package, its explicit import roots, and the trust-root config as
 root-owned paths that the service account cannot change through modes or ACLs.
-The runtime must contain only regular files/directories and no symlinks, special
-files, `.pth`, `.egg-link`, `sitecustomize.py`, `usercustomize.py`,
-`pyvenv.cfg`, or `__editable__*` injection. Set-ID/sticky bits,
-group/other-write access, Linux `security.capability` xattrs, and caller-writable
-paths are rejected. The caller must be unprivileged with matching identities;
-Linux permitted, effective, and ambient capabilities must all be zero.
+The runtime must contain only regular files/directories and no symlinks or
+special files. Set-ID/sticky bits, group/other-write access, Linux
+`security.capability` xattrs, and caller-writable paths are rejected. The caller
+must be unprivileged with matching identities; Linux permitted, effective, and
+ambient capabilities must all be zero.
 
 Python is executed directly as:
 
 ```text
-/opt/axiom/python/bin/python3.13 -I -S \
+/opt/axiom/python/bin/python3.13 -I -S -B \
   /opt/axiom/python/lib/python3.13/site-packages/axiom_encode/_trusted_signing_bootstrap.py ...
 ```
 
+`-B` keeps the interpreter from writing bytecode from its start. `-I` makes
+Python ignore every `PYTHON*` variable, so the `PYTHONDONTWRITEBYTECODE=1` in
+the child environment reaches only child Pythons started without `-I`. A
+replacement trial (`encode --replacement-trial`) requires
+`sys.dont_write_bytecode`, so that no `__pycache__` write reaches the RuleSpec
+checkout.
+
 The protected bootstrap runs before attaching the broker descriptor. It checks
-the exact runtime/package/import roots, isolated/no-site flags, every initial
+the exact runtime/package/import roots, isolated/no-site/no-bytecode flags, every initial
 `sys.path` root, compiled and virtual-environment prefixes, `sysconfig` paths,
 the interpreter path, and the exact `axiom_encode.__file__` and package path.
 Only then does it authenticate and attach the anonymous broker socket.
+
+### Python startup carriers
+
+The supervisor also refuses the names and positions below, which CPython
+acts on before the bootstrap runs or in a site-enabled start of the same
+interpreter. Names match in any case, under Unicode simple case folding.
+CPython's path configuration opens these names through the file system, and
+a lookup on the case-insensitive default macOS file system takes, as one
+character in place of an ASCII letter, the characters simple folding groups
+with it and no others: its other case, U+017F LATIN SMALL LETTER LONG S for
+`s`, and U+212A KELVIN SIGN for `k`. A lookup of `Modules` there finds an entry
+spelled `MODULES`, or one spelled with U+017F for the final `s`, and the
+supervisor refuses both. The same file system reads U+00DF and U+1E9E as
+`ss`, and the ligatures U+FB00-U+FB06 as `ff`, `fi`, `fl`, `ffi`, `ffl` and
+`st`; no name that path configuration opens contains any of those letter
+sequences. `sitecustomize` and `usercustomize` contain `st`, but the import
+system finds them by matching its listing of the
+directory, exactly, or after `str.lower` when `PYTHONCASEOK` is set and `-I`
+is not. Neither match turns a ligature into `st`, so the supervisor admits a
+ligature spelling of either name, and CPython never imports it.
+
+- Anywhere in the runtime, package, or import trees, as a file or a directory:
+  `pyvenv.cfg`, `pybuilddir.txt`, any name ending in `.pth`, `._pth`, or
+  `.egg-link`, any name starting with `__editable__`, and `sitecustomize` or
+  `usercustomize` with or without an extension (`.py`, `.pyc`, an extension
+  module, a package directory). Path configuration reads `._pth`,
+  `pybuilddir.txt`, and `pyvenv.cfg` even under `-I -S -B`. `site` reads the
+  `.pth` files (`__editable__*.pth` among them) and `sitecustomize` in any
+  site-enabled start, such as the launcher's `-I` shebang, and `usercustomize`
+  in a start that enables the user site. The supervisor also refuses
+  `.egg-link` and the other `__editable__*` names as guards.
+- Directly in `lib/` or `lib64/` of the interpreter's directory or of any
+  ancestor of it, up to `/`: any `python3*.zip` entry, file or directory.
+  Path configuration searches upward for `lib/python3XY.zip` before it looks
+  for the standard library, from `bin/` or the runtime root depending on the
+  build (see below), and that search does not stop at the runtime root: the
+  ancestor that holds a zip file found above the root becomes `sys.prefix`.
+  `sys.path` lists `<prefix>/lib/python3XY[t].zip` first even when it does
+  not exist, and CPython imports from a zip file or a directory of that
+  name under `-I -S -B`.
+  Above the runtime root, a directory of that name leaves `sys.prefix` alone,
+  because the search looks for a file; the supervisor refuses it as a guard.
+  The same name deeper in the tree is an ordinary data file.
+- Every `lib/` or `lib64/` that exists above the runtime root must resolve to
+  a directory that meets the owner and mode rules of the runtime itself, with
+  trusted ancestors, so the caller cannot add a stdlib zip to it after the
+  check. A symlink by either name above the root must resolve.
+- The interpreter must sit directly in the runtime's `bin/`, and every entry
+  in `bin/` must be a regular file. On Linux and on some macOS builds, such as
+  CPython 3.13.9 and 3.14.0, path configuration searches for the standard
+  library from the interpreter's directory upward, so a `bin/lib/python3.X`
+  tree moves `sys.prefix`. With the interpreter in `bin/`, no directory sits
+  between it and the runtime root where such a tree could hide.
+- No entry named `Modules`, in any case, file or directory, may sit directly
+  in the runtime root, `bin/`, `lib/`, or `lib64/`. Path configuration takes
+  `Modules/Setup.local` as the mark of a build tree in the directory it treats
+  as the interpreter's. On Linux and on the macOS 3.13.9 and 3.14.0 builds,
+  it uses `bin/`. macOS builds that derive the directory from libpython's
+  location, such as 3.13.13 and 3.14.4, use the runtime root. The marker
+  moves `sys.prefix` to the build's configured prefix and puts that prefix's
+  `lib/python3XY.zip` first on `sys.path`. CPython 3.14.7 no longer reads it.
+- No entry named `lib` or `lib64`, in any case, may sit directly in the
+  runtime's `lib/` or `lib64/`. CPython 3.14.0 starts its prefix search in
+  libpython's own directory, `lib/`, so `lib/lib/python314.zip` or
+  `lib/lib/python3.14/os.py` moves `sys.prefix` to `lib/`. The 3.13.9
+  getpath code holds the same branch, but on the 3.13.9 macOS build a
+  `lib/lib` plant leaves `sys.prefix` alone.
+
+`scripts/provision_verification_supervisor.py` purges these forms, in any
+case, from the runtime it builds, and refuses an interpreter that sits at the
+prefix root.
+
+Rules on names and positions cannot see five forms that change what the
+interpreter runs:
+
+- a changed byte in a standard-library module, such as
+  `encodings/__init__.py`;
+- an extension module beside a standard-library source, such as
+  `encodings/__init__.cpython-313-darwin.so`, which the import system tries
+  before the source;
+- cached bytecode that the import system runs in place of an unchanged
+  source, such as a hash-based `.pyc` in `__pycache__` whose header asks for
+  no source check;
+- a new module in an earlier `sys.path` entry that shadows one in a later
+  entry, such as `lib/python3.13/_dbm.py` ahead of
+  `lib/python3.13/lib-dynload/_dbm.cpython-313-darwin.so`;
+- a package directory beside a standard-library module of the same name, in
+  the same directory, such as `encodings/utf_8/__init__.py` beside
+  `encodings/utf_8.py`, which the import system tries before the module.
+
+Each of these can run before the broker attaches, at interpreter start or
+when the bootstrap imports the module. Planting one needs write access to the
+root-owned runtime or to the source prefix the provisioner copied it from,
+which already allows any other change. A pinned digest of the whole runtime
+tree, names and bytes, checked before exec would close all five; the
+supervisor does not check one yet.
 
 ## Protected trust roots
 
@@ -384,6 +486,20 @@ add a workflow input that defaults to `false`, and append `--require-review`,
 and `--run-attempt "$GITHUB_RUN_ATTEMPT"` to `promotion_args` when that input
 is `true`.
 
+The hosted workflow has a second, separate switch that runs no reviewer:
+`promote-reviewed-candidate --require-review-record <file>`. A promotion
+dispatch whose wrapper carries `"require_review_record": true` is signed only
+when the body of the candidate pull request holds, for every unit, one review
+record (`axiom-encode/candidate-review-record/v1`) with the status `passed`
+whose citation, module path and SHA-256 of the module and of the companion
+equal the bytes that the command signs. The workflow reads the body once, in a
+step without a token, and gives the supervised command the document it wrote.
+The record comes from `axiom-encode review-record create` on the machine that
+encoded the candidate. It is not signed: the gate proves that a hash-bound
+review record was published for exactly the signed bytes, not that a model
+produced it. `docs/reviewed-pr-promotion.md`, "Review record", has the
+record, the commands, every refusal and the limits.
+
 The Python environment is constructed from empty. It contains fixed locale,
 bytecode/isolation controls, a fixed path containing only the validated runtime
 tool directory, and the anonymous
@@ -520,6 +636,103 @@ The targeted workflow selects this mode with an exact
 `reviewed_candidate_promotion` member is `true`. All source, refresh, import,
 repair, dependency, migration, and queue inputs must be empty. Pull-request
 publication remains limited to an allowlisted reviewed-head/base-branch pair.
+
+## Program engine
+
+rulespec-us pins two engines in `.axiom/workflow-toolchain.toml`.
+`axiom_rules_engine_ref` validates modules. `axiom_artifact_rules_engine_ref`
+compiles the composed programs that rulespec-us publishes and the API serves.
+The validation engine cannot compile every published program, so a check of
+what is served needs the program engine too
+(`reviewed-replacement-cross-jurisdiction.md`, "Engines").
+
+The provisioner takes `--program-rules-engine-binary` and
+`--program-rules-engine-commit`, together or not at all, and only with an
+attested encoder snapshot. Before anything is staged, it reads the binary and
+its `engine-bind` receipt (non-blocking, no symlink, regular files only,
+bounded) and requires the receipt to name that commit and the binary's exact
+bytes. After staging, it writes those verified bytes to
+`<destination>/python/program-rules-engine/axiom-rules-engine` (mode 0555),
+inside the runtime prefix that the supervisor validates at every start
+(`validateTrustedTree`: root ownership, no group or other write, no setuid,
+setgid or sticky bit, no writable ACL, no symlink, no special file, trusted
+ancestors). It hashes the copy again; a failure removes the new directory.
+It records `program_rules_engine: {commit, sha256, path}` in
+`runtime-attestation.json`. Without the arguments, the attestation has no
+new member.
+
+`axiom_encode.program_engine` reads the member back. It reads the attestation
+once, through `axiom_encode.runtime_attestation`, the single bounded reader of
+that file (one non-blocking, no-follow descriptor of a regular file, at most
+1 MiB, identity validated and document parsed from that one read).
+
+In the package, the three readers of the attestation use that reader and do
+not reopen the file: the encoder identity
+(`cli._load_trusted_runtime_attestation`), the reviewed-PR admission in
+`promote-reviewed-candidate` (`cli._load_trusted_runtime_attestation_document`),
+and `program_engine.trusted_program_rules_engine`. A test fails if another
+package module names the file. Readers outside the package do not use it:
+
+- `scripts/prepare_reviewed_pr_promotion.py verify-publication` (workflow
+  step "Recheck live reviewed PR authorization before publication") parses
+  the file with an unbounded `json.loads(Path.read_text())`;
+- the step "Finalize signed re-encode artifact checksums" copies it with `cp`
+  into the run artifact;
+- `issue233-canada-source-diagnostic.yml` copies it with `cp` into its
+  report, and `provision-selftest.yml` reads the file it provisioned to
+  check it.
+
+`trusted_program_rules_engine` requires the trusted runtime, the commit equal to the RuleSpec pin, the fixed path inside the
+runtime prefix, and the recorded digest of the bytes there now. It rechecks
+the supervisor's rules on the engine and its directory (owner, no group or
+other write, no setuid, setgid or sticky bit, no symlink). It returns the
+path: the unprivileged encoder cannot change a root-owned file between the
+check and the exec. No module of the package calls it yet.
+
+`targeted-signed-reencode.yml` provisions the engine only for a lane whose
+`.axiom/workflow-toolchain.toml` declares `axiom_artifact_rules_engine_ref`:
+
+1. "Parse RuleSpec-pinned program engine reference" reads the job variable
+   `AXIOM_PROGRAM_ENGINE_PROVISIONING` once. It must be exactly `on` or `off`.
+   With `on`, a lane that does not declare the pin gets `enabled=false`; the
+   file is read exactly as the axiom-compose step reads it, so such a lane
+   fails nowhere it did not fail before. A declared pin must be a full
+   lowercase commit in a regular, unlinked file. Every later step reads this
+   step's `enabled` output, never the variable.
+2. "Fetch RuleSpec-pinned program engine" clones without a checkout,
+   checks the origin, and fetches engine `main` and `release/v0.1`. It is the
+   only program-engine step that holds the repository token, so it stays
+   inside the restricted shell grammar of token steps
+   (`tests/test_targeted_repo_token_boundary.py`).
+3. "Checkout RuleSpec-pinned program engine" runs without the token. It
+   requires the pin to be an ancestor of one of the fetched branches before
+   `git checkout --detach`. Only status 1 of `git merge-base --is-ancestor`
+   means "not an ancestor"; any other non-zero status is a git error and
+   fails the step, also when the other branch holds the pin. Each git output
+   is assigned to a variable before it is compared, so a failing `git` call
+   fails the step.
+4. "Build and bind the program engine to its RuleSpec pin" runs `engine-bind`.
+5. "Provision protected signing supervisor" passes the two provisioner
+   options only when `enabled` is `true`.
+6. "Verify the attested program engine" runs the runtime's own reader
+   (`trusted_program_rules_engine`) on the provisioned runtime and prints the
+   attested path.
+
+Any failure fails the run. `off` turns the engine off for every lane. A lane
+without the pin provisions exactly as before: no program-engine step after the
+parse step runs, and the attestation has no `program_rules_engine` member.
+
+An operator-provisioned runtime (the sudo command in "ChatGPT subscription
+generation") does not get the engine unless the operator adds it. Install
+custody stays with the operator; never automate this sudo invocation. With a
+clean `axiom-rules-engine` checkout at the RuleSpec pin, built and bound by
+`axiom-encode engine-bind --axiom-rules-engine-path <checkout> --pin <pin>`,
+add to that command:
+
+```bash
+  --program-rules-engine-binary <checkout>/target/release/axiom-rules-engine \
+  --program-rules-engine-commit <pin>
+```
 
 ## Platform hardening
 
@@ -989,3 +1202,23 @@ The active public root is published as the `AXIOM_ENCODE_APPLY_SIGNING_PUBLIC_KE
 Actions variable, which the workflows provision into the supervisors' root-owned
 trust file. The active private seed is the `production-signing` environment's
 signing secret.
+
+### Signing while a version bump is pending
+
+A signed re-encode dispatched at a `main` head that waits for its version bump
+executes the newest versioned commit of main's first-parent history
+(`version_provenance.signing_commit`), not the head. A pending change to the
+workflow, `scripts/`, the Go sources, `data/`, or a signing-lane module
+(`SIGNING_LANE_FILES`, `SIGNING_LANE_PREFIXES`) closes signing until the bump.
+A pending change to other encoder source does not: the older, versioned code
+keeps signing for at most 5 merges and 4 hours.
+
+Rule for a validator fix or a security fix outside the lane list (for example
+in `cli.py` or `harness/validator_pipeline.py`):
+
+1. Before the merge, set the repository variable `AXIOM_SIGNING_HEAD_ONLY` to
+   `true`. Every run then signs only from a versioned head; re-runs included.
+2. Merge the fix and wait for its version bump to land.
+3. Set the variable to `false` or delete it.
+
+The same variable is the rollback for this behavior.

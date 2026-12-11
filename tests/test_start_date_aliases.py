@@ -180,7 +180,7 @@ def compile_control(real_engine, tmp_path, payload):
         rulespec_roots=[checkout],
         output=output,
         cwd=real_engine.root,
-        env=os.environ.copy(),
+        env={"PATH": os.environ.get("PATH", "")},
     )
     return completed, output
 
@@ -414,7 +414,7 @@ def compile_raw_control(real_engine, tmp_path, content):
         rulespec_roots=[checkout],
         output=output,
         cwd=real_engine.root,
-        env=os.environ.copy(),
+        env={"PATH": os.environ.get("PATH", "")},
     )
     return completed, output
 
@@ -552,7 +552,7 @@ def test_real_engine_public_raw_merge_preserves_the_program_and_companion(
             rulespec_roots=[checkout],
             output=output,
             cwd=real_engine.root,
-            env=os.environ.copy(),
+            env={"PATH": os.environ.get("PATH", "")},
         )
         assert compiled.returncode == 0, compiled.stderr or compiled.stdout
         payload = json.loads(output.read_text())

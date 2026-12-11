@@ -1103,6 +1103,15 @@ def _complete_source_obligations(module, complete_source_module, outline):
     # values behind `source_numeric_occurrence_count`, which stays compared,
     # and every numeric-recall finding stays compared exactly.
     payload.pop("source_numeric_occurrence_values", None)
+    # The empty-module reading (`non-computational`) postdates the baseline:
+    # this probe's module is empty by construction, so its proof or refusal
+    # is left out; every other finding is still compared exactly.
+    payload.pop("non_computational", None)
+    payload["issues"] = tuple(
+        issue
+        for issue in payload["issues"]
+        if not issue.startswith("[complete-source-unit:non-computational]")
+    )
     # The pinned baseline predates this optional branch metadata. Fill only
     # absent defaults so actual metadata values remain part of the comparison.
     for branch in payload["branches"]:

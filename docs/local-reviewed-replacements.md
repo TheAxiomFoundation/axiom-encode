@@ -110,3 +110,253 @@ This is a proposal for extending the established NZ handoff, not an assertion
 that its existing authorization covers Arizona. Route confirmation is requested
 on [rulespec-us #2022](https://github.com/TheAxiomFoundation/rulespec-us/pull/2022#issuecomment-6635900144). The read-only inventory can be reviewed
 and tested before that decision; no production signer consumes it.
+
+## Slice 1–2: replacement admission (inactive)
+
+**Switched off.** `src/axiom_encode/reviewed_replacement_admission.py` holds
+`REVIEWED_REPLACEMENT_ENABLED = False`, a constant read at call time. No
+environment variable, flag, dispatch input or setting turns it. While it is not
+exactly `True`, every public entry point refuses with one fixed error before it
+reads anything. Nothing in `src/`, `scripts/` or the workflows imports the
+module, so turning the switch on does not by itself activate anything.
+Replacement signing stays **not implemented or activated**.
+
+What the module checks, for one candidate pull request that modifies one
+primary already on `main` at the same path (all reads through the same GitHub
+JSON `fetch` as `verify_reviewed_pr`):
+
+- PR identity: open, not merged, exact head and branch, same repository, base
+  `main`; the base is the current `main` head; the candidate is `ahead` with
+  that merge base; the branch tip is the head; the PR does not move during the
+  reads.
+- Scope: the primary is on `main` as a regular 100644 blob and has status
+  `modified`. Its companion is `modified`, `added` (only when absent on
+  `main`) or unchanged, and present at the head. The only other permitted path
+  is the derived index `.axiom/index/provisions_to_rules.json` (`added` or
+  `modified`), exactly as the new-module lane permits it. Nothing is removed or
+  renamed. No other `.axiom` path changes (manifests, receipts, registries):
+  the signing run writes those. A segment counts as `.axiom` when it folds to
+  it (NFKC, case-fold, trailing dots and spaces stripped), so `.AXIOM` and
+  `.axiom.` are refused too; only the exact canonical index path is exempt.
+  Every changed path must be plain ASCII in `[A-Za-z0-9._/-]` with no segment
+  that ends in a dot. No path of the base or head tree may fold to the
+  primary, the companion, an owner manifest or one of their directories
+  while being a different path (case collisions). The PR file list, the
+  comparison and the complete tree delta must agree, and every changed entry
+  is a regular 100644 blob. Both trees may hold only blobs and `040000`
+  directories (a submodule anywhere refuses). The terminal directories of the
+  base and the head (a directory with no listed child, or the empty tree
+  `4b825dc6…`) must be the same: an empty directory may not appear, vanish or
+  change, for example at a second owner manifest path or under `.axiom`.
+- Content: the old and new primary and companion bytes, read through the Git
+  blob API by the blob id of their tree entry (the contents API omits files
+  over 1 MB), size-bounded before decoding (10 MiB per module, 4 MiB per
+  manifest), required to hash to that blob id, then hashed with sha256. The new
+  primary carries the candidate source pin (`require_candidate_source_pin`).
+- Predecessor authority (owner decision, 2026-12-01: "The bytes on protected
+  main are the authority for the predecessor; the replacement receipt binds
+  those exact bytes by digest; an existing owner manifest of any class, or
+  none, is evidence only and the receipt supersedes it."): the record binds
+  the base commit and the old primary and companion digests read from it.
+  No owner class refuses, and zero owners is admitted.
+- Owner census on the base tree: every manifest present in any of the three
+  layouts that `_legacy_replacement_base_manifest_path` knows (canonical
+  `.axiom/encoding-manifests/<path>.json`, jurisdiction
+  `<jurisdiction>/.axiom/encoding-manifests/<rest>.json`, historical root
+  `.axiom/encoding-manifests/<rest>.json`), zero or more, each with path,
+  layout, blob id, sha256 and size. Tree-shape attacks refuse: a tree path
+  that folds to a layout path but is not exactly it, a path that folds to an
+  owner's directory, or an owner that is not a regular 100644 blob. A test
+  keeps the path rules equal to that function.
+- Coverage, not position, decides what is superseded. The owner decision is
+  about the class and validity of an owner; it does not license retiring
+  ownership of other files. The principle of
+  `cli._require_applied_manifest_not_shrunk` holds: no manifest's coverage
+  shrinks silently. Coverage is the set of `applied_files` paths not marked
+  `deleted: true`, resolved for the layout as the existing readers resolve
+  them (root `.axiom`: repository paths; `<jurisdiction>/.axiom`: relative to
+  the jurisdiction), compared with the pair (primary and companion):
+  - `exact` (covers a path of the pair and nothing else): listed in `owners`
+    for supersession;
+  - `partial` (covers the pair and other paths): refused, naming the other
+    paths. Shrinking such a manifest needs its remainder signed, a later
+    slice;
+  - `unrelated` (covers no path of the pair, for example another
+    jurisdiction's module at the historical-root position, or a pre-monorepo
+    manifest whose paths no longer name this module): never touched; listed in
+    `ignored_at_position` with its digest so the receipt and the guard can
+    require it unchanged;
+  - `unreadable` (not strict JSON, for example a duplicate key or a
+    non-finite number, no `applied_files` list, or an entry without a string
+    `path`): refused in every layout. A manifest whose coverage cannot be read
+    may also claim other files, so superseding it whole could retire an
+    unrelated claim.
+- Evidence label per owner, which never refuses: `v5-signed-shape` (v5 label
+  and a well-formed ed25519 signature object; the signature is **not**
+  verified), `v1-manual` / `v1-generated` (`legacy_v1_manifest_issues`, called
+  as the in-place legacy replacement calls it, admits it; the v1 HMAC is never
+  verified), `deterministic-repair`, `other` (with reasons) or `unparseable`.
+  Each carries `signature_verified: false` and `binds_current_bytes`: whether
+  `applied_files`, read for the owner's layout as the existing readers read
+  them (root `.axiom` entries are repository paths; `<jurisdiction>/.axiom`
+  entries are relative to the jurisdiction), names exactly the base bytes.
+  Owner bytes that are not strict JSON (a duplicate key, a non-finite number,
+  invalid UTF-8) get the label `unparseable`; the verifier refuses such an
+  owner before labelling, because its coverage is `unreadable`.
+- Record: schema `axiom-encode/reviewed-rulespec-replacement-admission/v2`,
+  sorted keys, owners in path order, no timestamp, binding repository, PR,
+  base and candidate commits, citation, path, old and new primary and
+  companion sha256 (old companion `null` when the companion is new),
+  `predecessor: {base_commit, primary_sha256, companion_sha256, owners,
+  ignored_at_position}` (each owner also names its `coverage`), and
+  `authorizes_signing: false`.
+
+What it does not do: verify any signature, check reviews, the veto, the
+signing run or its dispatcher, check generation or budget evidence, validate
+dependents or the full transaction, write or read a replacement receipt,
+change a guard or manifest reader, or change a workflow. Those are later
+slices, under the contract above.
+
+Open issue for a separate signing-lane change (not fixed here): the
+new-module lane has the same gap. `reviewed_pr_admission._leaf_entries` keeps
+only non-tree entries, so `_require_immutable_delta` compares leaves only, and
+`verify_reviewed_pr` admits a candidate head that also adds or removes an
+empty directory (an entry of type `tree` with no child, for example at an
+owner manifest path or under `.axiom`) that the PR file list never shows.
+The fix belongs in `reviewed_pr_admission.py`, a signing-lane file, so it
+needs its own reviewed PR and version bump.
+
+## Slices 3–4: replacement receipt, readers and writer (inactive)
+
+**Switched off.** `src/axiom_encode/reviewed_replacement_receipt.py` holds
+`REVIEWED_REPLACEMENT_RECEIPT_ENABLED = False`. The writer also needs the
+admission switch of slices 1–2. A test pins that every use of the receipt
+module in `cli.py` outside its own two functions sits behind
+`_replacement_receipt.enabled()`.
+
+**Design basis (owner decision, 2026-12-01).** The bytes on
+protected main are the authority for the predecessor. The receipt binds those
+exact bytes by digest. An existing owner manifest of any class (verified v5,
+legacy v1 manual or generated, deterministic-repair, codex-manual,
+manual-apply-manifest) or no owner at all is evidence only, and the receipt
+supersedes it.
+
+**Form.** The receipt is one signed field, `reviewed_replacement`
+(schema `axiom-encode/reviewed-rulespec-replacement/v2`), of the ordinary
+reviewed-candidate v5 manifest at the canonical owner path. It binds the
+repository, PR, base and candidate commits, the path, the old primary and
+companion digests at the base, every superseded owner manifest found in the
+three layouts (path, digest, layout, evidence label; zero or more), the new
+digests, the admission record digest, the `replacement_check` report digest
+and the behaviour-change record digest, the whole-tree validation
+(`cross_jurisdiction`: read sets of both trees, tool identities, report
+digest, dependents read from the engines' artifacts, pre-existing failures,
+declared names), the generator identity and evidence digest,
+and the validator (encoder version and commit, equal to the signer's). It is
+not a separate receipt file: one owner record names the path, and the
+readers that verify, count and classify a reviewed-candidate manifest need
+no new tool.
+
+**Readers (only when switched on).** The exact-schema reader admits the field
+on the reviewed-candidate contract; the verified loader checks it against
+the signed payload and parses a receipt-bearing manifest strictly (no
+duplicate key, no non-finite number); the changed-manifest coverage reader
+lets it authenticate a superseded owner that fails current verification
+(exact digest). A guard check finds every receipt in the full head manifest
+inventory, so `guard-generated --all` checks them too, and separates:
+
+- persistent invariants, in every mode: no owner layout other than the
+  canonical one names the path (read explicitly, changed or not; a
+  manifest recorded in `ignored_at_position` may stay, but must never name
+  this module); the primary and companion have the signed digests. Nothing
+  else is persistent: a later reviewed change of any other file goes
+  through rulespec-us CI. These checks also run when a pull request changes
+  only unprotected files (an old-layout owner), before the guard's early
+  return. A receipt is found on the decoded JSON, so an escaped key
+  (`"\u0072eviewed_replacement"`) is still a receipt.
+- installation-time assertions, for a changed receipt with a base: the
+  predecessor bytes and the owner census at the base (missing, extra or
+  changed owners refuse; the recorded base must be an ancestor of the
+  guard's base); the read set of the guard's actual base equal to the
+  bound base read set (a moved main refuses); the read set of the
+  installing head equal to the bound candidate read set; and the bytes of
+  every manifest in `ignored_at_position`. A read set is the digest of every
+  `git ls-tree` entry of a commit (mode, type, object id, size and path)
+  except the exact paths the install writes or deletes (the canonical owner
+  and the superseded owners). There is no dependent resolver: any change of
+  any bound path after validation refuses, and the replacement is signed
+  again.
+
+**Writer.** `promote-reviewed-candidate --replace` exists only when both
+switches are on (switched off, the parser, its help and its errors are
+main's, and the admission module is not imported). It reads the admission
+only from the trusted runtime attestation (`reviewed_replacement_admission`),
+refuses a record that is not schema v2, requires the record's predecessor
+(base commit, old digests, and the owner census as an exact set of path,
+layout and digest) to equal what it reads from Git, takes each superseded
+owner's evidence label from the record, and re-verifies the admission live
+before validation and before signing. It uses only Git commands that the
+trusted wrapper admits (`ls-tree` for blob ids, `cat-file blob <id>`,
+`cat-file --batch`): the base tree is materialized as exact raw blobs (not
+`git archive`, which honours `export-ignore`/`export-subst`), refusing
+symlinks, gitlinks, unsafe paths and over-bound files. It runs
+`replacement_check` as a hard preflight, materializes the full base and
+candidate trees from Git objects, and runs whole-tree validation
+(`reviewed_replacement_universe`; design in
+[reviewed-replacement-cross-jurisdiction.md](reviewed-replacement-cross-jurisdiction.md)):
+every module of both trees compiled by the validation engine, every program
+composed by the pinned composer and compiled by the program engine, the
+engines' artifacts compared, changed modules' companion tests run case by
+case on both trees, and every changed unit compiled twice. It binds the
+result in the receipt's `cross_jurisdiction` field (read sets of both trees,
+tool identities, report digest, dependents from the artifacts, pre-existing
+failures by count and digest, declared names), signs, and
+installs in one journaled transaction (canonical owner replaced or added,
+every other owner deleted by exact digest). The post-install check, inside
+the transaction, verifies the manifest, the guard check and the exact
+checkout status, so a failure or a stray change rolls back.
+Validation is `_validate_reviewed_candidate_unit`, the same validator as a
+new-module promotion, with no replacement-specific exceptions: every check it
+runs or later switches to refuse (for example the planned `proof:` source
+evidence and operator-support checks) applies to replacements too.
+
+**Admissible shape.** One module replaced at its own path, with its
+companion; not a composition file; no module of the tree pins a proof import
+of it (a whole-tree scan). Every other condition of the first version (rules
+2 to 6: resolution of importers and program scopes, jurisdiction, explicit
+scopes, program readers, name collisions) is replaced by the comparison of
+whole-tree validation, which needs no resolver. The resolver functions
+(`resolved_program_scopes`, `dependent_closure`, `export_readers`,
+`co_scope_names`, `unsupported_program_dependencies`) are removed.
+
+**Not covered yet.** The generalist review (`--require-review` refuses);
+composition files (design below); the workflow slice, which must also turn
+on the program-engine provisioning (no replacement can be admitted without
+the program engine). Cost: whole-tree validation compiles every module and
+program twice (about 17 minutes on 12 workers for rulespec-us).
+
+**Composition files (#1723), design only.** Select by path, not citation:
+when the base and the head primary both declare `module.kind: composition`,
+the replacement mode skips `citation_rulespec_path(citation) == path` and
+takes the citation from the base `module.source_verification` (unchanged in
+the head). `replacement_check` must pass with every removed rule declared in
+`removed_exports` and no reader left; an imports-only result is allowed.
+Validation needs the composition pipeline (`--axiom-compose-path`) and a
+source attestation for a citation whose canonical path is not the file
+(possibly another jurisdiction), which `_validate_reviewed_candidate_unit`
+and `_manifest_primary_source_verifications` do not support today.
+
+**Pinned primaries (switched off).** With `PIN_CASCADE_ENABLED = False`
+(`src/axiom_encode/reviewed_replacement_pin_cascade.py`) a primary that any
+module pins by a proof-import hash refuses. Switched on (with the three lane
+switches), the candidate PR may also change the modules that pin the primary,
+but only by the derived refresh of their `hash:` values; the record becomes v3
+and the transaction signs one pin-refresh manifest per pinner. A second switch, `PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER = False`, is the owner decision whether a pin refresh may supersede a pinner owner that is not a generator owner. See
+`docs/reviewed-replacement-cross-jurisdiction.md`, section 10.1.
+
+**Rollout order.** (1) Merge the encoder change with both switches off.
+(2) Version bump. (3) Bump `axiom_encode_ref` in rulespec-us
+`.axiom/workflow-toolchain.toml` so the guard runs these readers.
+(4) Turn the receipt switch on (readers), version bump, repin the guard.
+(5) Land the workflow slice, then turn the admission switch on (writer).
+(6) Canary one replacement with a v1 owner, then one with no owner.

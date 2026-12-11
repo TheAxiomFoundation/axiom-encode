@@ -33,6 +33,7 @@ from axiom_encode.cli import (
     cmd_promote_reviewed_candidate,
 )
 from axiom_encode.reviewed_pr_admission import AdmissionError
+from tests.environment_assertions import Names, hides_environment
 from tests.test_cli import (
     AXIOM_ENCODE_TEST_VERSION,
     TEST_APPLY_SIGNING_BROKER,
@@ -72,7 +73,10 @@ def rule_text(name: str, imports: tuple[str, ...] = ()) -> str:
         "  source_verification:\n"
         f"    corpus_citation_path: {citation(name)}\n"
         f"    source_sha256: {'a' * 64}\n"
-        "rules: []\n"
+        # One rule: a module that encodes nothing is a non_computational unit,
+        # which promotion refuses before any validation.
+        "rules:\n"
+        "  - name: probe_value\n"
     )
 
 
@@ -93,7 +97,7 @@ def candidate(tmp_path: Path, imports: dict | None = None) -> tuple[Path, str]:
         ["git", "-C", str(repo), "commit", "-m", "candidate"],
         check=True,
         capture_output=True,
-        env={**os.environ, **GIT_DATE},
+        env=Names({"PATH": os.environ.get("PATH", os.defpath), **GIT_DATE}),
     )
     return repo, _git(repo, "rev-parse", "HEAD").stdout.strip()
 
@@ -182,6 +186,9 @@ class Run:
         self.fail_revalidation_at: int | None = None
         self.fail_verification: str | None = None
         self.installs: list[list[str]] = []
+        # The run head that the provisioner recorded when the run signs from
+        # an older versioned encoder commit (axiom-encode#2333), or None.
+        self.attested_workflow_commit: str | None = None
         for directory in ("axiom-rules-engine", "axiom-corpus"):
             (tmp_path / directory).mkdir(exist_ok=True)
         self.args = SimpleNamespace(
@@ -199,6 +206,7 @@ class Run:
         """The corpus source text of one unit."""
         return f"source text of {cited}\n"
 
+    @hides_environment
     def _validate(self, result, **_kwargs):
         name = result.citation.rsplit("/", 1)[1]
         hidden = vars(result).get(cli._PROMOTION_BATCH_ISOLATION_ATTR, ())
@@ -236,10 +244,12 @@ class Run:
             raise AdmissionError("candidate has unresolved changes requested")
         return value
 
+    @hides_environment
     def _install(self, files, **kwargs):
         self.installs.append(sorted(Path(target).name for target, _raw in files))
         return self._real_install(files, **kwargs)
 
+    @hides_environment
     def _verify(self, repo, relative, **_kwargs):
         name = Path(relative).stem
         issues = ["signature mismatch"] if name == self.fail_verification else []
@@ -247,7 +257,20 @@ class Run:
 
     def __call__(self, monkeypatch):
         runtime = self.tmp_path / "runtime-attestation.json"
-        runtime.write_text(json.dumps({"reviewed_pr_admission": self.live}))
+        attestation = {
+            "schema": "axiom-encode/trusted-runtime-attestation/v1",
+            "provisioned_at": "2026-12-04T00:00:00Z",
+            "axiom_encode": {
+                "origin_repository": APPLIED_ENCODING_OFFICIAL_REPOSITORY,
+                "commit": "e" * 40,
+                "version": AXIOM_ENCODE_TEST_VERSION,
+                "package_tree_sha256": "f" * 64,
+            },
+            "reviewed_pr_admission": self.live,
+        }
+        if self.attested_workflow_commit is not None:
+            attestation["workflow_commit"] = self.attested_workflow_commit
+        runtime.write_text(json.dumps(attestation))
         records = self.tmp_path / "reviewed-rulespec-refs"
         records.mkdir(exist_ok=True)
         monkeypatch.setenv(_TRUSTED_RUNTIME_ENV, "1")
@@ -262,9 +285,7 @@ class Run:
             "identity_source": "trusted-runtime-attestation",
         }
         stubs = {
-            "_load_trusted_runtime_attestation": {
-                "return_value": {"path": str(runtime), "commit": "e" * 40}
-            },
+            "_runtime_attestation_path": {"return_value": runtime},
             "_promotion_reviewed_rulespec_record_root": {"return_value": records},
             "_recover_apply_transaction": {},
             "load_rulespec_local_corpus_release": {"return_value": object()},
@@ -330,6 +351,12 @@ class Run:
 @pytest.fixture
 def on(monkeypatch):
     monkeypatch.setattr(admission, "MULTI_UNIT_PROMOTION_ENABLED", True)
+
+
+@pytest.fixture
+def off(monkeypatch):
+    """The switch as it was before the hosted canary; the shipped value is on."""
+    monkeypatch.setattr(admission, "MULTI_UNIT_PROMOTION_ENABLED", False)
 
 
 @pytest.fixture
@@ -427,7 +454,7 @@ def test_a_batch_of_one_equals_the_single_unit_promotion(tmp_path, on, monkeypat
         ["git", "-C", str(repo), "commit", "-m", "one unit"],
         check=True,
         capture_output=True,
-        env={**os.environ, **GIT_DATE},
+        env=Names({"PATH": os.environ.get("PATH", os.defpath), **GIT_DATE}),
     )
     head = _git(repo, "rev-parse", "HEAD").stdout.strip()
     as_batch = Run(
@@ -700,7 +727,30 @@ def test_a_batch_admission_of_another_encoder_commit_is_refused(run, monkeypatch
     assert run.revalidations == 0 and run.signed == []
 
 
-def test_switch_off_refuses_a_batch_admission_before_any_work(tmp_path, monkeypatch):
+def test_a_batch_admission_names_the_run_head_when_the_encoder_is_older(
+    run, monkeypatch
+):
+    # The run signs from versioned encoder commit e... below its unversioned
+    # head f...: the admission names the live run's head_sha, f....
+    run.attested_workflow_commit = "f" * 40
+    run.live["workflow_commit"] = "f" * 40
+    run(monkeypatch)
+    assert sorted(run.signed) == sorted(NAMES)
+
+
+def test_a_batch_admission_naming_the_encoder_instead_of_the_head_is_refused(
+    run, monkeypatch
+):
+    run.attested_workflow_commit = "f" * 40
+    assert run.live["workflow_commit"] == "e" * 40
+    with pytest.raises(ValueError, match="does not match this operation"):
+        run(monkeypatch)
+    assert run.revalidations == 0 and run.signed == []
+
+
+def test_switch_off_refuses_a_batch_admission_before_any_work(
+    tmp_path, monkeypatch, off
+):
     """With the switch off the command does not know the batch form."""
     repo, head = candidate(tmp_path)
     run = Run(tmp_path, repo, head, batch_admission(repo, head))
@@ -1025,8 +1075,8 @@ def test_the_wrapper_without_units_is_unchanged():
     assert normalized["rulespec_pr"] == 42
 
 
-def test_switch_off_refuses_the_units_key_as_before():
-    """With the switch off the wrapper is read exactly as on main."""
+def test_switch_off_refuses_the_units_key_as_before(off):
+    """With the switch off the wrapper is read as before the switch existed."""
     assert admission.MULTI_UNIT_PROMOTION_ENABLED is False
     with pytest.raises(
         ValueError,
@@ -1135,7 +1185,9 @@ def script(monkeypatch, tmp_path):
             str(tmp_path / "selector.json"),
         ],
     )
-    monkeypatch.setattr(module.subprocess, "check_output", lambda *a, **kw: "a" * 40)
+    monkeypatch.setattr(
+        module.subprocess, "check_output", hides_environment(lambda *a, **kw: "a" * 40)
+    )
     module.verified = []
     monkeypatch.setattr(
         admission,
@@ -1188,7 +1240,7 @@ def test_the_preflight_builds_the_batch_selector_from_the_list(
 
 
 def test_the_preflight_refuses_a_unit_list_while_the_switch_is_off(
-    script, monkeypatch, tmp_path
+    script, off, monkeypatch, tmp_path
 ):
     monkeypatch.setenv("DISPATCH_JSON", dispatch([citation(name) for name in NAMES]))
     with pytest.raises(

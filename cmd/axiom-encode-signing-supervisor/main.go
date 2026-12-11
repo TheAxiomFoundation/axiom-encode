@@ -545,16 +545,15 @@ func parseOptions(arguments []string) (options, error) {
 		return options{}, err
 	}
 	if trustedChain.PythonInterpreter != "" {
-		pythonArguments := []string{
-			trustedChain.PythonInterpreter,
-			"-I",
-			"-S",
+		pythonArguments := []string{trustedChain.PythonInterpreter}
+		pythonArguments = append(pythonArguments, trustedPythonStartFlags...)
+		pythonArguments = append(pythonArguments,
 			trustedChain.PythonBootstrap,
 			"--runtime-root",
 			trustedChain.PythonRuntimeRoots[0],
 			"--package-root",
 			trustedChain.PythonPackageRoot,
-		}
+		)
 		for _, root := range trustedChain.PythonImportRoots {
 			pythonArguments = append(pythonArguments, "--import-root", root)
 		}
@@ -1463,6 +1462,14 @@ func waiverAuditWorkersFromEnvironment() (string, error) {
 	}
 	return raw, nil
 }
+
+// trustedPythonStartFlags are the interpreter options the supervisor starts
+// the trusted Python with. -I ignores every PYTHON* environment variable, so
+// the PYTHONDONTWRITEBYTECODE=1 in cleanChildEnvironment does not reach this
+// interpreter; -B sets sys.dont_write_bytecode from interpreter start, before
+// any import. The bootstrap refuses a start without each of them, and
+// tests/test_signing_supervisor.py reads this list to start Python the same way.
+var trustedPythonStartFlags = []string{"-I", "-S", "-B"}
 
 func cleanChildEnvironment(
 	brokerPID int,

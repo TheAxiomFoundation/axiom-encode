@@ -1,3 +1,179 @@
+## 0.2.2435
+
+- Drop the pair demand for a "subject to" inside an "other than" list (#2145)
+- Accept macron NZ Act titles in section alternatives and pin round-2 review follow-ups (#2523)
+
+## 0.2.2434
+
+- Credit equivalent sole-row companion witnesses (#2518)
+
+## 0.2.2433
+
+- Use positive NZ source evidence for paired-case validation (#2516)
+
+## 0.2.2432
+
+- Discharge proven NZ numeric recall locators (#2499)
+- Remove the scalar relation-row repair; refuse a bare row with a hint (#2505)
+
+## 0.2.2431
+
+- Add a non_computational outcome and refuse unproven empty modules (#2494)
+- Keep relation member records and String outputs when staging tests (#2497)
+
+## 0.2.2430
+
+- Refuse a replaced corpus file in the carry only for rows in a reference's lineage (#2498)
+- Retry transient corpus-fetch source failures, never wrong bytes (#2469)
+- Test the generated-file guard with retained companion manifests (#2504)
+
+## 0.2.2429
+
+- Refresh proof import pins inside a reviewed replacement (switched off) (#2484)
+- Report excerpt drift of landed modules that carry no source hash pin (#2482)
+- Keep more structural locators of State manuals out of numeric recall (#2486)
+- Stop rewriting the model's test periods (#2493)
+- Pin NZ locator and terminal-example guards (#2496)
+- Cover waiver ledger transitions in the corpus attestation carry guard (#2495)
+
+## 0.2.2428
+
+- Block no-op review-finding replacements and unread inputs before apply (#2421)
+- Discharge proven NZ example and locator obligations (#2485)
+
+## 0.2.2427
+
+- Admit verified waiver ledger transitions in corpus attestation carry (#2483)
+
+## 0.2.2426
+
+- Start the trusted Python without bytecode writes so a replacement trial can run (#2481)
+
+## 0.2.2425
+
+- Allow exact waiver transitions during corpus release re-pins (#2470)
+- Keep structural locators of US sources out of numeric recall (#2477)
+
+## 0.2.2424
+
+- Refuse rollback replay and a stale old-layout owner in guard-generated (#2413)
+- Let the guard accept a verified carried source attestation on a corpus pin move (switch off by default; stacked on #2348) (#2452)
+- Activate the program engine for lanes that declare its pin (three conditions from #2423) (#2450)
+- Read a manual or form unit's deferral at the module target, without coverage credit (fail closed) (#2465)
+- Add a dry-run check that a signed source attestation carries to a newer corpus release (C1, step 1) (#2348)
+
+## 0.2.2423
+
+- Reviewed replacement lane: receipt, guard, writer and whole-tree validation (supersedes #2408) (#2424)
+
+## 0.2.2422
+
+- EncodeBench: paired A/B from unsigned local encode records (#2454)
+
+## 0.2.2421
+
+- Drop the digest line from the committed check registry (#2460)
+- Protect entrypoint.py and extract signing CLI and runtime attestation from cli.py (#2442)
+
+## 0.2.2420
+
+- Stop inserting unstated zero floors; convention floor demands report only (#2412)
+- Let a replacement encode run as a local trial that writes nothing to the checkout (#2444)
+- Slice eCFR paragraphs by a whole-section outline; refuse instead of a wrong span (#2418)
+
+## 0.2.2419
+
+- EncodeBench encoder-version track: staged fact table, sliced reports, paired A/B fold, US v0 suite (#2447)
+
+## 0.2.2418
+
+- Report-only oracle class for each output of a module, from files alone (#2405)
+- Test the importer interface against a disabled build, not stored prompt digests; share the formula lexer (#2439)
+- Bind the program rules engine in the signing runtime and the real-engine CI job (switched off) (#2423)
+
+## 0.2.2417
+
+- Add property tests for the encoder version rule (#2154)
+
+## 0.2.2416
+
+- Report the names that other modules read when a module is re-encoded in place (#2432)
+
+## 0.2.2415
+
+- Keep headings, code editions and form numbers of State manuals out of numeric recall (#2431)
+- Pack registry: schema v1, selection, reader capabilities, identity (no packs, not connected) (#2429)
+- Add a prompt differential: prove a change leaves other targets' encoder prompts byte-identical (#2417)
+
+## 0.2.2414
+
+- Report-only checks that each rule, floor and zero default has a stating sentence; prompt asks for the quote (#2410)
+
+## 0.2.2413
+
+- Open U.S. Code outline levels only for the signed 1396a(xx) body (#2366)
+
+## 0.2.2412
+
+- One total budget for encode context; long Codex limits from 4,000 source characters (#2411)
+
+## 0.2.2411
+
+- Reviewed replacement lane, slices 1-2: inactive admission verifier and predecessor classes (#2403)
+- Taiwan paragraph reader: 項 by position, 款 and 目 by label, Chinese-form citations, first-prompt checklist (#2404)
+- Keep substantive labels out of the generated structural-label test (#2415)
+
+## 0.2.2410
+
+- State two refusal causes in the first prompt: flow-style proof atoms, deferrals without branch labels (#2402)
+
+## 0.2.2409
+
+- Select own-section modules for a CFR unit that cites a paragraph of this section (#2399)
+- Read reference title dashes, ordinal ranges and article list items as prose, not arithmetic (#2379)
+
+## 0.2.2408
+
+- Say what to change for an unread deferral branch, a plain-scalar formula, and an unwitnessed clamp (#2391)
+
+## 0.2.2407
+
+- Sync finished local batch run folders to ops telemetry (#2393)
+- Keep a month test period that starts on the effective date (#2377)
+- List the directory's existing rule names in the encoder prompt (#2375)
+
+## 0.2.2406
+
+- Keep the title number of a CFR section-sign citation out of numeric recall (#2382)
+- Make AGENTS.md the one copy of the agent instructions (#2385)
+
+## 0.2.2405
+
+- Resolve flat Federal Register Roman proof ancestry (#2365)
+- Refuse Python startup carriers the signing supervisor missed (#2370)
+- Record Max's acceptance of the sign-first promotion order (#2373)
+
+## 0.2.2404
+
+- Let a promotion dispatch require a published, hash-bound review record of every unit (switched off, #2319) (#2362)
+
+## 0.2.2403
+
+- Sign from the newest versioned main commit while a version bump is pending (#2333)
+
+## 0.2.2402
+
+- Ground numbers Chinese statutes write in characters (百分之五, 二十億元, 民國一百十四年) (#2356)
+
+## 0.2.2401
+
+- Keep page furniture and example-only numbers of US manual pages out of numeric recall (#2354)
+
+## 0.2.2400
+
+- Turn the multi-unit promotion switch on for the hosted canary (#2301) (#2350)
+- Memoize repository-scan text facts and checkout identity within one encode process (#2349)
+
 ## 0.2.2399
 
 - Add an inactive dry-run check for replacing a module already on main (#1881) (#2341)

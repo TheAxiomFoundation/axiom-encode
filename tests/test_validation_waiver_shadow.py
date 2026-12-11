@@ -19,6 +19,7 @@ from axiom_encode.validation_waiver_shadow import (
     shadow_summary_line,
     write_shadow_record,
 )
+from tests.environment_assertions import hides_environment
 from tests.test_validation_waiver_audit_cli import _entry, _metadata, _waiver_set
 from tests.test_validation_waiver_incremental_cli import _run_audit, _signed_change
 from tests.test_validation_waiver_incremental_cli import (
@@ -308,6 +309,7 @@ def _run_with_shadow(repo, capsys, tmp_path, *, select=None, **kwargs):
 
 
 def _selector(selected):
+    @hides_environment
     def select(paths, **kwargs):
         chosen = tuple(path for path in paths if path in selected)
         return WaiverAuditScope(
@@ -359,6 +361,7 @@ def _drifted_head(repo, drifted=None):
 
 
 def _confirming_recheck(repo):
+    @hides_environment
     def recheck(paths, **kwargs):
         # The isolated recheck confirms the drift.
         return [
@@ -563,6 +566,7 @@ def test_shadow_with_incremental_scope_is_inconclusive(audit_repo, capsys, tmp_p
 def test_shadow_partition_selects_only_its_own_waivers(audit_repo, capsys, tmp_path):
     seen = []
 
+    @hides_environment
     def select(paths, **kwargs):
         seen.append(list(paths))
         return WaiverAuditScope("incremental", (), {})
