@@ -22,6 +22,7 @@ gate never treats "could not read" as "nothing found".
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from dataclasses import dataclass
 from typing import Final, Mapping, Sequence
@@ -207,6 +208,21 @@ def _is_module_path(path: object, country: str) -> bool:
     )
 
 
+def _plain_record(record: object) -> dict | None:
+    """A copy of ``record`` made only of plain JSON values, or ``None``.
+
+    The gate judges and digests this copy and nothing else, so an object that
+    answers comparisons or iteration as it likes has no effect, and a value
+    that is not JSON refuses. Every exception of a hostile object refuses.
+    """
+
+    try:
+        plain = json.loads(candidate_review_record.canonical_json(record))
+    except Exception:  # noqa: BLE001 - any failure to serialize refuses
+        return None
+    return plain if type(plain) is dict else None
+
+
 def records_digest(records: Sequence[object]) -> str:
     """The digest that a trusted review status names for these records."""
 
@@ -305,16 +321,22 @@ def _scope_reasons(facts: Facts, units: Sequence[Unit]) -> list[str]:
     return reasons
 
 
-def _unit_reasons(facts: Facts, units: Sequence[Unit]) -> list[str]:
-    """Rules for each unit. Called only after the scope rule accepted."""
+def _unit_reasons(
+    facts: Facts, units: Sequence[Unit]
+) -> tuple[list[str], list[tuple[str, dict]]]:
+    """Rules for each unit, and the plain record of every admitted unit.
+
+    Called only after the scope rule accepted, so every module path is text.
+    """
 
     signing = _version(facts.signing_encoder_version)
     floor = _version(REVIEW_MIN_ENCODER_VERSION)
     if signing is None or floor is None:
-        return ["the signing encoder version was not read"]
+        return ["the signing encoder version was not read"], []
     reasons: list[str] = []
+    admitted: list[tuple[str, dict]] = []
     for unit in units:
-        name = unit.module_path
+        name = str(unit.module_path)
         rules = _count(unit.rule_count)
         if rules is None:
             reasons.append(f"{name}: the rule count was not read")
@@ -327,10 +349,14 @@ def _unit_reasons(facts: Facts, units: Sequence[Unit]) -> list[str]:
         if not (_is_sha256(unit.module_sha256) and _is_sha256(unit.companion_sha256)):
             reasons.append(f"{name}: the file digests were not read")
             continue
+        record = _plain_record(unit.record)
+        if record is None:
+            reasons.append(f"{name}: the review record is not plain JSON")
+            continue
         issues = candidate_review_record.unit_record_issues(
-            unit.record,
+            record,
             citation=str(citation),
-            rulespec_path=str(name),
+            rulespec_path=name,
             rulespec_sha256=str(unit.module_sha256),
             companion_sha256=str(unit.companion_sha256),
             encoder_version=str(facts.signing_encoder_version),
@@ -338,14 +364,15 @@ def _unit_reasons(facts: Facts, units: Sequence[Unit]) -> list[str]:
         if issues:
             reasons.append(f"{name}: no admitting review record: " + "; ".join(issues))
             continue
-        assert isinstance(unit.record, dict)
-        reviewed = _version(unit.record["encoder"]["version"])
+        reviewed = _version(record["encoder"]["version"])
         if reviewed is None or reviewed < floor:
             reasons.append(
                 f"{name}: the review is from an encoder version older than "
                 f"{REVIEW_MIN_ENCODER_VERSION}"
             )
-    return reasons
+            continue
+        admitted.append((name, record))
+    return reasons, admitted
 
 
 def _enrolled_publisher(status: CommitStatus) -> bool:
@@ -362,7 +389,9 @@ def _enrolled_publisher(status: CommitStatus) -> bool:
     )
 
 
-def _review_status_reasons(facts: Facts, units: Sequence[Unit] | None) -> list[str]:
+def _review_status_reasons(
+    facts: Facts, records: Sequence[tuple[str, dict]] | None
+) -> list[str]:
     statuses = facts.statuses
     unread = ["the commit statuses of the candidate head were not completely read"]
     if facts.statuses_complete is not True or type(statuses) not in (list, tuple):
@@ -390,15 +419,13 @@ def _review_status_reasons(facts: Facts, units: Sequence[Unit] | None) -> list[s
     reasons: list[str] = []
     if not (_text(status.state) and status.state == "success"):
         reasons.append("the trusted review status is not success")
-    if units is None:
+    if records is None:
         return reasons
-    try:
-        ordered = sorted(units, key=lambda unit: str(unit.module_path))
-        expected = REVIEW_DESCRIPTION_PREFIX + records_digest(
-            [unit.record for unit in ordered]
-        )
-    except (TypeError, ValueError, RecursionError):
-        return reasons + ["the digest of the review records was not computed"]
+    # The digest of the same plain records that the unit rules judged, in the
+    # order of their module paths.
+    expected = REVIEW_DESCRIPTION_PREFIX + records_digest(
+        [record for _, record in sorted(records, key=lambda item: item[0])]
+    )
     if not (_text(status.description) and status.description == expected):
         reasons.append(
             "the trusted review status is for other review records than the "
@@ -447,17 +474,17 @@ def decide(facts: Facts) -> Decision:
         return Decision(False, tuple(reasons))
     reasons += _main_reasons(facts)
     units = _units(facts)
-    judged: Sequence[Unit] | None = None
+    judged: Sequence[tuple[str, dict]] | None = None
     if units is None:
         reasons.append(f"the candidate does not hold 1 to {MAX_AUTO_UNITS} units")
     else:
         scope = _scope_reasons(facts, units)
         reasons += scope
         if not scope:
-            unit_reasons = _unit_reasons(facts, units)
+            unit_reasons, admitted = _unit_reasons(facts, units)
             reasons += unit_reasons
             if not unit_reasons:
-                judged = units
+                judged = admitted
     reasons += _review_status_reasons(facts, judged)
     reasons += _repository_state_reasons(facts)
     return Decision(not reasons, tuple(reasons))

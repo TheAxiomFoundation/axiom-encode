@@ -209,12 +209,12 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
   test): open and not a draft; head and base in the RuleSpec repository of
   one two-letter country; base is the current `main` head and the candidate
   contains it; 1 to 6 units; each module path is
-  `<jurisdiction>/<legislation|policies|regulations|statutes>/…/name.yaml`
+  `<jurisdiction>/<legislation|policies|regulations|statutes>/[…/]name.yaml`
   with no segment that starts with a dot; the changed files are exactly each
   unit's module and companion, all new (a candidate that also changes the
   index file is refused, which is stricter than the owner-dispatch
   admission); every module has an executable rule; a well-formed `passed`
-  record for the unit's citation, path and exact digests, checked by the
+  record, judged and digested as one plain JSON copy, for the unit's citation, path and exact digests, checked by the
   record reader of #2362, from an encoder version between the floor and the
   signing version; exactly one trusted `success` status whose description is
   the digest that the gate itself computes from those records; no

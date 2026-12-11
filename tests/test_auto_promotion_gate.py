@@ -380,8 +380,8 @@ BAD_UNITS = [
     ({"companion_sha256": "2" * 63}, "file digests were not read"),
     ({"companion_sha256": "9" * 64}, "the companion test changed after the review"),
     # The review record.
-    ({"record": None}, "no admitting review record"),
-    ({"record": "passed"}, "no admitting review record"),
+    ({"record": None}, "review record is not plain JSON"),
+    ({"record": "passed"}, "review record is not plain JSON"),
     ({"record": lambda: record(output=records.FAIL)}, "the review status is failed"),
     # A hand edit of the status alone contradicts the embedded review.
     ({"record": lambda: _edited(status="PASSED")}, "no admitting review record"),
@@ -455,6 +455,28 @@ BAD_UNITS = [
         },
         "not a RuleSpec module",
     ),
+    (
+        {
+            "module_path": "us-kss/statutes/a/x.yaml",
+            "companion_path": "us-kss/statutes/a/x.test.yaml",
+        },
+        "not a RuleSpec module",
+    ),
+    (
+        {
+            "module_path": "us-ks/statutes/a+b/x.yaml",
+            "companion_path": "us-ks/statutes/a+b/x.test.yaml",
+        },
+        "not a RuleSpec module",
+    ),
+    (
+        {
+            "module_path": "us-ks/statutes/" + "a" * 256 + "/x.yaml",
+            "companion_path": "us-ks/statutes/" + "a" * 256 + "/x.test.yaml",
+        },
+        "not a RuleSpec module",
+    ),
+    ({"module_sha256": "1" * 65}, "file digests were not read"),
     # Another country's tree in this repository.
     (
         {
@@ -522,6 +544,164 @@ def test_each_bad_review_status_refuses(
     decision = gate.decide(facts(statuses=(status(**changes),)))
     assert decision.dispatch is False
     assert any(reason in text for text in decision.reasons), decision.reasons
+
+
+class Boom:
+    def __getattribute__(self, name: str) -> object:
+        raise RuntimeError(name)
+
+
+class RaisingItems(dict):
+    def items(self):  # type: ignore[override]
+        raise RuntimeError("items")
+
+
+class RaisingIter(dict):
+    def __iter__(self):  # type: ignore[override]
+        raise RuntimeError("iter")
+
+
+class RaisingGet(dict):
+    def __getitem__(self, key: object) -> object:
+        raise RuntimeError("getitem")
+
+
+def _nested(kind: type, key: str) -> dict:
+    hostile = record()
+    value = hostile[key]
+    hostile[key] = [kind(value[0])] if isinstance(value, list) else kind(value)
+    return hostile
+
+
+HOSTILE_RECORDS = [
+    Boom,
+    lambda: RaisingItems(record()),
+    lambda: RaisingIter(record()),
+    lambda: RaisingGet(record()),
+    lambda: _nested(RaisingItems, "findings"),
+    lambda: _nested(RaisingItems, "generalist_review"),
+    lambda: _nested(RaisingGet, "generalist_review"),
+    lambda: {**record(), "created_at": float("nan")},
+    lambda: {**record(), "run": {1, 2}},
+    lambda: [record()],
+]
+
+
+@pytest.mark.parametrize("build", HOSTILE_RECORDS)
+def test_a_hostile_record_never_raises_and_only_its_plain_copy_counts(
+    opened: None, build: object
+) -> None:
+    """Refused, unless its plain JSON copy is exactly the good record."""
+
+    decision = gate.decide(facts(units=(unit(record=build()),)))  # type: ignore[operator]
+    if decision.dispatch:
+        assert gate._plain_record(build()) == record()  # type: ignore[operator]
+    else:
+        assert any("review record" in text for text in decision.reasons)
+
+
+def test_hostile_records_include_refused_ones(opened: None) -> None:
+    refused = [
+        build
+        for build in HOSTILE_RECORDS
+        if not gate.decide(facts(units=(unit(record=build()),))).dispatch
+    ]
+    assert len(refused) >= 5
+
+
+@pytest.mark.parametrize("field", ["citation", "rulespec_path"])
+def test_a_record_field_that_claims_equality_is_judged_by_its_text(
+    opened: None, field: str
+) -> None:
+    """The judged record is the plain JSON copy that the digest covers."""
+
+    forged = record()
+    forged[field] = Text(
+        "us-ks/statute/79-32-999"
+        if field == "citation"
+        else "us-ks/statutes/79-32-999.yaml"
+    )
+    bad = unit(record=forged)
+    decision = gate.decide(
+        facts(units=(bad,), statuses=(status(description=description(bad)),))
+    )
+    assert decision.dispatch is False
+    assert any("no admitting review record" in text for text in decision.reasons)
+
+
+def _text_fields(item: object) -> list[str]:
+    return [
+        field.name
+        for field in dataclasses.fields(item)  # type: ignore[arg-type]
+        if type(getattr(item, field.name)) is str
+    ]
+
+
+def test_every_text_fact_refuses_a_str_subclass(opened: None) -> None:
+    """No text fact is compared through an object's own ``__eq__``."""
+
+    good = facts()
+    for name in _text_fields(good):
+        changed = facts(**{name: Text(getattr(good, name))})
+        assert gate.decide(changed).dispatch is False, name
+    for name in _text_fields(status()):
+        changed_status = status(**{name: Text(getattr(status(), name))})
+        assert gate.decide(facts(statuses=(changed_status,))).dispatch is False, name
+    for name in _text_fields(unit()):
+        changed_unit = unit(**{name: Text(getattr(unit(), name))})
+        assert gate.decide(facts(units=(changed_unit,))).dispatch is False, name
+    for index in (0, 1):
+        for name in ("path", "status"):
+            entries = list(TWO_FILES)
+            entries[index] = dataclasses.replace(
+                entries[index], **{name: Text(getattr(entries[index], name))}
+            )
+            changed = facts(changed_files=tuple(entries))
+            assert gate.decide(changed).dispatch is False, (index, name)
+
+
+@pytest.mark.parametrize(
+    "flag", ["changed_files_complete", "statuses_complete", "reviews_complete"]
+)
+@pytest.mark.parametrize("value", [None, 1, "true", False])
+def test_a_completeness_flag_must_be_exactly_true(
+    opened: None, flag: str, value: object
+) -> None:
+    assert gate.decide(facts(**{flag: value})).dispatch is False
+
+
+def test_subclasses_of_the_fact_types_refuse(opened: None) -> None:
+    class MyFacts(gate.Facts):
+        pass
+
+    class MyUnit(gate.Unit):
+        pass
+
+    class MyFile(gate.ChangedFile):
+        pass
+
+    class MyStatus(gate.CommitStatus):
+        pass
+
+    class MyTuple(tuple):
+        pass
+
+    good = facts()
+    values = {
+        field.name: getattr(good, field.name) for field in dataclasses.fields(good)
+    }
+    assert gate.decide(MyFacts(**values)).dispatch is False
+    one = unit()
+    fields = {f.name: getattr(one, f.name) for f in dataclasses.fields(one)}
+    assert gate.decide(facts(units=(MyUnit(**fields),))).dispatch is False
+    assert gate.decide(facts(units=MyTuple((one,)))).dispatch is False
+    assert gate.decide(facts(changed_files=MyTuple(TWO_FILES))).dispatch is False
+    odd_file = (MyFile(MODULE, "added"), TWO_FILES[1])
+    assert gate.decide(facts(changed_files=odd_file)).dispatch is False
+    seen = status()
+    odd = MyStatus(**{f.name: getattr(seen, f.name) for f in dataclasses.fields(seen)})
+    assert gate.decide(facts(statuses=(odd,))).dispatch is False
+    assert gate.decide(facts(statuses=MyTuple((seen,)))).dispatch is False
 
 
 def test_true_is_not_the_enrolled_identity_one(
