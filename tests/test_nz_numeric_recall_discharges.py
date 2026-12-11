@@ -145,6 +145,21 @@ def test_programme_year_discharges_only_nz_title_year(ending):
 
 
 @pytest.mark.parametrize(
+    ("prefix", "demanded"),
+    [("", False), ("Annual ", True)],
+    ids=["12-words", "13-words"],
+)
+def test_programme_title_word_cap(prefix, demanded):
+    title = (
+        f"{prefix}Regional Community Garden Planning Education Funding "
+        "Access Support Outreach Training Partnership Programme"
+    )
+    source = f"Use the {title} 2004."
+    assert (2004 in _missing(source)) is demanded
+    assert _positions(source, 2004) == ([source.index("2004")] if demanded else [])
+
+
+@pytest.mark.parametrize(
     "separator",
     ["\t", "     ", "\n", "\u00a0", "\u202f"],
     ids=["tab", "five-spaces", "line-break", "nbsp", "narrow-nbsp"],

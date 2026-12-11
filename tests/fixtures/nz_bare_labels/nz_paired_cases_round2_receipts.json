@@ -358,7 +358,7 @@
         {
           "branch": "<source-unit>",
           "check": "complete-source-unit:tests/exception-pair-missing",
-          "source_offsets": "897:899",
+          "source_offsets": "777:973",
           "value": null
         }
       ]
