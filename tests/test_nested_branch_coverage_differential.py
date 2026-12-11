@@ -1162,17 +1162,6 @@ def _complete_source_obligations(module, complete_source_module, outline):
         (),
     )
 )
-@example(
-    # A proven list run: its ordinals 1, 2 and 3 are released; the fee stays.
-    outline=Outline(
-        "The notice is adequate when: 1) It is in writing; 2) It names the "
-        "action; and 3) It gives a contact. The fee is $25.\n",
-        "us-zz/regulation/agency/chapter-9/block-4",
-        (),
-        (),
-        (),
-    )
-)
 @settings(max_examples=500, deadline=None, derandomize=True)
 def test_generated_noncoverage_obligations_are_identical_to_main(
     baseline_worker, outline
@@ -1208,13 +1197,98 @@ _RECALL_VALUE = re.compile(
 
 
 def _assert_only_structural_labels_released(head, baseline, released):
-    """Head may only drop numeric-recall demands for the released labels.
+    """A generated outline has no source here to locate a release by position.
+
+    The generator never releases a structural label (its citations are U.S.
+    statute paths). Should one ever do so, refuse it: the outline belongs in
+    `STRUCTURAL_LABEL_RELEASES`, whose test checks the release by position.
+    """
+
+    raise AssertionError(
+        "A generated outline released a structural label; add it to "
+        f"STRUCTURAL_LABEL_RELEASES: {released}"
+    )
+
+
+STRUCTURAL_LABEL_RELEASES = [
+    pytest.param(
+        Outline(
+            "The notice is adequate when: 1) It is in writing; 2) It names the "
+            "action; and 3) It gives a contact. The fee is $25.\n",
+            "us-zz/regulation/agency/chapter-9/block-4",
+            (),
+            (),
+            (),
+        ),
+        [25.0],
+        id="list-ordinal",
+    ),
+    pytest.param(
+        # The note's volume is 45 too; the fee 45 stays demanded.
+        Outline(
+            "The fee is $45.\n45 Pa.B. 1234 (July 1, 2015).\n",
+            "us-pa/regulation/agency/chapter-9/block-4",
+            (),
+            (),
+            (),
+        ),
+        [45.0],
+        id="register-history",
+    ),
+    pytest.param(
+        Outline(
+            "Count it per DSSM 9025, 9026 or 9026.4. Pay $40.\n",
+            "us-de/regulation/title-16/9000-food-stamp-program/9046",
+            (),
+            (),
+            (),
+        ),
+        [40.0],
+        id="section-label",
+    ),
+]
+
+
+@pytest.mark.parametrize(("outline", "kept"), STRUCTURAL_LABEL_RELEASES)
+def test_structural_label_releases_drop_only_released_positions(
+    baseline_worker, outline, kept
+):
+    head = {
+        "segments": vp._top_level_source_subparagraph_segments(outline.source),
+        "cross_references": _cross_references(vp, outline.source),
+        "complete_source": _complete_source_obligations(vp, sc, outline),
+    }
+    discharges = head["complete_source"].pop("numeric_recall_discharges")
+    head = json.loads(json.dumps(head))
+    baseline = baseline_worker.request("noncoverage", outline)
+    released = [
+        record
+        for record in discharges
+        if record["rule"] != structural_labels.RULE_DIGIT_JOINER
+    ]
+    assert released
+    _assert_structural_label_releases_by_position(
+        head, baseline, released, outline.source
+    )
+    # The quantities outside every released span keep their findings.
+    demanded = {
+        float(match.group("value"))
+        for issue in head["complete_source"]["issues"]
+        if (match := _RECALL_VALUE.match(issue)) is not None
+    }
+    assert demanded == set(kept)
+
+
+def _assert_structural_label_releases_by_position(head, baseline, released, source):
+    """Head drops exactly the numeric-recall demands inside released spans.
 
     Each released record names the source span that a structural label rule
-    (`numeric_recall_structural_labels`) proved. Everything else stays exact:
-    segments, cross-references, branches and every other finding. A dropped
-    finding must be a numeric-recall demand for a number inside a released
-    span, and no count may change by more than those numbers.
+    (`numeric_recall_structural_labels`) proved. The record is checked against
+    the source itself, and the demands are located by position with an
+    independent read of the source inventory, never by value: a value that
+    also occurs outside every released span keeps its finding. Everything
+    else stays exact: segments, cross-references, branches, every other
+    finding and the covered count.
     """
 
     assert head["segments"] == baseline["segments"]
@@ -1229,39 +1303,43 @@ def _assert_only_structural_labels_released(head, baseline, released):
     )
     for key in head_source.keys() - {"issues", *counts}:
         assert head_source[key] == base_source[key], key
-    # The numbers inside each discharged span (the record's text is the
-    # whole grammar match, which holds the span).
-    released_values = []
+    # Records carry positions in the stripped source; move them to the raw
+    # source, and check each record's text and nesting there.
+    lead = len(source) - len(source.lstrip())
+    spans = []
     for record in released:
-        offset = record["matched"][0]
-        start, end = (position - offset for position in record["span"])
-        released_values.extend(
-            float(token)
-            for token in re.findall(r"\d+(?:\.\d+)?", record["text"][start:end])
+        assert record["rule"] in structural_labels.STRUCTURAL_LABEL_RULES, record
+        matched_start, matched_end = (lead + p for p in record["matched"])
+        span_start, span_end = (lead + p for p in record["span"])
+        assert source[matched_start:matched_end] == record["text"], record
+        assert matched_start <= span_start < span_end <= matched_end, record
+        spans.append((span_start, span_end))
+
+    def inside(occurrence):
+        return any(
+            start <= occurrence.start and occurrence.end <= end for start, end in spans
         )
-    head_issues = list(head_source["issues"])
-    base_issues = list(base_source["issues"])
-    # Head adds and alters nothing: its findings are the baseline's, in order.
-    assert [issue for issue in base_issues if issue in head_issues] == head_issues
-    for issue in base_issues:
-        if issue in head_issues:
-            continue
-        match = _RECALL_VALUE.match(issue)
-        assert match is not None, issue
-        assert float(match.group("value")) in released_values, issue
-    bound = len(released_values)
-    source_drop = (
-        base_source["source_numeric_occurrence_count"]
-        - head_source["source_numeric_occurrence_count"]
-    )
-    missing_drop = (
-        base_source["missing_source_numeric_occurrence_count"]
-        - head_source["missing_source_numeric_occurrence_count"]
-    )
-    covered_change = (
+
+    inventory = vp.extract_typed_numeric_inventory_occurrences_from_text(source)
+    released_count = sum(1 for occurrence in inventory if inside(occurrence))
+    assert released_count, released
+    # A value loses its finding only when every occurrence of it is released.
+    released_only = {
+        float(occurrence.value) for occurrence in inventory if inside(occurrence)
+    } - {float(occurrence.value) for occurrence in inventory if not inside(occurrence)}
+    expected_issues = [
+        issue
+        for issue in base_source["issues"]
+        if (match := _RECALL_VALUE.match(issue)) is None
+        or float(match.group("value")) not in released_only
+    ]
+    assert list(head_source["issues"]) == expected_issues
+    for key in (
+        "source_numeric_occurrence_count",
+        "missing_source_numeric_occurrence_count",
+    ):
+        assert head_source[key] == base_source[key] - released_count, key
+    assert (
         head_source["covered_source_numeric_occurrence_count"]
-        - base_source["covered_source_numeric_occurrence_count"]
+        == base_source["covered_source_numeric_occurrence_count"]
     )
-    assert 0 <= source_drop <= bound
-    assert 0 <= missing_drop <= bound
-    assert abs(covered_change) <= bound
