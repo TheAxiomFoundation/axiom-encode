@@ -2301,7 +2301,7 @@ def composer_identity(launcher: Path, expected_commit: str) -> dict:
             attestation, max_bytes=COMPOSER_ATTESTATION_MAX_BYTES
         )
     except (OSError, UnicodeError) as exc:
-        raise UniverseError("the composer has no runtime attestation") from exc
+        raise UniverseError(f"the composer has no runtime attestation ({exc})") from exc
     try:
         payload = json.loads(text)
     except ValueError as exc:
