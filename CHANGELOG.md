@@ -1,3 +1,8 @@
+## 0.2.2437
+
+- Carry a source attestation to a successor corpus file when unit, input and text digests are identical (#2529)
+- Record every pipeline repair in the run result (#2509)
+
 ## 0.2.2436
 
 - Keep only typographic alignment of proof excerpts; refuse a re-anchored quote with a hint (#2510)
