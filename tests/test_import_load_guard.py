@@ -986,3 +986,29 @@ def test_prior_issue_scan_is_bounded():
     )
     cli_module._encode_validation_retry_feedback([attempt])
     assert Counting.inspected == cli_module._FAILED_ENCODE_CANDIDATE_MAX_ISSUES < 5000
+
+
+def test_containment_and_path_ancestry_are_segment_wise():
+    contains = guard.contains_unit_module
+    assert contains(
+        "us/statute/26/163",
+        "us/statute/26/163/a",
+        container_module="us:statutes/26/163",
+        unit_module="us:statutes/26/163/a",
+    )
+    # A string prefix is not a path parent: 26/16 is not an ancestor of 26/163/a.
+    assert not contains(
+        "us/statute/26",
+        "us/statute/26/163/a",
+        container_module="us:statutes/26/16",
+        unit_module="us:statutes/26/163/a",
+    )
+    # A string prefix is not a containing citation either.
+    assert not contains(
+        "us/statute/26/16",
+        "us/statute/26/163/a",
+        container_module="us:statutes/26",
+        unit_module="us:statutes/26/163/a",
+    )
+    assert not guard.corpus_unit_contains("us/statute/26/16", "us/statute/26/163/a")
+    assert guard.corpus_unit_contains("us/statute/26/163", "us/statute/26/163/a")
