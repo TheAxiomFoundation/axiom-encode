@@ -37,7 +37,13 @@ One row per (unit, encoder version, runner, attempt), JSON lines, schema
 - cost: `encode_invocations` (a count: 1 per queue row, 1 + retries per
   eval-suite case), `input_tokens`, `output_tokens`,
   `cache_read_tokens`, `wall_s`. The queue's `model_attempt_index` is kept
-  as an ordinal (`model_attempt_index`) and never summed.
+  as an ordinal (`model_attempt_index`) and never summed;
+- pipeline repairs: `pipeline_repair_count` (deterministic staging and
+  eval-repair steps that changed the model's module or test bytes in the
+  attempt) and `pipeline_repairs` (their sorted distinct names). A gate pass
+  with a count above 0 needed a pipeline repair. `null` means the input did
+  not record repairs (results written before the record existed, queue
+  records whose runner does not copy it, local A/B records), not zero.
 
 ```bash
 python -m axiom_encode.harness.encodebench_cli facts \

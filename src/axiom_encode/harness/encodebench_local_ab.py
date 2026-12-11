@@ -1139,6 +1139,9 @@ def local_attempt_facts(run: LocalRun, tag_lookup: TagLookup) -> list[dict[str, 
                 "output_tokens": result["output_tokens"],
                 "cache_read_tokens": result["cache_read_tokens"],
                 "wall_s": record["timing"]["wall_seconds"],
+                # A local attempt record does not carry the repair record.
+                "pipeline_repair_count": None,
+                "pipeline_repairs": [],
                 **extra,
             }
             row["stage_infra"] = "fail"
