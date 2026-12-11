@@ -22,7 +22,9 @@ request before the re-pin (as pending waiver records are)::
         issue_fingerprints: ["sha256:<64 hex>", ...]
         owner: "@<GitHub login>"
         reason: <why the replacement cannot land before the re-pin>
-        expires: "YYYY-MM-DD"
+        staged_on: "YYYY-MM-DD"
+        renewed: false
+        expires: "YYYY-MM-DD"   # <= staged_on + 30 days (+ 60 after the renewal)
 
 A fingerprint hashes one guard issue text, which names the manifest and the
 mismatching field; it does not hash the values. What makes an admission
@@ -33,9 +35,11 @@ bytes the record binds, and only issues that name that manifest can match.
 Rules (each one is enforced here; the shared validator calls these commands):
 
 * Paths are exact: no glob, prefix, ``..`` or absolute path, and the manifest
-  is the module's own canonical manifest path.
+  is the module's own canonical manifest path. A file holds at most one
+  record.
 * ``admit`` (manifest audit ratchet of a re-pin): an added guard issue is
-  admitted only when the record is in the protected base, the pull request
+  admitted only when the record is in the protected base, its file's sha256
+  is listed in the shared validator workflow, the pull request
   leaves the record file byte-identical, the change is exactly the three
   re-pin files (so the merge queue must build the re-pin as a group of one),
   the base pins ``from_release`` and the head pins ``to_release``, the head's
@@ -45,9 +49,11 @@ Rules (each one is enforced here; the shared validator calls these commands):
 
   - a new record must be staged while its ``from_release`` is pinned, bind the
     current manifest digest, and expire within ``MAX_DAYS`` days;
-  - records are immutable, except one guarded renewal: while spent and still
-    stale, a record may be replaced by an identical one with a later expiry
-    within ``MAX_DAYS`` days of today;
+  - records are immutable, except one renewal: before it expires, while spent
+    and still stale, a record may be replaced by an identical one with
+    ``renewed: true`` and a later expiry within ``MAX_DAYS`` days of today and
+    ``CAP_DAYS`` days of ``staged_on``; after that only the landing of the
+    replacement clears it (there is no owner override);
   - a spent record (the head pins ``to_release``) whose manifest is still the
     stale bytes is an outstanding debt (warning) and may not be removed; once
     the manifest differs (the replacement landed), it may be removed, and it
@@ -91,6 +97,7 @@ REPIN_PATHS = frozenset(
 )
 MANIFEST_ROOT = ".axiom/encoding-manifests/"
 MAX_DAYS = 30
+CAP_DAYS = 60
 MAX_BYTES = 256 * 1024
 MAX_MANIFEST_BYTES = 8 * 1024 * 1024
 _FINGERPRINT_DOMAIN = b"axiom-encode/guard-issue-fingerprint/v1\n"
@@ -104,6 +111,8 @@ _RECORD_KEYS = frozenset(
         "issue_fingerprints",
         "owner",
         "reason",
+        "staged_on",
+        "renewed",
         "expires",
     }
 )
@@ -146,6 +155,8 @@ class Allowance:
     issue_fingerprints: frozenset[str]
     owner: str
     reason: str
+    staged_on: _dt.date
+    renewed: bool
     expires: _dt.date
 
     @property
@@ -161,10 +172,14 @@ class Allowance:
         )
 
     def renews(self, earlier: Allowance) -> bool:
-        """Identical to ``earlier`` except a later expiry."""
+        """The one renewal of ``earlier``: identical except a later expiry and
+        ``renewed`` turned from false to true (``staged_on`` stays)."""
 
-        return self.expires > earlier.expires and (
-            dataclasses.replace(self, expires=earlier.expires) == earlier
+        return (
+            self.renewed
+            and self.expires > earlier.expires
+            and dataclasses.replace(self, expires=earlier.expires, renewed=False)
+            == earlier
         )
 
     def names_issue(self, issue: str) -> bool:
@@ -203,6 +218,15 @@ def _exact_path(value: object, field: str, suffix: str) -> str:
             "(no glob, prefix, '..' or absolute path)"
         )
     return value
+
+
+def _date(value: object, field: str) -> _dt.date:
+    if not isinstance(value, str) or _DATE_RE.fullmatch(value) is None:
+        raise AllowanceError(f'{field} must be a quoted "YYYY-MM-DD" date')
+    try:
+        return _dt.date.fromisoformat(value)
+    except ValueError as exc:
+        raise AllowanceError(f"{field} is not a date: {exc}") from exc
 
 
 def _release(value: object, field: str) -> Release:
@@ -260,13 +284,17 @@ def _record(value: object) -> Allowance:
         raise AllowanceError(
             "reason must be a non-empty string of at most 1000 characters"
         )
-    expires = value["expires"]
-    if not isinstance(expires, str) or _DATE_RE.fullmatch(expires) is None:
-        raise AllowanceError('expires must be a quoted "YYYY-MM-DD" date')
-    try:
-        expiry = _dt.date.fromisoformat(expires)
-    except ValueError as exc:
-        raise AllowanceError(f"expires is not a date: {exc}") from exc
+    expiry = _date(value["expires"], "expires")
+    staged_on = _date(value["staged_on"], "staged_on")
+    renewed = value["renewed"]
+    if renewed is not True and renewed is not False:
+        raise AllowanceError("renewed must be true or false")
+    limit = CAP_DAYS if renewed else MAX_DAYS
+    if not staged_on <= expiry <= staged_on + _dt.timedelta(days=limit):
+        raise AllowanceError(
+            f"expires must be within {limit} days after staged_on "
+            f"({CAP_DAYS} days is the cap, reached only by the one renewal)"
+        )
     return Allowance(
         module,
         manifest,
@@ -276,6 +304,8 @@ def _record(value: object) -> Allowance:
         frozenset(fingerprints),
         owner,
         reason,
+        staged_on,
+        renewed,
         expiry,
     )
 
@@ -299,11 +329,9 @@ def parse_allowances(raw: bytes | None) -> tuple[Allowance, ...]:
         raise AllowanceError(f"schema must be {SCHEMA}")
     if not isinstance(document["allowances"], list):
         raise AllowanceError("allowances must be a list")
+    if len(document["allowances"]) > 1:
+        raise AllowanceError("the allowance file holds at most one record")
     records = tuple(_record(item) for item in document["allowances"])
-    keys = [record.key for record in records]
-    manifests = [record.manifest for record in records]
-    if len(set(keys)) != len(keys) or len(set(manifests)) != len(manifests):
-        raise AllowanceError("one record per manifest")
     return records
 
 
@@ -340,6 +368,7 @@ def admit(
     added_issues: Sequence[str],
     today: _dt.date,
     head_manifests: Mapping[str, bytes | None] | None = None,
+    allowed_record_sha256s: Iterable[str] = (),
 ) -> Admission:
     """Which added guard issues of one change a staged record admits."""
 
@@ -352,6 +381,11 @@ def admit(
         return none("the protected base holds no allowance record")
     if head_allowances != base_allowances:
         return none("the change modifies the allowance record file")
+    if hashlib.sha256(base_allowances).hexdigest() not in set(allowed_record_sha256s):
+        return none(
+            "the record file's sha256 is not listed in the shared validator "
+            "workflow (REPIN_ALLOWANCE_RECORD_SHA256S)"
+        )
     try:
         records = parse_allowances(base_allowances)
     except AllowanceError as exc:
@@ -441,12 +475,14 @@ def check_change(
                 renewal.renews(record)
                 and pin == record.to_release
                 and stale(record)
+                and today <= record.expires
                 and renewal.expires <= window
             ):
                 errors.append(
-                    f"{record.manifest}: an allowance record is immutable (only a "
-                    "spent, still stale record may be renewed, identical except a "
-                    f"later expiry within {MAX_DAYS} days)"
+                    f"{record.manifest}: an allowance record is immutable (one "
+                    "renewal only, before it expires, while spent and still stale: "
+                    "identical except renewed: true and a later expiry within "
+                    f"{MAX_DAYS} days of today and {CAP_DAYS} days of staged_on)"
                 )
             else:
                 staged.append(
@@ -465,10 +501,10 @@ def check_change(
                     f"{record.manifest}: a new allowance must be staged while "
                     "the corpus pin is its from_release"
                 )
-            if not today <= record.expires <= window:
+            if record.renewed or not record.staged_on <= today <= record.expires:
                 errors.append(
-                    f"{record.manifest}: a new allowance must expire within "
-                    f"{MAX_DAYS} days"
+                    f"{record.manifest}: a new allowance must be staged on or "
+                    "before today, not yet expired, with renewed: false"
                 )
             if not stale(record):
                 errors.append(
@@ -588,6 +624,12 @@ def run_repin_allowance(argv: Sequence[str]) -> int:
         item.add_argument("--today", help="UTC date (default: now)")
     admission.add_argument("--changed-files-json", required=True)
     admission.add_argument("--added-issues-json", required=True)
+    admission.add_argument(
+        "--allowed-record-sha256",
+        action="append",
+        default=[],
+        help="sha256 of a record file the shared validator lists (repeatable)",
+    )
     args = parser.parse_args(list(argv))
     try:
         if args.command == "fingerprint":
@@ -644,6 +686,7 @@ def run_repin_allowance(argv: Sequence[str]) -> int:
             ):
                 raise AllowanceError("added issues must be a JSON list of strings")
             result = admit(
+                allowed_record_sha256s=args.allowed_record_sha256,
                 changed_files=_changed(args.changed_files_json),
                 added_issues=added,
                 **common,

@@ -52,6 +52,8 @@ def record(**overrides) -> dict:
         "issue_fingerprints": [guard_issue_fingerprint(ISSUE)],
         "owner": "@PavelMakarchuk",
         "reason": "The unit text changed in release B; the replacement lands after.",
+        "staged_on": "2026-12-11",
+        "renewed": False,
         "expires": "2027-01-10",
     }
     value.update(overrides)
@@ -81,6 +83,10 @@ def run_admit(**overrides):
         "head_manifests": {MANIFEST: STALE},
     }
     arguments.update(overrides)
+    if "allowed_record_sha256s" not in overrides and arguments["base_allowances"]:
+        arguments["allowed_record_sha256s"] = [
+            hashlib.sha256(arguments["base_allowances"]).hexdigest()
+        ]
     return admit(**arguments)
 
 
@@ -216,6 +222,10 @@ def test_the_manifest_must_be_the_modules_own():
         ("owner", "@a @b"),
         ("reason", " "),
         ("expires", "2027-1-10"),
+        ("renewed", "yes"),
+        ("renewed", 0),
+        ("staged_on", "2026-12-1"),
+        ("expires", "2026-12-10"),
         ("expires", "2027-02-30"),
         ("to_release", {"name": A[0], "content_sha256": A[1]}),
         ("from_release", {"name": A[0]}),
@@ -251,7 +261,7 @@ def test_an_unquoted_date_is_refused():
         + B[1].encode()
         + b"}\n  issue_fingerprints: ['"
         + guard_issue_fingerprint(ISSUE).encode()
-        + b"']\n  owner: '@PavelMakarchuk'\n  reason: r\n  expires: 2027-01-10\n"
+        + b"']\n  owner: '@PavelMakarchuk'\n  reason: r\n  staged_on: '2026-12-11'\n  renewed: false\n  expires: 2027-01-10\n"
     )
     with pytest.raises(AllowanceError):
         parse_allowances(raw)
@@ -312,7 +322,7 @@ def test_staging_an_expiry_beyond_thirty_days_is_refused():
 
 
 def test_records_are_immutable_before_the_re_pin():
-    extended = file(record(expires="2027-01-11"))
+    extended = file(record(expires="2027-01-09"))
     result = run_check(
         base_allowances=STAGED, head_allowances=extended, today=dt.date(2027, 1, 1)
     )
@@ -351,21 +361,25 @@ def test_a_replaced_manifest_never_fails_on_expiry_and_asks_for_removal():
 
 
 def test_a_spent_stale_record_may_be_renewed_once_per_window():
-    renewed = file(record(expires="2027-02-05"))
+    renewed = file(record(expires="2027-02-05", renewed=True))
     result = run_check(**SPENT, head_allowances=renewed, today=dt.date(2027, 1, 8))
     assert result.errors == (), result.errors
     assert any("renewed" in line for line in result.staged)
 
 
+RENEWED = record(expires="2027-02-05", renewed=True)
+
+
 @pytest.mark.parametrize(
     ("overrides", "renewal"),
     [
-        ({}, record(expires="2027-02-20")),  # beyond 30 days of today
-        ({}, record(expires="2027-01-09")),  # earlier expiry
-        ({}, record(expires="2027-02-05", owner="@someone")),  # other field
-        ({"head_manifests": {MANIFEST: REPLACED}}, record(expires="2027-02-05")),
-        ({"head_toolchain": toolchain(A), "base_toolchain": toolchain(A)},
-         record(expires="2027-02-05")),  # not spent
+        ({}, record(expires="2027-02-08", renewed=True)),  # beyond 30 days of today
+        ({}, record(expires="2027-01-09", renewed=True)),  # earlier expiry
+        ({}, record(expires="2027-02-05", renewed=True, owner="@someone")),
+        ({}, record(expires="2027-02-05", renewed=True, staged_on="2026-12-20")),
+        ({"head_manifests": {MANIFEST: REPLACED}}, RENEWED),  # already replaced
+        ({"head_toolchain": toolchain(A), "base_toolchain": toolchain(A)}, RENEWED),
+        ({"today": dt.date(2027, 1, 11)}, record(expires="2027-02-09", renewed=True)),
     ],
 )  # fmt: skip
 def test_any_other_change_of_a_record_is_refused(overrides, renewal):
@@ -377,6 +391,71 @@ def test_any_other_change_of_a_record_is_refused(overrides, renewal):
     arguments.update(overrides)
     result = run_check(**arguments)
     assert any("immutable" in error for error in result.errors)
+
+
+def test_a_second_renewal_is_refused():
+    result = run_check(
+        **{**SPENT, "base_allowances": file(RENEWED)},
+        head_allowances=file(record(expires="2027-02-08", renewed=True)),
+        today=dt.date(2027, 1, 20),
+    )
+    assert any("immutable" in error for error in result.errors)
+
+
+def test_a_renewal_past_the_sixty_day_cap_is_refused_at_parse():
+    with pytest.raises(AllowanceError):
+        parse_allowances(file(record(expires="2027-02-10", renewed=True)))
+    assert parse_allowances(file(record(expires="2027-02-09", renewed=True)))
+    with pytest.raises(AllowanceError):
+        parse_allowances(file(record(expires="2027-01-11")))
+
+
+def test_a_renewal_must_set_the_renewed_flag():
+    early = file(record(expires="2027-01-05"))
+    result = run_check(
+        **{**SPENT, "base_allowances": early},
+        head_allowances=file(record(expires="2027-01-10")),
+        today=dt.date(2027, 1, 2),
+    )
+    assert any("immutable" in error for error in result.errors)
+
+
+def test_a_renewal_after_expiry_is_refused():
+    result = run_check(
+        **SPENT, head_allowances=file(RENEWED), today=dt.date(2027, 1, 11)
+    )
+    assert any("immutable" in error for error in result.errors)
+
+
+def test_a_new_record_must_be_unrenewed_and_staged_by_today():
+    renewed = file(record(expires="2027-02-05", renewed=True))
+    assert run_check(head_allowances=renewed).errors
+    future = file(record(staged_on="2026-12-12", expires="2027-01-10"))
+    assert run_check(head_allowances=future).errors
+
+
+def test_admission_requires_a_listed_record_digest():
+    assert run_admit(allowed_record_sha256s=[]).admitted == ()
+    listed = hashlib.sha256(STAGED).hexdigest()
+    assert run_admit(allowed_record_sha256s=[listed]).admitted == (ISSUE,)
+    changed = file(
+        record(
+            reason="The unit text changed in release B; the replacement lands later."
+        )
+    )
+    result = run_admit(
+        base_allowances=changed,
+        head_allowances=changed,
+        allowed_record_sha256s=[listed],
+    )
+    assert result.admitted == ()
+    assert "not listed" in result.reasons[0]
+
+
+def test_a_file_with_two_records_is_refused():
+    second = record(module="us/regulations/7-cfr/273/5.yaml", manifest=OTHER_MANIFEST)
+    with pytest.raises(AllowanceError, match="at most one record"):
+        parse_allowances(file(record(), second))
 
 
 def test_the_pin_may_not_return_to_the_from_release_while_the_record_exists():
@@ -450,6 +529,7 @@ def test_cli_admit(tmp_path, monkeypatch, capsys):
         "--head-toolchain", str(tmp_path / "b.toml"),
         "--changed-files-json", str(tmp_path / "changed.json"),
         "--added-issues-json", str(tmp_path / "added.json"),
+        "--allowed-record-sha256", hashlib.sha256(STAGED).hexdigest(),
     )  # fmt: skip
     assert status == 0
     out = json.loads(capsys.readouterr().out)
