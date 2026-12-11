@@ -20,8 +20,8 @@ from axiom_encode.encode_queue.store import LocalFileStore
 
 START = datetime(2026, 12, 11, 12, 0, 0, tzinfo=UTC)
 VERSION = "0.2.2435"
-PAVEL = {"machine": "main-mac", "person": "pavel"}
-ZIMING = {"machine": "contrib-1", "person": "ziming"}
+OWNER = {"machine": "main-1", "person": "owner"}
+HELPER = {"machine": "contrib-1", "person": "helper"}
 
 
 class Clock:
@@ -40,7 +40,7 @@ def cite(state: str, n: int) -> str:
 
 
 def seeded(
-    queue: EncodeQueue, package: str, citations: list[str], *, person: str = "pavel"
+    queue: EncodeQueue, package: str, citations: list[str], *, person: str = "owner"
 ) -> None:
     document, left_out = seed_document(
         package,
@@ -66,18 +66,18 @@ def queue(tmp_path: Path, clock: Clock) -> EncodeQueue:
     q = EncodeQueue(
         LocalFileStore(tmp_path / "store", clock=clock), sleep=lambda _: None
     )
-    q.add_package("income_tax", "us-pa", person="pavel")
-    q.add_package("income_tax", "us-ny", person="pavel")
-    q.add_package("snap", "us-pa", person="pavel")
+    q.add_package("income_tax", "us-pa", person="owner")
+    q.add_package("income_tax", "us-ny", person="owner")
+    q.add_package("snap", "us-pa", person="owner")
     seeded(q, "income_tax-us-pa", [cite("pa", n) for n in range(1, 7)])
     seeded(q, "income_tax-us-ny", [cite("ny", n) for n in range(1, 4)])
     seeded(q, "snap-us-pa", [cite("pa", n) for n in range(50, 54)])
     for package in ("income_tax-us-pa", "income_tax-us-ny"):
         q.set_package_policy(
-            package, person="pavel", assigned_to="ziming", one_attempt=True
+            package, person="owner", assigned_to="helper", one_attempt=True
         )
     q.set_package_policy(
-        "snap-us-pa", person="pavel", assigned_to="pavel", one_attempt=True
+        "snap-us-pa", person="owner", assigned_to="owner", one_attempt=True
     )
     return q
 
@@ -98,19 +98,19 @@ def state_of(q: EncodeQueue, citation: str) -> dict:
 
 
 def test_two_machines_never_get_the_same_unit(queue: EncodeQueue) -> None:
-    mine = claim(queue, ZIMING, count=40)
-    theirs = claim(queue, PAVEL, count=40)
+    mine = claim(queue, HELPER, count=40)
+    theirs = claim(queue, OWNER, count=40)
     assert {u["package"] for u in mine} == {"income_tax-us-pa", "income_tax-us-ny"}
     assert {u["package"] for u in theirs} == {"snap-us-pa"}
     assert not {u["citation"] for u in mine} & {u["citation"] for u in theirs}
-    assert claim(queue, ZIMING, count=40) == []
+    assert claim(queue, HELPER, count=40) == []
 
 
 def test_a_package_of_another_person_is_refused(queue: EncodeQueue) -> None:
-    with pytest.raises(QueueError, match="assigned to pavel"):
-        claim(queue, ZIMING, package="snap-us-pa")
-    with pytest.raises(QueueError, match="assigned to ziming"):
-        claim(queue, PAVEL, package="income_tax-us-pa")
+    with pytest.raises(QueueError, match="assigned to owner"):
+        claim(queue, HELPER, package="snap-us-pa")
+    with pytest.raises(QueueError, match="assigned to helper"):
+        claim(queue, OWNER, package="income_tax-us-pa")
 
 
 def test_concurrent_claims_from_two_machines_have_no_duplicate(
@@ -118,14 +118,14 @@ def test_concurrent_claims_from_two_machines_have_no_duplicate(
 ) -> None:
     store = LocalFileStore(tmp_path / "store", clock=clock)
     q = EncodeQueue(store, sleep=lambda _: None)
-    q.add_package("income_tax", "us-pa", person="pavel")
+    q.add_package("income_tax", "us-pa", person="owner")
     seeded(q, "income_tax-us-pa", [cite("pa", n) for n in range(1, 31)])
     got: list[str] = []
     lock = threading.Lock()
 
     def worker(machine: str) -> None:
         client = EncodeQueue(store, sleep=lambda _: None)
-        owner = {"machine": machine, "person": "ziming"}
+        owner = {"machine": machine, "person": "helper"}
         while True:
             units = claim(client, owner, count=2)
             if not units:
@@ -143,8 +143,8 @@ def test_concurrent_claims_from_two_machines_have_no_duplicate(
 
 
 def test_unassign_opens_a_package(queue: EncodeQueue) -> None:
-    queue.set_package_policy("snap-us-pa", person="pavel", unassign=True)
-    assert claim(queue, ZIMING, package="snap-us-pa")
+    queue.set_package_policy("snap-us-pa", person="owner", unassign=True)
+    assert claim(queue, HELPER, package="snap-us-pa")
 
 
 # ------------------------------------------------------ one attempt
@@ -153,72 +153,72 @@ def test_unassign_opens_a_package(queue: EncodeQueue) -> None:
 def test_an_expired_reserved_lease_is_not_an_attempt(
     queue: EncodeQueue, clock: Clock
 ) -> None:
-    [unit] = claim(queue, ZIMING)
+    [unit] = claim(queue, HELPER)
     clock.advance(31 * 60 + model.LEASE_GRACE_SECONDS)
-    other = {"machine": "contrib-2", "person": "ziming"}
+    other = {"machine": "contrib-2", "person": "helper"}
     [again] = claim(queue, other)
     assert again["citation"] == unit["citation"]
 
 
 def test_a_crash_mid_unit_blocks_the_unit(queue: EncodeQueue, clock: Clock) -> None:
-    [unit] = claim(queue, ZIMING)
-    queue.heartbeat({unit["citation"]: unit["lease_id"]}, **ZIMING, encoding=True)
+    [unit] = claim(queue, HELPER)
+    queue.heartbeat({unit["citation"]: unit["lease_id"]}, **HELPER, encoding=True)
     clock.advance(31 * 60 + model.LEASE_GRACE_SECONDS)
-    other = {"machine": "contrib-2", "person": "ziming"}
+    other = {"machine": "contrib-2", "person": "helper"}
     claimed = {u["citation"] for u in claim(queue, other, count=40)}
     assert unit["citation"] not in claimed
     row = state_of(queue, unit["citation"])
     assert row["state"] == "blocked"
     assert "encode started" in row["unblock"]
-    queue.report(unit["citation"], "ready", person="pavel")
+    queue.report(unit["citation"], "ready", person="owner")
     assert state_of(queue, unit["citation"])["state"] == "ready"
 
 
 def test_a_refused_unit_is_never_offered_again(queue: EncodeQueue) -> None:
-    [unit] = claim(queue, ZIMING)
+    [unit] = claim(queue, HELPER)
     queue.report(
         unit["citation"],
         "refused",
         lease_id=unit["lease_id"],
-        **ZIMING,
+        **HELPER,
         category="ci:numeric-recall/value-unnamed",
     )
-    later = {"machine": "contrib-2", "person": "ziming"}
+    later = {"machine": "contrib-2", "person": "helper"}
     claimed = queue.claim(**later, encoder_version="0.2.9999", count=40)
     assert unit["citation"] not in {u["citation"] for u in claimed}
     assert state_of(queue, unit["citation"])["state"] == "blocked"
 
 
 def test_a_new_worklist_keeps_the_memory_of_an_attempt(queue: EncodeQueue) -> None:
-    [unit] = claim(queue, ZIMING)
+    [unit] = claim(queue, HELPER)
     queue.report(
-        unit["citation"], "refused", lease_id=unit["lease_id"], **ZIMING, category="x"
+        unit["citation"], "refused", lease_id=unit["lease_id"], **HELPER, category="x"
     )
     seeded(queue, "income_tax-us-pa", [cite("pa", n) for n in range(5, 9)])
     row = state_of(queue, unit["citation"])
     assert row["state"] == "blocked"
-    claimed = {u["citation"] for u in claim(queue, ZIMING, count=40)}
+    claimed = {u["citation"] for u in claim(queue, HELPER, count=40)}
     assert unit["citation"] not in claimed
 
 
 def test_a_release_is_not_an_attempt(queue: EncodeQueue) -> None:
-    [unit] = claim(queue, ZIMING)
-    queue.heartbeat({unit["citation"]: unit["lease_id"]}, **ZIMING, encoding=True)
-    queue.release(unit["citation"], unit["lease_id"], **ZIMING)
-    [again] = claim(queue, ZIMING)
+    [unit] = claim(queue, HELPER)
+    queue.heartbeat({unit["citation"]: unit["lease_id"]}, **HELPER, encoding=True)
+    queue.release(unit["citation"], unit["lease_id"], **HELPER)
+    [again] = claim(queue, HELPER)
     assert again["citation"] == unit["citation"]
 
 
 def test_a_package_without_the_policy_keeps_three_refusals(
     queue: EncodeQueue,
 ) -> None:
-    queue.set_package_policy("income_tax-us-ny", person="pavel", one_attempt=False)
-    [unit] = claim(queue, ZIMING, package="income_tax-us-ny")
+    queue.set_package_policy("income_tax-us-ny", person="owner", one_attempt=False)
+    [unit] = claim(queue, HELPER, package="income_tax-us-ny")
     queue.report(
-        unit["citation"], "refused", lease_id=unit["lease_id"], **ZIMING, category="x"
+        unit["citation"], "refused", lease_id=unit["lease_id"], **HELPER, category="x"
     )
     claimed = queue.claim(
-        **ZIMING, encoder_version="0.2.9999", count=1, package="income_tax-us-ny"
+        **HELPER, encoder_version="0.2.9999", count=1, package="income_tax-us-ny"
     )
     assert claimed[0]["citation"] == unit["citation"]
 
@@ -266,7 +266,7 @@ def test_a_unit_with_an_open_pull_request_is_a_candidate(queue: EncodeQueue) -> 
         inputs={"rulespec_ref": "a" * 40},
     )
     queue.apply_build(
-        {"income_tax-us-ny": document}, person="pavel", keep_attempted=True
+        {"income_tax-us-ny": document}, person="owner", keep_attempted=True
     )
     assert state_of(queue, citation)["state"] == "candidate"
 
@@ -276,7 +276,7 @@ def test_a_seeded_package_is_not_rebuilt_unless_named(
 ) -> None:
     store = tmp_path / "store"
     q = EncodeQueue(LocalFileStore(store, clock=clock), sleep=lambda _: None)
-    q.add_package("income_tax", "us-pa", person="pavel")
+    q.add_package("income_tax", "us-pa", person="owner")
     seeded(q, "income_tax-us-pa", [cite("pa", 1)])
     code = run_queue(
         [
@@ -288,7 +288,7 @@ def test_a_seeded_package_is_not_rebuilt_unless_named(
             "--rulespec",
             str(tmp_path),
             "--person",
-            "pavel",
+            "owner",
         ]
     )
     assert code == 1
@@ -298,12 +298,12 @@ def test_a_seeded_package_is_not_rebuilt_unless_named(
 def test_policy_refuses_bad_input(queue: EncodeQueue) -> None:
     with pytest.raises(QueueError, match="not both"):
         queue.set_package_policy(
-            "snap-us-pa", person="pavel", assigned_to="ziming", unassign=True
+            "snap-us-pa", person="owner", assigned_to="helper", unassign=True
         )
     with pytest.raises(QueueError, match="nothing to change"):
-        queue.set_package_policy("snap-us-pa", person="pavel")
+        queue.set_package_policy("snap-us-pa", person="owner")
     with pytest.raises(QueueError, match="person must be"):
-        queue.set_package_policy("snap-us-pa", person="pavel", assigned_to="a b")
+        queue.set_package_policy("snap-us-pa", person="owner", assigned_to="a b")
 
 
 def test_an_edited_assignee_is_refused_on_read(queue: EncodeQueue) -> None:
@@ -312,7 +312,7 @@ def test_an_edited_assignee_is_refused_on_read(queue: EncodeQueue) -> None:
     document["packages"][0]["assigned_to"] = "bad name!"
     with pytest.raises(QueueError, match="person must be"):
         model.validate_packages(document)
-    document["packages"][0]["assigned_to"] = "ziming"
+    document["packages"][0]["assigned_to"] = "helper"
     document["packages"][0]["one_attempt"] = "yes"
     with pytest.raises(QueueError):
         model.validate_packages(document)
@@ -344,7 +344,7 @@ def lease(citation: str = "us-pa/statute/1") -> dict:
 )
 def test_runner_results_map_to_queue_operations(result, op, state) -> None:
     unit = None if result is None else {"result": result}
-    answer = kit.queue_operation(unit, lease(), ZIMING)
+    answer = kit.queue_operation(unit, lease(), HELPER)
     assert answer["op"] == op
     assert answer.get("state") == state
     if state == "blocked":
@@ -437,8 +437,8 @@ def make_cfg(tmp_path: Path, **extra) -> kit.KitConfig:
     auth.parent.mkdir(parents=True, exist_ok=True)
     auth.write_text(json.dumps({"auth_mode": "chatgpt"}))  # a test file, no credential
     values = dict(
-        machine=ZIMING["machine"],
-        person=ZIMING["person"],
+        machine=HELPER["machine"],
+        person=HELPER["person"],
         runtime_prefix=runtime,
         corpus_path=tmp_path / "corpus",
         corpus_ref="c" * 40,
@@ -639,7 +639,7 @@ def test_a_lost_lease_is_not_reported(
         def __call__(self, call, on_wait, every):
             clock.advance(31 * 60 + model.LEASE_GRACE_SECONDS)
             # The first claim expired; another worker of the person takes it.
-            claim(queue, {"machine": "contrib-2", "person": "ziming"}, count=1)
+            claim(queue, {"machine": "contrib-2", "person": "helper"}, count=1)
             return super().__call__(call, on_wait, every)
 
     record = kit.Kit(
@@ -742,9 +742,9 @@ def test_publish_prepares_a_branch_with_only_the_module_and_test(
             test=module.with_name("79-32-296.test.yaml"),
             target_path=model.target_path(citation),
         ),
-        "hua7450",
+        "octocat",
     )
-    assert prepared["branch"] == "contrib/hua7450/us-ks-statute-79-32-296"
+    assert prepared["branch"] == "contrib/octocat/us-ks-statute-79-32-296"
     worktree = Path(prepared["worktree"])
     changed = git(worktree, "diff", "--name-only", "origin/main", "HEAD").splitlines()
     assert sorted(changed) == prepared["files"]
@@ -758,7 +758,7 @@ def test_publish_prepares_a_branch_with_only_the_module_and_test(
                 module.with_name("79-32-296.test.yaml"),
                 model.target_path(citation),
             ),
-            "hua7450",
+            "octocat",
         )
 
 
@@ -804,10 +804,10 @@ def test_the_real_runner_with_the_fake_encoder(tmp_path: Path, clock: Clock) -> 
     # The fake encoder writes a manual unit's module under policies/.
     pa = [f"us-xx/manual/agency/book/doc-one/block-{n}" for n in range(1, 5)]
     queue = EncodeQueue(LocalFileStore(tmp_path / "store", clock=clock))
-    queue.add_package("income_tax", "us-xx", person="pavel")
+    queue.add_package("income_tax", "us-xx", person="owner")
     seeded(queue, "income_tax-us-xx", pa)
     queue.set_package_policy(
-        "income_tax-us-xx", person="pavel", assigned_to="ziming", one_attempt=True
+        "income_tax-us-xx", person="owner", assigned_to="helper", one_attempt=True
     )
     root = tmp_path / "results" / f"run-{stamp}" / "b001"
     root.mkdir(parents=True)

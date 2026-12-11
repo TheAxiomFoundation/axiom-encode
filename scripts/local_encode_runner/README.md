@@ -22,7 +22,7 @@ the unchanged runner and the fake encoder.
 |---|---|
 | `runner.py` | `f6d4973bbfa71d6d37cd02bc573aa9f73ddf7fea3a3bb21439443e59cc05efb7` |
 | `runner_parallel.py` | `795c36aadb169c53cee5db309e47416e106afc6e29911c9955caad0e77df19cb` |
-| `testing/fake_encoder.py` | `b8b1d15e308befa440a0004f452e4d4086ce990bfafbf99807e0caaf11f66ab4` |
+| `testing/fake_encoder.py` | `4dcbf3a5ab8dd6b767642cbfc6f623b4d2bf20234134362f356e6e9a03b1d97a` (one docstring line differs from the live copy: a machine-local path was removed) |
 | `testing/fake_encoder_parallel.py` | `2c33fa9a773c64c8125a0bf9ec662b35431fd487031d1409756158cd0d43fcdd` |
 
 From now on, a change to the runner lands here first, through a reviewed pull

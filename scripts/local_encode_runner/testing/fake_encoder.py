@@ -2,7 +2,7 @@
 
 The runner starts it as: python -I fake_encoder.py <the full real supervisor command>.
 It writes the same files and console lines as the real supervisor + `axiom-encode encode`
-(shapes copied from ~/az-snap-batch3.Uj2lKz/*-attempt-*).
+(shapes copied from real attempt folders of a local batch run).
 
 Behaviour comes from <output root>/fake-scenario.json (the folder of --db):
 
