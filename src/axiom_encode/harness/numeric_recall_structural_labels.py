@@ -342,7 +342,7 @@ def _register_note_pattern(reporters: Sequence[str]) -> re.Pattern[str]:
     # space). `Households of 5 DE Reg. ...` is no history note.
     opening = r"(?:^[ \t]*|(?<=[.!?)\]][ \t]))"
     return re.compile(
-        opening + r"(?<![\w.,$/\-–])(?P<vol>[1-9]\d{0,2})[ \t]+"
+        opening + r"(?P<vol>[1-9]\d{0,2})[ \t]+"
         rf"(?:{'|'.join(reporters)})[ \t]+(?P<page>[1-9]\d{{0,4}})[ \t]*"
         rf"\((?P<date>{_REGISTER_DATE})\)",
         re.MULTILINE,
