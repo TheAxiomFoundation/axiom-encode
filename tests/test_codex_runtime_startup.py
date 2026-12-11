@@ -7,6 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from axiom_encode.harness.evals import (
+    _CodexWaitResult,
     _run_codex_prompt_eval,
     parse_runner_spec,
     prepare_eval_workspace,
@@ -82,7 +83,10 @@ def test_runtime_error_cannot_be_hidden_by_completed_turn_or_final_file(
 
     with (
         patch("axiom_encode.harness.evals.subprocess.Popen", FakeProcess),
-        patch("axiom_encode.harness.evals._wait_for_codex_process", return_value=False),
+        patch(
+            "axiom_encode.harness.evals._wait_for_codex_process",
+            return_value=_CodexWaitResult(),
+        ),
     ):
         response = _run_codex_prompt_eval(runner, workspace, "prompt")
 
