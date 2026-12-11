@@ -1,0 +1,870 @@
+"""Contributor encode kit: pool split, one attempt per unit, runner mapping."""
+
+from __future__ import annotations
+
+import csv
+import json
+import subprocess
+import threading
+from collections import Counter
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from axiom_encode.encode_queue import kit, model
+from axiom_encode.encode_queue.cli import run_queue, seed_document
+from axiom_encode.encode_queue.model import QueueError
+from axiom_encode.encode_queue.service import EncodeQueue
+from axiom_encode.encode_queue.store import LocalFileStore
+
+START = datetime(2026, 12, 11, 12, 0, 0, tzinfo=UTC)
+VERSION = "0.2.2435"
+PAVEL = {"machine": "main-mac", "person": "pavel"}
+ZIMING = {"machine": "contrib-1", "person": "ziming"}
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = START
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, seconds: int) -> None:
+        self.now += timedelta(seconds=seconds)
+
+
+def cite(state: str, n: int) -> str:
+    return f"us-{state}/statute/{n}"
+
+
+def seeded(
+    queue: EncodeQueue, package: str, citations: list[str], *, person: str = "pavel"
+) -> None:
+    document, left_out = seed_document(
+        package,
+        [{"citation_path": c} for c in citations],
+        worklist_sha256="0" * 64,
+        main_modules=set(),
+        main_cited=set(),
+        open_prs={},
+        now=START,
+        inputs={"rulespec_ref": "a" * 40},
+    )
+    assert left_out == {"invalid": [], "repeated": [], "on_main": []}
+    queue.apply_build({package: document}, person=person, keep_attempted=True)
+
+
+@pytest.fixture
+def clock() -> Clock:
+    return Clock()
+
+
+@pytest.fixture
+def queue(tmp_path: Path, clock: Clock) -> EncodeQueue:
+    q = EncodeQueue(
+        LocalFileStore(tmp_path / "store", clock=clock), sleep=lambda _: None
+    )
+    q.add_package("income_tax", "us-pa", person="pavel")
+    q.add_package("income_tax", "us-ny", person="pavel")
+    q.add_package("snap", "us-pa", person="pavel")
+    seeded(q, "income_tax-us-pa", [cite("pa", n) for n in range(1, 7)])
+    seeded(q, "income_tax-us-ny", [cite("ny", n) for n in range(1, 4)])
+    seeded(q, "snap-us-pa", [cite("pa", n) for n in range(50, 54)])
+    for package in ("income_tax-us-pa", "income_tax-us-ny"):
+        q.set_package_policy(
+            package, person="pavel", assigned_to="ziming", one_attempt=True
+        )
+    q.set_package_policy(
+        "snap-us-pa", person="pavel", assigned_to="pavel", one_attempt=True
+    )
+    return q
+
+
+def claim(q: EncodeQueue, owner: dict, count: int = 1, **extra) -> list[dict]:
+    return q.claim(**owner, encoder_version=VERSION, count=count, **extra)
+
+
+def state_of(q: EncodeQueue, citation: str) -> dict:
+    for package in q.status()["packages"]:
+        for row in package["units"]:
+            if row["citation"] == citation:
+                return row
+    raise AssertionError(citation)
+
+
+# ------------------------------------------------------- pool split
+
+
+def test_two_machines_never_get_the_same_unit(queue: EncodeQueue) -> None:
+    mine = claim(queue, ZIMING, count=40)
+    theirs = claim(queue, PAVEL, count=40)
+    assert {u["package"] for u in mine} == {"income_tax-us-pa", "income_tax-us-ny"}
+    assert {u["package"] for u in theirs} == {"snap-us-pa"}
+    assert not {u["citation"] for u in mine} & {u["citation"] for u in theirs}
+    assert claim(queue, ZIMING, count=40) == []
+
+
+def test_a_package_of_another_person_is_refused(queue: EncodeQueue) -> None:
+    with pytest.raises(QueueError, match="assigned to pavel"):
+        claim(queue, ZIMING, package="snap-us-pa")
+    with pytest.raises(QueueError, match="assigned to ziming"):
+        claim(queue, PAVEL, package="income_tax-us-pa")
+
+
+def test_concurrent_claims_from_two_machines_have_no_duplicate(
+    tmp_path: Path, clock: Clock
+) -> None:
+    store = LocalFileStore(tmp_path / "store", clock=clock)
+    q = EncodeQueue(store, sleep=lambda _: None)
+    q.add_package("income_tax", "us-pa", person="pavel")
+    seeded(q, "income_tax-us-pa", [cite("pa", n) for n in range(1, 31)])
+    got: list[str] = []
+    lock = threading.Lock()
+
+    def worker(machine: str) -> None:
+        client = EncodeQueue(store, sleep=lambda _: None)
+        owner = {"machine": machine, "person": "ziming"}
+        while True:
+            units = claim(client, owner, count=2)
+            if not units:
+                return
+            with lock:
+                got.extend(u["citation"] for u in units)
+
+    threads = [threading.Thread(target=worker, args=(f"m{i}",)) for i in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(got) == sorted(cite("pa", n) for n in range(1, 31))
+    assert len(got) == len(set(got))
+
+
+def test_unassign_opens_a_package(queue: EncodeQueue) -> None:
+    queue.set_package_policy("snap-us-pa", person="pavel", unassign=True)
+    assert claim(queue, ZIMING, package="snap-us-pa")
+
+
+# ------------------------------------------------------ one attempt
+
+
+def test_an_expired_reserved_lease_is_not_an_attempt(
+    queue: EncodeQueue, clock: Clock
+) -> None:
+    [unit] = claim(queue, ZIMING)
+    clock.advance(31 * 60 + model.LEASE_GRACE_SECONDS)
+    other = {"machine": "contrib-2", "person": "ziming"}
+    [again] = claim(queue, other)
+    assert again["citation"] == unit["citation"]
+
+
+def test_a_crash_mid_unit_blocks_the_unit(queue: EncodeQueue, clock: Clock) -> None:
+    [unit] = claim(queue, ZIMING)
+    queue.heartbeat({unit["citation"]: unit["lease_id"]}, **ZIMING, encoding=True)
+    clock.advance(31 * 60 + model.LEASE_GRACE_SECONDS)
+    other = {"machine": "contrib-2", "person": "ziming"}
+    claimed = {u["citation"] for u in claim(queue, other, count=40)}
+    assert unit["citation"] not in claimed
+    row = state_of(queue, unit["citation"])
+    assert row["state"] == "blocked"
+    assert "encode started" in row["unblock"]
+    queue.report(unit["citation"], "ready", person="pavel")
+    assert state_of(queue, unit["citation"])["state"] == "ready"
+
+
+def test_a_refused_unit_is_never_offered_again(queue: EncodeQueue) -> None:
+    [unit] = claim(queue, ZIMING)
+    queue.report(
+        unit["citation"],
+        "refused",
+        lease_id=unit["lease_id"],
+        **ZIMING,
+        category="ci:numeric-recall/value-unnamed",
+    )
+    later = {"machine": "contrib-2", "person": "ziming"}
+    claimed = queue.claim(**later, encoder_version="0.2.9999", count=40)
+    assert unit["citation"] not in {u["citation"] for u in claimed}
+    assert state_of(queue, unit["citation"])["state"] == "blocked"
+
+
+def test_a_new_worklist_keeps_the_memory_of_an_attempt(queue: EncodeQueue) -> None:
+    [unit] = claim(queue, ZIMING)
+    queue.report(
+        unit["citation"], "refused", lease_id=unit["lease_id"], **ZIMING, category="x"
+    )
+    seeded(queue, "income_tax-us-pa", [cite("pa", n) for n in range(5, 9)])
+    row = state_of(queue, unit["citation"])
+    assert row["state"] == "blocked"
+    claimed = {u["citation"] for u in claim(queue, ZIMING, count=40)}
+    assert unit["citation"] not in claimed
+
+
+def test_a_release_is_not_an_attempt(queue: EncodeQueue) -> None:
+    [unit] = claim(queue, ZIMING)
+    queue.heartbeat({unit["citation"]: unit["lease_id"]}, **ZIMING, encoding=True)
+    queue.release(unit["citation"], unit["lease_id"], **ZIMING)
+    [again] = claim(queue, ZIMING)
+    assert again["citation"] == unit["citation"]
+
+
+def test_a_package_without_the_policy_keeps_three_refusals(
+    queue: EncodeQueue,
+) -> None:
+    queue.set_package_policy("income_tax-us-ny", person="pavel", one_attempt=False)
+    [unit] = claim(queue, ZIMING, package="income_tax-us-ny")
+    queue.report(
+        unit["citation"], "refused", lease_id=unit["lease_id"], **ZIMING, category="x"
+    )
+    claimed = queue.claim(
+        **ZIMING, encoder_version="0.2.9999", count=1, package="income_tax-us-ny"
+    )
+    assert claimed[0]["citation"] == unit["citation"]
+
+
+# ----------------------------------------------------------- seed
+
+
+def test_seed_leaves_out_units_on_main_and_invalid_rows() -> None:
+    document, left_out = seed_document(
+        "income_tax-us-ks",
+        [
+            {"citation_path": "us-ks/statute/79-32-296"},
+            {"citation_path": "us-ks/statute/79-32-117"},
+            {"citation_path": "us-ks/statute/79-32-117"},
+            {"citation_path": "not a citation"},
+            {"citation_path": "us-ks/statute/79-32-120"},
+        ],
+        worklist_sha256="1" * 64,
+        main_modules={model.target_path("us-ks/statute/79-32-296")},
+        main_cited={"us-ks/statute/79-32-120/a"},
+        open_prs={},
+        now=START,
+        inputs={"rulespec_ref": "b" * 40},
+    )
+    assert [u["citation"] for u in document["units"]] == ["us-ks/statute/79-32-117"]
+    assert left_out["on_main"] == [
+        "us-ks/statute/79-32-296",
+        "us-ks/statute/79-32-120",
+    ]
+    assert left_out["repeated"] == ["us-ks/statute/79-32-117"]
+    assert left_out["invalid"] == ["not a citation"]
+    model.validate_units(document, "income_tax-us-ks")
+
+
+def test_a_unit_with_an_open_pull_request_is_a_candidate(queue: EncodeQueue) -> None:
+    citation = cite("ny", 9)
+    document, _ = seed_document(
+        "income_tax-us-ny",
+        [{"citation_path": citation}],
+        worklist_sha256="2" * 64,
+        main_modules=set(),
+        main_cited=set(),
+        open_prs={model.target_path(citation): 3556},
+        now=START,
+        inputs={"rulespec_ref": "a" * 40},
+    )
+    queue.apply_build(
+        {"income_tax-us-ny": document}, person="pavel", keep_attempted=True
+    )
+    assert state_of(queue, citation)["state"] == "candidate"
+
+
+def test_a_seeded_package_is_not_rebuilt_unless_named(
+    tmp_path: Path, clock: Clock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = tmp_path / "store"
+    q = EncodeQueue(LocalFileStore(store, clock=clock), sleep=lambda _: None)
+    q.add_package("income_tax", "us-pa", person="pavel")
+    seeded(q, "income_tax-us-pa", [cite("pa", 1)])
+    code = run_queue(
+        [
+            "--store-dir",
+            str(store),
+            "build",
+            "--corpus",
+            str(tmp_path),
+            "--rulespec",
+            str(tmp_path),
+            "--person",
+            "pavel",
+        ]
+    )
+    assert code == 1
+    assert "no package" in capsys.readouterr().err
+
+
+def test_policy_refuses_bad_input(queue: EncodeQueue) -> None:
+    with pytest.raises(QueueError, match="not both"):
+        queue.set_package_policy(
+            "snap-us-pa", person="pavel", assigned_to="ziming", unassign=True
+        )
+    with pytest.raises(QueueError, match="nothing to change"):
+        queue.set_package_policy("snap-us-pa", person="pavel")
+    with pytest.raises(QueueError, match="person must be"):
+        queue.set_package_policy("snap-us-pa", person="pavel", assigned_to="a b")
+
+
+def test_an_edited_assignee_is_refused_on_read(queue: EncodeQueue) -> None:
+    document = queue._store.snapshot().read("packages.json")  # noqa: SLF001
+    document = json.loads(json.dumps(document))
+    document["packages"][0]["assigned_to"] = "bad name!"
+    with pytest.raises(QueueError, match="person must be"):
+        model.validate_packages(document)
+    document["packages"][0]["assigned_to"] = "ziming"
+    document["packages"][0]["one_attempt"] = "yes"
+    with pytest.raises(QueueError):
+        model.validate_packages(document)
+
+
+# ------------------------------------------------------- the kit
+
+
+def lease(citation: str = "us-pa/statute/1") -> dict:
+    return {"citation": citation, "lease_id": "income_tax-us-pa:" + "0" * 32}
+
+
+@pytest.mark.parametrize(
+    ("result", "op", "state"),
+    [
+        (None, "release", None),
+        ("rate_limited", "release", None),
+        ("interrupted", "release", None),
+        ("infra_error", "release", None),
+        ("clean_candidate", "report", "candidate"),
+        ("refused", "report", "refused"),
+        ("deferred_module", "report", "refused"),
+        ("already_cited_on_main", "report", "blocked"),
+        ("timeout", "report", "blocked"),
+        ("unknown", "report", "blocked"),
+        ("incomplete_output", "report", "blocked"),
+        ("infra_gave_up", "report", "blocked"),
+    ],
+)
+def test_runner_results_map_to_queue_operations(result, op, state) -> None:
+    unit = None if result is None else {"result": result}
+    answer = kit.queue_operation(unit, lease(), ZIMING)
+    assert answer["op"] == op
+    assert answer.get("state") == state
+    if state == "blocked":
+        assert answer["unblock"]
+
+
+def test_the_category_is_the_first_finding_id() -> None:
+    unit = {
+        "result": "refused",
+        "finding_categories": [
+            "ci:complete-source-unit:numeric-recall/value-unnamed",
+            "x",
+        ],
+    }
+    assert (
+        kit.category_of(unit) == "ci:complete-source-unit:numeric-recall/value-unnamed"
+    )
+    assert kit.category_of({"finding_categories": ["Ünïcode !!"]}) == "n-code"
+    assert kit.category_of({}) == "refused-without-finding-id"
+
+
+def test_stop_rules_follow_the_live_guard() -> None:
+    limited = {
+        "units": [{"result": "clean_candidate"}],
+        "parallel": {"pauses": [{"kind": "usage"}]},
+    }
+    assert kit.stop_reasons(limited, 1)[1] is True
+    capacity = {
+        "units": [{"result": "clean_candidate"}],
+        "parallel": {"pauses": [{"kind": "capacity"}]},
+    }
+    assert kit.stop_reasons(capacity, 1) == ([], False)
+    slow = {"units": [{"result": "timeout"}, {"result": "clean_candidate"}]}
+    assert kit.stop_reasons(slow, 2)[1] is True
+    same = {
+        "units": [{"result": "refused", "finding_categories": ["c"]}] * 4
+        + [{"result": "clean_candidate"}]
+    }
+    reasons, hard = kit.stop_reasons(same, 5)
+    assert hard and "same check c" in reasons[0]
+
+
+def test_api_key_variables_are_found_by_name_and_never_reach_the_runner() -> None:
+    environ = {
+        "HOME": "/h",
+        "USER": "u",
+        "PATH": "/usr/bin",
+        "OPENAI_API_KEY": "x",
+        "ANTHROPIC_BASE_URL": "x",
+        "AXIOM_ENCODE_SUPABASE_SECRET_KEY": "x",
+        "CODEX_API_KEY": "x",
+        "GITHUB_TOKEN": "x",
+    }
+    assert kit.forbidden_env_names(environ) == [
+        "ANTHROPIC_BASE_URL",
+        "AXIOM_ENCODE_SUPABASE_SECRET_KEY",
+        "CODEX_API_KEY",
+        "OPENAI_API_KEY",
+    ]
+    child = kit.child_environment(environ)
+    assert set(child) == {"HOME", "USER", "LOGNAME", "LANG", "PATH"}
+
+
+def test_busy_processes_and_power() -> None:
+    lines = [
+        "  10 /opt/axiom-verification-0.2.2435/axiom-encode-signing-supervisor --x",
+        "  11 python3.11 -I runner_parallel.py --config c",
+        "  12 zsh",
+        "  13 python -I scripts/local_encode_runner/runner_parallel.py",
+    ]
+    assert [b.split()[0] for b in kit.busy_processes(lines, own_pid=13)] == ["10", "11"]
+    power = kit.parse_power(
+        "Now drawing from 'Battery Power'\n -InternalBattery-0 22%; discharging;",
+        '"AppleClamshellState" = Yes',
+    )
+    assert power == {
+        "on_ac": False,
+        "discharging": True,
+        "battery_percent": 22,
+        "lid_closed": True,
+    }
+
+
+def make_cfg(tmp_path: Path, **extra) -> kit.KitConfig:
+    runtime = tmp_path / "opt" / f"axiom-verification-{VERSION}"
+    runtime.mkdir(parents=True, exist_ok=True)
+    for name in ("corpus", "engine", "rulespec"):
+        (tmp_path / name).mkdir(exist_ok=True)
+    auth = tmp_path / "home" / ".codex" / "auth.json"
+    auth.parent.mkdir(parents=True, exist_ok=True)
+    auth.write_text(json.dumps({"auth_mode": "chatgpt"}))  # a test file, no credential
+    values = dict(
+        machine=ZIMING["machine"],
+        person=ZIMING["person"],
+        runtime_prefix=runtime,
+        corpus_path=tmp_path / "corpus",
+        corpus_ref="c" * 40,
+        engine_path=tmp_path / "engine",
+        engine_ref="e" * 40,
+        rulespec_path=tmp_path / "rulespec",
+        results_root=tmp_path / "results",
+        store_dir=tmp_path / "store",
+        codex_auth_file=auth,
+        batch_size=4,
+    )
+    values.update(extra)
+    return kit.KitConfig(**values)
+
+
+def probe(**extra) -> kit.Probe:
+    values = dict(
+        environ={"HOME": "/h", "PATH": "/usr/bin"},
+        checkout_version=VERSION,
+        ps_lines=[],
+        free_gb=100.0,
+        power={
+            "on_ac": True,
+            "discharging": False,
+            "battery_percent": 90,
+            "lid_closed": False,
+        },
+        own_pid=1,
+        which=lambda tool: f"/usr/bin/{tool}",
+    )
+    values.update(extra)
+    return kit.Probe(**values)
+
+
+def test_preflight_passes_on_a_ready_machine(tmp_path: Path) -> None:
+    problems, report = kit.preflight(make_cfg(tmp_path), probe())
+    assert problems == []
+    assert report["runtime_version"] == VERSION
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"checkout_version": "0.2.2436"}, "not the version of this checkout"),
+        ({"environ": {"OPENAI_API_KEY": "x"}}, None),
+        (
+            {"ps_lines": ["5 axiom-encode-signing-supervisor --trusted"]},
+            "another encode",
+        ),
+        ({"free_gb": 3.0}, "GB free"),
+        (
+            {
+                "power": {
+                    "on_ac": False,
+                    "discharging": True,
+                    "battery_percent": 10,
+                    "lid_closed": False,
+                }
+            },
+            "battery 10%",
+        ),
+        (
+            {
+                "power": {
+                    "on_ac": True,
+                    "discharging": False,
+                    "battery_percent": 90,
+                    "lid_closed": True,
+                }
+            },
+            "lid is closed",
+        ),
+        ({"which": lambda tool: None}, "not on PATH"),
+    ],
+)
+def test_preflight_refuses(tmp_path: Path, change: dict, message: str | None) -> None:
+    problems, report = kit.preflight(make_cfg(tmp_path), probe(**change))
+    if message is None:
+        # An API key name is reported; the runner's environment never has it.
+        assert report["forbidden_env_names"] == ["OPENAI_API_KEY"]
+        return
+    assert any(message in p for p in problems), problems
+
+
+def test_preflight_refuses_an_old_runtime_and_a_missing_login(tmp_path: Path) -> None:
+    old = tmp_path / "opt" / "axiom-verification-0.2.2400"
+    old.mkdir(parents=True)
+    cfg = make_cfg(tmp_path, runtime_prefix=old)
+    cfg.codex_auth_file = tmp_path / "missing.json"
+    problems, _ = kit.preflight(cfg, probe(checkout_version="0.2.2400"))
+    assert any("older than" in p for p in problems)
+    assert any("codex login" in p for p in problems)
+
+
+class FakeRunner:
+    """Stands in for the local runner: writes attempt folders and a summary."""
+
+    def __init__(self, results: dict[str, str | None]):
+        self.results = results
+        self.calls: list[kit.RunnerCall] = []
+
+    def __call__(self, call: kit.RunnerCall, on_wait, every: float) -> int:
+        self.calls.append(call)
+        only = call.argv[call.argv.index("--only") + 1].split(",")
+        units = []
+        for citation in only:
+            result = self.results.get(citation, "clean_candidate")
+            if result is None:
+                continue  # never started
+            (call.output_root / "units" / kit.slugify(citation) / "attempt-1").mkdir(
+                parents=True
+            )
+            units.append(
+                {
+                    "citation": citation,
+                    "result": result,
+                    "finding_categories": ["ci:check/x"] if result == "refused" else [],
+                    "generalist_review": "yes",
+                }
+            )
+        on_wait()
+        (call.output_root / "summary.json").write_text(json.dumps({"units": units}))
+        return 0
+
+
+def test_a_batch_reports_every_unit_and_releases_only_non_attempts(
+    queue: EncodeQueue, tmp_path: Path
+) -> None:
+    pa = [cite("pa", n) for n in range(1, 5)]
+    runner = FakeRunner(
+        {pa[0]: "clean_candidate", pa[1]: "refused", pa[2]: "rate_limited", pa[3]: None}
+    )
+    lines: list[str] = []
+    record = kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        environ={"HOME": "/h", "PATH": "/usr/bin", "OPENAI_API_KEY": "x"},
+        stamp="20261211T120000Z",
+        out=lines.append,
+    ).run(max_batches=1)
+    assert "OPENAI_API_KEY" not in runner.calls[0].env
+    assert "--dry-run" not in runner.calls[0].argv
+    assert Counter(op["op"] for op in record["batches"][0]["operations"]) == {
+        "report": 2,
+        "release": 2,
+    }
+    assert state_of(queue, pa[0])["state"] == "candidate"
+    assert state_of(queue, pa[1])["state"] == "blocked"
+    assert state_of(queue, pa[2])["state"] == "ready"
+    assert state_of(queue, pa[3])["state"] == "ready"
+    assert any("results:" in line for line in lines)
+    assert (tmp_path / "results" / "run-20261211T120000Z" / "kit-run.json").is_file()
+
+
+def test_a_rate_limited_batch_stops_the_run(queue: EncodeQueue, tmp_path: Path) -> None:
+    class Limited(FakeRunner):
+        def __call__(self, call, on_wait, every):
+            code = super().__call__(call, on_wait, every)
+            path = call.output_root / "summary.json"
+            data = json.loads(path.read_text())
+            data["parallel"] = {"pauses": [{"kind": "usage_limit"}]}
+            path.write_text(json.dumps(data))
+            return code
+
+    record = kit.Kit(
+        make_cfg(tmp_path, batch_size=2),
+        queue,
+        runner=Limited({cite("pa", 1): "rate_limited", cite("pa", 2): None}),
+        stamp="20261211T120001Z",
+        out=lambda _: None,
+    ).run(max_batches=5)
+    assert len(record["batches"]) == 1
+    assert "usage" in record["batches"][0]["stop"][0]
+    assert state_of(queue, cite("pa", 1))["state"] == "ready"
+
+
+def test_a_dry_run_claims_and_releases_everything(
+    queue: EncodeQueue, tmp_path: Path
+) -> None:
+    runner = FakeRunner({})
+    record = kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        stamp="20261211T120002Z",
+        out=lambda _: None,
+    ).run(dry_run=True)
+    assert "--dry-run" in runner.calls[0].argv
+    assert {op["op"] for op in record["batches"][0]["operations"]} == {"release"}
+    assert all(state_of(queue, cite("pa", n))["state"] == "ready" for n in range(1, 5))
+
+
+def test_a_lost_lease_is_not_reported(
+    queue: EncodeQueue, tmp_path: Path, clock: Clock
+) -> None:
+    class Slow(FakeRunner):
+        def __call__(self, call, on_wait, every):
+            clock.advance(31 * 60 + model.LEASE_GRACE_SECONDS)
+            # The first claim expired; another worker of the person takes it.
+            claim(queue, {"machine": "contrib-2", "person": "ziming"}, count=1)
+            return super().__call__(call, on_wait, every)
+
+    record = kit.Kit(
+        make_cfg(tmp_path, batch_size=1),
+        queue,
+        runner=Slow({}),
+        stamp="20261211T120003Z",
+        out=lambda _: None,
+    ).run(max_batches=1)
+    assert record["batches"][0]["outcomes"] == {"lease_lost": 1}
+    assert record["batches"][0]["operations"] == []
+
+
+def test_the_kit_claims_only_assigned_packages(
+    queue: EncodeQueue, tmp_path: Path
+) -> None:
+    with pytest.raises(kit.KitError, match="not assigned"):
+        kit.Kit(make_cfg(tmp_path, packages=["snap-us-pa"]), queue).packages()
+    stranger = make_cfg(tmp_path, person="someone")
+    with pytest.raises(kit.KitError, match="no package"):
+        kit.Kit(stranger, queue).packages()
+
+
+def test_the_runner_config_has_one_attempt_and_no_retry(tmp_path: Path) -> None:
+    text = kit.runner_config(
+        make_cfg(tmp_path),
+        run_name="r",
+        output_root=tmp_path / "o",
+        worklist=tmp_path / "w",
+    )
+    assert "max_attempts = 1" in text
+    assert "feedback_retry = false" in text and "review_retry = false" in text
+    assert str(tmp_path / "o" / "runner.lock") in text
+
+
+def test_the_bundle_has_no_free_text(tmp_path: Path) -> None:
+    cfg = make_cfg(tmp_path)
+    run = tmp_path / "results" / "run-x"
+    (run / "b001").mkdir(parents=True)
+    (run / "kit-run.json").write_text(
+        json.dumps({"stamp": "x", "batches": [{"name": "b001"}]})
+    )
+    (run / "b001" / "summary.json").write_text(
+        json.dumps(
+            {
+                "units": [
+                    {
+                        "citation": cite("pa", 1),
+                        "result": "refused",
+                        "finding_categories": [
+                            "ci:numeric-recall/value-unnamed",
+                            "The source says: line one\nline two",
+                        ],
+                        "generalist_review": "no",
+                        "generalist_score": 6.5,
+                    }
+                ]
+            }
+        )
+    )
+    data = kit.results_bundle(run, cfg)
+    assert data["units"][0]["finding_categories"] == ["ci:numeric-recall/value-unnamed"]
+    assert data["strings_left_out"] == 1
+
+
+def git(cwd: Path, *argv: str) -> str:
+    return subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *argv],
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def test_publish_prepares_a_branch_with_only_the_module_and_test(
+    tmp_path: Path,
+) -> None:
+    origin = tmp_path / "origin.git"
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    git(seed, "init", "-q", "-b", "main")
+    (seed / "README.md").write_text("x\n")
+    git(seed, "add", "-A")
+    git(seed, "commit", "-q", "-m", "base")
+    git(tmp_path, "clone", "-q", "--bare", str(seed), str(origin))
+    checkout = tmp_path / "rulespec"
+    git(tmp_path, "clone", "-q", str(origin), str(checkout))
+    candidate_dir = tmp_path / "out"
+    candidate_dir.mkdir()
+    module = candidate_dir / "79-32-296.yaml"
+    module.write_text("format: rulespec/v1\n")
+    module.with_name("79-32-296.test.yaml").write_text("- name: t\n")
+    citation = "us-ks/statute/79-32-296"
+    prepared = kit.prepare_candidate_branch(
+        checkout,
+        kit.Candidate(
+            citation=citation,
+            module=module,
+            test=module.with_name("79-32-296.test.yaml"),
+            target_path=model.target_path(citation),
+        ),
+        "hua7450",
+    )
+    assert prepared["branch"] == "contrib/hua7450/us-ks-statute-79-32-296"
+    worktree = Path(prepared["worktree"])
+    changed = git(worktree, "diff", "--name-only", "origin/main", "HEAD").splitlines()
+    assert sorted(changed) == prepared["files"]
+    assert len(changed) == 2
+    with pytest.raises(kit.KitError, match="exists"):
+        kit.prepare_candidate_branch(
+            checkout,
+            kit.Candidate(
+                citation,
+                module,
+                module.with_name("79-32-296.test.yaml"),
+                model.target_path(citation),
+            ),
+            "hua7450",
+        )
+
+
+def test_the_worklist_has_the_runner_columns(tmp_path: Path) -> None:
+    path = tmp_path / "w.csv"
+    kit.write_worklist(
+        path,
+        [
+            {
+                "citation": cite("pa", 1),
+                "target_path": "us-pa/statutes/1.yaml",
+                "package": "p",
+            }
+        ],
+    )
+    rows = list(csv.DictReader(path.open()))
+    assert rows[0]["status"] == "untried" and rows[0]["run_set"] == "full"
+
+
+FIXTURES = kit.RUNNER_DIR / "testing"
+
+
+def test_the_real_runner_with_the_fake_encoder(tmp_path: Path, clock: Clock) -> None:
+    """End to end: claim, the unchanged local runner, report. No model call.
+
+    Worker 1 runs four units in order: clean, refused, a usage limit that
+    repeats (the runner pauses, probes, then stops), and one that never
+    starts. The clean unit becomes a candidate, the refused unit is blocked
+    (one attempt), and the limited and the unstarted units are released.
+    """
+
+    policy = tmp_path / "rulespec"
+    policy.mkdir()
+    (policy / "README.md").write_text("x\n")
+    git(policy, "init", "-q", "-b", "main")
+    git(policy, "add", "-A")
+    git(policy, "commit", "-q", "-m", "base")
+    registry = tmp_path / "check_registry.json"
+    registry.write_text(
+        json.dumps({"schema": "axiom-encode/check-registry/v1", "checks": []})
+    )
+    stamp = "20261211T130000Z"
+    # The fake encoder writes a manual unit's module under policies/.
+    pa = [f"us-xx/manual/agency/book/doc-one/block-{n}" for n in range(1, 5)]
+    queue = EncodeQueue(LocalFileStore(tmp_path / "store", clock=clock))
+    queue.add_package("income_tax", "us-xx", person="pavel")
+    seeded(queue, "income_tax-us-xx", pa)
+    queue.set_package_policy(
+        "income_tax-us-xx", person="pavel", assigned_to="ziming", one_attempt=True
+    )
+    root = tmp_path / "results" / f"run-{stamp}" / "b001"
+    root.mkdir(parents=True)
+    (root / "fake-scenario.json").write_text(
+        json.dumps(
+            {
+                "default": "clean",
+                "units": {pa[1]: ["refused"], pa[2]: ["rate_limit"]},
+            }
+        )
+    )
+    cfg = make_cfg(
+        tmp_path,
+        workers=1,
+        login_status_check=False,
+        runner_test_args=[
+            "--fake-encoder",
+            str(FIXTURES / "fake_encoder_parallel.py"),
+            "--gap-seconds",
+            "0.1",
+            "--rate-limit-pause-seconds",
+            "0.2",
+        ],
+        runner_test_config="\n".join(
+            [
+                f'check_registry = "{registry}"',
+                "kill_grace_seconds = 1",
+                "rate_limit_pause_max_min = 0.02",
+            ]
+        ),
+    )
+    home = tmp_path / "home"
+    record = kit.Kit(
+        cfg,
+        queue,
+        environ={"HOME": str(home), "USER": "tester", "PATH": "/usr/bin:/bin"},
+        stamp=stamp,
+        out=lambda _: None,
+    ).run(max_batches=1)
+    batch = record["batches"][0]
+    assert batch["runner_exit"] is not None, batch
+    assert state_of(queue, pa[0])["state"] == "candidate", batch
+    assert state_of(queue, pa[1])["state"] == "blocked", batch
+    assert state_of(queue, pa[2])["state"] == "ready", batch
+    assert state_of(queue, pa[3])["state"] == "ready", batch
+    assert batch["stop"], batch
+
+
+def test_a_pending_unit_is_an_attempt_only_when_it_reached_the_model() -> None:
+    limited = [
+        {"attempt": 1, "outcome": "rate_limited"},
+        {"attempt": 2, "outcome": "infra_error"},
+    ]
+    assert kit.final_unit({"result": "pending"}, limited) is None
+    assert kit.final_unit(None, []) is None
+    reached = limited + [{"attempt": 3, "outcome": "timeout"}]
+    assert kit.final_unit({"result": "pending"}, reached)["result"] == "timeout"
+    assert kit.final_unit({"result": "refused"}, [])["result"] == "refused"
+    cited = [{"attempt": 0, "outcome": "already_cited_on_main"}]
+    assert kit.final_unit(None, cited) is None
