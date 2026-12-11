@@ -226,10 +226,16 @@ def test_eval_guard_refuses_an_ancestor_import_even_when_it_compiles(
 ):
     root = _tree(tmp_path)
 
-    def no_probe(_pipeline):
-        raise AssertionError("a compiling candidate is never probed")
+    probed: list[Path] = []
 
-    monkeypatch.setattr(evals, "_pipeline_module_load_probe", no_probe)
+    def recording_probe(_pipeline):
+        def probe(path):
+            probed.append(path)
+            return guard.LoadProbe(False, "would refuse")
+
+        return probe
+
+    monkeypatch.setattr(evals, "_pipeline_module_load_probe", recording_probe)
     issues = evals._eval_import_guard_issues(
         root / "regulations/1-cfr/1/1/a.yaml", _FakePipeline(root), compile_passed=True
     )
@@ -243,6 +249,7 @@ def test_eval_guard_refuses_an_ancestor_import_even_when_it_compiles(
         )
         == []
     )
+    assert probed == []
 
 
 def test_eval_guard_probes_imports_only_after_a_compile_failure(tmp_path, monkeypatch):
@@ -381,6 +388,20 @@ def test_repair_manifest_carries_the_compile_reason(tmp_path):
     assert manifest["compile_issues"] == [issue]
 
 
+def test_guard_issues_fail_the_compile_and_come_first():
+    from axiom_encode.harness.validator_pipeline import ValidationResult
+
+    result = ValidationResult(
+        validator_name="compile", passed=True, issues=["engine says"]
+    )
+    evals._apply_import_guard_issues(result, [])
+    assert result.passed and result.issues == ["engine says"]
+    evals._apply_import_guard_issues(result, ["guard says"])
+    assert not result.passed
+    assert result.issues == ["guard says", "engine says"]
+    assert result.error == "guard says"
+
+
 def _real_pipeline(root: Path, engine) -> ValidatorPipeline:
     return ValidatorPipeline(
         root,
@@ -423,3 +444,33 @@ def test_real_engine_refusals(tmp_path, real_engine):
         )
         == []
     )
+
+
+def test_evaluation_applies_the_guard_between_compile_and_ci():
+    import ast
+    import inspect
+
+    tree = ast.parse(inspect.getsource(evals._evaluate_artifact_in_scope))
+    calls = [
+        node.func.attr if isinstance(node.func, ast.Attribute) else node.func.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, (ast.Attribute, ast.Name))
+    ]
+    order = [
+        name
+        for name in calls
+        if name
+        in {
+            "_run_compile_check",
+            "_eval_import_guard_issues",
+            "_apply_import_guard_issues",
+            "_run_ci",
+        }
+    ]
+    assert order == [
+        "_run_compile_check",
+        "_eval_import_guard_issues",
+        "_apply_import_guard_issues",
+        "_run_ci",
+    ]

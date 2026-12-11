@@ -10728,6 +10728,22 @@ def _pipeline_module_load_probe(
     return probe
 
 
+def _apply_import_guard_issues(
+    compile_result: ValidationResult, issues: Sequence[str]
+) -> None:
+    """Fail the compile with the typed refusals first.
+
+    The typed reason comes first: it is what the retry feedback, the run
+    record and a person read before the engine message.
+    """
+
+    if not issues:
+        return
+    compile_result.passed = False
+    compile_result.issues[:0] = list(issues)
+    compile_result.error = issues[0]
+
+
 def _eval_import_guard_issues(
     validation_file: Path,
     pipeline: ValidatorPipeline,
@@ -10867,12 +10883,7 @@ def _evaluate_artifact_in_scope(
         import_guard_issues = _eval_import_guard_issues(
             validation_file, pipeline, compile_passed=compile_result.passed
         )
-        if import_guard_issues:
-            # The typed reason comes first: it is what the retry feedback,
-            # the run record and a person read before the engine message.
-            compile_result.passed = False
-            compile_result.issues[:0] = import_guard_issues
-            compile_result.error = import_guard_issues[0]
+        _apply_import_guard_issues(compile_result, import_guard_issues)
         timing_issues = amendment_timing_issues(
             validation_file.read_text(), amendment_documents
         )
