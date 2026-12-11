@@ -211,25 +211,21 @@ def contains_unit_module(
     *,
     container_module: str,
     unit_module: str,
-    unit_path_is_target: bool = True,
 ) -> bool:
     """Whether the module citing ``container_path`` contains the unit.
 
-    A strict segment ancestor contains it. An equal citation contains it when
-    ``unit_path`` is the encode target's own source citation: the module then
-    states the same unit, a duplicate. When ``unit_path`` only comes from the
-    candidate's own module citation (a fallback that is often section-level),
-    an equal citation contains it only when the container module is a path
-    parent of the unit module. A dotted section such as 12-15-32-6.5 never
-    has an equal or ancestor citation in 12-15-32-6.
+    Both signals must agree: the imported module's citation is the unit's or
+    a segment ancestor of it, and its module path is a path ancestor of the
+    unit's module (7 CFR 273.7 for 273.7(a)(1); 26 USC 163(h)(4)(C) for
+    (C)(ii)(I), both citing section 163). The citation alone over-refuses:
+    many modules cite only their section, so a path child (a composition
+    reads its children), a sibling or a peer of a policy package would look
+    like a container. The path alone over-refuses too: a dotted section such
+    as 12-15-32-6.5 lives at a child path of 12-15-32-6 but is not contained.
     """
 
     if not corpus_unit_contains(container_path, unit_path):
         return False
-    if container_path.strip().rstrip("/") != unit_path.strip().rstrip("/"):
-        return True
-    if unit_path_is_target:
-        return True
     return unit_module.startswith(container_module.rstrip("/") + "/")
 
 
@@ -371,15 +367,12 @@ def ancestor_import_issues(
     source_citation_path: str | None,
     module: str,
     imported: Callable[[str], Any],
-    source_is_target: bool = True,
 ) -> list[str]:
     """Typed issues for each import of a module that contains this unit.
 
     ``imported`` maps an import base to the parsed imported module, or
-    ``None``. See `contains_unit_module`: with ``source_is_target`` (the
-    encode target's own citation) an equal citation is refused; with the
-    candidate's own module citation as a fallback, only from a path parent.
-    Without a source citation path nothing is refused.
+    ``None``. See `contains_unit_module`. Without a source citation path
+    nothing is refused.
     """
 
     if not source_citation_path:
@@ -398,7 +391,6 @@ def ancestor_import_issues(
                     source_citation_path,
                     container_module=base,
                     unit_module=module,
-                    unit_path_is_target=source_is_target,
                 )
             ),
             None,

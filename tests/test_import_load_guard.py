@@ -134,7 +134,6 @@ def _ancestor(candidate_imports, source, modules, module="m", source_is_target=T
         source_citation_path=source,
         module=module,
         imported=modules.get,
-        source_is_target=source_is_target,
     )
 
 
@@ -206,42 +205,43 @@ def test_arizona_dotted_section_is_not_a_parent():
     )
 
 
-def test_equal_citation_from_the_target_is_always_refused():
-    # 26 USC 68 encoded as a unit: 68(b) citing section 68 states the same unit.
-    modules = {"us:statutes/26/68/b": _module("us/statute/26/68", "y")}
-    refused = _ancestor(
-        ["us:statutes/26/68/b#y"],
-        "us/statute/26/68",
-        modules,
-        module="us:statutes/26/68",
-    )
-    assert [issue.found for issue in refused] == ["us:statutes/26/68/b"]
-
-
-def test_equal_own_module_citation_refuses_only_a_path_parent():
-    # Fallback: the candidate's own (section-level) citation, no target citation.
+def test_equal_citation_refuses_only_a_path_parent():
     modules = {
+        # 26 USC 163(h)(4)(C)(ii)(I) and its parent (h)(4)(C) both cite 163.
         "us:statutes/26/163/h/4/C": _module("us/statute/26/163", "x"),
-        "us:statutes/26/3132/c": _module("us/statute/26/3132", "y"),
+        # Section 68 composes its child 68(b), which cites the section.
+        "us:statutes/26/68/b": _module("us/statute/26/68", "y"),
+        # Siblings citing their section.
+        "us:statutes/26/3132/c": _module("us/statute/26/3132", "z"),
+        # A policy package split into modules that cite one document.
+        "us:policies/usda/snap/fy-2026-cola/maximum-allotments": _module(
+            "us/guidance/usda/fns/snap-fy2026-cola/page-1", "w"
+        ),
     }
     refused = _ancestor(
         ["us:statutes/26/163/h/4/C#x"],
         "us/statute/26/163",
         modules,
         module="us:statutes/26/163/h/4/C/ii/I",
-        source_is_target=False,
     )
     assert [issue.found for issue in refused] == ["us:statutes/26/163/h/4/C"]
-    assert (
-        _ancestor(
-            ["us:statutes/26/3132/c#y"],
-            "us/statute/26/3132",
-            modules,
-            module="us:statutes/26/3132/f",
-            source_is_target=False,
-        )
-        == []
-    )
+    for imports, source, module in (
+        (["us:statutes/26/68/b#y"], "us/statute/26/68", "us:statutes/26/68"),
+        # A child citing only the section, read by a finer unit: not a container.
+        (["us:statutes/26/68/b#y"], "us/statute/26/68/a", "us:statutes/26/68/a"),
+        (
+            ["us:statutes/26/163/h/4/C#x"],
+            "us/statute/26/163/h/4/B",
+            "us:statutes/26/163/h/4/B",
+        ),
+        (["us:statutes/26/3132/c#z"], "us/statute/26/3132", "us:statutes/26/3132/f"),
+        (
+            ["us:policies/usda/snap/fy-2026-cola/maximum-allotments#w"],
+            "us/guidance/usda/fns/snap-fy2026-cola/page-1",
+            "us:policies/usda/snap/state-plan-composition",
+        ),
+    ):
+        assert _ancestor(imports, source, modules, module=module) == []
 
 
 def test_each_refused_name_is_one_issue_with_all_its_shapes():
@@ -256,7 +256,10 @@ def test_each_refused_name_is_one_issue_with_all_its_shapes():
         ],
     }
     issues = _ancestor(
-        ["us:p#limit", "us:p#other"], "us/regulation/1/1/a", {"us:p": target}
+        ["us:p#limit", "us:p#other"],
+        "us/regulation/1/1/a",
+        {"us:p": target},
+        module="us:p/a",
     )
     specs = [json.loads(issue.expected) for issue in issues]
     assert [spec["fill"] for spec in specs] == ["limit", "other"]
@@ -748,6 +751,7 @@ def test_a_requirement_without_a_shape_is_not_a_requirement():
         ["us:p#missing"],
         "us/regulation/1/1/a",
         {"us:p": _module("us/regulation/1/1", "other")},
+        module="us:p/a",
     )
     assert issues and issues[0].expected is None
     assert guard.required_name_fills(issues) == {}
@@ -905,7 +909,7 @@ def test_composition_without_composer_has_no_verdict(tmp_path):
     assert guard._PROBE_CACHE == {}
 
 
-def test_eval_guard_uses_the_fallback_rule_only_without_a_target_citation(tmp_path):
+def test_eval_guard_keeps_equal_citation_siblings_with_or_without_a_target(tmp_path):
     root = tmp_path / "rulespec-us" / "us"
     section = root / "statutes" / "26" / "68"
     section.mkdir(parents=True)
@@ -917,13 +921,26 @@ def test_eval_guard_uses_the_fallback_rule_only_without_a_target_citation(tmp_pa
         _child("us:statutes/26/68/b#base_amount", "base_amount", "us/statute/26/68")
     )
     pipeline = _FakePipeline(root)
-    # Own section-level citation: a sibling citing the same section is kept.
     assert evals._eval_import_guard_issues(sibling, pipeline, compile_passed=True) == []
-    # The encode target's own citation: an equal citation is refused.
-    refused = evals._eval_import_guard_issues(
-        sibling, pipeline, compile_passed=True, source_citation_path="us/statute/26/68"
+    assert (
+        evals._eval_import_guard_issues(
+            sibling,
+            pipeline,
+            compile_passed=True,
+            source_citation_path="us/statute/26/68",
+        )
+        == []
     )
-    assert [issue.found for issue in refused] == ["us:statutes/26/68/b"]
+    # A sibling that cites only the section is not a container either.
+    assert (
+        evals._eval_import_guard_issues(
+            sibling,
+            pipeline,
+            compile_passed=True,
+            source_citation_path="us/statute/26/68/c",
+        )
+        == []
+    )
 
 
 def test_requirements_of_every_prior_attempt_reach_a_third_attempt():

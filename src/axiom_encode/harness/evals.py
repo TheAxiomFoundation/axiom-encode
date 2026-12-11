@@ -10835,9 +10835,6 @@ def _eval_import_guard_issues(
         return []
     prefix = jurisdiction_prefix(root)
     module = f"{prefix}:{target_rel.with_suffix('').as_posix()}"
-    # The encode target's own citation decides an equal citation; the
-    # candidate's own module citation is only a fallback (often section-level).
-    source_is_target = bool(source_citation_path)
     if not source_citation_path:
         own = _import_load_guard.module_corpus_citation_paths(payload)
         source_citation_path = own[0] if len(own) == 1 else None
@@ -10867,7 +10864,6 @@ def _eval_import_guard_issues(
         source_citation_path=source_citation_path,
         module=module,
         imported=imported,
-        source_is_target=source_is_target,
     )
     fill_issues, fill_records = _import_load_guard.name_fill_issues(
         payload, _REQUIRED_NAME_FILLS.get(), module=module
