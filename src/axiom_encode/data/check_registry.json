@@ -13,6 +13,18 @@
       "why": "A non-computational unit is its own outcome, never a pass: a landed empty module would count as encoded law and hide the unit from the coverage that it does not have."
     },
     {
+      "category": "admission:zero-rule-module",
+      "cause": "encoder_output",
+      "fix": "Do not apply or promote the module. Keep the unit in the queue as `deferred_only` and encode it when the deferred dependency exists, or encode the rules the unit states with the dependency as an input.",
+      "gate": "workflow",
+      "id": "admission:zero-rule-module/deferred-only",
+      "requires": "A module offered for apply, reviewed-candidate promotion (new or replacement) or a review record has at least one rule.",
+      "severity": "important",
+      "site": "axiom_encode/harness/non_computational.py:zero_rule_admission_refusal",
+      "title": "A module that only defers outputs cannot land",
+      "why": "A deferral-only module encodes no rule: a new signing of it would count as encoded law. Deferral-only modules already on the base branch stay until they are re-encoded; no new one lands, and none replaces another module."
+    },
+    {
       "category": "apply-plan:validation-binding",
       "cause": "validator",
       "fix": "Rerun overlay validation and apply with candidate files that remain readable and unchanged.",
