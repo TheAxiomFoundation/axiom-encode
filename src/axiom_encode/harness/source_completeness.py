@@ -90,7 +90,6 @@ from axiom_encode.harness.non_computational import (
 )
 from axiom_encode.harness.numeric_recall_structural_labels import (
     StructuralLabelDischarge,
-    ceiling_citations,
     digit_joiner_records,
     discharge_covering,
     structural_label_discharges,
@@ -9638,7 +9637,6 @@ def _analyze_rulespec_payload(
     label_discharges = structural_label_discharges(
         source_text,
         corpus_citation_path=corpus_citation_path,
-        ceiling_citations=ceiling_citations(payload),
     )
     applied_discharges: list[StructuralLabelDischarge] = []
     if label_discharges:

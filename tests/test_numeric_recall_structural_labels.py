@@ -171,7 +171,6 @@ def test_every_rule_is_registered():
         labels.RULE_LIST_ORDINAL,
         labels.RULE_REGISTER_HISTORY,
         labels.RULE_SECTION_LABEL,
-        labels.RULE_CEILING_BAND,
         labels.RULE_DIGIT_JOINER,
     }
 
@@ -537,32 +536,6 @@ BAND = (
 )
 
 
-def test_ceiling_band_released_when_the_module_rounds_up():
-    # Class B: the module encodes the band as `ceil()`, not as two scalars.
-    typed = _typed(BAND, REG, scalars=(0.3,), extra_rules=(CEIL_RULE,))
-    assert not typed & {1.0, 99.0, 2.0}
-    analysis = _analysis(BAND, REG, scalars=(0.3,), extra_rules=(CEIL_RULE,))
-    assert labels.RULE_CEILING_BAND in {
-        record["rule"] for record in analysis.numeric_recall_discharges
-    }
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        BAND,
-        BAND.replace("1-99¢", "1-50¢"),
-        BAND.replace("up to the next whole dollar", "to the nearest dollar"),
-    ],
-)
-def test_ceiling_band_kept_without_the_ceiling(source):
-    without_ceil = _typed(source, REG, scalars=(0.3,))
-    assert 99.0 in without_ceil or 50.0 in without_ceil
-    if source != BAND:
-        with_ceil = _typed(source, REG, scalars=(0.3,), extra_rules=(CEIL_RULE,))
-        assert with_ceil & {50.0, 99.0}
-
-
 @pytest.mark.parametrize(
     ("source", "value", "module"),
     [
@@ -598,28 +571,6 @@ def test_class_a_dropped_numbers_stay_refused(source, value, module):
     for text in (source, listed):
         assert value in _typed(text, REG, module=module)
         assert value in set(_view(text, REG))
-
-
-def test_eval_exempts_the_band_only_for_a_ceiling_module():
-    from axiom_encode.harness.evals import _ceiling_band_exempt_spans
-
-    def module(*rules):
-        return yaml.safe_dump(
-            {"format": "rulespec/v1", "module": {}, "rules": list(rules)}
-        )
-
-    spans = _ceiling_band_exempt_spans(
-        module(CEIL_RULE), BAND, corpus_citation_path=REG
-    )
-    assert [BAND[start:end] for start, end in spans] == ["1-99"]
-    plain = {"name": "share", "versions": [{"formula": 0.3}]}
-    assert (
-        _ceiling_band_exempt_spans(module(plain), BAND, corpus_citation_path=REG) == ()
-    )
-    assert (
-        _ceiling_band_exempt_spans(module(CEIL_RULE), BAND, corpus_citation_path=NON_US)
-        == ()
-    )
 
 
 # -- review of the first version: attacks and fixes ------------------------------
@@ -913,131 +864,53 @@ def test_a_span_that_overlaps_a_discharge_is_not_covered():
     assert not discharge.covers(None)
 
 
-# -- the ceiling must round money -------------------------------------------------
+# -- the cent band is not released (follow-up) -------------------------------------
 
 
 @pytest.mark.parametrize(
     "rule",
     [
-        pytest.param(
-            {"name": "years", "versions": [{"formula": "ceil(months / 12)"}]},
-            id="ceil-of-a-count",
-        ),
-        pytest.param(
-            {
-                "name": "amount",
-                "dtype": "Money",
-                "rounding": "half_up",
-                "versions": [{"formula": "income * 0.3"}],
-            },
-            id="money-rounded-half-up",
-        ),
-        pytest.param(
-            {
-                "name": "amount",
-                "dtype": "Money",
-                "rounding": "floor",
-                "metadata": _cites(ROUND_UP),
-                "versions": [{"formula": "income * 0.3"}],
-            },
-            id="money-rounded-down",
-        ),
+        pytest.param(CEIL_RULE, id="money-ceil-citing-the-instruction"),
         pytest.param(
             {
                 "name": "fee",
                 "dtype": "Money",
+                "metadata": _cites(ROUND_UP),
                 "versions": [{"formula": "ceil(months / 12) * 100"}],
             },
-            id="money-ceil-of-a-count-without-citation",
+            id="money-ceil-of-a-count-citing-the-instruction",
         ),
-        pytest.param(
-            {
-                "name": "fee",
-                "dtype": "Money",
-                "metadata": _cites("Pay $40."),
-                "versions": [{"formula": "ceil(months / 12) * 100"}],
-            },
-            id="money-ceil-citing-another-sentence",
-        ),
-        pytest.param(
-            {
-                "name": "years",
-                "metadata": _cites(ROUND_UP),
-                "versions": [{"formula": "ceil(months / 12)"}],
-            },
-            id="cited-ceil-of-a-count",
-        ),
-        pytest.param(
-            {
-                "name": "amount",
-                "unit": "points",
-                "rounding": "ceil",
-                "metadata": _cites(ROUND_UP),
-                "versions": [{"formula": "income * 0.3"}],
-            },
-            id="cited-ceil-in-a-non-currency-unit",
-        ),
+        pytest.param(None, id="no-ceiling"),
     ],
 )
-def test_ceiling_band_kept_without_a_money_ceiling(rule):
-    source = BAND + "Pay $40.\n"
-    assert {1.0, 99.0} <= _typed(source, REG, scalars=(0.3,), extra_rules=(rule,))
+def test_class_b_cent_band_stays_demanded(rule):
+    # Class B of the measured units: the module encodes the band as `ceil()`.
+    # No structural proof ties a `ceil` to the band (a cited `ceil` of a count
+    # looks the same), so this PR leaves both numbers demanded.
+    extra = (rule,) if rule else ()
+    typed = _typed(BAND, REG, scalars=(0.3,), extra_rules=extra)
+    assert {1.0, 99.0} <= typed
+    assert {1.0, 99.0} <= set(_view(BAND, REG))
+    assert not [
+        record
+        for record in _analysis(
+            BAND, REG, scalars=(0.3,), extra_rules=extra
+        ).numeric_recall_discharges
+        if record["rule"] != labels.RULE_DIGIT_JOINER and "99" in record["text"]
+    ]
 
 
-@pytest.mark.parametrize(
-    "rule",
-    [
-        pytest.param(CEIL_RULE, id="ceil-of-money"),
-        pytest.param(
-            {
-                "name": "amount",
-                "unit": "USD",
-                "rounding": "ceil",
-                "metadata": _cites(ROUND_UP),
-                "versions": [{"formula": "income * 0.3"}],
-            },
-            id="usd-rounded-up",
-        ),
-    ],
-)
-def test_ceiling_band_released_with_a_money_ceiling(rule):
-    source = BAND + "Pay $40.\n"
-    assert not {99.0} & _typed(source, REG, scalars=(0.3,), extra_rules=(rule,))
-
-
-@pytest.mark.parametrize(("kind", "released"), [("currency", True), ("count", False)])
-def test_declared_unit_must_be_a_currency(kind, released):
-    rule = {
-        "name": "amount",
-        "unit": "dollars",
-        "rounding": "ceil",
-        "metadata": _cites(ROUND_UP),
-        "versions": [{"formula": "income * 0.3"}],
-    }
-    module = {"units": [{"name": "dollars", "kind": kind, "minor_units": 2}]}
-    payload = {"format": "rulespec/v1", "module": {}, "rules": [rule], **module}
-    assert bool(labels.ceiling_citations(payload)) is released
+def test_sentence_list_position_is_a_full_stop_after_a_word():
+    # Accepted: a full stop after a word or after a closing bracket.
+    assert labels._label_position("1. Ask it. 2. Go", 11) == "sentence"
+    assert labels._label_position("1. Ask (it). 2. Go", 13) == "sentence"
+    # Not accepted: after digits, after a word without a stop, after `?`.
+    assert labels._label_position("1. Pay 9049. 2. Go", 13) == "other"
+    assert labels._label_position("1. Ann is 2. Go", 10) == "other"
+    assert labels._label_position("1. How many? 2. Go", 13) == "other"
 
 
 def test_joiner_record_needs_a_digit_before_the_dash():
     assert labels.digit_joiner_records("Form W-2 copies", [(7, 8)]) == ()
     (record,) = labels.digit_joiner_records("FS 888-1 copies", [(7, 8)])
     assert record["text"] == "888-1"
-
-
-def test_eval_records_the_ceiling_band():
-    from axiom_encode.harness.evals import _ceiling_band_exemptions
-
-    content = yaml.safe_dump(
-        {"format": "rulespec/v1", "module": {}, "rules": [CEIL_RULE]}
-    )
-    (item,) = _ceiling_band_exemptions(content, BAND, corpus_citation_path=REG)
-    assert item.rule == labels.RULE_CEILING_BAND
-    assert item.record(BAND)["text"].endswith("1-99¢")
-
-
-def test_a_cited_band_other_than_one_to_ninety_nine_is_kept():
-    other = "Round the product up to the next whole dollar if it ends in 1-50¢."
-    rule = {**CEIL_RULE, "metadata": _cites(other)}
-    source = BAND.replace(ROUND_UP, other)
-    assert 50.0 in _typed(source, REG, scalars=(0.3,), extra_rules=(rule,))

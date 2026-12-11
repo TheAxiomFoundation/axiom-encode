@@ -32,11 +32,6 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     grammar is derived from the citation path (``.../9000-food-stamp-program/
     9046``: four digits that start with ``9``) or recorded for the document
     (``SECTION_LABEL_DOCUMENTS``).
-``rounding-band/whole-dollar-ceiling``
-    The band ``1-99¢`` (or ``1 through 99 cents``) of an instruction to round up
-    to the next whole dollar. Discharged only when a money rule of the module
-    rounds up (``ceil(`` in its formula or ``rounding: ceil``) and its proof
-    cites that whole instruction (``ceiling_citations``).
 
 No rule is a list of words near which numbers are ignored: each matches the
 whole label, and a number that the grammar does not cover keeps its demand.
@@ -52,7 +47,6 @@ from typing import Any
 RULE_LIST_ORDINAL = "list-ordinal/consecutive-run"
 RULE_REGISTER_HISTORY = "register-history/state-register-note"
 RULE_SECTION_LABEL = "section-label/own-document"
-RULE_CEILING_BAND = "rounding-band/whole-dollar-ceiling"
 #: Not a discharge: the record of a number read after a digit joiner
 #: (`888-1`), which the tokenizer reads as `1`, never `-1`.
 RULE_DIGIT_JOINER = "digit-joiner/not-a-sign"
@@ -62,7 +56,6 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
     RULE_LIST_ORDINAL: "a label of a proven consecutive list run 1..k",
     RULE_REGISTER_HISTORY: "a whole state register history note citation",
     RULE_SECTION_LABEL: "a cued label of the unit's own document's sections",
-    RULE_CEILING_BAND: "the 1-99 cent band of a whole-dollar ceiling instruction",
     RULE_DIGIT_JOINER: "a number after a dash between digit groups, read unsigned",
 }
 
@@ -441,92 +434,6 @@ def section_label_discharges(
     )
 
 
-# -- whole-dollar ceiling band -------------------------------------------------
-
-_CEILING_BAND = re.compile(
-    r"\bround(?:ed|ing|s)?\b[^.;\n]{0,60}?\bup[ \t]+to[ \t]+the[ \t]+next[ \t]+"
-    r"(?:higher[ \t]+)?whole[ \t]+dollar\b[^.;\n]{0,40}?\bends?[ \t]+in[ \t]+"
-    r"(?P<band>1[ \t]*(?:[-–][ \t]*|through[ \t]+|to[ \t]+)99)[ \t]*(?:¢|cents?\b)",
-    re.IGNORECASE,
-)
-
-
-def ceiling_band_discharges(text: str) -> tuple[StructuralLabelDischarge, ...]:
-    """The 1-99 cent band of each whole-dollar round-up instruction."""
-
-    return tuple(
-        StructuralLabelDischarge(RULE_CEILING_BAND, match.span("band"), match.span())
-        for match in _CEILING_BAND.finditer(text)
-    )
-
-
-_CEIL_CALL = re.compile(r"(?<![\w.])ceil\s*\(")
-
-
-def _currency_units(payload: Mapping[str, Any]) -> set[str]:
-    units = payload.get("units")
-    return {
-        unit["name"]
-        for unit in (units if isinstance(units, list) else ())
-        if isinstance(unit, Mapping)
-        and isinstance(unit.get("name"), str)
-        and unit.get("kind") == "currency"
-    }
-
-
-def _normalized(text: str) -> str:
-    return " ".join(text.split())
-
-
-def _proof_excerpts(rule: Mapping[str, Any]) -> list[str]:
-    metadata = rule.get("metadata")
-    proof = metadata.get("proof") if isinstance(metadata, Mapping) else None
-    atoms = proof.get("atoms") if isinstance(proof, Mapping) else None
-    excerpts = []
-    for atom in atoms if isinstance(atoms, list) else ():
-        source = atom.get("source") if isinstance(atom, Mapping) else None
-        excerpt = source.get("excerpt") if isinstance(source, Mapping) else None
-        if isinstance(excerpt, str) and excerpt.strip():
-            excerpts.append(_normalized(excerpt))
-    return excerpts
-
-
-def ceiling_citations(payload: object) -> tuple[str, ...]:
-    """The proof excerpts of the module's money rules that round up.
-
-    A rule counts when it is a currency rule (`dtype: Money`, `unit: USD`, or
-    a unit the module declares with `kind: currency`) and rounds up
-    (`rounding: ceil`, or a `ceil(` call in its formula). Its proof excerpts
-    (`metadata.proof.atoms[].source.excerpt`, whitespace-normalized) are what
-    it cites; a cent band is released only when one of them holds the whole
-    round-up instruction. A `ceil` that cites no such instruction (`ceil(months
-    / 12) * 100`) releases nothing.
-    """
-
-    if not isinstance(payload, Mapping):
-        return ()
-    rules = payload.get("rules")
-    if not isinstance(rules, list):
-        return ()
-    currency_units = {"USD"} | _currency_units(payload)
-    citations: list[str] = []
-    for rule in rules:
-        if not isinstance(rule, Mapping):
-            continue
-        if not (rule.get("dtype") == "Money" or rule.get("unit") in currency_units):
-            continue
-        versions = rule.get("versions")
-        rounds_up = rule.get("rounding") == "ceil" or any(
-            isinstance(version, Mapping)
-            and isinstance(version.get("formula"), str)
-            and _CEIL_CALL.search(version["formula"])
-            for version in (versions if isinstance(versions, list) else ())
-        )
-        if rounds_up:
-            citations.extend(_proof_excerpts(rule))
-    return tuple(citations)
-
-
 # -- digit joiner records --------------------------------------------------------
 
 _DIGIT_JOINER_DASHES = "-\u2010\u2011\u2012\u2013\u2212"
@@ -575,13 +482,11 @@ def structural_label_discharges(
     source_text: str,
     *,
     corpus_citation_path: str,
-    ceiling_citations: Sequence[str] = (),
 ) -> tuple[StructuralLabelDischarge, ...]:
     """Every proven structural label of a US unit, in source order.
 
     ``source_text`` is the stripped authoritative text; spans are positions in
-    it. Units outside the US have none. ``ceiling_citations`` are the excerpts
-    that the module's money round-up rules cite (``ceiling_citations()``).
+    it. Units outside the US have none.
     """
 
     if not _is_us(corpus_citation_path):
@@ -595,12 +500,4 @@ def structural_label_discharges(
             source_text, corpus_citation_path=corpus_citation_path
         ),
     ]
-    found.extend(
-        band
-        for band in ceiling_band_discharges(source_text)
-        if any(
-            _normalized(source_text[band.matched[0] : band.matched[1]]) in citation
-            for citation in ceiling_citations
-        )
-    )
     return tuple(sorted(found, key=lambda item: (item.span, item.rule)))
