@@ -1,3 +1,7 @@
+## 0.2.2437
+
+- Record every pipeline repair in the run result (#2509)
+
 ## 0.2.2436
 
 - Keep only typographic alignment of proof excerpts; refuse a re-anchored quote with a hint (#2510)
