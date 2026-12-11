@@ -18,14 +18,12 @@ merge trains stay with the queue owner.
 ## Install (once)
 
 1. Clone `axiom-encode` (main) and run `uv sync --python 3.13 --extra dev`.
-2. Check out `rulespec-us` (main, clean), and `axiom-corpus` and
-   `axiom-rules-engine` at the commits the queue owner gives you; run
-   `cargo build --release --locked` in the engine.
+2. Check out `rulespec-us` (main), and `axiom-corpus` and `axiom-rules-engine`
+   at the owner's commits; `cargo build --release --locked` the engine.
 3. Log in with subscriptions only: `codex login` (ChatGPT) and `claude`.
-4. Install the runtime of the current main version. Prepare the folder as
-   `docs/trusted-signing-supervisor.md` ("ChatGPT subscription generation")
-   says. The one step that needs your password is this command. Run it
-   yourself, in your own terminal; no tool runs it for you:
+4. Install the runtime of main (prepare as `docs/trusted-signing-supervisor.md`,
+   "ChatGPT subscription generation", says). The one step that needs your
+   password is this command; run it yourself, in your own terminal:
 
    ```text
    sudo .venv/bin/python scripts/provision_verification_supervisor.py \
@@ -53,41 +51,45 @@ merge trains stay with the queue owner.
    results_root = "~/axiom-encode-contributor/results"
    [queue]
    repo = "TheAxiomFoundation/axiom-encode"
-   branch = "<queue branch>"
 
    [trust]  # public keys
    corpus_release_public_key = "<key>"
    apply_public_key = "<key>"
    eval_public_key = "<key>"
    ```
-   You need write access to `axiom-encode` (the queue branch) and `rulespec-us`.
+   You need write access to `axiom-encode` (queue branch `central-queue-state`)
+   and `rulespec-us`.
 
 ## Run
 
 ```text
 export AXIOM_ENCODE_CONTRIBUTOR_CONFIG=~/.config/axiom-encode/contributor.toml
-git -C <axiom-encode> pull && git -C ~/axiom-kit/rulespec-us pull
+git -C <axiom-encode> pull
+git -C ~/axiom-kit/rulespec-us fetch origin main && git -C ~/axiom-kit/rulespec-us checkout --detach origin/main
 uv run axiom-encode contributor preflight     # checks only
 uv run axiom-encode contributor run --dry-run # one batch, no model call
 uv run axiom-encode contributor run           # the one command
 ```
 
-`run` refuses to start when the runtime is not the version of your checkout,
-an API key variable is set, the Codex login file is missing, another encode or
-signing supervisor runs, the disk is nearly full, the lid is closed or the
-battery is low. Then it claims a batch, runs it with the local runner
-(`scripts/local_encode_runner/`), reports each unit and claims the next batch.
-Results go to `results_root`; a summary prints at the end.
+`run` refuses to start when: the runtime or your checkout is not the signing
+version (the version on `origin/main`); `rulespec-us` is not clean at
+`origin/main`; an API key or provider variable is set (names are listed;
+`--allow-env-names` starts anyway and still removes them for the runner); the
+`gh` login is not `person`; the Codex login file is missing; another encode or
+signing supervisor runs; the disk is nearly full; the lid is closed or the
+battery is low. Then each batch (one unit per worker) is claimed, screened
+(open PR or module on main: not encoded), run with `scripts/local_encode_runner/`
+and reported. Results go to `results_root`; a summary prints at the end.
 
 ## When a batch stops
 
-- **Usage, rate or auth limit.** The unit was not attempted and is back in the
-  queue. Wait for the limit to reset, then start `run` again.
+- **Usage, rate or auth limit.** A unit refused before the encoder started a
+  run goes back. A limit that came after the start blocks the unit ("limit
+  mid-attempt"); the owner decides. Wait for the reset, then `run` again.
 - **Many timeouts.** Lower `workers`, close heavy programs, start again.
-- **One check refused most of a batch.** Stop. Report it (see below). More
-  runs do not help until the encoder changes.
-- **Ctrl-C:** started units are blocked, the others go back. **The kit died
-  or slept past the lease:** the whole batch is blocked; the owner decides.
+- **One check refused most of a batch.** Stop and report it (see below).
+- **Ctrl-C:** started units are blocked, others go back. **The kit died:** run
+  `contributor recover --run <run folder>` (the same rule).
 
 ## Publish candidates
 
@@ -95,25 +97,23 @@ Results go to `results_root`; a summary prints at the end.
 uv run axiom-encode contributor publish --run <results>/run-<stamp>
 ```
 
-For each clean candidate with a passed review it makes a branch
-`contrib/<login>/<unit>` from the newest RuleSpec main with only the module
-and its test, makes the review record (one reviewer call) for the pull request
-body, and prints the push and `gh pr create --draft` commands (`--push` runs
-them).
+Per clean candidate with a passed review: a branch `contrib/<login>/<unit>`
+on the newest main with only the module and test (origin must be
+`TheAxiomFoundation/rulespec-us`), the review record for the PR body (one
+reviewer call), and the push and draft-PR commands (`--push` runs them). For
+an existing candidate branch: `contributor record --branch B --citation C --out F`.
 
 ## Report a refusal that looks wrong
 
 1. `uv run axiom-encode contributor bundle --run <run folder> --out bundle.json`
    (outcomes and finding ids only; no source or module text).
 2. Open an `axiom-encode` issue `Refusal looks wrong: <citation> <finding id>`
-   with the unit, the finding id, why the source supports the encoding, and
-   `bundle.json`.
+   with why the source supports the encoding, and `bundle.json`.
 
 ## Do not
 
 - Edit generated bytes by hand (modules, tests, records).
 - Change validators, prompts or the runner for now.
 - Merge to main, dispatch a signing run, or approve your own candidate.
-- Push to a candidate branch after its review record: the record binds the
-  exact bytes; a push makes it invalid.
+- Push to a candidate branch after its review record (it binds the bytes).
 - Run a second encode, A/B or Codex session on the same login during a run.

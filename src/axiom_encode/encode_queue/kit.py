@@ -73,6 +73,7 @@ from axiom_encode.encode_queue.store import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+RULESPEC_REPO = "TheAxiomFoundation/rulespec-us"
 RUNNER_DIR = REPO_ROOT / "scripts" / "local_encode_runner"
 ENV_CONFIG = "AXIOM_ENCODE_CONTRIBUTOR_CONFIG"
 RUN_SCHEMA = "axiom-encode/contributor-run/v1"
@@ -93,6 +94,7 @@ _BUSY_PATTERNS = (
     "fallback_chain",
     " axiom-encode encode ",
     "axiom_encode.cli encode ",
+    "/axiom-encode encode ",
 )
 CHILD_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 
@@ -101,10 +103,26 @@ CLEAN = "clean_candidate"
 REFUSED = "refused"
 DEFERRED = "deferred_module"
 CITED = "already_cited_on_main"
-# The only outcome that cannot have reached the model: the provider refused
-# the call (rate, usage or auth limit, "at capacity"). An interrupt or an
-# infrastructure error can come after model calls, so it counts as an attempt.
+# A limit is "rate_limited" in the runner also when it came after model turns
+# (its regex reads the errors of the last iteration). So a limit is not an
+# attempt only when the encoder never started a run: no run id and no tokens
+# (:func:`true_non_start`). Every other limit is "limit mid-attempt".
 NOT_AN_ATTEMPT = ("rate_limited",)
+LIMIT_MID_ATTEMPT = "limit_mid_attempt"
+
+
+def true_non_start(row: dict[str, Any]) -> bool:
+    """An attempt record that cannot have reached the model."""
+
+    return (
+        row.get("outcome") == "rate_limited"
+        and not row.get("run_id")
+        and not row.get("iterations")
+        and not row.get("input_tokens")
+        and not row.get("output_tokens")
+    )
+
+
 SLOW = ("timeout", "unknown", "infra_gave_up", "incomplete_output")
 _CATEGORY_CLEAN = re.compile(r"[^a-z0-9_.:/-]+")
 # The local runner refuses a whole worklist when one citation is not a plain
@@ -132,11 +150,12 @@ class KitConfig:
     results_root: Path
     store_dir: Path | None = None
     repo: str | None = None
-    branch: str = "encoding-queue-state"
+    # Its own state branch: encoding-queue-state has another (disabled) writer.
+    branch: str = "central-queue-state"
     prefix: str = "central-queue"
     packages: list[str] = field(default_factory=list)
     workers: int = 2
-    batch_size: int = 8
+    batch_size: int = 0  # 0: one unit per worker, so a crash burns little
     max_batches: int = 0
     lease_seconds: int = 30 * 60
     heartbeat_seconds: int = 240
@@ -147,6 +166,7 @@ class KitConfig:
     codex_auth_file: Path = Path("~/.codex/auth.json")
     codex_bin: str = ""
     login_status_check: bool = True
+    allow_env_names: bool = False
     lock_file: Path | None = None
     trust_keys: dict[str, str] = field(default_factory=dict)
     # Tests only (never read from the TOML file): extra runner arguments, such
@@ -188,6 +208,7 @@ def load_config(path: Path) -> KitConfig:
     if "model" in raw:
         raw["model_name"] = raw.pop("model")
     known = set(KitConfig.__dataclass_fields__) - {
+        "allow_env_names",
         "runner_test_args",
         "runner_test_config",
         "trust_keys",
@@ -207,6 +228,8 @@ def load_config(path: Path) -> KitConfig:
         raise KitError("config: set exactly one of queue.repo or queue.store_dir")
     if not 1 <= cfg.workers <= 8:
         raise KitError("config: workers must be 1 to 8")
+    if cfg.batch_size == 0:
+        cfg.batch_size = cfg.workers
     if not 1 <= cfg.batch_size <= model.MAX_CLAIM_COUNT:
         raise KitError(f"config: batch_size must be 1 to {model.MAX_CLAIM_COUNT}")
     for package in cfg.packages:
@@ -283,6 +306,14 @@ class Probe:
     power: dict[str, Any] | None
     own_pid: int
     which: Callable[[str], str | None] = shutil.which
+    # The current signing version: src/axiom_encode/__init__.py of the
+    # fetched origin/main of this checkout. Version bumps are the only
+    # commits that change it, so it is the version of main's latest bump.
+    signing_version: str | None = None
+    # The RuleSpec checkout after a fetch: head, origin/main, changed files.
+    rulespec: dict[str, Any] | None = None
+    # The GitHub login of the local `gh` session (GitHub store only).
+    gh_login: str | None = None
 
     @classmethod
     def live(cls, cfg: KitConfig) -> Probe:
@@ -304,7 +335,50 @@ class Probe:
                 text=True,
             ).stdout
             power = parse_power(pmset, ioreg)
-        return cls(dict(os.environ), __version__, ps, free, power, os.getpid())
+        return cls(
+            dict(os.environ),
+            __version__,
+            ps,
+            free,
+            power,
+            os.getpid(),
+            signing_version=_signing_version(REPO_ROOT),
+            rulespec=_rulespec_state(cfg.rulespec_path),
+            gh_login=_gh_login() if cfg.repo else None,
+        )
+
+
+def _git_out(repo: Path, *argv: str) -> str | None:
+    result = subprocess.run(
+        ["git", "-C", str(repo), *argv], capture_output=True, text=True
+    )
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def _signing_version(repo: Path) -> str | None:
+    _git_out(repo, "fetch", "--quiet", "origin", "main")
+    text = _git_out(repo, "show", "origin/main:src/axiom_encode/__init__.py") or ""
+    match = re.search(r'__version__\s*=\s*"([0-9.]+)"', text)
+    return match.group(1) if match else None
+
+
+def _rulespec_state(repo: Path) -> dict[str, Any]:
+    fetched = _git_out(repo, "fetch", "--quiet", "origin", "main") is not None
+    status = _git_out(repo, "status", "--porcelain")
+    return {
+        "fetched": fetched,
+        "head": _git_out(repo, "rev-parse", "HEAD"),
+        "origin_main": _git_out(repo, "rev-parse", "origin/main"),
+        "dirty": status is None or bool(status),
+        "origin_url": _git_out(repo, "remote", "get-url", "origin") or "",
+    }
+
+
+def _gh_login() -> str | None:
+    result = subprocess.run(
+        ["gh", "api", "user", "--jq", ".login"], capture_output=True, text=True
+    )
+    return result.stdout.strip() or None if result.returncode == 0 else None
 
 
 def preflight(cfg: KitConfig, probe: Probe) -> tuple[list[str], dict[str, Any]]:
@@ -322,11 +396,24 @@ def preflight(cfg: KitConfig, probe: Probe) -> tuple[list[str], dict[str, Any]]:
         )
     elif not cfg.runtime_prefix.is_dir():
         problems.append(f"runtime {cfg.runtime_prefix} is not installed")
-    elif runtime != probe.checkout_version:
+    signing = probe.signing_version
+    report["signing_version"] = signing
+    report["signing_version_source"] = (
+        "src/axiom_encode/__init__.py at the fetched origin/main (the version of "
+        "main's latest bump commit)"
+    )
+    if runtime and signing is None:
+        problems.append("the signing version cannot be read: fetch origin main")
+    elif runtime and cfg.runtime_prefix.is_dir() and runtime != signing:
         problems.append(
-            f"installed runtime {runtime} is not the version of this checkout "
-            f"({probe.checkout_version}); update the checkout to main, or "
-            "install the runtime of main (docs/contributor-encode-queue.md)"
+            f"installed runtime {runtime} is not the current signing version "
+            f"{signing}; install the runtime of main "
+            "(docs/contributor-encode-queue.md)"
+        )
+    if signing and probe.checkout_version != signing:
+        problems.append(
+            f"this axiom-encode checkout is {probe.checkout_version}, main is "
+            f"{signing}: pull main"
         )
     if runtime and version_tuple(runtime) < version_tuple(MINIMUM_RUNTIME_VERSION):
         problems.append(
@@ -335,6 +422,31 @@ def preflight(cfg: KitConfig, probe: Probe) -> tuple[list[str], dict[str, Any]]:
         )
     bad_env = forbidden_env_names(probe.environ)
     report["forbidden_env_names"] = bad_env
+    if bad_env and not cfg.allow_env_names:
+        problems.append(
+            f"API key, provider, R2 or Supabase variables are set: {bad_env}; "
+            "unset them, or pass --allow-env-names (they are still removed "
+            "from the runner's environment)"
+        )
+    state = probe.rulespec
+    report["rulespec"] = state
+    if state is not None:
+        if not state.get("fetched"):
+            problems.append(f"cannot fetch origin main in {cfg.rulespec_path}")
+        if state.get("dirty"):
+            problems.append(f"{cfg.rulespec_path} has changed or untracked files")
+        if state.get("head") != state.get("origin_main"):
+            problems.append(
+                f"{cfg.rulespec_path} is not at origin/main: the runner encodes "
+                "against this checkout; run `git checkout --detach origin/main`"
+            )
+    if cfg.repo:
+        report["gh_login"] = probe.gh_login
+        if probe.gh_login != cfg.person:
+            problems.append(
+                f"the `gh` login is {probe.gh_login!r}, not the configured person "
+                f"{cfg.person!r}"
+            )
     report["auth_file_present"] = cfg.codex_auth_file.is_file()
     if not report["auth_file_present"]:
         problems.append(
@@ -450,8 +562,8 @@ def queue_operation(
     """The queue operation for one claimed unit after its batch.
 
     ``unit`` is the result of :func:`final_unit`: ``None`` when the runner
-    never started the unit, or when every attempt was refused by a rate,
-    usage or auth limit before the model call. Only those are released.
+    never started the unit, or when every attempt was a true non-start (a
+    limit before the encoder started a run). Only those are released.
     Every other result is reported, so the unit is not attempted again.
     """
 
@@ -459,6 +571,15 @@ def queue_operation(
     result = (unit or {}).get("result")
     if result is None or result in NOT_AN_ATTEMPT:
         return {"op": "release", **base}
+    if result == LIMIT_MID_ATTEMPT:
+        return {
+            "op": "report",
+            "state": model.BLOCKED,
+            "category": "limit-mid-attempt",
+            "unblock": "limit mid-attempt: a usage, rate or auth limit after the "
+            "encode started; a person requeues it",
+            **base,
+        }
     if result == CLEAN:
         review = unit.get("generalist_review")
         return {
@@ -511,8 +632,9 @@ def final_unit(
     - Not started (no attempt folder): ``None``, not an attempt.
     - A final result that can have reached the model: the unit as it is.
     - Otherwise (``pending``, rate limited, interrupted, infrastructure
-      error): ``None`` only when every attempt record is a rate, usage or
-      auth limit; else the last other outcome is the result. A started unit
+      error): ``None`` only when every attempt record is a true non-start
+      (:func:`true_non_start`); a later limit is ``limit_mid_attempt``; else
+      the last other outcome is the result. A started unit
       with no record at all (the kit or the runner died) is ``unrecorded``.
     """
 
@@ -526,7 +648,11 @@ def final_unit(
     rows = [row for row in attempts if row.get("attempt", 0) > 0]
     if not rows:
         return {**(unit or {}), "result": "unrecorded"}
-    reached = [r.get("outcome") for r in rows if r.get("outcome") not in NOT_AN_ATTEMPT]
+    reached = [
+        LIMIT_MID_ATTEMPT if r.get("outcome") in NOT_AN_ATTEMPT else r.get("outcome")
+        for r in rows
+        if not true_non_start(r)
+    ]
     if not reached:
         return None
     return {**(unit or {}), "result": reached[-1]}
@@ -614,6 +740,51 @@ def runner_config(
 
 
 WORKLIST_COLUMNS = ("citation_path", "target_path", "status", "run_set", "package")
+
+
+def rulespec_open_prs() -> dict[str, int]:
+    """Target path -> open RuleSpec pull request (one `gh` call)."""
+
+    from axiom_encode.encode_queue.build import open_pr_paths
+
+    result = subprocess.run(
+        [
+            "gh",
+            "pr",
+            "list",
+            "--repo",
+            RULESPEC_REPO,
+            "--state",
+            "open",
+            "--limit",
+            "1000",
+            "--json",
+            "number,files",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    if result.returncode != 0:
+        raise KitError(result.stderr.strip()[:200] or "gh pr list failed")
+    listed = json.loads(result.stdout)
+    if len(listed) >= 1000:
+        raise KitError("1000 or more open pull requests: the list may be cut")
+    return open_pr_paths(listed)
+
+
+def units_on_main(rulespec: Path, citations: list[str]) -> set[str]:
+    """Citations whose target file exists or that a module cites, a parent or a part."""
+
+    from axiom_encode.encode_queue.build import _on_main, scan_rulespec
+
+    modules, cited = scan_rulespec(rulespec)
+    ordered = sorted(cited)
+    return {
+        c
+        for c in citations
+        if model.target_path(c) in modules or _on_main(c, cited, ordered)
+    }
 
 
 def write_worklist(path: Path, leases: list[dict[str, Any]]) -> None:
@@ -742,8 +913,12 @@ class Kit:
         environ: dict[str, str] | None = None,
         stamp: str | None = None,
         out: Callable[[str], None] = print,
+        open_prs: Callable[[], dict[str, int]] | None = None,
+        on_main: Callable[[list[str]], set[str]] | None = None,
     ):
         self.cfg = cfg
+        self.open_prs = open_prs or (lambda: rulespec_open_prs())
+        self.on_main = on_main or (lambda cits: units_on_main(cfg.rulespec_path, cits))
         self.queue = queue
         self.runner = runner
         self.environ = dict(os.environ if environ is None else environ)
@@ -753,6 +928,70 @@ class Kit:
         self.run_root = cfg.results_root / f"run-{self.stamp}"
 
     # -- queue
+    def journal(self, name: str, leases: list[dict[str, Any]]) -> None:
+        """Write the leases at claim time, so `recover` finds them after a crash."""
+
+        self.run_root.mkdir(parents=True, exist_ok=True)
+        with (self.run_root / "claims.jsonl").open("a") as handle:
+            for lease in leases:
+                entry = {k: lease[k] for k in ("citation", "package", "lease_id")}
+                handle.write(json.dumps({"batch": name, **entry}) + "\n")
+
+    def screen(self, leases: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Before the runner: report units that must not be encoded here.
+
+        A unit with an open RuleSpec pull request for its target is a
+        candidate; a unit on RuleSpec main, or with a citation the local
+        runner refuses, is blocked. None of these is an attempt. A failed
+        pull request listing refuses the batch (fail closed).
+        """
+
+        try:
+            open_prs = self.open_prs()
+        except Exception as error:  # noqa: BLE001
+            raise KitError(f"the open RuleSpec pull requests cannot be listed: {error}")
+        on_main = self.on_main([x["citation"] for x in leases])
+        ops, keep = [], []
+        for x in leases:
+            base = {"citation": x["citation"], "lease_id": x["lease_id"], **self.owner}
+            if x["target_path"] in open_prs:
+                ops.append(
+                    {
+                        "op": "report",
+                        "state": model.CANDIDATE,
+                        "candidate_pr": open_prs[x["target_path"]],
+                        "note": "an open RuleSpec pull request has this target",
+                        **base,
+                    }
+                )
+            elif x["citation"] in on_main:
+                ops.append(
+                    {
+                        "op": "report",
+                        "state": model.BLOCKED,
+                        "category": "on-rulespec-main",
+                        "unblock": "a module on RuleSpec main has or cites this "
+                        "unit; the next build removes it",
+                        **base,
+                    }
+                )
+            elif not RUNNER_CITATION_RX.fullmatch(x["citation"]):
+                ops.append(
+                    {
+                        "op": "report",
+                        "state": model.BLOCKED,
+                        "category": "runner-citation-not-plain",
+                        "unblock": "the local runner accepts only plain citation "
+                        "paths; encode it another way",
+                        **base,
+                    }
+                )
+            else:
+                keep.append(x)
+        if ops:
+            self.queue.apply(ops)
+        return keep
+
     def packages(self) -> list[str]:
         status = self.queue.status()
         assigned = [
@@ -845,28 +1084,26 @@ class Kit:
         leases = self.claim(number, packages)
         if not leases:
             return BatchResult(name, [], [], [], Counter(), [], False, None)
-        plain = [x for x in leases if RUNNER_CITATION_RX.fullmatch(x["citation"])]
-        odd = [x for x in leases if x not in plain]
-        if odd:
-            # Not an attempt, and never claimable again by this runner.
+        self.journal(name, leases)
+        try:
+            leases = self.screen(leases)
+        except KitError as error:
             self.queue.apply(
                 [
                     {
-                        "op": "report",
-                        "state": model.BLOCKED,
-                        "category": "runner-citation-not-plain",
-                        "unblock": "the local runner accepts only plain citation "
-                        "paths; encode it another way",
+                        "op": "release",
                         "citation": x["citation"],
                         "lease_id": x["lease_id"],
                         **self.owner,
                     }
-                    for x in odd
+                    for x in leases
                 ]
             )
-            if not plain:
-                return self.batch(number, packages, dry_run)
-            leases = plain
+            return BatchResult(
+                name, leases, [], [], Counter(), [str(error)], True, None
+            )
+        if not leases:
+            return self.batch(number, packages, dry_run)
         root = self.run_root / name
         root.parent.mkdir(parents=True, exist_ok=True)
         worklist = self.run_root / f"{name}-worklist.csv"
@@ -1094,7 +1331,12 @@ def results_bundle(run_root: Path, cfg: KitConfig) -> dict[str, Any]:
         nonlocal dropped
         kept = []
         for value in values or []:
-            if isinstance(value, str) and _ID.fullmatch(value):
+            if isinstance(value, str) and value.startswith("untyped:"):
+                # The first words of an encoder message, which can quote the
+                # source: only a digest leaves the machine.
+                digest = hashlib.sha256(value.encode()).hexdigest()[:16]
+                kept.append(f"untyped-sha256:{digest}")
+            elif isinstance(value, str) and _ID.fullmatch(value):
                 kept.append(value)
             else:
                 dropped += 1
@@ -1138,7 +1380,9 @@ def results_bundle(run_root: Path, cfg: KitConfig) -> dict[str, Any]:
         "units": units,
         "strings_left_out": dropped,
         "pins": {
-            k: v for k, v in pins.items() if isinstance(v, str) and _ID.fullmatch(v)
+            k: v
+            for k, v in pins.items()
+            if isinstance(v, str) and _ID.fullmatch(v) and "/" not in v
         },
     }
 
@@ -1186,6 +1430,22 @@ def branch_name(person: str, citation: str) -> str:
     return f"contrib/{person.lower()}/{slug}"
 
 
+_ORIGIN_RX = re.compile(
+    r"(https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
+    r"TheAxiomFoundation/rulespec-us(\.git)?/?"
+)
+
+
+def check_origin(url: str) -> None:
+    """A candidate branch must be in the RuleSpec repository, not a fork."""
+
+    if not _ORIGIN_RX.fullmatch(url.strip()):
+        raise KitError(
+            f"origin is {url.strip()!r}, not {RULESPEC_REPO}: the signing lane "
+            "admits only branches of that repository"
+        )
+
+
 def prepare_candidate_branch(
     rulespec: Path, candidate: Candidate, person: str, *, git: str = "git"
 ) -> dict[str, Any]:
@@ -1206,6 +1466,7 @@ def prepare_candidate_branch(
             raise KitError(f"git {' '.join(argv[:3])}: {result.stderr.strip()[:300]}")
         return result.stdout.strip()
 
+    check_origin(run("config", "--get", "remote.origin.url"))
     run("fetch", "--quiet", "origin", "main")
     base = run("rev-parse", "origin/main")
     branch = branch_name(person, candidate.citation)
@@ -1348,6 +1609,24 @@ def _parser() -> argparse.ArgumentParser:
     run = commands.add_parser("run", help="Claim, encode and report batches.")
     run.add_argument("--dry-run", action="store_true")
     run.add_argument("--max-batches", type=int)
+    for sub in (run, commands.choices["preflight"]):
+        sub.add_argument(
+            "--allow-env-names",
+            action="store_true",
+            help="Start although API key or provider variables are set; they "
+            "are still removed from the runner's environment.",
+        )
+    recover = commands.add_parser(
+        "recover", help="Close the leases of a run that crashed."
+    )
+    recover.add_argument("--run", required=True, type=Path)
+    record = commands.add_parser(
+        "record",
+        help="Make the review record of an existing candidate branch.",
+    )
+    record.add_argument("--branch", required=True)
+    record.add_argument("--citation", required=True)
+    record.add_argument("--out", required=True, type=Path)
     bundle = commands.add_parser("bundle", help="Write the typed outcomes of a run.")
     bundle.add_argument("--run", required=True, type=Path)
     bundle.add_argument("--out", required=True, type=Path)
@@ -1377,6 +1656,12 @@ def run_contributor(argv: list[str]) -> int:
             return 0
         if args.command == "publish":
             return _publish(cfg, args)
+        if args.command == "recover":
+            print(json.dumps(recover_run(args.run, cfg, EncodeQueue(open_store(cfg)))))
+            return 0
+        if args.command == "record":
+            return _record(cfg, args)
+        cfg.allow_env_names = bool(getattr(args, "allow_env_names", False))
         problems, report = preflight(cfg, Probe.live(cfg))
         print(json.dumps(report, indent=1, sort_keys=True))
         if problems:
@@ -1475,3 +1760,103 @@ def _publish_one(
         print(f"kit: {candidate.citation}: branch {prepared['branch']} is ready")
         print("  " + " ".join(push))
         print("  " + " ".join(create_pr))
+
+
+# -------------------------------------------------------------- recover
+
+
+def recover_run(run_root: Path, cfg: KitConfig, queue: EncodeQueue) -> dict[str, int]:
+    """Close the leases of a run that stopped without reporting.
+
+    Reads ``claims.jsonl`` (written at claim time). A unit with an attempt
+    folder is reported blocked (it may have reached the model); a unit
+    without one is released. A lease that is already closed or was claimed
+    again is left alone.
+    """
+
+    owner = {"machine": cfg.machine, "person": cfg.person}
+    counts: Counter[str] = Counter()
+    for entry in _read_jsonl(run_root / "claims.jsonl"):
+        started = entry["citation"] in started_units(
+            run_root / entry["batch"], [entry["citation"]]
+        )
+        base = {"citation": entry["citation"], "lease_id": entry["lease_id"], **owner}
+        op = (
+            {
+                "op": "report",
+                "state": model.BLOCKED,
+                "category": "recovered-after-crash",
+                "unblock": "the kit stopped during the encode; a person requeues it",
+                **base,
+            }
+            if started
+            else {"op": "release", **base}
+        )
+        [answer] = queue.apply([op])
+        if not answer.get("ok"):
+            counts["gone"] += 1
+        elif answer.get("repeated"):
+            counts["already_closed"] += 1
+        else:
+            counts["blocked" if started else "released"] += 1
+    return dict(counts)
+
+
+# --------------------------------------------------------------- record
+
+
+def _record(cfg: KitConfig, args: argparse.Namespace) -> int:
+    """The review record of an existing candidate branch (for example PR 3556).
+
+    The branch is checked out at its committed head in a new worktree; it
+    must change exactly the module of the citation and its test against
+    origin/main. The reviewer runs on those committed bytes, as in
+    ``publish``. The rendered block is written to ``--out`` for the pull
+    request body.
+    """
+
+    rulespec = cfg.rulespec_path
+
+    def git(*argv: str, cwd: Path = rulespec) -> str:
+        result = subprocess.run(["git", *argv], cwd=cwd, capture_output=True, text=True)
+        if result.returncode != 0:
+            raise KitError(f"git {' '.join(argv[:3])}: {result.stderr.strip()[:300]}")
+        return result.stdout.strip()
+
+    check_origin(git("config", "--get", "remote.origin.url"))
+    git("fetch", "--quiet", "origin", "main", args.branch)
+    target = model.target_path(args.citation)
+    test = target[: -len(".yaml")] + ".test.yaml"
+    changed = git(
+        "diff", "--name-only", f"origin/main...origin/{args.branch}"
+    ).splitlines()
+    if sorted(changed) != sorted([target, test]):
+        raise KitError(
+            f"branch {args.branch} changes {changed}, not {target} and its test"
+        )
+    worktree = rulespec.parent / f"{rulespec.name}-record-{slugify(args.citation)}"
+    if worktree.exists():
+        raise KitError(f"{worktree} exists; remove it first")
+    git(
+        "worktree", "add", "--quiet", "--detach", str(worktree), f"origin/{args.branch}"
+    )
+    try:
+        prepared = {"citation": args.citation, "worktree": str(worktree)}
+        create, render = review_record_commands(
+            cfg, prepared, args.out.parent, f"local:{cfg.machine}-record"
+        )
+        env = child_environment(os.environ)
+        if subprocess.run(create, env=env).returncode != 0:
+            raise KitError("the review record did not pass; see the record file")
+        rendered = subprocess.run(
+            render, env=env, capture_output=True, text=True, check=True
+        ).stdout
+        args.out.write_text(rendered)
+        print(f"kit: review record block written to {args.out}")
+        return 0
+    finally:
+        subprocess.run(
+            ["git", "worktree", "remove", "--force", str(worktree)],
+            cwd=rulespec,
+            capture_output=True,
+        )

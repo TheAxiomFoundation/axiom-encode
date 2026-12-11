@@ -147,6 +147,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     person(build)
 
+    listed = commands.add_parser(
+        "assigned-citations",
+        help="Print every unit citation of the queue's packages (one status "
+        "read), for a machine outside the queue to exclude them.",
+    )
+    listed.add_argument("--format", choices=["lines", "json"], default="lines")
     status = commands.add_parser("status", help="Show the queue.")
     status.add_argument("--json", action="store_true")
     status.add_argument("--encoder-version")
@@ -631,6 +637,17 @@ def _run(args: argparse.Namespace) -> Any:
         return _seed(queue, args)
     if command == "build":
         return _build(queue, args)
+    if command == "assigned-citations":
+        citations = sorted(
+            {
+                row["citation"]
+                for package in queue.status()["packages"]
+                for row in package["units"]
+            }
+        )
+        if args.format == "json":
+            return {"citations": citations}
+        return "\n".join(citations)
     if command == "status":
         status = queue.status(encoder_version=args.encoder_version)
         return status if args.json else _status_text(status)

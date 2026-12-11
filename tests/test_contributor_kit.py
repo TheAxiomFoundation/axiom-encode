@@ -56,6 +56,14 @@ def seeded(
     queue.apply_build({package: document}, person=person, keep_attempted=True)
 
 
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No `gh` call and no RuleSpec scan in tests unless a test sets one."""
+
+    monkeypatch.setattr(kit, "rulespec_open_prs", lambda: {})
+    monkeypatch.setattr(kit, "units_on_main", lambda rulespec, citations: set())
+
+
 @pytest.fixture
 def clock() -> Clock:
     return Clock()
@@ -469,6 +477,15 @@ def probe(**extra) -> kit.Probe:
         },
         own_pid=1,
         which=lambda tool: f"/usr/bin/{tool}",
+        signing_version=VERSION,
+        rulespec={
+            "fetched": True,
+            "head": "a" * 40,
+            "origin_main": "a" * 40,
+            "dirty": False,
+            "origin_url": "https://github.com/TheAxiomFoundation/rulespec-us.git",
+        },
+        gh_login=None,
     )
     values.update(extra)
     return kit.Probe(**values)
@@ -483,8 +500,36 @@ def test_preflight_passes_on_a_ready_machine(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        ({"checkout_version": "0.2.2436"}, "not the version of this checkout"),
-        ({"environ": {"OPENAI_API_KEY": "x"}}, None),
+        ({"checkout_version": "0.2.2436"}, "pull main"),
+        ({"signing_version": "0.2.2436"}, "not the current signing version"),
+        ({"signing_version": None}, "signing version cannot be read"),
+        ({"environ": {"OPENAI_API_KEY": "x"}}, "OPENAI_API_KEY"),
+        (
+            {
+                "rulespec": {
+                    "fetched": True,
+                    "head": "b",
+                    "origin_main": "a",
+                    "dirty": False,
+                }
+            },
+            "not at origin/main",
+        ),
+        (
+            {
+                "rulespec": {
+                    "fetched": True,
+                    "head": "a",
+                    "origin_main": "a",
+                    "dirty": True,
+                }
+            },
+            "untracked files",
+        ),
+        (
+            {"rulespec": {"fetched": False, "head": "a", "origin_main": "a"}},
+            "cannot fetch",
+        ),
         (
             {"ps_lines": ["5 axiom-encode-signing-supervisor --trusted"]},
             "another encode",
@@ -517,10 +562,6 @@ def test_preflight_passes_on_a_ready_machine(tmp_path: Path) -> None:
 )
 def test_preflight_refuses(tmp_path: Path, change: dict, message: str | None) -> None:
     problems, report = kit.preflight(make_cfg(tmp_path), probe(**change))
-    if message is None:
-        # An API key name is reported; the runner's environment never has it.
-        assert report["forbidden_env_names"] == ["OPENAI_API_KEY"]
-        return
     assert any(message in p for p in problems), problems
 
 
@@ -529,7 +570,9 @@ def test_preflight_refuses_an_old_runtime_and_a_missing_login(tmp_path: Path) ->
     old.mkdir(parents=True)
     cfg = make_cfg(tmp_path, runtime_prefix=old)
     cfg.codex_auth_file = tmp_path / "missing.json"
-    problems, _ = kit.preflight(cfg, probe(checkout_version="0.2.2400"))
+    problems, _ = kit.preflight(
+        cfg, probe(checkout_version="0.2.2400", signing_version="0.2.2400")
+    )
     assert any("older than" in p for p in problems)
     assert any("codex login" in p for p in problems)
 
@@ -749,6 +792,11 @@ def test_publish_prepares_a_branch_with_only_the_module_and_test(
     git(tmp_path, "clone", "-q", "--bare", str(seed), str(origin))
     checkout = tmp_path / "rulespec"
     git(tmp_path, "clone", "-q", str(origin), str(checkout))
+    # The configured origin is the RuleSpec repository; fetches go to the
+    # local bare copy.
+    github = "https://github.com/TheAxiomFoundation/rulespec-us.git"
+    git(checkout, "remote", "set-url", "origin", github)
+    git(checkout, "config", f"url.{origin}.insteadOf", github)
     candidate_dir = tmp_path / "out"
     candidate_dir.mkdir()
     module = candidate_dir / "79-32-296.yaml"
@@ -808,7 +856,8 @@ def test_the_real_runner_with_the_fake_encoder(tmp_path: Path, clock: Clock) -> 
     Worker 1 runs four units in order: clean, refused, a usage limit that
     repeats (the runner pauses, probes, then stops), and one that never
     starts. The clean unit becomes a candidate, the refused unit is blocked
-    (one attempt), and the limited and the unstarted units are released.
+    (one attempt), the limited unit is blocked (limit mid-attempt) and the
+    unstarted unit is released.
     """
 
     policy = tmp_path / "rulespec"
@@ -872,7 +921,10 @@ def test_the_real_runner_with_the_fake_encoder(tmp_path: Path, clock: Clock) -> 
     assert batch["runner_exit"] is not None, batch
     assert state_of(queue, pa[0])["state"] == "candidate", batch
     assert state_of(queue, pa[1])["state"] == "blocked", batch
-    assert state_of(queue, pa[2])["state"] == "ready", batch
+    # The fake limit comes after the encoder opened a run (it has a run id):
+    # a limit mid-attempt, so the unit is blocked, not released.
+    row = state_of(queue, pa[2])
+    assert row["state"] == "blocked" and "limit mid-attempt" in row["unblock"], batch
     assert state_of(queue, pa[3])["state"] == "ready", batch
     assert batch["stop"], batch
 
@@ -1024,3 +1076,199 @@ def test_a_build_cannot_erase_a_blocked_or_candidate_unit(queue: EncodeQueue) ->
     queue.add_package("eitc", "us-pa", person="owner", before="income_tax-us-pa")
     with pytest.raises(QueueError, match="erase the attempt"):
         seeded(queue, "eitc-us-pa", [unit["citation"]])
+
+
+def test_an_api_key_name_is_a_refusal_unless_allowed(tmp_path: Path) -> None:
+    cfg = make_cfg(tmp_path)
+    problems, report = kit.preflight(cfg, probe(environ={"OPENAI_API_KEY": "x"}))
+    assert report["forbidden_env_names"] == ["OPENAI_API_KEY"]
+    assert any(
+        "--allow-env-names" in p and "x" not in p.split(":")[-1] for p in problems
+    )
+    cfg.allow_env_names = True
+    problems, _ = kit.preflight(cfg, probe(environ={"OPENAI_API_KEY": "x"}))
+    assert problems == []
+
+
+def test_the_gh_login_must_be_the_configured_person(tmp_path: Path) -> None:
+    cfg = make_cfg(tmp_path, store_dir=None, repo="TheAxiomFoundation/axiom-encode")
+    problems, _ = kit.preflight(cfg, probe(gh_login="someone-else"))
+    assert any("`gh` login" in p for p in problems)
+    problems, _ = kit.preflight(cfg, probe(gh_login=HELPER["person"]))
+    assert problems == []
+
+
+def test_a_limit_after_the_encode_started_is_an_attempt() -> None:
+    mid = [{"attempt": 1, "outcome": "rate_limited", "run_id": "3923299b"}]
+    unit = kit.final_unit({"result": "pending"}, mid)
+    assert unit["result"] == kit.LIMIT_MID_ATTEMPT
+    op = kit.queue_operation(unit, lease(), HELPER)
+    assert op["state"] == "blocked" and "limit mid-attempt" in op["unblock"]
+    tokens = [{"attempt": 1, "outcome": "rate_limited", "input_tokens": 900}]
+    assert (
+        kit.final_unit({"result": "rate_limited"}, tokens)["result"]
+        == "limit_mid_attempt"
+    )
+    none = [
+        {"attempt": 1, "outcome": "rate_limited", "run_id": None, "input_tokens": 0}
+    ]
+    assert kit.final_unit({"result": "rate_limited"}, none) is None
+
+
+def test_a_batch_skips_units_with_an_open_pr_or_on_main(
+    queue: EncodeQueue, tmp_path: Path
+) -> None:
+    pa = [cite("pa", n) for n in range(1, 4)]
+    runner = FakeRunner({})
+    kit.Kit(
+        make_cfg(tmp_path, batch_size=3),
+        queue,
+        runner=runner,
+        stamp="20261211T170000Z",
+        out=lambda _: None,
+        open_prs=lambda: {model.target_path(pa[0]): 4100},
+        on_main=lambda citations: {pa[1]},
+    ).run(max_batches=1)
+    only = runner.calls[0].argv[runner.calls[0].argv.index("--only") + 1].split(",")
+    assert pa[0] not in only and pa[1] not in only and pa[2] in only
+    row = state_of(queue, pa[0])
+    assert row["state"] == "candidate" and row["candidate_pr"] == 4100
+    assert state_of(queue, pa[1])["state"] == "blocked"
+
+
+def test_a_failed_pr_listing_releases_the_batch(
+    queue: EncodeQueue, tmp_path: Path
+) -> None:
+    def broken() -> dict:
+        raise RuntimeError("no network")
+
+    record = kit.Kit(
+        make_cfg(tmp_path, batch_size=2),
+        queue,
+        runner=FakeRunner({}),
+        stamp="20261211T170001Z",
+        out=lambda _: None,
+        open_prs=broken,
+    ).run(max_batches=3)
+    assert (
+        len(record["batches"]) == 1
+        and "cannot be listed" in record["batches"][0]["stop"][0]
+    )
+    assert state_of(queue, cite("pa", 1))["state"] == "ready"
+
+
+def test_recover_closes_the_leases_of_a_crashed_run(
+    queue: EncodeQueue, tmp_path: Path
+) -> None:
+    class Dies(FakeRunner):
+        def __call__(self, call, on_wait, every):
+            folder = call.output_root / "workers" / "w1" / "units"
+            (folder / kit.slugify(cite("pa", 1)) / "attempt-1").mkdir(parents=True)
+            raise RuntimeError("power loss")
+
+    cfg = make_cfg(tmp_path, batch_size=2)
+    with pytest.raises(RuntimeError):
+        kit.Kit(
+            cfg, queue, runner=Dies({}), stamp="20261211T170002Z", out=lambda _: None
+        ).run(max_batches=1)
+    run = cfg.results_root / "run-20261211T170002Z"
+    assert len((run / "claims.jsonl").read_text().splitlines()) == 2
+    assert kit.recover_run(run, cfg, queue) == {"blocked": 1, "released": 1}
+    assert state_of(queue, cite("pa", 1))["state"] == "blocked"
+    assert state_of(queue, cite("pa", 2))["state"] == "ready"
+    assert kit.recover_run(run, cfg, queue) == {"already_closed": 2}
+
+
+def test_the_batch_size_defaults_to_the_worker_count(tmp_path: Path) -> None:
+    path = tmp_path / "c.toml"
+    path.write_text(
+        "\n".join(
+            [
+                'machine = "m"',
+                'person = "p"',
+                'runtime_prefix = "/opt/axiom-verification-0.2.2435"',
+                'corpus_path = "c"',
+                'corpus_ref = "r"',
+                'engine_path = "e"',
+                'engine_ref = "r"',
+                'rulespec_path = "s"',
+                'results_root = "o"',
+                "workers = 3",
+                "[queue]",
+                'repo = "TheAxiomFoundation/axiom-encode"',
+            ]
+        )
+    )
+    cfg = kit.load_config(path)
+    assert cfg.batch_size == 3
+    assert cfg.branch == "central-queue-state"
+
+
+def test_the_bundle_hashes_untyped_ids_and_drops_paths(tmp_path: Path) -> None:
+    cfg = make_cfg(tmp_path)
+    run = tmp_path / "results" / "run-y"
+    (run / "b001").mkdir(parents=True)
+    (run / "kit-run.json").write_text(
+        json.dumps({"stamp": "y", "batches": [{"name": "b001"}]})
+    )
+    (run / "b001" / "summary.json").write_text(
+        json.dumps(
+            {
+                "config": {
+                    "pins": {"engine_ref": "abc", "corpus_path": "/home/x/corpus"}
+                },
+                "units": [
+                    {
+                        "citation": cite("pa", 1),
+                        "result": "refused",
+                        "finding_categories": ["untyped:the taxpayer may deduct the"],
+                    }
+                ],
+            }
+        )
+    )
+    data = kit.results_bundle(run, cfg)
+    [finding] = data["units"][0]["finding_categories"]
+    assert finding.startswith("untyped-sha256:") and "taxpayer" not in finding
+    assert data["pins"] == {"engine_ref": "abc"}
+
+
+def test_busy_matches_an_absolute_encoder_path() -> None:
+    lines = [
+        "7 /opt/axiom-verification-0.2.2435/python/bin/axiom-encode encode us-pa/x"
+    ]
+    assert kit.busy_processes(lines, own_pid=1)
+
+
+def test_publish_refuses_a_fork() -> None:
+    kit.check_origin("https://github.com/TheAxiomFoundation/rulespec-us.git")
+    kit.check_origin("git@github.com:TheAxiomFoundation/rulespec-us.git")
+    with pytest.raises(kit.KitError, match="not TheAxiomFoundation/rulespec-us"):
+        kit.check_origin("https://github.com/someone/rulespec-us.git")
+
+
+def test_one_attempt_set_after_an_earlier_refusal_blocks_the_unit(
+    queue: EncodeQueue,
+) -> None:
+    """A unit refused once and later released (attempts 1, state ready)."""
+
+    queue.set_package_policy("income_tax-us-ny", person="owner", one_attempt=False)
+    [unit] = claim(queue, HELPER, package="income_tax-us-ny")
+    queue.report(
+        unit["citation"], "refused", lease_id=unit["lease_id"], **HELPER, category="x"
+    )
+    [again] = queue.claim(
+        **HELPER, encoder_version="0.2.9999", count=1, package="income_tax-us-ny"
+    )
+    queue.release(again["citation"], again["lease_id"], **HELPER)
+    queue.set_package_policy("income_tax-us-ny", person="owner", one_attempt=True)
+    assert state_of(queue, unit["citation"])["state"] == "blocked"
+
+
+def test_assigned_citations_lists_every_member(
+    queue: EncodeQueue, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = queue._store.root  # noqa: SLF001
+    assert run_queue(["--store-dir", str(store), "assigned-citations"]) == 0
+    lines = capsys.readouterr().out.split()
+    assert cite("pa", 1) in lines and cite("pa", 50) in lines and len(lines) == 13

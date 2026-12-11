@@ -288,6 +288,7 @@ add      --program snap --jurisdiction us-nc [--before PACKAGE] --person P
 move     PACKAGE [--before PACKAGE] --person P
 package  PACKAGE --status active|paused|blocked [--unblock TEXT] --person P
 policy   PACKAGE [--assigned-to P | --unassign] [--one-attempt | --retries] --person P
+assigned-citations [--format lines|json]
 seed     --package ID --worklist FILE --rulespec DIR [--open-prs FILE] --person P
 build    --corpus DIR --rulespec DIR [--open-prs FILE] [--package ID ...] --person P
 status   [--json] [--encoder-version V]
@@ -333,9 +334,10 @@ An operation of `apply` is the command with its options as fields:
   encoder version, once it was refused, or once a lease expired after the
   worker marked it `encoding` (a stop or crash may have reached the model).
   A lease that expired while `reserved` is not an attempt. A `release` is
-  the worker's statement that the unit did not reach the model (the kit
-  releases only units that never started or whose every attempt was refused
-  by a rate, usage or auth limit). A build or seed that would drop an
+  the worker's statement that the unit did not reach the model; the service
+  trusts it. The kit releases only units that never started, or whose every
+  attempt was a limit before the encoder opened a run (no run id, no
+  tokens). A limit after the start is blocked as "limit mid-attempt". A build or seed that would drop an
   attempted unit from a one-attempt package is refused. A person requeues
   with `report --state ready`.
 - **Seed.** `seed` sets the units of one package from a reviewed worklist
@@ -346,7 +348,9 @@ An operation of `apply` is the command with its options as fields:
   is named with `--package`.
 
 The contributor encode kit (`axiom-encode contributor`,
-`docs/contributor-encode-queue.md`) is the first worker that uses the queue.
+`docs/contributor-encode-queue.md`) is the first worker that uses the queue;
+its default state branch is `central-queue-state`. A machine outside the
+queue excludes the queue's units with `assigned-citations` (one status read).
 
 ## How a worker will use it (worker-wiring milestone, not in this change)
 
