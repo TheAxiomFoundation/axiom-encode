@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import ast
+import copy
 import dataclasses
+import functools
+import tempfile
 from pathlib import Path
 
 import pytest
 
 from axiom_encode import auto_promotion_gate as gate
 from axiom_encode import reviewed_pr_admission
+from tests import test_candidate_review_record as records
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLISHER_ID = 4242
@@ -17,33 +21,86 @@ PUBLISHER = "review-publisher"
 REPOSITORY = "TheAxiomFoundation/rulespec-us"
 MAIN = "a" * 40
 HEAD = "b" * 40
+CITATION = "us-ks/statute/79-32-296"
 MODULE = "us-ks/statutes/79-32-296.yaml"
 COMPANION = "us-ks/statutes/79-32-296.test.yaml"
-MODULE_SHA = "1" * 64
-COMPANION_SHA = "2" * 64
-RECORDS_SHA = "3" * 64
+SECOND_CITATION = "us-ks/statute/79-32-297"
+SECOND = "us-ks/statutes/79-32-297.yaml"
+SECOND_TEST = "us-ks/statutes/79-32-297.test.yaml"
+MODULE_SHA = records.sha(records.RULE)
+COMPANION_SHA = records.sha(records.COMPANION)
+VERSION = gate.REVIEW_MIN_ENCODER_VERSION
+
+
+@functools.cache
+def _record(citation: str, path: str, output: str, version: str) -> dict:
+    """A real review record, reviewer scripted (no model call)."""
+
+    with tempfile.TemporaryDirectory() as folder:
+        return records.make_record(
+            Path(folder),
+            output=output,
+            citation=citation,
+            rulespec_path=path,
+            encoder_version=version,
+        )
+
+
+def record(
+    citation: str = CITATION,
+    path: str = MODULE,
+    *,
+    output: str = records.PASS,
+    version: str = VERSION,
+) -> dict:
+    return copy.deepcopy(_record(citation, path, output, version))
 
 
 def unit(**changes: object) -> gate.Unit:
     base = gate.Unit(
+        citation=CITATION,
         module_path=MODULE,
         companion_path=COMPANION,
         module_sha256=MODULE_SHA,
         companion_sha256=COMPANION_SHA,
         rule_count=3,
-        record_status="passed",
-        record_module_sha256=MODULE_SHA,
-        record_companion_sha256=COMPANION_SHA,
-        record_encoder_version=gate.REVIEW_MIN_ENCODER_VERSION,
+        record=record(),
     )
     return dataclasses.replace(base, **changes)
+
+
+def second_unit(**changes: object) -> gate.Unit:
+    return unit(
+        citation=SECOND_CITATION,
+        module_path=SECOND,
+        companion_path=SECOND_TEST,
+        record=record(SECOND_CITATION, SECOND),
+        **changes,
+    )
+
+
+def description(*units: gate.Unit) -> str:
+    ordered = sorted(units, key=lambda item: str(item.module_path))
+    return gate.REVIEW_DESCRIPTION_PREFIX + gate.records_digest(
+        [item.record for item in ordered]
+    )
+
+
+TWO_FILES = (
+    gate.ChangedFile(MODULE, "added"),
+    gate.ChangedFile(COMPANION, "added"),
+)
+FOUR_FILES = TWO_FILES + (
+    gate.ChangedFile(SECOND, "added"),
+    gate.ChangedFile(SECOND_TEST, "added"),
+)
 
 
 def status(**changes: object) -> gate.CommitStatus:
     base = gate.CommitStatus(
         context=gate.REVIEW_STATUS_CONTEXT,
         state="success",
-        description=gate.REVIEW_DESCRIPTION_PREFIX + RECORDS_SHA,
+        description=description(unit()),
         creator_id=PUBLISHER_ID,
         creator_login=PUBLISHER,
         creator_type="User",
@@ -64,19 +121,15 @@ def facts(**changes: object) -> gate.Facts:
         main_head_sha=MAIN,
         compare_status="ahead",
         compare_merge_base_sha=MAIN,
-        changed_files=(
-            gate.ChangedFile(MODULE, "added"),
-            gate.ChangedFile(COMPANION, "added"),
-        ),
+        changed_files=TWO_FILES,
         changed_files_complete=True,
         units=(unit(),),
-        records_sha256=RECORDS_SHA,
         statuses=(status(),),
         statuses_complete=True,
         changes_requested=False,
         reviews_complete=True,
         encoder_head_versioned=True,
-        signing_encoder_version=gate.REVIEW_MIN_ENCODER_VERSION,
+        signing_encoder_version=VERSION,
         merge_queue_entries=0,
         prior_dispatches=0,
     )
@@ -161,34 +214,64 @@ def test_a_candidate_that_meets_every_rule_is_dispatched(opened: None) -> None:
 
 
 def test_two_units_that_meet_every_rule_are_dispatched(opened: None) -> None:
-    second = "us-ks/statutes/79-32-297.yaml"
-    second_test = "us-ks/statutes/79-32-297.test.yaml"
+    units = (second_unit(), unit())
     decision = gate.decide(
         facts(
-            units=(unit(), unit(module_path=second, companion_path=second_test)),
-            changed_files=(
-                gate.ChangedFile(MODULE, "added"),
-                gate.ChangedFile(COMPANION, "added"),
-                gate.ChangedFile(second, "added"),
-                gate.ChangedFile(second_test, "added"),
-            ),
+            units=units,
+            changed_files=FOUR_FILES,
+            statuses=(status(description=description(*units)),),
         )
     )
     assert decision == gate.Decision(True, ())
 
 
+def test_the_status_digest_covers_every_record_of_the_candidate(opened: None) -> None:
+    """A status for the first unit's record alone does not cover two units."""
+
+    decision = gate.decide(
+        facts(units=(unit(), second_unit()), changed_files=FOUR_FILES)
+    )
+    assert decision.dispatch is False
+    assert any("for other review records" in text for text in decision.reasons)
+
+
 OTHER = "c" * 40
 FORK = "contributor/rulespec-us"
+INDEX = ".axiom/index/provisions_to_rules.json"
+
+
+class Text(str):
+    """A ``str`` subclass that answers every comparison with "equal"."""
+
+    def __eq__(self, other: object) -> bool:
+        return True
+
+    def __ne__(self, other: object) -> bool:
+        return False
+
+    __hash__ = str.__hash__
+
+
+def files(*entries: tuple[object, object]) -> tuple[gate.ChangedFile, ...]:
+    return tuple(gate.ChangedFile(path, state) for path, state in entries)
+
 
 BAD_FACTS = [
     # Pull request identity.
     ({"repository": "TheAxiomFoundation/axiom-encode"}, "not a RuleSpec repository"),
+    ({"repository": "TheAxiomFoundation/rulespec-us-tn"}, "not a RuleSpec repository"),
     ({"repository": None}, "not a RuleSpec repository"),
     ({"pr_state": "closed"}, "is not open"),
+    ({"pr_state": None}, "is not open"),
+    ({"pr_state": Text("closed")}, "is not open"),
     ({"pr_draft": True}, "is a draft"),
     ({"pr_draft": None}, "is a draft"),
     ({"head_repository": FORK}, "not both in the RuleSpec repository"),
     ({"base_repository": FORK}, "not both in the RuleSpec repository"),
+    (
+        {"head_repository": FORK, "base_repository": FORK},
+        "not both in the RuleSpec repository",
+    ),
     ({"head_repository": None}, "not both in the RuleSpec repository"),
     ({"base_ref": "release"}, "base branch is not main"),
     # The current main head.
@@ -197,56 +280,53 @@ BAD_FACTS = [
     ({"compare_status": "diverged"}, "does not contain the current main head"),
     ({"compare_status": "behind"}, "does not contain the current main head"),
     ({"compare_merge_base_sha": OTHER}, "does not contain the current main head"),
+    ({"head_sha": MAIN}, "does not contain the current main head"),
     ({"head_sha": "b" * 39}, "was not read"),
+    ({"head_sha": "b" * 41}, "was not read"),
+    ({"head_sha": "B" * 40}, "was not read"),
     ({"main_head_sha": None}, "was not read"),
     # Units.
     ({"units": ()}, "does not hold 1 to"),
     ({"units": None}, "does not hold 1 to"),
+    ({"units": "x"}, "does not hold 1 to"),
     ({"units": ({"module_path": MODULE},)}, "does not hold 1 to"),
     # Scope: only the module and its test file, both new.
     ({"changed_files_complete": False}, "changed files was not completely read"),
     ({"changed_files": None}, "changed files was not completely read"),
     ({"changed_files": ((MODULE, "added"),)}, "changed files was not completely read"),
     (
-        {"changed_files": (gate.ChangedFile(MODULE, "added"),)},
+        {"changed_files": files((["a"], "added"), (COMPANION, "added"))},
+        "changed files was not completely read",
+    ),
+    (
+        {"changed_files": files((Text("x"), "added"), (COMPANION, "added"))},
+        "changed files was not completely read",
+    ),
+    (
+        {"changed_files": files((MODULE, "added"))},
         "not a unit's module or companion, or lacks one",
     ),
     (
         {
-            "changed_files": (
-                gate.ChangedFile(MODULE, "added"),
-                gate.ChangedFile(COMPANION, "added"),
-                gate.ChangedFile(".github/workflows/validate.yml", "modified"),
-            )
+            "changed_files": TWO_FILES
+            + files((".github/workflows/validate.yml", "modified"))
         },
         "not a unit's module or companion, or lacks one",
     ),
     (
-        {
-            "changed_files": (
-                gate.ChangedFile(MODULE, "added"),
-                gate.ChangedFile(COMPANION, "added"),
-                gate.ChangedFile(".axiom/index/provisions_to_rules.json", "modified"),
-            )
-        },
+        {"changed_files": TWO_FILES + files((INDEX, "modified"))},
         "not a unit's module or companion, or lacks one",
     ),
     (
-        {
-            "changed_files": (
-                gate.ChangedFile(MODULE, "added"),
-                gate.ChangedFile(MODULE, "added"),
-            )
-        },
+        {"changed_files": files((MODULE, "added"), (MODULE, "added"))},
         "not a unit's module or companion, or lacks one",
     ),
     (
-        {
-            "changed_files": (
-                gate.ChangedFile(MODULE, "modified"),
-                gate.ChangedFile(COMPANION, "added"),
-            )
-        },
+        {"changed_files": TWO_FILES + files((MODULE, "added"))},
+        "not a unit's module or companion, or lacks one",
+    ),
+    (
+        {"changed_files": files((MODULE, "modified"), (COMPANION, "added"))},
         "is not a new file",
     ),
     # The review status of an enrolled publisher.
@@ -254,7 +334,6 @@ BAD_FACTS = [
     ({"statuses_complete": False}, "statuses of the candidate head were not"),
     ({"statuses": None}, "statuses of the candidate head were not"),
     ({"statuses": ({"state": "success"},)}, "statuses of the candidate head were not"),
-    ({"records_sha256": None}, "digest of the review records was not computed"),
     # Repository state.
     ({"changes_requested": True}, "changes-requested review is outstanding"),
     ({"changes_requested": None}, "changes-requested review is outstanding"),
@@ -269,6 +348,8 @@ BAD_FACTS = [
     ({"prior_dispatches": None}, "earlier automatic signing runs"),
     ({"signing_encoder_version": None}, "signing encoder version was not read"),
     ({"signing_encoder_version": "0.2"}, "signing encoder version was not read"),
+    ({"signing_encoder_version": VERSION + "x"}, "signing encoder version was not"),
+    ({"signing_encoder_version": "0.02.2435"}, "signing encoder version was not"),
 ]
 
 
@@ -281,31 +362,107 @@ def test_each_bad_fact_refuses(
     assert any(reason in text for text in decision.reasons), decision.reasons
 
 
+def _edited(**changes: object) -> dict:
+    edited = record()
+    edited.update(changes)
+    return edited
+
+
+# A value that is callable is built when the test runs (it makes a record).
 BAD_UNITS = [
     ({"rule_count": 0}, "has no executable rule"),
     ({"rule_count": None}, "rule count was not read"),
     ({"rule_count": True}, "rule count was not read"),
+    ({"citation": None}, "citation was not read"),
+    ({"citation": "us-ks/statute/79-32-999"}, "the record is for citation"),
     ({"module_sha256": None}, "file digests were not read"),
+    ({"module_sha256": "9" * 64}, "the module changed after the review"),
     ({"companion_sha256": "2" * 63}, "file digests were not read"),
-    ({"record_status": "failed"}, "no review record with the status passed"),
-    ({"record_status": "error"}, "no review record with the status passed"),
-    ({"record_status": None}, "no review record with the status passed"),
-    ({"record_status": "PASSED"}, "no review record with the status passed"),
-    ({"record_module_sha256": "9" * 64}, "review record is for other bytes"),
-    ({"record_companion_sha256": "9" * 64}, "review record is for other bytes"),
-    ({"record_encoder_version": None}, "names no encoder version"),
-    ({"record_encoder_version": "0.2.1"}, "from an encoder version outside"),
-    ({"record_encoder_version": "9.0.0"}, "from an encoder version outside"),
+    ({"companion_sha256": "9" * 64}, "the companion test changed after the review"),
+    # The review record.
+    ({"record": None}, "no admitting review record"),
+    ({"record": "passed"}, "no admitting review record"),
+    ({"record": lambda: record(output=records.FAIL)}, "the review status is failed"),
+    # A hand edit of the status alone contradicts the embedded review.
+    ({"record": lambda: _edited(status="PASSED")}, "no admitting review record"),
+    ({"record": lambda: _edited(extra=1)}, "no admitting review record"),
+    (
+        {"record": lambda: record(SECOND_CITATION, SECOND)},
+        "the record is for citation",
+    ),
+    ({"record": lambda: record(version="0.2.1")}, "from an encoder version older"),
+    ({"record": lambda: record(version="9.0.0")}, "newer than the signing encoder"),
+    # The module path.
     (
         {"companion_path": "us-ks/statutes/other.test.yaml"},
         "not one module with its own companion",
     ),
+    ({"companion_path": None}, "not one module with its own companion"),
+    ({"module_path": COMPANION, "companion_path": COMPANION}, "not a RuleSpec module"),
     (
-        {"module_path": COMPANION, "companion_path": COMPANION},
-        "not one module with its own companion",
+        {
+            "module_path": "us-ks/statutes/x.test.yaml",
+            "companion_path": "us-ks/statutes/x.test.test.yaml",
+        },
+        "not a RuleSpec module",
     ),
-    ({"module_path": "us-ks/statutes/x.json"}, "not one module with its own companion"),
-    ({"module_path": None}, "not one module with its own companion"),
+    (
+        {
+            "module_path": "us-ks/statutes/x.json",
+            "companion_path": "us-ks/statutes/x.json.test.yaml",
+        },
+        "not a RuleSpec module",
+    ),
+    ({"module_path": None}, "not a RuleSpec module"),
+    ({"module_path": Text(MODULE)}, "not a RuleSpec module"),
+    ({"module_path": ".yaml", "companion_path": ".test.yaml"}, "not a RuleSpec module"),
+    (
+        {
+            "module_path": ".github/workflows/evil.yaml",
+            "companion_path": ".github/workflows/evil.test.yaml",
+        },
+        "not a RuleSpec module",
+    ),
+    (
+        {"module_path": "us-ks/x.yaml", "companion_path": "us-ks/x.test.yaml"},
+        "not a RuleSpec module",
+    ),
+    (
+        {
+            "module_path": "us-ks/scripts/a/x.yaml",
+            "companion_path": "us-ks/scripts/a/x.test.yaml",
+        },
+        "not a RuleSpec module",
+    ),
+    (
+        {
+            "module_path": "us-ks/statutes/../x.yaml",
+            "companion_path": "us-ks/statutes/../x.test.yaml",
+        },
+        "not a RuleSpec module",
+    ),
+    (
+        {
+            "module_path": "us-ks/statutes/.hidden/x.yaml",
+            "companion_path": "us-ks/statutes/.hidden/x.test.yaml",
+        },
+        "not a RuleSpec module",
+    ),
+    (
+        {
+            "module_path": "/us-ks/statutes/x.yaml",
+            "companion_path": "/us-ks/statutes/x.test.yaml",
+        },
+        "not a RuleSpec module",
+    ),
+    # Another country's tree in this repository.
+    (
+        {
+            "module_path": "uk/statutes/a/x.yaml",
+            "companion_path": "uk/statutes/a/x.test.yaml",
+        },
+        "not a RuleSpec module",
+    ),
 ]
 
 
@@ -313,9 +470,26 @@ BAD_UNITS = [
 def test_each_bad_unit_refuses(
     opened: None, changes: dict[str, object], reason: str
 ) -> None:
-    decision = gate.decide(facts(units=(unit(**changes),)))
+    built = {
+        name: value() if callable(value) else value for name, value in changes.items()
+    }
+    bad = unit(**built)
+    paths = files((bad.module_path, "added"), (bad.companion_path, "added"))
+    decision = gate.decide(facts(units=(bad,), changed_files=paths))
     assert decision.dispatch is False
     assert any(reason in text for text in decision.reasons), decision.reasons
+
+
+def test_a_bad_unit_never_raises(opened: None) -> None:
+    class Loud:
+        def __format__(self, spec: str) -> str:
+            raise RuntimeError("formatted")
+
+        def __str__(self) -> str:
+            raise RuntimeError("printed")
+
+    decision = gate.decide(facts(units=(unit(module_path=Loud()),)))
+    assert decision.dispatch is False
 
 
 BAD_STATUSES = [
@@ -330,12 +504,13 @@ BAD_STATUSES = [
     ({"state": "failure"}, "trusted review status is not success"),
     ({"state": "pending"}, "trusted review status is not success"),
     ({"state": "error"}, "trusted review status is not success"),
+    ({"state": Text("failure")}, "trusted review status is not success"),
     # Replayed: a passed status for other records.
     (
         {"description": gate.REVIEW_DESCRIPTION_PREFIX + "9" * 64},
         "for other review records",
     ),
-    ({"description": RECORDS_SHA}, "for other review records"),
+    ({"description": "9" * 64}, "for other review records"),
     ({"description": None}, "for other review records"),
 ]
 
@@ -347,6 +522,27 @@ def test_each_bad_review_status_refuses(
     decision = gate.decide(facts(statuses=(status(**changes),)))
     assert decision.dispatch is False
     assert any(reason in text for text in decision.reasons), decision.reasons
+
+
+def test_true_is_not_the_enrolled_identity_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(gate, "AUTO_PROMOTION_ENABLED", True)
+    monkeypatch.setattr(gate, "TRUSTED_REVIEW_PUBLISHERS", {1: PUBLISHER})
+    assert gate.decide(facts(statuses=(status(creator_id=1),))).dispatch is True
+    assert gate.decide(facts(statuses=(status(creator_id=True),))).dispatch is False
+
+
+def test_a_status_for_a_record_that_was_edited_afterwards_refuses(
+    opened: None,
+) -> None:
+    """The digest is taken from the record that is judged, not passed in."""
+
+    other = record()
+    other["created_at"] = "2026-11-25T21:30:01Z"
+    decision = gate.decide(facts(units=(unit(record=other),)))
+    assert decision.dispatch is False
+    assert any("for other review records" in text for text in decision.reasons)
 
 
 def test_a_status_by_an_account_that_is_not_enrolled_has_no_weight(
@@ -391,27 +587,19 @@ def test_two_units_with_one_file_refuse(opened: None) -> None:
 
 
 def test_one_bad_unit_of_two_refuses_all(opened: None) -> None:
-    second = "us-ks/statutes/79-32-297.yaml"
-    second_test = "us-ks/statutes/79-32-297.test.yaml"
+    units = (unit(), second_unit(rule_count=0))
     decision = gate.decide(
         facts(
-            units=(
-                unit(),
-                unit(module_path=second, companion_path=second_test, rule_count=0),
-            ),
-            changed_files=(
-                gate.ChangedFile(MODULE, "added"),
-                gate.ChangedFile(COMPANION, "added"),
-                gate.ChangedFile(second, "added"),
-                gate.ChangedFile(second_test, "added"),
-            ),
+            units=units,
+            changed_files=FOUR_FILES,
+            statuses=(status(description=description(*units)),),
         )
     )
     assert decision.dispatch is False
-    assert decision.reasons == (f"{second}: the module has no executable rule",)
+    assert decision.reasons == (f"{SECOND}: the module has no executable rule",)
 
 
-def test_every_reason_is_reported_at_once(opened: None) -> None:
+def test_independent_reasons_are_reported_together(opened: None) -> None:
     decision = gate.decide(
         facts(pr_draft=True, merge_queue_entries=2, encoder_head_versioned=False)
     )

@@ -85,9 +85,15 @@ The trusted review step (recommended form, "R2"):
    status, and a status cannot be edited or deleted. A status by any other
    account has no weight, as a pass and as a failure.
 4. One attempt: exactly one trusted status for the context on one head. A
-   second one, of any state, refuses. The publisher keeps a ledger by file
-   digests and encoder version and publishes a stored result again for a new
-   head with the same bytes; it does not review them again.
+   second one, of any state, refuses. The reader uses the list endpoint of
+   commit statuses, every page; the combined endpoint shows only the newest
+   status of a context and would hide an earlier failure. The publisher keeps
+   a ledger by file digests and encoder version and publishes a stored result
+   again for a new head with the same bytes; it does not review them again.
+   Limit: an author who changes one byte gets a new review. The ledger must
+   therefore also count the reviews of one module path and stop at a fixed
+   number; that count is a rule of the publisher (pull request 2), not of
+   the gate.
 5. A floor, `REVIEW_MIN_ENCODER_VERSION`, refuses reviews older than the last
    change of the reviewer.
 
@@ -200,15 +206,22 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
   with its reviewers for every other run. A re-run of an old run cannot reach
   the new environment: the old workflow file does not name it.
 - **Preconditions in code** (`auto_promotion_gate.decide`; each has a known-bad
-  test): open and not a draft; head and base in the RuleSpec repository; base
-  is the current `main` head and the candidate contains it; 1 to 6 units; the
-  changed files are exactly each unit's module and companion, all new; every
-  module has an executable rule; a `passed` record for the exact digests from
-  an encoder version between the floor and the signing version; exactly one
-  trusted `success` status for exactly these records; no outstanding
-  changes-requested review; the encoder `main` head is covered by a version
-  bump; the RuleSpec merge queue is empty; no earlier automatic run for this
-  head. A fact that was not completely read refuses.
+  test): open and not a draft; head and base in the RuleSpec repository of
+  one two-letter country; base is the current `main` head and the candidate
+  contains it; 1 to 6 units; each module path is
+  `<jurisdiction>/<legislation|policies|regulations|statutes>/…/name.yaml`
+  with no segment that starts with a dot; the changed files are exactly each
+  unit's module and companion, all new (a candidate that also changes the
+  index file is refused, which is stricter than the owner-dispatch
+  admission); every module has an executable rule; a well-formed `passed`
+  record for the unit's citation, path and exact digests, checked by the
+  record reader of #2362, from an encoder version between the floor and the
+  signing version; exactly one trusted `success` status whose description is
+  the digest that the gate itself computes from those records; no
+  outstanding changes-requested review; the encoder `main` head is covered
+  by a version bump; the RuleSpec merge queue is empty; no earlier automatic
+  run for this head. A fact that is missing, of another type or not
+  completely read refuses.
 - **Validation** stays where it is: in the signing run, on the signing encoder
   version, before the signature.
 
@@ -219,9 +232,10 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
 | A contributor with write access forges a `passed` record | The status must be created by an enrolled publisher; the record digest must equal the status. |
 | The same record for other bytes | File digests in the record; the status is on one commit and names one records digest. |
 | A push between review and signing | The status is on the reviewed commit; a new head has none. The admission binds the exact head and revalidates three times. |
-| Repeat the review until it passes | One trusted status for each head; the publisher's ledger by file digests. |
+| Repeat the review until it passes | One trusted status for each head; the publisher's ledger by file digests. A changed byte gives a new review, so the ledger also caps the reviews of one module path (pull request 2). Until that cap exists this threat is only reduced. |
+| A write account floods the review context with statuses | Denial only: statuses by accounts that are not enrolled have no weight, and a list that is not completely read refuses. GitHub keeps at most 1,000 statuses for one commit and context, so a flood can also stop the publisher for that head; a new head clears it. |
 | A pull request from a fork | Head and base repository must both be the RuleSpec repository. |
-| A workflow or manifest change in the candidate | Only the module and the companion may change. The signing workflow runs from encoder `main`, never from the candidate. |
+| A workflow or manifest change in the candidate | Only the module and the companion may change, and a module path must lie under a RuleSpec root of a jurisdiction: a `.yaml` file under `.github/` or at the repository root is not a module. The signing workflow runs from encoder `main`, never from the candidate. |
 | A manual dispatch with chosen inputs | The `harness` basis requires the bot as actor; other accounts need the `owner_dispatch` basis. Inputs name a candidate; every fact is read live. |
 | A re-run of a run from before the change | The new environment is named by no earlier workflow revision. A re-run is attempt 2 and is refused. |
 | Secrets read by a branch workflow | The environment allows `main` only. RuleSpec repository secrets stay readable by branch workflows of write collaborators: revoke the unused ones (checklist). |
@@ -231,8 +245,9 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
 ### Rate and cost
 
 - A signing run reads GitHub anonymously: `35 + 4k` of 60 requests an hour for
-  one address; the status read adds one page. The automatic lane keeps `k` at
-  most 5 until authenticated reads exist (#2369, #2392).
+  one address; the status read adds one page in the normal case. The reader
+  stops at a fixed number of pages and refuses beyond it. The automatic lane
+  keeps `k` at most 5 until authenticated reads exist (#2369, #2392).
 - The dispatcher uses the workflow token (1,000 requests an hour for a
   repository, apart from the 5,000 of a personal token that agents share). One
   pass reads one list of pull requests and about six requests for each
