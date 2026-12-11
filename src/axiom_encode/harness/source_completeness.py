@@ -29444,7 +29444,15 @@ def _companion_test_issues(
         (id(branch), boundary.start, boundary.end): (interval, polarity)
         for branch, boundary, interval, polarity in conjoined_thresholds
     }
+    row_asserted_by_rule, row_case_originals = _sole_row_witness_views(
+        principal_rules, asserted_by_rule
+    )
+    row_cases_by_rule = {
+        name: [case for case in rule_cases if id(case) in row_case_originals]
+        for name, rule_cases in row_asserted_by_rule.items()
+    }
     missing_boundaries: list[tuple[SourceStructureBranch, NumericOccurrenceLike]] = []
+    first_missing_boundary = None
     direct_boundary_inputs: dict[int, tuple[str, ...]] = {}
     for branch, boundary in (
         *boundary_obligations,
@@ -29504,6 +29512,23 @@ def _companion_test_issues(
                     else (None, branch.path)
                 )
             continue
+        if first_missing_boundary is None:
+            first_missing_boundary = branch, boundary
+        if row_case_originals and _branch_boundary_test_witnesses(
+            branch,
+            boundary,
+            principal_rules=principal_rules,
+            principal_rule_paths=principal_rule_paths,
+            asserted_by_rule=row_cases_by_rule,
+            numeric_value_is_grounded=numeric_value_is_grounded,
+            formula_environment=formula_environment,
+            source_bound_constant_occurrences=source_bound_constant_occurrences,
+            extract_numeric_occurrences=extract_numeric_occurrences,
+            source_interval_and_polarity=conjoined_sources.get(
+                (id(branch), boundary.start, boundary.end)
+            ),
+        ):
+            continue
         missing_boundaries.append((branch, boundary))
         covering_rule_names = tuple(
             sorted(_rules_covering_branch(branch, principal_rule_paths))
@@ -29536,6 +29561,8 @@ def _companion_test_issues(
                 )
             )
     if missing_boundaries:
+        assert first_missing_boundary is not None
+        subject_branch, subject_boundary = first_missing_boundary
         rendered = ", ".join(
             f"{branch.label}={_boundary_value_text(occurrence.value)}"
             for branch, occurrence in missing_boundaries
@@ -29553,13 +29580,12 @@ def _companion_test_issues(
                     corpus_citation_path=corpus_citation_path,
                 ),
                 check=CHECK_TESTS_BOUNDARY_UNEXERCISED,
-                subject=_branch_subject(corpus_citation_path, missing_boundaries[0][0]),
+                subject=_branch_subject(corpus_citation_path, subject_branch),
                 # Name only the subject's own boundary: the fingerprint must not
                 # change when a different boundary is repaired.
                 expected=(
                     "case at "
-                    f"{missing_boundaries[0][0].label}="
-                    f"{_boundary_value_text(missing_boundaries[0][1].value)}"
+                    f"{subject_branch.label}={_boundary_value_text(subject_boundary.value)}"
                 ),
                 found=f"no case at {rendered}",
             )
@@ -29697,6 +29723,27 @@ def _companion_test_issues(
             formula_environment=formula_environment,
             calendar_date_declarations=calendar_date_declarations,
         )
+        row_allocation = (
+            _RowExceptionAllocation(
+                row_asserted_by_rule,
+                row_case_originals,
+                {
+                    witness
+                    for witness in _toggled_formula_boolean_selectors(
+                        principal_rules,
+                        asserted_by_rule=row_asserted_by_rule,
+                        formula_environment=formula_environment,
+                        calendar_date_declarations=calendar_date_declarations,
+                    )
+                    if any(
+                        identity in row_case_originals
+                        for identity in witness.case_pair_identity
+                    )
+                },
+            )
+            if row_case_originals
+            else None
+        )
         student_exception_branches = tuple(
             branch
             for branch in paired_exception_branches
@@ -29782,6 +29829,7 @@ def _companion_test_issues(
             asserted_by_rule=asserted_by_rule,
             toggled_exception_selectors=toggled_exception_selectors,
             extract_numeric_occurrences=extract_numeric_occurrences,
+            row_allocation=row_allocation,
         )
         if (
             missing_exception_branches
@@ -30148,6 +30196,10 @@ def _companion_test_issues(
                     corpus_citation_path=corpus_citation_path,
                 )
             )
+            if row_allocation is not None:
+                missing_exception_branches = row_allocation.unmatched(
+                    missing_exception_branches
+                )
         if missing_exception_branches:
             unsupported_row_outputs = [
                 f"case `{case.get('name') or '<unnamed>'}` output `{key}` "
@@ -30210,8 +30262,9 @@ def _companion_test_issues(
                     evidence=missing_exception_branches[0].text,
                 )
             )
-        missing_unconditional_branches = _unmatched_evidence_obligations(
-            {
+
+        def nonapplicability_cases(*, use_rows: bool = False):
+            return {
                 branch: _unconditional_nonapplicability_witnesses(
                     branch,
                     corpus_citation_path=corpus_citation_path,
@@ -30219,10 +30272,34 @@ def _companion_test_issues(
                     principal_rule_paths=principal_rule_paths,
                     asserted_by_rule=asserted_by_rule,
                     formula_environment=formula_environment,
+                    row_views=(row_cases_by_rule, row_case_originals)
+                    if use_rows
+                    else None,
                 )
                 for branch in unconditional_nonapplicability_branches
             }
+
+        nonapplicability = nonapplicability_cases()
+        missing_unconditional_branches = _unmatched_evidence_obligations(
+            nonapplicability
         )
+        if missing_unconditional_branches:
+            unconditional_subject = _branch_subject(
+                corpus_citation_path, missing_unconditional_branches[0]
+            )
+            if row_case_originals:
+                row_cases = nonapplicability_cases(use_rows=True)
+                still_missing = set(
+                    _unmatched_evidence_obligations(
+                        row_cases,
+                        previously_missing=missing_unconditional_branches,
+                    )
+                )
+                missing_unconditional_branches = tuple(
+                    branch
+                    for branch in missing_unconditional_branches
+                    if branch in still_missing
+                )
         if missing_unconditional_branches:
             missing_conditions = "; ".join(
                 f"{_branch_citation(corpus_citation_path, branch)}: `"
@@ -30236,9 +30313,7 @@ def _companion_test_issues(
                     "output whose formula executes to false and is asserted false "
                     f"by a companion case; missing: {missing_conditions}.",
                     check=CHECK_TESTS_NONAPPLICABILITY_UNWITNESSED,
-                    subject=_branch_subject(
-                        corpus_citation_path, missing_unconditional_branches[0]
-                    ),
+                    subject=unconditional_subject,
                     expected="principal Judgment asserted false",
                     found="no such output or assertion",
                     evidence=missing_unconditional_branches[0].text,
@@ -31826,6 +31901,8 @@ def _unwitnessed_formula_branches(
 
 def _unmatched_evidence_obligations(
     candidate_witnesses: dict[Any, set[Any]],
+    *,
+    previously_missing: Sequence[Any] = (),
 ) -> tuple[Any, ...]:
     """Return obligations excluded by a maximum one-witness-per-item match."""
 
@@ -31842,10 +31919,13 @@ def _unmatched_evidence_obligations(
                 return True
         return False
 
+    # In an augmented graph, keep every obligation the original graph matched.
+    # The augmenting paths may still move its witness to free a candidate.
+    formerly_missing = set(previously_missing)
     missing: list[Any] = []
     for obligation in sorted(
         candidate_witnesses,
-        key=lambda item: len(candidate_witnesses[item]),
+        key=lambda item: (item in formerly_missing, len(candidate_witnesses[item])),
     ):
         if not assign(obligation, set()):
             missing.append(obligation)
@@ -42078,6 +42158,34 @@ def _rounding_source_formula_branches(
     return (max(preceding, key=lambda branch: branch.end),)
 
 
+@dataclass
+class _RowExceptionAllocation:
+    assertions: dict[str, list[dict[str, Any]]]
+    originals: Mapping[int, int]
+    witnesses: set[_ExceptionWitness]
+    candidates: dict[SourceStructureBranch, set[tuple[int, Any]]] = dataclass_field(
+        default_factory=dict
+    )
+    missing: tuple[SourceStructureBranch, ...] = ()
+
+    def unmatched(
+        self, remaining: tuple[SourceStructureBranch, ...]
+    ) -> tuple[SourceStructureBranch, ...]:
+        """Extend the original match after independent evidence has been applied."""
+        pending = set(remaining)
+        missing = set(self.missing)
+        # Independently discharged branches still compete for witnesses, as
+        # they do when the equivalent flat cases are matched before discharge.
+        still_missing = set(
+            _unmatched_evidence_obligations(
+                self.candidates,
+                previously_missing=self.missing,
+            )
+        )
+        credited = (missing & pending) - still_missing
+        return tuple(branch for branch in remaining if branch not in credited)
+
+
 def _unwitnessed_exception_branches(
     exception_branches: Sequence[SourceStructureBranch],
     *,
@@ -42097,6 +42205,7 @@ def _unwitnessed_exception_branches(
     certified_transfers: Any = None,
     certified_paths: Any = None,
     certified_operations: Any = None,
+    row_allocation: _RowExceptionAllocation | None = None,
 ) -> tuple[SourceStructureBranch, ...]:
     bare_branches = (
         recognize_source_structure(
@@ -42189,6 +42298,33 @@ def _unwitnessed_exception_branches(
         missing = _unmatched_evidence_obligations(normalized)
     elif certified_replacement is not None:
         missing = _unmatched_evidence_obligations(augmented_witnesses)
+    if row_allocation is not None and row_allocation.witnesses and missing:
+        if certified_composition is None:
+            normalized = {
+                branch: {(0, witness) for witness in witnesses}
+                for branch, witnesses in augmented_witnesses.items()
+            }
+        for branch, resources in normalized.items():
+            witnesses = _exception_witnesses_for_branch(
+                branch,
+                source_text=source_text,
+                input_declarations=input_declarations,
+                formula_environment=formula_environment,
+                parameter_rules=parameter_rules,
+                corpus_citation_path=corpus_citation_path,
+                principal_rules=principal_rules,
+                principal_rule_paths=principal_rule_paths,
+                asserted_by_rule=row_allocation.assertions,
+                toggled_exception_selectors=row_allocation.witnesses,
+                extract_numeric_occurrences=extract_numeric_occurrences,
+            )
+            resources.update(
+                (0, _original_row_pair(witness, row_allocation.originals))
+                for witness in witnesses
+                if branch.required_principal_output in (None, witness.rule_name)
+            )
+        row_allocation.candidates = normalized
+        row_allocation.missing = missing
     # New operation evidence cannot retroactively authorize annual evidence
     # from an otherwise unmatched legacy witness. Annual activation is separate.
     if certified_paths is not None:
@@ -42311,10 +42447,11 @@ def _unconditional_nonapplicability_witnesses(
     principal_rule_paths: dict[str, set[tuple[str, ...]]],
     asserted_by_rule: dict[str, list[dict[str, Any]]],
     formula_environment: dict[str, Any],
+    row_views: tuple[dict[str, list[dict[str, Any]]], Mapping[int, int]] | None = None,
 ) -> set[tuple[str, int]]:
     """Return unique executable-false evidence for an unconditional rule."""
 
-    asserted_by_rule = _asserted_cases_with_bound_formula_inputs(
+    bound_assertions = _asserted_cases_with_bound_formula_inputs(
         principal_rules, asserted_by_rule
     )
     branch_text = _collapse_text(branch.text).lower()
@@ -42333,7 +42470,19 @@ def _unconditional_nonapplicability_witnesses(
             for citation_path, excerpt in _rule_source_excerpts(rule)
         ):
             continue
-        for case_index, case in enumerate(asserted_by_rule.get(rule_name, ())):
+        cases = bound_assertions.get(rule_name, ())
+        if row_views is not None:
+            row_cases, originals = row_views
+            bound_ids = {id(case) for case in cases}
+            cases = [
+                *cases,
+                *(
+                    case
+                    for case in row_cases.get(rule_name, ())
+                    if originals[id(case)] not in bound_ids
+                ),
+            ]
+        for case_index, case in enumerate(cases):
             asserted = _test_case_asserted_output_value(
                 case,
                 rule_name,
@@ -46024,6 +46173,79 @@ def _sole_table_row_scalar_case(
             for key, value in candidate["output"].items()
         },
     }
+
+
+def _sole_row_witness_case(
+    case: dict[str, Any],
+    rule: dict[str, Any],
+    principal_rules: Mapping[str, dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Build a flat replay view of the encoder's one-row assertion shape."""
+
+    tables = case.get("tables")
+    outputs = case.get("output")
+    if (
+        case.get("input", {}) != {}
+        or not isinstance(tables, dict)
+        or len(tables) != 1
+        or not isinstance(outputs, dict)
+        or not any(isinstance(value, list) for value in outputs.values())
+    ):
+        return None
+    # The runner uses row-ordered results for every derived assertion as soon as
+    # one output is listed. A scalar parameter can still accompany the row.
+    if any(
+        not isinstance(value, list)
+        and (owner := principal_rules.get(str(key).rsplit("#", 1)[-1])) is not None
+        and owner.get("kind") != "parameter"
+        for key, value in outputs.items()
+    ):
+        return None
+
+    replay = _sole_table_row_scalar_case(case, rule, principal_rules=principal_rules)
+    if replay is None or _case_input_principal_output_collisions(
+        replay, set(principal_rules)
+    ):
+        return None
+    return replay
+
+
+def _sole_row_witness_views(
+    principal_rules: Mapping[str, dict[str, Any]],
+    asserted_by_rule: dict[str, list[dict[str, Any]]],
+) -> tuple[dict[str, list[dict[str, Any]]], dict[int, int]]:
+    """Share one flat view across rules and record each original case's identity."""
+
+    views: dict[int, dict[str, Any] | None] = {}
+    for name, cases in asserted_by_rule.items():
+        for case in cases:
+            if id(case) not in views:
+                views[id(case)] = _sole_row_witness_case(
+                    case, principal_rules[name], principal_rules
+                )
+    originals = {
+        id(view): identity for identity, view in views.items() if view is not None
+    }
+    if not originals:
+        return asserted_by_rule, originals
+    return {
+        name: [case if views[id(case)] is None else views[id(case)] for case in cases]
+        for name, cases in asserted_by_rule.items()
+    }, originals
+
+
+def _original_row_pair(
+    witness: _ExceptionWitness, originals: Mapping[int, int]
+) -> _ExceptionWitness:
+    return replace(
+        witness,
+        case_pair_identity=tuple(
+            sorted(
+                originals.get(identity, identity)
+                for identity in witness.case_pair_identity
+            )
+        ),
+    )
 
 
 def _asserted_cases_with_bound_formula_inputs(
