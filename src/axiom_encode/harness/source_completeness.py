@@ -88,6 +88,12 @@ from axiom_encode.harness.non_computational import (
     NonComputationalProof,
     non_computational_unit_issues,
 )
+from axiom_encode.harness.numeric_recall_structural_labels import (
+    StructuralLabelDischarge,
+    discharge_covering,
+    module_encodes_ceiling,
+    structural_label_discharges,
+)
 from axiom_encode.harness.partnership_reporting_evidence import (
     certify_partnership_reporting,
 )
@@ -284,6 +290,10 @@ class CompleteSourceUnitAnalysis:
     # every other module; an empty claim without a proof is refused instead
     # (`complete-source-unit:non-computational/unproven`).
     non_computational: NonComputationalProof | None = None
+    # Each source occurrence that a structural label rule discharged
+    # (`numeric_recall_structural_labels`): rule id, number span, grammar
+    # match, in source order.
+    numeric_recall_discharges: tuple[dict[str, Any], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -3271,6 +3281,9 @@ def complete_source_numeric_recall_occurrences(
     nz_discharges = _nz_numeric_recall_discharge_spans(
         source_text, corpus_citation_path=corpus_citation_path
     )
+    label_discharges = structural_label_discharges(
+        source_text, corpus_citation_path=corpus_citation_path
+    )
     exempt |= structural
     source_map = _NumericRecallSourceMap(list(range(len(source_text))))
     with (
@@ -3337,8 +3350,10 @@ def complete_source_numeric_recall_occurrences(
     added = []
     for occurrence in demanded:
         span = source_map.source_span(occurrence.start, occurrence.end)
-        if span in nz_discharges or _structural_locator_occurrence(
-            source_text, span, structural
+        if (
+            span in nz_discharges
+            or discharge_covering(label_discharges, span) is not None
+            or _structural_locator_occurrence(source_text, span, structural)
         ):
             continue
         if span is not None and (
@@ -3352,13 +3367,14 @@ def complete_source_numeric_recall_occurrences(
         ):
             continue
         added.append(occurrence)
-    if nz_discharges:
+    if nz_discharges or label_discharges:
         # Use the original kept inventory above when deciding whether an
         # overlapping recall occurrence would have been added.
         kept = tuple(
             occurrence
             for occurrence in kept
             if (occurrence.start, occurrence.end) not in nz_discharges
+            and discharge_covering(label_discharges, occurrence.span) is None
         )
     return kept + tuple(added)
 
@@ -9599,6 +9615,26 @@ def _analyze_rulespec_payload(
         source_recall_map,
         structural_locators,
     )
+    # A proven structural label (`numeric_recall_structural_labels`) leaves
+    # the source view in both readings; each discharge is recorded.
+    label_discharges = structural_label_discharges(
+        source_text,
+        corpus_citation_path=corpus_citation_path,
+        module_encodes_ceiling=module_encodes_ceiling(payload),
+    )
+    applied_discharges: list[StructuralLabelDischarge] = []
+    if label_discharges:
+        undischarged = []
+        for occurrence in source_occurrences:
+            discharge = discharge_covering(
+                label_discharges,
+                source_recall_map.source_span(occurrence.start, occurrence.end),
+            )
+            if discharge is None:
+                undischarged.append(occurrence)
+            else:
+                applied_discharges.append(discharge)
+        source_occurrences = tuple(undischarged)
     unrepresented_occurrences = source_occurrences
     if (
         represented_annual_spans
@@ -9655,6 +9691,11 @@ def _analyze_rulespec_payload(
         if raw_span in nz_discharges or _structural_locator_occurrence(
             source_text, raw_span, structural_locators
         ):
+            covered_source_values += 1
+            continue
+        label_discharge = discharge_covering(label_discharges, raw_span)
+        if label_discharge is not None:
+            applied_discharges.append(label_discharge)
             covered_source_values += 1
             continue
         if local_relation_context is not None:
@@ -9732,6 +9773,9 @@ def _analyze_rulespec_payload(
         len(missing_source_values),
         tuple(dict.fromkeys(companion_obligations)),
         tuple(float(occurrence.value) for occurrence in source_occurrences),
+        numeric_recall_discharges=tuple(
+            item.record(source_text) for item in dict.fromkeys(applied_discharges)
+        ),
     )
 
 

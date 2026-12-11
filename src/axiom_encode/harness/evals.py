@@ -781,6 +781,35 @@ _SECTION_CROSS_REFERENCE_PATTERN = re.compile(
 _LEADING_ZERO_MANUAL_SECTION_PATTERN = re.compile(r"\b0\d{3}\.\d{2}(?:\.\d{2})?\b")
 
 
+def _ceiling_band_exempt_spans(
+    content: str, source_text: str, *, corpus_citation_path: str
+) -> tuple[tuple[int, int], ...]:
+    """The 1-99 cent band of a round-up instruction, when the module rounds up.
+
+    Positions are in ``source_text`` as given (not stripped), the coordinates
+    of ``complete_source_numeric_recall_occurrences``'s exempt spans.
+    """
+
+    from .numeric_recall_structural_labels import (
+        RULE_CEILING_BAND,
+        module_encodes_ceiling,
+        structural_label_discharges,
+    )
+
+    with contextlib.suppress(yaml.YAMLError, TypeError, ValueError):
+        if module_encodes_ceiling(yaml.safe_load(content)):
+            return tuple(
+                item.span
+                for item in structural_label_discharges(
+                    source_text,
+                    corpus_citation_path=corpus_citation_path,
+                    module_encodes_ceiling=True,
+                )
+                if item.rule == RULE_CEILING_BAND
+            )
+    return ()
+
+
 def _numeric_occurrence_source_text(
     source_text: str,
     *,
@@ -10879,9 +10908,18 @@ def _evaluate_artifact_in_scope(
                     profile=numeric_profile,
                 ),
                 exempt_source_spans=(
-                    source_backed_half_up_increment_spans(evaluation_source_text or "")
-                    if half_up_helper_count
-                    else ()
+                    *(
+                        source_backed_half_up_increment_spans(
+                            evaluation_source_text or ""
+                        )
+                        if half_up_helper_count
+                        else ()
+                    ),
+                    *_ceiling_band_exempt_spans(
+                        content,
+                        evaluation_source_text or "",
+                        corpus_citation_path=numeric_source_citation_path or "",
+                    ),
                 ),
             )
         )
