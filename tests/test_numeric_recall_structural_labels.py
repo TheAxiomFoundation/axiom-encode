@@ -32,6 +32,7 @@ VALUE_UNNAMED = "complete-source-unit:numeric-recall/value-unnamed"
 CEIL_RULE = {
     "name": "rounded_reduction",
     "kind": "derived",
+    "dtype": "Money",
     "versions": [{"formula": "ceil(unrounded_reduction)"}],
 }
 
@@ -159,6 +160,7 @@ def test_every_rule_is_registered():
         labels.RULE_REGISTER_HISTORY,
         labels.RULE_SECTION_LABEL,
         labels.RULE_CEILING_BAND,
+        labels.RULE_DIGIT_JOINER,
     }
 
 
@@ -605,3 +607,340 @@ def test_eval_exempts_the_band_only_for_a_ceiling_module():
         _ceiling_band_exempt_spans(module(CEIL_RULE), BAND, corpus_citation_path=NON_US)
         == ()
     )
+
+
+# -- review of the first version: attacks and fixes ------------------------------
+
+from axiom_encode.harness.validator_pipeline import (  # noqa: E402
+    extract_typed_numeric_inventory_occurrences_from_text as _inventory,
+)
+
+
+def _assert_no_release(switched_off, source, citation, kept):
+    """The rules release nothing here: both readings equal the rules-off ones.
+
+    `kept` names the values at stake; the structural locator reader may
+    already drop some of them on main."""
+
+    for profile in PROFILES:
+        off = switched_off(source, citation, profile)
+        assert _readings(source, citation, profile) == off, (profile, off, kept)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(
+            "Ann lives alone, so her household size is 1. Bob lives with his wife, "
+            "so his household size is 2. Carl lives with his wife and son, so his "
+            "household size is 3. Each household applies.",
+            id="household-sizes-ending-sentences",
+        ),
+        pytest.param(
+            "The minimum household size is 1. The maximum number of cars is 2. "
+            "The months counted are 3. Each applies.",
+            id="limits-ending-sentences",
+        ),
+        pytest.param(
+            "Pay Fees 1. Then Rent 2. Then Utilities 3. Then Phone",
+            id="capital-words-after-numbers",
+        ),
+        pytest.param(
+            "The first payment is $1. The second payment is $2. The third payment "
+            "is $3. Each payment counts.",
+            id="amounts-ending-sentences",
+        ),
+        pytest.param(
+            "A child counts from age 1. A toddler counts from age 2. A preschooler "
+            "counts from age 3. Older children count too.",
+            id="ages-ending-sentences",
+        ),
+        pytest.param(
+            "The first review is in month 1. The second review is in month 2. The "
+            "last review is in month 3. Reviews are logged.",
+            id="months-ending-sentences",
+        ),
+        pytest.param(
+            "The first rate is 1. The second rate is 2. The third rate is 3. "
+            "Rates are percentages of the line.",
+            id="rates-ending-sentences",
+        ),
+    ],
+)
+def test_sentence_final_quantities_are_no_flattened_list(switched_off, source):
+    _assert_kept(switched_off, source, REG, [1.0, 2.0, 3.0])
+
+
+@pytest.mark.parametrize(
+    ("source", "kept"),
+    [
+        (
+            "Limits:\n1. 130 percent of poverty\n2. 165 percent for elderly\n",
+            [1.3, 1.65],
+        ),
+        ("Household size Maximum allotment\n1 $291\n2 $535\n3 $766\n", [1.0, 2.0, 3.0]),
+        (
+            "Household size Maximum allotment\n1. $291\n2. $535\n3. $766\n",
+            [1.0, 2.0, 3.0],
+        ),
+        (
+            "Allotment by size\n1. Person $291\n2. Persons $535\n3. Persons $766\n",
+            [1.0, 2.0, 3.0],
+        ),
+        (
+            "Allotment by size\n1. Member $291\n2. Members $535\n3. Members $766\n",
+            [1.0, 2.0, 3.0],
+        ),
+        (
+            "Benefit Level 1 is $100. Benefit Level 2 is $200. Level 3 is $300.\n",
+            [1.0, 2.0, 3.0],
+        ),
+        ("The period is:\n(1) year for students;\n(2) years for others.\n", [1.0, 2.0]),
+        ("List:\n1. 5\n2. 10\n3. 15\n", [1.0, 2.0, 3.0, 5.0, 10.0, 15.0]),
+        ("4. Fourth item applies\n5. Fifth item applies\n", [4.0, 5.0]),
+        (
+            "Requirements:\n1. Apply in person\n2. Wait 3 months\n3. Report changes\n",
+            [3.0],
+        ),
+    ],
+)
+def test_list_quantity_look_alikes_release_nothing(switched_off, source, kept):
+    _assert_no_release(switched_off, source, REG, kept)
+
+
+def test_ordinal_and_quantity_of_one_value_are_separate_occurrences():
+    source = "Requirements:\n1. Apply in person\n2. Wait\n3. Report within 3 months\n"
+    assert _view(source, REG).count(3.0) == 1
+    assert 3.0 in _typed(source, REG)
+
+
+def test_flattened_list_under_an_outline_label_still_releases(switched_off):
+    source = (
+        "Count: A. Liquid Assets 1. Cash on hand 2. Money in banks 3. Savings bonds"
+    )
+    _assert_released(switched_off, source, REG, [], [1.0, 2.0, 3.0])
+
+
+# -- R3 anchor and boundaries ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("source", "kept"),
+    [
+        pytest.param(
+            "Households of 5 DE Reg. 1234 (2/1/02) pay.", [5.0], id="mid-sentence"
+        ),
+        pytest.param(
+            "Pay $40.\n5 Pa.B. 1234 (March 4, 2000)\n", [5.0], id="other-state"
+        ),
+        pytest.param(
+            "End. 1234 DE Reg. 5 (01/01/10)", [1234.0], id="four-digit-volume"
+        ),
+        pytest.param("End. 13 DE Reg. 1086 (01/01/201)", [13.0], id="three-digit-year"),
+        pytest.param("End. $13 DE Reg. 1086 (02/01/10)", [13.0], id="amount-sign"),
+    ],
+)
+def test_register_note_needs_a_history_position_and_its_grammar(
+    switched_off, source, kept
+):
+    _assert_kept(switched_off, source, DE, kept)
+    assert labels.RULE_REGISTER_HISTORY not in _rules(source, DE)
+
+
+def test_register_note_at_a_line_start_and_in_a_run_releases(switched_off):
+    source = "Report it.\n13 DE Reg. 1086 (02/01/10) 15 DE Reg. 1030 (01/01/12)"
+    _assert_released(switched_off, source, DE, [], [13.0, 15.0])
+
+
+def test_delaware_code_citation_is_not_a_register_note():
+    assert not labels.register_history_discharges(
+        "Under 16 Del. C. 512 (1) pay $40.", corpus_citation_path=DE
+    )
+
+
+# -- R4a ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "values"),
+    [
+        ("ages 18-49", [18.0, 49.0]),
+        ("$1-$99", [1.0, 99.0]),
+        ("pages 3-5", [3.0, 5.0]),
+        ("is -5 now", [-5.0]),
+        ("income - 20% deduction", [0.2]),
+        ("a -1 adjustment", [-1.0]),
+        ("gross-1,442", [1442.0]),
+        ("(-4580)", [-4580.0]),
+    ],
+)
+def test_signs_that_no_mask_orphaned_are_unchanged(text, values):
+    assert sorted(o.value for o in _inventory(text, profile="legacy")) == sorted(values)
+
+
+def test_digit_joiner_reading_is_recorded_in_both_readings():
+    source = "The information noted in FS 888-1 shall be requested."
+    rules = {r["rule"] for r in _analysis(source, REG).numeric_recall_discharges}
+    assert labels.RULE_DIGIT_JOINER in rules
+    records: list = []
+    sc.complete_source_numeric_recall_occurrences(
+        source,
+        corpus_citation_path=REG,
+        extract_numeric_occurrences=functools.partial(
+            extract_typed_numeric_inventory_occurrences_from_text, profile="legacy"
+        ),
+        discharge_records=records,
+    )
+    joiner = [r for r in records if r["rule"] == labels.RULE_DIGIT_JOINER]
+    assert [r["text"] for r in joiner] == ["888-1"]
+
+
+def test_occurrence_count_records_its_discharges():
+    source = "Rules: 1) Report; 2) Keep records; 3) Pay. 13 DE Reg. 1086 (02/01/10)"
+    records: list = []
+    sc.complete_source_numeric_recall_occurrences(
+        source,
+        corpus_citation_path=DE,
+        extract_numeric_occurrences=functools.partial(
+            extract_typed_numeric_inventory_occurrences_from_text, profile="legacy"
+        ),
+        discharge_records=records,
+    )
+    assert {r["rule"] for r in records} == {
+        labels.RULE_LIST_ORDINAL,
+        labels.RULE_REGISTER_HISTORY,
+    }
+    assert all(source[slice(*r["matched"])] == r["text"] for r in records)
+
+
+# -- R4b -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("source", "citation", "kept"),
+    [
+        ("Section 9007 allows $2,000 in resources.\n", DE, [2000.0]),
+        ("A Section 8 voucher of $500 counts.\n", DE, [8.0, 500.0]),
+        ("Chapter 301 households of 4 get $20.\n", ME, [301.0, 4.0, 20.0]),
+        # The recorded Maine grammar belongs to chapter 301 only.
+        (
+            "See FS 444-3 for $40.\n",
+            "us-me/regulation/dhhs/ofi/chapter-332/block-1",
+            [40.0],
+        ),
+    ],
+)
+def test_quantities_after_section_cues_release_nothing(
+    switched_off, source, citation, kept
+):
+    _assert_no_release(switched_off, source, citation, kept)
+
+
+def test_recorded_grammar_does_not_reach_a_second_document():
+    assert (
+        labels.section_label_grammar("us-me/regulation/dhhs/ofi/chapter-332/block-1")
+        is None
+    )
+    assert not labels.section_label_discharges(
+        "per Section 999-3 Chart 8.",
+        corpus_citation_path="us-me/regulation/dhhs/ofi/chapter-332/block-1",
+    )
+
+
+def test_unit_label_outside_the_document_number_proves_no_grammar():
+    assert (
+        labels.section_label_grammar(
+            "us-de/regulation/title-16/9000-food-stamp-program/8046"
+        )
+        is None
+    )
+
+
+def test_three_digit_chart_and_list_numbers_are_not_labels():
+    assert not [
+        d
+        for d in labels.section_label_discharges(
+            "per Section 999-3 Chart 100.", corpus_citation_path=ME
+        )
+        if "100" in "per Section 999-3 Chart 100."[slice(*d.span)]
+    ]
+    assert not labels.list_ordinal_discharges(
+        "Do: 100. Ask the unit; 101. Ask the office."
+    )
+
+
+def test_a_span_that_overlaps_a_discharge_is_not_covered():
+    discharge = labels.StructuralLabelDischarge(
+        labels.RULE_LIST_ORDINAL, (5, 7), (5, 8)
+    )
+    assert discharge.covers((5, 7)) and discharge.covers((6, 7))
+    assert not discharge.covers((4, 7))
+    assert not discharge.covers((6, 8))
+    assert not discharge.covers((6, 6))
+    assert not discharge.covers(None)
+
+
+# -- the ceiling must round money -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        pytest.param(
+            {"name": "years", "versions": [{"formula": "ceil(months / 12)"}]},
+            id="ceil-of-a-count",
+        ),
+        pytest.param(
+            {
+                "name": "amount",
+                "dtype": "Money",
+                "rounding": "half_up",
+                "versions": [{"formula": "income * 0.3"}],
+            },
+            id="money-rounded-half-up",
+        ),
+        pytest.param(
+            {
+                "name": "amount",
+                "dtype": "Money",
+                "rounding": "floor",
+                "versions": [{"formula": "income * 0.3"}],
+            },
+            id="money-rounded-down",
+        ),
+    ],
+)
+def test_ceiling_band_kept_without_a_money_ceiling(rule):
+    source = BAND + "Pay $40.\n"
+    assert {1.0, 99.0} <= _typed(source, REG, scalars=(0.3,), extra_rules=(rule,))
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        pytest.param(CEIL_RULE, id="ceil-of-money"),
+        pytest.param(
+            {
+                "name": "amount",
+                "unit": "USD",
+                "rounding": "ceil",
+                "versions": [{"formula": "income * 0.3"}],
+            },
+            id="usd-rounded-up",
+        ),
+    ],
+)
+def test_ceiling_band_released_with_a_money_ceiling(rule):
+    source = BAND + "Pay $40.\n"
+    assert not {99.0} & _typed(source, REG, scalars=(0.3,), extra_rules=(rule,))
+
+
+def test_eval_records_the_ceiling_band():
+    from axiom_encode.harness.evals import _ceiling_band_exemptions
+
+    content = yaml.safe_dump(
+        {"format": "rulespec/v1", "module": {}, "rules": [CEIL_RULE]}
+    )
+    (item,) = _ceiling_band_exemptions(content, BAND, corpus_citation_path=REG)
+    assert item.rule == labels.RULE_CEILING_BAND
+    assert item.record(BAND)["text"].endswith("1-99¢")

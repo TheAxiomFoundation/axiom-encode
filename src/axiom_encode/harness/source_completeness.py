@@ -90,6 +90,7 @@ from axiom_encode.harness.non_computational import (
 )
 from axiom_encode.harness.numeric_recall_structural_labels import (
     StructuralLabelDischarge,
+    digit_joiner_records,
     discharge_covering,
     module_encodes_ceiling,
     structural_label_discharges,
@@ -3246,6 +3247,7 @@ def complete_source_numeric_recall_occurrences(
     corpus_citation_path: str,
     extract_numeric_occurrences: NumericOccurrenceExtractor,
     exempt_source_spans: Iterable[tuple[int, int]] = (),
+    discharge_records: list[dict[str, Any]] | None = None,
 ) -> tuple[NumericOccurrenceLike, ...]:
     """Return the source numbers a complete-source occurrence count demands.
 
@@ -3266,6 +3268,10 @@ def complete_source_numeric_recall_occurrences(
 
     The returned occurrences carry source positions, except an added recall
     occurrence, which carries its recall-text position.
+
+    ``discharge_records``, when given, receives one record per applied
+    structural label discharge and per digit-joiner reading (positions in the
+    stripped source text), as `CompleteSourceUnitAnalysis` records them.
     """
 
     source_text = authoritative_source_text.strip()
@@ -3367,14 +3373,26 @@ def complete_source_numeric_recall_occurrences(
         ):
             continue
         added.append(occurrence)
+    applied: list[StructuralLabelDischarge] = []
     if nz_discharges or label_discharges:
         # Use the original kept inventory above when deciding whether an
         # overlapping recall occurrence would have been added.
-        kept = tuple(
-            occurrence
-            for occurrence in kept
-            if (occurrence.start, occurrence.end) not in nz_discharges
-            and discharge_covering(label_discharges, occurrence.span) is None
+        undischarged = []
+        for occurrence in kept:
+            if (occurrence.start, occurrence.end) in nz_discharges:
+                continue
+            discharge = discharge_covering(label_discharges, occurrence.span)
+            if discharge is not None:
+                applied.append(discharge)
+                continue
+            undischarged.append(occurrence)
+        kept = tuple(undischarged)
+    if discharge_records is not None:
+        discharge_records.extend(
+            item.record(source_text) for item in dict.fromkeys(applied)
+        )
+        discharge_records.extend(
+            digit_joiner_records(source_text, (item.span for item in kept))
         )
     return kept + tuple(added)
 
@@ -9775,6 +9793,13 @@ def _analyze_rulespec_payload(
         tuple(float(occurrence.value) for occurrence in source_occurrences),
         numeric_recall_discharges=tuple(
             item.record(source_text) for item in dict.fromkeys(applied_discharges)
+        )
+        + digit_joiner_records(
+            source_text,
+            (
+                recall_map.source_span(occurrence.start, occurrence.end)
+                for occurrence in unrepresented_occurrences
+            ),
         ),
     )
 

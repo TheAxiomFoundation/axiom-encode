@@ -781,13 +781,15 @@ _SECTION_CROSS_REFERENCE_PATTERN = re.compile(
 _LEADING_ZERO_MANUAL_SECTION_PATTERN = re.compile(r"\b0\d{3}\.\d{2}(?:\.\d{2})?\b")
 
 
-def _ceiling_band_exempt_spans(
+def _ceiling_band_exemptions(
     content: str, source_text: str, *, corpus_citation_path: str
-) -> tuple[tuple[int, int], ...]:
-    """The 1-99 cent band of a round-up instruction, when the module rounds up.
+) -> tuple[Any, ...]:
+    """The 1-99 cent band discharges of a round-up instruction, when the module
+    rounds a money amount up (`numeric_recall_structural_labels`).
 
-    Positions are in ``source_text`` as given (not stripped), the coordinates
-    of ``complete_source_numeric_recall_occurrences``'s exempt spans.
+    Spans are positions in ``source_text`` as given (not stripped), the
+    coordinates of ``complete_source_numeric_recall_occurrences``'s exempt
+    spans.
     """
 
     from .numeric_recall_structural_labels import (
@@ -799,7 +801,7 @@ def _ceiling_band_exempt_spans(
     with contextlib.suppress(yaml.YAMLError, TypeError, ValueError):
         if module_encodes_ceiling(yaml.safe_load(content)):
             return tuple(
-                item.span
+                item
                 for item in structural_label_discharges(
                     source_text,
                     corpus_citation_path=corpus_citation_path,
@@ -808,6 +810,17 @@ def _ceiling_band_exempt_spans(
                 if item.rule == RULE_CEILING_BAND
             )
     return ()
+
+
+def _ceiling_band_exempt_spans(
+    content: str, source_text: str, *, corpus_citation_path: str
+) -> tuple[tuple[int, int], ...]:
+    return tuple(
+        item.span
+        for item in _ceiling_band_exemptions(
+            content, source_text, corpus_citation_path=corpus_citation_path
+        )
+    )
 
 
 def _numeric_occurrence_source_text(
@@ -1084,6 +1097,9 @@ class EvalArtifactMetrics:
     covered_source_numeric_occurrence_count: int = 0
     missing_source_numeric_occurrence_count: int = 0
     numeric_occurrence_issues: list[str] = field(default_factory=list)
+    # Structural label discharges and digit-joiner readings of the occurrence
+    # count (`numeric_recall_structural_labels`), for audit.
+    numeric_occurrence_discharges: list[dict[str, Any]] = field(default_factory=list)
     generalist_review_pass: bool | None = None
     generalist_review_score: float | None = None
     generalist_review_issues: list[str] = field(default_factory=list)
@@ -6689,6 +6705,9 @@ def _eval_result_from_payload(
             numeric_occurrence_issues=list(
                 metrics_payload.get("numeric_occurrence_issues") or []
             ),
+            numeric_occurrence_discharges=list(
+                metrics_payload.get("numeric_occurrence_discharges") or []
+            ),
             generalist_review_pass=metrics_payload.get("generalist_review_pass"),
             generalist_review_score=metrics_payload.get("generalist_review_score"),
             generalist_review_issues=list(
@@ -10894,7 +10913,25 @@ def _evaluate_artifact_in_scope(
             half_up_recall_source_text or "",
         ),
     )
+    numeric_occurrence_discharges: list[dict[str, Any]] = []
     if require_complete_source_unit:
+        ceiling_exemptions = _ceiling_band_exemptions(
+            content,
+            evaluation_source_text or "",
+            corpus_citation_path=numeric_source_citation_path or "",
+        )
+        # Recorded in the stripped source's coordinates, as the other records.
+        lead = len(evaluation_source_text or "") - len(
+            (evaluation_source_text or "").lstrip()
+        )
+        numeric_occurrence_discharges.extend(
+            {
+                **item.record(evaluation_source_text or ""),
+                "span": [item.span[0] - lead, item.span[1] - lead],
+                "matched": [item.matched[0] - lead, item.matched[1] - lead],
+            }
+            for item in ceiling_exemptions
+        )
         # Count the source numbers positionally (#1801): the source inventory
         # minus the occurrences that the numeric-recall reading removes in
         # place (page numbers, table labels, locators), plus every number
@@ -10915,12 +10952,9 @@ def _evaluate_artifact_in_scope(
                         if half_up_helper_count
                         else ()
                     ),
-                    *_ceiling_band_exempt_spans(
-                        content,
-                        evaluation_source_text or "",
-                        corpus_citation_path=numeric_source_citation_path or "",
-                    ),
+                    *(item.span for item in ceiling_exemptions),
                 ),
+                discharge_records=numeric_occurrence_discharges,
             )
         )
     else:
@@ -11102,6 +11136,7 @@ def _evaluate_artifact_in_scope(
         covered_source_numeric_occurrence_count=covered_source_numeric_occurrence_count,
         missing_source_numeric_occurrence_count=missing_source_numeric_occurrence_count,
         numeric_occurrence_issues=numeric_occurrence_issues,
+        numeric_occurrence_discharges=numeric_occurrence_discharges,
         generalist_review_pass=generalist_review_result.passed,
         generalist_review_score=generalist_review_result.score,
         generalist_review_issues=generalist_review_result.issues,

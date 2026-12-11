@@ -21,8 +21,9 @@ Rules (``STRUCTURAL_LABEL_RULES``):
 ``register-history/state-register-note``
     A state register history note, as one whole citation: volume, the
     jurisdiction's own register reporter (a closed list per State), page, and a
-    parenthesized date (``13 DE Reg. 1086 (02/01/10)``). Every number inside the
-    note is discharged.
+    parenthesized date (``13 DE Reg. 1086 (02/01/10)``), at a history position
+    (it opens a line or follows the end of a sentence or of another note).
+    Every number inside the note is discharged.
 ``section-label/own-document``
     A cross-reference to a section of the unit's own document: a cue
     (``Section``, ``Sections``, ``§``, ``§§``, or a recorded document cue such as
@@ -33,9 +34,9 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     (``SECTION_LABEL_DOCUMENTS``).
 ``rounding-band/whole-dollar-ceiling``
     The band ``1-99¢`` (or ``1 through 99 cents``) of an instruction to round up
-    to the next whole dollar. Discharged only when the module encodes the
-    ceiling (``ceil(`` in a formula or ``rounding: ceil``); the caller checks
-    that and passes the module evidence.
+    to the next whole dollar. Discharged only when the module rounds a money
+    amount up (a currency rule with ``ceil(`` in its formula or ``rounding:
+    ceil``); the caller checks that and passes the module evidence.
 
 No rule is a list of words near which numbers are ignored: each matches the
 whole label, and a number that the grammar does not cover keeps its demand.
@@ -52,6 +53,9 @@ RULE_LIST_ORDINAL = "list-ordinal/consecutive-run"
 RULE_REGISTER_HISTORY = "register-history/state-register-note"
 RULE_SECTION_LABEL = "section-label/own-document"
 RULE_CEILING_BAND = "rounding-band/whole-dollar-ceiling"
+#: Not a discharge: the record of a number read after a digit joiner
+#: (`888-1`), which the tokenizer reads as `1`, never `-1`.
+RULE_DIGIT_JOINER = "digit-joiner/not-a-sign"
 
 #: The registered rules and what each proves.
 STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
@@ -59,6 +63,7 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
     RULE_REGISTER_HISTORY: "a whole state register history note citation",
     RULE_SECTION_LABEL: "a cued label of the unit's own document's sections",
     RULE_CEILING_BAND: "the 1-99 cent band of a whole-dollar ceiling instruction",
+    RULE_DIGIT_JOINER: "a number after a dash between digit groups, read unsigned",
 }
 
 
@@ -129,12 +134,18 @@ _ITEM_LETTER = re.compile(r"[ \t]+[\"“‘'(]?(?P<first>[^\W\d_])")
 # that line. `line`: nothing (or only a list conjunction). `lead`: the colon of
 # a lead-in clause. `semicolon`: an item separator `;`, optionally with a list
 # conjunction (`; or 2)`). `sentence`: a full stop. `word`: directly after a
-# word, as in a list flattened into running text. Anything else: `other`.
+# word, as in a list flattened into running text; `outline`: a word after a
+# parent outline label on the same line (`A. Liquid Assets 1.`). Anything else:
+# `other`.
 _LABEL_POSITIONS = (
     ("line", re.compile(r"\A[ \t]*(?:(?:and|or)[ \t]+)?\Z", re.IGNORECASE)),
     ("lead", re.compile(r":[ \t]*\Z")),
     ("semicolon", re.compile(r";[ \t]*(?:(?:and|or)[ \t]+)?\Z", re.IGNORECASE)),
     ("sentence", re.compile(r"[^\W\d_)\]][.][ \t]+\Z|[)\]][.][ \t]+\Z")),
+    (
+        "outline",
+        re.compile(r"(?:\A|[ \t])[A-Z]\.[ \t]+[A-Z][^.;:\n]*[^\W\d_][ \t]+\Z"),
+    ),
     ("word", re.compile(r"[^\W\d_][ \t]+\Z")),
 )
 #: The longest distance between two labels of one run, in characters.
@@ -182,7 +193,7 @@ def _list_labels(text: str, form: re.Pattern[str]) -> list[_ListLabel]:
             continue  # `pp. 4.`, `e.g. 1.`: a number after an abbreviation
         position = _label_position(text, match.start())
         capital = item["first"].isupper()
-        if position == "other" or (position == "word" and not capital):
+        if position == "other" or (position in {"word", "outline"} and not capital):
             continue  # no list grammar admits this position
         word = re.match(r"[ \t]+[\"“‘'(]?([^\W\d_]+)", text[match.end() :])
         stem = word.group(1).lower() if word else ""
@@ -214,8 +225,10 @@ def _run_is_proven(run: Sequence[_ListLabel]) -> bool:
       line (k >= 2).
     - Sentence list: label 1 opens a line; every later label opens a line or
       follows a full stop; every item starts with a capital (k >= 3).
-    - Flattened list: every label after the first directly follows a word of
-      the item before it; every item starts with a capital (k >= 3).
+    - Flattened list: label 1 opens a line, follows a lead-in colon, a
+      sentence end or a parent outline label (`A. Assets 1. Cash`); every
+      later label directly follows a word of the item before it; every item
+      starts with a capital (k >= 3).
     """
 
     if len(run) < 2:
@@ -243,7 +256,16 @@ def _run_is_proven(run: Sequence[_ListLabel]) -> bool:
         return False
     if first.position == "line" and positions <= {"line", "sentence"}:
         return True
-    return positions == {"word"}
+    # A flattened list needs a proven opening: label 1 opens a line, follows a
+    # lead-in colon or a sentence end, or follows a parent outline label
+    # (`A. Liquid Assets 1. Cash`). A number that ends a sentence after a word
+    # (`household size is 1.`) opens nothing.
+    return positions <= {"word", "outline"} and first.position in {
+        "line",
+        "lead",
+        "sentence",
+        "outline",
+    }
 
 
 def _proven_runs(labels: Sequence[_ListLabel]) -> Iterable[list[_ListLabel]]:
@@ -315,10 +337,15 @@ _REGISTER_DATE = (
 
 
 def _register_note_pattern(reporters: Sequence[str]) -> re.Pattern[str]:
+    # A history position: the note opens a line (or the text), or follows the
+    # end of a sentence or of another note (`.`, `!`, `?`, `)` or `]`, then a
+    # space). `Households of 5 DE Reg. ...` is no history note.
+    opening = r"(?:^[ \t]*|(?<=[.!?)\]][ \t]))"
     return re.compile(
-        r"(?<![\w.,$/\-–])(?P<vol>[1-9]\d{0,2})[ \t]+"
+        opening + r"(?<![\w.,$/\-–])(?P<vol>[1-9]\d{0,2})[ \t]+"
         rf"(?:{'|'.join(reporters)})[ \t]+(?P<page>[1-9]\d{{0,4}})[ \t]*"
-        rf"\((?P<date>{_REGISTER_DATE})\)"
+        rf"\((?P<date>{_REGISTER_DATE})\)",
+        re.MULTILINE,
     )
 
 
@@ -452,16 +479,36 @@ def ceiling_band_discharges(text: str) -> tuple[StructuralLabelDischarge, ...]:
 _CEIL_CALL = re.compile(r"(?<![\w.])ceil\s*\(")
 
 
+def _currency_units(payload: Mapping[str, Any]) -> set[str]:
+    units = payload.get("units")
+    return {
+        unit["name"]
+        for unit in (units if isinstance(units, list) else ())
+        if isinstance(unit, Mapping)
+        and isinstance(unit.get("name"), str)
+        and unit.get("kind") == "currency"
+    }
+
+
 def module_encodes_ceiling(payload: object) -> bool:
-    """Whether a RuleSpec payload rounds a value up: a `ceil(` or `rounding: ceil`."""
+    """Whether a RuleSpec payload rounds a money amount up.
+
+    The rule must be a currency rule (`dtype: Money`, `unit: USD`, or a unit
+    the module declares with `kind: currency`) and round up: `rounding: ceil`
+    or a `ceil(` call in its formula. A `ceil` of a count (`ceil(months / 12)`)
+    or another rounding mode proves nothing about a cent band.
+    """
 
     if not isinstance(payload, Mapping):
         return False
     rules = payload.get("rules")
     if not isinstance(rules, list):
         return False
+    currency_units = {"USD"} | _currency_units(payload)
     for rule in rules:
         if not isinstance(rule, Mapping):
+            continue
+        if not (rule.get("dtype") == "Money" or rule.get("unit") in currency_units):
             continue
         if rule.get("rounding") == "ceil":
             return True
@@ -471,6 +518,47 @@ def module_encodes_ceiling(payload: object) -> bool:
             if isinstance(formula, str) and _CEIL_CALL.search(formula):
                 return True
     return False
+
+
+# -- digit joiner records --------------------------------------------------------
+
+_DIGIT_JOINER_DASHES = "-\u2010\u2011\u2012\u2013\u2212"
+
+
+def digit_joiner_records(
+    source_text: str, spans: Iterable[tuple[int, int] | None]
+) -> tuple[dict[str, Any], ...]:
+    """Records of the occurrences that follow a dash between two digit groups.
+
+    The tokenizer (`_blank_orphaned_digit_joiners`) never reads such a dash as
+    a minus sign; each occurrence it applies to is recorded for audit, with
+    the dash and the digit group before it as the matched span.
+    """
+
+    records = []
+    for span in spans:
+        if span is None:
+            continue
+        start, end = span
+        if not (
+            2 <= start < len(source_text)
+            and source_text[start - 1] in _DIGIT_JOINER_DASHES
+            and source_text[start - 2].isdigit()
+            and source_text[start].isdigit()
+        ):
+            continue
+        left = start - 2
+        while left > 0 and source_text[left - 1].isdigit():
+            left -= 1
+        records.append(
+            {
+                "rule": RULE_DIGIT_JOINER,
+                "span": [start, end],
+                "matched": [left, end],
+                "text": source_text[left:end],
+            }
+        )
+    return tuple(records)
 
 
 # -- entry point ---------------------------------------------------------------
