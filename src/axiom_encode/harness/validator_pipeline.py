@@ -84,6 +84,7 @@ from axiom_encode.codex_cli import (
     codex_auth_secrets,
     redact_codex_auth_secrets,
     resolve_codex_cli,
+    stop_codex_process,
     with_codex_model_availability_hint,
 )
 from axiom_encode.companion_entities import (
@@ -752,8 +753,8 @@ def review_call_issue_text(index: int, total: int, issue: str) -> str:
     return f"[review call {index} of {total}] {issue}"
 
 
-# The reviewer CLI one thread last started, as (backend, model). A review
-# record names its reviewer from this; nothing reads it to decide a verdict.
+# Metadata for the reviewer CLI one thread last started. A review record
+# uses it to identify its reviewer and record any Codex fallback kill.
 _REVIEWER_CLI_STARTED = threading.local()
 
 
@@ -761,6 +762,7 @@ def _note_reviewer_cli_started(backend: str | None, model: str | None) -> None:
     _REVIEWER_CLI_STARTED.identity = (
         None if backend is None else (backend, str(model or ""))
     )
+    _REVIEWER_CLI_STARTED.codex_fallback_kill = False
 
 
 def _reviewer_cli_started() -> tuple[str, str] | None:
@@ -1061,6 +1063,7 @@ def _run_codex_reviewer_cli(
                 # signing supervisor only its captured, isolated home is
                 # forwarded; the sandbox above keeps the review read-only.
                 include_supervisor_codex_home=True,
+                is_codex=True,
             )
         else:
             result = _run_subprocess_with_idle_timeout(
@@ -1070,6 +1073,7 @@ def _run_codex_reviewer_cli(
                 cwd=cwd,
                 env=local_environment,
                 env_is_final=True,
+                is_codex=True,
             )
         secrets |= codex_auth_secrets(codex_home)
         # The event stream of a run that exits 0 is stdout alone: a log line
@@ -1079,7 +1083,10 @@ def _run_codex_reviewer_cli(
         stream = result.output if result.returncode != 0 or stdout is None else stdout
         text = _extract_codex_text_output(redact_codex_auth_secrets(stream, secrets))
         return redact_codex_auth_secrets(text, secrets), result.returncode
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
+        _REVIEWER_CLI_STARTED.codex_fallback_kill = getattr(
+            exc, "codex_fallback_kill", False
+        )
         return f"Timeout after {timeout}s", 1
     except FileNotFoundError:
         _note_reviewer_cli_started(None, None)
@@ -1121,6 +1128,7 @@ def _run_subprocess_with_idle_timeout(
     env: Mapping[str, str] | None = None,
     include_supervisor_codex_home: bool = False,
     env_is_final: bool = False,
+    is_codex: bool = False,
     poll_interval: float = 0.5,
 ) -> _SubprocessRunResult:
     """Run a subprocess, aborting if it stops emitting output for too long.
@@ -1179,24 +1187,29 @@ def _run_subprocess_with_idle_timeout(
                     values.append((1, stat.st_size, stat.st_mtime_ns))
                 return values[0], values[1]
 
+            def _stop_for_timeout(seconds: int) -> subprocess.TimeoutExpired:
+                error = subprocess.TimeoutExpired(cmd, seconds)
+                if is_codex:
+                    error.codex_fallback_kill = stop_codex_process(process)
+                else:
+                    process.kill()
+                    process.wait()
+                return error
+
             while True:
                 if process.poll() is not None:
                     break
 
                 now = time.time()
                 if now - start > timeout:
-                    process.kill()
-                    process.wait()
-                    raise subprocess.TimeoutExpired(cmd, timeout)
+                    raise _stop_for_timeout(timeout)
 
                 snapshot = _snapshot()
                 if snapshot != last_snapshot:
                     last_snapshot = snapshot
                     last_activity = now
                 elif idle_timeout >= 0 and now - last_activity >= idle_timeout:
-                    process.kill()
-                    process.wait()
-                    raise subprocess.TimeoutExpired(cmd, idle_timeout)
+                    raise _stop_for_timeout(idle_timeout)
 
                 time.sleep(poll_interval)
 
@@ -38073,6 +38086,7 @@ class ValidationResult:
     companion_actuals: RuleSpecCompanionActuals | None = field(
         default=None, repr=False, compare=False
     )
+    codex_fallback_kill: bool = False
 
 
 def _normalize_validation_staging_text(
@@ -44846,6 +44860,7 @@ Output ONLY valid JSON:
                 duration_ms=duration,
                 error=str(e),
                 prompt_sha256=prompt_sha256,
+                codex_fallback_kill=_REVIEWER_CLI_STARTED.codex_fallback_kill,
             )
 
     def _run_chunked_generalist_review(
@@ -44958,6 +44973,7 @@ Output ONLY valid JSON:
                 error=f"{number}: {stopped.error or 'no verdict'}",
                 prompt_sha256=prompt_sha256,
                 details={REVIEW_CALLS_DETAIL: review_calls},
+                codex_fallback_kill=stopped.codex_fallback_kill,
             )
 
         whole = stopped is None and calls_made == len(prompts)

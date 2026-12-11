@@ -4,14 +4,18 @@ import hashlib
 import inspect
 import json
 import os
+import signal
 import subprocess
+import sys
 import tempfile
 import threading
+import time
 import uuid
 from collections import Counter
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
+from textwrap import dedent
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -19,7 +23,7 @@ import pytest
 import requests
 import yaml
 
-from axiom_encode import corpus_resolver
+from axiom_encode import codex_cli, corpus_resolver
 from axiom_encode.corpus_resolver import (
     InvalidCorpusCitationError,
     LocalCorpusRelease,
@@ -58,6 +62,7 @@ from axiom_encode.harness.evals import (
     _clean_generated_file_content,
     _clear_eval_target_artifacts,
     _codex_prompt_timeouts,
+    _CodexWaitResult,
     _command_looks_out_of_bounds,
     _command_uses_policyengine_skill,
     _contained_eval_output_file,
@@ -5776,7 +5781,7 @@ class TestCodexPromptEval:
         @hides_environment
         def return_after_deadline(*_args, **_kwargs):
             clock[0] = 106.0
-            return False
+            return _CodexWaitResult()
 
         with (
             evals_module._active_eval_case_budget(5),
@@ -5800,7 +5805,7 @@ class TestCodexPromptEval:
         assert response.trace["timeout_reason"] == "wall"
         assert response.trace["timeout_seconds"] == 5
 
-    def test_wait_for_codex_process_terminates_after_stable_last_message(
+    def test_wait_for_codex_process_interrupts_after_stable_last_message(
         self, tmp_path
     ):
         last_message = tmp_path / ".codex-last-message.txt"
@@ -5810,14 +5815,14 @@ class TestCodexPromptEval:
             def __init__(self):
                 self.args = ["codex", "exec"]
                 self.returncode = None
-                self.terminated = False
+                self.signals = []
 
             def poll(self):
                 return self.returncode
 
-            def terminate(self):
-                self.terminated = True
-                self.returncode = -15
+            def send_signal(self, sig):
+                self.signals.append(sig)
+                self.returncode = -sig
 
             def wait(self, timeout=None):
                 return self.returncode
@@ -5826,7 +5831,7 @@ class TestCodexPromptEval:
                 self.returncode = -9
 
         process = FakeProcess()
-        terminated = _wait_for_codex_process(
+        result = _wait_for_codex_process(
             process,
             last_message,
             timeout=1,
@@ -5834,8 +5839,149 @@ class TestCodexPromptEval:
             poll_interval=0,
         )
 
-        assert terminated is True
-        assert process.terminated is True
+        assert result.terminated_after_output is True
+        assert result.codex_fallback_kill is False
+        assert process.signals == [signal.SIGINT]
+        assert process.returncode == -signal.SIGINT
+
+    @pytest.mark.parametrize(
+        ("stop", "exits_on_sigint", "timeout_stage", "timeout_reason"),
+        [
+            ("settled", True, None, None),
+            ("settled", False, None, None),
+            ("output_cap", False, None, None),
+            ("idle", False, "encoder", "idle"),
+            ("wall", False, "encoder", "wall"),
+            ("case_budget", False, "case_budget", "wall"),
+            ("case_budget_after_wait", False, "case_budget", "wall"),
+        ],
+    )
+    def test_run_codex_prompt_eval_interrupts_before_killing(
+        self,
+        tmp_path,
+        monkeypatch,
+        stop,
+        exits_on_sigint,
+        timeout_stage,
+        timeout_reason,
+    ):
+        output_expected = stop in ("settled", "output_cap")
+        stub = tmp_path / "codex"
+        stub.write_text(
+            f"#!{sys.executable}\n"
+            + dedent(
+                f"""\
+                import signal
+                import sys
+                import time
+                from pathlib import Path
+
+                def interrupt(signum, frame):
+                    with Path("codex-signals").open("a") as log:
+                        print(signum, file=log)
+                    if {exits_on_sigint!r}:
+                        raise SystemExit(0)
+
+                signal.signal(signal.SIGINT, interrupt)
+                signal.alarm(10)
+                output = Path(sys.argv[sys.argv.index("-o") + 1])
+                if {output_expected!r}:
+                    output.write_text("ready\\n")
+                Path("codex-ready").touch()
+                revision = 0
+                while True:
+                    if {stop == "output_cap"!r}:
+                        revision += 1
+                        pending = output.with_suffix(".pending")
+                        pending.write_text(f"ready {{revision}}\\n")
+                        pending.replace(output)
+                    time.sleep(0.01)
+                """
+            )
+        )
+        stub.chmod(0o700)
+        monkeypatch.setenv("AXIOM_ENCODE_CODEX_BIN", str(stub))
+        monkeypatch.setenv("CODEX_HOME", str(tmp_path / "empty-codex-home"))
+        grace_seconds = 0.25
+        monkeypatch.setattr(codex_cli, "CODEX_SHUTDOWN_GRACE_SECONDS", grace_seconds)
+        wall_seconds = 0.15 if stop == "wall" else 5
+        idle_seconds = 0.15 if stop == "idle" else 3
+        monkeypatch.setattr(
+            evals_module,
+            "_codex_prompt_timeouts",
+            lambda _: (wall_seconds, idle_seconds),
+        )
+
+        processes = []
+        signals = []
+        send_signal = subprocess.Popen.send_signal
+
+        def record_signal(process, sig):
+            signals.append((sig, time.monotonic()))
+            return send_signal(process, sig)
+
+        def wait_for_stub(process, *args, **kwargs):
+            processes.append(process)
+            ready_deadline = time.monotonic() + 5
+            while not (tmp_path / "codex-ready").exists():
+                assert process.poll() is None, "Codex stub exited before becoming ready"
+                assert time.monotonic() < ready_deadline, "Codex stub did not start"
+                time.sleep(0.01)
+            if stop == "case_budget_after_wait":
+                # Exercise the caller's late-budget check with Codex still alive.
+                evals_module._EVAL_CASE_DEADLINE_MONOTONIC.set(time.monotonic() - 1)
+                return _CodexWaitResult()
+            return _wait_for_codex_process(
+                process,
+                *args,
+                **kwargs,
+                settle_seconds=2 if stop == "output_cap" else 0,
+                max_output_wait_seconds=0.1,
+                poll_interval=0.025,
+            )
+
+        monkeypatch.setattr(subprocess.Popen, "send_signal", record_signal)
+        monkeypatch.setattr(evals_module, "_wait_for_codex_process", wait_for_stub)
+        workspace = EvalWorkspace(
+            root=tmp_path,
+            source_text_file=tmp_path / "source.txt",
+            manifest_file=tmp_path / "context-manifest.json",
+        )
+        runner = parse_runner_spec("codex:gpt-5.4")
+        try:
+            with evals_module._active_eval_case_budget(
+                1 if stop == "case_budget" else 10
+            ):
+                response = _run_codex_prompt_eval(runner, workspace, "prompt")
+        finally:
+            for process in processes:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+
+        fallback_kill = not exits_on_sigint
+        expected_signals = [signal.SIGINT]
+        if fallback_kill:
+            expected_signals.append(signal.SIGKILL)
+        assert [sig for sig, _ in signals] == expected_signals
+        assert (tmp_path / "codex-signals").read_text().splitlines() == [
+            str(signal.SIGINT.value)
+        ]
+        if fallback_kill:
+            assert signals[1][1] - signals[0][1] >= grace_seconds
+            assert processes[0].returncode == -signal.SIGKILL
+        else:
+            assert processes[0].returncode == 0
+        assert response.codex_fallback_kill is fallback_kill
+        assert response.trace["codex_fallback_kill"] is fallback_kill
+        assert response.timeout_stage == timeout_stage
+        assert response.timeout_reason == timeout_reason
+        if output_expected:
+            assert response.error is None
+            assert response.text.startswith("ready")
+        else:
+            assert response.timed_out is True
+            assert response.text == ""
 
 
 def test_build_eval_prompt_targets_rulespec_yaml(tmp_path):
@@ -9148,6 +9294,9 @@ def test_run_codex_prompt_eval_records_idle_timeout_threshold(tmp_path):
         def poll(self):
             return self.returncode
 
+        def send_signal(self, sig):
+            self.returncode = -sig
+
         def wait(self, timeout=None):
             return self.returncode
 
@@ -9206,6 +9355,9 @@ def test_codex_timeout_error_names_limit_last_event_and_its_age(tmp_path):
 
         def poll(self):
             return self.returncode
+
+        def send_signal(self, sig):
+            self.returncode = -sig
 
         def wait(self, timeout=None):
             return self.returncode
@@ -9294,15 +9446,16 @@ def test_codex_timeout_error_counts_only_completed_commands():
 def test_wait_for_codex_process_reports_age_of_last_activity(tmp_path):
     class NeverEnds:
         args = ["codex"]
+        returncode = None
 
         def poll(self):
-            return None
+            return self.returncode
 
-        def terminate(self):
-            pass
+        def send_signal(self, sig):
+            self.returncode = -sig
 
         def wait(self, timeout=None):
-            return 0
+            return self.returncode
 
         def kill(self):
             pass
@@ -9343,6 +9496,9 @@ def test_codex_idle_timeout_precedes_longer_case_budget(tmp_path, monkeypatch):
 
         def poll(self):
             return self.returncode
+
+        def send_signal(self, sig):
+            self.returncode = -sig
 
         def wait(self, timeout=None):
             return self.returncode
@@ -9548,7 +9704,9 @@ def test_eval_result_payload_round_trips_prompt_digests():
     with pytest.raises(ValueError, match="invalid boolean field"):
         _eval_result_from_payload(malformed_payload)
 
-    def test_wait_for_codex_process_terminates_after_persistent_output(self, tmp_path):
+
+class TestCodexPromptEvalOutputAndTimeouts:
+    def test_wait_for_codex_process_interrupts_after_persistent_output(self, tmp_path):
         last_message = tmp_path / ".codex-last-message.txt"
         last_message.write_text("ready\n")
 
@@ -9556,16 +9714,16 @@ def test_eval_result_payload_round_trips_prompt_digests():
             def __init__(self):
                 self.args = ["codex", "exec"]
                 self.returncode = None
-                self.terminated = False
+                self.signals = []
 
             def poll(self):
                 if self.returncode is None:
                     last_message.touch()
                 return self.returncode
 
-            def terminate(self):
-                self.terminated = True
-                self.returncode = -15
+            def send_signal(self, sig):
+                self.signals.append(sig)
+                self.returncode = -sig
 
             def wait(self, timeout=None):
                 return self.returncode
@@ -9574,7 +9732,7 @@ def test_eval_result_payload_round_trips_prompt_digests():
                 self.returncode = -9
 
         process = FakeProcess()
-        terminated = _wait_for_codex_process(
+        result = _wait_for_codex_process(
             process,
             last_message,
             timeout=1,
@@ -9583,8 +9741,10 @@ def test_eval_result_payload_round_trips_prompt_digests():
             poll_interval=0,
         )
 
-        assert terminated is True
-        assert process.terminated is True
+        assert result.terminated_after_output is True
+        assert result.codex_fallback_kill is False
+        assert process.signals == [signal.SIGINT]
+        assert process.returncode == -signal.SIGINT
 
     def test_wait_for_codex_process_times_out_when_heartbeat_stalls(self, tmp_path):
         last_message = tmp_path / ".codex-last-message.txt"
@@ -9595,14 +9755,14 @@ def test_eval_result_payload_round_trips_prompt_digests():
             def __init__(self):
                 self.args = ["codex", "exec"]
                 self.returncode = None
-                self.terminated = False
+                self.signals = []
 
             def poll(self):
                 return self.returncode
 
-            def terminate(self):
-                self.terminated = True
-                self.returncode = -15
+            def send_signal(self, sig):
+                self.signals.append(sig)
+                self.returncode = -sig
 
             def wait(self, timeout=None):
                 return self.returncode
@@ -9611,7 +9771,7 @@ def test_eval_result_payload_round_trips_prompt_digests():
                 self.returncode = -9
 
         process = FakeProcess()
-        with pytest.raises(subprocess.TimeoutExpired):
+        with pytest.raises(subprocess.TimeoutExpired) as exc_info:
             _wait_for_codex_process(
                 process,
                 last_message,
@@ -9621,7 +9781,10 @@ def test_eval_result_payload_round_trips_prompt_digests():
                 poll_interval=0,
             )
 
-        assert process.terminated is True
+        assert exc_info.value.timeout_reason == "idle"
+        assert exc_info.value.codex_fallback_kill is False
+        assert process.signals == [signal.SIGINT]
+        assert process.returncode == -signal.SIGINT
 
     def test_run_codex_prompt_eval_accepts_stable_last_message_on_termination(
         self, tmp_path
@@ -9632,7 +9795,7 @@ def test_eval_result_payload_round_trips_prompt_digests():
             runner=runner,
             output_root=tmp_path / "out",
             source_text="nil amount",
-            axiom_rules_path=tmp_path / "axiom-rules-engine",
+            axiom_rules_path=_canonical_rulespec_content_root(tmp_path, "uk"),
             mode="cold",
             extra_context_paths=[],
         )
@@ -9671,8 +9834,8 @@ def test_eval_result_payload_round_trips_prompt_digests():
             def poll(self):
                 return self.returncode
 
-            def terminate(self):
-                self.returncode = -15
+            def send_signal(self, sig):
+                self.returncode = -sig
 
             def wait(self, timeout=None):
                 return self.returncode
@@ -9690,9 +9853,9 @@ def test_eval_result_payload_round_trips_prompt_digests():
             max_idle_seconds=120.0,
             poll_interval=0.5,
         ):
-            process.terminate()
+            process.send_signal(signal.SIGINT)
             process.wait()
-            return True
+            return _CodexWaitResult(terminated_after_output=True)
 
         with (
             patch("axiom_encode.harness.evals.subprocess.Popen", FakePopen),
@@ -9716,7 +9879,7 @@ def test_eval_result_payload_round_trips_prompt_digests():
             runner=runner,
             output_root=tmp_path / "out",
             source_text="maximum disregard",
-            axiom_rules_path=tmp_path / "axiom-rules-engine",
+            axiom_rules_path=_canonical_rulespec_content_root(tmp_path, "uk"),
             mode="cold",
             extra_context_paths=[],
         )
@@ -9733,8 +9896,8 @@ def test_eval_result_payload_round_trips_prompt_digests():
             def poll(self):
                 return self.returncode
 
-            def terminate(self):
-                self.returncode = -15
+            def send_signal(self, sig):
+                self.returncode = -sig
 
             def wait(self, timeout=None):
                 return self.returncode
@@ -9763,7 +9926,7 @@ def test_eval_result_payload_round_trips_prompt_digests():
             runner=runner,
             output_root=tmp_path / "out",
             source_text="self-employment expenses",
-            axiom_rules_path=tmp_path / "axiom-rules-engine",
+            axiom_rules_path=_canonical_rulespec_content_root(tmp_path, "us-ca"),
             mode="cold",
             extra_context_paths=[],
         )
@@ -9800,7 +9963,7 @@ def test_eval_result_payload_round_trips_prompt_digests():
         ):
             observed["max_idle_seconds"] = max_idle_seconds
             process.returncode = 0
-            return False
+            return _CodexWaitResult()
 
         with (
             patch("axiom_encode.harness.evals.subprocess.Popen", FakePopen),
@@ -25078,7 +25241,7 @@ class TestCodexPromptEvalPolicyEngineSkillIsolation:
             patch("axiom_encode.harness.evals.subprocess.Popen", FakePopen),
             patch(
                 "axiom_encode.harness.evals._wait_for_codex_process",
-                return_value=False,
+                return_value=_CodexWaitResult(),
             ),
         ):
             _run_codex_prompt_eval(runner, workspace, "prompt")
@@ -25154,7 +25317,7 @@ class TestCodexPromptEvalPolicyEngineSkillIsolation:
             patch("axiom_encode.harness.evals.subprocess.Popen", FakePopen),
             patch(
                 "axiom_encode.harness.evals._wait_for_codex_process",
-                return_value=False,
+                return_value=_CodexWaitResult(),
             ),
         ):
             response = _run_codex_prompt_eval(runner, workspace, "prompt")
@@ -25207,7 +25370,7 @@ class TestCodexPromptEvalPolicyEngineSkillIsolation:
             patch("axiom_encode.harness.evals.subprocess.Popen", FakePopen),
             patch(
                 "axiom_encode.harness.evals._wait_for_codex_process",
-                return_value=False,
+                return_value=_CodexWaitResult(),
             ),
         ):
             response = _run_codex_prompt_eval(runner, workspace, "prompt")

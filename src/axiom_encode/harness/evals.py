@@ -47,6 +47,7 @@ from axiom_encode.codex_cli import (
     codex_auth_secrets,
     redact_codex_auth_secrets,
     resolve_codex_cli,
+    stop_codex_process,
     validate_codex_reasoning_effort,
     with_codex_model_availability_hint,
 )
@@ -1457,6 +1458,7 @@ class EvalPromptResponse:
     timeout_reason: str | None = None
     timeout_seconds: float | None = None
     timeout_attempts: int = 0
+    codex_fallback_kill: bool = False
 
 
 @dataclass
@@ -3348,6 +3350,7 @@ def _combine_retry_response(
         timeout_reason=latest_timeout[2],
         timeout_seconds=latest_timeout[3],
         timeout_attempts=timeout_attempts,
+        codex_fallback_kill=initial.codex_fallback_kill or retry.codex_fallback_kill,
     )
 
 
@@ -19461,6 +19464,7 @@ def _run_codex_prompt_eval(
 
     start = time.time()
     terminated_after_output = False
+    codex_fallback_kill = False
     timed_out = False
     timeout_stage = None
     timeout_reason = None
@@ -19497,7 +19501,7 @@ def _run_codex_prompt_eval(
             env=codex_env,
         )
         try:
-            terminated_after_output = _wait_for_codex_process(
+            wait_result = _wait_for_codex_process(
                 process,
                 last_message_file=last_message_file,
                 timeout=codex_timeout_seconds,
@@ -19523,9 +19527,12 @@ def _run_codex_prompt_eval(
             timeout_reason = "wall" if case_budget_triggered else backend_timeout_reason
             triggering_timeout_seconds = float(exc.timeout)
             last_activity_age_seconds = getattr(exc, "last_activity_age_seconds", None)
-            process.kill()
-            process.wait()
+            codex_fallback_kill = getattr(exc, "codex_fallback_kill", None)
+            if codex_fallback_kill is None:
+                codex_fallback_kill = stop_codex_process(process)
         else:
+            terminated_after_output = wait_result.terminated_after_output
+            codex_fallback_kill = wait_result.codex_fallback_kill
             remaining = _remaining_eval_case_budget_seconds()
             if remaining is not None and remaining <= 0:
                 timed_out = True
@@ -19533,8 +19540,7 @@ def _run_codex_prompt_eval(
                 timeout_reason = "wall"
                 triggering_timeout_seconds = _EVAL_CASE_TIMEOUT_SECONDS.get()
                 if process.poll() is None:
-                    process.kill()
-                    process.wait()
+                    codex_fallback_kill = stop_codex_process(process)
 
         auth_secrets |= codex_auth_secrets(codex_home)
 
@@ -19659,6 +19665,7 @@ def _run_codex_prompt_eval(
             ),
             "wall_timeout_seconds": codex_timeout_seconds,
             "idle_timeout_seconds": codex_idle_timeout_seconds,
+            "codex_fallback_kill": codex_fallback_kill,
             "events": events,
         },
         unexpected_accesses=unexpected_accesses,
@@ -19668,6 +19675,7 @@ def _run_codex_prompt_eval(
         timeout_reason=timeout_reason,
         timeout_seconds=triggering_timeout_seconds if timed_out else None,
         timeout_attempts=1 if timed_out else 0,
+        codex_fallback_kill=codex_fallback_kill,
     )
 
 
@@ -19878,18 +19886,24 @@ def _claude_encoder_timeout_seconds() -> int:
     )
 
 
+@dataclass(frozen=True)
+class _CodexWaitResult:
+    terminated_after_output: bool = False
+    codex_fallback_kill: bool = False
+
+
 def _wait_for_codex_process(
     process: subprocess.Popen[str],
     last_message_file: Path,
-    timeout: int,
+    timeout: int | float,
     *,
     heartbeat_paths: Sequence[Path] | None = None,
     settle_seconds: float = 5.0,
     max_output_wait_seconds: float = 30.0,
     max_idle_seconds: float = 120.0,
     poll_interval: float = 0.5,
-) -> bool:
-    """Wait for Codex CLI, terminating it once output is stable or persistent."""
+) -> _CodexWaitResult:
+    """Wait for Codex CLI, interrupting it once output is stable or persistent."""
     start = time.monotonic()
     last_snapshot: tuple[int, int] | None = None
     stable_since: float | None = None
@@ -19927,22 +19941,17 @@ def _wait_for_codex_process(
             error.last_activity_age_seconds = now - last_activity_at
             raise error
         if completed:
-            return False
+            return _CodexWaitResult()
 
         current_heartbeat_snapshot = _snapshot_activity()
         if current_heartbeat_snapshot != heartbeat_snapshot:
             heartbeat_snapshot = current_heartbeat_snapshot
             last_activity_at = now
         elif now - last_activity_at >= max_idle_seconds:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
             error = subprocess.TimeoutExpired(process.args, max_idle_seconds)
             error.timeout_reason = "idle"
             error.last_activity_age_seconds = now - last_activity_at
+            error.codex_fallback_kill = stop_codex_process(process)
             raise error
 
         if last_message_file.exists():
@@ -19959,13 +19968,10 @@ def _wait_for_codex_process(
                 if snapshot == last_snapshot:
                     stable_since = stable_since or now
                     if now - stable_since >= settle_seconds:
-                        process.terminate()
-                        try:
-                            process.wait(timeout=5)
-                        except subprocess.TimeoutExpired:
-                            process.kill()
-                            process.wait()
-                        return True
+                        return _CodexWaitResult(
+                            terminated_after_output=True,
+                            codex_fallback_kill=stop_codex_process(process),
+                        )
                 else:
                     last_snapshot = snapshot
                     stable_since = None
@@ -19973,13 +19979,10 @@ def _wait_for_codex_process(
                         output_seen_at is not None
                         and now - output_seen_at >= max_output_wait_seconds
                     ):
-                        process.terminate()
-                        try:
-                            process.wait(timeout=5)
-                        except subprocess.TimeoutExpired:
-                            process.kill()
-                            process.wait()
-                        return True
+                        return _CodexWaitResult(
+                            terminated_after_output=True,
+                            codex_fallback_kill=stop_codex_process(process),
+                        )
 
         time.sleep(poll_interval)
 

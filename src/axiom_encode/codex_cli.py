@@ -1,13 +1,32 @@
-"""Helpers for locating the Codex CLI used by Axiom Encode."""
+"""Helpers for running the Codex CLI used by Axiom Encode."""
 
 from __future__ import annotations
 
 import json
 import os
 import shutil
+import signal
+import subprocess
 from pathlib import Path
 
 DEFAULT_CODEX_REASONING_EFFORT = "low"
+# Allow two 45-second shutdown waits (see issue #2527), plus 5 seconds to exit.
+CODEX_SHUTDOWN_GRACE_SECONDS = 95
+
+
+def stop_codex_process(process: subprocess.Popen[str]) -> bool:
+    """Interrupt and reap Codex, returning whether SIGKILL was needed."""
+    if process.poll() is not None:
+        return False
+
+    process.send_signal(signal.SIGINT)
+    try:
+        process.wait(timeout=CODEX_SHUTDOWN_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        return True
+    return False
 
 
 def validate_codex_reasoning_effort(effort: str) -> str:
