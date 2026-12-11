@@ -254,14 +254,24 @@ def pipeline_repair_columns(record: Mapping[str, Any]) -> dict[str, Any]:
             raise ValueError(
                 f"Attempt {record.get('citation')!r} has malformed pipeline_repairs"
             )
-        if count is not None and count != len(repairs):
+        if (
+            count is not None
+            and count != len(repairs)
+            and not any(
+                item.get("repair") == "earlier_repairs_unknown" for item in repairs
+            )
+        ):
             raise ValueError(
                 f"Attempt {record.get('citation')!r} has a pipeline_repair_count "
                 "that does not match its pipeline_repairs"
             )
+        names = sorted({str(item["repair"]) for item in repairs})
         return {
-            "pipeline_repair_count": len(repairs),
-            "pipeline_repairs": sorted({str(item["repair"]) for item in repairs}),
+            # A kept module whose earlier repairs are unknown: not measured.
+            "pipeline_repair_count": (
+                None if "earlier_repairs_unknown" in names else len(repairs)
+            ),
+            "pipeline_repairs": names,
         }
     if count is None:
         return {"pipeline_repair_count": None, "pipeline_repairs": []}

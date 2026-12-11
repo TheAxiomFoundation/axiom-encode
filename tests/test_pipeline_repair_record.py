@@ -688,3 +688,171 @@ def test_staging_records_the_section_that_is_written(tmp_path):
     main, _tests, records = _stage(tmp_path, response, record=True)
     assert main == _MAIN.encode()
     assert records == []
+
+
+# -- carried records on the production retry paths --------------------------------
+
+
+def _retry_eval_fixture(tmp_path):
+    from tests.test_repair_overlay_failure_is_retryable import (
+        _bind_corpus,
+        _make_workspace,
+    )
+
+    output_root = tmp_path / "out"
+    workspace = _make_workspace(output_root / "_eval_workspaces" / "workspace")
+    policy_path = tmp_path / "policy"
+    policy_path.mkdir()
+    rules_path = tmp_path / "rules"
+    rules_path.mkdir()
+    return output_root, workspace, policy_path, rules_path, _bind_corpus(tmp_path)
+
+
+_KEPT_RECORD = dict(_RECORD, file="63-503.yaml")
+
+
+def test_an_accepted_retained_candidate_carries_its_repairs(tmp_path):
+    from tests.test_repair_overlay_failure_is_retryable import _metrics
+
+    output_root, workspace, policy_path, rules_path, release = _retry_eval_fixture(
+        tmp_path
+    )
+    candidate = evals.ValidationRetryCandidate(
+        rulespec="format: rulespec/v1\nrules: []\n",
+        tests="[]\n",
+        pipeline_repairs=(_KEPT_RECORD,),
+    )
+    with (
+        patch(
+            "axiom_encode.harness.evals.prepare_eval_workspace", return_value=workspace
+        ),
+        patch(
+            "axiom_encode.harness.evals._run_prompt_eval",
+            side_effect=AssertionError("model must not run"),
+        ),
+        patch("axiom_encode.harness.evals._hydrate_eval_root"),
+        patch(
+            "axiom_encode.harness.evals._evaluate_generated_artifact_with_repairs",
+            return_value=_metrics(passed=True),
+        ),
+    ):
+        [result] = evals.run_model_eval(
+            citations=["us-ca/regulation/mpp/63-503"],
+            runner_specs=["codex:gpt-5.5"],
+            output_root=output_root,
+            policy_path=policy_path,
+            runtime_axiom_rules_path=rules_path,
+            corpus_release=release,
+            mode="cold",
+            validation_retry_candidate=candidate,
+            accept_valid_retry_candidate=True,
+        )
+    assert result.success is True
+    assert result.pipeline_repairs == [dict(_KEPT_RECORD, phase="carried")]
+
+
+def test_a_restored_overlay_base_carries_its_repairs(tmp_path):
+    output_root, workspace, policy_path, rules_path, release = _retry_eval_fixture(
+        tmp_path
+    )
+    source_unit = evals.resolve_corpus_source_unit(
+        "us-ca/regulation/mpp/63-503", release
+    )
+    candidate = evals.ValidationRetryCandidate(
+        rulespec="format: rulespec/v1\nrules: []\n",
+        pipeline_repairs=(_KEPT_RECORD,),
+    )
+    response = evals.EvalPromptResponse(
+        text="format: rulespec/v1\nmodule:\n  summary: stub\nrules: []\n",
+        duration_ms=1,
+    )
+    with (
+        patch(
+            "axiom_encode.harness.evals.resolve_corpus_source_unit",
+            return_value=source_unit,
+        ),
+        patch(
+            "axiom_encode.harness.evals.prepare_eval_workspace", return_value=workspace
+        ),
+        patch("axiom_encode.harness.evals._run_prompt_eval", return_value=response),
+        patch("axiom_encode.harness.evals.evaluate_artifact", return_value=None),
+        patch("axiom_encode.harness.evals._hydrate_eval_root"),
+        patch(
+            "axiom_encode.harness.evals._overlay_validation_retry_candidate",
+            side_effect=ValueError("overlay failed"),
+        ),
+    ):
+        result = evals._run_single_eval(
+            citation="us-ca/regulation/mpp/63-503",
+            runner=evals.parse_runner_spec("codex:gpt-5.5"),
+            output_root=output_root,
+            policy_path=policy_path,
+            runtime_axiom_rules_path=rules_path,
+            corpus_release=release,
+            mode="cold",
+            extra_context_paths=[],
+            source_unit=source_unit,
+            validation_retry_candidate=candidate,
+        )
+    assert Path(result.output_file).read_text() == candidate.rulespec
+    assert dict(_KEPT_RECORD, phase="carried") in result.pipeline_repairs
+
+
+def test_the_encode_retry_context_keeps_the_candidate_records():
+    rejected = cli._FailedEncodeAttempt(
+        result=object(),
+        error="Generated RuleSpec failed CI validation",
+        candidate=cli.ValidationRetryCandidate(
+            rulespec="format: rulespec/v1\nrules: []\n",
+            tests="[]\n",
+            pipeline_repairs=(_KEPT_RECORD,),
+        ),
+        validation_issues=("issue",),
+        validation_issue_count=1,
+    )
+    _feedback, candidate = cli._encode_validation_retry_context(
+        [rejected],
+        initial_retry_candidate=cli.ValidationRetryCandidate(
+            "format: rulespec/v1\nrules: []\n", "[]\n"
+        ),
+    )
+    assert candidate.pipeline_repairs == (_KEPT_RECORD,)
+
+
+def test_a_candidate_from_an_earlier_command_has_unknown_repairs(tmp_path):
+    root = tmp_path / "rejected"
+    module = root / "statutes" / "26" / "example.yaml"
+    module.parent.mkdir(parents=True)
+    module.write_text(_MAIN)
+    module.with_name("example.test.yaml").write_text(_TESTS)
+    args = type(
+        "Args",
+        (),
+        {
+            "repair_candidate_root": str(root),
+            "repair_candidate_path": "statutes/26/example.yaml",
+            "repair_candidate_rulespec_sha256": _sha(_MAIN),
+            "repair_candidate_tests_sha256": _sha(_TESTS),
+        },
+    )()
+    candidate = cli._load_initial_validation_retry_candidate(args)
+    assert candidate.pipeline_repairs is None
+
+    records: list[dict] = []
+    token = evals._PIPELINE_REPAIRS.set(records)
+    try:
+        evals._carry_candidate_pipeline_repairs(candidate)
+    finally:
+        evals._PIPELINE_REPAIRS.reset(token)
+    assert [r["repair"] for r in records] == [evals.PIPELINE_REPAIRS_UNKNOWN]
+
+    result = _eval_result(pipeline_repairs=records)
+    assert (
+        cli._initial_encode_outcome(result, apply_requested=False)[
+            "pipeline_repair_count"
+        ]
+        is None
+    )
+    row = _fact(result.to_dict())
+    assert row["pipeline_repair_count"] is None
+    assert row["pipeline_repairs"] == [evals.PIPELINE_REPAIRS_UNKNOWN]

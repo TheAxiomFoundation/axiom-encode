@@ -307,8 +307,10 @@ class ValidationRetryCandidate:
     context_role: Literal["rejected", "replacement_baseline"] = "rejected"
     # The pipeline repair records of the attempt that produced this module
     # (`_PIPELINE_REPAIRS`, module file only). A retry that keeps the module
-    # carries them into its own record. Not part of the candidate's identity.
-    pipeline_repairs: tuple[Mapping[str, object], ...] = field(
+    # carries them into its own record. `None` when they are unknown (a
+    # candidate loaded from an earlier command's output). Not part of the
+    # candidate's identity.
+    pipeline_repairs: tuple[Mapping[str, object], ...] | None = field(
         default=(), compare=False, repr=False
     )
     rulespec_sha256: str = field(init=False)
@@ -11226,9 +11228,26 @@ def _carry_candidate_pipeline_repairs(candidate: ValidationRetryCandidate) -> No
     records = _PIPELINE_REPAIRS.get()
     if records is None:
         return
+    if candidate.pipeline_repairs is None:
+        # Never an empty carry that reads as "no earlier repair".
+        records.append(dict(_UNKNOWN_EARLIER_REPAIRS_RECORD))
+        return
     records.extend(
         {**dict(record), "phase": "carried"} for record in candidate.pipeline_repairs
     )
+
+
+#: The record of a kept module whose earlier repairs are unknown. A count of
+#: repairs that includes it is not measured (EncodeBench gives `None`).
+PIPELINE_REPAIRS_UNKNOWN = "earlier_repairs_unknown"
+_UNKNOWN_EARLIER_REPAIRS_RECORD: dict[str, object] = {
+    "phase": "carried",
+    "repair": PIPELINE_REPAIRS_UNKNOWN,
+    "file": "",
+    "before_sha256": None,
+    "after_sha256": None,
+    "count": 0,
+}
 
 
 @contextlib.contextmanager

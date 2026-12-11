@@ -40469,6 +40469,9 @@ def _load_initial_validation_retry_candidate(
     return ValidationRetryCandidate(
         rulespec=rulespec_bytes.decode("utf-8", errors="strict"),
         tests=tests_bytes.decode("utf-8", errors="strict"),
+        # The earlier command's repair record is not stored with the
+        # candidate: unknown, not "none".
+        pipeline_repairs=None,
     )
 
 
@@ -77252,8 +77255,17 @@ def _initial_encode_outcome(result, *, apply_requested: bool) -> dict:
     if isinstance(pipeline_repairs, list):
         # Every deterministic step that changed the model's module or test
         # bytes in this attempt (name, phase, file, before/after sha256,
-        # count). Recorded only; nothing reads it to decide an outcome.
-        outcome["pipeline_repair_count"] = len(pipeline_repairs)
+        # count). Recorded only; nothing reads it to decide an outcome. A
+        # kept module with unknown earlier repairs makes the count unknown.
+        outcome["pipeline_repair_count"] = (
+            None
+            if any(
+                isinstance(item, Mapping)
+                and item.get("repair") == "earlier_repairs_unknown"
+                for item in pipeline_repairs
+            )
+            else len(pipeline_repairs)
+        )
         if pipeline_repairs:
             outcome["pipeline_repairs"] = [dict(item) for item in pipeline_repairs]
     metrics = getattr(result, "metrics", None)
