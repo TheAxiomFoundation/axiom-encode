@@ -8,13 +8,16 @@ gets another record id) with synthetic text only.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from axiom_encode import corpus_attestation_carry as carry
 from axiom_encode.corpus_attestation_carry import (
     CarryStatus,
+    ResolvedCitationEvidence,
     ResolvedUnitEvidence,
     SuccessorRefusal,
     classify_attestation_carry,
@@ -453,3 +456,266 @@ def test_a_unit_row_outside_its_own_file_is_a_location_refusal(key, value):
     )
     assert refused[0] is CarryStatus.UNIT_MISSING
     assert refused[1].startswith(SuccessorRefusal.LOCATION_INCONSISTENT.value)
+
+
+# --- review follow-ups: each backed check on its own ---------------------------
+
+_PAIR = carry._SuccessorPair(_A, _B)
+
+
+def _reading(file, **overrides):
+    path, sha = file
+    version = path.rsplit("/", 1)[1].removesuffix(".jsonl")
+    row = {
+        "provision_file": path,
+        "provision_file_sha256": sha,
+        "version": version,
+        "line_number": 4 if file == _A else 7,
+        "citation_path": NEIGHBOR,
+        "body_sha256": "c" * 64,
+    }
+    row.update(overrides.pop("row", {}))
+    values = {
+        "files": (file,),
+        "route": (NEIGHBOR, json.dumps([row, []], sort_keys=True), "False"),
+        "text_sha256": "c" * 64,
+        "repealed": False,
+    }
+    values.update(overrides)
+    return ResolvedCitationEvidence(**values)
+
+
+def test_a_reading_from_the_successor_at_the_same_place_is_the_same():
+    assert carry._same_reading(_reading(_A), _reading(_B), _PAIR)
+    assert not carry._same_reading(_reading(_A), _reading(_B), None)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"text_sha256": "d" * 64},
+        {"repealed": True},
+        {"route": (NEIGHBOR + "/a", "[]", "False")},
+        {"row": {"citation_path": UNIT}},
+        {"row": {"body_sha256": "d" * 64}},
+        {"files": (_B, ("data/corpus/provisions/us/regulation/c.jsonl", "3" * 64))},
+    ],
+)
+def test_each_part_of_a_successor_reading_is_compared(overrides):
+    assert not carry._same_reading(_reading(_A), _reading(_B, **overrides), _PAIR)
+
+
+def test_a_successor_reading_route_flag_is_compared():
+    changed = _reading(_B)
+    changed = ResolvedCitationEvidence(
+        files=changed.files,
+        route=(changed.route[0], changed.route[1], "True"),
+        text_sha256=changed.text_sha256,
+        repealed=changed.repealed,
+    )
+    assert not carry._same_reading(_reading(_A), changed, _PAIR)
+
+
+def _probe_case(tmp_path, neighbor_body):
+    attestation = _section_case(
+        tmp_path,
+        _rows(
+            SUCCESSOR,
+            [
+                {"citation_path": UNIT, "body": BODY, "heading": "Sec. 1005"},
+                {"citation_path": NEIGHBOR, "body": neighbor_body, "heading": "1100"},
+            ],
+        ),
+    )
+    old = _signed(tmp_path, "rel-a", [SECTIONS, OTHER])
+    new = _signed(tmp_path, "rel-b", [SUCCESSOR, OTHER])
+    return classify_attestation_carry(
+        attestation,
+        target=new,
+        attested_releases=[old],
+        view_a=corpus_view(tmp_path, old, [TEST_RELEASE_PUBLIC_KEY]),
+        view_b=corpus_view(tmp_path, new, [TEST_RELEASE_PUBLIC_KEY]),
+        probe_paths=(NEIGHBOR,),
+    )
+
+
+def test_a_probe_row_changed_in_the_successor_refuses(tmp_path):
+    verdict = _probe_case(tmp_path, "Neighbor text, changed.")
+    assert verdict.status is CarryStatus.CONTEXT_CHANGED
+    assert verdict.reasons == (f"{NEIGHBOR} reads differently in the two releases",)
+
+
+def test_an_unchanged_probe_row_in_the_successor_carries(tmp_path):
+    verdict = _probe_case(tmp_path, "Neighbor text.")
+    assert verdict.status is CarryStatus.CARRIED, verdict.reasons
+
+
+def test_a_cited_neighbor_in_the_successor_carries(tmp_path):
+    """The successor file is skipped by the byte-identity check of cited
+    paths only because the pair proved it row by row."""
+
+    attestation = _section_case(tmp_path, _sections(SUCCESSOR))
+    verdict = _classify(
+        tmp_path,
+        attestation,
+        [SECTIONS, OTHER],
+        [SUCCESSOR, OTHER],
+        cited=[UNIT, NEIGHBOR],
+    )
+    assert verdict.status is CarryStatus.CARRIED, verdict.reasons
+
+
+def test_parent_id_is_masked_only_beside_a_parent_citation_path():
+    named = {"parent_id": "p-1", "parent_citation_path": MANUAL_ROOT}
+    carry._relocate_row(named, *_B)
+    assert named["parent_id"] == carry._RELOCATED
+    assert named["parent_citation_path"] == MANUAL_ROOT
+    bare = {"parent_id": "p-1"}
+    carry._relocate_row(bare, *_B)
+    assert bare["parent_id"] == "p-1"
+
+
+def _parent_case(tmp_path, *, with_path):
+    def row(parent):
+        value = {
+            "citation_path": MANUAL_UNIT,
+            "body": "The grant is $10.",
+            "parent_id": parent,
+        }
+        if with_path:
+            value["parent_citation_path"] = MANUAL_ROOT
+        return value
+
+    _write_rows(tmp_path, MANUAL, _rows(MANUAL, [row("parent-in-a")]))
+    attestation = _real_attestation(tmp_path, [MANUAL], MANUAL_UNIT)
+    _write_rows(tmp_path, MANUAL_NEXT, _rows(MANUAL_NEXT, [row("parent-in-b")]))
+    return _classify(tmp_path, attestation, [MANUAL], [MANUAL_NEXT])
+
+
+def test_a_new_parent_id_without_a_parent_path_refuses(tmp_path):
+    verdict = _parent_case(tmp_path, with_path=False)
+    assert verdict.status is not CarryStatus.CARRIED
+    assert SuccessorRefusal.LINEAGE_ROWS_DIFFER.value in _codes(verdict)
+
+
+def test_a_new_parent_id_under_the_same_parent_path_carries(tmp_path):
+    verdict = _parent_case(tmp_path, with_path=True)
+    assert verdict.status is CarryStatus.CARRIED, verdict.reasons
+
+
+def _pair_args(**overrides):
+    args = {
+        "attested": None,
+        "target": None,
+        "old_files": {_A[0]: _A[1]},
+        "new_files": {_B[0]: _B[1]},
+        "view_b": None,
+        "unit_file": _A,
+    }
+    args.update(overrides)
+    return args
+
+
+def test_a_successor_in_another_pair_is_not_in_lineage():
+    other = ("data/corpus/provisions/us/statute/b.jsonl", _B[1])
+    own = _own(other, row={**_own(other)["row"], "provision_file": other[0]})
+    refused = carry._successor_pair(
+        _evidence(_A),
+        ResolvedUnitEvidence(
+            attestation=own,
+            generation_input_sha256="d" * 64,
+            has_amendment_context=False,
+        ),
+        **_pair_args(new_files={other[0]: other[1]}),
+    )
+    assert refused[1].startswith(SuccessorRefusal.NOT_IN_LINEAGE.value)
+    assert "another (jurisdiction, document class) pair" in refused[1]
+
+
+def test_a_successor_at_another_sha256_is_not_in_lineage():
+    refused = carry._successor_pair(
+        _evidence(_A), _evidence(_B), **_pair_args(new_files={_B[0]: "9" * 64})
+    )
+    assert refused[1].startswith(SuccessorRefusal.NOT_IN_LINEAGE.value)
+    assert "at the resolved sha256" in refused[1]
+
+
+def _releases():
+    def release(file):
+        version = file[0].rsplit("/", 1)[1].removesuffix(".jsonl")
+        source = f"data/corpus/sources/us/regulation/{version}/s.xml"
+        return SimpleNamespace(
+            artifacts=[SimpleNamespace(path=source, sha256="5" * 64)]
+        )
+
+    return release(_A), release(_B)
+
+
+def _rows_view(records, holders=(_B[0],)):
+    return carry.CorpusView(
+        unit=None,
+        citation=None,
+        row_scopes=None,
+        row_citations=lambda path: (
+            frozenset({UNIT}) if path in holders else frozenset()
+        ),
+        row_records=lambda path: tuple(records),
+    )
+
+
+def test_the_successor_must_hold_the_citation_once():
+    attested, target = _releases()
+    args = _pair_args(attested=attested, target=target)
+    once = carry._successor_pair(
+        _evidence(_A),
+        _evidence(_B),
+        **{**args, "view_b": _rows_view([{"citation_path": UNIT}])},
+    )
+    assert once == _PAIR
+    twice = carry._successor_pair(
+        _evidence(_A),
+        _evidence(_B),
+        **{**args, "view_b": _rows_view([{"citation_path": UNIT}] * 2)},
+    )
+    assert twice[0] is CarryStatus.CONTEXT_CHANGED
+    assert twice[1].startswith(SuccessorRefusal.AMBIGUOUS.value)
+
+
+def test_a_changed_repealed_status_has_its_code():
+    a = _evidence(_A)
+    b = ResolvedUnitEvidence(
+        attestation=_own(_B),
+        generation_input_sha256="d" * 64,
+        has_amendment_context=False,
+        relocated_unit_digest="e" * 64,
+        repealed=True,
+    )
+    reasons = _changes(a, b)
+    assert reasons == [
+        SuccessorRefusal.UNIT_OBJECT_DIFFERS.value
+        + ": the repealed status differ(s) beyond the row's location"
+    ]
+
+
+def test_the_lineage_rows_are_compared_as_sets():
+    rows_a = [
+        {"citation_path": UNIT, "body": "x", "version": "a"},
+        {"citation_path": UNIT + "/a", "body": "y", "version": "a"},
+    ]
+    rows_b = [{**row, "version": "b"} for row in reversed(rows_a)]
+
+    def views(b_rows):
+        return {
+            "view_a": carry.CorpusView(None, None, None, row_records=lambda p: rows_a),
+            "view_b": carry.CorpusView(None, None, None, row_records=lambda p: b_rows),
+        }
+
+    assert (
+        carry._successor_lineage_reasons(_PAIR, references=[UNIT], **views(rows_b))
+        == []
+    )
+    changed = [rows_b[0], {**rows_b[1], "body": "z"}]
+    reasons = carry._successor_lineage_reasons(
+        _PAIR, references=[UNIT], **views(changed)
+    )
+    assert reasons and reasons[0].startswith(SuccessorRefusal.LINEAGE_ROWS_DIFFER.value)

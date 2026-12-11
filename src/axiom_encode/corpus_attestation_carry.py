@@ -454,8 +454,9 @@ def _relocate_row(row: dict[str, Any], provision_file: str, sha256: str) -> None
     """Mask one row's self-consistent location in ``provision_file``, in place.
 
     A value that is not self-consistent is kept, so it makes the two sides
-    differ. ``line_number``, ``record_id``, ``id`` and ``parent_id`` are
-    positions and identifiers inside one file and are always masked.
+    differ. ``line_number``, ``record_id`` and ``id`` are positions and
+    identifiers inside one file and are always masked; ``parent_id`` only
+    when ``parent_citation_path`` names the parent (and is compared).
     """
 
     if row.get("provision_file") == provision_file:
@@ -468,9 +469,13 @@ def _relocate_row(row: dict[str, Any], provision_file: str, sha256: str) -> None
     source_path = row.get("source_path")
     if root and isinstance(source_path, str) and source_path.startswith(root):
         row["source_path"] = _RELOCATED + "/" + source_path[len(root) :]
-    for key in ("line_number", "record_id", "id", "parent_id"):
+    for key in ("line_number", "record_id", "id"):
         if key in row:
             row[key] = _RELOCATED
+    # A parent identifier is masked only when the row also names its parent
+    # by citation path, which stays compared; otherwise it is compared.
+    if "parent_id" in row and isinstance(row.get("parent_citation_path"), str):
+        row["parent_id"] = _RELOCATED
 
 
 def relocated_unit_object_digest(

@@ -520,7 +520,10 @@ def test_a_unit_file_that_left_is_followed_only_by_resolution(base):
     new = _signed(root, "carry-new", [SIBLING, OTHER_PAIR])
     failing = _view(ValueError("must not resolve"))
     verdict = _carry(_attestation(root, old), new, old, view_a=failing, view_b=failing)
-    assert verdict.status is not CarryStatus.CARRIED
+    assert verdict.status is CarryStatus.NOT_IN_LINEAGE
+    assert verdict.reasons == (
+        "requested citation does not resolve in the attested release: must not resolve",
+    )
     assert verdict.resolution_checked is True
 
 
