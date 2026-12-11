@@ -868,3 +868,26 @@ def test_a_pending_unit_is_an_attempt_only_when_it_reached_the_model() -> None:
     assert kit.final_unit({"result": "refused"}, [])["result"] == "refused"
     cited = [{"attempt": 0, "outcome": "already_cited_on_main"}]
     assert kit.final_unit(None, cited) is None
+
+
+def test_a_citation_the_runner_refuses_is_blocked_not_attempted(
+    tmp_path: Path, clock: Clock
+) -> None:
+    queue = EncodeQueue(LocalFileStore(tmp_path / "store", clock=clock))
+    queue.add_package("income_tax", "us-la", person="owner")
+    seeded(queue, "income_tax-us-la", ["us-la/statute/47:6104", "us-la/statute/47-1"])
+    queue.set_package_policy(
+        "income_tax-us-la", person="owner", assigned_to="helper", one_attempt=True
+    )
+    runner = FakeRunner({})
+    kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        stamp="20261211T140000Z",
+        out=lambda _: None,
+    ).run(max_batches=1)
+    only = runner.calls[0].argv[runner.calls[0].argv.index("--only") + 1]
+    assert only == "us-la/statute/47-1"
+    row = state_of(queue, "us-la/statute/47:6104")
+    assert row["state"] == "blocked" and "plain citation" in row["unblock"]

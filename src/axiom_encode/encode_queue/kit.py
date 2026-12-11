@@ -101,6 +101,9 @@ CITED = "already_cited_on_main"
 NOT_AN_ATTEMPT = ("rate_limited", "interrupted", "infra_error")
 SLOW = ("timeout", "unknown", "infra_gave_up", "incomplete_output")
 _CATEGORY_CLEAN = re.compile(r"[^a-z0-9_.:/-]+")
+# The local runner refuses a whole worklist when one citation is not a plain
+# path (runner.py CITATION_RX), for example one with ":" or ",".
+RUNNER_CITATION_RX = re.compile(r"[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)+")
 
 
 class KitError(Exception):
@@ -791,6 +794,28 @@ class Kit:
         leases = self.claim(number, packages)
         if not leases:
             return BatchResult(name, [], [], [], Counter(), [], False, None)
+        plain = [x for x in leases if RUNNER_CITATION_RX.fullmatch(x["citation"])]
+        odd = [x for x in leases if x not in plain]
+        if odd:
+            # Not an attempt, and never claimable again by this runner.
+            self.queue.apply(
+                [
+                    {
+                        "op": "report",
+                        "state": model.BLOCKED,
+                        "category": "runner-citation-not-plain",
+                        "unblock": "the local runner accepts only plain citation "
+                        "paths; encode it another way",
+                        "citation": x["citation"],
+                        "lease_id": x["lease_id"],
+                        **self.owner,
+                    }
+                    for x in odd
+                ]
+            )
+            if not plain:
+                return self.batch(number, packages, dry_run)
+            leases = plain
         root = self.run_root / name
         root.parent.mkdir(parents=True, exist_ok=True)
         worklist = self.run_root / f"{name}-worklist.csv"
