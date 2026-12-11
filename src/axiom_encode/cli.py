@@ -4173,9 +4173,11 @@ def main():
         "--apply",
         action="store_true",
         help=(
-            "After successful validation, install the generated RuleSpec and "
-            "companion test into the policy repo path. This is the non-manual "
-            "path for updating live RuleSpec files."
+            "After successful validation, install and sign the generated "
+            "RuleSpec and companion test in the policy repo path. Retired as a "
+            "landing path (apply:landing-path-retired): outside the protected "
+            "signing runtime it is refused unless --require-review is set. "
+            "Units land through reviewed-candidate promotion."
         ),
     )
     encode_parser.add_argument(

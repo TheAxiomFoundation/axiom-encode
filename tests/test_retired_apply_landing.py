@@ -122,3 +122,44 @@ def test_the_engine_output_overwrites_are_gone(name):
     from axiom_encode import cli
 
     assert not hasattr(cli, name)
+
+
+@pytest.mark.parametrize(
+    ("marker", "expected"), [(None, False), ("1", True), ("0", False), ("", False)]
+)
+def test_the_protected_runtime_is_the_exact_marker_value(monkeypatch, marker, expected):
+    from axiom_encode import cli
+    from axiom_encode.runtime_attestation import TRUSTED_RUNTIME_ENV
+
+    # The suite runs every apply test as the kept lane (conftest); undo that
+    # here to test the real function.
+    monkeypatch.undo()
+    monkeypatch.delenv(TRUSTED_RUNTIME_ENV, raising=False)
+    if marker is not None:
+        monkeypatch.setenv(TRUSTED_RUNTIME_ENV, marker)
+    assert cli._encode_apply_in_protected_signing_runtime() is expected
+
+
+@pytest.mark.parametrize(
+    "issue",
+    [
+        "ci: Test case `x` execution failed: type mismatch: left side is Text",
+        "ci: Test case `x` input `a` is not numeric",
+        "ci: Test case `x` input `a` must be a boolean",
+        "ci: Test case `x` input `a`: expected money",
+    ],
+)
+def test_each_wrong_type_message_is_recognised(issue):
+    [refusal] = apply_test_rewrite_refusals([issue], module_path="m.yaml")
+    assert refusal.check == "apply:test-input/wrong-type"
+    assert refusal.found == issue
+
+
+def test_the_refusals_carry_the_issue_and_the_module():
+    [mismatch, wrong] = apply_test_rewrite_refusals(
+        [MISMATCH, WRONG_TYPE], module_path="statutes/26/3402/k.yaml"
+    )
+    assert mismatch.found == MISMATCH
+    assert wrong.found == WRONG_TYPE
+    assert mismatch.subject.module == "statutes/26/3402/k.yaml"
+    assert wrong.subject.module == "statutes/26/3402/k.yaml"
