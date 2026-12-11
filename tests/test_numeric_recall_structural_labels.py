@@ -307,6 +307,21 @@ LIST_KEPT = [
         id="sentence-list-with-a-quantity-word",
     ),
     pytest.param(
+        "1) Ask the office. 2) Verify it. 3) Calendar quarters end.",
+        [3.0],
+        id="sentence-list-opening-a-line-with-a-quantity-word",
+    ),
+    pytest.param(
+        "1. Report it.\n2. Keep it for approx. 3. Then close it.",
+        [3.0],
+        id="number-after-an-abbreviation-in-a-run",
+    ),
+    pytest.param(
+        "1. Ask it.\nHow many? 2. Then what? 3. Done.",
+        [2.0, 3.0],
+        id="answers-after-questions-after-a-line-label",
+    ),
+    pytest.param(
         "Count: A. Assets 1. Cash on hand 2. Money in banks",
         [1.0, 2.0],
         id="flattened-pair",
@@ -333,6 +348,23 @@ def test_a_member_beyond_the_window_keeps_its_demand(switched_off):
     _assert_released(switched_off, source, REG, [3.0], [1.0, 2.0])
     near = "Rules: 1) Report; 2) Keep records. Then; 3) Pay it."
     _assert_released(switched_off, near, REG, [], [1.0, 2.0, 3.0])
+
+
+def test_a_number_in_no_list_position_does_not_join_the_run():
+    source = (
+        "Steps: 1) Calculate it; 2) Multiply it (see Chart 3) for the unit; "
+        "3) Round it. Pay $25."
+    )
+    occurrences = sc.complete_source_numeric_recall_occurrences(
+        source,
+        corpus_citation_path=REG,
+        extract_numeric_occurrences=functools.partial(
+            extract_typed_numeric_inventory_occurrences_from_text, profile="legacy"
+        ),
+    )
+    threes = [o.start for o in occurrences if o.value == 3.0]
+    assert threes == [source.index("3) for")]
+    assert 3.0 in _typed(source, REG)
 
 
 def test_a_label_value_used_as_a_quantity_keeps_its_demand():
@@ -379,7 +411,7 @@ def test_register_note_releases_every_number(switched_off, note, released):
         pytest.param(
             "13 DE Reg. 1086 (02/01/10)", PA, [13.0], id="note-in-other-state"
         ),
-        pytest.param("13 DE Reg. 1086 (13/45/10)", DE, [13.0], id="not-a-date"),
+        pytest.param("13 DE Reg. 1086 (13/01/10)", DE, [13.0], id="not-a-date"),
     ],
 )
 def test_register_look_alike_keeps_its_demand(switched_off, source, citation, kept):

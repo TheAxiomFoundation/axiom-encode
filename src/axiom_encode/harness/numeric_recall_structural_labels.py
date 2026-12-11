@@ -224,8 +224,9 @@ def _run_is_proven(run: Sequence[_ListLabel]) -> bool:
     positions = {label.position for label in rest}
     # A series of one count noun (`1. Adult`, `2. Adults`) counts, it does not
     # number items.
-    count_series = len({label.stem for label in run}) == 1 and all(
-        label.count_word for label in run[1:]
+    count_series = bool(rest) and (
+        len({label.stem for label in run}) == 1
+        and all(label.count_word for label in rest)
     )
     if not count_series:
         if first.position == "line" and positions <= {"line"}:
@@ -258,7 +259,7 @@ def _proven_runs(labels: Sequence[_ListLabel]) -> Iterable[list[_ListLabel]]:
     run: list[_ListLabel] = []
 
     def proven_prefix() -> list[_ListLabel]:
-        for end in range(len(run), 1, -1):
+        for end in range(len(run), 0, -1):
             if _run_is_proven(run[:end]):
                 return run[:end]
         return []
